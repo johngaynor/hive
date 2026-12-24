@@ -20,7 +20,7 @@
 // stands for a start by hand. Nothing in hive starts by reading it.
 
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { stringify } from "yaml";
@@ -34,12 +34,13 @@ import type { Given, Piece } from "./parameters.ts";
 import { isMissing, isThere, namesIn, readFile } from "./read.ts";
 import type { Reader } from "./read.ts";
 import { mapping, readYaml } from "./schema.ts";
+import { readSkills } from "./skills.ts";
 
 /** The folder in ~/.hive that the expanded factories are in. */
 const EXPANDED = "expanded";
 
 /** What the records go by. It has to change with what hive makes of the same files, or refuses in them, so that no record of an older hive is taken for this one's. */
-const RECORDS = "32";
+const RECORDS = "33";
 
 /** The folder of an expanded factory for the prompts of the steps that extend, unless one of its own prompts is in a folder of that name. */
 const STEP_PROMPTS = "extended";
@@ -394,11 +395,11 @@ function problemsOf(folder: string, reading: Reading): string[] {
 
 /**
  * A problem for each skill in the factory's own folder, since in the spec a skill
- * reaches a worker just by being there, and hive gives no agent one. There is one
- * too for what skillsIn can't read, but for the `skills` of a worker whose
- * worker.md can't be read either. `ofWorkers` is what readWorkers finds wrong. A
- * workers/@<alias> has none, since a `skills` there is in the place of an override of
- * a worker of that name, which readWorkers tells.
+ * reaches a worker just by being there, and hive gives no agent one. With it comes
+ * all else that readSkills finds wrong, but for a `skills` that can't be read of a
+ * worker whose worker.md can't be read either. `ofWorkers` is what readWorkers finds
+ * wrong. A workers/@<alias> has none, since a `skills` there is in the place of an
+ * override of a worker of that name, which readWorkers tells.
  */
 function skillProblems(folder: string, ofWorkers: string[]): string[] {
   let workers: string[] = [];
@@ -408,41 +409,12 @@ function skillProblems(folder: string, ofWorkers: string[]): string[] {
     // There are none, or readWorkers tells why they can't be read.
   }
   return [
-    ...skillsIn(folder, "skills"),
+    ...readSkills(folder, "skills").problems,
     ...workers.flatMap((name) => {
       const isTold = ofWorkers.some((problem) => problem.startsWith(`workers/${name}/worker.md: it can't be read:`)); // Most likely for the same reason, such as a closed folder.
-      return skillsIn(folder, `workers/${name}/skills`).filter((problem) => !isTold || !problem.startsWith(`workers/${name}/skills: it can't be read:`));
+      return readSkills(folder, `workers/${name}/skills`).problems.filter((problem) => !isTold || !problem.startsWith(`workers/${name}/skills: it can't be read:`));
     }),
   ];
-}
-
-/** A problem for each skill at any depth in the folder `at` of the factory in `folder`, and for each folder that can't be read, `at` too, and each other thing there that can't be looked at, such as a link to nothing. It follows links, but for one that leads back to a folder that it is in, of which `above` has the real paths. */
-function skillsIn(folder: string, at: string, above: string[] = []): string[] {
-  const here = path.join(folder, at);
-  const unread = (error: unknown, file: string) => (isMissing(path.join(folder, file), error) ? [] : [`${file}: it can't be read: ${(error as Error).message}`]);
-  let names: string[];
-  let real: string;
-  try {
-    names = readdirSync(here).sort();
-    real = realpathSync(here);
-  } catch (error) {
-    return unread(error, at);
-  }
-  if (above.includes(real)) return [];
-  const own: string[] = [];
-  const below: string[] = [];
-  for (const name of names) {
-    const file = `${at}/${name}`;
-    const isSkill = name === "SKILL.md";
-    try {
-      if (statSync(path.join(folder, file)).isDirectory()) below.push(...skillsIn(folder, file, [...above, real]));
-      else if (isSkill) own.push(`${at}: hive gives no agent a skill yet`);
-    } catch (error) {
-      if (isSkill) own.push(`${at}: hive gives no agent a skill yet`); // Meant as one, also when it can't be read.
-      else below.push(...unread(error, file));
-    }
-  }
-  return [...own, ...below];
 }
 
 /** Reads as readFile does, and keeps the bytes of each file in `files`, by its path from `folder`, so that none is read again. */

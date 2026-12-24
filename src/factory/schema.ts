@@ -34,7 +34,7 @@ export function mapping(value: unknown): Record<string, unknown> | null {
 }
 
 /** Parses YAML, and checks it against no schema. `data` is undefined when it isn't YAML, and an empty mapping when it is empty. */
-function parseYaml(text: string, file: string): { data: unknown; problems: string[] } {
+export function parseYaml(text: string, file: string): { data: unknown; problems: string[] } {
   try {
     return { data: parse(text) ?? {}, problems: [] };
   } catch (error) {

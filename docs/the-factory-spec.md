@@ -252,7 +252,7 @@ A skill has no key, so its problem names its folder:
 | `skills/` | `skills/<skill>: hive gives no agent a skill yet`, one for each |
 | `workers/<name>/skills/` | `workers/<name>/skills/<skill>: hive gives no agent a skill yet`, one for each |
 
-In a factory that imports and extends nothing, these are listed beside what hive finds wrong with its steps and prompts, and hold none of that back. In one that imports or extends something, they hold back the same checks as a key above. In a routine of either kind, they also hold back the rules that only a routine has, such as that its step has [no gate and no `x-web`](routines.md#what-a-routine-does-and-keeps). For cards, they hold back [the keys that only a routine has](#what-hive-refuses-of-020) too. A `skills` that can't be read holds back the same.
+In a factory that imports and extends nothing, these are listed beside what hive finds wrong with its steps and prompts, and hold none of that back. In one that imports or extends something, they hold back the same checks as a key above. In a routine of either kind, they also hold back the rules that only a routine has, such as that its step has [no gate and no `x-web`](routines.md#what-a-routine-does-and-keeps). For cards, they hold back [the keys that only a routine has](#what-hive-refuses-of-020) too. A `skills` that can't be read holds back the same. So does each problem of [what hive asks of a skill](#what-hive-asks-of-a-skill), which is listed beside these.
 
 **A factory that cards go through can't have a key that only a routine has.** hive's own `x-pulls`, `x-uses` and the retired `x-test-runs`, at the top of `factory.yaml`, do nothing for a card. So with one of them there, no card starts through the factory, no space can be set to name it, and `hive factories` lists the problem, one for each key: `factory.yaml: it has x-pulls, and only a routine has that key`. The same goes for `pulls` and `uses` [under `x-hive`](step-keys.md#the-same-keys-under-x-hive), as in `it has x-hive.pulls`, and for a key that [comes with the blueprint of an import](#what-a-factory-can-extend). `hive show` and `hive expand` don't tell this, since they take [a routine](routines.md)'s folder too. A card that is under way through such a factory goes on.
 
@@ -278,6 +278,39 @@ Until then, a rule for an agent goes in one of these, and no real need has turne
 Every other key of the spec that hive doesn't read, such as `integrations`, is let through by the schema and left alone. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers`, a `secrets` or a model that starts with `router:` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
 
 **Of `repositories`, hive checks the forge,** as the table above says, and [starts a card only in a repo that it has](#the-repos-that-a-factory-and-its-workers-name). It also holds each `requiredRepos` entry of a worker to the list, and refuses a routine that has any entry in it, as told there. `hive show` prints the repos after the factory's name, or `any repo` when there are none. hive never reads the `deferred` of one.
+
+### What hive asks of a skill
+
+hive gives no agent a skill yet, and still says what is wrong with each one in the own folder of a factory or a routine. Claude Code skips or misnames a malformed skill without a word, and its docs say that it "ignores a field it doesn't recognize without reporting an error". So hive is stricter here than the spec and Claude Code: it holds each skill to the rules of the Agent Skills format for a name and a description, and takes few keys. Here `<at>` is the skill's folder, such as `skills/tidy` or `workers/reviewer/skills/tidy`:
+
+| What is wrong | Problem |
+| -- | -- |
+| The `SKILL.md` doesn't start with a line of `---`, has no second one, or has something other than keys between them, such as a list | `<at>/SKILL.md: it has no frontmatter` |
+| No `name` | `<at>/SKILL.md: it has no name` |
+| A `name` that breaks the format's rules | `<at>/SKILL.md: its name "Tidy" is no skill's name, which has 1 to 64 of a-z, 0-9 and -, with no - first, last or twice in a row` |
+| A `name` that isn't the folder's | `<at>/SKILL.md: its name "look" is not its folder's, "tidy"` |
+| No `description`, or one that is blank or no text | `<at>/SKILL.md: it has no description` |
+| A `description` that is too long | `<at>/SKILL.md: its description has 1025 characters, and a skill's has at most 1024` |
+| `allowed-tools` | `<at>/SKILL.md: it has allowed-tools, which would let the agent use tools that hive doesn't allow` |
+| `hooks` | `<at>/SKILL.md: it has hooks, which would run commands outside the sandbox` |
+| `context` or `agent` | `<at>/SKILL.md: it has context, which would start a subagent`, one for each |
+| Any other key but `name`, `description`, `license`, `compatibility` and `metadata` | `<at>/SKILL.md: it has model, which hive takes in no skill`, one for each |
+| A link at any depth in the skill's folder, or one that leads to the skill | `<path>: it is a link` |
+| A `SKILL.md` right in `skills/` | `skills/SKILL.md: a skill is a folder in skills/`, or the same with `workers/<name>/skills` |
+| A `SKILL.md` in the folder of another skill, at any depth | `<at>/SKILL.md: it is inside the skill skills/tidy`, with the nearest one around it |
+| Two skills of one name in `skills/`, or in those of one worker, such as in `skills/a/` and `skills/b/` | `skills/a/tidy and skills/b/tidy: two skills have the name tidy`. With more, each later one is told with the first |
+
+**Four keys are refused for what Claude Code would do with them,** whatever they hold:
+
+- **`allowed-tools`** names tools that the agent could use without asking once it uses the skill. But [Claude Code allows an agent no command that hive doesn't allow](what-an-agent-can-do.md#what-an-agent-can-do), and a skill may not change that.
+- **`hooks`** names commands that run at an event. Claude Code runs a hook outside the sandbox, with all your rights, so hive refuses them here as [in `factory.yaml` and in a `worker.md`](#what-hive-refuses-of-020).
+- **`context`** set to `fork` runs the skill in a subagent, and **`agent`** says which kind. A step's agent may start none unless the step has [`x-subagents`](step-keys.md#letting-a-step-start-subagents).
+
+**The five keys that pass grant an agent nothing.** hive names every other key, so that a misspelt one, or one that Claude Code would pass over, doesn't go unseen. It checks no value of `license`, `compatibility` and `metadata`, nor the text below the frontmatter, nor the files beside the `SKILL.md`, but for links.
+
+- **A worker sees the factory-wide skills and its own,** and its own takes the place of a factory-wide one of the same name, for that worker alone. So the same name in `skills/` and in a worker's is no problem.
+- **hive doesn't look behind a link in a skill's folder.** Outside of one it does, and names the link only when it leads to a skill. That skill has the refusal, and hive checks nothing else of it.
+- **A `SKILL.md` that [can't be read](#files-that-cant-be-read), or whose frontmatter isn't YAML, has only that problem of its frontmatter.**
 
 ### Files that hive only checks
 
@@ -328,7 +361,7 @@ The spec leaves keys that start with `x-` to each tool, so its schema lets any o
 
 - **It holds for a factory and a routine alike,** and for one that is imported. The problem is the same in both, and says which keys are for only one of them, since hive doesn't always know which of the two it has when it makes this check. What follows from that is checked after it: [a routine](routines.md#what-a-routine-does-and-keeps) has refusals of its own for the keys that only a card's factory has a use for, and [a factory that cards go through](#what-hive-refuses-of-020) for those that only a routine has.
 - **A key that holds a mapping passes,** as in `x-warp: { team: ours }`, since that is the spec's form for another tool's settings. With any other value, also a list or `null`, it is refused. hive's own mapping, `x-hive`, it reads, and [checks what is in it](#what-is-wrong-with-an-x-hive). So a misspelt `x-hive` passes too: with `x-hvie: { may: read }`, hive takes the mapping for another tool's, reads nothing in it, and tells nobody that the step has no `may`.
-- **An unknown key anywhere else passes,** such as in a `worker.md` or on an edge from one step to another, since hive reads none of its own there. One of hive's own keys is refused in more places, as the next part says.
+- **An unknown key anywhere else passes,** such as in a `worker.md` or on an edge from one step to another, since hive reads none of its own there. The one exception is a skill's `SKILL.md`, where hive refuses [every key but five](#what-hive-asks-of-a-skill). One of hive's own keys is refused in more places, as the next part says.
 
 ### One of hive's own keys in the wrong place
 
@@ -441,9 +474,10 @@ When hive reads a factory, or a routine, a file of it that is there and can't be
 | The folder `scorers`, `runners`, `routers`, `webhooks`, `settings` or `benchmarks`, or the `tasks` of a suite, but not an import's | `runners: it can't be read: ` or `benchmarks/<suite-slug>/tasks: it can't be read: ` |
 | Any other [file that hive only checks](#files-that-hive-only-checks), but not an import's | `runners/<name>.yaml: it can't be read: `, with the file's own path. A suite whose folder is closed has this problem for its `suite.yaml`, and the one above for its `tasks` |
 | The folder `skills`, or a worker's, but not an import's | `skills: it can't be read: ` or `workers/<name>/skills: it can't be read: `. A worker whose `worker.md` can't be read either has only the problem of that |
-| A folder at any depth in one of these, or a link there that leads nowhere, whatever its name | `skills/<path>: it can't be read: `, or the same after `workers/<name>/`. A `SKILL.md` that is such a link is [a skill](#what-hive-refuses-of-020) instead |
+| A folder at any depth in one of these, or a link there that leads nowhere, whatever its name | `skills/<path>: it can't be read: `, or the same after `workers/<name>/`. A `SKILL.md` that is such a link makes its folder [a skill](#what-hive-refuses-of-020) all the same. That link, and any other in a skill's folder, is told as [a link](#what-hive-asks-of-a-skill) instead |
+| The `SKILL.md` of a skill, but not an import's, nor one behind a link | `skills/<skill>/SKILL.md: it can't be read: `, or the same after `workers/<name>/`, beside [the refusal of the skill](#what-hive-refuses-of-020) |
 
-An `automation.md` whose settings aren't YAML is a problem too: `automations/<name>/automation.md: `, and then why. So is any other [file that hive only checks](#files-that-hive-only-checks) and that isn't YAML, as in `runners/<name>.yaml: `, and then why.
+An `automation.md` whose settings aren't YAML is a problem too: `automations/<name>/automation.md: `, and then why. So is any other [file that hive only checks](#files-that-hive-only-checks) and that isn't YAML, as in `runners/<name>.yaml: `, and then why, and a `SKILL.md` whose frontmatter isn't YAML, as in `skills/<skill>/SKILL.md: `, and then why.
 
 **Which factories and routines there are is settled before that.** Of those that hive ships, in `factories/` and `routines/` of its own checkout, hive knows only the ones whose `factory.yaml` it can find. So one in a closed folder, or whose `factory.yaml` is a link that leads nowhere, is left out with no problem told. A space's own are the folders in its `factories/`, so a link there that leads nowhere is none.
 

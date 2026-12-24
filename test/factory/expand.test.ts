@@ -12,6 +12,7 @@ import { expanded, readForCards } from "../../src/factory/expand.ts";
 import { FactoryError, readFactory, stagesIn } from "../../src/factory/factory.ts";
 import type { Factory } from "../../src/factory/factory.ts";
 import { fetchImport, readImports } from "../../src/factory/imports.ts";
+import { skillsOf } from "../../src/factory/skills.ts";
 import { readOwnRoutine } from "../../src/routine/routine.ts";
 import { copyOfFactory, flatten, setEnv, swap } from "../fake-claude.ts";
 import { FACTORY, hive } from "../fake-cli.ts";
@@ -89,13 +90,19 @@ test("a factory can take its blueprint and its workers from two imports", (t) =>
   assert.deepEqual([agents.foreman, agents.reviewer!.prompt], [theirs.agents.foreman, "Another."]);
 });
 
-/** Puts a skill in each of the folders `at` of a factory or a routine. */
-const withSkills = (...at: string[]) => (folder: string) => {
-  for (const each of at) {
-    mkdirSync(path.join(folder, each), { recursive: true });
-    writeFileSync(path.join(folder, each, "SKILL.md"), "---\nname: tidy\ndescription: Tidies.\n---\nTidy it.\n");
-  }
+/** Writes `text` as the SKILL.md in the folder `at` of a factory or a routine. */
+const skillFile = (at: string, text: string) => (folder: string) => {
+  mkdirSync(path.join(folder, at), { recursive: true });
+  writeFileSync(path.join(folder, at, "SKILL.md"), text);
 };
+/** Puts a skill in the folder `at` of a factory or a routine, with `lines` as its frontmatter. */
+const skillWith = (at: string, ...lines: string[]) => skillFile(at, ["---", ...lines, "---", "Tidy it.", ""].join("\n"));
+const DESCRIBED = "description: Tidies.";
+/** Puts a skill with nothing wrong in it in each of the folders `at` of a factory or a routine, with the name of its folder and the lines `more` in its frontmatter. */
+const skillsWith = (at: string[], ...more: string[]) => (folder: string) => {
+  for (const each of at) skillWith(each, `name: ${path.basename(each)}`, DESCRIBED, ...more)(folder);
+};
+const withSkills = (...at: string[]) => skillsWith(at);
 
 /** Writes the automation called `name` of a factory or a routine, with `settings` at its top, or none of them when that is null. */
 const automation = (name: string, settings: string | null) => (folder: string) => {
@@ -118,6 +125,7 @@ const noOverride = (name: string, alias = "base"): [string] => [`workers/@${alia
 /** Each row is something in the shared factory that hive doesn't read. */
 const UNUSED: [what: string, change: (factory: string) => void][] = [
   ["a skill of the shared factory, or of a worker of it,", withSkills("skills/tidy", "workers/reviewer/skills/look")],
+  ["a skill of the shared factory with a key that hive refuses", skillsWith(["skills/tidy"], "hooks: {}")],
   ["an automation of the shared factory that is on", automation("nightly", SCHEDULE)],
   ["an automation of the shared factory with an unknown key", automation("nightly", `enabled: false\n${SCHEDULE}\nshift: night`)],
   ["an @more folder in the shared automations, runners, scorers and routers", overriding("automations/@more/nightly", "runners/@more/big", "scorers/@more/tidy", "routers/@more/cheap")],
@@ -2151,6 +2159,11 @@ for (const [owner, make, at, , agents] of EXTENDERS) {
 }
 
 const noSkill = (...at: string[]) => at.map((each) => `${each}: hive gives no agent a skill yet`);
+/** What is told of a skill's `name`, as it is shown, that breaks the rules for one. */
+const badName = (name: string) => `its name ${name} is no skill's name, which has 1 to 64 of a-z, 0-9 and -, with no - first, last or twice in a row`;
+const LETS_TOOLS = "it has allowed-tools, which would let the agent use tools that hive doesn't allow";
+/** A name for a skill that is as long as one can be. */
+const LONGEST = "a".repeat(64);
 /** Closes the folder `at`, once it is made with a folder in it, as far as `mode` says, and gives it back. */
 const closingMade = (at: string, mode: number) => (folder: string) => {
   overriding(`${at}/reviewer`)(folder);
@@ -2169,12 +2182,98 @@ const BESIDE: [what: string, change: (folder: string) => string | void, problems
   ["a skill and an automation that is on", (folder) => { withSkills("skills/tidy")(folder); automation("nightly", SCHEDULE)(folder); }, () => [isOn("nightly"), ...noSkill("skills/tidy")]],
   ["a skill of a worker", withSkills("workers/foreman/skills/tidy"), () => noSkill("workers/foreman/skills/tidy")],
   ["a skill some folders down", withSkills("skills/code/web/tidy"), () => noSkill("skills/code/web/tidy")],
-  ["a SKILL.md right in its skills", withSkills("skills"), () => noSkill("skills")],
   ["two skills and one of a worker", withSkills("workers/foreman/skills/look", "skills/tidy", "skills/look"), () => noSkill("skills/look", "skills/tidy", "workers/foreman/skills/look")],
   [
-    "a skill that is a link to a folder elsewhere",
-    (folder) => { withSkills("more/tidy")(folder); mkdirSync(path.join(folder, "skills")); symlinkSync("../more/tidy", path.join(folder, "skills/tidy")); },
-    () => noSkill("skills/tidy"),
+    "a skill with the longest name and description, and with each key that hive takes",
+    skillWith(`skills/${LONGEST}`, `name: ${LONGEST}`, `description: ${"é".repeat(1023)}🐝`, "license: MIT", "compatibility: Any.", "metadata: { author: us }"),
+    () => noSkill(`skills/${LONGEST}`),
+  ],
+  // Each has its own SKILL.md, in skills/tidy, and what is told of that file.
+  ...([
+    ["no frontmatter", skillFile("skills/tidy", "Tidy it.\n"), "it has no frontmatter"],
+    ["a list as its frontmatter", skillWith("skills/tidy", "- name: tidy"), "it has no frontmatter"],
+    ["an empty frontmatter", skillWith("skills/tidy"), "it has no name", "it has no description"],
+    ["a frontmatter that isn't YAML", skillWith("skills/tidy", "name: tidy", "description: 'Tidies."), "Missing closing 'quote at line 3, column 1:"],
+    ["no name", skillWith("skills/tidy", DESCRIBED), "it has no name"],
+    ["a name of null", skillWith("skills/tidy", "name: null", DESCRIBED), "it has no name"],
+    ["a name that is a number", skillWith("skills/tidy", "name: 7", DESCRIBED), badName("7")],
+    ["the name of another folder", skillWith("skills/tidy", "name: look", DESCRIBED), 'its name "look" is not its folder\'s, "tidy"'],
+    ["a name that is neither right nor its folder's", skillWith("skills/tidy", "name: Look", DESCRIBED), badName('"Look"'), 'its name "Look" is not its folder\'s, "tidy"'],
+    ["no description", skillWith("skills/tidy", "name: tidy"), "it has no description"],
+    ["an empty description", skillWith("skills/tidy", "name: tidy", 'description: ""'), "it has no description"],
+    ["a blank description", skillWith("skills/tidy", "name: tidy", 'description: " "'), "it has no description"],
+    ["a description that is a list", skillWith("skills/tidy", "name: tidy", "description: [Tidies.]"), "it has no description"],
+    ["a description of 1025 characters", skillWith("skills/tidy", "name: tidy", `description: ${"a".repeat(1025)}`), "its description has 1025 characters, and a skill's has at most 1024"],
+    ["allowed-tools", skillsWith(["skills/tidy"], "allowed-tools: Bash"), LETS_TOOLS],
+    ["an allowed-tools of null", skillsWith(["skills/tidy"], "allowed-tools:"), LETS_TOOLS],
+    ["hooks", skillsWith(["skills/tidy"], "hooks: { PreToolUse: [] }"), "it has hooks, which would run commands outside the sandbox"],
+    ["context", skillsWith(["skills/tidy"], "context: fork"), "it has context, which would start a subagent"],
+    ["agent", skillsWith(["skills/tidy"], "agent: Explore"), "it has agent, which would start a subagent"],
+    ["a key that hive doesn't know", skillsWith(["skills/tidy"], "model: opus"), "it has model, which hive takes in no skill"],
+    [
+      "all kinds of problem in its frontmatter",
+      skillWith("skills/tidy", "shift: night", "hooks: {}", 'description: ""', "name: Look"),
+      badName('"Look"'), 'its name "Look" is not its folder\'s, "tidy"', "it has no description", "it has shift, which hive takes in no skill", "it has hooks, which would run commands outside the sandbox",
+    ],
+  ] as [what: string, change: (folder: string) => void, ...problems: string[]][]).map(([what, change, ...problems]): (typeof BESIDE)[number] => [
+    `a skill with ${what}`,
+    change,
+    () => [...noSkill("skills/tidy"), ...problems.map((problem) => `skills/tidy/SKILL.md: ${problem}`)],
+  ]),
+  ...["Tidy", "-tidy", "tidy-", "ti--dy", `${LONGEST}a`].map((name): (typeof BESIDE)[number] => [
+    `a skill called ${name}, as its folder is`,
+    withSkills(`skills/${name}`),
+    () => [...noSkill(`skills/${name}`), `skills/${name}/SKILL.md: ${badName(`"${name}"`)}`],
+  ]),
+  [
+    "a skill whose SKILL.md is closed",
+    (folder) => { withSkills("skills/tidy")(folder); chmodSync(path.join(folder, "skills/tidy/SKILL.md"), 0o000); },
+    (folder) => [...noSkill("skills/tidy"), `skills/tidy/SKILL.md: it can't be read: EACCES: permission denied, open '${folder}/skills/tidy/SKILL.md'`],
+  ],
+  ["a SKILL.md right in its skills, beside a skill", withSkills("skills", "skills/tidy"), () => [...noSkill("skills"), "skills/SKILL.md: a skill is a folder in skills/", ...noSkill("skills/tidy")]],
+  [
+    "a SKILL.md right in the skills of a worker",
+    withSkills("workers/foreman/skills"),
+    () => [...noSkill("workers/foreman/skills"), "workers/foreman/skills/SKILL.md: a skill is a folder in workers/foreman/skills/"],
+  ],
+  [
+    "skills inside a skill, each with the nearest one around it",
+    (folder) => { withSkills("skills/tidy", "skills/tidy/more/look")(folder); skillWith("skills/tidy/more/look/tidy", "name: tidy")(folder); },
+    () => [
+      ...noSkill("skills/tidy"),
+      ...noSkill("skills/tidy/more/look"),
+      "skills/tidy/more/look/SKILL.md: it is inside the skill skills/tidy",
+      ...noSkill("skills/tidy/more/look/tidy"),
+      "skills/tidy/more/look/tidy/SKILL.md: it is inside the skill skills/tidy/more/look",
+      "skills/tidy/more/look/tidy/SKILL.md: it has no description",
+    ],
+  ],
+  [
+    "three skills of one name, and one of that name of a worker",
+    withSkills("skills/a/tidy", "skills/b/tidy", "skills/c/tidy", "workers/foreman/skills/tidy"),
+    () => [
+      ...noSkill("skills/a/tidy", "skills/b/tidy", "skills/c/tidy"),
+      "skills/a/tidy and skills/b/tidy: two skills have the name tidy",
+      "skills/a/tidy and skills/c/tidy: two skills have the name tidy",
+      ...noSkill("workers/foreman/skills/tidy"),
+    ],
+  ],
+  [
+    "a skill that is a link to a folder elsewhere, with problems and a link of its own",
+    (folder) => { skillWith("more/tidy", "hooks: {}")(folder); symlinkSync("SKILL.md", path.join(folder, "more/tidy/same.md")); mkdirSync(path.join(folder, "skills")); symlinkSync("../more/tidy", path.join(folder, "skills/tidy")); },
+    () => ["skills/tidy: it is a link", ...noSkill("skills/tidy")],
+  ],
+  [
+    "a link on the way to a skill",
+    (folder) => { withSkills("more/web/tidy")(folder); mkdirSync(path.join(folder, "skills")); symlinkSync("../more", path.join(folder, "skills/code")); },
+    () => ["skills/code: it is a link", ...noSkill("skills/code/web/tidy")],
+  ],
+  ["a skills that is a link to a folder with a skill", (folder) => { withSkills("more/tidy")(folder); symlinkSync("more", path.join(folder, "skills")); }, () => ["skills: it is a link", ...noSkill("skills/tidy")]],
+  ["a link to a folder with no skill in its skills", (folder) => { for (const each of ["more", "skills"]) mkdirSync(path.join(folder, each)); symlinkSync("../more", path.join(folder, "skills/notes")); }, () => []],
+  [
+    "a skill with links in its folder, to a file, to nothing and to another skill",
+    (folder) => { withSkills("skills/tidy", "more/look")(folder); write("skills/tidy/notes.md", "")(folder); mkdirSync(path.join(folder, "skills/tidy/more/deep"), { recursive: true }); for (const [to, at] of [["../../notes.md", "more/deep/file"], ["nowhere", "more/nothing"], ["../../more/look", "look"]] as const) symlinkSync(to, path.join(folder, "skills/tidy", at)); },
+    () => [...noSkill("skills/tidy"), ...["look", "more/deep/file", "more/nothing"].map((at) => `skills/tidy/${at}: it is a link`)],
   ],
   ["a skill beside a link back to its skills", (folder) => { withSkills("skills/tidy")(folder); symlinkSync(".", path.join(folder, "skills/again")); }, () => noSkill("skills/tidy")],
   [
@@ -2197,8 +2296,8 @@ const BESIDE: [what: string, change: (folder: string) => string | void, problems
     (folder) => { const shut = path.join(folder, "skills/tidy"); mkdirSync(shut, { recursive: true }); chmodSync(shut, 0o000); return shut; },
     (folder) => [`skills/tidy: it can't be read: EACCES: permission denied, scandir '${folder}/skills/tidy'`],
   ],
-  ["a SKILL.md that is a link to nothing", (folder) => { mkdirSync(path.join(folder, "skills/tidy"), { recursive: true }); symlinkSync("nowhere", path.join(folder, "skills/tidy/SKILL.md")); }, () => noSkill("skills/tidy")],
-  ["a skill in a folder called SKILL.md, which is none itself", withSkills("skills/SKILL.md"), () => noSkill("skills/SKILL.md")],
+  ["a SKILL.md that is a link to nothing", (folder) => { mkdirSync(path.join(folder, "skills/tidy"), { recursive: true }); symlinkSync("nowhere", path.join(folder, "skills/tidy/SKILL.md")); }, () => [...noSkill("skills/tidy"), "skills/tidy/SKILL.md: it is a link"]],
+  ["a skill in a folder called SKILL.md, which is none itself", withSkills("skills/SKILL.md"), () => [...noSkill("skills/SKILL.md"), `skills/SKILL.md/SKILL.md: ${badName('"SKILL.md"')}`]],
   [
     "a skill of a worker whose worker.md can't be read",
     (folder) => { withSkills("workers/other/skills/tidy")(folder); mkdirSync(path.join(folder, "workers/other/worker.md")); },
@@ -2291,13 +2390,36 @@ test("a routine with a skill can't be used, whether it imports something or not,
   const own = path.join(tempFolder(t), "dead-code");
   cpSync(DEAD_CODE, own, { recursive: true });
   for (const each of [folder, own]) {
-    withSkills("skills/tidy", "workers/finder/skills/look")(each);
+    withSkills("skills/tidy")(each);
+    skillsWith(["workers/finder/skills/look"], "allowed-tools: Bash")(each);
     assert.throws(() => readOwnRoutine(each), (error) => {
       assert.ok(error instanceof FactoryError, String(error));
-      assert.deepEqual(error.problems, noSkill("skills/tidy", "workers/finder/skills/look"));
+      assert.deepEqual(error.problems, [...noSkill("skills/tidy", "workers/finder/skills/look"), `workers/finder/skills/look/SKILL.md: ${LETS_TOOLS}`]);
       return true;
     });
   }
+});
+
+test("a worker's own skill stands in place of the factory-wide one of its name for that worker alone, also with a key that hive refuses", (t) => {
+  const folder = copyOfFactory(t);
+  const has = (worker: string) => skillsOf(folder, worker).map(({ name, at }) => [name, at]);
+  assert.deepEqual(has("foreman"), [], "with no skills");
+  withSkills("skills/tidy", "skills/code/look", "workers/foreman/skills/ask")(folder);
+  skillsWith(["workers/foreman/skills/web/tidy"], "hooks: {}")(folder);
+  assert.deepEqual(has("foreman"), [["ask", "workers/foreman/skills/ask"], ["look", "skills/code/look"], ["tidy", "workers/foreman/skills/web/tidy"]]);
+  for (const worker of ["reviewer", "imported"]) assert.deepEqual(has(worker), [["look", "skills/code/look"], ["tidy", "skills/tidy"]], worker);
+});
+
+test("a worker's set has no skill that has no right name, is a link, is inside another or is the second of its name", (t) => {
+  const folder = copyOfFactory(t);
+  withSkills("skills/a/tidy", "skills/b/tidy", "skills/a/tidy/inner", "skills/Upper", "skills/linked", "more/elsewhere", "skills")(folder);
+  skillWith("skills/other", "name: look", DESCRIBED)(folder);
+  skillWith("skills/nameless", DESCRIBED)(folder);
+  skillFile("skills/bare", "Tidy it.\n")(folder);
+  symlinkSync("../more/elsewhere", path.join(folder, "skills/elsewhere"));
+  renameSync(path.join(folder, "skills/linked/SKILL.md"), path.join(folder, "skills/linked/other.md"));
+  symlinkSync("other.md", path.join(folder, "skills/linked/SKILL.md"));
+  assert.deepEqual(skillsOf(folder, "foreman"), [{ name: "look", at: "skills/other" }, { name: "tidy", at: "skills/a/tidy" }]);
 });
 
 test("a routine that overrides an imported worker or automation in place can't be used, whether it imports something or not", (t) => {

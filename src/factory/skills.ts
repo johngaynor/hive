@@ -1,0 +1,198 @@
+// Reads the skills in the own folder of a factory or a routine, and says what is
+// wrong with each. In OFS a skill is a folder with a SKILL.md, at any depth in
+// skills/ for all workers, or in workers/<name>/skills/ for one. hive holds each to
+// the Agent Skills format and to what an agent of hive's may do, since Claude Code
+// skips or misnames a malformed skill without a word, and ignores a key that it
+// doesn't know. It gives no agent a skill yet, so each is a problem by itself too.
+
+import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import path from "node:path";
+import { splitTop } from "./factory.ts";
+import { isMissing, readFile } from "./read.ts";
+import { mapping, parseYaml } from "./schema.ts";
+
+/** A skill whose name is one that a skill can have, whatever else is wrong with it. */
+export interface Skill {
+  name: string;
+  /** Its folder, by its path from the factory's, such as skills/tidy. */
+  at: string;
+}
+
+/** What a folder and all below it has. */
+interface Found {
+  skills: Skill[];
+  problems: string[];
+  /** Whether there is a SKILL.md, also one that makes none of `skills`. */
+  hasAny: boolean;
+}
+
+/** How a folder was come to. */
+interface Way {
+  /** The real paths of the folders that it is in, from that of the level on, which has none. */
+  above: string[];
+  /** The folder of the nearest skill that it is in, or null. */
+  outer: string | null;
+  /** Whether a link led there, so that its skills aren't checked. */
+  isBehindLink: boolean;
+}
+
+const SKILL = "SKILL.md";
+
+/** The greatest number of characters in a skill's name, and in its description. */
+const NAME_MOST = 64;
+const DESCRIPTION_MOST = 1024;
+
+/** The keys of the Agent Skills format that grant an agent nothing. */
+const TAKEN = ["name", "description", "license", "compatibility", "metadata"];
+
+const SUBAGENT = "which would start a subagent";
+/** The keys that Claude Code would go by and that would let an agent do more than hive allows, with what each would do. */
+const REFUSED = new Map([
+  ["allowed-tools", "which would let the agent use tools that hive doesn't allow"],
+  ["hooks", "which would run commands outside the sandbox"],
+  ["context", SUBAGENT],
+  ["agent", SUBAGENT],
+]);
+
+/** The skills that the worker called `worker` would see of those in the factory or routine in `folder`, by name: its own, and each factory-wide one that has none of its own in its place. A worker with no folder there, such as one from an import, has the factory-wide ones. */
+export function skillsOf(folder: string, worker: string): Skill[] {
+  const all = ["skills", `workers/${worker}/skills`].flatMap((at) => readSkills(folder, at).skills);
+  const set = new Map(all.map((skill) => [skill.name, skill])); // The worker's own come last, so they win.
+  return [...set.values()].sort((one, other) => (one.name < other.name ? -1 : 1));
+}
+
+/**
+ * The skills of one level of the factory or routine in `folder`, where `at` is
+ * `skills` or `workers/<name>/skills`, and what is wrong there. There is a problem
+ * for each skill at any depth, for each folder that can't be read, `at` too, and
+ * for each other thing that can't be looked at, such as a link to nothing. Not in
+ * `skills` is one that is inside another, that is a link or behind one, or that
+ * another before it has the name of.
+ */
+export function readSkills(folder: string, at: string): { skills: Skill[]; problems: string[] } {
+  const found = isLink(path.join(folder, at)) ? followed(folder, at, []) : walked(folder, at, { above: [], outer: null, isBehindLink: false });
+  const skills: Skill[] = [];
+  const problems = [...found.problems];
+  for (const skill of found.skills) {
+    const first = skills.find(({ name }) => name === skill.name);
+    if (first === undefined) skills.push(skill);
+    else problems.push(`${first.at} and ${skill.at}: two skills have the name ${skill.name}`);
+  }
+  return { skills, problems };
+}
+
+/** What is behind the link at `at`, which is in no skill's folder. The link is a problem only when it leads to a skill. */
+function followed(folder: string, at: string, above: string[]): Found {
+  const found = walked(folder, at, { above, outer: null, isBehindLink: true });
+  return found.hasAny ? { ...found, problems: [`${at}: it is a link`, ...found.problems] } : found;
+}
+
+/** What is in the folder at `at`. It follows a link that is in no skill's folder, but for one that leads back to a folder that it is in. */
+function walked(folder: string, at: string, { above, outer, isBehindLink }: Way): Found {
+  const here = path.join(folder, at);
+  let names: string[];
+  let real: string;
+  try {
+    names = readdirSync(here).sort();
+    real = realpathSync(here);
+  } catch (error) {
+    return { skills: [], problems: unread(folder, at, error), hasAny: false };
+  }
+  if (above.includes(real)) return { skills: [], problems: [], hasAny: false };
+  const isSkill = names.includes(SKILL) && !isFolder(path.join(here, SKILL)); // Meant as one, also when it can't be read.
+  const own = isSkill ? ownOf(folder, at, { above, outer, isBehindLink }) : { skills: [], problems: [] };
+  const found: Found = { ...own, hasAny: isSkill };
+  const isChecked = isSkill && above.length > 0 && !isBehindLink;
+  const way: Way = { above: [...above, real], outer: isChecked ? at : outer, isBehindLink };
+  for (const name of names) {
+    if (isSkill && name === SKILL) continue;
+    const below = `${at}/${name}`;
+    const file = path.join(folder, below);
+    const isLinked = isLink(file);
+    if (isLinked && way.outer !== null) {
+      found.problems.push(`${below}: it is a link`);
+      continue;
+    }
+    try {
+      if (!statSync(file).isDirectory()) continue;
+    } catch (error) {
+      found.problems.push(...unread(folder, below, error));
+      continue;
+    }
+    const inner = isLinked ? followed(folder, below, way.above) : walked(folder, below, way);
+    found.skills.push(...inner.skills);
+    found.problems.push(...inner.problems);
+    found.hasAny ||= inner.hasAny;
+  }
+  return found;
+}
+
+/** The skill in the folder at `at`, which has a SKILL.md, unless it can't be in a worker's set, and what is wrong with it but for what is beside its SKILL.md. */
+function ownOf(folder: string, at: string, { above, outer, isBehindLink }: Way): { skills: Skill[]; problems: string[] } {
+  const problems = [`${at}: hive gives no agent a skill yet`];
+  if (isBehindLink) return { skills: [], problems };
+  const file = `${at}/${SKILL}`;
+  if (above.length === 0) return { skills: [], problems: [...problems, `${file}: a skill is a folder in ${at}/`] };
+  if (outer !== null) problems.push(`${file}: it is inside the skill ${outer}`);
+  if (isLink(path.join(folder, file))) return { skills: [], problems: [...problems, `${file}: it is a link`] };
+  const { name, problems: ofTop } = readTop(folder, file);
+  return { skills: name === null || outer !== null ? [] : [{ name, at }], problems: [...problems, ...ofTop] };
+}
+
+/** The name in the frontmatter of `file`, a SKILL.md, or null when it has none that a skill can have, and what is wrong with the frontmatter. It reads with no Reader that keeps the file, or it would go into the expanded factory. */
+function readTop(folder: string, file: string): { name: string | null; problems: string[] } {
+  const bytes = readFile(path.join(folder, file));
+  if (bytes === null || "why" in bytes) return { name: null, problems: [`${file}: it can't be read: ${bytes === null ? "it was just deleted" : bytes.why}`] };
+  const parts = splitTop(bytes.toString());
+  const { data, problems: ofYaml } = parts === null ? { data: null, problems: [] } : parseYaml(parts.top, file);
+  if (ofYaml.length > 0) return { name: null, problems: ofYaml };
+  const top = mapping(data);
+  if (top === null) return { name: null, problems: [`${file}: it has no frontmatter`] };
+  const { name = null, description } = top;
+  const isName = typeof name === "string" && name.length <= NAME_MOST && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(name);
+  const problems = [
+    ...nameProblems(name, isName, path.basename(path.dirname(file))),
+    ...descriptionProblems(description),
+    ...Object.keys(top).filter((key) => !TAKEN.includes(key)).map((key) => `it has ${key}, ${REFUSED.get(key) ?? "which hive takes in no skill"}`),
+  ];
+  return { name: isName ? name : null, problems: problems.map((problem) => `${file}: ${problem}`) };
+}
+
+/** What is wrong with `name`, that of the skill in a folder called `folder`. `isName` is whether it keeps the rules for one. */
+function nameProblems(name: unknown, isName: boolean, folder: string): string[] {
+  if (name === null) return ["it has no name"];
+  const its = `its name ${JSON.stringify(name)}`; // As JSON, so that a number isn't told as the text that it looks like.
+  return [
+    ...(isName ? [] : [`${its} is no skill's name, which has 1 to ${NAME_MOST} of a-z, 0-9 and -, with no - first, last or twice in a row`]),
+    ...(typeof name !== "string" || name === folder ? [] : [`${its} is not its folder's, ${JSON.stringify(folder)}`]),
+  ];
+}
+
+function descriptionProblems(description: unknown): string[] {
+  if (typeof description !== "string" || description.trim() === "") return ["it has no description"];
+  const characters = [...description].length;
+  return characters <= DESCRIPTION_MOST ? [] : [`its description has ${characters} characters, and a skill's has at most ${DESCRIPTION_MOST}`];
+}
+
+/** The problem of `file`, a path from `folder`, that `error` keeps hive from looking at, or none when there is no such thing. */
+function unread(folder: string, file: string, error: unknown): string[] {
+  return isMissing(path.join(folder, file), error) ? [] : [`${file}: it can't be read: ${(error as Error).message}`];
+}
+
+/** Whether `file` itself is a link, wherever it leads. One that can't be looked at isn't known as one. */
+function isLink(file: string): boolean {
+  try {
+    return lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/** Whether `file` is a folder, or a link to one. */
+function isFolder(file: string): boolean {
+  try {
+    return statSync(file).isDirectory();
+  } catch {
+    return false;
+  }
+}
