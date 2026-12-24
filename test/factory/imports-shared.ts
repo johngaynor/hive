@@ -76,6 +76,11 @@ export const extending = (from = "base/default") => `schemaVersion: "0.2.0"\nnam
 export const importing = (sha: string, blueprints = "default", workers = "foreman, reviewer", folder = "factories/default") =>
   `source: acme/parts@${sha}\npath: ${folder}\nblueprints: { include: [${blueprints}] }\nworkers: { include: [${workers}] }\n`;
 
+/** Writes an export manifest with `bundles`, as YAML, in `folder`, that of a shared factory, routine or repo. */
+export function withManifest(folder: string, bundles: string): void {
+  writeFileSync(path.join(folder, "warp-factory-component-exports.yaml"), `schemaVersion: "0.2.0"\nbundles: ${bundles}\n`);
+}
+
 /** Makes a factory in `folder` that takes its blueprint and its workers from the factory in that repo at `sha`, in place of what is there, and gives back `folder`. */
 export function strict(folder: string, sha: string): string {
   rmSync(folder, { recursive: true, force: true });

@@ -10,7 +10,7 @@ That goes for [hive's own factories](the-default-factory.md#the-default-factory)
 
 ## The schemas
 
-hive checks each `factory.yaml`, the settings at the top of each `workers/<name>/worker.md`, each [import file](#imports), and [eight more kinds of file](#files-that-hive-only-checks) in the own folder of a factory or a routine, against the spec's JSON Schemas, in `schemas/ofs-0.2.0/` of hive's checkout. All twelve of the spec's are there: `factory.schema.json`, `worker.schema.json`, `import.schema.json`, `automation.schema.json`, `scorer.schema.json`, `runner.schema.json`, `webhook.schema.json`, `settings.schema.json`, `benchmark-suite.schema.json`, `benchmark-task.schema.json` and `component-exports.schema.json`, and `common.schema.json`, which they refer to. They are copied byte for byte from [warpdotdev/open-factory-spec](https://github.com/warpdotdev/open-factory-spec), under `schemas/`, at commit `131a6e04ef01c287967a0470a55a9cf48b05b907`, with the spec's `LICENSE`. `SOURCE.md` there says so, and lists each file's git blob hash, which `test/factory/factory.test.ts` checks. Nobody edits them.
+hive checks each `factory.yaml`, the settings at the top of each `workers/<name>/worker.md`, each [import file](#imports), and [eight more kinds of file](#files-that-hive-only-checks) in the own folder of a factory or a routine, against the spec's JSON Schemas, in `schemas/ofs-0.2.0/` of hive's checkout. The export manifest of an import that selects by [bundles](#bundles) is checked too. All twelve of the spec's are there: `factory.schema.json`, `worker.schema.json`, `import.schema.json`, `automation.schema.json`, `scorer.schema.json`, `runner.schema.json`, `webhook.schema.json`, `settings.schema.json`, `benchmark-suite.schema.json`, `benchmark-task.schema.json` and `component-exports.schema.json`, and `common.schema.json`, which they refer to. They are copied byte for byte from [warpdotdev/open-factory-spec](https://github.com/warpdotdev/open-factory-spec), under `schemas/`, at commit `131a6e04ef01c287967a0470a55a9cf48b05b907`, with the spec's `LICENSE`. `SOURCE.md` there says so, and lists each file's git blob hash, which `test/factory/factory.test.ts` checks. Nobody edits them.
 
 What a schema refuses is a problem of the factory, as `hive show` and `hive factories` list them, such as `factory.yaml blueprint.stages.plan: must NOT have additional properties: output`.
 
@@ -291,7 +291,7 @@ Every other key of the spec that hive doesn't read, such as `integrations`, is l
 | `runners/` | A runner takes effect only where a `runner` names it, which hive refuses in `workerDefaults` and in a worker. A `runner` can also be named in `scorerDefaults`, which passes and runs nothing, since hive has no scorers |
 | `routers/` | A router takes effect only through a model that starts with `router:`, which hive refuses in `workerDefaults`, in a worker and as a step's `x-model` |
 | `webhooks/` | A webhook takes effect only through a trigger of an automation. hive refuses each that is on with such a trigger, and one that is off starts nothing |
-| `warp-factory-component-exports.yaml` | This export manifest names bundles, each only a list of parts by name. A bundle takes effect only through the `bundles` of an import file, which [hive refuses](#imports) |
+| `warp-factory-component-exports.yaml` | This export manifest names bundles, each only a list of parts by name. A bundle takes effect only through [the `bundles` of an import file](#bundles), and hive reads the manifest only in the import's folder, never in the factory's own |
 
 **Each kind but `routers/` is checked against its schema all the same,** and so is an automation, so that a factory that passes hive is valid by the spec's schemas in all of these files. The spec has no schema for a router, so in `routers/` hive looks only for overrides in place:
 
@@ -309,7 +309,7 @@ Every other key of the spec that hive doesn't read, such as `integrations`, is l
 - **A file that fails its schema is a problem of the factory or routine,** which can't be used until it is put right: the file, and then what is wrong, as in `runners/big.yaml: must NOT have additional properties: cpu`.
 - **Each file is checked by itself.** hive doesn't check that a suite's `tasks` match its task files, or that `runners/big.yaml` and `runners/big.yml` are two runners of one name.
 - **A file of any other name there is let be,** such as `runners/README.md`, and so is a suite with no `suite.yaml`.
-- **An import's own files of these kinds are let be,** at any depth of imports, as its automations and skills are. The one exception is a settings block that [a factory extends](#shared-settings), itself or through another block.
+- **An import's own files of these kinds are let be,** at any depth of imports, as its automations and skills are. There are two exceptions: a settings block that [a factory extends](#shared-settings), itself or through another block, and the export manifest of an import that selects by [bundles](#bundles).
 
 The automations and skills in the factory's own folder aren't among the seven: hive refuses each skill, and each automation unless it passes its schema and has `enabled: false` or is the one that a routine can have, as told above. Import files hive does read, and it refuses one that selects `runners`, `scorers` or `routers`, as [Imports](#imports) says.
 
@@ -538,6 +538,7 @@ workers: { include: [foreman, reviewer] }
 - **`source`**, which it must have, is the repo and the commit: the text `[<host>:]<owner>/<repo>@<sha>`, or the mapping `{ owner, repo, ref }`.
 - **`path`** is a folder in the repo, from its root, when the shared parts aren't at the root.
 - **`blueprints`, `workers` and [`settings`](#shared-settings)** say which to take, each as `{ include: [...], exclude: [...] }`. `exclude` takes names out of those in `include`.
+- **`bundles`** names groups of parts that the source has put together, as [Bundles](#bundles) says.
 
 **The source has to name a commit, by its 40-character SHA.** What a factory imports tells agents what to do, and a branch or a tag can be moved to another commit without a change to the factory. hive refuses these too, each as a problem of the factory, listed with all its others. `<file>` is the import file, such as `imports/base.yaml`:
 
@@ -553,8 +554,47 @@ workers: { include: [foreman, reviewer] }
 | The source names another host than `github.com` | `<file>: its source is on gitlab.com, and hive can only fetch from github.com` |
 | The owner or the repo has something in it that GitHub allows in none, such as an owner with a `/` | `<file>: its source names "acme/group/parts", which can't be a repo of github.com` |
 | The source has a `codeForge` that isn't null | `<file>: its source names a codeForge, which hive can't read yet` |
-| It has `bundles` | `<file>: it has bundles, which hive can't read yet` |
 | It has `runners`, `automations`, `scorers`, `routers` or `skills` | `<file>: it selects runners, which hive can't read yet`, one for each |
+
+### Bundles
+
+**A shared source can name groups of its parts, and an import file can select a group by its name.** So a factory imports "the default factory" by one name, and the source says what that holds. The source names them in its export manifest, `warp-factory-component-exports.yaml`, in the folder that the import's `path` names, or at the repo's root without one:
+
+```yaml
+# factories/default/warp-factory-component-exports.yaml in acme/parts
+schemaVersion: "0.2.0"
+bundles:
+  default:
+    blueprints: [default]
+    workers: [foreman, reviewer]
+```
+
+This import file then selects the blueprint `default` and the workers `foreman` and `reviewer`:
+
+```yaml
+# imports/base.yaml
+source: acme/parts@5f0c3e1d2b4a69788796a5b4c3d2e1f00f1e2d3c
+path: factories/default
+bundles: [default]
+```
+
+- **hive takes the `blueprints`, `workers` and `settings` of each bundle that `bundles` names,** from the manifest at the commit that the import names. All that goes for a part that an `include` names goes for these too.
+- **Bundles and selectors add up.** For each kind, the import selects every name in one of its bundles and every name in the kind's own `include`, without those in the kind's own `exclude`. The spec doesn't say how they combine, so this is hive's own reading.
+- **An `exclude` needs an `include` beside it,** by the spec's schema. So to take the bundle's `reviewer` out, name a worker that you do want: `workers: { include: [foreman], exclude: [reviewer] }`.
+- **What isn't used is let be.** hive doesn't read the manifest of an import without `bundles`, whatever it holds. A bundle that isn't named can list kinds that hive can't read, though the manifest as a whole has to pass its schema.
+- **A bundle that is named can have an empty list** of such a kind, as in `runners: []`, which names nothing.
+
+These are problems of the factory too. `<repo>` is the repo and its commit, as in `acme/parts at <sha>`, and `<path>` the import's `path`, or `the root` when it has none:
+
+| When | Problem |
+| -- | -- |
+| The import's folder has no manifest | `<file>: <repo> has no warp-factory-component-exports.yaml, and it selects the bundle default`, or `the bundles default and strict` |
+| The manifest has no such bundle | `<file>: the manifest of <repo> has no bundle default`, one for each |
+| The manifest isn't YAML, or fails `component-exports.schema.json` | `<file>: the manifest of <repo>: `, and then what is wrong, as in `warp-factory-component-exports.yaml bundles.default: must be object` |
+| It can't be read | `<file>: the manifest of <repo>: warp-factory-component-exports.yaml: it can't be read: `, and then why |
+| It is a link | `<file>: warp-factory-component-exports.yaml in <path> is a link, and hive takes only files` |
+| A named bundle lists `runners`, `automations`, `scorers`, `routers` or `skills` | `<file>: its bundle default has runners, which hive can't read yet`, one for each kind |
+| A named bundle has a blueprint, a worker or a settings block that isn't there | As when an `include` names it, in the tables of [shared settings](#shared-settings) and [the expanded factory](#the-expanded-factory) |
 
 ### Fetching them
 
@@ -573,6 +613,7 @@ Here `factories/strict` of `acme/parts` has an `imports/more.yaml` of its own. T
 - **No agent can write there,** or read it, since it is in `~/.hive`, as [What an agent can do](what-an-agent-can-do.md#what-an-agent-can-do) says. So no card's agent can change what was fetched.
 - **An import with a `path`** has it in its line, as above, and one without has only the commit's folder. When the commit has no such folder, that is a problem: `<file>: <owner>/<repo> at <sha> has no folder <path>`. A link in the repo doesn't count as a folder, since it can lead out of the commit.
 - **An import that selects [shared settings](#shared-settings)** has their names in its line, as `imports/models.yaml` above, without those that `exclude` takes out. The line of one that selects none says nothing of settings. A line break in a name or in the `path` shows as `␊`, and a tab as `␉`, so that each import has one line.
+- **An import that selects by [bundles](#bundles)** has their names in its line, with the blueprints and workers that they brought, without those that `exclude` takes out: `, with the bundle default, which brings the blueprint default and the workers foreman and reviewer`. The settings that they brought come after that, with the import's others, as above.
 - **When git can't fetch a commit,** the problem ends with the last line that git printed: `<file>: git couldn't fetch <sha> of <owner>/<repo>: `.
 - **When GitHub gives no answer or can't be reached,** hive tries up to 3 times in all: 15 seconds each for the first two and 60 for the last, with a pause of 2 seconds between them. The problem then ends with `it gave no answer in 60 seconds, the last of 3 tries`, or with what git printed and `, the last of 3 tries`. A refusal isn't tried again.
 - **Such a stall adds up.** Each import that isn't fetched yet can take about a minute and a half, one after the other, each time that hive expands the factory. So two of them can hold a pass of the watch for about three minutes. The imports of an import count too, and hive knows of them only once that one is fetched. So with GitHub down, a chain stops at its first commit that isn't fetched yet, after about a minute and a half. When each is answered only on its last try, a chain of three holds a pass for about four and a half minutes. What was fetched is kept, so the next pass asks only for the rest. `hive factories` and Herdr's Factories and All spaces tabs expand every space's own factories and [hive's two](#changing-hives-own-factories), again for each space, and the one that a space uses twice. For cards under way, a pass tries each factory that it can't expand only once, however many cards go through it.
@@ -582,7 +623,7 @@ Here `factories/strict` of `acme/parts` has an `imports/more.yaml` of its own. T
 - **With a problem, it says `<folder>'s imports can't be used:`,** lists each one, and exits with 1. A problem of an inner import file comes after the chain that leads to it, in the words that `hive expand` has for it. The command fetches none of the imports of a factory while any of that factory's own import files has a problem, but goes on with the other factories.
 - **With no import files,** it says `<folder> imports nothing.`
 - **It follows each chain to its end,** which is a factory with no import files, or an import that selects settings and neither blueprints nor workers. It follows no import files in the folder of such an import, since [hive reads no factory there](#shared-settings). It goes no further, with a problem, at an imported factory where an import file, or `imports` itself, is a link, and at one with an import that [comes back to a factory that the chain has already been through](#what-a-factory-can-extend). In `<folder>` itself, it follows such a link, since the files there are your own.
-- **It doesn't read `factory.yaml`,** so it also works on a factory that `hive show` refuses.
+- **It doesn't read `factory.yaml`,** so it also works on a factory that `hive show` refuses. Beside import files it reads only the manifest of an import that selects by bundles, and what is wrong with that is a problem here too.
 - **It isn't needed before a card starts,** since hive fetches what isn't there yet whenever it expands a factory, as the next part says.
 - **git asks for no name or password,** neither in the terminal nor through an askpass program. For a repo that needs a sign-in, it takes one that your credential helper has saved, and with none the fetch fails.
 
