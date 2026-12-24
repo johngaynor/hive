@@ -15,7 +15,7 @@ export const MOST_TIMES = 5;
 /** How often hive may answer in the human's place in one benchmark's trial, at gates and at questions together. */
 export const MOST_ANSWERS = 2;
 
-/** How often one step may send a card back to the same earlier step before it asks the human, since their last word or the watch's last send-back, as lastWord has it. */
+/** How often one step may send a card back to the same earlier step before hive asks, since the last word on the card, as lastWord has it. */
 const MOST_SEND_BACKS = 3;
 
 /** What a step that needs the human waits at, as if the spec had a gate there. */
@@ -93,12 +93,12 @@ export function stayIn(factory: Factory, run: Pick<Run, "handoffs" | "labels">, 
   return handoffs.slice(handoffs.findLastIndex((handoff) => isOutside(handoff) || left(handoff)) + 1);
 }
 
-/** Whether a step has run as often as it may since a human last answered or had the run go on, or the watch last sent the card back. The watch keeps its own count of that. */
+/** Whether a step has run as often as it may since the last word on the card, as lastWord has it. The watch keeps its own count of how often it sent the card back. */
 export function ranTooOften(run: Run, step: string): boolean {
   return run.handoffs.slice(lastWord(run)).filter((handoff) => handoff.step === step).length >= MOST_TIMES;
 }
 
-/** The index of the first hand-off since a human last answered or had the run go on, or the watch last sent the card back. It is how many there are when none came since. */
+/** The index of the first hand-off since the last word on the card: an answer, of the human's or of hive's in a benchmark's trial, a run that the human had go on while nothing asked, or the watch sending the card back. It is how many there are when none came since. */
 function lastWord({ handoffs, told = [] }: Run): number {
   const last = handoffs.findLastIndex(({ answers, resumed, note }) => answers.length > 0 || resumed || note !== undefined);
   return Math.max(last + 1, told.at(-1)?.after ?? 0);
@@ -107,10 +107,10 @@ function lastWord({ handoffs, told = [] }: Run): number {
 /**
  * The gate that the run waits at when its last hand-off sends the card back to
  * a step that the same step has sent it back to as often as it may since the
- * human's last word or the watch's last send-back, or undefined. A step sends
- * the card back when it hands on to one that the factory lists before it and
- * that had run by then, so the way forward again, as from build to review,
- * doesn't count.
+ * last word on the card, as lastWord has it, or undefined. A step sends the
+ * card back when it hands on to one that the factory lists before it and that
+ * had run by then, so the way forward again, as from build to review, doesn't
+ * count.
  */
 function sendBackGate(factory: Factory, run: Run): Gate | undefined {
   const { handoffs } = run;

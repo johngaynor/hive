@@ -224,7 +224,7 @@ A trial doesn't wait for you. hive answers in your place, **at most twice in one
 | Whatever asks after hive has answered twice | Nothing. The trial ends as `asked` |
 
 - **The trial goes on as a card does after your own answer.** After `approve` it goes to the step's next gate or on from the step, and after `yes` the step that asked runs again, and its agent is told of the answer as if it were yours.
-- **hive's own gate counts too,** which asks before a step sends the card back to the same earlier step a 4th time since the last answer, hive's or yours, or since you last went on with the trial with `hive resume`.
+- **hive's own gate counts too,** which asks before a step sends the card back to the same earlier step a 4th time. That is counted since the last answer, hive's or yours, or since you last ran `hive resume` on the trial while nothing in it asked.
 - **The log has the same lines as a card's.** Each time that a step asks, it has a `needs-human` line, whether hive answered or not. A gate has no line of its own, in a trial or in a card.
 - **The run says which answers hive gave,** in `answered` of its `trial`: for each, how many hand-offs there were then, and the gate's name, which is `needs-human` for what a step asked and `send-back` for hive's own gate. The answer itself is with the hand-off that it was given to.
 - **An answer of yours doesn't count,** such as one that you give with `hive answer` in the worktree of a trial that `hive stop` stopped.
