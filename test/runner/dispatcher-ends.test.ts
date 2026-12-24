@@ -14,7 +14,7 @@ import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { dispatch } from "../../src/runner/dispatcher.ts";
 import { DISPATCHING, HOST, asText, dispatcherFile } from "../../src/runner/reach.ts";
-import { hiveFolder } from "../../src/files.ts";
+import { hiveFolder, save } from "../../src/files.ts";
 import { git } from "../../src/git/git.ts";
 import { lock } from "../../src/lock.ts";
 import { HERE, LOST, NAMED, PINNED_AREA, RUNS_HERE, WAITS, cardAt, countedBefore, didFor, didIn, dispatchHere, hiveTest, isGoing, letEnd, logOf, ownHome, pinnedRepo, pinsTo, repoWithFile, rowsIn, startDispatcher, startTest, startedBy, uses } from "../dispatching.ts";
@@ -342,7 +342,18 @@ const HERDR_AS_ONE = [`${PINNED_AREA} on mini`, `herdr without ${PINNED_AREA}`];
 /** What hive test says when it hands either in, and could have split the rest, but for this. */
 const restAsOne = (why: string) => `${pinsTo("mini")}The other tests run as one, since ${why}\nThe tests go as 2 runs, and what they print shows once all have ended.\n`;
 
-/** Each row is what a run is of, the repo's hive.yaml, the areas that hive test is given, each run that it hands in, in no order, and what it says first: the area and machine of each pin, or the whole of it. Then the just that it finds, when that isn't the usual one, and how the dispatcher's machines stand, when that isn't TWO_FREE. Then what makes the history that hive has of earlier runs, when it has one. */
+/** Writes hive's history of the runs that it has counted, with a split run that passed, whose shards took so many seconds and had 250 tests each. It is of all the tests, or of what `of` says. */
+function splitBefore(seconds: number[], of: { areas?: string[]; without?: string[] } = {}): void {
+  const lines = seconds.map((took, i) => ({ time: "2026-12-20T10:00:00.000Z", repo: "repo", seconds: took, cpu: 900, passed: true, tests: 250, shard: `${i + 1}/${seconds.length}`, split: "before", ...of }));
+  save(path.join(hiveFolder(), "compute.jsonl"), lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
+}
+
+const IN_2 = "The tests run as 2 shards, as the repo's hive.yaml says, and what they print shows once all have ended.\n";
+
+/** What hive test says after that when the shards of the last split run took 289, 61 and 62 seconds, so that the others took 61.5 on average. */
+const WERE_UNEVEN = "The shards of the last such run were uneven: shard 1 of 3 took 289 seconds, and the others 62 on average.\n";
+
+/** Each row is what a run is of, the repo's hive.yaml, the areas that hive test is given, each run that it hands in, in no order, and what it says first: the area and machine of each pin, or the whole of it, which has all that it says of pins and of uneven shards. Then the just that it finds, when that isn't the usual one, and how the dispatcher's machines stand, when that isn't TWO_FREE. Then what makes the history that hive has of earlier runs, when it has one. */
 const WIDER: [of: string, file: string, areas: string[], runs: string[], says: [area: string, machine: string][] | string, given?: { just?: string; state?: typeof TWO_FREE; history?: () => void }][] = [
   ["all the tests as one", PINS_ONE, [], [`${PINNED_AREA} on mini`, `all without ${PINNED_AREA}`], [[PINNED_AREA, "mini"]]],
   ["all the tests in 2 shards", `test-shards: 2\n${PINS_ONE}`, [], [`${PINNED_AREA} on mini`, `all without ${PINNED_AREA} shard 1/2`, `all without ${PINNED_AREA} shard 2/2`], [[PINNED_AREA, "mini"]]],
@@ -363,10 +374,15 @@ const WIDER: [of: string, file: string, areas: string[], runs: string[], says: [
   ["all the tests with test-shards while 1 machine is free", `test-shards: 2\n${PINS_ONE}`, [], REST_AS_ONE, restAsOne("fewer than 2 machines are free."), { state: ONE_FREE(0) }],
   ["all the tests with test-shards while a run waits", `test-shards: 2\n${PINS_ONE}`, [], REST_AS_ONE, restAsOne("1 run waits for a machine."), { state: ONE_FREE(1) }],
   ["all the tests with test-shards while the dispatcher can't say how its machines stand", `test-shards: 2\n${PINS_ONE}`, [], REST_AS_ONE, restAsOne("the dispatcher can't say which machines are free: The dispatcher didn't say how its machines stand. It answered with 500."), { state: (answer) => answer.writeHead(500).end() }],
+  ["all the tests in 2 shards after an uneven split run", "test-shards: 2\n", [], ["all shard 1/2", "all shard 2/2"], `${IN_2}${WERE_UNEVEN}`, { history: () => splitBefore([289, 61, 62]) }],
+  ["all the tests in 2 shards after an even split run", "test-shards: 2\n", [], ["all shard 1/2", "all shard 2/2"], IN_2, { history: () => splitBefore([170, 158]) }],
+  ["all the tests in 2 shards with a history that can't be read", "test-shards: 2\n", [], ["all shard 1/2", "all shard 2/2"], IN_2, { history: () => mkdirSync(path.join(hiveFolder(), "compute.jsonl")) }],
+  ["all the tests after an uneven split run, while 1 machine is free,", "test-shards: 2\n", [], ["all"], "The tests run as one, since fewer than 2 machines are free.\n", { state: ONE_FREE(0), history: () => splitBefore([289, 61, 62]) }],
+  ["the folder that holds the pinned area after an uneven split run of the rest", `test-shards: 2\n${PINS_ONE}`, ["herdr"], [`${PINNED_AREA} on mini`, `herdr without ${PINNED_AREA} shard 1/2`, `herdr without ${PINNED_AREA} shard 2/2`], `${pinsTo("mini")}${IN_2}${WERE_UNEVEN}`, { history: () => splitBefore([289, 61, 62], { areas: ["herdr"], without: [PINNED_AREA] }) }],
 ];
 
 for (const [of, file, areas, runs, says, { just, state, history } = {}] of WIDER) {
-  test(`a run of ${of} is handed in as ${runs.join(", and ")}, and hive test says first which areas are pinned, or why none is, and why the rest isn't split`, async (t) => {
+  test(`a run of ${of} is handed in as ${runs.join(", and ")}, and hive test says first which areas are pinned, or why none is, why the rest isn't split, and whether the last shards were uneven`, async (t) => {
     const asked: string[] = [];
     const answers = (answer: ServerResponse, { method, url }: IncomingMessage) => {
       if (method === "POST") {
@@ -390,6 +406,9 @@ for (const [of, file, areas, runs, says, { just, state, history } = {}] of WIDER
     assert.ok(said().startsWith(first), said());
     const pins = (text: string) => text.match(/ pins it\.$/gm)?.length ?? 0;
     assert.equal(pins(said()), pins(first), said());
+    const uneven = (text: string) => text.match(/^The shards of the last such run /gm)?.length ?? 0;
+    assert.equal(uneven(said()), uneven(first), said());
+    if (first.endsWith(IN_2) || first.endsWith(WERE_UNEVEN)) assert.match(said().slice(first.length), /^(Shard [12] of 2|herdr\/mod-check) passed on /, "nothing else is said before a run ends, such as why the history can't be read");
   });
 }
 
