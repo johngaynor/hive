@@ -8,8 +8,9 @@
 // isn't asked once a minute. balance.js draws the one that its switch picks.
 
 import { plain } from "../../../src/plain.ts";
-import { LEVELS, holdsAt, readLevels } from "../../../src/runner/level.ts";
-import type { Level } from "../../../src/runner/level.ts";
+import { LEVELS } from "../../../src/runner/figures.ts";
+import type { Level } from "../../../src/runner/figures.ts";
+import { holdsAt, readLevels } from "../../../src/runner/level.ts";
 import { readLoads } from "../../../src/runner/load.ts";
 import { VIEWS, balanceChart } from "./balance-chart.js";
 

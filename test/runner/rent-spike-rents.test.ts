@@ -192,6 +192,35 @@ const SCENES: [what: string, play: (scene: Scene, t: TestContext) => Promise<voi
       assert.equal(here.said().split(`A spike that was asked for at ${momentOf(asked)} was too old, so nothing was rented.\n`).length - 1, 1);
     },
   ],
+  [
+    "a spike for which a dispatcher starts while the file of the figures can't be used stays asked for, and is rented once the file is right",
+    async (scene) => {
+      const { cloud, look } = scene;
+      for (const name of names(31)) cloud.add(name);
+      await askForSpike();
+      writeFileSync(dispatcherFile("rent-figures.json"), "{");
+      await scene.again();
+      for (let looks = 0; looks < 2; looks++) await look();
+      assert.deepEqual([cloud.tries(), lines("refused"), isAsked()], [[], [], true]);
+      writeFileSync(dispatcherFile("rent-figures.json"), "{}");
+      await look();
+      assert.deepEqual([cloud.launched(), isAsked()], [drawn(1), false]);
+    },
+  ],
+  [
+    "a spike for which a dispatcher starts while the file of the figures can't be used is dropped after 2 minutes too, and that is said once",
+    async (scene) => {
+      const { cloud, look } = scene;
+      const asked = Date.now();
+      await askForSpike();
+      writeFileSync(dispatcherFile("rent-figures.json"), "{");
+      await scene.again();
+      await look(2 * MINUTE + SECOND);
+      await look();
+      assert.deepEqual([cloud.tries(), isAsked()], [[], false]);
+      assert.equal(scene.here.said().split(`A spike that was asked for at ${momentOf(asked)} was too old, so nothing was rented.\n`).length - 1, 1);
+    },
+  ],
   ...([
     ["off", undefined, LOOK, []],
     ["off", undefined, 3 * MINUTE, []],

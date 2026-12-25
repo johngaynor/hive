@@ -1,7 +1,7 @@
 // How long a rented machine has no run before the dispatcher gives it back, at the
 // levels that go by it, which are low, moderate and aggressive.
 // ~/.hive/dispatcher/rent-idle has it as a whole number of minutes, such as `5`.
-// It is 1 minute until the user sets another. level.ts says which levels go by it,
+// It is 1 minute until the user sets another. figures.ts says which levels go by it,
 // and scaler.ts gives the machines back.
 
 import { HiveError } from "../error.ts";

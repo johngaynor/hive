@@ -18,7 +18,7 @@ import { expandedText, factoriesText, fetchImports, show } from "./cli/factories
 import { mcpAllow, mcpForget, mcpText } from "./cli/mcp.ts";
 import { cardCheckout, checkout, complain, fail, say, tellWatch } from "./cli/out.ts";
 import { addDispatcher, addNotifier, addWatches, addWorker, dispatcher, dispatcherCancel, dispatcherPurge, machinePrice, machinePrices, machineSwitch, machineTier, paired, removeKind, removeWatches, runNotifier, runNotifierChat, switchThreads, unpaired, worker } from "./cli/install.ts";
-import { rent, rentDown, rentIdle, rentLevel, rentProfile, rentProfileMake, rentSpike, rentUp, rentUsage } from "./cli/rent.ts";
+import { rent, rentDown, rentIdle, rentLevel, rentProfile, rentProfileMake, rentSet, rentSpike, rentUp, rentUsage } from "./cli/rent.ts";
 import { spaceFactory, spaceNew, spaceRemove, spaceRename, spaceRepo, spaceSetDesign } from "./cli/space.ts";
 import { compute, runTests, testChanged } from "./cli/tests.ts";
 import { USAGE } from "./cli/usage.ts";
@@ -34,7 +34,7 @@ process.on("uncaughtException", crash); // Such as one thrown in a callback, whi
 
 const [command, ...args] = process.argv.slice(2);
 try {
-  if (command !== "space" && !(command === "rent" && (args[0] === "profile" || args[0] === "spike" || args[0] === "idle")) && args.some((arg) => arg.trim() === "")) fail(USAGE, 2); // hive space, hive rent profile and hive rent idle say themselves what is wrong with an empty name or time, and hive rent spike ends with 1 for any argument.
+  if (command !== "space" && !(command === "rent" && (args[0] === "profile" || args[0] === "spike" || args[0] === "idle" || args[0] === "set")) && args.some((arg) => arg.trim() === "")) fail(USAGE, 2); // hive space, hive rent profile, hive rent idle and hive rent set say themselves what is wrong with an empty name, time or other word, and hive rent spike ends with 1 for any argument.
   else if (command === "show" && args.length === 1) say(show(readFactory(expanded(args[0]!))));
   else if (command === "show" && args.length === 2 && args[1] === "--mermaid") say(mermaid(graphOf(readFactory(expanded(args[0]!)))));
   else if (command === "expand" && args.length === 1) say(expandedText(args[0]!));
@@ -78,6 +78,7 @@ try {
   else if (command === "rent" && args[0] === "down" && args.length === 2) await rentDown(args[1]!);
   else if (command === "rent" && args[0] === "level" && args.length <= 2 && args[1] !== "--for") await rentLevel(args[1]);
   else if (command === "rent" && args[0] === "level" && args.length === 4 && args[2] === "--for") await rentLevel(args[1], args[3]);
+  else if (command === "rent" && args[0] === "set" && args.length === 4) await rentSet(args[1]!, args[2]!, args[3]!);
   else if (command === "rent" && args[0] === "idle" && args.length <= 2) await rentIdle(args[1]);
   else if (command === "rent" && args[0] === "spike") await (args.length === 1 ? rentSpike() : fail(USAGE));
   else if (command === "rent" && args[0] === "profile" && (args.includes("--make") || args.includes("--yes"))) await (["--make", "--make --yes"].includes(args.slice(1).sort().join(" ")) ? rentProfileMake(args.includes("--yes")) : fail(USAGE, 2)); // Before the next one, which would take either for a profile's name.
