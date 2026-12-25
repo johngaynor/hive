@@ -23,8 +23,8 @@
 // lists its machine no more when that was a rented one.
 //
 // It also notes what it did, for the Services tile of hive-v3 in Herdr: what
-// became of each run and of each worker, and which machines it rented and gave
-// back by itself. It decides nothing by that.
+// became of each run and of each worker, how many machines it rented by
+// itself and which it gave back. It decides nothing by that.
 
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
@@ -1018,7 +1018,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       const name = rentedNameOf(worker);
       return isGone && name !== null && !there.includes(name) ? [worker] : [];
     }));
-  /** Keeps a line of the scaler, and notes for Herdr which machines were rented or given back, also when the line can't be kept. */
+  /** Keeps a line of the scaler, and notes for Herdr how many machines were rented or which one was given back, also when the line can't be kept. */
   const keepScaled = (line: Rented | Refused | GaveBack, noted?: Noted) => {
     scalerLog.keep(line);
     if (noted === undefined) return;
