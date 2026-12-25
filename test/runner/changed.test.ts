@@ -11,7 +11,7 @@ import { CARRY_ON } from "../../src/card/detach.ts";
 import { pickedFor, readChanged } from "../../src/runner/changed.ts";
 import type { Listed } from "../../src/runner/changed.ts";
 import { RUNS_HERE, hiveTest } from "../dispatching.ts";
-import { clonedRepo } from "../fake-claude.ts";
+import { clonedRepo, setEnv } from "../fake-claude.ts";
 
 /** A test recipe that takes areas, and says which it was given. */
 const ECHOES = "test *areas:\n    @echo {{areas}}\n";
@@ -54,6 +54,7 @@ const BASE: Record<string, string> = {
   "test/card/reads.test.ts": 'const doc = "docs/a.md";\n',
   "README.md": "one\n",
   "test/card/names.test.ts": 'const readme = "README.md";\n',
+  "test/card/lists.test.ts": 'const list = path.join("test", "changed.yaml");\n',
   "package.json": "{}\n",
 };
 
@@ -77,6 +78,9 @@ function commit(checkout: string): void {
   git(checkout, "add", "--all");
   git(checkout, ...SETTINGS, "commit", "--quiet", "--message=A change");
 }
+
+/** Changes only test/changed.yaml, by an empty line at its end, so that it says what it did. */
+const listChanged = (checkout: string) => write(checkout, "test/changed.yaml", `${BASE["test/changed.yaml"]}\n`);
 
 /** Has origin's default branch hold BASE, as the checkout does. */
 function based(t: TestContext): string {
@@ -128,9 +132,12 @@ const PICKED: [what: string, change: (checkout: string) => void, areas: string, 
     "cli/runs, for test/cli/runs.test.ts, which starts hive run through src/cli.ts",
   )],
   ["src/cli.ts beside package.json", (c) => (write(c, "src/cli.ts"), write(c, "package.json")), "", all("package.json can't be placed by its path.")],
-  ["a helper in test/", (c) => write(c, "test/fake.ts"), "", all("test/fake.ts can't be placed by its path.")],
+  ["a helper in test/ that no file imports", (c) => write(c, "test/fake.ts"), "", all("no changed file is in a test area.")],
+  ["a new .js helper in test/ that no file imports, beside a source file", (c) => (write(c, "test/made.js"), write(c, "src/watch/watch-main.ts")), "watch", runs("watch, for src/watch/watch-main.ts")],
   ["a file of the test factory", (c) => write(c, "test/fixture/factory/factory.yaml"), "", all("test/fixture/factory/factory.yaml can't be placed by its path.")],
-  ["a helper in test/ that imports, and is imported", (c) => write(c, "test/helper.ts", 'import "../src/watch/b.ts";\n// Two\n'), "", all("test/helper.ts can't be placed by its path.")],
+  ["a helper in test/ that imports, and is imported", (c) => write(c, "test/helper.ts", 'import "../src/watch/b.ts";\n// Two\n'), "card/step", runs("card/step, for test/card/step.test.ts, whose imports reach test/helper.ts")],
+  ["a deleted helper in test/ that a test file still imports, beside a source file", (c) => (rmSync(path.join(c, "test/helper.ts")), write(c, "src/watch/watch-main.ts")), "watch", runs("watch, for src/watch/watch-main.ts")],
+  ["a .test.js file", (c) => write(c, "test/card/step.test.js"), "", all("test/card/step.test.js can't be placed by its path.")],
   ["the justfile and a file at the root of src/", (c) => (write(c, "justfile", `${ECHOES}\n`), write(c, "src/code.ts")), "", all("justfile and src/code.ts can't be placed by their paths.")],
   ["a source file whose folder has no tests", (c) => write(c, "src/agent/guard.ts"), "", all("src/agent/guard.ts can't be placed by its path.")],
   ["a doc that a test file names by its path", (c) => write(c, "docs/a.md"), "card/reads docs", runs("card/reads, for test/card/reads.test.ts, which names docs/a.md", "docs, for docs/a.md")],
@@ -142,6 +149,9 @@ const PICKED: [what: string, change: (checkout: string) => void, areas: string, 
   ["the list of the tests' times", (c) => write(c, "test/times.txt"), "shards", runs("shards, for test/times.txt")],
   ["the list of the tests' times beside a new test file", (c) => (write(c, "test/times.txt"), write(c, "test/runner/new.test.ts")), "runner/new shards", runs("runner/new, for test/runner/new.test.ts", "shards, for test/times.txt")],
   ["the list of the tests' times in a repo with no test/shards.test.ts", (c) => (git(c, "rm", "--quiet", "test/shards.test.ts"), commit(c), write(c, "test/times.txt")), "", all("test/times.txt can't be placed by its path.")],
+  ["test/changed.yaml, which a test file names without its folder", listChanged, "card/lists", runs("card/lists, for test/card/lists.test.ts, which names test/changed.yaml")],
+  ["test/changed.yaml when no test file names it", (c) => (git(c, "rm", "--quiet", "test/card/lists.test.ts"), commit(c), listChanged(c)), "", all("no changed file is in a test area.")],
+  ["test/changed.yaml when no test file names it, beside a source file", (c) => (git(c, "rm", "--quiet", "test/card/lists.test.ts"), commit(c), listChanged(c), write(c, "src/watch/watch-main.ts")), "watch", runs("watch, for src/watch/watch-main.ts")],
   ["a file under factories/", (c) => write(c, "factories/default/build.md"), "", all("factories/default/build.md can't be placed by its path.")],
   ["a test file whose area isn't a plain name", (c) => write(c, "test/card/a b.test.ts"), "", all("test/card/a b.test.ts can't be placed by its path.")],
   ["a file in the all: list", (c) => (write(c, "src/git/worktree.ts"), write(c, "src/watch/watch-main.ts")), "", all("test/changed.yaml says that src/git/worktree.ts needs them all.")],
@@ -201,6 +211,9 @@ const HIVES_OWN: [file: string, areas: string[]][] = [
   ["src/bench/run.ts", ["bench", "cli"]],
   ["src/bench/show.ts", ["bench", "cli"]],
   ["README.md", ["docs", "repo/commands", "watch/watch-main"]],
+  ["test/fake-telegram.ts", ["card/trial", "herdr/settings", "install", "notify/notifier", "notify/notifier-acts", "notify/notifier-brief", "notify/notifier-chats", "notify/notifier-events", "notify/notifier-merges"]],
+  ["test/notify/notifier-shared.ts", ["card/trial", "notify/notifier-acts", "notify/notifier-brief", "notify/notifier-chats", "notify/notifier-events", "notify/notifier-merges"]],
+  ["test/changed.yaml", ["git/git-hardened", "repo/commands", "runner/changed"]],
 ];
 
 /** Whether an area runs among those picked, by its own name or by a folder area that holds it, as herdr holds herdr/chats. */
@@ -218,8 +231,23 @@ for (const [file, areas] of HIVES_OWN) {
   });
 }
 
-/** Each row is a file of hive's own that nearly all of hive uses, though its path would place it in one area. */
-const HIVES_ALL = ["src/git/git.ts", "src/git/place.ts", "src/git/worktree.ts"];
+/**
+ * Each row is a file of hive's own that needs all the tests, by the all: list of its test/changed.yaml: one in src/ that
+ * nearly all of hive uses, though its path would place it in one area, or one in test/ that runs the tests, that each
+ * test file's process loads, or that is in the test factory.
+ */
+const HIVES_ALL = [
+  "src/git/git.ts",
+  "src/git/place.ts",
+  "src/git/worktree.ts",
+  "test/count.ts",
+  "test/ends.ts",
+  "test/fixture/factory/factory.yaml",
+  "test/report.ts",
+  "test/run.sh",
+  "test/run.ts",
+  "test/shards.ts",
+];
 
 for (const file of HIVES_ALL) {
   test(`a change to hive's own ${file} runs all the tests, as its test/changed.yaml says`, () => {
@@ -227,6 +255,11 @@ for (const file of HIVES_ALL) {
     assert.deepEqual(picked, { areas: [], says: all(`test/changed.yaml says that ${file} needs them all.`) });
   });
 }
+
+test("a change to hive's own test/real-claude.ts, which no file imports, runs all the tests, since it brings no area", () => {
+  const picked = pickedFor(HIVE, [{ file: "test/real-claude.ts", deleted: false }], hivesList());
+  assert.deepEqual(picked, { areas: [], says: all("no changed file is in a test area.") });
+});
 
 for (const deleted of [false, true]) {
   test(`hive test --changed picks shards and no other area for hive's own test/times.txt, ${deleted ? "deleted" : "changed"}`, () => {
@@ -265,6 +298,69 @@ test("each of hive's own test files that starts the CLI names commands that test
   const { says } = pickedFor(HIVE, [{ file: "src/cli.ts", deleted: false }], hivesList());
   assert.deepEqual(says.split("\n").filter((line) => line.includes("counts as starting every command")), []);
 });
+
+test("hive test --changed tells an agent the first areas of hive's own test/fake-claude.ts, which most tests import, and how many more it runs", () => {
+  const change = [{ file: "test/fake-claude.ts", deleted: false }];
+  const byHand = pickedFor(HIVE, change, hivesList());
+  const { areas, says } = pickedFor(HIVE, change, hivesList(), { forAgent: true });
+  assert.deepEqual(areas, byHand.areas, "the same areas run");
+  const lines = byHand.says.split("\n");
+  assert.ok(byHand.says.length > 10_000 && lines.length === areas.length + 1, byHand.says);
+  const told = says.split("\n");
+  const more = told.pop();
+  assert.ok(says.length <= 1000 && told.length > 5, says);
+  assert.deepEqual([told, more], [lines.slice(0, told.length), `And ${lines.length - told.length} more areas.`]);
+});
+
+/** Test files whose areas have so long a name that a line of what hive says of one is 231 characters, and four are what an agent is told at most. */
+const longNamed = (count: number) => Array.from({ length: count }, (_, n) => `made/${n}${"x".repeat(99)}`);
+const testOf = (area: string) => `test/${area}.test.ts`;
+const lineOf = (area: string) => `${area}, for ${testOf(area)}`;
+const MANY_WATCH = Array.from({ length: 60 }, (_, n) => `src/watch/made-${n}.ts`);
+const MANY_UNPLACED = Array.from({ length: 60 }, (_, n) => `factories/made-${n}.md`);
+const UNPLACED_SAYS = all(`${MANY_UNPLACED.slice(0, -1).join(", ")} and ${MANY_UNPLACED.at(-1)} can't be placed by their paths.`);
+
+/** Each row is the changed files, and what an agent is told of them, which is 1,000 characters at most. */
+const TOLD: [what: string, files: string[], says: string][] = [
+  ["all of a list that is short enough", longNamed(4).map(testOf), runs(...longNamed(4).map(lineOf))],
+  ["that one more area runs than the list has room for", longNamed(5).map(testOf), `${runs(...longNamed(4).map(lineOf))}\nAnd 1 more area.`],
+  ["the start of what brought an area that many files did", MANY_WATCH, runs(`${`watch, for ${MANY_WATCH.join(", ")}`.slice(0, 297)}…`)],
+  ["the start and the end of why all the tests run, when many files can't be placed", MANY_UNPLACED, `${UNPLACED_SAYS.slice(0, 747)} … ${UNPLACED_SAYS.slice(-250)}`],
+];
+
+for (const [what, files, says] of TOLD) {
+  test(`hive test --changed tells an agent ${what}`, () => {
+    const picked = pickedFor(HIVE, files.map((file) => ({ file, deleted: false })), hivesList(), { forAgent: true });
+    assert.deepEqual([picked.says, says.length <= 1000], [says, true]);
+  });
+}
+
+/** Tests that print more than an agent is given of a run that failed, one of which fails. */
+const FAILS = `test *areas:
+    @printf 'failed one\\n  a.test.ts:1\\n  no\\n' >> "$HIVE_TESTS_REPORT"
+    @for n in $(seq 500); do echo "line $n of what the tests print"; done
+    @exit 1
+`;
+
+for (const forAgent of [true, false]) {
+  test(`when a run of many areas failed, hive test --changed prints ${forAgent ? "10,000 characters at most for an agent" : "all of it by hand"}, with the test that failed last`, (t) => {
+    const checkout = based(t);
+    write(checkout, "justfile", FAILS);
+    for (let n = 0; n < 200; n++) write(checkout, `test/many/m-${n}.test.ts`, 'import "../helper.ts";\n');
+    commit(checkout);
+    git(checkout, "push", "--quiet", "origin", "HEAD:main");
+    write(checkout, "test/helper.ts", 'import "../src/watch/b.ts";\n// Two\n');
+    setEnv(t, "HIVE_FOR_AGENT", forAgent ? "yes" : undefined);
+    const { status, stdout, stderr } = hiveTest(checkout, "--changed");
+    assert.equal(status, 1, stderr);
+    assert.ok(stdout.endsWith("\nThe tests that failed:\n  one\n    a.test.ts:1\n    no\n"), stdout);
+    assert.ok(stderr.startsWith(runs("card/step, for test/card/step.test.ts, whose imports reach test/helper.ts", "many/m-0, for test/many/m-0.test.ts, whose imports reach test/helper.ts")), stderr);
+    const listed = stderr.split("\n").filter((line) => line.startsWith("  ")).length;
+    const said = stdout.length + stderr.length;
+    if (forAgent) assert.ok(said <= 10_000 && stderr.endsWith(`\nAnd ${201 - listed} more areas.\n${RUNS_HERE}`), `${said} characters: ${stderr}`);
+    else assert.ok(said > 10_000 && listed === 201, `${said} characters: ${stderr}`);
+  });
+}
 
 test("hive test --changed runs all of a routine's tests, and says why", (t) => {
   const checkout = based(t);

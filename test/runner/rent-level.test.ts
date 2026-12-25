@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { USAGE } from "../../src/cli/usage.ts";
+import { LEVELS } from "../../src/runner/figures.ts";
 import { levelNow, setLevel } from "../../src/runner/level.ts";
 import { momentOf } from "../../src/runner/prices.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
@@ -182,8 +183,8 @@ for (const [what, level, idle, used, isGivenBack, set] of IDLES) {
 /** That a busy machine could take the run. */
 const BUSY = { hasBusy: true };
 
-/** Each row is the runs that wait, for how many seconds each has, how the worker of the one machine that is rented stands, or null when none is, the level, and how many machines are rented. None is given back. */
-const WAITS: [what: string, runs: RunFact[], seconds: number, worker: WorkerFact | null, level: "low" | "moderate" | "aggressive", rent: number][] = [
+/** Each row is the runs that wait, for how many seconds each has, how the worker of the one machine that is rented stands, or null when none is, the level, and how many machines are rented. None is given back. The row ends with for how many minutes a run waits at the level, when that is set. */
+const WAITS: [what: string, runs: RunFact[], seconds: number, worker: WorkerFact | null, level: "low" | "moderate" | "aggressive", rent: number, set?: number][] = [
   ["rents none for a run that has waited 9 minutes 59 seconds and that a busy machine could take", [run(BUSY)], 599, null, "low", 0],
   ["rents for a run that has waited 10 minutes and that a busy machine could take", [run(BUSY)], 600, null, "low", 1],
   ["rents none for 5 runs that have just begun to wait and that a busy machine could take", ["a", "b", "c", "d", "e"].map((of) => run({ of, ...BUSY })), 0, null, "low", 0],
@@ -199,13 +200,21 @@ const WAITS: [what: string, runs: RunFact[], seconds: number, worker: WorkerFact
   ["rents none for a run in 2 shards that has just begun to wait while a busy machine could take one of them", [run(BUSY), run()], 0, null, "low", 0],
   ["keeps a machine that is free for a minute, and rents no other, for a run that has just begun to wait and that it could take", [run(BUSY)], 0, worker("free", 1), "low", 0],
   ["rents at once for a run that a busy machine could take, beside a free one that is the spare", [run({ ...NOT_THERE, ...BUSY })], 0, worker("free", 1), "aggressive", 1],
+  ...(["low", "moderate"] as const).flatMap((level): typeof WAITS => [
+    ["rents none for a run that has waited 2 minutes 59 seconds and that a busy machine could take", [run(BUSY)], 179, null, level, 0, 3],
+    ["rents for a run that has waited 3 minutes and that a busy machine could take", [run(BUSY)], 180, null, level, 1, 3],
+  ]),
+  ["rents at once for a run that a busy machine could take", [run(BUSY)], 0, null, "low", 1, 0],
+  ["rents only the spare for a run that has waited 2 minutes 59 seconds and that a busy machine could take", [run(BUSY)], 179, null, "aggressive", 1, 3],
+  ["rents for a run that has waited 3 minutes and that a busy machine could take, and a spare", [run(BUSY)], 180, null, "aggressive", 2, 3],
 ];
 
-for (const [what, runs, seconds, stands, level, rent] of WAITS) {
-  test(`the level ${level} ${what}`, async () => {
+for (const [what, runs, seconds, stands, level, rent, set] of WAITS) {
+  test(`the level ${level} ${what}${set === undefined ? "" : `, with ${count(set, "minute")} set`}`, async () => {
     const facts = { runs, workers: stands === null ? [] : [stands], getsNone: () => false };
     const waitsSince = new Map(runs.map(({ of }) => [of, NOW - seconds * 1000]));
-    assert.deepEqual(decided(level, facts, stands === null ? [] : [machine(60)], NOW, 0, new Map(), waitsSince), { rent, idle: [], silent: [] });
+    const figures = set === undefined ? undefined : { ...LEVELS, [level]: { ...LEVELS[level], wait: set * MINUTE } };
+    assert.deepEqual(decided(level, facts, stands === null ? [] : [machine(60)], NOW, 0, new Map(), waitsSince, undefined, figures), { rent, idle: [], silent: [] });
   });
 }
 
@@ -254,10 +263,11 @@ const TWO: AwsAnswer = { prints: { Reservations: [{ Instances: names(2).map((nam
 /** An answer of aws with none. */
 const NONE: AwsAnswer = { prints: { Reservations: [] } };
 
-/** What stands in for the rest: the file with the level, or null for none, or "a folder" in its place, the file with the idle time in the same way, what the dispatcher says of how it rents, or 500 for an error, or nothing when none runs, whether a machine has a price, or "a folder" in place of the file with the prices, and what aws answers. */
+/** What stands in for the rest: the file with the level, or null for none, or "a folder" in its place, the files with the idle time and with the figures that are set in the same way, what the dispatcher says of how it rents, or 500 for an error, or nothing when none runs, whether a machine has a price, or "a folder" in place of the file with the prices, and what aws answers. */
 interface Around {
   file?: string | null;
   idle?: string | null;
+  figures?: string | null;
   dispatcher?: object | 500;
   hasPrice?: boolean | "a folder";
   aws?: AwsAnswer;
@@ -289,6 +299,10 @@ const NO_LEVEL = "~/.hive/dispatcher/rent-level has no level that hive knows. Th
 const untold = (said: string, why: string) => said.replace("after 1 minute with", "after the idle time with") + why;
 const NO_IDLE = "~/.hive/dispatcher/rent-idle has no idle time that hive knows. Set one with hive rent idle <time>, as in hive rent idle 1m.\n";
 const IDLE_UNREAD = "The idle time can't be read from ~/.hive/dispatcher/rent-idle: EISDIR: illegal operation on a directory, read\n";
+/** A file of the figures that can't be used, and what hive says of a level then, up to which one it is and until when. */
+const BAD_FIGURES = '{"low":{"wait":61}}\n';
+const NO_FIGURES = ". What it does can't be told.\n~/.hive/dispatcher/rent-figures.json can't be used, since it has 61 as wait at low, which takes a whole number of minutes from 0 to 60. Put it right, or remove it for hive's own figures.\n";
+const FIGURES_UNREAD = ". What it does can't be told.\nThe figures of the rent levels can't be read from ~/.hive/dispatcher/rent-figures.json: EISDIR: illegal operation on a directory, read\n";
 /** A dispatcher that has no machine rented. */
 const NONE_RENTED = { renting: { rented: 0, why: null } };
 
@@ -332,9 +346,19 @@ const SAYS: [what: string, around: Around, given: string | string[] | null, ends
   ["says why the idle time can't be told when its file can't be read", { file: "aggressive\n", idle: "a folder", dispatcher: NONE_RENTED }, null, { status: 0, stdout: `${untold(AGGRESSIVE, IDLE_UNREAD)}No machine is rented.\n`, stderr: "" }, "aggressive\n", 0],
   ["sets low while the idle time can't be told, and says why", { idle: "soon\n" }, "low", { status: 0, stdout: untold(LOW, NO_IDLE) + NO_DISPATCHER, stderr: "" }, "low\n", 0],
   ["sets off while the idle time can't be told, and says nothing of it", { file: "low\n", idle: "soon\n" }, "off", { status: 0, stdout: OFF + NO_DISPATCHER, stderr: "" }, "off\n", 0],
+  ...([
+    ["low", 1, LOW.replace("10 minutes", "1 minute")],
+    ["low", 0, LOW.replace("has waited 10 minutes", "waits").replace(" A run that no busy machine could take doesn't wait.", "")],
+    ["moderate", 3, MODERATE.replace("5 minutes", "3 minutes")],
+    ["aggressive", 3, AGGRESSIVE.replace("run that waits", "run that has waited 3 minutes").replace("\n", " A run that no busy machine could take doesn't wait.\n")],
+  ] as const).map(([level, wait, says]): (typeof SAYS)[number] => [`says that a run waits ${count(wait, "minute")} at ${level} when that is set, whatever is set at another level`, { file: `${level}\n`, figures: JSON.stringify({ [level === "low" ? "moderate" : "low"]: { wait: 9 }, [level]: { wait } }), dispatcher: NONE_RENTED }, null, { status: 0, stdout: `${says}No machine is rented.\n`, stderr: "" }, `${level}\n`, 0]),
+  ["says why what a level for a while does can't be told when the file of the figures has one that isn't allowed", { file: `low ${AT_1602}\noff\n`, figures: BAD_FIGURES, dispatcher: NONE_RENTED }, null, { status: 0, stdout: `The level is low until 22 Dec 16:02, and then off${NO_FIGURES}No machine is rented.\n`, stderr: "" }, `low ${AT_1602}\noff\n`, 0],
+  ["says why what max does can't be told when the file of the figures can't be read", { file: `max ${AT_1602}\nlow\n`, figures: "a folder", dispatcher: NONE_RENTED }, null, { status: 0, stdout: `The level is max until 22 Dec 16:02, and then low${FIGURES_UNREAD}No machine is rented.\n`, stderr: "" }, `max ${AT_1602}\nlow\n`, 0],
+  ["sets low while what it does can't be told, and says why", { figures: BAD_FIGURES }, "low", { status: 0, stdout: `The level is low${NO_FIGURES}${NO_DISPATCHER}`, stderr: "" }, "low\n", 0],
+  ["sets off while the figures can't be told, and says nothing of them", { file: "low\n", figures: BAD_FIGURES }, "off", { status: 0, stdout: OFF + NO_DISPATCHER, stderr: "" }, "off\n", 0],
 ];
 
-for (const [what, { file = null, idle = null, dispatcher, hasPrice = false, aws = "never" }, given, ends, after, calls] of SAYS) {
+for (const [what, { file = null, idle = null, figures = null, dispatcher, hasPrice = false, aws = "never" }, given, ends, after, calls] of SAYS) {
   test(`hive rent level ${what}`, async (t) => {
     if (dispatcher === undefined) ownHome(t, "exit 0");
     else await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify({ workers: [], waiting: [], ...(dispatcher === 500 ? {} : dispatcher) })));
@@ -344,6 +368,8 @@ for (const [what, { file = null, idle = null, dispatcher, hasPrice = false, aws 
     else if (file !== null) writeFileSync(at, file);
     if (idle === "a folder") mkdirSync(dispatcherFile("rent-idle"));
     else if (idle !== null) writeFileSync(dispatcherFile("rent-idle"), idle);
+    if (figures === "a folder") mkdirSync(dispatcherFile("rent-figures.json"));
+    else if (figures !== null) writeFileSync(dispatcherFile("rent-figures.json"), figures);
     if (hasPrice === "a folder") mkdirSync(dispatcherFile("prices"));
     else if (hasPrice) writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-2\n");
     const called = fakeAws(t, aws);
