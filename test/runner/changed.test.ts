@@ -128,9 +128,12 @@ const PICKED: [what: string, change: (checkout: string) => void, areas: string, 
     "cli/runs, for test/cli/runs.test.ts, which starts hive run through src/cli.ts",
   )],
   ["src/cli.ts beside package.json", (c) => (write(c, "src/cli.ts"), write(c, "package.json")), "", all("package.json can't be placed by its path.")],
-  ["a helper in test/", (c) => write(c, "test/fake.ts"), "", all("test/fake.ts can't be placed by its path.")],
+  ["a helper in test/ that no file imports", (c) => write(c, "test/fake.ts"), "", all("no changed file is in a test area.")],
+  ["a new .js helper in test/ that no file imports, beside a source file", (c) => (write(c, "test/made.js"), write(c, "src/watch/watch-main.ts")), "watch", runs("watch, for src/watch/watch-main.ts")],
   ["a file of the test factory", (c) => write(c, "test/fixture/factory/factory.yaml"), "", all("test/fixture/factory/factory.yaml can't be placed by its path.")],
-  ["a helper in test/ that imports, and is imported", (c) => write(c, "test/helper.ts", 'import "../src/watch/b.ts";\n// Two\n'), "", all("test/helper.ts can't be placed by its path.")],
+  ["a helper in test/ that imports, and is imported", (c) => write(c, "test/helper.ts", 'import "../src/watch/b.ts";\n// Two\n'), "card/step", runs("card/step, for test/card/step.test.ts, whose imports reach test/helper.ts")],
+  ["a deleted helper in test/ that a test file still imports, beside a source file", (c) => (rmSync(path.join(c, "test/helper.ts")), write(c, "src/watch/watch-main.ts")), "watch", runs("watch, for src/watch/watch-main.ts")],
+  ["a .test.js file", (c) => write(c, "test/card/step.test.js"), "", all("test/card/step.test.js can't be placed by its path.")],
   ["the justfile and a file at the root of src/", (c) => (write(c, "justfile", `${ECHOES}\n`), write(c, "src/code.ts")), "", all("justfile and src/code.ts can't be placed by their paths.")],
   ["a source file whose folder has no tests", (c) => write(c, "src/agent/guard.ts"), "", all("src/agent/guard.ts can't be placed by its path.")],
   ["a doc that a test file names by its path", (c) => write(c, "docs/a.md"), "card/reads docs", runs("card/reads, for test/card/reads.test.ts, which names docs/a.md", "docs, for docs/a.md")],
@@ -201,6 +204,8 @@ const HIVES_OWN: [file: string, areas: string[]][] = [
   ["src/bench/run.ts", ["bench", "cli"]],
   ["src/bench/show.ts", ["bench", "cli"]],
   ["README.md", ["docs", "repo/commands", "watch/watch-main"]],
+  ["test/fake-telegram.ts", ["card/trial", "herdr/settings", "install", "notify/notifier", "notify/notifier-acts", "notify/notifier-brief", "notify/notifier-chats", "notify/notifier-events", "notify/notifier-merges"]],
+  ["test/notify/notifier-shared.ts", ["card/trial", "notify/notifier-acts", "notify/notifier-brief", "notify/notifier-chats", "notify/notifier-events", "notify/notifier-merges"]],
 ];
 
 /** Whether an area runs among those picked, by its own name or by a folder area that holds it, as herdr holds herdr/chats. */
@@ -218,8 +223,23 @@ for (const [file, areas] of HIVES_OWN) {
   });
 }
 
-/** Each row is a file of hive's own that nearly all of hive uses, though its path would place it in one area. */
-const HIVES_ALL = ["src/git/git.ts", "src/git/place.ts", "src/git/worktree.ts"];
+/**
+ * Each row is a file of hive's own that needs all the tests, though its path or its imports would say otherwise: one in
+ * src/ that nearly all of hive uses, or one in test/ that runs the tests, that each test file's process loads, or that
+ * is in the test factory.
+ */
+const HIVES_ALL = [
+  "src/git/git.ts",
+  "src/git/place.ts",
+  "src/git/worktree.ts",
+  "test/count.ts",
+  "test/ends.ts",
+  "test/fixture/factory/factory.yaml",
+  "test/report.ts",
+  "test/run.sh",
+  "test/run.ts",
+  "test/shards.ts",
+];
 
 for (const file of HIVES_ALL) {
   test(`a change to hive's own ${file} runs all the tests, as its test/changed.yaml says`, () => {
@@ -227,6 +247,11 @@ for (const file of HIVES_ALL) {
     assert.deepEqual(picked, { areas: [], says: all(`test/changed.yaml says that ${file} needs them all.`) });
   });
 }
+
+test("a change to hive's own test/real-claude.ts, which no file imports, runs all the tests, since it brings no area", () => {
+  const picked = pickedFor(HIVE, [{ file: "test/real-claude.ts", deleted: false }], hivesList());
+  assert.deepEqual(picked, { areas: [], says: all("no changed file is in a test area.") });
+});
 
 for (const deleted of [false, true]) {
   test(`hive test --changed picks shards and no other area for hive's own test/times.txt, ${deleted ? "deleted" : "changed"}`, () => {

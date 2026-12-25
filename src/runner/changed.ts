@@ -9,7 +9,10 @@
 // src/cli.ts. README.md, or a doc in docs/, runs the area docs, which checks
 // their links, and each test file that names it by its path. Once it is
 // deleted, it runs only docs. test/times.txt, the list of how long each test
-// file takes, runs the area shards, which checks it.
+// file takes, runs the area shards, which checks it. A helper in test/, which
+// is a .ts or .js file there that isn't a test file, has no area of its own: it
+// runs the test files whose imports reach it. One that no file imports, or that
+// is deleted, adds none.
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -125,8 +128,8 @@ export function pickedFor(checkout: string, changes: Change[], listed: Listed, {
   const changed = new Set(changes.map(({ file }) => file));
   let walk: Walk | undefined;
   const walked = () => (walk ??= importersIn(checkout));
-  // The tests of what uses a changed source file run too, placed by the same rules, and a file
-  // that its path doesn't place, such as a helper in test/, is followed through to what uses it.
+  // The tests of what uses a changed source file, or a changed helper in test/, run too, placed by the same
+  // rules. A file that they give no area, such as another helper, is followed through to what uses it.
   const sources = changes.filter(({ file, deleted }) => !deleted && !isTest(file));
   if (sources.length > 0) {
     const { importers } = walked();
@@ -286,6 +289,11 @@ function isTest(file: string): boolean {
   return file.startsWith("test/") && file.endsWith(".test.ts");
 }
 
+/** Whether a file is a helper of the tests: a .ts or .js file under test/ that isn't a test file, by either ending. */
+function isHelper(file: string): boolean {
+  return file.startsWith("test/") && /\.[tj]s$/.test(file) && !/\.test\.[tj]s$/.test(file);
+}
+
 /** The files changed since HEAD left origin's default branch, committed or not, and the files that git doesn't follow yet but doesn't ignore. */
 function changesIn(checkout: string): Change[] {
   const base = git(checkout, "merge-base", "HEAD", latestOf(checkout).commit);
@@ -296,7 +304,7 @@ function changesIn(checkout: string): Change[] {
   return [...changes, ...untracked.map((file) => ({ file, deleted: false }))];
 }
 
-/** The area that runs the tests of a change, null when it needs none, or undefined when it can't be placed. */
+/** The area that runs the tests of a change, null when it has none of its own, as a helper in test/, a file under src/cli/ and a deleted test file have none, or undefined when it can't be placed. */
 function placed(checkout: string, { file, deleted }: Change): string | null | undefined {
   const parts = file.split("/");
   if (parts[0] === "test" && parts.length > 1 && file.endsWith(".test.ts")) {
@@ -304,6 +312,7 @@ function placed(checkout: string, { file, deleted }: Change): string | null | un
     const area = file.slice("test/".length, -".test.ts".length);
     return AREA.test(area) ? area : undefined;
   }
+  if (isHelper(file)) return null; // Its tests are those whose imports reach it, which pickedFor brings, and a deleted one has none.
   if (file.startsWith(CLI_FOLDER)) return null; // Its tests are those that start the commands it handles, which startersOf brings, and never test/cli/.
   if (parts[0] === "src" && parts.length > 2) return isFolder(path.join(checkout, "test", parts[1]!)) && AREA.test(parts[1]!) ? parts[1]! : undefined;
   if (parts[0] === "herdr" && parts.length > 1) return "herdr";
