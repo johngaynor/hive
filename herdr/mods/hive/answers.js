@@ -88,3 +88,17 @@ export function whyNotResumedYet(read, card, of) {
   if (read.problem) return `Couldn't see whether hive ${took}: ${read.problem}`;
   return whyNotResumed(read, card, of) === null ? `hive hasn't ${hasNot}. Its tab, hive: ${card.name}, says why.` : null;
 }
+
+/** Why it can't be told what became of the card in `folder`, by the `cards` and the `closed` that cards.ts gives, or null when it can. One whose worktree is there but can't be opened is in `closed`, and not among the cards. One whose run or factory hive can't read is Stuck, with nothing that gets it going. One that is through its steps, and whose worktree is on no branch, is so too, but that one was read. */
+export function whyUnread({ cards, closed }, folder) {
+  if (closed?.includes(folder)) return "hive can't open the card's worktree.";
+  const card = cards.find((one) => one.folder === folder);
+  if (card?.status !== "Stuck" || card.resume || card.answer) return null;
+  return card.steps.length > 0 && card.at >= card.steps.length ? null : card.text;
+}
+
+/** Whether what the panel `read` shows that hive has gone on with `card` since something was sent to it, by the key of its part `of`: asks, resume or answer. A read that failed shows nothing, since its cards are from before, and nor does one with no cards yet, or one that couldn't open the card's worktree or read its run. A card that isn't among those read counts as gone, so the caller has to know that it would be there. */
+export function hasGoneOn({ cards, closed, problem }, card, of) {
+  if (problem || cards === undefined || whyUnread({ cards, closed }, card.folder) !== null) return false;
+  return (of === "asks" ? whyNot({ cards }, card) : whyNotResumed({ cards }, card, of)) !== null;
+}

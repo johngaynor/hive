@@ -358,7 +358,7 @@ The sign-in, or the profile's user, needs these permissions, as a policy. The la
 | `low` | each waiting run | 10 minutes | 5 | the idle time |
 | `off` | nothing | | 0 | none: it is given back at once |
 
-The idle time is 1 minute until you [set another](#set-how-long-a-machine-has-no-run-before-it-is-given-back). How long a run waits can be [set too](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it), for each of `low`, `moderate` and `aggressive`.
+The idle time is 1 minute until you [set another](#set-how-long-a-machine-has-no-run-before-it-is-given-back). [How long a run waits](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it) can be set too, and [from how many waiting runs on none has to](#set-from-how-many-waiting-runs-on-none-has-to-wait), for each of `low`, `moderate` and `aggressive`.
 
 At every level, a machine stays while a run waits that it could take, as the rules further down say.
 
@@ -417,7 +417,7 @@ The dispatcher looks every 15 seconds which runs wait and which machines AWS lis
 
 - **The time is each run's own.** It counts from when the run last started to wait, by the rules above. A run in shards has one time, from when it started to wait as a whole. A run that a machine took and that then went back in its queue starts anew.
 - **Until then, the run still goes to any machine that asks for one,** your own or rented. When one takes it, nothing is rented for it.
-- **At `moderate`, 5 or more runs that wait at once don't have to wait that long,** however long each has waited, since more work is then coming. Runs for which a rented machine is free or on its way count towards the 5 too. With 4 or fewer, each goes by its own time again. `low` has no such rule.
+- **At `moderate`, 5 or more runs that wait at once don't have to wait that long,** however long each has waited, since more work is then coming. Runs for which a rented machine is free or on its way count towards the 5 too. With 4 or fewer, each goes by its own time again. `low` and `aggressive` have no such rule by default, and you can [set the number](#set-from-how-many-waiting-runs-on-none-has-to-wait) at all three.
 - **A run that no busy machine could take doesn't wait,** since it would gain nothing by it, so a machine is rented for it at the next look. A busy machine could take it when it is your own or rented, has a run, is switched on, isn't held and can run tests, and the run isn't one that couldn't be started there, or that [went back from there](tests.md#running-the-tests-on-other-machines) and is to go to another machine. A machine that has just ended a run still counts as busy until it asks for the next one, for a minute at most, since it looks at its tools first.
 - **The time only holds back renting.** In all else, a run that hasn't waited that long counts as waiting. So no machine that could take it is given back meanwhile, as said below.
 - **When the level changes or you set another time,** each run is judged by the new time and by how long it has waited already. So after a change from `low` to `aggressive` with its default, machines are rented for all the waiting runs at the next look, up to the cap.
@@ -461,21 +461,69 @@ hive rent set low wait 3m
 
 It says what the level does now, in the words of `hive rent level`, also while another level holds: `At low, the dispatcher rents a machine for each run that has waited 3 minutes, 5 at most, and gives each back after 1 minute with no run. A run that no busy machine could take doesn't wait.`
 
-- **`low`, `moderate` and `aggressive` each have a time of their own.** Any other level is refused with `hive rent set takes the levels low, moderate and aggressive, as in hive rent set low wait 3m.`, and any figure but `wait` with `hive rent set low takes the figure wait, as in hive rent set low wait 3m.`
+- **`low`, `moderate` and `aggressive` each have a time of their own.** Any other level is refused with `hive rent set takes the levels low, moderate and aggressive, as in hive rent set low wait 3m.`, and any figure but `wait` and [`burst`](#set-from-how-many-waiting-runs-on-none-has-to-wait) with `hive rent set low takes the figures wait and burst, as in hive rent set low wait 3m.`
 - **The time is a whole number of minutes from 0 to 60 with `m`.** Any other is refused with `hive rent set low wait takes a whole number of minutes from 0 to 60 with m, as in 3m.`, and the time stays as it was.
 - **With `0m`, no run has to wait,** so a machine is rented for each at the next look, as at `aggressive` by default.
-- **The other rules of the level stay.** Whatever the time, a run that no busy machine could take doesn't wait, and at `moderate`, neither do 5 or more runs that wait at once. The spare of `aggressive` doesn't go by the time either: it is rented at the next look once a run waits or a rented machine has one, and takes a run that waits.
+- **The other rules of the level stay.** Whatever the time, a run that no busy machine could take doesn't wait, and neither do as many runs that wait at once as [are set for the level](#set-from-how-many-waiting-runs-on-none-has-to-wait), which is 5 at `moderate` by default. The spare of `aggressive` doesn't go by the time either: it is rented at the next look once a run waits or a rented machine has one, and takes a run that waits.
 - **It counts from the dispatcher's next look,** also for a run that waits already, by how long it has waited in all. That is up to 15 seconds later, or once the look that goes on is over, which takes longer while it launches machines. With no dispatcher running, it counts once one runs, and `hive rent set` says so.
-- **It is kept in `~/.hive/dispatcher/rent-figures.json`,** which has only the times that you set, in minutes, such as `{"low":{"wait":3}}`. So it holds when the dispatcher starts again. To go back to the defaults of all three levels, remove the file.
+- **It is kept in `~/.hive/dispatcher/rent-figures.json`,** which has only what you set with `hive rent set`, with the times in minutes, such as `{"low":{"wait":3}}`. So it holds when the dispatcher starts again. To go back to a default, [reset the time](#see-the-figures-that-you-set-and-put-them-back), or remove the file for the defaults of all three levels.
 
-**When that file can't be read or has anything in it that isn't allowed,** such as 61 minutes or a level that takes no time:
+**When that file can't be read or has anything in it that isn't allowed,** such as 61 minutes or a level that has no figure that can be set:
 
-- **`hive rent set` and [`hive rent spike`](#rent-a-spike) are refused.** They name the file, say why and change nothing.
-- **A dispatcher that runs** says why once, and keeps the times that it had.
+- **`hive rent set`, also alone, [`hive rent reset`](#see-the-figures-that-you-set-and-put-them-back) and [`hive rent spike`](#rent-a-spike) are refused.** They name the file, say why, end with 1 and change nothing.
+- **A dispatcher that runs** says why once, and keeps the figures that it had.
 - **A dispatcher that has just started** says why once, and rents nothing until the file is right, at any level or for a spike. It still gives machines back by [the idle time](#set-how-long-a-machine-has-no-run-before-it-is-given-back).
-- **`hive rent level`** says `What it does can't be told.` after the level, and why, but not at `off`, which has no such time. You can still set another level.
+- **`hive rent level`** says `What it does can't be told.` after the level, and why, but not at `off`, which has no figure that can be set. You can still set another level.
 
 Put the file right or remove it, and the dispatcher goes by it from its next look.
+
+## Set from how many waiting runs on none has to wait
+
+`hive rent set low burst 4` has the dispatcher rent at once at `low` when 4 or more runs wait, however long each has waited, since more work is then coming:
+
+```sh
+hive rent set low burst 4
+```
+
+It says what the level does now, also while another level holds: `At low, the dispatcher rents a machine for each run that has waited 10 minutes, or at once when 4 or more runs wait, 5 at most, and gives each back after 1 minute with no run. A run that no busy machine could take doesn't wait.`
+
+- **`low`, `moderate` and `aggressive` each have a number of their own.** By default, it is 5 at `moderate`, and `never` at `low` and `aggressive`. Any other level is refused, as for `wait`.
+- **It is a whole number from 2 to 32, or `never`.** Any other value is refused with `hive rent set low burst takes a whole number from 2 to 32 or never, as in 4.`, and the number stays as it was.
+- **With fewer runs that wait, or with `never`,** each run waits for [the level's time](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it), but for one that no busy machine could take, which never has to wait.
+- **Where that time is `0m`,** as at `aggressive` by default, no run has to wait anyway. The number is saved then too, and counts once you set a longer time. Until then, what the level does, as setting the number and `hive rent level` say it, leaves it out, while [`hive rent set` alone](#see-the-figures-that-you-set-and-put-them-back) lists it.
+- **It rents no more than the level's most,** as ever.
+- **It counts from the dispatcher's next look,** also for runs that wait already.
+- **It is kept in `~/.hive/dispatcher/rent-figures.json` too,** such as `{"low":{"burst":4},"moderate":{"burst":"never"}}`. What is said above of that file holds for it as well.
+
+## See the figures that you set, and put them back
+
+`hive rent set` alone lists every figure that it can set, level by level, with hive's default beside each one that you set:
+
+```
+low          wait    3m      you set it, and the default is 10m
+low          burst   never
+moderate     wait    5m
+moderate     burst   5
+aggressive   wait    0m
+aggressive   burst   never
+```
+
+- **`max` and `off` aren't listed,** since they have no figure that can be set.
+- **A figure that you set to its default is marked too,** since it stays as it is when a later hive has another default.
+- **It asks no dispatcher,** so it says the same with none running.
+
+`hive rent reset` puts figures back to hive's defaults. The first of these does so for one figure of the level, and the second for all that you set there:
+
+```sh
+hive rent reset low wait
+hive rent reset low
+```
+
+Each takes what it puts back out of `~/.hive/dispatcher/rent-figures.json`, so the level goes by hive's default again, also when a later hive changes that. It says what the level does now, as [`hive rent set low wait 3m`](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it) does, and counts from the dispatcher's next look too.
+
+- **Every other figure stays as it was.** With none left that you set, the file stays, as `{}`.
+- **When you set none of what it is to put back,** it changes nothing, and still says what the level does.
+- **Any level but `low`, `moderate` and `aggressive` is refused** with `hive rent reset takes the levels low, moderate and aggressive, as in hive rent reset low wait.`, and any figure but `wait` and `burst` with `hive rent reset low takes the figures wait and burst, as in hive rent reset low wait.` Nothing is changed then.
 
 ## Set how long a machine has no run before it is given back
 
@@ -525,7 +573,7 @@ In [Herdr](your-cards-in-herdr.md#your-cards-in-herdr), the button **Spike** of 
 - At `max`: `The level is max, which holds 32 machines already.`
 - With a dispatcher of an older hive that rents nothing by itself: `The dispatcher is of an older hive, so it can't rent a spike, and nothing was rented. Stop it, then start it again.`
 - When the dispatcher can't answer, when the file with the level can't be read or has no level in it, or when the spike can't be saved. It then says why.
-- When the file with [the times that runs wait](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it) can't be read or has anything in it that isn't allowed, also at `off` and with no dispatcher running. It then names the file and says why.
+- When the file with [what you set with `hive rent set`](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it) can't be read or has anything in it that isn't allowed, also at `off` and with no dispatcher running. It then names the file and says why.
 - With any argument after `spike`, for which it prints the usage.
 
 **The dispatcher drops a spike that it can't take in time:**
@@ -534,7 +582,7 @@ In [Herdr](your-cards-in-herdr.md#your-cards-in-herdr), the button **Spike** of 
 - **When the level is `off` or `max` by then,** it says nothing.
 - **When AWS can't be reached,** the spike has [a line](#see-what-the-dispatcher-rented-and-gave-back-and-why) that says why. The dispatcher asks AWS for a spike at once, also while it would wait 5 minutes to ask again.
 
-A dispatcher that has just started and can't use the file with [the times that runs wait](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it) leaves the spike until the file is right. The first two rules hold meanwhile.
+A dispatcher that has just started and can't use the file with [what you set with `hive rent set`](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it) leaves the spike until the file is right. The first two rules hold meanwhile.
 
 ## See what the dispatcher rented and gave back, and why
 

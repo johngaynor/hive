@@ -8,7 +8,8 @@ import { listed } from "../factory/imports.ts";
 import { allow, entryOf, forget, hashOf, isAllowed } from "../factory/mcp-allowed.ts";
 import type { McpEntry } from "../factory/mcp-allowed.ts";
 import { hostOf } from "../factory/servers.ts";
-import { inOneLine, quoted } from "../plain.ts";
+import { inOneLine } from "../plain.ts";
+import { asWord } from "./out.ts";
 
 /** The entry of each MCP server that the factory in `folder` gives a worker, with that worker's name. It throws a FactoryError when hive show would tell of anything else that is wrong than that the factory has `mcpServers` or `secrets`. Like hive show, it takes a routine's folder too, so it passes over what is wrong only in a factory that cards go through. */
 function given(folder: string): { worker: string; entry: McpEntry }[] {
@@ -82,10 +83,7 @@ const inAscii = (text: string) => text.replace(/[^\0-~]/g, (unit) => `\\u${unit.
 /** One line with names and words from a factory in it. */
 const asLine = (text: string) => inOneLine(inAscii(text));
 
-/** A name, or a word of what a server runs, in quotes when a shell would take it for more or for less than the one word that it is. A `\` of its own is outside the quotes then, so that no text passes for the code that `inAscii` gives a character. */
-const asWord = (word: string) => (/^[\w@%+=:,./-]+$/.test(word) ? word : quoted(word));
-
-/** Names in a sentence, each as `asWord` has it. */
+/** Names in a sentence, each as `asWord` has it. A `\` of its own is outside its quotes, so that no text passes for the code that `inAscii` gives a character. */
 const words = (names: string[]) => listed(names.map(asWord));
 
 const named = (workers: string[]) => `the ${workers.length === 1 ? "worker" : "workers"} ${words(workers)}`;

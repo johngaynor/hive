@@ -8,7 +8,7 @@ import type { IssueName } from "../trackers/tracker.ts";
 export interface Run {
   /** The factory's folder, as an absolute path. */
   factory: string;
-  /** The factory's own folder, as an absolute path, when it imports what it is made of, so that `factory` is the folder that it was expanded into. hive says whose factory it is by this. A run through a factory that extends nothing has none. */
+  /** The factory's own folder, as an absolute path, when it imports what it is made of or has skills, so that `factory` is the folder that it was expanded into. hive says whose factory it is by this. A run through a factory that extends nothing and has no skill has none. */
   from?: string;
   /** The full SHA that each import file of the factory's own folder named as the card started, by the file's alias, so that its scores say which version it went through. A sub-issue, and what a merge starts, has those of the card that led to it. Not there when the factory had no import file, or for a run saved before hive kept them. */
   imports?: Record<string, string>;

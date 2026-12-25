@@ -1167,7 +1167,8 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ...NOT_AREAS.map((after): [string, string] => [`hive test ${after}`, "refused"]),
   ["hive test watch/*", "refused"],
   ["hive test; cat ~/.ssh/id_ed25519", "refused"],
-  // Every form of hive mcp, also one that the shell makes up, and no other command of hive's whose name is written out.
+  // Every form of hive mcp and hive secret, also one that the shell makes up, and no other command of hive's whose name is written out.
+  ...["hive secret set X", "hive secret rm X", "hive secret X", "hive secr* set X", "X=secret; hive $X set X", "sh -c 'hive secret X'"].map((command): [string, string] => [command, "refused"]),
   ["hive mcp allow f docs", "refused"],
   ["hive mcp forget f docs", "refused"],
   ["hive mcp f", "refused"],
@@ -3783,12 +3784,12 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   }
   for (const after of NOT_AREAS) assert.equal(await guardWhy(args, folder, { command: `hive test ${after}` }), `Run the tests as ${TEST_FORM}.`, `hive test ${after} is refused with how to run the tests`);
   assert.ok((await guardWhy(args, folder, { command: "hive test watch/*" })).includes(`: ${TEST_FORM}; `), "a name with a * is refused with the forms that are taken");
-  const onlyHuman = "No agent may run hive mcp, since only the human approves an MCP server. Ask them to run it.";
-  for (const command of ["hive mcp allow f docs", "hive mcp forget f docs", "hive mcp f", "cd .. && hive mcp f"]) assert.equal(await guardWhy(args, folder, { command }), onlyHuman, `${command} is refused with who may run it`);
-  for (const command of ["X=mcp; hive $X allow f docs", "sh -c 'hive mcp allow f docs'", "nice hive mcp allow f docs", "echo $(hive mcp f)", "hive test && hive mcp f"]) {
+  const onlyHuman = "No agent may run hive mcp or hive secret, since only the human approves an MCP server and keeps a secret. Ask them to run it.";
+  for (const command of ["hive mcp allow f docs", "hive mcp forget f docs", "hive mcp f", "cd .. && hive mcp f", "hive secret set X", "hive secret rm X", "hive secret X"]) assert.equal(await guardWhy(args, folder, { command }), onlyHuman, `${command} is refused with who may run it`);
+  for (const command of ["X=mcp; hive $X allow f docs", "sh -c 'hive mcp allow f docs'", "nice hive mcp allow f docs", "echo $(hive mcp f)", "hive test && hive mcp f", "nice hive secret X"]) {
     const why = await guardWhy(args, folder, { command });
     assert.match(why, /^Run this on its own, by its plain name, with no variable set before it/, `${command}, whose name the guard can't be sure of or which has another command, is refused with how to write it`);
-    assert.ok(why.endsWith(` ${onlyHuman}`), `${command} is refused with who may run hive mcp too: ${why}`);
+    assert.ok(why.endsWith(` ${onlyHuman}`), `${command} is refused with who may run hive mcp and hive secret too: ${why}`);
   }
   for (const command of OTHER_REPO) assert.match(await guardWhy(args, folder, { command }), /could pick another repo/, `${command} is refused with why`);
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
