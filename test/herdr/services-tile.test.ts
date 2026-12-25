@@ -164,7 +164,7 @@ test("in the folder of a space with several repos, the Services tile lists what 
   assert.deepEqual(rows(), [W1, web, W2]);
 });
 
-test("the Services tile says Looking… before the first look, and Nothing yet. when there is nothing for the pressed pill", async () => {
+test("the Services tile says Looking… before the first look, and Nothing yet. when the pressed pill's service did nothing, or No lines on test runs. under Tests", async () => {
   const { draw, pick, see } = await tile({});
   const says = () => {
     const { ids } = draw();
@@ -179,7 +179,7 @@ test("the Services tile says Looking… before the first look, and Nothing yet. 
   see(seenIn({}, { did: [{ time: at(14, 21, 8), name: "LAB-137", text: "Passed on mini" }] })); // From before hive marked them.
   assert.equal(says(), null);
   pick("Tests");
-  assert.deepEqual(says(), NONE);
+  assert.deepEqual(says(), [{ text: "No lines on test runs.", color: "dim" }]);
 });
 
 const FOLDER = "EISDIR: illegal operation on a directory, read";

@@ -84,6 +84,7 @@ function tile(t, services, { did, unread }, shows, paused, looking, clicks = {})
   const keeps = ({ icon }) => PILLS[shows] === null || PILLS[shows] === icon;
   const lines = did.filter((line) => keeps(line) && (shows !== TESTS || line.tests === true)).slice(0, MOST);
   const whys = unread.filter(keeps);
+  const none = shows === TESTS ? "No lines on test runs." : "Nothing yet."; // Runs from before the marks, or whose lines are kept no more, have no line there.
   return frame(t, "services-tile").gap(7)
     .child(h_flex().flex_none().gap(10).items_center()
       .child(div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child("Services"))
@@ -98,7 +99,7 @@ function tile(t, services, { did, unread }, shows, paused, looking, clicks = {})
     .when(whys.length + lines.length > 0, (el) => el.child(v_flex().id("services-tile-scroll").flex_1().min_h(0).overflow_y_scrollbar()
       .when(whys.length > 0, (el) => el.child(v_flex().id("services-tile-unread").flex_none().w_full().gap(2).pb(4).children(whys.map((why, i) => reason(t, why, i)))))
       .children(lines.map((line, i) => row(t, line, i)))))
-    .when(lines.length === 0 && whys.length === 0, (el) => el.child(div().id("services-tile-none").flex_none().text_color(t.dim).child(looking ? "Looking…" : "Nothing yet."))); // With a reason, there may be something.
+    .when(lines.length === 0 && whys.length === 0, (el) => el.child(div().id("services-tile-none").flex_none().text_color(t.dim).child(looking ? "Looking…" : none))); // With a reason, there may be something.
 }
 
 /** The light, as the design system's StatusLight: a filled square while the list follows what is read, and a hollow one while it is paused. */
