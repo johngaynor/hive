@@ -11,7 +11,7 @@ import { CARRY_ON } from "../../src/card/detach.ts";
 import { pickedFor, readChanged } from "../../src/runner/changed.ts";
 import type { Listed } from "../../src/runner/changed.ts";
 import { RUNS_HERE, hiveTest } from "../dispatching.ts";
-import { clonedRepo } from "../fake-claude.ts";
+import { clonedRepo, setEnv } from "../fake-claude.ts";
 
 /** A test recipe that takes areas, and says which it was given. */
 const ECHOES = "test *areas:\n    @echo {{areas}}\n";
@@ -290,6 +290,69 @@ test("each of hive's own test files that starts the CLI names commands that test
   const { says } = pickedFor(HIVE, [{ file: "src/cli.ts", deleted: false }], hivesList());
   assert.deepEqual(says.split("\n").filter((line) => line.includes("counts as starting every command")), []);
 });
+
+test("hive test --changed tells an agent the first areas of hive's own test/fake-claude.ts, which most tests import, and how many more it runs", () => {
+  const change = [{ file: "test/fake-claude.ts", deleted: false }];
+  const byHand = pickedFor(HIVE, change, hivesList());
+  const { areas, says } = pickedFor(HIVE, change, hivesList(), { forAgent: true });
+  assert.deepEqual(areas, byHand.areas, "the same areas run");
+  const lines = byHand.says.split("\n");
+  assert.ok(byHand.says.length > 10_000 && lines.length === areas.length + 1, byHand.says);
+  const told = says.split("\n");
+  const more = told.pop();
+  assert.ok(says.length <= 1000 && told.length > 5, says);
+  assert.deepEqual([told, more], [lines.slice(0, told.length), `And ${lines.length - told.length} more areas.`]);
+});
+
+/** Test files whose areas have so long a name that a line of what hive says of one is 231 characters, and four are what an agent is told at most. */
+const longNamed = (count: number) => Array.from({ length: count }, (_, n) => `made/${n}${"x".repeat(99)}`);
+const testOf = (area: string) => `test/${area}.test.ts`;
+const lineOf = (area: string) => `${area}, for ${testOf(area)}`;
+const MANY_WATCH = Array.from({ length: 60 }, (_, n) => `src/watch/made-${n}.ts`);
+const MANY_UNPLACED = Array.from({ length: 60 }, (_, n) => `factories/made-${n}.md`);
+const UNPLACED_SAYS = all(`${MANY_UNPLACED.slice(0, -1).join(", ")} and ${MANY_UNPLACED.at(-1)} can't be placed by their paths.`);
+
+/** Each row is the changed files, and what an agent is told of them, which is 1,000 characters at most. */
+const TOLD: [what: string, files: string[], says: string][] = [
+  ["all of a list that is short enough", longNamed(4).map(testOf), runs(...longNamed(4).map(lineOf))],
+  ["that one more area runs than the list has room for", longNamed(5).map(testOf), `${runs(...longNamed(4).map(lineOf))}\nAnd 1 more area.`],
+  ["the start of what brought an area that many files did", MANY_WATCH, runs(`${`watch, for ${MANY_WATCH.join(", ")}`.slice(0, 297)}…`)],
+  ["the start and the end of why all the tests run, when many files can't be placed", MANY_UNPLACED, `${UNPLACED_SAYS.slice(0, 747)} … ${UNPLACED_SAYS.slice(-250)}`],
+];
+
+for (const [what, files, says] of TOLD) {
+  test(`hive test --changed tells an agent ${what}`, () => {
+    const picked = pickedFor(HIVE, files.map((file) => ({ file, deleted: false })), hivesList(), { forAgent: true });
+    assert.deepEqual([picked.says, says.length <= 1000], [says, true]);
+  });
+}
+
+/** Tests that print more than an agent is given of a run that failed, one of which fails. */
+const FAILS = `test *areas:
+    @printf 'failed one\\n  a.test.ts:1\\n  no\\n' >> "$HIVE_TESTS_REPORT"
+    @for n in $(seq 500); do echo "line $n of what the tests print"; done
+    @exit 1
+`;
+
+for (const forAgent of [true, false]) {
+  test(`when a run of many areas failed, hive test --changed prints ${forAgent ? "10,000 characters at most for an agent" : "all of it by hand"}, with the test that failed last`, (t) => {
+    const checkout = based(t);
+    write(checkout, "justfile", FAILS);
+    for (let n = 0; n < 200; n++) write(checkout, `test/many/m-${n}.test.ts`, 'import "../helper.ts";\n');
+    commit(checkout);
+    git(checkout, "push", "--quiet", "origin", "HEAD:main");
+    write(checkout, "test/helper.ts", 'import "../src/watch/b.ts";\n// Two\n');
+    setEnv(t, "HIVE_FOR_AGENT", forAgent ? "yes" : undefined);
+    const { status, stdout, stderr } = hiveTest(checkout, "--changed");
+    assert.equal(status, 1, stderr);
+    assert.ok(stdout.endsWith("\nThe tests that failed:\n  one\n    a.test.ts:1\n    no\n"), stdout);
+    assert.ok(stderr.startsWith(runs("card/step, for test/card/step.test.ts, whose imports reach test/helper.ts", "many/m-0, for test/many/m-0.test.ts, whose imports reach test/helper.ts")), stderr);
+    const listed = stderr.split("\n").filter((line) => line.startsWith("  ")).length;
+    const said = stdout.length + stderr.length;
+    if (forAgent) assert.ok(said <= 10_000 && stderr.endsWith(`\nAnd ${201 - listed} more areas.\n${RUNS_HERE}`), `${said} characters: ${stderr}`);
+    else assert.ok(said > 10_000 && listed === 201, `${said} characters: ${stderr}`);
+  });
+}
 
 test("hive test --changed runs all of a routine's tests, and says why", (t) => {
   const checkout = based(t);

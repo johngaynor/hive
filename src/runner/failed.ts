@@ -12,13 +12,16 @@ const PART = 4900;
 const NAME = 300;
 const ABOUT = 800;
 
+/** The most that hive test --changed tells an agent before the run, in characters, of the areas that it runs and why. */
+export const TOLD_FIRST = 1000;
+
 /**
  * The most that an agent is given of a run that failed, in characters. When a
  * command fails, Claude Code shows up to 10,000 whole, and of more only some of
- * the first 30,000. What hive says itself counts too, such as that the run waits
- * while the dispatcher starts again.
+ * the first 30,000. What hive says itself counts too: TOLD_FIRST, and 1,000 for
+ * the rest, such as that the run waits while the dispatcher starts again.
  */
-const FOR_AGENT = 9000;
+const FOR_AGENT = 9000 - TOLD_FIRST;
 
 /** The part for a run in which `failed` tests did, or nothing when its `report` names none of them. */
 export function failedPart(report: string, failed: number): string {

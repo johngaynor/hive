@@ -21,6 +21,7 @@ import { saidBy } from "../error.ts";
 import { git } from "../git/git.ts";
 import { hasOrigin, latestOf } from "../git/origin.ts";
 import { routineIn } from "../routine/routine-note.ts";
+import { TOLD_FIRST } from "./failed.ts";
 import { AREA } from "./reach.ts";
 import { takesAreas } from "./tests.ts";
 
@@ -73,11 +74,37 @@ interface Change {
   deleted: boolean;
 }
 
-const ALL = "hive test --changed runs all the tests, since";
+/** How long the line of an area is at most in a list that is cut for an agent, and how much is kept there of the end of why all the tests run, in characters. */
+const LINE = 300;
+const END = 250;
 
-/** The areas that cover what has changed in `checkout` against origin's default branch, or all of them, with why. */
-export function changedAreas(checkout: string): Picked {
-  const all = (why: string): Picked => ({ areas: [], says: `${ALL} ${why}` });
+/** All the tests, with why, which is cut in its middle for an agent when it is longer than TOLD_FIRST, since it can name many files. */
+function allTests(why: string, forAgent: boolean): Picked {
+  const says = `hive test --changed runs all the tests, since ${why}`;
+  const gap = " … ";
+  return { areas: [], says: !forAgent || says.length <= TOLD_FIRST ? says : `${says.slice(0, TOLD_FIRST - gap.length - END)}${gap}${says.slice(-END)}` };
+}
+
+/** What hive says of the areas that it runs, by the line of each. For an agent, a list longer than TOLD_FIRST has only the first of them, each cut to LINE, and then how many more there are. */
+function areasSaid(lines: string[], forAgent: boolean): string {
+  const heading = "hive test --changed runs these areas:";
+  const whole = [heading, ...lines].join("\n");
+  if (!forAgent || whole.length <= TOLD_FIRST) return whole;
+  const more = (count: number) => (count === 0 ? "" : `\nAnd ${count} more ${count === 1 ? "area" : "areas"}.`);
+  let says = heading;
+  let left = lines.length;
+  for (const line of lines) {
+    const next = `${says}\n${line.length <= LINE ? line : `${line.slice(0, LINE - 1)}…`}`;
+    if (next.length + more(left - 1).length > TOLD_FIRST) break;
+    says = next;
+    left--;
+  }
+  return says + more(left);
+}
+
+/** The areas that cover what has changed in `checkout` against origin's default branch, or all of them, with why, which is kept short for an agent. */
+export function changedAreas(checkout: string, forAgent = false): Picked {
+  const all = (why: string) => allTests(why, forAgent);
   if (routineIn(checkout) !== null) return all("the tests of a routine can't be run by area.");
   try {
     if (!takesAreas(checkout)) return all("this repo's just test takes no areas.");
@@ -94,7 +121,7 @@ export function changedAreas(checkout: string): Picked {
     return all(`git can't tell which files changed: ${saidBy(error)}`);
   }
   if (changes.length === 0) return all("no file has changed against origin's default branch.");
-  return pickedFor(checkout, changes, listed);
+  return pickedFor(checkout, changes, listed, { forAgent });
 }
 
 /**
@@ -102,10 +129,11 @@ export function changedAreas(checkout: string): Picked {
  * test/changed.yaml says, or all of them, with why. With `headers` false, it
  * leaves out what the test files say of the commands they start, and then a
  * change to src/cli.ts, or to a file under src/cli/ that no command names,
- * can't be placed.
+ * can't be placed. With `forAgent`, what it says is TOLD_FIRST characters at
+ * most, since Claude Code shows an agent only some of a long output.
  */
-export function pickedFor(checkout: string, changes: Change[], listed: Listed, { headers = true }: { headers?: boolean } = {}): Picked {
-  const all = (why: string): Picked => ({ areas: [], says: `${ALL} ${why}` });
+export function pickedFor(checkout: string, changes: Change[], listed: Listed, { headers = true, forAgent = false }: { headers?: boolean; forAgent?: boolean } = {}): Picked {
+  const all = (why: string) => allTests(why, forAgent);
   const needAll = changes.filter(({ file }) => listed.all.some((entry) => file === entry || (entry.endsWith("/") && file.startsWith(entry))));
   if (needAll.length > 0) return all(`${CHANGED_FILE} says that ${listing(needAll.map(({ file }) => file))} ${needAll.length === 1 ? "needs" : "need"} them all.`);
   const brought = new Map<string, string[]>();
@@ -166,7 +194,7 @@ export function pickedFor(checkout: string, changes: Change[], listed: Listed, {
   }
   if (brought.size === 0) return all("no changed file is in a test area.");
   const areas = [...brought.keys()].sort();
-  return { areas, says: ["hive test --changed runs these areas:", ...areas.map((area) => `  ${area}, for ${brought.get(area)!.join(", ")}`)].join("\n") };
+  return { areas, says: areasSaid(areas.map((area) => `  ${area}, for ${brought.get(area)!.join(", ")}`), forAgent) };
 }
 
 /** What test/changed.yaml says, or why it can't say. An entry of all: that ends in / is a folder. */
