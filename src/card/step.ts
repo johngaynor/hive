@@ -13,6 +13,7 @@ import { DESIGN_FOLDER, artboardFiles, artboardPrompt, copyDesigns, copyKeptDesi
 import { designsOf } from "../repo/designs-of.ts";
 import { END, REVIEW_ROLE, sharedWithin } from "../factory/factory.ts";
 import type { Agent, Factory, Step } from "../factory/factory.ts";
+import { pluginOf } from "../factory/plugin.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "../git/origin.ts";
 import { git, ignoreFolder, works } from "../git/git.ts";
 import type { CardStart, CaseCard, Finding, Handoff, Run, Slice, Told } from "./run-types.ts";
@@ -95,6 +96,7 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
     trial: trial && { hidden: hiddenFrom(folder, trial.repo) },
     settings,
     others: others.map(({ folder }) => folder),
+    skills: pluginOf(run.factory, step.agent), // At any step, though only one with x-subagents can load a skill.
     doing,
     waiting,
     noteSubagents: true,
