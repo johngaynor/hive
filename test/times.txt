@@ -1,4 +1,5 @@
 0.1 test/agent/chat-prompt.test.ts
+1.1 test/agent/secrets.test.ts
 1.0 test/agent/subagents.test.ts
 30.8 test/bench/add.test.ts
 27.9 test/bench/bench-ended.test.ts
@@ -34,6 +35,7 @@
 11.8 test/card/step-guard.test.ts
 17.0 test/card/step-handoff.test.ts
 14.3 test/card/step-repo-design.test.ts
+3.7 test/card/step-skills.test.ts
 13.8 test/card/step-told.test.ts
 7.4 test/card/trial.test.ts
 93.0 test/cli.test.ts
@@ -130,9 +132,10 @@
 0.1 test/notify/brief.test.ts
 45.6 test/notify/notifier-acts.test.ts
 34.5 test/notify/notifier-brief.test.ts
-66.3 test/notify/notifier-chats.test.ts
+81.9 test/notify/notifier-chats.test.ts
 48.6 test/notify/notifier-events.test.ts
 30.2 test/notify/notifier-merges.test.ts
+142.3 test/notify/notifier-talks.test.ts
 11.3 test/notify/notifier.test.ts
 0.1 test/plain.test.ts
 4.4 test/rent.test.ts

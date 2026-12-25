@@ -9,7 +9,7 @@ export const USAGE = `Usage:
                               its own factories and hive's, and what is wrong with any that can't be used.
                               With --json, for a program, with each usable factory's graph
   hive imports <factory>      Fetch all that a factory or a routine imports, at any depth, and print where each import is
-  hive expand <factory>       Print the plain factory that one that imports expands to, or the same for a routine
+  hive expand <factory>       Print the plain factory that one that imports, or has skills, expands to, or the same for a routine
   hive mcp <factory>          List each MCP server that a factory gives a worker, with what it runs or reaches, the secrets that it gets,
                               and whether you have approved it. hive starts none of them yet
   hive mcp allow <factory> <server>
@@ -17,13 +17,18 @@ export const USAGE = `Usage:
                               Once anything in it changes, it is no longer approved
   hive mcp forget <factory> <server>
                               Take the approval of each MCP server of that name out, as it is written in the factory now
+  hive secret <name>          Say whether the secret of that name for agents is there, in the macOS keychain or in the variable
+                              HIVE_SECRET_<name>, which goes before that, and never what it is. hive gives no agent one yet
+  hive secret set <name>      Ask for the secret's value without showing it, or read it from stdin when that is no terminal,
+                              and keep it in the keychain, in place of one that is there
+  hive secret rm <name>       Take the secret out of the keychain
   hive space new <name> --repo <main folder>... [--factory <factory>] [--dry-run] [--json]
                               Make the space ~/.hive/spaces/<name> for the repo whose main folder that is, with a hive.yaml that names
                               the factory, hive:default when none is given. Give --repo once for each repo: each gets a link named after
                               its folder. With several, an issue needs the label of its repo, Repo/<name>, to start from Todo or by a merge,
                               and hive prints each label. Each check is made first, and a refusal writes nothing.
                               With --dry-run, say what would be written and write nothing of the space, though hive may still fetch
-                              and expand a factory that imports, in ~/.hive/sources and ~/.hive/expanded. With --json, for a program
+                              and expand a factory that imports, or has skills, in ~/.hive/sources and ~/.hive/expanded. With --json, for a program
   hive space factory <space> <factory> [--repo <name>] [--dry-run] [--json]
   hive space factory <space> --repo <name> --remove [--dry-run] [--json]
                               Set the factory that the space's hive.yaml names: a bare name, hive:<name> or space:<name>.
@@ -120,7 +125,7 @@ export const USAGE = `Usage:
                               The name is the one that hive rent lists. With Ctrl-C before that, the machine is kept
   hive rent down --all        The same for every rented machine
   hive rent level <level>     Have the dispatcher rent a machine at AWS for each run that waits, and give each back once it is idle.
-                              By default, until hive rent set and hive rent idle set another time:
+                              By default, until hive rent set and hive rent idle set others:
                               low rents for a run that has waited 10 minutes, 5 at most,
                               moderate rents for a run that has waited 5 minutes, or at once when 5 or more wait, 8 at most,
                               both rent at once for a run that no busy machine could take,
@@ -136,6 +141,10 @@ export const USAGE = `Usage:
                               Set how long a run waits at low, moderate or aggressive before a machine is rented for it, from 0m to 60m,
                               such as 3m, and say what the level does then. The dispatcher goes by it from its next look.
                               By default, it is 10m at low, 5m at moderate and 0m at aggressive, whose spare is rented at once whatever the time
+  hive rent set <level> burst <n>
+                              Set from how many runs that wait at once none of them has to wait at low, moderate or aggressive,
+                              from 2 to 32, or never, and say what the level does then. The dispatcher goes by it from its next look.
+                              By default, it is 5 at moderate and never at low and aggressive. Where wait is 0m, no run has to wait anyway
   hive rent set               List every figure that hive rent set takes, level by level, with hive's default beside each one that you set
   hive rent reset <level> [<figure>]
                               Put that figure of the level, such as wait, back to hive's default, or with none given, all that you set there,

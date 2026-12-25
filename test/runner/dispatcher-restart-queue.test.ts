@@ -10,7 +10,7 @@ import path from "node:path";
 import { keep, keptOf } from "../../src/runner/kept.ts";
 import { HOST, PROTOCOL, ask, dispatcherFile } from "../../src/runner/reach.ts";
 import type { Line } from "../../src/runner/reach.ts";
-import { AGAIN, LOST, NAMED, RESTARTED, WAITS, didIn, dispatchHere, hasBegun, letEnd, ownHome, ownTokenOf, rowsIn, startNamed, statuses, tableIn, tokenOf } from "../dispatching.ts";
+import { AGAIN, LOST, NAMED, RESTARTED, WAITS, didIn, dispatchHere, hasBegun, letEnd, markedIn, ownHome, ownTokenOf, rowsIn, startNamed, statuses, tableIn, tokenOf } from "../dispatching.ts";
 import type { Working } from "../dispatching.ts";
 import { remember } from "../leftovers.ts";
 import { finish, keepAllBusy, test, until } from "./dispatcher-restart-shared.ts";
@@ -144,7 +144,7 @@ for (const [what, line, after, why] of DAMAGED) {
     const { port, said } = await dispatchHere(t, {}, first.port);
     assert.ok(said().includes(`a-card: run 2 was dropped, ${since}\n`), said());
     assert.ok(said().includes(`Run 99 was dropped, ${sinceOfEnded}\n`), said());
-    assert.ok(didIn(home).includes(`a-card: Dropped, ${since}`), didIn(home).join("\n"));
+    assert.ok(markedIn(home).includes(`a-card: Dropped, ${since}`), didIn(home).join("\n"));
     assert.deepEqual(readdirSync(dispatcherFile("runs")), ["1"]);
     const { answer } = asks(home, port, "GET", "/runs/99", { from: "0" });
     await until("the dispatcher answers", () => answer() !== null);
@@ -187,6 +187,8 @@ for (const [why, meanwhile, says] of GOES_BACK) {
     const start = did.lastIndexOf("this Mac: The dispatcher started");
     assert.deepEqual(did.slice(start - 1, start + 2), ["this Mac: The dispatcher stopped", "this Mac: The dispatcher started", `a-card: Back in the queue: ${RESTARTED.trim()}`]);
     assert.ok(did.slice(start + 2).includes(`a-card: Back in the queue: ${says.split(", so the run goes back")[0]!.trim()}`), did.join("\n"));
+    assert.equal(did.some((line) => line.startsWith("mini: Vanished: ")), why.includes("lease"), did.join("\n"));
+    assert.deepEqual(markedIn(home).filter((line) => line.startsWith("mini: ")), [], "a line on a machine isn't one on a run");
     for (const run of [a, b, c]) letEnd(mini.home, run.name);
     for (const run of [a, b, c]) await finish(run, 0, home);
     assert.deepEqual(statuses(home), ["passed", "passed", "passed"]);

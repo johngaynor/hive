@@ -100,6 +100,7 @@ globalThis.fetch = async (url, { body, signal }) => {
       setMySettings: () => (writeFileSync(settings, JSON.stringify({ ...json(settings), ...asked })), true),
       sendMessage: () => ({ message_id: done("sendMessage") }),
       createForumTopic: () => ({ message_thread_id: ${FIRST_THREAD} - 1 + done("createForumTopic"), name: asked.name }),
+      editForumTopic: () => true,
       editMessageText: () => true,
       answerCallbackQuery: () => true,
       sendChatAction: () => true,

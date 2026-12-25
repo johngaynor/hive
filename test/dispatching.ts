@@ -39,9 +39,10 @@ export const until = (what: string, isSo: () => boolean | Promise<boolean>, seco
 /** A test that fails when it isn't done in time, as in dispatcher.test.ts. */
 export const test = (name: string, work: (t: TestContext) => Promise<void>) => anyTest(name, { timeout: LIMIT }, work);
 
-/** The variables that hold hive's keys, and a stand-in for just that says which of them it has. */
-export const KEY_NAMES = ["LINEAR_API_KEY", "HIVE_TELEGRAM_TOKEN", "ANTHROPIC_API_KEY"];
-export const SAYS_KEYS = `has=; for name in ${KEY_NAMES.join(" ")}; do ! printenv "$name" > /dev/null || has="$has $name"; done; echo "keys:$has"`;
+/** The variables that hold hive's keys, with those of two secrets for agents, whose names hive doesn't know. No shell can set the last one, but env can. */
+export const KEY_NAMES = ["LINEAR_API_KEY", "HIVE_TELEGRAM_TOKEN", "ANTHROPIC_API_KEY", "HIVE_SECRET_MADE_UP", "HIVE_SECRET_my-token"];
+/** A stand-in for just that says which of them it was started with. It looks in /proc where there is one, since the sh of a Linux computer, which is often dash, hands on no variable such as the last. */
+export const SAYS_KEYS = `has=; for name in ${KEY_NAMES.join(" ")}; do ! { tr '\\0' '\\n' < /proc/$$/environ || env; } 2> /dev/null | grep "^$name=" > /dev/null || has="$has $name"; done; echo "keys:$has"`;
 
 /** What hive test says first when no dispatcher runs. */
 export const RUNS_HERE = "No dispatcher is running, so the tests run here.\n";
@@ -308,13 +309,20 @@ export function rowsIn(home: string): string[][] {
 }
 
 /** What the dispatcher of that home folder did, as Herdr's Services tile is told of it, in the order it did it. A card that cardAt makes is called a-card there. */
-export function didIn(home: string): string[] {
+export const didIn = (home: string) => linesDid(home).map(asSaid);
+
+/** Those lines that are marked as on a test run, which are all that the tile's pill Tests lists. */
+export const markedIn = (home: string) => linesDid(home).filter(({ tests }) => tests === true).map(asSaid);
+
+const asSaid = ({ name, text }: Did) => `${name}: ${text}`;
+
+function linesDid(home: string): Did[] {
   const file = path.join(home, ".hive/dispatcher/did.jsonl");
   if (!existsSync(file)) return [];
-  return readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Did).map(({ name, text }) => `${name}: ${text}`);
+  return readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Did);
 }
 
-/** Those lines that are about the card, the checkout or the machine called `name`. */
+/** The lines of didIn that are about the card, the checkout or the machine called `name`. */
 export const didFor = (home: string, name: string) => didIn(home).filter((line) => line.startsWith(`${name}: `));
 
 export const statuses = (home: string) => rowsIn(home).map(([, status]) => status);

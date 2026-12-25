@@ -14,6 +14,7 @@ import { quoted } from "../../src/plain.ts";
 import { until } from "../fake-claude.ts";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "../fake-herdr.ts";
 import "../leftovers.ts";
+import { putMacAwk } from "../mac-awk.ts";
 
 /** A terminal as Herdr lists it. */
 const terminal = (address: string, more: object = {}) => ({ address, state: "live", title: "Claude Code", created_ms: 1, labels: { [LABEL]: "/code/api" }, ...more });
@@ -72,7 +73,7 @@ const SIGNS_IN = Object.entries({ ...SIGNED_IN, CLAUDE_CONFIG_DIR: "/own" }).map
 /** What a chat on an account hands down, as when Herdr was opened from one. */
 const HANDED_DOWN = 'export CLAUDE_CONFIG_DIR="$HOME/.hive/accounts/first" HIVE_OWN_CLAUDE_CONFIG_DIR=/own';
 
-/** Each row is a chat that starts: the variables in its environment, what your shell's profile says, the keychain's `security` if there is one, the key that Claude Code gets, whether the keychain is asked, what the file with hive's prompt holds, if there is one, the line about its space that it is given, if any, its first message, if any, and the name of the folder of the account that it is given, if any. */
+/** Each row is a chat that starts: the variables in its environment, what your shell's profile says, the keychain's `security` if there is one, the key that Claude Code gets, whether the keychain is asked, what the file with hive's prompt holds, if there is one, the line about its space that it is given, if any, its first message, if any, and the name of the folder of the account that it is given, if any. That a chat has no HIVE_SECRET_my-token shows something only where /bin/sh is bash, as on a Mac: dash, which it often is on Linux, hands on no variable with such a name to begin with. */
 const STARTS: [what: string, env: Record<string, string>, profile: string, security: string | null, key: string, asked: boolean, prompt: string | null, about?: string, first?: string, account?: string][] = [
   ["has the key that the keychain holds", {}, "", HOLDS, "lin_api_keychain", true, null],
   ["keeps a key that is in its environment", { LINEAR_API_KEY: "lin_api_env" }, "", HOLDS, "lin_api_env", false, null],
@@ -87,6 +88,7 @@ const STARTS: [what: string, env: Record<string, string>, profile: string, secur
   ["has its first message, just as it was given, as Claude Code's first", {}, "", null, "unset", false, null, undefined, AWKWARD],
   ["has its first message after the prompt and the line about its space", {}, "", null, "unset", false, OWN, AWKWARD, AWKWARD],
   ["has no Telegram token, though its environment and your shell's profile set one", { HIVE_TELEGRAM_TOKEN: "123:from-the-environment" }, "export HIVE_TELEGRAM_TOKEN=123:from-the-profile", null, "unset", false, null],
+  ["has no secret for agents, though its environment sets two, one with a name that a shell can't set, and your shell's profile another", { HIVE_SECRET_MADE_UP: "from-the-environment", "HIVE_SECRET_my-token": "from-the-environment" }, "export HIVE_SECRET_OTHER='from the profile'", null, "unset", false, AWKWARD, undefined, AWKWARD],
   ["stays on your own sign-in, also when the keychain holds the key that hive's agents are billed to", {}, "", HOLDS_BOTH, "lin_api_keychain", true, null],
   ["with no account given keeps the sign-in that your shell's profile sets", {}, SIGNS_IN, null, "unset", false, null],
   ["runs on the account it is given, whatever sign-in its environment and your shell's profile set", SIGNED_IN, SIGNS_IN, null, "unset", false, null, undefined, undefined, "second"],
@@ -97,7 +99,7 @@ const STARTS: [what: string, env: Record<string, string>, profile: string, secur
 const sessionIn = (folder: string, again = "/no-panel/chat-again.ts") => ({ id: ID, folder, againFile: again, resumes: false });
 const ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
-/** A home for one chat, by a path that a shell would change, with what your shell's profile says there, the keychain's `security` if there is one, and a `claude` that notes what it gets, and the folder that it is in. */
+/** A home for one chat, by a path that a shell would change, with what your shell's profile says there, the keychain's `security` if there is one, the awk of putMacAwk, and a `claude` that notes what it gets, and the folder that it is in. */
 function homeOf(t: TestContext, profile = "", security: string | null = null): string {
   const home = mkdtempSync(path.join(tmpdir(), `hive-Jo's "new" $HOME-`));
   t.after(() => rmSync(home, { recursive: true }));
@@ -105,9 +107,10 @@ function homeOf(t: TestContext, profile = "", security: string | null = null): s
   mkdirSync(bin);
   const fake = (name: string, script: string) => writeFileSync(path.join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
   // Of a token or a key it notes only the name, when it is set, since the shell's own files may set a real one, and a failed test prints what was noted.
-  const kept = ["HIVE_TELEGRAM_TOKEN", "ANTHROPIC_API_KEY", "HIVE_CHAT_ACCOUNT", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"].map((name) => `\${${name}+${name} }`).join("");
-  fake("claude", `printf '%s\\0' "\${LINEAR_API_KEY-unset}" "\${HIVE_CHAT-unset}" "$@" > "$HOME/claude"; printf '%s' "${kept}\${CLAUDE_CONFIG_DIR-unset} \${HIVE_OWN_CLAUDE_CONFIG_DIR-unset}" > "$HOME/kept"; pwd -P > "$HOME/folder"`);
+  const kept = ["HIVE_TELEGRAM_TOKEN", "ANTHROPIC_API_KEY", "HIVE_CHAT_ACCOUNT", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "HIVE_SECRET_MADE_UP", "HIVE_SECRET_my-token", "HIVE_SECRET_OTHER"].join(" ");
+  fake("claude", `printf '%s\\0' "\${LINEAR_API_KEY-unset}" "\${HIVE_CHAT-unset}" "$@" > "$HOME/claude"; { for name in ${kept}; do ! /usr/bin/printenv "$name" > /dev/null || printf '%s ' "$name"; done; printf '%s' "\${CLAUDE_CONFIG_DIR-unset} \${HIVE_OWN_CLAUDE_CONFIG_DIR-unset}"; } > "$HOME/kept"; pwd -P > "$HOME/folder"`);
   fake("sleep", ""); // So that no chat waits for the second that the terminal outlives Claude.
+  putMacAwk(bin);
   if (security !== null) fake("security", `echo asked > "$HOME/asked"\n${security}`);
   // A login shell on macOS puts the system's folders first, and the real keychain with them.
   writeFileSync(path.join(home, ".profile"), `PATH=${quoted(bin)}\n${profile}\n`);
@@ -139,13 +142,21 @@ for (const [what, env, profile, security, key, asked, prompt, about, first, acco
     assert.deepEqual(got, [key, "1", "--permission-mode=auto", `--session-id=${ID}`, ...added, ...(first ? [first] : [])]);
     const own = profile === SIGNS_IN || profile === HANDED_DOWN;
     const signIn = folder !== null ? `${folder} ${own ? "/own" : "unset"}` : own ? "CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_AUTH_TOKEN /own unset" : "unset unset";
-    assert.equal(readFileSync(path.join(home, "kept"), "utf8"), signIn, "no chat gets the Telegram token or an ANTHROPIC_API_KEY, and one on an account's folder gets no token either, and hands your own CLAUDE_CONFIG_DIR on to hive under another name");
+    assert.equal(readFileSync(path.join(home, "kept"), "utf8"), signIn, "no chat gets the Telegram token, an ANTHROPIC_API_KEY or a secret for agents, and one on an account's folder gets no token either, and hands your own CLAUDE_CONFIG_DIR on to hive under another name");
     assert.equal(existsSync(path.join(home, "asked")), asked);
     assert.ok(output.includes(ENDED));
     assert.doesNotMatch(output, /lin_api|security/); // It can have other lines, such as that sh has no terminal.
     assert.doesNotMatch(output, /7577/, "a terminal that gives no token is told nothing");
   });
 }
+
+test("no chat starts when awk fails, since that lists the secrets for agents that a chat isn't to get", async (t) => {
+  const home = homeOf(t, "export HIVE_SECRET_OTHER='from the profile'");
+  writeFileSync(path.join(home, "bin/awk"), "#!/bin/sh\nexit 2\n");
+  const { got, output } = await runChat(home, claudeWith(path.join(home, "chat.md"), "", "", null, sessionIn(home)));
+  assert.equal(got, null);
+  assert.ok(output.includes(ENDED));
+});
 
 /** What a chat's terminal is told, over OSC 7577, of how to bring the chat back: all of it, its `pid`, its `time`, the `argv` of the command, the `body` that is signed, and the `mac` that signs it. Fails unless it is told so once. */
 function reportIn(output: string) {
@@ -239,7 +250,7 @@ for (const [what, cards] of UNREAD) {
 test("a chat whose folder goes right after hive looked at it starts no Claude Code in another folder", async (t) => {
   const { home, panel, folder } = await toldChat(t, null);
   const { stdout } = spawnSync(process.execPath, [path.join(panel, "chat-again.ts"), ID, folder], { encoding: "utf8", env: { HOME: home, PATH: "/usr/bin:/bin" } });
-  assert.match(stdout, /exec claude /);
+  assert.match(stdout, /claude --permission-mode=auto /);
   rmSync(folder, { recursive: true });
   assert.equal((await runChat(home, ["/bin/sh", "-c", stdout])).got, null);
 });
