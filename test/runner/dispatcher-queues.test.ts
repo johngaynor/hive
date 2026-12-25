@@ -12,7 +12,7 @@ import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { dispatch } from "../../src/runner/dispatcher.ts";
 import { saveRun } from "../../src/card/run-file.ts";
-import { CLI, HERE, LIMIT, NAMED, WAITS, cardAt, didIn, dispatcherIn, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownHome, ownTokenOf, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "../dispatching.ts";
+import { CLI, HERE, LIMIT, NAMED, WAITS, cardAt, didIn, dispatcherIn, hasBegun, hiveTest, isGoing, letEnd, logOf, markedIn, otherComputer, ownHome, ownTokenOf, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "../dispatching.ts";
 import type { Named } from "../dispatching.ts";
 import { KEY, commitAll, newRun, setEnv, until } from "../fake-claude.ts";
 import { HEADING } from "../last-part.ts";
@@ -97,6 +97,7 @@ test("what the dispatcher did is kept for the panel, when it has started again t
   const did = ["this Mac: The dispatcher started", "this Mac: Takes runs", "LAB-7: Started on this Mac", "LAB-7: Passed on this Mac", "repo: Started on this Mac", "repo: Failed on this Mac", "this Mac: The dispatcher stopped"];
   const kept = [...before.map(({ name, text }) => `${name}: ${text}`), ...did];
   assert.deepEqual(didIn(home), kept.slice(-300));
+  assert.deepEqual(markedIn(home), did.slice(2, -1), "only those on a run have the mark of one");
 
   await dispatcherIn(home);
   await until("its worker has looked, as the file says", () => didIn(home).at(-1) === "this Mac: Takes runs"); // It says so before it writes it.
@@ -211,6 +212,19 @@ test("tests that exit with 255, with which the worker's script says that it coul
   assert.deepEqual([status, stdout, butTurns(stderr)], [1, "", ""]);
   assert.equal(readFileSync(path.join(home, "runs"), "utf8"), "run\n");
   assert.deepEqual(rowsIn(home).map(([, how]) => how), ["failed"]);
+});
+
+test("a run whose checkout can't be kept, as on a full disk, fails with why, which the dispatcher notes as on a test run", async (t) => {
+  const { home } = await startDispatcher(t, "exit 0");
+  const runs = path.join(home, ".hive/dispatcher/runs");
+  mkdirSync(runs, { recursive: true });
+  chmodSync(runs, 0o500);
+  const { status, stderr } = hiveTest(repoWithFile(t).checkout);
+  assert.equal(status, 1);
+  assert.match(stderr, /The checkout couldn't be kept: EACCES/);
+  const marked = markedIn(home);
+  assert.equal(marked.length, 1, marked.join("\n"));
+  assert.match(marked[0]!, /^repo: Failed: The checkout couldn't be kept: EACCES/);
 });
 
 test("a run whose output can't be kept, as on a full disk, fails with why, and the dispatcher goes on", async (t) => {
