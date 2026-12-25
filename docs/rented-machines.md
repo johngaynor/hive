@@ -367,7 +367,7 @@ At every level, a machine stays while a run waits that it could take, as the rul
 **A spare is a rented machine with no run, beyond those for the waiting runs,** so that the next run starts at once. By default, `aggressive` has 1 and `low` and `moderate` have none, and you can [set another number](#set-how-many-spare-machines-a-level-keeps) for each of the three:
 
 - **The spares are there while a run waits or a rented machine has one,** and aren't given back for being idle meanwhile. When one takes a run, the dispatcher rents another.
-- **They are given back once the idle time has passed since the last of those runs ended,** if no other run has come by then. That is 1 minute until you set another.
+- **They are given back once no run has waited and no rented machine has had one for the idle time.** That is 1 minute until you set another. A run that one of your own machines still has doesn't keep them.
 - **The cap counts them.** With 32 machines that all have a run, `aggressive` has no spare.
 - **They don't count as free machines when a run is split into [shards](tests.md#taking-turns-with-the-tests).**
 
