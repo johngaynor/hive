@@ -17,6 +17,7 @@ Run `hive test --changed` while you work. It picks the areas of what changed aga
 - A change in `src/<folder>/` runs `test/<folder>`, as `src/watch/` runs `watch`, and one anywhere in `herdr/` runs `herdr`.
 - A change to a doc in `docs/` runs `docs`, which is `test/docs.test.ts`, and each test file that names that doc by its path, such as `docs/tests.md`. A change to `README.md` runs `docs` too, and each test file whose text has `README.md`. Once it is deleted, either runs only `docs`.
 - A change to `test/times.txt` runs `shards`, which is `test/shards.test.ts`.
+- A change to `test/changed.yaml` runs each test file whose text has `changed.yaml`, such as `test/runner/changed.test.ts`.
 - A changed source file also runs the areas of the files whose imports reach it, directly or through other files.
 - A changed source file also runs each test that starts `src/cli.ts` for a command that reaches it, as the next part says.
 - A changed helper in `test/`, which is a `.ts` or `.js` file there that isn't a test file, has no area of its own. It runs the test files whose imports reach it, directly or through other files, each as its own area. One that no file imports, such as `test/real-claude.ts`, or that is deleted, adds none.

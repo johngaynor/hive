@@ -17,7 +17,7 @@ When `hive test herdr/mod-check` itself can't show the check, as when it says th
 ## What only real Herdr or a live chat shows
 
 - What only real Herdr shows, such as a click, how a block looks or fits on screen next to its design, or that a Herdr command (`pane.split`, `tab.new`, a hidden block) does what the fake does, is named at the plan step as `Shown by: nobody`, with the Try it step and the human's agreement. Any assumption about Herdr that a fake stands in for is said in the pull request.
-- A change to `mods/hive/chat.md` can be shown only by a live chat, since the tests show only that the chat is given the file. The plan writes its behaviour as `Shown by: nobody`, with the Try it steps and the human's agreement.
+- A change to `src/agent/chat-prompt.md`, the prompt of each chat, can be shown only by a live chat, since the tests show only that the chat is given the file. The plan writes its behaviour as `Shown by: nobody`, with the Try it steps and the human's agreement.
 
 ## The design system
 

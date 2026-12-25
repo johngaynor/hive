@@ -64,6 +64,7 @@ hive refuses areas before it runs anything, and says why, in these cases:
 - a file under `src/<folder>/` runs the area `<folder>`, when `test/<folder>/` is there, but for `src/cli/`, as below;
 - a file under `herdr/` runs `herdr`;
 - `test/times.txt` runs `shards`, when `test/shards.test.ts` is there, also once the list is deleted;
+- `test/changed.yaml` has no area of its own, and runs each test file whose text has `changed.yaml`. When there is none, and nothing else brings an area, all the tests run;
 - `README.md` runs `docs`, when `test/docs.test.ts` is there, and each test file whose text has `README.md`, as a doc in `docs/` runs `docs` and each test file that names it by its path. Once it is deleted, either runs only `docs`;
 - a helper in `test/`, which is a `.ts` or `.js` file there at any depth that isn't a test file, has no area of its own, and runs the test files whose imports reach it, as below. One that no file imports, such as `test/real-claude.ts`, or that is deleted, adds none. A `.test.js` file isn't a helper, and can't be placed.
 

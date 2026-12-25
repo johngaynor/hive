@@ -54,6 +54,7 @@ const BASE: Record<string, string> = {
   "test/card/reads.test.ts": 'const doc = "docs/a.md";\n',
   "README.md": "one\n",
   "test/card/names.test.ts": 'const readme = "README.md";\n',
+  "test/card/lists.test.ts": 'const list = path.join("test", "changed.yaml");\n',
   "package.json": "{}\n",
 };
 
@@ -77,6 +78,9 @@ function commit(checkout: string): void {
   git(checkout, "add", "--all");
   git(checkout, ...SETTINGS, "commit", "--quiet", "--message=A change");
 }
+
+/** Changes only test/changed.yaml, by an empty line at its end, so that it says what it did. */
+const listChanged = (checkout: string) => write(checkout, "test/changed.yaml", `${BASE["test/changed.yaml"]}\n`);
 
 /** Has origin's default branch hold BASE, as the checkout does. */
 function based(t: TestContext): string {
@@ -145,6 +149,9 @@ const PICKED: [what: string, change: (checkout: string) => void, areas: string, 
   ["the list of the tests' times", (c) => write(c, "test/times.txt"), "shards", runs("shards, for test/times.txt")],
   ["the list of the tests' times beside a new test file", (c) => (write(c, "test/times.txt"), write(c, "test/runner/new.test.ts")), "runner/new shards", runs("runner/new, for test/runner/new.test.ts", "shards, for test/times.txt")],
   ["the list of the tests' times in a repo with no test/shards.test.ts", (c) => (git(c, "rm", "--quiet", "test/shards.test.ts"), commit(c), write(c, "test/times.txt")), "", all("test/times.txt can't be placed by its path.")],
+  ["test/changed.yaml, which a test file names without its folder", listChanged, "card/lists", runs("card/lists, for test/card/lists.test.ts, which names test/changed.yaml")],
+  ["test/changed.yaml when no test file names it", (c) => (git(c, "rm", "--quiet", "test/card/lists.test.ts"), commit(c), listChanged(c)), "", all("no changed file is in a test area.")],
+  ["test/changed.yaml when no test file names it, beside a source file", (c) => (git(c, "rm", "--quiet", "test/card/lists.test.ts"), commit(c), listChanged(c), write(c, "src/watch/watch-main.ts")), "watch", runs("watch, for src/watch/watch-main.ts")],
   ["a file under factories/", (c) => write(c, "factories/default/build.md"), "", all("factories/default/build.md can't be placed by its path.")],
   ["a test file whose area isn't a plain name", (c) => write(c, "test/card/a b.test.ts"), "", all("test/card/a b.test.ts can't be placed by its path.")],
   ["a file in the all: list", (c) => (write(c, "src/git/worktree.ts"), write(c, "src/watch/watch-main.ts")), "", all("test/changed.yaml says that src/git/worktree.ts needs them all.")],
@@ -206,6 +213,7 @@ const HIVES_OWN: [file: string, areas: string[]][] = [
   ["README.md", ["docs", "repo/commands", "watch/watch-main"]],
   ["test/fake-telegram.ts", ["card/trial", "herdr/settings", "install", "notify/notifier", "notify/notifier-acts", "notify/notifier-brief", "notify/notifier-chats", "notify/notifier-events", "notify/notifier-merges"]],
   ["test/notify/notifier-shared.ts", ["card/trial", "notify/notifier-acts", "notify/notifier-brief", "notify/notifier-chats", "notify/notifier-events", "notify/notifier-merges"]],
+  ["test/changed.yaml", ["git/git-hardened", "repo/commands", "runner/changed"]],
 ];
 
 /** Whether an area runs among those picked, by its own name or by a folder area that holds it, as herdr holds herdr/chats. */

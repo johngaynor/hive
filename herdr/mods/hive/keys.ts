@@ -53,7 +53,7 @@ const SAVE_PATIENCE = 60_000;
 const NO_ITEM = 44;
 /** The folder that a key goes through, which is there only while one does. */
 const HANDOVER = path.join(homedir(), ".hive", "keys");
-/** The hive that the panel is linked from, as cards.ts has it, for the settings to run `hive notifier` with. */
+/** The hive that the panel is linked from, as src/card/overview.ts has it, for the settings to run `hive notifier` with. */
 const HIVE = ["node", path.join(import.meta.dirname, "../../../src/cli.ts")];
 /** What a bot's token is like, as BotFather gives one: the bot's number, a colon, and letters, digits, _ and -. */
 const TOKEN = /^\d+:[A-Za-z0-9_-]+$/;

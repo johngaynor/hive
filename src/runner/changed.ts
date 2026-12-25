@@ -9,10 +9,11 @@
 // src/cli.ts. README.md, or a doc in docs/, runs the area docs, which checks
 // their links, and each test file that names it by its path. Once it is
 // deleted, it runs only docs. test/times.txt, the list of how long each test
-// file takes, runs the area shards, which checks it. A helper in test/, which
-// is a .ts or .js file there that isn't a test file, has no area of its own: it
-// runs the test files whose imports reach it. One that no file imports, or that
-// is deleted, adds none.
+// file takes, runs the area shards, which checks it. test/changed.yaml has no
+// area of its own, and runs each test file whose text has changed.yaml. A helper
+// in test/, which is a .ts or .js file there that isn't a test file, has no area
+// of its own either: it runs the test files whose imports reach it. One that no
+// file imports, or that is deleted, adds none.
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -25,7 +26,7 @@ import { TOLD_FIRST } from "./failed.ts";
 import { AREA } from "./reach.ts";
 import { takesAreas } from "./tests.ts";
 
-/** The file that lists what needs all the tests, the modules of each hive command and the helpers that start the CLI, by its path from the repo's root. */
+/** The file that lists what needs all the tests, the modules of each hive command and the helpers that start the CLI, by its path from the repo's root. A change to it runs the test files whose text has its name, changed.yaml. */
 const CHANGED_FILE = "test/changed.yaml";
 
 /** The command line, which tests start as a process of its own. A change to it picks every test that starts it. */
@@ -170,10 +171,10 @@ export function pickedFor(checkout: string, changes: Change[], listed: Listed, {
       if (typeof area === "string") bring(area, `${importer}, whose imports reach ${listing(reached)}`);
     }
   }
-  // A test file that names a changed doc by its path, such as docs/tests.md or README.md, may read it, so it runs too, but not for a deleted one.
-  const docs = changes.filter(({ file, deleted }) => !deleted && isDoc(file)).map(({ file }) => file);
-  if (docs.length > 0) {
-    for (const [test, named] of namersOf(checkout, docs, changed, walked().files)) {
+  // A test file that names a changed doc by its path, such as docs/tests.md or README.md, or test/changed.yaml as changed.yaml, may read it, so it runs too, but not for a deleted one.
+  const sought = changes.filter(({ file, deleted }) => !deleted && (isDoc(file) || file === CHANGED_FILE)).map(({ file }) => file);
+  if (sought.length > 0) {
+    for (const [test, named] of namersOf(checkout, sought, changed, walked().files)) {
       const area = placed(checkout, { file: test, deleted: false });
       if (typeof area === "string") bring(area, `${test}, which names ${listing(named)}`);
     }
@@ -291,8 +292,13 @@ function startersOf(checkout: string, sources: Change[], changed: Set<string>, l
   return found;
 }
 
-/** The test files of `files` that name any of `docs` by its path in their text, each with those it names. A changed test file runs already, and one that can't be read names none. */
-function namersOf(checkout: string, docs: string[], changed: Set<string>, files: string[]): [test: string, named: string[]][] {
+/**
+ * The test files of `files` that name any of `sought` in their text, each with
+ * the paths of those it names. A doc is named by its path, and test/changed.yaml
+ * by changed.yaml alone, since a test can build its path from parts. A changed
+ * test file runs already, and one that can't be read names none.
+ */
+function namersOf(checkout: string, sought: string[], changed: Set<string>, files: string[]): [test: string, named: string[]][] {
   const found: [string, string[]][] = [];
   for (const test of files.filter(isTest)) {
     if (changed.has(test)) continue;
@@ -302,7 +308,7 @@ function namersOf(checkout: string, docs: string[], changed: Set<string>, files:
     } catch {
       continue;
     }
-    const named = docs.filter((doc) => text.includes(doc));
+    const named = sought.filter((file) => text.includes(file === CHANGED_FILE ? path.posix.basename(file) : file));
     if (named.length > 0) found.push([test, named]);
   }
   return found;
@@ -346,6 +352,7 @@ function placed(checkout: string, { file, deleted }: Change): string | null | un
   if (parts[0] === "herdr" && parts.length > 1) return "herdr";
   if (isDoc(file)) return isFile(path.join(checkout, DOCS_TEST)) ? "docs" : undefined;
   if (file === TIMES) return isFile(path.join(checkout, SHARDS_TEST)) ? "shards" : undefined;
+  if (file === CHANGED_FILE) return null; // Its tests are those that name it, which namersOf brings.
   return undefined;
 }
 

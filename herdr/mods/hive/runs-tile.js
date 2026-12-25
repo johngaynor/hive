@@ -11,8 +11,8 @@
 // Just before the X is an icon that starts a chat about the run, as space-chat.js
 // starts one, in the folder of the hive space you are in, or of the Herdr space when
 // that is in none. Its first message says which run it is and how far, from the row,
-// and chat.md says what the chat then does. When no chat can start, the row has why in
-// the same way.
+// and src/agent/chat-prompt.md says what the chat then does. When no chat can start,
+// the row has why in the same way.
 //
 // It draws what tests.ts prints. The tile is always there, whether or not the bar
 // along the bottom shows, so it alone reads tests.ts, every two seconds. The bar, the

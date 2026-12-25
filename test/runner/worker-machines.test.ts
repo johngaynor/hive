@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { cardsOf } from "../../herdr/mods/hive/cards.ts";
+import { cardsOf } from "../../src/card/overview.ts";
 import { lineNow } from "../../herdr/mods/hive/tests.ts";
 import { addressIn, unsafeAddressOf } from "../../src/runner/reach.ts";
 import { lockWatch } from "../../src/watch/file.ts";
