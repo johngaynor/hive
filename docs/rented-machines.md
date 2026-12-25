@@ -490,7 +490,7 @@ It says what the level does now, also while another level holds: `At low, the di
 - **`low`, `moderate` and `aggressive` each have a number of their own.** By default, it is 5 at `moderate`, and `never` at `low` and `aggressive`. Any other level is refused, as for `wait`.
 - **It is a whole number from 2 to 32, or `never`.** Any other value is refused with `hive rent set low burst takes a whole number from 2 to 32 or never, as in 4.`, and the number stays as it was.
 - **With fewer runs that wait, or with `never`,** each run waits for [the level's time](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it), but for one that no busy machine could take, which never has to wait.
-- **Where that time is `0m`,** as at `aggressive` by default, no run has to wait anyway. The number is saved then too, but `hive rent set` and `hive rent level` say nothing of it, and it counts once you set a longer time.
+- **Where that time is `0m`,** as at `aggressive` by default, no run has to wait anyway. The number is saved then too, and counts once you set a longer time. Until then, what the level does, as setting the number and `hive rent level` say it, leaves it out, while [`hive rent set` alone](#see-the-figures-that-you-set-and-put-them-back) lists it.
 - **It rents no more than the level's most,** as ever.
 - **It counts from the dispatcher's next look,** also for runs that wait already.
 - **It is kept in `~/.hive/dispatcher/rent-figures.json` too,** such as `{"low":{"burst":4},"moderate":{"burst":"never"}}`. What is said above of that file holds for it as well.
