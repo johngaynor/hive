@@ -2892,15 +2892,19 @@ const BESIDE: [what: string, change: (folder: string) => string | void, problems
     () => ["skills/a/Tidy", "skills/b/Tidy"].map((at) => `${at}/SKILL.md: ${badName('"Tidy"')}`),
   ],
   [
-    "a skill that is a link to a folder elsewhere, with problems, and links to a file, to nothing and to another skill, of its own",
+    "a skill that is a link to a folder elsewhere, with problems, links to a file, to nothing and to another skill, a closed file and a closed folder, of its own",
     (folder) => {
       skillWith("more/tidy", "hooks: {}")(folder);
       withSkills("more/look")(folder);
       for (const [to, at] of [["SKILL.md", "same.md"], ["nowhere", "gone"], ["../look", "look"]] as const) symlinkSync(to, path.join(folder, "more/tidy", at));
+      writeFileSync(path.join(folder, "more/tidy/notes.md"), "", { mode: 0o000 });
+      const shut = path.join(folder, "more/tidy/refs");
+      mkdirSync(shut, { mode: 0o000 });
       mkdirSync(path.join(folder, "skills"));
       symlinkSync("../more/tidy", path.join(folder, "skills/tidy"));
+      return shut;
     },
-    () => ["skills/tidy: it is a link"],
+    (folder) => ["skills/tidy: it is a link", `skills/tidy/refs: it can't be read: EACCES: permission denied, scandir '${folder}/skills/tidy/refs'`],
   ],
   [
     "a skill with hooks of a worker whose own folder is a link, which is no problem",
@@ -3204,7 +3208,7 @@ const AMONG_SKILLS: [what: string, make: (t: TestContext) => string, step: strin
   ],
 ];
 for (const [what, make, step, prompt, file, skills] of AMONG_SKILLS) {
-  test(`a factory that ${what} is expanded with that prompt where no worker takes it for a skill, and is read as it is after that, as for a sub-issue's card`, (t) => {
+  test(`a factory that ${what} is expanded with that prompt where no worker takes it for a skill`, (t) => {
     const plain = expanded(make(t));
     const { steps } = readFactory(plain);
     assert.equal(steps[step]!.prompt, prompt);
@@ -3213,7 +3217,55 @@ for (const [what, make, step, prompt, file, skills] of AMONG_SKILLS) {
     assert.deepEqual(blueprint.stages[step].prompt, { file });
     assert.deepEqual(Object.keys(skillsIn(plain)), skills);
     if (steps.read !== undefined) assert.equal(readFileSync(path.join(plain, "extended/1/stages/read.md"), "utf8"), "Read it.");
-    assert.equal(expanded(plain), plain);
+  });
+}
+
+test("a factory that an older hive expanded with a step's prompt among the skills, which is no skill, is read as it is, as for a sub-issue's card", (t) => {
+  const folder = path.join(homedir(), ".hive/expanded", "1".repeat(64)); // Made by hand, since this hive puts such a prompt elsewhere.
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  cpSync(copyOfFactory(t), folder, { recursive: true });
+  planIn("skills/tidy/SKILL.md")(folder);
+  assert.equal(expanded(folder), folder);
+  const { plain } = readForCards(folder);
+  assert.equal(plain, folder);
+  assert.equal(readFactory(plain).steps.plan!.prompt, "Plan it.");
+});
+
+/** Moves what is at `at` in the folder of the skill in skills/code/tidy out of the skills, and has a link to it in its place. */
+const linkedAway = (at: string) => (skill: string) => {
+  const away = path.join(skill, "../../../away");
+  renameSync(path.join(skill, at), away);
+  symlinkSync(away, path.join(skill, at));
+};
+/** Each row is what becomes of something in the skill in skills/code/tidy just before hive reads `file` there, which it has listed by then, and the problem that this gives. */
+const CHANGED_MEANWHILE: [what: string, file: string, change: (skill: string) => void, problem: string][] = [
+  ["a file beside its SKILL.md becomes a link", "refs/notes.md", linkedAway("refs/notes.md"), "refs/notes.md: it is a link"],
+  ["the folder of a file beside its SKILL.md becomes a link", "refs/notes.md", linkedAway("refs"), "refs: it is a link"],
+  ["a file beside its SKILL.md is deleted", "refs/notes.md", (skill) => rmSync(path.join(skill, "refs/notes.md")), "refs/notes.md: it can't be read: it was just deleted"],
+  ["its SKILL.md becomes a link", "SKILL.md", linkedAway("SKILL.md"), "SKILL.md: it is a link"],
+  ["its SKILL.md is deleted", "SKILL.md", (skill) => rmSync(path.join(skill, "SKILL.md")), "SKILL.md: it can't be read: it was just deleted"],
+];
+for (const [what, file, change, problem] of CHANGED_MEANWHILE) {
+  test(`a factory with a skill can't be used, and is expanded to nothing, when ${what} just before hive reads that`, (t) => {
+    const folder = copyOfFactory(t);
+    withSkills("skills/code/tidy")(folder);
+    const skill = path.join(folder, "skills/code/tidy");
+    mkdirSync(path.join(skill, "refs"));
+    writeFileSync(path.join(skill, "refs/notes.md"), "Tidy with care.\n");
+    const all = kept();
+    let changed = false;
+    const before = (read: unknown) => {
+      if (changed || read !== path.join(skill, file)) return;
+      changed = true;
+      change(skill);
+    };
+    assert.throws(() => whileReading(t, { before }, () => expanded(folder)), (error) => {
+      assert.ok(error instanceof FactoryError, String(error));
+      assert.deepEqual(error.problems, [`skills/code/tidy/${problem}`]);
+      return true;
+    });
+    assert.ok(changed);
+    assert.deepEqual(kept(), all);
   });
 }
 

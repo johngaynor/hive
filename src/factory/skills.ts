@@ -84,7 +84,8 @@ export function skillsOf(folder: string, worker: string, reader: Reader = readFi
 export function filesOfSkills(folder: string, at: string, { ofRoutine, reader }: Omit<Source, "folder">): { files: Map<string, Buffer>; problems: string[] } {
   const { skills, beside, problems } = readSkills(folder, at, { ofRoutine, reader });
   const files = new Map<string, Buffer>();
-  for (const file of [...skills.map((skill) => `${skill.at}/${SKILL}`), ...beside]) {
+  const all = [...skills.map((skill) => `${skill.at}/${SKILL}`), ...beside];
+  for (const file of all) {
     const bytes = reader(path.join(folder, file));
     if (bytes === null || "why" in bytes) {
       problems.push(unreadable(file, bytes));
@@ -93,7 +94,18 @@ export function filesOfSkills(folder: string, at: string, { ofRoutine, reader }:
     const its = skills.find((skill) => file.startsWith(`${skill.at}/`));
     if (its !== undefined) files.set(`${at}/${its.name}/${file.slice(its.at.length + 1)}`, bytes); // Otherwise something is wrong with the skill, which is told already.
   }
+  // Once more now that all is read, since any of these can have become a link after readSkills looked at it, and the read followed that.
+  problems.push(...waysTo(at, all).filter((each) => isLink(path.join(folder, each))).map((each) => `${each}: it is a link`));
   return { files, problems };
+}
+
+/** `at` and each folder and file on the way from there to one of `files`, that file too, by their paths, each once. */
+function waysTo(at: string, files: string[]): string[] {
+  const ways = files.flatMap((file) => {
+    const names = file.slice(at.length + 1).split("/");
+    return [at, ...names.map((_, i) => `${at}/${names.slice(0, i + 1).join("/")}`)];
+  });
+  return [...new Set(ways)];
 }
 
 /**
