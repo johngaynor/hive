@@ -16,9 +16,10 @@
 // too, so that the watch can start itself again while they go on. That hive only
 // runs the steps. The watch has the card's run locked by then, and hands it over.
 //
-// The fifth is the notifier, which gives each chat with Claude in Telegram such a
-// hive, as src/notify/chats.ts has it, so that it can go on with what else is
-// sent to the bot, and start itself again. It waits for nothing of that hive.
+// The fifth is the notifier, which gives a chat with Claude in Telegram such a
+// hive while there are messages to answer in it, as src/notify/chats.ts has it, so
+// that it can go on with what else is sent to the bot, and start itself again. It
+// waits for nothing of that hive.
 
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";

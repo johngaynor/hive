@@ -3,8 +3,8 @@
 //
 // ~/.hive/dispatcher/rent-figures.json has only what was set, by level and figure,
 // as in `{"low":{"wait":3}}`, so that a default that changes later counts for all
-// who didn't set that figure. level.ts has which level holds, and scaler.ts goes by
-// its figures.
+// who didn't set that figure. hive rent reset takes a figure out again. level.ts has
+// which level holds, and scaler.ts goes by its figures.
 
 import { HiveError } from "../error.ts";
 import { hiveFolder, read, save } from "../files.ts";
@@ -54,6 +54,8 @@ interface Settable {
   isAllowed: (saved: number) => boolean;
   /** What Figures has for that number. */
   figureOf: (saved: number) => number;
+  /** How the command has what Figures has, such as 3m. */
+  written: (figure: number) => string;
 }
 
 /** Each figure that can be set, by its name in Figures, which is also the one that the command and the file have for it. */
@@ -66,6 +68,7 @@ const SETTABLE: Partial<Record<keyof Figures, Settable>> = {
     savedOf: (value) => (/^(0|[1-9][0-9]*)m$/.test(value) ? Number(value.slice(0, -1)) : null),
     isAllowed: (saved) => Number.isInteger(saved) && saved >= 0 && saved <= 60,
     figureOf: (saved) => saved * MINUTE,
+    written: (figure) => `${figure / MINUTE}m`,
   },
 };
 
@@ -73,7 +76,7 @@ const SETTABLE: Partial<Record<keyof Figures, Settable>> = {
 const settableAt = (level: string): Map<string, Settable> => new Map(Object.entries(SETTABLE).filter(([, { levels }]) => (levels as string[]).includes(level)));
 
 /** The levels that have a figure that can be set. */
-const SET_AT = Object.keys(LEVELS).filter((level) => settableAt(level).size > 0);
+const SET_AT = (Object.keys(LEVELS) as Level[]).filter((level) => settableAt(level).size > 0);
 
 const listed = (words: Iterable<string>) => [...words].join(", ").replace(/, (?=[^,]*$)/, " and ");
 
@@ -141,17 +144,53 @@ export function figuresNow(): { figures: LevelFigures; why: null } | { figures: 
   }
 }
 
+/** A figure that can be set at that level, with its value now and hive's default as hive rent set has them, such as 3m. */
+export interface ListedFigure {
+  level: Level;
+  figure: string;
+  value: string;
+  byDefault: string;
+  /** Whether the user set it, also when it was to the default. */
+  isSet: boolean;
+}
+
+/** Every figure that can be set, level by level, as they hold now. It throws a HiveError when the file can't be read, or has anything that isn't allowed. */
+export function listFigures(): ListedFigure[] {
+  const saved = readSaved();
+  const now = withSaved(saved);
+  return SET_AT.flatMap((level) =>
+    [...settableAt(level)].map(([figure, { written }]) => {
+      const [value, byDefault] = [now, LEVELS].map((all) => written(all[level][figure as keyof Figures] as number)) as [string, string];
+      return { level, figure, value, byDefault, isSet: Object.hasOwn(saved[level] ?? {}, figure) };
+    }),
+  );
+}
+
 /** Sets that figure of that level to a value as the command has it, such as 3m, and gives back the figures of every level. It throws a HiveError, having saved nothing, when one of the three isn't allowed, or when the file can't be used or saved. */
 export function saveFigure(level: string, figure: string, value: string): LevelFigures {
-  const settable = settableAt(level);
-  if (settable.size === 0) throw new HiveError(`hive rent set takes the levels ${listed(SET_AT)}, as in ${exampleAt(SET_AT[0]!)}.`);
-  const how = settable.get(figure);
-  if (how === undefined) throw new HiveError(`hive rent set ${level} takes the figure${settable.size === 1 ? "" : "s"} ${listed(settable.keys())}, as in ${exampleAt(level)}.`);
+  const how = howFor("set", level, figure);
   const number = how.savedOf(value);
   if (number === null || !how.isAllowed(number)) throw new HiveError(`hive rent set ${level} ${figure} takes ${how.takes} ${how.typed}, as in ${how.example}.`);
   const before = readSaved();
-  const saved = { ...before, [level]: { ...before[level], [figure]: number } };
+  return saveAll({ ...before, [level]: { ...before[level], [figure]: number } });
+}
+
+/** Puts that figure of that level back to hive's default, or with none all that were set there, and gives back the figures of every level. When none of them was set, it writes no file. It throws a HiveError, having saved nothing, when one of the two isn't allowed, or when the file can't be used or saved. */
+export function resetFigures(level: string, figure?: string): LevelFigures {
+  if (figure === undefined) settableFor("reset", level);
+  else howFor("reset", level, figure);
+  const before = readSaved();
+  const { [level]: its = {}, ...others } = before;
+  const kept = Object.entries(its).filter(([name]) => figure !== undefined && name !== figure);
+  if (kept.length === Object.keys(its).length) return withSaved(before);
+  return saveAll(kept.length === 0 ? others : { ...before, [level]: Object.fromEntries(kept) });
+}
+
+/** Has the file have that, and gives back the figures of every level. It throws a HiveError, having saved nothing, when any of it isn't allowed or the file can't be saved. */
+function saveAll(saved: Saved): LevelFigures {
   const file = dispatcherFile("rent-figures.json");
+  const why = wrongIn(saved);
+  if (why !== null) throw new HiveError(`${file} can't be saved so, since ${why}. Nothing was changed.`);
   try {
     hiveFolder("dispatcher");
     save(file, `${JSON.stringify(saved)}\n`);
@@ -161,8 +200,26 @@ export function saveFigure(level: string, figure: string, value: string): LevelF
   return withSaved(saved);
 }
 
-/** A command that sets a figure at that level, as an example. */
-function exampleAt(level: string): string {
+/** The commands of hive rent that change a figure. */
+type Changes = "set" | "reset";
+
+/** What settableAt gives. It throws a HiveError that says which levels the command takes when the level has no figure that can be set. */
+function settableFor(command: Changes, level: string): Map<string, Settable> {
+  const settable = settableAt(level);
+  if (settable.size === 0) throw new HiveError(`hive rent ${command} takes the levels ${listed(SET_AT)}, as in ${exampleOf(command, SET_AT[0]!)}.`);
+  return settable;
+}
+
+/** How that figure can be set at that level. It throws a HiveError that says what the command takes when it can't be. */
+function howFor(command: Changes, level: string, figure: string): Settable {
+  const settable = settableFor(command, level);
+  const how = settable.get(figure);
+  if (how === undefined) throw new HiveError(`hive rent ${command} ${level} takes the figure${settable.size === 1 ? "" : "s"} ${listed(settable.keys())}, as in ${exampleOf(command, level)}.`);
+  return how;
+}
+
+/** That command with a figure of that level, as an example. */
+function exampleOf(command: Changes, level: string): string {
   const [[figure, { example }]] = [...settableAt(level)] as [[string, Settable]];
-  return `hive rent set ${level} ${figure} ${example}`;
+  return `hive rent ${command} ${level} ${figure}${command === "set" ? ` ${example}` : ""}`;
 }

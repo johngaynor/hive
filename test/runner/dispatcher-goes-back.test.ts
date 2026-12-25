@@ -12,7 +12,7 @@ import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { hiveFolder, save } from "../../src/files.ts";
 import { OWN } from "../../src/runner/reach.ts";
-import { AGAIN, LIMIT, NAMED, TAKES, didFor, didIn, dispatchHere, dispatcherIn, finish, hasBegun, keepBusy, letEnd, otherComputer, ownHome, portOf, repoWithFile, rowsIn, runsOn, startAll, startDispatcher, startNamed, startTest, startWorker, statuses, tokenOf, until } from "../dispatching.ts";
+import { AGAIN, LIMIT, NAMED, TAKES, didFor, didIn, dispatchHere, dispatcherIn, finish, hasBegun, keepBusy, letEnd, markedIn, otherComputer, ownHome, portOf, repoWithFile, rowsIn, runsOn, startAll, startDispatcher, startNamed, startTest, startWorker, statuses, tokenOf, until } from "../dispatching.ts";
 import type { Named } from "../dispatching.ts";
 import { setEnv } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
@@ -39,6 +39,9 @@ test("when 13 runs of 11 queues wait and a machine that fails each at once joins
   for (const { said } of cards.slice(0, 2)) await until("it says so", () => said().endsWith(BACK));
   assert.equal(didIn(home).filter((line) => line.endsWith(`: Back in the queue: ${WHY}`)).length, 2);
   assert.equal(didFor(home, "a-card").filter((line) => line === `a-card: Back in the queue: ${WHY}`).length, 2);
+  assert.equal(markedIn(home).filter((line) => line === `a-card: Back in the queue: ${WHY}`).length, 2);
+  assert.ok(didFor(home, "mini").some((line) => line.startsWith("mini: Can't run the tests: ")), didIn(home).join("\n"));
+  assert.deepEqual(markedIn(home).filter((line) => line.startsWith("mini: ")), [], "a line on a machine isn't one on a run");
   assert.equal(dispatcher.said().split(heldLine("mini")).length, 2, "it says so once");
   assert.deepEqual(namesOf(home, "held"), ["mini"]);
 
