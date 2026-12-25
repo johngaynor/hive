@@ -45,6 +45,9 @@ const GONE = { noRepo: `hive runs no git in the worktree ${FOLDER}, since its .g
 /** What cards.ts gives when hive runs no git in the main folder `folder`, since the repo's own git folder has a commondir. */
 const noGitInMain = (folder: string) => ({ noRepo: `hive runs no git in ${folder}, since the git folder of its repo, ${folder}/.git, has a commondir.`, noGitIn: { folder, gone: false, main: true } });
 
+/** What a look finds: these cards, or what a look that fails prints, or why hive read none. */
+type Found = object[] | string | { noRepo: string };
+
 /** V3 with these cards, whose tile Needs you is drawn, and the dialog of the card in /code/sort over it. `more` is as `reads` takes it. */
 async function v3(cards: object[], more: object = {}) {
   newWorld({ props: { part: "stuck", folder: FOLDER, overlay: "o1" } });
@@ -67,6 +70,15 @@ async function v3(cards: object[], more: object = {}) {
   };
   const inDialog = () => read(dialog.draw(THEME));
   const inTile = () => read(shown.tile.draw(THEME));
+  const looks = async (cards: object[], code = 0, stderr = "", none: object = { noRepo: null, noGitIn: null }) => {
+    await new Promise(setImmediate);
+    assert.equal(world.reads.length, 1, "one command is under way");
+    world.reads.shift()({ code, stdout: JSON.stringify({ cards, ...none }), stderr });
+    await new Promise(setImmediate);
+  };
+  const finds = (found: Found) => (typeof found === "string" ? looks([], 1, found) : "noRepo" in found ? looks([], 0, "", found) : looks(found));
+  const checks = () => tick(shown.cx, 20_000);
+  const putOff = () => shown.cx.timers.filter(({ ms }: { ms: number }) => ms === 20_000).length;
   return {
     inDialog,
     inTile,
@@ -92,17 +104,31 @@ async function v3(cards: object[], more: object = {}) {
     /** The tile starts what waits for it. */
     starts: () => tick(shown.cx, 300),
     /** The 20 seconds are over. */
-    checks: () => tick(shown.cx, 20_000),
+    checks,
+    /** How many looks the tile has put off for 20 seconds, those that have begun since among them. */
+    putOff,
     /** The one command that is under way ends, a look at the cards with these, or one that fails and prints `stderr`. `none` is why hive read none, if so. */
-    looks: async (cards: object[], code = 0, stderr = "", none: object = { noRepo: null, noGitIn: null }) => {
-      await new Promise(setImmediate);
-      assert.equal(world.reads.length, 1, "one command is under way");
-      world.reads.shift()({ code, stdout: JSON.stringify({ cards, ...none }), stderr });
-      await new Promise(setImmediate);
+    looks,
+    /** The same, with what the look finds. */
+    finds,
+    /** The looks after sending, 20 seconds apart, each of which finds one of these. `between` is run after each but the last. The next is put off only once one has ended, and none is after the last. */
+    looksAfter: async (found: Found[], between = () => {}) => {
+      const before = putOff();
+      for (const [i, each] of found.entries()) {
+        checks();
+        await new Promise(setImmediate);
+        assert.equal(putOff(), before + i, "no look is put off while one is under way");
+        await finds(each);
+        const isLast = i === found.length - 1;
+        assert.equal(putOff(), before + i + (isLast ? 0 : 1), isLast ? "there is no look after the last" : "the next is 20 seconds after the end of this one");
+        if (!isLast) between();
+      }
     },
     done: () => Promise.all(spawned),
   };
 }
+/** What all 6 looks after sending find, when each finds the same. */
+const six = (found: Found): Found[] => Array(6).fill(found);
 const tabs = () => world.runs.filter(([what]: [string]) => what === "tab.new").map(([, asked]: [string, object]) => asked);
 
 const STEPS = "plan · build · review · pr";
@@ -218,38 +244,47 @@ test("Send and Enter in the dialog of a stuck card do nothing while the box is b
 });
 
 const BROKEN = "file:///x\nError: no git\n";
-/** Each row is why a card isn't got going, what the look just before finds, whether Herdr opens no tab, what the look 20 seconds later finds, or null when there is none, and what V3 says of a resume and of an answer. A look that fails has what it prints in place of the cards, and one in which hive read none has why. */
-const FAILURES: [what: string, before: object[] | string | { noRepo: string }, noTab: boolean, after: object[] | string | { noRepo: string } | null, resume: string, answer: string][] = [
+/** Each row is why a card isn't got going, what the look just before finds, whether Herdr opens no tab, what each of the 6 looks after that finds, or null when there is none, and what V3 says of a resume and of an answer. */
+const FAILURES: [what: string, before: Found, noTab: boolean, after: Found[] | null, resume: string, answer: string][] = [
   ["the card is gone", [], false, null, "The card is gone.", "The card is gone."],
   ["the card is stuck anew", [again()], false, null, "The card has run since, and is stuck again. Read how it stands first.", "The card has run since, and is stuck again. Read how it stands first."],
   ["the card can't be read", BROKEN, false, null, "Couldn't read the card: Error: no git", "Couldn't read the card: Error: no git"],
   ["the .git of the card's worktree leads elsewhere", replaced(), false, null, `Couldn't read the card: ${replaced().noRepo}`, `Couldn't read the card: ${replaced().noRepo}`],
   ["the .git of the card's worktree is gone before it is sent", GONE, false, null, `Couldn't read the card: ${GONE.noRepo}`, `Couldn't read the card: ${GONE.noRepo}`],
   ["Herdr opens no tab", [stuck()], true, null, "Couldn't open a tab: no room", "Couldn't open a tab: no room"],
-  ["the .git of the card's worktree leads elsewhere after 20 seconds", [stuck()], false, replaced(), `Couldn't see whether hive resumed the card: ${replaced().noRepo}`, `Couldn't see whether hive took the answer: ${replaced().noRepo}`],
-  ["hive can't read its spaces after 20 seconds", [stuck()], false, NO_SPACES, `Couldn't see whether hive resumed the card: ${NO_SPACES.noRepo}`, `Couldn't see whether hive took the answer: ${NO_SPACES.noRepo}`],
-  ["hive hasn't taken it after 20 seconds", [stuck()], false, [stuck()], "hive hasn't resumed the card. Its tab, hive: sort, says why.", "hive hasn't taken the answer. Its tab, hive: sort, says why."],
+  ["the .git of the card's worktree leads elsewhere at all 6 looks", [stuck()], false, six(replaced()), `Couldn't see whether hive resumed the card: ${replaced().noRepo}`, `Couldn't see whether hive took the answer: ${replaced().noRepo}`],
+  ["hive can't read its spaces at all 6 looks", [stuck()], false, six(NO_SPACES), `Couldn't see whether hive resumed the card: ${NO_SPACES.noRepo}`, `Couldn't see whether hive took the answer: ${NO_SPACES.noRepo}`],
+  ["hive hasn't taken it after 6 looks", [stuck()], false, six([stuck()]), "hive hasn't resumed the card. Its tab, hive: sort, says why.", "hive hasn't taken the answer. Its tab, hive: sort, says why."],
+  ["hive hasn't taken it at the sixth look, and the card couldn't be read before", [stuck()], false, [...six(BROKEN).slice(1), [stuck()]], "hive hasn't resumed the card. Its tab, hive: sort, says why.", "hive hasn't taken the answer. Its tab, hive: sort, says why."],
+  ["the card can't be read at the sixth look, and hive hadn't taken it before", [stuck()], false, [...six([stuck()]).slice(1), BROKEN], "Couldn't see whether hive resumed the card: Error: no git", "Couldn't see whether hive took the answer: Error: no git"],
 ];
 for (const [what, before, noTab, after, ...whys] of FAILURES) {
   for (const [i, id] of ["stuck-resume", "stuck-send"].entries()) {
     test(`when ${what}, V3 says why ${i === 0 ? "a resume" : "what to do differently"} has to be sent again, in the tile and in the dialog, where you can try again`, async () => {
-      const { inDialog, inTile, has, hasRow, box, click, starts, looks, checks, done } = await v3([stuck()]);
+      const { inDialog, inTile, has, hasRow, box, click, starts, looks, finds, looksAfter, done } = await v3([stuck()]);
       if (noTab) world.answer = (asked: string) => {
         if (asked === "tab.new") throw new Error("no room");
       };
-      const finds = (found: object[] | string | { noRepo: string }) => (typeof found === "string" ? looks([], 1, found) : "noRepo" in found ? looks([], 0, "", found) : looks(found));
       box().set_value("Sort by date");
+      const { ids: old } = inDialog();
       click(id);
       starts();
       await finds(before);
       if (noTab || after !== null) await looks([], 1); // Which tabs are idle can't be told.
+      const isOnItsWay = () => {
+        assert.ok(!inTile().ids.has("needs-unsent-r1") && !has("stuck-failure-r1"), "nothing is said before the sixth look");
+        assert.ok(!hasRow(), "the row stays out of the tile");
+        assert.ok(has("stuck-sent"));
+        for (const gone of ["stuck-resume", "stuck-send", "stuck-box"]) assert.ok(!has(gone), `${gone} is still gone`);
+        for (const way of ["stuck-resume", "stuck-send"]) old.get(way).click({}, context()); // What was drawn before.
+        assert.deepEqual(world.kept["hive-v3-to-send"], [], "nothing more is sent");
+      };
       if (after !== null) {
-        assert.ok(!inTile().ids.has("needs-unsent-r1"), "nothing is said before the 20 seconds are over");
-        checks();
-        await finds(after);
+        isOnItsWay();
+        await looksAfter(after, isOnItsWay);
       }
       await done();
-      const became = after === null || Array.isArray(after) ? "wasn't sent" : "may not have arrived"; // It was sent when only the look after that can't tell.
+      const became = after === null || Array.isArray(after.at(-1)) ? "wasn't sent" : "may not have arrived"; // It was sent when only the last look after that can't tell.
       const said = i === 0
         ? [{ text: `Your resume of Sort the orders ${became}. ${whys[0]}`, color: "ansi1" }]
         : [{ text: `Your answer to Sort the orders ${became}. ${whys[1]}`, color: "ansi1" }, { text: "You answered: Sort by date", color: "muted" }];
@@ -262,6 +297,84 @@ for (const [what, before, noTab, after, ...whys] of FAILURES) {
       click("stuck-resume");
       assert.ok(!has("stuck-failure-r1") && has("stuck-sent"), "a new try clears it");
     });
+  }
+}
+
+/** Each row is when a look shows that hive has gone on with a stuck card, and what each look up to that one finds. */
+const TAKEN: [when: string, after: Found[]][] = [
+  ["at the second look", [[stuck()], [working()]]],
+  ["at the sixth look", [...six([stuck()]).slice(1), [working()]]],
+  ["at the second look, after one that couldn't read the card", [BROKEN, [working()]]],
+];
+for (const [when, after] of TAKEN) {
+  for (const id of ["stuck-resume", "stuck-send"]) {
+    test(`when hive has taken what a click on ${id} sent ${when}, V3 looks no more and says nothing, and the card can be got going when it is stuck again`, async () => {
+      const { inTile, has, hasRow, box, click, starts, looks, looksAfter, done } = await v3([stuck()]);
+      const saysNothing = () => assert.ok(!has("stuck-failure-r1") && !inTile().ids.has("needs-unsent-r1"));
+      box().set_value("Sort by date");
+      click(id);
+      starts();
+      await looks([stuck()]);
+      await looks([], 1); // Which tabs are idle can't be told.
+      await looksAfter(after, saysNothing);
+      await done();
+      saysNothing();
+      assert.deepEqual([world.kept["hive-answers"], world.kept["hive-answers-under-way"]], [{}, {}]);
+      assert.equal(tabs().length, 1);
+      reads([again()]);
+      assert.ok(hasRow() && has("stuck-resume"));
+    });
+  }
+}
+
+/** Each row is why V3 says that what was sent to a stuck card didn't arrive, what the look just before it was sent finds, given the card, whether Herdr opens no tab, and whether it was sent. */
+const WHYS: [why: string, before: (card: any) => object[], noTab: boolean, wasSent: boolean][] = [
+  ["hive hadn't taken it after 6 looks", (card) => [card], false, true],
+  ["the card was stuck anew", (card) => [{ ...card, resume: resumes("r2"), answer: tells("r2") }], false, false],
+  ["Herdr opened no tab", (card) => [card], true, false],
+];
+/** Each row is what the panel reads of the card once V3 says so, those cards and what differs in where it read them, whether that shows that hive has taken what was sent, and what differs in where the card was read first, when it isn't one repo. */
+const READ_AFTER: [what: string, cards: object[], then: object, taken: boolean, first?: object][] = [
+  ["it runs", [working()], {}, true],
+  ["it is stuck anew", [again()], {}, true],
+  ["it asks something", [stuck({ status: "Asking", text: "build asks: Which?", resume: null, answer: null, asks: { key: "q1", quick: "yes", text: "Which?", brief: null, command: [] } })], {}, true],
+  ["it is gone", [], {}, true],
+  ["it is gone from a space, another repo of which can't be read", [], { ...SEVERAL, unread: [{ name: "api", why: CLOSED }] }, true, SEVERAL],
+  ["it is still stuck the same", [stuck()], {}, false],
+  ["the read failed", [], { problem: "node ended with 1" }, false],
+  ["the read failed, and it has how the card stood before", [working()], { problem: "node ended with 1" }, false],
+  ["its repo can't be read", [], { ...SEVERAL, unread: [{ name: "web", why: CLOSED }] }, false, SEVERAL],
+  ["its worktree can't be opened", [], { closed: [FOLDER] }, false],
+  ["the panel is in another repo", [], { repo: "/code/web" }, false],
+];
+for (const [why, before, noTab, wasSent] of WHYS) {
+  for (const [what, cards, then, taken, first] of READ_AFTER) {
+    for (const id of ["stuck-resume", "stuck-send"]) {
+      const goes = wasSent && taken;
+      test(`when V3 says that what a click on ${id} sent didn't arrive, since ${why}, and the panel then reads of the card that ${what}, that ${goes ? "goes away" : "stays"} in the tile and in the dialog`, async () => {
+        const card = stuck(first && { repo: "web" });
+        const { inTile, has, box, click, starts, looks, looksAfter, done } = await v3([card], first);
+        if (noTab) world.answer = (asked: string) => {
+          if (asked === "tab.new") throw new Error("no room");
+        };
+        const says = () => [inTile().ids.has("needs-unsent-r1"), has("stuck-failure-r1")];
+        box().set_value("Sort by date");
+        click(id);
+        starts();
+        await looks(before(card));
+        if (noTab || wasSent) await looks([], 1); // Which tabs are idle can't be told.
+        if (wasSent) await looksAfter(six([card]));
+        await done();
+        starts();
+        assert.deepEqual(says(), [true, true], "the panel's last read is from before the click");
+        reads(cards, then);
+        starts();
+        if (goes) assert.deepEqual(says(), [false, false]);
+        reads([card], first); // Where the tile says it again, if it is still there.
+        starts();
+        assert.deepEqual(says(), [!goes, !goes]);
+      });
+    }
   }
 }
 
@@ -458,26 +571,32 @@ const LEFT: [id: string, says: string[]][] = [
   ["stuck-send", ["Your answer to Sort the orders wasn't sent. hive hasn't taken the answer. Its tab, hive: sort, says why.", "You answered: Sort by date", "×"]],
 ];
 for (const [id, says] of LEFT) {
-  for (const took of [false, true]) {
-    test(`a tile that is made anew during the 20 seconds after a click on ${id} looks 20 seconds later, and ${took ? "says nothing when hive took it" : "says so when hive hasn't taken it"}, and the card can be got going again`, async () => {
-      const { inTile, has, hasRow, box, click, starts, restarts, looks, checks, done } = await v3([stuck()]);
-      box().set_value("Sort by date");
-      click(id);
-      starts();
-      await looks([stuck()]);
-      await looks([], 1); // Which tabs are idle can't be told.
-      await done();
-      assert.equal(tabs().length, 1);
-      restarts();
-      assert.ok(!hasRow() && !has(id), "it is still on its way");
-      checks();
-      await looks([took ? working() : stuck()]);
-      await done();
-      const { ids } = inTile();
-      assert.deepEqual(ids.has("needs-unsent-r1") ? read(ids.get("needs-unsent-r1")).texts.map(({ text }) => text) : [], took ? [] : says);
-      assert.deepEqual([world.kept["hive-answers"], world.kept["hive-answers-under-way"]], [{}, {}], "and it is looked at no more");
-      assert.ok(hasRow() && has(id));
-    });
+  for (const looked of [0, 2]) {
+    for (const took of [false, true]) {
+      test(`a tile that is made anew during the 20 seconds after ${looked === 0 ? "" : "the second look after "}a click on ${id} starts again with the first of 6 looks, 20 seconds later, and ${took ? "says nothing when hive took it" : "says so when hive hasn't taken it"}, and the card can be got going again`, async () => {
+        const { inTile, has, hasRow, box, click, starts, restarts, putOff, looks, checks, looksAfter, done } = await v3([stuck()]);
+        box().set_value("Sort by date");
+        click(id);
+        starts();
+        await looks([stuck()]);
+        await looks([], 1); // Which tabs are idle can't be told.
+        for (let look = 1; look <= looked; look++) {
+          checks();
+          await looks([stuck()]);
+        }
+        await done();
+        assert.equal(tabs().length, 1);
+        restarts();
+        assert.ok(!hasRow() && !has(id), "it is still on its way");
+        assert.equal(putOff(), 1);
+        await looksAfter(took ? [[working()]] : six([stuck()]), () => assert.ok(!inTile().ids.has("needs-unsent-r1"), "nothing is said before the sixth look"));
+        await done();
+        const { ids } = inTile();
+        assert.deepEqual(ids.has("needs-unsent-r1") ? read(ids.get("needs-unsent-r1")).texts.map(({ text }) => text) : [], took ? [] : says);
+        assert.deepEqual([world.kept["hive-answers"], world.kept["hive-answers-under-way"]], [{}, {}], "and it is looked at no more");
+        assert.ok(hasRow() && has(id));
+      });
+    }
   }
 }
 

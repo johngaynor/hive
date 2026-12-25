@@ -88,3 +88,9 @@ export function whyNotResumedYet(read, card, of) {
   if (read.problem) return `Couldn't see whether hive ${took}: ${read.problem}`;
   return whyNotResumed(read, card, of) === null ? `hive hasn't ${hasNot}. Its tab, hive: ${card.name}, says why.` : null;
 }
+
+/** Whether what the panel `read` shows that hive has gone on with `card` since something was sent to it, by the key of its part `of`: asks, resume or answer. A read that failed shows nothing, since its cards are from before, and nor does one with no cards yet. A card that isn't among those read counts as gone, so the caller has to know that it would be there. */
+export function hasGoneOn({ cards, problem }, card, of) {
+  if (problem || cards === undefined) return false;
+  return (of === "asks" ? whyNot({ cards }, card) : whyNotResumed({ cards }, card, of)) !== null;
+}

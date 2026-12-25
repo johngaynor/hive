@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { maySend, mayResume, mayTell, shownAs, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken } from "../../herdr/mods/hive/answers.js";
+import { hasGoneOn, maySend, mayResume, mayTell, shownAs, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken } from "../../herdr/mods/hive/answers.js";
 
 const asks = (key = "q1") => ({ key, text: "Should it have a header line?\nI recommend yes.", quick: "yes", command: ["node", "cli.ts", "answer"] });
 /** A card that asks something, as cards.ts gives it. */
@@ -27,23 +27,28 @@ test("an answer with nothing in it isn't sent", () => {
   assert.equal(maySend(card(), new Set(), " \n"), false);
 });
 
-/** Each row is what a fresh look finds, what it says against sending an answer, and what it says of one that was sent a while ago. */
-const LOOKS: [what: string, read: any, whyNot: RegExp | null, whyNotTaken: RegExp | null][] = [
-  ["still asks the same", { cards: [card()] }, null, /^hive hasn't taken the answer.*hive: export-orders/],
-  ["is gone", { cards: [] }, /is gone/, null],
-  ["is running", { cards: [card(RUNS)] }, /is running already/, null],
-  ["is stuck", { cards: [card({ status: "Stuck", text: "plan failed: No.", asks: null })] }, /no longer waits for an answer.*Stuck: plan failed: No\./, null],
-  ["asks something else", { cards: [card({ asks: asks("q2") })] }, /asks something else now/, null],
-  ["can't be read", { cards: [], problem: "node ended with 1" }, /^Couldn't read the card: node ended with 1/, /^Couldn't see whether hive took the answer: node ended with 1/],
+/** Each row is what a fresh look finds, what it says against sending an answer, what it says of one that was sent a while ago, and whether an ordinary read of the panel's that finds the same shows that hive has gone on with the card. */
+const LOOKS: [what: string, read: any, whyNot: RegExp | null, whyNotTaken: RegExp | null, goneOn: boolean][] = [
+  ["still asks the same", { cards: [card()] }, null, /^hive hasn't taken the answer.*hive: export-orders/, false],
+  ["is gone", { cards: [] }, /is gone/, null, true],
+  ["is running", { cards: [card(RUNS)] }, /is running already/, null, true],
+  ["is stuck", { cards: [card({ status: "Stuck", text: "plan failed: No.", asks: null })] }, /no longer waits for an answer.*Stuck: plan failed: No\./, null, true],
+  ["asks something else", { cards: [card({ asks: asks("q2") })] }, /asks something else now/, null, true],
+  ["can't be read", { cards: [], problem: "node ended with 1" }, /^Couldn't read the card: node ended with 1/, /^Couldn't see whether hive took the answer: node ended with 1/, false],
 ];
-for (const [what, read, before, after] of LOOKS) {
+for (const [what, read, before, after, goneOn] of LOOKS) {
   test(`the panel says why an answer isn't sent, or wasn't taken, when its card ${what}`, () => {
+    assert.equal(hasGoneOn(read, card(), "asks"), goneOn);
     for (const [said, expected] of [[whyNot(read, card()), before], [whyNotTaken(read, card()), after]] as const) {
       if (expected === null) assert.equal(said, null);
       else assert.match(said!, expected);
     }
   });
 }
+
+test("before the panel has read any cards, nothing shows that hive has gone on with one", () => {
+  assert.equal(hasGoneOn({} as any, card(), "asks"), false);
+});
 
 const resumes = (key = "r1") => ({ key, command: ["node", "cli.ts", "resume"] });
 const tells = (key = "r1") => ({ key, command: ["node", "cli.ts", "answer"] });
@@ -71,20 +76,21 @@ for (const [what, read, sent, status, text, canResume, canTell] of RESUMED) {
   });
 }
 
-/** Each row is what a fresh look finds of a card that was stuck as r1, and what it says against sending a resume, or an answer, and of one that was sent a while ago. */
-const RESUME_LOOKS: [what: string, read: any, of: "resume" | "answer", whyNot: RegExp | null, whyNotYet: RegExp | null][] = [
-  ["is stuck the same", { cards: [stuck()] }, "resume", null, /^hive hasn't resumed the card.*hive: sort/],
-  ["is stuck the same", { cards: [stuck()] }, "answer", null, /^hive hasn't taken the answer.*hive: sort/],
-  ["is gone", { cards: [] }, "resume", /is gone/, null],
-  ["is running", { cards: [stuck({ status: "Working", text: "build", resume: null })] }, "resume", /is running already/, null],
-  ["can't be resumed any more", { cards: [stuck({ status: "See PR", text: "ready to merge", resume: null })] }, "resume", /can't be resumed now.*See PR: ready to merge/, null],
-  ["can only be resumed", { cards: [stuck({ text: "broken down", answer: null })] }, "answer", /can't be answered now.*Stuck: broken down/, null],
-  ["is stuck anew", { cards: [stuck({ resume: resumes("r2") })] }, "resume", /has run since/, null],
-  ["can't be read", { cards: [], problem: "node ended with 1" }, "resume", /^Couldn't read the card: node ended with 1/, /^Couldn't see whether hive resumed the card: node ended with 1/],
-  ["can't be read", { cards: [], problem: "node ended with 1" }, "answer", /^Couldn't read the card: node ended with 1/, /^Couldn't see whether hive took the answer: node ended with 1/],
+/** Each row is what a fresh look finds of a card that was stuck as r1, and what it says against sending a resume, or an answer, and of one that was sent a while ago, and whether an ordinary read of the panel's that finds the same shows that hive has gone on with the card. */
+const RESUME_LOOKS: [what: string, read: any, of: "resume" | "answer", whyNot: RegExp | null, whyNotYet: RegExp | null, goneOn: boolean][] = [
+  ["is stuck the same", { cards: [stuck()] }, "resume", null, /^hive hasn't resumed the card.*hive: sort/, false],
+  ["is stuck the same", { cards: [stuck()] }, "answer", null, /^hive hasn't taken the answer.*hive: sort/, false],
+  ["is gone", { cards: [] }, "resume", /is gone/, null, true],
+  ["is running", { cards: [stuck({ status: "Working", text: "build", resume: null })] }, "resume", /is running already/, null, true],
+  ["can't be resumed any more", { cards: [stuck({ status: "See PR", text: "ready to merge", resume: null })] }, "resume", /can't be resumed now.*See PR: ready to merge/, null, true],
+  ["can only be resumed", { cards: [stuck({ text: "broken down", answer: null })] }, "answer", /can't be answered now.*Stuck: broken down/, null, true],
+  ["is stuck anew", { cards: [stuck({ resume: resumes("r2") })] }, "resume", /has run since/, null, true],
+  ["can't be read", { cards: [], problem: "node ended with 1" }, "resume", /^Couldn't read the card: node ended with 1/, /^Couldn't see whether hive resumed the card: node ended with 1/, false],
+  ["can't be read", { cards: [], problem: "node ended with 1" }, "answer", /^Couldn't read the card: node ended with 1/, /^Couldn't see whether hive took the answer: node ended with 1/, false],
 ];
-for (const [what, read, of, before, after] of RESUME_LOOKS) {
+for (const [what, read, of, before, after, goneOn] of RESUME_LOOKS) {
   test(`the panel says why ${of === "resume" ? "a resume" : "what to do differently"} isn't sent, or wasn't taken, when its stuck card ${what}`, () => {
+    assert.equal(hasGoneOn(read, stuck(), of), goneOn);
     for (const [said, expected] of [[whyNotResumed(read, stuck(), of), before], [whyNotResumedYet(read, stuck(), of), after]] as const) {
       if (expected === null) assert.equal(said, null);
       else assert.match(said!, expected);

@@ -3,27 +3,32 @@
 //
 // An answer is `hive answer`, and a resume `hive resume`, each run in a tab of
 // its own in the card's folder, as openAnswer in tabs.js does. The panel can't
-// read what that prints, so it looks at the card afresh just before, and again a
-// while after. answers.js says what those looks mean.
+// read what that prints, so it looks at the card afresh just before, and again up to
+// 6 times after, 20 seconds apart, until hive has taken it. answers.js says what those
+// looks mean. When hive takes it later still, the panel's own reads of the cards show
+// that, and dropTaken then drops what was said after the last look.
 //
 // Each goes in two parts. `take` marks an answer to a question as on its way, at the
 // click, so that no second one is sent, and `takeOn` does so for a stuck card, with a
 // resume or with what to do differently. `go` of a Sending does the rest, which takes
-// over 20 seconds, with the `cx` of a view that lasts that long. A dialog may be
-// closed right after a click, so it only takes, and the tile Needs you, which stays,
-// does the rest: needs.js looks for what toSend in seen.js has.
+// from 20 seconds to over two minutes, with the `cx` of a view that lasts that long. A
+// dialog may be closed right after a click, so it only takes, and the tile Needs you,
+// which stays, does the rest: needs.js looks for what toSend in seen.js has.
 //
-// The tile can still go before it has looked again, as when Herdr restarts. The card
+// The tile can still go before its last look, as when Herdr restarts. The card
 // would then count as Working for good, with no way to answer it. So underWay in
 // seen.js has all that hive hasn't been seen to take, and a new tile Needs you looks
-// at those.
+// at those, from the first look on.
 import { appHome, exec } from "herdr";
-import { mayResume, maySend, mayTell, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken } from "./answers.js";
+import { hasGoneOn, mayResume, maySend, mayTell, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken } from "./answers.js";
+import { hasReadOf } from "./card-pick.js";
 import { seen, sent, tellSent, tellUnderWay, tellUnsent, underWay, unsent } from "./seen.js";
 import { openAnswer } from "./tabs.js";
 
-/** How long hive has to take an answer, before the card can be answered again. */
+/** How long after an answer is sent, and then after the end of each look, the next look sees whether hive has taken it. */
 const TAKES_MS = 20_000;
+/** How many of those looks there are at most, before the card can be answered again. */
+const LOOKS = 6;
 
 /** The failures of the answers and resumes that hive-v3 sent, shared, so that the dialogs and the tile all show them. It has as much of a Map as a Sending needs. */
 export const sharedFailures = {
@@ -33,6 +38,18 @@ export const sharedFailures = {
     if (failure !== undefined) tellUnsent(others); // It has every part of Herdr drawn again.
   },
 };
+
+/** Drops the failures of answers and resumes that were sent, once the panel's last read shows that hive has taken them after all. It is by `after`, which only a failure of the last look has. */
+export function dropTaken() {
+  const at = seen();
+  const taken = Object.entries(unsent()).filter(([, { after, place }]) => {
+    if (!after || !hasGoneOn(at, after.card, after.of)) return false;
+    const { folder, repo: name = null } = after.card;
+    if (at.cards.some((card) => card.folder === folder)) return true;
+    return place === placeOf(at) && hasReadOf(at, { folder, repo: place, name });
+  });
+  if (taken.length > 0) tellUnsent(without(unsent(), taken.map(([key]) => key))); // It has every part of Herdr drawn again.
+}
 
 /** Whose cards were read as `at`: the repo, or with no one repo, as in the folder of a space with several, the id of the Herdr space. An answer that wasn't sent shows only there. */
 export const placeOf = ({ repo, space }) => repo ?? space;
@@ -98,17 +115,18 @@ export class Sending {
     });
   }
 
-  /** Sees whether hive has taken it, once it has had the time to. */
-  checkLater({ card, of, text, place }) {
-    this.cx.timer.after(TAKES_MS, (cx) => (of === "asks" ? this.check(card, { place, text }, cx) : this.checkCarriedOn(card, of, { place, text }, cx)));
+  /** Sees whether hive has taken what was `sent`, as underWay has it, a while from now, by the look with the number `nth` of LOOKS. */
+  checkLater(sent, nth = 1) {
+    this.cx.timer.after(TAKES_MS, (cx) => (sent.of === "asks" ? this.check(sent, nth, cx) : this.checkCarriedOn(sent, nth, cx)));
   }
 
   /** Sees whether hive has taken the answer. */
-  check(card, answer, cx) {
+  check(sent, nth, cx) {
+    const { card } = sent;
     cx.spawn(async (cx) => {
       const read = await look(card.folder, true);
       const why = whyNotTaken(read, card);
-      if (why !== null) this.fail(card, card.asks.key, { ...answer, why, unsure: Boolean(read.problem) }, cx);
+      if (why !== null) this.notYet(sent, nth, { why, unsure: Boolean(read.problem) }, cx);
       else looked(card.asks.key);
     });
   }
@@ -118,16 +136,23 @@ export class Sending {
     for (const each of Object.values(underWay())) this.checkLater(each);
   }
 
-  /** Sees whether hive has gone on with the card. The key is let go whatever it finds, or a card that is stuck again could never be resumed. */
-  checkCarriedOn(card, of, how, cx) {
-    const { key } = card[of];
+  /** Sees whether hive has gone on with the card. The key is let go once it has, or a card that is stuck again could never be resumed. */
+  checkCarriedOn(sent, nth, cx) {
+    const { card, of } = sent;
     cx.spawn(async (cx) => {
       const read = await look(card.folder, true);
       const why = whyNotResumedYet(read, card, of);
-      if (why !== null) return this.fail(card, key, { ...how, why, unsure: Boolean(read.problem) }, cx);
-      letGo(key);
+      if (why !== null) return this.notYet(sent, nth, { why, unsure: Boolean(read.problem) }, cx);
+      letGo(card[of].key);
       cx.notify();
     });
+  }
+
+  /** Looks once more after a look, the `nth`, that didn't see hive take what was `sent`, or says so after the last. */
+  notYet(sent, nth, how, cx) {
+    if (nth < LOOKS) return this.checkLater(sent, nth + 1);
+    const { card, of, text, place } = sent;
+    this.fail(card, card[of].key, { place, text, ...how, after: { card, of } }, cx);
   }
 
   /** Lets the question be answered, or the card resumed, again, and says why it has to be. The box still has what you typed. */
