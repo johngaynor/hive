@@ -1,8 +1,8 @@
-// Runs the Claude Code session of a chat in Telegram, which answers one message
-// from the folder of a hive space, and can only read. A card's agent has a
-// worktree, a guard and an answer of a set shape, as claude.ts has it. A chat has
-// none of these, and shares with it what keeps a session from keys, from the web
-// and from changing anything.
+// Runs the Claude Code session of a chat in Telegram for one message, from the
+// folder of a hive space, where it can only read. The chat's next message goes on
+// with that session. A card's agent has a worktree, a guard and an answer of a set
+// shape, as claude.ts has it. A chat has none of these, and shares with it what
+// keeps a session from keys, from the web and from changing anything.
 
 import { execFile } from "node:child_process";
 import { realpathSync } from "node:fs";
@@ -10,7 +10,7 @@ import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { whenKilled } from "../card/stop.ts";
 import { HiveError } from "../error.ts";
-import { EDIT_TOOLS, KEY_FILES, SANDBOXED, SEARCH_TOOLS, SUBAGENT_TOOLS, WEB_TOOLS, eventIn, limitIn, noAnswer, onAccount, secrets, unchanged } from "./claude.ts";
+import { EDIT_TOOLS, KEY_FILES, SANDBOXED, SEARCH_TOOLS, SUBAGENT_TOOLS, WEB_TOOLS, eventIn, isGone, limitIn, noAnswer, onAccount, secrets, unchanged } from "./claude.ts";
 import type { Result } from "./claude.ts";
 import { hidden } from "./hidden.ts";
 import { keylessEnv } from "./keys.ts";
@@ -26,22 +26,43 @@ export interface ChatSpec {
   message: string;
   /** The folder of the account that it runs on, or null for the sign-in that claude itself has. */
   account: string | null;
+  /** The session that it goes on with, or null for a new one. */
+  resume?: string | null;
+  /** Told the process of claude, before that is given the message. When it throws, claude is never given it. */
+  started?: (pid: number) => void;
   /** Told the session's id, once, as soon as Claude Code says it. */
   session: (id: string) => void;
 }
 
-/** Runs the session until it ends, and gives back its reply. Throws a HiveError that says why when there is none. */
+/** What Claude Code says when it has the session to go on with no more. */
+export class SessionGone extends HiveError {}
+
+/** A reply that a signal cut off, after Claude Code had said its session. */
+export class CutOff extends HiveError {}
+
+/** The exit codes that stand for SIGHUP, SIGINT, SIGKILL and SIGTERM, as a claude that hears one can end with, or a shell script that runs it. */
+const BY_SIGNAL: (string | number | null)[] = [129, 130, 137, 143];
+
+/** Runs the session until it ends, and gives back its reply. Throws a HiveError that says why when there is none: a SessionGone when the session to go on with is gone, and a CutOff when a signal ended claude partway through its reply. */
 export async function runChat(spec: ChatSpec): Promise<string> {
   const { folder, message, account } = spec;
   const running = promisify(execFile)("claude", chatArgs(spec), { cwd: folder, env: chatEnv(account), maxBuffer: Infinity });
   // Claude Code prints its result when it fails too, so a failure is read the same way.
   const ended = running.then(
-    (output) => ({ ...output, code: 0 }),
-    (error: { stdout?: string; stderr?: string; code?: string | number }) => ({ stdout: "", stderr: "", code: 1, ...error }),
+    (output) => ({ ...output, code: 0, signal: null }),
+    (error: { stdout?: string; stderr?: string; code?: string | number; signal?: string | null }) => ({ stdout: "", stderr: "", code: 1, signal: null, ...error }),
   );
   // Otherwise it would go on alone once hive is killed, with no one to send its reply.
   void ended.then(whenKilled((signal) => running.child.kill(signal)));
   running.child.stdin?.on("error", () => {}); // It may end without reading the message. How it ended says why.
+  try {
+    if (running.child.pid !== undefined) spec.started?.(running.child.pid);
+  } catch (error) {
+    // If hive were killed, no one would know of this claude. It has no message yet, so it has done nothing.
+    running.child.kill("SIGKILL");
+    await ended;
+    throw new HiveError(`the session was stopped before it began, since hive couldn't note its process: ${(error as Error).message}`);
+  }
   running.child.stdin?.end(message);
   let isTold = false;
   createInterface({ input: running.child.stdout! }).on("line", (line) => {
@@ -50,13 +71,16 @@ export async function runChat(spec: ChatSpec): Promise<string> {
     isTold = true;
     spec.session(id);
   });
-  const { code, stdout, stderr } = await ended;
+  const { code, signal, stdout, stderr } = await ended;
   if (code === "ENOENT") throw new HiveError("claude isn't installed, or isn't on your PATH");
+  if (typeof spec.resume === "string" && isGone(code, stderr)) throw new SessionGone(stderr.trim());
   const events = stdout.split("\n").map(eventIn);
   const result = events.findLast((event) => event?.type === "result") as Result | undefined;
+  if (result === undefined && isTold && (signal !== null || BY_SIGNAL.includes(code))) throw new CutOff("a signal ended claude before its reply was there");
   const said = result?.result?.trim() ?? "";
   if (code === 0 && result?.is_error !== true && said !== "") return said;
-  const why = result === undefined ? stderr.trim() || `claude exited with ${code}` : said || "claude gave no reason";
+  const how = signal === null ? `claude exited with ${code}` : `claude was ended by ${signal}`;
+  const why = result === undefined ? stderr.trim() || how : said || "claude gave no reason";
   throw new HiveError(noAnswer(why, account, limitIn(events)));
 }
 
@@ -101,6 +125,7 @@ function chatArgs(spec: ChatSpec): string[] {
     "--print",
     "--output-format=stream-json",
     "--verbose", // Claude Code gives its events only with this.
+    ...(typeof spec.resume === "string" ? [`--resume=${spec.resume}`] : []),
     `--append-system-prompt=${spec.prompt}`,
     "--setting-sources=", // None of the user's own settings, nor of the space's, could then allow it more.
     `--settings=${JSON.stringify(chatSettings(spec))}`,

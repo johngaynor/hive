@@ -83,6 +83,10 @@ export const telegram: Notifier = {
     return { thread: made.message_thread_id, name: cut };
   },
 
+  async renameThread(token, chat, thread, name) {
+    await ask(token, "editForumTopic", { chat_id: chatId(chat), message_thread_id: thread, name: cutTo(name, LONGEST_NAME) });
+  },
+
   async switchThreadsOn(token) {
     await ask(token, "setMySettings", Object.fromEntries(THREADS.map(({ name, to }) => [name, to]))).catch((error: unknown) => {
       if (!(error instanceof Refused)) throw error;

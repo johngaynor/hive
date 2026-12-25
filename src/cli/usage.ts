@@ -140,6 +140,10 @@ export const USAGE = `Usage:
                               Set how many spare machines low, moderate or aggressive has while a run waits or a rented machine has one,
                               from 0 to 8 and below the most that the level rents, such as 2, and say what the level does then.
                               The dispatcher goes by it from its next look. By default, it is 1 at aggressive and 0 at low and moderate
+  hive rent set               List every figure that hive rent set takes, level by level, with hive's default beside each one that you set
+  hive rent reset <level> [<figure>]
+                              Put that figure of the level, such as wait, back to hive's default, or with none given, all that you set there,
+                              and say what the level does then. The dispatcher goes by it from its next look
   hive rent idle <time>       Set how long a rented machine has no run before it is given back at low, moderate and aggressive,
                               from 1m to 60m, such as 5m. The dispatcher goes by it from its next look
   hive rent idle              Say how long that is

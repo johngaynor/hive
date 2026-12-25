@@ -11,11 +11,11 @@
 
 import { HiveError } from "../error.ts";
 import { hiveFolder, read, save } from "../files.ts";
-import { LEVELS, figuresNow, saveFigure } from "./figures.ts";
-import type { Figures, Level } from "./figures.ts";
+import { LEVELS, figuresNow, listFigures, resetFigures, saveFigure } from "./figures.ts";
+import type { Figures, Level, LevelFigures } from "./figures.ts";
 import { afterIdle, idleNow } from "./idle.ts";
 import { mayHaveRented, rentedInstances } from "./instances.ts";
-import { momentOf } from "./prices.ts";
+import { momentOf, table } from "./prices.ts";
 import { dispatcherFile } from "./reach.ts";
 import type { RentingState } from "./reach.ts";
 import { count } from "./runs.ts";
@@ -160,11 +160,23 @@ export async function levelText(): Promise<string> {
   return [described(levels, now), many, ...(why === null ? [] : [why]), ...note].join("\n");
 }
 
+/** What hive rent set alone says: a line for each figure that can be set, level by level, with hive's default beside each one that the user set. It throws a HiveError as listFigures does. */
+export const figuresText = (): string => table(listFigures().map(({ level, figure, value, byDefault, isSet }) => [level, figure, value, isSet ? `you set it, and the default is ${byDefault}` : ""]));
+
 /** Sets that figure of that level to a value such as 3m or 2, and says what the level does now, whichever one holds. It throws a HiveError as saveFigure does. */
 export async function setFigure(level: string, figure: string, value: string): Promise<string> {
-  const figures = saveFigure(level, figure, value)[level as Level]; // It throws for any other word.
+  return doesNow(level, saveFigure(level, figure, value));
+}
+
+/** Puts that figure of that level back to hive's default, or with none all of the level's, and says what the level does now, as setFigure does. It throws a HiveError as resetFigures does. */
+export async function resetFigure(level: string, figure?: string): Promise<string> {
+  return doesNow(level, resetFigures(level, figure));
+}
+
+/** What to say of a level once its figures were changed to those that `all` has for it, with what there is to say of the dispatcher. */
+async function doesNow(level: string, all: LevelFigures): Promise<string> {
   const { note } = await asked();
-  return [`At ${level}, ${does(figures)}`, ...note].join("\n");
+  return [`At ${level}, ${does(all[level as Level])}`, ...note].join("\n"); // Changing them throws for any other word.
 }
 
 /** What the level does that holds at that moment, with until when it holds and which one does then, if it was set for a while. When the figures that are set can't be told, a line of its own says why in place of what it does, but not at off, which has none that can be set. */

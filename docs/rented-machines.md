@@ -466,11 +466,11 @@ It says what the level does now, in the words of `hive rent level`, also while a
 - **With `0m`, no run has to wait,** so a machine is rented for each at the next look, as at `aggressive` by default.
 - **The other rules of the level stay.** Whatever the time, a run that no busy machine could take doesn't wait, and at `moderate`, neither do 5 or more runs that wait at once. A spare doesn't go by the time either: it is rented at the next look once a run waits or a rented machine has one, and takes a run that waits.
 - **It counts from the dispatcher's next look,** also for a run that waits already, by how long it has waited in all. That is up to 15 seconds later, or once the look that goes on is over, which takes longer while it launches machines. With no dispatcher running, it counts once one runs, and `hive rent set` says so.
-- **It is kept in `~/.hive/dispatcher/rent-figures.json`,** which has only the figures that you set, with the time in minutes, such as `{"low":{"wait":3,"spares":2}}`. So it holds when the dispatcher starts again. To go back to the defaults of all three levels, for both figures, remove the file.
+- **It is kept in `~/.hive/dispatcher/rent-figures.json`,** which has only the figures that you set, with the time in minutes, such as `{"low":{"wait":3,"spares":2}}`. So it holds when the dispatcher starts again. To go back to a default, [reset the time](#see-the-figures-that-you-set-and-put-them-back), or remove the file for the defaults of all three levels, for both figures.
 
 **When that file can't be read or has anything in it that isn't allowed,** such as 61 minutes, 5 spares at `low` or a level that takes neither figure:
 
-- **`hive rent set` and [`hive rent spike`](#rent-a-spike) are refused.** They name the file, say why and change nothing.
+- **`hive rent set`, also alone, [`hive rent reset`](#see-the-figures-that-you-set-and-put-them-back) and [`hive rent spike`](#rent-a-spike) are refused.** They name the file, say why, end with 1 and change nothing.
 - **A dispatcher that runs** says why once, and keeps the figures that it had.
 - **A dispatcher that has just started** says why once, and rents nothing until the file is right, at any level or for a spike. It still gives machines back by [the idle time](#set-how-long-a-machine-has-no-run-before-it-is-given-back), and keeps no more of them as spares than the level has by default.
 - **`hive rent level`** says `What it does can't be told.` after the level, and why, but not at `off`, which has no such figure. You can still set another level.
@@ -492,7 +492,37 @@ It says what the level does now, in the words of `hive rent level`, also while a
 - **Each spare costs as much as any other rented machine** for as long as it is there, though it has no run.
 - **A run that waits takes a spare that is free, however long it has waited.** So with spares at `low` or `moderate`, a run often doesn't wait the level's time, and the dispatcher rents another spare in place of the one that it took.
 - **It counts from the dispatcher's next look,** as the time that a run waits does. With a lower number, the machines that are no longer spares go by the rules of any other: each is given back once it has had no run for the idle time.
-- **It is kept in `~/.hive/dispatcher/rent-figures.json`** too, such as `{"low":{"spares":2}}`. What hive does when that file can't be used is [above](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it).
+- **It is kept in `~/.hive/dispatcher/rent-figures.json`** too, such as `{"low":{"spares":2}}`, until you [reset it](#see-the-figures-that-you-set-and-put-them-back). What hive does when that file can't be used is [above](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it).
+
+## See the figures that you set, and put them back
+
+`hive rent set` alone lists every figure that it can set, level by level, with hive's default beside each one that you set:
+
+```
+low          wait     3m   you set it, and the default is 10m
+low          spares   0
+moderate     wait     5m
+moderate     spares   0
+aggressive   wait     0m
+aggressive   spares   1
+```
+
+- **`max` and `off` aren't listed,** since they have no figure that can be set.
+- **A figure that you set to its default is marked too,** since it stays as it is when a later hive has another default.
+- **It asks no dispatcher,** so it says the same with none running.
+
+`hive rent reset` puts figures back to hive's defaults. The first of these does so for one figure of the level, and the second for all that you set there:
+
+```sh
+hive rent reset low wait
+hive rent reset low
+```
+
+Each takes what it puts back out of `~/.hive/dispatcher/rent-figures.json`, so the level goes by hive's default again, also when a later hive changes that. It says what the level does now, as [`hive rent set low wait 3m`](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it) does, and counts from the dispatcher's next look too.
+
+- **Every other figure stays as it was.** With none left that you set, the file stays, as `{}`.
+- **When you set none of what it is to put back,** it changes nothing, and still says what the level does.
+- **Any level but `low`, `moderate` and `aggressive` is refused** with `hive rent reset takes the levels low, moderate and aggressive, as in hive rent reset low wait.`, and any figure but `wait` and `spares` with `hive rent reset low takes the figures wait and spares, as in hive rent reset low wait.` Nothing is changed then.
 
 ## Set how long a machine has no run before it is given back
 
