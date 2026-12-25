@@ -431,7 +431,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   const missing = new Set<number>();
   const takes = new Map<string, Take>();
   const workers = new Map<string, Standing>();
-  /** The workers that this dispatcher has heard from, also those that have gone or are listed no more. One goes once no rented machine is its own, since a later machine may have the same name. */
+  /** The workers that this dispatcher has heard from, also those that have gone or are listed no more. One goes once it isn't connected and the scaler knows of no rented machine that it is on, since a later machine may have the same name. */
   const heardFrom = new Set<string>();
   /** The requests for work that are held open, the oldest first. */
   let free: { worker: string; to: ServerResponse; done: () => void }[] = [];
@@ -1022,7 +1022,8 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     }));
   const hasConnected = (machine: string) => [...heardFrom].some((worker) => isOf(machine, worker));
   const scaler = openScaler(rentFacts, says, dropGivenBack, scalerLog.keep, (leaving, rented) => {
-    if (rented !== null) for (const worker of [...heardFrom]) if (!rented.some((name) => isOf(name, worker))) heardFrom.delete(worker);
+    const isConnected = (worker: string) => workers.has(worker) && isThere(workers.get(worker)!);
+    if (rented !== null) for (const worker of [...heardFrom]) if (!isConnected(worker) && !rented.some((name) => isOf(name, worker))) heardFrom.delete(worker);
     on.looked?.(leaving);
   });
   let rentsNoMore = Promise.resolve();

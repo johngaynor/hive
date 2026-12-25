@@ -104,6 +104,19 @@ const SCENES: [what: string, level: string, play: (scene: Scene, t: TestContext)
     },
   ]),
   [
+    "a machine whose worker connected at off, where no machine has a price and AWS isn't asked, isn't starting once the level has AWS list it",
+    "off",
+    async ({ cloud, look, works }) => {
+      cloud.add("rent-1");
+      await works("ubuntu@rent-1");
+      await look();
+      assert.equal(cloud.calls(), 0);
+      await setLevel("low");
+      await look();
+      assert.deepEqual(await renting(), { rented: 1, why: null });
+    },
+  ],
+  [
     "a machine that AWS doesn't list yet after its launch is starting, and isn't once its worker has connected and left",
     "low",
     async (scene) => {
