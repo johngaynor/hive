@@ -79,7 +79,8 @@ export async function runChat(spec: ChatSpec): Promise<string> {
   if (result === undefined && isTold && (signal !== null || BY_SIGNAL.includes(code))) throw new CutOff("a signal ended claude before its reply was there");
   const said = result?.result?.trim() ?? "";
   if (code === 0 && result?.is_error !== true && said !== "") return said;
-  const why = result === undefined ? stderr.trim() || `claude exited with ${code}` : said || "claude gave no reason";
+  const how = signal === null ? `claude exited with ${code}` : `claude was ended by ${signal}`;
+  const why = result === undefined ? stderr.trim() || how : said || "claude gave no reason";
   throw new HiveError(noAnswer(why, account, limitIn(events)));
 }
 

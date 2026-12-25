@@ -396,7 +396,7 @@ test("a /new whose chat can't be kept says why in its thread, and the notifier g
   assert.deepEqual(claude.calls(), []);
   assert.equal(await notifier.stop(), 130);
   assert.ok(notifier.said().includes(`\nStarted no chat: ${why}\n`), notifier.said());
-  assert.equal(notifier.said().split(`\nCouldn't look for chats with Claude: ${whyOf(() => readdirSync(notifierFile("chats")))}\n`).length, 2, notifier.said());
+  assert.equal(notifier.said().split(`Couldn't look for chats with Claude: ${whyOf(() => readdirSync(notifierFile("chats")))}\n`).length, 2, notifier.said());
 });
 
 test("when the chat can't be told why a /new started none, the notifier says so, and goes on", async (t) => {
@@ -594,28 +594,38 @@ for (const [what, meanwhile, then, says] of GIVEN_UP) {
     await until("the chat's process has ended", () => !isGoing(pid));
     assert.deepEqual(messagesOf(telegram), []);
     const output = readFileSync(notifierFile("chats", `${PAIRED}-${FIRST_THREAD}`, "output"), "utf8");
-    assert.ok(output.includes(says), output); // When the token is refused, the notifier starts one more process, which tries to say that the reply was cut off, and adds that it can't.
+    assert.ok(output.includes(says), output); // When the token is refused, a second process may have added to it by now, as notifier-talks.test.ts has it.
     assert.equal(await notifier.stop(), 130);
   });
 }
 
-/** Each row is a chat that its hive has nothing to do for as it starts, what happened before that, and how the hive ends. */
-const NOTHING_TO_DO: [what: string, before: () => void, status: number, stderr: string][] = [
+/** Each row is a chat that its hive has nothing to do for as it starts, or can do nothing for, what happened before that, how the hive ends, and what more it has in its environment. */
+const NOTHING_TO_DO: [what: string, before: (t: TestContext) => void, status: number, stderr: string, env?: NodeJS.ProcessEnv][] = [
   ["isn't paired any more", unpaired, 1, NOT_PAIRED],
   ["another one is paired in place of", anotherPaired, 1, NOT_PAIRED],
   ["another hive took the message of", () => rmSync(messageFile), 0, ""],
   ["another hive is answering", () => writeFileSync(chatFile(THREAD, "lock"), thisProcess()), 0, ""],
+  [
+    "the bot's token is gone for",
+    () => {},
+    1,
+    "HIVE_TELEGRAM_TOKEN isn't set, and hive found no token in the macOS keychain either, in an item called hive-telegram. Make a bot with @BotFather in Telegram, then save its token in the keychain with this, which asks for it:\n  security add-generic-password -U -s hive-telegram -a \"$USER\" -w\n",
+    { HIVE_TELEGRAM_TOKEN: "" },
+  ],
+  ["ps fails for", (t) => commands(t, { ps: 'echo "ps: it is broken" >&2\nexit 2' }), 1, "Couldn't note that this chat is being answered, since ps failed: ps: it is broken\n"],
 ];
-for (const [what, before, status, stderr] of NOTHING_TO_DO) {
-  test(`the hive of a chat that ${what} as it starts asks Claude nothing, and sends nothing`, async (t) => {
+for (const [what, before, status, stderr, env = {}] of NOTHING_TO_DO) {
+  test(`the hive of a chat that ${what} as it starts asks Claude nothing, sends nothing, and leaves the message as it was`, async (t) => {
     const { telegram } = fresh(t);
     const claude = fakeClaude(t, [replies(REPLY)]);
     emptySpace(t, "acme");
     keepChat("What is it?");
-    before();
-    const ended = spawnSync(process.execPath, [CLI, "notifier", "chat", `${PAIRED}-${THREAD}`], { encoding: "utf8", env: { ...process.env, ...telegram.env } });
+    before(t);
+    const waits = existsSync(messageFile);
+    const ended = spawnSync(process.execPath, [CLI, "notifier", "chat", `${PAIRED}-${THREAD}`], { encoding: "utf8", env: { ...process.env, ...telegram.env, ...env } });
     assert.deepEqual([ended.status, ended.stderr], [status, stderr]);
     assert.deepEqual([claude.calls(), telegram.tried()], [[], []]);
+    assert.equal(existsSync(messageFile), waits);
   });
 }
 

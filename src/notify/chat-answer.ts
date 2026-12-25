@@ -116,8 +116,8 @@ async function takeTurn(talk: Talk, update: number): Promise<void> {
 /** What the thread is told when `error` comes before claude is started. */
 const notStarted = (error: unknown) => `Claude couldn't be started: ${saidBy(error)}`;
 
-/** What Claude replies to the message of `update`, or why it doesn't. It is empty when the chat has ended meanwhile. */
-async function replyTo({ id, says }: Talk, update: number): Promise<string> {
+/** What Claude replies to the message of `update`, or why it doesn't. It is empty when the chat has ended meanwhile. Throws a HiveError when the chat isn't paired any more, and the message goes on waiting then. */
+async function replyTo({ id, chat, says }: Talk, update: number): Promise<string> {
   let kept: Chat;
   let message: string | null;
   let repos: string[];
@@ -134,6 +134,7 @@ async function replyTo({ id, says }: Talk, update: number): Promise<string> {
     return notStarted(error);
   }
   if (message === null || hasEnded(id)) return "";
+  checkPaired(chat); // Again, since the reply before this one, or a claude that was left at work, can have taken a while.
   /** Keeps the session, and then has the message wait no more, since it is in the session from now on. */
   const keepSession = (session: string) => {
     try {
@@ -147,9 +148,8 @@ async function replyTo({ id, says }: Talk, update: number): Promise<string> {
     return await runChat({ folder: kept.space, repos, prompt, message, account: kept.account, resume: kept.session, started: (pid) => noteClaude(id, pid), session: keepSession });
   } catch (error) {
     if (error instanceof SessionGone) return GONE;
-    if (!(error instanceof CutOff)) return `Claude gave no reply: ${saidBy(error)}`;
-    await hearInterrupt(); // As the computer shuts down, this hive is killed too, and the next one tells the thread.
-    return CUT_OFF;
+    await hearInterrupt(); // As the computer shuts down, this hive is killed too. The next one then tells the thread that the reply was cut off, or asks again when Claude Code hadn't said its session.
+    return error instanceof CutOff ? CUT_OFF : `Claude gave no reply: ${saidBy(error)}`;
   }
 }
 
