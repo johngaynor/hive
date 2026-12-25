@@ -37,6 +37,7 @@ import { readOwnRoutine, routines } from "../routine/routine.ts";
 import { readRuns } from "../runner/runs.ts";
 import { standsHere } from "../runner/stands.ts";
 import { HiveError, saidBy } from "../error.ts";
+import { PsFailed } from "../lock.ts";
 import { plain } from "../plain.ts";
 import { SpacesUnread, asOnDisk, linkedRepos, openedRepos, repoOfSpace, spaceAt, spaceLabel, spaceLabels } from "../space/space.ts";
 import type { LinkedRepo, OtherRepo } from "../space/space.ts";
@@ -474,7 +475,7 @@ function cardsIn(checkout: string, folders: string[] = []) {
   return { repo, label: unlessGone(() => spaceLabel(checkout)), labels, allLabels: all, namesIn: names, cards: cards.sort(byNeed), closed, watch };
 }
 
-/** How the card in the worktree `folder` of the repo whose main folder is `repo` stands, with the status and the text that cardsOf gives, or null when that worktree has gone. Throws a HiveError with the reason when cardsOf has no such card though the worktree is there. */
+/** How the card in the worktree `folder` of the repo whose main folder is `repo` stands, with the status and the text that cardsOf gives, or null when that worktree has gone. Throws a HiveError with the reason when cardsOf has no such card though the worktree is there, and a PsFailed when ps can't say whether the watch or a hive of the card is still going. */
 export function standOf(repo: string, folder: string): Pick<Card, "status" | "text"> | null {
   let why = "git doesn't list the worktree in this folder, as when it was moved by hand, which git worktree repair puts right when you run it here.";
   const { worktrees } = worktreesOf(repo, (closed, error) => {
@@ -482,7 +483,7 @@ export function standOf(repo: string, folder: string): Pick<Card, "status" | "te
   });
   const worktree = worktrees.find((one) => one.folder === folder);
   if (worktree !== undefined) {
-    const card = look(repo, worktree, readLog(logOf(repo)), inMilliseconds(watchOf(repo)));
+    const card = look(repo, worktree, readLog(logOf(repo)), inMilliseconds(watchOf(repo)), true);
     if (card !== null) return { status: card.status, text: card.text };
     why = "its worktree has no run any more";
   }
@@ -670,8 +671,8 @@ function inMilliseconds(running: { pid: number; since: Date } | null): Watch["ru
   return running && { pid: running.pid, since: running.since.getTime() };
 }
 
-/** How the card in the worktree stands, or null when there is none, or it is only being started, or its worktree is being removed. */
-function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch: Watch["running"]): Card | null {
+/** How the card in the worktree stands, or null when there is none, or it is only being started, or its worktree is being removed. When ps can't say whether a hive runs it, the card is stuck on that, or with `failsByPs`, it throws that PsFailed. */
+function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch: Watch["running"], failsByPs = false): Card | null {
   const { folder, branch } = worktree;
   const name = path.basename(folder);
   // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that.
@@ -717,6 +718,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
     const stand: Stand = merged ?? (running ? { status: "Working", ...doing(run, lines, next, slices !== undefined, subagents), stop } : whyStopped(run, entry, { next, gate, slices }, watch, card.since));
     return { ...card, ...(branch === null && stand.status !== "Working" ? leftOff(stand, folder) : stand) };
   } catch (error) {
+    if (failsByPs && error instanceof PsFailed) throw error;
     const made = statSync(path.join(folder, ".git"), { throwIfNoEntry: false });
     if (made === undefined) return null;
     const stand = error instanceof ChangedRun && running ? { status: "Working" as const, stop } : {}; // Its agent goes on all the same, so it can be stopped.
