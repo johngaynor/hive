@@ -46,7 +46,7 @@ const pushForm = (branch: string | undefined) => (branch === undefined ? "no pus
 const GH_READS_FORM = "`pr view`, `pr list`, `pr checks`, `pr diff`, `run view`, `run list`, `issue view` or `issue list`";
 const ghForm = (noPulls: boolean) => (noPulls ? `\`gh\` with ${GH_READS_FORM}` : `\`gh\` with \`pr create\`, \`pr edit\`, ${GH_READS_FORM}, with its body only as text or on stdin, as in \`--body-file - <<'EOF'\``);
 const ON_ITS_OWN = "on its own, by its plain name, with no variable set before it, no redirection and nothing else in the command";
-const NO_MCP = "No agent may run hive mcp, since only the human approves an MCP server. Ask them to run it.";
+const FOR_HUMANS = "No agent may run hive mcp or hive secret, since only the human approves an MCP server and keeps a secret. Ask them to run it.";
 
 /** A gh flag: its long name, its short one or "", and whether it takes a value. */
 type Flag = [long: string, short: string, value: boolean];
@@ -1442,7 +1442,7 @@ const couldRun = (command: string, programs: string[]) =>
   });
 
 /** What a command is, of those that the guard has a word on. `hidden` is one whose name the guard can't be sure of, or one that another program runs. */
-type Kind = "fetch" | "push" | "git" | "gh" | "test" | "mcp" | "security" | "hidden";
+type Kind = "fetch" | "push" | "git" | "gh" | "test" | "only humans" | "security" | "hidden";
 
 /** Whether the word sets a variable for the command after it. */
 const isAssignment = (word: Word) => /^[A-Za-z_]\w*\+?=/.test(word.raw);
@@ -1721,11 +1721,14 @@ function opened(words: Word[], piece: boolean): Word[] {
   return [...allUngrouped([first]), ...rest];
 }
 
-/** Whether what the shell makes of the words after a hive could start with `mcp`. */
-function couldGiveMcp(rest: Word[], piece: boolean): boolean {
+/** The commands of hive's that only the human runs: the first word of each. */
+const ONLY_HUMANS = ["mcp", "secret"];
+
+/** Whether what the shell makes of the words after a hive could start with one of ONLY_HUMANS. */
+function couldBeOnlyHumans(rest: Word[], piece: boolean): boolean {
   for (const word of rest) {
-    if (word.text === "mcp" || (word.expands && couldBe(word.raw, ["mcp"], false))) return true;
-    if (word.text.includes("{}") && couldBe(word.text, ["mcp"], false)) return true; // The mark of `find`, which fills it in also where it is quoted, as in `find mcp -exec sh -c 'hive "{}" f' \;`.
+    if (ONLY_HUMANS.includes(word.text) || (word.expands && couldBe(word.raw, ONLY_HUMANS, false))) return true;
+    if (word.text.includes("{}") && couldBe(word.text, ONLY_HUMANS, false)) return true; // The mark of `find`, which fills it in also where it is quoted, as in `find mcp -exec sh -c 'hive "{}" f' \;`.
     // Two kinds of glob that the guard doesn't read: one that a `(` follows, as `m(c)p` or `zz*(N)`, and one by the signs that zsh has after `setopt extendedglob`, as `m*~zz`, `mc#p` or `^x`. In a piece, a word with only such a sign can be another program's.
     if (word.cut || ((word.expands || !piece) && /.~|[#^]/.test(word.raw))) return true;
     if (!word.globs) return false;
@@ -1734,7 +1737,7 @@ function couldGiveMcp(rest: Word[], piece: boolean): boolean {
   return false;
 }
 
-/** The programs that add words which they read to those of a command, at its end or in the place of a mark that can be any text. `find` isn't one, since its mark is always a `{}`, which `couldGiveMcp` knows. */
+/** The programs that add words which they read to those of a command, at its end or in the place of a mark that can be any text. `find` isn't one, since its mark is always a `{}`, which `couldBeOnlyHumans` knows. */
 const ADDS_WORDS = new Set(["xargs", "parallel"]);
 
 /** Whether the text has a hive in it, also with quotes or a `\` in the name. */
@@ -1783,7 +1786,7 @@ function runsFile(words: Word[], at: number): boolean {
   return command === undefined && !stdin;
 }
 
-/** Whether a program of ADDS_WORDS that the words run itself runs a hive, which could so get the word `mcp`. */
+/** Whether a program of ADDS_WORDS that the words run itself runs a hive, which could so get one of ONLY_HUMANS. */
 function addsToHive(words: Word[]): boolean {
   if (!words.some(({ text }) => hasHive(text))) return false;
   const args = argumentsOf(words, programsIn(words, (name) => SHELLS.has(name) || name === "." || name === "source", true).filter((at) => runsFile(words, at)));
@@ -1872,10 +1875,10 @@ function kindOf(part: Token[], from: "own" | Within): Kind | null {
   if (name === "gh") return "gh";
   if (isHive(name)) {
     if (name === "hive" && rest[0]?.text === "test") return "test";
-    if (rest[0]?.text === "mcp") return "mcp";
+    if (rest[0] !== undefined && ONLY_HUMANS.includes(rest[0].text)) return "only humans";
     if (from === "arguments") return null; // As in `time grep hive m*`.
     // A `(` right after it can be a glob that matches a file called `mcp`, as in `hive (mcp)`.
-    return program.cut || couldGiveMcp(rest, piece) ? "hidden" : null;
+    return program.cut || couldBeOnlyHumans(rest, piece) ? "hidden" : null;
   }
   if (name !== "git") return null;
   if (rest.some((word) => /^--(upload-pack|receive-pack|exec)/.test(word.text))) return "git";
@@ -3875,9 +3878,9 @@ function judgeReading(tokens: Token[], place: Place, cwd: string, couldSet: bool
   if (budget < 0) return { deny: TOO_MANY };
   if (found === undefined && !nested) return null;
   if (found === "security") return { deny: "The keychain is out of an agent's reach." };
-  if (found === "mcp") return { deny: NO_MCP };
+  if (found === "only humans") return { deny: FOR_HUMANS };
   const forms = `These run outside the sandbox only ${ON_ITS_OWN}: ${TEST_FORM}; ${FETCH_FORM}; ${pushForm(place.push)}; and ${ghForm(place.noPulls)}.`;
-  const alone = { deny: `Run this ${ON_ITS_OWN}. ${forms} ${NO_MCP}` }; // It may be a hive mcp that is hidden in another command, which is refused on its own too.
+  const alone = { deny: `Run this ${ON_ITS_OWN}. ${forms} ${FOR_HUMANS}` }; // It may be a hive mcp or a hive secret that is hidden in another command, which is refused on its own too.
   if (nested || found === "hidden" || parts.length !== 1 || tokens.some((token) => token.kind === "op")) return alone;
   const part = parts[0]!;
   const words = wordsOf(part);

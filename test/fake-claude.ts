@@ -131,6 +131,8 @@ interface Call {
   chat: string | null;
   /** Whether its environment had HIVE_TELEGRAM_TOKEN. */
   hadBotToken: boolean;
+  /** The names in its environment that start with HIVE_SECRET_, each a secret for agents. */
+  secrets: string[];
   /** When it was called, in milliseconds. */
   at: number;
 }
@@ -495,7 +497,7 @@ function fakeCommand(t:TestContext, name: string, outputs: (string | Error)[], c
 const fs = require("node:fs");
 const [log, outputs, complaint] = ${JSON.stringify([log, outputs.map((output) => (output instanceof Error ? { error: output.message } : output)), complaint])};
 const before = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\\n").length : 0;
-const call = { args: process.argv.slice(2), message: ${message}, cwd: process.cwd(), hadKey: "LINEAR_API_KEY" in process.env, billedTo: process.env.ANTHROPIC_API_KEY ?? null, configDir: process.env.CLAUDE_CONFIG_DIR ?? null, ownConfigDir: process.env.HIVE_OWN_CLAUDE_CONFIG_DIR ?? null, tokens: ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"].filter((name) => name in process.env), watchdog: process.env.CLAUDE_CODE_RETRY_WATCHDOG ?? null, scrub: process.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB ?? null,effortLevel: process.env.CLAUDE_CODE_EFFORT_LEVEL ?? null, chat: process.env.HIVE_CHAT ?? null, hadBotToken: "HIVE_TELEGRAM_TOKEN" in process.env, at: Date.now() };
+const call = { args: process.argv.slice(2), message: ${message}, cwd: process.cwd(), hadKey: "LINEAR_API_KEY" in process.env, billedTo: process.env.ANTHROPIC_API_KEY ?? null, configDir: process.env.CLAUDE_CONFIG_DIR ?? null, ownConfigDir: process.env.HIVE_OWN_CLAUDE_CONFIG_DIR ?? null, tokens: ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"].filter((name) => name in process.env), watchdog: process.env.CLAUDE_CODE_RETRY_WATCHDOG ?? null, scrub: process.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB ?? null,effortLevel: process.env.CLAUDE_CODE_EFFORT_LEVEL ?? null, chat: process.env.HIVE_CHAT ?? null, hadBotToken: "HIVE_TELEGRAM_TOKEN" in process.env, secrets: Object.keys(process.env).filter((name) => name.startsWith("HIVE_SECRET_")), at: Date.now() };
 fs.appendFileSync(log, JSON.stringify(call) + "\\n");
 const output = outputs[Math.min(before, outputs.length - 1)];
 process.stdout.write(output.error === undefined ? output : "");

@@ -128,8 +128,8 @@ interface Told {
   looked?: (leaving: string[]) => void;
 }
 
-/** Notes one thing that the dispatcher did, for Herdr: the card, checkout or machine it is about, or `Scaler`, and what, of which only the first line counts. A worker may have written some of it. */
-type Recorder = (name: string, text: string) => void;
+/** Notes one thing that the dispatcher did, for Herdr: the card, checkout or machine it is about, or `Scaler`, and what, of which only the first line counts. A worker may have written some of it. `tests` marks it as on a test run, for the Services tile's pill Tests. */
+type Recorder = (name: string, text: string, tests?: true) => void;
 
 /** A run that waits or runs, or that has ended while its hive test hasn't read all of it. */
 interface Run {
@@ -217,8 +217,8 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
   let looking: NodeJS.Timeout | undefined;
   /** What it did before it listens, which is noted only once it does. */
   let early: (() => void)[] | null = [];
-  const record: Recorder = (name, text) => {
-    const note = () => noteDispatched(did, { name: plain(name), text: plain(text.split("\n")[0]!) });
+  const record: Recorder = (name, text, tests) => {
+    const note = () => noteDispatched(did, { name: plain(name), text: plain(text.split("\n")[0]!), ...(tests && { tests }) });
     if (early === null) note();
     else early.push(note);
   };
@@ -533,7 +533,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
 
   /** The machines that have shown that they can run tests. */
   const shown = readShown(says);
-  const recordRun = (run: Run, text: string) => record((run.name ??= nameOf(run.checkout)), text);
+  const recordRun = (run: Run, text: string) => record((run.name ??= nameOf(run.checkout)), text, true);
   const recordBack = (run: Run, why: string) => recordRun(run, `Back in the queue: ${why}`);
   const recordUnable = (worker: string, why: string) => record(shownName(worker), `Can't run the tests: ${why}`);
   const takeOf = (run: number) => [...takes].find(([, take]) => take.run === run);
@@ -903,7 +903,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     const { kept, why = howEnded("cancelled") } = keptOrDropped(id, checkout);
     if (kept === null || checkout === null) {
       queue.end(id, "cancelled");
-      if (checkout !== null) record(nameOf(checkout), why);
+      if (checkout !== null) record(nameOf(checkout), why, true);
       continue;
     }
     const run = newRun(agent, checkout, areas, shard, without, pinned, kept, backFrom);
@@ -1044,7 +1044,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       } catch (error) {
         const failed = `The checkout couldn't be kept: ${(error as Error).message}`;
         queue.end(id, "failed");
-        record(nameOf(checkout), howEnded("failed", undefined, { failed }));
+        record(nameOf(checkout), howEnded("failed", undefined, { failed }), true);
         return refuse(to, 507, failed);
       }
       const run = newRun(agent, checkout, areas, shard, without, pinned, kept);
