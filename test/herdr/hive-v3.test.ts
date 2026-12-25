@@ -742,3 +742,42 @@ test("in hive-v3, the block at the left of the head row reads the cards of the s
   const { texts, ids } = drawn(reader.render(cx));
   assert.deepEqual([texts, ids.has("word"), ids.has("version")], [[], false, false]);
 });
+
+const API = { id: "s1", name: "api", folder: "/code/api", active: true, tabs: [] };
+/** Each row is the spaces that Herdr has, and how each read of the cards ends. */
+const SHELL_LOOKS: [what: string, spaces: object[], cards: object][] = [
+  ["when the cards of the space you are in were read", [API], { code: 0, stdout: JSON.stringify({ repo: "/code/api", cards: [] }), stderr: "" }],
+  ["when the cards can't be read", [API], { code: 1, stdout: "", stderr: "Error: it broke\n" }],
+  ["with no space open", [], { code: 0, stdout: JSON.stringify({ repo: null, cards: [] }), stderr: "" }],
+];
+for (const [what, spaces, cards] of SHELL_LOOKS) {
+  test(`in hive-v3, the block at the left of the head row looks for a chat that came back as a bare shell as it starts and every 5 seconds, also ${what}`, async () => {
+    start({ spaces, terminals: [{ address: "t1", state: "live", labels: { "hive.chat": "/code/web" }, title: "zsh", created_ms: 1, foreground: { pid: 7 } }] });
+    world.props = byId(world.layout, "hive-reader").content.props;
+    const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+    const ends: Record<string, object> = {
+      "cards.ts": cards,
+      "limits.ts": { code: 0, stdout: JSON.stringify({ accounts: [] }), stderr: "" },
+      "rented-totals.ts": { code: 0, stdout: "null", stderr: "" },
+      "idle.ts": { code: 0, stdout: JSON.stringify({ idle: [], gone: [] }), stderr: "" },
+    };
+    /** Has all that was asked for end, also what is only asked for then. */
+    const endAll = async () => {
+      while (world.reads.length > 0) {
+        const [, [file]] = world.asked.at(-world.reads.length);
+        world.reads.shift()(ends[path.basename(file)]);
+        await new Promise(setImmediate);
+      }
+    };
+    const looks = () => world.asked.filter(([, [file]]: [string, string[]]) => path.basename(file!) === "idle.ts").map(([, [, asked]]: [string, string[]]) => JSON.parse(asked!));
+    const cx = context();
+    const reader: any = new Hive();
+    reader.init({}, cx);
+    await endAll();
+    assert.deepEqual(looks(), [{ pids: [7], folders: [] }]);
+    for (const { ms, tick } of cx.timers) if (ms === 5000) tick(context());
+    await endAll();
+    assert.deepEqual(looks(), [{ pids: [7], folders: [] }, { pids: [7], folders: [] }]);
+    assert.deepEqual(world.runs.filter(([asked]: [string]) => asked === "terminal.kill"), [], "something runs in it");
+  });
+}

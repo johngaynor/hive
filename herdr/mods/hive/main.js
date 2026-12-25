@@ -12,7 +12,8 @@
 // it is empty or there already. cards.ts works out how each card stands, with hive's own code, and reads
 // the version, and whether this computer's dispatcher and notifier run. Those
 // three are of no repo, so they are read also where the cards can't be. A new read
-// is also what can end the pick of a card, as card-pick.js says.
+// is also what can end the pick of a card, as card-pick.js says. With each, it has
+// chat.js end the chats that came back as a bare shell.
 //
 // It also reads the limits of the Claude accounts every 2 minutes, for the settings, the
 // bar and the head row's counts, and every 15 seconds what is rented, for two of those
@@ -53,7 +54,7 @@ import { BalanceTile } from "./balance.js";
 import { BarSection, applyBar } from "./bar.js";
 import { lookAtPick } from "./card-pick.js";
 import { CardTimelineTile } from "./card-timeline-tile.js";
-import { ChatHead, NoChat } from "./chat.js";
+import { ChatHead, NoChat, endShells } from "./chat.js";
 import { FactoryTile } from "./factory-tile.js";
 import { FleetTile } from "./fleet-tile.js";
 import { FlowTile } from "./flow-tile.js";
@@ -177,6 +178,7 @@ export default class Hive extends View {
   look(cx) {
     const hidden = this.told !== "" && window()?.visible === false; // The first look is never put off.
     if (this.busy || hidden) return;
+    endShells().catch(() => {}); // Whatever becomes of the read below, as the chats of every space are looked at.
     this.busy = true;
     const space = activeSpace();
     const { repo = null, label = null, labels = [], allLabels = false, namesIn = {}, across = null, cards = [], routines, hiveSpace = null } = space?.id === this.space?.id ? this.read : {};

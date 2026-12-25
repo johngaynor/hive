@@ -144,6 +144,7 @@ const PROCESSES: [what: string, file: string, args: string[], idle: boolean, typ
   ["an interactive shell", "sh", ["-i"], true],
   ["a shell at which a command was typed, which runs under it", "sh", [], false, "sleep 5\n"],
   ["a shell that was given a command, which waits at a read", "sh", ["-c", "read answer"], false],
+  ["an interactive shell that was given a command, which waits at a read, as the shell of a chat that hive starts,", "sh", ["-ic", "read answer"], false],
   ["a shell that runs a script, which waits at a read", "sh", [SCRIPT], false],
   ["a command that is no shell", "sleep", ["30"], false],
 ];

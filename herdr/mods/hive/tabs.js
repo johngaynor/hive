@@ -7,8 +7,8 @@ import { answerTabs, seen, tellAnswerTabs } from "./seen.js";
 /** Whether tabs are being looked at, so that two looks don't close the same tab twice. */
 let looking = false;
 
-/** Which of the tabs have nothing running in them, and which of their folders are gone. What can't be told gives nothing, so that every tab stays. */
-async function probe(tabs) {
+/** Which of the tabs have nothing running in them, and which of their folders are gone. What can't be told gives nothing, so that every tab stays. chat.js asks it of the chats' terminals too. */
+export async function probe(tabs) {
   const pids = [...new Set(tabs.flatMap((tab) => tab.pids).filter((pid) => pid !== null))];
   const folders = [...new Set(tabs.flatMap((tab) => tab.folders).filter((folder) => typeof folder === "string"))];
   try {
