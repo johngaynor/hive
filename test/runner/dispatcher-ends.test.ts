@@ -287,6 +287,7 @@ const SMALLEST: [seconds: number | number[], testShards: number | boolean, free:
   [90, 32, 8, 1, null, { level: "low", areas: ["runner", "card"], tests: 600 }],
   [600, 32, 8, 1, null, { level: "low", areas: ["runner/", "runner/a"], tests: 500, times: ["a list with one file, which both areas hold", "300.0 test/runner/a.test.ts\n"] }],
   [600, 32, 8, 2, BY_TIME, { level: "low", areas: ["runner", "card"], tests: 500, times: ["a list with one file in each area and one in no area of the run", "1.0 test/card/b.test.ts\n300.0 test/runner/a.test.ts\n1.0 test/watch/c.test.ts\n"] }],
+  [200, 32, 8, 2, BY_TIME, { level: "low", areas: ["runner", "card"], tests: 500, times: ["a list with more files in the areas than that", "1.0 test/card/b.test.ts\n1.0 test/card/c.test.ts\n300.0 test/runner/a.test.ts\n"] }],
   [600, 32, 8, 6, BY_TIME, { level: "low", areas: ["runner", "card"], tests: 500, times: ["a folder in place of the list", { folder: true }] }],
   [600, 32, 8, 6, BY_TIME, { level: "low", areas: ["runner", "card"], tests: 500, times: ["a list with a bad line", "1.0 test/card/b.test.ts\n300.0 test/runner/a.test.ts\n165,4 test/a.test.ts\n"] }],
   [600, 32, 8, 6, BY_TIME, { level: "low", areas: ["runner", "card"], tests: 500, times: ["a list with no file in one of the areas", "300.0 test/runner/a.test.ts\n"] }],
