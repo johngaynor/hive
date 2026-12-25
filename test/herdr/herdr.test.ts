@@ -10,9 +10,9 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
-import { cardsOf, routinesHere, routinesOf, routinesToStart } from "../../herdr/mods/hive/cards.ts";
-import type { Card, RoutinesHere, UnreadRepo } from "../../herdr/mods/hive/cards.ts";
 import { answer, reasonOf } from "../../herdr/mods/hive/issues.ts";
+import { cardsOf, routinesHere, routinesOf, routinesToStart } from "../../src/card/overview.ts";
+import type { Card, RoutinesHere, UnreadRepo } from "../../src/card/overview.ts";
 import { SessionError } from "../../src/agent/claude.ts";
 import { clearLimitWait, limitWaitOf, noteLimitWait } from "../../src/agent/limit-wait.ts";
 import { clock } from "../../src/agent/resets.ts";
@@ -878,7 +878,7 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   assert.equal(watch!.running, null);
   assert.equal(dispatcher.running, null);
   assert.deepEqual(notifier, { running: null, start: ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "notifier"], folder: dispatcher.folder });
-  assert.deepEqual(read(nowhere), { repo: null, label: null, labels: [], allLabels: false, namesIn: {}, cards: [], closed: [], watch: null, space: null, spaceUnsure: false, reposIn: {}, noRepo: null, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null, routines: { running: [], ended: [], can: [], start: null, issues: null, unread: [] }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
+  assert.deepEqual(read(nowhere), { repo: null, label: null, labels: [], allLabels: false, namesIn: {}, cards: [], closed: [], watch: null, space: null, spaceUnsure: false, reposIn: {}, noRepo: null, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null, routines: { running: [], ended: [], can: [], start: null, issues: null, unread: [] }, dispatcher, notifier, version: hive.version, about: null }, "the dispatcher and the notifier are the same with no repo");
 });
 
 /** Each row is what became of the .git of a card's worktree that a terminal is in, how, how the panel has that card, or null when it has it no more, and whether the .git is gone, as it is while hive clears a worktree away. */
