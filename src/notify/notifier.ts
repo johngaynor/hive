@@ -27,6 +27,8 @@ export interface Notifier {
   updates(token: string, offset: number, signal: AbortSignal): Promise<Update[]>;
   /** Opens a thread called `name` in the private chat `chat`, and gives back its id and its name, which is cut when it was too long. Throws as send does. A service that has no threads leaves it out. */
   openThread?(token: string, chat: string, name: string): Promise<{ thread: number; name: string }>;
+  /** Switches threads on for the bot, and keeps its users from opening any, so that only hive does. Throws as send does, and also a HiveError that says which isn't so when the service doesn't say afterwards that both are. A service that has no threads leaves it out. */
+  switchThreadsOn?(token: string): Promise<void>;
   /** Shows for a few seconds, in the thread `thread` of `chat`, that the bot is typing. Throws as send does. */
   showTyping?(token: string, chat: string, thread: number): Promise<void>;
 }

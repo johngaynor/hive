@@ -16,13 +16,14 @@ Run `hive test --changed` while you work. It picks the areas of what changed aga
 - A test file that you add or change is an area of its own.
 - A change in `src/<folder>/` runs `test/<folder>`, as `src/watch/` runs `watch`, and one anywhere in `herdr/` runs `herdr`.
 - A change to a doc in `docs/` runs `docs`, which is `test/docs.test.ts`, and each test file that names that doc by its path, such as `docs/tests.md`. A change to `README.md` runs `docs` too, and each test file whose text has `README.md`. Once it is deleted, either runs only `docs`.
+- A change to `test/times.txt` runs `shards`, which is `test/shards.test.ts`.
 - A changed source file also runs the areas of the files whose imports reach it, directly or through other files.
 - A changed source file also runs each test that starts `src/cli.ts` for a command that reaches it, as the next part says.
 - A file that it can't place, such as one in the list below, runs all the tests, and it says so.
 
 Run `hive test --changed` as your last run before a commit. The pull request's checks run all the tests.
 
-A test file that you add gets a line in `test/times.txt` with its measured time, or `test/shards.test.ts` fails. [How hive's own tests are dealt out to shards](docs/tests.md#how-hives-own-tests-are-dealt-out-to-shards) says how to get the time. `hive test --changed` can't place that list, so it then runs all the tests.
+A test file that you add gets a line in `test/times.txt` with its measured time, or `test/shards.test.ts` fails. [How hive's own tests are dealt out to shards](docs/tests.md#how-hives-own-tests-are-dealt-out-to-shards) says how to get the time. `hive test --changed` runs `shards` for a change to that list, beside the new file's own area.
 
 Many tests start `src/cli.ts` as a process of its own, so what a test imports doesn't say all that it needs. So each test file that starts it names the hive commands that it starts, in a line among the comments at its top, as in `// Starts hive: run, resume, test`, or says `// Starts hive: none`. A one-word name stands for every command that starts with it, so `install` stands for `install worker`, `install notifier` and the rest. The `commands:` of `test/changed.yaml` gives the modules that `src/cli.ts` calls for each command that it handles. So:
 
@@ -45,7 +46,7 @@ These need all the tests, and `hive test --changed` runs them all for these by i
 
 - Every file at the root of `src/` but `src/cli.ts`, which are `src/error.ts`, `src/files.ts`, `src/launchd.ts`, `src/lock.ts`, `src/node.ts`, `src/plain.ts` and `src/systemd.ts`. Nearly all of hive uses them. They import only each other, and `test/imports.test.ts` fails when one imports from a folder of `src/`.
 - `src/git/git.ts`, which runs git, `src/git/place.ts`, which refuses to where a worktree's `.git` was replaced, `src/git/worktree.ts`, `src/git/code.ts`, which tells which commit hive's checkout is at, and `src/card/log.ts`, the log of the steps that cards run. Nearly all of hive uses them too.
-- `test/run.sh`, `test/run.ts`, `test/count.ts`, `test/report.ts` and every other helper at the root of `test/` whose name doesn't end in `.test.ts`.
+- `test/run.sh`, `test/run.ts`, `test/count.ts`, `test/report.ts` and every other helper at the root of `test/` whose name doesn't end in `.test.ts`, but not `test/times.txt`.
 - Every file under `test/fixture/`, which holds [the test factory](docs/tests.md#the-factory-that-hives-own-tests-use) that many of hive's own tests run cards through.
 - `package.json`, `package-lock.json` and `justfile`.
 - Any other file that `hive test --changed` can't place by its path.

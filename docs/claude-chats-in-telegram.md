@@ -2,7 +2,20 @@
 
 `/new <message>`, sent to hive's bot in [the chat that you paired with it](telegram-notifications.md#telegram-notifications), asks Claude about the repos of a [space](spaces.md#spaces). It opens a thread of its own, and Claude's reply comes there. For now a thread holds that one message and its reply. What cards tell you, the buttons under it and `/brief` stay in the main thread, and none of them waits for Claude.
 
-First switch threads on for the bot: in [@BotFather](https://t.me/BotFather), open the bot's settings and turn on **Threaded Mode**. While it is off, Telegram refuses the thread, and the bot says so.
+First switch threads on for the bot, on the computer:
+
+```sh
+hive notifier threads on
+```
+
+It also keeps the bot's users, and so you, from opening threads. Otherwise Telegram's apps can open one by themselves for what you type in the bot's main view, which now stays in the main thread. The command needs only the bot's token: it works whether or not the notifier runs or a chat is paired. Then:
+
+- **It says that both are so** only when Telegram's `getMe` says so of the bot afterwards.
+- **When Telegram refuses the change, or gives a `getMe` afterwards that doesn't have both so,** it says which and why, and ends with 1. Change what isn't so yet in [@BotFather](https://t.me/BotFather) then: open the bot's settings, turn on **Threaded Mode**, and keep users from opening threads.
+- **When anything else goes wrong, such as no network or a token that Telegram refuses,** it says only that, and ends with 1 too. Telegram may have taken the change by then. Run the command again once that is put right.
+- **`getMe` may say that threads are off while they are on.** So when only that is wrong, try `/new`, which asks Telegram for the thread whatever `getMe` says.
+
+While threads are off, Telegram refuses the thread of a `/new`, and the bot's answer names this command.
 
 - **Send `/new <message>`,** as in `/new What does this repo do?`. It may have the bot's name after it, as `/new@<bot name>`, and can be sent from any thread, also as a reply. Only a reply to a message that the bot sent of a card or a routine opens no chat, whatever it starts with: it is taken as any other reply to that message. That holds for as long as hive keeps the message, which is 8 days, and then until hive next keeps another one.
 - **With several spaces, start with the space's name,** as in `/new acme What does this repo do?`, in capitals or not. When one space's name starts with another's, the longest name that fits counts. With one space, leave the name out: all that comes after `/new` is the message.

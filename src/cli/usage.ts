@@ -153,6 +153,8 @@ export const USAGE = `Usage:
   hive notifier pair          Print a code that pairs the chat that sends it to the bot first. Only one chat is paired
   hive notifier unpair        Forget the chat that is paired
   hive notifier test          Send the chat that is paired a test message, whether or not the notifier runs
+  hive notifier threads on    Switch threads on for the bot, which /new needs, and keep its users from opening any themselves,
+                              whether or not the notifier runs or a chat is paired
   hive install notifier       On a Mac, have the notifier start now, at each login and again when it crashes or ends with an error.
                               One that runs already goes on, and once you stop it, it stays off until the next login
   hive uninstall notifier     Stop the notifier that was installed, and have it start no more
