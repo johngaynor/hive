@@ -339,7 +339,7 @@ const REFUSED: [what: string, setUp: (t: TestContext) => void, text: string, why
     () => isInside(ELSEWHERE),
   ],
   ["an account that has no folder", (t) => (emptySpace(t, "acme"), setAccount(t, "gone\n")), "/new What is it?", () => whyOf(chatFolder)],
-  ["a thread that Telegram refuses", (t) => emptySpace(t, "acme"), "/new What is it?", "Telegram couldn't do createForumTopic: Bad Request: chat not found. Threads are switched on for the bot with Threaded Mode in @BotFather.", { fails: "rejects" }],
+  ["a thread that Telegram refuses", (t) => emptySpace(t, "acme"), "/new What is it?", "Telegram couldn't do createForumTopic: Bad Request: chat not found. If threads are off for the bot, run this on the computer: hive notifier threads on", { fails: "rejects" }],
   ["a thread that Telegram can't be asked for", (t) => emptySpace(t, "acme"), "/new What is it?", "Telegram couldn't be reached for createForumTopic. Check that this computer is online.", { fails: "throws" }],
 ];
 for (const [what, setUp, text, why, { fails, pairing } = {}] of REFUSED) {

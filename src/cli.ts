@@ -17,7 +17,7 @@ import { design, designCard, designSaved } from "./cli/design.ts";
 import { expandedText, factoriesText, fetchImports, show } from "./cli/factories.ts";
 import { mcpAllow, mcpForget, mcpText } from "./cli/mcp.ts";
 import { cardCheckout, checkout, complain, fail, say, tellWatch } from "./cli/out.ts";
-import { addDispatcher, addNotifier, addWatches, addWorker, dispatcher, dispatcherCancel, dispatcherPurge, machinePrice, machinePrices, machineSwitch, machineTier, paired, removeKind, removeWatches, runNotifier, runNotifierChat, unpaired, worker } from "./cli/install.ts";
+import { addDispatcher, addNotifier, addWatches, addWorker, dispatcher, dispatcherCancel, dispatcherPurge, machinePrice, machinePrices, machineSwitch, machineTier, paired, removeKind, removeWatches, runNotifier, runNotifierChat, switchThreads, unpaired, worker } from "./cli/install.ts";
 import { rent, rentDown, rentIdle, rentLevel, rentProfile, rentProfileMake, rentSpike, rentUp, rentUsage } from "./cli/rent.ts";
 import { spaceFactory, spaceNew, spaceRemove, spaceRename, spaceRepo, spaceSetDesign } from "./cli/space.ts";
 import { compute, runTests, testChanged } from "./cli/tests.ts";
@@ -86,6 +86,7 @@ try {
   else if (command === "notifier" && args.length === 1 && args[0] === "pair") say(paired(await pair()));
   else if (command === "notifier" && args.length === 1 && args[0] === "unpair") say(unpaired(await unpair()));
   else if (command === "notifier" && args.length === 1 && args[0] === "test") say(`The test message was sent to the chat ${await sendTest()}.`);
+  else if (command === "notifier" && args.length === 2 && args[0] === "threads" && args[1] === "on") await switchThreads();
   else if (command === "notifier" && args[0] === "chat" && args.length === 2 && /^\d+-\d+$/.test(args[1]!)) await runNotifierChat(args[1]!);
   else if (command === "install" && args[0] === "watch" && args.length > 1) addWatches(args.slice(1));
   else if (command === "uninstall" && args[0] === "watch") removeWatches(args.slice(1));
