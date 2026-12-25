@@ -1,4 +1,5 @@
 0.1 test/agent/chat-prompt.test.ts
+1.1 test/agent/secrets.test.ts
 1.0 test/agent/subagents.test.ts
 30.8 test/bench/add.test.ts
 27.9 test/bench/bench-ended.test.ts
@@ -34,6 +35,7 @@
 11.8 test/card/step-guard.test.ts
 17.0 test/card/step-handoff.test.ts
 14.3 test/card/step-repo-design.test.ts
+3.7 test/card/step-skills.test.ts
 13.8 test/card/step-told.test.ts
 7.4 test/card/trial.test.ts
 93.0 test/cli.test.ts
@@ -200,6 +202,7 @@
 1.4 test/runner/rent-usage.test.ts
 63.3 test/runner/rented.test.ts
 0.9 test/runner/sandbox.test.ts
+23.9 test/runner/scaler-did.test.ts
 97.6 test/runner/scaler-log.test.ts
 0.4 test/runner/shown.test.ts
 3.0 test/runner/stands.test.ts

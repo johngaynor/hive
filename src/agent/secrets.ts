@@ -1,0 +1,81 @@
+// The secrets for agents, such as the token of an MCP server. Each has a name,
+// and its value is in the macOS keychain, in the item hive-secret/<name>, or in
+// the variable HIVE_SECRET_<name> of hive's own environment, which goes before
+// the item. hive gives them to nobody yet: src/agent/keys.ts takes the variables
+// out of what an agent and the tests get.
+//
+// No message holds a value.
+
+import { HiveError } from "../error.ts";
+import { NO_SECURITY, keep, longestOf, readValue, remove, standingOf } from "./keychain.ts";
+import { SECRET_PREFIX } from "./keys.ts";
+
+/** The keychain item of the secret called `name`. */
+export const secretItem = (name: string) => `hive-secret/${name}`;
+
+/** The variable that goes before that item. */
+export const secretVariable = (name: string) => `${SECRET_PREFIX}${name}`;
+
+/** Throws a HiveError when `name` can't be that of a secret. `secretName` in schemas/ofs-0.2.0/common.schema.json takes any text that isn't blank. hive also refuses a `=`, which no variable's name can have, and a line break, which would end the command that adds the item. */
+export function checkSecretName(name: string): void {
+  // What was given isn't passed on, since it may be the value.
+  if (!/\S/.test(name) || /[=\r\n]/.test(name)) throw new HiveError("That can't be the name of a secret: a name has at least one character that isn't a space, and no = or line break.");
+}
+
+/** What the variable of the secret `name` has, or "" when it isn't set or blank. */
+function inEnvironment(name: string): string {
+  return process.env[secretVariable(name)]?.trim() ?? "";
+}
+
+/** Whether the variable of the secret `name` is set, to more than spaces. */
+export const isInEnvironment = (name: string) => inEnvironment(name) !== "";
+
+/** The value of the secret `name`, or null when it is in neither place. It throws a HiveError when the keychain can't tell, such as when it is locked. */
+export async function readSecret(name: string): Promise<string | null> {
+  const own = inEnvironment(name);
+  if (own !== "") return own;
+  const read = await readValue(secretItem(name));
+  if ("value" in read) return read.value || null;
+  if (read.problem === NO_SECURITY) return null;
+  throw new HiveError(`hive can't read the secret ${name}: ${read.problem}`);
+}
+
+/** Where a secret is, or which places there are when it is in none. */
+export type Place = "environment" | "keychain" | "nowhere" | "nowhere, with no keychain";
+
+/** Where the secret `name` is, which reads no value from the keychain. It throws a HiveError when the keychain can't tell. */
+export async function placeOf(name: string): Promise<Place> {
+  if (isInEnvironment(name)) return "environment";
+  const standing = await standingOf(secretItem(name));
+  if ("set" in standing) return standing.set ? "keychain" : "nowhere";
+  if (standing.problem === NO_SECURITY) return "nowhere, with no keychain";
+  throw new HiveError(`hive can't tell whether ${name} is there: ${standing.problem}`);
+}
+
+/** Whether there is a keychain here to put a secret in. A locked one is there too. */
+export async function hasKeychain(name: string): Promise<boolean> {
+  const standing = await standingOf(secretItem(name));
+  return "set" in standing || standing.problem !== NO_SECURITY;
+}
+
+/** Puts `given`, but for the space around it, in the keychain as the value of the secret `name`, in place of one that is there. It throws a HiveError when that is no value that can be kept, and then the keychain is as it was, or when the keychain doesn't take it. */
+export async function keepSecret(name: string, given: string): Promise<void> {
+  const item = secretItem(name);
+  const value = given.trim();
+  if (value === "") throw new HiveError("There is no value, so nothing is kept.");
+  // `security` prints a value with anything else in it as hex, so it couldn't be read back.
+  if (!/^[\x20-\x7e]+$/.test(value)) throw new HiveError(`${name} isn't kept, since its value has more than one line, or a character other than ASCII letters, digits, signs and spaces.`);
+  const longest = longestOf(item);
+  if (longest === 0) throw new HiveError(`${name} isn't kept, since a name that long leaves no room for a value in the keychain's command.`);
+  if (value.length > longest) throw new HiveError(`${name} isn't kept, since its value is longer than the ${longest} characters that the keychain's command takes.`);
+  const why = await keep(item, value);
+  if (why !== null) throw new HiveError(`${name} isn't kept, since the macOS keychain ${why}. Check that the keychain is unlocked, and set it again.`);
+}
+
+/** Takes the secret `name` out of the keychain, under every account. Gives back whether it was there, or null when there is no keychain. It throws a HiveError when the keychain fails. */
+export async function removeSecret(name: string): Promise<boolean | null> {
+  const removed = await remove(secretItem(name));
+  if ("set" in removed) return removed.set;
+  if (removed.problem === NO_SECURITY) return null;
+  throw new HiveError(`${name} can't be taken out of the keychain: ${removed.problem}`);
+}
