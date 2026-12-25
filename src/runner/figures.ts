@@ -148,7 +148,7 @@ function readBoth(): { saved: Saved; whyNoIdle: string | null } {
   return { saved: minutes === null ? saved : idleAt(saved, withoutIdle(saved), minutes), whyNoIdle };
 }
 
-/** What was set, as readBoth has it, for what lists all of it or starts from it to change some. It throws a HiveError when either file can't be used, since the idle times of the levels aren't known then. */
+/** What was set, as readBoth has it, for what lists all of it or starts from it to change some. It throws a HiveError when either file can't be used. For rent-idle, that is so also when each of the three levels has an idle time of its own, and none goes by that file. */
 function readAll(): Saved {
   const { saved, whyNoIdle } = readBoth();
   if (whyNoIdle !== null) throw new HiveError(whyNoIdle);
