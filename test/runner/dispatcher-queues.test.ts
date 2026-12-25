@@ -607,7 +607,10 @@ const waits = setInterval(() => {
  * the file "killed" at the first KILL that would go to one. So that no row goes by
  * how fast the machine is, each KILL after that waits until STARTS_ONE has noted
  * the one that it starts, and one that goes to what a KEEPER started last lasts
- * until that has started the next.
+ * until that has started the next. When the real kill fails, this returns 1, and not
+ * with a return that has no number: the worker's finish is a trap, in which that one
+ * gives what the script was to exit with in bash 5.2. After tests that passed, that
+ * is 0, by which finish would take a group that has gone for one that is there.
  */
 const SPARES = `kill() {
   local one last tries IFS=" "

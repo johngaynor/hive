@@ -402,6 +402,16 @@ Is the plan written kindly?
 - **Its folder in the expanded factory has the name that it has in the import,** or that with a number, such as `scorers/tone-2/`, when another scorer or a step's prompt is there already.
 - **A scorer can't be changed where it is imported.** Its `extends` and an override in `scorers/@<alias>/` are refused, as [the table above](#what-hive-refuses-of-020) says. A scorer in an import's own folder that nobody selected is let be, but [it can't be a link](#the-expanded-factory) when another one there is selected.
 
+**hive's default factory has three scorers,** which it [takes from its import](#changing-hives-own-factories):
+
+| Scorer | What it grades |
+| -- | -- |
+| `Plan quality` | The step plan: whether the build step can follow the plan with nothing left to guess |
+| `Build meets the card` | The step build: whether its commits do what the card asks, shown by tests that passed |
+| `Card done right` | The whole card, once it is at its end: whether it did what it asked and nothing more |
+
+Each has a rubric of a few points, and gives `good`, with the score 1, when every point holds, `gaps`, with 0.5, when exactly one fails, and `poor`, with 0, when more do. Their `passingScore` is 0.8, so only `good` passes. A score stops no card and sends none back, whatever it is. None of the three names a `model`, and the factory has no `scorerDefaults`, so Claude Code chooses it. hive's docs factory has no scorers.
+
 This is how hive runs one with `stages` or `workers`:
 
 - **A judge runs each time that a step in `stages`, or any step of a worker in `workers`, ends `done`,** also when the step runs again, once its hand-off is saved and before the next step starts, a gate asks you, or the card is broken down. A step that ends `needs-human` or `failed` starts none. Several scorers of a step run one after another, in the order of their folders.
@@ -690,10 +700,11 @@ A factory, or a routine, can name shared parts in a git repo, in an import file:
 
 ```yaml
 # imports/base.yaml
-source: johngaynor/hive-factories@05fe88847b0b2edbb4a51aa8763b74bbb9ea6899
+source: johngaynor/hive-factories@ec3b29c4ebd83e9b358366b72c94dba172c2ed42
 path: factories/default
 bundles: [default]
 automations: { include: [update-readme] }
+scorers: { include: [Plan quality, Build meets the card, Card done right] }
 ```
 
 - **`source`**, which it must have, is the repo and the commit: the text `[<host>:]<owner>/<repo>@<sha>`, or the mapping `{ owner, repo, ref }`.
@@ -1176,10 +1187,10 @@ A worker's `extends` has the same four too, as in `workers/reviewer: it extends 
 
 ## Changing hive's own factories
 
-`factories/default` and `factories/docs` in hive's checkout each hold only a `factory.yaml`, which extends, and an `imports/base.yaml`, which names a commit of [`johngaynor/hive-factories`](https://github.com/johngaynor/hive-factories). The steps, the workers and the prompts are there, in the folders of the same names, and so are the tests of what the prompts say. Each of the two import files selects by the [bundle](#bundles) of its factory's name, `default` or `docs`, which the manifest in the folder there lists. That of `default` also selects [the automation `update-readme`](routines.md#an-automation-of-a-factory) by its name. A change to one takes two pull requests:
+`factories/default` and `factories/docs` in hive's checkout each hold only a `factory.yaml`, which extends, and an `imports/base.yaml`, which names a commit of [`johngaynor/hive-factories`](https://github.com/johngaynor/hive-factories). The steps, the workers, the prompts and the scorers are there, in the folders of the same names, and so are the tests of what the prompts say. Each of the two import files selects by the [bundle](#bundles) of its factory's name, `default` or `docs`, which the manifest in the folder there lists. That of `default` also selects [the automation `update-readme`](routines.md#an-automation-of-a-factory) and [its three scorers](#scorers), each by its name. A change to one takes two pull requests:
 
 1. **One in `hive-factories`,** with the change and its tests. A worker that it adds also goes in that bundle of the manifest there, or hive's factory doesn't import it. The one blueprint that the bundle can name is that of its own folder, since [hive refuses any other](#the-expanded-factory). Once it has merged, no card of hive's goes another way yet.
-2. **One in hive,** which puts the 40-character SHA of the merged commit in `source` of both import files. An automation that the first adds also needs its name in `automations` of the import file of its factory here, or hive's factory doesn't have it, since [no bundle can bring one](#bundles). `test/factory/factory.test.ts` fails when the two name different commits.
+2. **One in hive,** which puts the 40-character SHA of the merged commit in `source` of both import files. An automation that the first adds also needs its name in `automations` of the import file of its factory here, or hive's factory doesn't have it, since [no bundle can bring one](#bundles). So does a scorer that the first adds, in `scorers` there, by the `name` in its settings and not by its folder's. `test/factory/factory.test.ts` fails when the two name different commits.
 
 - **A card that starts after the second has merged,** and hive's checkout has it, goes through the changed factory, unless a card that started before leads to it. A card under way [stays with the folder that it started with](#the-expanded-factory), and so do its sub-issues and what its merge starts, also when they start later.
 - **The second merges by itself for now,** once its checks pass, since `automerge-except` is commented out in hive's `hive.yaml`. Once `factories/` is listed there again, [it waits for you to merge it](merging-without-you.md#merging-without-you).
