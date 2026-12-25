@@ -700,7 +700,7 @@ A factory, or a routine, can name shared parts in a git repo, in an import file:
 
 ```yaml
 # imports/base.yaml
-source: johngaynor/hive-factories@ec3b29c4ebd83e9b358366b72c94dba172c2ed42
+source: johngaynor/hive-factories@de9ac02beab742193a681672d348724542623570
 path: factories/default
 bundles: [default]
 automations: { include: [update-readme] }

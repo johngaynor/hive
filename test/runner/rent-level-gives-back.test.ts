@@ -356,6 +356,20 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     },
   ],
   [
+    "a dispatcher that starts with a file of the figures that can't be used gives a machine back after the 5 minutes of the idle time, and not before",
+    "low",
+    async (scene) => {
+      const { cloud, look, works } = scene;
+      setIdleFile("5\n");
+      writeFileSync(dispatcherFile("rent-figures.json"), "{");
+      await scene.again();
+      cloud.add("rent-1");
+      await works("ubuntu@rent-1");
+      assert.deepEqual(await look(5 * MINUTE - LOOK), []);
+      assert.deepEqual(await look(), ["rent-1"]);
+    },
+  ],
+  [
     "a new idle time counts while the file of the level can't be understood",
     "low",
     async ({ cloud, look, works }) => {

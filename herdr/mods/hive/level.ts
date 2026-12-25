@@ -6,7 +6,8 @@
 // when hive refuses it, such as max with no time.
 
 import { plain } from "../../../src/plain.ts";
-import { LEVELS, MAX_NEEDS_A_TIME, isLevel, setLevel } from "../../../src/runner/level.ts";
+import { LEVELS } from "../../../src/runner/figures.ts";
+import { MAX_NEEDS_A_TIME, isLevel, setLevel } from "../../../src/runner/level.ts";
 
 /** The times that a level can be set for here: 10m, for which a pick from the Scaler dropdown sets max, and those that the Autoscaler tile has to choose from. */
 const TIMES = ["10m", "30m","1h", "2h", "4h"];
