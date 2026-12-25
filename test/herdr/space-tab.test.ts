@@ -1326,7 +1326,7 @@ for (const [button, id, said, folder, first] of BUTTONS) {
     assert.equal(world.hcs.length, 2);
     const [args] = world.hcs[1];
     assert.deepEqual(args.slice(4, 8), ["--cwd", folder, "--label", "hive.chat=/code/s1"], "in the Chat section of the Herdr space you are in");
-    assert.deepEqual(args.slice(-2), [first, ""], "its first message, and no account's folder");
+    assert.deepEqual(args.slice(-3), [folder, first, ""], "the folder that it comes back in after a restart, its first message, and no account's folder");
     assert.ok(!see().texts.some(({ text }) => text.startsWith("Couldn't start a chat")));
     assert.deepEqual(world.written, [], "the tile writes nothing");
   });
@@ -1627,6 +1627,7 @@ test("a name, a folder and a design's link with a control character show its sig
   await it.answer({ code: 1, stdout: "", stderr: "" }); // What the chat is told of the space.
   await it.answer({ code: 0, stdout: "null\n", stderr: "" }); // The folder of the account that it runs on, which is claude's own.
   assert.deepEqual(world.hcs[0][0].slice(4, 6), ["--cwd", folder]);
+  assert.equal(world.hcs[0][0].at(-3), folder, "the folder that it comes back in after a restart");
 });
 
 test("only one look is open at a time, of Add or of a row, also of one whose link can't be used", async () => {
