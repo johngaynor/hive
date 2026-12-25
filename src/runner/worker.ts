@@ -340,7 +340,7 @@ function whyNot(error: unknown, name: string): string {
   return said.find((line) => line.startsWith(`${name}: `) && !line.startsWith(`${name}: ${WAITED}`))?.slice(`${name}: `.length) ?? said.at(-1)!;
 }
 
-/** The text of worker.sh, with the functions it uses, the options for env that keep hive's keys from the tests, since the login shell that they run in may set those again, and the sandbox for the tests with the checkout of hive that it keeps them from. */
+/** The text of worker.sh, with the functions it uses, the options for env that keep hive's keys from the tests, since the login shell that they run in may set those again, and the sandbox for the tests with the checkout of hive that it keeps them from. The secrets for agents, whose names it can't list, worker.sh takes out itself. */
 export function runScript(): string {
   const keyless = `keyless='${KEYS.map((name) => `-u ${name}`).join(" ")}'\n`;
   return keyless + sandboxSettings() + scriptText("overdue.sh") + scriptText("sandbox.sh") + scriptText("worker.sh");
@@ -354,7 +354,7 @@ export function sandboxNote(): string {
   return existsSync(SANDBOX) ? "" : " Its tests aren't sandboxed, since this computer has no sandbox-exec.";
 }
 
-/** What the tests and npm get of this process's environment. They get none of hive's keys, since they could print them, nor what reaches GitHub. AWAKE is for this process alone. */
+/** What the tests and npm get of this process's environment. They get none of hive's keys and no secret for agents, since they could print them, nor what reaches GitHub. AWAKE is for this process alone. */
 function environment(): NodeJS.ProcessEnv {
   return { ...keylessEnv(), [AWAKE]: undefined, GH_TOKEN: undefined, GITHUB_TOKEN: undefined, SSH_AUTH_SOCK: undefined };
 }

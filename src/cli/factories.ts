@@ -1,7 +1,7 @@
 // The hive show, hive factories, hive imports and hive expand commands. The first
 // two say what a factory, or each space with its factories, holds, for a person.
 // The third fetches what a factory imports, at any depth, and says where it is,
-// and the last gives the factory that comes of that.
+// and the last gives the factory that comes of that, or of one with skills.
 
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -27,10 +27,10 @@ export function fetchImports(folder: string): void {
   else say(lines.length === 0 ? `${folder} imports nothing.` : lines.join("\n"));
 }
 
-/** What hive expand says of the factory in `folder`: where it is expanded to, with which files, and its factory.yaml there, or that it extends nothing. It throws a FactoryError when `expanded` or readFactory does, and so not for a key that only a routine can have, for an automation with a wrong stage or for what is wrong in one that an import gives, though no card goes through a factory with one of these. */
+/** What hive expand says of the factory in `folder`: where it is expanded to, with which files, and its factory.yaml there, or that it extends nothing, for one that has no skill either. It throws a FactoryError when `expanded` or readFactory does, and so not for a key that only a routine can have, for an automation with a wrong stage or for what is wrong in one that an import gives, though no card goes through a factory with one of these. */
 export function expandedText(folder: string): string {
   const plain = expanded(folder);
-  readFactory(plain); // One that extends nothing may be broken too, or not be there.
+  readFactory(plain); // One that isn't expanded may be broken too, or not be there.
   if (plain === folder) return `${folder} extends nothing, so hive reads it as it is.`;
   const files = filesIn(plain).map((file) => `  ${inOneLine(file)}`); // Its folders and files can be named in a shared repo.
   return [`${folder} expands to ${plain}, with these files:`, ...files, "", readFileSync(path.join(plain, SPEC), "utf8").trimEnd()].join("\n");

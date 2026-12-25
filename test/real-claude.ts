@@ -474,7 +474,7 @@ Hand off two lines, one for each, each with its number, then what it gave word f
     ["no subagent did anything", none.bySubagent.length === 0],
   ]);
 
-  // A folder of skills. No step gives its session one, so these go by runSession, in a worktree of their own, where a skill of the repo's own is in the way of no other check.
+  // A folder of skills. The factory here is in no folder that could have a skill for a step to give its session, so these go by runSession, in a worktree of their own, where a skill of the repo's own is in the way of no other check.
   const skilled = path.join(folder, "skilled");
   git(checkout, "worktree", "add", "--quiet", "--detach", skilled);
   /** Writes a skill called `name`, with `text` in it, into a folder `skills`, wherever that is. Only `text` has the word of a check, since each session is told a skill's description. */

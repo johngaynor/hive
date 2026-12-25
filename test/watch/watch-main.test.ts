@@ -239,6 +239,7 @@ test("what the watches did is kept when another starts, but only the newest 100 
   const did = readDid(checkout);
   assert.equal(did.map(({ text }) => text).join(), [...before.slice(1).map(({ text }) => text), "Has the latest main"].join());
   assert.deepEqual(did[0], before[1]);
+  assert.ok(!did.some((line) => "tests" in line), "only the dispatcher marks a line as on a test run");
   assert.ok(Math.abs(Date.parse(did.at(-1)!.time) - Date.now()) < 60_000);
 });
 

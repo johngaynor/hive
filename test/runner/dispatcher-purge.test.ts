@@ -13,7 +13,7 @@ import { HiveError } from "../../src/error.ts";
 import { plain } from "../../src/plain.ts";
 import { PURGED } from "../../src/runner/dispatcher.ts";
 import { cancelOne, purgeRuns } from "../../src/runner/purge.ts";
-import { CLI, LIMIT, NAMED, butTurns, cardAt, countedBefore, didFor, dispatcherIn, hasBegun, isGoing, letEnd, ownHome, portOf, rowsIn, startAll, startNamed, startTest, startUnfit, startedBy, statuses, tableIn, test, until } from "../dispatching.ts";
+import { CLI, LIMIT, NAMED, butTurns, cardAt, countedBefore, didFor, dispatcherIn, hasBegun, isGoing, letEnd, markedIn, ownHome, portOf, rowsIn, startAll, startNamed, startTest, startUnfit, startedBy, statuses, tableIn, test, until } from "../dispatching.ts";
 import type { Named, Started } from "../dispatching.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { HEADING } from "../last-part.ts";
@@ -64,6 +64,7 @@ for (const [args, waiting] of PURGES) {
       assert.ok(!stdouts[runs.findIndex((run) => run.name === name)]!().includes(HEADING));
     }
     for (const name of ["b", "c"]) assert.deepEqual(didFor(home, `${name}-card`), [`${name}-card: Queued as one run`, `${name}-card: ${CANCELLED}`]);
+    for (const name of ["b", "c"]) assert.ok(markedIn(home).includes(`${name}-card: ${CANCELLED}`), markedIn(home).join("\n"));
     if (waiting) {
       assert.ok(isGoing(tests), "the tests of the run that a machine has go on");
       assert.deepEqual(purge(...args), { status: 0, stdout: "The dispatcher has no runs to cancel.\n", stderr: "" });

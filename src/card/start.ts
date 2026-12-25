@@ -47,8 +47,8 @@ export function isStartedElsewhere(error: unknown, repo: string, name: string): 
  * When the card can't start, it throws a HiveError and leaves nothing behind.
  * Nothing else runs in this process meanwhile, so that two that start the same
  * card can't get in each other's way. `byWatch` is whether a watch starts it, which the run keeps from the first, so that the
- * next watch carries it on whenever its watch is stopped. A factory that imports
- * is expanded first, and the card stays with the folder that this gives. `from`
+ * next watch carries it on whenever its watch is stopped. A factory that imports,
+ * or has a skill, is expanded first, and the card stays with the folder that this gives. `from`
  * is the factory's own folder when `factory` is such a folder already, as it is
  * for a sub-issue. The run keeps the SHAs that the import files name now, or with
  * `from`, those in `imports`, of the card that led to this one, since the folder

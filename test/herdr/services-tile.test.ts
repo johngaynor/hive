@@ -15,8 +15,9 @@ const WATCHED = [
   { time: at(14, 20, 51), name: "LAB-141", text: LONG },
   { time: at(14, 20, 2), name: "", text: "The watch started" },
 ];
+/** The first is marked as on a test run. */
 const DISPATCHED = [
-  { time: at(14, 21, 8), name: "rent-14", text: "Started LAB-137, shard 3 of 3" },
+  { time: at(14, 21, 8), name: "rent-14", text: "Started LAB-137, shard 3 of 3", tests: true },
   { time: at(14, 20, 31), name: "rent-13", text: "Ready after 38s" },
 ];
 /** What the panel read in the repo api, in which all three services run. `watch` and `dispatcher` are what differs of those two. */
@@ -36,7 +37,7 @@ function fileOf(node: any): string | undefined {
   return node.kids.map(fileOf).find((file: string | undefined) => file !== undefined);
 }
 
-const PILLS = ["All", "Watch", "Dispatcher"];
+const PILLS = ["All", "Watch", "Dispatcher", "Tests"];
 
 /** The tile as it is just after Herdr started, with `seen` as what the panel last read. */
 async function tile(seen: object) {
@@ -88,7 +89,7 @@ async function tile(seen: object) {
   };
 }
 
-test("the Services tile has its title, a green light with Live, the pills All, Watch and Dispatcher with All pressed, and Pause, in the frame of the other tiles", async () => {
+test("the Services tile has its title, a green light with Live, the pills All, Watch, Dispatcher and Tests with All pressed, and Pause, in the frame of the other tiles", async () => {
   const { draw, pressed, state } = await tile(seenIn({}, {}));
   const { texts, ids } = draw();
   assert.deepEqual(texts.map(({ text }) => text), ["Services", "Live", ...PILLS, "Pause", "Nothing yet."]);
@@ -116,12 +117,13 @@ for (const [what, seen, icons] of ICONS) {
 }
 
 test("the Services tile lists what the watch and the dispatcher did, the newest first, each cut to fit with all of it in its tooltip, and only the pressed pill's, which a later view of the tile keeps", async () => {
-  const { made, draw, pick, rows, pressed } = await tile(seenIn({ did: WATCHED }, { did: DISPATCHED }));
+  const marked = WATCHED.map((line) => ({ ...line, tests: true })); // As no watch does, so that Tests is seen to go by the service too.
+  const { made, draw, pick, rows, pressed } = await tile(seenIn({ did: marked }, { did: DISPATCHED }));
   assert.deepEqual(rows(), [D1, W1, D2, W2]);
   const { ids } = draw();
   const cutOf = (id: string) => [ids.get(id).cut, ids.get(id).tip];
   assert.deepEqual([cutOf("services-tile-text-1"), cutOf("services-tile-name-1")], [[true, LONG], [true, "LAB-141"]]);
-  for (const [pill, listed] of [["Watch", [W1, W2]], ["Dispatcher", [D1, D2]], ["All", [D1, W1, D2, W2]], ["Watch", [W1, W2]]] as const) {
+  for (const [pill, listed] of [["Watch", [W1, W2]], ["Dispatcher", [D1, D2]], ["Tests", [D1]], ["All", [D1, W1, D2, W2]], ["Watch", [W1, W2]]] as const) {
     pick(pill);
     assert.deepEqual([pressed(), rows()], [[pill], listed]);
   }
@@ -140,7 +142,7 @@ test("the newest row of the Services tile has the theme's accent as a line at it
 
 test("the Services tile lists the newest 200 of what the pressed pill has, in a list that scrolls in the height that is left", async () => {
   const many = (count: number, hour: number) => Array.from({ length: count }, (_, i) => ({ time: new Date(new Date(2026, 0, 5, hour).getTime() - i * 1000).toISOString(), name: "LAB-1", text: `${hour}: ${i}` }));
-  const { draw, pick, rows } = await tile(seenIn({ did: many(230, 14) }, { did: many(100, 9) }));
+  const { draw, pick, rows, see } = await tile(seenIn({ did: many(230, 14) }, { did: many(100, 9) }));
   const texts = () => rows().map((row) => row.at(-1));
   const newest = Array.from({ length: 200 }, (_, i) => `14: ${i}`);
   assert.deepEqual(texts(), newest);
@@ -148,6 +150,9 @@ test("the Services tile lists the newest 200 of what the pressed pill has, in a 
   assert.deepEqual([scrollsY, leastHigh], [true, 0]);
   pick("Dispatcher");
   assert.equal(texts().length, 100, "a busy watch doesn't push them out");
+  see(seenIn({}, { did: [...many(100, 16), ...many(230, 14).map((line) => ({ ...line, tests: true }))] }));
+  pick("Tests");
+  assert.deepEqual(texts(), newest, "nor do the dispatcher's newer lines on something else");
 });
 
 test("in the folder of a space with several repos, the Services tile lists what the watches of all of them did and what the dispatcher did as one list by time", async () => {
@@ -159,7 +164,7 @@ test("in the folder of a space with several repos, the Services tile lists what 
   assert.deepEqual(rows(), [W1, web, W2]);
 });
 
-test("the Services tile says Looking… before the first look, and Nothing yet. when the pressed pill's service did nothing", async () => {
+test("the Services tile says Looking… before the first look, and Nothing yet. when the pressed pill's service did nothing, or No lines on test runs. under Tests", async () => {
   const { draw, pick, see } = await tile({});
   const says = () => {
     const { ids } = draw();
@@ -171,6 +176,10 @@ test("the Services tile says Looking… before the first look, and Nothing yet. 
   assert.equal(says(), null);
   pick("Dispatcher");
   assert.deepEqual(says(), NONE);
+  see(seenIn({}, { did: [{ time: at(14, 21, 8), name: "LAB-137", text: "Passed on mini" }] })); // From before hive marked them.
+  assert.equal(says(), null);
+  pick("Tests");
+  assert.deepEqual(says(), [{ text: "No lines on test runs.", color: "dim" }]);
 });
 
 const FOLDER = "EISDIR: illegal operation on a directory, read";
@@ -199,7 +208,8 @@ for (const [what, seen, watch, dispatcher] of UNREAD) {
   test(`when ${what} can't be read, the Services tile says why above the list, cut to two lines with all of it in its tooltip, and still lists what can be`, async () => {
     const { draw, pick, rows, whys } = await tile(seen);
     const both: Side = [[...watch[0], ...dispatcher[0]], [...watch[1], ...dispatcher[1]].sort(([a], [b]) => (a < b ? 1 : -1))];
-    for (const [pill, [said, listed]] of [["All", both], ["Watch", watch], ["Dispatcher", dispatcher]] as const) {
+    const tests: Side = [dispatcher[0], dispatcher[1].filter((row) => row === D1)];
+    for (const [pill, [said, listed]] of [["All", both], ["Watch", watch], ["Dispatcher", dispatcher], ["Tests", tests]] as const) {
       pick(pill);
       assert.deepEqual([whys(), rows()], [said, listed], pill);
       const { ids } = draw();

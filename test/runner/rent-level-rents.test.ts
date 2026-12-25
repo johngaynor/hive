@@ -268,6 +268,35 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     },
   ],
   [
+    "4 runs that have just begun to wait have no machine when 5 are set as the burst, and one each at the next look once 4 are, with no restart",
+    "low",
+    async (scene) => {
+      const { cloud, look, handsIn } = scene;
+      await busyMini(scene);
+      for (const name of ["a", "b", "c", "d"]) await handsIn(name);
+      await setFigure("low", "burst", "5");
+      await look();
+      assert.deepEqual(cloud.launched(), []);
+      await setFigure("low", "burst", "4");
+      await look();
+      assert.deepEqual(cloud.launched(), drawn(4));
+    },
+  ],
+  [
+    "5 runs wait 5 minutes for a machine each when never is set as the burst",
+    "moderate",
+    async (scene) => {
+      const { cloud, look, handsIn } = scene;
+      await setFigure("moderate", "burst", "never");
+      await busyMini(scene);
+      for (const name of ["a", "b", "c", "d", "e"]) await handsIn(name);
+      await look(5 * MINUTE - LOOK);
+      assert.deepEqual(cloud.launched(), []);
+      await look();
+      assert.deepEqual(cloud.launched(), drawn(5));
+    },
+  ],
+  [
     "a dispatcher that runs keeps the 5 minutes that are set when the file of the figures can't be used any more, and says why once each time that it no longer can",
     "low",
     async (scene) => {
