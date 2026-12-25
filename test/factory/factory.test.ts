@@ -16,20 +16,20 @@ import { readOwnRoutine } from "../../src/routine/routine.ts";
 import { DEFAULT, DOCS, FACTORY, copyOfFactory, copyOfFactoryWithNoModels, flatten, swap } from "../fake-claude.ts";
 import { nested } from "./nested-shared.ts";
 
-/** Each row is a factory that hive ships, the folder in hive-factories of the one that it extends, the one bundle that it selects by there, and the automations that it selects beside that. */
-const SHIPPED: [folder: string, theirs: string, bundle: string, automations: string[]][] = [
-  [DEFAULT, "factories/default", "default", ["update-readme"]],
-  [DOCS, "factories/docs", "docs", []],
+/** Each row is a factory that hive ships, the folder in hive-factories of the one that it extends, the one bundle that it selects by there, and the automations and the scorers that it selects beside that. */
+const SHIPPED: [folder: string, theirs: string, bundle: string, automations: string[], scorers: string[]][] = [
+  [DEFAULT, "factories/default", "default", ["update-readme"], ["Plan quality", "Build meets the card", "Card done right"]],
+  [DOCS, "factories/docs", "docs", [], []],
 ];
 
 test("each factory that hive ships is a factory.yaml and one import of its own folder in hive-factories, both at the same commit", () => {
-  const commits = SHIPPED.map(([folder, theirs, bundle, automations]) => {
+  const commits = SHIPPED.map(([folder, theirs, bundle, automations, scorers]) => {
     assert.deepEqual(readdirSync(folder, { recursive: true }).sort(), ["factory.yaml", "imports", "imports/base.yaml"], folder);
     const { imports, problems } = readImports(folder);
     assert.deepEqual(problems, []);
     const { commit, ...rest } = imports[0]!;
     const none = { blueprints: [], workers: [], settings: [] };
-    assert.deepEqual(rest, { alias: "base", file: "imports/base.yaml", host: "github.com", owner: "johngaynor", repo: "hive-factories", path: theirs, ...none, automations, scorers: [], bundles: { names: [bundle], exclude: none } });
+    assert.deepEqual(rest, { alias: "base", file: "imports/base.yaml", host: "github.com", owner: "johngaynor", repo: "hive-factories", path: theirs, ...none, automations, scorers, bundles: { names: [bundle], exclude: none } });
     assert.match(commit, /^[0-9a-f]{40}$/);
     return commit;
   });
@@ -39,6 +39,17 @@ test("each factory that hive ships is a factory.yaml and one import of its own f
 test("the default factory that hive ships is read for cards with the automation update-readme of its import, which is on and starts at plan", () => {
   const { automations } = readForCards(DEFAULT); // It throws a FactoryError that lists every problem.
   assert.deepEqual(automations.map(({ name, displayName, isOn, step }) => ({ name, displayName, isOn, step })), [{ name: "update-readme", displayName: "Update README", isOn: true, step: "plan" }]);
+});
+
+test("the default factory that hive ships is read for cards with exactly three scorers of its import, for the step plan, for the step build and for the whole card, and the docs one with none", () => {
+  const [ofDefault, ofDocs] = [DEFAULT, DOCS].map((folder) => readForCards(folder).factory.scorers.map(({ name, target, passingScore, samplingRate, model }) => ({ name, target, passingScore, samplingRate, model })));
+  const same = { passingScore: 0.8, samplingRate: 100, model: "" }; // No model, so that Claude Code chooses it.
+  assert.deepEqual(ofDefault, [
+    { name: "Build meets the card", target: { stages: ["build"] }, ...same },
+    { name: "Card done right", target: { scopeMode: "task" }, ...same },
+    { name: "Plan quality", target: { stages: ["plan"] }, ...same },
+  ]);
+  assert.deepEqual(ofDocs, []);
 });
 
 test("the graph of a factory gives each step what it may do, and a gate its label", () => {
