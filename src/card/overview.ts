@@ -275,7 +275,7 @@ export interface Dispatcher {
  * Otherwise the repo is decided by the first of the folders that is in a checkout or is a space's folder. A space's folder stands for the space's one repo. With no one repo, there is none of these but the cards and the label of a space with several, and `noRepo` says why when the folder that decided is that of a space with several repos or none. A folder in a worktree in which hive runs no git, since its .git was replaced, or in a main folder in which it runs none, since the git folder has a commondir, is passed over, and when no other decides, `noRepo` says why the first such one was.
  * In the folder of a space with several repos, `cards` are those of all of them, each with its repo's name, `repos` has each that git opens by name and main folder, for a chat to be told too, and `across` has the space's folder, with what its issues are listed by and the command that starts its watches there. Everywhere else, and when git opens fewer than two of them, `repos` and `across` are null. The rest is as with no repo there, since it is for one.
  * In a space's folder, `unread` has the space's repos that git can't open, and of several also those whose cards can't be read, each with why. Their cards are missing from `cards`. A link that can't be followed is in neither: hive then can't use the space, so there are no cards at all, and `noRepo` says why.
- * `closed` has the folder of each worktree that can't be opened, of the repos whose cards were read. If it is a card's, the card is missing from `cards` though it may still be under way.
+ * `closed` has the folder of each worktree that can't be opened, of the repos whose cards were read. If it is a card's, the card is missing from `cards` though it may still be under way. When none of the folders decides, and `noRepo` is null, it has each of them that has a .git, though git can't open it, or that can't be opened to see whether it has one.
  * `watches` says whether a watch runs for each repo of a space with several, and as which process, by name, also for one that git can't open or whose cards can't be read. It is null wherever `repos` is.
  * `did` has what the watches of each repo of such a space did, by repo and then the newest first, whether or not one runs now, without those of a repo whose lines can't be read, or that git can't open, which `didUnread` has, each with why. Both are null wherever `repos` is.
  * The label is null when the repo is in no space or in several, so that the panel can't tell which issues are its own. `space` is the first of the folders that is a space's folder, by the name that it has on the disk, as the labels have it, or null when none is. When hive can't tell whether a folder is one, since it can't open ~/.hive, say, that counts as one too, and `spaceUnsure` is true.
@@ -319,7 +319,7 @@ export function cardsOf(folders: string[]): { repo: string | null; label: string
     return { ...none, label, labels: [label], cards, closed, noRepo: found.noRepo, repos: found.repos, across: acrossOf(folder, found.unread), unread: [...found.unread, ...unread], watches: watchesOf(found.repos, found.unread), ...didAcross(found.repos, found.unread) };
   }
   const [first] = refused;
-  if (first === undefined) return { ...none, noRepo: null };
+  if (first === undefined) return { ...none, closed: folders.filter((folder) => !hasGone(folder)), noRepo: null };
   return { ...none, noRepo: plain(first.message), noGitIn: noGitInOf(first) };
 }
 

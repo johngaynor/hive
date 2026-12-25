@@ -19,6 +19,7 @@ import { mcpAllow, mcpForget, mcpText } from "./cli/mcp.ts";
 import { cardCheckout, checkout, complain, fail, say, tellWatch } from "./cli/out.ts";
 import { addDispatcher, addNotifier, addWatches, addWorker, dispatcher, dispatcherCancel, dispatcherPurge, machinePrice, machinePrices, machineSwitch, machineTier, paired, removeKind, removeWatches, runNotifier, runNotifierChat, switchThreads, unpaired, worker } from "./cli/install.ts";
 import { rent, rentDown, rentIdle, rentLevel, rentProfile, rentProfileMake, rentReset, rentSet, rentSpike, rentUp, rentUsage } from "./cli/rent.ts";
+import { secretRemove, secretSet, secretStands } from "./cli/secret.ts";
 import { spaceFactory, spaceNew, spaceRemove, spaceRename, spaceRepo, spaceSetDesign } from "./cli/space.ts";
 import { compute, runTests, testChanged } from "./cli/tests.ts";
 import { USAGE } from "./cli/usage.ts";
@@ -34,13 +35,16 @@ process.on("uncaughtException", crash); // Such as one thrown in a callback, whi
 
 const [command, ...args] = process.argv.slice(2);
 try {
-  if (command !== "space" && !(command === "rent" && (args[0] === "profile" || args[0] === "spike" || args[0] === "idle" || args[0] === "set" || args[0] === "reset")) && args.some((arg) => arg.trim() === "")) fail(USAGE, 2); // hive space, hive rent profile, hive rent idle, hive rent set and hive rent reset say themselves what is wrong with an empty name, time or other word, and hive rent spike ends with 1 for any argument.
+  if (command !== "space" && command !== "secret" && !(command === "rent" && (args[0] === "profile" || args[0] === "spike" || args[0] === "idle" || args[0] === "set" || args[0] === "reset")) && args.some((arg) => arg.trim() === "")) fail(USAGE, 2); // hive space, hive secret, hive rent profile, hive rent idle, hive rent set and hive rent reset say themselves what is wrong with an empty name, time or other word, and hive rent spike ends with 1 for any argument.
   else if (command === "show" && args.length === 1) say(show(readFactory(expanded(args[0]!))));
   else if (command === "show" && args.length === 2 && args[1] === "--mermaid") say(mermaid(graphOf(readFactory(expanded(args[0]!)))));
   else if (command === "expand" && args.length === 1) say(expandedText(args[0]!));
   else if (command === "mcp" && args[0] === "allow") args.length === 3 ? say(mcpAllow(args[1]!, args[2]!)) : fail(USAGE, 2); // Before the last one of these, which would take allow for a factory, as it would forget.
   else if (command === "mcp" && args[0] === "forget") args.length === 3 ? say(mcpForget(args[1]!, args[2]!)) : fail(USAGE, 2);
   else if (command === "mcp" && args.length === 1) say(mcpText(args[0]!));
+  else if (command === "secret" && args[0] === "set") await (args.length === 2 ? secretSet(args[1]!) : fail(USAGE, 2)); // Before the last one of these, which would take set for a secret's name, as it would rm.
+  else if (command === "secret" && args[0] === "rm") await (args.length === 2 ? secretRemove(args[1]!) : fail(USAGE, 2));
+  else if (command === "secret" && args.length === 1) await secretStands(args[0]!);
   else if (command === "factories" && args.length === 0) say(factoriesText(listSpaces()));
   else if (command === "factories" && args.length === 1 && args[0] === "--json") say(JSON.stringify({ spaces: listSpaces() }, null, 2));
   else if (command === "imports" && args.length === 1) fetchImports(args[0]!);

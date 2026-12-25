@@ -89,6 +89,8 @@ export interface Cloud {
   /** The names of the machines that hive launched and terminated, in order. A launch that gives no answer is one of them. */
   launched: () => string[];
   terminated: () => string[];
+  /** How many calls that terminate machines hive has an answer to, as each whose process has gone. The process is a child of the test's own, so it goes only once the test's process has seen it end. */
+  answeredTerminations: () => number;
 }
 
 /** What the aws of cloudAws does, in Node. Each machine is a file, so that two calls at once don't undo each other. */
@@ -135,6 +137,7 @@ if (what === "describe-instances") {
     console.log(existsSync(of("garbles-" + name)) ? "Hello" : '{"Instances":[{}]}');
   }
 } else if (what === "terminate-instances") {
+  appendFileSync(of("terminating"), process.pid + "\\n");
   for (const id of args.slice(1, args.indexOf("--output"))) {
     rmSync(of("machines/" + id));
     appendFileSync(of("terminated"), id.slice(2) + "\\n");
@@ -184,7 +187,17 @@ export function cloudAws(t: TestContext, now: number): Cloud {
     tries: () => linesOf("tries"),
     launched: () => linesOf("launched"),
     terminated: () => linesOf("terminated"),
+    answeredTerminations: () => linesOf("terminating").filter((pid) => !isThere(Number(pid))).length,
   };
+}
+
+/** Whether there is a process with that ID, also one that has ended and that its parent hasn't seen end yet. */
+function isThere(pid: number): boolean {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
 }
 
 /** The access key that the aws of accountAws makes. */

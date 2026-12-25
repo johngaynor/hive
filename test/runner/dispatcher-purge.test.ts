@@ -13,7 +13,7 @@ import { HiveError } from "../../src/error.ts";
 import { plain } from "../../src/plain.ts";
 import { PURGED } from "../../src/runner/dispatcher.ts";
 import { cancelOne, purgeRuns } from "../../src/runner/purge.ts";
-import { CLI, LIMIT, NAMED, butTurns, cardAt, countedBefore, didFor, dispatcherIn, hasBegun, isGoing, letEnd, ownHome, portOf, rowsIn, startAll, startNamed, startTest, startUnfit, startedBy, statuses, tableIn, test, until } from "../dispatching.ts";
+import { CLI, LIMIT, NAMED, butTurns, cardAt, countedBefore, didFor, dispatcherIn, hasBegun, isGoing, letEnd, markedIn, ownHome, portOf, rowsIn, startAll, startNamed, startTest, startUnfit, startedBy, statuses, tableIn, test, until } from "../dispatching.ts";
 import type { Named, Started } from "../dispatching.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { HEADING } from "../last-part.ts";
@@ -63,7 +63,8 @@ for (const [args, waiting] of PURGES) {
       assert.equal(butTurns(said()), `${PURGED}\n`, `${name} says why, and not that the tests failed`);
       assert.ok(!stdouts[runs.findIndex((run) => run.name === name)]!().includes(HEADING));
     }
-    for (const name of ["b", "c"]) assert.deepEqual(didFor(home, `${name}-card`), [`${name}-card: ${CANCELLED}`]);
+    for (const name of ["b", "c"]) assert.deepEqual(didFor(home, `${name}-card`), [`${name}-card: Queued as one run`, `${name}-card: ${CANCELLED}`]);
+    for (const name of ["b", "c"]) assert.ok(markedIn(home).includes(`${name}-card: ${CANCELLED}`), markedIn(home).join("\n"));
     if (waiting) {
       assert.ok(isGoing(tests), "the tests of the run that a machine has go on");
       assert.deepEqual(purge(...args), { status: 0, stdout: "The dispatcher has no runs to cancel.\n", stderr: "" });
@@ -76,7 +77,7 @@ for (const [args, waiting] of PURGES) {
     } else {
       await until("the tests that ran have stopped", () => !isGoing(tests));
       assert.deepEqual(statuses(home), ["cancelled", "cancelled", "cancelled"]);
-      assert.deepEqual(didFor(home, "a-card"), ["a-card: Started on this Mac", `a-card: ${CANCELLED}`]);
+      assert.deepEqual(didFor(home, "a-card"), ["a-card: Queued as one run", "a-card: Started on this Mac", `a-card: ${CANCELLED}`]);
     }
 
     const next = startNamed(t, "d");
@@ -153,8 +154,8 @@ test("hive dispatcher cancel cancels only the run of its number, be it one that 
   assert.equal(butTurns(c.said()), "c is done\n");
 
   assert.deepEqual(statuses(home), ["cancelled", "cancelled", "passed"]);
-  assert.deepEqual(didFor(home, "a-card"), ["a-card: Started on this Mac", "a-card: Cancelled by hand"]);
-  assert.deepEqual(didFor(home, "b-card"), ["b-card: Cancelled by hand"]);
+  assert.deepEqual(didFor(home, "a-card"), ["a-card: Queued as one run", "a-card: Started on this Mac", "a-card: Cancelled by hand"]);
+  assert.deepEqual(didFor(home, "b-card"), ["b-card: Queued as one run", "b-card: Cancelled by hand"]);
 });
 
 test("hive dispatcher cancel for one shard that waits cancels that one, and its hive test says so once, fails and cancels the shard that runs", async (t) => {

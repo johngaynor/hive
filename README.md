@@ -67,7 +67,7 @@ The folder and the branch start with the issue's own name, such as `card/12-expo
 
   Or set it in the environment variable `LINEAR_API_KEY`, which goes before the keychain. Other than when you save it in the settings, hive doesn't save the key, and it never prints it or passes it on to an agent's session. Claude Code loads your shell's profile for the commands it runs, though, so a key set in a file such as `~/.zshrc` can still reach an agent. To avoid that, use the keychain, or set it only in the terminals you run hive in. An agent may not read the keychain. On a Mac, a repo's tests run in [a sandbox](docs/tests.md#taking-turns-with-the-tests) that keeps it from them, with a dispatcher or without. Only a computer without `sandbox-exec` runs them outside any sandbox.
 
-  Each new [chat in Herdr](docs/your-cards-in-herdr.md#your-cards-in-herdr) also has the keychain's key in `LINEAR_API_KEY`, unless your shell's profile sets one. A chat that was already open doesn't have it until you start a new one. Claude Code in a chat, and the commands it runs, can read the key.
+  Each new [chat in Herdr](docs/your-cards-in-herdr.md#your-cards-in-herdr) also has the keychain's key in `LINEAR_API_KEY`, unless your shell's profile sets one. A chat that was already open doesn't have it. Claude Code in a chat, and the commands it runs, can read the key.
 
 **hive's agents are billed to your Claude subscription, or to an Anthropic API key.** With nothing set up, hive is in Subscription mode, where they use your Claude Code sign-in, or another account that you choose, as told below. For API mode, create a key in the [Claude Console](https://platform.claude.com/settings/keys), and keep it in the macOS keychain, in an item called `hive-anthropic`. This asks for the key, and puts it there in place of any before it:
 
@@ -226,6 +226,7 @@ Each subject has a doc of its own in `docs/`:
 - [Designs on claude.ai](docs/designs-on-claude-ai.md): designs that a card, a repo or a space names.
 - [The factory spec](docs/the-factory-spec.md): the version of the Open Factory Spec that hive reads, what of it hive refuses, a prompt's parameters, and what a factory can import and extend.
 - [MCP servers](docs/mcp-servers.md): `hive mcp`, which lists the MCP servers that a factory gives its workers, and has you approve each one's exact entry.
+- [Secrets](docs/secrets.md): `hive secret`, which keeps a secret for agents in the macOS keychain, says whether it is there and takes it out.
 - [Benchmarks](docs/benchmarks.md): a factory's benchmark suites and tasks, how to run them, what hive refuses, and a trial's repo and card.
 - [The default factory](docs/the-default-factory.md): the steps that hive's own factory takes a card through, and the labels that change them.
 - [The docs factory](docs/the-docs-factory.md): hive's factory for a card that changes only docs, its steps and how to use it.
