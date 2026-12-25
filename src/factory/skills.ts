@@ -25,6 +25,8 @@ export interface Skill {
 interface Source {
   /** The folder of the factory or the routine. */
   folder: string;
+  /** The folder in it that the skills are read of, skills or workers/<name>/skills. */
+  level: string;
   /** Whether it is a routine, of which each skill is a problem by itself. */
   ofRoutine: boolean;
   reader: Reader;
@@ -79,33 +81,33 @@ export function skillsOf(folder: string, worker: string, reader: Reader = readFi
  * Every file of the skills that readSkills finds at `at`, at any depth, hidden ones
  * too, by its path in the spec's layout, as skills/tidy/notes.md for the one that is
  * in skills/code/tidy/, and what is wrong there, with a problem for each file in the
- * folder of a skill that can't be read. With any problem, `files` can lack some.
+ * folder of a skill that can't be read, and for each link that has come on the way to
+ * one of the files by the time that all are read. With any problem, `files` can lack
+ * some.
  */
-export function filesOfSkills(folder: string, at: string, { ofRoutine, reader }: Omit<Source, "folder">): { files: Map<string, Buffer>; problems: string[] } {
+export function filesOfSkills(folder: string, at: string, { ofRoutine, reader }: Pick<Source, "ofRoutine" | "reader">): { files: Map<string, Buffer>; problems: string[] } {
   const { skills, beside, problems } = readSkills(folder, at, { ofRoutine, reader });
   const files = new Map<string, Buffer>();
   const all = [...skills.map((skill) => `${skill.at}/${SKILL}`), ...beside];
   for (const file of all) {
     const bytes = reader(path.join(folder, file));
     if (bytes === null || "why" in bytes) {
-      problems.push(unreadable(file, bytes));
+      problems.push(unreadable({ folder, level: at }, file, bytes));
       continue;
     }
     const its = skills.find((skill) => file.startsWith(`${skill.at}/`));
     if (its !== undefined) files.set(`${at}/${its.name}/${file.slice(its.at.length + 1)}`, bytes); // Otherwise something is wrong with the skill, which is told already.
   }
   // Once more now that all is read, since any of these can have become a link after readSkills looked at it, and the read followed that.
-  problems.push(...waysTo(at, all).filter((each) => isLink(path.join(folder, each))).map((each) => `${each}: it is a link`));
-  return { files, problems };
+  const links = all.flatMap((file) => linksTo({ folder, level: at }, file)).map(linkProblem);
+  return { files, problems: [...new Set([...problems, ...links])] }; // One link can be on the way to several files.
 }
 
-/** `at` and each folder and file on the way from there to one of `files`, that file too, by their paths, each once. */
-function waysTo(at: string, files: string[]): string[] {
-  const ways = files.flatMap((file) => {
-    const names = file.slice(at.length + 1).split("/");
-    return [at, ...names.map((_, i) => `${at}/${names.slice(0, i + 1).join("/")}`)];
-  });
-  return [...new Set(ways)];
+/** Each link on the way from the folder of the level to `file`, which is in it, those two too, by their paths, the outermost first. */
+function linksTo({ folder, level }: Pick<Source, "folder" | "level">, file: string): string[] {
+  const names = file.slice(level.length + 1).split("/");
+  const ways = [level, ...names.map((_, i) => `${level}/${names.slice(0, i + 1).join("/")}`)];
+  return ways.filter((each) => isLink(path.join(folder, each)));
 }
 
 /**
@@ -122,8 +124,8 @@ function waysTo(at: string, files: string[]): string[] {
  * `at` or below leads to, and one whose name another of `skills` before it has. Each
  * of these has a problem.
  */
-function readSkills(folder: string, at: string, { ofRoutine = false, reader = readFile }: Partial<Omit<Source, "folder">> = {}): { skills: Skill[]; beside: string[]; problems: string[] } {
-  const from: Source = { folder, ofRoutine, reader };
+function readSkills(folder: string, at: string, { ofRoutine = false, reader = readFile }: Partial<Pick<Source, "ofRoutine" | "reader">> = {}): { skills: Skill[]; beside: string[]; problems: string[] } {
+  const from: Source = { folder, level: at, ofRoutine, reader };
   const found = isLink(path.join(folder, at)) ? followed(from, at, []) : walked(from, at, { above: [], outer: null, isBehindLink: false });
   const skills: Skill[] = [];
   const problems = [...found.problems];
@@ -138,7 +140,7 @@ function readSkills(folder: string, at: string, { ofRoutine = false, reader = re
 /** What is behind the link at `at`, which is in no skill's folder. The link is a problem only when it leads to a skill. */
 function followed(from: Source, at: string, above: string[]): Found {
   const found = walked(from, at, { above, outer: null, isBehindLink: true });
-  return found.hasAny ? { ...found, problems: [`${at}: it is a link`, ...found.problems] } : found;
+  return found.hasAny ? { ...found, problems: [linkProblem(at), ...found.problems] } : found;
 }
 
 /** What is in the folder at `at`. It follows a link that is in no skill's folder, but for one that leads back to a folder that it is in. */
@@ -165,7 +167,7 @@ function walked(from: Source, at: string, { above, outer, isBehindLink }: Way): 
     const file = path.join(folder, below);
     const isLinked = isLink(file);
     if (isLinked && way.outer !== null) {
-      if (!isBehindLink) found.problems.push(`${below}: it is a link`);
+      if (!isBehindLink) found.problems.push(linkProblem(below));
       continue;
     }
     try {
@@ -194,15 +196,15 @@ function ownOf(from: Source, at: string, { above, outer, isBehindLink }: Way): {
   const file = `${at}/${SKILL}`;
   if (above.length === 0) return { skills: [], problems: [...problems, `${file}: a skill is a folder in ${at}/`] };
   if (outer !== null) problems.push(`${file}: it is inside the skill ${outer}`);
-  if (isLink(path.join(folder, file))) return { skills: [], problems: [...problems, `${file}: it is a link`] };
+  if (isLink(path.join(folder, file))) return { skills: [], problems: [...problems, linkProblem(file)] };
   const { name, problems: ofTop } = readTop(from, file);
   return { skills: name === null || outer !== null ? [] : [{ name, at }], problems: [...problems, ...ofTop] };
 }
 
 /** The name in the frontmatter of `file`, a SKILL.md, or null when it has none that a skill can have, and what is wrong with the frontmatter. */
-function readTop({ folder, reader }: Source, file: string): { name: string | null; problems: string[] } {
-  const bytes = reader(path.join(folder, file));
-  if (bytes === null || "why" in bytes) return { name: null, problems: [unreadable(file, bytes)] };
+function readTop(from: Source, file: string): { name: string | null; problems: string[] } {
+  const bytes = from.reader(path.join(from.folder, file));
+  if (bytes === null || "why" in bytes) return { name: null, problems: [unreadable(from, file, bytes)] };
   const parts = splitTop(bytes.toString());
   const { data, problems: ofYaml } = parts === null ? { data: null, problems: [] } : parseYaml(`\n${parts.top}`, file); // With a line in the place of the first ---, so that a line that a problem names is that of the file.
   if (ofYaml.length > 0) return { name: null, problems: ofYaml };
@@ -243,8 +245,15 @@ function notText(key: string, value: unknown): string {
   return `YAML reads its ${key} as ${String(value)}, and not as text: put it in quotes`;
 }
 
-/** The problem of `file`, which was listed, for what reading it gave in place of its bytes. */
-const unreadable = (file: string, read: { why: string } | null) => `${file}: it can't be read: ${read === null ? "it was just deleted" : read.why}`;
+/** The problem of the link at `at`. */
+const linkProblem = (at: string) => `${at}: it is a link`;
+
+/** The problem of `file`, which was listed with no link on the way to it, for what reading it gave in place of its bytes. When there is a link by now, that is the problem, since it can lead to where there is no such file. */
+function unreadable(from: Pick<Source, "folder" | "level">, file: string, read: { why: string } | null): string {
+  const [link] = linksTo(from, file);
+  if (link !== undefined) return linkProblem(link);
+  return `${file}: it can't be read: ${read === null ? "it was just deleted" : read.why}`;
+}
 
 /** The problem of `file`, a path from `folder`, that `error` keeps hive from looking at, or none when there is no such thing. */
 function unread(folder: string, file: string, error: unknown): string[] {

@@ -3231,37 +3231,38 @@ test("a factory that an older hive expanded with a step's prompt among the skill
   assert.equal(readFactory(plain).steps.plan!.prompt, "Plan it.");
 });
 
-/** Moves what is at `at` in the folder of the skill in skills/code/tidy out of the skills, and has a link to it in its place. */
-const linkedAway = (at: string) => (skill: string) => {
-  const away = path.join(skill, "../../../away");
-  renameSync(path.join(skill, at), away);
-  symlinkSync(away, path.join(skill, at));
-};
-/** Each row is what becomes of something in the skill in skills/code/tidy just before hive reads `file` there, which it has listed by then, and the problem that this gives. */
-const CHANGED_MEANWHILE: [what: string, file: string, change: (skill: string) => void, problem: string][] = [
-  ["a file beside its SKILL.md becomes a link", "refs/notes.md", linkedAway("refs/notes.md"), "refs/notes.md: it is a link"],
-  ["the folder of a file beside its SKILL.md becomes a link", "refs/notes.md", linkedAway("refs"), "refs: it is a link"],
-  ["a file beside its SKILL.md is deleted", "refs/notes.md", (skill) => rmSync(path.join(skill, "refs/notes.md")), "refs/notes.md: it can't be read: it was just deleted"],
-  ["its SKILL.md becomes a link", "SKILL.md", linkedAway("SKILL.md"), "SKILL.md: it is a link"],
-  ["its SKILL.md is deleted", "SKILL.md", (skill) => rmSync(path.join(skill, "SKILL.md")), "SKILL.md: it can't be read: it was just deleted"],
+/** Each row is something in a factory that is changed just before hive reads `file` there, which it has listed by then: with `to`, a link is put in its place, which leads to what was there, to an empty folder or to nothing, and with none, it is deleted. */
+const CHANGED_MEANWHILE: [at: string, file: string, to?: "where it was moved to" | "an empty folder" | "nothing"][] = [
+  ...["skills", "skills/code", "skills/code/tidy", "skills/code/tidy/refs", "skills/code/tidy/refs/notes.md"].map((at): (typeof CHANGED_MEANWHILE)[number] => [at, "skills/code/tidy/refs/notes.md", "where it was moved to"]),
+  ["workers/foreman/skills", "workers/foreman/skills/tidy/notes.md", "where it was moved to"],
+  ["skills/code/tidy/SKILL.md", "skills/code/tidy/SKILL.md", "where it was moved to"],
+  // Then the file that hive reads isn't there any more, but nothing was deleted.
+  ["skills/code/tidy/refs", "skills/code/tidy/refs/notes.md", "an empty folder"],
+  ["skills/code/tidy/refs/notes.md", "skills/code/tidy/refs/notes.md", "nothing"],
+  ["skills/code", "skills/code/tidy/SKILL.md", "an empty folder"],
+  ["skills/code/tidy/SKILL.md", "skills/code/tidy/SKILL.md", "nothing"],
+  ["skills/code/tidy/refs/notes.md", "skills/code/tidy/refs/notes.md"],
+  ["skills/code/tidy/SKILL.md", "skills/code/tidy/SKILL.md"],
 ];
-for (const [what, file, change, problem] of CHANGED_MEANWHILE) {
-  test(`a factory with a skill can't be used, and is expanded to nothing, when ${what} just before hive reads that`, (t) => {
+for (const [at, file, to] of CHANGED_MEANWHILE) {
+  test(`a factory with skills can't be used, and is expanded to nothing, when ${at} ${to === undefined ? "is deleted" : `becomes a link to ${to}`} just before hive reads ${file}`, (t) => {
     const folder = copyOfFactory(t);
-    withSkills("skills/code/tidy")(folder);
-    const skill = path.join(folder, "skills/code/tidy");
-    mkdirSync(path.join(skill, "refs"));
-    writeFileSync(path.join(skill, "refs/notes.md"), "Tidy with care.\n");
+    withSkills("skills/code/tidy", "workers/foreman/skills/tidy")(folder);
+    mkdirSync(path.join(folder, "skills/code/tidy/refs"));
+    for (const notes of ["skills/code/tidy/refs/notes.md", "workers/foreman/skills/tidy/notes.md"]) writeFileSync(path.join(folder, notes), "Tidy with care.\n");
     const all = kept();
     let changed = false;
     const before = (read: unknown) => {
-      if (changed || read !== path.join(skill, file)) return;
+      if (changed || read !== path.join(folder, file)) return;
       changed = true;
-      change(skill);
+      const away = path.join(folder, "away");
+      renameSync(path.join(folder, at), away);
+      if (to === "an empty folder") mkdirSync(path.join(folder, to));
+      if (to !== undefined) symlinkSync(to === "where it was moved to" ? away : path.join(folder, to), path.join(folder, at));
     };
     assert.throws(() => whileReading(t, { before }, () => expanded(folder)), (error) => {
       assert.ok(error instanceof FactoryError, String(error));
-      assert.deepEqual(error.problems, [`skills/code/tidy/${problem}`]);
+      assert.deepEqual(error.problems, [`${at}: ${to === undefined ? "it can't be read: it was just deleted" : "it is a link"}`]);
       return true;
     });
     assert.ok(changed);
