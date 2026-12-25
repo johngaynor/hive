@@ -191,7 +191,7 @@
 3.6 test/runner/rent-list.test.ts
 75.4 test/runner/rent-profile-make.test.ts
 4.8 test/runner/rent-profile.test.ts
-9.6 test/runner/rent-set.test.ts
+17.3 test/runner/rent-set.test.ts
 70.3 test/runner/rent-spike-rents.test.ts
 2.6 test/runner/rent-spike.test.ts
 16.9 test/runner/rent-up.test.ts
