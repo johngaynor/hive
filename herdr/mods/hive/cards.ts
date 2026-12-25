@@ -378,7 +378,7 @@ export function placeAcross(repo: string): string | null {
 }
 
 /** Of a space's folder, its one repo, or why it has none, which hive says as a HiveError, with those that git opens when they are several. `unread` has those that git can't open, which hive doesn't count when it looks for the one. `opened` has the names of all that git opens, or null when hive can't use the space. Null when the folder is no space's. */
-function oneRepoOf(folder: string): ({ opened: string[] | null; unread: UnreadRepo[] } & ({ repo: string; noRepo: null } | { repo: null; noRepo: string; repos: OtherRepo[] | null })) | null {
+export function oneRepoOf(folder: string): ({ opened: string[] | null; unread: UnreadRepo[] } & ({ repo: string; noRepo: null } | { repo: null; noRepo: string; repos: OtherRepo[] | null })) | null {
   try {
     const repo = repoOfSpace(folder, true); // `unread` has the link that it passes over, with why.
     if (repo === null) return null;

@@ -1,7 +1,8 @@
-// Has a card, or a routine, outlive the hive that starts it, in four cases. All
-// that a chat in Herdr started is killed when the chat is closed, so there hive
-// starts itself again, and that second hive does all of the work, from reading
-// the card or the routine on, so that it has one hive throughout. Once a card is
+// Has a card, or a routine, outlive the hive that starts it, in four cases, and a
+// chat with Claude in Telegram in a fifth. All that a chat in Herdr started is
+// killed when the chat is closed, so there hive starts itself again, and that
+// second hive does all of the work, from reading the card or the routine on, so
+// that it has one hive throughout. Once a card is
 // broken down, each sub-issue that nothing blocks gets a hive of its own, which
 // runs on when the one that broke the card down has ended, and when its terminal
 // is closed. So does a card that a routine ends in, wherever hive do was run.
@@ -14,6 +15,10 @@
 // The fourth is a watch, which gives each card whose steps it runs such a hive
 // too, so that the watch can start itself again while they go on. That hive only
 // runs the steps. The watch has the card's run locked by then, and hands it over.
+//
+// The fifth is the notifier, which gives each chat with Claude in Telegram such a
+// hive, as src/notify/chats.ts has it, so that it can go on with what else is
+// sent to the bot, and start itself again. It waits for nothing of that hive.
 
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
@@ -60,7 +65,7 @@ export interface Kept {
 export type Apart = { said: string } & ({ kept: Kept } | { code: number });
 
 /** Starts a hive with these arguments to node, in `cwd`, that prints to the open file `to`. With `OUTPUT` in `more`, it has a channel to say that it is under way. */
-function hiveApart(args: string[], to: number, cwd: string, more: NodeJS.ProcessEnv = {}): ChildProcess {
+export function hiveApart(args: string[], to: number, cwd: string, more: NodeJS.ProcessEnv = {}): ChildProcess {
   const { [CHAT]: _, ...env } = process.env;
   return spawn(process.execPath, [...process.execArgv, ...args], { cwd, env: { ...env, ...more }, stdio: ["ignore", to, to, ...(OUTPUT in more ? ["ipc" as const] : [])], detached: true });
 }

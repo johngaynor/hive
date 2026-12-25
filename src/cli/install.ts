@@ -12,6 +12,7 @@ import { checkoutOf } from "../git/git.ts";
 import { worktreesOf } from "../git/worktree.ts";
 import { FROM_LAUNCHD, hasWatch, installKind, installWatches, uninstallKind, uninstallWatches } from "../launchd.ts";
 import type { Kind } from "../launchd.ts";
+import { answerChat } from "../notify/chat-answer.ts";
 import { notify } from "../notify/run.ts";
 import { AlreadyRuns, dispatch, portIn } from "../runner/dispatcher.ts";
 import { switchMachine } from "../runner/off.ts";
@@ -112,6 +113,11 @@ export async function runNotifier(): Promise<void> {
     if (!isFromLaunchd || !(error instanceof AlreadyRuns)) throw error;
     fail(error.message, 0);
   }
+}
+
+/** hive notifier chat: has Claude answer the message of the chat `id` in Telegram. The notifier starts it, for no human, so the usage doesn't list it. */
+export async function runNotifierChat(id: string): Promise<void> {
+  await answerChat(id, say);
 }
 
 /** What hive notifier pair says of the code it made. */
