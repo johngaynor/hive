@@ -19,22 +19,46 @@ import { runScript } from "../../src/runner/worker.ts";
 import { CLI, KEY_NAMES, SAYS_KEYS, TAKES, dispatcherIn, hiveTest, otherComputer, ownHome, portOf, repoWithFile, runsOn, startDispatcher, startTest, startWorker, test, tokenOf, until } from "../dispatching.ts";
 import type { Dispatching } from "../dispatching.ts";
 import { setEnv } from "../fake-claude.ts";
+import { putMacAwk } from "../mac-awk.ts";
 import { HAS_SANDBOX, SANDBOX, isSealed } from "../mac-sandbox.ts";
 import { KEPT } from "./worker-shared.ts";
 
 /** Each row is where a worker's machine has hive's keys, and what sets them there. */
 const KEYS_IN: [where: string, set: (t: TestContext) => void][] = [
   ["the worker's environment", (t) => KEY_NAMES.forEach((name) => setEnv(t, name, "made-up"))],
-  ["the profile of the login shell", () => writeFileSync(process.env.SHELL!, `#!/bin/sh\nexport ${KEY_NAMES.map((name) => `${name}=made-up`).join(" ")}\nexec sh -c "$2"\n`)],
+  ["the profile of the login shell", () => writeFileSync(process.env.SHELL!, `#!/bin/sh\nexec env ${KEY_NAMES.map((name) => `${name}=made-up`).join(" ")} sh -c "$2"\n`)],
 ];
 
 for (const [where, set] of KEYS_IN) {
   test(`the tests that a worker runs have none of hive's keys, also when ${where} has them`, async (t) => {
     const home = ownHome(t, SAYS_KEYS);
+    // An awk and an sh as a Mac has them. That sh is bash, which also hands on a variable that no shell can set.
+    const first = path.dirname(process.env.SHELL!);
+    putMacAwk(first);
+    symlinkSync("/bin/bash", path.join(first, "sh"));
     set(t);
     await dispatcherIn(home);
     const { status, stdout, stderr } = hiveTest(repoWithFile(t).checkout);
     assert.deepEqual([status, stdout], [0, "keys:\n"], stderr);
+  });
+}
+
+/** Each row is why the login shell of a worker's machine has no awk that lists the secrets for agents, that awk, if there is one, and how the run ends. */
+const NO_AWK: [why: string, awk: string | null, code: number][] = [
+  ["fails", "exit 2", 2],
+  ["isn't there", null, 127],
+];
+for (const [why, awk, code] of NO_AWK) {
+  test(`a worker doesn't start the tests when the awk of its login shell ${why}, since that lists the secrets for agents that they aren't to get`, async (t) => {
+    const home = ownHome(t, "echo ran");
+    const bin = path.join(home, "bin"); // All that the login shell has. worker.sh itself runs awk too, and keeps its own.
+    mkdirSync(bin);
+    for (const [name, file] of [["env", "/usr/bin/env"], ["sh", "/bin/sh"], ["just", path.join(path.dirname(process.env.SHELL!), "just")]] as const) symlinkSync(file, path.join(bin, name));
+    if (awk !== null) writeFileSync(path.join(bin, "awk"), `#!/bin/sh\n${awk}\n`, { mode: 0o755 });
+    writeFileSync(process.env.SHELL!, `#!/bin/sh\nPATH='${bin}' exec sh -c "$2"\n`);
+    await dispatcherIn(home);
+    const { status, stdout, stderr } = hiveTest(repoWithFile(t).checkout);
+    assert.deepEqual([status, stdout], [code, ""], stderr);
   });
 }
 

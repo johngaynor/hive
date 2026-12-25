@@ -588,11 +588,12 @@ keep() {
 # A text for sh that runs the command it is given without the secrets for agents,
 # which are the variables whose names start with HIVE_SECRET_, also those that the
 # login shell's profile set. The rest of a name can be any text, so awk lists them
-# with a = after each, which no name has, and env takes each out. When awk can't, the
-# command doesn't run. The text is all in one line and has no \ or ', so that every
-# login shell passes it on as it is. It is here and not in keyless, so that a worker
-# from before an update has it too.
-secretless='names=$(awk -v ORS== "BEGIN { for (name in ENVIRON) if (name ~ /^HIVE_SECRET_/) print name }") || exit; IFS==; set -f; for name in $names; do set -- -u "$name" "$@"; done; exec env "$@"'
+# with a = after each, which no name has, and env takes each out. The = comes to awk
+# by -F, since the awk of a Mac, by its source, refuses a value after -v that starts with
+# one. When awk can't list them, the command doesn't run. The text is all in one line and
+# has no \ or ', so that every login shell passes it on as it is. It is here and not in
+# keyless, so that a worker from before an update has it too.
+secretless='names=$(awk -F= "BEGIN { ORS = FS; for (name in ENVIRON) if (name ~ /^HIVE_SECRET_/) print name }") || exit; IFS==; set -f; for name in $names; do set -- -u "$name" "$@"; done; exec env "$@"'
 
 # times says how much processor time this shell has taken, and then, in a line of
 # its own, how much all that it has waited for has.

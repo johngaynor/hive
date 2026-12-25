@@ -45,8 +45,10 @@ export const ENDED = "hive: chat ended";
  * The chat gets no secret for agents, which is a variable whose name starts with
  * HIVE_SECRET_, whatever the shell's own files set. What comes after that can be
  * any text, which unset doesn't take, so awk lists the names with a = after each,
- * which no name has, and env takes each out. awk is in /usr/bin on every Mac, also
- * when those files leave that out of the PATH. With none, no chat starts.
+ * which no name has, and env takes each out. The = comes to awk by -F, since the
+ * awk of a Mac, by its source, refuses a value after -v that starts with one. awk
+ * is in /usr/bin on every Mac, also when those files leave that out of the PATH.
+ * With none, or when it fails, no chat starts.
  *
  * There is no shell to type `fg` in after a Ctrl-Z, so the loop brings Claude
  * straight back. Only an interactive sh, hence -i, sees that it stopped.
@@ -82,7 +84,7 @@ export const claudeWith = (prompt, about, first, account) =>["/bin/sh", "-ic", `
   [ -z \\"\\$prompt\\" ] || set -- \\"--append-system-prompt=\\$prompt\\"
   [ -z \\"\\$first\\" ] || set -- \\"\\$@\\" \\"\\$first\\"
   set -- claude --permission-mode=auto \\"\\$@\\"
-  names=\\$(PATH=\\$PATH:/usr/bin awk -v ORS== \\"BEGIN { for (name in ENVIRON) if (name ~ /^HIVE_SECRET_/) print name }\\") || exit
+  names=\\$(PATH=\\$PATH:/usr/bin awk -F= \\"BEGIN { ORS = FS; for (name in ENVIRON) if (name ~ /^HIVE_SECRET_/) print name }\\") || exit
   IFS==
   set -f
   for name in \\$names; do set -- -u \\"\\$name\\" \\"\\$@\\"; done

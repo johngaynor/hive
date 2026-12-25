@@ -19,7 +19,7 @@ Kept DOCS_TOKEN in the keychain item hive-secret/DOCS_TOKEN.
 - **Type it once hive asks.** The terminal still shows what you type before that.
 - **Ctrl-C keeps nothing,** and exits with 130. Ctrl-D in place of a value keeps nothing either, with exit code 1.
 - **It can come from another program too.** When stdin isn't a terminal, hive asks nothing and reads all of it, as in `pbpaste | hive secret set DOCS_TOKEN`. Don't write the value itself in a command, since your shell keeps that in its history.
-- **It is the keychain item `hive-secret/<name>`,** under your user name. hive reads the first item of that name, whichever account it is under. So when one under another account comes before yours, hive takes that out once the new one is there. `hive secret rm` takes out every item of that name.
+- **It is the keychain item `hive-secret/<name>`,** under your user name. hive reads the first item of that name, whichever account it is under. So when one under another account comes before yours, hive takes out every item of that name once the new one is there, also those after yours, and adds yours again. When none comes before yours, the others stay. `hive secret rm` takes out every item of that name.
 - **The value is never an argument of a process,** where `ps` would show it, since hive gives it to macOS's `security` command on stdin. hive prints it nowhere, and keeps it in no file.
 - **hive reads the item back.** When it hasn't the new value, such as while the keychain is locked, hive says that it isn't kept, and exits with 1.
 

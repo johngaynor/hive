@@ -1943,6 +1943,7 @@ const KEPT: [what: string, name: string, word: string, before: [account: string,
   ["with no item before", SECRET, SECRET, []],
   ["with an item before", SECRET, SECRET, [[ME, "the old value"]]],
   ["with items under two other accounts before", SECRET, SECRET, [["someone", "their value"], ["someone else", "another value"]]],
+  ["with items under two other accounts, one before the user's own and one after it,", SECRET, SECRET, [["someone", "their value"], [ME, "the old value"], ["someone else", "another value"]]],
   ['with a space, a " and a \\ in its name', 'my "own" \\ key', `'my "own" '\\\\' key'`, []],
 ];
 for (const [what, name, word, before] of KEPT) {

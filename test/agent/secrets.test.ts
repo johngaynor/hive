@@ -17,6 +17,8 @@ const READ: [what: string, variable: string | undefined, items: Item[] | null, s
   ["in the variable comes from there on a computer with no keychain", "from the variable", null, "", "from the variable"],
   ["in the keychain comes from there", undefined, ITEMS, "", "from the keychain"],
   ["in the keychain comes from there when the variable is blank", " ", ITEMS, "", "from the keychain"],
+  ["in the keychain under another account alone comes from there", undefined, [["hive-secret/TEST_ONE", "someone", "from the keychain"]], "", "from the keychain"],
+  ["in the keychain with a blank value is null", undefined, [["hive-secret/TEST_ONE", ME, " "]], "", null],
   ["in neither is null", undefined, ITEMS.slice(1), "", null],
   ["in neither is null on a computer with no keychain", undefined, null, "", null],
   ["in a keychain that is locked says so", undefined, ITEMS, 'console.error("security: User interaction is not allowed."); process.exit(36);', new HiveError("hive can't read the secret TEST_ONE: security: User interaction is not allowed.")],

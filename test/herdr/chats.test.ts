@@ -9,6 +9,7 @@ import type { TestContext } from "node:test";
 import { ENDED, LABEL, besideOf, chatsOf, claudeWith, nameOf } from "../../herdr/mods/hive/chats.js";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "../fake-herdr.ts";
 import "../leftovers.ts";
+import { putMacAwk } from "../mac-awk.ts";
 
 /** A terminal as Herdr lists it. */
 const terminal = (address: string, more: object = {}) => ({ address, state: "live", title: "Claude Code", created_ms: 1, labels: { [LABEL]: "/code/api" }, ...more });
@@ -82,14 +83,14 @@ const STARTS: [what: string, env: Record<string, string>, profile: string, secur
   ["has its first message, just as it was given, as Claude Code's first", {}, "", null, "unset", false, null, undefined, AWKWARD],
   ["has its first message after the prompt and the line about its space", {}, "", null, "unset", false, OWN, AWKWARD, AWKWARD],
   ["has no Telegram token, though its environment and your shell's profile set one", { HIVE_TELEGRAM_TOKEN: "123:from-the-environment" }, "export HIVE_TELEGRAM_TOKEN=123:from-the-profile", null, "unset", false, null],
-  ["has no secret for agents, though its environment and your shell's profile set one each", { HIVE_SECRET_MADE_UP: "from-the-environment" }, "export HIVE_SECRET_OTHER='from the profile'", null, "unset", false, AWKWARD, undefined, AWKWARD],
+  ["has no secret for agents, though its environment sets two, one with a name that a shell can't set, and your shell's profile another", { HIVE_SECRET_MADE_UP: "from-the-environment", "HIVE_SECRET_my-token": "from-the-environment" }, "export HIVE_SECRET_OTHER='from the profile'", null, "unset", false, AWKWARD, undefined, AWKWARD],
   ["stays on your own sign-in, also when the keychain holds the key that hive's agents are billed to", {}, "", HOLDS_BOTH, "lin_api_keychain", true, null],
   ["with no account given keeps the sign-in that your shell's profile sets", {}, SIGNS_IN, null, "unset", false, null],
   ["runs on the account it is given, whatever sign-in its environment and your shell's profile set", SIGNED_IN, SIGNS_IN, null, "unset", false, null, undefined, undefined, "second"],
   ["runs on the account it is given, and still hands on your own folder, when it starts from a chat on another account", {}, HANDED_DOWN, null, "unset", false, null, undefined, undefined, "second"],
   ["runs on the account it is given, by a path that a shell would change, beside its prompt and its first message", {}, "", null, "unset", false, OWN, AWKWARD, AWKWARD, `Jo's "new" $HOME`],
 ];
-/** A home for one chat, with what your shell's profile says there, the keychain's `security` if there is one, and a `claude` that notes what it gets. */
+/** A home for one chat, with what your shell's profile says there, the keychain's `security` if there is one, an awk that takes no more than a Mac's, and a `claude` that notes what it gets. */
 function homeOf(t: TestContext, profile = "", security: string | null = null): string {
   const home = mkdtempSync(path.join(tmpdir(), "hive-"));
   t.after(() => rmSync(home, { recursive: true }));
@@ -97,22 +98,24 @@ function homeOf(t: TestContext, profile = "", security: string | null = null): s
   mkdirSync(bin);
   const fake = (name: string, script: string) => writeFileSync(path.join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
   // Of a token or a key it notes only the name, when it is set, since the shell's own files may set a real one, and a failed test prints what was noted.
-  const kept = ["HIVE_TELEGRAM_TOKEN", "ANTHROPIC_API_KEY", "HIVE_CHAT_ACCOUNT", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "HIVE_SECRET_MADE_UP", "HIVE_SECRET_OTHER"].map((name) => `\${${name}+${name} }`).join("");
-  fake("claude", `printf '%s\\0' "\${LINEAR_API_KEY-unset}" "\${HIVE_CHAT-unset}" "$@" > "$HOME/claude"; printf '%s' "${kept}\${CLAUDE_CONFIG_DIR-unset} \${HIVE_OWN_CLAUDE_CONFIG_DIR-unset}" > "$HOME/kept"`);
+  const kept = ["HIVE_TELEGRAM_TOKEN", "ANTHROPIC_API_KEY", "HIVE_CHAT_ACCOUNT", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "HIVE_SECRET_MADE_UP", "HIVE_SECRET_my-token", "HIVE_SECRET_OTHER"].join(" ");
+  fake("claude", `printf '%s\\0' "\${LINEAR_API_KEY-unset}" "\${HIVE_CHAT-unset}" "$@" > "$HOME/claude"; { for name in ${kept}; do ! /usr/bin/printenv "$name" > /dev/null || printf '%s ' "$name"; done; printf '%s' "\${CLAUDE_CONFIG_DIR-unset} \${HIVE_OWN_CLAUDE_CONFIG_DIR-unset}"; } > "$HOME/kept"`);
   fake("sleep", ""); // So that no chat waits for the second that the terminal outlives Claude.
+  putMacAwk(bin);
   if (security !== null) fake("security", `echo asked > "$HOME/asked"\n${security}`);
   // A login shell on macOS puts the system's folders first, and the real keychain with them.
   writeFileSync(path.join(home, ".profile"), `PATH='${bin}'\n${profile}\n`);
   return home;
 }
-/** Runs the command of a chat in the home that homeOf made, until it ends. Gives the key, the HIVE_CHAT and the arguments that `claude` got, as `got`, and all that the terminal shows. */
-async function runChat(home: string, [command, ...args]: string[], env: Record<string, string> = {}): Promise<{ got: string[]; output: string }> {
+/** Runs the command of a chat in the home that homeOf made, until it ends. Gives the key, the HIVE_CHAT and the arguments that `claude` got, as `got`, or null when it wasn't started, and all that the terminal shows. */
+async function runChat(home: string, [command, ...args]: string[], env: Record<string, string> = {}): Promise<{ got: string[] | null; output: string }> {
   // Detached, since an interactive sh takes over the terminal that the tests run in.
   const chat = spawn(command!, args, { cwd: home, env: { HOME: home, PATH: path.join(home, "bin"), SHELL: "/bin/sh", ...env }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   let output = "";
   for (const stream of [chat.stdout, chat.stderr]) stream.setEncoding("utf8").on("data", (text: string) => (output += text));
   await once(chat, "close");
-  return { got: readFileSync(path.join(home, "claude"), "utf8").split("\0").slice(0, -1), output };
+  const noted = path.join(home, "claude");
+  return { got: existsSync(noted) ? readFileSync(noted, "utf8").split("\0").slice(0, -1) : null, output };
 }
 for (const [what, env, profile, security, key, asked, prompt, about, first, account] of STARTS) {
   test(`a chat ${what}`, async (t) => {
@@ -135,6 +138,14 @@ for (const [what, env, profile, security, key, asked, prompt, about, first, acco
     assert.doesNotMatch(output, /lin_api|security/); // It can have other lines, such as that sh has no terminal.
   });
 }
+
+test("no chat starts when awk fails, since that lists the secrets for agents that a chat isn't to get", async (t) => {
+  const home = homeOf(t, "export HIVE_SECRET_OTHER='from the profile'");
+  writeFileSync(path.join(home, "bin/awk"), "#!/bin/sh\nexit 2\n");
+  const { got, output } = await runChat(home, claudeWith(path.join(home, "chat.md")));
+  assert.equal(got, null);
+  assert.ok(output.includes(ENDED));
+});
 
 /** What a file in ~/.hive is when it can't be read. */
 const A_FOLDER = { isFolder: true };
