@@ -120,7 +120,7 @@ export const USAGE = `Usage:
                               The name is the one that hive rent lists. With Ctrl-C before that, the machine is kept
   hive rent down --all        The same for every rented machine
   hive rent level <level>     Have the dispatcher rent a machine at AWS for each run that waits, and give each back once it is idle.
-                              By default, until hive rent set and hive rent idle set another time:
+                              By default, until hive rent set and hive rent idle set other figures:
                               low rents for a run that has waited 10 minutes, 5 at most,
                               moderate rents for a run that has waited 5 minutes, or at once when 5 or more wait, 8 at most,
                               both rent at once for a run that no busy machine could take,
@@ -135,7 +135,11 @@ export const USAGE = `Usage:
   hive rent set <level> wait <time>
                               Set how long a run waits at low, moderate or aggressive before a machine is rented for it, from 0m to 60m,
                               such as 3m, and say what the level does then. The dispatcher goes by it from its next look.
-                              By default, it is 10m at low, 5m at moderate and 0m at aggressive, whose spare is rented at once whatever the time
+                              By default, it is 10m at low, 5m at moderate and 0m at aggressive. A spare is rented at once whatever the time
+  hive rent set <level> spares <n>
+                              Set how many spare machines low, moderate or aggressive has while a run waits or a rented machine has one,
+                              from 0 to 8 and below the most that the level rents, such as 2, and say what the level does then.
+                              The dispatcher goes by it from its next look. By default, it is 1 at aggressive and 0 at low and moderate
   hive rent idle <time>       Set how long a rented machine has no run before it is given back at low, moderate and aggressive,
                               from 1m to 60m, such as 5m. The dispatcher goes by it from its next look
   hive rent idle              Say how long that is

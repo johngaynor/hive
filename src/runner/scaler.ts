@@ -201,14 +201,15 @@ interface Launch {
 /** The line on the machines that were launched for that reason, in that order, or none when there are none. */
 const rentedLine = (its: Launch[], why: string): Rented[] => (its.length === 0 ? [] : [{ time: new Date(its.at(-1)!.at).toISOString(), did: "rented", machines: its.map(({ name }) => name), why }]);
 
-/** The lines on the machines that a look launched by the level, in that order: one for each reason to rent. The first ones count for the runs that waited. */
+/** The lines on the machines that a look launched by the level, in that order: one for each reason to rent. The first ones count for the runs that waited, and the others are the spares. */
 function rentedLines({ level, figures: { most, holds }, left, before }: RentedBy, launches: Launch[]): Rented[] {
   const rented = `with ${before} of ${most} rented`;
+  const spares = launches.slice(left);
   const reasons = holds
     ? [{ its: launches, why: `the level ${level} holds ${most}` }]
     : [
         { its: launches.slice(0, left), why: `${left} ${left === 1 ? "run" : "runs"} waited, ${rented}` },
-        { its: launches.slice(left), why: `a spare, ${rented}` },
+        { its: spares, why: `${spares.length === 1 ? "a spare" : `${spares.length} spares`}, ${rented}` },
       ];
   return reasons.flatMap(({ its, why }) => rentedLine(its, why));
 }
@@ -246,7 +247,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   /** The levels as it last read them. A level that was set for a while ends by the clock, also when the file can't be read by then. */
   let levels = NEVER_SET;
   try {
-    levels = readLevels(); // The spare is asked for before the first look too.
+    levels = readLevels(); // Which machines are spare is asked for before the first look too.
   } catch {
     // The first look says why.
   }
@@ -257,7 +258,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   } catch {
     // The first look says why.
   }
-  /** What each level does, as it last read it, or null when it never could. Then it rents nothing, since the time that the user set for a run to wait isn't known, and goes by the defaults for all else. */
+  /** What each level does, as it last read it, or null when it never could. Then it rents nothing, since the figures that the user set aren't known, and goes by the defaults for all else. */
   let figures: LevelFigures | null = null;
   try {
     figures = readFigures();

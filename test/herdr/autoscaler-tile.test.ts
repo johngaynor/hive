@@ -132,6 +132,7 @@ const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | nul
   ["the 3 minutes that are set for a run to wait at low, while another level holds", "moderate\n", null, { levels: rowsWith({ rents: "each run that waits 3 min" }, ["low"]), level: { level: "moderate", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":3}}\n'],
   ["the 1 minute that is set for a run to wait at low", "low\n", null, { levels: rowsWith({ rents: "each run that waits 1 min" }, ["low"]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":1}}\n'],
   ["each waiting run at low when 0 minutes are set there", "low\n", null, { levels: rowsWith({ rents: "each waiting run" }, ["low"]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":0}}\n'],
+  ["the 2 spares that are set at low", "low\n", null, { levels: rowsWith({ rents: "each run that waits 10 min, plus 2 spares" }, ["low"]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"spares":2}}\n'],
   ["a dash for what a machine is rented for when the figures that are set can't be told, beside the idle time that is", "low\n", null, { levels: rowsWith({ rents: "–", idle: "5 min" }), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "5\n", '{"low":{"wait":61}}\n'],
 ];
 for (const [what, file, dispatcher, prints, scaler, idle, figures] of PRINTS) {

@@ -160,7 +160,7 @@ export async function levelText(): Promise<string> {
   return [described(levels, now), many, ...(why === null ? [] : [why]), ...note].join("\n");
 }
 
-/** Sets that figure of that level to a value such as 3m, and says what the level does now, whichever one holds. It throws a HiveError as saveFigure does. */
+/** Sets that figure of that level to a value such as 3m or 2, and says what the level does now, whichever one holds. It throws a HiveError as saveFigure does. */
 export async function setFigure(level: string, figure: string, value: string): Promise<string> {
   const figures = saveFigure(level, figure, value)[level as Level]; // It throws for any other word.
   const { note } = await asked();
@@ -179,8 +179,9 @@ function described(levels: Levels, at: number): string {
 /** What a level with those figures does that isn't off, in words that go after its name. When it goes by the idle time and that can't be told, a line of its own says why. */
 function does({ most, spares, wait, burst, holds }: Figures): string {
   if (holds) return `the dispatcher rents ${most} machines at once, on spot only, and gives none back for being idle.`;
-  const [beside, stays] = spares === 0 ? ["", ""] : [` and ${spares} spare`, " The spare stays while a run waits or a rented machine has one."];
-  const [waits, atOnce] = wait === 0 ? ["waits", ""] : [`has waited ${count(wait / MINUTE, "minute")}${burst === Infinity ? "" : `, or at once when ${burst} or more runs wait`}`, " A run that no busy machine could take doesn't wait."];
+  const hasBurst = wait > 0 && burst !== Infinity;
+  const [waits, atOnce] = wait === 0 ? ["waits", ""] : [`has waited ${count(wait / MINUTE, "minute")}${hasBurst ? `, or at once when ${burst} or more runs wait` : ""}`, " A run that no busy machine could take doesn't wait."];
+  const [beside, stays] = spares === 0 ? ["", ""] : [`${hasBurst ? "," : ""} and ${count(spares, "spare")}`, ` The ${spares === 1 ? "spare stays" : "spares stay"} while a run waits or a rented machine has one.`];
   const { idle, why } = idleNow();
   return `the dispatcher rents a machine for each run that ${waits}${beside}, ${most} at most, and gives each back ${afterIdle(idle)}.${stays}${atOnce}${why === null ? "" : `\n${why}`}`;
 }

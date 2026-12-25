@@ -15,10 +15,21 @@ import { fakeDispatcher } from "../fake-dispatcher.ts";
 const low = (waits: string) => `At low, the dispatcher rents a machine for each run that ${waits}, 5 at most, and gives each back after 1 minute with no run.${waits === "waits" ? "" : " A run that no busy machine could take doesn't wait."}\n`;
 const MODERATE = "At moderate, the dispatcher rents a machine for each run that has waited 3 minutes, or at once when 5 or more runs wait, 8 at most, and gives each back after 1 minute with no run. A run that no busy machine could take doesn't wait.\n";
 const AGGRESSIVE = "At aggressive, the dispatcher rents a machine for each run that has waited 3 minutes and 1 spare, 32 at most, and gives each back after 1 minute with no run. The spare stays while a run waits or a rented machine has one. A run that no busy machine could take doesn't wait.\n";
+/** What the command says of a level with those spares, such as ` and 2 spares`, from what it says of it with none. */
+const withSpares = (said: string, beside: string) => said.replace(/(?=, \d+ at most)/, beside).replace("with no run.", `with no run. The ${beside.endsWith("spares") ? "spares stay" : "spare stays"} while a run waits or a rented machine has one.`);
+const LOW_BY_DEFAULT = low("has waited 10 minutes");
+const MODERATE_BY_DEFAULT = MODERATE.replace("3 minutes", "5 minutes");
+const AGGRESSIVE_WITH_8 = "At aggressive, the dispatcher rents a machine for each run that waits and 8 spares, 32 at most, and gives each back after 1 minute with no run. The spares stay while a run waits or a rented machine has one.\n";
 const FILE = "~/.hive/dispatcher/rent-figures.json";
 const LEVELS = "hive rent set takes the levels low, moderate and aggressive, as in hive rent set low wait 3m.\n";
-const FIGURES = "hive rent set low takes the figure wait, as in hive rent set low wait 3m.\n";
+const FIGURES = "hive rent set low takes the figures wait and spares, as in hive rent set low wait 3m.\n";
 const VALUES = "hive rent set low wait takes a whole number of minutes from 0 to 60 with m, as in 3m.\n";
+/** Which spares each level takes, by its most. */
+const SPARES = {
+  low: "a whole number from 0 to 4 while its most is 5",
+  moderate: "a whole number from 0 to 7 while its most is 8",
+  aggressive: "a whole number from 0 to 8",
+};
 const SET = '{"moderate":{"wait":7}}\n';
 
 /** Whether a dispatcher runs, or 500 for one that can't answer, or "older" for one of an older hive. */
@@ -39,6 +50,15 @@ const SAYS: [what: string, file: string | null, dispatcher: Dispatcher, given: s
   ["low wait 3m sets it with no dispatcher, and says so", null, false, ["low", "wait", "3m"], 0, `${low("has waited 3 minutes")}No dispatcher is running, so this counts once one runs.\n`, '{"low":{"wait":3}}\n'],
   ["low wait 3m sets it with a dispatcher that can't answer, and says so", null, 500, ["low", "wait", "3m"], 0, `${low("has waited 3 minutes")}The dispatcher didn't say how its machines stand. It answered with 500.\n`, '{"low":{"wait":3}}\n'],
   ["low wait 3m sets it with a dispatcher of an older hive, and says so", null, "older", ["low", "wait", "3m"], 0, `${low("has waited 3 minutes")}The dispatcher is of an older hive, so it doesn't go by the level. Stop it, then start it again.\n`, '{"low":{"wait":3}}\n'],
+  ["low spares 2 sets 2 spares at low alone", null, true, ["low", "spares", "2"], 0, withSpares(LOW_BY_DEFAULT, " and 2 spares"), '{"low":{"spares":2}}\n'],
+  ["low spares 0 saves the default too", null, true, ["low", "spares", "0"], 0, LOW_BY_DEFAULT, '{"low":{"spares":0}}\n'],
+  ["low spares 4 sets as many as its most of 5 allows", null, true, ["low", "spares", "4"], 0, withSpares(LOW_BY_DEFAULT, " and 4 spares"), '{"low":{"spares":4}}\n'],
+  ["low spares 2 keeps the time that is set there", '{"low":{"wait":3}}', true, ["low", "spares", "2"], 0, withSpares(low("has waited 3 minutes"), " and 2 spares"), '{"low":{"wait":3,"spares":2}}\n'],
+  ["moderate spares 1 sets a spare, which doesn't read as one of the runs that wait at once", null, true, ["moderate", "spares", "1"], 0, withSpares(MODERATE_BY_DEFAULT, ", and 1 spare"), '{"moderate":{"spares":1}}\n'],
+  ["moderate spares 2 sets 2 spares at moderate", null, true, ["moderate", "spares", "2"], 0, withSpares(MODERATE_BY_DEFAULT, ", and 2 spares"), '{"moderate":{"spares":2}}\n'],
+  ["aggressive spares 8 sets the most spares", null, true, ["aggressive", "spares", "8"], 0, AGGRESSIVE_WITH_8, '{"aggressive":{"spares":8}}\n'],
+  ...["max", "off"].map((level): (typeof SAYS)[number] => [`refuses spares at ${level}`, SET, true, [level, "spares", "2"], 1, LEVELS, SET]),
+  ...([["low", "5"], ["moderate", "8"], ["aggressive", "9"], ...["-1", "1.5", "02", "2m", ""].map((value) => ["low", value])] as [keyof typeof SPARES, string][]).map(([level, value]): (typeof SAYS)[number] => [`refuses ${JSON.stringify(value)} spares at ${level}`, SET, true, [level, "spares", value], 1, `hive rent set ${level} spares takes ${SPARES[level]}, as in 2.\n`, SET]),
   ...["fast", "constructor", "max", "off", ""].map((level): (typeof SAYS)[number] => [`refuses the level ${JSON.stringify(level)}`, SET, true, [level, "wait", "3m"], 1, LEVELS, SET]),
   ...["most", "constructor", ""].map((figure): (typeof SAYS)[number] => [`refuses the figure ${JSON.stringify(figure)}`, SET, true, ["low", figure, "3m"], 1, FIGURES, SET]),
   ...["61m", "3", "2h", "1.5m", "03m", "-1m", "m", ""].map((time): (typeof SAYS)[number] => [`refuses the time ${JSON.stringify(time)}`, SET, true, ["low", "wait", time], 1, VALUES, SET]),
@@ -53,8 +73,11 @@ const SAYS: [what: string, file: string | null, dispatcher: Dispatcher, given: s
     ['{"fast":{"wait":3}}', "it has fast, and only low, moderate and aggressive have figures that can be set"],
     ['{"constructor":{}}', "it has constructor, and only low, moderate and aggressive have figures that can be set"],
     ['{"max":{"wait":3}}', "it has max, and only low, moderate and aggressive have figures that can be set"],
-    ['{"low":{"wait":3,"most":9}}', "it has most at low, where only wait can be set"],
-    ['{"low":{"constructor":3}}', "it has constructor at low, where only wait can be set"],
+    ['{"low":{"wait":3,"most":9}}', "it has most at low, where only wait and spares can be set"],
+    ['{"low":{"constructor":3}}', "it has constructor at low, where only wait and spares can be set"],
+    ['{"low":{"spares":5}}', `it has 5 as spares at low, which takes ${SPARES.low}`],
+    ['{"aggressive":{"spares":9}}', `it has 9 as spares at aggressive, which takes ${SPARES.aggressive}`],
+    ['{"low":{"spares":"2"}}', `it has "2" as spares at low, which takes ${SPARES.low}`],
     ...["61", "-1", "1.5", '"3"', "null"].map((value) => [`{"moderate":{"wait":${value}}}`, `it has ${value} as wait at moderate, which takes a whole number of minutes from 0 to 60`]),
     ['{"low":{"wait":"\\u001b[31m"}}', 'it has "\\u001b[31m" as wait at low, which takes a whole number of minutes from 0 to 60'],
     ['{"\\u001b[31m":{}}', "it has ␛[31m, and only low, moderate and aggressive have figures that can be set"],

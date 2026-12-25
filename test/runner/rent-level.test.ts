@@ -111,8 +111,11 @@ function decided(...facts: Parameters<typeof decide>): Omit<Decision, "left"> {
   return { rent, idle, silent };
 }
 
-/** Each row is a run that waits, the one machine that is rented, how its worker stands, or null when none is connected, whether it gets no runs once it is, and what to do at low, or at the level that the row ends with. */
-const DECIDES: [what: string, run: RunFact, machine: Machine | null, worker: WorkerFact | null, getsNone: boolean, does: Partial<Decision>, level?: "off" | "aggressive" | "max"][] = [
+/** The figures of every level once that level has so many spares, or undefined for the defaults when none are set. */
+const withSpares = (level: keyof typeof LEVELS, spares?: number) => (spares === undefined ? undefined : { ...LEVELS, [level]: { ...LEVELS[level], spares } });
+
+/** Each row is a run that waits, the one machine that is rented, how its worker stands, or null when none is connected, whether it gets no runs once it is, and what to do at low, or at the level that the row then has. It ends with how many spares that level has, when that is set. */
+const DECIDES: [what: string, run: RunFact, machine: Machine | null, worker: WorkerFact | null, getsNone: boolean, does: Partial<Decision>, level?: "low" | "off" | "aggressive" | "max", set?: number][] = [
   ["rents for a run whose hive test is connected", run(), null, null, false, { rent: 1 }],
   ["rents none for a run whose hive test isn't connected", run({ isWanted: false }), null, null, false, {}],
   ["rents none for a run that a free machine with no price can take", run({ hasFree: true }), null, null, false, {}],
@@ -143,14 +146,17 @@ const DECIDES: [what: string, run: RunFact, machine: Machine | null, worker: Wor
   ["rents a run's machine and a spare beside a machine that is switched off or held, and gives that one back once it is idle", run(), machine(60), worker("unable", 1), false, { rent: 2, idle: ["rent-1"] }, "aggressive"],
   ["rents no spare while no run waits and no machine has one", run({ isWanted: false }), null, null, false, {}, "aggressive"],
   ["gives back the machine that was the spare once it is idle and nothing is in use", run({ isWanted: false }), machine(60), worker("free", 1), false, { idle: ["rent-1"] }, "aggressive"],
+  ["rents for a run that no busy machine could take, and all of its spares", run(), null, null, false, { rent: 3 }, "low", 2],
+  ["rents for a run that the free machine may not take, and the spares that are missing beside that one", run(NOT_THERE), machine(60), worker("free", 60), false, { rent: 3 }, "aggressive", 3],
+  ["rents only up to its most of 5 for a run and its spares, beside a machine that is switched off or held", run(), machine(60), worker("unable", 0.5), false, { rent: 4 }, "low", 4],
   ["keeps a machine that is switched off or held, and rents up to 32 with it", run({ isWanted: false }), machine(600), worker("unable", 600), false, { rent: 31 }, "max"],
   ["gives back a machine that never connected", run({ isWanted: false }), machine(10), null, false, { rent: 31, silent: ["rent-1"] }, "max"],
 ];
 
-for (const [what, one, its, stands, getsNone, does, level = "low"] of DECIDES) {
-  test(`the level ${level} ${what}`, async () => {
+for (const [what, one, its, stands, getsNone, does, level = "low", set] of DECIDES) {
+  test(`the level ${level} ${what}${set === undefined ? "" : `, with ${count(set, "spare")} set`}`, async () => {
     const facts = { runs: [one], workers: stands === null ? [] : [stands], getsNone: () => getsNone };
-    assert.deepEqual(decided(level, facts, its === null ? [] : [its], NOW), { rent: 0, idle: [], silent: [], ...does });
+    assert.deepEqual(decided(level, facts, its === null ? [] : [its], NOW, 0, new Map(), new Map(), undefined, withSpares(level, set)), { rent: 0, idle: [], silent: [], ...does });
   });
 }
 
@@ -223,17 +229,19 @@ test("the level aggressive counts the spare in its cap, so it wants 32 machines 
   assert.equal(decide("aggressive", { runs, workers: [], getsNone: () => false }, [], NOW).rent, 32); // Renting would hold the dispatcher to 32 all the same.
 });
 
-/** Each row is whether rent-2, which is idle longer than rent-1, is being given back, and which machines are given back then, while rent-3 has a run. */
-const SPARES: [what: string, isLeaving: boolean, idle: string[]][] = [
-  ["the machine that is idle longest as the spare, and gives back the other idle one", false, ["rent-1"]],
-  ["an idle machine as the spare when the one that is idle longer is being given back", true, []],
+/** Each row is the level, whether rent-2, which is idle longer than rent-1, is being given back, and which machines are given back then, while rent-3 has a run. It ends with how many spares the level has, when that is set. */
+const SPARES: [what: string, level: "low" | "aggressive", isLeaving: boolean, idle: string[], set?: number][] = [
+  ["the machine that is idle longest as the spare, and gives back the other idle one", "aggressive", false, ["rent-1"]],
+  ["an idle machine as the spare when the one that is idle longer is being given back", "aggressive", true, []],
+  ["both idle machines as spares", "low", false, [], 2],
+  ["no idle machine, and gives back both", "aggressive", false, ["rent-1", "rent-2"], 0],
 ];
 
-for (const [what, isLeaving, idle] of SPARES) {
-  test(`the level aggressive keeps ${what}, while a third has a run`, async () => {
+for (const [what, level, isLeaving, idle, set] of SPARES) {
+  test(`the level ${level} keeps ${what}, while a third has a run${set === undefined ? "" : `, with ${count(set, "spare")} set`}`, async () => {
     const workers = (["free", "free", "busy"] as const).map((stands, i): WorkerFact => ({ name: `ubuntu@rent-${i + 1}`, stands, since: NOW - [10, 30, 1][i]! * MINUTE }));
     const machines = names(3).map((name): Machine => ({ name, since: NOW - 60 * MINUTE, isLeaving: isLeaving && name === "rent-2" }));
-    assert.deepEqual(decided("aggressive", { runs: [], workers, getsNone: () => false }, machines, NOW), { rent: 0, idle, silent: [] });
+    assert.deepEqual(decided(level, { runs: [], workers, getsNone: () => false }, machines, NOW, 0, new Map(), new Map(), undefined, withSpares(level, set)), { rent: 0, idle, silent: [] });
   });
 }
 
@@ -352,6 +360,7 @@ const SAYS: [what: string, around: Around, given: string | string[] | null, ends
     ["moderate", 3, MODERATE.replace("5 minutes", "3 minutes")],
     ["aggressive", 3, AGGRESSIVE.replace("run that waits", "run that has waited 3 minutes").replace("\n", " A run that no busy machine could take doesn't wait.\n")],
   ] as const).map(([level, wait, says]): (typeof SAYS)[number] => [`says that a run waits ${count(wait, "minute")} at ${level} when that is set, whatever is set at another level`, { file: `${level}\n`, figures: JSON.stringify({ [level === "low" ? "moderate" : "low"]: { wait: 9 }, [level]: { wait } }), dispatcher: NONE_RENTED }, null, { status: 0, stdout: `${says}No machine is rented.\n`, stderr: "" }, `${level}\n`, 0]),
+  ["says how many spares low has when that is set", { file: "low\n", figures: '{"low":{"spares":2}}', dispatcher: NONE_RENTED }, null, { status: 0, stdout: `${LOW.replace("10 minutes", "10 minutes and 2 spares").replace("with no run.", "with no run. The spares stay while a run waits or a rented machine has one.")}No machine is rented.\n`, stderr: "" }, "low\n", 0],
   ["says why what a level for a while does can't be told when the file of the figures has one that isn't allowed", { file: `low ${AT_1602}\noff\n`, figures: BAD_FIGURES, dispatcher: NONE_RENTED }, null, { status: 0, stdout: `The level is low until 22 Dec 16:02, and then off${NO_FIGURES}No machine is rented.\n`, stderr: "" }, `low ${AT_1602}\noff\n`, 0],
   ["says why what max does can't be told when the file of the figures can't be read", { file: `max ${AT_1602}\nlow\n`, figures: "a folder", dispatcher: NONE_RENTED }, null, { status: 0, stdout: `The level is max until 22 Dec 16:02, and then low${FIGURES_UNREAD}No machine is rented.\n`, stderr: "" }, `max ${AT_1602}\nlow\n`, 0],
   ["sets low while what it does can't be told, and says why", { figures: BAD_FIGURES }, "low", { status: 0, stdout: `The level is low${NO_FIGURES}${NO_DISPATCHER}`, stderr: "" }, "low\n", 0],

@@ -10,7 +10,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync
 import path from "node:path";
 import { test as plainTest } from "node:test";
 import type { TestContext } from "node:test";
-import { keepEnds, levelNow, setLevel } from "../../src/runner/level.ts";
+import { keepEnds, levelNow, setFigure, setLevel } from "../../src/runner/level.ts";
 import { switchMachine } from "../../src/runner/off.ts";
 import { setProfile } from "../../src/runner/profile.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
@@ -337,6 +337,27 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
       }
       await look();
       assert.deepEqual(kept(), [...lines, rented(Date.now(), ["rent-10003"], "a spare, with 2 of 32 rented")]);
+    },
+  ],
+  [
+    "a look that rents 3 spares keeps one line that says so, and one that then rents only 1 of the 3 that are set says a spare",
+    "aggressive",
+    async ({ cloud, look, works, handsIn }) => {
+      await setFigure("aggressive", "spares", "3");
+      for (const name of names(2)) {
+        cloud.add(name);
+        const machine = await works(`ubuntu@${name}`);
+        await handsIn(name);
+        await until(`${name} has a run`, () => machine.has() !== null);
+      }
+      await look();
+      const lines = [rented(Date.now(), drawn(3), "3 spares, with 2 of 32 rented")];
+      assert.deepEqual(kept(), lines);
+      await handsIn("a");
+      const machine = await works("ubuntu@rent-10001");
+      await until("rent-10001 has a run", () => machine.has() !== null);
+      await look();
+      assert.deepEqual(kept(), [...lines, rented(Date.now(), drawn(1, 3), "a spare, with 5 of 32 rented")]);
     },
   ],
   [

@@ -118,7 +118,7 @@ For all else Fleet goes by what the tile Test runs reads every 2 seconds, also w
 
 Under that, the section **Level** has a row for each level, Off, Low, Moderate, Aggressive and Max, with what [each level does](rented-machines.md#let-hive-rent-by-itself):
 
-- **Rents a machine for** says which runs a machine is rented for, such as `each run that waits 5 min, or at once when 5 wait`. Pointing at it shows the whole of it when it is cut short. At Low, Moderate and Aggressive, the time in it is the one that [`hive rent set`](rented-machines.md#set-how-long-a-run-waits-before-a-machine-is-rented-for-it) sets. All three have a dash when the file of those times can't be read or has anything in it that isn't allowed.
+- **Rents a machine for** says which runs a machine is rented for, such as `each run that waits 5 min, or at once when 5 wait`, and how many spares there are, such as `plus 2 spares`. Pointing at it shows the whole of it when it is cut short. At Low, Moderate and Aggressive, `hive rent set` sets [the time](rented-machines.md#set-how-long-a-run-waits-before-a-machine-is-rented-for-it) and [the spares](rented-machines.md#set-how-many-spare-machines-a-level-keeps) in it. All three have a dash when the file of those figures can't be read or has anything in it that isn't allowed.
 - **Most** is how many machines are rented at most.
 - **Idle for** is how long a machine has no run before it is given back, such as `1 min`, `at once` or `never`. At Low, Moderate and Aggressive, it is the time that [`hive rent idle`](rented-machines.md#set-how-long-a-machine-has-no-run-before-it-is-given-back) sets, or a dash when its file can't be read or has no such time in it.
 
