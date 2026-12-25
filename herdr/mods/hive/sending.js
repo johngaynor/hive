@@ -20,7 +20,7 @@
 // seen.js has all that hive hasn't been seen to take, and a new tile Needs you looks
 // at those, from the first look on.
 import { appHome, exec } from "herdr";
-import { hasGoneOn, mayResume, maySend, mayTell, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken } from "./answers.js";
+import { hasGoneOn, mayResume, maySend, mayTell, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken, whyUnread } from "./answers.js";
 import { hasReadOf } from "./card-pick.js";
 import { seen, sent, tellSent, tellUnderWay, tellUnsent, underWay, unsent } from "./seen.js";
 import { openAnswer } from "./tabs.js";
@@ -165,14 +165,17 @@ export class Sending {
 
 /** Reads the cards of the repo that `folder` is in afresh, as main.js does. Of those, only the one in `folder` counts here.
  * When hive read none and says why, as for a worktree whose .git leads elsewhere, that is the `problem`, since the card may still be there. But once
- * something was `sent`, a worktree with no .git at all is one that hive is clearing away, so the card is gone, and hive has taken it. */
+ * something was `sent`, a worktree with no .git at all is one that hive is clearing away, so the card is gone, and hive has taken it. And a card whose
+ * run or factory couldn't be read then has that as the `problem` too, since it doesn't show whether hive has taken it. */
 async function look(folder, sent = false) {
   try {
     const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/cards.ts`, folder]);
     if (code !== 0) throw new Error(stderr.trim().split("\n").find((line) => line.includes("Error")) ?? `node ended with ${code}`);
     const read = JSON.parse(stdout);
     const isCleared = sent && read.noGitIn?.gone;
-    return read.noRepo && !isCleared ? { ...read, problem: read.noRepo } : read;
+    if (read.noRepo && !isCleared) return { ...read, problem: read.noRepo };
+    const unread = sent ? whyUnread(read.cards, folder) : null;
+    return unread === null ? read : { ...read, problem: unread };
   } catch (error) {
     return { cards: [], problem: error.message };
   }

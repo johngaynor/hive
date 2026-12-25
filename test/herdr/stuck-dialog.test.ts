@@ -23,6 +23,11 @@ const again = () => stuck({ text: "build failed: No disk.", resume: resumes("r2"
 /** The same card once it runs. */
 const working = () => stuck({ status: "Working", text: "build", resume: null, answer: null });
 
+const NO_RUN = "The run of this card can't be read.";
+/** The same card when hive can't read its run or its factory, and when it is through its steps and its worktree is on no branch. Neither can be answered or resumed. */
+const unreadable = () => stuck({ text: NO_RUN, steps: [], at: 0, resume: null, answer: null });
+const offBranch = () => stuck({ text: "its worktree is on no branch", at: 4, resume: null, answer: null });
+
 /** The folder of hive's space with this name. */
 const spaceAt = (name: string) => `/Users/me/.hive/spaces/${name}`;
 /** What the panel last read, in the repo at /code/api of hive's space s, for the Herdr space s1. `more` is what differs. */
@@ -255,6 +260,7 @@ const FAILURES: [what: string, before: Found, noTab: boolean, after: Found[] | n
   ["the .git of the card's worktree leads elsewhere at all 6 looks", [stuck()], false, six(replaced()), `Couldn't see whether hive resumed the card: ${replaced().noRepo}`, `Couldn't see whether hive took the answer: ${replaced().noRepo}`],
   ["hive can't read its spaces at all 6 looks", [stuck()], false, six(NO_SPACES), `Couldn't see whether hive resumed the card: ${NO_SPACES.noRepo}`, `Couldn't see whether hive took the answer: ${NO_SPACES.noRepo}`],
   ["hive hasn't taken it after 6 looks", [stuck()], false, six([stuck()]), "hive hasn't resumed the card. Its tab, hive: sort, says why.", "hive hasn't taken the answer. Its tab, hive: sort, says why."],
+  ["the card's run can't be read at all 6 looks", [stuck()], false, six([unreadable()]), `Couldn't see whether hive resumed the card: ${NO_RUN}`, `Couldn't see whether hive took the answer: ${NO_RUN}`],
   ["hive hasn't taken it at the sixth look, and the card couldn't be read before", [stuck()], false, [...six(BROKEN).slice(1), [stuck()]], "hive hasn't resumed the card. Its tab, hive: sort, says why.", "hive hasn't taken the answer. Its tab, hive: sort, says why."],
   ["the card can't be read at the sixth look, and hive hadn't taken it before", [stuck()], false, [...six([stuck()]).slice(1), BROKEN], "Couldn't see whether hive resumed the card: Error: no git", "Couldn't see whether hive took the answer: Error: no git"],
 ];
@@ -284,7 +290,7 @@ for (const [what, before, noTab, after, ...whys] of FAILURES) {
         await looksAfter(after, isOnItsWay);
       }
       await done();
-      const became = after === null || Array.isArray(after.at(-1)) ? "wasn't sent" : "may not have arrived"; // It was sent when only the last look after that can't tell.
+      const became = whys[0]!.startsWith("Couldn't see whether") ? "may not have arrived" : "wasn't sent"; // It was sent when only the last look after that can't tell.
       const said = i === 0
         ? [{ text: `Your resume of Sort the orders ${became}. ${whys[0]}`, color: "ansi1" }]
         : [{ text: `Your answer to Sort the orders ${became}. ${whys[1]}`, color: "ansi1" }, { text: "You answered: Sort by date", color: "muted" }];
@@ -305,6 +311,7 @@ const TAKEN: [when: string, after: Found[]][] = [
   ["at the second look", [[stuck()], [working()]]],
   ["at the sixth look", [...six([stuck()]).slice(1), [working()]]],
   ["at the second look, after one that couldn't read the card", [BROKEN, [working()]]],
+  ["at the second look, after one that couldn't read the card's run", [[unreadable()], [working()]]],
 ];
 for (const [when, after] of TAKEN) {
   for (const id of ["stuck-resume", "stuck-send"]) {
@@ -338,6 +345,8 @@ const READ_AFTER: [what: string, cards: object[], then: object, taken: boolean, 
   ["it runs", [working()], {}, true],
   ["it is stuck anew", [again()], {}, true],
   ["it asks something", [stuck({ status: "Asking", text: "build asks: Which?", resume: null, answer: null, asks: { key: "q1", quick: "yes", text: "Which?", brief: null, command: [] } })], {}, true],
+  ["it is through its steps, and its worktree is on no branch", [offBranch()], {}, true],
+  ["its run can't be read", [unreadable()], {}, false],
   ["it is gone", [], {}, true],
   ["it is gone from a space, another repo of which can't be read", [], { ...SEVERAL, unread: [{ name: "api", why: CLOSED }] }, true, SEVERAL],
   ["it is still stuck the same", [stuck()], {}, false],

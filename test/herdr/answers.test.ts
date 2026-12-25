@@ -32,7 +32,7 @@ const LOOKS: [what: string, read: any, whyNot: RegExp | null, whyNotTaken: RegEx
   ["still asks the same", { cards: [card()] }, null, /^hive hasn't taken the answer.*hive: export-orders/, false],
   ["is gone", { cards: [] }, /is gone/, null, true],
   ["is running", { cards: [card(RUNS)] }, /is running already/, null, true],
-  ["is stuck", { cards: [card({ status: "Stuck", text: "plan failed: No.", asks: null })] }, /no longer waits for an answer.*Stuck: plan failed: No\./, null, true],
+  ["is stuck", { cards: [card({ status: "Stuck", text: "plan failed: No.", asks: null, resume: { key: "r1" } })] }, /no longer waits for an answer.*Stuck: plan failed: No\./, null, true],
   ["asks something else", { cards: [card({ asks: asks("q2") })] }, /asks something else now/, null, true],
   ["can't be read", { cards: [], problem: "node ended with 1" }, /^Couldn't read the card: node ended with 1/, /^Couldn't see whether hive took the answer: node ended with 1/, false],
 ];

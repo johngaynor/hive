@@ -22,6 +22,11 @@ const working = () => asking("q1", { status: "Working", text: "build", at: 1, as
 /** The same card once it is stuck. */
 const stuck = () => asking("q1", { status: "Stuck", text: "build failed", asks: null, resume: { key: "r1", command: ["node", "cli.ts", "resume"] } });
 
+const NO_RUN = "The run of this card can't be read.";
+/** The same card when hive can't read its run or its factory, and when it is through its steps and its worktree is on no branch. Neither can be answered or resumed. */
+const unreadable = () => asking("q1", { status: "Stuck", text: NO_RUN, steps: [], asks: null });
+const offBranch = () => asking("q1", { status: "Stuck", text: "its worktree is on no branch", at: 4, asks: null });
+
 /** What the panel last read, in the repo at `repo` of hive's space s, for the Herdr space with the id `space`. `more` is what differs. */
 const tells = (cards: object[], repo: string | null = "/code/api", space = "s1", more: object = {}) => (world.kept["hive-seen"] = { repo, labels: ["Space/s"], hiveSpace: "/Users/me/.hive/spaces/s", cards, watch: null, space, ...more });
 
@@ -238,6 +243,7 @@ const FAILURES: [what: string, before: Found, noTab: boolean, after: Found[] | n
   ["Herdr opens no tab", [asking()], true, null, "Couldn't open a tab: no room"],
   ["hive hasn't taken it after 6 looks", [asking()], false, six([asking()]), "hive hasn't taken the answer. Its tab, hive: export, says why."],
   ["the card can't be read at all 6 looks", [asking()], false, six(BROKEN), "Couldn't see whether hive took the answer: Error: no git"],
+  ["the card's run can't be read at all 6 looks", [asking()], false, six([unreadable()]), `Couldn't see whether hive took the answer: ${NO_RUN}`],
   ["hive hasn't taken it at the sixth look, and the card couldn't be read before", [asking()], false, [...six(BROKEN).slice(1), [asking()]], "hive hasn't taken the answer. Its tab, hive: export, says why."],
   ["the card can't be read at the sixth look, and hive hadn't taken it before", [asking()], false, [...six([asking()]).slice(1), BROKEN], "Couldn't see whether hive took the answer: Error: no git"],
 ];
@@ -270,7 +276,7 @@ for (const closed of [false, true]) {
         await looksAfter(after, isOnItsWay);
       }
       await done();
-      const became = after === null || Array.isArray(after.at(-1)) ? "wasn't sent" : "may not have arrived"; // It was sent when only the last look after that can't tell.
+      const became = why.startsWith("Couldn't see whether") ? "may not have arrived" : "wasn't sent"; // It was sent when only the last look after that can't tell.
       const line = { text: `Your answer to Export the orders ${became}. ${why}`, color: "ansi1" };
       const typed = { text: "You answered: Name the columns", color: "muted" };
       const inIt = read(inTile().ids.get("needs-unsent-q1")).texts;
@@ -297,6 +303,7 @@ const TAKEN: [when: string, after: Found[]][] = [
   ["at the second look", [[asking()], [working()]]],
   ["at the sixth look", [...six([asking()]).slice(1), [working()]]],
   ["at the second look, after one that couldn't read the card", [BROKEN, [working()]]],
+  ["at the second look, after one that couldn't read the card's run", [[unreadable()], [working()]]],
 ];
 for (const [when, after] of TAKEN) {
   test(`when hive has taken an answer ${when}, V3 looks no more and says nothing`, async () => {
@@ -384,6 +391,8 @@ const READ_AFTER: [what: string, cards: object[], then: object, taken: boolean, 
   ["it runs", [working()], {}, true],
   ["it asks something else", [asking("q2")], {}, true],
   ["it is stuck", [stuck()], {}, true],
+  ["it is through its steps, and its worktree is on no branch", [offBranch()], {}, true],
+  ["its run can't be read", [unreadable()], {}, false],
   ["it is gone", [], {}, true],
   ["it is gone from a space, another repo of which can't be read", [], { ...SEVERAL, unread: [{ name: "api", why: "fatal: not yours" }] }, true, SEVERAL],
   ["it still asks the same", [asking()], {}, false],
