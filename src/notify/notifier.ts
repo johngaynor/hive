@@ -62,6 +62,9 @@ export interface Update {
 /** A refusal that won't change when the same is asked again, such as of a message that the service can't take. */
 export class Refused extends HiveError {}
 
+/** A refusal of the token, which lasts until the human has saved another one. */
+export class TokenRefused extends HiveError {}
+
 /** The start of `text`, of at most `longest` characters as its `length` counts them, with no emoji or other character cut in half. */
 export function cutTo(text: string, longest: number): string {
   if (text.length <= longest) return text;

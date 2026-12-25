@@ -8,10 +8,11 @@ import { setTimeout as wait } from "node:timers/promises";
 import { runChat } from "../agent/chat.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { read } from "../files.ts";
+import { notifierFile } from "../runner/reach.ts";
 import { MESSAGE, fileOf, readChat, reposIn, saveChat } from "./chats.ts";
 import type { Chat } from "./chats.ts";
 import { NOTIFIERS } from "./index.ts";
-import { Refused, cutTo, findToken } from "./notifier.ts";
+import { Refused, TokenRefused, cutTo, findToken } from "./notifier.ts";
 import type { Notifier } from "./notifier.ts";
 
 /** How long it waits before it tries again to send what couldn't be sent for now, in milliseconds, as the notifier does with an event. */
@@ -24,11 +25,12 @@ const TYPING = 4000;
 const ON_A_PHONE =
   "This chat is in Telegram, and the user reads it on a phone, so keep your replies short. Here you can only read files and run commands that only read: you can change nothing, reach no host and run no hive. For anything else, say what to run at the computer.";
 
-/** Has Claude answer the message of the chat called `id`, and sends its reply, or why there is none, to the chat's thread. Does nothing when another hive has taken the message. `says` is told what goes wrong. Throws a HiveError when the reply can't be sent. */
+/** Has Claude answer the message of the chat called `id`, and sends its reply, or why there is none, to the chat's thread. Does nothing when another hive has taken the message. `says` is told what goes wrong. Throws a HiveError when the reply can't be sent, or the chat isn't paired any more. */
 export async function answerChat(id: string, says: (line: string) => void): Promise<void> {
   const [chat, thread] = id.split("-") as [string, string];
   const service = NOTIFIERS[0]!; // As the notifier has it.
   const token = await findToken(service);
+  checkPaired(chat);
   const message = takeMessage(id);
   if (message === null) return;
   const sent = new AbortController();
@@ -40,6 +42,11 @@ export async function answerChat(id: string, says: (line: string) => void): Prom
     sent.abort();
     await typing;
   }
+}
+
+/** Throws a HiveError when `chat` isn't the one that is paired, as once the human has run hive notifier unpair since the notifier looked. */
+function checkPaired(chat: string): void {
+  if (read(notifierFile("chat"))?.trim() !== chat) throw new HiveError(`The chat ${chat} isn't paired any more, so hive sends it nothing.`);
 }
 
 /** The message of the chat called `id`, which is taken away, so that Claude is asked once at most, or null when another hive has taken it. */
@@ -117,15 +124,23 @@ function partsOf(text: string, longest: number): string[] {
   return [...parts, rest].filter((part) => part.trim() !== "");
 }
 
-/** Sends `part` to the thread, and tries again for as long as the service can't take it for now, which `says` is told once for each reason. Throws a HiveError when the service refuses it. */
+/**
+ * Sends `part` to the thread, and tries again for as long as the service can't
+ * take it for now, which `says` is told once for each reason. The token may have
+ * been replaced since `token` was found, so it is looked up again for each try.
+ * Throws a HiveError when the service refuses the part or the token, and once the
+ * chat isn't paired any more, since it would otherwise try for ever.
+ */
 async function sendPart(service: Notifier, token: string, chat: string, thread: number, part: string, says: (line: string) => void): Promise<void> {
   for (let said = ""; ; await wait(AGAIN)) {
+    const newest = await findToken(service).catch(() => token);
+    checkPaired(chat);
     try {
-      await service.send(token, chat, part, { thread });
+      await service.send(newest, chat, part, { thread });
       return;
     } catch (error) {
       if (!(error instanceof HiveError)) throw error;
-      if (error instanceof Refused) throw new HiveError(`${error.message}\nThe rest of the reply isn't sent.`);
+      if (error instanceof Refused || error instanceof TokenRefused) throw new HiveError(`${error.message}\nThe rest of the reply isn't sent.`);
       if (error.message !== said) says(`${error.message}\nIt tries again every ${AGAIN / 1000} seconds.`);
       said = error.message;
     }

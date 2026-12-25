@@ -266,18 +266,21 @@ function saveSent(all: AllSent): void {
   save(notifierFile("sent"), `${JSON.stringify(all)}\n`);
 }
 
-/** Does what the person who paired the chat asked there: a press of one of a message's buttons, or of the brief's, a reply to a message, the brief, by /brief or /executive_brief, or a chat with Claude, by /new. The brief and /new are taken from any thread. All is answered in the main one, but any other text in the thread of a chat with Claude, a reply too: that is told there that the chat takes no more. A reply to the brief, and anything else from that chat, is passed over. */
+/** Does what the person who paired the chat asked there: a press of one of a message's buttons, or of the brief's, a reply to a message, the brief, by /brief or /executive_brief, or a chat with Claude, by /new. The brief and /new are taken from any thread, and a /new also as a reply, but for one to a card's message, which is what the card is told. All is answered in the main thread, but any other text in the thread of a chat with Claude, a reply too: that is told there that the chat takes no more. Any other reply to the brief, and anything else from that chat, is passed over. */
 async function fromPaired(service: Notifier, token: string, chat: string, update: Update, on: Told): Promise<void> {
-  if (update.press === null && update.replyTo === null) {
-    if (isBrief(update.text)) return sendBrief(service, token, chat, on);
-    const asked = newIn(update.text);
-    if (asked !== null) return newChat(service, token, chat, update, asked, on.says);
-  }
-  if (update.press === null && update.thread !== null && isChats(chat, update.thread)) {
-    if (update.text.trim() === "") return;
-    return tell(service, token, chat, update.thread, "This chat takes no more messages yet. Start another with /new <message>.", on.says);
-  }
   const all = readSent().sent.filter((sent) => sent.chat === chat);
+  if (update.press === null) {
+    const inChat = update.thread !== null && isChats(chat, update.thread);
+    const isReply = update.replyTo !== null && !inChat; // No message of a card's is in such a thread.
+    if (!isReply && isBrief(update.text)) return sendBrief(service, token, chat, on);
+    const asked = newIn(update.text);
+    const isCards = isReply && all.some(({ message, cards }) => message === update.replyTo && cards === undefined);
+    if (asked !== null && !isCards) return newChat(service, token, chat, update, asked, on.says);
+    if (inChat) {
+      if (update.text.trim() === "") return;
+      return tell(service, token, chat, update.thread, "This chat takes no more messages yet. Start another with /new <message>.", on.says);
+    }
+  }
   let sent: Sent | undefined;
   let asked: Asked;
   if (update.press !== null) {

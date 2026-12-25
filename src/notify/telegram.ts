@@ -3,7 +3,7 @@
 // and what Telegram says has the token taken out.
 
 import { HiveError } from "../error.ts";
-import { Refused, cutTo } from "./notifier.ts";
+import { Refused, TokenRefused, cutTo } from "./notifier.ts";
 import type { Button, Notifier, Update } from "./notifier.ts";
 
 const API = "https://api.telegram.org";
@@ -115,7 +115,7 @@ function keyboard(buttons: Button[][]): { inline_keyboard: object[][] } {
   return { inline_keyboard: buttons.filter((row) => row.length > 0).map((row) => row.map((button) => ("url" in button ? { text: button.text, url: button.url } : { text: button.text, callback_data: button.data }))) };
 }
 
-/** Asks Telegram for `method` with `params`, and gives back its result. Throws a HiveError that holds neither the token nor the URL, a Refused one when asking again won't help, or the abort when `signal` came. */
+/** Asks Telegram for `method` with `params`, and gives back its result. Throws a HiveError that holds neither the token nor the URL, a Refused one when asking again won't help, a TokenRefused one when it was the token, or the abort when `signal` came. */
 async function ask(token: string, method: string, params: object, signal?: AbortSignal): Promise<unknown> {
   const hidden = (text: string) => text.replaceAll(token, "<the token>");
   let status: number;
@@ -142,7 +142,7 @@ async function ask(token: string, method: string, params: object, signal?: Abort
   }
   if (answer.ok === true) return answer.result;
   const why = typeof answer.description === "string" ? hidden(answer.description) : `HTTP ${status}`;
-  if (status === 401) throw new HiveError(`Telegram refused the bot's token: ${why}. Make a new one with @BotFather, and save it in place of the old one.`);
+  if (status === 401) throw new TokenRefused(`Telegram refused the bot's token: ${why}. Make a new one with @BotFather, and save it in place of the old one.`);
   // Too many asks, or trouble at Telegram's end, may pass. Anything else is about what was asked.
   if (status >= 400 && status < 500 && status !== 429) throw new Refused(`Telegram couldn't do ${method}: ${why}`);
   throw new HiveError(`Telegram couldn't do ${method}: ${why}`);

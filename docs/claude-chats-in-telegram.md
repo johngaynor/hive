@@ -4,7 +4,7 @@
 
 First switch threads on for the bot: in [@BotFather](https://t.me/BotFather), open the bot's settings and turn on **Threaded Mode**. While it is off, Telegram refuses the thread, and the bot says so.
 
-- **Send `/new <message>`,** as in `/new What does this repo do?`. It may have the bot's name after it, as `/new@<bot name>`, and can be sent from any thread.
+- **Send `/new <message>`,** as in `/new What does this repo do?`. It may have the bot's name after it, as `/new@<bot name>`, and can be sent from any thread, also as a reply. Only a reply to a card's message still goes to the card, whatever it starts with.
 - **With several spaces, start with the space's name,** as in `/new acme What does this repo do?`, in capitals or not. When one space's name starts with another's, the longest name that fits counts. With one space, leave the name out: all that comes after `/new` is the message.
 - **The thread is called `<space>: <the message's first line>`,** cut to the 128 characters that Telegram takes. It shows that the bot is typing until the whole reply is there. The reply comes as plain text, in as many messages as it needs, since one holds 4096 characters.
 - **When no chat can start, the bot says why in the main thread,** opens no thread and starts no Claude. That is so with no message, with no space, with several and none named, which it then lists, and when Telegram refuses the thread.
@@ -28,7 +28,7 @@ Claude works in the space's folder, `~/.hive/spaces/<name>`, and is told of the 
 
 ## What is kept
 
-The notifier starts a process of its own for each chat. So the reply also comes when the notifier has stopped or started again meanwhile. While Telegram can't be reached, that process tries to send the reply again every 5 seconds.
+The notifier starts a process of its own for each chat. So the reply also comes when the notifier has stopped or started again meanwhile. While Telegram can't be reached, that process tries to send the reply again every 5 seconds. It gives up when Telegram refuses the bot's token, and once you have unpaired the chat, which then gets nothing more. The chat's `output`, as told below, says so.
 
 - **Each chat has a folder `~/.hive/notifier/chats/<chat>-<thread>`,** which only you can open. `chat.json` has the thread's name, the space, the account and the id of Claude's session. `message` has your message until Claude is asked, and `output` has what went wrong, if anything did. Claude Code keeps the session itself, with your message and the reply, among the other sessions of the account. hive never clears any of this away.
 - **`~/.hive/notifier/new` has the last `/new`,** by its number and its thread, so that one that Telegram hands over twice opens no second thread and asks Claude nothing twice.

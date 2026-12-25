@@ -11,7 +11,7 @@ import { chatFolder } from "../agent/billing.ts";
 import { isIn } from "../agent/claude.ts";
 import { hiveApart } from "../card/detach.ts";
 import { HiveError, saidBy } from "../error.ts";
-import { hiveFolder, openOwn, read, save, writeOwn } from "../files.ts";
+import { hiveFolder, openOwn, save, writeOwn } from "../files.ts";
 import { inOneLine } from "../plain.ts";
 import { notifierFile } from "../runner/reach.ts";
 import { SpacesUnread, eachLink, listSpaces } from "../space/space.ts";
@@ -89,8 +89,9 @@ export async function newChat(service: Notifier, token: string, chat: string, up
     }
     const id = `${chat}-${thread}`;
     if (!existsSync(fileOf(id, MESSAGE))) return;
+    const { space } = readChat(id); // Before the hive starts, so that a chat that can't be read has none.
     const pid = await startHive(id);
-    says(`Started a chat in thread ${thread} for the space ${inOneLine(path.basename(readChat(id).space))}, as process ${pid}.`);
+    says(`Started a chat in thread ${thread} for the space ${inOneLine(path.basename(space))}, as process ${pid}.`);
   } catch (error) {
     // Any error, as one of a file that can't be written: the notifier goes on with the next update.
     const why = saidBy(error);
@@ -119,8 +120,13 @@ export async function tell(service: Notifier, token: string, chat: string, threa
   }
 }
 
+/** The last /new, or null when there was none yet, or what was kept of it can't be read, as after a power cut: that is no reason to refuse every /new from then on. */
 function readNew(): New | null {
-  return JSON.parse(read(notifierFile("new")) ?? "null") as New | null;
+  try {
+    return JSON.parse(readFileSync(notifierFile("new"), "utf8")) as New | null;
+  } catch {
+    return null;
+  }
 }
 
 function saveNew(noted: New): void {
@@ -176,9 +182,14 @@ function orUnread<T>(list: () => T): T {
   }
 }
 
-/** What is kept of the chat called `id`. */
+/** What is kept of the chat called `id`. Throws a HiveError that names the file when that can't be read. */
 export function readChat(id: string): Chat {
-  return JSON.parse(readFileSync(fileOf(id, CHAT), "utf8")) as Chat;
+  const file = fileOf(id, CHAT);
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as Chat;
+  } catch (error) {
+    throw new HiveError(`${file} can't be read: ${saidBy(error)}`);
+  }
 }
 
 /** Keeps `chat` as the chat called `id`, whose folder is there. */
