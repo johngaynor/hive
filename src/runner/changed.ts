@@ -8,7 +8,8 @@
 // command runs the tests that start that command, and any other counts as
 // src/cli.ts. README.md, or a doc in docs/, runs the area docs, which checks
 // their links, and each test file that names it by its path. Once it is
-// deleted, it runs only docs.
+// deleted, it runs only docs. test/times.txt, the list of how long each test
+// file takes, runs the area shards, which checks it.
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -37,6 +38,12 @@ const README = "README.md";
 
 /** The test of the links of README and the docs, which is the area docs. */
 const DOCS_TEST = "test/docs.test.ts";
+
+/** The list of how long each test file takes. A change to it, also when it is deleted, runs the area shards, which is SHARDS_TEST. */
+const TIMES = "test/times.txt";
+
+/** The test of that list and of how the test files are dealt out by it, which is the area shards. */
+const SHARDS_TEST = "test/shards.test.ts";
 
 /** What begins the line near the top of a test file that names the hive commands it starts, after which they come with commas between. */
 const HEADER = "// Starts hive:";
@@ -301,6 +308,7 @@ function placed(checkout: string, { file, deleted }: Change): string | null | un
   if (parts[0] === "src" && parts.length > 2) return isFolder(path.join(checkout, "test", parts[1]!)) && AREA.test(parts[1]!) ? parts[1]! : undefined;
   if (parts[0] === "herdr" && parts.length > 1) return "herdr";
   if (isDoc(file)) return isFile(path.join(checkout, DOCS_TEST)) ? "docs" : undefined;
+  if (file === TIMES) return isFile(path.join(checkout, SHARDS_TEST)) ? "shards" : undefined;
   return undefined;
 }
 

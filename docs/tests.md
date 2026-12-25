@@ -63,6 +63,7 @@ hive refuses areas before it runs anything, and says why, in these cases:
 - a test file, `test/<x>.test.ts` at any depth, is the area `<x>`, its path under `test/` without `.test.ts`, and runs nothing once it is deleted;
 - a file under `src/<folder>/` runs the area `<folder>`, when `test/<folder>/` is there, but for `src/cli/`, as below;
 - a file under `herdr/` runs `herdr`;
+- `test/times.txt` runs `shards`, when `test/shards.test.ts` is there, also once the list is deleted;
 - `README.md` runs `docs`, when `test/docs.test.ts` is there, and each test file whose text has `README.md`, as a doc in `docs/` runs `docs` and each test file that names it by its path. Once it is deleted, either runs only `docs`.
 
 A changed file under `src/` or `herdr/` also runs the areas of the files whose imports reach it, directly or through other files, each placed by the same rules. It reads the relative paths in `import … from`, `export … from`, `import "…"` and `import("…")` of the `.ts` and `.js` files under `src/`, `herdr/` and `test/`, and never runs them. A file that these rules give no area, such as a helper in `test/` or a file at the root of `src/`, adds none of its own, but the tests that import it through that file still run. So a change to `src/card/events.ts` also runs `routine`, since `src/routine/routine.ts` imports it, and `watch`, since `src/watch/stands.ts` does.
