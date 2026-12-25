@@ -240,7 +240,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
   const extendsSettings = Object.hasOwn(spec, "extends");
   const extendsWorker = ({ settings }: Worker) => Object.hasOwn(mapping(settings) ?? {}, "extends");
   const ofFiles = readImports(folder, reader, reading.ofRoutine);
-  // The own automations of an import, its scorers, its files of ONLY_CHECKED and its skills are let be, and so is what it overrides in place but for a worker, since of these only an automation or a scorer that is selected comes from it. readForCards checks the first, and readFactory the second. An expanded factory has none of its own but its scorers, suites and skills, which are checked already, and what is in the place of the others there is a prompt, or an automation that is checked with the factory that selects it.
+  // The own automations of an import, its scorers, its files of ONLY_CHECKED and its skills are let be, and so is what it overrides in place but for a worker, since of these only an automation or a scorer that is selected comes from it. readForCards checks the first, and readFactory the second. An expanded factory has none of its own but its scorers, suites and skills, which are checked already, and what is in the place of the others there is a prompt, or an automation that is checked with the factory that selects it. Among its skills there can be a prompt too when an older hive expanded it, and pluginOf looks at what is wrong with that.
   const isOwn = chain.length === 0 && !isExpanded(folder);
   // With `reader`, so that they are in the expanded factory and count in its record. That goes for a routine too, since a factory of the same files has the same record.
   const { scorers, problems: ofScorers } = isOwn ? readScorers(folder, reader) : { scorers: [], problems: [] };
@@ -1204,7 +1204,7 @@ function withSteps(root: string, from: Prompted, brought: ((Prompted & { root: s
 function withPromptsApart(root: string, from: Prompted): Prompted {
   const moving = [...from.prompts].filter(([file, bytes]) => isAmongSkills(file) && readParameters(bytes.toString()).problems.length === 0).map(([file]) => file);
   if (moving.length === 0) return from;
-  const folder = freeName(MOVED_PROMPTS, [...from.prompts.keys()]);
+  const folder = freeName(MOVED_PROMPTS, promptsOf(root, from.blueprint).map(({ file }) => file)); // Also of one that isn't there, or it would be read as the one that moves to its place.
   const moved = (file: string) => (moving.includes(file) ? `${folder}/${file}` : file);
   const blueprint = withStages(from.blueprint, (_, stage) => {
     const file = promptFile(root, stage)?.file;
@@ -1372,7 +1372,9 @@ function result(own: Own, workerDefaults: unknown, changed: Prompted | null, key
     for (const file of workers.filter((name) => !local.has(name)).map((name) => `workers/${name}/worker.md`)) files.set(file, theirs.get(file)!);
   }
   for (const [name, bytes] of merging) files.set(`workers/${name}/worker.md`, bytes);
-  for (const [name, bytes] of own.skills) files.set(name, bytes);
+  // readFactory is to refuse a prompt that withPromptsApart left, so no skill goes where one is, or readFactory would take that for the prompt.
+  const left = promptsOf(own.folder, mapping(blueprint) ?? {}).map(({ file }) => folded(file)).filter(isAmongSkills);
+  for (const [name, bytes] of own.skills) if (!left.some((prompt) => `${folded(name)}/`.startsWith(`${prompt}/`))) files.set(name, bytes);
   return files;
 }
 

@@ -2368,6 +2368,22 @@ const WRONG: [what: string, wrong: Wrong][] = [
     "has a prompt of its own with a wrong declaration in the SKILL.md of a skill",
     { local: ownBlueprint((folder) => planIn("skills/tidy/SKILL.md", `${TIDY}\n<slot/>\n`)(folder)), problems: () => ["skills/tidy/SKILL.md: its tag <slot/> has no name"] },
   ],
+  // Where the expanded factory would have a file, or the folder, of a skill that is some folders down in its own.
+  ...["skills/tidy/SKILL.md", "skills/tidy", "Skills/tidy/SKILL.md"].map((file): [string, Wrong] => [
+    `has a prompt of its own that isn't there, ${file}, and a skill tidy that is in another folder`,
+    { local: ownBlueprint((folder) => { withSkills("skills/code/tidy")(folder); planIs(file)(folder); }), problems: () => [`factory.yaml plan: its prompt ${file} doesn't exist`] },
+  ]),
+  [
+    "has a prompt of its own that isn't there, where the SKILL.md that is another step's prompt would go",
+    { local: ownBlueprint((folder) => { planIn("skills/tidy/SKILL.md", TIDY)(folder); swapped("stages/qa.md", "extended/skills/tidy/SKILL.md")(folder); }), problems: () => ["factory.yaml qa: its prompt extended/skills/tidy/SKILL.md doesn't exist"] },
+  ],
+  [
+    "has a prompt of its own with a wrong declaration that is called as a file of a skill that is in another folder",
+    {
+      local: ownBlueprint((folder) => { withSkills("workers/foreman/skills/code/tidy")(folder); write("workers/foreman/skills/code/tidy/notes.md", "Notes.")(folder); planIn("workers/foreman/skills/tidy/notes.md", "<slot/>\n")(folder); }),
+      problems: () => ["workers/foreman/skills/tidy/notes.md: its tag <slot/> has no name"],
+    },
+  ],
   // Steps inside a step.
   ...([
     // To a folder, which would be a problem of its own if hive followed the link.
@@ -2701,7 +2717,7 @@ for (const [owner, make, at, , agents] of EXTENDERS) {
   }
 }
 
-const noSkill = (...at: string[]) => at.map((each) => `${each}: hive gives no agent a skill yet`);
+const noSkill = (...at: string[]) => at.map((each) => `${each}: hive gives no agent a skill yet in a routine`);
 /** What is told of a skill's `name`, as it is shown, that breaks the rules for one. */
 const badName = (name: string) => `its name ${name} is no skill's name, which has 1 to 64 of a-z, 0-9 and -, with no - first, last or twice in a row`;
 /** What is told of a skill's `key`, such as its name, that YAML reads as `value`, a number or the like. */
@@ -3074,7 +3090,7 @@ test("a routine whose skills have nothing wrong in them can't be used either, al
 
 test("a worker's own skill stands in place of the factory-wide one of its name for that worker alone, also with a key that hive refuses", (t) => {
   const folder = copyOfFactory(t);
-  const has = (worker: string) => skillsOf(folder, worker).map(({ name, at }) => [name, at]);
+  const has = (worker: string) => skillsOf(folder, worker).skills.map(({ name, at }) => [name, at]);
   assert.deepEqual(has("foreman"), [], "with no skills");
   withSkills("skills/tidy", "skills/code/look", "workers/foreman/skills/ask")(folder);
   skillWith("workers/foreman/skills/web", "name: tidy", DESCRIBED, "hooks: {}")(folder); // In a folder of another name, since a set goes by the name in the frontmatter.
@@ -3092,7 +3108,7 @@ test("a worker's set has no skill that has no right name, is a link or behind on
   symlinkSync("../more/elsewhere", path.join(folder, "skills/elsewhere"));
   renameSync(path.join(folder, "skills/linked/SKILL.md"), path.join(folder, "skills/linked/other.md"));
   symlinkSync("other.md", path.join(folder, "skills/linked/SKILL.md"));
-  assert.deepEqual(skillsOf(folder, "foreman"), [{ name: "look", at: "skills/other" }, { name: "tidy", at: "skills/a/tidy" }]);
+  assert.deepEqual(skillsOf(folder, "foreman").skills, [{ name: "look", at: "skills/other" }, { name: "tidy", at: "skills/a/tidy" }]);
 });
 
 test("a routine that overrides an imported worker or automation in place can't be used, whether it imports something or not", (t) => {

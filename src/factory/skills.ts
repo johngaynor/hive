@@ -68,11 +68,11 @@ const REFUSED = new Map([
   ["agent", SUBAGENT],
 ]);
 
-/** The skills that the worker called `worker` would see of those in the factory or routine in `folder`, by name: its own, and each factory-wide one that has none of its own in its place, but for those that readSkills leaves out. A worker with no folder there, such as one from an import, has the factory-wide ones. */
-export function skillsOf(folder: string, worker: string): Skill[] {
-  const all = ["skills", `workers/${worker}/skills`].flatMap((at) => readSkills(folder, at).skills);
-  const set = new Map(all.map((skill) => [skill.name, skill])); // The worker's own come last, so they win.
-  return [...set.values()].sort((one, other) => (one.name < other.name ? -1 : 1));
+/** The skills that the worker called `worker` would see of those in the factory or routine in `folder`, by name: its own, and each factory-wide one that has none of its own in its place, but for those that readSkills leaves out. A worker with no folder there, such as one from an import, has the factory-wide ones. `problems` is what is wrong with both levels. */
+export function skillsOf(folder: string, worker: string, reader: Reader = readFile): { skills: Skill[]; problems: string[] } {
+  const levels = ["skills", `workers/${worker}/skills`].map((at) => readSkills(folder, at, { reader }));
+  const set = new Map(levels.flatMap(({ skills }) => skills).map((skill) => [skill.name, skill])); // The worker's own come last, so they win.
+  return { skills: [...set.values()].sort((one, other) => (one.name < other.name ? -1 : 1)), problems: levels.flatMap(({ problems }) => problems) };
 }
 
 /**
@@ -177,7 +177,7 @@ function walked(from: Source, at: string, { above, outer, isBehindLink }: Way): 
 /** The skill in the folder at `at`, which has a SKILL.md, unless it can't be in a worker's set, and what is wrong with it but for what is beside its SKILL.md. */
 function ownOf(from: Source, at: string, { above, outer, isBehindLink }: Way): { skills: Skill[]; problems: string[] } {
   const { folder, ofRoutine } = from;
-  const problems = ofRoutine ? [`${at}: hive gives no agent a skill yet`] : [];
+  const problems = ofRoutine ? [`${at}: hive gives no agent a skill yet in a routine`] : [];
   if (isBehindLink) return { skills: [], problems };
   const file = `${at}/${SKILL}`;
   if (above.length === 0) return { skills: [], problems: [...problems, `${file}: a skill is a folder in ${at}/`] };

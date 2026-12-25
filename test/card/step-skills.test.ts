@@ -1,6 +1,6 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import fs, { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -151,6 +151,54 @@ test("a step whose worker's skills can't be written fails with why, starts no se
 
   await step();
   isPluginOf(pluginIn(claude.calls()[0]!.args), { "skills/full/SKILL.md": skill("full"), "skills/full/notes.md": "Full.\n" });
+});
+
+/** Each row is what of an expanded factory can't be read, with the name of its one skill, which has a notes.md in a folder more, how that is brought about, and why, as the step says it. */
+const UNREADABLE: [what: string, name: string, change: (folder: string) => void, why: (folder: string) => string][] = [
+  ["the factory was deleted", "gone", (folder) => rmSync(folder, { recursive: true }), (folder) => `ENOENT: no such file or directory, scandir '${folder}'`],
+  ["its SKILL.md is closed", "shut", (folder) => chmodSync(path.join(folder, "skills/shut/SKILL.md"), 0o000), (folder) => `EACCES: permission denied, open '${folder}/skills/shut/SKILL.md'`],
+  ["a file beside its SKILL.md is closed", "beside", (folder) => chmodSync(path.join(folder, "skills/beside/more/notes.md"), 0o000), (folder) => `EACCES: permission denied, open '${folder}/skills/beside/more/notes.md'`],
+  ["a folder in it is closed", "deep", (folder) => chmodSync(path.join(folder, "skills/deep/more"), 0o000), (folder) => `EACCES: permission denied, scandir '${folder}/skills/deep/more'`],
+];
+for (const [what, name, change, why] of UNREADABLE) {
+  test(`a step whose worker has a skill that can't be read, since ${what}, fails with why and starts no session`, async (t) => {
+    const own = copyOfFactory(t);
+    put(own, { [`skills/${name}/SKILL.md`]: skill(name), [`skills/${name}/more/notes.md`]: "Notes.\n" });
+    const folder = expanded(own);
+    const factory = readFactory(folder);
+    const claude = fakeClaude(t, [PLAN]);
+    const before = kept();
+    change(folder);
+    t.after(() => { if (existsSync(path.join(folder, "skills", name, "more"))) chmodSync(path.join(folder, "skills", name, "more"), 0o700); }); // So that it can be cleared away.
+    await assert.rejects(runStep(factory, factory.steps.plan!, { ...newRun("A card", claude.folder), factory: folder }), (error) => {
+      assert.ok(error instanceof HiveError, String(error));
+      assert.equal(error.message, `hive can't read the skills of foreman in ${folder}: ${why(folder)}`);
+      return true;
+    });
+    assert.deepEqual(claude.calls(), []);
+    assert.deepEqual(kept(), before);
+  });
+}
+
+test("of the prompts that an older hive left among the skills of an expanded factory, and never checked as skills, none with something wrong in its folder reaches a session", async (t) => {
+  const folder = path.join(homedir(), ".hive/expanded", "0".repeat(64)); // An older hive's, since this one moves such a prompt.
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  cpSync(copyOfFactory(t), folder, { recursive: true });
+  put(folder, {
+    "skills/look/SKILL.md": skill("look"),
+    "skills/tidy/SKILL.md": skill("tidy").replace("---\n", "---\nhooks: {}\n"),
+    "skills/ask/SKILL.md": skill("ask"),
+    "skills/ask/more/SKILL.md": skill("more"),
+    "workers/reviewer/skills/look/SKILL.md": skill("look").replace("---\n", "---\nallowed-tools: Bash\n"),
+  });
+  const factory = readFactory(folder);
+  const claude = fakeClaude(t, [PLAN, REVIEW]);
+  const run: Run = { ...newRun("A card", claude.folder), factory: folder };
+  await runStep(factory, factory.steps.plan!, run);
+  await runStep(factory, factory.steps.review!, run);
+  const [ofForeman, ofReviewer] = claude.calls().map(({ args }) => pluginIn(args)) as [string | null, string | null];
+  isPluginOf(ofForeman, { "skills/look/SKILL.md": skill("look") });
+  assert.equal(ofReviewer, null);
 });
 
 test("a card keeps the skills that it started with when one is changed in the factory's own folder, and a card that starts after that gets the changed one", async (t) => {
