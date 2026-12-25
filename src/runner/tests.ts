@@ -59,7 +59,7 @@ const LOOK = 1000;
 /** What is said of a run that the dispatcher has no worker free for. */
 const WAITING = "Waiting for this run's turn.";
 
-/** How many seconds of tests each shard of a run is to have, by how long the tests took before. docs/tests.md names it too. */
+/** How many seconds of tests each shard of a run is to have, by how long the tests took before, or by an estimate of it. docs/tests.md names it too. */
 const SECONDS_A_SHARD = 100;
 
 /** The file in git's own folder that has what the tests print while an agent's run goes on. */
@@ -85,7 +85,7 @@ exit $code`;
  * that failed, the tests that did come last. While a dispatcher runs on this
  * computer, they go through that, and as shards, as testInParts says, when the
  * test-shards in the repo's hive.yaml on origin's default branch is true or a
- * number, they took long enough before, as shardsWanted says, and the dispatcher's machines are free
+ * number, they took long enough before, or are estimated to, as shardsWanted says, and the dispatcher's machines are free
  * for them, as shardsNow says. Each area of the
  * run that test-on there pins goes as a run of its own, only to the machine that it is pinned to, and the rest leaves it out, as
  * partsOf says. Otherwise they run here at once, on a Mac in
@@ -128,11 +128,12 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
     const test = async () => {
       const queue = `${inStep ? "card" : "checkout"} ${checkout}`;
       if (dispatcher !== null) {
-        const { shards, pins } = rulesFor(checkout, areas);
+        const { shards, pins, pinned } = rulesFor(checkout, areas);
         for (const { area, machine } of pins) console.error(plain(`${area} runs on ${machine}, where the repo's hive.yaml pins it.`));
         const rest = restOf(areas, pins);
-        const wanted = shards === null || rest === null ? 1 : shardsWanted(checkout, rest);
+        const { wanted, estimate } = shards === null || rest === null ? AS_ONE : shardsWanted(checkout, rest, pinned);
         const split = shards === null || wanted === 1 ? null : await shardsNow(wanted, shards, pins.length > 0);
+        if (split !== null && estimate !== null) console.error(`hive has counted no run of these tests that passed, so it estimates ${Math.round(estimate)} seconds, by ${TIMES}.`);
         const parts = partsOf(rest, pins, split);
         if (parts.length > 1) {
           const joined = await testInParts(dispatcher, checkout, queue, parts, split, { areas, first, card });
@@ -172,12 +173,14 @@ const holds = (outer: string, inner: string) => outer === inner || inner.startsW
  * How the repo's hive.yaml on origin's default branch has a run of `areas` of
  * `checkout` go, or of all the tests with none: into how many shards it can be
  * split at most, which is Infinity when the file sets no most, or null when it
- * can't be split, and the pinned areas that it runs, by
- * themselves or in a folder that holds them. When hive can't tell, or the repo's
+ * can't be split, and as `pins` the pinned areas that it runs, by
+ * themselves or in a folder that holds them. `pinned` has the names of all the areas
+ * that the repo pins, also those that the run doesn't hold, since a run of all the
+ * tests leaves out each of them. When hive can't tell, or the repo's
  * just test takes no areas, so that a pinned one can't be a run of its own, there
- * are none, and it says why.
+ * are none in either, and it says why.
  */
-function rulesFor(checkout: string, areas: string[]): { shards: number | null; pins: Pin[] } {
+function rulesFor(checkout: string, areas: string[]): { shards: number | null; pins: Pin[]; pinned: string[] } {
   const isAll = areas.length === 0;
   const noPins = (why: string) => console.error(plain(`The tests run with no area pinned, since hive can't tell which are: ${why}`));
   let rules: ReturnType<typeof readTestRules>;
@@ -186,20 +189,20 @@ function rulesFor(checkout: string, areas: string[]): { shards: number | null; p
   } catch (error) {
     console.error(plain(`The tests run as one, since hive can't tell whether to run them in shards: ${saidBy(error)}`));
     noPins(saidBy(error));
-    return { shards: null, pins: [] };
+    return { shards: null, pins: [], pinned: [] };
   }
-  const pins = Object.entries(rules.testOn)
-    .map(([area, machine]) => ({ area: bare(area), machine }))
-    .filter(({ area }) => isAll || areas.some((asked) => holds(bare(asked), area)));
+  const all = Object.entries(rules.testOn).map(([area, machine]) => ({ area: bare(area), machine }));
+  const pins = all.filter(({ area }) => isAll || areas.some((asked) => holds(bare(asked), area)));
+  const pinned = all.map(({ area }) => area);
   const { shards } = rules;
-  if (!isAll || pins.length === 0) return { shards, pins }; // Whether it takes the areas that were asked for is known already.
+  if (!isAll || pins.length === 0) return { shards, pins, pinned }; // Whether it takes the areas that were asked for is known already.
   try {
-    if (takesAreas(checkout)) return { shards, pins };
+    if (takesAreas(checkout)) return { shards, pins, pinned };
     noPins("this repo's just test takes no areas.");
   } catch (error) {
     noPins(saidBy(error));
   }
-  return { shards, pins: [] };
+  return { shards, pins: [], pinned: [] };
 }
 
 /** What a run has beside its pinned areas. */
@@ -219,49 +222,93 @@ function restOf(areas: string[], pins: Pin[]): Rest | null {
 /** How hive test begins to say why a run isn't split, or why the rest of it isn't, when it has pinned areas too. */
 const asOne = (hasPins: boolean) => `The ${hasPins ? "other " : ""}tests run as one, since`;
 
-/**
- * The most shards that a rest goes as, by the list of test files at TIMES in
- * `checkout`: one for each listed file that is in its areas and in none that it
- * leaves out, and at least 1. A file counts by its line alone, also when it is gone.
- * There is no most, which is Infinity, for a rest of all the tests, when the list
- * isn't there or can't be used, and when an area has no file on it, where one that
- * is left out does count. A bad list neither fails the run nor has hive test say so.
- */
-function mostShards(checkout: string, { areas, without }: Rest): number {
-  if (areas.length === 0) return Infinity;
-  let files: string[];
-  try {
-    files = [...readTimes(path.join(checkout, TIMES)).keys()];
-  } catch {
-    return Infinity;
-  }
-  const asked = areas.map(bare);
-  if (!asked.every((area) => files.some((file) => inArea(file, area)))) return Infinity;
-  const own = files.filter((file) => asked.some((area) => inArea(file, area)) && !without.some((area) => inArea(file, area)));
-  return Math.max(1, own.length);
+/** What the list of test files at TIMES has for a rest. */
+interface Listed {
+  /** The seconds of every file on the list, by its path. */
+  times: Map<string, number>;
+  /** Those of its files that are in the areas of the rest and in none that it leaves out. */
+  own: string[];
 }
 
 /**
- * Into how many shards a rest is best split, by how long its tests took before, as
- * secondsBefore says: one for each SECONDS_A_SHARD, to the nearest whole number, but
- * no more than mostShards says, and at least 1, for a run that is better left whole.
- * When hive can't tell how long they take, it is 1 too, and it says why.
+ * What the list at TIMES in `checkout` has for a rest of some areas. A file counts by
+ * its line alone, also when it is gone. It is null for a rest of all the tests, when
+ * the list isn't there or can't be used, and when an area has no file on it, where one
+ * that is left out does count. A bad list neither fails the run nor has hive test say so.
  */
-function shardsWanted(checkout: string, rest: Rest): number {
+function listedFor(checkout: string, { areas, without }: Rest): Listed | null {
+  if (areas.length === 0) return null;
+  let times: Map<string, number>;
+  try {
+    times = readTimes(path.join(checkout, TIMES));
+  } catch {
+    return null;
+  }
+  const files = [...times.keys()];
+  const asked = areas.map(bare);
+  if (!asked.every((area) => files.some((file) => inArea(file, area)))) return null;
+  return { times, own: files.filter((file) => asked.some((area) => inArea(file, area)) && !without.some((area) => inArea(file, area))) };
+}
+
+/** The most shards that a rest goes as: one for each of its listed files, and at least 1. There is no most, which is Infinity, when listedFor gives nothing. */
+const mostShards = (listed: Listed | null) => (listed === null ? Infinity : Math.max(1, listed.own.length));
+
+/**
+ * How many seconds a rest that has no run that counts is estimated to take: as much of
+ * what a run of all the tests took before, as secondsBefore says, as its files have of
+ * the seconds on the list. Such a run leaves out each area in `pinned`, which are all
+ * that the repo pins, so their files count in neither sum. It is null when listedFor
+ * gives nothing, when no run of all the tests counts, when no file of the rest is left,
+ * and when those that are left on the list have 0 seconds in all. It throws when the
+ * runs can't be read.
+ */
+function estimateOf(checkout: string, listed: Listed | null, pinned: string[]): number | null {
+  const all = secondsBefore(checkout, [], pinned);
+  if (listed === null || all === null) return null;
+  const { times, own } = listed;
+  const counts = (file: string) => !pinned.some((area) => inArea(file, area));
+  const sum = (files: string[]) => files.reduce((sum, file) => sum + times.get(file)!, 0);
+  const files = own.filter(counts);
+  const listedSeconds = sum([...times.keys()].filter(counts));
+  return files.length === 0 || listedSeconds === 0 ? null : (all * sum(files)) / listedSeconds;
+}
+
+/** Into how many shards a run is best split, and how many seconds that goes by when they are an estimate, or null when they aren't. */
+interface Wanted {
+  wanted: number;
+  estimate: number | null;
+}
+
+/** A run that is better left whole, or that hive can't tell the seconds of. */
+const AS_ONE: Wanted = { wanted: 1, estimate: null };
+
+/**
+ * Into how many shards a rest is best split, by how long its tests took before, as
+ * secondsBefore says, or else by what estimateOf says, given all the areas that the
+ * repo pins: one for each SECONDS_A_SHARD, to the nearest whole number, but
+ * no more than mostShards says, and at least 1, for a run that is better left whole.
+ * When hive can't tell how long they take, it is 1 too, and it says why. It says
+ * nothing of an estimate, since the run may still go as one.
+ */
+function shardsWanted(checkout: string, rest: Rest, pinned: string[]): Wanted {
   const { areas, without } = rest;
   const why = asOne(without.length > 0);
-  let seconds: number | null;
+  const listed = listedFor(checkout, rest);
+  let before: number | null;
+  let estimate: number | null;
   try {
-    seconds = secondsBefore(checkout, areas, without);
+    before = secondsBefore(checkout, areas, without);
+    estimate = before === null ? estimateOf(checkout, listed, pinned) : null;
   } catch (error) {
     console.error(plain(`${why} hive can't read how long these tests took: ${saidBy(error)}`));
-    return 1;
+    return AS_ONE;
   }
+  const seconds = before ?? estimate;
   if (seconds === null) {
     console.error(`${why} hive has counted no run of these tests that passed, so it can't tell how long they take.`);
-    return 1;
+    return AS_ONE;
   }
-  return Math.min(mostShards(checkout, rest), Math.max(1, Math.round(seconds / SECONDS_A_SHARD))); // It rounds a half up.
+  return { wanted: Math.min(mostShards(listed), Math.max(1, Math.round(seconds / SECONDS_A_SHARD))), estimate }; // It rounds a half up.
 }
 
 /** A run that hive test hands in to the dispatcher, by itself or as one of several that make up the run that was asked for. */
@@ -312,7 +359,7 @@ interface Split {
  * when fewer than 2 machines are idle, or when the dispatcher can't say. Otherwise
  * it goes as the smallest of `wanted`, `testShards` and the number of idle machines,
  * and the first of those that is the smallest is why. It is said to be by how long
- * the tests took also when mostShards made `wanted` smaller. The level that the dispatcher
+ * the tests took also when mostShards made `wanted` smaller, or when that goes by an estimate. The level that the dispatcher
  * rents at changes nothing of it. A machine that the dispatcher keeps as a spare
  * doesn't count as idle, and a run that waits for the one machine that it is pinned
  * to doesn't count as one that waits. When the dispatcher has just ended, it goes as

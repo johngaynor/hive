@@ -408,8 +408,8 @@ const IN_2 = "The tests run as 2 shards, as the repo's hive.yaml says, and what 
 /** What hive test says after that when the shards of the last split run took 289, 61 and 62 seconds, so that the others took 61.5 on average. */
 const WERE_UNEVEN = "The shards of the last such run were uneven: shard 1 of 3 took 289 seconds, and the others 62 on average.\n";
 
-/** Each row is what a run is of, the repo's hive.yaml, the areas that hive test is given, each run that it hands in, in no order, and what it says first: the area and machine of each pin, or the whole of it, which has all that it says of pins and of uneven shards. Then the just that it finds, when that isn't the usual one, and how the dispatcher's machines stand, when that isn't TWO_FREE. Then what makes the history that hive has of earlier runs, when it has one. */
-const WIDER: [of: string, file: string, areas: string[], runs: string[], says: [area: string, machine: string][] | string, given?: { just?: string; state?: typeof TWO_FREE; history?: () => void }][] = [
+/** Each row is what a run is of, the repo's hive.yaml, the areas that hive test is given, each run that it hands in, in no order, and what it says first: the area and machine of each pin, or the whole of it, which has all that it says of pins and of uneven shards. Then the just that it finds, when that isn't the usual one, and how the dispatcher's machines stand, when that isn't TWO_FREE. Then what makes the history that hive has of earlier runs, when it has one, and the text of test/times.txt in the checkout, when there is one. */
+const WIDER: [of: string, file: string, areas: string[], runs: string[], says: [area: string, machine: string][] | string, given?: { just?: string; state?: typeof TWO_FREE; history?: () => void; times?: string }][] = [
   ["all the tests as one", PINS_ONE, [], [`${PINNED_AREA} on mini`, `all without ${PINNED_AREA}`], [[PINNED_AREA, "mini"]]],
   ["all the tests in 2 shards", `test-shards: 2\n${PINS_ONE}`, [], [`${PINNED_AREA} on mini`, `all without ${PINNED_AREA} shard 1/2`, `all without ${PINNED_AREA} shard 2/2`], [[PINNED_AREA, "mini"]], { history: ALL_BEFORE }],
   ["all the tests, with test-shards and no earlier run,", `test-shards: 2\n${PINS_ONE}`, [], REST_AS_ONE, restAsOne("hive has counted no run of these tests that passed, so it can't tell how long they take.")],
@@ -417,6 +417,7 @@ const WIDER: [of: string, file: string, areas: string[], runs: string[], says: [
   ["the folder that holds the pinned area, with test-shards and no earlier run,", `test-shards: 2\n${PINS_ONE}`, ["herdr"], HERDR_AS_ONE, restAsOne("hive has counted no run of these tests that passed, so it can't tell how long they take.")],
   ["the folder that holds the pinned area, with test-shards and a history that can't be read,", `test-shards: 2\n${PINS_ONE}`, ["herdr"], HERDR_AS_ONE, restAsOne("hive can't read how long these tests took: EISDIR: illegal operation on a directory, read"), { history: () => mkdirSync(path.join(hiveFolder(), "compute.jsonl")) }],
   ["the folder that holds the pinned area, with test-shards and 600 seconds before, while 1 machine is free", `test-shards: 2\n${PINS_ONE}`, ["herdr"], HERDR_AS_ONE, restAsOne("fewer than 2 machines are free."), { state: ONE_FREE(0), history: () => countedBefore(600, ["herdr"], [PINNED_AREA]) }],
+  ["the folder that holds the pinned area, with test-shards and an estimate of 150 seconds, while 1 machine is free", `test-shards: 2\n${PINS_ONE}`, ["herdr"], HERDR_AS_ONE, restAsOne("fewer than 2 machines are free."), { state: ONE_FREE(0), history: ALL_BEFORE, times: `10.0 test/herdr/a.test.ts\n15.0 test/herdr/b.test.ts\n300.0 test/${PINNED_AREA}.test.ts\n75.0 test/watch/c.test.ts\n` }],
   ["the pinned area and two others that took 600 seconds before, with test-shards,", `test-shards: 2\n${PINS_ONE}`, [PINNED_AREA, "runner", "card"], [`${PINNED_AREA} on mini`, `runner card without ${PINNED_AREA} shard 1/2`, `runner card without ${PINNED_AREA} shard 2/2`], `${pinsTo("mini")}The tests run as 2 shards, as the repo's hive.yaml says, and`, { history: () => countedBefore(600, ["runner", "card"], [PINNED_AREA]) }],
   ["the pinned area and another", PINS_ONE, [PINNED_AREA, "runner"], [`${PINNED_AREA} on mini`, `runner without ${PINNED_AREA}`], [[PINNED_AREA, "mini"]]],
   ["two pinned areas and nothing else", "test-on: {watch: mini, card: this Mac}\n", ["card", "watch"], ["card on this Mac", "watch on mini"], [["watch", "mini"], ["card", "this Mac"]]],
@@ -437,7 +438,7 @@ const WIDER: [of: string, file: string, areas: string[], runs: string[], says: [
   ["the folder that holds the pinned area after an uneven split run of the rest", `test-shards: 2\n${PINS_ONE}`, ["herdr"], [`${PINNED_AREA} on mini`, `herdr without ${PINNED_AREA} shard 1/2`, `herdr without ${PINNED_AREA} shard 2/2`], `${pinsTo("mini")}${IN_2}${WERE_UNEVEN}`, { history: () => splitBefore([289, 61, 62], { areas: ["herdr"], without: [PINNED_AREA] }) }],
 ];
 
-for (const [of, file, areas, runs, says, { just, state, history } = {}] of WIDER) {
+for (const [of, file, areas, runs, says, { just, state, history, times } = {}] of WIDER) {
   test(`a run of ${of} is handed in as ${runs.join(", and ")}, and hive test says first which areas are pinned, or why none is, why the rest isn't split, and whether the last shards were uneven`, async (t) => {
     const asked: string[] = [];
     const answers = (answer: ServerResponse, { method, url }: IncomingMessage) => {
@@ -455,6 +456,10 @@ for (const [of, file, areas, runs, says, { just, state, history } = {}] of WIDER
     commitToOrigin("justfile");
     commitToOrigin("hive.yaml", file);
     git(checkout, "pull", "--quiet");
+    if (times !== undefined) {
+      mkdirSync(path.join(checkout, "test"));
+      writeFileSync(path.join(checkout, "test/times.txt"), times);
+    }
     const { said, ended } = startTest(t, checkout, ...areas);
     assert.equal(await ended, 0, said());
     assert.deepEqual(asked.sort(), [...runs].sort());

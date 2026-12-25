@@ -188,8 +188,11 @@ const NONE_COUNTED = "The tests run as one, since hive has counted no run of the
 
 const CANT_READ = "The tests run as one, since hive can't read how long these tests took: EISDIR: illegal operation on a directory, read";
 
-/** Each row is the history that hive has before a run of the areas runner and card, or of all the tests, while 2 machines are idle: how many seconds a run of those areas that passed as one took, or what is there in place of that: 150 in a run that left an area out, no history, or a folder at its path. Then how hive test is given the areas, with none for all the tests, the TEST_SHARD of each run that it goes as, and what it says of that. */
-const PARTIAL: [what: string, before: number | "150 with an area left out" | "nothing" | "a folder", areas: string[], shards: string[], says: string[]][] = [
+/** A test/times.txt that gives card and runner a quarter of all the seconds. */
+const LIST = "5.0 test/card/b.test.ts\n20.0 test/runner/a.test.ts\n75.0 test/watch/c.test.ts\n";
+
+/** Each row is the history that hive has before a run of the areas runner and card, or of all the tests, while 2 machines are idle: how many seconds a run of those areas that passed as one took, or what is there in place of that: 150 in a run that left an area out, no history, or a folder at its path. Then how hive test is given the areas, with none for all the tests, the TEST_SHARD of each run that it goes as, and what it says of that. Then how many seconds a run of all the tests took that is in the history too, and the text of test/times.txt in the checkout, when there is either. */
+const PARTIAL: [what: string, before: number | "150 with an area left out" | "nothing" | "a folder", areas: string[], shards: string[], says: string[], given?: { all?: number; times?: string }][] = [
   ["areas that took 149 seconds", 149, ["runner", "card"], ["none"], []],
   ["areas that took 150 seconds", 150, ["runner", "card"], ["1/2", "2/2"], [IN_2]],
   ["areas that took 150 seconds when they were given in another order", 150, ["card/", "runner"], ["1/2", "2/2"], [IN_2]],
@@ -198,20 +201,34 @@ const PARTIAL: [what: string, before: number | "150 with an area left out" | "no
   ["areas that have a history that can't be read", "a folder", ["runner", "card"], ["none"], [CANT_READ]],
   ["all the tests, which have no earlier run,", "nothing", [], ["none"], [NONE_COUNTED]],
   ["all the tests, which have a history that can't be read,", "a folder", [], ["none"], [CANT_READ]],
+  ["new areas that are estimated at 150 seconds", "nothing", ["runner", "card"], ["1/2", "2/2"], ["hive has counted no run of these tests that passed, so it estimates 150 seconds, by test/times.txt.", IN_2], { all: 600, times: LIST }],
+  ["new areas that are estimated at 149 seconds", "nothing", ["runner", "card"], ["none"], [], { all: 596, times: LIST }],
+  ["a new area with one listed file that is estimated at 300 seconds", "nothing", ["runner"], ["none"], [], { all: 1500, times: LIST }],
+  ["areas that took 150 seconds and would be estimated at 149", 150, ["runner", "card"], ["1/2", "2/2"], [IN_2], { all: 596, times: LIST }],
+  ["new areas with no list", "nothing", ["runner", "card"], ["none"], [NONE_COUNTED], { all: 600 }],
+  ["new areas with a list that has a bad line", "nothing", ["runner", "card"], ["none"], [NONE_COUNTED], { all: 600, times: `${LIST}165,4 test/a.test.ts\n` }],
+  ["new areas with a list that has no file of one of them", "nothing", ["runner", "card"], ["none"], [NONE_COUNTED], { all: 1200, times: LIST.replace(/^.* test\/card\/.*\n/, "") }],
+  ["new areas with a list that gives every file 0 seconds", "nothing", ["runner", "card"], ["none"], [NONE_COUNTED], { all: 600, times: LIST.replace(/^\S+/gm, "0.0") }],
+  ["new areas with a list and no earlier run of all the tests", "nothing", ["runner", "card"], ["none"], [NONE_COUNTED], { times: LIST }],
 ];
 
-for (const [what, before, areas, shards, says] of PARTIAL) {
+for (const [what, before, areas, shards, says, { all, times } = {}] of PARTIAL) {
   test(`with test-shards: 2 and 2 idle machines, a run of ${what} goes as ${shards.length === 1 ? "one" : "2 shards, each with the areas and its TEST_SHARD"}, and hive test says ${says.length === 0 ? "nothing of it" : "so"}`, async (t) => {
     const homes = await twoMachines(t);
     if (typeof before === "number") countedBefore(before, ["runner", "card"]);
     else if (before === "150 with an area left out") countedBefore(150, ["runner", "card"], ["herdr/mod-check"]);
     else if (before === "a folder") mkdirSync(path.join(hiveFolder(), "compute.jsonl"));
+    if (all !== undefined) countedBefore(all, [], [], undefined, { adds: true });
     const { checkout } = repoWithFile(t, 2);
+    if (times !== undefined) {
+      mkdirSync(path.join(checkout, "test"));
+      writeFileSync(path.join(checkout, "test/times.txt"), times);
+    }
     const earlier = before === "a folder" ? 0 : uses().length;
     await until("both machines are idle", bothIdle);
     const { status, stdout, stderr } = hiveTest(checkout, ...areas);
     assert.equal(status, 0, stdout + stderr);
-    assert.deepEqual(stderr.match(/^The tests run as .*$/gm) ?? [], says);
+    assert.deepEqual(stderr.match(/^(The tests run as|hive has counted) .*$/gm) ?? [], says);
     assert.deepEqual(homes.flatMap(shardsIn).sort(), shards);
     assert.deepEqual(homes.flatMap(withoutIn), shards.map(() => `${areas.join(" ") || "all"}: none`));
     if (before === "a folder") return; // No line can be added to it.
