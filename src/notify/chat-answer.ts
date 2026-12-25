@@ -8,8 +8,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { runChat } from "../agent/chat.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { read } from "../files.ts";
-import { notifierFile } from "../runner/reach.ts";
-import { MESSAGE, fileOf, readChat, reposIn, saveChat } from "./chats.ts";
+import { MESSAGE, checkPaired, fileOf, readChat, reposIn, saveChat } from "./chats.ts";
 import type { Chat } from "./chats.ts";
 import { NOTIFIERS } from "./index.ts";
 import { Refused, TokenRefused, cutTo, findToken } from "./notifier.ts";
@@ -47,11 +46,6 @@ export async function answerChat(id: string, says: (line: string) => void): Prom
     sent.abort();
     await typing;
   }
-}
-
-/** Throws a HiveError when `chat` isn't the one that is paired, as once the human has run hive notifier unpair since the notifier looked. */
-function checkPaired(chat: string): void {
-  if (read(notifierFile("chat"))?.trim() !== chat) throw new HiveError(`The chat ${chat} isn't paired any more, so hive sends it nothing.`);
 }
 
 /** The message of the chat called `id`, which is taken away, so that Claude is asked once at most, or null when another hive has taken it. */

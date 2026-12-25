@@ -11,7 +11,7 @@ import { chatFolder } from "../agent/billing.ts";
 import { isIn } from "../agent/claude.ts";
 import { hiveApart } from "../card/detach.ts";
 import { HiveError, saidBy } from "../error.ts";
-import { hiveFolder, openOwn, save, writeOwn } from "../files.ts";
+import { hiveFolder, openOwn, read, save, writeOwn } from "../files.ts";
 import { inOneLine } from "../plain.ts";
 import { notifierFile } from "../runner/reach.ts";
 import { SpacesUnread, eachLink, listSpaces } from "../space/space.ts";
@@ -63,7 +63,9 @@ export function newIn(text: string): string | null {
  * says why in the main thread. The update can come twice, when the notifier was
  * killed before it saved how far it had read. So it notes the update before it
  * asks for the thread, and never asks for a second one. A chat that is kept by
- * then only has its hive started, unless one has taken its message.
+ * then only has its hive started, unless one has taken its message. Once `chat`
+ * isn't paired any more, it opens no thread and tells it nothing, and only `says`
+ * is told why no chat was started.
  */
 export async function newChat(service: Notifier, token: string, chat: string, update: Update, asked: string, says: (line: string) => void): Promise<void> {
   let thread: number | null = null;
@@ -76,6 +78,7 @@ export async function newChat(service: Notifier, token: string, chat: string, up
     if (isKept && !existsSync(fileOf(`${chat}-${thread}`, MESSAGE))) return;
     const what = isKept ? null : whatIs(service, chat, asked);
     await findToken(service); // The chat's hive looks for it too, and with none it couldn't say in the thread why no reply comes. This one can, with the token that it started with.
+    checkPaired(chat); // Again, since the keychain can keep it waiting for up to 30 seconds.
     if (what !== null) {
       const { space, message, account } = what;
       if (noted === null) {
@@ -99,8 +102,25 @@ export async function newChat(service: Notifier, token: string, chat: string, up
     // Any error, as one of a file that can't be written: the notifier goes on with the next update.
     const why = saidBy(error);
     says(`Started no chat: ${why.split("\n")[0]}`);
+    try {
+      checkPaired(chat);
+    } catch {
+      return; // It may have been unpaired during any wait above, for the token or for the thread, and is told nothing then.
+    }
     await tell(service, token, chat, thread, `${thread === null ? "No chat was started." : "Claude couldn't be started:"} ${why}`, says);
   }
+}
+
+/** Throws a HiveError when `chat` isn't the one that is paired, as once the human has run hive notifier unpair since hive last looked, or when that can't be read. */
+export function checkPaired(chat: string): void {
+  const file = notifierFile("chat");
+  let paired: string | undefined;
+  try {
+    paired = read(file)?.trim();
+  } catch (error) {
+    throw new HiveError(`${file} can't be read: ${saidBy(error)}`);
+  }
+  if (paired !== chat) throw new HiveError(`The chat ${chat} isn't paired any more, so hive sends it nothing.`);
 }
 
 /** Starts the hive of the chat called `id`, and gives back its process. What it prints goes into the chat's folder. */

@@ -89,14 +89,14 @@ async function answered(notifier: Notifier, nth = 1): Promise<void> {
   await until("the chat's process has ended", () => !isGoing(pid));
 }
 
-/** Has a stand-in for the keychain hold the bot's token, and gives back the file that it is in there, and the fake with no token in its environment. */
-function inKeychain(t: TestContext, telegram: FakeTelegram): { token: string; keyless: FakeTelegram } {
-  const token = path.join(homedir(), ".hive/token"); // Goes with the tests' home folder.
-  t.after(() => rmSync(token, { force: true }));
+/** Has a stand-in for the keychain hold the bot's token, and gives back the file that it is in there, and the fake with no token in its environment. While the file `locked` is there, the keychain gives no answer, and makes the file `asked` when it is asked. */
+function inKeychain(t: TestContext, telegram: FakeTelegram): { token: string; locked: string; asked: string; keyless: FakeTelegram } {
+  const [token, locked, asked] = ["token", "locked", "asked"].map((name) => path.join(homedir(), ".hive", name)) as [string, string, string]; // They go with the tests' home folder.
+  t.after(() => [token, locked, asked].forEach((file) => rmSync(file, { force: true })));
   writeFileSync(token, "987:old\n");
-  commands(t, { security: `cat "${token}"` });
+  commands(t, { security: `while [ -e "${locked}" ]; do touch "${asked}"; sleep 0.05; done\ncat "${token}"` });
   const { HIVE_TELEGRAM_TOKEN: _, ...env } = telegram.env;
-  return { token, keyless: { ...telegram, env } };
+  return { token, locked, asked, keyless: { ...telegram, env } };
 }
 
 const threadsOf = (telegram: FakeTelegram) => telegram.asked().filter(({ method }) => method === "createForumTopic").map(({ body }) => body);
@@ -492,6 +492,37 @@ for (const [what, keep, why] of NOT_STARTED) {
 const NOT_PAIRED = `The chat ${PAIRED} isn't paired any more, so hive sends it nothing.\n`;
 const unpaired = () => rmSync(notifierFile("chat"));
 const anotherPaired = () => writeFileSync(notifierFile("chat"), `${OTHER}\n`);
+
+/** Each row is what happens while the keychain keeps the notifier waiting for the token of a /new, what the notifier's output then says of why no chat was started, and what is kept of the /new from when it came before, if it did. */
+const WHILE_LOCKED: [what: string, meanwhile: (token: string) => void, why: string, keep?: () => void][] = [
+  ["the chat is unpaired", unpaired, NOT_PAIRED],
+  ["another chat is paired", anotherPaired, NOT_PAIRED],
+  ["the file of the paired chat becomes one that can't be read", () => (unpaired(), mkdirSync(notifierFile("chat"))), `${notifierFile("chat")} can't be read: EISDIR: illegal operation on a directory, read\n`],
+  ["the chat is unpaired and the token removed", (token) => (unpaired(), rmSync(token)), "HIVE_TELEGRAM_TOKEN isn't set, and hive found no token in the macOS keychain either, "],
+  ["the chat is unpaired, with the thread there already", unpaired, NOT_PAIRED, () => (noteNew(THREAD), keepChat("What is it?"))],
+  ["the chat is unpaired and the token removed, with the thread there already", (token) => (unpaired(), rmSync(token)), "HIVE_TELEGRAM_TOKEN isn't set, and hive found no token in the macOS keychain either, ", () => (noteNew(THREAD), keepChat("What is it?"))],
+];
+for (const [what, meanwhile, why, keep = () => {}] of WHILE_LOCKED) {
+  test(`when, while the notifier waits for the token for a /new, ${what}, it opens no thread, starts no chat and sends nothing`, async (t) => {
+    const { telegram, saved } = fresh(t);
+    const { token, locked, asked, keyless } = inKeychain(t, telegram);
+    const claude = fakeClaude(t, [replies(REPLY)]);
+    emptySpace(t, "acme");
+    keep();
+    const notifier = await startNotifier(t, keyless);
+    writeFileSync(locked, "");
+    telegram.send(PAIRED, "/new What is it?");
+    await until("the keychain is asked for the token", () => existsSync(asked));
+    meanwhile(token);
+    rmSync(locked);
+    await taken({ telegram, saved });
+    assert.equal(await notifier.stop(), 130);
+    assert.deepEqual(telegram.tried().map(({ method }) => method), ["getMe"]);
+    assert.ok(notifier.said().includes(`\nStarted no chat: ${why}`), notifier.said());
+    assert.ok(!notifier.said().includes("Started a chat"), notifier.said());
+    assert.deepEqual(claude.calls(), []);
+  });
+}
 
 test("once the chat is unpaired while Claude works, typing is shown there no more", async (t) => {
   const { telegram } = fresh(t);
