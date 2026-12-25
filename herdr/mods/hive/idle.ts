@@ -8,8 +8,9 @@
 // a shell that was given a script, `-c`, or any option that isn't `-l` or `-i`:
 // one that waits at a `read`, or loops, has no child process, but it isn't idle.
 //
-// A shell is bare when nothing runs above it in its terminal either. One that was
-// started from the editor of your message in a chat isn't, since the chat goes on.
+// A shell is bare when nothing else runs in its terminal either. One that was
+// started from the editor of your message in a chat isn't, since the chat goes on,
+// and nor is one beside a program that was put in the background there.
 
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -36,28 +37,25 @@ export function processes(): string {
   return execFileSync("ps", ["-A", "-ww", "-o", "pid=,ppid=,tty=,command="], { encoding: "utf8", maxBuffer: Infinity });
 }
 
-/** Which of `pids` are shells at their prompt that no process has as its parent, which of those have nothing above them in their terminal but other such shells, and which of `folders` are gone. */
+/** Which of `pids` are shells at their prompt that no process has as its parent, which of those have nothing in their terminal but shells at their prompt and `login`, and which of `folders` are gone. */
 export function idleOf(pids: number[], folders: string[], table = processes()): { idle: number[]; bare: number[]; gone: string[] } {
-  const all = new Map<number, { parent: number; terminal: string; command: string }>();
+  const terminalOf = new Map<number, string>();
+  const commands = new Map<number, string>();
+  const parents = new Set<number>();
+  /** The terminals in which something runs, with the `?` or `??` that ps gives a process that has none. */
+  const busy = new Set(["?", "??"]);
   for (const line of table.split("\n")) {
-    const match = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/.exec(line);
-    if (match !== null) all.set(Number(match[1]), { parent: Number(match[2]), terminal: match[3]!, command: match[4]! });
+    const [, pid, parent, terminal, command] = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/.exec(line) ?? [];
+    if (terminal === undefined || command === undefined) continue;
+    terminalOf.set(Number(pid), terminal);
+    commands.set(Number(pid), command);
+    parents.add(Number(parent));
+    if (!atPrompt(command) && !isLogin(command)) busy.add(terminal);
   }
-  const under = new Map<number, number>();
-  for (const { parent } of all.values()) under.set(parent, (under.get(parent) ?? 0) + 1);
-
-  const idle = pids.filter((pid) => Number.isInteger(pid) && atPrompt(all.get(pid)?.command ?? "") && !under.has(pid));
-  /** Whether nothing runs above the process in its terminal: each one there is a shell at its prompt with only this under it, or `login`. One with no terminal is in the same none as what started it. */
-  const isBare = (pid: number): boolean => {
-    const { parent, terminal } = all.get(pid)!;
-    const above = all.get(parent);
-    if (above === undefined) return false;
-    if (above.terminal !== terminal) return true;
-    return ((atPrompt(above.command) && under.get(parent) === 1) || isLogin(above.command)) && isBare(parent);
-  };
+  const idle = pids.filter((pid) => Number.isInteger(pid) && atPrompt(commands.get(pid) ?? "") && !parents.has(pid));
   return {
     idle,
-    bare: idle.filter(isBare),
+    bare: idle.filter((pid) => !busy.has(terminalOf.get(pid)!)),
     gone: folders.filter((folder) => path.isAbsolute(folder) && !existsSync(folder)),
   };
 }

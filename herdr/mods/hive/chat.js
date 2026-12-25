@@ -129,13 +129,14 @@ let looking = false;
 
 /**
  * Ends each chat that came back as a bare shell, in every space on this computer.
- * That is one whose terminal has a shell at its prompt in front, with nothing
- * running under it or above it there, as idle.ts tells. So a chat that goes on is
- * never one, whichever hive started it: its own shell was given a command, and is
- * above any that Claude Code runs, as from the editor of your message. A shell is
- * ended once a look finds it bare SHELL_MS or more after the first that did, with
- * none between that didn't. Right before that, it still has to be what the
- * terminal has in front, as a program that was started in it since then would be.
+ * That is one whose terminal has a shell at its prompt in front, and nothing else
+ * that runs, as idle.ts tells. So a chat that goes on is never one, whichever hive
+ * started it, also with a shell in front that Claude Code runs, as from the editor
+ * of your message: the chat's own shell was given a command, and is in the
+ * terminal too. A shell is ended once a look finds it bare SHELL_MS or more after
+ * the first that did, with none between that didn't. Right before that, it still
+ * has to be what the terminal has in front, as a program that was started in it
+ * since then would be.
  */
 export async function endShells() {
   if (looking) return;
