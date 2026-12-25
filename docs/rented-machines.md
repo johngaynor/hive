@@ -502,7 +502,7 @@ It says what the level does now, in the words of `hive rent level`, also while a
 hive rent idle 5m
 ```
 
-It says `A rented machine is given back after 5 minutes with no run, at the levels low, moderate and aggressive.` `hive rent idle` alone says the time that holds, which is 1 minute until you set another.
+It says `A rented machine is given back after 5 minutes with no run, at the levels low, moderate and aggressive. A spare is given back that long after the last run ended.` `hive rent idle` alone says the time that holds, which is 1 minute until you set another.
 
 Herdr's settings set it too: the view **Settings** of V3 has it under **Rented machines**, as a choice of 1, 3, 5 or 10 minutes, as [Your cards in Herdr](your-cards-in-herdr.md#the-issues-the-settings-and-the-chat) tells.
 
@@ -520,7 +520,7 @@ Herdr's settings set it too: the view **Settings** of V3 has it under **Rented m
 hive rent spike
 ```
 
-It says `Asked the dispatcher to rent up to 32 machines. The level stays low, which gives each back after 1 minute with no run.`, with the level and [the idle time](#set-how-long-a-machine-has-no-run-before-it-is-given-back) that hold.
+It says `Asked the dispatcher to rent up to 32 machines. The level stays low, which gives each back after 1 minute with no run.`, with the level and [the idle time](#set-how-long-a-machine-has-no-run-before-it-is-given-back) that hold. At a level with [spares](#set-how-many-spare-machines-a-level-keeps), it goes on with how many stay for longer, as in `, but for 1 spare while a run waits or a rented machine has one`.
 
 In [Herdr](your-cards-in-herdr.md#your-cards-in-herdr), the button **Spike** of hive-v3's Test balance, under the dropdown with the level, does the same with a click.
 
@@ -533,7 +533,7 @@ In [Herdr](your-cards-in-herdr.md#your-cards-in-herdr), the button **Spike** of 
 - **Why AWS refused a machine of a spike** is in what the dispatcher prints, once for each reason, and in [`scaler.jsonl`](#see-what-the-dispatcher-rented-and-gave-back-and-why), for each machine. `hive rent level` doesn't say it, since it has only what keeps the level from renting.
 - **When you set the level to `off` while the machines are being launched,** no more are.
 
-**The level gives the machines back by [its own rules](#let-hive-rent-by-itself),** as any other rented machine. At `low`, `moderate` and `aggressive`, each goes once it has been connected with no run for the idle time, which is 1 minute until you set another, and none goes while a run waits that it could take. None is given back for being over the level's most, and the level itself rents no more until fewer than that are rented. After a change of the level, each goes by the new one.
+**The level gives the machines back by [its own rules](#let-hive-rent-by-itself),** as any other rented machine. At `low`, `moderate` and `aggressive`, each goes once it has been connected with no run for the idle time, which is 1 minute until you set another, and none goes while a run waits that it could take. As many as the level has [spares](#set-how-many-spare-machines-a-level-keeps) stay until that long after the last run ended. None is given back for being over the level's most, and the level itself rents no more until fewer than that are rented. After a change of the level, each goes by the new one.
 
 **It is refused, ends with 1 and asks for nothing** in these cases:
 

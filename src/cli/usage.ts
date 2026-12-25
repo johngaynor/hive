@@ -144,7 +144,7 @@ export const USAGE = `Usage:
                               from 1m to 60m, such as 5m. The dispatcher goes by it from its next look
   hive rent idle              Say how long that is
   hive rent spike             Have the dispatcher rent machines once, on spot only, until 32 are rented in all, whatever the level's most.
-                              The level stays, and gives each back once it is idle. At off and at max it is refused
+                              The level stays, and gives each back once it is idle, but for its spares. At off and at max it is refused
   hive rent profile <name>    Have hive ask AWS with that profile of the aws command from now on, also the dispatcher that runs,
                               once AWS has answered with it. With one whose key doesn't expire, hive still rents when your sign-in ends
   hive rent profile --make    Say what the next command would make at AWS, with which sign-in and in which region, and make nothing.
