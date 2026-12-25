@@ -321,7 +321,7 @@ export function linesOf(run: Run, log: Entry[]): Entry[] {
 export interface Did {
   /** When, in UTC. */
   time: string;
-  /** What it is about: the card, by its issue's name when it has one, or the machine, or the repo or other checkout. */
+  /** What it is about: the card, by its issue's name when it has one, or the machine, or the repo or other checkout, or `Scaler` for what the dispatcher rented or gave back by itself. */
   name: string;
   text: string;
   /** The pull request that `text` names, such as #12, which the tab draws brighter. */
