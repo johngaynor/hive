@@ -7,7 +7,8 @@
 // groups are, has no area of its own: one that test/changed.yaml names for a
 // command runs the tests that start that command, and any other counts as
 // src/cli.ts. A doc in docs/ runs the area docs, which checks the docs' links,
-// and each test file that names the doc by its path.
+// and each test file that names the doc by its path. test/times.txt, the list
+// of how long each test file takes, runs the area shards, which checks it.
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -33,6 +34,12 @@ const DOCS = "docs/";
 
 /** The test of the docs' links, which is the area docs. */
 const DOCS_TEST = "test/docs.test.ts";
+
+/** The list of how long each test file takes. A change to it, also when it is deleted, runs the area shards, which is SHARDS_TEST. */
+const TIMES = "test/times.txt";
+
+/** The test of that list and of how the test files are dealt out by it, which is the area shards. */
+const SHARDS_TEST = "test/shards.test.ts";
 
 /** What begins the line near the top of a test file that names the hive commands it starts, after which they come with commas between. */
 const HEADER = "// Starts hive:";
@@ -292,6 +299,7 @@ function placed(checkout: string, { file, deleted }: Change): string | null | un
   if (parts[0] === "src" && parts.length > 2) return isFolder(path.join(checkout, "test", parts[1]!)) && AREA.test(parts[1]!) ? parts[1]! : undefined;
   if (parts[0] === "herdr" && parts.length > 1) return "herdr";
   if (file.startsWith(DOCS) && parts.length > 1) return isFile(path.join(checkout, DOCS_TEST)) ? "docs" : undefined;
+  if (file === TIMES) return isFile(path.join(checkout, SHARDS_TEST)) ? "shards" : undefined;
   return undefined;
 }
 
