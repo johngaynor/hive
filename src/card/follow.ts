@@ -6,6 +6,7 @@
 import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
 import { HiveError } from "../error.ts";
+import { whyShut } from "../git/git.ts";
 import { isGoing } from "../lock.ts";
 import { watchOf } from "../watch/file.ts";
 import { isForNow, standOf } from "./overview.ts";
@@ -30,10 +31,11 @@ const NOTHING_MS = 10 * SECOND;
  * hasn't been able to say who is still going, or git couldn't be started.
  */
 export async function followCard(checkout: string, repo: string, say: (text: string) => void): Promise<string> {
-  const look = looker(checkout, repo, say);
+  let look: (() => string | null) | null = null;
   let untoldSince: number | null = null; // Since when ps or git can't be asked.
   for (;; await setTimeout(SECOND)) {
     try {
+      look ??= looker(checkout, repo, say); // Here, since it runs git.
       const last = look();
       if (last !== null) return last;
       untoldSince = null;
@@ -41,7 +43,9 @@ export async function followCard(checkout: string, repo: string, say: (text: str
       if (!isForNow(error)) throw error;
       untoldSince ??= Date.now(); // Until it has gone on for long, nothing counts as changed, and the next look asks again.
       if (Date.now() - untoldSince <= MOST_SECONDS * SECOND) continue;
-      throw error instanceof HiveError ? error : new HiveError(`Couldn't tell who runs this card or how it stands, since git couldn't be started: ${(error as Error).message}`);
+      if (error instanceof HiveError) throw error;
+      const shut = whyShut(repo);
+      throw new HiveError(`Couldn't tell who runs this card or how it stands, since ${shut === null ? `git couldn't be started: ${(error as Error).message}` : `the repo's main folder can't be opened: ${shut}`}`);
     }
   }
 }

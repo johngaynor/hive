@@ -397,21 +397,24 @@ for (const [what, put, nth] of PS_FAILS_ONCE) {
 /**
  * Each row is what hive follow asks git when none can be started, as while the
  * computer can start no more processes. Then comes who has the card for hive
- * follow to ask that, what git is asked last before there is none, and whether it
- * can be started again later.
+ * follow to ask that, what git is asked last before there is none, or null when
+ * there is none from the start, and whether it can be started again later.
  */
-const NO_GIT: [what: string, put: (folder: string) => ReturnType<typeof standIn> | null, after: string, isBack: boolean][] = [
+const NO_GIT: [what: string, put: (folder: string) => ReturnType<typeof standIn> | null, after: string | null, isBack: boolean][] = [
+  ["where the card's files are", () => null, null, true],
   ["whether the watch has a card whose hive has printed nothing here", standIn, "--git-common-dir", true],
   ["whether the watch has a card whose hive has printed nothing here", standIn, "--git-common-dir", false],
   ["which worktrees there are", () => null, "--git-path hive-run.json", true],
   ["for the files that say how the card stands", () => null, "--git-path hive-run.lock", true],
+  ["whether a card whose worktree is on no branch has one", (folder) => (git(folder, "checkout", "--quiet", "--detach"), null), "--git-path hive-pull.json", true],
 ];
 for (const [what, put, after, isBack] of NO_GIT) {
   test(`when no git can be started as hive follow asks it ${what}, it asks again for 20 seconds, and then ${isBack ? "goes on once git can" : "fails and says why"}`, async (t) => {
     const { checkout, folder } = newCard(t, [handoff("plan", "build")]);
     const own = put(folder);
     const { PATH } = process.env;
-    const bin = commands(t, { ps: `PATH="${PATH}" exec ps "$@"`, git: `PATH="${PATH}"\ncase "$*" in *"${after}"*) rm "$0" ;; esac\nexec git "$@"` });
+    const bin = commands(t, { ps: `PATH="${PATH}" exec ps "$@"` });
+    if (after !== null) writeFileSync(path.join(bin, "git"), `#!/bin/sh\nPATH="${PATH}"\ncase "$*" in *"${after}"*) rm "$0" ;; esac\nexec git "$@"\n`, { mode: 0o755 });
     setEnv(t, "PATH", bin); // There is no other git on it.
     const { said, over, pass, ends } = followsHere(t, checkout, folder);
     assert.ok(!existsSync(path.join(bin, "git")), "git was asked that, and is gone since");
@@ -431,14 +434,14 @@ for (const [what, put, after, isBack] of NO_GIT) {
       own.end();
     }
     await ends();
-    assert.deepEqual([said(), over], [own === null ? "" : nothingYet(own.pid), [lastLine(checkout, "Stuck: stopped before build was done").trimEnd()]]);
+    assert.deepEqual([said(), over], [own === null ? "" : nothingYet(own.pid), [lastLine(checkout, /^Stuck: stopped before build was done( \(.* to card\/a-card\))?$/).trimEnd()]]);
   });
 }
 
 const notThere = (folder: string) => `hive can't tell how this card stands, since its worktree isn't in ${folder} any more, though git still has it, as when it was moved, or deleted by hand. If it was moved, run hive follow where it is now.`;
 
 /** Each row is why hive can't tell how a card stands once its hive has ended, what is done to its worktree for that, and what hive follow says. */
-const UNTOLD: [why: string, spoil: (folder: string, checkout: string) => void, says: (folder: string) => string][] = [
+const UNTOLD: [why: string, spoil: (folder: string, checkout: string) => void, says: (folder: string, checkout: string) => string][] = [
   [
     "its worktree can't be opened",
     (folder) => chmodSync(folder, 0),
@@ -455,7 +458,13 @@ const UNTOLD: [why: string, spoil: (folder: string, checkout: string) => void, s
     () => "hive can't tell how this card stands, since its worktree has no run any more",
   ],
   ["its worktree was moved with git", (folder, checkout) => void git(checkout, "worktree", "move", folder, `${folder}-moved`), notThere],
-  ["its worktree was moved or deleted without git", (folder) => renameSync(folder, `${folder}-moved`), notThere],
+  ["its worktree was moved without git", (folder) => renameSync(folder, `${folder}-moved`), notThere],
+  ["its worktree was deleted without git", (folder) => rmSync(folder, { recursive: true }), notThere],
+  [
+    "the repo's main folder was moved",
+    (_, checkout) => renameSync(checkout, `${checkout}-moved`),
+    (_, checkout) => `Couldn't tell who runs this card or how it stands, since the repo's main folder can't be opened: ENOENT: no such file or directory, access '${checkout}'`,
+  ],
 ];
 for (const [why, spoil, says] of UNTOLD) {
   test(`hive follow fails, and says why, when a card's hive has ended and ${why}`, async (t) => {
@@ -471,7 +480,7 @@ for (const [why, spoil, says] of UNTOLD) {
     } finally {
       if (existsSync(folder)) chmodSync(folder, 0o700); // So that the test's own cleanup can remove it.
     }
-    assert.deepEqual([said(), over], ["One.\nTwo.\n", [says(folder)]]);
+    assert.deepEqual([said(), over], ["One.\nTwo.\n", [says(folder, checkout)]]);
   });
 }
 

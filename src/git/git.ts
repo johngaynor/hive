@@ -254,19 +254,29 @@ function gitWith(folder: string, env: Record<string, string>, args: string[], ti
   return gitRaw(folder, { env, timeout }, ...args).trim();
 }
 
-/** Whether `error`, which a git of hive's threw, is that the computer couldn't start git, as while it can start no more processes. A git that failed, or that was stopped, had started. */
+/** Whether `error`, which a git of hive's threw, is that git couldn't be started, as while the computer can start no more processes. Node says the same when the folder that git is to start in can't be entered, for which there is whyShut. A git that failed, or that was stopped, had started. */
 export function neverStarted(error: unknown): boolean {
   const { syscall, pid } = error as { syscall?: string; pid?: number };
   return syscall === "spawnSync git" && pid === 0;
 }
 
-/** Whether a git command succeeds. One that a signal ended, as by Ctrl-C, or that hive didn't start, as where the worktree's .git was replaced, gave no answer, so that is an error and not a no. */
+/** Why `folder` can't be entered, such as that it is gone, or null when it can. */
+export function whyShut(folder: string): string | null {
+  try {
+    accessSync(folder, constants.X_OK);
+    return null;
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
+/** Whether a git command succeeds. One that a signal ended, as by Ctrl-C, or that hive didn't start, as where the worktree's .git was replaced, or that couldn't be started in a folder that can be entered, gave no answer, so that is an error and not a no. */
 export function works(folder: string, ...args: string[]): boolean {
   try {
     git(folder, ...args);
     return true;
   } catch (error) {
-    if (error instanceof HiveError || (error as { signal?: string | null }).signal) throw error;
+    if (error instanceof HiveError || (error as { signal?: string | null }).signal || (neverStarted(error) && whyShut(folder) === null)) throw error;
     return false;
   }
 }
