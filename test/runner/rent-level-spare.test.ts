@@ -55,8 +55,10 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await look();
       assert.deepEqual(cloud.launched(), [], "the run hasn't waited 10 minutes, and low has no spare by default");
       await setFigure("low", "spares", "2");
-      for (let i = 0; i < 2; i++) await look();
-      assert.deepEqual(cloud.launched(), drawn(2));
+      await look();
+      assert.deepEqual(cloud.launched(), drawn(2), "both at the first look");
+      await look();
+      assert.deepEqual(cloud.launched(), drawn(2), "and no more at the second");
       const first = await works("ubuntu@rent-10001");
       await until("rent-10001 has the run", () => first.has() !== null);
       await look();

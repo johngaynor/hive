@@ -12,7 +12,7 @@ import { dispatcherFile } from "../../src/runner/reach.ts";
 import { CLI, LIMIT, ownHome, test } from "../dispatching.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 
-const after = (minutes: string) => `A rented machine is given back after ${minutes} with no run, at the levels low, moderate and aggressive. A spare is given back that long after the last run ended.\n`;
+const after = (minutes: string) => `A rented machine is given back after ${minutes} with no run, at the levels low, moderate and aggressive. A spare stays while a run waits or a rented machine has one, and for that long after.\n`;
 const NO_DISPATCHER = "No dispatcher is running, so this counts once one runs.\n";
 const REFUSED = "hive rent idle takes a whole number of minutes from 1 to 60 with m, as in 5m.\n";
 const NO_IDLE = "~/.hive/dispatcher/rent-idle has no idle time that hive knows. Set one with hive rent idle <time>, as in hive rent idle 1m.\n";

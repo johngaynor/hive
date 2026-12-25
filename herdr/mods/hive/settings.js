@@ -1178,7 +1178,7 @@ function page(t, height, box, keyBoxes, keyName, creditBoxes, { space, say, busy
   const rented = atMostHalf("rented")
       .child(div().text_color(t.foreground).child("Idle for"))
       .child(h_flex().flex_none().flex_wrap().gap(8).items_center().children(idleChoices(idle.minutes).map((minutes) => choice(t, `settings-idle-${minutes}`, `${minutes} min`, minutes === idle.minutes, idle.busy, (cx) => giveBackAfter(minutes, cx)))))
-      .child(div().text_color(t.muted).child("A rented machine is given back after this long with no run, at the levels low, moderate and aggressive."))
+      .child(div().text_color(t.muted).child("A rented machine is given back after this long with no run, at the levels low, moderate and aggressive. A spare stays while a run waits or a rented machine has one, and for this long after."))
       .when(idle.say !== null, (el) => el.child(said(t, idle.say)));
   const column = () => v_flex().flex_1().min_w(0).h_full().pr(GAP).gap(GAP);
   return h_flex().id("settings-columns").size_full().items_start().bg(t.chrome)

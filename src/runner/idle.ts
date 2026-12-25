@@ -49,7 +49,7 @@ export function idleNow(): { idle: number; why: null } | { idle: null; why: stri
 /** When a machine is given back by that idle time, such as `after 5 minutes with no run`, with null for one that can't be told. */
 export const afterIdle = (idle: number | null) => `after ${idle === null ? "the idle time" : count(idle / MINUTE, "minute")} with no run`;
 
-const described = (idle: number) => `A rented machine is given back ${afterIdle(idle)}, at the levels low, moderate and aggressive. A spare is given back that long after the last run ended.`;
+const described = (idle: number) => `A rented machine is given back ${afterIdle(idle)}, at the levels low, moderate and aggressive. A spare stays while a run waits or a rented machine has one, and for that long after.`;
 
 /** What hive rent idle says of the idle time that holds. It throws a HiveError as readIdle does. */
 export const idleText = (): string => described(readIdle());
