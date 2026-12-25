@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
+import { USAGE } from "../../src/cli/usage.ts";
 import { PAIRED, TEST_MESSAGE } from "../../src/notify/run.ts";
 import { CLI, LIMIT, otherComputer, test, until } from "../dispatching.ts";
 import { allIn, fakeKeychain } from "../fake-claude.ts";
@@ -228,6 +229,14 @@ for (const [what, setUp, status, says, methods, inUse = false] of THREADS) {
       methods.map((method) => [method, method === "setMySettings" ? { has_topics_enabled: true, allows_users_to_create_topics: false } : {}]),
     );
     if (notifier !== null) assert.equal(await notifier.stop(), 130, "the notifier ran on until it was stopped");
+  });
+}
+
+for (const args of [["threads"], ["threads", "off"], ["threads", "on", "more"]]) {
+  test(`hive notifier ${args.join(" ")} prints the usage, and asks Telegram for nothing`, async (t) => {
+    const mac = computer(t);
+    const { status, stdout, stderr } = mac.hive("notifier", ...args);
+    assert.deepEqual([status, stdout, stderr, mac.telegram.tried()], [2, "", `${USAGE}\n`, []]);
   });
 }
 

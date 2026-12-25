@@ -45,7 +45,7 @@ export interface FakeTelegram {
   sendIn: (chat: number, thread: number, text: string | null, to?: number) => void;
   /** Has a user in a chat press the button with `data` under the message `message`, as the next update: `sender`, which is the chat's own id by default. */
   press: (chat: number, message: number, data: string, sender?: number) => void;
-  /** All that the fake was asked so far, but for getUpdates, for what failed, and for a method or a setting that it doesn't know, which it refuses as Telegram does. */
+  /** All that the fake was asked so far, but for getUpdates, and for what failed since `fail` had it so. What the fake refuses since it doesn't know it is there too: a method, with a 404, as Telegram does, and a setting, with a 400. What Telegram does with a setting that it doesn't know hasn't been checked. */
   asked: () => Asked[];
   /** The same, with each ask that failed since `fail` named its method. */
   tried: () => Asked[];
@@ -104,10 +104,10 @@ globalThis.fetch = async (url, { body, signal }) => {
       answerCallbackQuery: () => true,
       sendChatAction: () => true,
     };
+    appendFileSync(log, JSON.stringify({ token, method, body: asked }) + "\\n");
     if (results[method] === undefined) return refusal(404, "Not Found");
     const unknown = method === "setMySettings" ? Object.keys(asked).find((name) => !(name in json(settings))) : undefined;
     if (unknown !== undefined) return refusal(400, "Bad Request: there is no setting " + unknown);
-    appendFileSync(log, JSON.stringify({ token, method, body: asked }) + "\\n");
     await answers();
     const result = results[method]();
     if (method === "sendMessage") await setTimeout(Number(readFileSync(slowness, "utf8")));
