@@ -1057,7 +1057,8 @@ const DONE: [what: string, file: string | null, runs: boolean, did: object[]][] 
   ["while none runs", STARTED + MERGED, false, DID.toReversed()],
   ["when nothing is noted", null, true, []],
   ["without a line that was cut off", `${STARTED}${MERGED.slice(0, 30)}`, true, [DID[0]!]],
-  ["without lines that have something else in them", `null\n"text"\n{"time":"soon","name":"repo","text":"a"}\n{"time":"2026-01-05T13:40:00.000Z","name":"repo"}\n${MERGED}`, true, [DID[1]!]],
+  ["without lines that have something else in them", `null\n"text"\n{"time":"soon","name":"repo","text":"a"}\n{"time":"2026-01-05T13:40:00.000Z","name":"repo"}\n{"time":"2026-01-05T13:40:00.000Z","name":"repo","text":"a","tests":"yes"}\n${MERGED}`, true, [DID[1]!]],
+  ["with the mark of a line on a test run", `${STARTED}${JSON.stringify({ ...DID[0], text: "Passed on mini", tests: true })}\n`, true, [{ ...DID[0], text: "Passed on mini", tests: true }, DID[0]!]],
   ["with signs for the control characters", `${JSON.stringify({ ...DID[1], name: "LAB\u001b[31m-12", text: "Merged,\r #1\u0007.", pull: "#1\u0007" })}\n`, true, [{ ...DID[1], name: "LAB␛[31m-12", text: "Merged,␍ #1␇.", pull: "#1␇" }]],
 ];
 for (const [what, file, runs, did] of DONE) {

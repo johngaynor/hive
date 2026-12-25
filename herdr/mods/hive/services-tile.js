@@ -4,8 +4,9 @@
 // all of them did. cards.ts reads no list of what the notifier did. It starts and
 // stops nothing.
 //
-// Three pills pick whose lines the list has: All, Watch or Dispatcher. Pause keeps
-// the list as it is, whatever is read after, and Resume shows it as it stands now.
+// Four pills pick which lines the list has: All, Watch, Dispatcher, or Tests, which
+// has only the dispatcher's lines on test runs. Pause keeps the list as it is,
+// whatever is read after, and Resume shows it as it stands now.
 // The icons go on meanwhile. Both last while Herdr runs, also when the tile is made
 // anew.
 //
@@ -21,8 +22,9 @@ import { small, statusIcon } from "./switch.js";
 import { frame } from "./tile.js";
 import { NO_REPO } from "./watching.js";
 
-/** The pills, each with the icon of the lines that it keeps, or null for all. */
-const PILLS = { All: null, Watch: WATCH.icon, Dispatcher: DISPATCHER.icon };
+/** The pills, each with the icon of the service whose lines, and reasons why they can't be read, it keeps, or null for all. Of the lines, TESTS keeps only those that the dispatcher marked as on a test run. */
+const TESTS = "Tests";
+const PILLS = { All: null, Watch: WATCH.icon, Dispatcher: DISPATCHER.icon, [TESTS]: DISPATCHER.icon };
 /** How many lines the list has at most. */
 const MOST = 200;
 
@@ -80,7 +82,7 @@ function unreadOf({ repo, noRepo, watches, problem, away, watch, didUnread, disp
 /** The tile, with the `services` as ServicesSwitch's `marked` gives them, and what the pill `shows` keeps of the list. While `looking`, nothing has been read yet, so there is nothing to pause either. */
 function tile(t, services, { did, unread }, shows, paused, looking, clicks = {}) {
   const keeps = ({ icon }) => PILLS[shows] === null || PILLS[shows] === icon;
-  const lines = did.filter(keeps).slice(0, MOST);
+  const lines = did.filter((line) => keeps(line) && (shows !== TESTS || line.tests === true)).slice(0, MOST);
   const whys = unread.filter(keeps);
   return frame(t, "services-tile").gap(7)
     .child(h_flex().flex_none().gap(10).items_center()
@@ -143,6 +145,7 @@ const SAMPLES = [
   [{ watch: null, problem: "this space is on another computer", away: true, dispatcher: { problem: "node ended with 1" } }, "All", false],
   [{ repo: null, watch: null, noRepo: NO_REPO, dispatcher: { running: null, did: DISPATCHED } }, "All", false],
   [{ repo: null, watch: null, watches: [], did: [], didUnread: [{ name: "web", why: WHY }], dispatcher: { running: null, did: DISPATCHED } }, "Dispatcher", false],
+  [{ watch: { running: RUNS, did: done(2, "", "The watch started") }, dispatcher: { running: RUNS, did: [...done(2, "LAB-137", "Passed on rent-14").map((line) => ({ ...line, tests: true })), ...done(1, "rent-14", "Takes runs")] } }, "Tests", false],
 ];
 
 export function samples(t) {

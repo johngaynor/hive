@@ -326,6 +326,8 @@ export interface Did {
   text: string;
   /** The pull request that `text` names, such as #12, which the tab draws brighter. */
   pull?: string | undefined;
+  /** It is on a test run, as only the dispatcher's lines can be, and not on a machine or the dispatcher itself. The Services tile's pill Tests lists only these. */
+  tests?: true;
 }
 
 /** Where the watches of a repo note what they did, in the folder that its worktrees share. */
@@ -381,7 +383,7 @@ function didInOrThrow(file: string): Did[] {
 }
 
 function isDid(line: Partial<Did> | null): boolean {
-  return typeof line?.time === "string" && !Number.isNaN(Date.parse(line.time)) && typeof line.name === "string" && typeof line.text === "string" && (line.pull === undefined || typeof line.pull === "string");
+  return typeof line?.time === "string" && !Number.isNaN(Date.parse(line.time)) && typeof line.name === "string" && typeof line.text === "string" && (line.pull === undefined || typeof line.pull === "string") && (line.tests === undefined || line.tests === true);
 }
 
 /** Adds a line to a file that has one JSON object on each, and makes its folder when there is none. */

@@ -308,13 +308,20 @@ export function rowsIn(home: string): string[][] {
 }
 
 /** What the dispatcher of that home folder did, as Herdr's Services tile is told of it, in the order it did it. A card that cardAt makes is called a-card there. */
-export function didIn(home: string): string[] {
+export const didIn = (home: string) => linesDid(home).map(asSaid);
+
+/** Those lines that are marked as on a test run, which are all that the tile's pill Tests lists. */
+export const markedIn = (home: string) => linesDid(home).filter(({ tests }) => tests === true).map(asSaid);
+
+const asSaid = ({ name, text }: Did) => `${name}: ${text}`;
+
+function linesDid(home: string): Did[] {
   const file = path.join(home, ".hive/dispatcher/did.jsonl");
   if (!existsSync(file)) return [];
-  return readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Did).map(({ name, text }) => `${name}: ${text}`);
+  return readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Did);
 }
 
-/** Those lines that are about the card, the checkout or the machine called `name`. */
+/** The lines of didIn that are about the card, the checkout or the machine called `name`. */
 export const didFor = (home: string, name: string) => didIn(home).filter((line) => line.startsWith(`${name}: `));
 
 export const statuses = (home: string) => rowsIn(home).map(([, status]) => status);
