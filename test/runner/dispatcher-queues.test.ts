@@ -622,7 +622,7 @@ const SPARES = `kill() {
     if ! grep -qxF -e "$one" "$HOME/keeper"; then to+=("$one"); elif [ "$1" = -KILL ]; then : > "$HOME/killed"; fi
   done
   last=$(tail -n 1 "$HOME/kept" 2> /dev/null)
-  builtin kill "\${to[@]}" || return
+  builtin kill "\${to[@]}" || return 1
   if [ "$1" = -KILL ] && [ -n "$last" ] && [[ " \${to[*]} " = *" $last "* ]]; then
     for tries in {1..200}; do
       [ "$(tail -n 1 "$HOME/kept")" = "$last" ] || break
