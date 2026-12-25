@@ -10,7 +10,7 @@ import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import path from "node:path";
-import { readSecret } from "../agent/secrets.ts";
+import { hasKeychain, isSecretName, readSecret } from "../agent/secrets.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { expanded } from "../factory/expand.ts";
 import { readFactory } from "../factory/factory.ts";
@@ -69,7 +69,7 @@ export async function mcpServe(hash: string): Promise<number> {
   const { command, args = [], env } = entry;
   const its = `the MCP server ${asWord(entry.name)}`;
   if (command === undefined) throw new HiveError(asLine(`The MCP server ${asWord(entry.name)} has a url, so there is no program to start. hive mcp headers prints its headers.`));
-  const own = await withSecrets(entry, env);
+  const own = await withSecrets(hash, entry, env);
 
   // Claude Code stops a server by a signal to the process that it started, which is only this one, so the program would be left. From here to the start of the program nothing is waited for, so none comes in between.
   let program: ChildProcess | undefined;
@@ -94,7 +94,7 @@ export async function mcpServe(hash: string): Promise<number> {
 export async function mcpHeaders(hash: string): Promise<string> {
   const entry = approved(hash);
   if (entry.url === undefined) throw new HiveError(asLine(`The MCP server ${asWord(entry.name)} has a command, so it has no headers. hive mcp serve starts it.`));
-  return inAscii(JSON.stringify(await withSecrets(entry, entry.headers)));
+  return inAscii(JSON.stringify(await withSecrets(hash, entry, entry.headers)));
 }
 
 /** The entry with that hash that the user has approved. It throws a HiveError when there is none. */
@@ -104,17 +104,35 @@ function approved(hash: string): McpEntry {
   return entry;
 }
 
-/** `texts`, which are the `env` or the `headers` of an approved entry, with the value of each secret filled in. It throws a HiveError that names each secret that isn't there. */
-async function withSecrets({ name, secrets }: McpEntry, texts: Record<string, string> = {}): Promise<Record<string, string>> {
+/** `texts`, which are the `env` or the `headers` of the approved entry with that hash, with the value of each secret filled in. It throws a HiveError that names each secret that isn't there, and one when the entry is no longer approved once the secrets are read. */
+async function withSecrets(hash: string, { name, secrets }: McpEntry, texts: Record<string, string> = {}): Promise<Record<string, string>> {
   const values = new Map<string, string>();
   const missing: string[] = [];
   for (const secret of secrets) {
-    const value = await readSecret(secret); // One after the other, since macOS can ask the user about each.
-    if (value === null) missing.push(secret);
+    const value = await valueOf(secret); // One after the other, since macOS can ask the user about each.
+    if (value === null) missing.push(`${asLine(`The MCP server ${asWord(name)} needs the secret ${asWord(secret)}, which isn't there.`)} ${await howToKeep(secret)}`);
     else values.set(secret, value);
   }
-  if (missing.length > 0) throw new HiveError(missing.map((secret) => asLine(`The MCP server ${asWord(name)} needs the secret ${asWord(secret)}, which isn't there. Keep it with hive secret set ${asWord(secret)}.`)).join("\n"));
+  approved(hash); // Again, since the user can have taken the approval back while the keychain was asked.
+  if (missing.length > 0) throw new HiveError(missing.join("\n"));
   return Object.fromEntries(Object.entries(texts).map(([key, text]) => [key, filled(text, values)]));
+}
+
+/** The value of a secret that a factory names, or null when it isn't there. */
+async function valueOf(secret: string): Promise<string | null> {
+  try {
+    return await readSecret(secret);
+  } catch (error) {
+    throw error instanceof HiveError ? new HiveError(asLine(error.message)) : error; // It has the name as the factory writes it.
+  }
+}
+
+/** What the user can do about a secret that isn't there. */
+async function howToKeep(secret: string): Promise<string> {
+  if (!isSecretName(secret)) return "hive secret set takes no such name, so give the secret another one in the factory.";
+  // A name that is shown by the codes of its characters would be another name in a command that the user copies.
+  const command = `hive secret set ${asLine(secret) === secret ? asWord(secret) : "and the name as the factory writes it"}`;
+  return (await hasKeychain(secret)) ? `Keep it with ${command}.` : `There is no macOS keychain here to keep it in, and ${command} says where else it can be.`;
 }
 
 /** Makes an empty folder for the program of a server to start in, which `its` names. */

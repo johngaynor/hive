@@ -28,7 +28,7 @@ function places(t: TestContext, does: string) {
   setEnv(t, "HOME", home);
   setEnv(t, "TMPDIR", tmp);
   setEnv(t, "PATH", `${bin}${path.delimiter}${process.env.PATH}`);
-  return { folder, home, work, tmp };
+  return { folder, home, work, tmp, bin };
 }
 
 /** Makes a program in `folder` that is the JavaScript `does`. */
@@ -140,11 +140,14 @@ const COMMANDS: [command: string, server: (texts: Record<string, string>) => Mcp
   ["headers", (headers) => ({ url: "https://mcp.example.com/mcp", headers })],
 ];
 const notApproved = (hash: string) => `No MCP server with the hash ${hash} is approved. hive mcp allow <factory> <server> approves one as the factory has it now.\n`;
-const needs = (secret: string) => `The MCP server docs needs the secret ${secret}, which isn't there. Keep it with hive secret set ${secret}.\n`;
+const needs = (secret: string, how = `Keep it with hive secret set ${secret}.`) => `The MCP server docs needs the secret ${secret}, which isn't there. ${how}\n`;
 const USES_ONE = { TOKEN: "{{ONE}}" };
+const approved = (entry: McpEntry) => (allow(entry), hashOf(entry));
+/** What `security` does when the keychain is locked. */
+const LOCKED = 'console.error("security: User interaction is not allowed."); process.exit(36);';
 
-/** Each row is a server that neither command takes: why, its env or its headers, what is done with its entry, whose approval is `file`, before hive is given the hash that this gives back, what hive says, and what the keychain does before it does what it is asked. The secret ONE is there, and no other. */
-const REFUSED: [why: string, texts: Record<string, string>, before: (entry: McpEntry, file: string) => string, says: (given: string, file: string) => string, spoil?: string][] = [
+/** Each row is a server that neither command takes: why, its env or its headers, what is done with its entry, whose approval is `file`, before hive is given the hash that this gives back, and what hive says. The secret ONE is there, in its variable. The last is what a keychain that has TWO does before it does what it is asked, or null for a computer with no keychain. Without it, there is a keychain that has no secret. */
+const REFUSED: [why: string, texts: Record<string, string>, before: (entry: McpEntry, file: string) => string, says: (given: string, file: string) => string, keychain?: string | null][] = [
   ["a hash that was never approved", USES_ONE, hashOf, notApproved],
   ["a hash whose approval was taken back", USES_ONE, (entry) => (allow(entry), forget(hashOf(entry)), hashOf(entry)), notApproved],
   ["a path to an approval in place of a hash", USES_ONE, (entry) => (allow(entry), `../mcp-allowed/${hashOf(entry)}`), notApproved],
@@ -158,22 +161,22 @@ const REFUSED: [why: string, texts: Record<string, string>, before: (entry: McpE
     },
     (_, file) => `${file} isn't what was approved, since its text doesn't have the hash that it is named by. Approve the server again with hive mcp allow <factory> <server>.\n`,
   ],
-  ["a server with a secret that isn't there beside one that is", { TOKEN: "{{ONE}} {{TWO}}" }, (entry) => (allow(entry), hashOf(entry)), () => needs("TWO")],
-  ["a server with two secrets that aren't there", { TOKEN: "{{TWO}}", KEY: "{{a key}}" }, (entry) => (allow(entry), hashOf(entry)), () => `${needs("TWO")}${needs("'a key'")}`],
-  [
-    "a server with a secret in a keychain that is locked",
-    { TOKEN: "{{ONE}} {{TWO}}" },
-    (entry) => (allow(entry), hashOf(entry)),
-    () => "hive can't read the secret TWO: security: User interaction is not allowed.\n",
-    'console.error("security: User interaction is not allowed."); process.exit(36);',
-  ],
+  ["a hash whose approval is taken back while the keychain is asked", { TOKEN: "{{ONE}} {{TWO}}" }, approved, notApproved, 'fs.rmSync(process.env.HOME + "/.hive/mcp-allowed", { recursive: true });'],
+  ["a server with a secret that isn't there beside one that is", { TOKEN: "{{ONE}} {{TWO}}" }, approved, () => needs("TWO")],
+  ["a server with two secrets that aren't there", { TOKEN: "{{TWO}}", KEY: "{{a key}}" }, approved, () => `${needs("TWO")}${needs("'a key'")}`],
+  ["a server with a secret that isn't there, on a computer with no keychain", { TOKEN: "{{TWO}}" }, approved, () => needs("TWO", "There is no macOS keychain here to keep it in, and hive secret set TWO says where else it can be."), null],
+  ["a server with a secret that isn't there and has a letter that isn't in ASCII in its name", { TOKEN: "{{clé}}" }, approved, () => needs("'cl\\u00e9'", "Keep it with hive secret set and the name as the factory writes it.")],
+  ["a server with a secret that isn't there and has a name that hive secret set doesn't take", { TOKEN: "{{A=B}}" }, approved, () => needs("A=B", "hive secret set takes no such name, so give the secret another one in the factory.")],
+  ["a server with a secret in a keychain that is locked", { TOKEN: "{{ONE}} {{TWO}}" }, approved, () => "hive can't read the secret TWO: security: User interaction is not allowed.\n", LOCKED],
+  ["a server with a secret in a keychain that is locked and a line break in its name", { TOKEN: "{{A\nB\u202e}}" }, approved, () => "hive can't read the secret A␊B\\u202e: security: User interaction is not allowed.\n", LOCKED],
 ];
-for (const [why, texts, before, says, spoil] of REFUSED) {
+for (const [why, texts, before, says, keychain] of REFUSED) {
   for (const [command, server] of COMMANDS) {
     test(`hive mcp ${command} refuses ${why}, starts nothing and prints no value`, (t) => {
-      if (spoil !== undefined) holding(t, [], spoil);
+      if (typeof keychain === "string") holding(t, [["hive-secret/TWO", ME, TWO]], keychain);
       const started = path.join(tempFolder(t), "started");
-      const { home, work, tmp } = places(t, `require("node:fs").writeFileSync(${JSON.stringify(started)}, "");`);
+      const { home, work, tmp, bin } = places(t, `require("node:fs").writeFileSync(${JSON.stringify(started)}, "");`);
+      if (keychain === null) setEnv(t, "PATH", bin);
       setEnv(t, "HIVE_SECRET_ONE", ONE);
       const entry = entryOf("docs", server(texts));
       const file = path.join(home, ".hive/mcp-allowed", `${hashOf(entry)}.json`);

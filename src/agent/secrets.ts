@@ -17,10 +17,13 @@ export const secretItem = (name: string) => `hive-secret/${name}`;
 /** The variable that goes before that item. */
 export const secretVariable = (name: string) => `${SECRET_PREFIX}${name}`;
 
-/** Throws a HiveError when `name` can't be that of a secret. `secretName` in schemas/ofs-0.2.0/common.schema.json takes any text that isn't blank. hive also refuses a `=`, which no variable's name can have, and a line break, which would end the command that adds the item. */
+/** Whether `name` can be that of a secret that hive keeps. `secretName` in schemas/ofs-0.2.0/common.schema.json takes any text that isn't blank. hive also refuses a `=`, which no variable's name can have, and a line break, which would end the command that adds the item. */
+export const isSecretName = (name: string) => /\S/.test(name) && !/[=\r\n]/.test(name);
+
+/** Throws a HiveError when `name` can't be that of a secret. */
 export function checkSecretName(name: string): void {
   // What was given isn't passed on, since it may be the value.
-  if (!/\S/.test(name) || /[=\r\n]/.test(name)) throw new HiveError("That can't be the name of a secret: a name has at least one character that isn't a space, and no = or line break.");
+  if (!isSecretName(name)) throw new HiveError("That can't be the name of a secret: a name has at least one character that isn't a space, and no = or line break.");
 }
 
 /** What the variable of the secret `name` has, or "" when it isn't set or blank. */
