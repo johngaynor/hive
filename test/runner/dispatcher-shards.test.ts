@@ -191,8 +191,8 @@ const CANT_READ = "The tests run as one, since hive can't read how long these te
 /** A test/times.txt that gives card and runner a quarter of all the seconds. */
 const LIST = "5.0 test/card/b.test.ts\n20.0 test/runner/a.test.ts\n75.0 test/watch/c.test.ts\n";
 
-/** Each row is the history that hive has before a run of the areas runner and card, or of all the tests, while 2 machines are idle: how many seconds a run of those areas that passed as one took, or what is there in place of that: 150 in a run that left an area out, no history, or a folder at its path. Then how hive test is given the areas, with none for all the tests, the TEST_SHARD of each run that it goes as, and what it says of that. Then how many seconds a run of all the tests took that is in the history too, and the text of test/times.txt in the checkout, when there is either. */
-const PARTIAL: [what: string, before: number | "150 with an area left out" | "nothing" | "a folder", areas: string[], shards: string[], says: string[], given?: { all?: number; times?: string }][] = [
+/** Each row is the history that hive has before a run of the areas runner and card, or of all the tests, while 2 machines are idle: how many seconds a run of those areas that passed as one took, or what is there in place of that: 150 in a run that left an area out, no history, or a folder at its path. Then how hive test is given the areas, with none for all the tests, the TEST_SHARD of each run that it goes as, and what it says of that. Then how many seconds a run of all the tests took that is in the history too, and the text of test/times.txt in the checkout, or a folder there, when there is either. */
+const PARTIAL: [what: string, before: number | "150 with an area left out" | "nothing" | "a folder", areas: string[], shards: string[], says: string[], given?: { all?: number; times?: string | { folder: true } }][] = [
   ["areas that took 149 seconds", 149, ["runner", "card"], ["none"], []],
   ["areas that took 150 seconds", 150, ["runner", "card"], ["1/2", "2/2"], [IN_2]],
   ["areas that took 150 seconds when they were given in another order", 150, ["card/", "runner"], ["1/2", "2/2"], [IN_2]],
@@ -206,6 +206,7 @@ const PARTIAL: [what: string, before: number | "150 with an area left out" | "no
   ["a new area with one listed file that is estimated at 300 seconds", "nothing", ["runner"], ["none"], [], { all: 1500, times: LIST }],
   ["areas that took 150 seconds and would be estimated at 149", 150, ["runner", "card"], ["1/2", "2/2"], [IN_2], { all: 596, times: LIST }],
   ["new areas with no list", "nothing", ["runner", "card"], ["none"], [NONE_COUNTED], { all: 600 }],
+  ["new areas with a folder in place of the list", "nothing", ["runner", "card"], ["none"], [NONE_COUNTED], { all: 600, times: { folder: true } }],
   ["new areas with a list that has a bad line", "nothing", ["runner", "card"], ["none"], [NONE_COUNTED], { all: 600, times: `${LIST}165,4 test/a.test.ts\n` }],
   ["new areas with a list that has no file of one of them", "nothing", ["runner", "card"], ["none"], [NONE_COUNTED], { all: 1200, times: LIST.replace(/^.* test\/card\/.*\n/, "") }],
   ["new areas with a list that gives every file 0 seconds", "nothing", ["runner", "card"], ["none"], [NONE_COUNTED], { all: 600, times: LIST.replace(/^\S+/gm, "0.0") }],
@@ -221,8 +222,10 @@ for (const [what, before, areas, shards, says, { all, times } = {}] of PARTIAL) 
     if (all !== undefined) countedBefore(all, [], [], undefined, { adds: true });
     const { checkout } = repoWithFile(t, 2);
     if (times !== undefined) {
-      mkdirSync(path.join(checkout, "test"));
-      writeFileSync(path.join(checkout, "test/times.txt"), times);
+      const list = path.join(checkout, "test/times.txt");
+      mkdirSync(path.dirname(list));
+      if (typeof times === "string") writeFileSync(list, times);
+      else mkdirSync(list);
     }
     const earlier = before === "a folder" ? 0 : uses().length;
     await until("both machines are idle", bothIdle);
