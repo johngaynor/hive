@@ -1,8 +1,8 @@
 // Starts hive: none
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Card } from "../../herdr/mods/hive/cards.ts";
-import type { Account } from "../../herdr/mods/hive/limits.ts";
+import type { Account } from "../../src/agent/limits.ts";
+import type { Card } from "../../src/card/overview.ts";
 import { accountsOf, briefOf, cardsOfRepos, isBrief, testsOf, usageLine } from "../../src/notify/brief.ts";
 import { HiveError } from "../../src/error.ts";
 import { noteInUse } from "../../src/runner/in-use.ts";
