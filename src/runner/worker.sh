@@ -585,6 +585,16 @@ keep() {
   printf '%s\n' "$1" > "$book/$2.new" && mv "$book/$2.new" "$book/$2"
 }
 
+# A text for sh that runs the command it is given without the secrets for agents,
+# which are the variables whose names start with HIVE_SECRET_, also those that the
+# login shell's profile set. The rest of a name can be any text, so awk lists them
+# with a = after each, which no name has, and env takes each out. The = comes to awk
+# by -F, since the awk of a Mac, by its source, refuses a value after -v that starts with
+# one. When awk can't list them, the command doesn't run. The text is all in one line and
+# has no \ or ', so that every login shell passes it on as it is. It is here and not in
+# keyless, so that a worker from before an update has it too.
+secretless='names=$(awk -F= "BEGIN { ORS = FS; for (name in ENVIRON) if (name ~ /^HIVE_SECRET_/) print name }") || exit; IFS==; set -f; for name in $names; do set -- -u "$name" "$@"; done; exec env "$@"'
+
 # times says how much processor time this shell has taken, and then, in a line of
 # its own, how much all that it has waited for has.
 # The areas are in the text of the command, since shells such as fish have no $@.
@@ -595,6 +605,7 @@ keep() {
 # variable that it sets.
 # env takes out hive's keys, which the shell's profile may have set. The worker
 # says which in keyless, but for one from before an update. unset isn't in fish.
+# secretless then takes out the secrets for agents.
 just_test() {
   export HIVE_TESTS_REPORT=$report "$mark=1"
   # Nor does it give the tests what reaches GitHub, which a profile may set again.
@@ -608,7 +619,7 @@ just_test() {
     [[ $without =~ $names ]] || return 255
     part="$part TEST_WITHOUT='$without'"
   fi
-  local command="exec env ${keyless-} -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK $part just test $areas"
+  local command="exec env ${keyless-} -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK $part sh -c '$secretless' sh just test $areas"
   if [ -n "$tester" ]; then
     login "cd '$own/repo' && export HIVE_TESTS_REPORT='$report' && $command" 3<&- 4<&-
   elif [ "$sandboxing" = own ]; then
@@ -666,11 +677,11 @@ choose_tester() {
 # Says what the tests run with here, in the last line that this prints, since the
 # shell's profile may print too: the first line of what each of these says of its
 # version, or that it isn't there. They run in the login shell that the tests run
-# in, without hive's keys either. The text for sh is all in one line and has no \
-# or ', so that every login shell passes it on as it is.
+# in, without hive's keys or a secret for agents either. The text for sh is as
+# secretless is, for every login shell.
 say_tools() {
   local each='one() { said=$("$@" 2> /dev/null) || said="no $1"; echo "$said" | head -n 1; }; echo "$(one uname -sr), $(one node --version), $(one just --version), $(one git --version)"'
-  login "exec env ${keyless-} -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK sh -c '$each'" 3<&-
+  login "exec env ${keyless-} -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK sh -c '$secretless' sh sh -c '$each'" 3<&-
 }
 
 choose_tester

@@ -1,4 +1,5 @@
 0.1 test/agent/chat-prompt.test.ts
+1.1 test/agent/secrets.test.ts
 1.0 test/agent/subagents.test.ts
 30.8 test/bench/add.test.ts
 27.9 test/bench/bench-ended.test.ts
