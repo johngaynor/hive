@@ -620,7 +620,7 @@ After a restart of the computer, the chats that were open come back by themselve
 
 - **Each is in its place in the row,** on the account that it ran on, with the conversation that it started with. That is so too when you had gone to another conversation in it, with `/clear`, `/resume` or `/branch`.
 - **Herdr does it, from herdr-core 0.1.23 on.** `hc -V` says which one you have. A chat that started on an older one, or before hive had this, doesn't come back.
-- **One that you ended doesn't come back.** Nor does one with no message yet, one whose folder, or its account's folder, is gone, or one whose conversation Claude Code has cleared away, which it does after 30 days unless you set another time.
+- **One that you ended doesn't come back.** Nor does one with no message yet, one whose folder, or its account's folder, is gone or can't be read by then, as on a disk that isn't connected yet, or one whose conversation Claude Code has cleared away, which it does after 30 days unless you set another time.
 - **One that Herdr brings back as a bare shell is ended.** The panel looks for these every 5 seconds, in every space, but not while Herdr's window can't be seen. It ends one when nothing runs in the shell at two looks in a row.
 - **To get an old chat back by hand,** type `/resume` in a new one. It finds the old one only when the new chat runs on the same account. It lists only the conversations of its own folder until you press Ctrl+A, which you can need for a chat from Change…, Fix in chat or a run of the tests, since those can start in another folder.
 

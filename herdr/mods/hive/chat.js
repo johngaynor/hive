@@ -131,9 +131,11 @@ let looking = false;
  * Ends each chat that came back as a bare shell, in every space on this computer.
  * It goes by what tabs.js goes by for a tab: the process that the terminal has in
  * front is a shell at its prompt, with nothing under it. The shell that hive
- * starts a chat with is never one, since it was given a command. A shell is ended
- * once a look finds it idle SHELL_MS or more after the first that did, with none
- * between that didn't, and only when it still is in front by then.
+ * starts a chat with is never one, since it was given a command. Nor is one that
+ * Claude Code runs in a chat, as from the editor of your message, since idle.ts
+ * sees the chat above it. A shell is ended once a look finds it idle SHELL_MS or
+ * more after the first that did, with none between that didn't, and only when it
+ * still is in front by then.
  */
 export async function endShells() {
   if (looking) return;

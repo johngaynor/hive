@@ -744,10 +744,11 @@ test("in hive-v3, the block at the left of the head row reads the cards of the s
 });
 
 const API = { id: "s1", name: "api", folder: "/code/api", active: true, tabs: [] };
-/** Each row is the spaces that Herdr has, and how each read of the cards ends. */
-const SHELL_LOOKS: [what: string, spaces: object[], cards: object][] = [
+/** Each row is the spaces that Herdr has, and how each read of the cards ends, or null when it never does. */
+const SHELL_LOOKS: [what: string, spaces: object[], cards: object | null][] = [
   ["when the cards of the space you are in were read", [API], { code: 0, stdout: JSON.stringify({ repo: "/code/api", cards: [] }), stderr: "" }],
   ["when the cards can't be read", [API], { code: 1, stdout: "", stderr: "Error: it broke\n" }],
+  ["while the cards are still being read", [API], null],
   ["with no space open", [], { code: 0, stdout: JSON.stringify({ repo: null, cards: [] }), stderr: "" }],
 ];
 for (const [what, spaces, cards] of SHELL_LOOKS) {
@@ -755,17 +756,19 @@ for (const [what, spaces, cards] of SHELL_LOOKS) {
     start({ spaces, terminals: [{ address: "t1", state: "live", labels: { "hive.chat": "/code/web" }, title: "zsh", created_ms: 1, foreground: { pid: 7 } }] });
     world.props = byId(world.layout, "hive-reader").content.props;
     const Hive = (await import("../../herdr/mods/hive/main.js")).default;
-    const ends: Record<string, object> = {
+    const ends: Record<string, object | null> = {
       "cards.ts": cards,
       "limits.ts": { code: 0, stdout: JSON.stringify({ accounts: [] }), stderr: "" },
       "rented-totals.ts": { code: 0, stdout: "null", stderr: "" },
       "idle.ts": { code: 0, stdout: JSON.stringify({ idle: [], gone: [] }), stderr: "" },
     };
-    /** Has all that was asked for end, also what is only asked for then. */
+    /** Has all that was asked for end, also what is only asked for then, but for a read that never does. */
     const endAll = async () => {
       while (world.reads.length > 0) {
         const [, [file]] = world.asked.at(-world.reads.length);
-        world.reads.shift()(ends[path.basename(file)]);
+        const end = world.reads.shift();
+        const how = ends[path.basename(file)];
+        if (how !== null) end(how);
         await new Promise(setImmediate);
       }
     };

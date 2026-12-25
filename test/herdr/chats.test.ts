@@ -8,6 +8,8 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { ENDED, LABEL, besideOf, chatsOf, claudeWith, nameOf } from "../../herdr/mods/hive/chats.js";
+import { idleOf } from "../../herdr/mods/hive/idle.ts";
+import { until } from "../fake-claude.ts";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "../fake-herdr.ts";
 import "../leftovers.ts";
 
@@ -210,18 +212,33 @@ for (const [what, account] of COMES_BACK) {
   });
 }
 
-/** Each row is what is gone by the time that a chat is brought back. */
-const GONE: [what: string, of: (chat: { panel: string; folder: string; accountFolder: string | null }) => string][] = [
-  ["its folder", ({ folder }) => folder],
-  ["the folder of its account", ({ accountFolder }) => accountFolder!],
-  ["the panel's script that brings it back", ({ panel }) => panel],
+type Told = { panel: string; folder: string; accountFolder: string | null };
+const itsFolder = ({ folder }: Told) => folder;
+const itsAccounts = ({ accountFolder }: Told) => accountFolder!;
+const nothing = () => {};
+const aFile = (at: string) => writeFileSync(at, "");
+/** A link to itself, which nobody can read, not even the superuser, as a folder without the rights can be. */
+const aLoop = (at: string) => symlinkSync(at, at);
+/** Each row is what a chat that is brought back needs, what is in the place of that by then, and what the terminal then says, before the path of it. */
+const GONE: [what: string, of: (chat: Told) => string, inPlace: (at: string) => void, says: string][] = [
+  ["its folder is gone", itsFolder, nothing, "This chat can't go on: its folder is gone: "],
+  ["its folder is a file by now", itsFolder, aFile, "This chat can't go on: its folder is no folder any more: "],
+  ["its folder can't be read", itsFolder, aLoop, "This chat can't go on: its folder can't be read, with ELOOP: "],
+  ["the folder of its account is gone", itsAccounts, nothing, "This chat can't go on: the folder of its account is gone: "],
+  ["the folder of its account is a file by now", itsAccounts, aFile, "This chat can't go on: the folder of its account is no folder any more: "],
+  ["the folder of its account can't be read", itsAccounts, aLoop, "This chat can't go on: the folder of its account can't be read, with ELOOP: "],
+  ["the panel's script that brings it back is gone", ({ panel }) => panel, nothing, "Cannot find module '"],
 ];
-for (const [what, of] of GONE) {
-  test(`a chat that is brought back when ${what} is gone starts no Claude Code, and ends as one that you ended`, async (t) => {
+for (const [what, of, inPlace, says] of GONE) {
+  test(`a chat that is brought back when ${what} starts no Claude Code, says why, and ends as one that you ended`, async (t) => {
     const chat = await toldChat(t, "second");
-    renameSync(of(chat), path.join(chat.home, "gone")); // Which moves the link to the panel, and not the panel.
+    const at = of(chat);
+    renameSync(at, path.join(chat.home, "gone")); // Which moves the link to the panel, and not the panel.
+    inPlace(at);
     const { got, output, ended } = await chat.again("the second token");
     assert.deepEqual([got, ended], [null, 0]);
+    assert.ok(output.includes(`${says}${at}`), JSON.stringify(output));
+    assert.doesNotMatch(output, says.startsWith("This") ? /^ +at /m : /This chat/, "no stack trace for what hive tells itself");
     assert.ok(output.includes(ENDED));
   });
 }
@@ -245,6 +262,22 @@ for (const [what, claude, ended] of ENDS) {
     assert.equal(chat.output.includes(ENDED), ended === 0, "only one that ends for good is said to have ended");
   });
 }
+
+test("a shell at its prompt that Claude Code runs in a chat, as from the editor of your message, isn't taken for one that came back in the chat's place", async (t) => {
+  const home = homeOf(t);
+  writeFileSync(path.join(home, "bin/claude"), "#!/bin/sh\n/bin/sh\n", { mode: 0o755 });
+  const [command, ...args] = claudeWith(path.join(home, "chat.md"), "", "", null, sessionIn(home));
+  const chat = spawn(command!, args, { cwd: home, env: { HOME: home, PATH: path.join(home, "bin"), SHELL: "/bin/sh" }, stdio: ["pipe", "ignore", "ignore"], detached: true });
+  t.after(() => chat.stdin.destroy()); // At which the shell ends, and the chat with it.
+  const noted = path.join(home, "shell");
+  chat.stdin.write('echo $$ > "$HOME/shell"\n');
+  await until("the shell is at its prompt", () => existsSync(noted) && readFileSync(noted, "utf8").endsWith("\n"));
+  const pid = Number(readFileSync(noted, "utf8"));
+  const { idle } = idleOf([pid], []);
+  chat.stdin.end();
+  assert.deepEqual(await once(chat, "close"), [0, null]);
+  assert.deepEqual(idle, []);
+});
 
 /** What a file in ~/.hive is when it can't be read. */
 const A_FOLDER = { isFolder: true };

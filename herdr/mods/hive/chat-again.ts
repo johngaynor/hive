@@ -4,11 +4,13 @@
 // by a restart of the computer. It is given the id of the session, the chat's
 // folder, and that of its account, if it runs on one.
 //
-// It prints nothing when one of those folders is gone, and the chat then ends.
+// When one of those folders isn't there or can't be read, it prints none, and says
+// why in the terminal. The chat then ends.
 
 import { execFileSync } from "node:child_process";
 import { statSync } from "node:fs";
 import path from "node:path";
+import { inOneLine, plain } from "../../../src/plain.ts";
 import { claudeWith } from "./chats.js";
 import { quoted } from "./starting.js";
 
@@ -28,10 +30,22 @@ function aboutFolder(): string | null {
   }
 }
 
-const isFolder = (at: string) => statSync(at, { throwIfNoEntry: false })?.isDirectory() === true;
+/** Why the chat can't go on with the folder at `at`, which `what` says what it is of, or null when it can. */
+function whyNot(what: string, at: string): string | null {
+  const says = (how: string) => `${what} ${how}: ${inOneLine(plain(at))}`;
+  try {
+    return statSync(at).isDirectory() ? null : says("is no folder any more");
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    return says(code === "ENOENT" ? "is gone" : `can't be read, with ${code}`);
+  }
+}
 
-if (isFolder(folder) && (account === undefined || isFolder(account))) {
+const why = whyNot("its folder", folder) ?? (account === undefined ? null : whyNot("the folder of its account", account));
+if (why === null) {
   const prompt = path.join(import.meta.dirname, "../../../src/agent/chat-prompt.md");
   const command = claudeWith(prompt, aboutFolder(), null, account, { id, folder, againFile, resumes: true });
   console.log(`cd ${quoted(folder)} && exec ${command.map(quoted).join(" ")}`);
+} else {
+  console.error(`This chat can't go on: ${why}`);
 }

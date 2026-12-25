@@ -174,11 +174,12 @@ export default class Hive extends View {
     }
   }
 
-  /** Reads the repo's cards and watch, and this computer's dispatcher and notifier, and tells the other parts. */
+  /** Has the chats that came back as a bare shell ended, reads the repo's cards and watch, and this computer's dispatcher and notifier, and tells the other parts. */
   look(cx) {
     const hidden = this.told !== "" && window()?.visible === false; // The first look is never put off.
-    if (this.busy || hidden) return;
-    endShells().catch(() => {}); // Whatever becomes of the read below, as the chats of every space are looked at.
+    if (hidden) return;
+    endShells().catch(() => {}); // Whatever becomes of the reads of the cards, also of one that never ends, as the chats of every space are looked at.
+    if (this.busy) return;
     this.busy = true;
     const space = activeSpace();
     const { repo = null, label = null, labels = [], allLabels = false, namesIn = {}, across = null, cards = [], routines, hiveSpace = null } = space?.id === this.space?.id ? this.read : {};
