@@ -1,6 +1,6 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import fs, { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -15,7 +15,9 @@ import { HiveError } from "../../src/error.ts";
 import { expanded } from "../../src/factory/expand.ts";
 import { readFactory } from "../../src/factory/factory.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { answered, clonedRepo, copyOfFactory, fakeClaude, newRun } from "../fake-claude.ts";
+import { answered, clonedRepo, copyOfFactory, fakeClaude, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
+import { tempFolder } from "../factory/imports-shared.ts";
+import { toldAsAllowed } from "./step-shared.ts";
 
 /** Files by their paths, each with a character for each of its bytes, so that a file needs to be no text in UTF-8. */
 type Files = Record<string, string>;
@@ -53,8 +55,16 @@ function isPluginOf(plugin: string | null, files: Files): void {
   assert.ok(plugin !== null, "it is given a folder");
   assert.equal(path.dirname(path.dirname(plugin)), realpathSync(SKILLS));
   assert.match(path.relative(realpathSync(SKILLS), plugin), /^[0-9a-f]{64}\/factory$/);
-  assert.equal(realpathSync(plugin), plugin, "there is no link in its path");
   assert.deepEqual(filesAt(plugin), { ".claude-plugin/plugin.json": '{"name":"factory"}', ...files });
+}
+
+/** Checks that a claude with these arguments is told that a read outside `inside` is refused, and where the folder of skills that it was given is, or of none when it was given none. */
+function isToldOfSkills(args: string[], inside: string): void {
+  const prompt = toldAsAllowed(args);
+  const plugin = pluginIn(args);
+  assert.deepEqual(prompt.match(/^- A read outside .*$/gm), [`- A read outside ${inside}: go by what the repo has.`]);
+  if (plugin === null) assert.doesNotMatch(prompt, /your skills/);
+  else assert.ok(prompt.includes(`\n\nThe folder of your skills is \`${plugin}\`. You may read each file in it with the Read tool, such as one beside a \`SKILL.md\`, and change none. No command can read it.`), prompt);
 }
 
 const PLAN = answered("main", { status: "done", handoff: "The plan." });
@@ -80,7 +90,7 @@ const GIVEN: [what: string, files: Files, plan: Files | null, review: Files | nu
 ];
 
 for (const [what, files, plan, review, isPlain = false] of GIVEN) {
-  test(`with ${what} in a factory, each step's session is given the skills of its worker and no others`, async (t) => {
+  test(`with ${what} in a factory, each step's session is given the skills of its worker and no others, and is told where it may read them`, async (t) => {
     const own = copyOfFactory(t);
     put(own, files);
     const folder = isPlain ? own : expanded(own);
@@ -94,9 +104,41 @@ for (const [what, files, plan, review, isPlain = false] of GIVEN) {
       if (expected === null) assert.equal(plugin, null);
       else isPluginOf(plugin, expected);
     }
+    for (const { args } of claude.calls()) isToldOfSkills(args, pluginIn(args) === null ? "this folder" : "this folder and the folder of your skills");
     assert.equal(ofForeman === ofReviewer, isDeepStrictEqual(plan, review), "two workers share a folder only when their skills are the same");
   });
 }
+
+test("the agent of a card whose space has another repo is told that it may read that and its skills", async (t) => {
+  const own = copyOfFactory(t);
+  put(own, { "skills/beside/SKILL.md": skill("beside") });
+  const folder = expanded(own);
+  const factory = readFactory(folder);
+  const { checkout } = clonedRepo(t);
+  symlinkSync(clonedRepo(t, { space: false }).checkout, path.join(ownSpaceFolder(checkout), "repos/web"));
+  const claude = fakeClaude(t, [PLAN, REVIEW]);
+  const run: Run = { ...newRun("A card", checkout), factory: folder };
+  await runStep(factory, factory.steps.plan!, run);
+  await runStep(factory, factory.steps.review!, run);
+  assert.equal(claude.calls().length, 2);
+  for (const { args } of claude.calls()) isToldOfSkills(args, "this folder, the repos named below and the folder of your skills");
+});
+
+test("a session is given the folder of its skills by a path with no link in it, also when the home folder is a link", async (t) => {
+  const home = realpathSync(tempFolder(t));
+  mkdirSync(path.join(home, "real"));
+  symlinkSync("real", path.join(home, "link"));
+  setEnv(t, "HOME", path.join(home, "link"));
+  const own = copyOfFactory(t);
+  put(own, { "skills/tidy/SKILL.md": skill("tidy") });
+  const folder = expanded(own);
+  const factory = readFactory(folder);
+  const claude = fakeClaude(t, [PLAN]);
+  await runStep(factory, factory.steps.plan!, { ...newRun("A card", claude.folder), factory: folder });
+  const plugin = pluginIn(claude.calls()[0]!.args)!;
+  assert.equal(path.dirname(path.dirname(plugin)), path.join(home, "real/.hive/skills"));
+  assert.ok(existsSync(path.join(plugin, "skills/tidy/SKILL.md")));
+});
 
 test("the folder of a worker's skills is made once, and nothing else is left beside it", async (t) => {
   const own = copyOfFactory(t);
