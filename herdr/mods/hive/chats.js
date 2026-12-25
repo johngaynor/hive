@@ -12,11 +12,6 @@ sleep 1`;
 /** What sh runs to bring a chat back, given the path of chat-again.ts, the id of the chat's session, its folder and that of its account, if any: the command that the script prints. With none, or once that has failed, the chat ends as any other does. */
 const AGAIN = `eval "$(node "$0" "$@")"
 ${END}`;
-/** The first line of what the sh of a chat's terminal runs, which isChat knows a chat by. */
-const START = `if [ -n "$OSC7577_TOKEN" ]; then (`;
-
-/** Whether `command`, the command line of a process as ps prints it, is that of a chat, as claudeWith gives it. It goes by the first line of what the sh runs, so that it doesn't matter how ps prints a line break. */
-export const isChat = (command) => command.replace(/^\S+/, "").startsWith(` -ic ${START}`);
 
 /**
  * The command of a chat that starts with what the file at `prompt` holds by
@@ -83,7 +78,7 @@ export const isChat = (command) => command.replace(/^\S+/, "").startsWith(` -ic 
  * dies of a signal for lost. The sh outlives Claude, so when a SIGHUP or SIGTERM
  * ended that, as when the computer shuts down, it has itself die of one too.
  */
-export const claudeWith = (prompt, about, first, account, { id, folder, againFile, resumes }) => ["/bin/sh", "-ic", `${START}
+export const claudeWith = (prompt, about, first, account, { id, folder, againFile, resumes }) => ["/bin/sh", "-ic", `if [ -n "$OSC7577_TOKEN" ]; then (
   PATH="$PATH:/usr/bin:/bin"
   word() { printf %s "$1" | base64 | tr -d '\\n'; }
   if command -v shasum > /dev/null; then sha() { shasum -a 256; }; else sha() { sha256sum; }; fi

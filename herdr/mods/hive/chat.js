@@ -122,34 +122,34 @@ export async function startChat(labelFolder, folder, first) {
   pick(labelFolder, chat);
 }
 
-/** The chats' terminals that had an idle shell when last looked at: the pid of the shell, and when it was first found, by the terminal's address. */
+/** The chats' terminals that had a bare shell when last looked at: the pid of the shell, and when it was first found, by the terminal's address. */
 let shells = new Map();
 /** Whether the chats' terminals are being looked at. */
 let looking = false;
 
 /**
  * Ends each chat that came back as a bare shell, in every space on this computer.
- * It goes by what tabs.js goes by for a tab: the process that the terminal has in
- * front is a shell at its prompt, with nothing under it. The shell that hive
- * starts a chat with is never one, since it was given a command. Nor is one that
- * Claude Code runs in a chat, as from the editor of your message, since idle.ts
- * sees the chat above it. A shell is ended once a look finds it idle SHELL_MS or
- * more after the first that did, with none between that didn't, and only when it
- * still is in front by then.
+ * That is one whose terminal has a shell at its prompt in front, with nothing
+ * running under it or above it there, as idle.ts tells. So a chat that goes on is
+ * never one, whichever hive started it: its own shell was given a command, and is
+ * above any that Claude Code runs, as from the editor of your message. A shell is
+ * ended once a look finds it bare SHELL_MS or more after the first that did, with
+ * none between that didn't. Right before that, it still has to be what the
+ * terminal has in front, as a program that was started in it since then would be.
  */
 export async function endShells() {
   if (looking) return;
   looking = true;
   try {
     const asked = inFront(terminals());
-    const { idle } = asked.length === 0 ? { idle: new Set() } : await probe([{ pids: asked.map(({ pid }) => pid), folders: [] }]);
+    const { bare } = asked.length === 0 ? { bare: new Set() } : await probe([{ pids: asked.map(({ pid }) => pid), folders: [] }]);
     const now = Date.now();
-    const left = inFront(terminals()); // Something may have been started in one meanwhile.
-    const found = asked.filter(({ address, pid }) => idle.has(pid) && left.some((each) => each.address === address && each.pid === pid));
+    /** Whether the terminal still has that shell in front, as Herdr has it by now. */
+    const still = (address, pid) => inFront(terminals()).some((each) => each.address === address && each.pid === pid);
     const before = shells;
-    shells = new Map(found.map(({ address, pid }) => [address, before.get(address)?.pid === pid ? before.get(address) : { pid, since: now }]));
-    for (const [address, { since }] of shells) {
-      if (now - since < SHELL_MS) continue;
+    shells = new Map(asked.filter(({ address, pid }) => bare.has(pid) && still(address, pid)).map(({ address, pid }) => [address, before.get(address)?.pid === pid ? before.get(address) : { pid, since: now }]));
+    for (const [address, { pid, since }] of shells) {
+      if (now - since < SHELL_MS || !still(address, pid)) continue; // Something may have been started in it while another was being ended.
       try {
         await run("terminal.kill", { terminal: address });
       } catch {} // It may have ended already. If not, the next look tries again.

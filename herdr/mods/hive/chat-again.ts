@@ -8,7 +8,7 @@
 // why in the terminal. The chat then ends.
 
 import { execFileSync } from "node:child_process";
-import { statSync } from "node:fs";
+import { accessSync, constants, opendirSync } from "node:fs";
 import path from "node:path";
 import { inOneLine, plain } from "../../../src/plain.ts";
 import { claudeWith } from "./chats.js";
@@ -30,21 +30,24 @@ function aboutFolder(): string | null {
   }
 }
 
-/** Why the chat can't go on with the folder at `at`, which `what` says what it is of, or null when it can. */
+/** Why the chat can't go on with the folder at `at`, which `what` says what it is of, or null when it can. A folder without the rights is still there to look at, so this lists it, and asks whether what is in it can be opened. */
 function whyNot(what: string, at: string): string | null {
   const says = (how: string) => `${what} ${how}: ${inOneLine(plain(at))}`;
   try {
-    return statSync(at).isDirectory() ? null : says("is no folder any more");
+    opendirSync(at).closeSync();
+    accessSync(at, constants.X_OK);
+    return null;
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
-    return says(code === "ENOENT" ? "is gone" : `can't be read, with ${code}`);
+    return says(code === "ENOENT" ? "is gone" : code === "ENOTDIR" ? "is no folder any more" : `can't be read, with ${code}`);
   }
 }
 
+const about = aboutFolder(); // Before the look at the folders, since it can take a while, in which one could go.
 const why = whyNot("its folder", folder) ?? (account === undefined ? null : whyNot("the folder of its account", account));
 if (why === null) {
   const prompt = path.join(import.meta.dirname, "../../../src/agent/chat-prompt.md");
-  const command = claudeWith(prompt, aboutFolder(), null, account, { id, folder, againFile, resumes: true });
+  const command = claudeWith(prompt, about, null, account, { id, folder, againFile, resumes: true });
   console.log(`cd ${quoted(folder)} && exec ${command.map(quoted).join(" ")}`);
 } else {
   console.error(`This chat can't go on: ${why}`);

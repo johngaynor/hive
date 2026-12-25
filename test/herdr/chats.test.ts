@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { ENDED, LABEL, besideOf, chatsOf, claudeWith, nameOf } from "../../herdr/mods/hive/chats.js";
-import { idleOf } from "../../herdr/mods/hive/idle.ts";
+import { idleOf, processes } from "../../herdr/mods/hive/idle.ts";
+import { quoted } from "../../src/plain.ts";
 import { until } from "../fake-claude.ts";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "../fake-herdr.ts";
 import "../leftovers.ts";
@@ -96,9 +97,9 @@ const STARTS: [what: string, env: Record<string, string>, profile: string, secur
 const sessionIn = (folder: string, again = "/no-panel/chat-again.ts") => ({ id: ID, folder, againFile: again, resumes: false });
 const ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
-/** A home for one chat, with what your shell's profile says there, the keychain's `security` if there is one, and a `claude` that notes what it gets, and the folder that it is in. */
+/** A home for one chat, by a path that a shell would change, with what your shell's profile says there, the keychain's `security` if there is one, and a `claude` that notes what it gets, and the folder that it is in. */
 function homeOf(t: TestContext, profile = "", security: string | null = null): string {
-  const home = mkdtempSync(path.join(tmpdir(), "hive-"));
+  const home = mkdtempSync(path.join(tmpdir(), `hive-Jo's "new" $HOME-`));
   t.after(() => rmSync(home, { recursive: true }));
   const bin = path.join(home, "bin");
   mkdirSync(bin);
@@ -109,7 +110,7 @@ function homeOf(t: TestContext, profile = "", security: string | null = null): s
   fake("sleep", ""); // So that no chat waits for the second that the terminal outlives Claude.
   if (security !== null) fake("security", `echo asked > "$HOME/asked"\n${security}`);
   // A login shell on macOS puts the system's folders first, and the real keychain with them.
-  writeFileSync(path.join(home, ".profile"), `PATH='${bin}'\n${profile}\n`);
+  writeFileSync(path.join(home, ".profile"), `PATH=${quoted(bin)}\n${profile}\n`);
   return home;
 }
 /** Runs the command of a chat in the home that homeOf made, until it ends. Gives the key, the HIVE_CHAT and the arguments that `claude` got, as `got`, or null when none started, all that the terminal shows, the pid of the terminal's program, and the exit code or the signal that this ended with. */
@@ -154,24 +155,31 @@ function reportIn(output: string) {
   return { whole: whole!, body: body!, pid: Number(pid), time: Number(time), argv: argv!.split(",").map((item) => Buffer.from(item, "base64").toString("utf8")), mac };
 }
 const signed = (body: string, token: string) => createHash("sha256").update(`${body}:${token}`).digest("hex");
+const PANEL = path.join(import.meta.dirname, "../../herdr/mods/hive");
 
 /**
  * A chat in the folder of the hive space acme, which has no repo, that ran in a
  * terminal of Herdr's and told it how to bring the chat back. It has a long
  * prompt, line about its space and first message, and runs on the account whose
  * folder is `account`, if any. The panel is linked into Herdr's folder, as `just
- * herdr` links it, and `node` is only where your shell's profile says.
+ * herdr` links it, and `node` is only where your shell's profile says. With
+ * `cards`, the panel has only the script that brings the chat back, beside a
+ * stand-in for cards.ts that runs that.
  *
  * `again` runs the command that Herdr was told, as Herdr does after a restart of
  * the computer: by way of your login shell, from another folder, with a new
  * token and none of the chat's environment.
  */
-async function toldChat(t: TestContext, account: string | null) {
+async function toldChat(t: TestContext, account: string | null, cards: string | null = null) {
   const home = homeOf(t, 'PATH="$PATH:/usr/bin:/bin"', HOLDS); // It has the system's folders, so the keychain there is always a stand-in.
   writeFileSync(path.join(home, "bin/node"), `#!/bin/sh\nexec '${process.execPath}' "$@"\n`, { mode: 0o755 });
   const panel = path.join(home, "herdr/mods/hive");
-  mkdirSync(path.dirname(panel), { recursive: true });
-  symlinkSync(path.join(import.meta.dirname, "../../herdr/mods/hive"), panel);
+  mkdirSync(cards === null ? path.dirname(panel) : panel, { recursive: true });
+  if (cards === null) symlinkSync(PANEL, panel);
+  else {
+    symlinkSync(path.join(PANEL, "chat-again.ts"), path.join(panel, "chat-again.ts"));
+    writeFileSync(path.join(panel, "cards.ts"), cards);
+  }
   const folder = path.join(home, ".hive/spaces/acme");
   mkdirSync(folder, { recursive: true });
   const accountFolder = account === null ? null : path.join(home, ".hive/accounts", account);
@@ -213,34 +221,62 @@ for (const [what, account] of COMES_BACK) {
   });
 }
 
+/** Each row is how cards.ts ends while a chat is brought back, when that gives no line about the chat's space, and what a stand-in for it runs to end so. */
+const UNREAD: [what: string, cards: string][] = [
+  ["fails, whatever it printed", 'console.log(JSON.stringify({ about: "It failed." }));\nprocess.exitCode = 1;\n'],
+  ["prints what isn't JSON", 'console.log("{");\n'],
+  ["says that the folder is no space's", "console.log(JSON.stringify({ about: null }));\n"],
+  ["never ends", "setInterval(() => {}, 1000);\n"],
+];
+for (const [what, cards] of UNREAD) {
+  test(`a chat that is brought back when cards.ts ${what} goes on all the same, and is told nothing of its space`, { timeout: 120_000 }, async (t) => {
+    const chat = await toldChat(t, null, cards);
+    const { got } = await chat.again("the second token");
+    assert.deepEqual(got, ["lin_api_keychain", "1", "--permission-mode=auto", `--resume=${ID}`, `--append-system-prompt=${OWN}`]);
+  });
+}
+
+test("a chat whose folder goes right after hive looked at it starts no Claude Code in another folder", async (t) => {
+  const { home, panel, folder } = await toldChat(t, null);
+  const { stdout } = spawnSync(process.execPath, [path.join(panel, "chat-again.ts"), ID, folder], { encoding: "utf8", env: { HOME: home, PATH: "/usr/bin:/bin" } });
+  assert.match(stdout, /exec claude /);
+  rmSync(folder, { recursive: true });
+  assert.equal((await runChat(home, ["/bin/sh", "-c", stdout])).got, null);
+});
+
 type Told = { panel: string; folder: string; accountFolder: string | null };
 const itsFolder = ({ folder }: Told) => folder;
 const itsAccounts = ({ accountFolder }: Told) => accountFolder!;
 const nothing = () => {};
 const aFile = (at: string) => writeFileSync(at, "");
-/** A link to itself, which nobody can read, not even the superuser, as a folder without the rights can be. */
-const aLoop = (at: string) => symlinkSync(at, at);
+const aFolder = (mode: number) => (at: string) => mkdirSync(at, { mode });
 /** Each row is what a chat that is brought back needs, what is in the place of that by then, and what the terminal then says, before the path of it. */
 const GONE: [what: string, of: (chat: Told) => string, inPlace: (at: string) => void, says: string][] = [
   ["its folder is gone", itsFolder, nothing, "This chat can't go on: its folder is gone: "],
   ["its folder is a file by now", itsFolder, aFile, "This chat can't go on: its folder is no folder any more: "],
-  ["its folder can't be read", itsFolder, aLoop, "This chat can't go on: its folder can't be read, with ELOOP: "],
+  ["its folder can't be read", itsFolder, aFolder(0o000), "This chat can't go on: its folder can't be read, with EACCES: "],
+  ["its folder can be listed, and nothing in it opened", itsFolder, aFolder(0o600), "This chat can't go on: its folder can't be read, with EACCES: "],
   ["the folder of its account is gone", itsAccounts, nothing, "This chat can't go on: the folder of its account is gone: "],
   ["the folder of its account is a file by now", itsAccounts, aFile, "This chat can't go on: the folder of its account is no folder any more: "],
-  ["the folder of its account can't be read", itsAccounts, aLoop, "This chat can't go on: the folder of its account can't be read, with ELOOP: "],
+  ["the folder of its account can't be read", itsAccounts, aFolder(0o000), "This chat can't go on: the folder of its account can't be read, with EACCES: "],
+  ["the folder of its account can be listed, and nothing in it opened", itsAccounts, aFolder(0o600), "This chat can't go on: the folder of its account can't be read, with EACCES: "],
   ["the panel's script that brings it back is gone", ({ panel }) => panel, nothing, "Cannot find module '"],
 ];
 for (const [what, of, inPlace, says] of GONE) {
   test(`a chat that is brought back when ${what} starts no Claude Code, says why, and ends as one that you ended`, async (t) => {
-    const chat = await toldChat(t, "second");
+    const chat = await toldChat(t, "se\u001b[2Jcond\nline");
     const at = of(chat);
     renameSync(at, path.join(chat.home, "gone")); // Which moves the link to the panel, and not the panel.
     inPlace(at);
-    const { got, output, ended } = await chat.again("the second token");
-    assert.deepEqual([got, ended], [null, 0]);
-    assert.ok(output.includes(`${says}${at}`), JSON.stringify(output));
-    assert.doesNotMatch(output, says.startsWith("This") ? /^ +at /m : /This chat/, "no stack trace for what hive tells itself");
-    assert.ok(output.includes(ENDED));
+    try {
+      const { got, output, ended } = await chat.again("the second token");
+      assert.deepEqual([got, ended], [null, 0]);
+      assert.ok(output.includes(`${says}${at.replace("\u001b", "␛").replace("\n", "␊")}`), JSON.stringify(output));
+      assert.doesNotMatch(output, says.startsWith("This") ? /^ +at /m : /This chat/, "no stack trace for what hive tells itself");
+      assert.ok(output.includes(ENDED));
+    } finally {
+      if (existsSync(at)) chmodSync(at, 0o700); // So that the test's folder can be removed.
+    }
   });
 }
 
@@ -274,10 +310,22 @@ test("a shell at its prompt that Claude Code runs in a chat, as from the editor 
   chat.stdin.write('echo $$ > "$HOME/shell"\n');
   await until("the shell is at its prompt", () => existsSync(noted) && readFileSync(noted, "utf8").endsWith("\n"));
   const pid = Number(readFileSync(noted, "utf8"));
-  const { idle } = idleOf([pid], []);
+  const listed = processes();
   chat.stdin.end();
   assert.deepEqual(await once(chat, "close"), [0, null]);
-  assert.deepEqual(idle, []);
+
+  /** What ps would list with only the shell and as many of those above it as `above` in a terminal, since the tests have none, and with none of what the tests run in, which can be a chat too. */
+  const inTerminal = (above: number) => {
+    const lines: string[] = [];
+    for (let at = pid; lines.length <= above && at !== process.pid; ) {
+      const [, parent, command] = new RegExp(`^ *${at} +(\\d+) +\\S+ +(.+)$`, "m").exec(listed)!;
+      lines.push(`${at} ${lines.length === above || Number(parent) === process.pid ? 1 : parent} ttys003 ${command}`);
+      at = Number(parent);
+    }
+    return ["1 0 ?? /sbin/launchd", ...lines].join("\n");
+  };
+  assert.deepEqual(idleOf([pid], [], inTerminal(Infinity)).bare, []);
+  assert.deepEqual(idleOf([pid], [], inTerminal(0)).bare, [pid], "but it is one when the chat isn't above it");
 });
 
 /** What a file in ~/.hive is when it can't be read. */
@@ -438,14 +486,16 @@ test("× on a chat has Herdr end that one for good, and no other", async () => {
 const BACK_AT = Date.parse("2026-12-26T09:00:00Z");
 /** A chat's terminal whose foreground process is `pid`. */
 const shell = (address: string, pid: number, more: object = {}) => terminal(address, { labels: { [LABEL]: SPACE }, foreground: { pid }, ...more });
-/** Each row is what each look of the panel finds: how many milliseconds it comes after the first, Herdr's terminals, and the pids that idle.ts says are shells with nothing under them. Then it has the pids that idle.ts is asked of at each look, with null for a look at which it isn't asked, and which terminals are ended. */
-const LOOKS: [what: string, looks: [after: number, terminals: object[], idle: number[]][], asked: (number[] | null)[], ended: string[]][] = [
-  ["a bare shell at two looks", [[0, [shell("t1", 7)], [7]], [5000, [shell("t1", 7)], [7]]], [[7], [7]], ["t1"]],
+/** How idle.ts ends when it says that each process it was asked of is an idle shell, and that those with a pid in `bare` are bare ones. */
+const saysBare = (bare: number[]) => ({ code: 0, stdout: JSON.stringify({ idle: [7, 8, 9], bare, gone: [] }), stderr: "" });
+/** Each row is what each look of the panel finds: how many milliseconds it comes after the first, Herdr's terminals, and the pids that idle.ts says are bare shells. Then it has the pids that idle.ts is asked of at each look, with null for a look at which it isn't asked, and which terminals are ended. */
+const LOOKS: [what: string, looks: [after: number, terminals: object[], bare: number[]][], asked: (number[] | null)[], ended: string[]][] = [
+  ["a bare shell at two looks", [[0, [shell("t1", 7)], [7]], [4000, [shell("t1", 7)], [7]]], [[7], [7]], ["t1"]],
   ["a bare shell in another space than the one you are in", [[0, [shell("t1", 7, { labels: { [LABEL]: "/code/web" } })], [7]], [5000, [shell("t1", 7, { labels: { [LABEL]: "/code/web" } })], [7]]], [[7], [7]], ["t1"]],
   ["a bare shell with the title of a chat that has ended", [[0, [shell("t1", 7, { title: ENDED })], [7]], [5000, [shell("t1", 7, { title: ENDED })], [7]]], [[7], [7]], ["t1"]],
   ["a bare shell beside a chat that runs", [[0, [shell("t1", 7), shell("t2", 8)], [8]], [5000, [shell("t1", 7), shell("t2", 8)], [8]]], [[7, 8], [7, 8]], ["t2"]],
   ["a bare shell at one look only", [[0, [shell("t1", 7)], [7]], [5000, [shell("t1", 7)], []], [10_000, [shell("t1", 7)], [7]]], [[7], [7], [7]], []],
-  ["a bare shell at two looks a moment apart, as when you go to another space", [[0, [shell("t1", 7)], [7]], [300, [shell("t1", 7)], [7]]], [[7], [7]], []],
+  ["a bare shell at two looks less than 4 seconds apart, as when you go to another space", [[0, [shell("t1", 7)], [7]], [3999, [shell("t1", 7)], [7]]], [[7], [7]], []],
   ["another bare shell at the second look", [[0, [shell("t1", 7)], [7]], [5000, [shell("t1", 8)], [8]]], [[7], [8]], []],
   ["a chat that runs", [[0, [shell("t1", 7)], []], [5000, [shell("t1", 7)], []]], [[7], [7]], []],
   ["a terminal with no process in front", [[0, [terminal("t1"), shell("t2", 7, { foreground: null })], [7]], [5000, [terminal("t1"), shell("t2", 7, { foreground: null })], [7]]], [null, null], []],
@@ -465,13 +515,13 @@ for (const [what, looks, asked, ended] of LOOKS) {
   test(`a look at the chats that finds ${what} ends ${ended.length > 0 ? "that one" : "none"}`, async (t) => {
     const endShells = await shellLooks(t);
     const pids: (number[] | null)[] = [];
-    for (const [after, terminals, idle] of looks) {
+    for (const [after, terminals, bare] of looks) {
       t.mock.timers.setTime(BACK_AT + after);
       Object.assign(world, { terminals, asked: [], reads: [] });
       const look = endShells();
       pids.push(world.asked.length === 0 ? null : JSON.parse(world.asked[0][1][1]).pids);
       assert.deepEqual(world.asked.map(([, [file]]: [string, string[]]) => file), world.asked.length === 0 ? [] : ["/home/herdr/mods/hive/idle.ts"]);
-      world.reads.shift()?.({ code: 0, stdout: JSON.stringify({ idle, gone: [] }), stderr: "" });
+      world.reads.shift()?.(saysBare(bare));
       await look;
     }
     assert.deepEqual(pids, asked);
@@ -490,14 +540,39 @@ test("a bare shell in which something was started while the panel looked at it i
     world.reads.shift()(says);
     await looking;
   };
-  const idle = { code: 0, stdout: JSON.stringify({ idle: [7], gone: [] }), stderr: "" };
-  await look(0, idle);
-  await look(5000, idle, 8);
-  await look(10_000, { code: 1, stdout: "", stderr: "Couldn't tell: no ps\n" });
-  assert.deepEqual(world.runs, []);
-  await look(15_000, idle);
-  await look(20_000, idle);
-  assert.deepEqual(world.runs, [["terminal.kill", { terminal: "t1" }]], "a shell that stays idle after that is ended");
+  await look(0, saysBare([7]));
+  await look(5000, saysBare([7]), 8);
+  await look(10_000, saysBare([7]));
+  await look(15_000, { code: 1, stdout: "", stderr: "Couldn't tell: no ps\n" });
+  await look(20_000, saysBare([7]));
+  assert.deepEqual(world.runs, [], "no two looks in a row found it bare");
+  await look(25_000, saysBare([7]));
+  assert.deepEqual(world.runs, [["terminal.kill", { terminal: "t1" }]], "a shell that stays bare after that is ended");
+});
+
+test("a bare shell in which something is started while another is being ended is left alone, and one that can't be ended is tried again at the next look", async (t) => {
+  const endShells = await shellLooks(t);
+  /** A look `after` the first that finds these terminals, of which idle.ts says that those with a pid in `bare` are bare shells. */
+  const look = async (after: number, terminals: object[], bare: number[]) => {
+    t.mock.timers.setTime(BACK_AT + after);
+    world.terminals = terminals;
+    const looking = endShells();
+    world.reads.shift()(saysBare(bare));
+    await looking;
+  };
+  const three = [shell("t1", 7), shell("t2", 8), shell("t3", 9)];
+  const busy = [three[0]!, shell("t2", 80), three[2]!];
+  await look(0, three, [7, 8, 9]);
+  world.answer = async (_kill: string, { terminal }: { terminal: string }) => {
+    if (terminal !== "t1") return;
+    world.terminals = busy;
+    throw new Error("t1 can't be ended");
+  };
+  await look(5000, three, [7, 8, 9]);
+  assert.deepEqual(world.runs, [["terminal.kill", { terminal: "t1" }], ["terminal.kill", { terminal: "t3" }]]);
+  world.runs = [];
+  await look(10_000, busy.slice(0, 2), [7]);
+  assert.deepEqual(world.runs, [["terminal.kill", { terminal: "t1" }]]);
 });
 
 const NO_FOLDER = "/Users/jo/.hive/account names an account that has no folder here, ~/.hive/accounts/nope. Name another one there, or sign in to it with:\n  CLAUDE_CONFIG_DIR=~/.hive/accounts/nope claude auth login";

@@ -781,6 +781,10 @@ for (const [what, spaces, cards] of SHELL_LOOKS) {
     for (const { ms, tick } of cx.timers) if (ms === 5000) tick(context());
     await endAll();
     assert.deepEqual(looks(), [{ pids: [7], folders: [] }, { pids: [7], folders: [] }]);
+    world.visible = false;
+    for (const { ms, tick } of cx.timers) if (ms === 5000) tick(context());
+    await endAll();
+    assert.equal(looks().length, cards === null ? 3 : 2, "none while the window can't be seen, once the cards were read or failed to be");
     assert.deepEqual(world.runs.filter(([asked]: [string]) => asked === "terminal.kill"), [], "something runs in it");
   });
 }
