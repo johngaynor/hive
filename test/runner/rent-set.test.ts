@@ -58,7 +58,7 @@ const SAYS: [what: string, file: string | null, dispatcher: Dispatcher, given: s
   ["refuses a time at max", SET, true, ["max", "wait", "3m"], 1, "hive rent set max takes the figure most, as in hive rent set max most 10.\n", SET],
   ...["61m", "3", "2h", "1.5m", "03m", "-1m", "m", ""].map((time): (typeof SAYS)[number] => [`refuses the time ${JSON.stringify(time)}`, SET, true, ["low", "wait", time], 1, VALUES, SET]),
   ...["0", "33", "-1", "1.5", "10m", "010", ""].map((most): (typeof SAYS)[number] => [`refuses ${JSON.stringify(most)} machines at most`, SET, true, ["low", "most", most], 1, MOSTS, SET]),
-  ["refuses as many machines at most as aggressive has spares", SET, true, ["aggressive", "most", "1"], 1, "hive rent set aggressive most takes a whole number from 2 to 32 while the level has 1 spare, as in 10.\n", SET],
+  ...["1", "0", "33", "10m"].map((most): (typeof SAYS)[number] => [`refuses ${JSON.stringify(most)} machines at most at aggressive, which has 1 spare`, SET, true, ["aggressive", "most", most], 1, "hive rent set aggressive most takes a whole number from 2 to 32 while the level has 1 spare, as in 10.\n", SET]),
   ...[[], ["low"], ["low", "wait"], ["low", "wait", "3m", "now"]].map((given): (typeof SAYS)[number] => [`prints the usage for ${given.length} arguments`, SET, true, given, 2, `${USAGE}\n`, SET]),
   ...([
     ["{", "it isn't JSON"],
@@ -75,7 +75,7 @@ const SAYS: [what: string, file: string | null, dispatcher: Dispatcher, given: s
     ['{"low":{"constructor":3}}', "it has constructor at low, where only wait and most can be set"],
     ...["61", "-1", "1.5", '"3"', "null"].map((value) => [`{"moderate":{"wait":${value}}}`, `it has ${value} as wait at moderate, which takes a whole number of minutes from 0 to 60`]),
     ...["33", "0", "1.5", '"10"'].map((value) => [`{"low":{"most":${value}}}`, `it has ${value} as most at low, which takes a whole number from 1 to 32`]),
-    ['{"aggressive":{"most":1}}', "it has 1 as most at aggressive, which takes a whole number from 2 to 32 while the level has 1 spare"],
+    ...["1", "33"].map((value) => [`{"aggressive":{"most":${value}}}`, `it has ${value} as most at aggressive, which takes a whole number from 2 to 32 while the level has 1 spare`]),
     ['{"low":{"wait":"\\u001b[31m"}}', 'it has "\\u001b[31m" as wait at low, which takes a whole number of minutes from 0 to 60'],
     ['{"\\u001b[31m":{}}', "it has ␛[31m, and only low, moderate, aggressive and max have figures that can be set"],
   ] as [string, string][]).map(([file, why]): (typeof SAYS)[number] => [`low wait 3m is refused while the file has ${JSON.stringify(file)}`, file, true, ["low", "wait", "3m"], 1, `${FILE} can't be used, since ${why}. Put it right, or remove it for hive's own figures.\n`, file]),

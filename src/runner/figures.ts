@@ -46,14 +46,14 @@ export const LEVELS: LevelFigures = {
 interface Settable {
   /** The levels at which it can be. */
   levels: Level[];
-  /** Which values it takes, in words. */
-  takes: string;
+  /** Which values it takes at that level, in words. */
+  takes: (level: Level) => string;
   /** How the command has one, in words that go after those, or nothing when it has the number alone, and one as an example. */
   typed?: string;
   example: string;
-  /** The number that the file has for a value as the command has it, or null when the text is none. isAllowed says whether it can be set. */
+  /** The number that the file has for a value as the command has it, or null when the text is none. isAllowed says whether it can be set at that level. */
   savedOf: (value: string) => number | null;
-  isAllowed: (saved: number) => boolean;
+  isAllowed: (saved: number, level: Level) => boolean;
   /** What Figures has for that number. */
   figureOf: (saved: number) => number;
 }
@@ -62,7 +62,7 @@ interface Settable {
 const SETTABLE: Partial<Record<keyof Figures, Settable>> = {
   wait: {
     levels: ["low", "moderate", "aggressive"],
-    takes: "a whole number of minutes from 0 to 60",
+    takes: () => "a whole number of minutes from 0 to 60",
     typed: "with m",
     example: "3m",
     savedOf: (value) => (/^(0|[1-9][0-9]*)m$/.test(value) ? Number(value.slice(0, -1)) : null),
@@ -71,10 +71,14 @@ const SETTABLE: Partial<Record<keyof Figures, Settable>> = {
   },
   most: {
     levels: ["low", "moderate", "aggressive", "max"],
-    takes: `a whole number from 1 to ${MOST}`,
+    // More than the level's spares, or there would be no room for all of them beside a machine that has a run.
+    takes: (level) => {
+      const { spares } = LEVELS[level];
+      return `a whole number from ${spares + 1} to ${MOST}${spares === 0 ? "" : ` while the level has ${count(spares, "spare")}`}`;
+    },
     example: "10",
     savedOf: (value) => (/^[1-9][0-9]*$/.test(value) ? Number(value) : null),
-    isAllowed: (saved) => Number.isInteger(saved) && saved >= 1 && saved <= MOST,
+    isAllowed: (saved, level) => Number.isInteger(saved) && saved > LEVELS[level].spares && saved <= MOST,
     figureOf: (saved) => saved,
   },
 };
@@ -95,9 +99,6 @@ type Saved = Record<string, Record<string, number>>;
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** Which values `most` takes at a level with those figures, in words, when the one that it has isn't above the level's `spares`, or null when it is. With no more than those, there would be no room for all of them beside a machine that has a run. */
-const mostAbove = ({ most, spares }: Figures) => (most > spares ? null : `a whole number from ${spares + 1} to ${MOST} while the level has ${count(spares, "spare")}`);
-
 /** Why what the file has can't be used, or null when all of it is allowed. */
 function wrongIn(saved: unknown): string | null {
   if (!isObject(saved)) return 'it isn\'t an object of levels, as in {"low":{"wait":3}}';
@@ -111,11 +112,8 @@ function wrongIn(saved: unknown): string | null {
     for (const [figure, value] of Object.entries(its)) {
       const how = settable.get(figure);
       if (how === undefined) return `it has ${figure} at ${level}, where only ${listed(settable.keys())} can be set`;
-      if (typeof value !== "number" || !how.isAllowed(value)) return `it has ${JSON.stringify(value)} as ${figure} at ${level}, which takes ${how.takes}`;
+      if (typeof value !== "number" || !how.isAllowed(value, level as Level)) return `it has ${JSON.stringify(value)} as ${figure} at ${level}, which takes ${how.takes(level as Level)}`;
     }
-    const figures = withSaved({ [level]: its as Saved[string] })[level as Level];
-    const takes = mostAbove(figures);
-    if (takes !== null) return `it has ${figures.most} as most at ${level}, which takes ${takes}`;
   }
   return null;
 }
@@ -163,18 +161,16 @@ export function figuresNow(): { figures: LevelFigures; why: null } | { figures: 
   }
 }
 
-/** Sets that figure of that level to a value as the command has it, such as 3m, and gives back the figures of every level. It throws a HiveError, having saved nothing, when one of the three isn't allowed, or the value isn't beside the level's other figures, or when the file can't be used or saved. */
+/** Sets that figure of that level to a value as the command has it, such as 3m, and gives back the figures of every level. It throws a HiveError, having saved nothing, when one of the three isn't allowed, or when the file can't be used or saved. */
 export function saveFigure(level: string, figure: string, value: string): LevelFigures {
   const settable = settableAt(level);
   if (settable.size === 0) throw new HiveError(`hive rent set takes the levels ${listed(SET_AT)}, as in ${exampleAt(SET_AT[0]!)}.`);
   const how = settable.get(figure);
   if (how === undefined) throw new HiveError(`hive rent set ${level} takes the figure${settable.size === 1 ? "" : "s"} ${listed(settable.keys())}, as in ${exampleAt(level)}.`);
   const number = how.savedOf(value);
-  if (number === null || !how.isAllowed(number)) throw new HiveError(`hive rent set ${level} ${figure} takes ${how.takes}${how.typed === undefined ? "" : ` ${how.typed}`}, as in ${how.example}.`);
+  if (number === null || !how.isAllowed(number, level as Level)) throw new HiveError(`hive rent set ${level} ${figure} takes ${how.takes(level as Level)}${how.typed === undefined ? "" : ` ${how.typed}`}, as in ${how.example}.`);
   const before = readSaved();
   const saved = { ...before, [level]: { ...before[level], [figure]: number } };
-  const takes = mostAbove(withSaved(saved)[level as Level]);
-  if (takes !== null) throw new HiveError(`hive rent set ${level} most takes ${takes}, as in ${SETTABLE.most!.example}.`); // What the file had is allowed, so it is this one that isn't.
   const file = dispatcherFile("rent-figures.json");
   try {
     hiveFolder("dispatcher");
