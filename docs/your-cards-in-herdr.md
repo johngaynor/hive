@@ -318,7 +318,7 @@ The newest 100 of the watch's lines are kept, in `hive-watch.jsonl` in git's own
 
 The dispatcher's lines there are about a card, by its issue's name when it has one, or the checkout whose tests they were, or a machine, and say:
 
-- **How a run of the tests was queued,** once for each `hive test`: as how many shards, how many [it wanted](tests.md#taking-turns-with-the-tests), and why it got fewer, as in `Queued as 2 shards of 8 wanted: 2 machines are free`, or `Queued as one run`. Each [pinned area](tests.md#a-test-area-that-runs-on-one-machine) has a line of its own, such as `Queued herdr/mod-check for this Mac, where hive.yaml pins it`.
+- **How a run of the tests was queued,** once for each `hive test`: as how many shards, how many [it wanted](tests.md#taking-turns-with-the-tests), and why it got fewer, as in `Queued as 2 shards of 8 wanted: 2 machines are free`, or `Queued as one run`. Each [pinned area](tests.md#a-test-area-that-runs-on-one-machine) has a line of its own, such as `Queued herdr/mod-check for this Mac, where hive.yaml pins it`, and a `hive test` of only such areas has no other.
 - **A run of the tests that a machine got,** and which machine.
 - **How a run ended:** passed, failed or timed out after 1 hour, and on which machine, if one had it. When there is no result, such as when no machine can run the tests, it says why. Two other ends name no machine: cancelled, since its `hive test` had ended, since the dispatcher's runs were purged or by hand, with [`hive dispatcher cancel`](tests.md#taking-turns-with-the-tests) or the X in Test runs, and dropped, since a line of its log can't be read.
 - **A run that went back in the queue,** and why, such as that its machine was lost.
