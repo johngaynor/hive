@@ -5,11 +5,12 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import { holder } from "../../src/lock.ts";
 import { isGoing, test, until } from "../dispatching.ts";
 import { commands, setAccount } from "../fake-claude.ts";
@@ -46,8 +47,8 @@ interface Talking {
   mute: (isMute: boolean) => void;
   /** Has claude no longer have any session. */
   forget: () => void;
-  /** Has the call of the process `pid` end with no reply and the exit code 143, as one that hears a SIGTERM can. With `isAll`, the chat's process gets a SIGTERM too, a moment after it, as when the computer shuts down. */
-  hear: (pid: number, isAll?: boolean) => void;
+  /** Has the call of the process `pid` end with no reply and the exit code 143, as one that hears a SIGTERM can. */
+  hear: (pid: number) => void;
 }
 
 /** Puts a claude first on the PATH that says its session at once, which is the one that it goes on with or else s1, s2 and so on, and is then at work until the test lets its message go. */
@@ -58,7 +59,6 @@ function talkingClaude(t: TestContext): Talking {
   writeFileSync(
     script,
     `const fs = require("node:fs");
-const { spawn } = require("node:child_process");
 const [folder, log, go, mute, forgot, heard] = ${JSON.stringify([folder, log, go, mute, forgot, heard])};
 const message = fs.readFileSync(0, "utf8");
 const resumed = process.argv.find((arg) => arg.startsWith("--resume="))?.slice("--resume=".length) ?? null;
@@ -78,10 +78,7 @@ const may = () => fs.existsSync(go) || fs.existsSync(go + "-" + encodeURICompone
 const mine = heard + "-" + process.pid;
 while (fs.existsSync(folder) && !may() && !fs.existsSync(mine)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
 if (!fs.existsSync(folder)) process.exit(1);
-if (fs.existsSync(mine)) {
-  if (fs.readFileSync(mine, "utf8") === "all") spawn("sh", ["-c", "sleep 0.05; kill -TERM " + process.ppid], { detached: true, stdio: "ignore" }).unref();
-  process.exit(143);
-}
+if (fs.existsSync(mine)) process.exit(143);
 fs.appendFileSync(log, JSON.stringify({ ...call, ended: true }) + "\\n");
 print({ type: "result", is_error: false, result: "Re: " + message });
 `,
@@ -94,11 +91,32 @@ print({ type: "result", is_error: false, result: "Re: " + message });
     letGo: (...messages) => (messages.length === 0 ? [go] : messages.map((message) => `${go}-${encodeURIComponent(message)}`)).forEach((file) => writeFileSync(file, "")),
     mute: (isMute) => (isMute ? writeFileSync(mute, "") : rmSync(mute)),
     forget: () => writeFileSync(forgot, ""),
-    hear: (pid, isAll = false) => {
-      writeFileSync(`${heard}.new`, isAll ? "all" : "");
-      renameSync(`${heard}.new`, `${heard}-${pid}`); // Whole, since the call looks for it all the time.
-    },
+    hear: (pid) => writeFileSync(`${heard}-${pid}`, ""),
   };
+}
+
+/** Has hearInterrupt wait for as long as the test runs, in each hive of a notifier that is started from now on, so that a machine that stalls can't end that wait before the test has sent the signal. What it gives back waits until the process `pid` is in that wait. */
+function hearingAllTheTime(t: TestContext, telegram: FakeTelegram): (pid: number) => Promise<void> {
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-hearing-")));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const module = path.join(folder, "hearing.mjs");
+  writeFileSync(
+    module,
+    `import { existsSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import timers from "node:timers/promises";
+const folder = ${JSON.stringify(folder)};
+const { setTimeout } = timers;
+timers.setTimeout = async (ms, ...rest) => {
+  if (ms !== 100) return setTimeout(ms, ...rest); // hearInterrupt waits 100 ms, and nothing else that a chat's process comes to in these tests does.
+  writeFileSync(folder + "/" + process.pid, "");
+  while (existsSync(folder)) await setTimeout(20);
+};
+syncBuiltinESMExports(); // So that a module that imports it by name has it too.
+`,
+  );
+  telegram.env.NODE_OPTIONS += ` --import=${pathToFileURL(module)}`;
+  return (pid) => until("the chat's process waits to hear a signal", () => existsSync(path.join(folder, String(pid))));
 }
 
 /** Has a stand-in for the keychain hold the bot's token, and gives back the fake with no token in its environment. After `hold`, the next ask of the notifier, or of a chat's process, waits until `letGo`, which waits until that ask is answered. */
@@ -402,13 +420,18 @@ const SHUTDOWNS: [when: string, isMute: boolean, says: string, asks: string[]][]
 for (const [when, isMute, says, asks] of SHUTDOWNS) {
   test(`when the computer shuts down ${when}, the chat's process says nothing of it, and the next one goes on`, async (t) => {
     const { telegram, claude, ...at } = await chatting(t);
+    await at.stop();
+    const hearing = hearingAllTheTime(t, telegram);
+    await at.start();
     if (isMute) claude.mute(true);
     telegram.sendIn(PAIRED, FIRST_THREAD, "And why?");
     await until("claude is at work", () => claude.calls().length === 2 && existsSync(chatFile(FIRST_THREAD, "waiting", String(FIRST_UPDATE + 1))) === isMute);
     await at.taken();
     const hive = hiveOf();
     await at.stop();
-    claude.hear(claude.calls()[1]!.pid, true);
+    claude.hear(claude.calls()[1]!.pid); // Claude hears the shutdown first, and the chat's process sees it end.
+    await hearing(hive);
+    process.kill(hive, "SIGTERM");
     await until("the chat's process has ended", () => !isGoing(hive));
     assert.deepEqual(saidIn(telegram), ["Re: What is it?"]);
     if (isMute) claude.mute(false);
