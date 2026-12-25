@@ -6,9 +6,9 @@
 import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
 import { HiveError } from "../error.ts";
-import { PsFailed, isGoing } from "../lock.ts";
+import { isGoing } from "../lock.ts";
 import { watchOf } from "../watch/file.ts";
-import { standOf } from "./overview.ts";
+import { isForNow, standOf } from "./overview.ts";
 import { runnerIn } from "./run-file.ts";
 import { MOST_SECONDS, agentLeft } from "./stop.ts";
 
@@ -26,26 +26,27 @@ const NOTHING_MS = 10 * SECOND;
  * hive after it, until none runs the card. `repo` is the repo's main folder. Gives
  * back the last line to print, which says how the card stands then. Throws a
  * HiveError when hive can't tell that, when it can't read what the hive prints,
- * when that one was killed and its agent is still at work, or when ps hasn't been
- * able to say for a while who is still going.
+ * when that one was killed and its agent is still at work, or when for a while ps
+ * hasn't been able to say who is still going, or git couldn't be started.
  */
 export async function followCard(checkout: string, repo: string, say: (text: string) => void): Promise<string> {
   const look = looker(checkout, repo, say);
-  let untoldSince: number | null = null; // Since when ps can't say.
+  let untoldSince: number | null = null; // Since when ps or git can't be asked.
   for (;; await setTimeout(SECOND)) {
     try {
       const last = look();
       if (last !== null) return last;
       untoldSince = null;
     } catch (error) {
-      if (!(error instanceof PsFailed)) throw error;
+      if (!isForNow(error)) throw error;
       untoldSince ??= Date.now(); // Until it has gone on for long, nothing counts as changed, and the next look asks again.
-      if (Date.now() - untoldSince > MOST_SECONDS * SECOND) throw error;
+      if (Date.now() - untoldSince <= MOST_SECONDS * SECOND) continue;
+      throw error instanceof HiveError ? error : new HiveError(`Couldn't tell who runs this card or how it stands, since git couldn't be started: ${(error as Error).message}`);
     }
   }
 }
 
-/** Gives the function that looks once at the card for followCard, and prints what has come. It gives back the last line once no hive runs the card, and null until then. It throws a PsFailed when ps can't say who is still going, and can be called again after that. */
+/** Gives the function that looks once at the card for followCard, and prints what has come. It gives back the last line once no hive runs the card, and null until then. It can be called again after it threw an error that isForNow says yes to. */
 function looker(checkout: string, repo: string, say: (text: string) => void): () => string | null {
   const card = runnerIn(checkout); // Got once, since git can't say once the worktree has gone.
   const output = outputIn(card.output, say);
@@ -98,7 +99,11 @@ function looker(checkout: string, repo: string, say: (text: string) => void): ()
       if (!isOver) return null;
     }
     const stand = standOf(repo, checkout);
-    if (stand === null) return "This card is gone, since its worktree has been cleared away.";
+    if (stand === null) {
+      if (!card.isKept()) return "This card is gone, since its worktree has been cleared away.";
+      if (Date.now() - freeSince <= MOST_SECONDS * SECOND) return null; // It may be that git has yet to remove the rest of the worktree.
+      throw new HiveError(`hive can't tell how this card stands, since its worktree isn't in ${checkout} any more, though git still has it, as when it was moved, or deleted by hand. If it was moved, run hive follow where it is now.`);
+    }
     if (stand.status === "Working") return null; // A hive has taken it up just now.
     return `No step of this card is running now. ${stand.status}: ${stand.text}`;
   };

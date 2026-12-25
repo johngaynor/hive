@@ -260,6 +260,8 @@ export function runnerIn(checkout: string) {
     },
     /** As agentLeftIn has it. */
     agentLeft: () => leftOf(agentLock, runLock),
+    /** Whether git still has its own folder for the worktree. Git removes that last when it removes the worktree, and keeps it when the worktree is moved, or is deleted without git. */
+    isKept: () => statSync(path.dirname(run), { throwIfNoEntry: false }) !== undefined,
   };
 }
 

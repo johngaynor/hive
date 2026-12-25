@@ -15,8 +15,9 @@ import type { Handoff } from "../../src/card/run-types.ts";
 import { HiveError } from "../../src/error.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { dropWorktree, makeWorktree } from "../../src/git/worktree.ts";
+import { isGoing } from "../../src/lock.ts";
 import { lockWatch } from "../../src/watch/file.ts";
-import { answered, breakPs, clonedRepo, commands, event, fakeClaude, fromChat, ghIssue, newRun, until } from "../fake-claude.ts";
+import { answered, breakPs, clonedRepo, commands, event, fakeClaude, fromChat, ghIssue, newRun, setEnv, until } from "../fake-claude.ts";
 import { CLI, FACTORY, asks, hive, stops, twoSlices, workingClaude } from "../fake-cli.ts";
 import { handoff, watched } from "../fake-watch.ts";
 import { remember } from "../leftovers.ts";
@@ -100,16 +101,16 @@ function newCard(t: TestContext, handoffs: Handoff[] = []) {
   return { checkout, folder };
 }
 
-/** Hands the run in `folder` to a process that stands in for the card's own hive. `end` ends that. */
+/** Hands the run in `folder` to a process that stands in for the card's own hive. `end` ends that, and comes back once it has ended. It awaits nothing, so that nothing else in this process goes on meanwhile. */
 function standIn(folder: string) {
   const other = spawn("sleep", ["1000"], { stdio: "ignore", detached: true });
-  const over = once(other, "exit");
   handRun(folder, other.pid!);
+  const by = readFileSync(fileOf(folder, "hive-run.lock"), "utf8");
   return {
     pid: other.pid!,
-    end: async () => {
+    end: () => {
       other.kill("SIGKILL");
-      await over;
+      for (let times = 0; isGoing(by); times++) assert.ok(times < 1000, "it has ended");
     },
   };
 }
@@ -255,7 +256,7 @@ test("hive follow prints nothing while the watch has the card, such as to clear 
   writeFileSync(outputOf(folder), "The card's own hive.\n");
   const { said, over, pass, ends } = followsHere(t, checkout, folder);
   assert.equal(said(), "The card's own hive.\n");
-  await own.end();
+  own.end();
   await setTimeout(1500); // It looks every second, so it has seen that no hive has the card.
   // This process stands in for the watch from here on, for far longer than hive follow gives a hive to print something, or a card to be taken up.
   t.after(lockWatch(checkout)!);
@@ -268,38 +269,49 @@ test("hive follow prints nothing while the watch has the card, such as to clear 
   assert.deepEqual([said(), over], ["The card's own hive.\n", [GONE.trimEnd()]]);
 });
 
-/** Each row is how long the next hive has the card, and whether its session waits until hive follow has printed that it runs. */
-const NEXT_HIVE: [what: string, waits: boolean][] = [
-  ["goes on for a while", true],
-  ["may have ended before hive follow looks again", false],
-];
-for (const [what, waits] of NEXT_HIVE) {
-  test(`hive follow prints the last line of a card's hive, and then all of the next hive that the watch starts for it, each once, when that one ${what}`, async (t) => {
-    const { checkout, folder } = newCard(t);
-    fakeClaude(t, [asks]);
-    const { finish } = talkingClaude(t);
-    if (!waits) finish();
-    t.after(lockWatch(checkout)!); // This process stands in for the watch.
-    const first = standIn(folder);
-    writeFileSync(outputOf(folder), "One.\n");
-    const { said, over, ends } = followsHere(t, checkout, folder);
-    assert.equal(said(), "One.\n");
-    // Most likely, all of this comes before it looks again, a second later.
-    appendFileSync(outputOf(folder), "Two.\n");
-    await first.end();
-    assert.notEqual(lockRun(folder), null);
-    handRun(folder, (await startCarrying(folder)).pid);
+test("hive follow prints the last line of a card's hive, and then all of the next hive that the watch starts for it, each once", async (t) => {
+  const { checkout, folder } = newCard(t);
+  fakeClaude(t, [asks]);
+  const { finish } = talkingClaude(t);
+  t.after(lockWatch(checkout)!); // This process stands in for the watch.
+  const first = standIn(folder);
+  writeFileSync(outputOf(folder), "One.\n");
+  const { said, over, ends } = followsHere(t, checkout, folder);
+  assert.equal(said(), "One.\n");
+  appendFileSync(outputOf(folder), "Two.\n");
+  first.end();
+  assert.notEqual(lockRun(folder), null);
+  handRun(folder, (await startCarrying(folder)).pid);
 
-    await until("it prints that the next hive runs the plan", () => said().includes(BEGINS), 30);
-    if (waits) finish();
-    await until("that hive has ended", () => !isLocked(folder), 30);
-    await ends();
-    const second = readFileSync(outputOf(folder), "utf8");
-    assert.ok(second.startsWith(BEGINS), second);
-    assert.equal(said(), `One.\nTwo.\n${second}`);
-    assert.deepEqual(over, [lastLine(checkout, "Asking: plan asks: Text or a number?").trimEnd()]);
-  });
-}
+  await until("it prints that the next hive runs the plan", () => said().includes(BEGINS), 30);
+  finish();
+  await until("that hive has ended", () => !isLocked(folder), 30);
+  await ends();
+  const second = readFileSync(outputOf(folder), "utf8");
+  assert.ok(second.startsWith(BEGINS), second);
+  assert.equal(said(), `One.\nTwo.\n${second}`);
+  assert.deepEqual(over, [lastLine(checkout, "Asking: plan asks: Text or a number?").trimEnd()]);
+});
+
+test("hive follow prints the last line of a card's hive, and then all of the next hive, each once, when that one has come and ended before hive follow looks again", async (t) => {
+  const { checkout, folder } = newCard(t, [handoff("plan", "build")]);
+  const output = outputOf(folder);
+  const first = standIn(folder);
+  writeFileSync(output, "One.\n");
+  const { said, over, ends } = followsHere(t, checkout, folder);
+  assert.equal(said(), "One.\n");
+  // hive follow goes on in this process, and nothing is awaited here, so it can't look before all of this is so.
+  appendFileSync(output, "Two.\n");
+  first.end();
+  const second = standIn(folder);
+  rmSync(output); // The next hive prints to a new file.
+  writeFileSync(output, "Three.\nFour.\n");
+  second.end();
+  assert.deepEqual([said(), over], ["One.\n", []]);
+
+  await ends();
+  assert.deepEqual([said(), over], ["One.\nTwo.\nThree.\nFour.\n", [lastLine(checkout, "Stuck: stopped before build was done").trimEnd()]]);
+});
 
 test("a hive that a watch starts for a card prints to a new file, and a link in its place is removed, not what it leads to", async (t) => {
   const { folder } = newCard(t);
@@ -382,8 +394,51 @@ for (const [what, put, nth] of PS_FAILS_ONCE) {
   });
 }
 
+/**
+ * Each row is what hive follow asks git when none can be started, as while the
+ * computer can start no more processes. Then comes who has the card for hive
+ * follow to ask that, what git is asked last before there is none, and whether it
+ * can be started again later.
+ */
+const NO_GIT: [what: string, put: (folder: string) => ReturnType<typeof standIn> | null, after: string, isBack: boolean][] = [
+  ["whether the watch has a card whose hive has printed nothing here", standIn, "--git-common-dir", true],
+  ["whether the watch has a card whose hive has printed nothing here", standIn, "--git-common-dir", false],
+  ["which worktrees there are", () => null, "--git-path hive-run.json", true],
+  ["for the files that say how the card stands", () => null, "--git-path hive-run.lock", true],
+];
+for (const [what, put, after, isBack] of NO_GIT) {
+  test(`when no git can be started as hive follow asks it ${what}, it asks again for 20 seconds, and then ${isBack ? "goes on once git can" : "fails and says why"}`, async (t) => {
+    const { checkout, folder } = newCard(t, [handoff("plan", "build")]);
+    const own = put(folder);
+    const { PATH } = process.env;
+    const bin = commands(t, { ps: `PATH="${PATH}" exec ps "$@"`, git: `PATH="${PATH}"\ncase "$*" in *"${after}"*) rm "$0" ;; esac\nexec git "$@"` });
+    setEnv(t, "PATH", bin); // There is no other git on it.
+    const { said, over, pass, ends } = followsHere(t, checkout, folder);
+    assert.ok(!existsSync(path.join(bin, "git")), "git was asked that, and is gone since");
+    await setTimeout(1500); // It looks every second.
+    pass(20);
+    await setTimeout(1500);
+    assert.deepEqual([said(), over], ["", []], "it still asks");
+    if (!isBack) {
+      pass(0.001);
+      await until("it has ended", () => over.length > 0);
+      assert.deepEqual([said(), over], ["", ["Couldn't tell who runs this card or how it stands, since git couldn't be started: spawnSync git ENOENT"]]);
+      return;
+    }
+    setEnv(t, "PATH", PATH);
+    if (own !== null) {
+      await until("it goes on", () => said() !== "");
+      own.end();
+    }
+    await ends();
+    assert.deepEqual([said(), over], [own === null ? "" : nothingYet(own.pid), [lastLine(checkout, "Stuck: stopped before build was done").trimEnd()]]);
+  });
+}
+
+const notThere = (folder: string) => `hive can't tell how this card stands, since its worktree isn't in ${folder} any more, though git still has it, as when it was moved, or deleted by hand. If it was moved, run hive follow where it is now.`;
+
 /** Each row is why hive can't tell how a card stands once its hive has ended, what is done to its worktree for that, and what hive follow says. */
-const UNTOLD: [why: string, spoil: (folder: string) => void, says: (folder: string) => string][] = [
+const UNTOLD: [why: string, spoil: (folder: string, checkout: string) => void, says: (folder: string) => string][] = [
   [
     "its worktree can't be opened",
     (folder) => chmodSync(folder, 0),
@@ -399,6 +454,8 @@ const UNTOLD: [why: string, spoil: (folder: string) => void, says: (folder: stri
     },
     () => "hive can't tell how this card stands, since its worktree has no run any more",
   ],
+  ["its worktree was moved with git", (folder, checkout) => void git(checkout, "worktree", "move", folder, `${folder}-moved`), notThere],
+  ["its worktree was moved or deleted without git", (folder) => renameSync(folder, `${folder}-moved`), notThere],
 ];
 for (const [why, spoil, says] of UNTOLD) {
   test(`hive follow fails, and says why, when a card's hive has ended and ${why}`, async (t) => {
@@ -407,16 +464,33 @@ for (const [why, spoil, says] of UNTOLD) {
     writeFileSync(outputOf(folder), "One.\nTwo.");
     const { said, over, ends } = followsHere(t, checkout, folder);
     assert.deepEqual([said(), over], ["One.\n", []], "it holds back a line that isn't whole yet");
-    spoil(folder);
+    spoil(folder, checkout);
     try {
-      await own.end();
+      own.end();
       await ends();
     } finally {
-      chmodSync(folder, 0o700); // So that the test's own cleanup can remove it.
+      if (existsSync(folder)) chmodSync(folder, 0o700); // So that the test's own cleanup can remove it.
     }
     assert.deepEqual([said(), over], ["One.\nTwo.\n", [says(folder)]]);
   });
 }
+
+test("hive follow says that a card is gone only once git has removed its own folder for the worktree too, which comes last", async (t) => {
+  const { checkout, folder } = newCard(t);
+  const own = standIn(folder);
+  const gitFolder = path.dirname(outputOf(folder));
+  writeFileSync(outputOf(folder), "One.\n");
+  const { said, over, pass, ends } = followsHere(t, checkout, folder);
+  rmSync(folder, { recursive: true });
+  own.end();
+  await setTimeout(1500); // It looks every second, so it has seen that no hive has the card.
+  pass(20);
+  await setTimeout(1500);
+  assert.deepEqual([said(), over], ["One.\n", []], "it still waits");
+  rmSync(gitFolder, { recursive: true });
+  await ends();
+  assert.deepEqual([said(), over], ["One.\n", [GONE.trimEnd()]]);
+});
 
 /** Saves the run in `folder` as that of a benchmark's trial. */
 const asTrial = (folder: string) => saveRun({ ...readRun(folder)!, trial: { stopBefore: ["build"], repo: "/repo" } });
@@ -517,7 +591,7 @@ test("hive follow prints what a card's hive prints for the first time after 10 s
   appendFileSync(outputOf(folder), "Two.\n");
   await following.has("Two.\n");
   appendFileSync(outputOf(folder), "It failed.\n");
-  await own.end();
+  own.end();
   const { how, out, err } = await following.ended();
   assert.deepEqual([how, err], [[0, null], ""]);
   assert.equal(out, `${nothingYet(own.pid)}One.\nTwo.\nIt failed.\n${lastLine(checkout, "Stuck: stopped before build was done")}`);

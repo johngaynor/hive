@@ -254,6 +254,12 @@ function gitWith(folder: string, env: Record<string, string>, args: string[], ti
   return gitRaw(folder, { env, timeout }, ...args).trim();
 }
 
+/** Whether `error`, which a git of hive's threw, is that the computer couldn't start git, as while it can start no more processes. A git that failed, or that was stopped, had started. */
+export function neverStarted(error: unknown): boolean {
+  const { syscall, pid } = error as { syscall?: string; pid?: number };
+  return syscall === "spawnSync git" && pid === 0;
+}
+
 /** Whether a git command succeeds. One that a signal ended, as by Ctrl-C, or that hive didn't start, as where the worktree's .git was replaced, gave no answer, so that is an error and not a no. */
 export function works(folder: string, ...args: string[]): boolean {
   try {
