@@ -32,7 +32,7 @@ const KEYS_IN: [where: string, set: (t: TestContext) => void][] = [
 for (const [where, set] of KEYS_IN) {
   test(`the tests that a worker runs have none of hive's keys, also when ${where} has them`, async (t) => {
     const home = ownHome(t, SAYS_KEYS);
-    // An awk and an sh as a Mac has them. That sh is bash, which also hands on a variable that no shell can set.
+    // The login shell gets the awk of putMacAwk, and bash for its sh, as a Mac has, since that also hands on a variable that no shell can set.
     const first = path.dirname(process.env.SHELL!);
     putMacAwk(first);
     symlinkSync("/bin/bash", path.join(first, "sh"));

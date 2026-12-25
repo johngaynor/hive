@@ -68,7 +68,7 @@ const SIGNS_IN = Object.entries({ ...SIGNED_IN, CLAUDE_CONFIG_DIR: "/own" }).map
 /** What a chat on an account hands down, as when Herdr was opened from one. */
 const HANDED_DOWN = 'export CLAUDE_CONFIG_DIR="$HOME/.hive/accounts/first" HIVE_OWN_CLAUDE_CONFIG_DIR=/own';
 
-/** Each row is a chat that starts: the variables in its environment, what your shell's profile says, the keychain's `security` if there is one, the key that Claude Code gets, whether the keychain is asked, what the file with hive's prompt holds, if there is one, the line about its space that it is given, if any, its first message, if any, and the name of the folder of the account that it is given, if any. */
+/** Each row is a chat that starts: the variables in its environment, what your shell's profile says, the keychain's `security` if there is one, the key that Claude Code gets, whether the keychain is asked, what the file with hive's prompt holds, if there is one, the line about its space that it is given, if any, its first message, if any, and the name of the folder of the account that it is given, if any. That a chat has no HIVE_SECRET_my-token shows something only where /bin/sh is bash, as on a Mac: dash, which it often is on Linux, hands on no variable with such a name to begin with. */
 const STARTS: [what: string, env: Record<string, string>, profile: string, security: string | null, key: string, asked: boolean, prompt: string | null, about?: string, first?: string, account?: string][] = [
   ["has the key that the keychain holds", {}, "", HOLDS, "lin_api_keychain", true, null],
   ["keeps a key that is in its environment", { LINEAR_API_KEY: "lin_api_env" }, "", HOLDS, "lin_api_env", false, null],
@@ -90,7 +90,7 @@ const STARTS: [what: string, env: Record<string, string>, profile: string, secur
   ["runs on the account it is given, and still hands on your own folder, when it starts from a chat on another account", {}, HANDED_DOWN, null, "unset", false, null, undefined, undefined, "second"],
   ["runs on the account it is given, by a path that a shell would change, beside its prompt and its first message", {}, "", null, "unset", false, OWN, AWKWARD, AWKWARD, `Jo's "new" $HOME`],
 ];
-/** A home for one chat, with what your shell's profile says there, the keychain's `security` if there is one, an awk that takes no more than a Mac's, and a `claude` that notes what it gets. */
+/** A home for one chat, with what your shell's profile says there, the keychain's `security` if there is one, the awk of putMacAwk, and a `claude` that notes what it gets. */
 function homeOf(t: TestContext, profile = "", security: string | null = null): string {
   const home = mkdtempSync(path.join(tmpdir(), "hive-"));
   t.after(() => rmSync(home, { recursive: true }));

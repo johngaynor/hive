@@ -80,7 +80,7 @@ export function longestOf(item: string): number {
   return Math.max(0, Math.floor((LINE - Buffer.byteLength(adding(item, ""))) / 2));
 }
 
-/** Puts `value` in the keychain as the item `item`, in place of the user's own from before. When one under another account comes before that, it deletes every item `item` once the new one is there, and adds that again. When none does, the others stay. Gives back why the keychain hasn't got it, to go after `the macOS keychain`, or null when it has. */
+/** Puts `value` in the keychain as the item `item`, in place of the user's own from before. When one under another account comes first and has another value, it deletes every item `item` once the new one is there, and adds that again. Otherwise the others stay. Gives back why the keychain hasn't got it, to go after `the macOS keychain`, or null when it has. */
 export async function keep(item: string, value: string): Promise<string | null> {
   const stop = AbortSignal.timeout(SAVE_PATIENCE);
   /** What `security` printed, or null when it failed. What it says of that isn't passed on, since it can quote the value. */

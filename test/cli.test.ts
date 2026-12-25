@@ -1965,13 +1965,20 @@ for (const [what, name, word, before] of KEPT) {
   });
 }
 
-test("hive secret set leaves an item under another account that comes after the user's own, and hive secret rm takes a secret out under every account", (t) => {
-  const keychain = holding(t, [...OTHER_ITEMS, [SECRET_ITEM, ME, "the old value"], [SECRET_ITEM, "someone", "their value"]]);
-  assert.deepEqual(secret(["set", SECRET], VALUE), { status: 0, stdout: `Kept ${SECRET} in the keychain item ${SECRET_ITEM}.\n`, stderr: "" });
-  assert.deepEqual(keychain.items(), [...OTHER_ITEMS, [SECRET_ITEM, ME, VALUE], [SECRET_ITEM, "someone", "their value"]]);
-  assert.deepEqual(secret(["rm", SECRET]), { status: 0, stdout: `Took ${SECRET} out of the keychain.\n`, stderr: "" });
-  assert.deepEqual(keychain.items(), OTHER_ITEMS);
-});
+/** Each row is an item of the secret under another account that stays when the secret is set: which one, and what the keychain has of the secret before. */
+const STAYS: [what: string, before: Item[]][] = [
+  ["that comes after the user's own", [[SECRET_ITEM, ME, "the old value"], [SECRET_ITEM, "someone", "their value"]]],
+  ["that comes before the user's own and has the same value", [[SECRET_ITEM, "someone", VALUE], [SECRET_ITEM, ME, "the old value"]]],
+];
+for (const [what, before] of STAYS) {
+  test(`hive secret set leaves an item under another account ${what}, and hive secret rm takes a secret out under every account`, (t) => {
+    const keychain = holding(t, [...OTHER_ITEMS, ...before]);
+    assert.deepEqual(secret(["set", SECRET], VALUE), { status: 0, stdout: `Kept ${SECRET} in the keychain item ${SECRET_ITEM}.\n`, stderr: "" });
+    assert.deepEqual(keychain.items(), [...OTHER_ITEMS, ...before.map(([item, account, value]): Item => [item, account, account === ME ? VALUE : value])]);
+    assert.deepEqual(secret(["rm", SECRET]), { status: 0, stdout: `Took ${SECRET} out of the keychain.\n`, stderr: "" });
+    assert.deepEqual(keychain.items(), OTHER_ITEMS);
+  });
+}
 
 const NOT_A_NAME = "That can't be the name of a secret: a name has at least one character that isn't a space, and no = or line break.\n";
 for (const name of ["", " ", "A=B", "A\nB", "A\rB"]) {
