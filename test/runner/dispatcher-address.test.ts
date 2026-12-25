@@ -30,7 +30,8 @@ test("when no worker can run the tests, hive test says why and fails, with no co
   await until("the worker has looked again", () => said().includes(`this Mac: can't run the tests: ${why}`));
   assert.deepEqual(hiveTest(checkout), { status: 1, stdout: "", stderr: `The tests couldn't be run.\nthis Mac: ${why}` });
   const failed = "repo: Failed: The tests couldn't be run.";
-  const did = ["repo: Started on this Mac", `repo: Back in the queue: The tests couldn't be run on this Mac: ${why.trim()}`, failed, `this Mac: Can't run the tests: ${why.trim()}`, failed];
+  const queued = "repo: Queued as one run";
+  const did = [queued, "repo: Started on this Mac", `repo: Back in the queue: The tests couldn't be run on this Mac: ${why.trim()}`, failed, `this Mac: Can't run the tests: ${why.trim()}`, queued, failed];
   assert.deepEqual(didIn(home).slice(2), did);
   assert.deepEqual([uses().length, rowsIn(home).map(([, how]) => how)], [0, ["failed", "failed"]]);
 });
@@ -83,6 +84,9 @@ type Heard = "own" | "either" | "workers";
 const ROUTES: [method: string, route: string, heard: Heard, harmless: string, status: number, body?: string][] = [
   ["POST", "/runs?queue=mine&checkout=/tmp", "own", "/runs?queue=mine", 400, "files"],
   ["POST", "/runs?queue=mine&checkout=/tmp&without=herdr", "own", "/runs?queue=mine&checkout=/tmp&without=herdr+-x", 400, "files"], // An area has no - at its start.
+  ...["split=0B0E7A52-6C1F-4D0C-9A55-3F1F5D2C7E10", "wanted=0", "wanted=1234567890", "shard=1/3&wanted=2", "why=", `why=${"x".repeat(201)}`, "why=one%0Atwo"].map(
+    (wrong): (typeof ROUTES)[number] => ["POST", "/runs?queue=mine&checkout=/tmp&split=0b0e7a52-6c1f-4d0c-9a55-3f1f5d2c7e10&wanted=6&why=x", "own", `/runs?queue=mine&checkout=/tmp&${wrong}`, 400, "files"],
+  ),
   ["GET", "/state", "own", "/state", 200],
   ["POST", "/purge", "own", "/purge?then=no", 400],
   ["POST", "/purge?waiting", "own", "/purge?waiting&then=no", 400],

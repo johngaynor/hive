@@ -22,8 +22,9 @@
 // its output say. One that has gone is told of until it is back, or until AWS
 // lists its machine no more when that was a rented one.
 //
-// It also notes what it did, for the Services tile of hive-v3 in Herdr: what
-// became of each run and of each worker. It decides nothing by that.
+// It also notes what it did, for the Services tile of hive-v3 in Herdr: how each
+// run was queued, and what became of it and of each worker. It decides nothing by
+// that.
 
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
@@ -410,6 +411,18 @@ function nameOf(checkout: string): string {
   } catch {
     return path.basename(checkout); // Such as one that is being removed.
   }
+}
+
+/** What hive test tells of how it split a run: the id that its runs share, how many shards the run wanted, and why it got fewer. The last is shown as it is, so it is short and in one line. */
+const IS_SPLIT = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
+const IS_WANTED = /^[1-9]\d{0,8}$/;
+const IS_WHY = /^\P{Cc}{1,200}$/u;
+
+/** How a run was queued, for those notes: as how many shards, or as one run, of how many `wanted`, and why it got fewer, when its hive test said so. */
+function queuedAs(shards: number, wanted: number, why: string | null): string {
+  if (wanted === 1) return "Queued as one run";
+  if (shards === wanted) return `Queued as ${shards} shards, as wanted`;
+  return `Queued as ${shards === 1 ? "one run" : `${shards} shards`} of ${wanted} wanted${why === null ? "" : `: ${why}`}`;
 }
 
 /** How a run ended, for those notes. `worker` is the one that had it, if any, and `last` the last line that its hive test is told. */
@@ -1024,10 +1037,16 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       const [agent, checkout, shard = "", pinned = ""] = [query.get("queue"), query.get("checkout"), query.get("shard") ?? undefined, query.get("pinned") ?? undefined];
       const without = areasIn(query.get("without"));
       if (agent === null || checkout === null || (shard !== "" && !IS_SHARD.test(shard)) || !without.every((area) => AREA.test(area)) || (pinned !== "" && pinned !== OWN && !isName(pinned))) return refuse(to, 400);
+      const [split, wanted, why] = [query.get("split"), query.get("wanted"), query.get("why")]; // A hive test of an older hive gives none of them.
+      const shards = shard === "" ? 1 : Number(shard.split("/")[1]);
+      if ((split !== null && !IS_SPLIT.test(split)) || (wanted !== null && (!IS_WANTED.test(wanted) || Number(wanted) < shards)) || (why !== null && !IS_WHY.test(why))) return refuse(to, 400);
       const files = Buffer.concat((await request.toArray()) as Buffer[]);
       if (to.destroyed || closed) return void to.destroy();
       const areas = areasIn(query.get("areas"));
-      const id = queue.add(agent, checkout, areas, shard, query.get("first") === "yes", pinned, without); // A hive test of an older hive marks none.
+      let queued: string | null = null;
+      if (split !== null && pinned !== "") queued = `Queued ${areas.join(" ")} for ${shownName(pinned)}, where hive.yaml pins it`;
+      else if (split !== null && wanted !== null && !queue.hasSplit(split)) queued = queuedAs(shards, Number(wanted), why); // Asked before the run is there itself.
+      const id = queue.add(agent, checkout, areas, shard, query.get("first") === "yes", pinned, without, split ?? ""); // A hive test of an older hive marks none.
       let kept: Kept;
       try {
         kept = keep(id, files);
@@ -1041,6 +1060,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       runs.set(id, run);
       to.writeHead(200, { "x-run": id, [AREAS]: "yes", [SHARDS]: "yes", [PINNED]: "yes", [WITHOUT]: "yes" });
       startFollowing(id, run, to, 0);
+      if (queued !== null) recordRun(run, queued); // Before settle, which may give the run to a worker and note that.
       settle();
       if (runs.has(id) && isWaiting(id)) tell(id, { waiting: true });
     },
