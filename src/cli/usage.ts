@@ -140,6 +140,10 @@ export const USAGE = `Usage:
                               Set from how many runs that wait at once none of them has to wait at low, moderate or aggressive,
                               from 2 to 32, or never, and say what the level does then. The dispatcher goes by it from its next look.
                               By default, it is 5 at moderate and never at low and aggressive. Where wait is 0m, no run has to wait anyway
+  hive rent set               List every figure that hive rent set takes, level by level, with hive's default beside each one that you set
+  hive rent reset <level> [<figure>]
+                              Put that figure of the level, such as wait, back to hive's default, or with none given, all that you set there,
+                              and say what the level does then. The dispatcher goes by it from its next look
   hive rent idle <time>       Set how long a rented machine has no run before it is given back at low, moderate and aggressive,
                               from 1m to 60m, such as 5m. The dispatcher goes by it from its next look
   hive rent idle              Say how long that is

@@ -1,6 +1,6 @@
 # Claude chats in Telegram
 
-`/new <message>`, sent to hive's bot in [the chat that you paired with it](telegram-notifications.md#telegram-notifications), asks Claude about the repos of a [space](spaces.md#spaces). It opens a thread of its own, and Claude's reply comes there. For now a thread holds that one message and its reply. What cards tell you, the buttons under it and `/brief` stay in the main thread, and none of them waits for Claude.
+`/new <message>`, sent to hive's bot in [the chat that you paired with it](telegram-notifications.md#telegram-notifications), asks Claude about the repos of a [space](spaces.md#spaces). It opens a thread of its own, and Claude's reply comes there. What you write in that thread goes on with the chat, until you [end it](#going-on-with-a-chat-and-ending-it) with `/end`. What cards tell you, the buttons under it and `/brief` stay in the main thread, and none of them waits for Claude.
 
 First switch threads on for the bot, on the computer:
 
@@ -22,10 +22,20 @@ While threads are off, Telegram refuses the thread of a `/new`, and the bot's an
 - **The thread is called `<space>: <the message's first line>`,** cut to the 128 characters that Telegram takes. It shows that the bot is typing until the whole reply is there. The reply comes as plain text, in as many messages as it needs, since one holds 4096 characters.
 - **When no chat can start, the bot says why in the main thread,** opens no thread and starts no Claude. That is so with no message, with no space, with several and none named, which it then lists, when Telegram refuses the thread, and when hive finds the bot's token no more, as once you have removed it. A chat that you unpair meanwhile is told nothing, and only the notifier's output says why no chat was started. A thread that Telegram was already asked for may still open there, and stays empty.
 - **When Claude gives no reply, the thread says why,** as at a usage limit or when Claude Code is signed out.
-- **A thread takes no more messages yet.** Text that you send in it gets an answer that says so, but for a `/new`, which opens another thread, and a `/brief`, which is answered in the main one. A message with no text, such as a photo, gets no answer.
 - **Only the person who paired the chat can start one,** and only in a private chat with the bot. In a paired group, `/new` says how to pair a private chat instead.
 
-It runs on the account that [a chat in Herdr](your-cards-in-herdr.md#the-issues-the-settings-and-the-chat) runs on, and never on your API key.
+It runs on the account that [a chat in Herdr](your-cards-in-herdr.md#the-issues-the-settings-and-the-chat) runs on as you send the `/new`, and stays on that one. It never runs on your API key.
+
+## Going on with a chat, and ending it
+
+- **Write in the thread to go on.** The same session of Claude answers there, and knows what was said before, also after the notifier or the computer has started again. A reply to a message there counts as any other text. Only a `/new` opens another thread, and a `/brief` is answered in the main one. A message with no text, such as a photo, gets no answer.
+- **What you send while Claude answers waits.** Each message is then answered by itself, in the order that you sent them. One chat never waits for another.
+- **A reply that was cut off is told of once,** as when the computer started again meanwhile: `This reply was cut off. The next message goes on from there.` The messages that waited are answered after that, and otherwise the next one that you send. When the chat's process was killed before the message had reached Claude's session, the message is asked again instead, and the thread is told nothing of it. When only `claude` was killed by then, as when the computer ran out of memory, the thread says `Claude gave no reply`, with why, and the message isn't asked again.
+- **Send `/end` in the thread to end the chat.** It may have the bot's name after it, as `/end@<bot name>`. A reply that is being written stops, and the messages that wait are dropped. The thread's name gets `Ended: ` before it, and the thread says `This chat has ended.` What was on its way to Telegram by then may still come. The thread itself stays, and so does Claude's session. When Telegram doesn't take the new name, only the notifier's output says so.
+- **A chat that has ended takes no more messages.** Each one, and another `/end`, gets `This chat has ended. Start another with /new <message>.`, and no Claude starts.
+- **`/end` anywhere else ends nothing.** The bot says in the main thread to send it in the thread of the chat, also when it was a reply to a card's message.
+- **Claude Code clears old sessions away.** A message in a chat whose session is gone gets `Claude Code no longer has this chat. Start another with /new <message>.`
+- **When Claude can't be started for a message, the thread says why.** That is so when the space's folder or the account's isn't there any more, or when the notifier finds the bot's token no more as the message comes. Send the message again once that is put right. The thread isn't told when [the chat's process ends before it has begun on the message](#what-is-kept).
 
 ## What Claude can do there
 
@@ -44,9 +54,19 @@ Claude works in the space's folder, `~/.hive/spaces/<name>`, and is told of the 
 
 ## What is kept
 
-The notifier starts a process of its own for each chat. So the reply also comes when the notifier has stopped or started again meanwhile. While Telegram can't be reached, that process tries to send the reply again every 5 seconds. It gives up when Telegram refuses the bot's token or a part of the reply, as in a thread that you deleted, and once you have unpaired the chat, which then gets nothing more but what was on its way. The chat's `output`, as told below, says so.
+The notifier starts a process of its own for a chat with a message to answer, and that process ends once no message waits. So the replies also come when the notifier has stopped or started again meanwhile. While Telegram can't be reached, that process tries to send the reply again every 5 seconds. When Telegram refuses a part of the reply, as in a thread that you deleted, it gives up on the rest of that reply and goes on with the next message. When Telegram refuses the bot's token, and once you have unpaired the chat, it ends, and the chat gets nothing more but what was on its way. The chat's `output`, as told below, says so.
 
-- **Each chat has a folder `~/.hive/notifier/chats/<chat>-<thread>`,** which only you can open. `chat.json` has the thread's name, the space, the account and the id of Claude's session. `message` has your message until Claude is asked, and `output` has what went wrong, if anything did. Claude Code keeps the session itself, with your message and the reply, among the other sessions of the account. hive never clears any of this away.
+- **Each chat has a folder `~/.hive/notifier/chats/<chat>-<thread>`,** which only you can open:
+  - `chat.json` has the thread's name, the space, the account and the id of Claude's session.
+  - `waiting` has a file for each message until Claude's session has it, named by the number that Telegram gave it.
+  - `turn` has the number of the last message that Claude was given, and whether its reply is done with.
+  - `lock` and `claude` say which process answers the chat, and which `claude` it runs.
+  - `ended` is there once you have ended the chat, with the number of that `/end`.
+  - `output` has what went wrong, if anything did.
+- **Claude Code keeps the session itself,** with your messages and the replies, among the other sessions of the account. hive never clears that away, and the chat's folder only when a `/new` opens a thread with the same number, as another bot can.
 - **`~/.hive/notifier/new` has the last `/new`,** by its number, its chat and its thread, with the thread's name, and so the first line of what you typed. It is there so that one that Telegram hands over twice opens no second thread and asks Claude nothing twice.
-- **A chat whose process is killed gives no reply,** as when the computer restarts, and its thread doesn't say so. Nor does it when you remove the bot's token in the moment before that process has read it. Ask again with `/new`.
+- **The notifier looks every 2 seconds for a chat that nothing goes on with,** though a message waits there or a reply was cut off, and starts a process for it. It starts no second one while the chat stands as it did, so that one that can't go on isn't started over and over. The next message in the thread has it go on, and so does starting the notifier again, or pairing the chat again. When it finds the bot's token no more, it starts none, tells the thread so once, and the messages go on waiting. When a chat can't be read, the notifier's output says why, once, and the other chats go on.
+- **When the process of a chat ends before it has begun on a message, the thread isn't told.** That is so when that process finds the bot's token no more though the notifier had just found it, as when you remove it right then or the keychain gives no answer within 30 seconds, when `ps` fails, and when the process is killed in that moment. The message goes on waiting until one of the three above has the chat go on. The chat's `output` says why, but for a process that was killed.
+- **A `claude` that is left at work when its chat's process was killed is ended first,** since only one may go on with a session. When it still runs after 20 seconds, the thread is told `Claude couldn't be started`, with why. The messages go on waiting, and the next one in the thread has hive try again.
+- **When the process of a chat is killed in the moment after it sent a reply** and before it has noted that, the thread says of a whole reply that it was cut off. After a power cut, a `turn` that was spoiled counts as a reply that was cut off too, and a message that Telegram hands over again then may be asked twice.
 - **When the notifier is killed just as it opens a thread,** it can't tell afterwards whether the thread was made. It then says `This /new may not have started a chat. If no thread came, send it again.`

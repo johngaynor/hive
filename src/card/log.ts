@@ -331,8 +331,11 @@ export interface Did {
 /** Where the watches of a repo note what they did, in the folder that its worktrees share. */
 const DID = "hive-watch.jsonl";
 
-/** How many of those lines are kept, the newest ones, and as many of the dispatcher's. */
+/** How many of those lines are kept, the newest ones. */
 const MOST_DID = 100;
+
+/** How many of the dispatcher's lines are kept, the newest ones. They are more, since a busy dispatcher adds 100 in less than an hour. */
+const MOST_DISPATCHED = 300;
 
 /**
  * Notes what the watch over the repo that `checkout` is of has just done. Only
@@ -340,7 +343,7 @@ const MOST_DID = 100;
  * without the line when that fails, as on a full disk.
  */
 export function noteDid(checkout: string, did: Omit<Did, "time">): void {
-  noteIn(() => sharedFile(checkout, DID), did);
+  noteIn(() => sharedFile(checkout, DID), MOST_DID, did);
 }
 
 /** What the watches over the repo that `checkout` is of did, in the order they did it, without lines that are no such thing. */
@@ -355,7 +358,7 @@ export function readDidOrThrow(checkout: string): Did[] {
 
 /** Notes what the dispatcher of this computer has just done, in `file`, which is its did.jsonl. Only that dispatcher may call it, and goes on without the line when it fails, as with noteDid. */
 export function noteDispatched(file: string, did: Omit<Did, "time">): void {
-  noteIn(() => file, did);
+  noteIn(() => file, MOST_DISPATCHED, did);
 }
 
 /** What the dispatchers of this computer did, as readDidOrThrow gives what the watches did. */
@@ -363,11 +366,11 @@ export function readDispatched(): Did[] {
   return didInOrThrow(dispatcherFile("did.jsonl"));
 }
 
-/** Adds a line to the file that `fileOf` finds, and drops the oldest ones. When that fails, it does nothing. */
-function noteIn(fileOf: () => string, did: Omit<Did, "time">): void {
+/** Adds a line to the file that `fileOf` finds, and keeps the newest `most` of them. When that fails, it does nothing. */
+function noteIn(fileOf: () => string, most: number, did: Omit<Did, "time">): void {
   try {
     const file = fileOf();
-    const lines = [...didIn(file), { time: new Date().toISOString(), ...did }].slice(-MOST_DID);
+    const lines = [...didIn(file), { time: new Date().toISOString(), ...did }].slice(-most);
     save(file, lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
   } catch {}
 }

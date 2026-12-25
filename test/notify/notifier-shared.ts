@@ -11,6 +11,7 @@ import type { EventName } from "../../src/card/events.ts";
 import { CLI, until } from "../dispatching.ts"; // Which gives the tests a home folder of their own, before NOTIFY below is in it.
 import { fakeTelegram } from "../fake-telegram.ts";
 import type { Asked, FakeTelegram } from "../fake-telegram.ts";
+import { remember } from "../leftovers.ts";
 
 /**
  * Waits until the notifier has kept the message whose Telegram id is `message`.
@@ -84,10 +85,44 @@ export async function startNotifier(t: TestContext, telegram: FakeTelegram) {
   await until("the notifier reads the updates", () => said.includes("Ctrl-C") || running.exitCode !== null);
   assert.equal(running.exitCode, null, said);
   const state = () => (running.exitCode === null && running.signalCode === null ? "it still runs" : `it has ended, with exit code ${running.exitCode} and signal ${running.signalCode}`);
-  return { said: () => said, state, stop: async () => (running.kill("SIGTERM"), await ended) };
+  return { said: () => said, state, stop: async () => (remember(), running.kill("SIGTERM"), await ended) }; // The hives of its chats outlive it.
 }
 
 export type Notifier = Awaited<ReturnType<typeof startNotifier>>;
+
+/** The number of the fake's first update. */
+export const FIRST_UPDATE = 100;
+
+/** Waits until the notifier has seen to every update so far, and to all that it does for them itself. */
+export async function taken({ telegram, saved }: { telegram: FakeTelegram; saved: (name: string) => string | null }): Promise<void> {
+  await until("the notifier has taken the updates", () => saved("offset") === String(FIRST_UPDATE + telegram.count()));
+}
+
+/** One of the notifier's files. */
+export const notifierFile = (...names: string[]) => path.join(homedir(), ".hive/notifier", ...names);
+
+/** The folder of the space called `name`. */
+export const spaceFolder = (name: string) => path.join(homedir(), ".hive/spaces", name);
+
+/** Makes the space called `name`, with no repo, and gives its folder. */
+export function emptySpace(t: TestContext, name: string): string {
+  t.after(() => rmSync(spaceFolder(name), { recursive: true, force: true }));
+  mkdirSync(path.join(spaceFolder(name), "repos"), { recursive: true });
+  return spaceFolder(name);
+}
+
+/** The file or the folder `names` in the folder of the chat with Claude in `thread` of the paired chat. */
+export const chatFile = (thread: number, ...names: string[]) => notifierFile("chats", `${PAIRED}-${thread}`, ...names);
+
+/** Keeps a chat with Claude in `thread` of the paired chat, in the space acme but for what `more` says of it, for which each message of `waiting` waits, by the number of its update. */
+export function keepChatIn(thread: number, waiting: Record<number, string>, more: { space?: string; session?: string; account?: string } = {}): void {
+  mkdirSync(chatFile(thread, "waiting"), { recursive: true });
+  for (const [update, message] of Object.entries(waiting)) writeFileSync(chatFile(thread, "waiting", update), message);
+  writeFileSync(chatFile(thread, "chat.json"), JSON.stringify({ name: "acme: What is it?", space: spaceFolder("acme"), session: null, account: null, ...more }));
+}
+
+/** Each message that the bot sent: its chat, its thread, which is undefined for the main one, and its text. */
+export const messagesOf = (telegram: FakeTelegram) => sentOf(telegram).map(({ body }) => [body.chat_id, body.message_thread_id, body.text]);
 
 /** The messages that the fake was asked to send. */
 export const sentOf = (telegram: FakeTelegram) => telegram.asked().filter(({ method }) => method === "sendMessage");
