@@ -25,13 +25,18 @@ const TYPING = 4000;
 const ON_A_PHONE =
   "This chat is in Telegram, and the user reads it on a phone, so keep your replies short. Here you can only read files and run commands that only read: you can change nothing, reach no host and run no hive. For anything else, say what to run at the computer.";
 
-/** Has Claude answer the message of the chat called `id`, and sends its reply, or why there is none, to the chat's thread. Does nothing when another hive has taken the message. `says` is told what goes wrong. Throws a HiveError when the reply can't be sent, or the chat isn't paired any more. */
+/** Has Claude answer the message of the chat called `id`, and sends its reply, or why there is none, to the chat's thread. Does nothing when another hive has taken the message. `says` is told what goes wrong. Throws a HiveError when the reply can't be sent, or the chat isn't paired any more, and when there is no token, so that the thread can't be told anything. The notifier starts no chat then, so that only happens when the token goes just after it looked. */
 export async function answerChat(id: string, says: (line: string) => void): Promise<void> {
   const [chat, thread] = id.split("-") as [string, string];
   const service = NOTIFIERS[0]!; // As the notifier has it.
   const token = await findToken(service);
   checkPaired(chat);
-  const message = takeMessage(id);
+  let message: string | null;
+  try {
+    message = takeMessage(id);
+  } catch (error) {
+    return sendPart(service, token, chat, Number(thread), notStarted(error), says);
+  }
   if (message === null) return;
   const sent = new AbortController();
   const typing = showTyping(service, token, chat, Number(thread), sent.signal);
@@ -62,6 +67,9 @@ function takeMessage(id: string): string | null {
   return message;
 }
 
+/** What the thread is told when `error` comes before claude is started. */
+const notStarted = (error: unknown) => `Claude couldn't be started: ${saidBy(error)}`;
+
 /** What Claude replies to `message` in the chat called `id`, or why it doesn't. */
 async function replyTo(id: string, message: string, says: (line: string) => void): Promise<string> {
   let kept: Chat;
@@ -73,7 +81,7 @@ async function replyTo(id: string, message: string, says: (line: string) => void
     repos = reposIn(kept.space); // Read again, since a link may have changed since the notifier looked.
     prompt = await promptFor(kept.space);
   } catch (error) {
-    return `Claude couldn't be started: ${saidBy(error)}`;
+    return notStarted(error);
   }
   const keepSession = (session: string) => {
     try {
@@ -98,10 +106,15 @@ async function promptFor(folder: string): Promise<string> {
   return [readFileSync(path.join(herdr, "chat.md"), "utf8").trim(), ...(about === null ? [] : [about]), ON_A_PHONE].join("\n\n");
 }
 
-/** Shows in the thread that the bot is typing, until `sent`. That it can't be shown is no reason to stop. */
+/** Shows in the thread that the bot is typing, until `sent`, but never while the chat isn't paired. That it can't be shown is no reason to stop. */
 async function showTyping(service: Notifier, token: string, chat: string, thread: number, sent: AbortSignal): Promise<void> {
   while (!sent.aborted) {
-    await service.showTyping?.(token, chat, thread).catch(() => {});
+    try {
+      checkPaired(chat);
+      await service.showTyping?.(token, chat, thread);
+    } catch {
+      // Not told: when it lasts, the reply can't be sent either, and that is told.
+    }
     await wait(TYPING, undefined, { signal: sent }).catch(() => {});
   }
 }

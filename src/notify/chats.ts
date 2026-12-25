@@ -16,7 +16,7 @@ import { inOneLine } from "../plain.ts";
 import { notifierFile } from "../runner/reach.ts";
 import { SpacesUnread, eachLink, listSpaces } from "../space/space.ts";
 import type { SpaceListing } from "../space/space.ts";
-import { cutTo } from "./notifier.ts";
+import { cutTo, findToken } from "./notifier.ts";
 import type { Notifier, Update } from "./notifier.ts";
 
 /** What `chat.json` in a chat's folder keeps. */
@@ -72,8 +72,12 @@ export async function newChat(service: Notifier, token: string, chat: string, up
     let noted = last?.update === update.id && last.chat === chat ? last : null;
     if (noted?.thread === null) return await tell(service, token, chat, null, "This /new may not have started a chat. If no thread came, send it again.", says);
     thread = noted?.thread ?? null;
-    if (thread === null || !isChats(chat, thread)) {
-      const { space, message, account } = whatIs(service, chat, asked);
+    const isKept = thread !== null && isChats(chat, thread);
+    if (isKept && !existsSync(fileOf(`${chat}-${thread}`, MESSAGE))) return;
+    const what = isKept ? null : whatIs(service, chat, asked);
+    await findToken(service); // The chat's hive looks for it too, and with none it couldn't say in the thread why no reply comes. This one can, with the token that it started with.
+    if (what !== null) {
+      const { space, message, account } = what;
       if (noted === null) {
         noted = { update: update.id, chat, thread: null };
         saveNew(noted);
@@ -88,7 +92,6 @@ export async function newChat(service: Notifier, token: string, chat: string, up
       saveChat(id, { name: noted.name ?? space.name, space: space.folder, session: null, account });
     }
     const id = `${chat}-${thread}`;
-    if (!existsSync(fileOf(id, MESSAGE))) return;
     const { space } = readChat(id); // Before the hive starts, so that a chat that can't be read has none.
     const pid = await startHive(id);
     says(`Started a chat in thread ${thread} for the space ${inOneLine(path.basename(space))}, as process ${pid}.`);

@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameS
 import { homedir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
 import { aboutSpace } from "../../herdr/mods/hive/chats.js";
 import { chatFolder } from "../../src/agent/billing.ts";
 import { hidden } from "../../src/agent/hidden.ts";
@@ -69,18 +70,33 @@ async function taken({ telegram, saved }: { telegram: FakeTelegram; saved: (name
   await until("the notifier has taken the updates", () => saved("offset") === String(FIRST_UPDATE + telegram.count()));
 }
 
-/** Waits until the notifier has started the process of a chat, and gives back its id. It ends with the test. */
-async function started(notifier: Notifier): Promise<number> {
-  const pid = () => Number(/^Started a chat in thread \d+ for the space .*, as process (\d+)\.$/m.exec(notifier.said())?.[1] ?? 0);
+/** Keeps that the bot sent `chat` the message CARDS, which is of a card, or is the brief when `more` has the cards that it lists. */
+function keepSent(chat: number, more: { cards?: [] } = {}): void {
+  writeFileSync(notifierFile("sent"), JSON.stringify({ next: 2, sent: [{ n: 1, chat: String(chat), message: CARDS, at: Date.now(), text: "a-card: A card", links: [], worktree: null, keys: {}, ...more }] }));
+}
+
+/** Waits until the notifier has started the process of its chat number `nth`, and gives back its id. It ends with the test. */
+async function started(notifier: Notifier, nth = 1): Promise<number> {
+  const pid = () => Number([...notifier.said().matchAll(/^Started a chat in thread \d+ for the space .*, as process (\d+)\.$/gm)][nth - 1]?.[1] ?? 0);
   await until("a chat is started", () => pid() !== 0);
   remember(pid());
   return pid();
 }
 
-/** Waits until the process of the chat that the notifier started has ended. */
-async function answered(notifier: Notifier): Promise<void> {
-  const pid = await started(notifier);
+/** Waits until the process of the chat number `nth` that the notifier started has ended. */
+async function answered(notifier: Notifier, nth = 1): Promise<void> {
+  const pid = await started(notifier, nth);
   await until("the chat's process has ended", () => !isGoing(pid));
+}
+
+/** Has a stand-in for the keychain hold the bot's token, and gives back the file that it is in there, and the fake with no token in its environment. */
+function inKeychain(t: TestContext, telegram: FakeTelegram): { token: string; keyless: FakeTelegram } {
+  const token = path.join(homedir(), ".hive/token"); // Goes with the tests' home folder.
+  t.after(() => rmSync(token, { force: true }));
+  writeFileSync(token, "987:old\n");
+  commands(t, { security: `cat "${token}"` });
+  const { HIVE_TELEGRAM_TOKEN: _, ...env } = telegram.env;
+  return { token, keyless: { ...telegram, env } };
 }
 
 const threadsOf = (telegram: FakeTelegram) => telegram.asked().filter(({ method }) => method === "createForumTopic").map(({ body }) => body);
@@ -104,6 +120,7 @@ const TEXTS: [what: string, spaces: string[], text: string, name: string, messag
   ["another chat's thread to come from", ["acme"], "/new What is it?", "acme: What is it?", "What is it?", "acme", (telegram, text) => telegram.sendIn(PAIRED, THREAD, text)],
   ["another chat's reply to answer", ["acme"], "/new What is it?", "acme: What is it?", "What is it?", "acme", (telegram, text) => telegram.sendIn(PAIRED, THREAD, text, 1)],
   ["a message of no card to answer", ["acme"], "/new What is it?", "acme: What is it?", "What is it?", "acme", (telegram, text) => telegram.reply(PAIRED, 1, text)],
+  ["the brief to answer", ["acme"], "/new What is it?", "acme: What is it?", "What is it?", "acme", (telegram, text) => (keepSent(PAIRED, { cards: [] }), telegram.reply(PAIRED, CARDS, text))],
 ];
 for (const [what, spaces, text, name, message, space, send = (telegram: FakeTelegram, text: string) => telegram.send(PAIRED, text)] of TEXTS) {
   test(`/new with ${what} opens a thread, where Claude answers from the space's folder`, async (t) => {
@@ -148,6 +165,53 @@ test("a chat's thread shows typing until the whole reply is there, in parts that
   telegram.fail(null);
   await until("the chat's process has ended", () => !isGoing(pid));
   assert.deepEqual(messagesOf(telegram), parts.filter((part) => part.trim() !== "").map((part) => [PAIRED, FIRST_THREAD, part]));
+});
+
+test("a second /new opens a thread of its own, and Claude answers each in its own", async (t) => {
+  const { telegram } = fresh(t);
+  const claude = fakeClaude(t, [replies(REPLY), replies("There are two.")]);
+  emptySpace(t, "acme");
+  const notifier = await startNotifier(t, telegram);
+  telegram.send(PAIRED, "/new What is it?");
+  await answered(notifier);
+  telegram.send(PAIRED, "/new How many are there?");
+  await answered(notifier, 2);
+  assert.deepEqual(threadsOf(telegram).map(({ name }) => name), ["acme: What is it?", "acme: How many are there?"]);
+  assert.deepEqual(claude.calls().map(({ message }) => message), ["What is it?", "How many are there?"]);
+  assert.deepEqual(messagesOf(telegram), [[PAIRED, FIRST_THREAD, REPLY], [PAIRED, FIRST_THREAD + 1, "There are two."]]);
+  assert.equal(await notifier.stop(), 130);
+});
+
+test("a reply comes also when typing can't be shown", async (t) => {
+  const { telegram } = fresh(t);
+  fakeClaude(t, [replies(REPLY)]);
+  emptySpace(t, "acme");
+  const notifier = await startNotifier(t, telegram);
+  telegram.fail("throws", "sendChatAction");
+  telegram.send(PAIRED, "/new What is it?");
+  await answered(notifier);
+  assert.ok(typingIn(telegram.tried()).length > 0);
+  assert.deepEqual(typingIn(telegram.asked()), []);
+  assert.deepEqual(messagesOf(telegram), [[PAIRED, FIRST_THREAD, REPLY]]);
+  assert.equal(await notifier.stop(), 130);
+});
+
+test("a reply comes also when the id of Claude's session can't be kept, which the chat's output says", async (t) => {
+  const { telegram } = fresh(t);
+  const claude = workingClaude(t, [replies(REPLY)]);
+  emptySpace(t, "acme");
+  const notifier = await startNotifier(t, telegram);
+  telegram.send(PAIRED, "/new What is it?");
+  const pid = await started(notifier);
+  await until("claude is at work", () => existsSync(claude.started));
+  const chat = (name: string) => notifierFile("chats", `${PAIRED}-${FIRST_THREAD}`, name);
+  rmSync(chat("chat.json"));
+  mkdirSync(chat("chat.json")); // No file can take the place of a folder.
+  claude.finish();
+  await until("the chat's process has ended", () => !isGoing(pid));
+  assert.deepEqual(messagesOf(telegram), [[PAIRED, FIRST_THREAD, REPLY]]);
+  assert.match(readFileSync(chat("output"), "utf8"), /^The chat's session isn't kept: .+\n$/);
+  assert.equal(await notifier.stop(), 130);
 });
 
 /** Each row is what is kept of the update when it comes again, the messages that claude then gets, and what the bot sends, in which thread. */
@@ -235,6 +299,18 @@ function linkToItself(t: TestContext, file: string): void {
   t.after(() => rmSync(file, { force: true }));
 }
 
+/** Where the folder of the space acme is when the one in ~/.hive/spaces is a link. */
+const ELSEWHERE = path.join(homedir(), "elsewhere");
+
+/** Makes the repo `code` in the folder `space`, and has the space link to it there. */
+function repoInside(space: string): void {
+  git(space, "init", "--quiet", path.join(space, "code"));
+  symlinkSync(path.join(space, "code"), path.join(space, "repos/code"));
+}
+
+/** Why the space acme, whose folder is really `space`, starts no chat with that repo. */
+const isInside = (space: string) => `${space}/code is in the space's own folder, where its key files can't be hidden from Claude. Move it out, and link to it in ${spaceFolder("acme")}/repos.`;
+
 /** Each row is a /new that starts no chat: how things are, what is sent, why none is started, and how Telegram fails to make the thread, or the group that is paired, if any. */
 const REFUSED: [what: string, setUp: (t: TestContext) => void, text: string, why: string | (() => string), more?: { fails?: Fails; pairing?: Pairing }][] = [
   ["no message", (t) => emptySpace(t, "acme"), "/new", "Say what to ask after /new, as in /new What does this repo do?"],
@@ -250,15 +326,17 @@ const REFUSED: [what: string, setUp: (t: TestContext) => void, text: string, why
   ],
   ["spaces that can't be read", (t) => linkToItself(t, path.join(homedir(), ".hive/spaces")), "/new What is it?", () => `hive can't read your spaces: ${whyOf(() => readdirSync(path.join(homedir(), ".hive/spaces")))}`],
   ["a space whose repos can't be read", (t) => linkToItself(t, path.join(emptySpace(t, "acme"), "repos")), "/new What is it?", () => `hive can't read your spaces: ${whyOf(() => readdirSync(path.join(spaceFolder("acme"), "repos")))}`],
+  ["a repo in the space's own folder", (t) => repoInside(emptySpace(t, "acme")), "/new What is it?", () => isInside(spaceFolder("acme"))],
   [
-    "a repo in the space's own folder",
+    "a repo in the folder that the space's own is a link to",
     (t) => {
-      const code = path.join(emptySpace(t, "acme"), "code");
-      git(spaceFolder("acme"), "init", "--quiet", code);
-      symlinkSync(code, path.join(spaceFolder("acme"), "repos/code"));
+      t.after(() => rmSync(ELSEWHERE, { recursive: true, force: true }));
+      renameSync(emptySpace(t, "acme"), ELSEWHERE);
+      symlinkSync(ELSEWHERE, spaceFolder("acme"));
+      repoInside(ELSEWHERE);
     },
     "/new What is it?",
-    () => `${spaceFolder("acme")}/code is in the space's own folder, where its key files can't be hidden from Claude. Move it out, and link to it in ${spaceFolder("acme")}/repos.`,
+    () => isInside(ELSEWHERE),
   ],
   ["an account that has no folder", (t) => (emptySpace(t, "acme"), setAccount(t, "gone\n")), "/new What is it?", () => whyOf(chatFolder)],
   ["a thread that Telegram refuses", (t) => emptySpace(t, "acme"), "/new What is it?", "Telegram couldn't do createForumTopic: Bad Request: chat not found. Threads are switched on for the bot with Threaded Mode in @BotFather.", { fails: "rejects" }],
@@ -283,8 +361,67 @@ for (const [what, setUp, text, why, { fails, pairing } = {}] of REFUSED) {
     assert.deepEqual(claude.calls(), []);
     assert.ok(!existsSync(notifierFile("chats")));
     assert.ok(!notifier.said().includes("What is it?"), notifier.said());
+    // Noted before Telegram is asked for the thread, so that a notifier killed right after that asks for no second one.
+    assert.deepEqual(JSON.parse(saved("new") ?? "null"), fails === undefined ? null : { update: FIRST_UPDATE, chat: String(chat), thread: null });
   });
 }
+
+/** Each row is a /new that comes once the keychain has the bot's token no more: what is kept of it from when it came before, and what the bot sends, in which thread. */
+const NO_TOKEN: [what: string, keep: () => void, sends: [thread: number | undefined, text: RegExp][]][] = [
+  ["opens no thread, and the main one is told why", () => {}, [[undefined, /^No chat was started\. HIVE_TELEGRAM_TOKEN isn't set, and hive found no token in the macOS keychain either, /]]],
+  ["that has its thread already is told why there", () => (noteNew(THREAD), keepChat("What is it?")), [[THREAD, /^Claude couldn't be started: HIVE_TELEGRAM_TOKEN isn't set, and hive found no token in the macOS keychain either, /]]],
+  ["that is being answered already is told nothing", () => (noteNew(THREAD), keepChat(null)), []],
+];
+for (const [what, keep, sends] of NO_TOKEN) {
+  test(`once the bot's token was removed, a /new ${what}, and claude isn't asked`, async (t) => {
+    const { telegram, saved } = fresh(t);
+    const { token, keyless } = inKeychain(t, telegram);
+    const claude = fakeClaude(t, [replies(REPLY)]);
+    emptySpace(t, "acme");
+    keep();
+    const notifier = await startNotifier(t, keyless);
+    rmSync(token);
+    telegram.send(PAIRED, "/new What is it?");
+    await taken({ telegram, saved });
+    assert.equal(await notifier.stop(), 130);
+    assert.deepEqual(threadsOf(telegram), []);
+    assert.deepEqual(sentOf(telegram).map(({ token, body }) => [token, body.message_thread_id]), sends.map(([thread]) => ["987:old", thread]));
+    for (const [i, [, text]] of sends.entries()) assert.match(textOf(sentOf(telegram)[i]!), text);
+    assert.ok(!notifier.said().includes("Started a chat"), notifier.said());
+    assert.deepEqual(claude.calls(), []);
+  });
+}
+
+test("a /new whose chat can't be kept says why in its thread, and the notifier goes on", async (t) => {
+  const { telegram, saved } = fresh(t);
+  const claude = fakeClaude(t, [replies(REPLY)]);
+  emptySpace(t, "acme");
+  writeFileSync(notifierFile("chats"), ""); // No folder can be made in a file.
+  const why = whyOf(() => mkdirSync(notifierFile("chats", `${PAIRED}-${FIRST_THREAD}`), { recursive: true }));
+  const notifier = await startNotifier(t, telegram);
+  telegram.send(PAIRED, "/new What is it?");
+  await taken({ telegram, saved });
+  assert.deepEqual(messagesOf(telegram), [[PAIRED, FIRST_THREAD, `Claude couldn't be started: ${why}`]]);
+  assert.deepEqual(claude.calls(), []);
+  assert.equal(await notifier.stop(), 130);
+  assert.ok(notifier.said().includes(`\nStarted no chat: ${why}\n`), notifier.said());
+});
+
+test("when the chat can't be told why a /new started none, the notifier says so, and goes on", async (t) => {
+  const { telegram, saved } = fresh(t);
+  emptySpace(t, "acme");
+  const why = "Say what to ask after /new, as in /new What does this repo do?";
+  const notifier = await startNotifier(t, telegram);
+  telegram.fail("rejects", "sendMessage");
+  telegram.send(PAIRED, "/new");
+  await taken({ telegram, saved });
+  assert.ok(notifier.said().endsWith(`\nStarted no chat: ${why}\nTelegram couldn't do sendMessage: Bad Request: chat not found\n`), notifier.said());
+  telegram.fail(null);
+  telegram.send(PAIRED, "/new");
+  await taken({ telegram, saved });
+  assert.deepEqual(messagesOf(telegram), [[PAIRED, undefined, `No chat was started. ${why}`]]);
+  assert.equal(await notifier.stop(), 130);
+});
 
 const RESETS = new Date(2100, 0, 1);
 const LIMIT_REACHED = "You've hit your weekly limit";
@@ -328,27 +465,59 @@ for (const [what, output, code, says, setUp = () => {}] of NO_REPLY) {
   });
 }
 
-test("a chat whose space is gone by the time that its process starts says in its thread that claude couldn't be started", async (t) => {
-  const { telegram } = fresh(t);
-  const claude = fakeClaude(t, [replies(REPLY)]);
-  emptySpace(t, "acme");
-  noteNew(THREAD);
-  keepChat("What is it?", spaceFolder("gone"));
-  const notifier = await startNotifier(t, telegram);
-  telegram.send(PAIRED, "/new What is it?");
-  await answered(notifier);
-  assert.deepEqual(messagesOf(telegram), [[PAIRED, THREAD, `Claude couldn't be started: the space's folder ${spaceFolder("gone")} isn't there any more.`]]);
-  assert.deepEqual(claude.calls(), []);
-  assert.equal(await notifier.stop(), 130);
-});
+const messageFile = notifierFile("chats", `${PAIRED}-${THREAD}`, "message");
+
+/** Each row is what the process of a chat can't go on from, how that is kept, and why claude isn't started. */
+const NOT_STARTED: [what: string, keep: () => void, why: () => string][] = [
+  ["space is gone", () => keepChat("What is it?", spaceFolder("gone")), () => `the space's folder ${spaceFolder("gone")} isn't there any more.`],
+  ["message can't be read", () => (keepChat(null), mkdirSync(messageFile)), () => whyOf(() => readFileSync(messageFile, "utf8"))],
+];
+for (const [what, keep, why] of NOT_STARTED) {
+  test(`a chat whose ${what} by the time that its process starts says in its thread that claude couldn't be started`, async (t) => {
+    const { telegram } = fresh(t);
+    const claude = fakeClaude(t, [replies(REPLY)]);
+    emptySpace(t, "acme");
+    noteNew(THREAD);
+    keep();
+    const notifier = await startNotifier(t, telegram);
+    telegram.send(PAIRED, "/new What is it?");
+    await answered(notifier);
+    assert.deepEqual(messagesOf(telegram), [[PAIRED, THREAD, `Claude couldn't be started: ${why()}`]]);
+    assert.deepEqual(claude.calls(), []);
+    assert.equal(await notifier.stop(), 130);
+  });
+}
 
 const NOT_PAIRED = `The chat ${PAIRED} isn't paired any more, so hive sends it nothing.\n`;
 const unpaired = () => rmSync(notifierFile("chat"));
+const anotherPaired = () => writeFileSync(notifierFile("chat"), `${OTHER}\n`);
+
+test("once the chat is unpaired while Claude works, typing is shown there no more", async (t) => {
+  const { telegram } = fresh(t);
+  const claude = workingClaude(t, [replies(REPLY)]);
+  emptySpace(t, "acme");
+  const notifier = await startNotifier(t, telegram);
+  telegram.send(PAIRED, "/new What is it?");
+  const pid = await started(notifier);
+  await until("claude is at work", () => existsSync(claude.started));
+  await until("typing is shown", () => typingIn(telegram.asked()).length > 0);
+  unpaired();
+  await wait(1000); // For one that was on its way.
+  const shown = typingIn(telegram.asked()).length;
+  await wait(5000); // It is shown every 4 seconds.
+  assert.ok(isGoing(pid), "Claude still works");
+  assert.equal(typingIn(telegram.asked()).length, shown);
+  claude.finish();
+  await until("the chat's process has ended", () => !isGoing(pid));
+  assert.equal(await notifier.stop(), 130);
+});
 
 /** Each row is why a reply can't come any more: what happens while Claude answers, what happens once the reply couldn't be sent, if it is tried at all, and what the chat's process then prints last. */
 const GIVEN_UP: [what: string, meanwhile: (telegram: FakeTelegram) => void, then: (() => void) | null, says: string][] = [
   ["the chat is unpaired while Claude answers", unpaired, null, NOT_PAIRED],
+  ["another chat is paired while Claude answers", anotherPaired, null, NOT_PAIRED],
   ["the chat is unpaired while Telegram can't be reached", (telegram) => telegram.fail("throws", "sendMessage"), unpaired, NOT_PAIRED],
+  ["Telegram refuses the reply", (telegram) => telegram.fail("rejects", "sendMessage"), null, "Telegram couldn't do sendMessage: Bad Request: chat not found\nThe rest of the reply isn't sent.\n"],
   ["Telegram no longer takes the bot's token", (telegram) => telegram.fail("refuses", "sendMessage"), null, "Make a new one with @BotFather, and save it in place of the old one.\nThe rest of the reply isn't sent.\n"],
 ];
 for (const [what, meanwhile, then, says] of GIVEN_UP) {
@@ -375,35 +544,47 @@ for (const [what, meanwhile, then, says] of GIVEN_UP) {
   });
 }
 
-test("the hive of a chat that isn't paired any more as it starts asks Claude nothing", async (t) => {
-  const { telegram } = fresh(t, { paired: false });
-  const claude = fakeClaude(t, [replies(REPLY)]);
-  emptySpace(t, "acme");
-  keepChat("What is it?");
-  const { status, stderr } = spawnSync(process.execPath, [CLI, "notifier", "chat", `${PAIRED}-${THREAD}`], { encoding: "utf8", env: { ...process.env, ...telegram.env } });
-  assert.deepEqual([status, stderr], [1, NOT_PAIRED]);
-  assert.deepEqual([claude.calls(), telegram.tried()], [[], []]);
-});
+/** Each row is a chat that its hive has nothing to do for as it starts, what happened before that, and how the hive ends. */
+const NOTHING_TO_DO: [what: string, before: () => void, status: number, stderr: string][] = [
+  ["isn't paired any more", unpaired, 1, NOT_PAIRED],
+  ["another one is paired in place of", anotherPaired, 1, NOT_PAIRED],
+  ["another hive took the message of", () => rmSync(messageFile), 0, ""],
+];
+for (const [what, before, status, stderr] of NOTHING_TO_DO) {
+  test(`the hive of a chat that ${what} as it starts asks Claude nothing, and sends nothing`, async (t) => {
+    const { telegram } = fresh(t);
+    const claude = fakeClaude(t, [replies(REPLY)]);
+    emptySpace(t, "acme");
+    keepChat("What is it?");
+    before();
+    const ended = spawnSync(process.execPath, [CLI, "notifier", "chat", `${PAIRED}-${THREAD}`], { encoding: "utf8", env: { ...process.env, ...telegram.env } });
+    assert.deepEqual([ended.status, ended.stderr], [status, stderr]);
+    assert.deepEqual([claude.calls(), telegram.tried()], [[], []]);
+  });
+}
 
-test("a reply is sent with the token that the keychain has by then", async (t) => {
-  const { telegram } = fresh(t);
-  const token = path.join(homedir(), ".hive/token"); // Goes with the tests' home folder.
-  t.after(() => rmSync(token, { force: true }));
-  writeFileSync(token, "987:old\n");
-  commands(t, { security: `cat "${token}"` });
-  const claude = workingClaude(t, [replies(REPLY)]);
-  emptySpace(t, "acme");
-  const { HIVE_TELEGRAM_TOKEN: _, ...env } = telegram.env;
-  const notifier = await startNotifier(t, { ...telegram, env });
-  telegram.send(PAIRED, "/new What is it?");
-  const pid = await started(notifier);
-  await until("claude is at work", () => existsSync(claude.started));
-  writeFileSync(token, "987:new\n");
-  claude.finish();
-  await until("the chat's process has ended", () => !isGoing(pid));
-  assert.deepEqual(sentOf(telegram).map(({ token, body }) => [token, body.text]), [["987:new", REPLY]]);
-  assert.equal(await notifier.stop(), 130);
-});
+/** Each row is the token that the keychain has once Claude has answered, and the one that the reply is sent with. */
+const TOKENS: [what: string, change: (token: string) => void, sentWith: string][] = [
+  ["with the token that the keychain has by then", (token) => writeFileSync(token, "987:new\n"), "987:new"],
+  ["with the token from before when the keychain has none by then", (token) => rmSync(token), "987:old"],
+];
+for (const [what, change, sentWith] of TOKENS) {
+  test(`a reply is sent ${what}`, async (t) => {
+    const { telegram } = fresh(t);
+    const { token, keyless } = inKeychain(t, telegram);
+    const claude = workingClaude(t, [replies(REPLY)]);
+    emptySpace(t, "acme");
+    const notifier = await startNotifier(t, keyless);
+    telegram.send(PAIRED, "/new What is it?");
+    const pid = await started(notifier);
+    await until("claude is at work", () => existsSync(claude.started));
+    change(token);
+    claude.finish();
+    await until("the chat's process has ended", () => !isGoing(pid));
+    assert.deepEqual(sentOf(telegram).map(({ token, body }) => [token, body.text]), [[sentWith, REPLY]]);
+    assert.equal(await notifier.stop(), 130);
+  });
+}
 
 /** Each row is who sends a /new, the chat that they send it in, how a chat is paired, and what the notifier notes. */
 const STRANGERS: [who: string, sender: number, chat: number, pairing: Pairing, says: string][] = [
@@ -459,7 +640,7 @@ const SESSIONS: [what: string, account: string | null, repos: (t: TestContext) =
     [],
   ],
   [
-    "several repos, one with two links, one that git can't open and one that is gone, in API mode",
+    "several repos, one with two links, one that git can't open and one that is gone, and a link to a folder that is no repo, in API mode",
     null,
     (t) => {
       const { checkout } = clonedRepo(t, { space: false });
@@ -467,7 +648,9 @@ const SESSIONS: [what: string, account: string | null, repos: (t: TestContext) =
       const space = inSpace(t, checkout);
       const [api] = linkSecondRepo(t, space, checkout) as [string];
       writeFileSync(path.join(broken, ".git/config"), "[broken");
-      for (const [name, main] of [["again", checkout], ["broken", broken], ["gone", path.join(broken, "gone")]] as const) symlinkSync(main, path.join(space, "repos", name));
+      const notes = path.join(path.dirname(broken), "notes"); // It goes with the repo.
+      mkdirSync(notes);
+      for (const [name, main] of [["again", checkout], ["broken", broken], ["gone", path.join(broken, "gone")], ["notes", notes]] as const) symlinkSync(main, path.join(space, "repos", name));
       return { mains: [checkout, api, broken], about: { space, repos: [{ name: "again", folder: checkout }, { name: "api", folder: api }] } };
     },
     ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"],
@@ -589,7 +772,7 @@ for (const [what, send, asks, pairing] of IN_THREADS) {
     const { telegram, saved } = fresh(t, pairing === undefined ? {} : { pairing });
     const claude = fakeClaude(t, [replies(REPLY)]);
     keepChat(null);
-    writeFileSync(notifierFile("sent"), JSON.stringify({ next: 2, sent: [{ n: 1, chat: String(pairing?.chat ?? PAIRED), message: CARDS, at: Date.now(), text: "a-card: A card", links: [], worktree: null, keys: {} }] }));
+    keepSent(pairing?.chat ?? PAIRED);
     const notifier = await startNotifier(t, telegram);
     send(telegram);
     await taken({ telegram, saved });

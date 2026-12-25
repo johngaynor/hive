@@ -70,11 +70,13 @@ function chatEnv(account: string | null): NodeJS.ProcessEnv {
 /**
  * The settings of the session. Its working folders are the space's, which it runs
  * in, and those of `repos`. Nothing can change a file in them, and neither the
- * Read tool nor a command can read a repo's KEY_FILES. The rules for the space's
- * folder also cover a repo's keys by its link there. A repo's git folder can be
- * read, its settings too, since `git log` needs them, as in a card's own repo.
- * hidden() keeps the commands from all of `~/.hive`, so the space's folder is
- * opened to them again. It can be a link to somewhere else, so both paths count.
+ * Read tool nor a command can read a repo's KEY_FILES as they are on disk. The
+ * rules for the space's folder also cover a repo's keys by its link there. A
+ * repo's git folder can be read, since `git log` needs it, as in a card's own
+ * repo: its settings too, and any of the KEY_FILES that was ever committed, as
+ * with `git show`. hidden() keeps the commands from all of `~/.hive`, so the
+ * space's folder is opened to them again, with the KEY_FILES of whatever else is
+ * in it. It can be a link to somewhere else, so both paths count.
  */
 function chatSettings({ folder, repos }: ChatSpec): object {
   const space = [...new Set([folder, realpathSync.native(folder)])];

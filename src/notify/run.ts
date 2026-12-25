@@ -266,7 +266,7 @@ function saveSent(all: AllSent): void {
   save(notifierFile("sent"), `${JSON.stringify(all)}\n`);
 }
 
-/** Does what the person who paired the chat asked there: a press of one of a message's buttons, or of the brief's, a reply to a message, the brief, by /brief or /executive_brief, or a chat with Claude, by /new. The brief and /new are taken from any thread, and a /new also as a reply, but for one to a card's message, which is what the card is told. All is answered in the main thread, but any other text in the thread of a chat with Claude, a reply too: that is told there that the chat takes no more. Any other reply to the brief, and anything else from that chat, is passed over. */
+/** Does what the person who paired the chat asked there: a press of one of a message's buttons, or of the brief's, a reply to a message, the brief, by /brief or /executive_brief, or a chat with Claude, by /new. The brief and /new are taken from any thread, and a /new also as a reply, but for one to a card's message that is still kept, which is what the card is told. In the thread of a chat with Claude, only what becomes of its /new is told, as newChat does, and that the chat takes no more, for any other text there, a reply too. All else is answered in the main thread. Any other reply to the brief, and anything else from that chat, is passed over. */
 async function fromPaired(service: Notifier, token: string, chat: string, update: Update, on: Told): Promise<void> {
   const all = readSent().sent.filter((sent) => sent.chat === chat);
   if (update.press === null) {
