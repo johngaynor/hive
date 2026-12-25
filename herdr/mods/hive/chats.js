@@ -23,9 +23,10 @@ export const ENDED = "hive: chat ended";
  * shell has a $1.
  *
  * `about`, if any, is what the chat is told of the space whose folder it is in,
- * as `aboutSpace` gives it. It comes after the file's text, with a blank line
- * between, or is the whole prompt when the file has none. It gets there in the
- * environment too, and never in a command, for the same reason as the file's.
+ * as `aboutSpace` in src/agent/chat-prompt.ts gives it and `cards.ts` prints it.
+ * It comes after the file's text, with a blank line between, or is the whole
+ * prompt when the file has none. It gets there in the environment too, and never
+ * in a command, for the same reason as the file's.
  *
  * `first`, if any, is the chat's first message, which Claude Code gets as its
  * last argument, just as it was given. It gets there in the environment too.
@@ -89,27 +90,6 @@ export const claudeWith = (prompt, about, first, account) =>["/bin/sh", "-ic", `
 while ended=$?; [ $ended = 145 ] || [ $ended = 146 ]; do fg > /dev/null; done
 printf '\\033]0;%s\\007' '${ENDED}'
 sleep 1`, "sh", prompt, about ?? "", first ?? "", account ?? ""];
-
-/** The last part of a folder's path, which is its name. */
-const nameOfFolder = (folder) => folder.split("/").filter(Boolean).at(-1) ?? folder;
-
-/**
- * What a chat in `folder` is told of the hive space whose folder that is, from
- * what `cards.ts` gave for it: the space's one repo and where its code is, or
- * each of its several repos and where its code is, or hive's message of why the
- * space can't be used. Null when the folder is no space's, or `cards.ts` didn't
- * say. An older `cards.ts` gives no `repos`.
- *
- * @param {{ repo?: string | null, space?: string | null, noRepo?: string | null, repos?: { name: string, folder: string }[] | null }} read
- */
-export function aboutSpace({ repo, space, noRepo, repos }) {
-  if (!space) return null;
-  const named = `This chat is in the folder of the hive space ${nameOfFolder(space)}, ${space}.`;
-  if (repo) return `${named} Its one repo is ${nameOfFolder(repo)}, whose main folder is ${repo}: the code is there. \`hive\` commands that you run in the space's folder act on that repo.`;
-  if (repos) return `${named} It has several repos, each here with its name and its main folder, where its code is:\n\n${repos.map(({ name, folder }) => `- ${name}: ${folder}`).join("\n")}`;
-  if (noRepo) return `${named} hive can't work from there, and says why:\n\n${noRepo}`;
-  return null;
-}
 
 /** The running chats of the space in `folder`, among Herdr's terminals, the oldest first. */
 export function chatsOf(terminals, folder) {

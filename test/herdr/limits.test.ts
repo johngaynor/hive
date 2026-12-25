@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { emailIn, limitsIn } from "../../herdr/mods/hive/limits.ts";
-import type { Reading } from "../../herdr/mods/hive/limits.ts";
+import { emailIn, limitsIn } from "../../src/agent/limits.ts";
+import type { Reading } from "../../src/agent/limits.ts";
 import { API_KEY, fakeClaude, fakeKeychain, setEnv } from "../fake-claude.ts";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
 

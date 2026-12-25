@@ -24,6 +24,8 @@
 
 import { homedir } from "node:os";
 import path from "node:path";
+import { placeAcross, watchesOf } from "../../../src/card/overview.ts";
+import type { RepoWatch } from "../../../src/card/overview.ts";
 import { HiveError, saidBy } from "../../../src/error.ts";
 import { checkoutOf } from "../../../src/git/git.ts";
 import { worktreesOf } from "../../../src/git/worktree.ts";
@@ -32,8 +34,6 @@ import { DESIGN_KINDS, savedDesign, spaceNamed, whenSaved } from "../../../src/r
 import type { DesignKind, NamedDesign } from "../../../src/repo/design.ts";
 import { SpacesUnread, eachLink, hasSeveralRepos, listSpaces, spaceAt, spaceDesigns, spaceOf, spacesWith } from "../../../src/space/space.ts";
 import type { FactoryListing, LinkOrWhy, SpaceListing } from "../../../src/space/space.ts";
-import { placeAcross, watchesOf } from "./cards.ts";
-import type { RepoWatch } from "./cards.ts";
 
 /** A space as the tile shows it. */
 export interface ShownSpace {

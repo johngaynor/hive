@@ -9,8 +9,8 @@ import { homedir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
-import { aboutSpace } from "../../herdr/mods/hive/chats.js";
 import { chatFolder } from "../../src/agent/billing.ts";
+import { aboutSpace } from "../../src/agent/chat-prompt.ts";
 import { hidden } from "../../src/agent/hidden.ts";
 import { clock } from "../../src/agent/resets.ts";
 import { noteEvent } from "../../src/card/events.ts";
@@ -745,7 +745,7 @@ for (const [what, account, repos, tokens] of SESSIONS) {
     const { args, message, cwd, at: _, ...marks } = call!;
     const space = realpathSync(about.space!);
     assert.deepEqual([message, cwd], ["What is it?", space]);
-    const prompt = [readFileSync(path.join(import.meta.dirname, "../../herdr/mods/hive/chat.md"), "utf8").trim(), aboutSpace(about), ON_A_PHONE].join("\n\n");
+    const prompt = [readFileSync(path.join(import.meta.dirname, "../../src/agent/chat-prompt.md"), "utf8").trim(), aboutSpace(about), ON_A_PHONE].join("\n\n");
     assert.deepEqual(args.filter((arg) => !arg.startsWith("--settings=")), [
       "--print",
       "--output-format=stream-json",

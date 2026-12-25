@@ -7,8 +7,8 @@
 // each account's claude is only asked how much is used, as for /usage. It is plain
 // lines, to read at a glance on a phone.
 
-import type { Card } from "../../herdr/mods/hive/cards.ts";
-import type { Account } from "../../herdr/mods/hive/limits.ts";
+import type { Account } from "../agent/limits.ts";
+import type { Card } from "../card/overview.ts";
 import { useNow } from "../runner/in-use.ts";
 import { standsHere } from "../runner/stands.ts";
 import type { Stands } from "../runner/stands.ts";
@@ -47,7 +47,7 @@ export function agentsLine(cards: Pick<Card, "status">[]): string {
 
 /** The cards of each of `repos`, as `read` gives them, which is the Dashboard's cardsOf by default. A repo whose cards can't be read is left out, and `says` is told why. */
 export async function cardsOfRepos(repos: string[], says: (line: string) => void, read?: (folders: string[]) => { cards: Card[] }): Promise<Card[]> {
-  const cardsOf = read ?? (await import("../../herdr/mods/hive/cards.ts")).cardsOf;
+  const cardsOf = read ?? (await import("../card/overview.ts")).cardsOf;
   return repos.flatMap((repo) => {
     try {
       return cardsOf([repo]).cards;
@@ -68,7 +68,7 @@ export const neededOf = <T extends Pick<Card, "status" | "since">>(cards: T[]): 
 /** The Claude accounts, as `read` gives them, which is limits.ts's `accounts` by default, or why they can't be read. Each account that fails says so itself, so this is only for when none can be. */
 export async function accountsOf(read?: () => Promise<Account[]>): Promise<Account[] | string> {
   try {
-    return await (read ?? (await import("../../herdr/mods/hive/limits.ts")).accounts)();
+    return await (read ?? (await import("../agent/limits.ts")).accounts)();
   } catch (error) {
     // Any error: the accounts that can't be read leave the rest of the brief as it is.
     return `The accounts' usage can't be read: ${error instanceof Error ? error.message.trim() : String(error)}`;
