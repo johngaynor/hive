@@ -23,7 +23,8 @@ import { reposOfSpaces } from "../space/space.ts";
 import { accountsOf, briefOf, cardsOfRepos, isBrief, neededOf, testsOf } from "./brief.ts";
 import { HELPING, MERGING, buttonsOf, cardDataOf, helpingOf, messageOf, pressOf, runIn, standOf, wayOf } from "./cards.ts";
 import type { Asked, Letter, Listed, Sent } from "./cards.ts";
-import { isChats, newChat, newIn, tell } from "./chats.ts";
+import { isChats } from "./chat-files.ts";
+import { endChat, isEnd, lookAtChats, newChat, newIn, sayInChat, tell } from "./chats.ts";
 import { NOTIFIERS } from "./index.ts";
 import { mergeOffered, offerOf } from "./merge.ts";
 import { Refused, findToken } from "./notifier.ts";
@@ -78,10 +79,10 @@ export async function notify(on: Told, stop: AbortSignal): Promise<void> {
     const bot = await service.check(token);
     startCursor(); // Before it says that it runs, so that it sends each event written after that.
     on.listening?.(bot);
-    // Each goes on by itself, so that neither waits while the other tries again, and both end when either fails.
+    // Each goes on by itself, so that none waits while another tries again, and all end when one fails.
     const ended = new AbortController();
-    const both = AbortSignal.any([stop, ended.signal]);
-    const loops = [readUpdates(service, token, on, both), sendEvents(service, token, on, both)].map((loop) => loop.catch((error: unknown) => (ended.abort(), Promise.reject(error))));
+    const any = AbortSignal.any([stop, ended.signal]);
+    const loops = [readUpdates(service, token, on, any), sendEvents(service, token, on, any), lookAtChats(service, token, on.says, any)].map((loop) => loop.catch((error: unknown) => (ended.abort(), Promise.reject(error))));
     const [failed] = (await Promise.allSettled(loops)).flatMap((result) => (result.status === "rejected" ? [result.reason as unknown] : []));
     if (failed !== undefined) throw failed;
   } finally {
@@ -266,19 +267,23 @@ function saveSent(all: AllSent): void {
   save(notifierFile("sent"), `${JSON.stringify(all)}\n`);
 }
 
-/** Does what the person who paired the chat asked there: a press of one of a message's buttons, or of the brief's, a reply to a message, the brief, by /brief or /executive_brief, or a chat with Claude, by /new. The brief and /new are taken from any thread, and a /new also as a reply, but for one to a message of a card or a routine that is still kept, which is taken as any reply to that is. In the thread of a chat with Claude, only what becomes of its /new is told, as newChat does, and that the chat takes no more, for any other text there, a reply too. All else is answered in the main thread. Any other reply to the brief, and anything else from that chat, is passed over. */
+/** Does what the person who paired the chat asked there: a press of one of a message's buttons, or of the brief's, a reply to a message, the brief, by /brief or /executive_brief, or a chat with Claude, by /new. The brief and /new are taken from any thread, and a /new also as a reply, but for one to a message of a card or a routine that is still kept, which is taken as any reply to that is. In the thread of a chat with Claude, /end ends that chat, and any other text there, a reply too, is its next message. An /end anywhere else, whatever it replies to, is only told where to send it. What becomes of a chat is told in its own thread, and all else is answered in the main one. Any other reply to the brief, and anything else from that chat, is passed over. */
 async function fromPaired(service: Notifier, token: string, chat: string, update: Update, on: Told): Promise<void> {
   const all = readSent().sent.filter((sent) => sent.chat === chat);
   if (update.press === null) {
     const inChat = update.thread !== null && isChats(chat, update.thread);
     const isReply = update.replyTo !== null && !inChat; // No message of a card's is in such a thread.
+    if (isEnd(update.text)) {
+      if (inChat) return endChat(service, token, chat, update.thread!, update, on.says);
+      return tell(service, token, chat, null, "Send /end in the thread of the chat that it is to end.", on.says);
+    }
     if (!isReply && isBrief(update.text)) return sendBrief(service, token, chat, on);
     const asked = newIn(update.text);
     const isCards = isReply && all.some(({ message, cards }) => message === update.replyTo && cards === undefined);
     if (asked !== null && !isCards) return newChat(service, token, chat, update, asked, on.says);
     if (inChat) {
       if (update.text.trim() === "") return;
-      return tell(service, token, chat, update.thread, "This chat takes no more messages yet. Start another with /new <message>.", on.says);
+      return sayInChat(service, token, chat, update.thread!, update, on.says);
     }
   }
   let sent: Sent | undefined;
