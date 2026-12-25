@@ -101,15 +101,16 @@ test("what the agent says and does is told as it goes, a short line at a time", 
   assert.deepEqual(seen, ["I'll read the code.", "Read src/cli.ts", "Grep json", "Bash git add src", "failed: Exit code 1", "failed: No such file", "TodoWrite", `Bash ${"a".repeat(94)}…`]);
 });
 
-test("a session isn't given the key that hive reads cards with", async (t) => {
+test("a session isn't given the key that hive reads cards with, nor a secret for agents", async (t) => {
   setEnv(t, "LINEAR_API_KEY", KEY);
+  setEnv(t, "HIVE_SECRET_MADE_UP", "made-up");
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done.", next: "pr" })]);
   for (const step of ["plan", "review"]) await runStep(factory, factory.steps[step]!, newRun("A card", claude.folder));
   fakeLinear(t, { data: { issue: linearIssue({ number: 12, title: "Keep the filters" }) } }, 200, null);
   fakeKeychain(t, KEY);
   await readCard("LAB-12"); // So that hive has had the key from the keychain.
   await runStep(factory, factory.steps.plan!, newRun("A card", claude.folder));
-  assert.deepEqual(claude.calls().map(({ hadKey }) => hadKey), [false, false, false]);
+  assert.deepEqual(claude.calls().map(({ hadKey, secrets }) => [hadKey, ...secrets]), [[false], [false], [false]]);
 });
 
 /** The keys in the keychain, by item: the default one, and one called work. */

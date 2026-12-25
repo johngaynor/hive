@@ -43,35 +43,50 @@ export const LEVELS: LevelFigures = {
   off: { most: 0, spares: 0, idle: 0, wait: 0, burst: Infinity, holds: false },
 };
 
-/** How a figure can be set. The file has it as a number. */
+/** A figure as the file has it. */
+type SavedFigure = number | "never";
+
+/** How a figure can be set. */
 interface Settable {
   /** The levels at which it can be. */
   levels: Level[];
   /** Which values it takes at that level, in words. */
   takes: (level: Level) => string;
-  /** How the command has one, in words that go after those, or nothing when it has the number alone, and one as an example. */
-  typed?: string;
+  /** How the command has one, in words that go right after those, or "" when it has them as they are, and one as an example. */
+  typed: string;
   example: string;
-  /** The number that the file has for a value as the command has it, or null when the text is none. isAllowed says whether it can be set at that level. */
-  savedOf: (value: string) => number | null;
-  isAllowed: (saved: number, level: Level) => boolean;
-  /** What Figures has for that number. */
-  figureOf: (saved: number) => number;
+  /** What the file has for a value as the command has it, or null when the text is none. isAllowed says whether it can be set at that level. */
+  savedOf: (value: string) => SavedFigure | null;
+  isAllowed: (saved: unknown, level: Level) => boolean;
+  /** What Figures has for that. */
+  figureOf: (saved: SavedFigure) => number;
   /** How the command has what Figures has, such as 3m. */
   written: (figure: number) => string;
 }
+
+const isWhole = (saved: unknown, least: number, most: number) => Number.isInteger(saved) && (saved as number) >= least && (saved as number) <= most;
 
 /** Each figure that can be set, by its name in Figures, which is also the one that the command and the file have for it. */
 const SETTABLE: Partial<Record<keyof Figures, Settable>> = {
   wait: {
     levels: ["low", "moderate", "aggressive"],
     takes: () => "a whole number of minutes from 0 to 60",
-    typed: "with m",
+    typed: " with m",
     example: "3m",
     savedOf: (value) => (/^(0|[1-9][0-9]*)m$/.test(value) ? Number(value.slice(0, -1)) : null),
-    isAllowed: (saved) => Number.isInteger(saved) && saved >= 0 && saved <= 60,
-    figureOf: (saved) => saved * MINUTE,
+    isAllowed: (saved) => isWhole(saved, 0, 60),
+    figureOf: (saved) => Number(saved) * MINUTE,
     written: (figure) => `${figure / MINUTE}m`,
+  },
+  burst: {
+    levels: ["low", "moderate", "aggressive"],
+    takes: () => "a whole number from 2 to 32 or never",
+    typed: "",
+    example: "4",
+    savedOf: (value) => (value === "never" ? value : /^[1-9][0-9]*$/.test(value) ? Number(value) : null),
+    isAllowed: (saved) => saved === "never" || isWhole(saved, 2, 32),
+    figureOf: (saved) => (saved === "never" ? Infinity : saved),
+    written: (figure) => (figure === Infinity ? "never" : String(figure)),
   },
   most: {
     levels: ["low", "moderate", "aggressive", "max"],
@@ -80,10 +95,11 @@ const SETTABLE: Partial<Record<keyof Figures, Settable>> = {
       const { spares } = LEVELS[level];
       return `a whole number from ${spares + 1} to ${MOST}${spares === 0 ? "" : ` while the level has ${count(spares, "spare")}`}`;
     },
+    typed: "",
     example: "10",
     savedOf: (value) => (/^[1-9][0-9]*$/.test(value) ? Number(value) : null),
-    isAllowed: (saved, level) => Number.isInteger(saved) && saved > LEVELS[level].spares && saved <= MOST,
-    figureOf: (saved) => saved,
+    isAllowed: (saved, level) => isWhole(saved, LEVELS[level].spares + 1, MOST),
+    figureOf: Number,
     written: String,
   },
 };
@@ -99,8 +115,8 @@ const SET_AT = (Object.keys(LEVELS) as Level[]).filter((level) => settableAt(lev
 
 const listed = (words: Iterable<string>) => [...words].join(", ").replace(/, (?=[^,]*$)/, " and ");
 
-/** What the file has: the number of each figure that was set, by its level. */
-type Saved = Record<string, Record<string, number>>;
+/** What the file has: each figure that was set, by its level. */
+type Saved = Record<string, Record<string, SavedFigure>>;
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -117,7 +133,7 @@ function wrongIn(saved: unknown): string | null {
     for (const [figure, value] of Object.entries(its)) {
       const how = settable.get(figure);
       if (how === undefined) return `it has ${figure} at ${level}, where only ${listed(settable.keys())} can be set`;
-      if (typeof value !== "number" || !how.isAllowed(value, level as Level)) return `it has ${JSON.stringify(value)} as ${figure} at ${level}, which takes ${how.takes(level as Level)}`;
+      if (!how.isAllowed(value, level as Level)) return `it has ${JSON.stringify(value)} as ${figure} at ${level}, which takes ${how.takes(level as Level)}`;
     }
   }
   return null;
@@ -188,13 +204,13 @@ export function listFigures(): ListedFigure[] {
   );
 }
 
-/** Sets that figure of that level to a value as the command has it, such as 3m, and gives back the figures of every level. It throws a HiveError, having saved nothing, when one of the three isn't allowed, or when the file can't be used or saved. */
+/** Sets that figure of that level to a value as the command has it, such as 3m or never, and gives back the figures of every level. It throws a HiveError, having saved nothing, when one of the three isn't allowed, or when the file can't be used or saved. */
 export function saveFigure(level: string, figure: string, value: string): LevelFigures {
   const how = howFor("set", level, figure);
-  const number = how.savedOf(value);
-  if (number === null || !how.isAllowed(number, level as Level)) throw new HiveError(`hive rent set ${level} ${figure} takes ${how.takes(level as Level)}${how.typed === undefined ? "" : ` ${how.typed}`}, as in ${how.example}.`);
+  const set = how.savedOf(value);
+  if (set === null || !how.isAllowed(set, level as Level)) throw new HiveError(`hive rent set ${level} ${figure} takes ${how.takes(level as Level)}${how.typed}, as in ${how.example}.`);
   const before = readSaved();
-  return saveAll({ ...before, [level]: { ...before[level], [figure]: number } });
+  return saveAll({ ...before, [level]: { ...before[level], [figure]: set } });
 }
 
 /** Puts that figure of that level back to hive's default, or with none all that were set there, and gives back the figures of every level. When none of them was set, it writes no file. It throws a HiveError, having saved nothing, when one of the two isn't allowed, or when the file can't be used or saved. */

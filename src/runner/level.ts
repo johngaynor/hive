@@ -171,7 +171,7 @@ export async function levelText(): Promise<string> {
 /** What hive rent set alone says: a line for each figure that can be set, level by level, with hive's default beside each one that the user set. It throws a HiveError as listFigures does. */
 export const figuresText = (): string => table(listFigures().map(({ level, figure, value, byDefault, isSet }) => [level, figure, value, isSet ? `you set it, and the default is ${byDefault}` : ""]));
 
-/** Sets that figure of that level to a value such as 3m or 10, and says what the level does now, whichever one holds. It throws a HiveError as saveFigure does. */
+/** Sets that figure of that level to a value such as 3m, 10 or never, and says what the level does now, whichever one holds. It throws a HiveError as saveFigure does. */
 export async function setFigure(level: string, figure: string, value: string): Promise<string> {
   return doesNow(level, saveFigure(level, figure, value));
 }
@@ -199,8 +199,9 @@ function described(levels: Levels, at: number): string {
 /** What a level with those figures does that isn't off, in words that go after its name. When it goes by the idle time and that can't be told, a line of its own says why. */
 function does({ most, spares, wait, burst, holds }: Figures): string {
   if (holds) return `the dispatcher rents ${count(most, "machine")} at once, on spot only, and gives none back for being idle.`;
-  const [beside, stays] = spares === 0 ? ["", ""] : [` and ${spares} spare`, " The spare stays while a run waits or a rented machine has one."];
-  const [waits, atOnce] = wait === 0 ? ["waits", ""] : [`has waited ${count(wait / MINUTE, "minute")}${burst === Infinity ? "" : `, or at once when ${burst} or more runs wait`}`, " A run that no busy machine could take doesn't wait."];
+  const together = wait === 0 || burst === Infinity ? "" : `, or at once when ${burst} or more runs wait`;
+  const [beside, stays] = spares === 0 ? ["", ""] : [`${together === "" ? "" : ","} and ${spares} spare`, " The spare stays while a run waits or a rented machine has one."];
+  const [waits, atOnce] = wait === 0 ? ["waits", ""] : [`has waited ${count(wait / MINUTE, "minute")}${together}`, " A run that no busy machine could take doesn't wait."];
   const { idle, why } = idleNow();
   return `the dispatcher rents a machine for each run that ${waits}${beside}, ${most} at most, and gives each back ${afterIdle(idle)}.${stays}${atOnce}${why === null ? "" : `\n${why}`}`;
 }

@@ -132,6 +132,12 @@ const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | nul
   ["the 3 minutes that are set for a run to wait at low, while another level holds", "moderate\n", null, { levels: rowsWith({ rents: "each run that waits 3 min" }, ["low"]), level: { level: "moderate", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":3}}\n'],
   ["the 1 minute that is set for a run to wait at low", "low\n", null, { levels: rowsWith({ rents: "each run that waits 1 min" }, ["low"]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":1}}\n'],
   ["each waiting run at low when 0 minutes are set there", "low\n", null, { levels: rowsWith({ rents: "each waiting run" }, ["low"]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":0}}\n'],
+  ...([
+    ["the 4 runs that are set as the burst at low", "low", { burst: 4 }, "each run that waits 10 min, or at once when 4 wait"],
+    ["no burst at moderate when never is set there", "moderate", { burst: "never" }, "each run that waits 5 min"],
+    ["no burst at aggressive when 4 runs are set there and no run has to wait", "aggressive", { burst: 4 }, "each waiting run, plus 1 spare"],
+    ["the 4 runs and the 3 minutes that are set at aggressive, beside its spare", "aggressive", { burst: 4, wait: 3 }, "each run that waits 3 min, or at once when 4 wait, plus 1 spare"],
+  ] as const).map(([what, level, figures, rents]): (typeof PRINTS)[number] => [what, "low\n", null, { levels: rowsWith({ rents }, [level]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, JSON.stringify({ [level]: figures })]),
   ["the 10 machines that are set at most at low and at max", "low\n", null, { levels: rowsWith({ most: "10" }, ["low", "max"]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"most":10},"max":{"most":10}}\n'],
   ["a dash for what a machine is rented for, and for how many are at most, also at max, when the figures that are set can't be told, beside the idle time that is", "low\n", null, { levels: rowsWith({ rents: "–", idle: "5 min", most: "–" }).map((row) => (row.level === "max" ? { ...row, most: "–" } : row)), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "5\n", '{"low":{"wait":61}}\n'],
 ];

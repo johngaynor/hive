@@ -366,6 +366,12 @@ const SAYS: [what: string, around: Around, given: string | string[] | null, ends
     ['{"max":{"most":1}}', "Max holds 1 machine, at about $0.13 an hour, so it needs a time"],
     [BAD_FIGURES, "Max needs a time"],
   ] as const).map(([figures, says]): (typeof SAYS)[number] => [`refuses max without a time while the file of the figures has ${figures.trim()}`, { file: "low\n", figures }, "max", { status: 1, stdout: "", stderr: `${says}, as in hive rent level max --for 2h.\n` }, "low\n", 0]),
+  ...([
+    ["low", { burst: 4 }, LOW.replace("10 minutes", "10 minutes, or at once when 4 or more runs wait")],
+    ["moderate", { burst: "never" }, MODERATE.replace(", or at once when 5 or more runs wait", "")],
+    ["aggressive", { burst: 4 }, AGGRESSIVE],
+    ["aggressive", { burst: 4, wait: 3 }, AGGRESSIVE.replace("run that waits and", "run that has waited 3 minutes, or at once when 4 or more runs wait, and").replace("\n", " A run that no busy machine could take doesn't wait.\n")],
+  ] as const).map(([level, figures, says]): (typeof SAYS)[number] => [`says from how many waiting runs on none has to wait at ${level}, where that counts, when ${JSON.stringify(figures)} is set`, { file: `${level}\n`, figures: JSON.stringify({ [level]: figures }), dispatcher: NONE_RENTED }, null, { status: 0, stdout: `${says}No machine is rented.\n`, stderr: "" }, `${level}\n`, 0]),
   ["says why what a level for a while does can't be told when the file of the figures has one that isn't allowed", { file: `low ${AT_1602}\noff\n`, figures: BAD_FIGURES, dispatcher: NONE_RENTED }, null, { status: 0, stdout: `The level is low until 22 Dec 16:02, and then off${NO_FIGURES}No machine is rented.\n`, stderr: "" }, `low ${AT_1602}\noff\n`, 0],
   ["says why what max does can't be told when the file of the figures can't be read", { file: `max ${AT_1602}\nlow\n`, figures: "a folder", dispatcher: NONE_RENTED }, null, { status: 0, stdout: `The level is max until 22 Dec 16:02, and then low${FIGURES_UNREAD}No machine is rented.\n`, stderr: "" }, `max ${AT_1602}\nlow\n`, 0],
   ["sets low while what it does can't be told, and says why", { figures: BAD_FIGURES }, "low", { status: 0, stdout: `The level is low${NO_FIGURES}${NO_DISPATCHER}`, stderr: "" }, "low\n", 0],
