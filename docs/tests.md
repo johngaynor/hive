@@ -34,7 +34,7 @@ You can run `hive test` yourself, from any checkout with a `just test`. Such a r
 It also works from a git hook or `git rebase --exec`: the tests run on the checkout that it is run in, and get none of the variables, such as `GIT_DIR`, that git sets to say which repo it is in.
 Nor do they get the `core.hooksPath` that hive sets [for an agent's git](what-an-agent-can-do.md#what-an-agent-can-do) in some repos, so a test that makes a repo with hooks finds them on.
 
-**The tests get none of hive's keys.** hive takes `LINEAR_API_KEY` and `ANTHROPIC_API_KEY` out of their environment, so that a test that prints it doesn't put a key in a log or a report. That holds wherever they run and whoever runs them, also when you set the variable yourself, in a terminal or in your shell's profile. A repo whose tests need such a key has to give it to them in another way, such as in a variable with another name.
+**The tests get none of hive's keys.** hive takes `LINEAR_API_KEY` and `ANTHROPIC_API_KEY` out of their environment, and each `HIVE_SECRET_<name>`, which holds [a secret for agents](secrets.md#the-variable-that-goes-before-it), so that a test that prints it doesn't put a key in a log or a report. That holds wherever they run and whoever runs them, also when you set the variable yourself, in a terminal or in your shell's profile. A repo whose tests need such a key has to give it to them in another way, such as in a variable with another name.
 
 ## Test areas
 
@@ -234,7 +234,7 @@ Every `hive test` then hands its run to it, whether an agent or you started it. 
 - **It starts itself again after a change to hive's own code,** once the checkout of hive that it runs from has the commit, [with no run lost](#when-the-dispatcher-stops).
 
 There is one dispatcher for the computer, and it keeps its files in `~/.hive/dispatcher`. It listens on port 4483, on `127.0.0.1` alone, so that only this computer reaches it, unless you [name one more address](#listening-on-one-address) in `~/.hive/address` for other machines. Set `HIVE_DISPATCHER_PORT` in its terminal for another port, or in your login shell's profile for one that [starts by itself](#a-dispatcher-that-starts-by-itself).
-The file `did.jsonl` there has the newest 300 lines on what it did, for [the Services tile of hive-v3 in Herdr](your-cards-in-herdr.md#your-cards-in-herdr).
+The file `did.jsonl` there has the newest 300 lines on what it did, for [the Services tile of hive-v3 in Herdr](your-cards-in-herdr.md#your-cards-in-herdr). Each line on a test run has the mark `"tests": true`, and the lines on machines and on the dispatcher itself have none. The tile's pill **Tests** lists only the lines with the mark, so not those from before hive marked them.
 The file `off` there names the machines that are [switched off](#running-the-tests-on-other-machines) for test runs, which `hive machine off` and `hive machine on` write. [Giving a rented machine back](rented-machines.md#what-hive-keeps-for-a-name) takes its name out too. The dispatcher reads it every second.
 The file `held` there names the machines that [get no more runs](#running-the-tests-on-other-machines) since runs failed on them before any test. The dispatcher adds a name, `hive machine on` takes it out, as [giving a rented machine back](rented-machines.md#what-hive-keeps-for-a-name) does, and the dispatcher reads the file every second.
 In `off` and `held`, a line that starts with `#` counts for nothing, so hive writes a machine's name that starts with `#` or `\` with a `\` before it.

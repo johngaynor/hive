@@ -9,7 +9,7 @@ export const USAGE = `Usage:
                               its own factories and hive's, and what is wrong with any that can't be used.
                               With --json, for a program, with each usable factory's graph
   hive imports <factory>      Fetch all that a factory or a routine imports, at any depth, and print where each import is
-  hive expand <factory>       Print the plain factory that one that imports expands to, or the same for a routine
+  hive expand <factory>       Print the plain factory that one that imports, or has skills, expands to, or the same for a routine
   hive mcp <factory>          List each MCP server that a factory gives a worker, with what it runs or reaches, the secrets that it gets,
                               and whether you have approved it. hive starts none of them yet
   hive mcp allow <factory> <server>
@@ -17,13 +17,18 @@ export const USAGE = `Usage:
                               Once anything in it changes, it is no longer approved
   hive mcp forget <factory> <server>
                               Take the approval of each MCP server of that name out, as it is written in the factory now
+  hive secret <name>          Say whether the secret of that name for agents is there, in the macOS keychain or in the variable
+                              HIVE_SECRET_<name>, which goes before that, and never what it is. hive gives no agent one yet
+  hive secret set <name>      Ask for the secret's value without showing it, or read it from stdin when that is no terminal,
+                              and keep it in the keychain, in place of one that is there
+  hive secret rm <name>       Take the secret out of the keychain
   hive space new <name> --repo <main folder>... [--factory <factory>] [--dry-run] [--json]
                               Make the space ~/.hive/spaces/<name> for the repo whose main folder that is, with a hive.yaml that names
                               the factory, hive:default when none is given. Give --repo once for each repo: each gets a link named after
                               its folder. With several, an issue needs the label of its repo, Repo/<name>, to start from Todo or by a merge,
                               and hive prints each label. Each check is made first, and a refusal writes nothing.
                               With --dry-run, say what would be written and write nothing of the space, though hive may still fetch
-                              and expand a factory that imports, in ~/.hive/sources and ~/.hive/expanded. With --json, for a program
+                              and expand a factory that imports, or has skills, in ~/.hive/sources and ~/.hive/expanded. With --json, for a program
   hive space factory <space> <factory> [--repo <name>] [--dry-run] [--json]
   hive space factory <space> --repo <name> --remove [--dry-run] [--json]
                               Set the factory that the space's hive.yaml names: a bare name, hive:<name> or space:<name>.

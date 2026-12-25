@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { NAMED, TAKES, didIn, finish, hasBegun, isGoing, keepBusy, network, otherComputer, portOf, runsOn, startDispatcher, startNamed, startWorker, startedBy, statuses, test, tokenOf, until, uses } from "../dispatching.ts";
+import { NAMED, TAKES, didIn, finish, hasBegun, isGoing, keepBusy, markedIn, network, otherComputer, portOf, runsOn, startDispatcher, startNamed, startWorker, startedBy, statuses, test, tokenOf, until, uses } from "../dispatching.ts";
 import { remember } from "../leftovers.ts";
 
 test("stopping hive test ends its tests on another computer, whose worker goes on to the next run", async (t) => {
@@ -42,6 +42,7 @@ test("Ctrl-C on a worker ends its tests, and its run goes back at once, with its
   assert.ok(!isGoing(startedBy(mini.home, "b")));
   assert.ok(said().endsWith("mini: was stopped.\n"), said());
   assert.deepEqual(didIn(home).slice(-2), ["mini: Its worker was stopped", "a-card: Back in the queue: The worker on mini was stopped"]);
+  assert.deepEqual(markedIn(home).slice(-2), ["a-card: Started on mini", "a-card: Back in the queue: The worker on mini was stopped"], "that its worker was stopped isn't on a run");
   assert.equal(uses().length, 0);
   await finish(a, home);
   await finish(b, home);
