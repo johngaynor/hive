@@ -8,7 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { promisify } from "node:util";
-import { cardsOf } from "../../herdr/mods/hive/cards.ts";
+import { cardsOf } from "../../src/card/overview.ts";
 import { END } from "../../src/factory/factory.ts";
 import { readLog } from "../../src/card/log.ts";
 import { fileOf, git } from "../../src/git/git.ts";

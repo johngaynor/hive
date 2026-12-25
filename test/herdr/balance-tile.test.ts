@@ -12,7 +12,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { isDeepStrictEqual, promisify } from "node:util";
 import { balanceChart } from "../../herdr/mods/hive/balance-chart.js";
-import { LEVELS } from "../../src/runner/level.ts";
+import { LEVELS } from "../../src/runner/figures.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
 import { SPIKE } from "../../src/runner/spike.ts";
 import { setEnv } from "../fake-claude.ts";

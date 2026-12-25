@@ -118,7 +118,7 @@ For all else Fleet goes by what the tile Test runs reads every 2 seconds, also w
 
 Under that, the section **Level** has a row for each level, Off, Low, Moderate, Aggressive and Max, with what [each level does](rented-machines.md#let-hive-rent-by-itself):
 
-- **Rents a machine for** says which runs a machine is rented for, such as `each run that waits 5 min, or at once when 5 wait`. Pointing at it shows the whole of it when it is cut short.
+- **Rents a machine for** says which runs a machine is rented for, such as `each run that waits 5 min, or at once when 5 wait`. Pointing at it shows the whole of it when it is cut short. At Low, Moderate and Aggressive, the time in it is the one that [`hive rent set`](rented-machines.md#set-how-long-a-run-waits-before-a-machine-is-rented-for-it) sets. All three have a dash when the file of those times can't be read or has anything in it that isn't allowed.
 - **Most** is how many machines are rented at most.
 - **Idle for** is how long a machine has no run before it is given back, such as `1 min`, `at once` or `never`. At Low, Moderate and Aggressive, it is the time that [`hive rent idle`](rented-machines.md#set-how-long-a-machine-has-no-run-before-it-is-given-back) sets, or a dash when its file can't be read or has no such time in it.
 
@@ -602,7 +602,7 @@ A chat whose first message starts with `Look into the card`, as the chat icon of
 
 All of this is an instruction: hive doesn't block the chat from creating or starting a card, answering, resuming or stopping one, changing a repo's files, ending a process or deleting a file without your yes, and doesn't check that the relations or the label are right.
 
-The prompt is [`herdr/mods/hive/chat.md`](../herdr/mods/hive/chat.md), in the checkout that the panel is linked from. Edit it there, and the next chat you start has the change.
+The prompt is [`src/agent/chat-prompt.md`](../src/agent/chat-prompt.md), in the checkout that the panel is linked from. Edit it there, and the next chat you start has the change.
 
 A chat that starts in a [space's](spaces.md#spaces) folder is also told, after that prompt, the space's name and folder, and its one repo's name and main folder. So it reads the code there, makes a change there only once you have said yes to that, and runs `hive` in the space's folder, where hive's commands act on that repo. In a space that has several repos, it is told the space's name and folder, and the name and main folder of each repo. It reads the code in the main folder of the repo that your work is for, makes a change that you said yes to there too, and asks you which repo when it can't tell. In a space that has no repo, only a link that leads nowhere, or one repo that is linked twice, the chat is told hive's message of why it can't work from there, and it tells you that. A chat in a folder that is no space's is told nothing of this, and neither is one whose space couldn't be read as it started, within 10 seconds. With the file empty or gone, a chat has no prompt from hive but what it is told of its space, if anything. Since a chat is plain Claude Code in the space's folder, it also reads [the space's own `CLAUDE.md`](spaces.md#spaces) there by itself, as Claude Code reads any folder's.
 

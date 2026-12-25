@@ -7,13 +7,14 @@ import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { lock } from "../../src/lock.ts";
+import { setFigure, setLevel } from "../../src/runner/level.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
 import type { Line } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
 import { startTest, test, until } from "../dispatching.ts";
 import { fakeRandom } from "../fake-random.ts";
 import { MINUTE } from "./dispatcher-shared.ts";
-import { LOOK, SECOND, busyMini, drawn, isFree, sceneOf } from "./rent-level-shared.ts";
+import { LOOK, SECOND, busyMini, drawn, isFree, sceneOf, sorted } from "./rent-level-shared.ts";
 import type { Scene } from "./rent-level-shared.ts";
 
 /** What the tests of a run do in a scene that keeps the dispatcher's own worker busy: they say in the home folder that they began, and go on until a file there lets them end. */
@@ -235,6 +236,79 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     },
     HOLDS,
   ],
+  [
+    "a run that has waited 4 minutes when 5 are set has its machine once it has waited 5, with no restart",
+    "low",
+    async (scene) => {
+      const { cloud, look, handsIn } = scene;
+      await busyMini(scene);
+      await handsIn("a");
+      await look(4 * MINUTE);
+      await setFigure("low", "wait", "5m");
+      await look(MINUTE - LOOK);
+      assert.deepEqual(cloud.launched(), []);
+      await look();
+      assert.deepEqual(cloud.launched(), drawn(1));
+    },
+  ],
+  [
+    "a run that has waited 9 minutes when 20 are set, and none at another level, has its machine once it has waited 20",
+    "low",
+    async (scene) => {
+      const { cloud, look, handsIn } = scene;
+      await busyMini(scene);
+      await handsIn("a");
+      await look(9 * MINUTE);
+      await setFigure("low", "wait", "20m");
+      await setFigure("moderate", "wait", "0m");
+      for (const ms of [MINUTE, 10 * MINUTE - LOOK]) await look(ms);
+      assert.deepEqual(cloud.launched(), []);
+      await look();
+      assert.deepEqual(cloud.launched(), drawn(1));
+    },
+  ],
+  [
+    "a dispatcher that runs keeps the 5 minutes that are set when the file of the figures can't be used any more, and says why once each time that it no longer can",
+    "low",
+    async (scene) => {
+      const { cloud, here, look, handsIn } = scene;
+      const file = dispatcherFile("rent-figures.json");
+      const said = () => here.said().split(`${file} can't be used, since it isn't JSON. Put it right, or remove it for hive's own figures.\n`).length - 1;
+      await setFigure("low", "wait", "5m");
+      await look();
+      await busyMini(scene);
+      await handsIn("a");
+      writeFileSync(file, "{");
+      await look(5 * MINUTE - LOOK);
+      assert.deepEqual([cloud.launched(), said()], [[], 1]);
+      await look();
+      assert.deepEqual([cloud.launched(), said()], [drawn(1), 1]);
+      writeFileSync(file, "{}");
+      await look();
+      writeFileSync(file, "{");
+      await look();
+      assert.equal(said(), 2);
+    },
+  ],
+  ...([["low", 1], ["moderate", 1], ["aggressive", 2], ["max", 32]] as const).map(([level, rents]): (typeof SCENES)[number] => [
+    `a dispatcher that starts at ${level} with a file of the figures that can't be used rents nothing, says why once, and rents ${rents} once the file is right`,
+    "off",
+    async (scene) => {
+      const { cloud, look, handsIn } = scene;
+      const file = dispatcherFile("rent-figures.json");
+      await setLevel(level, level === "max" ? "2h" : undefined);
+      writeFileSync(file, '{"low":{"wait":61}}');
+      await scene.again();
+      await busyMini(scene);
+      await handsIn("a");
+      for (const ms of [10 * MINUTE, LOOK, LOOK]) await look(ms);
+      assert.deepEqual(cloud.tries(), []);
+      assert.equal(scene.here.said().split(`${file} can't be used, since it has 61 as wait at low, `).length - 1, 1);
+      writeFileSync(file, '{"low":{"wait":6}}');
+      await look();
+      assert.deepEqual(sorted(cloud.launched()), drawn(rents));
+    },
+  ]),
   [
     "while another hive rents, the dispatcher rents nothing and says nothing, and it rents once that one is done",
     "low",

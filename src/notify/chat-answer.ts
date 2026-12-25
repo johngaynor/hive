@@ -6,6 +6,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
+import { aboutSpace } from "../agent/chat-prompt.ts";
 import { CutOff, SessionGone, runChat } from "../agent/chat.ts";
 import { hearInterrupt } from "../card/stop.ts";
 import { HiveError, saidBy } from "../error.ts";
@@ -155,11 +156,10 @@ async function replyTo({ id, chat, says }: Talk, update: number): Promise<string
 
 /** What Claude is told of the chat: what a chat in Herdr is told of itself and of the space in `folder`, and ON_A_PHONE. */
 async function promptFor(folder: string): Promise<string> {
-  const herdr = path.join(import.meta.dirname, "../../herdr/mods/hive");
-  const { oneRepoOf } = await import("../../herdr/mods/hive/cards.ts");
-  const { aboutSpace } = await import("../../herdr/mods/hive/chats.js");
+  const { oneRepoOf } = await import("../card/overview.ts");
   const about = aboutSpace({ space: folder, ...oneRepoOf(folder) });
-  return [readFileSync(path.join(herdr, "chat.md"), "utf8").trim(), ...(about === null ? [] : [about]), ON_A_PHONE].join("\n\n");
+  const prompt = readFileSync(path.join(import.meta.dirname, "../agent/chat-prompt.md"), "utf8").trim();
+  return [prompt, ...(about === null ? [] : [about]), ON_A_PHONE].join("\n\n");
 }
 
 /** Shows in the thread that the bot is typing, until `sent`, but never while the chat isn't paired or once it has ended. That it can't be shown is no reason to stop, and is told nowhere. */

@@ -3,10 +3,11 @@
 //
 // Change… starts a chat in the space's folder, as the Chat section starts one, and
 // picks it there in the Herdr space you are in. The chat changes the space with
-// hive space, as chat.md says. A space that can start no card has Fix in chat in its
-// place, whose chat has hive's reason as its first message. New space… starts a chat
-// in the folder of the Herdr space you are in, whose first message says that you
-// want a new hive space, so that it makes one with hive space new.
+// hive space, as src/agent/chat-prompt.md says. A space that can start no card has
+// Fix in chat in its place, whose chat has hive's reason as its first message. New
+// space… starts a chat in the folder of the Herdr space you are in, whose first
+// message says that you want a new hive space, so that it makes one with hive space
+// new.
 //
 // ChatStarter starts these chats, those of the chat icons of the tiles This Mac and
 // Needs you, which mac-tile.js and needs.js have, and chatIcon here draws, and those

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { cardsOf } from "../../herdr/mods/hive/cards.ts";
+import { cardsOf } from "../../src/card/overview.ts";
 import { lineNow } from "../../herdr/mods/hive/tests.ts";
 import { noteInUse } from "../../src/runner/in-use.ts";
 import { logTests } from "../../src/card/log.ts";

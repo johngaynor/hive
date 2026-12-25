@@ -17,8 +17,11 @@ Run `hive test --changed` while you work. It picks the areas of what changed aga
 - A change in `src/<folder>/` runs `test/<folder>`, as `src/watch/` runs `watch`, and one anywhere in `herdr/` runs `herdr`.
 - A change to a doc in `docs/` runs `docs`, which is `test/docs.test.ts`, and each test file that names that doc by its path, such as `docs/tests.md`. A change to `README.md` runs `docs` too, and each test file whose text has `README.md`. Once it is deleted, either runs only `docs`.
 - A change to `test/times.txt` runs `shards`, which is `test/shards.test.ts`.
+- A change to `test/changed.yaml` runs each test file whose text has `changed.yaml`, such as `test/runner/changed.test.ts`.
 - A changed source file also runs the areas of the files whose imports reach it, directly or through other files.
 - A changed source file also runs each test that starts `src/cli.ts` for a command that reaches it, as the next part says.
+- A changed helper in `test/`, which is a `.ts` or `.js` file there that isn't a test file, has no area of its own. It runs the test files whose imports reach it, directly or through other files, each as its own area. One that no file imports, such as `test/real-claude.ts`, or that is deleted, adds none.
+- When no changed file brings an area, all the tests run, and it says so.
 - A file that it can't place, such as one in the list below, runs all the tests, and it says so.
 
 Run `hive test --changed` as your last run before a commit. The pull request's checks run all the tests.
@@ -46,7 +49,7 @@ These need all the tests, and `hive test --changed` runs them all for these by i
 
 - Every file at the root of `src/` but `src/cli.ts`, which are `src/error.ts`, `src/files.ts`, `src/launchd.ts`, `src/lock.ts`, `src/node.ts`, `src/plain.ts` and `src/systemd.ts`. Nearly all of hive uses them. They import only each other, and `test/imports.test.ts` fails when one imports from a folder of `src/`.
 - `src/git/git.ts`, which runs git, `src/git/place.ts`, which refuses to where a worktree's `.git` was replaced, `src/git/worktree.ts`, `src/git/code.ts`, which tells which commit hive's checkout is at, and `src/card/log.ts`, the log of the steps that cards run. Nearly all of hive uses them too.
-- `test/run.sh`, `test/run.ts`, `test/count.ts`, `test/report.ts` and every other helper at the root of `test/` whose name doesn't end in `.test.ts`, but not `test/times.txt`.
+- `test/run.sh`, `test/run.ts`, `test/count.ts`, `test/report.ts` and `test/shards.ts`, which run the tests, and `test/ends.ts`, which `test/run.ts` loads in the process of each test file.
 - Every file under `test/fixture/`, which holds [the test factory](docs/tests.md#the-factory-that-hives-own-tests-use) that many of hive's own tests run cards through.
 - `package.json`, `package-lock.json` and `justfile`.
 - Any other file that `hive test --changed` can't place by its path.
