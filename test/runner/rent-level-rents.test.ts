@@ -339,7 +339,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       for (let i = 0; i < 3; i++) {
         await look();
         assert.deepEqual(cloud.launched(), drawn(32));
-        assert.deepEqual((await standsHere())!.renting, { rented: 32, why: null });
+        assert.deepEqual((await standsHere())!.renting, { rented: 32, why: null, starting: 32 });
       }
     },
   ],

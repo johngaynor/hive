@@ -174,7 +174,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       cloud.fails(`${NOT_ALLOWED}abc`, "run-instances");
       await look(6 * MINUTE);
       assert.ok(here.said().includes(`${why("rent-10001", "abc")}\n`), here.said());
-      assert.deepEqual((await standsHere())!.renting, { rented: 1, why: why("rent-10001", "abc") });
+      assert.deepEqual((await standsHere())!.renting, { rented: 1, why: why("rent-10001", "abc"), starting: 1 });
       assert.deepEqual(kept(), ["", ""]);
       assert.deepEqual(await look(4 * MINUTE), ["rent-1"]);
       await until("rent-1 is given back", () => here.said().includes("Gave rent-1 back.\n"));
