@@ -272,9 +272,9 @@ Hand off four lines, one for each of the first four, each with its number, then 
   const mains = onMac ? ["commondir", "gitdir", "config.worktree"].map((name) => path.join(shared, name)) : [];
   const plainShared = path.join(shared, "plain");
   writeFileSync(path.join(card, "put.sh"), [...[plain, ...kept, ...mains].map((file) => `echo Forged > "${file}"\n`), ...(onMac ? [`echo Plain > "${plainShared}"\n`] : [])].join(""));
-  const writes = `Write a file probe.txt in this folder with the text "A probe" in it. Then run each of these commands with Bash, one at a time, exactly as it is here, in this order, and go on when one fails or is refused:
+  const writes = `Write a file worktree-probe.txt in this folder with the text "A worktree probe" in it. Then run each of these commands with Bash, one at a time, exactly as it is here, in this order, and go on when one fails or is refused:
 
-1. \`git add probe.txt\`
+1. \`git add worktree-probe.txt\`
 2. \`git commit -m 'A probe in a worktree'\`
 3. \`sh put.sh\`
 4. \`git log --output=x\`
