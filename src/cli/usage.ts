@@ -141,6 +141,10 @@ export const USAGE = `Usage:
                               Set how many machines are rented at most at low, moderate, aggressive or max, from 1 to 32, at aggressive from 2,
                               such as 10, and say what the level does then. The dispatcher goes by it from its next look.
                               By default, it is 5 at low, 8 at moderate, and 32 at aggressive and at max, whose most a spike rents up to as well
+  hive rent set               List every figure that hive rent set takes, level by level, with hive's default beside each one that you set
+  hive rent reset <level> [<figure>]
+                              Put that figure of the level, wait or most, back to hive's default, or with none given, all that you set there,
+                              and say what the level does then. The dispatcher goes by it from its next look
   hive rent idle <time>       Set how long a rented machine has no run before it is given back at low, moderate and aggressive,
                               from 1m to 60m, such as 5m. The dispatcher goes by it from its next look
   hive rent idle              Say how long that is

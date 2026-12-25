@@ -1,7 +1,7 @@
-// Starts hive: rent set
-// What hive rent set says, how it ends, and what it saves. rent-level.test.ts,
-// rent-level-rents.test.ts, rent-level-max.test.ts and rent-spike-rents.test.ts have
-// how the dispatcher goes by a figure that is set.
+// Starts hive: rent set, rent reset
+// What hive rent set and hive rent reset say, how they end, and what they save.
+// rent-level.test.ts, rent-level-rents.test.ts, rent-level-max.test.ts and
+// rent-spike-rents.test.ts have how the dispatcher goes by a figure that is set.
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -25,12 +25,37 @@ const FIGURES = "hive rent set low takes the figures wait and most, as in hive r
 const VALUES = "hive rent set low wait takes a whole number of minutes from 0 to 60 with m, as in 3m.\n";
 const MOSTS = "hive rent set low most takes a whole number from 1 to 32, as in 10.\n";
 const SET = '{"moderate":{"wait":7}}\n';
+const BOTH = '{"moderate":{"wait":7},"low":{"wait":4}}\n';
+/** What the list has when nothing is set. */
+const LISTED = "low          wait   10m\nlow          most   5\nmoderate     wait   5m\nmoderate     most   8\naggressive   wait   0m\naggressive   most   32\nmax          most   32\n";
+const RESET_LEVELS = "hive rent reset takes the levels low, moderate, aggressive and max, as in hive rent reset low wait.\n";
+const RESET_FIGURES = "hive rent reset low takes the figures wait and most, as in hive rent reset low wait.\n";
+/** A file with each figure that can be set at one level at least, and what the list has then. */
+const EACH = '{"low":{"wait":3,"most":10},"moderate":{"wait":7},"aggressive":{"wait":60},"max":{"most":20}}';
+const EACH_LISTED = "low          wait   3m    you set it, and the default is 10m\nlow          most   10    you set it, and the default is 5\nmoderate     wait   7m    you set it, and the default is 5m\nmoderate     most   8\naggressive   wait   60m   you set it, and the default is 0m\naggressive   most   32\nmax          most   20    you set it, and the default is 32\n";
 
 /** Whether a dispatcher runs, or 500 for one that can't answer, or "older" for one of an older hive. */
 type Dispatcher = boolean | 500 | "older";
 
-/** Each row is the file of the figures, or null for none, or "a folder" in its place, whether a dispatcher runs, what is given after set, how the command ends, what it says, on stdout when it ends with 0 and else on stderr, and the file then. The test's home folder is ~ in what it says. The level moderate holds. */
-const SAYS: [what: string, file: string | null, dispatcher: Dispatcher, given: string[], status: number, says: string, then: string | null][] = [
+/** The file of the figures, or null for none, or "a folder" in its place, whether a dispatcher runs, what is given after set or reset, how the command ends, what it says, on stdout when it ends with 0 and else on stderr, and the file then. The test's home folder is ~ in what it says. The level moderate holds. */
+type Row = [what: string, file: string | null, dispatcher: Dispatcher, given: string[], status: number, says: string, then: string | null];
+
+/** The rows of a command that is refused with those arguments, called `what`, while the file can't be used, one for each way in which it can't. */
+const unusable = (what: string, given: string[]): Row[] => [
+  [`${what} is refused while the file isn't JSON`, "{", true, given, 1, `${FILE} can't be used, since it isn't JSON. Put it right, or remove it for hive's own figures.\n`, "{"],
+  [`${what} is refused while the file has a figure that isn't allowed`, '{"low":{"wait":61}}', true, given, 1, `${FILE} can't be used, since it has 61 as wait at low, which takes a whole number of minutes from 0 to 60. Put it right, or remove it for hive's own figures.\n`, '{"low":{"wait":61}}'],
+  [`${what} is refused while the file can't be read`, "a folder", true, given, 1, `The figures of the rent levels can't be read from ${FILE}: EISDIR: illegal operation on a directory, read\n`, "a folder"],
+];
+
+/** What hive rent set does. */
+const SAYS: Row[] = [
+  ["alone lists every figure and marks none when none is set", null, true, [], 0, LISTED, null],
+  ["alone marks the figure that is set, with the default beside it", '{"low":{"wait":3}}', true, [], 0, LISTED.replace("10m", "3m   you set it, and the default is 10m"), '{"low":{"wait":3}}'],
+  ["alone marks each figure that is set", EACH, true, [], 0, EACH_LISTED, EACH],
+  ["alone marks a figure that is set to its default", '{"low":{"wait":10}}', true, [], 0, LISTED.replace("10m", "10m   you set it, and the default is 10m"), '{"low":{"wait":10}}'],
+  ["alone marks nothing of a level with nothing set", '{"low":{}}', true, [], 0, LISTED, '{"low":{}}'],
+  ["alone lists the figures with no dispatcher, and says nothing of it", SET, false, [], 0, LISTED.replace("5m", "7m    you set it, and the default is 5m"), SET],
+  ...unusable("alone", []),
   ["low wait 3m sets 3 minutes at low alone", null, true, ["low", "wait", "3m"], 0, low("has waited 3 minutes"), '{"low":{"wait":3}}\n'],
   ["moderate wait 3m sets 3 minutes at moderate", null, true, ["moderate", "wait", "3m"], 0, MODERATE, '{"moderate":{"wait":3}}\n'],
   ["aggressive wait 3m sets 3 minutes at aggressive", null, true, ["aggressive", "wait", "3m"], 0, AGGRESSIVE, '{"aggressive":{"wait":3}}\n'],
@@ -53,13 +78,13 @@ const SAYS: [what: string, file: string | null, dispatcher: Dispatcher, given: s
   ["max most 1 says 1 machine", null, true, ["max", "most", "1"], 0, max("1 machine"), '{"max":{"most":1}}\n'],
   ["aggressive most 2 sets the least that is above its spare", null, true, ["aggressive", "most", "2"], 0, aggressive(2), '{"aggressive":{"most":2}}\n'],
   ["low most 10 keeps the time that is set there", '{"low":{"wait":3}}', true, ["low", "most", "10"], 0, low("has waited 3 minutes", 10), '{"low":{"wait":3,"most":10}}\n'],
-  ...["fast", "constructor", "off", ""].map((level): (typeof SAYS)[number] => [`refuses the level ${JSON.stringify(level)}`, SET, true, [level, "wait", "3m"], 1, LEVELS, SET]),
-  ...["burst", "constructor", ""].map((figure): (typeof SAYS)[number] => [`refuses the figure ${JSON.stringify(figure)}`, SET, true, ["low", figure, "3m"], 1, FIGURES, SET]),
+  ...["fast", "constructor", "off", ""].map((level): Row => [`refuses the level ${JSON.stringify(level)}`, SET, true, [level, "wait", "3m"], 1, LEVELS, SET]),
+  ...["burst", "constructor", ""].map((figure): Row => [`refuses the figure ${JSON.stringify(figure)}`, SET, true, ["low", figure, "3m"], 1, FIGURES, SET]),
   ["refuses a time at max", SET, true, ["max", "wait", "3m"], 1, "hive rent set max takes the figure most, as in hive rent set max most 10.\n", SET],
-  ...["61m", "3", "2h", "1.5m", "03m", "-1m", "m", ""].map((time): (typeof SAYS)[number] => [`refuses the time ${JSON.stringify(time)}`, SET, true, ["low", "wait", time], 1, VALUES, SET]),
-  ...["0", "33", "-1", "1.5", "10m", "010", ""].map((most): (typeof SAYS)[number] => [`refuses ${JSON.stringify(most)} machines at most`, SET, true, ["low", "most", most], 1, MOSTS, SET]),
-  ...["1", "0", "33", "10m"].map((most): (typeof SAYS)[number] => [`refuses ${JSON.stringify(most)} machines at most at aggressive, which has 1 spare`, SET, true, ["aggressive", "most", most], 1, "hive rent set aggressive most takes a whole number from 2 to 32 while the level has 1 spare, as in 10.\n", SET]),
-  ...[[], ["low"], ["low", "wait"], ["low", "wait", "3m", "now"]].map((given): (typeof SAYS)[number] => [`prints the usage for ${given.length} arguments`, SET, true, given, 2, `${USAGE}\n`, SET]),
+  ...["61m", "3", "2h", "1.5m", "03m", "-1m", "m", ""].map((time): Row => [`refuses the time ${JSON.stringify(time)}`, SET, true, ["low", "wait", time], 1, VALUES, SET]),
+  ...["0", "33", "-1", "1.5", "10m", "010", ""].map((most): Row => [`refuses ${JSON.stringify(most)} machines at most`, SET, true, ["low", "most", most], 1, MOSTS, SET]),
+  ...["1", "0", "33", "10m"].map((most): Row => [`refuses ${JSON.stringify(most)} machines at most at aggressive, which has 1 spare`, SET, true, ["aggressive", "most", most], 1, "hive rent set aggressive most takes a whole number from 2 to 32 while the level has 1 spare, as in 10.\n", SET]),
+  ...[["low"], ["low", "wait"], ["low", "wait", "3m", "now"]].map((given): Row => [`prints the usage for ${given.length} arguments`, SET, true, given, 2, `${USAGE}\n`, SET]),
   ...([
     ["{", "it isn't JSON"],
     ["", "it isn't JSON"],
@@ -78,21 +103,44 @@ const SAYS: [what: string, file: string | null, dispatcher: Dispatcher, given: s
     ...["1", "33"].map((value) => [`{"aggressive":{"most":${value}}}`, `it has ${value} as most at aggressive, which takes a whole number from 2 to 32 while the level has 1 spare`]),
     ['{"low":{"wait":"\\u001b[31m"}}', 'it has "\\u001b[31m" as wait at low, which takes a whole number of minutes from 0 to 60'],
     ['{"\\u001b[31m":{}}', "it has ␛[31m, and only low, moderate, aggressive and max have figures that can be set"],
-  ] as [string, string][]).map(([file, why]): (typeof SAYS)[number] => [`low wait 3m is refused while the file has ${JSON.stringify(file)}`, file, true, ["low", "wait", "3m"], 1, `${FILE} can't be used, since ${why}. Put it right, or remove it for hive's own figures.\n`, file]),
+  ] as [string, string][]).map(([file, why]): Row => [`low wait 3m is refused while the file has ${JSON.stringify(file)}`, file, true, ["low", "wait", "3m"], 1, `${FILE} can't be used, since ${why}. Put it right, or remove it for hive's own figures.\n`, file]),
   ["low wait 3m is refused while the file can't be read", "a folder", true, ["low", "wait", "3m"], 1, `The figures of the rent levels can't be read from ${FILE}: EISDIR: illegal operation on a directory, read\n`, "a folder"],
 ];
 
-/** How hive rent set ends with those arguments, with ~ for the test's home folder. */
-const rentSet = (given: string[]) =>
+/** What hive rent reset does. */
+const RESETS: Row[] = [
+  ["low wait puts it back, and keeps what is set at another level", BOTH, true, ["low", "wait"], 0, low("has waited 10 minutes"), SET],
+  ["low puts all of low's back, and keeps what is set at another level", BOTH, true, ["low"], 0, low("has waited 10 minutes"), SET],
+  ["low wait leaves the file with nothing in it when nothing else is set", '{"low":{"wait":3}}', true, ["low", "wait"], 0, low("has waited 10 minutes"), "{}\n"],
+  ["moderate wait puts it back at moderate alone", BOTH, true, ["moderate", "wait"], 0, MODERATE.replace("3 minutes", "5 minutes"), '{"low":{"wait":4}}\n'],
+  ["aggressive wait puts it back at aggressive alone", '{"low":{"wait":4},"aggressive":{"wait":3}}', true, ["aggressive", "wait"], 0, AGGRESSIVE.replace("has waited 3 minutes", "waits").replace(" A run that no busy machine could take doesn't wait.", ""), '{"low":{"wait":4}}\n'],
+  ...[["low", "wait"], ["low"]].flatMap((given): Row[] => [
+    [`${given.join(" ")} leaves the file as it is when nothing is set there`, '{ "moderate": {"wait": 7} }', true, given, 0, low("has waited 10 minutes"), '{ "moderate": {"wait": 7} }'],
+    [`${given.join(" ")} makes no file when there is none`, null, true, given, 0, low("has waited 10 minutes"), null],
+  ]),
+  ["low wait puts it back with no dispatcher, and says so", BOTH, false, ["low", "wait"], 0, `${low("has waited 10 minutes")}No dispatcher is running, so this counts once one runs.\n`, SET],
+  ["low most puts it back, and keeps the time that is set there", '{"low":{"wait":3,"most":10}}', true, ["low", "most"], 0, low("has waited 3 minutes"), '{"low":{"wait":3}}\n'],
+  ["low puts both of low's figures back", '{"moderate":{"wait":7},"low":{"wait":3,"most":10}}', true, ["low"], 0, low("has waited 10 minutes"), SET],
+  ["max most puts it back at max", '{"low":{"most":10},"max":{"most":20}}', true, ["max", "most"], 0, max("32 machines"), '{"low":{"most":10}}\n'],
+  ...["fast", "constructor", "off", ""].flatMap((level) => [[level, "wait"], [level]].map((given): Row => [`refuses the level ${JSON.stringify(level)}${given.length === 1 ? " alone" : ""}`, SET, true, given, 1, RESET_LEVELS, SET])),
+  ...["burst", "constructor", ""].map((figure): Row => [`refuses the figure ${JSON.stringify(figure)}`, BOTH, true, ["low", figure], 1, RESET_FIGURES, BOTH]),
+  ["refuses the time at max", SET, true, ["max", "wait"], 1, "hive rent reset max takes the figure most, as in hive rent reset max most.\n", SET],
+  ...[[], ["low", "wait", "3m"]].map((given): Row => [`prints the usage for ${given.length} arguments`, BOTH, true, given, 2, `${USAGE}\n`, BOTH]),
+  ...unusable("low wait", ["low", "wait"]),
+  ...unusable("low", ["low"]),
+];
+
+/** How that command of hive rent, which is set or reset, ends with those arguments, with ~ for the test's home folder. */
+const rent = (command: string, given: string[]) =>
   new Promise((resolve) => {
-    execFile(process.execPath, [CLI, "rent", "set", ...given], { timeout: LIMIT, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
+    execFile(process.execPath, [CLI, "rent", command, ...given], { timeout: LIMIT, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
       const [out, err] = [stdout, stderr].map((text) => text.replaceAll(process.env.HOME!, "~"));
       resolve({ status: error === null ? 0 : error.code, stdout: out, stderr: err });
     });
   });
 
-for (const [what, file, dispatcher, given, status, says, then] of SAYS) {
-  test(`hive rent set ${what}`, async (t) => {
+for (const [command, [what, file, dispatcher, given, status, says, then]] of [...SAYS.map((row) => ["set", row] as const), ...RESETS.map((row) => ["reset", row] as const)]) {
+  test(`hive rent ${command} ${what}`, async (t) => {
     if (dispatcher === false) ownHome(t, "exit 0");
     else await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify({ workers: [], waiting: [], ...(dispatcher === "older" ? {} : { renting: { rented: 0, why: null } }) })));
     const [at, level] = [dispatcherFile("rent-figures.json"), dispatcherFile("rent-level")];
@@ -100,18 +148,20 @@ for (const [what, file, dispatcher, given, status, says, then] of SAYS) {
     writeFileSync(level, "moderate\n");
     if (file === "a folder") mkdirSync(at);
     else if (file !== null) writeFileSync(at, file);
-    assert.deepEqual(await rentSet(given), status === 0 ? { status, stdout: says, stderr: "" } : { status, stdout: "", stderr: says });
+    assert.deepEqual(await rent(command, given), status === 0 ? { status, stdout: says, stderr: "" } : { status, stdout: "", stderr: says });
     if (then !== "a folder") assert.equal(existsSync(at) ? readFileSync(at, "utf8") : null, then);
     assert.equal(readFileSync(level, "utf8"), "moderate\n", "the level stays");
   });
 }
 
-test("hive rent set says so when what is set can't be saved, and the file stays as it was", async (t) => {
-  ownHome(t, "exit 0");
-  const at = dispatcherFile("rent-figures.json");
-  mkdirSync(`${at}.new`, { recursive: true }); // Where it is written before it takes the file's place.
-  writeFileSync(at, SET);
-  const says = `The figures of the rent levels can't be saved to ${FILE}: EISDIR: illegal operation on a directory, open '${FILE}.new'\n`;
-  assert.deepEqual(await rentSet(["low", "wait", "3m"]), { status: 1, stdout: "", stderr: says });
-  assert.equal(readFileSync(at, "utf8"), SET);
-});
+for (const [command, ...given] of [["set", "low", "wait", "3m"], ["reset", "moderate", "wait"]] as const) {
+  test(`hive rent ${command} says so when the file can't be saved, and it stays as it was`, async (t) => {
+    ownHome(t, "exit 0");
+    const at = dispatcherFile("rent-figures.json");
+    mkdirSync(`${at}.new`, { recursive: true }); // Where it is written before it takes the file's place.
+    writeFileSync(at, SET);
+    const says = `The figures of the rent levels can't be saved to ${FILE}: EISDIR: illegal operation on a directory, open '${FILE}.new'\n`;
+    assert.deepEqual(await rent(command, given), { status: 1, stdout: "", stderr: says });
+    assert.equal(readFileSync(at, "utf8"), SET);
+  });
+}

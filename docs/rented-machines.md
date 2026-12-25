@@ -466,11 +466,11 @@ It says what the level does now, in the words of `hive rent level`, also while a
 - **With `0m`, no run has to wait,** so a machine is rented for each at the next look, as at `aggressive` by default.
 - **The other rules of the level stay.** Whatever the time, a run that no busy machine could take doesn't wait, and at `moderate`, neither do 5 or more runs that wait at once. The spare of `aggressive` doesn't go by the time either: it is rented at the next look once a run waits or a rented machine has one, and takes a run that waits.
 - **It counts from the dispatcher's next look,** also for a run that waits already, by how long it has waited in all. That is up to 15 seconds later, or once the look that goes on is over, which takes longer while it launches machines. With no dispatcher running, it counts once one runs, and `hive rent set` says so.
-- **It is kept in `~/.hive/dispatcher/rent-figures.json`,** which has only what you set, by level: each time in minutes, and each [number of machines](#set-how-many-machines-a-level-rents-at-most), such as `{"low":{"wait":3,"most":10}}`. So it holds when the dispatcher starts again. To go back to the defaults of all levels, remove the file.
+- **It is kept in `~/.hive/dispatcher/rent-figures.json`,** which has only what you set, by level: each time in minutes, and each [number of machines](#set-how-many-machines-a-level-rents-at-most), such as `{"low":{"wait":3,"most":10}}`. So it holds when the dispatcher starts again. To go back to a default, [reset the time](#see-the-figures-that-you-set-and-put-them-back), or remove the file for the defaults of all levels.
 
 **When that file can't be read or has anything in it that isn't allowed,** such as 61 minutes, 33 machines or a time at `max`:
 
-- **`hive rent set` and [`hive rent spike`](#rent-a-spike) are refused.** They name the file, say why and change nothing.
+- **`hive rent set`, also alone, [`hive rent reset`](#see-the-figures-that-you-set-and-put-them-back) and [`hive rent spike`](#rent-a-spike) are refused.** They name the file, say why, end with 1 and change nothing.
 - **A dispatcher that runs** says why once, and keeps the figures that it had.
 - **A dispatcher that has just started** says why once, and rents nothing until the file is right, at any level or for a spike. It still gives machines back by [the idle time](#set-how-long-a-machine-has-no-run-before-it-is-given-back).
 - **`hive rent level`** says `What it does can't be told.` after the level, and why, but not at `off`, which has no such figures. You can still set another level.
@@ -494,7 +494,38 @@ It says what the level does now, in the words of `hive rent level`, also while a
 - **It counts from the dispatcher's next look,** with no restart. That is up to 15 seconds later, or once the look that goes on is over. The launches that a look has begun go on up to the number that held then, also at `max` and for a spike. To stop those two, set the level to `off`. With no dispatcher running, the number counts once one runs, and `hive rent set` says so.
 - **With fewer than are rented already, no run ends and no machine is given back for it.** None is rented until fewer are, also at `max`, where none then takes the place of a machine that goes. The level still gives machines back by [its own rules](#let-hive-rent-by-itself).
 - **What hive and Herdr say of a level or a spike has the number that is set,** also while more machines than that are rented. So with 32 rented and 10 set for `max`, `Max holds 10 machines, at about $1.31 an hour` is less than what is there and what it costs, since `max` gives none of the 32 back for being idle. `hive rent` lists those that are rented.
-- **It is kept in the same file as [the times that runs wait](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it),** where you also read what happens when that file can't be used and how to go back to the defaults.
+- **It is kept in the same file as [the times that runs wait](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it),** where you also read what happens when that file can't be used. To go back to the default, [reset the number](#see-the-figures-that-you-set-and-put-them-back).
+
+## See the figures that you set, and put them back
+
+`hive rent set` alone lists every figure that it can set, level by level, with hive's default beside each one that you set:
+
+```
+low          wait   3m   you set it, and the default is 10m
+low          most   5
+moderate     wait   5m
+moderate     most   8
+aggressive   wait   0m
+aggressive   most   32
+max          most   10   you set it, and the default is 32
+```
+
+- **`off` isn't listed,** since it has no figure that can be set, and `max` has only its most.
+- **A figure that you set to its default is marked too,** since it stays as it is when a later hive has another default.
+- **It asks no dispatcher,** so it says the same with none running.
+
+`hive rent reset` puts figures back to hive's defaults. The first of these does so for one figure of the level, and the second for all that you set there:
+
+```sh
+hive rent reset low wait
+hive rent reset low
+```
+
+Each takes what it puts back out of `~/.hive/dispatcher/rent-figures.json`, so the level goes by hive's default again, also when a later hive changes that. It says what the level does now, as [`hive rent set low wait 3m`](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it) does, and counts from the dispatcher's next look too.
+
+- **Every other figure stays as it was.** With none left that you set, the file stays, as `{}`.
+- **When you set none of what it is to put back,** it changes nothing, and still says what the level does.
+- **Any level but `low`, `moderate`, `aggressive` and `max` is refused** with `hive rent reset takes the levels low, moderate, aggressive and max, as in hive rent reset low wait.`, and any figure but `wait` and `most` with `hive rent reset low takes the figures wait and most, as in hive rent reset low wait.` At `max`, `wait` is refused too, since that has only `most`. Nothing is changed then.
 
 ## Set how long a machine has no run before it is given back
 
