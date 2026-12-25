@@ -7,8 +7,8 @@ import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import type { TestContext } from "node:test";
-import { cardsOf } from "../../herdr/mods/hive/cards.ts";
-import type { Card as DashboardCard } from "../../herdr/mods/hive/cards.ts";
+import { cardsOf } from "../../src/card/overview.ts";
+import type { Card as DashboardCard } from "../../src/card/overview.ts";
 import { messageOf, wayOf } from "../../src/notify/cards.ts";
 import type { Sent } from "../../src/notify/cards.ts";
 import { noteEvent } from "../../src/card/events.ts";

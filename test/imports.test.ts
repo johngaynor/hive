@@ -29,6 +29,25 @@ test("no import cycle is left between the files of src/", () => {
   assert.deepEqual(cycles, [], `Each file of src/ imports only what doesn't import it back, directly or through other files, but:\n${cycles.join("\n")}`);
 });
 
+/** The comment on a line, when it is one of its own or comes after code. A line of a comment over several starts with a *. */
+const COMMENT = /^\s*(?:\/\/|\/\*|\*).*|\s\/\/\s.*/;
+
+test("no file of src/ imports from herdr/, types included, or has a path into herdr/mods outside its comments", () => {
+  const hive = path.join(import.meta.dirname, "..");
+  const found: string[] = [];
+  for (const [imported, by] of importersIn(hive).importers) {
+    if (!imported.startsWith("herdr/")) continue;
+    for (const file of by) if (file.startsWith("src/")) found.push(`${file} imports ${imported}`);
+  }
+  for (const name of readdirSync(path.join(hive, "src"), { recursive: true, encoding: "utf8" })) {
+    if (!name.endsWith(".ts")) continue;
+    for (const [i, line] of readFileSync(path.join(hive, "src", name), "utf8").split("\n").entries()) {
+      if (line.replace(COMMENT, "").includes("herdr/mods")) found.push(`src/${name}:${i + 1} has ${line.trim()}`);
+    }
+  }
+  assert.deepEqual(found.sort(), [], `hive's engine doesn't depend on the panel, whose scripts call src/, but:\n${found.join("\n")}`);
+});
+
 /** A start of git, as in execFileSync("git", …) and promisify(execFile)("git", …). */
 const STARTS_GIT = /\b(?:execFile|execFileSync|spawn|spawnSync)\)?\(\s*["'`]git["'`]/;
 

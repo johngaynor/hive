@@ -5,8 +5,8 @@
 // stands as it did when the message was sent.
 
 import { execFile } from "node:child_process";
-import type { Card } from "../../herdr/mods/hive/cards.ts";
 import type { Event, EventName } from "../card/events.ts";
+import type { Card } from "../card/overview.ts";
 import { unprovenRun } from "../card/run-file.ts";
 import { NOTIFIERS } from "./index.ts";
 import { heldLines } from "./merge.ts";
@@ -83,10 +83,10 @@ export const HELPING: Helping[] = ["y", "a", "r"];
 /** What Help all says it would do with the letter `action`, such as `Yes on LAB-12`. */
 export const helpingOf = (action: Helping, label: string): string => `${ACTIONS[action]} on ${label}`;
 
-/** How the card in `worktree` stands now, as the Dashboard reads it, or null when there is none there or it can't be read. The Dashboard's code is loaded only then, so that a hive with no panel beside it runs as ever until an event of a card comes. */
+/** How the card in `worktree` stands now, as the Dashboard reads it, or null when there is none there or it can't be read. The code that reads it is loaded only then, so that a notifier starts without it. */
 export async function standOf(worktree: string): Promise<Card | null> {
   try {
-    const { cardsOf } = await import("../../herdr/mods/hive/cards.ts");
+    const { cardsOf } = await import("../card/overview.ts");
     return cardsOf([worktree]).cards.find(({ folder }) => folder === worktree) ?? null;
   } catch {
     return null;

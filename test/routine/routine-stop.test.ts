@@ -6,7 +6,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { routinesOf } from "../../herdr/mods/hive/cards.ts";
+import { routinesOf } from "../../src/card/overview.ts";
 import { listRoutines } from "../../src/cli/cards.ts";
 import { DEAD_CODE, importing, sharedRoutine, withImports } from "../factory/imports-shared.ts";
 import { isGoing, rowsIn, startDispatcher } from "../dispatching.ts";
