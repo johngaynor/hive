@@ -7,7 +7,8 @@
 // groups are, has no area of its own: one that test/changed.yaml names for a
 // command runs the tests that start that command, and any other counts as
 // src/cli.ts. README.md, or a doc in docs/, runs the area docs, which checks
-// their links, and each test file that names it by its path.
+// their links, and each test file that names it by its path. Once it is
+// deleted, it runs only docs.
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -28,7 +29,7 @@ const CLI = "src/cli.ts";
 /** The folder of the command groups, whose files src/cli.ts dispatches to. One that commands: names is a module of those commands, and any other counts as src/cli.ts. */
 const CLI_FOLDER = "src/cli/";
 
-/** The folder of the docs, one for each subject. A change to one runs the area docs, which is DOCS_TEST, and the test files that name it by its path. */
+/** The folder of the docs, one for each subject. A change to one runs the area docs, which is DOCS_TEST, and, unless it is deleted, the test files that name it by its path. */
 const DOCS = "docs/";
 
 /** The overview at the repo's root, which is placed as a doc in DOCS is. */
@@ -131,7 +132,7 @@ export function pickedFor(checkout: string, changes: Change[], listed: Listed, {
       if (typeof area === "string") bring(area, `${importer}, whose imports reach ${listing(reached)}`);
     }
   }
-  // A test file that names a changed doc by its path, such as docs/tests.md or README.md, may read it, so it runs too.
+  // A test file that names a changed doc by its path, such as docs/tests.md or README.md, may read it, so it runs too, but not for a deleted one.
   const docs = changes.filter(({ file, deleted }) => !deleted && isDoc(file)).map(({ file }) => file);
   if (docs.length > 0) {
     for (const [test, named] of namersOf(checkout, docs, changed, walked().files)) {
