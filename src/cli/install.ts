@@ -115,7 +115,7 @@ export async function runNotifier(): Promise<void> {
   }
 }
 
-/** hive notifier chat: has Claude answer the message of the chat `id` in Telegram. The notifier starts it, for no human, so the usage doesn't list it. */
+/** hive notifier chat: has Claude answer the messages that wait in the chat `id` in Telegram. The notifier starts it, for no human, so the usage doesn't list it. */
 export async function runNotifierChat(id: string): Promise<void> {
   await answerChat(id, say);
 }
