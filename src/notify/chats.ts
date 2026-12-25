@@ -64,8 +64,8 @@ export function newIn(text: string): string | null {
  * killed before it saved how far it had read. So it notes the update before it
  * asks for the thread, and never asks for a second one. A chat that is kept by
  * then only has its hive started, unless one has taken its message. Once `chat`
- * isn't paired any more, it opens no thread and tells it nothing, and only `says`
- * is told why no chat was started.
+ * isn't paired any more, it gets no thread, but for one that was asked for by
+ * then, and is told nothing. Only `says` is told why no chat was started.
  */
 export async function newChat(service: Notifier, token: string, chat: string, update: Update, asked: string, says: (line: string) => void): Promise<void> {
   let thread: number | null = null;
@@ -88,6 +88,7 @@ export async function newChat(service: Notifier, token: string, chat: string, up
         thread = opened.thread;
         noted = { ...noted, ...opened };
         saveNew(noted);
+        checkPaired(chat); // And again, since Telegram can take as long. The thread is there then, and stays empty.
       }
       const id = `${chat}-${thread}`;
       hiveFolder("notifier", "chats", id);

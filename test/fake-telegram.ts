@@ -52,21 +52,24 @@ export interface FakeTelegram {
   fail: (fails: Fails, method?: string) => void;
   /** Has each message that it is asked to send from now on wait `ms` milliseconds before the fake answers, once it is in what the fake was asked. */
   slow: (ms: number) => void;
+  /** Has each ask for `method` from now on wait before the fake answers, or fails when `fail` named that method, once it is in what the fake was asked, until this is called with another one, or with null for none. */
+  hold: (method: string | null) => void;
 }
 
 /** Makes the fake. `token` is what goes in HIVE_TELEGRAM_TOKEN, or null for none. A message that it was asked to send has the id that is its number among those, from 1, and a thread the one that is its number from FIRST_THREAD. */
 export function fakeTelegram(t: TestContext, { token = TOKEN as string | null, fails = null as Fails } = {}): FakeTelegram {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-telegram-")));
   t.after(() => rmSync(folder, { recursive: true }));
-  const [log, updates, failing, slowness, module] = [path.join(folder, "asked.jsonl"), path.join(folder, "updates.jsonl"), path.join(folder, "fails"), path.join(folder, "slow"), path.join(folder, "telegram.mjs")];
+  const [log, updates, failing, slowness, held, module] = [path.join(folder, "asked.jsonl"), path.join(folder, "updates.jsonl"), path.join(folder, "fails"), path.join(folder, "slow"), path.join(folder, "held"), path.join(folder, "telegram.mjs")];
   writeFileSync(updates, "");
   writeFileSync(failing, fails ?? "");
   writeFileSync(slowness, "0");
+  writeFileSync(held, "");
   writeFileSync(
     module,
     `import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
-const [log, updates, failing, slowness] = ${JSON.stringify([log, updates, failing, slowness])};
+const [log, updates, failing, slowness, held] = ${JSON.stringify([log, updates, failing, slowness, held])};
 const read = () => readFileSync(updates, "utf8").split("\\n").filter(Boolean).map((line) => JSON.parse(line));
 const done = (method) => (existsSync(log) ? readFileSync(log, "utf8").split("\\n").filter((line) => line.includes('"method":"' + method + '"') && !line.endsWith('"failed":true}')).length : 0);
 globalThis.fetch = async (url, { body, signal }) => {
@@ -74,12 +77,17 @@ globalThis.fetch = async (url, { body, signal }) => {
   const asked = JSON.parse(body);
   const [how, only] = readFileSync(failing, "utf8").split(" ");
   const fails = only === undefined || only === method ? how : "";
-  if (only === method) appendFileSync(log, JSON.stringify({ token, method, body: asked, failed: true }) + "\\n");
+  const answers = async () => { while (readFileSync(held, "utf8") === method) await setTimeout(20); };
+  if (only === method) {
+    appendFileSync(log, JSON.stringify({ token, method, body: asked, failed: true }) + "\\n");
+    await answers();
+  }
   if (fails === "throws") throw new TypeError("fetch failed for " + url, { cause: new Error("getaddrinfo ENOTFOUND " + url) });
   if (fails === "refuses") return new Response(JSON.stringify({ ok: false, error_code: 401, description: "Unauthorized: " + url }), { status: 401 });
   if (fails === "rejects" && method !== "getUpdates") return new Response(JSON.stringify({ ok: false, error_code: 400, description: "Bad Request: chat not found" }), { status: 400 });
   if (method !== "getUpdates") {
     appendFileSync(log, JSON.stringify({ token, method, body: asked }) + "\\n");
+    await answers();
     const results = {
       getMe: () => ({ id: 1, is_bot: true, username: "hive_test_bot" }),
       sendMessage: () => ({ message_id: done("sendMessage") }),
@@ -121,5 +129,6 @@ globalThis.fetch = async (url, { body, signal }) => {
     count: () => next - 100,
     fail: (fails, method) => writeFileSync(failing, fails === null ? "" : method === undefined ? fails : `${fails} ${method}`),
     slow: (ms) => writeFileSync(slowness, String(ms)),
+    hold: (method) => writeFileSync(held, method ?? ""),
   };
 }

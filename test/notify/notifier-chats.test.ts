@@ -524,6 +524,33 @@ for (const [what, meanwhile, why, keep = () => {}] of WHILE_LOCKED) {
   });
 }
 
+/** Each row is what Telegram answers when it is asked for the thread of a /new, whose chat was unpaired meanwhile, and what the notifier's output then says of why no chat was started. */
+const WHILE_OPENING: [what: string, fails: Fails, why: string][] = [
+  ["makes the thread", null, NOT_PAIRED],
+  ["refuses the thread", "rejects", "Telegram couldn't do createForumTopic: Bad Request: chat not found. "],
+];
+for (const [what, fails, why] of WHILE_OPENING) {
+  test(`when the chat is unpaired before Telegram ${what} of a /new, no chat is started and nothing is sent`, async (t) => {
+    const { telegram, saved } = fresh(t);
+    const claude = fakeClaude(t, [replies(REPLY)]);
+    emptySpace(t, "acme");
+    const notifier = await startNotifier(t, telegram);
+    if (fails !== null) telegram.fail(fails, "createForumTopic");
+    telegram.hold("createForumTopic");
+    telegram.send(PAIRED, "/new What is it?");
+    await until("Telegram is asked for the thread", () => telegram.tried().some(({ method }) => method === "createForumTopic"));
+    unpaired();
+    telegram.hold(null);
+    await taken({ telegram, saved });
+    assert.equal(await notifier.stop(), 130);
+    assert.deepEqual(telegram.tried().map(({ method }) => method), ["getMe", "createForumTopic"]);
+    assert.ok(notifier.said().includes(`\nStarted no chat: ${why}`), notifier.said());
+    assert.ok(!notifier.said().includes("Started a chat"), notifier.said());
+    assert.ok(!existsSync(notifierFile("chats")), "the message isn't kept");
+    assert.deepEqual(claude.calls(), []);
+  });
+}
+
 test("once the chat is unpaired while Claude works, typing is shown there no more", async (t) => {
   const { telegram } = fresh(t);
   const claude = workingClaude(t, [replies(REPLY)]);
