@@ -1,23 +1,24 @@
 // Expands a factory that takes its blueprint, the steps inside one of its steps,
 // workers, or the workerDefaults of settings blocks, from what it imports into a
 // plain one, in a folder of its own in ~/.hive/expanded, which readFactory reads
-// as it reads any. Such a folder is named by the hash of its files, so it never
-// changes, and a card that started with it stays with it. Beside the folders is a
-// record for each factory that was expanded, by the hash of the factory's own
-// files, of the folder that came of it. Since an import names its commit by its
-// SHA, the same files always give the same folder, so what was expanded once needs
-// neither the repo nor the fetched copy again. An import can be of a factory that
-// imports and extends itself. That one is expanded first, in the same way, into a
-// folder and with a record of its own. All of this goes for a routine too, which
-// is written as a factory is. What only a routine may not have, readRoutine
-// refuses in what it expands to, and what only a factory that cards go through may
-// not have, readForCards does. An automation that breaks its schema or is on with
-// another trigger than hive's own, a skill, a file such as a scorer or a runner that
-// breaks its schema, or an override in place of an import's automation, runner,
-// scorer or router, in the own folder of a factory or a routine is refused here,
-// since readFactory reads imports too, where all of these are let be. An override of
-// a worker readWorkers refuses, in an import too.
-// An automation that is on may only have hive's own trigger, which stands for a
+// as it reads any. One with skills of its own is expanded too, also when it imports
+// nothing, so that a card keeps those that it started with. Such a folder is named by
+// the hash of its files, so it never changes, and a card that started with it stays
+// with it. Beside the folders is a record for each factory that was expanded, by the
+// hash of the factory's own files, of the folder that came of it. Since an import
+// names its commit by its SHA, the same files always give the same folder, so what was
+// expanded once needs neither the repo nor the fetched copy again. An import can be of
+// a factory that imports and extends itself. That one is expanded first, in the same
+// way, into a folder and with a record of its own. All of this goes for a routine too,
+// which is written as a factory is. What only a routine may not have, readRoutine
+// refuses in what it expands to, but for a skill, and what only a factory that cards go
+// through may not have, readForCards does. An automation that breaks its schema or is
+// on with another trigger than hive's own, a skill with something wrong in it, or any
+// in a routine, a file such as a scorer or a runner that breaks its schema, or an
+// override in place of an import's automation, runner, scorer or router, in the own
+// folder of a factory or a routine is refused here, since readFactory reads imports
+// too, where all of these are let be. An override of a worker readWorkers refuses, in
+// an import too. An automation that is on may only have hive's own trigger, which stands for a
 // start by hand. In a routine it has to name the one step, and nothing in hive
 // starts by reading it. In a factory that cards go through it has to name a stage,
 // and hive do starts a card there with its text. Such a factory can also take
@@ -44,16 +45,16 @@ import { isMissing, isThere, namesIn, readFile } from "./read.ts";
 import type { Reader } from "./read.ts";
 import { mapping, readYaml } from "./schema.ts";
 import { settledProblems } from "./servers.ts";
-import { readSkills } from "./skills.ts";
+import { filesOfSkills } from "./skills.ts";
 
 /** The folder in ~/.hive that the expanded factories are in. */
 const EXPANDED = "expanded";
 
 /** What the records go by. It has to change with what hive makes of the same files, or refuses in them, so that no record of an older hive is taken for this one's. */
-const RECORDS = "38";
+const RECORDS = "39";
 
-/** The folder of an expanded factory for the prompts of the steps that extend, unless one of its own prompts is in a folder of that name. */
-const STEP_PROMPTS = "extended";
+/** The folder of an expanded factory for the prompts that hive moves, as withSteps and withPromptsApart do, unless another of its prompts is in a folder of that name. */
+const MOVED_PROMPTS = "extended";
 
 /** The parameter of a shared worker that the own text of a worker that extends it fills. */
 const OWN_TEXT = "additional_instructions";
@@ -80,8 +81,8 @@ export interface Automation {
   text: string;
 }
 
-/** The files of a factory, by their paths from its folder. */
-type Files = Map<string, Buffer>;
+/** The files of a factory, or of a folder that hive makes of one, by their paths from its folder. */
+export type Files = Map<string, Buffer>;
 
 /** What readFactory is told of the factory that it reads. */
 interface Reading {
@@ -100,6 +101,8 @@ interface Own {
   workers: Worker[];
   /** Each of its files that settles what it expands to, with the bytes that the rest here was made of. */
   files: Files;
+  /** Every file of its skills, by its path in what the factory expands to. */
+  skills: Files;
 }
 
 /** What an import gives, once it is checked. */
@@ -144,17 +147,18 @@ type Extended = { from: Import; name: string } | { problem: string } | null;
 
 /**
  * The folder to read the factory or routine in `folder` from: `folder` itself for one that
- * imports and extends nothing, or else the one that it was expanded into, once
- * readFactory has read that with no problem. It fetches each import that isn't
+ * imports and extends nothing and has no skill, or else the one that it was expanded into,
+ * once readFactory has read that with no problem. It fetches each import that isn't
  * fetched yet, or with `fetch` false, has that as a problem, and expands each that
  * imports or extends something itself first, in the same way. It throws a
  * FactoryError for `folder` that lists every problem. For one that imports and
- * extends nothing, it does so only when something is wrong with its automations,
- * its files of ONLY_CHECKED or its skills, a scorer or a file of a suite can't be
- * read or breaks its schema, or overrideProblems finds something,
+ * extends nothing and has no skill, it does so only when something is wrong with its
+ * automations, its files of ONLY_CHECKED or its `skills`, a scorer or a file of a suite
+ * can't be read or breaks its schema, or overrideProblems finds something,
  * with what readFactory finds beside that, and otherwise leaves any problem to
  * readFactory, or to readRoutine for a routine. `ofRoutine` is as for readFactory,
- * for what is told beside those, and of what `folder` expands to. What it imports
+ * for what is told beside those, and of what `folder` expands to, and has each skill
+ * as a problem. What it imports
  * is read as a factory all the same, but for what is wrong with its foreman, and
  * with the secrets and the MCP servers that each worker comes to, which only
  * `folder` itself is told, and with `anyForeman`, as for readFactory, not even that.
@@ -236,17 +240,18 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
   const extendsSettings = Object.hasOwn(spec, "extends");
   const extendsWorker = ({ settings }: Worker) => Object.hasOwn(mapping(settings) ?? {}, "extends");
   const ofFiles = readImports(folder, reader, reading.ofRoutine);
-  // The own automations of an import, its scorers, its files of ONLY_CHECKED and its skills are let be, and so is what it overrides in place but for a worker, since of these only an automation or a scorer that is selected comes from it. readForCards checks the first, and readFactory the second. An expanded factory has none of its own but its scorers and suites, which are checked already, and what is in the place of the others there is a prompt, or an automation that is checked with the factory that selects it.
+  // The own automations of an import, its scorers, its files of ONLY_CHECKED and its skills are let be, and so is what it overrides in place but for a worker, since of these only an automation or a scorer that is selected comes from it. readForCards checks the first, and readFactory the second. An expanded factory has none of its own but its scorers, suites and skills, which are checked already, and what is in the place of the others there is a prompt, or an automation that is checked with the factory that selects it. Among its skills there can be a prompt too when an older hive expanded it, and pluginOf looks at what is wrong with that.
   const isOwn = chain.length === 0 && !isExpanded(folder);
   // With `reader`, so that they are in the expanded factory and count in its record. That goes for a routine too, since a factory of the same files has the same record.
   const { scorers, problems: ofScorers } = isOwn ? readScorers(folder, reader) : { scorers: [], problems: [] };
   const { suites, problems: ofSuites } = isOwn ? readSuites(folder, reader) : { suites: [], problems: [] };
-  const unused = isOwn ? unusedProblems(folder, ofWorkers, [...ofScorers, ...ofSuites]) : [];
+  const { files: skills, problems: ofSkills } = isOwn ? readOwnSkills(folder, ofWorkers, { ofRoutine: reading.ofRoutine, reader }) : { files: new Map(), problems: [] };
+  const unused = isOwn ? unusedProblems(folder, [...ofScorers, ...ofSuites], ofSkills) : [];
   // Before what is on record is taken, since that doesn't go by the factory's own automations.
   const twice = ownAndGiven(folder, ofFiles.imports);
   if (ofFiles.imports.length === 0 && ofFiles.problems.length === 0 && !extendsSettings && !extendsBlueprint && stepsThatExtend.length === 0 && !workers.some(extendsWorker)) {
     if (unused.length > 0) throw new FactoryError(folder, [...new Set([...problemsOf(folder, reading), ...unused])]); // Both can tell what is wrong with a scorer.md or a suite's files.
-    return { plain: folder, imports: [] };
+    if (skills.size === 0) return { plain: folder, imports: [] };
   }
 
   const prompts = readPrompts(folder, extendsBlueprint ? {} : (blueprint ?? {}), { reader });
@@ -287,7 +292,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
   ];
   if (loops.length > 0) throw new FactoryError(folder, problems); // Before anything more is fetched for a chain that has no end.
 
-  const own: Own = { folder, spec, workers, files };
+  const own: Own = { folder, spec, workers, files, skills };
   const shared = new Map<Import, Shared>();
   for (const one of read.imports) {
     const blocks = settings.flatMap((extended) => (extended !== null && "from" in extended && extended.from === one ? [extended.name] : []));
@@ -316,6 +321,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
     problems.push(...brought.flatMap((its) => its?.problems ?? []));
     changed = withSteps(folder, withParams(folder, { blueprint, prompts: prompts.files }), brought);
   }
+  if (changed !== null) changed = withPromptsApart(folder, changed);
   const promptFiles = [...(changed?.prompts.keys() ?? [])].map(folded);
   for (const one of read.imports) {
     for (const file of one.automations.map(automationFile)) {
@@ -490,13 +496,13 @@ function overrideProblems(folder: string): string[] {
   );
 }
 
-/** What is wrong with what hive doesn't take into account in the own folder of the factory or routine in `folder`, each once, since a folder that can't be read may be looked into more than once, as benchmarks/ is for its two kinds. `ofWorkers` is as for skillProblems, and `ofGraders` what readScorers and readSuites find wrong, which is told with these also for a routine. */
-function unusedProblems(folder: string, ofWorkers: string[], ofGraders: string[]): string[] {
-  return [...new Set([...checkAutomations(folder, triggerProblems), ...ofGraders, ...checkedProblems(folder), ...overrideProblems(folder), ...skillProblems(folder, ofWorkers)])];
+/** What is wrong with what an import may have wrong, and the factory or routine in `folder` may not in its own folder, each once, since a folder that can't be read may be looked into more than once, as benchmarks/ is for its two kinds. `ofGraders` is what readScorers and readSuites find wrong, and `ofSkills` what readOwnSkills does, which are told with these also for a routine. */
+function unusedProblems(folder: string, ofGraders: string[], ofSkills: string[]): string[] {
+  return [...new Set([...checkAutomations(folder, triggerProblems), ...ofGraders, ...checkedProblems(folder), ...overrideProblems(folder), ...ofSkills])];
 }
 
 /** Whether `folder` is one that hive expanded a factory into, as a card is saved with and its sub-issues start with. */
-function isExpanded(folder: string): boolean {
+export function isExpanded(folder: string): boolean {
   return path.dirname(path.resolve(folder)) === path.join(homedir(), ".hive", EXPANDED);
 }
 
@@ -512,27 +518,31 @@ function problemsOf(folder: string, reading: Reading): string[] {
 }
 
 /**
- * A problem for each skill in the factory's own folder, since in the spec a skill
- * reaches a worker just by being there, and hive gives no agent one. With it comes
- * all else that readSkills finds wrong, but for a `skills` that can't be read of a
- * worker whose worker.md can't be read either. `ofWorkers` is what readWorkers finds
- * wrong. A workers/@<alias> has none, since a `skills` there is in the place of an
- * override of a worker of that name, which readWorkers tells.
+ * The files of the skills in the own folder of the factory in `folder`, by their
+ * paths in what it expands to, and what is wrong with the skills, as filesOfSkills
+ * gives both for each level, but for a `skills` that can't be read of a worker whose
+ * worker.md can't be read either. With `ofRoutine`, each skill is a problem: in the
+ * spec it reaches a worker just by being there, and hive gives the agent of a routine
+ * none. `ofWorkers` is what readWorkers finds wrong. A workers/@<alias> has no skills,
+ * since a `skills` there is in the place of an override of a worker of that name, which
+ * readWorkers tells. One of a worker that isn't there is read too, since an import can
+ * bring that worker.
  */
-function skillProblems(folder: string, ofWorkers: string[]): string[] {
+function readOwnSkills(folder: string, ofWorkers: string[], how: { ofRoutine: boolean; reader: Reader }): { files: Files; problems: string[] } {
   let workers: string[] = [];
   try {
     workers = readdirSync(path.join(folder, "workers")).filter((name) => !isAlias(name)).sort();
   } catch {
     // There are none, or readWorkers tells why they can't be read.
   }
-  return [
-    ...readSkills(folder, "skills").problems,
-    ...workers.flatMap((name) => {
-      const isTold = ofWorkers.some((problem) => problem.startsWith(`workers/${name}/worker.md: it can't be read:`)); // Most likely for the same reason, such as a closed folder.
-      return readSkills(folder, `workers/${name}/skills`).problems.filter((problem) => !isTold || !problem.startsWith(`workers/${name}/skills: it can't be read:`));
-    }),
-  ];
+  const all = filesOfSkills(folder, "skills", how);
+  for (const name of workers) {
+    const its = filesOfSkills(folder, `workers/${name}/skills`, how);
+    const isTold = ofWorkers.some((problem) => problem.startsWith(`workers/${name}/worker.md: it can't be read:`)); // Most likely for the same reason, such as a closed folder.
+    all.problems.push(...its.problems.filter((problem) => !isTold || !problem.startsWith(`workers/${name}/skills: it can't be read:`)));
+    for (const [file, bytes] of its.files) all.files.set(file, bytes);
+  }
+  return all;
 }
 
 /** Reads as readFile does, and keeps the bytes of each file in `files`, by its path from `folder`, so that none is read again. */
@@ -545,7 +555,7 @@ function keeping(folder: string, files: Files): Reader {
   };
 }
 
-/** The paths of the files in `folder`, an expanded factory's, in order. */
+/** The paths of the files in `folder`, that of an expanded factory or one in it, in order. */
 export function filesIn(folder: string): string[] {
   return readdirSync(folder, { recursive: true, withFileTypes: true })
     .filter((entry) => !entry.isDirectory())
@@ -1011,6 +1021,9 @@ function withStages(scope: Record<string, unknown>, change: (name: string, stage
 /** The paths in an expanded factory, as `folded` gives them, that only files of hive's own may have. A prompt there would be a worker, a scorer, a suite or a task that no one selected, or an import. hive reads no scorer in a folder called `@<alias>`, and one whose scorer.md is a folder can't be read, nor can a file of a suite's that is one. */
 const HIVES_PLACES = /^(factory\.yaml|imports\/.*|workers\/[^/]+\/worker\.md|(scorers\/[^/@][^/]*\/scorer\.md|benchmarks\/[^/]+\/(suite\.yaml|tasks\/[^/]+\.ya?ml))(\/.*)?)$/s;
 
+/** Whether `file`, a path in an expanded factory, is `skills` or in it, or the same for the skills of a worker, also for a Mac. Only a skill of the factory's own may be there, since any other SKILL.md in it would reach the workers too. */
+const isAmongSkills = (file: string) => /^(workers\/[^/]+\/)?skills(\/|$)/s.test(folded(file));
+
 /** Reads the files that the prompts of `blueprint` are in, with `reader`, for the expanded factory to have at the same paths from its folder as they have from `root`, or with `apart`, in a folder where it has nothing else. One that isn't there is left out, for readFactory to refuse. */
 function readPrompts(root: string, blueprint: Record<string, unknown>, { reader = readFile, apart = false }: { reader?: Reader; apart?: boolean } = {}): { files: Files; problems: string[] } {
   const files: Files = new Map();
@@ -1029,9 +1042,9 @@ function readPrompts(root: string, blueprint: Record<string, unknown>, { reader 
   return { files, problems };
 }
 
-/** A problem for each step of `blueprint`, that of the expanded factory with `files`, whose prompt is a file where a worker.md, a scorer.md or a file of a suite of these needs a folder, such as an import's prompt called `scorers` beside a scorer of the factory's own. The prompt of another step is let be, since that is no file of hive's. `root` is as for promptsOf. */
+/** A problem for each step of `blueprint`, that of the expanded factory with `files`, whose prompt is a file where a worker.md, a scorer.md, a file of a suite or one of a skill of these needs a folder, such as an import's prompt called `scorers` beside a scorer of the factory's own. The prompt of another step is let be, since that is no file of hive's. `root` is as for promptsOf. */
 function promptsInTheWay(root: string, blueprint: Record<string, unknown>, files: Files): string[] {
-  const names = [...files.keys()].map(folded).filter((name) => HIVES_PLACES.test(name)); // readPrompts lets no prompt be in one of these.
+  const names = [...files.keys()].map(folded).filter((name) => HIVES_PLACES.test(name) || isAmongSkills(name)); // readPrompts lets no prompt be in one of the first, and withPromptsApart leaves one among the skills only when it can't be read as a prompt.
   return promptsOf(root, blueprint)
     .filter(({ file }) => names.some((name) => name.startsWith(`${folded(file)}/`)))
     .map(({ stage, written }) => `${SPEC} ${stage}: its prompt ${written} is where the expanded factory keeps a file of its own`);
@@ -1157,7 +1170,7 @@ function withGates(blueprint: Record<string, unknown>, overrides: unknown, name:
  */
 function withSteps(root: string, from: Prompted, brought: ((Prompted & { root: string }) | undefined)[]): Prompted {
   const prompts: Files = new Map(from.prompts);
-  const all = freeName(STEP_PROMPTS, promptsOf(root, from.blueprint).map(({ file }) => file));
+  const all = freeName(MOVED_PROMPTS, promptsOf(root, from.blueprint).map(({ file }) => file));
   let count = 0;
   // withStages goes on to the steps that come from the import, and none of those extends, since `brought` has them expanded.
   const blueprint = withStages(from.blueprint, (_, step) => {
@@ -1175,6 +1188,29 @@ function withSteps(root: string, from: Prompted, brought: ((Prompted & { root: s
     return { worker, start, stages, ...own };
   });
   return { blueprint, prompts };
+}
+
+/**
+ * `from`, the blueprint of an expanded factory and its prompts, with each prompt that
+ * isAmongSkills finds where a skill would be at the same path in a folder that has
+ * nothing else. So no worker takes one for a skill, and a SKILL.md can be both a skill
+ * and a prompt.
+ *
+ * - One that `from` doesn't have, or that has a wrong declaration, stays where it is,
+ *   for readFactory to refuse by the path that its author gave it.
+ * - `from` stays as it is, as withStages has it, and is given back itself when no
+ *   prompt of it moves.
+ */
+function withPromptsApart(root: string, from: Prompted): Prompted {
+  const moving = [...from.prompts].filter(([file, bytes]) => isAmongSkills(file) && readParameters(bytes.toString()).problems.length === 0).map(([file]) => file);
+  if (moving.length === 0) return from;
+  const folder = freeName(MOVED_PROMPTS, promptsOf(root, from.blueprint).map(({ file }) => file)); // Also of one that isn't there, or it would be read as the one that moves to its place.
+  const moved = (file: string) => (moving.includes(file) ? `${folder}/${file}` : file);
+  const blueprint = withStages(from.blueprint, (_, stage) => {
+    const file = promptFile(root, stage)?.file;
+    return file === undefined || moved(file) === file ? stage : { ...stage, prompt: { ...mapping(stage.prompt), file: moved(file) } };
+  });
+  return { blueprint, prompts: new Map([...from.prompts].map(([file, bytes]) => [moved(file), bytes])) };
 }
 
 /** `name`, of a file or folder right in some folder of a factory, such as its own, or that with a number when one of `files`, by their paths from there, has it or is in a folder of that name, also on a Mac. */
@@ -1310,9 +1346,9 @@ function withOwn(shared: Worker, local: Worker, name: string): { prompt: string;
   return { prompt: filledWith(pieces, values).trim(), problems };
 }
 
-/** The files of the plain factory that `own` expands to, with `workerDefaults`, its own or those that the settings blocks it extends come to, `changed` as its blueprint and prompts, whether they are its own or an import's, or null when it has no blueprint, `keys` the ROUTINE_KEYS of the import whose blueprint it extends, of which its own take the place, whichever of the two is flat or under OURS, and `merging` the worker.md of each of its own workers that extends a shared one, by its name. */
+/** The files of the plain factory that `own` expands to, with `workerDefaults`, its own or those that the settings blocks it extends come to, `changed` as its blueprint and prompts, whether they are its own or an import's, or null when it has no blueprint, `keys` the ROUTINE_KEYS of the import whose blueprint it extends, of which its own take the place, whichever of the two is flat or under OURS, and `merging` the worker.md of each of its own workers that extends a shared one, by its name. Among the skills there are only those of `own`, and a prompt that withPromptsApart left there. */
 function result(own: Own, workerDefaults: unknown, changed: Prompted | null, keys: Map<string, Setting>, merging: Map<string, Buffer>, shared: Map<Import, Shared>): Files {
-  const files: Files = new Map([...own.files].filter(([name]) => !/^imports\//i.test(name)));
+  const files: Files = new Map([...own.files].filter(([name]) => !/^imports\//i.test(name) && !isAmongSkills(name))); // Its skills are in own.files too, by the paths that they were read from.
   const blueprint = changed?.blueprint ?? own.spec.blueprint;
   // Its own factory.yaml stays as it is written when nothing in it changes.
   if (blueprint !== own.spec.blueprint || Object.hasOwn(own.spec, "extends")) {
@@ -1336,6 +1372,9 @@ function result(own: Own, workerDefaults: unknown, changed: Prompted | null, key
     for (const file of workers.filter((name) => !local.has(name)).map((name) => `workers/${name}/worker.md`)) files.set(file, theirs.get(file)!);
   }
   for (const [name, bytes] of merging) files.set(`workers/${name}/worker.md`, bytes);
+  // readFactory is to refuse a prompt that withPromptsApart left, so no skill goes where one is, or readFactory would take that for the prompt.
+  const left = promptsOf(own.folder, mapping(blueprint) ?? {}).map(({ file }) => folded(file)).filter(isAmongSkills);
+  for (const [name, bytes] of own.skills) if (!left.some((prompt) => `${folded(name)}/`.startsWith(`${prompt}/`))) files.set(name, bytes);
   return files;
 }
 
@@ -1365,7 +1404,7 @@ function combined(shared: Worker, local: Worker): Record<string, unknown> {
 }
 
 /** The SHA-256 of `files`, each by its path and its bytes, in the order of their paths. The length of each keeps two sets of files from reading as one. */
-function hashOf(files: Files): string {
+export function hashOf(files: Files): string {
   const hash = createHash("sha256");
   for (const name of [...files.keys()].sort()) {
     const bytes = files.get(name)!;
@@ -1447,7 +1486,8 @@ function checked(plain: string, folder: string, reading: Reading, imports: Impor
   }
 }
 
-function isFolder(file: string): boolean {
+/** Whether `file` is a folder, or a link to one. It throws when it can't be looked at. */
+export function isFolder(file: string): boolean {
   return statSync(file, { throwIfNoEntry: false })?.isDirectory() === true;
 }
 
@@ -1461,6 +1501,6 @@ function isFile(file: string): boolean {
 }
 
 /** Whether `error` is of a file that couldn't be read or written. */
-function isOfFiles(error: unknown): error is NodeJS.ErrnoException {
+export function isOfFiles(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error && typeof (error as NodeJS.ErrnoException).code === "string";
 }

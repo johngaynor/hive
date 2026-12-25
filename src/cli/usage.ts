@@ -9,7 +9,7 @@ export const USAGE = `Usage:
                               its own factories and hive's, and what is wrong with any that can't be used.
                               With --json, for a program, with each usable factory's graph
   hive imports <factory>      Fetch all that a factory or a routine imports, at any depth, and print where each import is
-  hive expand <factory>       Print the plain factory that one that imports expands to, or the same for a routine
+  hive expand <factory>       Print the plain factory that one that imports, or has skills, expands to, or the same for a routine
   hive mcp <factory>          List each MCP server that a factory gives a worker, with what it runs or reaches, the secrets that it gets,
                               and whether you have approved it. hive starts none of them yet
   hive mcp allow <factory> <server>
@@ -23,7 +23,7 @@ export const USAGE = `Usage:
                               its folder. With several, an issue needs the label of its repo, Repo/<name>, to start from Todo or by a merge,
                               and hive prints each label. Each check is made first, and a refusal writes nothing.
                               With --dry-run, say what would be written and write nothing of the space, though hive may still fetch
-                              and expand a factory that imports, in ~/.hive/sources and ~/.hive/expanded. With --json, for a program
+                              and expand a factory that imports, or has skills, in ~/.hive/sources and ~/.hive/expanded. With --json, for a program
   hive space factory <space> <factory> [--repo <name>] [--dry-run] [--json]
   hive space factory <space> --repo <name> --remove [--dry-run] [--json]
                               Set the factory that the space's hive.yaml names: a bare name, hive:<name> or space:<name>.
