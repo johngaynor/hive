@@ -1,7 +1,7 @@
 // Starts hive: dispatcher, test
-// What a worker's run does about the earlier runs in its home folder: it waits for
-// one that goes on, and stops what one that was cut off has left before it clears
-// that one away.
+// What a worker does about the earlier runs in its home folder, before a run starts
+// and as it checks its machine: those that go on, and those that were cut off, with
+// what their tests left running.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";

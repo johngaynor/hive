@@ -1,9 +1,7 @@
 // Starts hive: dispatcher, test
-// What the tests of a run leave running as it ends: the worker stops it, also when
-// ps fails at some looks or one process starts another meanwhile, or hive test says
-// that it may go on. What gets its KILL only 10 seconds after its TERM is in
-// dispatcher-left-kill.test.ts, and what goes on after its KILL in
-// dispatcher-left-cant-stop.test.ts.
+// What becomes of the processes that the tests of a run leave running as it ends,
+// also when ps fails or one of them starts another meanwhile. The slowest of these
+// tests are in dispatcher-left-kill.test.ts and dispatcher-left-cant-stop.test.ts.
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
