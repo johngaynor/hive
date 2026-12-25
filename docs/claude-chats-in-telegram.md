@@ -11,7 +11,8 @@ hive notifier threads on
 It also keeps the bot's users, and so you, from opening threads. Otherwise Telegram's apps can open one by themselves for what you type in the bot's main view, which now stays in the main thread. The command needs only the bot's token: it works whether or not the notifier runs or a chat is paired. Then:
 
 - **It says that both are so** only when Telegram's `getMe` says so of the bot afterwards.
-- **When Telegram refuses the change, or `getMe` doesn't say afterwards that both are so,** it says which and why, and ends with 1. Change it in [@BotFather](https://t.me/BotFather) then: open the bot's settings, turn on **Threaded Mode**, and keep users from opening threads.
+- **When Telegram refuses the change, or gives a `getMe` afterwards that doesn't have both so,** it says which and why, and ends with 1. Change what isn't so yet in [@BotFather](https://t.me/BotFather) then: open the bot's settings, turn on **Threaded Mode**, and keep users from opening threads.
+- **When anything else goes wrong, such as no network or a token that Telegram refuses,** it says only that, and ends with 1 too. Telegram may have taken the change by then. Run the command again once that is put right.
 - **`getMe` may say that threads are off while they are on.** So when only that is wrong, try `/new`, which asks Telegram for the thread whatever `getMe` says.
 
 While threads are off, Telegram refuses the thread of a `/new`, and the bot's answer names this command.

@@ -86,7 +86,7 @@ export const telegram: Notifier = {
   async switchThreadsOn(token) {
     await ask(token, "setMySettings", Object.fromEntries(THREADS.map(({ name, to }) => [name, to]))).catch((error: unknown) => {
       if (!(error instanceof Refused)) throw error;
-      throw new Refused(`${sentence(error.message)} So threads weren't switched on for the bot, and its users weren't kept from opening any. ${byHand(THREADS)}`);
+      throw new Refused(`${sentence(error.message)} So hive could neither switch threads on for the bot nor keep its users from opening any. ${byHand(THREADS)}`);
     });
     // Its answer above says only that Telegram took the change, so what is so now is read.
     const bot = ((await ask(token, "getMe", {})) ?? {}) as Record<string, unknown>;
@@ -131,8 +131,8 @@ const chatId = (chat: string): number | string => (/^-?\d+$/.test(chat) ? Number
 /** `text` with a full stop at its end, for another sentence to come after it. */
 const sentence = (text: string): string => text.replace(/\.?$/, ".");
 
-/** How the human has the settings `threads` as they are to be, without hive. */
-const byHand = (threads: typeof THREADS): string => `Change it for the bot in @BotFather: ${threads.map(({ by }) => by).join(", and ")}.`;
+/** How the human has the settings `threads` as they are to be, without hive. Either may be so already, as once they have changed it there and Telegram still refuses hive's change, or when getMe is wrong. */
+const byHand = (threads: typeof THREADS): string => `Change what isn't so yet for the bot in @BotFather: ${threads.map(({ by }) => by).join(", and ")}.`;
 
 /** The buttons as Telegram has them under a message. */
 function keyboard(buttons: Button[][]): { inline_keyboard: object[][] } {
