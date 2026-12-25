@@ -37,7 +37,7 @@ import { sharedDefault, sharedRoutine, strict } from "../factory/imports-shared.
 import { BY_LABEL, nested } from "../factory/nested-shared.ts";
 import { PLAN_GATE, all, clonedRepo, commands, copyOfFactory, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, setEnv, spoilRecords, whyRefused } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
-import { BROKEN, CAN, DO, HUNDRED, cardAt, ends, handoff, holding, printed, record, routineAt, worker } from "./herdr-shared.ts";
+import { BROKEN, CAN, DO, HUNDRED, cardAt, closed, ends, handoff, holding, printed, record, routineAt, worker } from "./herdr-shared.ts";
 
 const only = (folder: string) => cardsOf([folder]).cards.map(({ status, text }) => [status, text]);
 
@@ -862,6 +862,25 @@ test("the panel leaves out a card whose worktree is being removed", (t) => {
   assert.deepEqual(only(checkout), []);
 });
 
+/** Each row is what became of a card's worktree that is the only folder, how, with what undoes it, if anything, and whether it may still be there, though the panel has no repo then. */
+const ALONE: [what: string, spoil: (folder: string) => void | (() => void), mayBeThere: boolean][] = [
+  ["can't be opened", closed, true],
+  ["git can't read", (folder) => rmSync(fileOf(folder, "HEAD")), true],
+  ["is gone", (folder) => rmSync(folder, { recursive: true }), false],
+];
+for (const [what, spoil, mayBeThere] of ALONE) {
+  test(`with only a card's worktree that ${what}, the panel has no repo, and says that the worktree ${mayBeThere ? "may still be" : "isn't"} there`, (t) => {
+    const { folder } = cardAt(clonedRepo(t).checkout, "A card", []);
+    const undo = spoil(folder);
+    try {
+      const { repo, noRepo, noGitIn, cards, closed } = printed<ReturnType<typeof cardsOf>>(folder);
+      assert.deepEqual({ repo, noRepo, noGitIn, cards, closed }, { repo: null, noRepo: null, noGitIn: null, cards: [], closed: mayBeThere ? [folder] : [] });
+    } finally {
+      undo?.();
+    }
+  });
+}
+
 test("the panel takes the first folder that is in a repo, and prints what it finds as JSON", (t) => {
   const { checkout } = clonedRepo(t);
   const { folder } = cardAt(checkout, "A card", []);
@@ -1057,7 +1076,8 @@ const DONE: [what: string, file: string | null, runs: boolean, did: object[]][] 
   ["while none runs", STARTED + MERGED, false, DID.toReversed()],
   ["when nothing is noted", null, true, []],
   ["without a line that was cut off", `${STARTED}${MERGED.slice(0, 30)}`, true, [DID[0]!]],
-  ["without lines that have something else in them", `null\n"text"\n{"time":"soon","name":"repo","text":"a"}\n{"time":"2026-01-05T13:40:00.000Z","name":"repo"}\n${MERGED}`, true, [DID[1]!]],
+  ["without lines that have something else in them", `null\n"text"\n{"time":"soon","name":"repo","text":"a"}\n{"time":"2026-01-05T13:40:00.000Z","name":"repo"}\n{"time":"2026-01-05T13:40:00.000Z","name":"repo","text":"a","tests":"yes"}\n${MERGED}`, true, [DID[1]!]],
+  ["with the mark of a line on a test run", `${STARTED}${JSON.stringify({ ...DID[0], text: "Passed on mini", tests: true })}\n`, true, [{ ...DID[0], text: "Passed on mini", tests: true }, DID[0]!]],
   ["with signs for the control characters", `${JSON.stringify({ ...DID[1], name: "LAB\u001b[31m-12", text: "Merged,\r #1\u0007.", pull: "#1\u0007" })}\n`, true, [{ ...DID[1], name: "LAB␛[31m-12", text: "Merged,␍ #1␇.", pull: "#1␇" }]],
 ];
 for (const [what, file, runs, did] of DONE) {

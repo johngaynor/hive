@@ -4,8 +4,9 @@
 // all of them did. cards.ts reads no list of what the notifier did. It starts and
 // stops nothing.
 //
-// Three pills pick whose lines the list has: All, Watch or Dispatcher. Pause keeps
-// the list as it is, whatever is read after, and Resume shows it as it stands now.
+// Four pills pick which lines the list has: All, Watch, Dispatcher, or Tests, which
+// has only the dispatcher's lines on test runs. Pause keeps the list as it is,
+// whatever is read after, and Resume shows it as it stands now.
 // The icons go on meanwhile. Both last while Herdr runs, also when the tile is made
 // anew.
 //
@@ -21,8 +22,9 @@ import { small, statusIcon } from "./switch.js";
 import { frame } from "./tile.js";
 import { NO_REPO } from "./watching.js";
 
-/** The pills, each with the icon of the lines that it keeps, or null for all. */
-const PILLS = { All: null, Watch: WATCH.icon, Dispatcher: DISPATCHER.icon };
+/** The pills, each with the icon of the service whose lines, and reasons why they can't be read, it keeps, or null for all. Of the lines, TESTS keeps only those that the dispatcher marked as on a test run. */
+const TESTS = "Tests";
+const PILLS = { All: null, Watch: WATCH.icon, Dispatcher: DISPATCHER.icon, [TESTS]: DISPATCHER.icon };
 /** How many lines the list has at most. */
 const MOST = 200;
 
@@ -80,8 +82,9 @@ function unreadOf({ repo, noRepo, watches, problem, away, watch, didUnread, disp
 /** The tile, with the `services` as ServicesSwitch's `marked` gives them, and what the pill `shows` keeps of the list. While `looking`, nothing has been read yet, so there is nothing to pause either. */
 function tile(t, services, { did, unread }, shows, paused, looking, clicks = {}) {
   const keeps = ({ icon }) => PILLS[shows] === null || PILLS[shows] === icon;
-  const lines = did.filter(keeps).slice(0, MOST);
+  const lines = did.filter((line) => keeps(line) && (shows !== TESTS || line.tests === true)).slice(0, MOST);
   const whys = unread.filter(keeps);
+  const none = shows === TESTS ? "No lines on test runs." : "Nothing yet."; // Runs from before the marks, or whose lines are kept no more, have no line there.
   return frame(t, "services-tile").gap(7)
     .child(h_flex().flex_none().gap(10).items_center()
       .child(div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child("Services"))
@@ -96,7 +99,7 @@ function tile(t, services, { did, unread }, shows, paused, looking, clicks = {})
     .when(whys.length + lines.length > 0, (el) => el.child(v_flex().id("services-tile-scroll").flex_1().min_h(0).overflow_y_scrollbar()
       .when(whys.length > 0, (el) => el.child(v_flex().id("services-tile-unread").flex_none().w_full().gap(2).pb(4).children(whys.map((why, i) => reason(t, why, i)))))
       .children(lines.map((line, i) => row(t, line, i)))))
-    .when(lines.length === 0 && whys.length === 0, (el) => el.child(div().id("services-tile-none").flex_none().text_color(t.dim).child(looking ? "Looking…" : "Nothing yet."))); // With a reason, there may be something.
+    .when(lines.length === 0 && whys.length === 0, (el) => el.child(div().id("services-tile-none").flex_none().text_color(t.dim).child(looking ? "Looking…" : none))); // With a reason, there may be something.
 }
 
 /** The light, as the design system's StatusLight: a filled square while the list follows what is read, and a hollow one while it is paused. */
@@ -143,6 +146,7 @@ const SAMPLES = [
   [{ watch: null, problem: "this space is on another computer", away: true, dispatcher: { problem: "node ended with 1" } }, "All", false],
   [{ repo: null, watch: null, noRepo: NO_REPO, dispatcher: { running: null, did: DISPATCHED } }, "All", false],
   [{ repo: null, watch: null, watches: [], did: [], didUnread: [{ name: "web", why: WHY }], dispatcher: { running: null, did: DISPATCHED } }, "Dispatcher", false],
+  [{ watch: { running: RUNS, did: done(2, "", "The watch started") }, dispatcher: { running: RUNS, did: [...done(2, "LAB-137", "Passed on rent-14").map((line) => ({ ...line, tests: true })), ...done(1, "rent-14", "Takes runs")] } }, "Tests", false],
 ];
 
 export function samples(t) {

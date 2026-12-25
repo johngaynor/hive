@@ -26,7 +26,8 @@
 // This also sends the answers and resumes that the dialogs took, as sending.js says,
 // since a dialog can be closed by then. Why one wasn't sent is over the rows, until
 // you clear it or try again, but only while the cards of the place that it was sent
-// from show, and not in another space that you go to. A tile made anew, as when
+// from show, and not in another space that you go to. When it was sent and hive hadn't
+// taken it by the last look, it also goes once hive has. A tile made anew, as when
 // Herdr restarts, looks at what became of the answers and resumes still under way
 // then.
 import { div } from "gpui-kit";
@@ -42,7 +43,7 @@ import { SAMPLED, SCENE_MS, paintScene } from "./hive-scene.js";
 import { MONO } from "./issues.js";
 import { CLOUDS, Scene, risen } from "./moving.js";
 import { seen, sent, tellToSend, tellUnsent, toSend, unsent } from "./seen.js";
-import { Sending, letGo, placeOf, sharedFailures, unsentLine } from "./sending.js";
+import { Sending, dropTaken, letGo, placeOf, sharedFailures, unsentLine } from "./sending.js";
 import { ChatStarter, chatIcon } from "./space-chat.js";
 import { openStands } from "./stands-dialog.js";
 import { openStuck } from "./stuck-dialog.js";
@@ -60,7 +61,7 @@ const NAME = 110;
 export const UNKNOWN = "–";
 /** Out of how many machines the head row says how many are rented, as the scene's design has it. */
 const MOST_MACHINES = 32;
-/** How often it looks for an answer or a resume to send. */
+/** How often it looks for an answer or a resume to send, and for one that hive has taken after all. */
 const SEND_MS = 300;
 /** The layout of the scene, by its name in LAYOUTS. */
 const LAYOUT = "panel";
@@ -80,6 +81,7 @@ export class NeedsSection {
       if (window()?.visible !== false) cx.notify();
     });
     cx.timer.every(SEND_MS, (cx) => {
+      dropTaken();
       const answers = toSend();
       if (answers.length === 0) return;
       tellToSend([]);
