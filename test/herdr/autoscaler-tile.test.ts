@@ -132,7 +132,8 @@ const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | nul
   ["the 3 minutes that are set for a run to wait at low, while another level holds", "moderate\n", null, { levels: rowsWith({ rents: "each run that waits 3 min" }, ["low"]), level: { level: "moderate", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":3}}\n'],
   ["the 1 minute that is set for a run to wait at low", "low\n", null, { levels: rowsWith({ rents: "each run that waits 1 min" }, ["low"]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":1}}\n'],
   ["each waiting run at low when 0 minutes are set there", "low\n", null, { levels: rowsWith({ rents: "each waiting run" }, ["low"]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":0}}\n'],
-  ["a dash for what a machine is rented for when the figures that are set can't be told, beside the idle time that is", "low\n", null, { levels: rowsWith({ rents: "–", idle: "5 min" }), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "5\n", '{"low":{"wait":61}}\n'],
+  ["the 10 machines that are set at most at low and at max", "low\n", null, { levels: rowsWith({ most: "10" }, ["low", "max"]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"most":10},"max":{"most":10}}\n'],
+  ["a dash for what a machine is rented for, and for how many are at most, also at max, when the figures that are set can't be told, beside the idle time that is", "low\n", null, { levels: rowsWith({ rents: "–", idle: "5 min", most: "–" }).map((row) => (row.level === "max" ? { ...row, most: "–" } : row)), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "5\n", '{"low":{"wait":61}}\n'],
 ];
 for (const [what, file, dispatcher, prints, scaler, idle, figures] of PRINTS) {
   test(`autoscaler.ts prints ${what}, and doesn't call aws`, async (t) => {
@@ -156,8 +157,8 @@ const DOES: Record<string, string> = {
   low: ": the dispatcher rents a machine for each run that has waited 10 minutes, 5 at most, and gives each back after 1 minute with no run. A run that no busy machine could take doesn't wait.",
   max: ": the dispatcher rents 32 machines at once, on spot only, and gives none back for being idle.",
 };
-/** Each row is what level.ts is given while moderate holds, and for how long that level then holds, with null for no end, or why it is refused. */
-const SETS: [args: string[], gives: number | null | string][] = [
+/** Each row is what level.ts is given while moderate holds, and for how long that level then holds, with null for no end, or why it is refused. `figures` is what the file of the figures that are set has. */
+const SETS: [args: string[], gives: number | null | string, figures?: string][] = [
   [["low"], null],
   [["low", "30m"], 30 * MINUTE],
   [["low", "1h"], 60 * MINUTE],
@@ -169,15 +170,18 @@ const SETS: [args: string[], gives: number | null | string][] = [
   [["fast"], "There is no level called fast. The levels are low, moderate, aggressive, max and off."],
   [["\u001b[31mfast"], "There is no level called ␛[31mfast. The levels are low, moderate, aggressive, max and off."],
   [["max"], "Max holds 32 machines, at about $4.20 an hour, so it needs a time."],
+  [["max"], "Max holds 10 machines, at about $1.31 an hour, so it needs a time.", '{"low":{"most":9},"max":{"most":10}}'],
+  [["max"], "Max needs a time.", '{"low":{"wait":61}}'],
   [[], "Give a level, and a time or none, as in low 2h."],
   [["low", "2h", "more"], "Give a level, and a time or none, as in low 2h."],
 ];
-for (const [args, gives] of SETS) {
-  test(`level.ts ${typeof gives === "string" ? "refuses" : "sets"} ${JSON.stringify(args)}, and says ${typeof gives === "string" ? "why" : "what the level does"}`, async (t) => {
+for (const [args, gives, figures] of SETS) {
+  test(`level.ts ${typeof gives === "string" ? "refuses" : "sets"} ${JSON.stringify(args)}${figures === undefined ? "" : ` while the file of the figures has ${figures}`}, and says ${typeof gives === "string" ? "why" : "what the level does"}`, async (t) => {
     homeAlone(t);
     const called = fakeAws(t, "never");
     const file = dispatcherFile("rent-level");
     writeFileSync(file, "moderate\n");
+    if (figures !== undefined) writeFileSync(dispatcherFile("rent-figures.json"), figures);
     const before = Date.now();
     const { code = 0, stdout, stderr } = await promisify(execFile)(process.execPath, [path.join(ROOT, "herdr/mods/hive/level.ts"), ...args], { timeout: 60_000, killSignal: "SIGKILL" }).catch((error) => error);
     const after = Date.now();

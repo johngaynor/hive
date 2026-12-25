@@ -2,13 +2,15 @@
 // which are the defaults, and over them those that the user set with hive rent set.
 //
 // ~/.hive/dispatcher/rent-figures.json has only what was set, by level and figure,
-// as in `{"low":{"wait":3}}`, so that a default that changes later counts for all
-// who didn't set that figure. level.ts has which level holds, and scaler.ts goes by
-// its figures.
+// as in `{"low":{"wait":3,"most":10}}`, so that a default that changes later counts
+// for all who didn't set that figure. level.ts has which level holds, and scaler.ts
+// goes by its figures. A spike goes by the most of max.
 
 import { HiveError } from "../error.ts";
 import { hiveFolder, read, save } from "../files.ts";
+import { MOST } from "./instances.ts";
 import { dispatcherFile } from "./reach.ts";
+import { count } from "./runs.ts";
 
 const MINUTE = 60_000;
 
@@ -46,8 +48,8 @@ interface Settable {
   levels: Level[];
   /** Which values it takes, in words. */
   takes: string;
-  /** How the command has one, in words that go after those, and one as an example. */
-  typed: string;
+  /** How the command has one, in words that go after those, or nothing when it has the number alone, and one as an example. */
+  typed?: string;
   example: string;
   /** The number that the file has for a value as the command has it, or null when the text is none. isAllowed says whether it can be set. */
   savedOf: (value: string) => number | null;
@@ -67,10 +69,21 @@ const SETTABLE: Partial<Record<keyof Figures, Settable>> = {
     isAllowed: (saved) => Number.isInteger(saved) && saved >= 0 && saved <= 60,
     figureOf: (saved) => saved * MINUTE,
   },
+  most: {
+    levels: ["low", "moderate", "aggressive", "max"],
+    takes: `a whole number from 1 to ${MOST}`,
+    example: "10",
+    savedOf: (value) => (/^[1-9][0-9]*$/.test(value) ? Number(value) : null),
+    isAllowed: (saved) => Number.isInteger(saved) && saved >= 1 && saved <= MOST,
+    figureOf: (saved) => saved,
+  },
 };
 
 /** How each figure that can be set at that level is, by its name, with none for a level that has no such figure or that hive doesn't know. */
 const settableAt = (level: string): Map<string, Settable> => new Map(Object.entries(SETTABLE).filter(([, { levels }]) => (levels as string[]).includes(level)));
+
+/** The first of those, for a level that has one, which stands for them in an example. */
+const firstAt = (level: string) => [...settableAt(level)][0]!;
 
 /** The levels that have a figure that can be set. */
 const SET_AT = Object.keys(LEVELS).filter((level) => settableAt(level).size > 0);
@@ -82,18 +95,27 @@ type Saved = Record<string, Record<string, number>>;
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** Which values `most` takes at a level with those figures, in words, when the one that it has isn't above the level's `spares`, or null when it is. With no more than those, there would be no room for all of them beside a machine that has a run. */
+const mostAbove = ({ most, spares }: Figures) => (most > spares ? null : `a whole number from ${spares + 1} to ${MOST} while the level has ${count(spares, "spare")}`);
+
 /** Why what the file has can't be used, or null when all of it is allowed. */
 function wrongIn(saved: unknown): string | null {
   if (!isObject(saved)) return 'it isn\'t an object of levels, as in {"low":{"wait":3}}';
   for (const [level, its] of Object.entries(saved)) {
     const settable = settableAt(level);
     if (settable.size === 0) return `it has ${level}, and only ${listed(SET_AT)} have figures that can be set`;
-    if (!isObject(its)) return `${level} in it isn't an object of figures, as in {"wait":3}`;
+    if (!isObject(its)) {
+      const [figure, how] = firstAt(level);
+      return `${level} in it isn't an object of figures, as in ${JSON.stringify({ [figure]: how.savedOf(how.example) })}`;
+    }
     for (const [figure, value] of Object.entries(its)) {
       const how = settable.get(figure);
       if (how === undefined) return `it has ${figure} at ${level}, where only ${listed(settable.keys())} can be set`;
       if (typeof value !== "number" || !how.isAllowed(value)) return `it has ${JSON.stringify(value)} as ${figure} at ${level}, which takes ${how.takes}`;
     }
+    const figures = withSaved({ [level]: its as Saved[string] })[level as Level];
+    const takes = mostAbove(figures);
+    if (takes !== null) return `it has ${figures.most} as most at ${level}, which takes ${takes}`;
   }
   return null;
 }
@@ -141,16 +163,18 @@ export function figuresNow(): { figures: LevelFigures; why: null } | { figures: 
   }
 }
 
-/** Sets that figure of that level to a value as the command has it, such as 3m, and gives back the figures of every level. It throws a HiveError, having saved nothing, when one of the three isn't allowed, or when the file can't be used or saved. */
+/** Sets that figure of that level to a value as the command has it, such as 3m, and gives back the figures of every level. It throws a HiveError, having saved nothing, when one of the three isn't allowed, or the value isn't beside the level's other figures, or when the file can't be used or saved. */
 export function saveFigure(level: string, figure: string, value: string): LevelFigures {
   const settable = settableAt(level);
   if (settable.size === 0) throw new HiveError(`hive rent set takes the levels ${listed(SET_AT)}, as in ${exampleAt(SET_AT[0]!)}.`);
   const how = settable.get(figure);
   if (how === undefined) throw new HiveError(`hive rent set ${level} takes the figure${settable.size === 1 ? "" : "s"} ${listed(settable.keys())}, as in ${exampleAt(level)}.`);
   const number = how.savedOf(value);
-  if (number === null || !how.isAllowed(number)) throw new HiveError(`hive rent set ${level} ${figure} takes ${how.takes} ${how.typed}, as in ${how.example}.`);
+  if (number === null || !how.isAllowed(number)) throw new HiveError(`hive rent set ${level} ${figure} takes ${how.takes}${how.typed === undefined ? "" : ` ${how.typed}`}, as in ${how.example}.`);
   const before = readSaved();
   const saved = { ...before, [level]: { ...before[level], [figure]: number } };
+  const takes = mostAbove(withSaved(saved)[level as Level]);
+  if (takes !== null) throw new HiveError(`hive rent set ${level} most takes ${takes}, as in ${SETTABLE.most!.example}.`); // What the file had is allowed, so it is this one that isn't.
   const file = dispatcherFile("rent-figures.json");
   try {
     hiveFolder("dispatcher");
@@ -163,6 +187,6 @@ export function saveFigure(level: string, figure: string, value: string): LevelF
 
 /** A command that sets a figure at that level, as an example. */
 function exampleAt(level: string): string {
-  const [[figure, { example }]] = [...settableAt(level)] as [[string, Settable]];
+  const [figure, { example }] = firstAt(level);
   return `hive rent set ${level} ${figure} ${example}`;
 }

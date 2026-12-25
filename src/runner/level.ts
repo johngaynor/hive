@@ -103,13 +103,21 @@ function endOf(time: string, from: number): number {
   return ends;
 }
 
-/** Why max is refused with no time, up to what to do instead, which each place that it is set from says in its own way. */
-export const MAX_NEEDS_A_TIME = "Max holds 32 machines, at about $4.20 an hour, so it needs a time";
+/** What a rented machine costs for an hour on spot, about, in cents. That is $4.20 for 32, which docs/rented-machines.md has too. */
+const CENTS = 420 / 32;
+
+/** Why max is refused with no time, up to what to do instead, which each place that it is set from says in its own way: how many machines it holds, by the figure that is set, and what they cost, or no more than that it needs one when that figure can't be told. */
+export function maxNeedsATime(): string {
+  const { figures } = figuresNow();
+  if (figures === null) return "Max needs a time";
+  const { most } = figures.max;
+  return `Max holds ${count(most, "machine")}, at about $${(Math.round(CENTS * most) / 100).toFixed(2)} an hour, so it needs a time`;
+}
 
 /** Sets the level to the one that the user named, for that `time` or from now on, and says what it does. It keeps the change in scaler.jsonl, unless that level holds already or the one before can't be read, and says why when it can't. It throws a HiveError when there is none of that name, when the time is none, when max has no time, or when the file can't be saved. For a time, it also does when the file can't be read or understood, since the level after it isn't known then. */
 export async function setLevel(word: string, time?: string): Promise<string> {
   if (!isLevel(word)) throw new HiveError(`There is no level called ${word}. ${NAMED}`);
-  if (LEVELS[word].holds && time === undefined) throw new HiveError(`${MAX_NEEDS_A_TIME}, as in hive rent level max --for 2h.`);
+  if (LEVELS[word].holds && time === undefined) throw new HiveError(`${maxNeedsATime()}, as in hive rent level max --for 2h.`);
   const now = Date.now();
   let before: Levels | null;
   let levels: Levels = { forAWhile: [], last: word };
@@ -160,7 +168,7 @@ export async function levelText(): Promise<string> {
   return [described(levels, now), many, ...(why === null ? [] : [why]), ...note].join("\n");
 }
 
-/** Sets that figure of that level to a value such as 3m, and says what the level does now, whichever one holds. It throws a HiveError as saveFigure does. */
+/** Sets that figure of that level to a value such as 3m or 10, and says what the level does now, whichever one holds. It throws a HiveError as saveFigure does. */
 export async function setFigure(level: string, figure: string, value: string): Promise<string> {
   const figures = saveFigure(level, figure, value)[level as Level]; // It throws for any other word.
   const { note } = await asked();
@@ -178,7 +186,7 @@ function described(levels: Levels, at: number): string {
 
 /** What a level with those figures does that isn't off, in words that go after its name. When it goes by the idle time and that can't be told, a line of its own says why. */
 function does({ most, spares, wait, burst, holds }: Figures): string {
-  if (holds) return `the dispatcher rents ${most} machines at once, on spot only, and gives none back for being idle.`;
+  if (holds) return `the dispatcher rents ${count(most, "machine")} at once, on spot only, and gives none back for being idle.`;
   const [beside, stays] = spares === 0 ? ["", ""] : [` and ${spares} spare`, " The spare stays while a run waits or a rented machine has one."];
   const [waits, atOnce] = wait === 0 ? ["waits", ""] : [`has waited ${count(wait / MINUTE, "minute")}${burst === Infinity ? "" : `, or at once when ${burst} or more runs wait`}`, " A run that no busy machine could take doesn't wait."];
   const { idle, why } = idleNow();
