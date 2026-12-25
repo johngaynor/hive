@@ -1,0 +1,484 @@
+// Starts hive: follow, watch, carry-on, run, resume, stop
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { appendFileSync, chmodSync, existsSync, lstatSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { setTimeout } from "node:timers/promises";
+import { startCarrying } from "../../src/card/detach.ts";
+import { followCard } from "../../src/card/follow.ts";
+import { cardsOf } from "../../src/card/overview.ts";
+import { agentIn, handRun, isLocked, lockRun, outputOf, readRun, recordOf, runnerOf, saveRun } from "../../src/card/run-file.ts";
+import type { Handoff } from "../../src/card/run-types.ts";
+import { HiveError } from "../../src/error.ts";
+import { fileOf, git } from "../../src/git/git.ts";
+import { dropWorktree, makeWorktree } from "../../src/git/worktree.ts";
+import { lockWatch } from "../../src/watch/file.ts";
+import { answered, clonedRepo, commands, event, fakeClaude, fromChat, ghIssue, newRun, until } from "../fake-claude.ts";
+import { CLI, FACTORY, asks, hive, stops, twoSlices, workingClaude } from "../fake-cli.ts";
+import { handoff, watched } from "../fake-watch.ts";
+import { remember } from "../leftovers.ts";
+
+const BEGINS = "Running plan, with foreman. This can take a few minutes.\n";
+const GONE = "This card is gone, since its worktree has been cleared away.\n";
+const PLANNED = answered("main", { status: "done", handoff: "The plan.", next: "build" });
+
+/** The last line for a card that stands as `stands` says, which is how Agents in Herdr has it too. */
+function lastLine(checkout: string, stands: string | RegExp): string {
+  const { status, text } = cardsOf([checkout]).cards.find(({ name }) => name === "a-card")!;
+  if (typeof stands === "string") assert.equal(`${status}: ${text}`, stands);
+  else assert.match(`${status}: ${text}`, stands);
+  return `No step of this card is running now. ${status}: ${text}\n`;
+}
+
+/** How long hive follow has to print something, or to end. */
+const FOLLOW_MS = 30_000;
+
+/**
+ * Runs hive follow in `folder` as a process of its own, in a process group of its
+ * own, as in a terminal. `out` is what it has printed so far. `has` waits until it
+ * has printed a text, and fails at once when it has ended without that. `ended`
+ * waits until it has ended, and gives how. Each fails with what it has printed by
+ * then.
+ */
+function follows(folder: string) {
+  const following = spawn(process.execPath, [CLI, "follow"], { cwd: folder, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const said = { out: "", err: "" };
+  following.stdout.setEncoding("utf8").on("data", (text) => (said.out += text));
+  following.stderr.setEncoding("utf8").on("data", (text) => (said.err += text));
+  let how: [code: number | null, signal: string | null] | null = null;
+  following.on("close", (...ended) => (how = ended)); // It comes once all that it printed has been read.
+  const printed = () => `It printed ${JSON.stringify(said.out)}, and as errors ${JSON.stringify(said.err)}.`;
+  const has = async (text: string) => {
+    for (const end = Date.now() + FOLLOW_MS; ; await setTimeout(50)) {
+      const over = how; // Taken before the look at what it printed, so that a text that came just before its end counts.
+      if (said.out.includes(text)) return;
+      if (over !== null) assert.fail(`hive follow ended with ${over[0] ?? over[1]} without printing ${JSON.stringify(text)}. ${printed()}`);
+      if (Date.now() > end) assert.fail(`waited too long until hive follow prints ${JSON.stringify(text)}. ${printed()}`);
+    }
+  };
+  const ended = async () => {
+    for (const end = Date.now() + FOLLOW_MS; how === null; await setTimeout(50)) if (Date.now() > end) assert.fail(`waited too long until hive follow ends. ${printed()}`);
+    return { how, ...said };
+  };
+  return { pid: following.pid!, out: () => said.out, has, ended };
+}
+
+/** Has each session of the claude that is first on the PATH say what `says` gives it, whenever that is called, and answer only once `finish` is, each time for one session. */
+function talkingClaude(t: TestContext) {
+  const { PATH } = process.env;
+  const folder = commands(t, {});
+  const [say, go] = [path.join(folder, "say"), path.join(folder, "go")];
+  // It ends too once the test has, which takes the folder away.
+  const loop = `while [ -d "${folder}" ]; do\n  if [ -e "${say}" ]; then cat "${say}"; rm -f "${say}"; fi\n  if [ -e "${go}" ]; then rm -f "${go}"; break; fi\n  sleep 0.05\ndone`;
+  writeFileSync(path.join(folder, "claude"), `#!/bin/sh\n${loop}\nPATH="${PATH}" exec claude "$@"\n`, { mode: 0o755 });
+  const says = (text: string) => {
+    writeFileSync(`${say}.new`, event("assistant", { type: "text", text }));
+    renameSync(`${say}.new`, say);
+  };
+  return { says, finish: () => writeFileSync(go, "") };
+}
+
+/** A card that a hive watch in a process of its own runs, whose sessions give `outputs`, once its first session has said `Reading.`, and what talkingClaude gives for it. */
+async function watchedCard(t: TestContext, outputs: string[], code = 0) {
+  const { checkout, folder } = watched(t, [], outputs, code);
+  saveRun({ ...readRun(folder)!, byWatch: true });
+  const claude = talkingClaude(t);
+  claude.says("Reading.");
+  spawn(process.execPath, [CLI, "watch"], { cwd: checkout, stdio: "ignore", detached: true });
+  await until("its session has said something", () => existsSync(outputOf(folder)) && readFileSync(outputOf(folder), "utf8").includes("  Reading.\n"), 30);
+  return { checkout, folder, ...claude };
+}
+
+/** A card with a run in a worktree of its own, whose steps gave `handoffs`. */
+function newCard(t: TestContext, handoffs: Handoff[] = []) {
+  const { checkout } = clonedRepo(t);
+  const { folder } = makeWorktree(checkout, "A card");
+  saveRun({ ...newRun("A card", folder), handoffs });
+  return { checkout, folder };
+}
+
+/** Hands the run in `folder` to a process that stands in for the card's own hive. `end` ends that. */
+function standIn(folder: string) {
+  const other = spawn("sleep", ["1000"], { stdio: "ignore", detached: true });
+  const over = once(other, "exit");
+  handRun(folder, other.pid!);
+  return {
+    pid: other.pid!,
+    end: async () => {
+      other.kill("SIGKILL");
+      await over;
+    },
+  };
+}
+
+/** Has the hive that has the run in `folder` have had it since `seconds` ago. */
+function hadFor(folder: string, seconds: number): void {
+  const since = new Date(Date.now() - seconds * 1000);
+  utimesSync(fileOf(folder, "hive-run.lock"), since, since);
+}
+
+/** Leaves what an earlier hive printed with the card in `folder`, from an hour ago. */
+function leaveOutput(folder: string): void {
+  writeFileSync(outputOf(folder), "What an earlier hive printed.\n");
+  const then = new Date(Date.now() - 3_600_000);
+  utimesSync(outputOf(folder), then, then);
+}
+
+test("hive follow prints all that the hive of a card that hive watch runs has printed, then each new line soon after it, goes on with the next step, and ends once the card asks", async (t) => {
+  const { checkout, folder, says, finish } = await watchedCard(t, [PLANNED, asks]);
+  const following = follows(folder);
+  await following.has("  Reading.\n");
+  assert.ok(following.out().startsWith(BEGINS), following.out());
+
+  // The session waits all the while, so that each line comes by itself. The quickest counts, since a machine can stall for a few seconds.
+  const took: number[] = [];
+  for (const line of ["One.", "Two.", "Three."]) {
+    says(line);
+    await until("the card's hive has printed it", () => readFileSync(outputOf(folder), "utf8").includes(`  ${line}\n`));
+    const printed = Date.now();
+    await following.has(`  ${line}\n`);
+    took.push(Date.now() - printed);
+  }
+  assert.ok(Math.min(...took) < 3000, `the lines took ${took.join(", ")} ms`);
+
+  finish();
+  await following.has("\nRunning build, with foreman. This can take a few minutes.\n");
+  finish();
+  const { how, out, err } = await following.ended();
+  assert.deepEqual([how, err], [[0, null], ""]);
+  assert.equal(out, readFileSync(outputOf(folder), "utf8") + lastLine(checkout, "Asking: build asks: Text or a number?"));
+});
+
+/** Each row is how a card's hive ends while hive follow follows it. `start` starts the card, and gives back what ends that hive. Then comes how the card stands. */
+const ENDS: [how: string, start: (t: TestContext) => Promise<{ checkout: string; folder: string; end: () => void }>, stands: string][] = [
+  [
+    "a watch started the card's hive and its session gives no answer",
+    async (t) => {
+      const { checkout, folder, finish } = await watchedCard(t, [""], 1);
+      return { checkout, folder, end: finish };
+    },
+    "Stuck: plan stopped: the session ended with no answer: claude exited with 1",
+  ],
+  [
+    "a chat started it and hive stop stops it from another terminal",
+    async (t) => {
+      const { started } = workingClaude(t);
+      const { checkout } = clonedRepo(t);
+      const folder = path.join(`${checkout}-worktrees`, "a-card");
+      const { printed } = await fromChat(checkout, "run", FACTORY, "A card");
+      remember(runnerOf(folder) ?? assert.fail(`no hive runs the card: ${printed}`));
+      await until("the agent is at work", () => existsSync(started) && agentIn(folder) !== null);
+      remember();
+      return { checkout, folder, end: () => assert.match(hive(folder, "stop").stdout, /^The card has stopped\./) };
+    },
+    "Stuck: stopped before plan was done",
+  ],
+];
+for (const [how, start, stands] of ENDS) {
+  test(`hive follow prints what is left, then how the card stands, once ${how}`, async (t) => {
+    const { checkout, folder, end } = await start(t);
+    const following = follows(folder);
+    await following.has("Running plan, with foreman.");
+    end();
+    const { how, out, err } = await following.ended();
+    assert.deepEqual([how, err], [[0, null], ""]);
+    const printed = readFileSync(outputOf(folder), "utf8");
+    assert.ok(!printed.trimEnd().endsWith("This can take a few minutes."), "the card's hive says why it ended");
+    assert.equal(out, printed + lastLine(checkout, stands));
+  });
+}
+
+test("hive follow of a card that a chat started prints all of its breakdown, and then that the card is gone", async (t) => {
+  const { gh, checkout, folder, folderOf, orders, csv, filters, slicing, link, made } = twoSlices(t);
+  const { started, finish } = workingClaude(t, [slicing, asks], path.basename(folder));
+  gh.answers = [ghIssue(orders), ghIssue(orders), made(csv), made(filters), "{}", ghIssue({ ...csv, parent: orders })];
+  const { printed } = await fromChat(checkout, "run", FACTORY, link(12));
+  remember(runnerOf(folder) ?? assert.fail(`no hive runs the card: ${printed}`));
+  await until("the agent is at work", () => existsSync(started));
+
+  const following = follows(folder);
+  await following.has(BEGINS);
+  finish();
+  const { how, out, err } = await following.ended();
+  assert.deepEqual([how, err], [[0, null], ""]);
+  const kept = readFileSync(path.join(checkout, ".git/hive-output-12-export-orders.txt"), "utf8");
+  assert.match(kept, /\nThis card's own worktree and branch are gone\.\n/);
+  assert.equal(out, kept + GONE);
+  await stops(folderOf("13-download-a-csv"));
+});
+
+/** Each row is a card that no hive runs, how it stands, the hand-offs that it has by then, and what else is done to it, if anything. */
+const STANDS: [what: string, stands: string | RegExp, handoffs: Handoff[], also?: (folder: string) => void][] = [
+  ["asks", "Asking: plan asks: Which?", [handoff("plan", null, { text: "Which?\nMore.", needsHuman: true })]],
+  ["failed at a step", "Stuck: build failed: No.", [handoff("plan", "build"), handoff("build", null, { text: "No.\nMore." })]],
+  ["was stopped before a step", "Stuck: stopped before build was done", [handoff("plan", "build")]],
+  ["has a run that something else changed", /^Stuck: The run in \S+hive-run\.json was changed by something other than hive, so this card can't go on\. /, [handoff("plan", "build")], (folder) => writeFileSync(fileOf(folder), JSON.stringify({ ...readRun(folder)!, card: "Another card" }))],
+];
+for (const [what, stands, handoffs, also] of STANDS) {
+  test(`hive follow of a card that no hive runs and that ${what} prints only how it stands, and nothing that an earlier hive printed`, (t) => {
+    const { checkout, folder } = newCard(t, handoffs);
+    leaveOutput(folder);
+    also?.(folder);
+    const { status, stdout, stderr } = hive(folder, "follow");
+    assert.deepEqual([status, stderr], [0, ""]);
+    assert.equal(stdout, lastLine(checkout, stands));
+  });
+}
+
+test("hive follow prints nothing while the watch has the card, such as to clear it away once its hive has ended, and then that it is gone", async (t) => {
+  const { checkout, folder } = newCard(t);
+  const own = standIn(folder);
+  writeFileSync(outputOf(folder), "The card's own hive.\n");
+  const following = follows(folder);
+  await following.has("The card's own hive.\n");
+  await own.end();
+  await setTimeout(500);
+  // This process stands in for the watch from here on, and seems to have had the card for longer than hive follow waits for output.
+  t.after(lockWatch(checkout)!);
+  lockRun(folder);
+  hadFor(folder, 11);
+  await setTimeout(3500); // It looks every second, and gives a card 2 seconds to be taken up.
+  assert.equal(following.out(), "The card's own hive.\n");
+  assert.equal(dropWorktree(folder), null);
+  const { how, out, err } = await following.ended();
+  assert.deepEqual([how, out, err], [[0, null], `The card's own hive.\n${GONE}`, ""]);
+});
+
+/** Each row is how long the next hive has the card, and whether its session waits until hive follow has printed that it runs. */
+const NEXT_HIVE: [what: string, waits: boolean][] = [
+  ["goes on for a while", true],
+  ["may have ended before hive follow looks again", false],
+];
+for (const [what, waits] of NEXT_HIVE) {
+  test(`hive follow prints the last line of a card's hive, and then all of the next hive that the watch starts for it, each once, when that one ${what}`, async (t) => {
+    const { checkout, folder } = newCard(t);
+    fakeClaude(t, [asks]);
+    const { finish } = talkingClaude(t);
+    if (!waits) finish();
+    t.after(lockWatch(checkout)!); // This process stands in for the watch.
+    const first = standIn(folder);
+    writeFileSync(outputOf(folder), "One.\n");
+    const following = follows(folder);
+    await following.has("One.\n");
+    // All of this comes before it looks again, a second later.
+    appendFileSync(outputOf(folder), "Two.\n");
+    await first.end();
+    assert.notEqual(lockRun(folder), null);
+    handRun(folder, (await startCarrying(folder)).pid);
+
+    await following.has(BEGINS);
+    if (waits) finish();
+    const { how, out, err } = await following.ended();
+    assert.deepEqual([how, err], [[0, null], ""]);
+    const second = readFileSync(outputOf(folder), "utf8");
+    assert.ok(second.startsWith(BEGINS), second);
+    assert.equal(out, `One.\nTwo.\n${second}${lastLine(checkout, "Asking: plan asks: Text or a number?")}`);
+  });
+}
+
+test("a hive that a watch starts for a card prints to a new file, and a link in its place is removed, not what it leads to", async (t) => {
+  const { folder } = newCard(t);
+  const other = path.join(path.dirname(folder), "other.txt");
+  writeFileSync(other, "Another file.\n");
+  symlinkSync(other, outputOf(folder));
+  const { drop, ended } = await startCarrying(folder);
+  assert.ok(lstatSync(outputOf(folder)).isFile());
+  drop();
+  await until("that hive has ended", () => ended.aborted);
+  assert.equal(readFileSync(other, "utf8"), "Another file.\n");
+});
+
+/** Follows the card in `folder` in this process. `said` is what that has printed, and `over` the last line, or what it failed with, once there is either. */
+function followsHere(checkout: string, folder: string) {
+  const [said, over]: [string[], unknown[]] = [[], []];
+  void followCard(folder, checkout, (text) => said.push(text)).then(
+    (last) => over.push(last),
+    (error: unknown) => over.push(error instanceof HiveError ? error.message : error),
+  );
+  return { said, over };
+}
+
+// Its own limit fails it if it ever takes the 20 seconds that it is about.
+test("hive follow of a card whose hive was killed says after 20 seconds that its agent is still at work, and how to stop it", { timeout: 20_000 }, async (t) => {
+  const { started } = workingClaude(t);
+  const { checkout } = clonedRepo(t);
+  const folder = path.join(`${checkout}-worktrees`, "a-card");
+  const running = spawn(process.execPath, [CLI, "run", FACTORY, "A card"], { cwd: checkout, stdio: "ignore", detached: true });
+  await until("its agent is at work", () => existsSync(started) && agentIn(folder) !== null);
+  const agent = agentIn(folder)!;
+  remember();
+  running.kill("SIGKILL");
+  await once(running, "exit");
+
+  const began = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now: began }); // It follows the card in this process, and only its 20 seconds go by this clock.
+  const { said, over } = followsHere(checkout, folder);
+  t.mock.timers.setTime(began + 20_000);
+  await setTimeout(1500); // It looks every second.
+  assert.deepEqual([said, over], [[], []], "it still waits");
+  t.mock.timers.setTime(began + 20_001);
+  await until("it has ended", () => over.length > 0);
+  assert.deepEqual([said, over], [[], [`The hive that ran this card was stopped, but its agent is still at work. Wait until it ends, or stop it with:\n  kill ${agent}`]]);
+});
+
+/** Each row is why hive can't tell how a card stands once its hive has ended, what is done to its worktree for that, and what hive follow says. */
+const UNTOLD: [why: string, spoil: (folder: string) => void, says: (folder: string) => string][] = [
+  [
+    "its worktree can't be opened",
+    (folder) => chmodSync(folder, 0),
+    (folder) => `hive can't tell how this card stands, since its worktree can't be opened: EACCES: permission denied, stat '${folder}/.git'`,
+  ],
+  [
+    "it has no run any more",
+    (folder) => {
+      git(folder, "checkout", "--quiet", "-b", "another"); // Or it would be a card whose start was cut off.
+      const run = fileOf(folder);
+      recordOf(folder).drop();
+      rmSync(run);
+    },
+    () => "hive can't tell how this card stands, since its worktree has no run any more",
+  ],
+];
+for (const [why, spoil, says] of UNTOLD) {
+  test(`hive follow fails, and says why, when a card's hive has ended and ${why}`, async (t) => {
+    const { checkout, folder } = newCard(t);
+    const own = standIn(folder);
+    writeFileSync(outputOf(folder), "One.\nTwo.");
+    const { said, over } = followsHere(checkout, folder);
+    assert.deepEqual([said, over], [["One."], []], "it holds back a line that isn't whole yet");
+    spoil(folder);
+    try {
+      await own.end();
+      await until("it has ended", () => over.length > 0);
+    } finally {
+      chmodSync(folder, 0o700); // So that the test's own cleanup can remove it.
+    }
+    assert.deepEqual([said, over], [["One.", "Two."], [says(folder)]]);
+  });
+}
+
+/** Saves the run in `folder` as that of a benchmark's trial. */
+const asTrial = (folder: string) => saveRun({ ...readRun(folder)!, trial: { stopBefore: ["build"], repo: "/repo" } });
+const IN_TRIAL = "This is a benchmark's trial, and hive keeps nothing of what its steps are doing.\n";
+
+/** Each row is where hive follow is refused, given a repo's main folder and a card's worktree, and what it says. */
+const REFUSED: [where: string, folderOf: (checkout: string, folder: string) => string, says: (checkout: string) => string][] = [
+  ["a checkout with no run, as hive stop is", (checkout) => checkout, (checkout) => hive(checkout, "stop").stderr],
+  ["a benchmark's trial", (_, folder) => (asTrial(folder), folder), () => IN_TRIAL],
+  [
+    "a benchmark's trial whose run something else changed",
+    (_, folder) => {
+      asTrial(folder);
+      writeFileSync(fileOf(folder), JSON.stringify(newRun("Another card", folder)));
+      return folder;
+    },
+    () => IN_TRIAL,
+  ],
+  [
+    "a worktree that was moved by hand",
+    (_, folder) => {
+      renameSync(folder, `${folder}-moved`);
+      return `${folder}-moved`;
+    },
+    () => "hive can't tell how this card stands, since git doesn't list the worktree in this folder, as when it was moved by hand, which git worktree repair puts right when you run it here.\n",
+  ],
+];
+for (const [where, folderOf, says] of REFUSED) {
+  test(`hive follow is refused in ${where}`, (t) => {
+    const { checkout, folder } = newCard(t);
+    const { status, stdout, stderr } = hive(folderOf(checkout, folder), "follow");
+    assert.deepEqual([status, stdout, stderr], [1, "", says(checkout)]);
+    assert.notEqual(stderr, "");
+  });
+}
+
+/** Each row is how hive follow ends while the card goes on, by the signal that then comes to all of its process group. */
+const LEFT: [how: string, signal: "SIGINT" | "SIGHUP"][] = [
+  ["Ctrl-C", "SIGINT"],
+  ["its terminal closing", "SIGHUP"],
+];
+for (const [how, signal] of LEFT) {
+  test(`${how} ends only hive follow, which has changed nothing, and the card runs on to its hand-off`, async (t) => {
+    const { checkout, folder, finish } = await watchedCard(t, [asks]);
+    const files = [...["hive-run.json", "hive-run.lock", "hive-output.txt"].map((name) => fileOf(folder, name)), path.join(checkout, ".git/hive-log.jsonl")];
+    const kept = () => files.map((file) => [readFileSync(file, "utf8"), statSync(file).mtimeMs]);
+    const [before, runner] = [kept(), runnerOf(folder)];
+    assert.notEqual(runner, null);
+
+    const following = follows(folder);
+    await following.has("  Reading.\n");
+    remember();
+    process.kill(-following.pid, signal);
+    const { how, err } = await following.ended();
+    assert.deepEqual([how, err], [[null, signal], ""]);
+    assert.deepEqual(kept(), before);
+    assert.equal(runnerOf(folder), runner);
+
+    finish();
+    await until("the card has stopped", () => !isLocked(folder), 30);
+    assert.deepEqual(readRun(folder)!.handoffs.map(({ step, text }) => [step, text]), [["plan", "Text or a number?"]]);
+  });
+}
+
+const nothingYet = (pid: number) => `There is nothing here yet from the hive that runs this card, process ${pid}. One that was started in a terminal prints only there.\n`;
+
+test("hive follow of a card whose hive was started in a terminal says once, after 10 seconds, that this prints only there, and then how the card stands", async (t) => {
+  const { started, finish } = workingClaude(t);
+  const { checkout, folder } = newCard(t);
+  leaveOutput(folder);
+  const running = spawn(process.execPath, [CLI, "resume"], { cwd: folder, stdio: "ignore", detached: true });
+  await until("its agent is at work", () => existsSync(started));
+  const following = follows(folder);
+  // The hive seems to have had the card for 5 seconds all the while, however long this takes.
+  for (const end = Date.now() + 3500; Date.now() < end; await setTimeout(50)) hadFor(folder, 5);
+  assert.equal(following.out(), "");
+  hadFor(folder, 10);
+  await following.has(nothingYet(running.pid!));
+  await setTimeout(2500);
+  assert.equal(following.out(), nothingYet(running.pid!));
+
+  finish();
+  const { how, out, err } = await following.ended();
+  assert.deepEqual([how, err], [[0, null], ""]);
+  assert.equal(out, nothingYet(running.pid!) + lastLine(checkout, "Asking: plan asks: Text or a number?"));
+});
+
+test("hive follow prints what a card's hive prints for the first time after 10 seconds, and all that it prints until its process has ended, also once it has let go of the card", async (t) => {
+  const { checkout, folder } = newCard(t, [handoff("plan", "build")]);
+  const own = standIn(folder);
+  hadFor(folder, 10);
+  const following = follows(folder);
+  await following.has(nothingYet(own.pid));
+  appendFileSync(outputOf(folder), "One.\n");
+  await following.has("One.\n");
+  rmSync(fileOf(folder, "hive-run.lock"));
+  await setTimeout(3500); // It gives a card that no hive has 2 seconds to be taken up.
+  appendFileSync(outputOf(folder), "Two.\n");
+  await following.has("Two.\n");
+  appendFileSync(outputOf(folder), "It failed.\n");
+  await own.end();
+  const { how, out, err } = await following.ended();
+  assert.deepEqual([how, err], [[0, null], ""]);
+  assert.equal(out, `${nothingYet(own.pid)}One.\nTwo.\nIt failed.\n${lastLine(checkout, "Stuck: stopped before build was done")}`);
+});
+
+/** Each row is what is in the place of the file that a card's hive prints to, and why hive follow can't read it. */
+const UNREADABLE: [what: string, put: (file: string) => void, why: RegExp][] = [
+  ["a link to somewhere else", (file) => (writeFileSync(`${file}.other`, "Another file.\n"), symlinkSync(`${file}.other`, file)), /ELOOP: .*/],
+  ["a pipe", (file) => void assert.equal(spawnSync("mkfifo", [file]).status, 0), /it is no ordinary file/],
+  ["a file that nobody may read", (file) => writeFileSync(file, "One.\n", { mode: 0 }), /EACCES: .*/],
+];
+for (const [what, put, why] of UNREADABLE) {
+  test(`hive follow fails, and says why, when ${what} is in the place of what the card's hive prints`, async (t) => {
+    const { folder } = newCard(t);
+    standIn(folder);
+    put(outputOf(folder));
+    const { how, out, err } = await follows(folder).ended();
+    assert.deepEqual([how, out], [[1, null], ""]);
+    assert.ok(err.startsWith(`hive can't read ${outputOf(folder)}, which has what this card's hive prints unless that was started in a terminal: `), err);
+    assert.match(err, new RegExp(`: ${why.source}\\n$`));
+  });
+}

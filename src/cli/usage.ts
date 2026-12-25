@@ -70,6 +70,9 @@ export const USAGE = `Usage:
   hive stop                   In a card's worktree, stop its run, whichever terminal it is in, or only this card when hive watch runs it.
                               No watch runs it again until resume or answer goes on with it.
                               One that waits on its pull request is held too: no watch sends it back, and GitHub doesn't merge it by itself
+  hive follow                 In a card's worktree, print what the hive that runs its card has printed, and what it goes on to print,
+                              until none runs it, and then how the card stands. Ctrl-C ends only this, and the card goes on.
+                              A card whose hive was started in a terminal prints only there
   hive test [<area>...]       Run all the tests of the checkout you are in with just test, as a card's agents do.
                               They run through hive dispatcher while that runs, also on each machine with a hive worker.
                               Otherwise they run here, at once.

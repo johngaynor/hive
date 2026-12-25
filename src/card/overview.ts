@@ -474,6 +474,22 @@ function cardsIn(checkout: string, folders: string[] = []) {
   return { repo, label: unlessGone(() => spaceLabel(checkout)), labels, allLabels: all, namesIn: names, cards: cards.sort(byNeed), closed, watch };
 }
 
+/** How the card in the worktree `folder` of the repo whose main folder is `repo` stands, with the status and the text that cardsOf gives, or null when that worktree has gone. Throws a HiveError with the reason when cardsOf has no such card though the worktree is there. */
+export function standOf(repo: string, folder: string): Pick<Card, "status" | "text"> | null {
+  let why = "git doesn't list the worktree in this folder, as when it was moved by hand, which git worktree repair puts right when you run it here.";
+  const { worktrees } = worktreesOf(repo, (closed, error) => {
+    if (closed.folder === folder) why = `its worktree can't be opened: ${(error as Error).message}`;
+  });
+  const worktree = worktrees.find((one) => one.folder === folder);
+  if (worktree !== undefined) {
+    const card = look(repo, worktree, readLog(logOf(repo)), inMilliseconds(watchOf(repo)));
+    if (card !== null) return { status: card.status, text: card.text };
+    why = "its worktree has no run any more";
+  }
+  if (hasGone(folder)) return null;
+  throw new HiveError(`hive can't tell how this card stands, since ${why}`);
+}
+
 /** How long the dispatcher has to say which runs go on, in milliseconds, since the cards wait for that too. */
 const ASKS = 2000;
 

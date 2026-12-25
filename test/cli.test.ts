@@ -1,4 +1,4 @@
-// Starts hive: show, mcp, run, answer, resume, stop, design, bench
+// Starts hive: show, mcp, run, answer, resume, stop, follow, design, bench
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -863,7 +863,7 @@ for (const [what, where, args, reads, says] of REPO_REFUSED) {
 }
 
 /** Each row is a command that works only in a card's own worktree. */
-for (const args of [["answer", "x"], ["resume"], ["stop"]]) {
+for (const args of [["answer", "x"], ["resume"], ["stop"], ["follow"]]) {
   test(`hive ${args.join(" ")}, from the folder of a space with two repos, says to go to the card's own worktree`, (t) => {
     const { from } = acme(t, "the folder of a space with two repos");
     const { status, stdout, stderr } = hive(from, ...args);
@@ -984,12 +984,12 @@ test("two cards started from one checkout are carried on apart", (t) => {
   assert.match(hive(checkout, "answer", "approve").stderr, /This checkout has no run/);
 });
 
-test("hive with no command lists hive stop, hive run with and without a factory and with --repo, hive do and hive log with and without --repo, hive design, hive design saved, hive design card with and without --repo, hive bench with its flags and hive bench show", () => {
+test("hive with no command lists hive stop, hive follow and what it can't print, hive run with and without a factory and with --repo, hive do and hive log with and without --repo, hive design, hive design saved, hive design card with and without --repo, hive bench with its flags and hive bench show", () => {
   const { status, stderr } = hive(import.meta.dirname);
   assert.equal(status, 2);
   assert.ok(stderr.includes("\n  hive bench <suite folder> [--candidate <factory>] [--runs <n>] [--task <slug>]... [--at-once <n>]\n"), stderr);
   assert.match(stderr, /\n  hive bench show \[<id>\] \[--json\]\s+\S/);
-  for (const form of [/\n  hive stop +\S/, /\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/, /\n  hive run --repo <name> <card>\s+\S/, /\n  hive do <routine> +\S/, /\n  hive do --repo <name> <routine>\s+\S/, /\n  hive log +[^\s-]/, /\n  hive log --repo <name>\s+\S/, /\n  hive design +\S/, /\n  hive design saved <system\|prototypes>\s+\S/, /\n  hive design card <issue> +\S/, /\n  hive design card --repo <name> <issue>\s+\S/]) assert.match(stderr, form);
+  for (const form of [/\n  hive stop +\S/, /\n  hive follow +\S[^]*?\n +A card whose hive was started in a terminal prints only there\n  hive /,/\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/, /\n  hive run --repo <name> <card>\s+\S/, /\n  hive do <routine> +\S/, /\n  hive do --repo <name> <routine>\s+\S/, /\n  hive log +[^\s-]/, /\n  hive log --repo <name>\s+\S/, /\n  hive design +\S/, /\n  hive design saved <system\|prototypes>\s+\S/, /\n  hive design card <issue> +\S/, /\n  hive design card --repo <name> <issue>\s+\S/]) assert.match(stderr, form);
 });
 
 for (const command of [["web"], ["install", "web"], ["uninstall", "web"], ["services"]]) {

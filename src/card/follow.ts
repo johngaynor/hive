@@ -1,0 +1,137 @@
+// Prints what the hive that runs a card prints, for hive follow in the card's
+// worktree. That is what hive keeps in the card's hive-output.txt, when a watch or
+// a chat, or another hive, started that hive. It only reads, and takes no lock,
+// so the card goes on as if it weren't there.
+
+import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
+import { setTimeout } from "node:timers/promises";
+import { HiveError } from "../error.ts";
+import { isGoing } from "../lock.ts";
+import { watchOf } from "../watch/file.ts";
+import { standOf } from "./overview.ts";
+import { runnerIn } from "./run-file.ts";
+import { MOST_SECONDS, agentLeft } from "./stop.ts";
+
+const SECOND = 1000;
+
+/** How long a card whose hive has ended has to be taken up by another one, as the watch does to break it down, before it counts as run by none. */
+const TAKEN_UP_MS = 2 * SECOND;
+
+/** How long a hive may have had the card with nothing of its output there before that is said. */
+const NOTHING_MS = 10 * SECOND;
+
+/**
+ * Has `say` print all that the hive that runs the card in `checkout` has printed
+ * since it took the card up, and then what it goes on to print, and so for each
+ * hive after it, until none runs the card. `repo` is the repo's main folder. Gives
+ * back the last line to print, which says how the card stands then. Throws a
+ * HiveError when hive can't tell that, when it can't read what the hive prints, or
+ * when that one was killed and its agent is still at work.
+ */
+export async function followCard(checkout: string, repo: string, say: (text: string) => void): Promise<string> {
+  const card = runnerIn(checkout); // Got once, since git can't say once the worktree has gone.
+  const output = outputIn(card.output, say);
+  let by: string | null = null; // The hive whose output is open, as its lock named it, until it has ended.
+  let from: Date | null = null; // When the first hive that this has seen with the card got it. What was written before that is of an earlier one.
+  let told = ""; // The hive that it has said has printed nothing here.
+  let leftSince: number | null = null; // Since when there is only an agent.
+  let freeSince: number | null = null; // Since when there is nothing.
+  for (;; await setTimeout(SECOND)) {
+    if (by !== null) {
+      const followed = by;
+      // By its process, and not by the run's lock: a hive that fails lets go of the run before it says why, and one that breaks the card down removes the worktree before it says so.
+      const isOver = unlessUntold(() => !isGoing(followed)) ?? false; // Asked first, so that nothing that it prints before its end is missed.
+      output.printOn(isOver);
+      if (!isOver) continue;
+      by = null;
+    }
+
+    const hive = unlessUntold(card.hive);
+    if (hive === undefined) continue;
+    if (hive !== null) {
+      from ??= hive.since;
+      leftSince = freeSince = null;
+      const isWatch = unlessUntold(() => watchOf(repo)?.pid === hive.pid);
+      if (isWatch !== false) continue; // The watch never runs a step. It has the card only for a moment, and prints nothing here.
+      // The lock is looked at again after the open, since another hive may have taken the card since, with a file of its own. When none has it, this one has only just let go of it.
+      if (output.open(hive.since, () => [hive.by, null].includes(card.lock()))) by = hive.by;
+      else if (told !== hive.by && Date.now() - hive.since.getTime() >= NOTHING_MS) {
+        told = hive.by;
+        say(`There is nothing here yet from the hive that runs this card, process ${hive.pid}. One that was started in a terminal prints only there.`);
+      }
+      continue;
+    }
+
+    const agent = unlessUntold(card.agentLeft);
+    if (agent === undefined) continue;
+    if (agent !== null) {
+      freeSince = null;
+      leftSince ??= Date.now(); // An agent that was stopped with its hive ends a moment after it.
+      if (Date.now() - leftSince > MOST_SECONDS * SECOND) throw agentLeft(agent);
+      continue;
+    }
+
+    leftSince = null;
+    freeSince ??= Date.now();
+    if (from !== null) {
+      const isOver = Date.now() - freeSince >= TAKEN_UP_MS;
+      output.open(from, (isLast) => !isLast); // That of a hive that had the card only between two looks. It may still say why it failed.
+      output.printOn(isOver);
+      if (!isOver) continue;
+    }
+    const stand = standOf(repo, checkout);
+    if (stand === null) return "This card is gone, since its worktree has been cleared away.";
+    if (stand.status !== "Working") return `No step of this card is running now. ${stand.status}: ${stand.text}`; // Or a hive has taken it up just now.
+  }
+}
+
+/** What `ask` gives, or undefined when ps can't say who is still going, so that the next look asks again. */
+function unlessUntold<T>(ask: () => T): T | undefined {
+  try {
+    return ask();
+  } catch (error) {
+    if (error instanceof HiveError) return undefined;
+    throw error;
+  }
+}
+
+/** What the hives of a card print to `path`, each to a new file there, for `say` to print. */
+function outputIn(path: string, say: (text: string) => void) {
+  /** The file that was opened last, with its number, and what was read of its last line, which isn't whole yet. It stays open once its hive has ended, or the system could give a newer file the same number. */
+  let last: { file: number; ino: number; rest: Buffer } | null = null;
+  /** Prints each whole line that has come to that file since the last time, and with `isOver`, also a last line that isn't whole. */
+  const printOn = (isOver: boolean) => {
+    if (last === null) return;
+    const come = Buffer.concat([last.rest, readFileSync(last.file)]); // It reads on from where it stopped before.
+    const end = isOver ? come.length : come.lastIndexOf("\n") + 1;
+    last.rest = come.subarray(end);
+    if (end > 0) say(come.toString("utf8", 0, end).replace(/\n$/, "")); // say ends the last line itself.
+  };
+  /**
+   * Opens the file that is there now and prints it, once the rest of the last one is printed, and gives back whether it did. It
+   * doesn't when there is none, when nothing was written to it from `since` on, or when `isIts` says no, which is
+   * told whether it is the last one again. The agents may write in that folder, so a link isn't followed, and a
+   * pipe isn't waited for.
+   */
+  const open = (since: Date, isIts: (isLast: boolean) => boolean): boolean => {
+    let file: number | null = null;
+    try {
+      file = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      const stat = fstatSync(file);
+      if (!stat.isFile()) throw new Error("it is no ordinary file");
+      if (Math.floor(stat.mtimeMs) < since.getTime() || !isIts(stat.ino === last?.ino)) return false;
+      printOn(true);
+      if (last !== null) closeSync(last.file);
+      last = { file, ino: stat.ino, rest: Buffer.alloc(0) };
+      file = null;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw new HiveError(`hive can't read ${path}, which has what this card's hive prints unless that was started in a terminal: ${(error as Error).message}`);
+    } finally {
+      if (file !== null) closeSync(file);
+    }
+    printOn(false);
+    return true;
+  };
+  return { open, printOn };
+}
