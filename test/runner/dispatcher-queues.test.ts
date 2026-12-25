@@ -77,9 +77,9 @@ test("each card has a queue, and each checkout where the human runs the tests", 
   assert.deepEqual(rows.map(([, status]) => status), ["passed", "passed", "passed"]);
 });
 
-test("what the dispatcher did is kept for the panel, when it has started again too, but only the newest 100 lines, each with the name of its card, checkout or machine", async (t) => {
+test("what the dispatcher did is kept for the panel, when it has started again too, but only the newest 300 lines, each with the name of its card, checkout or machine", async (t) => {
   const home = ownHome(t, 'exit "$(cat name)"');
-  const before = Array.from({ length: 100 }, (_, i) => ({ time: new Date(i).toISOString(), name: "mini", text: `${i}` }));
+  const before = Array.from({ length: 300 }, (_, i) => ({ time: new Date(i).toISOString(), name: "mini", text: `${i}` }));
   mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
   writeFileSync(path.join(home, ".hive/dispatcher/did.jsonl"), before.map((line) => `${JSON.stringify(line)}\n`).join(""));
   const { process: dispatcher, said } = await dispatcherIn(home);
@@ -95,11 +95,12 @@ test("what the dispatcher did is kept for the panel, when it has started again t
   process.kill(-dispatcher.pid!, "SIGINT");
   assert.equal((await ended)[0], 130);
   const did = ["this Mac: The dispatcher started", "this Mac: Takes runs", "LAB-7: Queued as one run", "LAB-7: Started on this Mac", "LAB-7: Passed on this Mac", "repo: Queued as one run", "repo: Started on this Mac", "repo: Failed on this Mac", "this Mac: The dispatcher stopped"];
-  assert.deepEqual(didIn(home), [...before.slice(did.length).map(({ name, text }) => `${name}: ${text}`), ...did]);
+  const kept = [...before.map(({ name, text }) => `${name}: ${text}`), ...did];
+  assert.deepEqual(didIn(home), kept.slice(-300));
 
   await dispatcherIn(home);
   await until("its worker has looked, as the file says", () => didIn(home).at(-1) === "this Mac: Takes runs"); // It says so before it writes it.
-  assert.deepEqual(didIn(home).slice(-did.length - 2), [...did, ...did.slice(0, 2)]);
+  assert.deepEqual(didIn(home), [...kept, ...did.slice(0, 2)].slice(-300));
 });
 
 test("a dispatcher that can't note what it did, as on a full disk, goes on with its runs all the same", async (t) => {
