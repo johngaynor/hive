@@ -290,7 +290,7 @@ The two problems of `x-hive` itself have `benchmarks/<suite>/tasks/<slug>` befor
 - **What hive couldn't carry out holds back the rest,** as [the same does elsewhere in a factory](the-factory-spec.md#what-hive-refuses-of-020). So a suite with a `runner` is told of that first, and of a task with no file once the runner is gone.
 - **A folder in `benchmarks/` with no `suite.yaml` is no suite.** Files in its `tasks/` are only checked against the schema.
 - **A routine's suites are only checked against the schemas.** hive has nothing else against them. But `hive show` and `hive expand` can't tell a routine from a factory, so they hold a routine's to these rules too.
-- **A factory that imports or extends something keeps its own suites** when [it is expanded](the-factory-spec.md#the-expanded-factory). None come from an import, and what is in an import's own `benchmarks/` is let be.
+- **A factory keeps its own suites** when [it is expanded](the-factory-spec.md#the-expanded-factory). None come from an import, and what is in an import's own `benchmarks/` is let be.
 - **A card under way goes on when its factory has one of the problems in the table,** since it may have started before hive checked them. hive then takes the factory to have no suites. A new card is refused such a factory. A file of a suite in the factory's own folder that can't be read or fails its schema stops both. But a card that started through [an expanded factory](the-factory-spec.md#the-expanded-factory) stays with that one, so what is in the factory's own folder by then doesn't matter to it.
 
 ## A trial's repo

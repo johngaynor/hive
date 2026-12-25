@@ -1,8 +1,9 @@
-// Starts hive: show, mcp, run, answer, resume, stop, design, bench
+// Starts hive: show, mcp, secret, run, answer, resume, stop, design, bench
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -19,8 +20,10 @@ import { readImports } from "../src/factory/imports.ts";
 import { worktreesOf } from "../src/git/worktree.ts";
 import type { TrialLine } from "../src/bench/record.ts";
 import { asLines, benchRepo, trialOf, writeSuite } from "./bench/suite-shared.ts";
-import { DEFAULT, DOCS, KEY, answered, clonedRepo, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, flatten, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, setEnv, standInForLinear, swap, whyRefused } from "./fake-claude.ts";
+import { DEFAULT, DOCS, KEY, allIn, answered, clonedRepo, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, flatten, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, setEnv, standInForLinear, swap, until, whyRefused } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
+import { LINE, ME, QUOTES, holding } from "./fake-keychain.ts";
+import type { Item } from "./fake-keychain.ts";
 import { importing, sharedDefault, strict, tempFolder, withImports } from "./factory/imports-shared.ts";
 import { AUDITED, DEEP, BY_LABEL as INNER_BY_LABEL, nested } from "./factory/nested-shared.ts";
 import { unfetchShipped } from "./factory/shipped-shared.ts";
@@ -1914,5 +1917,226 @@ for (const args of [[], ["allow"], ["allow", FACTORY], ["allow", FACTORY, "docs"
     const { status, stdout, stderr } = hive(import.meta.dirname, "mcp", ...args);
     assert.deepEqual([status, stdout], [2, ""]);
     for (const form of [/^Usage:\n/, /\n  hive mcp <factory> +\S/, /\n  hive mcp allow <factory> <server>\s+\S/, /\n  hive mcp forget <factory> <server>\s+\S/]) assert.match(stderr, form);
+  });
+}
+
+/** A secret for agents, its keychain item, the variable that goes before that, and a value for it, with signs that a shell or `security` could take for something else. */
+const [SECRET, SECRET_ITEM, SECRET_VARIABLE] = ["TEST_ONE", "hive-secret/TEST_ONE", "HIVE_SECRET_TEST_ONE"];
+const VALUE = `s3cret "value" of $HOME \\ 'it' -X ==`;
+/** Items that no hive secret TEST_ONE is to change. */
+const OTHER_ITEMS: Item[] = [["hive-linear", ME, KEY], ["hive-secret/TEST", ME, "of a shorter name"], ["hive-secret/TEST_ONE_MORE", ME, "of a longer name"]];
+
+/** Runs hive secret with `args`, and `typed` on its stdin, which is no terminal. */
+function secret(args: string[], typed = "") {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, "secret", ...args], { encoding: "utf8", input: typed });
+  return { status, stdout, stderr };
+}
+
+/** Asserts that `value` is in none of what hive printed, what it gave `security` as an argument, which `ps` shows, and what is in ~/.hive, neither as it is nor as the hex that `security` takes. */
+function assertNowhere(value: string, asked: { args: string[] }[], ...printed: string[]): void {
+  const seen = [...printed, ...asked.flatMap(({ args }) => args), allIn(path.join(homedir(), ".hive"))].join("\n");
+  for (const form of [value, Buffer.from(value).toString("hex")]) assert.ok(!seen.includes(form), `the value is in ${seen}`);
+}
+
+/** Each row is a secret that is set, looked up and taken out: what is special, its name, that name as one word of a shell line, and what the keychain has of it before. */
+const KEPT: [what: string, name: string, word: string, before: [account: string, value: string][]][] = [
+  ["with no item before", SECRET, SECRET, []],
+  ["with an item before", SECRET, SECRET, [[ME, "the old value"]]],
+  ["with items under two other accounts before", SECRET, SECRET, [["someone", "their value"], ["someone else", "another value"]]],
+  ["with items under two other accounts, one before the user's own and one after it,", SECRET, SECRET, [["someone", "their value"], [ME, "the old value"], ["someone else", "another value"]]],
+  ['with a space, a " and a \\ in its name', 'my "own" \\ key', `'my "own" '\\\\' key'`, []],
+];
+for (const [what, name, word, before] of KEPT) {
+  test(`hive secret set keeps a secret ${what} in the keychain, in place of what is there, hive secret says that it is there, and rm takes it out`, (t) => {
+    const item = `hive-secret/${name}`;
+    const keychain = holding(t, [...OTHER_ITEMS, ...before.map(([account, value]): Item => [item, account, value])]);
+    const set = secret(["set", name], `  ${VALUE}\n`);
+    assert.deepEqual(set, { status: 0, stdout: `Kept ${name} in the keychain item ${item}.\n`, stderr: "" });
+    assert.deepEqual(keychain.items(), [...OTHER_ITEMS, [item, ME, VALUE]]);
+
+    const there = secret([name]);
+    assert.deepEqual(there, { status: 0, stdout: `${name} is there, in the keychain item ${item}.\n`, stderr: "" });
+    assert.deepEqual(secret(["rm", name]), { status: 0, stdout: `Took ${name} out of the keychain.\n`, stderr: "" });
+    assert.deepEqual(keychain.items(), OTHER_ITEMS);
+
+    assert.deepEqual(secret([name]), { status: 0, stdout: `${name} isn't there. To keep it in the keychain:\n  node ${CLI} secret set ${word}\n`, stderr: "" });
+    assert.deepEqual(secret(["rm", name]), { status: 0, stdout: `${name} wasn't in the keychain.\n`, stderr: "" });
+    assertNowhere(VALUE, keychain.asked(), set.stdout, there.stdout);
+  });
+}
+
+/** Each row is an item of the secret under another account that stays when the secret is set: which one, and what the keychain has of the secret before. */
+const STAYS: [what: string, before: Item[]][] = [
+  ["that comes after the user's own", [[SECRET_ITEM, ME, "the old value"], [SECRET_ITEM, "someone", "their value"]]],
+  ["that comes before the user's own and has the same value", [[SECRET_ITEM, "someone", VALUE], [SECRET_ITEM, ME, "the old value"]]],
+];
+for (const [what, before] of STAYS) {
+  test(`hive secret set leaves an item under another account ${what}, and hive secret rm takes a secret out under every account`, (t) => {
+    const keychain = holding(t, [...OTHER_ITEMS, ...before]);
+    assert.deepEqual(secret(["set", SECRET], VALUE), { status: 0, stdout: `Kept ${SECRET} in the keychain item ${SECRET_ITEM}.\n`, stderr: "" });
+    assert.deepEqual(keychain.items(), [...OTHER_ITEMS, ...before.map(([item, account, value]): Item => [item, account, account === ME ? VALUE : value])]);
+    assert.deepEqual(secret(["rm", SECRET]), { status: 0, stdout: `Took ${SECRET} out of the keychain.\n`, stderr: "" });
+    assert.deepEqual(keychain.items(), OTHER_ITEMS);
+  });
+}
+
+const NOT_A_NAME = "That can't be the name of a secret: a name has at least one character that isn't a space, and no = or line break.\n";
+for (const name of ["", " ", "A=B", "A\nB", "A\rB"]) {
+  test(`hive secret, hive secret set and hive secret rm refuse the name ${JSON.stringify(name)}, and ask the keychain nothing`, (t) => {
+    const keychain = holding(t, OTHER_ITEMS);
+    for (const before of [["set"], ["rm"], []]) assert.deepEqual(secret([...before, name], VALUE), { status: 1, stdout: "", stderr: NOT_A_NAME }, `hive secret ${before.join("")}`);
+    assert.deepEqual(keychain.asked(), []);
+  });
+}
+
+test("hive secret takes the variable of a secret before the keychain, but not a blank one, and set and rm change the keychain all the same and say that the variable is set", (t) => {
+  const keychain = holding(t, [...OTHER_ITEMS, [SECRET_ITEM, ME, "the old value"]]);
+  setEnv(t, SECRET_VARIABLE, " ");
+  assert.deepEqual(secret([SECRET]), { status: 0, stdout: `${SECRET} is there, in the keychain item ${SECRET_ITEM}.\n`, stderr: "" });
+  assert.deepEqual(secret(["set", SECRET], "a newer value"), { status: 0, stdout: `Kept ${SECRET} in the keychain item ${SECRET_ITEM}.\n`, stderr: "" }, "a blank variable goes before nothing");
+
+  setEnv(t, SECRET_VARIABLE, "the value in the variable");
+  const asked = keychain.asked().length;
+  assert.deepEqual(secret([SECRET]), { status: 0, stdout: `${SECRET} is there, in the environment variable ${SECRET_VARIABLE}.\n`, stderr: "" });
+  assert.equal(keychain.asked().length, asked, "the keychain isn't asked");
+  assert.deepEqual(secret(["set", SECRET], VALUE), { status: 0, stdout: `Kept ${SECRET} in the keychain item ${SECRET_ITEM}.\nThe environment variable ${SECRET_VARIABLE} is set too, and goes before it.\n`, stderr: "" });
+  assert.deepEqual(keychain.items(), [...OTHER_ITEMS, [SECRET_ITEM, ME, VALUE]]);
+  for (const did of [`Took ${SECRET} out of the keychain.`, `${SECRET} wasn't in the keychain.`]) {
+    assert.deepEqual(secret(["rm", SECRET]), { status: 0, stdout: `${did}\nhive still has it from the environment variable ${SECRET_VARIABLE}.\n`, stderr: "" });
+  }
+  assert.deepEqual(keychain.items(), OTHER_ITEMS);
+});
+
+const NO_KEYCHAIN = "There is no macOS keychain here, since hive finds no security command";
+const onlyPlace = (name: string, how: string) => `${NO_KEYCHAIN}, so the only place for it is the environment variable HIVE_SECRET_${name}${how}\n`;
+const TO_SET = `Set that in the terminal that you run hive in, and not in your shell's profile, which an agent's commands load too. In bash or zsh:\n  read -rs ${SECRET_VARIABLE} && export ${SECRET_VARIABLE}`;
+const NO_VARIABLE = "A shell can't set a variable of that name, so give the secret a name that has only letters, digits and _.";
+/** Each row is a hive secret on a computer with no `security`, as on one that isn't a Mac: what it is given, whether the variable of the secret is set, how it exits, and what it says, on stdout when it exits with 0, and else on stderr. */
+const ELSEWHERE: [args: string[], isSet: boolean, status: number, says: string][] = [
+  [[SECRET], true, 0, `${SECRET} is there, in the environment variable ${SECRET_VARIABLE}.\n`],
+  [[SECRET], false, 0, `${SECRET} isn't there. ${onlyPlace(SECRET, `. ${TO_SET}`)}`],
+  [["my-token"], false, 0, `my-token isn't there. ${onlyPlace("my-token", `. ${NO_VARIABLE}`)}`],
+  [["set", SECRET], true, 1, `${SECRET} isn't kept. ${onlyPlace(SECRET, `, which is set now. ${TO_SET}`)}`],
+  [["set", SECRET], false, 1, `${SECRET} isn't kept. ${onlyPlace(SECRET, `. ${TO_SET}`)}`],
+  [["set", "my-token"], false, 1, `my-token isn't kept. ${onlyPlace("my-token", `. ${NO_VARIABLE}`)}`],
+  [["rm", SECRET], true, 1, `${NO_KEYCHAIN}, so there is none to take ${SECRET} out of.\nhive still has it from the environment variable ${SECRET_VARIABLE}.\n`],
+  [["rm", SECRET], false, 1, `${NO_KEYCHAIN}, so there is none to take ${SECRET} out of.\n`],
+];
+for (const [args, isSet, status, says] of ELSEWHERE) {
+  test(`on a computer with no keychain, hive secret ${args.join(" ")} goes by the variable alone, which is ${isSet ? "" : "not "}set, and exits with ${status}`, (t) => {
+    setEnv(t, "PATH", tempFolder(t));
+    setEnv(t, SECRET_VARIABLE, isSet ? "the value in the variable" : undefined);
+    assert.deepEqual(secret(args, VALUE), { status, stdout: status === 0 ? says : "", stderr: status === 0 ? "" : says });
+  });
+}
+
+/** How long a value of the secret can be, so that the line that `security` reads has all of it, as hex. */
+const LONGEST = Math.floor((LINE - Buffer.byteLength(`add-generic-password -U -s "${SECRET_ITEM}" -a "${ME.replace(/["\\]/g, "\\$&")}" -X \n`)) / 2);
+const NO_VALUE = "There is no value, so nothing is kept.\n";
+const NOT_ASCII = `${SECRET} isn't kept, since its value has more than one line, or a character other than ASCII letters, digits, signs and spaces.\n`;
+const TOO_LONG = `${SECRET} isn't kept, since its value is longer than the ${LONGEST} characters that the keychain's command takes.\n`;
+const UNTAKEN = `${SECRET} isn't kept, since the macOS keychain didn't take it. Check that the keychain is unlocked, and set it again.\n`;
+/** What `security` does when the keychain is locked. */
+const LOCKED = 'console.error("security: User interaction is not allowed."); process.exit(36);';
+/** Each row is a value that hive secret set is given: what is special, the value, what the keychain does before it does what it is asked, and what hive says when it isn't kept, or null when it is. */
+const GIVEN: [what: string, value: string, spoil: string, says: string | null][] = [
+  ["of the longest that fits", "x".repeat(LONGEST), "", null],
+  ["one longer than that", "x".repeat(LONGEST + 1), "", TOO_LONG],
+  ["that is empty", "", "", NO_VALUE],
+  ["that is blank", " \n\n", "", NO_VALUE],
+  ["with two lines", `${VALUE}\nand more`, "", NOT_ASCII],
+  ["with a letter that isn't ASCII", `${VALUE}é`, "", NOT_ASCII],
+  ["with a tab in it", `${VALUE}\tand more`, "", NOT_ASCII],
+  ["that the keychain doesn't take, as it quotes the command that it was given", VALUE, QUOTES, UNTAKEN],
+  ["while the keychain is locked", VALUE, LOCKED, UNTAKEN],
+];
+for (const [what, value, spoil, says] of GIVEN) {
+  test(`a value ${what} is ${says === null ? "kept whole" : "refused, with the item as it was"}, and hive secret set never shows it`, (t) => {
+    const before: Item[] = [...OTHER_ITEMS, [SECRET_ITEM, ME, "the old value"]];
+    const keychain = holding(t, before, spoil);
+    const { status, stdout, stderr } = secret(["set", SECRET], value);
+    assert.deepEqual([status, stdout, stderr], says === null ? [0, `Kept ${SECRET} in the keychain item ${SECRET_ITEM}.\n`, ""] : [1, "", says]);
+    assert.deepEqual(keychain.items(), says === null ? [...OTHER_ITEMS, [SECRET_ITEM, ME, value]] : before);
+    if (value.trim() !== "") assertNowhere(value, keychain.asked(), stdout, stderr);
+    assertNowhere(VALUE, keychain.asked(), stdout, stderr); // Nor the first line of one with two.
+  });
+}
+
+test("hive secret set refuses a name so long that no value fits beside it, and keeps nothing", (t) => {
+  const keychain = holding(t, OTHER_ITEMS);
+  const name = "N".repeat(LINE);
+  assert.deepEqual(secret(["set", name], VALUE), { status: 1, stdout: "", stderr: `${name} isn't kept, since a name that long leaves no room for a value in the keychain's command.\n` });
+  assert.deepEqual(keychain.items(), OTHER_ITEMS);
+});
+
+test("while the keychain is locked, hive secret and hive secret rm say what security said of it, with exit 1", (t) => {
+  holding(t, [[SECRET_ITEM, ME, VALUE]], LOCKED);
+  const why = "security: User interaction is not allowed.\n";
+  assert.deepEqual(secret([SECRET]), { status: 1, stdout: "", stderr: `hive can't tell whether ${SECRET} is there: ${why}` });
+  assert.deepEqual(secret(["rm", SECRET]), { status: 1, stdout: "", stderr: `${SECRET} can't be taken out of the keychain: ${why}` });
+});
+
+test("hive secret set says so when it can't read its stdin, and keeps nothing", (t) => {
+  const keychain = holding(t, []);
+  const stdin = openSync(path.join(tempFolder(t), "only-written"), "w");
+  t.after(() => closeSync(stdin));
+  const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, "secret", "set", SECRET], { encoding: "utf8", stdio: [stdin, "pipe", "pipe"] });
+  assert.deepEqual([status, stdout], [1, ""], stderr);
+  assert.match(stderr, /^hive can't read the value from its stdin: EBADF[^\n]*\n$/);
+  assert.deepEqual(keychain.items(), []);
+});
+
+/** Each row is what is typed or pasted at a hive secret set in a terminal: what that is, the keys, how it exits, what it says after it asked, and whether the value is kept. */
+const TYPED: [what: string, keys: string, status: number, says: string, isKept: boolean][] = [
+  ["a value and Enter", `${VALUE}\r`, 0, `Kept ${SECRET} in the keychain item ${SECRET_ITEM}.\n`, true],
+  ["a value of two lines, pasted at once", `${VALUE}\rand more`, 1, NOT_ASCII, false],
+  ["Ctrl-C after a value", `${VALUE}\u0003`, 130, "Nothing is kept.\n", false],
+  ["Ctrl-D", "\u0004", 1, NO_VALUE, false],
+];
+for (const [what, keys, status, says, isKept] of TYPED) {
+  test(`at a terminal, hive secret set takes ${what}, shows nothing of it and ${isKept ? "keeps it" : "keeps nothing"}`, async (t) => {
+    const keychain = holding(t, OTHER_ITEMS);
+    const folder = tempFolder(t);
+    const [module, log] = [path.join(folder, "terminal.mjs"), path.join(folder, "modes")];
+    writeFileSync(log, "");
+    // Only hive's stdin is made one, since the stand-in for security runs in Node too.
+    writeFileSync(
+      module,
+      `import { appendFileSync } from "node:fs";
+if (process.argv[1]?.endsWith("cli.ts")) {
+  process.stdin.isTTY = true;
+  process.stdin.setRawMode = (mode) => {
+    appendFileSync(${JSON.stringify(log)}, mode + "\\n");
+    return process.stdin;
+  };
+}
+`,
+    );
+    const modes = () => readFileSync(log, "utf8").split("\n").filter(Boolean);
+    const asking = spawn(process.execPath, [CLI, "secret", "set", SECRET], { env: { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(module)}` } });
+    t.after(() => asking.kill("SIGKILL"));
+    const ended = once(asking, "close");
+    const said = { stdout: "", stderr: "" };
+    for (const name of ["stdout", "stderr"] as const) asking[name].setEncoding("utf8").on("data", (text: string) => (said[name] += text));
+
+    const prompt = `Type or paste the value of ${SECRET}, and press Enter. It isn't shown.\n`;
+    await until("hive asks for the value", () => said.stderr.includes("\n") || asking.exitCode !== null);
+    assert.deepEqual([said.stderr, modes()], [prompt, ["true"]], "the terminal shows no key by the time that hive asks");
+    asking.stdin.write(keys); // It stays open, as a terminal does.
+    assert.deepEqual(await ended, [status, null], said.stderr);
+    assert.equal(modes().at(-1), "false", "the terminal shows what is typed again");
+    assert.deepEqual([said.stdout, said.stderr], status === 0 ? [says, prompt] : ["", `${prompt}${says}`]);
+    assert.deepEqual(keychain.items(), isKept ? [...OTHER_ITEMS, [SECRET_ITEM, ME, VALUE]] : OTHER_ITEMS);
+    assertNowhere(VALUE, keychain.asked(), said.stdout, said.stderr);
+  });
+}
+
+for (const args of [[], ["set"], ["rm"], ["set", SECRET, VALUE], ["rm", SECRET, "more"], [SECRET, "more"]]) {
+  test(`hive secret ${args.join(" ")} prints the usage, with exit 2, and asks the keychain nothing`, (t) => {
+    const keychain = holding(t, []);
+    const { status, stdout, stderr } = secret(args, VALUE);
+    assert.deepEqual([status, stdout], [2, ""]);
+    for (const form of [/^Usage:\n/, /\n  hive secret <name> +\S/, /\n  hive secret set <name>\s+\S/, /\n  hive secret rm <name>\s+\S/]) assert.match(stderr, form);
+    assert.deepEqual(keychain.asked(), []);
   });
 }

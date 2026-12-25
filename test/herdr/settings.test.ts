@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir, userInfo } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -11,6 +11,8 @@ import { pathToFileURL } from "node:url";
 import { whoPays } from "../../src/agent/billing.ts";
 import { API_KEY, KEY, fakeKeychain, setAccount, setApiKey, setBilling, setEnv } from "../fake-claude.ts";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "../fake-herdr.ts";
+import { ME, QUOTES, holding } from "../fake-keychain.ts";
+import type { Item } from "../fake-keychain.ts";
 import { TOKEN } from "../fake-telegram.ts";
 import type { Asked, Fails } from "../fake-telegram.ts";
 
@@ -1888,55 +1890,7 @@ for (const [what, items, end, apiKeys] of API_KEY_LISTS) {
   });
 }
 
-/** An item of the keychain: the service it is of, the account it is under, and its key. */
-type Item = [service: string, account: string, key: string];
-const ME = userInfo().username;
 const HANDOVER = path.join(HIVE, "keys");
-
-/** Puts a keychain first on the PATH that holds `items`, finds and deletes the first that fits, and adds at the end. `spoil` is JavaScript that runs before it does what it is asked, which is in `args` and `stdin`. `asked` is each call to it, with what it was given on stdin. */
-function holding(t: TestContext, items: Item[], spoil = ""): { items: () => Item[]; asked: () => { args: string[]; stdin: string }[] } {
-  const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
-  t.after(() => rmSync(folder, { recursive: true }));
-  const [kept, log] = [path.join(folder, "items.json"), path.join(folder, "asked.jsonl")];
-  writeFileSync(kept, JSON.stringify(items));
-  writeFileSync(log, "");
-  writeFileSync(
-    path.join(folder, "security"),
-    `#!${process.execPath}
-const fs = require("node:fs");
-const args = process.argv.slice(2);
-const stdin = args[0] === "-i" ? fs.readFileSync(0, "utf8") : "";
-fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, stdin }) + "\\n");
-${spoil}
-let items = JSON.parse(fs.readFileSync(${JSON.stringify(kept)}, "utf8"));
-const end = (code, text = "") => {
-  fs.writeFileSync(${JSON.stringify(kept)}, JSON.stringify(items));
-  process.stdout.write(text);
-  process.exit(code);
-};
-if (args[0] === "-i") {
-  const [, service, account, hex] = /^add-generic-password -U -s (\\S+) -a "(.+)" -X ([0-9a-f]+)\\n$/.exec(stdin) ?? end(2);
-  const key = Buffer.from(hex, "hex").toString();
-  const same = items.find((item) => item[0] === service && item[1] === account);
-  if (same === undefined) items.push([service, account, key]);
-  else same[2] = key;
-  end(0);
-}
-const [command, , service, ...more] = args;
-const account = more[0] === "-a" ? more[1] : undefined;
-const at = items.findIndex((item) => item[0] === service && (account === undefined || item[1] === account));
-if (at === -1) end(44);
-if (command === "delete-generic-password") items.splice(at, 1);
-end(0, command === "find-generic-password" && more.includes("-w") ? items[at][2] + "\\n" : "");
-`,
-    { mode: 0o755 },
-  );
-  setEnv(t, "PATH", `${folder}${path.delimiter}${process.env.PATH}`);
-  return {
-    items: () => JSON.parse(readFileSync(kept, "utf8")),
-    asked: () => readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)),
-  };
-}
 
 /** Stands in for Linear in the scripts that the test runs, where it answers with `status` and `body`, or can't be reached when the status is 0. LINEAR_API_KEY is set. Gives back the key that it got each time, and whether the folder that hands a key over was there then. */
 function linearSays(t: TestContext, status: number, body: object): () => { key: string; handedOver: boolean }[] {
@@ -2029,8 +1983,6 @@ for (const [what, key, accounts] of BEFORE) {
   });
 }
 
-/** What `security` does when it can't add, and quotes the command that it was given, with the key in it. */
-const QUOTES = `if (args[0] === "-i") { console.log(stdin, Buffer.from(stdin.trim().split(" ").at(-1), "hex").toString()); console.error(stdin); process.exit(1); }`;
 const REFUSES = { errors: [{ message: "Authentication required", extensions: { code: "AUTHENTICATION_ERROR" } }] };
 const [PASTED, FOR_ANTHROPIC, FOR_ADMIN] = [SAVED.linear.pasted, SAVED.work.pasted, SAVED.admin.pasted];
 const FOR_TELEGRAM = SAVED.telegram.pasted;

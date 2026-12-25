@@ -56,7 +56,7 @@ export interface SessionSpec {
   settings: Settings;
   /** The main folders of the other repos of the card's space, which it may read, but for what shieldedIn has, and never change. */
   others?: string[] | undefined;
-  /** A folder of skills for it to load, which it can only with `subagents`, and which it may read and never change: a plugin of Claude Code's, with `.claude-plugin/plugin.json` and `skills/<name>/SKILL.md` in it. Whoever gives it sees to it that it is there and an absolute path with no link in it, since nothing here checks that. Nothing gives a session one yet. */
+  /** A folder of skills for it to load, which it can only with `subagents`, and which it may read and never change: a plugin of Claude Code's, with `.claude-plugin/plugin.json` and `skills/<name>/SKILL.md` in it. Whoever gives it sees to it that it is there and an absolute path with no link in it, since nothing here checks that, as pluginOf does for a step of a card. No other session is given one. */
   skills?: string | undefined;
   /** Told once the agent's process is there, which it never is when claude can't be started. */
   started?: (() => void) | undefined;
@@ -197,7 +197,7 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   stop?.removeEventListener("abort", pass);
   if (code === "ENOENT") throw new SessionError("claude isn't installed, or isn't on your PATH");
   // Claude Code clears old sessions away. The message holds all that the steps before handed off, so a new one can go on from there, billed as the step began.
-  if (code !== 0 && spec.resume !== undefined && stderr.includes("No conversation found")) return runSession({ ...spec, resume: undefined }, billing);
+  if (spec.resume !== undefined && isGone(code, stderr)) return runSession({ ...spec, resume: undefined }, billing);
 
   const events = stdout.split("\n").map(eventIn);
   const limit = limitIn(events);
@@ -210,6 +210,9 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   if (code !== 0 || answered === undefined) throw new SessionError(noAnswer(result.result || "claude gave no reason", account, limit), session, limit);
   return { ...session, answer: answered.structured_output };
 }
+
+/** Whether a claude that was to go on with a session ended with `code` since it has that session no more, as `stderr` says then. */
+export const isGone = (code: string | number | null, stderr: string): boolean => code !== 0 && stderr.includes("No conversation found");
 
 /** Says that a session ended with no answer and `why`, and on a chosen `account`, by its folder, also which one, on the first line, since the panel shows only that. A limit that it stopped at comes first. */
 export function noAnswer(why: string, account: string | null, limit: Limit | undefined): string {

@@ -23,7 +23,8 @@
 // lists its machine no more when that was a rented one.
 //
 // It also notes what it did, for the Services tile of hive-v3 in Herdr: what
-// became of each run and of each worker. It decides nothing by that.
+// became of each run and of each worker, how many machines it rented by
+// itself and which it gave back. It decides nothing by that.
 
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
@@ -59,8 +60,9 @@ import { pricedNames, pricesIn, pricesText } from "./prices.ts";
 import { costOf, openTimes } from "./rented.ts";
 import { rentedNameOf, rentedNamesOf } from "./instances.ts";
 import { openScalerLog } from "./scaler-log.ts";
+import type { GaveBack, Refused, Rented } from "./scaler-log.ts";
 import { ASKS, openScaler } from "./scaler.ts";
-import type { Facts, WorkerFact } from "./scaler.ts";
+import type { Facts, Noted, WorkerFact } from "./scaler.ts";
 
 const OWN_WORKER = path.join(import.meta.dirname, "own-worker.ts");
 
@@ -126,8 +128,8 @@ interface Told {
   looked?: (leaving: string[]) => void;
 }
 
-/** Notes one thing that the dispatcher did, for Herdr: the card, checkout or machine it is about, and what, of which only the first line counts. A worker may have written some of it. */
-type Recorder = (name: string, text: string) => void;
+/** Notes one thing that the dispatcher did, for Herdr: the card, checkout or machine it is about, or `Scaler`, and what, of which only the first line counts. A worker may have written some of it. `tests` marks it as on a test run, for the Services tile's pill Tests. */
+type Recorder = (name: string, text: string, tests?: true) => void;
 
 /** A run that waits or runs, or that has ended while its hive test hasn't read all of it. */
 interface Run {
@@ -215,8 +217,8 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
   let looking: NodeJS.Timeout | undefined;
   /** What it did before it listens, which is noted only once it does. */
   let early: (() => void)[] | null = [];
-  const record: Recorder = (name, text) => {
-    const note = () => noteDispatched(did, { name: plain(name), text: plain(text.split("\n")[0]!) });
+  const record: Recorder = (name, text, tests) => {
+    const note = () => noteDispatched(did, { name: plain(name), text: plain(text.split("\n")[0]!), ...(tests && { tests }) });
     if (early === null) note();
     else early.push(note);
   };
@@ -531,7 +533,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
 
   /** The machines that have shown that they can run tests. */
   const shown = readShown(says);
-  const recordRun = (run: Run, text: string) => record((run.name ??= nameOf(run.checkout)), text);
+  const recordRun = (run: Run, text: string) => record((run.name ??= nameOf(run.checkout)), text, true);
   const recordBack = (run: Run, why: string) => recordRun(run, `Back in the queue: ${why}`);
   const recordUnable = (worker: string, why: string) => record(shownName(worker), `Can't run the tests: ${why}`);
   const takeOf = (run: number) => [...takes].find(([, take]) => take.run === run);
@@ -901,7 +903,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     const { kept, why = howEnded("cancelled") } = keptOrDropped(id, checkout);
     if (kept === null || checkout === null) {
       queue.end(id, "cancelled");
-      if (checkout !== null) record(nameOf(checkout), why);
+      if (checkout !== null) record(nameOf(checkout), why, true);
       continue;
     }
     const run = newRun(agent, checkout, areas, shard, without, pinned, kept, backFrom);
@@ -1016,7 +1018,15 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       const name = rentedNameOf(worker);
       return isGone && name !== null && !there.includes(name) ? [worker] : [];
     }));
-  const scaler = openScaler(rentFacts, says, dropGivenBack, scalerLog.keep, on.looked);
+  /** Keeps a line of the scaler, and notes for Herdr how many machines were rented or which one was given back, also when the line can't be kept. */
+  const keepScaled = (line: Rented | Refused | GaveBack, noted?: Noted) => {
+    scalerLog.keep(line);
+    if (noted === undefined) return;
+    const { did, machines } = line;
+    const { count, reason } = noted;
+    record("Scaler", did === "gave-back" ? `Gave back ${machines[0]}, ${count} still rented: ${reason}` : `Rented ${machines.length} ${machines.length === 1 ? "machine" : "machines"}, with ${count} already rented: ${reason}`);
+  };
+  const scaler = openScaler(rentFacts, says, dropGivenBack, keepScaled, on.looked);
   let rentsNoMore = Promise.resolve();
 
   return {
@@ -1034,7 +1044,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       } catch (error) {
         const failed = `The checkout couldn't be kept: ${(error as Error).message}`;
         queue.end(id, "failed");
-        record(nameOf(checkout), howEnded("failed", undefined, { failed }));
+        record(nameOf(checkout), howEnded("failed", undefined, { failed }), true);
         return refuse(to, 507, failed);
       }
       const run = newRun(agent, checkout, areas, shard, without, pinned, kept);

@@ -24,15 +24,16 @@ const AGGRESSIVE_NOW = AGGRESSIVE.replace("has waited 3 minutes", "waits").repla
 const idling = (said: string, minutes: string) => said.replace("back after 1 minute with", `back after ${minutes} with`);
 const FILE = "~/.hive/dispatcher/rent-figures.json";
 const LEVELS = "hive rent set takes the levels low, moderate and aggressive, as in hive rent set low wait 3m.\n";
-const FIGURES = "hive rent set low takes the figures wait and idle, as in hive rent set low wait 3m.\n";
+const FIGURES = "hive rent set low takes the figures wait, idle and burst, as in hive rent set low wait 3m.\n";
 const VALUES = "hive rent set low wait takes a whole number of minutes from 0 to 60 with m, as in 3m.\n";
 const IDLE_VALUES = "hive rent set low idle takes a whole number of minutes from 1 to 60 with m, as in 5m.\n";
+const BURSTS = "hive rent set low burst takes a whole number from 2 to 32 or never, as in 4.\n";
 const SET = '{"moderate":{"wait":7}}\n';
 const BOTH = '{"moderate":{"wait":7},"low":{"wait":4}}\n';
 /** What the list has when nothing is set. */
-const LISTED = "low          wait   10m\nlow          idle   1m\nmoderate     wait   5m\nmoderate     idle   1m\naggressive   wait   0m\naggressive   idle   1m\n";
+const LISTED = "low          wait    10m\nlow          idle    1m\nlow          burst   never\nmoderate     wait    5m\nmoderate     idle    1m\nmoderate     burst   5\naggressive   wait    0m\naggressive   idle    1m\naggressive   burst   never\n";
 const RESET_LEVELS = "hive rent reset takes the levels low, moderate and aggressive, as in hive rent reset low wait.\n";
-const RESET_FIGURES = "hive rent reset low takes the figures wait and idle, as in hive rent reset low wait.\n";
+const RESET_FIGURES = "hive rent reset low takes the figures wait, idle and burst, as in hive rent reset low wait.\n";
 const NO_IDLE = "~/.hive/dispatcher/rent-idle has no idle time that hive knows. Set one with hive rent idle <time>, as in hive rent idle 1m.\n";
 const IDLE_UNREAD = "The idle time can't be read from ~/.hive/dispatcher/rent-idle: EISDIR: illegal operation on a directory, read\n";
 
@@ -54,12 +55,13 @@ const unusable = (what: string, given: string[]): Row[] => [
 /** What hive rent set does. */
 const SAYS: Row[] = [
   ["alone lists every figure and marks none when none is set", null, true, [], 0, LISTED, null],
-  ["alone marks the figure that is set, with the default beside it", '{"low":{"wait":3}}', true, [], 0, LISTED.replace("10m", "3m   you set it, and the default is 10m"), '{"low":{"wait":3}}'],
-  ["alone marks each figure that is set", '{"low":{"wait":3},"moderate":{"wait":7},"aggressive":{"wait":60}}', true, [], 0, "low          wait   3m    you set it, and the default is 10m\nlow          idle   1m\nmoderate     wait   7m    you set it, and the default is 5m\nmoderate     idle   1m\naggressive   wait   60m   you set it, and the default is 0m\naggressive   idle   1m\n",'{"low":{"wait":3},"moderate":{"wait":7},"aggressive":{"wait":60}}'],
-  ["alone marks a figure that is set to its default", '{"low":{"wait":10}}', true, [], 0, LISTED.replace("10m", "10m   you set it, and the default is 10m"), '{"low":{"wait":10}}'],
+  ["alone marks the figure that is set, with the default beside it", '{"low":{"wait":3}}', true, [], 0, LISTED.replace("10m", "3m      you set it, and the default is 10m"), '{"low":{"wait":3}}'],
+  ["alone marks each figure that is set", '{"low":{"wait":3},"moderate":{"wait":7},"aggressive":{"wait":60}}', true, [], 0, "low          wait    3m      you set it, and the default is 10m\nlow          idle    1m\nlow          burst   never\nmoderate     wait    7m      you set it, and the default is 5m\nmoderate     idle    1m\nmoderate     burst   5\naggressive   wait    60m     you set it, and the default is 0m\naggressive   idle    1m\naggressive   burst   never\n", '{"low":{"wait":3},"moderate":{"wait":7},"aggressive":{"wait":60}}'],
+  ["alone marks a burst that is set, as a number or never", '{"low":{"burst":4},"moderate":{"burst":"never"}}', true, [], 0, "low          wait    10m\nlow          idle    1m\nlow          burst   4       you set it, and the default is never\nmoderate     wait    5m\nmoderate     idle    1m\nmoderate     burst   never   you set it, and the default is 5\naggressive   wait    0m\naggressive   idle    1m\naggressive   burst   never\n", '{"low":{"burst":4},"moderate":{"burst":"never"}}'],
+  ["alone marks a figure that is set to its default", '{"low":{"wait":10}}', true, [], 0, LISTED.replace("10m", "10m     you set it, and the default is 10m"), '{"low":{"wait":10}}'],
   ["alone marks nothing of a level with nothing set", '{"low":{}}', true, [], 0, LISTED, '{"low":{}}'],
-  ["alone lists the figures with no dispatcher, and says nothing of it", SET, false, [], 0, LISTED.replace("5m", "7m    you set it, and the default is 5m"), SET],
-  ["alone marks the time of rent-idle at each level that has none of its own, and leaves both files", '{"low":{"idle":2}}', true, [], 0, LISTED.replace("low          idle   1m", "low          idle   2m    you set it, and the default is 1m").replaceAll("idle   1m\n", "idle   5m    you set it, and the default is 1m\n"), '{"low":{"idle":2}}', ["5\n", "5\n"]],
+  ["alone lists the figures with no dispatcher, and says nothing of it", SET, false, [], 0, LISTED.replace("5m", "7m      you set it, and the default is 5m"), SET],
+  ["alone marks the time of rent-idle at each level that has none of its own, and leaves both files", '{"low":{"idle":2}}', true, [], 0, LISTED.replace("low          idle    1m", "low          idle    2m      you set it, and the default is 1m").replaceAll("idle    1m\n", "idle    5m      you set it, and the default is 1m\n"), '{"low":{"idle":2}}', ["5\n", "5\n"]],
   ...unusable("alone", []),
   ["low wait 3m sets 3 minutes at low alone", null, true, ["low", "wait", "3m"], 0, low("has waited 3 minutes"), '{"low":{"wait":3}}\n'],
   ["moderate wait 3m sets 3 minutes at moderate", null, true, ["moderate", "wait", "3m"], 0, MODERATE, '{"moderate":{"wait":3}}\n'],
@@ -71,6 +73,10 @@ const SAYS: Row[] = [
   ["low wait 3m keeps what is set at another level", SET, true, ["low", "wait", "3m"], 0, low("has waited 3 minutes"), '{"moderate":{"wait":7},"low":{"wait":3}}\n'],
   ["moderate wait 3m replaces what is set there, and keeps the rest", '{"moderate":{"wait":7},"low":{"wait":4}}', true, ["moderate", "wait", "3m"], 0, MODERATE, '{"moderate":{"wait":3},"low":{"wait":4}}\n'],
   ["low wait 3m sets it beside a level with nothing set", '{"low":{}}', true, ["low", "wait", "3m"], 0, low("has waited 3 minutes"), '{"low":{"wait":3}}\n'],
+  ["low burst 4 sets 4 runs at low alone", null, true, ["low", "burst", "4"], 0, low("has waited 10 minutes, or at once when 4 or more runs wait"), '{"low":{"burst":4}}\n'],
+  ["moderate burst 2 sets the fewest runs, beside the time that is set there", '{"moderate":{"wait":3}}', true, ["moderate", "burst", "2"], 0, MODERATE.replace("5 or more", "2 or more"), '{"moderate":{"wait":3,"burst":2}}\n'],
+  ["aggressive burst 32 sets the most runs, beside the time that is set there", '{"aggressive":{"wait":3}}', true, ["aggressive", "burst", "32"], 0, AGGRESSIVE.replace("3 minutes and", "3 minutes, or at once when 32 or more runs wait, and"), '{"aggressive":{"wait":3,"burst":32}}\n'],
+  ["moderate burst never has each run wait, however many do", '{"moderate":{"wait":3}}', true, ["moderate", "burst", "never"], 0, MODERATE.replace(", or at once when 5 or more runs wait", ""), '{"moderate":{"wait":3,"burst":"never"}}\n'],
   ["low wait 3m sets it with no dispatcher, and says so", null, false, ["low", "wait", "3m"], 0, `${low("has waited 3 minutes")}No dispatcher is running, so this counts once one runs.\n`, '{"low":{"wait":3}}\n'],
   ["low wait 3m sets it with a dispatcher that can't answer, and says so", null, 500, ["low", "wait", "3m"], 0, `${low("has waited 3 minutes")}The dispatcher didn't say how its machines stand. It answered with 500.\n`, '{"low":{"wait":3}}\n'],
   ["low wait 3m sets it with a dispatcher of an older hive, and says so", null, "older", ["low", "wait", "3m"], 0, `${low("has waited 3 minutes")}The dispatcher is of an older hive, so it doesn't go by the level. Stop it, then start it again.\n`, '{"low":{"wait":3}}\n'],
@@ -82,12 +88,15 @@ const SAYS: Row[] = [
   ["low idle 5m keeps for how long a run waits there", '{"low":{"wait":3}}', true, ["low", "idle", "5m"], 0, idling(low("has waited 3 minutes"), "5 minutes"), '{"low":{"wait":3,"idle":5}}\n'],
   ["low wait 3m takes the time of rent-idle over for the three levels, and removes that file", null, true, ["low", "wait", "3m"], 0, idling(low("has waited 3 minutes"), "5 minutes"), '{"low":{"idle":5,"wait":3},"moderate":{"idle":5},"aggressive":{"idle":5}}\n', ["5\n", null]],
   ["low wait 3m leaves a level its own idle time as it takes that of rent-idle over", '{"aggressive":{"idle":2}}', true, ["low", "wait", "3m"], 0, idling(low("has waited 3 minutes"), "5 minutes"), '{"aggressive":{"idle":2},"low":{"idle":5,"wait":3},"moderate":{"idle":5}}\n', ["5\n", null]],
+  ["low burst 4 takes the time of rent-idle over too", null, true, ["low", "burst", "4"], 0, idling(low("has waited 10 minutes, or at once when 4 or more runs wait"), "5 minutes"), '{"low":{"idle":5,"burst":4},"moderate":{"idle":5},"aggressive":{"idle":5}}\n', ["5\n", null]],
   ["low idle 3m leaves moderate and aggressive the time of rent-idle", null, true, ["low", "idle", "3m"], 0, idling(low("has waited 10 minutes"), "3 minutes"), '{"low":{"idle":3},"moderate":{"idle":5},"aggressive":{"idle":5}}\n', ["5\n", null]],
   ...unusable("low wait 3m", ["low", "wait", "3m"]).slice(-2),
   ...["fast", "constructor", "max", "off", ""].map((level): Row => [`refuses the level ${JSON.stringify(level)}`, SET, true, [level, "wait", "3m"], 1, LEVELS, SET]),
   ...["most", "constructor", ""].map((figure): Row => [`refuses the figure ${JSON.stringify(figure)}`, SET, true, ["low", figure, "3m"], 1, FIGURES, SET]),
-  ...["61m", "3", "2h", "1.5m", "03m", "-1m", "m", ""].map((time): Row => [`refuses the time ${JSON.stringify(time)}`, SET, true, ["low", "wait", time], 1, VALUES, SET]),
-  ...["0m", "61m", "5", ""].map((time): Row => [`refuses the idle time ${JSON.stringify(time)}`, SET, true, ["low", "idle", time], 1, IDLE_VALUES, SET, ["5\n", "5\n"]]),
+  ["refuses the level max for burst too", SET, true, ["max", "burst", "4"], 1, LEVELS, SET],
+  ...["61m", "3", "2h", "1.5m", "03m", "-1m", "m", "never", ""].map((time): Row => [`refuses the time ${JSON.stringify(time)}`, SET, true, ["low", "wait", time], 1, VALUES, SET]),
+  ...["0m", "61m", "5", "never", ""].map((time): Row => [`refuses the idle time ${JSON.stringify(time)}`, SET, true, ["low", "idle", time], 1, IDLE_VALUES, SET, ["5\n", "5\n"]]),
+  ...["1", "33", "04", "4m", "1.5", "Never", ""].map((many): Row => [`refuses the burst ${JSON.stringify(many)}`, SET, true, ["low", "burst", many], 1, BURSTS, SET]),
   ...[["low"], ["low", "wait"], ["low", "wait", "3m", "now"]].map((given): Row => [`prints the usage for ${given.length} arguments`, SET, true, given, 2, `${USAGE}\n`, SET]),
   ...([
     ["{", "it isn't JSON"],
@@ -99,10 +108,11 @@ const SAYS: Row[] = [
     ['{"fast":{"wait":3}}', "it has fast, and only low, moderate and aggressive have figures that can be set"],
     ['{"constructor":{}}', "it has constructor, and only low, moderate and aggressive have figures that can be set"],
     ['{"max":{"wait":3}}', "it has max, and only low, moderate and aggressive have figures that can be set"],
-    ['{"low":{"wait":3,"most":9}}', "it has most at low, where only wait and idle can be set"],
-    ['{"low":{"constructor":3}}', "it has constructor at low, where only wait and idle can be set"],
-    ...["0", "61"].map((value) => [`{"low":{"idle":${value}}}`, `it has ${value} as idle at low, which takes a whole number of minutes from 1 to 60`]),
-    ...["61", "-1", "1.5", '"3"', "null"].map((value) => [`{"moderate":{"wait":${value}}}`, `it has ${value} as wait at moderate, which takes a whole number of minutes from 0 to 60`]),
+    ['{"low":{"wait":3,"most":9}}', "it has most at low, where only wait, idle and burst can be set"],
+    ['{"low":{"constructor":3}}', "it has constructor at low, where only wait, idle and burst can be set"],
+    ...["61", "-1", "1.5", '"3"', '"never"', "null"].map((value) => [`{"moderate":{"wait":${value}}}`, `it has ${value} as wait at moderate, which takes a whole number of minutes from 0 to 60`]),
+    ...["0", "61", '"never"'].map((value) => [`{"low":{"idle":${value}}}`, `it has ${value} as idle at low, which takes a whole number of minutes from 1 to 60`]),
+    ...["1", "33", "2.5", '"4"', "null"].map((value) => [`{"moderate":{"burst":${value}}}`, `it has ${value} as burst at moderate, which takes a whole number from 2 to 32 or never`]),
     ['{"low":{"wait":"\\u001b[31m"}}', 'it has "\\u001b[31m" as wait at low, which takes a whole number of minutes from 0 to 60'],
     ['{"\\u001b[31m":{}}', "it has ␛[31m, and only low, moderate and aggressive have figures that can be set"],
   ] as [string, string][]).map(([file, why]): Row => [`low wait 3m is refused while the file has ${JSON.stringify(file)}`, file, true, ["low", "wait", "3m"], 1, `${FILE} can't be used, since ${why}. Put it right, or remove it for hive's own figures.\n`, file]),
@@ -120,6 +130,8 @@ const RESETS: Row[] = [
   ["low idle leaves moderate and aggressive the time of rent-idle, and removes that file", null, true, ["low", "idle"], 0, low("has waited 10 minutes"), '{"moderate":{"idle":5},"aggressive":{"idle":5}}\n', ["5\n", null]],
   ["low puts all of low's back, and leaves moderate and aggressive the time of rent-idle", '{"low":{"wait":4}}', true, ["low"], 0, low("has waited 10 minutes"), '{"moderate":{"idle":5},"aggressive":{"idle":5}}\n', ["5\n", null]],
   ["low wait leaves both files as they are when no wait is set there", null, true, ["low", "wait"], 0, idling(low("has waited 10 minutes"), "5 minutes"), null, ["5\n", "5\n"]],
+  ["moderate burst puts it back, and keeps the time that is set there", '{"moderate":{"wait":3,"burst":"never"}}', true, ["moderate", "burst"], 0, MODERATE, '{"moderate":{"wait":3}}\n'],
+  ["low puts back a burst along with the time", '{"moderate":{"wait":7},"low":{"wait":4,"burst":4}}', true, ["low"], 0, low("has waited 10 minutes"), SET],
   ...[["low", "wait"], ["low"]].flatMap((given): Row[] => [
     [`${given.join(" ")} leaves the file as it is when nothing is set there`, '{ "moderate": {"wait": 7} }', true, given, 0, low("has waited 10 minutes"), '{ "moderate": {"wait": 7} }'],
     [`${given.join(" ")} makes no file when there is none`, null, true, given, 0, low("has waited 10 minutes"), null],
