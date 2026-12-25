@@ -415,12 +415,13 @@ test("when the chat can't be told why a /new started none, the notifier says so,
   telegram.fail("rejects", "sendMessage");
   telegram.send(PAIRED, "/new");
   await taken({ telegram, saved });
-  assert.ok(notifier.said().endsWith(`\nStarted no chat: ${why}\nTelegram couldn't do sendMessage: Bad Request: chat not found\n`), notifier.said());
   telegram.fail(null);
   telegram.send(PAIRED, "/new");
   await taken({ telegram, saved });
   assert.deepEqual(messagesOf(telegram), [[PAIRED, undefined, `No chat was started. ${why}`]]);
   assert.equal(await notifier.stop(), 130);
+  const none = `Started no chat: ${why}\n`;
+  assert.ok(notifier.said().endsWith(`\n${none}Telegram couldn't do sendMessage: Bad Request: chat not found\n${none}`), notifier.said());
 });
 
 const RESETS = new Date(2100, 0, 1);
@@ -563,7 +564,7 @@ for (const [what, before, status, stderr] of NOTHING_TO_DO) {
   });
 }
 
-/** Each row is the token that the keychain has once Claude has answered, and the one that the reply is sent with. */
+/** Each row is what happens to the token in the keychain while Claude answers, and the one that the reply is sent with. */
 const TOKENS: [what: string, change: (token: string) => void, sentWith: string][] = [
   ["with the token that the keychain has by then", (token) => writeFileSync(token, "987:new\n"), "987:new"],
   ["with the token from before when the keychain has none by then", (token) => rmSync(token), "987:old"],

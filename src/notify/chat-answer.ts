@@ -106,14 +106,14 @@ async function promptFor(folder: string): Promise<string> {
   return [readFileSync(path.join(herdr, "chat.md"), "utf8").trim(), ...(about === null ? [] : [about]), ON_A_PHONE].join("\n\n");
 }
 
-/** Shows in the thread that the bot is typing, until `sent`, but never while the chat isn't paired. That it can't be shown is no reason to stop. */
+/** Shows in the thread that the bot is typing, until `sent`, but never while the chat isn't paired. That it can't be shown is no reason to stop, and is told nowhere. */
 async function showTyping(service: Notifier, token: string, chat: string, thread: number, sent: AbortSignal): Promise<void> {
   while (!sent.aborted) {
     try {
       checkPaired(chat);
       await service.showTyping?.(token, chat, thread);
     } catch {
-      // Not told: when it lasts, the reply can't be sent either, and that is told.
+      // The reply still comes, or its own sending says why not.
     }
     await wait(TYPING, undefined, { signal: sent }).catch(() => {});
   }
