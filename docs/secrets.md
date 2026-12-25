@@ -6,7 +6,7 @@ A factory names the secrets that its workers get, such as the token of an [MCP s
 - **`hive secret <name>`** says whether the secret is there, and where. It never says what it is.
 - **`hive secret rm <name>`** takes it out.
 
-**hive gives no agent a secret yet.** It still [refuses a factory that names one](the-factory-spec.md#what-hive-refuses-of-020) everywhere but in `hive mcp`, so no card goes through it. For now, a secret is only kept.
+**hive gives no agent a secret yet.** It still [refuses a factory that names one](the-factory-spec.md#what-hive-refuses-of-020) everywhere but in `hive mcp`, so no card goes through it. Only [`hive mcp serve` and `hive mcp headers`](mcp-servers.md#how-a-server-gets-its-secrets) hand a value on, for an MCP server that you have approved, and nothing runs these two by itself yet.
 
 ## Keeping one
 
@@ -20,7 +20,7 @@ Kept DOCS_TOKEN in the keychain item hive-secret/DOCS_TOKEN.
 - **Ctrl-C keeps nothing,** and exits with 130. Ctrl-D in place of a value keeps nothing either, with exit code 1.
 - **It can come from another program too.** When stdin isn't a terminal, hive asks nothing and reads all of it, as in `pbpaste | hive secret set DOCS_TOKEN`. Don't write the value itself in a command, since your shell keeps that in its history.
 - **It is the keychain item `hive-secret/<name>`,** under your user name. hive reads the first item of that name, whichever account it is under. So when it still reads another value once yours is there, from an item under another account that comes first, it takes out every item of that name, also those after yours, and adds yours again. Otherwise the items under other accounts stay. `hive secret rm` takes out every item of that name.
-- **The value is never an argument of a process,** where `ps` would show it, since hive gives it to macOS's `security` command on stdin. hive prints it nowhere, and keeps it in no file.
+- **The value is never an argument of a process,** where `ps` would show it, since hive gives it to macOS's `security` command on stdin. `hive secret` prints it nowhere, and hive keeps it in no file. The one command of hive's that prints a value is [`hive mcp headers`](mcp-servers.md#how-a-server-gets-its-secrets), for Claude Code.
 - **hive reads the item back.** When it hasn't the new value, such as while the keychain is locked, hive says that it isn't kept, and exits with 1.
 
 ## Names and values

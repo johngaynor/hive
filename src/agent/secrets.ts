@@ -1,8 +1,9 @@
 // The secrets for agents, such as the token of an MCP server. Each has a name,
 // and its value is in the macOS keychain, in the item hive-secret/<name>, or in
 // the variable HIVE_SECRET_<name> of hive's own environment, which goes before
-// the item. hive gives them to nobody yet: src/agent/keys.ts takes the variables
-// out of what an agent and the tests get.
+// the item. Only hive mcp serve and hive mcp headers hand a value on, for an MCP
+// server that the user has approved. src/agent/keys.ts takes the variables out of
+// what an agent and the tests get.
 //
 // No message holds a value.
 

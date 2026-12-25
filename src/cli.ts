@@ -15,7 +15,7 @@ import { benchAdd, benchRun, benchShow } from "./cli/bench.ts";
 import { answer, carryOn, doNamed, log, outliving, resume, run, start, stop, watch, watching } from "./cli/cards.ts";
 import { design, designCard, designSaved } from "./cli/design.ts";
 import { expandedText, factoriesText, fetchImports, show } from "./cli/factories.ts";
-import { mcpAllow, mcpForget, mcpText } from "./cli/mcp.ts";
+import { mcpAllow, mcpForget, mcpHeaders, mcpServe, mcpText } from "./cli/mcp.ts";
 import { cardCheckout, checkout, complain, fail, say, tellWatch } from "./cli/out.ts";
 import { addDispatcher, addNotifier, addWatches, addWorker, dispatcher, dispatcherCancel, dispatcherPurge, machinePrice, machinePrices, machineSwitch, machineTier, paired, removeKind, removeWatches, runNotifier, runNotifierChat, switchThreads, unpaired, worker } from "./cli/install.ts";
 import { rent, rentDown, rentIdle, rentLevel, rentProfile, rentProfileMake, rentReset, rentSet, rentSpike, rentUp, rentUsage } from "./cli/rent.ts";
@@ -39,8 +39,10 @@ try {
   else if (command === "show" && args.length === 1) say(show(readFactory(expanded(args[0]!))));
   else if (command === "show" && args.length === 2 && args[1] === "--mermaid") say(mermaid(graphOf(readFactory(expanded(args[0]!)))));
   else if (command === "expand" && args.length === 1) say(expandedText(args[0]!));
-  else if (command === "mcp" && args[0] === "allow") args.length === 3 ? say(mcpAllow(args[1]!, args[2]!)) : fail(USAGE, 2); // Before the last one of these, which would take allow for a factory, as it would forget.
+  else if (command === "mcp" && args[0] === "allow") args.length === 3 ? say(mcpAllow(args[1]!, args[2]!)) : fail(USAGE, 2); // Before the last one of these, which would take allow for a factory, as it would forget, serve and headers.
   else if (command === "mcp" && args[0] === "forget") args.length === 3 ? say(mcpForget(args[1]!, args[2]!)) : fail(USAGE, 2);
+  else if (command === "mcp" && args[0] === "serve") args.length === 2 ? (process.exitCode = await mcpServe(args[1]!)) : fail(USAGE, 2);
+  else if (command === "mcp" && args[0] === "headers") args.length === 2 ? say(await mcpHeaders(args[1]!)) : fail(USAGE, 2);
   else if (command === "mcp" && args.length === 1) say(mcpText(args[0]!));
   else if (command === "secret" && args[0] === "set") await (args.length === 2 ? secretSet(args[1]!) : fail(USAGE, 2)); // Before the last one of these, which would take set for a secret's name, as it would rm.
   else if (command === "secret" && args[0] === "rm") await (args.length === 2 ? secretRemove(args[1]!) : fail(USAGE, 2));

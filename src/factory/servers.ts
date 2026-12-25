@@ -117,10 +117,18 @@ function textsBy(written: unknown): Record<string, string> {
   return Object.fromEntries(Object.entries(mapping(written) ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
 }
 
+/** A `{{NAME}}` in a text, with the name as its group. */
+const NAMED = /\{\{(.*?)\}\}/gs;
+
 /** The name of each secret that `texts` have as `{{NAME}}`, once: all that is between the braces, as it is written, unless that is blank. */
 function namedIn(texts: string[]): string[] {
-  const names = texts.flatMap((text) => [...text.matchAll(/\{\{(.*?)\}\}/gs)].map(([, name]) => name!));
+  const names = texts.flatMap((text) => [...text.matchAll(NAMED)].map(([, name]) => name!));
   return [...new Set(names)].filter((name) => name.trim() !== "");
+}
+
+/** The text with the value of each secret in the place of its `{{NAME}}`, from `values`, which has them by their names. A `{{NAME}}` that isn't there stays, as one with a blank name does, and so does one in a value. */
+export function filled(text: string, values: Map<string, string>): string {
+  return text.replace(NAMED, (written, name: string) => values.get(name) ?? written);
 }
 
 /** The host that `url` goes to over plain http, or undefined for one of HERE and for any other url. One that can't be parsed isn't passed over, and nothing of it is given, as `hostOf` has it. */

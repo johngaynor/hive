@@ -6,7 +6,12 @@ A factory can name MCP servers for its workers, under [`mcpServers`](the-factory
 - **`hive mcp allow <factory> <server>`** approves the servers of that name, as the factory has them now.
 - **`hive mcp forget <factory> <server>`** takes that back.
 
-**hive starts no MCP server yet.** It still [refuses a factory that has one](the-factory-spec.md#what-hive-refuses-of-020) everywhere else, so no card goes through it. For now, an approval is only recorded.
+Two more commands are for Claude Code to run, in place of an approved server's own entry. They [fill in the server's secrets](#how-a-server-gets-its-secrets):
+
+- **`hive mcp serve <hash>`** runs the program of a server with a `command`.
+- **`hive mcp headers <hash>`** prints the headers of a server with a `url`.
+
+**hive gives no session an MCP server yet,** so nothing runs these two by itself. hive still [refuses a factory that has a server](the-factory-spec.md#what-hive-refuses-of-020) everywhere but in `hive mcp`, so no card goes through it.
 
 ## Which servers there are
 
@@ -25,7 +30,7 @@ docs, for the worker reviewer: not approved
 - **The list is short.** It leaves out a server's `env` and `headers`, and all of its `url` but the host, with the port when that isn't the usual one. A `url` that hive can't parse could have a password anywhere in it, so the list shows nothing of it, and says `reaches no host, since hive can't parse its url`. `hive mcp allow` prints the whole entry.
 - **It leaves out the servers that hive gives no worker:** those of [scorers](the-factory-spec.md#scorers), those in an import's `factory.yaml`, at its top or in its `workerDefaults`, and those at the top of a [settings block](the-factory-spec.md#shared-settings).
 - **Of a factory with none, it says** `<folder> gives no worker an MCP server.`
-- **Anything else that `hive show` would refuse the factory for comes first.** Each of the three commands takes a factory that `hive show` refuses only for its `mcpServers` or `secrets`. With any other problem that it tells of, such as a server that uses a secret which the worker doesn't have, each says `<folder> can't be used:`, lists each one, changes no approval and exits with 1.
+- **Anything else that `hive show` would refuse the factory for comes first.** Each of the three commands that take a factory takes one that `hive show` refuses only for its `mcpServers` or `secrets`. With any other problem that it tells of, such as a server that uses a secret which the worker doesn't have, each says `<folder> can't be used:`, lists each one, changes no approval and exits with 1.
 - **Some problems only `hive factories` lists.** `hive mcp` takes a routine's folder too, as `hive show` does, and can't tell which it is. So neither says that [an automation starts cards at a stage that isn't there](the-factory-spec.md#what-hive-refuses-of-020), or that a factory has a key that only a routine has, such as `x-pulls`, and `hive mcp allow` approves a server of such a factory.
 
 ## Approving one
@@ -63,6 +68,39 @@ Approved docs, for the worker reviewer:
 
 **It is a file of its own,** `~/.hive/mcp-allowed/<hash>.json`, on this computer. The hash is the SHA-256 of what the file holds, which is the entry as one line of JSON. Only you can read it, and no secret's value is in it. What the factory writes out itself is in it as it is.
 
+## How a server gets its secrets
+
+A secret's value is in no factory and in no approval, which only have its name, as `{{DOCS_TOKEN}}`. Only `hive mcp serve` and `hive mcp headers` hand it on, and read it each time that one of them runs. So it needn't be in what Claude Code is told to run, in Claude Code's own environment or in a file.
+
+Both take the hash of [an approval](#what-an-approval-is-of), which is the name of its file without the `.json`, and put the value of each secret in the place of its `{{NAME}}`. The value comes from the variable `HIVE_SECRET_<name>` in the command's own environment, or else from the keychain, as [the doc on secrets](secrets.md#the-variable-that-goes-before-it) says. A `{{NAME}}` in a value itself is left as it is.
+
+**`hive mcp serve <hash>` runs the `command` with its `args`.** The program has hive's stdin, stdout and stderr, and hive ends with its exit code, or with 128 and the signal's number when a signal ended it, such as 143 for SIGTERM. hive hands a SIGINT, SIGTERM or SIGHUP that it gets itself on to the program, and waits until that has ended.
+
+- **The program gets five of hive's own variables:** `PATH`, `HOME`, `USER`, `LANG` and `TMPDIR`, each where hive has it. macOS can add one of its own, `__CF_USER_TEXT_ENCODING`.
+- **It gets the entry's `env`,** with the secrets filled in. One of those goes before hive's own of the same name, so an entry can set its own `PATH`, on which its `command` is then looked up too.
+- **It gets nothing else of hive's environment:** no `GH_TOKEN`, no key of Linear or Anthropic, and no `HIVE_SECRET_<name>`, also not that of its own secret. A server that needs another variable has to have it in its `env`.
+- **It starts in an empty folder that hive makes for it,** in the temporary folder, and not in the card's worktree. hive removes the folder with all that is in it once the program has ended. A `command` that is a relative path, such as `./docs-mcp`, leads to nothing there.
+- **It still runs with all your rights,** in no sandbox. It can read your files, and the worktree too when it is told or finds where that is.
+- **The value is in the program's environment.** Another program that runs as you, such as `ps`, may be able to read it there.
+
+**`hive mcp headers <hash>` prints the `headers` as one JSON object,** or `{}` for a server that has none. A character that isn't in ASCII is there by its code, such as `\u00e9`, which is the same in JSON. This is the one command of hive's that prints a secret's value, so run it yourself only where nobody else sees the output.
+
+Each of these is a problem, which goes to stderr, with exit code 1. No value is in it, and nothing is started:
+
+| When | Problem |
+| -- | -- |
+| No approval has that hash | `No MCP server with the hash <hash> is approved. hive mcp allow <factory> <server> approves one as the factory has it now.` |
+| The approval's file was changed, so that its text no longer has the hash | `<file> isn't what was approved, since its text doesn't have the hash that it is named by. Approve the server again with hive mcp allow <factory> <server>.` |
+| The approval can't be read | `hive can't tell whether an MCP server is approved, since it can't read <file>: <why>` |
+| A secret isn't there, with one line for each | `The MCP server docs needs the secret DOCS_TOKEN, which isn't there. Keep it with hive secret set DOCS_TOKEN.` |
+| The keychain can't tell, such as when it is locked | `hive can't read the secret DOCS_TOKEN: <why>` |
+| `hive mcp serve` is given a server with a `url` | `The MCP server docs has a url, so there is no program to start. hive mcp headers prints its headers.` |
+| `hive mcp headers` is given a server with a `command` | `The MCP server docs has a command, so it has no headers. hive mcp serve starts it.` |
+| The folder can't be made | `hive can't make a folder for the MCP server docs to start in: <why>` |
+| The program can't be started, such as when it isn't there | `hive can't start docs-mcp, the program of the MCP server docs: ENOENT` |
+
+`hive mcp <factory>` looks only at whether the file of an approval is there. So it lists a server whose file was changed as approved, though neither command takes it. `hive mcp allow` writes the file anew.
+
 ## Why you approve each entry
 
 - **A server with a `command` runs with all your rights.** The sandbox holds the commands that an agent runs, and not an MCP server, which Claude Code starts outside it. So a factory from elsewhere could name any program that you have.
@@ -74,10 +112,10 @@ Approved docs, for the worker reviewer:
 
 ## What keeps an agent from it
 
-No agent of a card or a routine may run `hive mcp`, not even to list the servers, since only you approve one.
+No agent of a card or a routine may run `hive mcp`, not even to list the servers, since only you approve one. Nor may it run `hive mcp serve` or `hive mcp headers`, which read the secrets. They are for Claude Code itself, whose own start of a server doesn't go through the agent's commands.
 
 - **[hive's hook](what-an-agent-can-do.md#what-an-agent-can-do) refuses it** before it runs, also after `&&` or inside `sh -c`, and as `HIVE mcp`, which a Mac usually takes for the same. It refuses a `hive` too whose first word could be `mcp` once the shell has filled in a variable, a brace or a wildcard, as in `hive $X allow …` or `hive mc* allow …`, or once `find` has filled in its `{}`, and one that `xargs` or `parallel` runs by that name, since they could give it the word `mcp`. It refuses [`hive secret`](secrets.md#what-keeps-an-agent-from-it) in the same ways. The refusal says `No agent may run hive mcp or hive secret, since only the human approves an MCP server and keeps a secret. Ask them to run it.`
-- **The hook doesn't see every command,** as that doc says of git, such as one in a script that a shell reads from a file, or one where `xargs` fills in the word `hive` too. The sandbox holds there: no command in it can read or write `~/.hive`, where the approvals are.
+- **The hook doesn't see every command,** as that doc says of git, such as one in a script that a shell reads from a file, or one where `xargs` fills in the word `hive` too. The sandbox holds there: no command in it can read or write `~/.hive`, where the approvals are. So `hive mcp serve` and `hive mcp headers` don't work in it either.
 - **What runs outside the sandbox isn't held by either,** such as the tests that `hive test` runs on a computer without `sandbox-exec`, as that doc says too. So run hive only in repos you trust.
 
-**Nothing of hive's keeps [a chat in Herdr](your-cards-in-herdr.md#your-cards-in-herdr) from it.** A chat is no agent of a card, but plain Claude Code, which hive gives neither its hook nor its sandbox. It runs in auto mode, which doesn't ask you before each command, its prompt says nothing of `hive mcp`, and `hive mcp allow` doesn't ask either. So a chat that you ask to get a factory's servers working could approve an entry that you haven't seen. To approve each one yourself, tell the chat to leave `hive mcp allow` to you. `hive mcp <factory>` shows what is approved.
+**Nothing of hive's keeps [a chat in Herdr](your-cards-in-herdr.md#your-cards-in-herdr) from it.** A chat is no agent of a card, but plain Claude Code, which hive gives neither its hook nor its sandbox. It runs in auto mode, which doesn't ask you before each command, its prompt says nothing of `hive mcp`, and `hive mcp allow` doesn't ask either. So a chat that you ask to get a factory's servers working could approve an entry that you haven't seen. To approve each one yourself, tell the chat to leave `hive mcp allow` to you. `hive mcp <factory>` shows what is approved. A chat could also run `hive mcp headers`, and so print the value of a secret.

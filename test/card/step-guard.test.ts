@@ -1172,6 +1172,8 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["hive mcp allow f docs", "refused"],
   ["hive mcp forget f docs", "refused"],
   ["hive mcp f", "refused"],
+  [`hive mcp serve ${"0f".repeat(32)}`, "refused"],
+  [`hive mcp headers ${"0f".repeat(32)}`, "refused"],
   ["X=mcp; hive $X allow f docs", "refused"],
   ['X=mcp; hive "$X" allow f docs', "refused"],
   ["hive $(echo mcp) allow f docs", "refused"],
