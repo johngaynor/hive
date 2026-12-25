@@ -197,7 +197,7 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   stop?.removeEventListener("abort", pass);
   if (code === "ENOENT") throw new SessionError("claude isn't installed, or isn't on your PATH");
   // Claude Code clears old sessions away. The message holds all that the steps before handed off, so a new one can go on from there, billed as the step began.
-  if (code !== 0 && spec.resume !== undefined && stderr.includes("No conversation found")) return runSession({ ...spec, resume: undefined }, billing);
+  if (spec.resume !== undefined && isGone(code, stderr)) return runSession({ ...spec, resume: undefined }, billing);
 
   const events = stdout.split("\n").map(eventIn);
   const limit = limitIn(events);
@@ -210,6 +210,9 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   if (code !== 0 || answered === undefined) throw new SessionError(noAnswer(result.result || "claude gave no reason", account, limit), session, limit);
   return { ...session, answer: answered.structured_output };
 }
+
+/** Whether a claude that was to go on with a session ended with `code` since it has that session no more, as `stderr` says then. */
+export const isGone = (code: string | number | null, stderr: string): boolean => code !== 0 && stderr.includes("No conversation found");
 
 /** Says that a session ended with no answer and `why`, and on a chosen `account`, by its folder, also which one, on the first line, since the panel shows only that. A limit that it stopped at comes first. */
 export function noAnswer(why: string, account: string | null, limit: Limit | undefined): string {

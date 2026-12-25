@@ -131,9 +131,10 @@
 0.1 test/notify/brief.test.ts
 45.6 test/notify/notifier-acts.test.ts
 34.5 test/notify/notifier-brief.test.ts
-66.3 test/notify/notifier-chats.test.ts
+81.9 test/notify/notifier-chats.test.ts
 48.6 test/notify/notifier-events.test.ts
 30.2 test/notify/notifier-merges.test.ts
+142.3 test/notify/notifier-talks.test.ts
 11.3 test/notify/notifier.test.ts
 0.1 test/plain.test.ts
 4.4 test/rent.test.ts
