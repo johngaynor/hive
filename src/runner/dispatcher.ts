@@ -23,8 +23,8 @@
 // lists its machine no more when that was a rented one.
 //
 // It also notes what it did, for the Services tile of hive-v3 in Herdr: how each
-// run was queued, and what became of it and of each worker. It decides nothing by
-// that.
+// run was queued, what became of it and of each worker, how many machines it
+// rented by itself and which it gave back. It decides nothing by that.
 
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
@@ -60,8 +60,9 @@ import { pricedNames, pricesIn, pricesText } from "./prices.ts";
 import { costOf, openTimes } from "./rented.ts";
 import { rentedNameOf, rentedNamesOf } from "./instances.ts";
 import { openScalerLog } from "./scaler-log.ts";
+import type { GaveBack, Refused, Rented } from "./scaler-log.ts";
 import { ASKS, openScaler } from "./scaler.ts";
-import type { Facts, WorkerFact } from "./scaler.ts";
+import type { Facts, Noted, WorkerFact } from "./scaler.ts";
 
 const OWN_WORKER = path.join(import.meta.dirname, "own-worker.ts");
 
@@ -127,7 +128,7 @@ interface Told {
   looked?: (leaving: string[]) => void;
 }
 
-/** Notes one thing that the dispatcher did, for Herdr: the card, checkout or machine it is about, and what, of which only the first line counts. A worker may have written some of it. `tests` marks it as on a test run, for the Services tile's pill Tests. */
+/** Notes one thing that the dispatcher did, for Herdr: the card, checkout or machine it is about, or `Scaler`, and what, of which only the first line counts. A worker may have written some of it. `tests` marks it as on a test run, for the Services tile's pill Tests. */
 type Recorder = (name: string, text: string, tests?: true) => void;
 
 /** A run that waits or runs, or that has ended while its hive test hasn't read all of it. */
@@ -1029,7 +1030,15 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       const name = rentedNameOf(worker);
       return isGone && name !== null && !there.includes(name) ? [worker] : [];
     }));
-  const scaler = openScaler(rentFacts, says, dropGivenBack, scalerLog.keep, on.looked);
+  /** Keeps a line of the scaler, and notes for Herdr how many machines were rented or which one was given back, also when the line can't be kept. */
+  const keepScaled = (line: Rented | Refused | GaveBack, noted?: Noted) => {
+    scalerLog.keep(line);
+    if (noted === undefined) return;
+    const { did, machines } = line;
+    const { count, reason } = noted;
+    record("Scaler", did === "gave-back" ? `Gave back ${machines[0]}, ${count} still rented: ${reason}` : `Rented ${machines.length} ${machines.length === 1 ? "machine" : "machines"}, with ${count} already rented: ${reason}`);
+  };
+  const scaler = openScaler(rentFacts, says, dropGivenBack, keepScaled, on.looked);
   let rentsNoMore = Promise.resolve();
 
   return {
