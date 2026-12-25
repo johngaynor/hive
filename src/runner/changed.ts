@@ -6,8 +6,10 @@
 // tests, and it never refuses. A file under src/cli/, where the command
 // groups are, has no area of its own: one that test/changed.yaml names for a
 // command runs the tests that start that command, and any other counts as
-// src/cli.ts. A doc in docs/ runs the area docs, which checks the docs' links,
-// and each test file that names the doc by its path.
+// src/cli.ts. README.md, or a doc in docs/, runs the area docs, which checks
+// their links, and each test file that names it by its path. Once it is
+// deleted, it runs only docs. test/times.txt, the list of how long each test
+// file takes, runs the area shards, which checks it.
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -28,11 +30,20 @@ const CLI = "src/cli.ts";
 /** The folder of the command groups, whose files src/cli.ts dispatches to. One that commands: names is a module of those commands, and any other counts as src/cli.ts. */
 const CLI_FOLDER = "src/cli/";
 
-/** The folder of the docs, one for each subject. A change to one runs the area docs, which is DOCS_TEST, and the test files that name it by its path. */
+/** The folder of the docs, one for each subject. A change to one runs the area docs, which is DOCS_TEST, and, unless it is deleted, the test files that name it by its path. */
 const DOCS = "docs/";
 
-/** The test of the docs' links, which is the area docs. */
+/** The overview at the repo's root, which is placed as a doc in DOCS is. */
+const README = "README.md";
+
+/** The test of the links of README and the docs, which is the area docs. */
 const DOCS_TEST = "test/docs.test.ts";
+
+/** The list of how long each test file takes. A change to it, also when it is deleted, runs the area shards, which is SHARDS_TEST. */
+const TIMES = "test/times.txt";
+
+/** The test of that list and of how the test files are dealt out by it, which is the area shards. */
+const SHARDS_TEST = "test/shards.test.ts";
 
 /** What begins the line near the top of a test file that names the hive commands it starts, after which they come with commas between. */
 const HEADER = "// Starts hive:";
@@ -128,8 +139,8 @@ export function pickedFor(checkout: string, changes: Change[], listed: Listed, {
       if (typeof area === "string") bring(area, `${importer}, whose imports reach ${listing(reached)}`);
     }
   }
-  // A test file that names a changed doc by its path, such as docs/tests.md, reads it, so it runs too.
-  const docs = changes.filter(({ file, deleted }) => !deleted && file.startsWith(DOCS)).map(({ file }) => file);
+  // A test file that names a changed doc by its path, such as docs/tests.md or README.md, may read it, so it runs too, but not for a deleted one.
+  const docs = changes.filter(({ file, deleted }) => !deleted && isDoc(file)).map(({ file }) => file);
   if (docs.length > 0) {
     for (const [test, named] of namersOf(checkout, docs, changed, walked().files)) {
       const area = placed(checkout, { file: test, deleted: false });
@@ -266,6 +277,11 @@ function namersOf(checkout: string, docs: string[], changed: Set<string>, files:
   return found;
 }
 
+/** Whether a file is README.md at the repo's root, or under docs/. */
+function isDoc(file: string): boolean {
+  return file === README || file.startsWith(DOCS);
+}
+
 function isTest(file: string): boolean {
   return file.startsWith("test/") && file.endsWith(".test.ts");
 }
@@ -291,7 +307,8 @@ function placed(checkout: string, { file, deleted }: Change): string | null | un
   if (file.startsWith(CLI_FOLDER)) return null; // Its tests are those that start the commands it handles, which startersOf brings, and never test/cli/.
   if (parts[0] === "src" && parts.length > 2) return isFolder(path.join(checkout, "test", parts[1]!)) && AREA.test(parts[1]!) ? parts[1]! : undefined;
   if (parts[0] === "herdr" && parts.length > 1) return "herdr";
-  if (file.startsWith(DOCS) && parts.length > 1) return isFile(path.join(checkout, DOCS_TEST)) ? "docs" : undefined;
+  if (isDoc(file)) return isFile(path.join(checkout, DOCS_TEST)) ? "docs" : undefined;
+  if (file === TIMES) return isFile(path.join(checkout, SHARDS_TEST)) ? "shards" : undefined;
   return undefined;
 }
 
