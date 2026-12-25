@@ -15,10 +15,11 @@ import { fakeDispatcher } from "../fake-dispatcher.ts";
 const asked = (level: string, after = "1 minute") => `Asked the dispatcher to rent up to 32 machines. The level stays ${level}, which gives each back after ${after} with no run.\n`;
 const OFF = "The level is off, which gives each machine back as soon as it has no run, so a spike would rent for nothing. Set another level with hive rent level, then spike again.\n";
 const NO_DISPATCHER = "No dispatcher is running, so nothing was rented. Start it, then spike again.\n";
+const NO_FIGURES = "~/.hive/dispatcher/rent-figures.json can't be used, since it has 61 as wait at low, which takes a whole number of minutes from 0 to 60. Put it right, or remove it for hive's own figures.\n";
 const FAR = "2099-12-22T10:32:00.000Z";
 
-/** Each row is the file of the level, or null for none, or "a folder" in its place, whether a dispatcher runs, or 500 for one that can't answer, or "older" for one of an older hive, what is given after spike, and what the command says: on stdout when it asks for a spike, and else on stderr. The test's home folder is ~ in what it says. With "a folder" after that, one is in place of the spike's file. The row can end with the file of the idle time, or "a folder" in its place. */
-const SAYS: [what: string, file: string | null, dispatcher: boolean | 500 | "older", given: string[], asks: boolean, says: string, spiked?: "a folder", idle?: string][] = [
+/** Each row is the file of the level, or null for none, or "a folder" in its place, whether a dispatcher runs, or 500 for one that can't answer, or "older" for one of an older hive, what is given after spike, and what the command says: on stdout when it asks for a spike, and else on stderr. The test's home folder is ~ in what it says. With "a folder" after that, one is in place of the spike's file. The row can go on with the file of the idle time, and end with that of the figures that are set, or "a folder" in the place of either. */
+const SAYS: [what: string, file: string | null, dispatcher: boolean | 500 | "older", given: string[], asks: boolean, says: string, spiked?: "a folder", idle?: string, figures?: string][] = [
   ["asks at low", "low\n", true, [], true, asked("low")],
   ["asks at moderate", "moderate\n", true, [], true, asked("moderate")],
   ["asks at aggressive", "aggressive\n", true, [], true, asked("aggressive")],
@@ -35,11 +36,17 @@ const SAYS: [what: string, file: string | null, dispatcher: boolean | 500 | "old
   ["is refused at max", `max ${FAR}\nlow\n`, true, [], false, "The level is max, which holds 32 machines already.\n"],
   ["is refused when the file has no level", "fast\n", true, [], false, "~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive, max and off. Set one with hive rent level <level>.\n"],
   ["is refused when the level can't be read", "a folder", true, [], false, "The level at which the dispatcher rents can't be read from ~/.hive/dispatcher/rent-level: EISDIR: illegal operation on a directory, read\n"],
-  ["prints the usage with an argument", "low\n", true, ["now"], false, `${USAGE}\n`],
+  ["is refused when the figures can't be read", "low\n", true, [], false, "The figures of the rent levels can't be read from ~/.hive/dispatcher/rent-figures.json: EISDIR: illegal operation on a directory, read\n", undefined, undefined, "a folder"],
+  ...([
+    ["", "low\n", true],
+    [", also at off", "off\n", true],
+    [", also with no dispatcher", "low\n", false],
+  ] as const).map(([also, level, runs]): (typeof SAYS)[number] => [`is refused when a figure isn't allowed${also}`, level, runs, [], false, NO_FIGURES, undefined, undefined, '{"low":{"wait":61}}']),
+  ["prints the usage with an argument","low\n", true, ["now"], false, `${USAGE}\n`],
   ["prints the usage with an empty argument", "low\n", true, [""], false, `${USAGE}\n`],
 ];
 
-for (const [what, file, dispatcher, given, asks, says, spiked, idle] of SAYS) {
+for (const [what, file, dispatcher, given, asks, says, spiked, idle, figures] of SAYS) {
   test(`hive rent spike ${what}`, async (t) => {
     if (dispatcher === false) ownHome(t, "exit 0");
     else await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify({ workers: [], waiting: [], ...(dispatcher === "older" ? {} : { renting: { rented: 0, why: null } }) })));
@@ -50,6 +57,8 @@ for (const [what, file, dispatcher, given, asks, says, spiked, idle] of SAYS) {
     if (spiked !== undefined) mkdirSync(spike);
     if (idle === "a folder") mkdirSync(dispatcherFile("rent-idle"));
     else if (idle !== undefined) writeFileSync(dispatcherFile("rent-idle"), idle);
+    if (figures === "a folder") mkdirSync(dispatcherFile("rent-figures.json"));
+    else if (figures !== undefined) writeFileSync(dispatcherFile("rent-figures.json"), figures);
     const before = Date.now();
     const ended = await new Promise((resolve) => {
       execFile(process.execPath, [CLI, "rent", "spike", ...given], { timeout: LIMIT, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
