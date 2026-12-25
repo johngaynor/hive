@@ -7,7 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
-import { cardsOf } from "../../herdr/mods/hive/cards.ts";
+import { cardsOf } from "../../src/card/overview.ts";
 import { readLog } from "../../src/card/log.ts";
 import { agentIn, holdOf, isLocked, readRun, saveRun } from "../../src/card/run-file.ts";
 import { stopRun } from "../../src/card/stop.ts";

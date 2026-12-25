@@ -1,8 +1,8 @@
 // The Chat section: Claude Code chats of the space you are in, under the tile Needs
 // you, at the left of every view.
 // Each chat is plain Claude Code in the space's folder, in auto mode, with a
-// short prompt from hive, chat.md, added to its own. It runs on the account that
-// is chosen for hive's agents in the settings.
+// short prompt from hive, src/agent/chat-prompt.md, added to its own. It runs on
+// the account that is chosen for hive's agents in the settings.
 //
 // The layout has this twice. The head is the row of chats, with + for another.
 // Below it, a stack shows one of two things: Herdr's agent block with the
@@ -14,7 +14,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, exec, focused, hc, home, layout, run, setShared, shared, spaces, terminals } from "herdr";
-import { LABEL, aboutSpace, besideOf, chatsOf, claudeWith, nameOf } from "./chats.js";
+import { LABEL, besideOf, chatsOf, claudeWith, nameOf } from "./chats.js";
 
 const PICKED = "hive-chats"; // The address of the chat that each folder shows.
 const LOOK_MS = 1000;
@@ -61,7 +61,7 @@ function pick(folder, chat) {
 async function aboutFolder(folder) {
   try {
     const { code, stdout } = await exec("node", [`${appHome()}/mods/hive/cards.ts`, folder], { timeout: READ_MS });
-    return code === 0 ? aboutSpace(JSON.parse(stdout)) : null;
+    return code === 0 ? JSON.parse(stdout).about : null;
   } catch {
     return null;
   }
@@ -79,6 +79,13 @@ async function accountFolder() {
 }
 
 /**
+ * The file with hive's prompt, in the checkout that the panel is linked from. The
+ * `..` stay in the path, since only what opens it goes through the link first.
+ * Without them, it would lead to a folder beside Herdr's own.
+ */
+const promptFile = () => `${appHome()}/mods/hive/../../../src/agent/chat-prompt.md`;
+
+/**
  * Starts a chat in `folder`, told of the hive space whose folder that is, and
  * picks it in the Chat section of the Herdr space whose folder is `labelFolder`.
  * It is labelled with that one, since a chat shows only in the Chat section of
@@ -88,7 +95,7 @@ async function accountFolder() {
  */
 export async function startChat(labelFolder, folder, first) {
   const [about, account] = await Promise.all([aboutFolder(folder), accountFolder()]);
-  const claude = claudeWith(`${appHome()}/mods/hive/chat.md`, about, first, account);
+  const claude = claudeWith(promptFile(), about, first, account);
   const { code, stdout, stderr } = await hc(["run", "--bg", "--json", "--no-parent", "--cwd", folder, "--label", `${LABEL}=${labelFolder}`, "--", ...claude]);
   if (code !== 0) throw new Error(stderr.trim() || `hc ended with ${code}`);
   const chat = JSON.parse(stdout);

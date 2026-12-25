@@ -1,0 +1,822 @@
+// Reads how each card of a repo stands, the label in Linear of its space, whether the repo has a watch,
+// which routines run on it and which ended,
+// which can be started there, whether each gives a card, where its hive.yaml
+// says such a card goes, and the command that starts one, this computer's
+// dispatcher and what it did, its notifier, and the version of this hive. The
+// panel draws it, from what herdr/mods/hive/cards.ts prints, and the notifier
+// goes by the cards. overviewOf also has what a chat is told of its space. It is
+// given folders, and the repo is that of the
+// first one in a checkout, or the one repo of the first that is a space's folder.
+// But when the last one is the folder of a space with several repos, of which git
+// opens at least two, that space decides, whatever the others are. It doesn't when
+// that folder is in a checkout itself, or when a link in the space can't be
+// followed or its repos/ can't be read, so that hive can't use the space.
+// When the space that decides has several repos, it gives the cards of all of them, why for each repo whose cards it can't read, the teams whose issues are theirs, which of them have a watch, what their watches did, or why that can't be read, and the routines that run, ended and can be started on each, with why for each repo of which it can't read one, and where each repo's hive.yaml says a routine's card goes. With no repo, it still gives the dispatcher, the notifier and the version. Of the
+// dispatcher it asks which runs of a routine go on. It changes no card, and asks
+// GitHub nothing, so the panel can have it read all the time.
+
+import { readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import { aboutSpace } from "../agent/chat-prompt.ts";
+import { headOf } from "./card.ts";
+import { sourceOf } from "./source.ts";
+import { COMMANDS_FILE, parseHiveFile } from "../repo/commands.ts";
+import { orderedAt, readEnded } from "../routine/ended.ts";
+import type { EndedRoutine } from "../routine/ended.ts";
+import { END, FactoryError } from "../factory/factory.ts";
+import { factoryFor } from "./run-factory.ts";
+import { judgeAtWork, linesOf, logOf, readDidOrThrow, readDispatched, readLog, stepsIn } from "./log.ts";
+import type { Did, Entry } from "./log.ts";
+import { hasOrigin, readAt } from "../git/origin.ts";
+import { NoGitInMain, NoGitThere } from "../git/place.ts";
+import { countOf, saidOf } from "../runner/progress.ts";
+import { dispatcherOf, notifierOf } from "../runner/reach.ts";
+import { MOST_TIMES, atEnd, isFinished, issuesShown, nextOf, position, ranTooOften, sentFor, waitsFor } from "./position.ts";
+import { readOwnRoutine, routines } from "../routine/routine.ts";
+import { readRuns } from "../runner/runs.ts";
+import { standsHere } from "../runner/stands.ts";
+import { HiveError, saidBy } from "../error.ts";
+import { plain } from "../plain.ts";
+import { SpacesUnread, asOnDisk, linkedRepos, openedRepos, repoOfSpace, spaceAt, spaceLabel, spaceLabels } from "../space/space.ts";
+import type { LinkedRepo, OtherRepo } from "../space/space.ts";
+import { checkoutOf, git, works } from "../git/git.ts";
+import { routineRunning } from "../routine/routine-note.ts";
+import { ChangedRun, isLocked, readRun, runnerOf, savedAt } from "./run-file.ts";
+import type { Run } from "./run-types.ts";
+import { limitWaitText, readLimitWait } from "../agent/limit-wait.ts";
+import { readSubagents, subagentsCount, subagentsText } from "../agent/subagents.ts";
+import type { OpenSubagents } from "../agent/subagents.ts";
+import { TO_RUN, isTesting, readTests, testersIn } from "../runner/tests-report.ts";
+import { readLook, readSeen, watchOf } from "../watch/file.ts";
+import type { Need } from "../watch/file.ts";
+import { cutOffStart, hasGone, offBranch, worktreesOf } from "../git/worktree.ts";
+import { stoppedText } from "../agent/resets.ts";
+import type { OffBranch, Worktree } from "../git/worktree.ts";
+
+/** How a card stands, those that need the human first. After its steps it waits on its pull request, and it is finished once that has merged. */
+const STATUSES = ["Stuck", "No PR", "Approve?", "Asking", "See PR", "Working", "On PR", "Finished"] as const;
+
+/** This hive, which is the one that the panel is linked from when the panel reads this, for the commands that the panel runs. */
+const HIVE = ["node", path.join(import.meta.dirname, "../cli.ts")];
+
+/** A status, and what there is to say about it. */
+interface Stand {
+  status: (typeof STATUSES)[number];
+  text: string;
+  /** What it asks the human, when it waits for an answer. */
+  asks?: Asks | null;
+  /** The link of its pull request, when the watch that runs now saw it. */
+  link?: string | null;
+  /** How `hive resume` goes on with it, when it does. */
+  resume?: Resume | null;
+  /** How `hive answer` does, with what to do differently, when it does. */
+  answer?: Way | null;
+  /** How `hive stop` stops it, when it is running. */
+  stop?: Way | null;
+  /** What the last step to say anything said, when the card is stuck. */
+  said?: Said | null;
+  /** How far its tests are, when hive runs them. */
+  tests?: TestsOf | null;
+}
+
+/** How far the tests of a working card are, as countOf counts them, for the bar in its row. */
+interface TestsOf {
+  ended: number;
+  failed: number;
+  /** How many there are, or null when that isn't known, or more than that have ended. */
+  all: number | null;
+  /** Whether `all` is an estimate. It says nothing when `all` is null. */
+  about: boolean;
+  /** The card's `text` without the count, which the bar's row has. */
+  line: string;
+}
+
+/** A way to go on with a stuck card, or to stop one that is running. */
+interface Way {
+  /**
+   * Of a stuck card, it tells this stop from any other, of this card or another. A resume that crashes again leaves the same hand-offs, so it has the card's `since` too. All the ways from one stop have the same key, since only one of them can be taken.
+   *
+   * Of one that is running, it is the card's alone, whichever hive runs it. That hive ends before its agent does, so a key with its pid would change while hive stop still waits.
+   */
+  key: string;
+  /** The command that does it, in the card's folder. `hive answer` takes the answer at its end. */
+  command: string[];
+}
+
+/** What resumes a stuck card. */
+interface Resume extends Way {
+  /** The step that `hive resume` runs, or null when it runs none, since the card was broken down and it only finishes that. */
+  step: string | null;
+}
+
+export interface Card extends Stand {
+  /** The name of the issue it came from, such as LAB-123 or #12, or null when the human wrote it. */
+  id: string | null;
+  /** Its first line, without that name. */
+  title: string;
+  /** Its worktree's name, and the worktree. */
+  name: string;
+  folder: string;
+  /** Since when, in milliseconds since 1970. */
+  since: number;
+  /** Its factory's steps, in order, less those that only a label it doesn't have leads to, and how many of them are behind it. It stands on the one after those. */
+  steps: string[];
+  at: number;
+  /** The folder of the factory that its run goes through, as the run saved it, its own when it was expanded, or null when it has no run. */
+  factory: string | null;
+  /** The model that the step it stands on runs on, as its factory names it. Empty when the factory names none, or it stands on no step. */
+  model: string;
+  /** What its steps have cost so far, in US dollars, as Claude Code works it out, or null when the log doesn't say. */
+  cost: number | null;
+  /** The process of the hive that runs it, or null when none does. */
+  pid: number | null;
+  /** What it asks the human, or null when it doesn't wait for an answer. */
+  asks: Asks | null;
+  /** The link of its pull request, or null when it has none, or no watch that runs now has seen it. */
+  link: string | null;
+  /** The link of the issue it came from, as its text gives it, or null when the human wrote it. */
+  issue: string | null;
+  /** What resumes it, or null when `hive resume` doesn't go on with it. */
+  resume: Resume | null;
+  /** What tells it what to do differently, or null when it isn't stuck, or `hive answer` doesn't take that. */
+  answer: Way | null;
+  /** What stops it, or null when it isn't running. */
+  stop: Way | null;
+  /** What the last step to say anything said, or null when the card isn't stuck, or none has. */
+  said: Said | null;
+  /** The commands that clear it away, for the human to run, or null when its start wasn't cut off. */
+  clear: string[] | null;
+  /** How many subagents its agent has open, or 0 when none is, or no hive that is still going says so. */
+  subagents: number;
+  /** How far its tests are, or null when it isn't at them, or its line says that it waits to run them. */
+  tests: TestsOf | null;
+  /** The name of its repo in its space, when the cards are those of a space with several repos, or else null. */
+  repo: string | null;
+}
+
+/** A repo of a space whose cards couldn't be read, by the name of its link in the space's repos/, and why. */
+export interface UnreadRepo {
+  name: string;
+  why: string;
+}
+
+/** What a space with several repos has to list the issues of all of them, to start a routine on one, and to start their watches. */
+interface Across {
+  /** The space's folder, which tells whose issues were read, where `hive do --repo` starts a routine, and where `hive watch` starts the watch of each repo. */
+  folder: string;
+  /** The command that starts a watch for every repo of the space, in that folder. It is of the hive that the panel is linked from. */
+  watch: string[];
+  /** The key of each Linear team that a repo of the space names in the `issues` of its hive.yaml, on origin's default branch as last fetched, once each. */
+  teams: string[];
+  /** Each repo that git opens, with the names of all of its links, any of which a `Repo/` label can have. */
+  repos: LinkedRepo[];
+  /** The repos of the space whose team can't be told, each with why: those that git can't open, and those that placeAcross throws for. A team that only they name is missing from `teams`. */
+  unread: UnreadRepo[];
+}
+
+/** Whether a watch runs for a repo of a space, by the name of its link in the space's repos/. When that can't be read, `running` is null and `why` says why. */
+export interface RepoWatch {
+  name: string;
+  running: boolean | null;
+  /** The process of its watch, and since when, in milliseconds since 1970, or null when none runs or that can't be read. */
+  process: Watch["running"];
+  why: string | null;
+}
+
+/** One thing that a watch of a repo of a space did, with the name of the repo's link in the space's repos/. */
+interface RepoDid extends Did {
+  repo: string;
+}
+
+/** All that a step said as it ended, or why its session gave no answer. */
+interface Said {
+  step: string;
+  text: string;
+  /** The Claude Code session that ran it, or null when it ended before it had one. */
+  session: string | null;
+}
+
+interface Asks {
+  /** Tells this question from any other, of this card or another. */
+  key: string;
+  /** All that the step said, and after it what the gate asks, when it waits at one of the spec's. */
+  text: string;
+  /** The step's brief of it, in at most five lines, or null when its hand-off has none, as one from before hive kept briefs. */
+  brief: string | null;
+  /** The answer that goes with what the step recommends, or that approves. */
+  quick: string;
+  /** The command that answers it, in the card's folder, once the answer is added at its end. */
+  command: string[];
+}
+
+interface Watch {
+  /** The process that watches the repo, and since when, in milliseconds since 1970, or null when none does. */
+  running: { pid: number; since: number } | null;
+  /** When it last looked, in milliseconds since 1970, or null when it has yet to. With none running, it is when the last one did, or null when that isn't known. */
+  looked: number | null;
+  /** What the watch that runs now says needs the human that isn't a card. */
+  needs: Need[];
+  /** What the repo's watches did, the newest first, whether or not one runs now. */
+  did: Did[];
+  /** Why that can't be read, or null when it can. */
+  didProblem: string | null;
+  /** The command that starts one, in the repo's main folder. It is of the hive that the panel is linked from. */
+  start: string[];
+}
+
+/** A routine that runs, however it was started. */
+interface RunningRoutine {
+  name: string;
+  /** The process of the hive that does it, and since when, in milliseconds since 1970. */
+  pid: number;
+  since: number;
+  /** How many of its runs of the tests have ended by themselves. */
+  ended: number;
+  /** How many wait for their turn, or null when the dispatcher can't say which go on. */
+  waiting: number | null;
+  /** The name of its repo in its space, when the routines are those of a space with several repos. */
+  repo?: string;
+}
+
+interface Routines {
+  running: RunningRoutine[];
+  /** Those that ended, with a report or without one, the newest first, each with its repo's name as a running one has it. */
+  ended: (EndedRoutine & { repo?: string })[];
+  /** Each routine that hive do lists, in its order, with what it does, and whether its step gives a card. None with no checkout. In a space with several repos, each is there for each repo, by repo, with the repo's name and its own `issues`. */
+  can: { name: string; description: string; card: boolean; repo?: string; issues?: string | null }[];
+  /** The command that starts one in the repo's main folder, once its name is added at the end, or null with no checkout. In a space with several repos, it does so in the space's folder, once `--repo`, the repo's name and the routine's are added. It is of the hive that the panel is linked from. */
+  start: string[] | null;
+  /** Where a routine's card is made an issue, such as `github` or the key of a team, as the repo's hive.yaml says on origin's default branch as last fetched. Null when it names no place, or that can't be read or used, with no checkout, and in a space with several repos, where each of `can` has its own. */
+  issues: string | null;
+}
+
+/** What is printed of the routines. */
+export interface RoutinesHere extends Routines {
+  /** The repos of the space in whose folder you are of which routines are missing, each with why: those that git can't open, and in a space with several repos also those of which a routine can't be read, or none can. */
+  unread: UnreadRepo[];
+}
+
+export interface Dispatcher {
+  /** The process of the one that runs on this computer, and since when, in milliseconds since 1970, or null when none does. */
+  running: Watch["running"];
+  /** What the dispatchers of this computer did, the newest first, whether or not one runs now. */
+  did: Did[];
+  /** Why that can't be read, or null when it can. */
+  didProblem: string | null;
+  /** The command that starts one, and the folder to run it in. It is of the hive that the panel is linked from. */
+  start: string[];
+  folder: string;
+}
+
+/**
+ * The repo's main folder, the label in Linear of its space, its cards, those that need the human first, and its watch.
+ * The last of the folders is the Herdr space's own, or "" when it has none, and those before it are its terminals', the nearest first. When the last is the folder of a space with several repos, of which git opens at least two, all is as for that folder alone, wherever the terminals are. That isn't so when that folder is in a checkout itself, or when hive can't use the space, since a link in it can't be followed or its repos/ can't be read.
+ * Otherwise the repo is decided by the first of the folders that is in a checkout or is a space's folder. A space's folder stands for the space's one repo. With no one repo, there is none of these but the cards and the label of a space with several, and `noRepo` says why when the folder that decided is that of a space with several repos or none. A folder in a worktree in which hive runs no git, since its .git was replaced, or in a main folder in which it runs none, since the git folder has a commondir, is passed over, and when no other decides, `noRepo` says why the first such one was.
+ * In the folder of a space with several repos, `cards` are those of all of them, each with its repo's name, `repos` has each that git opens by name and main folder, for a chat to be told too, and `across` has the space's folder, with what its issues are listed by and the command that starts its watches there. Everywhere else, and when git opens fewer than two of them, `repos` and `across` are null. The rest is as with no repo there, since it is for one.
+ * In a space's folder, `unread` has the space's repos that git can't open, and of several also those whose cards can't be read, each with why. Their cards are missing from `cards`. A link that can't be followed is in neither: hive then can't use the space, so there are no cards at all, and `noRepo` says why.
+ * `closed` has the folder of each worktree that can't be opened, of the repos whose cards were read. If it is a card's, the card is missing from `cards` though it may still be under way.
+ * `watches` says whether a watch runs for each repo of a space with several, and as which process, by name, also for one that git can't open or whose cards can't be read. It is null wherever `repos` is.
+ * `did` has what the watches of each repo of such a space did, by repo and then the newest first, whether or not one runs now, without those of a repo whose lines can't be read, or that git can't open, which `didUnread` has, each with why. Both are null wherever `repos` is.
+ * The label is null when the repo is in no space or in several, so that the panel can't tell which issues are its own. `space` is the first of the folders that is a space's folder, by the name that it has on the disk, as the labels have it, or null when none is. When hive can't tell whether a folder is one, since it can't open ~/.hive, say, that counts as one too, and `spaceUnsure` is true.
+ * `reposIn` has the names of the repos that git opens of each space whose folder is among the folders, by that folder, named as `space` is, whichever folder decides. One that hive can't use isn't there, so a repo is surely gone from a space only when the space is there without it. When the last folder decides for all, only its space is there.
+ * `labels` has the labels of the spaces that the cards are or may be of, in order: with one repo, of each space that it is in, and of each where hive can't tell, since it can't list its links or follow one of them, and with those of a space with several, of that space. `allLabels` says whether these are all of them. It is false with several repos, as each may be in other spaces too, with none, and while hive can't list its spaces, when only the spaces among the folders are looked at. `namesIn` has, with one repo, by each of these labels, the names that the repo has in that space, those of the links that lead to it, or null when hive can't tell them all. With several repos each card has its repo's name itself, so it is empty, as with none.
+ * `noGitIn` is the worktree or the main folder that `noRepo` says hive runs no git in, as `folder`, with `main` true for a main folder, and as `gone` whether a worktree has no .git at all, as while hive clears it away. It is null when `noRepo` says anything else.
+ */
+export function cardsOf(folders: string[]): { repo: string | null; label: string | null; labels: string[]; allLabels: boolean; namesIn: Record<string, string[] | null>; cards: Card[]; closed: string[]; watch: Watch | null; space: string | null; spaceUnsure: boolean; reposIn: Record<string, string[]>; noRepo: string | null; noGitIn: NoGitIn | null; repos: OtherRepo[] | null; across: Across | null; unread: UnreadRepo[]; watches: RepoWatch[] | null; did: RepoDid[] | null; didUnread: UnreadRepo[] | null } {
+  const own = folders.at(-1) ?? "";
+  folders = folders.filter((folder) => folder !== "");
+  const spaces = folders.map(oneRepoOf);
+  const whole = own === "" ? null : spaces.at(-1)!;
+  const refused: HiveError[] = [];
+  const isInCheckout = (folder: string) => {
+    try {
+      return checkoutOf(folder) !== null;
+    } catch (error) {
+      if (!(error instanceof HiveError)) throw error;
+      refused.push(error);
+      return false;
+    }
+  };
+  if (folders.length > 1 && whole !== null && whole.repo === null && whole.repos !== null && !isInCheckout(own)) return cardsOf([own]);
+  const found = folders.find((_, i) => spaces[i] !== null) ?? null;
+  const spaceUnsure = found !== null && !canTellSpace(found);
+  const space = found === null || spaceUnsure ? found : asOnDisk(found);
+  const reposIn = Object.fromEntries(folders.flatMap((folder, i) => {
+    const names = spaces[i]?.opened ?? null;
+    return names === null ? [] : [[asOnDisk(folder), names]];
+  }));
+  const none = { repo: null, label: null, labels: [], allLabels: false, namesIn: {}, cards: [], closed: [], watch: null, space, spaceUnsure, reposIn, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
+  for (const [i, folder] of folders.entries()) {
+    if (isInCheckout(folder)) return { ...cardsIn(folder, folders), space, spaceUnsure, reposIn, noRepo: null, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
+    const found = spaces[i] ?? null;
+    if (found === null) continue;
+    // Not by spaceLabel, which can't tell the space of a repo that is in another one too.
+    const label = `Space/${path.basename(asOnDisk(folder))}`;
+    if (found.repo !== null) return { ...cardsIn(found.repo, folders), space, spaceUnsure, reposIn, noRepo: null, noGitIn: null, repos: null, across: null, unread: found.unread, watches: null, did: null, didUnread: null };
+    if (found.repos === null) return { ...none, noRepo: found.noRepo, unread: found.unread };
+    const { cards, closed, unread } = cardsAcross(found.repos);
+    return { ...none, label, labels: [label], cards, closed, noRepo: found.noRepo, repos: found.repos, across: acrossOf(folder, found.unread), unread: [...found.unread, ...unread], watches: watchesOf(found.repos, found.unread), ...didAcross(found.repos, found.unread) };
+  }
+  const [first] = refused;
+  if (first === undefined) return { ...none, noRepo: null };
+  return { ...none, noRepo: plain(first.message), noGitIn: noGitInOf(first) };
+}
+
+/** The folder that hive runs no git in, as cardsOf gives it. */
+interface NoGitIn {
+  folder: string;
+  gone: boolean;
+  main?: true;
+}
+
+/** The folder that `error` says hive runs no git in, or null when it says anything else. */
+function noGitInOf(error: HiveError): NoGitIn | null {
+  if (error instanceof NoGitThere) return { folder: error.folder, gone: error.gone };
+  return error instanceof NoGitInMain ? { folder: error.folder, gone: false, main: true } : null;
+}
+
+/** Whether hive can tell if `folder` is a space's folder. */
+function canTellSpace(folder: string): boolean {
+  try {
+    spaceAt(folder);
+    return true;
+  } catch (error) {
+    if (error instanceof SpacesUnread) return false;
+    throw error;
+  }
+}
+
+/** What the space in `folder`, which has several repos, has for the issues and the watches of all of them. `closed` has those that git can't open, whose teams can't be told either. `github` is no team, and a repo that names no place adds none. */
+function acrossOf(folder: string, closed: UnreadRepo[]): Across {
+  const repos = linkedRepos(folder);
+  const teams = new Set<string>();
+  const unread = [...closed];
+  for (const { name, folder: main } of repos) {
+    try {
+      const place = placeAcross(main);
+      if (place !== null && place !== "github") teams.add(place);
+    } catch (error) {
+      unread.push({ name, why: whyOf(error) }); // Any error, as one from git, which isn't a HiveError.
+    }
+  }
+  return { folder, watch: [...HIVE, "watch"], teams: [...teams], repos, unread };
+}
+
+/**
+ * The same as placeOf, for a repo of a space with several, which can have no ORIGIN_HEAD. With no origin, it then names no
+ * place, since no run starts in it. A clone of an origin that had no commit yet is taken to name none, as long as git
+ * knows no branch of origin there, though its origin may have a commit by now. For any other it throws, and says what to do.
+ */
+export function placeAcross(repo: string): string | null {
+  // Only whether the ref is there: when git can't read its commit, placeOf throws what git says of that.
+  if (works(repo, "rev-parse", "--verify", "--quiet", ORIGIN_HEAD)) return placeOf(repo);
+  if (!hasOrigin(repo)) return null;
+  const setHead = "git fetch origin && git remote set-head origin --auto";
+  if (git(repo, "for-each-ref", "--count=1", "refs/remotes/origin") !== "") throw new HiveError(`git doesn't know origin's default branch in ${repo}. Run there: ${setHead}`);
+  // A clone of an origin with no commit has a branch that follows origin's, though there is none of origin's here. After git remote add there is neither, so then origin may just not have been fetched.
+  if (works(repo, "config", "--local", "--get-regexp", "^branch\\..*\\.remote$", "^origin$")) return null;
+  throw new HiveError(`git knows no branch of origin in ${repo}. Push a first commit if origin has none. Then run there: ${setHead}`);
+}
+
+/** Of a space's folder, its one repo, or why it has none, which hive says as a HiveError, with those that git opens when they are several. `unread` has those that git can't open, which hive doesn't count when it looks for the one. `opened` has the names of all that git opens, or null when hive can't use the space. Null when the folder is no space's. */
+export function oneRepoOf(folder: string): ({ opened: string[] | null; unread: UnreadRepo[] } & ({ repo: string; noRepo: null } | { repo: null; noRepo: string; repos: OtherRepo[] | null })) | null {
+  try {
+    const repo = repoOfSpace(folder, true); // `unread` has the link that it passes over, with why.
+    if (repo === null) return null;
+    const { repos, closed } = openedRepos(folder);
+    return { repo, noRepo: null, opened: repos.map(({ name }) => name), unread: shownWhys(closed) };
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    const noRepo = plain(error.message);
+    if (error instanceof SpacesUnread) return { repo: null, noRepo, repos: null, opened: null, unread: [] }; // openedRepos would throw the same again.
+    const { repos, closed } = openedRepos(folder);
+    // One repo that is linked twice is no several, also beside one that git can't open.
+    return { repo: null, noRepo, repos: repos.length > 1 ? repos.map(({ name, main }) => ({ name, folder: main })) : null, opened: repos.map(({ name }) => name), unread: shownWhys(closed) };
+  }
+}
+
+/** Why something can't be read, as saidBy has it, to be shown: with signs for the control characters, as others wrote it. */
+function whyOf(error: unknown): string {
+  return plain(saidBy(error));
+}
+
+/** The same `unread`, with each why to be shown, as whyOf has it. */
+function shownWhys(unread: UnreadRepo[]): UnreadRepo[] {
+  return unread.map(({ name, why }) => ({ name, why: plain(why) }));
+}
+
+/** The `lines` of what a service did, which are from the oldest to the newest, as the panel shows them: the newest first, with signs for the control characters. The `pull` has them too, so that it is still in the text. */
+function shownDid(lines: Did[]): Did[] {
+  return lines.reverse().map((line) => ({ ...line, name: plain(line.name), text: plain(line.text), ...(line.pull === undefined ? {} : { pull: plain(line.pull) }) }));
+}
+
+/** The cards of all of `repos`, each with its repo's name, in the order of one repo's, and the worktrees that can't be opened, as `closed`. One whose cards can't be read leaves the others as they are, and is in `unread` with why. */
+function cardsAcross(repos: OtherRepo[]): { cards: Card[]; closed: string[]; unread: UnreadRepo[] } {
+  const cards: Card[] = [];
+  const closed: string[] = [];
+  const unread: UnreadRepo[] = [];
+  for (const { name, folder } of repos) {
+    try {
+      const its = cardsIn(folder);
+      cards.push(...its.cards.map((card) => ({ ...card, repo: name })));
+      closed.push(...its.closed);
+    } catch (error) {
+      unread.push({ name, why: whyOf(error) }); // Any error, as one from git, which isn't a HiveError.
+    }
+  }
+  return { cards: cards.sort(byNeed), closed, unread };
+}
+
+/** Whether a watch runs for each of `repos`, and as which process, and that it isn't known for those in `closed`, which git can't open, all by name. One that can't be read leaves the others as they are. */
+export function watchesOf(repos: OtherRepo[], closed: UnreadRepo[]): RepoWatch[] {
+  const opened = repos.map(({ name, folder }): RepoWatch => {
+    try {
+      const process = inMilliseconds(watchOf(folder));
+      return { name, running: process !== null, process, why: null };
+    } catch (error) {
+      return { name, running: null, process: null, why: whyOf(error) }; // Any error, as in cardsAcross.
+    }
+  });
+  return [...opened, ...closed.map(({ name, why }) => ({ name, running: null, process: null, why }))].sort((a, b) => (a.name < b.name ? -1 : 1));
+}
+
+/** What the watches of each of `repos` did, by repo and then the newest first, each line with its repo's name. One whose lines can't be read leaves those of the others as they are, and is in `didUnread` with why, as are those in `closed`, which git can't open, all by name. */
+function didAcross(repos: OtherRepo[], closed: UnreadRepo[]): { did: RepoDid[]; didUnread: UnreadRepo[] } {
+  const did: RepoDid[] = [];
+  const didUnread = [...closed];
+  for (const { name, folder } of repos) {
+    try {
+      did.push(...shownDid(readDidOrThrow(folder)).map((line) => ({ ...line, repo: name })));
+    } catch (error) {
+      didUnread.push({ name, why: whyOf(error) }); // Any error, as in cardsAcross.
+    }
+  }
+  // Those names are only shown, while the one of a line of `did` is looked up in `watches`.
+  return { did, didUnread: didUnread.sort((a, b) => (a.name < b.name ? -1 : 1)).map(({ name, why }) => ({ name: plain(name), why })) };
+}
+
+/** Orders cards by status, those that need the human first, and then the newest first. */
+function byNeed(a: Card, b: Card): number {
+  return STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || b.since - a.since;
+}
+
+/** All that cardsOf gives of the repo that `checkout` is of, where `folders` are those that cardsOf looks in. */
+function cardsIn(checkout: string, folders: string[] = []) {
+  const closed: string[] = []; // Those that can't be opened.
+  const gone: string[] = []; // Those that have lost their .git.
+  const { repo, worktrees } = worktreesOf(checkout, ({ folder }) => closed.push(folder), (folder) => gone.push(folder));
+  const log = readLog(logOf(repo));
+  const watch = readWatch(repo);
+  const cards = worktrees.flatMap((worktree) => look(repo, worktree, log, watch.running) ?? []);
+  // A space may still link to one that is closed or gone.
+  const { labels, all, names } = spaceLabels([repo, ...worktrees.map(({ folder }) => folder), ...closed, ...gone], folders);
+  return { repo, label: unlessGone(() => spaceLabel(checkout)), labels, allLabels: all, namesIn: names, cards: cards.sort(byNeed), closed, watch };
+}
+
+/** How long the dispatcher has to say which runs go on, in milliseconds, since the cards wait for that too. */
+const ASKS = 2000;
+
+/** The routines that run on the repo that `checkout` is of, those that ended, those that can be started there, the command that starts one, and where a routine's card goes. With no checkout, there are none. The dispatcher is asked only when one runs. */
+export async function routinesOf(checkout: string | null): Promise<Routines> {
+  if (checkout === null) return { running: [], ended: [], can: [], start: null, issues: null };
+  const { repo, going, ended } = routinesIn(checkout);
+  return { running: await runningOf(going), ended, can: routinesToStart(), start: [...HIVE, "do"], issues: issuesOf(repo) };
+}
+
+/**
+ * The routines of what cardsOf `read`: those of its one repo, as routinesOf gives them, or those that run, ended and can be started on each repo of a space with several, each with its repo's name. The running ones and those to start are by repo, and the ended ones are the newest 100 of each, the newest first across them.
+ * A repo of which a routine can't be read, or none can, is in `unread` once, with the first why. All that can be read is there, also of that repo, and so are those to start there, as hive do says why when it can't.
+ */
+export async function routinesHere({ repo, repos, unread }: Pick<ReturnType<typeof cardsOf>, "repo" | "repos" | "unread">): Promise<RoutinesHere> {
+  if (repos === null) return { ...(await routinesOf(repo)), unread };
+  // The others in it are repos whose cards can't be read, though their routines may be.
+  const missing = unread.filter(({ name }) => !repos.some((repo) => repo.name === name));
+  const missedOn = (name: string): Missed => (error) => {
+    if (!missing.some((repo) => repo.name === name)) missing.push({ name, why: whyOf(error) }); // Any error, as in cardsAcross.
+  };
+  const found = repos.flatMap(({ name, folder }) => {
+    try {
+      const { going, ended } = routinesIn(folder, missedOn(name));
+      return [{ going: going.map((routine) => ({ ...routine, repo: name })), ended: ended.map((routine) => ({ ...routine, repo: name })) }];
+    } catch (error) {
+      missedOn(name)(error);
+      return [];
+    }
+  });
+  const running = await runningOf(found.flatMap(({ going }) => going));
+  const ended = found.flatMap(({ ended }) => ended).sort((a, b) => orderedAt(b) - orderedAt(a));
+  const listed = routinesToStart();
+  const can = repos.flatMap(({ name, folder }) => {
+    const issues = issuesOf(folder);
+    return listed.map((routine) => ({ ...routine, repo: name, issues }));
+  });
+  return { running, ended, can, start: [...HIVE, "do"], issues: null, unread: missing };
+}
+
+/** Is told why a routine of a repo can't be read, which leaves it out. */
+type Missed = (error: unknown) => void;
+
+/** A routine that runs, as its checkout says it, what is told when more of it can't be read, and the name of its repo when it is one of several. */
+interface Going {
+  folder: string;
+  name: string;
+  pid: number;
+  since: Date;
+  missed: Missed;
+  repo?: string;
+}
+
+/** The main folder of the repo that `checkout` is of, the routines that run on it and those that ended. With no `missed`, as in one repo, those that can't be read are left out with no word. */
+function routinesIn(checkout: string, missed: Missed = () => {}): { repo: string; going: Going[]; ended: EndedRoutine[] } {
+  const { repo, worktrees } = worktreesOf(checkout, ({ branch }, error) => {
+    if (branch === null) missed(error); // A routine's checkout is on no branch, so one on a branch is a card's, or the human's.
+  });
+  const going = worktrees.flatMap(({ folder }) => {
+    const routine = inCheckout(folder, missed, () => routineRunning(folder));
+    return routine === null ? [] : [{ folder, missed, ...routine }];
+  });
+  return { repo, going, ended: readEnded(repo, missed) };
+}
+
+/** The routines of `going`, with how many of the runs of each have ended and wait. The dispatcher is asked once for all of them, and only when there is one. */
+async function runningOf(going: Going[]): Promise<RunningRoutine[]> {
+  if (going.length === 0) return [];
+  const testing = await standsHere(ASKS).then((stands) => stands?.running ?? [], () => null);
+  return going.flatMap(({ folder, since, missed, ...routine }) => inCheckout(folder, missed, () => {
+    const ended = readRuns(folder).ended.length;
+    return { ...routine, since: since.getTime(), ended, waiting: testing && waitingIn(folder, testing) };
+  }) ?? []);
+}
+
+/** What `read` finds in a routine's checkout, or null when it can't be read. `missed` is told why, unless the checkout went meanwhile, as when the routine has just ended. */
+function inCheckout<T>(folder: string, missed: Missed, read: () => T): T | null {
+  try {
+    return read();
+  } catch (error) {
+    if (!hasGone(folder)) missed(error);
+    return null;
+  }
+}
+
+/** Each routine that hive do lists, in its order, with what it does and whether it gives a card. One that can't be read is left out, as hive do would say why when it is started. So is one whose import isn't fetched yet, since the panel asks no network and a fetch can take over a minute. */
+export function routinesToStart(folders = routines()): Routines["can"] {
+  return folders.flatMap((folder) => {
+    const routine = unlessGone(() => readOwnRoutine(folder, { fetch: false }));
+    return routine === null ? [] : [{ name: routine.name, description: routine.description, card: routine.step.card !== "" }];
+  });
+}
+
+/** The commit that origin's default branch was on when it was last fetched. */
+const ORIGIN_HEAD = "refs/remotes/origin/HEAD";
+
+/**
+ * Where the repo's hive.yaml says a routine's card goes, whose team also has the repo's issues, in the commit of
+ * ORIGIN_HEAD. Origin isn't asked, as the panel asks no network. Null when that names no place, or has no such file. It
+ * throws when there is no such ref, or the file can't be read or used.
+ */
+function placeOf(repo: string): string | null {
+  const file = readAt(repo, ORIGIN_HEAD, COMMANDS_FILE);
+  return file === null ? null : parseHiveFile(file).issues;
+}
+
+/** The same, for the view Routines, but null also when it can't be told. */
+function issuesOf(repo: string): string | null {
+  return unlessGone(() => placeOf(repo));
+}
+
+/** How many runs of the tests in a routine's checkout wait, when the dispatcher's workers have those of the checkouts in `testing`. One that began before the dispatcher did goes on here without it. */
+function waitingIn(folder: string, testing: string[]): number {
+  const going = testing.filter((checkout) => checkout === folder).length + (isTesting(folder) ? 1 : 0);
+  return Math.max(0, testersIn(folder).length - going); // A worker can still be at one whose hive test was killed.
+}
+
+/** What `read` finds, or null when it can't be read or told, such as the label of a repo's space, or where a routine's card goes. The panel looks again soon. */
+function unlessGone<T>(read: () => T): T | null {
+  try {
+    return read();
+  } catch {
+    return null;
+  }
+}
+
+function readWatch(repo: string): Watch {
+  const running = watchOf(repo);
+  const look = readLook(repo);
+  // What an earlier watch found may have been put right since. Nothing has looked again.
+  const now = running !== null && look !== null && look.at >= running.since;
+  return {
+    running: inMilliseconds(running),
+    looked: look !== null && (now || running === null) ? look.at.getTime() : null,
+    needs: now ? look.needs : [],
+    ...didOrWhy(() => readDidOrThrow(repo)),
+    start: [...HIVE, "watch"],
+  };
+}
+
+/** What `read` gives of what a service did, the newest first, or why it can't be read, which leaves the rest of the service as it is. */
+function didOrWhy(read: () => Did[]): { did: Did[]; didProblem: string | null } {
+  try {
+    return { did: shownDid(read()), didProblem: null };
+  } catch (error) {
+    return { did: [], didProblem: firstLine(whyOf(error)) };
+  }
+}
+
+export interface Notifier {
+  /** The process of the one that runs on this computer, and since when, in milliseconds since 1970, or null when none does. */
+  running: Watch["running"];
+  /** The command that starts one, and the folder to run it in. It is of the hive that the panel is linked from. */
+  start: string[];
+  folder: string;
+}
+
+/** This computer's notifier, whatever repo you are in, or why it can't be read, which leaves the repo's cards as they are. */
+function readNotifier(): Notifier | { problem: string } {
+  try {
+    return { running: inMilliseconds(notifierOf()), start: [...HIVE, "notifier"], folder: homedir() };
+  } catch (error) {
+    return { problem: firstLine(plain((error as Error).message)) };
+  }
+}
+
+/** This computer's dispatcher, whatever repo you are in, or why it can't be read, which leaves the repo's cards as they are. */
+function readDispatcher(): Dispatcher | { problem: string } {
+  try {
+    return { running: inMilliseconds(dispatcherOf()), ...didOrWhy(readDispatched), start: [...HIVE, "dispatcher"], folder: homedir() };
+  } catch (error) {
+    return { problem: firstLine(plain((error as Error).message)) };
+  }
+}
+
+/** A process and since when it runs, as JSON can have it. */
+function inMilliseconds(running: { pid: number; since: Date } | null): Watch["running"] {
+  return running && { pid: running.pid, since: running.since.getTime() };
+}
+
+/** How the card in the worktree stands, or null when there is none, or it is only being started, or its worktree is being removed. */
+function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch: Watch["running"]): Card | null {
+  const { folder, branch } = worktree;
+  const name = path.basename(folder);
+  // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that.
+  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, factory: null, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, stop: null, said: null, clear: null, subagents: 0, tests: null, repo: null };
+  // With no hive, it is an agent whose hive was killed, and hive stop says how to end that.
+  const stop = { key: folder, command: [...HIVE, "stop"] };
+  let running = false;
+  try {
+    running = isLocked(folder); // Asked first, since a hive saves its run before it lets go of it.
+    card.pid = runnerOf(folder);
+    const subagents = readSubagents(folder); // Read once, so that the card's line says as many as its number does.
+    card.subagents = subagents?.open.length ?? 0;
+    const run = readRun(folder);
+    if (run === null) {
+      const cut = cutOffStart(repo, worktree);
+      return cut && { ...card, ...cut, since: statSync(path.join(folder, ".git")).mtimeMs };
+    }
+    Object.assign(card, headOf(run.card), { issue: sourceOf(run.card)?.link ?? null, factory: run.from ?? run.factory });
+    const lines = linesOf(run, log);
+    const entries = stepsIn(lines);
+    const entry = entries.at(-1);
+    card.since = entry === undefined ? savedAt(folder).getTime() : Date.parse(entry.time);
+    const costs = entries.flatMap(({ cost }) => cost ?? []);
+    if (costs.length > 0) card.cost = costs.reduce((sum, cost) => sum + cost);
+
+    const factory = factoryFor(run, { fetch: false }); // The panel reads this again and again, and a fetch can take minutes. The watch does it.
+    const { next, gate, slices } = position(factory, run);
+    // At a gate it still stands on the step that the gate is of, and one that is broken down ends there.
+    const on = gate !== undefined || slices !== undefined ? run.handoffs.at(-1)!.step : next;
+    // A step that a label leads to, at the start or inside a step, is left out of a card that didn't start there, hasn't been there and can't come there.
+    const byLabel = [...factory.labelled, ...Object.values(factory.steps).flatMap(({ next }) => next.flatMap(({ labelled = [] }) => labelled))].map(({ step }) => step);
+    const own = new Set([run.start ?? factory.first, on, ...run.handoffs.map(({ step }) => step)]);
+    for (const name of own) {
+      if (!Object.hasOwn(factory.steps, name)) continue; // The end, or a start that the factory has lost since.
+      for (const { step } of nextOf(factory.steps[name]!, run)) own.add(step); // A set goes on to what is added on the way.
+    }
+    card.steps = Object.keys(factory.steps).filter((name) => name === factory.first || own.has(name) || !byLabel.includes(name));
+    card.at = on === END ? card.steps.length : card.steps.indexOf(on);
+    // The watch has the run while it clears a merged card away, so this comes before whether one is running.
+    const merged = next === END || !running ? mergedStand(run, watch) : null;
+    // One that has merged or was broken down stands on no step any more.
+    if (merged === null && slices === undefined) card.model = factory.steps[on]?.model ?? "";
+    const stand: Stand = merged ?? (running ? { status: "Working", ...doing(run, lines, next, slices !== undefined, subagents), stop } : whyStopped(run, entry, { next, gate, slices }, watch, card.since));
+    return { ...card, ...(branch === null && stand.status !== "Working" ? leftOff(stand, folder) : stand) };
+  } catch (error) {
+    const made = statSync(path.join(folder, ".git"), { throwIfNoEntry: false });
+    if (made === undefined) return null;
+    const stand = error instanceof ChangedRun && running ? { status: "Working" as const, stop } : {}; // Its agent goes on all the same, so it can be stopped.
+    return { ...card, ...stand, since: card.since || made.mtimeMs, text: error instanceof FactoryError ? error.inOneLine : firstLine((error as Error).message) };
+  }
+}
+
+/** How a card stands when its worktree is on no branch. One that has ended is stuck on that, since no watch looks at its pull request until it is back on its branch. */
+function leftOff(stand: Stand, folder: string): Stand {
+  const note = offBranch(folder);
+  return ["No PR", "See PR", "On PR"].includes(stand.status) ? { status: "Stuck", text: note } : { ...stand, text: `${stand.text} (${note})` };
+}
+
+/** What the hive that has the card is at, whose lines of the log are `lines`, and how far its tests are, while hive runs them. `subagents` are those that its agent has open, or null when none is. */
+function doing(run: Run, lines: Entry[], step: string, slicing: boolean, subagents: OpenSubagents | null): { text: string; tests: TestsOf | null } {
+  const only = (text: string) => ({ text, tests: null });
+  // While a judge grades the step that is done, or the card, the next step hasn't started, and at the card's end there is none.
+  const judge = judgeAtWork(run, lines);
+  if (judge !== null) {
+    const limit = readLimitWait(run.folder);
+    return only(`${judge.who}${limit === null ? "" : `, waits for ${limitWaitText(limit)}`}`);
+  }
+  if (slicing) return only("its sub-issues are being made");
+  if (step === END) return only(atEnd(run));
+  const note = sentFor(run);
+  const why = note === undefined ? "" : `, as its pull request ${note.problem}`;
+  const also = subagents === null ? "" : ` · ${subagentsCount(subagents)}`;
+  const tests = readTests(run.folder);
+  if (tests === null) {
+    const limit = readLimitWait(run.folder);
+    if (limit !== null) return only(`${step}, waits for ${limitWaitText(limit)}${why}${also}`);
+    return only(subagents === null ? `${step}${why}` : `${step}, ${subagentsText(subagents)}${why}`);
+  }
+  const count = countOf(run.folder);
+  const said = saidOf(count);
+  const start = `${step}, ${tests.doing}${why}`;
+  const end = `${said === null || said.quiet === null ? "" : `, ${said.quiet}`}${also}`;
+  const text = `${start}${said === null ? "" : `: ${said.count}`}${end}`;
+  if (tests.doing.startsWith(TO_RUN)) return only(text);
+  const { ended, failed, all, about } = count;
+  return { text, tests: { ended, failed, all, about, line: `${start}${end}` } };
+}
+
+/** What a watch last saw of the card, or null when it has run since. `now` says whether the watch that runs now saw it. */
+function seenOf(run: Run, watch: Watch["running"]) {
+  const seen = readSeen(run.folder);
+  if (seen === null || seen.handoffs !== run.handoffs.length) return null;
+  return { ...seen, now: watch !== null && seen.at.getTime() >= watch.since };
+}
+
+/** How a card whose pull request has merged stands, or null when no watch has seen that. A merge is for good, so the word of an earlier watch counts too, but not why it kept the worktree. */
+function mergedStand(run: Run, watch: Watch["running"]): Stand | null {
+  const seen = seenOf(run, watch);
+  if (seen?.pull !== "merged") return null;
+  return { status: "Finished", text: seen.now ? seen.text : "merged, but its worktree is still there" };
+}
+
+/** How a card that has been through its steps stands, by what the watch that runs now saw of its pull request. */
+function ended(run: Run, watch: Watch["running"]): Stand {
+  const seen = seenOf(run, watch);
+  if (!seen?.now) {
+    const waits = waitsFor(run);
+    if (waits !== null) {
+      const [it, is] = waits.length === 1 ? ["it", "is"] : ["they", "are"];
+      const why = watch === null ? `Only hive watch can say whether ${it} ${is} closed, and see to the card once ${it} ${is}.` : `hive watch hasn't looked at ${waits.length === 1 ? "it" : "them"} yet.`;
+      return { status: "On PR", text: `waits for ${issuesShown(waits)}, before its failed check is seen to. ${why}` };
+    }
+    const why = watch === null ? "Only hive watch can say how its pull request stands." : "hive watch hasn't looked at its pull request yet.";
+    return { status: "On PR", text: `ended after ${run.handoffs.at(-1)!.step}. ${why}` };
+  }
+  return { status: seen.pull === "none" ? "No PR" : seen.needsYou ? "See PR" : "On PR", text: seen.text, link: seen.url ?? null };
+}
+
+/** Why a card isn't running: it has reached the end, or it waits for the human. */
+function whyStopped(run: Run, entry: Entry | undefined, { next, gate, slices }: ReturnType<typeof position>, watch: Watch["running"], since: number): Stand {
+  const last = run.handoffs.at(-1);
+  const key = [run.folder, run.started, run.handoffs.length, since].join(" ");
+  const resume = { key, command: [...HIVE, "resume"], step: slices === undefined ? next : null };
+  const answer = { key, command: [...HIVE, "answer"] };
+  const said = last === undefined ? null : { step: last.step, text: last.text, session: last.session ?? null };
+  const stuck = (text: string): Stand => ({ status: "Stuck", text, resume, answer, said });
+  if (gate !== undefined) {
+    const { step, text, needsHuman, answers, brief = null } = last!;
+    const asks = { key: [run.folder, run.started, run.handoffs.length, answers.length].join(" "), brief, command: [...HIVE, "answer"] };
+    if (needsHuman) return { status: "Asking", text: `${step} asks: ${firstLine(text)}`, asks: { ...asks, text, quick: "yes" } };
+    const prompt = gate.when === undefined ? gate.prompt : `${gate.prompt}\nThis is asked when: ${gate.when}`;
+    return { status: "Approve?", text: `after ${step}: ${gate.prompt}`, asks: { ...asks, text: `${text}\n\n${prompt}`, quick: "approve" } };
+  }
+  if (slices !== undefined && isFinished(slices)) return { ...stuck("broken down, but its worktree is still there"), answer: null }; // It has no step left to tell anything.
+  if (slices !== undefined) return stuck("its breakdown into sub-issues isn't finished");
+  if (next === END) return ended(run, watch);
+  if (ranTooOften(run, next)) return stuck(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`);
+  if (entry?.event === "crashed") {
+    const text = entry.limit === undefined ? `${next} stopped: ${firstLine(entry.why!)}` : stoppedText(next, entry.why!);
+    return { ...stuck(text), said: { step: next, text: entry.why!, session: entry.session ?? null } };
+  }
+  if (entry?.event === "killed") return stuck(`hive was killed during ${next}`);
+  if (last?.next === null && !last.needsHuman && last.note === undefined) return stuck(`${last.step} failed: ${firstLine(last.text)}`);
+  return stuck(`stopped before ${next} was done`);
+}
+
+function firstLine(text: string): string {
+  return text.split("\n")[0]!;
+}
+
+/** The version of this hive, whatever repo you are in. */
+function hiveVersion(): string {
+  const file = path.join(import.meta.dirname, "../../package.json");
+  return (JSON.parse(readFileSync(file, "utf8")) as { version: string }).version;
+}
+
+/**
+ * All that the panel draws of the folders, which cardsOf says how to give: what cardsOf gives, the routines there, this computer's dispatcher and notifier, the version of this hive, and as `about` what a chat is told of the space, or null when it is told nothing.
+ * `about` is right only for one folder, as the panel gives it before a chat. With several, `repo` and `space` can be of different ones, and it would still call that repo the space's.
+ */
+export async function overviewOf(folders: string[]) {
+  const read = cardsOf(folders);
+  return { ...read, routines: await routinesHere(read), dispatcher: readDispatcher(), notifier: readNotifier(), version: hiveVersion(), about: aboutSpace(read) };
+}

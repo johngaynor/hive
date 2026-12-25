@@ -4,9 +4,9 @@
 // tap on Merge reads it again first, and merges only that same commit, as a
 // squash with the human's gh sign-in, as the watch merges.
 
-import type { Card } from "../../herdr/mods/hive/cards.ts";
 import { heldBackOf, readAutomerge } from "../repo/commands.ts";
 import type { Event } from "../card/events.ts";
+import type { Card } from "../card/overview.ts";
 import { git } from "../git/git.ts";
 import { mergePull, readPull } from "../git/pulls.ts";
 import type { Pull } from "../git/pulls.ts";
