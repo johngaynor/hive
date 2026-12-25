@@ -10,7 +10,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync
 import path from "node:path";
 import { test as plainTest } from "node:test";
 import type { TestContext } from "node:test";
-import { keepEnds, levelNow, setLevel } from "../../src/runner/level.ts";
+import { keepEnds, levelNow, setFigure, setLevel } from "../../src/runner/level.ts";
 import { switchMachine } from "../../src/runner/off.ts";
 import { setProfile } from "../../src/runner/profile.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
@@ -212,11 +212,17 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
       assert.deepEqual(await look(MINUTE), ["rent-1"]);
     }],
     ["is idle for the 5 minutes that are set, which are 1 again before its worker goes,", "low", "idle for 5 min, with no run waiting", async ({ cloud, look }) => {
-      writeFileSync(dispatcherFile("rent-idle"), "5\n");
+      await setFigure("low", "idle", "5m");
       assert.deepEqual(await look(5 * MINUTE), ["rent-1"]);
       await until("it is terminated", () => cloud.terminated().length > 0);
-      writeFileSync(dispatcherFile("rent-idle"), "1\n");
+      await setFigure("low", "idle", "1m");
       assert.deepEqual(await look(), ["rent-1"], "its worker is still there, and the dispatcher has read the new time");
+    }],
+    ["was idle for 2 of the 5 minutes that are set at low alone when the level went to moderate", "low", "idle for 1 min, with no run waiting", async ({ look }) => {
+      await setFigure("low", "idle", "5m");
+      assert.deepEqual(await look(2 * MINUTE), []);
+      await setLevel("moderate");
+      assert.deepEqual(await look(), ["rent-1"]);
     }],
     ["is idle for a minute at low, and whose worker goes only once the level is off,", "low", IDLE_AT_LOW, async ({ cloud, look }) => {
       assert.deepEqual(await look(MINUTE), ["rent-1"]);

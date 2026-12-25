@@ -73,13 +73,13 @@ const OTHER: typeof LEVELS = {
 };
 for (const [what, levels, rows] of [["hive's levels", LEVELS, TABLE], ["levels with other figures", OTHER, CHANGED]] as const) {
   test(`autoscaler.ts says in words what each level does, off first, from ${what}`, () => {
-    assert.deepEqual(levelRows(levels, MINUTE).map(({ level, rents, most, idle }) => [level, rents, most, idle]), rows);
+    assert.deepEqual(levelRows(levels).map(({ level, rents, most, idle }) => [level, rents, most, idle]), rows);
   });
 }
 
 test("autoscaler.ts says that a level needs a time by what LEVELS has, and not by its name", () => {
   const levels = { ...LEVELS, low: { ...LEVELS.low, holds: true }, max: { ...LEVELS.max, holds: false } };
-  assert.deepEqual(levelRows(levels, MINUTE).filter(({ needsTime }) => needsTime).map(({ level }) => level), ["low"]);
+  assert.deepEqual(levelRows(levels).filter(({ needsTime }) => needsTime).map(({ level }) => level), ["low"]);
 });
 
 /** A home folder of its own with a dispatcher's folder, in which no dispatcher runs. Its name has a control character, which is in why the level can't be read. */
@@ -127,12 +127,14 @@ const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | nul
   ["a sign for each control character", "fast\n", null, { level: { level: null, problem: NO_LEVEL }, dispatcher: { state: "off" } }],
   ["what the scaler did of the four kinds, the newest first, while no dispatcher runs", "low\n", null, { level: { level: "low", until: null }, dispatcher: { state: "off" }, did: { lines: KINDS_SAID } }, KINDS],
   ["why what the scaler did can't be read, beside the level and the dispatcher", "low\n", having(0.5), { level: { level: "low", until: null }, dispatcher: running(0.5, { idle: 1 }), did: { lines: [], problem: FOLDER } }, null],
-  ["the idle time that is set, at the levels that go by it", "low\n", null, { levels: rowsWith({ idle: "5 min" }), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "5\n"],
+  ["the time of rent-idle at low, moderate and aggressive", "low\n", null, { levels: rowsWith({ idle: "5 min" }), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "5\n"],
+  ["the idle time that is set at low, at low alone", "moderate\n", null, { levels: rowsWith({ idle: "5 min" }, ["low"]), level: { level: "moderate", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"idle":5}}\n'],
   ["a dash for an idle time that can't be told, beside the level", "low\n", null, { levels: rowsWith({ idle: "–" }), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "61\n"],
+  ["a dash for an idle time that can't be told, beside the one that is set at low", "low\n", null, { levels: rowsWith({ idle: "–" }).map((row) => (row.level === "low" ? { ...row, idle: "5 min" } : row)), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "61\n", '{"low":{"idle":5}}\n'],
   ["the 3 minutes that are set for a run to wait at low, while another level holds", "moderate\n", null, { levels: rowsWith({ rents: "each run that waits 3 min" }, ["low"]), level: { level: "moderate", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":3}}\n'],
   ["the 1 minute that is set for a run to wait at low", "low\n", null, { levels: rowsWith({ rents: "each run that waits 1 min" }, ["low"]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":1}}\n'],
   ["each waiting run at low when 0 minutes are set there", "low\n", null, { levels: rowsWith({ rents: "each waiting run" }, ["low"]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":0}}\n'],
-  ["a dash for what a machine is rented for when the figures that are set can't be told, beside the idle time that is", "low\n", null, { levels: rowsWith({ rents: "–", idle: "5 min" }), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "5\n", '{"low":{"wait":61}}\n'],
+  ["a dash for what a machine is rented for and for the idle time when the figures that are set can't be told, whatever rent-idle has", "low\n", null, { levels: rowsWith({ rents: "–", idle: "–" }), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "5\n", '{"low":{"wait":61}}\n'],
 ];
 for (const [what, file, dispatcher, prints, scaler, idle, figures] of PRINTS) {
   test(`autoscaler.ts prints ${what}, and doesn't call aws`, async (t) => {

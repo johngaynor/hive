@@ -62,8 +62,8 @@ async function v3World(view: string, more: object): Promise<void> {
 }
 
 const IDLE_SCRIPT = "/home/herdr/mods/hive/rent-idle.ts";
-/** What rent-idle.ts answers when a rented machine is given back after that many minutes with no run. */
-const IDLE = (minutes: number) => ({ code: 0, stdout: `${minutes}\n`, stderr: "" });
+/** What rent-idle.ts answers when a rented machine is given back after that many minutes with no run, or for null when the levels have times that differ. */
+const IDLE = (minutes: number | null) => ({ code: 0, stdout: `${minutes}\n`, stderr: "" });
 
 /** Opens the settings, as the view that V3 shows, which then wait for the billing to be read. `opened` is the `cx` they were made with. What keys.ts, account.ts, api-key.ts, notify.ts and rent-idle.ts are asked is kept out of `world`. They have answered `keys`, `account`, `apiKey`, `switches` and `idle`, or wait for `answerKeys`, `answerAccount`, `answerApiKey`, `answerSwitches` and `answerIdle` when that is null. */
 async function open(more: object = {}, keys: object | null = KEYS(), account: object | null = ON(null), apiKey: object | null = PAYS("default"), switches: object | null = SWITCHED(DEFAULT_ON), idle: object | null = IDLE(1)) {
@@ -931,13 +931,14 @@ function rented(settings: any) {
 
 const FOUR = ["1 min", "3 min", "5 min", "10 min"];
 const NO_IDLE = "/home/.hive/dispatcher/rent-idle has no idle time that hive knows. Set one with hive rent idle <time>, as in hive rent idle 1m.";
-const IDLE_UNSAVED = "The idle time can't be saved to /home/.hive/dispatcher/rent-idle: EACCES: permission denied";
+const IDLE_UNSAVED = "The figures of the rent levels can't be saved to /home/.hive/dispatcher/rent-figures.json: EACCES: permission denied";
 /** Each row is what rent-idle.ts answers as the settings open, the choices and those marked then, and what is said in red, the choice that is clicked, what the script is then given and answers, and the choices, those marked and what is said in red after that. */
 const IDLES: [what: string, first: object, choices: string[], on: string[], red: string[], click: string, given: string, answer: object, then: string[], after: string[], redAfter: string[]][] = [
   ["1 minute holds, and 10 min is clicked", IDLE(1), FOUR, ["1 min"], [], "10 min", "10m", IDLE(10), FOUR, ["10 min"], []],
   ["5 minutes hold, and the save of 1 min fails", IDLE(5), FOUR, ["5 min"], [], "1 min", "1m", FAILED(IDLE_UNSAVED), FOUR, [], [IDLE_UNSAVED]],
   ["7 minutes hold, and 3 min is clicked", IDLE(7), ["1 min", "3 min", "5 min", "7 min", "10 min"], ["7 min"], [], "3 min", "3m", IDLE(3), FOUR, ["3 min"], []],
   ["the time can't be read, and 1 min is clicked", FAILED(NO_IDLE), FOUR, [], [NO_IDLE], "1 min", "1m", IDLE(1), FOUR, ["1 min"], []],
+  ["the times of the levels differ, and 5 min is clicked", IDLE(null), FOUR, [], [], "5 min", "5m", IDLE(5), FOUR, ["5 min"], []],
 ];
 for (const [what, first, choices, on, red, click, given, answer, then, after, redAfter] of IDLES) {
   test(`when ${what}, the Rented machines section marks what rent-idle.ts says, and takes no click while it runs`, async () => {
@@ -2238,25 +2239,35 @@ for (const [what, put, args, says] of REFUSED) {
 
 const IDLE_FILE = path.join(HIVE, "dispatcher", "rent-idle");
 const IDLE_UNKNOWN = FAILED(`${IDLE_FILE} has no idle time that hive knows. Set one with hive rent idle <time>, as in hive rent idle 1m.`);
-/** Each row is what ~/.hive/dispatcher/rent-idle has before, or null when it isn't there, or "a folder" in its place, what the panel's script is given, what it answers, and what the file then has. */
-const IDLE_RUNS: [what: string, file: string | null, args: string[], answer: object, after: string | null][] = [
-  ["says 1 when no time was set", null, [], IDLE(1), null],
-  ["says the time that is set", "5\n", [], IDLE(5), "5\n"],
-  ["says a time that is none of the four", "7\n", [], IDLE(7), "7\n"],
-  ["sets 10 minutes", null, ["10m"], IDLE(10), "10\n"],
-  ["says why a file can't be understood", "soon\n", [], IDLE_UNKNOWN, "soon\n"],
-  ["sets 1 minute over a file that can't be understood", "soon\n", ["1m"], IDLE(1), "1\n"],
-  ["says why the file can't be read", "a folder", [], FAILED(`The idle time can't be read from ${IDLE_FILE}: EISDIR: illegal operation on a directory, read`), "a folder"],
-  ["says why the time can't be saved", "a folder", ["5m"], FAILED(`The idle time can't be saved to ${IDLE_FILE}: EISDIR: illegal operation on a directory, rename '${IDLE_FILE}.new' -> '${IDLE_FILE}'`), "a folder"],
-  ["refuses what is no time", "5\n", ["61m"], FAILED("hive rent idle takes a whole number of minutes from 1 to 60 with m, as in 5m."), "5\n"],
+const FIGURES_FILE = path.join(HIVE, "dispatcher", "rent-figures.json");
+/** What rent-figures.json and rent-idle in ~/.hive/dispatcher have, or null for one that isn't there, or "a folder" in its place. */
+type IdleFiles = [figures: string | null, idle: string | null];
+/** Both once that many minutes are set with nothing else. */
+const allAt = (minutes: number): IdleFiles => [`{"low":{"idle":${minutes}},"moderate":{"idle":${minutes}},"aggressive":{"idle":${minutes}}}\n`, null];
+/** Each row is what the two files have before, what the panel's script is given, what it answers, and what the files then have. */
+const IDLE_RUNS: [what: string, files: IdleFiles, args: string[], answer: object, after: IdleFiles][] = [
+  ["says 1 when no time was set", [null, null], [], IDLE(1), [null, null]],
+  ["says the time that is set at the three levels", allAt(5), [], IDLE(5), allAt(5)],
+  ["says the time of rent-idle, also one that is none of the four", [null, "7\n"], [], IDLE(7), [null, "7\n"]],
+  ["says null when only low has another time", ['{"low":{"idle":5}}', null], [], IDLE(null), ['{"low":{"idle":5}}', null]],
+  ["sets 10 minutes at the three levels, whose times differ", ['{"low":{"idle":5}}', null], ["10m"], IDLE(10), allAt(10)],
+  ["says why rent-idle can't be understood", [null, "soon\n"], [], IDLE_UNKNOWN, [null, "soon\n"]],
+  ["sets 1 minute over a rent-idle that can't be understood", [null, "soon\n"], ["1m"], IDLE(1), allAt(1)],
+  ["says why rent-idle can't be read", [null, "a folder"], [], FAILED(`The idle time can't be read from ${IDLE_FILE}: EISDIR: illegal operation on a directory, read`), [null, "a folder"]],
+  ...[[], ["5m"]].map((args): (typeof IDLE_RUNS)[number] => [`says why the figures of the levels can't be used, given ${args[0] ?? "nothing"}`, ["{", "5\n"], args, FAILED(`${FIGURES_FILE} can't be used, since it isn't JSON. Put it right, or remove it for hive's own figures.`), ["{", "5\n"]]),
+  ["refuses what is no time", allAt(5), ["61m"], FAILED("hive rent idle takes a whole number of minutes from 1 to 60 with m, as in 5m."), allAt(5)],
 ];
-for (const [what, file, args, answer, after] of IDLE_RUNS) {
+for (const [what, files, args, answer, after] of IDLE_RUNS) {
   test(`the panel's script for the idle time ${what}`, (t) => {
     t.after(() => rmSync(path.dirname(IDLE_FILE), { recursive: true, force: true }));
-    mkdirSync(file === "a folder" ? IDLE_FILE : path.dirname(IDLE_FILE), { recursive: true });
-    if (file !== null && file !== "a folder") writeFileSync(IDLE_FILE, file);
+    mkdirSync(path.dirname(IDLE_FILE), { recursive: true });
+    const at = [FIGURES_FILE, IDLE_FILE];
+    for (const [i, file] of files.entries()) {
+      if (file === "a folder") mkdirSync(at[i]!);
+      else if (file !== null) writeFileSync(at[i]!, file);
+    }
     assert.deepEqual(runScript("rent-idle.ts", ...args), answer);
-    if (after !== "a folder") assert.equal(existsSync(IDLE_FILE) ? readFileSync(IDLE_FILE, "utf8") : null, after);
+    assert.deepEqual(at.map((file) => (!existsSync(file) ? null : statSync(file).isDirectory() ? "a folder" : readFileSync(file, "utf8"))), after);
   });
 }
 

@@ -181,7 +181,8 @@
 3.4 test/runner/rent-idle.test.ts
 48.1 test/runner/rent-level-cant-rent.test.ts
 38.0 test/runner/rent-level-for.test.ts
-112.5 test/runner/rent-level-gives-back.test.ts
+69.9 test/runner/rent-level-gives-back.test.ts
+53.3 test/runner/rent-level-idle.test.ts
 95.2 test/runner/rent-level-kept.test.ts
 35.6 test/runner/rent-level-listed.test.ts
 33.1 test/runner/rent-level-max.test.ts
