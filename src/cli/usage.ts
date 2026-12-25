@@ -17,6 +17,11 @@ export const USAGE = `Usage:
                               Once anything in it changes, it is no longer approved
   hive mcp forget <factory> <server>
                               Take the approval of each MCP server of that name out, as it is written in the factory now
+  hive secret <name>          Say whether the secret of that name for agents is there, in the macOS keychain or in the variable
+                              HIVE_SECRET_<name>, which goes before that, and never what it is. hive gives no agent one yet
+  hive secret set <name>      Ask for the secret's value without showing it, or read it from stdin when that is no terminal,
+                              and keep it in the keychain, in place of one that is there
+  hive secret rm <name>       Take the secret out of the keychain
   hive space new <name> --repo <main folder>... [--factory <factory>] [--dry-run] [--json]
                               Make the space ~/.hive/spaces/<name> for the repo whose main folder that is, with a hive.yaml that names
                               the factory, hive:default when none is given. Give --repo once for each repo: each gets a link named after

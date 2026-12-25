@@ -733,7 +733,7 @@ for (const [what, account, repos, tokens] of SESSIONS) {
     const { telegram } = fresh(t);
     const accounts = setAccount(t, account, ...(account === null ? [] : [account]));
     setBilling(t, account === null ? "api\n" : null);
-    for (const name of ["LINEAR_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_CODE_RETRY_WATCHDOG", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"]) setEnv(t, name, "1");
+    for (const name of ["LINEAR_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_CODE_RETRY_WATCHDOG", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "HIVE_SECRET_MADE_UP"]) setEnv(t, name, "1");
     const claude = fakeClaude(t, [replies(REPLY)]);
     const { mains, about } = repos(t);
     const notifier = await startNotifier(t, telegram);
@@ -769,6 +769,7 @@ for (const [what, account, repos, tokens] of SESSIONS) {
       effortLevel: null,
       chat: "1",
       hadBotToken: false,
+      secrets: [],
     });
   });
 }

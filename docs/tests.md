@@ -34,7 +34,7 @@ You can run `hive test` yourself, from any checkout with a `just test`. Such a r
 It also works from a git hook or `git rebase --exec`: the tests run on the checkout that it is run in, and get none of the variables, such as `GIT_DIR`, that git sets to say which repo it is in.
 Nor do they get the `core.hooksPath` that hive sets [for an agent's git](what-an-agent-can-do.md#what-an-agent-can-do) in some repos, so a test that makes a repo with hooks finds them on.
 
-**The tests get none of hive's keys.** hive takes `LINEAR_API_KEY` and `ANTHROPIC_API_KEY` out of their environment, so that a test that prints it doesn't put a key in a log or a report. That holds wherever they run and whoever runs them, also when you set the variable yourself, in a terminal or in your shell's profile. A repo whose tests need such a key has to give it to them in another way, such as in a variable with another name.
+**The tests get none of hive's keys.** hive takes `LINEAR_API_KEY` and `ANTHROPIC_API_KEY` out of their environment, and each `HIVE_SECRET_<name>`, which holds [a secret for agents](secrets.md#the-variable-that-goes-before-it), so that a test that prints it doesn't put a key in a log or a report. That holds wherever they run and whoever runs them, also when you set the variable yourself, in a terminal or in your shell's profile. A repo whose tests need such a key has to give it to them in another way, such as in a variable with another name.
 
 ## Test areas
 

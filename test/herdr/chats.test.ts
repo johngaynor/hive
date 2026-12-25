@@ -81,6 +81,7 @@ const STARTS: [what: string, env: Record<string, string>, profile: string, secur
   ["has its first message, just as it was given, as Claude Code's first", {}, "", null, "unset", false, null, undefined, AWKWARD],
   ["has its first message after the prompt and the line about its space", {}, "", null, "unset", false, OWN, AWKWARD, AWKWARD],
   ["has no Telegram token, though its environment and your shell's profile set one", { HIVE_TELEGRAM_TOKEN: "123:from-the-environment" }, "export HIVE_TELEGRAM_TOKEN=123:from-the-profile", null, "unset", false, null],
+  ["has no secret for agents, though its environment and your shell's profile set one each", { HIVE_SECRET_MADE_UP: "from-the-environment" }, "export HIVE_SECRET_OTHER='from the profile'", null, "unset", false, AWKWARD, undefined, AWKWARD],
   ["stays on your own sign-in, also when the keychain holds the key that hive's agents are billed to", {}, "", HOLDS_BOTH, "lin_api_keychain", true, null],
   ["with no account given keeps the sign-in that your shell's profile sets", {}, SIGNS_IN, null, "unset", false, null],
   ["runs on the account it is given, whatever sign-in its environment and your shell's profile set", SIGNED_IN, SIGNS_IN, null, "unset", false, null, undefined, undefined, "second"],
@@ -95,7 +96,7 @@ for (const [what, env, profile, security, key, asked, prompt, about, first, acco
     mkdirSync(bin);
     const fake = (name: string, script: string) => writeFileSync(path.join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
     // Of a token or a key it notes only the name, when it is set, since the shell's own files may set a real one, and a failed test prints what was noted.
-    const kept = ["HIVE_TELEGRAM_TOKEN", "ANTHROPIC_API_KEY", "HIVE_CHAT_ACCOUNT", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"].map((name) => `\${${name}+${name} }`).join("");
+    const kept = ["HIVE_TELEGRAM_TOKEN", "ANTHROPIC_API_KEY", "HIVE_CHAT_ACCOUNT", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "HIVE_SECRET_MADE_UP", "HIVE_SECRET_OTHER"].map((name) => `\${${name}+${name} }`).join("");
     fake("claude", `printf '%s\\0' "\${LINEAR_API_KEY-unset}" "\${HIVE_CHAT-unset}" "$@" > "$HOME/claude"; printf '%s' "${kept}\${CLAUDE_CONFIG_DIR-unset} \${HIVE_OWN_CLAUDE_CONFIG_DIR-unset}" > "$HOME/kept"`);
     fake("sleep", ""); // So that no row waits for the second that the terminal outlives Claude.
     if (security !== null) fake("security", `echo asked > "$HOME/asked"\n${security}`);
@@ -118,7 +119,7 @@ for (const [what, env, profile, security, key, asked, prompt, about, first, acco
     assert.deepEqual(readFileSync(path.join(home, "claude"), "utf8").split("\0").slice(0, -1), [key, "1", "--permission-mode=auto", ...added, ...(first ? [first] : [])]);
     const own = profile === SIGNS_IN || profile === HANDED_DOWN;
     const signIn = folder !== null ? `${folder} ${own ? "/own" : "unset"}` : own ? "CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_AUTH_TOKEN /own unset" : "unset unset";
-    assert.equal(readFileSync(path.join(home, "kept"), "utf8"), signIn, "no chat gets the Telegram token or an ANTHROPIC_API_KEY, and one on an account's folder gets no token either, and hands your own CLAUDE_CONFIG_DIR on to hive under another name");
+    assert.equal(readFileSync(path.join(home, "kept"), "utf8"), signIn, "no chat gets the Telegram token, an ANTHROPIC_API_KEY or a secret for agents, and one on an account's folder gets no token either, and hands your own CLAUDE_CONFIG_DIR on to hive under another name");
     assert.equal(existsSync(path.join(home, "asked")), asked);
     assert.ok(output.includes(ENDED));
     assert.doesNotMatch(output, /lin_api|security/); // It can have other lines, such as that sh has no terminal.

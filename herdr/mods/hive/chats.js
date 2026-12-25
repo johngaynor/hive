@@ -41,6 +41,12 @@ export const ENDED = "hive: chat ended";
  * HIVE_CHAT tells a hive that the chat runs to have its card outlive the chat,
  * since all that the chat started is killed when it is closed.
  *
+ * The chat gets no secret for agents, which is a variable whose name starts with
+ * HIVE_SECRET_, whatever the shell's own files set. What comes after that can be
+ * any text, which unset doesn't take, so awk lists the names with a = after each,
+ * which no name has, and env takes each out. awk is in /usr/bin on every Mac, also
+ * when those files leave that out of the PATH. With none, no chat starts.
+ *
  * There is no shell to type `fg` in after a Ctrl-Z, so the loop brings Claude
  * straight back. Only an interactive sh, hence -i, sees that it stopped.
  *
@@ -74,7 +80,12 @@ export const claudeWith = (prompt, about, first, account) =>["/bin/sh", "-ic", `
   export HIVE_CHAT=1
   [ -z \\"\\$prompt\\" ] || set -- \\"--append-system-prompt=\\$prompt\\"
   [ -z \\"\\$first\\" ] || set -- \\"\\$@\\" \\"\\$first\\"
-  exec claude --permission-mode=auto \\"\\$@\\"'"
+  set -- claude --permission-mode=auto \\"\\$@\\"
+  names=\\$(PATH=\\$PATH:/usr/bin awk -v ORS== \\"BEGIN { for (name in ENVIRON) if (name ~ /^HIVE_SECRET_/) print name }\\") || exit
+  IFS==
+  set -f
+  for name in \\$names; do set -- -u \\"\\$name\\" \\"\\$@\\"; done
+  exec /usr/bin/env \\"\\$@\\"'"
 while ended=$?; [ $ended = 145 ] || [ $ended = 146 ]; do fg > /dev/null; done
 printf '\\033]0;%s\\007' '${ENDED}'
 sleep 1`, "sh", prompt, about ?? "", first ?? "", account ?? ""];
