@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
+import { USAGE } from "../../src/cli/usage.ts";
 import { PAIRED, TEST_MESSAGE } from "../../src/notify/run.ts";
 import { CLI, LIMIT, otherComputer, test, until } from "../dispatching.ts";
 import { allIn, fakeKeychain } from "../fake-claude.ts";
@@ -47,7 +48,7 @@ test("a second hive notifier on the same computer refuses, and the first goes on
 
 const SAVE = 'security add-generic-password -U -s hive-telegram -a "$USER" -w';
 
-for (const args of [[], ["pair"], ["unpair"], ["test"]]) {
+for (const args of [[], ["pair"], ["unpair"], ["test"], ["threads", "on"]]) {
   test(`${["hive notifier", ...args].join(" ")} with no token in its variable or the keychain says how to save one`, async (t) => {
     const mac = computer(t, { token: null });
     const { status, stdout, stderr } = mac.hive("notifier", ...args);
@@ -154,6 +155,88 @@ for (const [what, chat, status, says, sent] of TESTS) {
     assert.equal(done.status, status, done.stderr);
     assert.ok(says(done), JSON.stringify(done));
     assert.deepEqual(mac.telegram.asked().map(({ method, body }) => [method, body.chat_id, body.text]), sent.map(([chat, text]) => ["sendMessage", chat, text]));
+  });
+}
+
+const THREADS_ON = "Threads are on for the bot, and only hive opens them.";
+const [CHANGED, ASKED] = [["setMySettings"], ["setMySettings", "getMe"]];
+
+/** Each row is what Telegram does once hive notifier threads on runs, how that ends, what it says, the methods that the bot is asked for from the change on, and whether a notifier runs meanwhile, with a chat paired. */
+const THREADS: [what: string, setUp: (telegram: FakeTelegram) => void, status: number, says: string, methods: string[], inUse?: boolean][] = [
+  ["says that both are so, with no notifier running and no chat paired", () => {}, 0, THREADS_ON, ASKED],
+  ["says that both are so, with a notifier running and a chat paired", () => {}, 0, THREADS_ON, ASKED, true],
+  [
+    "says why Telegram refuses the change",
+    (telegram) => telegram.fail("rejects", "setMySettings"),
+    1,
+    "Telegram couldn't do setMySettings: Bad Request: chat not found. So hive could neither switch threads on for the bot nor keep its users from opening any. Change what isn't so yet for the bot in @BotFather: turn on Threaded Mode, and keep users from opening threads.",
+    CHANGED,
+  ],
+  [
+    "says that threads aren't on when getMe has them off afterwards",
+    (telegram) => telegram.pin({ has_topics_enabled: false }),
+    1,
+    "Telegram took the change, but its getMe doesn't say afterwards that threads are on (has_topics_enabled is false). Change what isn't so yet for the bot in @BotFather: turn on Threaded Mode.",
+    ASKED,
+  ],
+  [
+    "says that users can open threads when getMe has it so afterwards",
+    (telegram) => telegram.pin({ allows_users_to_create_topics: true }),
+    1,
+    "Telegram took the change, but its getMe doesn't say afterwards that only hive opens threads (allows_users_to_create_topics is true). Change what isn't so yet for the bot in @BotFather: keep users from opening threads.",
+    ASKED,
+  ],
+  [
+    "says both when getMe has neither changed afterwards",
+    (telegram) => telegram.pin({ has_topics_enabled: false, allows_users_to_create_topics: true }),
+    1,
+    "Telegram took the change, but its getMe doesn't say afterwards that threads are on (has_topics_enabled is false) or that only hive opens threads (allows_users_to_create_topics is true). Change what isn't so yet for the bot in @BotFather: turn on Threaded Mode, and keep users from opening threads.",
+    ASKED,
+  ],
+  [
+    "says both when getMe leaves both out afterwards",
+    (telegram) => telegram.pin({ has_topics_enabled: null, allows_users_to_create_topics: null }),
+    1,
+    "Telegram took the change, but its getMe doesn't say afterwards that threads are on (has_topics_enabled is missing) or that only hive opens threads (allows_users_to_create_topics is missing). Change what isn't so yet for the bot in @BotFather: turn on Threaded Mode, and keep users from opening threads.",
+    ASKED,
+  ],
+  [
+    "says only that the token is refused, when it is",
+    (telegram) => telegram.fail("refuses", "setMySettings"),
+    1,
+    "Telegram refused the bot's token: Unauthorized: https://api.telegram.org/bot<the token>/setMySettings. Make a new one with @BotFather, and save it in place of the old one.",
+    CHANGED,
+  ],
+  ["says only that Telegram can't be reached for the change, when it can't", (telegram) => telegram.fail("throws", "setMySettings"), 1, "Telegram couldn't be reached for setMySettings. Check that this computer is online.", CHANGED],
+  ["doesn't say that both are so when getMe can't be reached afterwards", (telegram) => telegram.fail("throws", "getMe"), 1, "Telegram couldn't be reached for getMe. Check that this computer is online.", ASKED],
+  ["says only why when Telegram refuses getMe afterwards", (telegram) => telegram.fail("rejects", "getMe"), 1, "Telegram couldn't do getMe: Bad Request: chat not found", ASKED],
+];
+for (const [what, setUp, status, says, methods, inUse = false] of THREADS) {
+  test(`hive notifier threads on ${what}`, async (t) => {
+    const mac = computer(t);
+    if (inUse) {
+      mkdirSync(path.dirname(mac.file("chat")), { recursive: true });
+      writeFileSync(mac.file("chat"), `${A}\n`);
+    }
+    const notifier = inUse ? await startNotifier(t, mac) : null;
+    setUp(mac.telegram);
+    const done = mac.hive("notifier", "threads", "on");
+    assert.deepEqual([done.status, done.stdout, done.stderr], status === 0 ? [0, `${says}\n`, ""] : [status, "", `${says}\n`]);
+    const tried = mac.telegram.tried();
+    // From the change on, since a notifier asks for getMe itself as it starts.
+    assert.deepEqual(
+      tried.slice(tried.findIndex(({ method }) => method === "setMySettings")).map(({ method, body }) => [method, body]),
+      methods.map((method) => [method, method === "setMySettings" ? { has_topics_enabled: true, allows_users_to_create_topics: false } : {}]),
+    );
+    if (notifier !== null) assert.equal(await notifier.stop(), 130, "the notifier ran on until it was stopped");
+  });
+}
+
+for (const args of [["threads"], ["threads", "off"], ["threads", "on", "more"]]) {
+  test(`hive notifier ${args.join(" ")} prints the usage, and asks Telegram for nothing`, async (t) => {
+    const mac = computer(t);
+    const { status, stdout, stderr } = mac.hive("notifier", ...args);
+    assert.deepEqual([status, stdout, stderr, mac.telegram.tried()], [2, "", `${USAGE}\n`, []]);
   });
 }
 
