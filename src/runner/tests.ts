@@ -46,6 +46,7 @@ import { readTestRules } from "../repo/commands.ts";
 import { standsHere } from "./stands.ts";
 import type { Stands } from "./stands.ts";
 import { TO_RUN, countTests, lockTests, noteTester, noteTests, readReport, reportTests, testsReport } from "./tests-report.ts";
+import { TIMES, inArea, readTimes } from "./times.ts";
 
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
@@ -219,12 +220,35 @@ function restOf(areas: string[], pins: Pin[]): Rest | null {
 const asOne = (hasPins: boolean) => `The ${hasPins ? "other " : ""}tests run as one, since`;
 
 /**
+ * The most shards that a rest can fill, by the list of test files at TIMES in
+ * `checkout`: one for each listed file that is in its areas and in none that it
+ * leaves out, and at least 1. It is Infinity for a rest of all the tests, for an area
+ * with no listed file, also counting those that are left out, and for a list that isn't there or can't be used.
+ * That is no reason to fail a run or to say anything, since the list then only can't help.
+ */
+function mostShards(checkout: string, { areas, without }: Rest): number {
+  if (areas.length === 0) return Infinity;
+  let files: string[];
+  try {
+    files = [...readTimes(path.join(checkout, TIMES)).keys()];
+  } catch {
+    return Infinity;
+  }
+  const asked = areas.map(bare);
+  if (!asked.every((area) => files.some((file) => inArea(file, area)))) return Infinity;
+  const own = files.filter((file) => asked.some((area) => inArea(file, area)) && !without.some((area) => inArea(file, area)));
+  return Math.max(1, own.length);
+}
+
+/**
  * Into how many shards a rest is best split, by how long its tests took before, as
- * secondsBefore says: one for each SECONDS_A_SHARD, to the nearest whole number, and
+ * secondsBefore says: one for each SECONDS_A_SHARD, to the nearest whole number, but
+ * no more than it can fill, as mostShards says, and
  * at least 1, for a run that is better left whole. When hive can't tell how long
  * they take, it is 1 too, and it says why.
  */
-function shardsWanted(checkout: string, { areas, without }: Rest): number {
+function shardsWanted(checkout: string, rest: Rest): number {
+  const { areas, without } = rest;
   const why = asOne(without.length > 0);
   let seconds: number | null;
   try {
@@ -237,7 +261,7 @@ function shardsWanted(checkout: string, { areas, without }: Rest): number {
     console.error(`${why} hive has counted no run of these tests that passed, so it can't tell how long they take.`);
     return 1;
   }
-  return Math.max(1, Math.round(seconds / SECONDS_A_SHARD)); // It rounds a half up.
+  return Math.min(mostShards(checkout, rest), Math.max(1, Math.round(seconds / SECONDS_A_SHARD))); // It rounds a half up.
 }
 
 /** A run that hive test hands in to the dispatcher, by itself or as one of several that make up the run that was asked for. */

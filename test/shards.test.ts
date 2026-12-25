@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { parse } from "yaml";
-import { dealt, leftIn, readTimes, unlisted } from "./shards.ts";
+import { leftIn, readTimes } from "../src/runner/times.ts";
+import { dealt, unlisted } from "./shards.ts";
 
 // What report.test.ts leaves out too, and why.
 const { NODE_TEST_CONTEXT: _, TEST_SHARD: __, TEST_TIMEOUT: ___, TEST_TIMES: ____, TEST_WITHOUT: _____, ...env } = process.env;
@@ -134,6 +135,22 @@ for (const [shard, areas, files] of OWN_SHARDS) {
     assert.deepEqual(lines.filter((line) => line.startsWith("total ")), [`total ${tests.length}`]);
   });
 }
+
+test("a run of hive's own tests with a bad line in test/times.txt fails before any test starts, and says which line it is", (t) => {
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+  t.after(() => rmSync(folder, { recursive: true }));
+  mkdirSync(path.join(folder, "test"));
+  writeFileSync(path.join(folder, "test/times.txt"), "2.0 test/one.test.ts\n165,4 test/two.test.ts\n");
+  writeFileSync(path.join(folder, "test/one.test.ts"), 'import { test } from "node:test";\ntest("a", () => {});\n');
+  const report = path.join(folder, "report.txt");
+  for (const HIVE_TESTS_REPORT of [report, undefined]) { // Without it, count.ts reads no list, and only run.ts can refuse it.
+    writeFileSync(report, "");
+    const { status, stdout, stderr } = spawnSync("sh", [path.join(import.meta.dirname, "run.sh")], { cwd: folder, env: { ...env, HIVE_TESTS_REPORT }, encoding: "utf8" });
+    assert.notEqual(status, 0, stdout + stderr);
+    assert.ok(stderr.includes(`test/times.txt can't be used: line 2 ${NO_TIME} "165,4 test/two.test.ts"`), stderr);
+    assert.deepEqual([readFileSync(report, "utf8"), stdout], ["", ""], "no test started");
+  }
+});
 
 /** What each file of a folder holds. The first ends last, and the second fails, which node says more of at the end of all that it prints. */
 const TIMED = {
