@@ -316,13 +316,15 @@ The watch's lines there are about the card, machine or repo, and say:
 
 The newest 100 of the watch's lines are kept, in `hive-watch.jsonl` in git's own folder, so they are still there when the watch starts again.
 
-The dispatcher's lines there are about a card, by its issue's name when it has one, or the checkout whose tests they were, or a machine, and say:
+The dispatcher's lines there are about a card, by its issue's name when it has one, or the checkout whose tests they were, or a machine, or `Scaler`, which is what [rents machines by itself](rented-machines.md#let-hive-rent-by-itself), and say:
 
 - **A run of the tests that a machine got,** and which machine.
 - **How a run ended:** passed, failed or timed out after 1 hour, and on which machine, if one had it. When there is no result, such as when no machine can run the tests, it says why. Two other ends name no machine: cancelled, since its `hive test` had ended, since the dispatcher's runs were purged or by hand, with [`hive dispatcher cancel`](tests.md#taking-turns-with-the-tests) or the X in Test runs, and dropped, since a line of its log can't be read.
 - **A run that went back in the queue,** and why, such as that its machine was lost.
 - **A machine that takes runs.**
 - **A machine that can't run the tests, has vanished or whose worker was stopped,** and why. One that the dispatcher refuses since its token is missing or wrong isn't listed, as anyone on your network can send that. The dispatcher's own terminal has it.
+- **Machines that the dispatcher rented by itself,** under the name `Scaler`: how many, how many were rented already, and why, such as `Rented 2 machines, with 3 already rented: 2 runs waited`. A look that rents for runs and for the spare has a line for each, and the second counts the machines of the first as already rented. The count is from just before the look rented, and the line comes only once AWS lists the new machines, or a minute later when it doesn't. So a machine that went meanwhile has its line before this one, and still counts in it.
+- **A machine that it gave back by itself,** once it has gone, under that name too: which one, how many are still rented without it, and why, such as `Gave back rent-49846, 5 still rented: idle for 1 min, with no run waiting`. One that is still being given back counts as rented. The reasons of both are those of [the file `scaler.jsonl`](rented-machines.md#see-what-the-dispatcher-rented-and-gave-back-and-why). Machines that you rent or give back by hand have no such line, and neither has a rent that failed or a change of the level.
 - **The dispatcher itself,** when it started and stopped. When it starts again because hive's own code has changed, it has a line for both. One that was killed has none for that.
 
 The newest 300 of the dispatcher's lines are kept, so they are still there when the dispatcher starts again. When a line can't be written, such as when the disk is full, the dispatcher goes on without it.

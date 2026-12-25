@@ -80,22 +80,28 @@ test("a run of the folder that holds a pinned area goes as two, the pinned one o
 const IN_2 = "The tests run as 2 shards, by how long they took before, and what they print shows once all have ended.";
 const NONE_COUNTED = "The other tests run as one, since hive has counted no run of these tests that passed, so it can't tell how long they take.";
 
-/** Each row is the areas that hive test is given, and those of them that the rest has. Then the earlier run of the rest's areas that hive has counted, which passed as one: how many seconds it took, and the areas that it left out. Then the TEST_SHARD of each run that the rest goes as, and what hive test says of that. */
-const REST: [what: string, asked: string[], rest: string[], seconds: number, without: string[] | undefined, shards: string[], says: string[]][] = [
+/** Each row is the areas that hive test is given, and those of them that the rest has. Then the earlier run of the rest's areas that hive has counted, which passed as one: how many seconds it took, and the areas that it left out. Then the TEST_SHARD of each run that the rest goes as, and what hive test says of that. Then the text of test/times.txt in the checkout, when there is one. */
+const REST: [what: string, asked: string[], rest: string[], seconds: number, without: string[] | undefined, shards: string[], says: string[], times?: string][] = [
   ["took 149 seconds without the pinned area", ["herdr", "runner", "card"], ["herdr", "runner", "card"], 149, [PINNED_AREA], ["none"], []],
   ["took 150 seconds without the pinned area", ["herdr", "runner", "card"], ["herdr", "runner", "card"], 150, [PINNED_AREA], ["1/2", "2/2"], [IN_2]],
   ["took 150 seconds with the pinned area", ["herdr", "runner", "card"], ["herdr", "runner", "card"], 150, undefined, ["none"], [NONE_COUNTED]],
   ["took 150 seconds beside the pinned area, which it left out", [PINNED_AREA, "runner", "card"], ["runner", "card"], 150, [PINNED_AREA], ["1/2", "2/2"], [IN_2]],
   ["took 150 seconds beside the pinned area, which it wasn't told to leave out", [PINNED_AREA, "runner", "card"], ["runner", "card"], 150, undefined, ["none"], [NONE_COUNTED]],
+  ["took 600 seconds without the pinned area, with one listed file beside that one's", ["herdr", "runner"], ["herdr", "runner"], 600, [PINNED_AREA], ["none"], [], `1.0 test/${PINNED_AREA}.test.ts\n300.0 test/runner/a.test.ts\n`],
+  ["took 600 seconds without the pinned area, with no listed file but that one's", ["herdr"], ["herdr"], 600, [PINNED_AREA], ["none"], [], `1.0 test/${PINNED_AREA}.test.ts\n`],
 ];
 
-for (const [what, asked, rest, seconds, without, shards, says] of REST) {
+for (const [what, asked, rest, seconds, without, shards, says, times] of REST) {
   test(`with test-shards: 2 and 2 idle machines, a run of areas that hold a pinned one, and that ${what}, hands that in once, only to its machine, and the rest as ${shards.length === 1 ? "one" : "2 shards"}, which leaves it out`, async (t) => {
     const dispatcher = await dispatcherWith(t, `${SAYS_SHARD}\n${SAYS_WITHOUT}`);
     const { home } = dispatcher;
     const mini = await joins(t, dispatcher, "mini");
     countedBefore(seconds, rest, without);
     const { checkout } = repoWithFile(t, 2, "mini");
+    if (times !== undefined) {
+      mkdirSync(path.join(checkout, "test"));
+      writeFileSync(path.join(checkout, "test/times.txt"), times);
+    }
     await until("both machines are idle", bothIdle);
     const { status, stdout, stderr } = hiveTest(checkout, ...asked);
     assert.equal(status, 0, stdout + stderr);
