@@ -24,7 +24,8 @@
 //
 // It also notes what it did, for the Services tile of hive-v3 in Herdr: what
 // became of each run and of each worker, how many machines it rented by
-// itself and which it gave back. It decides nothing by that.
+// itself, which it gave back and why it couldn't rent one. It decides
+// nothing by that.
 
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
@@ -61,7 +62,7 @@ import { costOf, openTimes } from "./rented.ts";
 import { rentedNameOf, rentedNamesOf } from "./instances.ts";
 import { openScalerLog } from "./scaler-log.ts";
 import type { GaveBack, Refused, Rented } from "./scaler-log.ts";
-import { ASKS, openScaler } from "./scaler.ts";
+import { ASKS, openScaler, reasonOf } from "./scaler.ts";
 import type { Facts, Noted, WorkerFact } from "./scaler.ts";
 
 const OWN_WORKER = path.join(import.meta.dirname, "own-worker.ts");
@@ -1018,9 +1019,18 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       const name = rentedNameOf(worker);
       return isGone && name !== null && !there.includes(name) ? [worker] : [];
     }));
-  /** Keeps a line of the scaler, and notes for Herdr how many machines were rented or which one was given back, also when the line can't be kept. */
+  /** Why a machine couldn't be rented when Herdr was last told so, as reasonOf has it, or null when it wasn't since this dispatcher started or last rented one. */
+  let notRented: string | null = null;
+  /** Keeps a line of the scaler, and notes for Herdr how many machines were rented, which one was given back or why none could be rented, also when the line can't be kept. A rent that fails for the same reason as the last one that was noted isn't noted again until one works. */
   const keepScaled = (line: Rented | Refused | GaveBack, noted?: Noted) => {
     scalerLog.keep(line);
+    if (line.did === "refused") {
+      const reason = reasonOf(line.why);
+      if (reason !== notRented) record("Scaler", `Couldn't rent a machine: ${line.why.trim().replace(/\s*\n\s*/g, " ")}`);
+      notRented = reason;
+      return;
+    }
+    if (line.did === "rented") notRented = null;
     if (noted === undefined) return;
     const { did, machines } = line;
     const { count, reason } = noted;

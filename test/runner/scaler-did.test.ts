@@ -1,6 +1,7 @@
 // Starts hive: none
 // The lines that Herdr's Services tile gets of the machines that the dispatcher
-// rents and gives back by itself, with how many are rented and why.
+// rents and gives back by itself, with how many are rented and why, and of the
+// rents that failed, with why and once for each reason.
 // rent-level-shared.ts has the dispatcher that these run, and scaler-log.test.ts
 // what it keeps of the same in scaler.jsonl.
 
@@ -8,16 +9,26 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { setLevel } from "../../src/runner/level.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
+import { readScaled } from "../../src/runner/scaler-log.ts";
 import { askForSpike } from "../../src/runner/spike.ts";
 import { didFor, test, until } from "../dispatching.ts";
 import { MINUTE } from "./dispatcher-shared.ts";
-import { names, sceneOf } from "./rent-level-shared.ts";
+import { busyMini, cantReach, names, sceneOf } from "./rent-level-shared.ts";
 import type { Scene } from "./rent-level-shared.ts";
 
 /** The lines that the tile gets of the scaler, each without its name. */
 const did = () => didFor(process.env.HOME!, "Scaler").map((line) => line.slice("Scaler: ".length));
 
+/** How many tries to rent that failed scaler.jsonl has. */
+const refusals = () => readScaled().filter((line) => line.did === "refused").length;
+
 const IDLE = "idle for 1 min, with no run waiting";
+const TEMPLATE = "hive-rent-arm64";
+const NOT_ALLOWED = "An error occurred (UnauthorizedOperation) when calling the RunInstances operation: You are not authorized";
+/** The line on a launch of that machine to which AWS said that. */
+const notAllowed = (name: string, says = NOT_ALLOWED) => `Couldn't rent a machine: No machine was rented as ${name}. AWS said: ${TEMPLATE}: ${says}`;
+const NO_SIGN_IN = "Unable to locate credentials";
+const UNREACHED = `Couldn't rent a machine: ${cantReach(NO_SIGN_IN).trimEnd()}`;
 
 /** Each row is how things stand, the level, and what happens then. */
 const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void>][] = [
@@ -95,6 +106,94 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
       assert.deepEqual(did(), [], "its worker is still there");
       await here.stop();
       assert.deepEqual(did(), [`Gave back rent-1, 0 still rented: ${IDLE}`]);
+    },
+  ],
+  [
+    "while AWS can't be reached, the tries have one line, and another once the dispatcher starts again",
+    "low",
+    async (scene) => {
+      const { cloud, look, handsIn, again } = scene;
+      cloud.fails(NO_SIGN_IN);
+      await busyMini(scene);
+      await handsIn("a");
+      await look(10 * MINUTE);
+      await look(5 * MINUTE);
+      assert.deepEqual([did(), refusals()], [[UNREACHED], 2]);
+      await again();
+      await handsIn("b");
+      await look(10 * MINUTE);
+      assert.deepEqual([did(), refusals()], [[UNREACHED, UNREACHED], 3]);
+    },
+  ],
+  [
+    "a rent that fails for one reason, then for another and then for the first again has three lines, each on one line",
+    "aggressive",
+    async (scene) => {
+      const { cloud, look, handsIn } = scene;
+      cloud.refuses(TEMPLATE, NOT_ALLOWED);
+      await busyMini(scene);
+      await handsIn("a");
+      await look();
+      cloud.fails(NO_SIGN_IN);
+      await look(5 * MINUTE);
+      cloud.fails(null);
+      await look(5 * MINUTE);
+      assert.deepEqual(did(), [notAllowed("rent-10001"), UNREACHED, notAllowed("rent-10003")]); // Each look draws a name for the spare too.
+    },
+  ],
+  [
+    "machines that AWS refuses in one look and in the next have one line, whatever their names and AWS's encoded messages",
+    "off",
+    async ({ cloud, look }) => {
+      const encoded = (name: string) => `${NOT_ALLOWED}. Encoded authorization failure message: ${name}abc`;
+      for (const name of ["rent-10005", "rent-10007", "rent-10033", "rent-10034"]) cloud.refuses(name, encoded(name));
+      await setLevel("max", "2h");
+      await look();
+      assert.equal(refusals(), 2);
+      await look(MINUTE);
+      assert.equal(refusals(), 4);
+      const [rented, failure, ...more] = did();
+      assert.deepEqual([rented, more], ["Rented 30 machines, with 0 already rented: the level max holds 32", []]);
+      assert.ok(["rent-10005", "rent-10007"].some((name) => failure === notAllowed(name, encoded(name))), failure); // They are launched at the same time.
+    },
+  ],
+  [
+    "a rent that fails as before has a line again after one that worked",
+    "aggressive",
+    async (scene) => {
+      const { cloud, look, handsIn } = scene;
+      cloud.refuses(TEMPLATE, NOT_ALLOWED);
+      await busyMini(scene);
+      await handsIn("a");
+      await look();
+      cloud.refuses(TEMPLATE, null);
+      await look(5 * MINUTE);
+      cloud.refuses(TEMPLATE, NOT_ALLOWED);
+      await handsIn("b");
+      await look();
+      assert.deepEqual(did(), [
+        notAllowed("rent-10001"),
+        "Rented 1 machine, with 0 already rented: 1 run waited",
+        "Rented 1 machine, with 1 already rented: a spare",
+        notAllowed("rent-10005"),
+      ]);
+    },
+  ],
+  [
+    "a rent that fails as before has no line again after a machine was given back",
+    "aggressive",
+    async (scene) => {
+      const { cloud, look, handsIn } = scene;
+      cloud.add("rent-1");
+      cloud.refuses(TEMPLATE, NOT_ALLOWED);
+      await busyMini(scene);
+      for (const name of ["a", "b"]) await handsIn(name);
+      await look();
+      await look(10 * MINUTE);
+      const lines = [notAllowed("rent-10001"), "Gave back rent-1, 0 still rented: no worker was connected for 10 min"];
+      await until("rent-1 has its line", () => did().length >= lines.length);
+      await look(5 * MINUTE);
+      assert.deepEqual([did(), refusals()], [lines, 3]);
     },
   ],
 ];
