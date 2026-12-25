@@ -17,6 +17,12 @@ const PATIENCE = 30_000;
 /** The most characters that a thread's name can have. */
 const LONGEST_NAME = 128;
 
+/** The bot's settings of threads, by their names in setMySettings and getMe: what each is to be, what is so then, and how the human has it so in @BotFather. */
+const THREADS = [
+  { name: "has_topics_enabled", to: true, so: "threads are on", by: "turn on Threaded Mode" },
+  { name: "allows_users_to_create_topics", to: false, so: "only hive opens threads", by: "keep users from opening threads" },
+];
+
 export const telegram: Notifier = {
   name: "Telegram",
   keys: ["HIVE_TELEGRAM_TOKEN"],
@@ -71,10 +77,22 @@ export const telegram: Notifier = {
     const cut = cutTo(name, LONGEST_NAME);
     const made = (await ask(token, "createForumTopic", { chat_id: chatId(chat), name: cut }).catch((error: unknown) => {
       if (!(error instanceof Refused)) throw error;
-      throw new Refused(`${error.message.replace(/\.?$/, ".")} Threads are switched on for the bot with Threaded Mode in @BotFather.`);
+      throw new Refused(`${sentence(error.message)} If threads are off for the bot, run this on the computer: hive notifier threads on`);
     })) as { message_thread_id?: number } | undefined;
     if (made?.message_thread_id === undefined) throw new HiveError("Telegram said that it did createForumTopic, but not which thread it made.");
     return { thread: made.message_thread_id, name: cut };
+  },
+
+  async switchThreadsOn(token) {
+    await ask(token, "setMySettings", Object.fromEntries(THREADS.map(({ name, to }) => [name, to]))).catch((error: unknown) => {
+      if (!(error instanceof Refused)) throw error;
+      throw new Refused(`${sentence(error.message)} So hive could neither switch threads on for the bot nor keep its users from opening any. ${byHand(THREADS)}`);
+    });
+    // Its answer above says only that Telegram took the change, so what is so now is read.
+    const bot = ((await ask(token, "getMe", {})) ?? {}) as Record<string, unknown>;
+    const wrong = THREADS.filter(({ name, to }) => bot[name] !== to);
+    if (wrong.length === 0) return;
+    throw new HiveError(`Telegram took the change, but its getMe doesn't say afterwards that ${wrong.map(({ name, so }) => `${so} (${name} is ${String(bot[name] ?? "missing")})`).join(" or that ")}. ${byHand(wrong)}`);
   },
 
   async showTyping(token, chat, thread) {
@@ -109,6 +127,12 @@ interface User {
 
 const idOf = (id: number | string | undefined): string | null => (id === undefined ? null : String(id));
 const chatId = (chat: string): number | string => (/^-?\d+$/.test(chat) ? Number(chat) : chat);
+
+/** `text` with a full stop at its end, for another sentence to come after it. */
+const sentence = (text: string): string => text.replace(/\.?$/, ".");
+
+/** How the human has the settings `threads` as they are to be, without hive. Either may be so already, as once they have changed it there and Telegram still refuses hive's change, or when getMe is wrong. */
+const byHand = (threads: typeof THREADS): string => `Change what isn't so yet for the bot in @BotFather: ${threads.map(({ by }) => by).join(", and ")}.`;
 
 /** The buttons as Telegram has them under a message. */
 function keyboard(buttons: Button[][]): { inline_keyboard: object[][] } {

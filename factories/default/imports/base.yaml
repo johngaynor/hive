@@ -1,4 +1,5 @@
-source: johngaynor/hive-factories@05fe88847b0b2edbb4a51aa8763b74bbb9ea6899
+source: johngaynor/hive-factories@ec3b29c4ebd83e9b358366b72c94dba172c2ed42
 path: factories/default
 bundles: [default]
 automations: { include: [update-readme] }
+scorers: { include: [Plan quality, Build meets the card, Card done right] }

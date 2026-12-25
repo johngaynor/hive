@@ -9,30 +9,50 @@ import path from "node:path";
 import type { TestContext } from "node:test";
 import { MANIFEST, readImports } from "../../src/factory/imports.ts";
 
+/** The settings that each scorer in hive-factories has the same. */
+const GRADES = `labels:
+  - value: good
+    score: 1
+    description: Every point of the rubric holds.
+  - value: gaps
+    score: 0.5
+    description: Exactly one point of the rubric fails.
+  - value: poor
+    score: 0
+    description: Two or more points of the rubric fail.
+passingScore: 0.8
+samplingRate: 100`;
+
 /**
  * Each factory that hive ships, whose blueprint and bundle in hive-factories have
- * its name too, with the name there of each worker of the test factory, and the
- * settings of each automation there, by its name. The automations are written out
- * here, and not taken from the import files, so that an import file that selects
- * one by a wrong name fails the tests.
+ * its name too, with the name there of each worker of the test factory, the
+ * settings of each automation there, by its name, and those of each scorer there,
+ * by its folder's name. The automations and the scorers are written out here, and
+ * not taken from the import files, so that an import file that selects one by a
+ * wrong name fails the tests.
  */
-const SHIPPED: Record<string, { workers: Record<string, string>; automations: Record<string, string> }> = {
+const SHIPPED: Record<string, { workers: Record<string, string>; automations: Record<string, string>; scorers: Record<string, string> }> = {
   default: {
     workers: { foreman: "foreman", reviewer: "reviewer" },
     automations: { "update-readme": "displayName: Update README\nstage: plan\ntriggers:\n  - provider: hive\n    event: do" },
+    scorers: {
+      "plan-quality": `name: Plan quality\ndescription: Whether the build step can follow the plan with nothing left to guess.\nstages: [plan]\n${GRADES}`,
+      "build-meets-the-card": `name: Build meets the card\ndescription: Whether the commits of the build step do what the card asks, shown by tests that passed.\nstages: [build]\n${GRADES}`,
+      "card-done-right": `name: Card done right\ndescription: Whether the card, once it is through, did what it asked and nothing more.\nscopeMode: task\n${GRADES}`,
+    },
   },
-  docs: { workers: { foreman: "writer", reviewer: "editor" }, automations: {} },
+  docs: { workers: { foreman: "writer", reviewer: "editor" }, automations: {}, scorers: {} },
 };
 
 /**
  * Puts what hive's own factories import in `home`, where hive keeps what it has
  * fetched, at the commit that their import files name. Each is a copy of the
  * test factory, with its workers renamed as SHIPPED says, with the automations
- * there, each with a line of text, and with the export manifest that has the one
- * bundle that the import selects by.
+ * and the scorers there, each with a line of text, and with the export manifest
+ * that has the one bundle that the import selects by.
  */
 export function fetchShipped(home: string): void {
-  for (const [name, { workers, automations }] of Object.entries(SHIPPED)) {
+  for (const [name, { workers, automations, scorers }] of Object.entries(SHIPPED)) {
     const { imports, problems } = readImports(path.join(import.meta.dirname, "../../factories", name));
     if (imports.length !== 1) throw new Error(`factories/${name} has to have one import: ${problems.join(", ")}`);
     const { host, owner, repo, commit, path: at } = imports[0]!;
@@ -47,6 +67,10 @@ export function fetchShipped(home: string): void {
     for (const [automation, settings] of Object.entries(automations)) {
       mkdirSync(path.join(factory, "automations", automation), { recursive: true });
       writeFileSync(path.join(factory, "automations", automation, "automation.md"), `---\n${settings}\n---\nThe text of ${automation}.\n`);
+    }
+    for (const [scorer, settings] of Object.entries(scorers)) {
+      mkdirSync(path.join(factory, "scorers", scorer), { recursive: true });
+      writeFileSync(path.join(factory, "scorers", scorer, "scorer.md"), `---\n${settings}\n---\nThe rubric of ${scorer}.\n`);
     }
     writeFileSync(path.join(factory, MANIFEST), `schemaVersion: "0.2.0"\nbundles:\n  ${name}:\n    blueprints: [${name}]\n    workers: [${Object.values(workers).join(", ")}]\n`);
   }

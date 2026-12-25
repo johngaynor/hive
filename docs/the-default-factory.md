@@ -25,5 +25,12 @@
 Each step [names its model](step-keys.md#setting-a-steps-model): research runs on Fable, pr on Sonnet, and fast, plan, build, review and qa on Opus.
 The session that plan, build, qa and pr share changes its model only once, from qa to pr, and so does the one that fast and pr share, from fast to pr.
 
-The prompts come from the skills of [Ocnus](https://github.com/johngaynor/ocnus-ai), in its own words wherever they fit. Steps, workers and prompts are in `johngaynor/hive-factories`, at the commit that [the import file](../factories/default/imports/base.yaml) names.
+**The plan step, the build step and the card as a whole are graded,** each by [a scorer](the-factory-spec.md#scorers), which has a judge, in a short session of its own, give a label with a score. `Plan quality` grades plan and `Build meets the card` grades build, each time that the step ends done. `Card done right` grades the whole card each time that it gets to its end:
+
+- **A score only measures.** It stops no card and sends none back.
+- **`hive log` sums the scores up,** under `Scores`, with how many of each scorer's passed. Each score is also in a line of its own in `hive-log.jsonl`, whose step ends in `/score`, as [The log](the-log.md#the-score-of-a-step) says.
+- **A card on the fast track has no plan graded,** since it doesn't go through that step. It has a build graded only when pr sends it to review, as after a conflict or a failed check, and review or qa then sends it on to build. The whole card is graded as any other.
+- **A card that is broken down has only its plan graded,** and not the card as a whole. Each of its sub-issues is graded as a card of its own.
+
+The prompts come from the skills of [Ocnus](https://github.com/johngaynor/ocnus-ai), in its own words wherever they fit. Steps, workers, prompts and scorers are in `johngaynor/hive-factories`, at the commit that [the import file](../factories/default/imports/base.yaml) names.
 Each change is built test first, and the reviewer sends it back when a new test was not seen to fail. A fix for a test that never ends is the exception: when the card says which test hangs and how that was seen, that counts as the failure, and the test first runs after the change. All the tests run as a check on the pull request.

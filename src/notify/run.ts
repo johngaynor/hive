@@ -1,8 +1,8 @@
 // The notifier: the one process on a computer that reads what is sent to hive's
 // bot, since a service such as Telegram lets only one program read a bot's
 // updates at a time. It is kept to one by a lock, as the dispatcher is. Pairing,
-// unpairing and the test message need no update, so they only read and write the
-// notifier's files, whether or not it runs.
+// unpairing, the test message and switching threads on need no update, so they
+// work whether or not it runs, and of its files touch only those of the pairing.
 
 import { randomInt, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
@@ -504,6 +504,14 @@ export async function sendTest(): Promise<string> {
   if (chat === null) throw new HiveError("No chat is paired, so there is none to send a test message to. Pair one first:\n  hive notifier pair");
   await service.send(token, chat, TEST_MESSAGE);
   return chat;
+}
+
+/** Switches threads on for the bot, and keeps its users from opening any, whether or not a chat is paired. Throws when the service doesn't say afterwards that both are so. */
+export async function threadsOn(): Promise<void> {
+  const service = notifier();
+  const token = await findToken(service);
+  if (service.switchThreadsOn === undefined) throw new HiveError(`${service.name} has no threads.`);
+  await service.switchThreadsOn(token);
 }
 
 /** What one of the notifier's files holds, or null when it isn't there or is empty. */

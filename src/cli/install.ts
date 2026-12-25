@@ -13,7 +13,7 @@ import { worktreesOf } from "../git/worktree.ts";
 import { FROM_LAUNCHD, hasWatch, installKind, installWatches, uninstallKind, uninstallWatches } from "../launchd.ts";
 import type { Kind } from "../launchd.ts";
 import { answerChat } from "../notify/chat-answer.ts";
-import { notify } from "../notify/run.ts";
+import { notify, threadsOn } from "../notify/run.ts";
 import { AlreadyRuns, dispatch, portIn } from "../runner/dispatcher.ts";
 import { switchMachine } from "../runner/off.ts";
 import { pricesNow, setPrice } from "../runner/prices.ts";
@@ -129,6 +129,12 @@ export function paired(code: string): string {
 /** What hive notifier unpair says of the chat it forgot, or of none. */
 export function unpaired(chat: string | null): string {
   return chat === null ? "No chat is paired, so none was forgotten." : `The chat ${chat} is no longer paired. To pair one again:\n  ${HIVE} notifier pair`;
+}
+
+/** hive notifier threads on: switches the bot's threads on, for hive alone to open, and says so once both are. */
+export async function switchThreads(): Promise<void> {
+  await threadsOn();
+  say("Threads are on for the bot, and only hive opens them.");
 }
 
 /** Has the notifier start by itself from now on. */
