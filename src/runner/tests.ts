@@ -132,15 +132,16 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
         for (const { area, machine } of pins) console.error(plain(`${area} runs on ${machine}, where the repo's hive.yaml pins it.`));
         const rest = restOf(areas, pins);
         const { wanted, estimate } = shards === null || rest === null ? AS_ONE : shardsWanted(checkout, rest, pinned);
-        const split = shards === null || wanted === 1 ? null : await shardsNow(wanted, shards, pins.length > 0);
+        const { split, fewer } = shards === null || wanted === 1 ? { split: null } : await shardsNow(wanted, shards, pins.length > 0);
         if (split !== null && estimate !== null) console.error(`hive has counted no run of these tests that passed, so it estimates ${Math.round(estimate)} seconds, by ${TIMES}.`);
         const parts = partsOf(rest, pins, split);
+        const queued: Queued = { split: randomUUID(), wanted, why: fewer };
         if (parts.length > 1) {
-          const joined = await testInParts(dispatcher, checkout, queue, parts, split, { areas, first, card });
+          const joined = await testInParts(dispatcher, checkout, queue, parts, split, { areas, first, card, queued });
           if (joined !== null) return joined; // Each part was counted by itself.
         } else {
           const { name, ...part } = parts[0]!;
-          const through = await testThrough(dispatcher, checkout, queue, { ...part, first });
+          const through = await testThrough(dispatcher, checkout, queue, { ...part, first, queued });
           if (through !== null) return counted(checkout, through, { card, areas: part.areas });
         }
         sayNone(); // It has just ended.
@@ -351,6 +352,19 @@ interface Split {
   why: string;
 }
 
+/** What the dispatcher is told of how a hive test splits its run, for the Services tile. */
+interface Queued {
+  /** The id that all the runs of this hive test share, and those of no other. */
+  split: string;
+  /** Into how many shards the run was best split, as shardsWanted has it, or 1 when it can't be split. It isn't of the pinned areas. */
+  wanted: number;
+  /** Why it got fewer, or undefined when it didn't. */
+  why?: string | undefined;
+}
+
+/** What the dispatcher is told when it couldn't say how its machines stand, or had just ended. */
+const CANT_SAY = "the dispatcher couldn't say which machines are free";
+
 /**
  * Into how many shards a run goes now that is best split into `wanted`, 2 or more,
  * as shardsWanted has it, when `testShards` is the most that the repo's hive.yaml
@@ -365,31 +379,32 @@ interface Split {
  * to doesn't count as one that waits. When the dispatcher has just ended, it goes as
  * one, and says nothing, since handing it in says that none runs. With `hasPins`,
  * all of this is of the rest of the run, beside its pinned areas. Those aren't
- * counted here, so one of them or a shard may wait for a machine.
+ * counted here, so one of them or a shard may wait for a machine. The `split` is null
+ * for a run that goes as one, and `fewer` is why it isn't `wanted`, in the words that
+ * the Services tile shows.
  */
-async function shardsNow(wanted: number, testShards: number, hasPins: boolean): Promise<Split | null> {
+async function shardsNow(wanted: number, testShards: number, hasPins: boolean): Promise<{ split: Split | null; fewer?: string }> {
   const why = asOne(hasPins);
   let stands: Stands | null;
   try {
     stands = await standsHere();
   } catch (error) {
     console.error(plain(`${why} the dispatcher can't say which machines are free: ${saidBy(error)}`));
-    return null;
+    return { split: null, fewer: CANT_SAY };
   }
-  if (stands === null) return null;
+  if (stands === null) return { split: null, fewer: CANT_SAY };
+  const goesAsOne = (fewer: string) => {
+    console.error(`${why} ${fewer}.`);
+    return { split: null, fewer };
+  };
   const waiting = stands.waiting - (stands.pinned ?? 0);
-  if (waiting > 0) {
-    console.error(`${why} ${waiting === 1 ? "1 run waits" : `${waiting} runs wait`} for a machine.`);
-    return null;
-  }
+  if (waiting > 0) return goesAsOne(`${waiting === 1 ? "1 run waits" : `${waiting} runs wait`} for a machine`);
   const free = stands.machines.filter(({ state }) => state === "idle").length - (stands.renting?.spare ?? 0);
-  if (free < 2) {
-    console.error(`${why} fewer than 2 machines are free.`);
-    return null;
-  }
+  if (free < 2) return goesAsOne("fewer than 2 machines are free");
   const n = Math.min(wanted, testShards, free);
-  if (n === wanted) return { n, why: "by how long they took before" };
-  return { n, why: n === testShards ? "as the repo's hive.yaml says" : "one for each machine that is free" };
+  if (n === wanted) return { split: { n, why: "by how long they took before" } };
+  if (n === testShards) return { split: { n, why: "as the repo's hive.yaml says" }, fewer: `test-shards in hive.yaml is ${n}` };
+  return { split: { n, why: "one for each machine that is free" }, fewer: `${n} machines are free` };
 }
 
 /** Says when one shard held up the last split run of what a shard is of, as unevenBefore finds it, so that whoever looks after the repo's tests can deal them out better. The run goes the same way whatever this finds, also when the history can't be read, and then it says nothing. */
@@ -426,9 +441,8 @@ function sayUneven(folder: string, { areas = [], without = [] }: Part): void {
  * had said that it has a part, and the others are cancelled then. `areas` has
  * those that were asked for, or none for all the tests.
  */
-async function testInParts(dispatcher: Dispatcher, folder: string, queue: string, parts: Part[], split: Split | null, { areas, first, card }: { areas: string[]; first: boolean; card: Use["card"] }): Promise<Tested | null> {
+async function testInParts(dispatcher: Dispatcher, folder: string, queue: string, parts: Part[], split: Split | null, { areas, first, card, queued }: { areas: string[]; first: boolean; card: Use["card"]; queued: Queued }): Promise<Tested | null> {
   const began = Date.now();
-  const id = randomUUID();
   const runs = parts.length === split?.n ? "shards" : "runs";
   const doing = parts.map(() => TO_RUN);
   const counts: Counts[] = parts.map(() => ({ passed: 0, failed: 0, total: 0 }));
@@ -489,13 +503,13 @@ async function testInParts(dispatcher: Dispatcher, folder: string, queue: string
       parts.map(async ({ name, ...part }, i) => {
         try {
           if (part.pinned === undefined) await pinnedFirst;
-          const ran = await handIn(dispatcher, folder, queue, { ...part, out: files[i], joint: joint(i), first }, { file: files[i], startAnew: () => {} });
+          const ran = await handIn(dispatcher, folder, queue, { ...part, out: files[i], joint: joint(i), first, queued }, { file: files[i], startAnew: () => {} });
           doing[i] = "";
           if (ran === null) stopAll.abort();
           else {
             ended.push(i);
             if (!ran.stopped) {
-              counted(folder, ran, { card, areas: part.areas, shard: part.shard, split: part.shard === undefined ? undefined : id, without: part.without });
+              counted(folder, ran, { card, areas: part.areas, shard: part.shard, split: part.shard === undefined ? undefined : queued.split, without: part.without });
               console.error(`${name} ${ran.code === 0 ? "passed" : "failed"} on ${ran.on ?? ownNameOrOwn()}.`);
             }
             if (ran.overdue) stopAll.abort();
@@ -633,7 +647,7 @@ async function testKept(checkout: string, { name, kept }: RoutineNote): Promise<
     try {
       const { tested, run } = await keepRun(checkout, kept, (out, load, filesRan) =>
         logTests(checkout, null, name, async () => {
-          const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `routine ${name}`, { out, load, filesRan });
+          const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `routine ${name}`, { out, load, filesRan, queued: { split: randomUUID(), wanted: 1 } });
           if (through !== null) return counted(checkout, through);
           // With no dispatcher, or when it ended before it had the run.
           const own = free ?? (await whenFree(() => lockTests(checkout), LOOK));
@@ -680,8 +694,10 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
 }
 
 /** Does what testThrough says, with what the tests print going to `output`. */
-async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { out, areas = [], shard, without = [], joint, first = false, pinned, load, filesRan }: Own, output: Output): Promise<Ran | null> {
+async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { out, areas = [], shard, without = [], joint, first = false, pinned, load, filesRan, queued }: Own, output: Output): Promise<Ran | null> {
   const since = Date.now();
+  /** Which an older dispatcher passes over. */
+  const told: Record<string, string> = queued === undefined ? {} : { split: queued.split, ...(pinned !== undefined ? {} : { wanted: String(queued.wanted), ...(queued.why === undefined ? {} : { why: queued.why }) }) };
   const files = joint?.files ?? packed(folder);
 
   const stop = new AbortController();
@@ -799,7 +815,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
     if (signal.aborted) return tested(1); // Another part, or whoever stopped hive test, stopped this one before it was handed in.
     let answer: IncomingMessage;
     try {
-      const request = askDispatcher(dispatcher, "POST", "/runs", { queue, checkout: folder, ...(areas.length > 0 ? { areas: areas.join(" ") } : {}), ...(shard === undefined ? {} : { shard }), ...(without.length > 0 ? { without: without.join(" ") } : {}), ...(first ? { first: "yes" } : {}), ...(pinned === undefined ? {} : { pinned }) }, signal);
+      const request = askDispatcher(dispatcher, "POST", "/runs", { queue, checkout: folder, ...(areas.length > 0 ? { areas: areas.join(" ") } : {}), ...(shard === undefined ? {} : { shard }), ...(without.length > 0 ? { without: without.join(" ") } : {}), ...(first ? { first: "yes" } : {}), ...(pinned === undefined ? {} : { pinned }), ...told }, signal);
       request.end(files);
       [answer] = (await once(request, "response")) as [IncomingMessage];
     } catch {
@@ -914,6 +930,8 @@ interface Own {
   first?: boolean;
   /** For a run through the dispatcher: the only machine that it is to go to, as the repo's hive.yaml names it, or undefined for any. */
   pinned?: string | undefined;
+  /** For a run through the dispatcher: what that is told of how the run was split. */
+  queued?: Queued;
   /** For a routine's run, which keeps its load: is told that, as markReader gives it, once the run has ended, wherever it ran. A worker from before hive noted it gives none. */
   load?: ((lines: string) => void) | undefined;
   /** For a routine's run too: is told when each test file that ended ran, as markReader gives it, once the run has ended, when the tests report their files. */

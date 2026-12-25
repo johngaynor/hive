@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -65,7 +65,7 @@ test("a run that a worker has had for 1 hour is ended as timed out, with all tha
   letEnd(home, "b");
   assert.equal(await b.ended, 0, b.said());
   assert.deepEqual(rowsIn(home).map(([, status]) => status), ["timed out", "passed"]);
-  const did = ["Started on this Mac", "Timed out on this Mac, after 1 hour", "Started on this Mac", "Passed on this Mac"];
+  const did = ["Queued as one run", "Started on this Mac", "Queued as one run", "Timed out on this Mac, after 1 hour", "Started on this Mac", "Passed on this Mac"];
   assert.deepEqual(didFor(home, "a-card"), did.map((text) => `a-card: ${text}`));
   stop.abort();
   await running;
@@ -102,8 +102,8 @@ for (const [signal, which, whose] of CUT_SHORT) {
     }
     assert.equal(existsSync(path.join(home, "b")), which === "runs", "a run that was cancelled as it waited never starts");
     assert.deepEqual(rowsIn(home).map(([, status]) => status), [a, b, c].map((run) => (run === own ? "cancelled" : "passed")));
-    const [started, passed, cancelled] = ["Started on this Mac", "Passed on this Mac", "Cancelled, since its hive test has ended"].map((text) => `a-card: ${text}`);
-    const did = which === "runs" ? [started, cancelled, started, passed, started, passed] : [started, cancelled, passed, started, passed];
+    const [queued, started, passed, cancelled] = ["Queued as one run", "Started on this Mac", "Passed on this Mac", "Cancelled, since its hive test has ended"].map((text) => `a-card: ${text}`);
+    const did = [queued, started, queued, queued, ...(which === "runs" ? [cancelled, started, passed, started, passed] : [cancelled, passed, started, passed])];
     assert.deepEqual(didFor(home, "a-card"), did);
     assert.deepEqual(logOf(own.repo).map(({ event }) => event), ["started"]);
     assert.equal(uses().length, 2, "it isn't counted");
@@ -263,6 +263,30 @@ test("with test-shards, a run of all the tests goes as one when the dispatcher c
   assert.deepEqual(said().match(/^The tests run as .*$/gm), ["The tests run as one, since the dispatcher can't say which machines are free: The dispatcher didn't say how its machines stand. It answered with 500."]);
   assert.deepEqual(asked.map(({ pathname, searchParams }) => [pathname, searchParams.get("shard")]), [["/runs", null]], "one run reached the queue, and it is no shard");
 });
+
+/** Each row is why hive test can't learn how the dispatcher's machines stand, and what comes of its question. */
+const NO_STATE: [why: string, state: typeof TWO_FREE][] = [
+  ["it answers with 500", (answer) => answer.writeHead(500).end()],
+  ["it has just ended", (answer) => {
+    rmSync(dispatcherFile("lock"));
+    return answer.destroy(); // The stand-in still takes the run, so that the test sees what is sent with it.
+  }],
+];
+
+for (const [why, state] of NO_STATE) {
+  test(`hive test tells the dispatcher how many shards its run wanted, and that it couldn't say which machines are free, when ${why}`, async (t) => {
+    const asked: URLSearchParams[] = [];
+    const answers = (answer: ServerResponse, { method, url }: IncomingMessage) => {
+      if (method === "POST") asked.push(new URL(url!, "http://dispatcher").searchParams);
+      answer.end();
+    };
+    await standIn(t, `${asText({ running: true })}${asText({ code: 0 })}`, answers, () => ({ "x-run": "7" }), state);
+    countedBefore(600);
+    const { said, ended } = startTest(t, repoWithFile(t, 2).checkout);
+    assert.equal(await ended, 0, said());
+    assert.deepEqual(asked.map((query) => [query.get("shard"), query.get("wanted"), query.get("why")]), [[null, "6", "the dispatcher couldn't say which machines are free"]]);
+  });
+}
 
 const BY_TIME = "by how long they took before";
 const BY_FILE = "as the repo's hive.yaml says";
