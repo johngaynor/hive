@@ -29,7 +29,7 @@ The session that plan, build, qa and pr share changes its model only once, from 
 
 - **A score only measures.** It stops no card and sends none back.
 - **`hive log` sums the scores up,** under `Scores`, with how many of each scorer's passed. Each score is also in a line of its own in `hive-log.jsonl`, whose step ends in `/score`, as [The log](the-log.md#the-score-of-a-step) says.
-- **A card on the fast track has no plan graded,** since it doesn't go through that step. It has a build graded only when pr sends it to review, as after a conflict or a failed check, and review sends it on to build. The whole card is graded as any other.
+- **A card on the fast track has no plan graded,** since it doesn't go through that step. It has a build graded only when pr sends it to review, as after a conflict or a failed check, and review or qa then sends it on to build. The whole card is graded as any other.
 - **A card that is broken down has only its plan graded,** and not the card as a whole. Each of its sub-issues is graded as a card of its own.
 
 The prompts come from the skills of [Ocnus](https://github.com/johngaynor/ocnus-ai), in its own words wherever they fit. Steps, workers, prompts and scorers are in `johngaynor/hive-factories`, at the commit that [the import file](../factories/default/imports/base.yaml) names.
