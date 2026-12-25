@@ -1,6 +1,6 @@
 // Reads test/times.txt, which lists how long each test file takes, and says which
-// test files are in an area. hive test goes by it for how many shards a run of
-// some areas can fill, and hive's own test/shards.ts deals the files out by it.
+// test files are in an area. hive test goes by it for the most shards that a
+// run of some areas goes as, and hive's own test/shards.ts deals the files out by it.
 // What runs hive's own tests imports this file, so it imports only from node.
 //
 // Each line of the list has the seconds, a space and the path of a test file, as in

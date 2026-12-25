@@ -220,11 +220,12 @@ function restOf(areas: string[], pins: Pin[]): Rest | null {
 const asOne = (hasPins: boolean) => `The ${hasPins ? "other " : ""}tests run as one, since`;
 
 /**
- * The most shards that a rest can fill, by the list of test files at TIMES in
+ * The most shards that a rest goes as, by the list of test files at TIMES in
  * `checkout`: one for each listed file that is in its areas and in none that it
- * leaves out, and at least 1. It is Infinity for a rest of all the tests, for an area
- * with no listed file, also counting those that are left out, and for a list that isn't there or can't be used.
- * That is no reason to fail a run or to say anything, since the list then only can't help.
+ * leaves out, and at least 1. A file counts by its line alone, also when it is gone.
+ * There is no most, which is Infinity, for a rest of all the tests, when the list
+ * isn't there or can't be used, and when an area has no file on it, where one that
+ * is left out does count. A bad list neither fails the run nor has hive test say so.
  */
 function mostShards(checkout: string, { areas, without }: Rest): number {
   if (areas.length === 0) return Infinity;
@@ -243,9 +244,8 @@ function mostShards(checkout: string, { areas, without }: Rest): number {
 /**
  * Into how many shards a rest is best split, by how long its tests took before, as
  * secondsBefore says: one for each SECONDS_A_SHARD, to the nearest whole number, but
- * no more than it can fill, as mostShards says, and
- * at least 1, for a run that is better left whole. When hive can't tell how long
- * they take, it is 1 too, and it says why.
+ * no more than mostShards says, and at least 1, for a run that is better left whole.
+ * When hive can't tell how long they take, it is 1 too, and it says why.
  */
 function shardsWanted(checkout: string, rest: Rest): number {
   const { areas, without } = rest;
@@ -311,7 +311,8 @@ interface Split {
  * machines stand, just before the run is handed in. The run goes as one, and it says why, when a run waits for a machine,
  * when fewer than 2 machines are idle, or when the dispatcher can't say. Otherwise
  * it goes as the smallest of `wanted`, `testShards` and the number of idle machines,
- * and the first of those that is the smallest is why. The level that the dispatcher
+ * and the first of those that is the smallest is why. It is said to be by how long
+ * the tests took also when mostShards made `wanted` smaller. The level that the dispatcher
  * rents at changes nothing of it. A machine that the dispatcher keeps as a spare
  * doesn't count as idle, and a run that waits for the one machine that it is pinned
  * to doesn't count as one that waits. When the dispatcher has just ended, it goes as
