@@ -24,8 +24,8 @@ const again = () => stuck({ text: "build failed: No disk.", resume: resumes("r2"
 const working = () => stuck({ status: "Working", text: "build", resume: null, answer: null });
 
 const NO_RUN = "The run of this card can't be read.";
-/** The same card when hive can't read its run or its factory, and when it is through its steps and its worktree is on no branch. Neither can be answered or resumed. */
-const unreadable = () => stuck({ text: NO_RUN, steps: [], at: 0, resume: null, answer: null });
+/** The same card when hive can't read its run or its factory, or, with its `steps`, what the watch saw of it, and when it is through its steps and its worktree is on no branch. Neither can be answered or resumed. */
+const unreadable = (steps: string[] = []) => stuck({ text: NO_RUN, steps, at: 0, resume: null, answer: null });
 const offBranch = () => stuck({ text: "its worktree is on no branch", at: 4, resume: null, answer: null });
 
 /** The folder of hive's space with this name. */
@@ -47,11 +47,13 @@ const NO_SPACES = { noRepo: "hive can't read your spaces, so it can't tell: EACC
 /** What cards.ts gives when hive runs no git in the worktree in `folder`, since its .git leads elsewhere, or is gone, as it is while hive clears the worktree away. */
 const replaced = (folder = FOLDER) => ({ noRepo: `hive runs no git in the worktree ${folder}, since its .git leads to "/x", and should lead to /y.`, noGitIn: { folder, gone: false } });
 const GONE = { noRepo: `hive runs no git in the worktree ${FOLDER}, since its .git leads to no git folder, and should lead to /y.`, noGitIn: { folder: FOLDER, gone: true } };
+/** What cards.ts gives when the card's worktree is there, but git can't open it. One that is wholly gone gives the same with no `closed`. */
+const UNOPENED = { noRepo: null, noGitIn: null, closed: [FOLDER] };
 /** What cards.ts gives when hive runs no git in the main folder `folder`, since the repo's own git folder has a commondir. */
 const noGitInMain = (folder: string) => ({ noRepo: `hive runs no git in ${folder}, since the git folder of its repo, ${folder}/.git, has a commondir.`, noGitIn: { folder, gone: false, main: true } });
 
 /** What a look finds: these cards, or what a look that fails prints, or why hive read none. */
-type Found = object[] | string | { noRepo: string };
+type Found = object[] | string | { noRepo: string | null };
 
 /** V3 with these cards, whose tile Needs you is drawn, and the dialog of the card in /code/sort over it. `more` is as `reads` takes it. */
 async function v3(cards: object[], more: object = {}) {
@@ -261,6 +263,7 @@ const FAILURES: [what: string, before: Found, noTab: boolean, after: Found[] | n
   ["hive can't read its spaces at all 6 looks", [stuck()], false, six(NO_SPACES), `Couldn't see whether hive resumed the card: ${NO_SPACES.noRepo}`, `Couldn't see whether hive took the answer: ${NO_SPACES.noRepo}`],
   ["hive hasn't taken it after 6 looks", [stuck()], false, six([stuck()]), "hive hasn't resumed the card. Its tab, hive: sort, says why.", "hive hasn't taken the answer. Its tab, hive: sort, says why."],
   ["the card's run can't be read at all 6 looks", [stuck()], false, six([unreadable()]), `Couldn't see whether hive resumed the card: ${NO_RUN}`, `Couldn't see whether hive took the answer: ${NO_RUN}`],
+  ["the card's worktree can't be opened at all 6 looks", [stuck()], false, six(UNOPENED), "Couldn't see whether hive resumed the card: hive can't open the card's worktree.", "Couldn't see whether hive took the answer: hive can't open the card's worktree."],
   ["hive hasn't taken it at the sixth look, and the card couldn't be read before", [stuck()], false, [...six(BROKEN).slice(1), [stuck()]], "hive hasn't resumed the card. Its tab, hive: sort, says why.", "hive hasn't taken the answer. Its tab, hive: sort, says why."],
   ["the card can't be read at the sixth look, and hive hadn't taken it before", [stuck()], false, [...six([stuck()]).slice(1), BROKEN], "Couldn't see whether hive resumed the card: Error: no git", "Couldn't see whether hive took the answer: Error: no git"],
 ];
@@ -312,6 +315,7 @@ const TAKEN: [when: string, after: Found[]][] = [
   ["at the sixth look", [...six([stuck()]).slice(1), [working()]]],
   ["at the second look, after one that couldn't read the card", [BROKEN, [working()]]],
   ["at the second look, after one that couldn't read the card's run", [[unreadable()], [working()]]],
+  ["at the second look, which finds the card's worktree gone, after one that couldn't open it", [UNOPENED, []]],
 ];
 for (const [when, after] of TAKEN) {
   for (const id of ["stuck-resume", "stuck-send"]) {
@@ -346,7 +350,9 @@ const READ_AFTER: [what: string, cards: object[], then: object, taken: boolean, 
   ["it is stuck anew", [again()], {}, true],
   ["it asks something", [stuck({ status: "Asking", text: "build asks: Which?", resume: null, answer: null, asks: { key: "q1", quick: "yes", text: "Which?", brief: null, command: [] } })], {}, true],
   ["it is through its steps, and its worktree is on no branch", [offBranch()], {}, true],
+  ["it runs, in the one repo of its space that git still opens", [working()], { repo: "/code/web" }, true, SEVERAL],
   ["its run can't be read", [unreadable()], {}, false],
+  ["what the watch saw of it can't be read", [unreadable(stuck().steps)], {}, false],
   ["it is gone", [], {}, true],
   ["it is gone from a space, another repo of which can't be read", [], { ...SEVERAL, unread: [{ name: "api", why: CLOSED }] }, true, SEVERAL],
   ["it is still stuck the same", [stuck()], {}, false],
@@ -355,6 +361,7 @@ const READ_AFTER: [what: string, cards: object[], then: object, taken: boolean, 
   ["its repo can't be read", [], { ...SEVERAL, unread: [{ name: "web", why: CLOSED }] }, false, SEVERAL],
   ["its worktree can't be opened", [], { closed: [FOLDER] }, false],
   ["the panel is in another repo", [], { repo: "/code/web" }, false],
+  ["the panel is in another space, with a repo of the same name", [], { ...SEVERAL, space: "s2" }, false, SEVERAL],
 ];
 for (const [why, before, noTab, wasSent] of WHYS) {
   for (const [what, cards, then, taken, first] of READ_AFTER) {

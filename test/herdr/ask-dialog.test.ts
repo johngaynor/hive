@@ -23,15 +23,15 @@ const working = () => asking("q1", { status: "Working", text: "build", at: 1, as
 const stuck = () => asking("q1", { status: "Stuck", text: "build failed", asks: null, resume: { key: "r1", command: ["node", "cli.ts", "resume"] } });
 
 const NO_RUN = "The run of this card can't be read.";
-/** The same card when hive can't read its run or its factory, and when it is through its steps and its worktree is on no branch. Neither can be answered or resumed. */
-const unreadable = () => asking("q1", { status: "Stuck", text: NO_RUN, steps: [], asks: null });
+/** The same card when hive can't read its run or its factory, or, with its `steps`, what the watch saw of it, and when it is through its steps and its worktree is on no branch. Neither can be answered or resumed. */
+const unreadable = (steps: string[] = []) => asking("q1", { status: "Stuck", text: NO_RUN, steps, asks: null });
 const offBranch = () => asking("q1", { status: "Stuck", text: "its worktree is on no branch", at: 4, asks: null });
 
 /** What the panel last read, in the repo at `repo` of hive's space s, for the Herdr space with the id `space`. `more` is what differs. */
 const tells = (cards: object[], repo: string | null = "/code/api", space = "s1", more: object = {}) => (world.kept["hive-seen"] = { repo, labels: ["Space/s"], hiveSpace: "/Users/me/.hive/spaces/s", cards, watch: null, space, ...more });
 
 /** What a look finds: these cards, or what a look that fails prints, or why hive read none. */
-type Found = object[] | string | { noRepo: string };
+type Found = object[] | string | { noRepo: string | null };
 
 /** V3 with these cards, whose tile Needs you is drawn, and the dialog of the card in /code/export over it. `first` is what differs in where the panel read them. */
 async function v3(cards: object[], kept: object = {}, first: object = {}) {
@@ -231,6 +231,8 @@ const REPLACED = { noRepo: `hive runs no git in the worktree ${FOLDER}, since it
 const GONE = { noRepo: `hive runs no git in the worktree ${FOLDER}, since its .git leads to no git folder, and should lead to /y.`, noGitIn: { folder: FOLDER, gone: true } };
 /** What it gives when hive can't open the folder that has all of its spaces. */
 const NO_SPACES = { noRepo: "hive can't read your spaces, so it can't tell: EACCES", noGitIn: null };
+/** What it gives when the card's worktree is there, but git can't open it. One that is wholly gone gives the same with no `closed`. */
+const UNOPENED = { noRepo: null, noGitIn: null, closed: [FOLDER] };
 /** Each row is why an answer doesn't arrive, what the look just before finds, whether Herdr opens no tab, what each of the 6 looks after that finds, or null when there is none, and what V3 says. */
 const FAILURES: [what: string, before: Found, noTab: boolean, after: Found[] | null, why: string][] = [
   ["the card is gone", [], false, null, "The card is gone."],
@@ -244,6 +246,7 @@ const FAILURES: [what: string, before: Found, noTab: boolean, after: Found[] | n
   ["hive hasn't taken it after 6 looks", [asking()], false, six([asking()]), "hive hasn't taken the answer. Its tab, hive: export, says why."],
   ["the card can't be read at all 6 looks", [asking()], false, six(BROKEN), "Couldn't see whether hive took the answer: Error: no git"],
   ["the card's run can't be read at all 6 looks", [asking()], false, six([unreadable()]), `Couldn't see whether hive took the answer: ${NO_RUN}`],
+  ["the card's worktree can't be opened at all 6 looks", [asking()], false, six(UNOPENED), "Couldn't see whether hive took the answer: hive can't open the card's worktree."],
   ["hive hasn't taken it at the sixth look, and the card couldn't be read before", [asking()], false, [...six(BROKEN).slice(1), [asking()]], "hive hasn't taken the answer. Its tab, hive: export, says why."],
   ["the card can't be read at the sixth look, and hive hadn't taken it before", [asking()], false, [...six([asking()]).slice(1), BROKEN], "Couldn't see whether hive took the answer: Error: no git"],
 ];
@@ -304,6 +307,7 @@ const TAKEN: [when: string, after: Found[]][] = [
   ["at the sixth look", [...six([asking()]).slice(1), [working()]]],
   ["at the second look, after one that couldn't read the card", [BROKEN, [working()]]],
   ["at the second look, after one that couldn't read the card's run", [[unreadable()], [working()]]],
+  ["at the second look, which finds the card's worktree gone, after one that couldn't open it", [UNOPENED, []]],
 ];
 for (const [when, after] of TAKEN) {
   test(`when hive has taken an answer ${when}, V3 looks no more and says nothing`, async () => {
@@ -392,7 +396,9 @@ const READ_AFTER: [what: string, cards: object[], then: object, taken: boolean, 
   ["it asks something else", [asking("q2")], {}, true],
   ["it is stuck", [stuck()], {}, true],
   ["it is through its steps, and its worktree is on no branch", [offBranch()], {}, true],
+  ["it runs, in the one repo of its space that git still opens", [working()], { repo: "/code/web" }, true, SEVERAL],
   ["its run can't be read", [unreadable()], {}, false],
+  ["what the watch saw of it can't be read", [unreadable(asking().steps)], {}, false],
   ["it is gone", [], {}, true],
   ["it is gone from a space, another repo of which can't be read", [], { ...SEVERAL, unread: [{ name: "api", why: "fatal: not yours" }] }, true, SEVERAL],
   ["it still asks the same", [asking()], {}, false],
@@ -401,6 +407,7 @@ const READ_AFTER: [what: string, cards: object[], then: object, taken: boolean, 
   ["its repo can't be read", [], { ...SEVERAL, ...UNREAD }, false, SEVERAL],
   ["its worktree can't be opened", [], { closed: [FOLDER] }, false],
   ["the panel is in another repo", [], { repo: "/code/web" }, false],
+  ["the panel is in another space, with a repo of the same name", [], { ...SEVERAL, space: "s2" }, false, SEVERAL],
 ];
 for (const [why, before, noTab, wasSent] of WHYS) {
   for (const [what, cards, then, taken, first] of READ_AFTER) {

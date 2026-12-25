@@ -37,7 +37,7 @@ import { sharedDefault, sharedRoutine, strict } from "../factory/imports-shared.
 import { BY_LABEL, nested } from "../factory/nested-shared.ts";
 import { PLAN_GATE, all, clonedRepo, commands, copyOfFactory, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, setEnv, spoilRecords, whyRefused } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
-import { BROKEN, CAN, DO, HUNDRED, cardAt, ends, handoff, holding, printed, record, routineAt, worker } from "./herdr-shared.ts";
+import { BROKEN, CAN, DO, HUNDRED, cardAt, closed, ends, handoff, holding, printed, record, routineAt, worker } from "./herdr-shared.ts";
 
 const only = (folder: string) => cardsOf([folder]).cards.map(({ status, text }) => [status, text]);
 
@@ -861,6 +861,25 @@ test("the panel leaves out a card whose worktree is being removed", (t) => {
   rmSync(path.join(folder, ".git")); // Git may remove this before the rest of the folder.
   assert.deepEqual(only(checkout), []);
 });
+
+/** Each row is what became of a card's worktree that is the only folder, how, with what undoes it, if anything, and whether it may still be there, though the panel has no repo then. */
+const ALONE: [what: string, spoil: (folder: string) => void | (() => void), mayBeThere: boolean][] = [
+  ["can't be opened", closed, true],
+  ["git can't read", (folder) => rmSync(fileOf(folder, "HEAD")), true],
+  ["is gone", (folder) => rmSync(folder, { recursive: true }), false],
+];
+for (const [what, spoil, mayBeThere] of ALONE) {
+  test(`with only a card's worktree that ${what}, the panel has no repo, and says that the worktree ${mayBeThere ? "may still be" : "isn't"} there`, (t) => {
+    const { folder } = cardAt(clonedRepo(t).checkout, "A card", []);
+    const undo = spoil(folder);
+    try {
+      const { repo, noRepo, noGitIn, cards, closed } = printed<ReturnType<typeof cardsOf>>(folder);
+      assert.deepEqual({ repo, noRepo, noGitIn, cards, closed }, { repo: null, noRepo: null, noGitIn: null, cards: [], closed: mayBeThere ? [folder] : [] });
+    } finally {
+      undo?.();
+    }
+  });
+}
 
 test("the panel takes the first folder that is in a repo, and prints what it finds as JSON", (t) => {
   const { checkout } = clonedRepo(t);
