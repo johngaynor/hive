@@ -1964,8 +1964,10 @@ for (const [what, name, word, before] of KEPT) {
   });
 }
 
-test("hive secret rm takes a secret out under every account", (t) => {
-  const keychain = holding(t, [...OTHER_ITEMS, [SECRET_ITEM, "someone", "their value"], [SECRET_ITEM, ME, VALUE]]);
+test("hive secret set leaves an item under another account that comes after the user's own, and hive secret rm takes a secret out under every account", (t) => {
+  const keychain = holding(t, [...OTHER_ITEMS, [SECRET_ITEM, ME, "the old value"], [SECRET_ITEM, "someone", "their value"]]);
+  assert.deepEqual(secret(["set", SECRET], VALUE), { status: 0, stdout: `Kept ${SECRET} in the keychain item ${SECRET_ITEM}.\n`, stderr: "" });
+  assert.deepEqual(keychain.items(), [...OTHER_ITEMS, [SECRET_ITEM, ME, VALUE], [SECRET_ITEM, "someone", "their value"]]);
   assert.deepEqual(secret(["rm", SECRET]), { status: 0, stdout: `Took ${SECRET} out of the keychain.\n`, stderr: "" });
   assert.deepEqual(keychain.items(), OTHER_ITEMS);
 });
@@ -1998,17 +2000,17 @@ test("hive secret takes the variable of a secret before the keychain, but not a 
 });
 
 const NO_KEYCHAIN = "There is no macOS keychain here, since hive finds no security command";
-const onlyPlace = (name: string, how: string) => `${NO_KEYCHAIN}, so the only place for it is the environment variable HIVE_SECRET_${name}. ${how}\n`;
-const TO_SET = `Set that in the terminal that you run hive in, and not in your shell's profile, which an agent's commands load too:\n  read -rs ${SECRET_VARIABLE} && export ${SECRET_VARIABLE}`;
+const onlyPlace = (name: string, how: string) => `${NO_KEYCHAIN}, so the only place for it is the environment variable HIVE_SECRET_${name}${how}\n`;
+const TO_SET = `Set that in the terminal that you run hive in, and not in your shell's profile, which an agent's commands load too. In bash or zsh:\n  read -rs ${SECRET_VARIABLE} && export ${SECRET_VARIABLE}`;
 const NO_VARIABLE = "A shell can't set a variable of that name, so give the secret a name that has only letters, digits and _.";
 /** Each row is a hive secret on a computer with no `security`, as on one that isn't a Mac: what it is given, whether the variable of the secret is set, how it exits, and what it says, on stdout when it exits with 0, and else on stderr. */
 const ELSEWHERE: [args: string[], isSet: boolean, status: number, says: string][] = [
   [[SECRET], true, 0, `${SECRET} is there, in the environment variable ${SECRET_VARIABLE}.\n`],
-  [[SECRET], false, 0, `${SECRET} isn't there. ${onlyPlace(SECRET, TO_SET)}`],
-  [["my-token"], false, 0, `my-token isn't there. ${onlyPlace("my-token", NO_VARIABLE)}`],
-  [["set", SECRET], true, 1, `${SECRET} isn't kept. ${onlyPlace(SECRET, TO_SET)}`],
-  [["set", SECRET], false, 1, `${SECRET} isn't kept. ${onlyPlace(SECRET, TO_SET)}`],
-  [["set", "my-token"], false, 1, `my-token isn't kept. ${onlyPlace("my-token", NO_VARIABLE)}`],
+  [[SECRET], false, 0, `${SECRET} isn't there. ${onlyPlace(SECRET, `. ${TO_SET}`)}`],
+  [["my-token"], false, 0, `my-token isn't there. ${onlyPlace("my-token", `. ${NO_VARIABLE}`)}`],
+  [["set", SECRET], true, 1, `${SECRET} isn't kept. ${onlyPlace(SECRET, `, which is set now. ${TO_SET}`)}`],
+  [["set", SECRET], false, 1, `${SECRET} isn't kept. ${onlyPlace(SECRET, `. ${TO_SET}`)}`],
+  [["set", "my-token"], false, 1, `my-token isn't kept. ${onlyPlace("my-token", `. ${NO_VARIABLE}`)}`],
   [["rm", SECRET], true, 1, `${NO_KEYCHAIN}, so there is none to take ${SECRET} out of.\nhive still has it from the environment variable ${SECRET_VARIABLE}.\n`],
   [["rm", SECRET], false, 1, `${NO_KEYCHAIN}, so there is none to take ${SECRET} out of.\n`],
 ];
@@ -2051,6 +2053,13 @@ for (const [what, value, spoil, says] of GIVEN) {
     assertNowhere(VALUE, keychain.asked(), stdout, stderr); // Nor the first line of one with two.
   });
 }
+
+test("hive secret set refuses a name so long that no value fits beside it, and keeps nothing", (t) => {
+  const keychain = holding(t, OTHER_ITEMS);
+  const name = "N".repeat(LINE);
+  assert.deepEqual(secret(["set", name], VALUE), { status: 1, stdout: "", stderr: `${name} isn't kept, since a name that long leaves no room for a value in the keychain's command.\n` });
+  assert.deepEqual(keychain.items(), OTHER_ITEMS);
+});
 
 test("while the keychain is locked, hive secret and hive secret rm say what security said of it, with exit 1", (t) => {
   holding(t, [[SECRET_ITEM, ME, VALUE]], LOCKED);

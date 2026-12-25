@@ -19,7 +19,7 @@ Kept DOCS_TOKEN in the keychain item hive-secret/DOCS_TOKEN.
 - **Type it once hive asks.** The terminal still shows what you type before that.
 - **Ctrl-C keeps nothing,** and exits with 130. Ctrl-D in place of a value keeps nothing either, with exit code 1.
 - **It can come from another program too.** When stdin isn't a terminal, hive asks nothing and reads all of it, as in `pbpaste | hive secret set DOCS_TOKEN`. Don't write the value itself in a command, since your shell keeps that in its history.
-- **It is the keychain item `hive-secret/<name>`,** under your user name. An item of that name under another account goes once the new one is there, so that there is one value only. `hive secret rm` takes out each of them.
+- **It is the keychain item `hive-secret/<name>`,** under your user name. hive reads the first item of that name, whichever account it is under. So when one under another account comes before yours, hive takes that out once the new one is there. `hive secret rm` takes out every item of that name.
 - **The value is never an argument of a process,** where `ps` would show it, since hive gives it to macOS's `security` command on stdin. hive prints it nowhere, and keeps it in no file.
 - **hive reads the item back.** When it hasn't the new value, such as while the keychain is locked, hive says that it isn't kept, and exits with 1.
 
@@ -36,11 +36,11 @@ A value that is refused leaves the keychain as it was.
 
 The variable `HIVE_SECRET_<name>` in hive's own environment goes before the keychain, as `HIVE_SECRET_DOCS_TOKEN` does for `DOCS_TOKEN`. `hive secret DOCS_TOKEN` then says that the secret is there, in that variable, and doesn't ask the keychain. A blank one counts as not set.
 
-`hive secret set` and `hive secret rm` change only the keychain. When the variable is set, they say so.
+`hive secret set` and `hive secret rm` change only the keychain. Once they have, they also say when the variable is set, since hive then goes by that. When a value is refused or the keychain fails, they say only why.
 
 ## On a computer that isn't a Mac
 
-hive keeps secrets in no other keychain, so the variable is the only place there. `hive secret set` says so and exits with 1, before it asks for a value, and `hive secret rm` exits with 1 too. This sets the variable in bash or zsh, and doesn't show the value:
+hive keeps secrets in no other keychain, so the variable is the only place there. `hive secret set` says so and exits with 1, before it asks for a value, and `hive secret rm` exits with 1 too. Both say when the variable is set. This sets the variable in bash or zsh, and doesn't show the value:
 
 ```sh
 read -rs HIVE_SECRET_DOCS_TOKEN && export HIVE_SECRET_DOCS_TOKEN

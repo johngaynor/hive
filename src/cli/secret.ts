@@ -47,9 +47,9 @@ const NO_KEYCHAIN = "There is no macOS keychain here, since hive finds no securi
 function onlyPlace(name: string): string {
   const variable = secretVariable(name);
   const how = /^\w+$/.test(name)
-    ? `Set that in the terminal that you run hive in, and not in your shell's profile, which an agent's commands load too:\n  read -rs ${variable} && export ${variable}`
+    ? `Set that in the terminal that you run hive in, and not in your shell's profile, which an agent's commands load too. In bash or zsh:\n  read -rs ${variable} && export ${variable}`
     : "A shell can't set a variable of that name, so give the secret a name that has only letters, digits and _.";
-  return `${NO_KEYCHAIN}, so the only place for it is the environment variable ${variable}. ${how}`;
+  return `${NO_KEYCHAIN}, so the only place for it is the environment variable ${variable}${isInEnvironment(name) ? ", which is set now" : ""}. ${how}`;
 }
 
 /** All that comes on stdin. */
