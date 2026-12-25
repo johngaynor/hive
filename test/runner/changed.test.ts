@@ -52,6 +52,8 @@ const BASE: Record<string, string> = {
   "test/docs.test.ts": "one\n",
   "test/shards.test.ts": "one\n",
   "test/card/reads.test.ts": 'const doc = "docs/a.md";\n',
+  "README.md": "one\n",
+  "test/card/names.test.ts": 'const readme = "README.md";\n',
   "package.json": "{}\n",
 };
 
@@ -134,6 +136,9 @@ const PICKED: [what: string, change: (checkout: string) => void, areas: string, 
   ["a doc that a test file names by its path", (c) => write(c, "docs/a.md"), "card/reads docs", runs("card/reads, for test/card/reads.test.ts, which names docs/a.md", "docs, for docs/a.md")],
   ["a doc that no test file names", (c) => write(c, "docs/b.md"), "docs", runs("docs, for docs/b.md")],
   ["a doc in a repo with no test/docs.test.ts", (c) => (git(c, "rm", "--quiet", "test/docs.test.ts"), commit(c), write(c, "docs/b.md")), "", all("docs/b.md can't be placed by its path.")],
+  ["README.md, which a test file names", (c) => write(c, "README.md"), "card/names docs", runs("card/names, for test/card/names.test.ts, which names README.md", "docs, for README.md")],
+  ["a deleted README.md", (c) => rmSync(path.join(c, "README.md")), "docs", runs("docs, for README.md")],
+  ["README.md in a repo with no test/docs.test.ts", (c) => (git(c, "rm", "--quiet", "test/docs.test.ts"), commit(c), write(c, "README.md")), "", all("README.md can't be placed by its path.")],
   ["the list of the tests' times", (c) => write(c, "test/times.txt"), "shards", runs("shards, for test/times.txt")],
   ["the list of the tests' times beside a new test file", (c) => (write(c, "test/times.txt"), write(c, "test/runner/new.test.ts")), "runner/new shards", runs("runner/new, for test/runner/new.test.ts", "shards, for test/times.txt")],
   ["the list of the tests' times in a repo with no test/shards.test.ts", (c) => (git(c, "rm", "--quiet", "test/shards.test.ts"), commit(c), write(c, "test/times.txt")), "", all("test/times.txt can't be placed by its path.")],
@@ -195,6 +200,7 @@ const HIVES_OWN: [file: string, areas: string[]][] = [
   ["src/notify/run.ts", ["notify", "install"]],
   ["src/bench/run.ts", ["bench", "cli"]],
   ["src/bench/show.ts", ["bench", "cli"]],
+  ["README.md", ["docs", "repo/commands", "watch/watch-main"]],
 ];
 
 /** Whether an area runs among those picked, by its own name or by a folder area that holds it, as herdr holds herdr/chats. */
