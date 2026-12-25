@@ -129,7 +129,7 @@ export const USAGE = `Usage:
                               The name is the one that hive rent lists. With Ctrl-C before that, the machine is kept
   hive rent down --all        The same for every rented machine
   hive rent level <level>     Have the dispatcher rent a machine at AWS for each run that waits, and give each back once it is idle.
-                              By default, until hive rent set and hive rent idle set another time:
+                              By default, until hive rent set and hive rent idle set others:
                               low rents for a run that has waited 10 minutes, 5 at most,
                               moderate rents for a run that has waited 5 minutes, or at once when 5 or more wait, 8 at most,
                               both rent at once for a run that no busy machine could take,
@@ -145,6 +145,10 @@ export const USAGE = `Usage:
                               Set how long a run waits at low, moderate or aggressive before a machine is rented for it, from 0m to 60m,
                               such as 3m, and say what the level does then. The dispatcher goes by it from its next look.
                               By default, it is 10m at low, 5m at moderate and 0m at aggressive, whose spare is rented at once whatever the time
+  hive rent set <level> burst <n>
+                              Set from how many runs that wait at once none of them has to wait at low, moderate or aggressive,
+                              from 2 to 32, or never, and say what the level does then. The dispatcher goes by it from its next look.
+                              By default, it is 5 at moderate and never at low and aggressive. Where wait is 0m, no run has to wait anyway
   hive rent set               List every figure that hive rent set takes, level by level, with hive's default beside each one that you set
   hive rent reset <level> [<figure>]
                               Put that figure of the level, such as wait, back to hive's default, or with none given, all that you set there,

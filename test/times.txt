@@ -68,7 +68,7 @@
 0.1 test/herdr/card-timeline-tile.test.ts
 0.1 test/herdr/card-timeline.test.ts
 0.2 test/herdr/cells.test.ts
-0.8 test/herdr/chats.test.ts
+17.0 test/herdr/chats.test.ts
 2.5 test/herdr/closing.test.ts
 0.1 test/herdr/combs.test.ts
 0.2 test/herdr/ended.test.ts
@@ -160,6 +160,7 @@
 62.2 test/runner/dispatcher-left.test.ts
 75.6 test/runner/dispatcher-pinned.test.ts
 25.7 test/runner/dispatcher-purge.test.ts
+29.8 test/runner/dispatcher-queued.test.ts
 17.6 test/runner/dispatcher-queues.test.ts
 35.8 test/runner/dispatcher-refuses-partly.test.ts
 56.4 test/runner/dispatcher-refuses.test.ts
@@ -202,6 +203,7 @@
 1.4 test/runner/rent-usage.test.ts
 63.3 test/runner/rented.test.ts
 0.9 test/runner/sandbox.test.ts
+23.9 test/runner/scaler-did.test.ts
 97.6 test/runner/scaler-log.test.ts
 0.4 test/runner/shown.test.ts
 3.0 test/runner/stands.test.ts

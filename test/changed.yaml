@@ -16,8 +16,8 @@
 # deleted, adds none. When no changed file brings an area, all the tests run.
 #
 # all: lists the files that run all the tests when they change, though the rules
-# above would pick fewer for most of them. Nearly all of hive uses those in src/.
-# Those in test/ are what runs the tests, test/ends.ts, which test/run.ts loads in
+# above would pick fewer for most of them. Nearly all of hive uses those in src/,
+# but for src/runner/times.ts, which what runs the tests imports. Those in test/ are what runs the tests, test/ends.ts, which test/run.ts loads in
 # the process of each test file, and the folder of the test factory: imports don't
 # show each test that depends on them. An entry that ends in / is a folder, and
 # stands for every file under it.
@@ -27,6 +27,7 @@ all:
   - src/git/git.ts
   - src/git/place.ts
   - src/git/worktree.ts
+  - src/runner/times.ts
   - test/count.ts
   - test/ends.ts
   - test/fixture/

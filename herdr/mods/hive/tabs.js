@@ -7,17 +7,17 @@ import { answerTabs, seen, tellAnswerTabs } from "./seen.js";
 /** Whether tabs are being looked at, so that two looks don't close the same tab twice. */
 let looking = false;
 
-/** Which of the tabs have nothing running in them, and which of their folders are gone. What can't be told gives nothing, so that every tab stays. */
-async function probe(tabs) {
+/** The pids of the tabs' processes that are idle shells, those of them that are bare, and the tabs' folders that are gone, as idle.ts says. What can't be told gives nothing, so that every tab stays. chat.js asks it of the chats' terminals too. */
+export async function probe(tabs) {
   const pids = [...new Set(tabs.flatMap((tab) => tab.pids).filter((pid) => pid !== null))];
   const folders = [...new Set(tabs.flatMap((tab) => tab.folders).filter((folder) => typeof folder === "string"))];
   try {
     const { code, stdout } = await exec("node", [`${appHome()}/mods/hive/idle.ts`, JSON.stringify({ pids, folders })]);
-    if (code !== 0) return { idle: new Set(), gone: new Set() };
-    const { idle, gone } = JSON.parse(stdout);
-    return { idle: new Set(idle), gone: new Set(gone) };
+    if (code !== 0) return { idle: new Set(), bare: new Set(), gone: new Set() };
+    const { idle, bare, gone } = JSON.parse(stdout);
+    return { idle: new Set(idle), bare: new Set(bare), gone: new Set(gone) };
   } catch {
-    return { idle: new Set(), gone: new Set() };
+    return { idle: new Set(), bare: new Set(), gone: new Set() };
   }
 }
 
