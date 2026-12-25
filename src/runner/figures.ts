@@ -40,32 +40,46 @@ export const LEVELS: LevelFigures = {
   off: { most: 0, spares: 0, idle: 0, wait: 0, burst: Infinity, holds: false },
 };
 
-/** How a figure can be set. The file has it as a number. */
+/** A figure as the file has it. */
+type SavedFigure = number | "never";
+
+/** How a figure can be set. */
 interface Settable {
   /** The levels at which it can be. */
   levels: Level[];
   /** Which values it takes, in words. */
   takes: string;
-  /** How the command has one, in words that go after those, and one as an example. */
+  /** How the command has one, in words that go right after those, or "" when it has them as they are, and one as an example. */
   typed: string;
   example: string;
-  /** The number that the file has for a value as the command has it, or null when the text is none. isAllowed says whether it can be set. */
-  savedOf: (value: string) => number | null;
-  isAllowed: (saved: number) => boolean;
-  /** What Figures has for that number. */
-  figureOf: (saved: number) => number;
+  /** What the file has for a value as the command has it, or null when the text is none. isAllowed says whether it can be set. */
+  savedOf: (value: string) => SavedFigure | null;
+  isAllowed: (saved: unknown) => boolean;
+  /** What Figures has for that. */
+  figureOf: (saved: SavedFigure) => number;
 }
+
+const isWhole = (saved: unknown, least: number, most: number) => Number.isInteger(saved) && (saved as number) >= least && (saved as number) <= most;
 
 /** Each figure that can be set, by its name in Figures, which is also the one that the command and the file have for it. */
 const SETTABLE: Partial<Record<keyof Figures, Settable>> = {
   wait: {
     levels: ["low", "moderate", "aggressive"],
     takes: "a whole number of minutes from 0 to 60",
-    typed: "with m",
+    typed: " with m",
     example: "3m",
     savedOf: (value) => (/^(0|[1-9][0-9]*)m$/.test(value) ? Number(value.slice(0, -1)) : null),
-    isAllowed: (saved) => Number.isInteger(saved) && saved >= 0 && saved <= 60,
-    figureOf: (saved) => saved * MINUTE,
+    isAllowed: (saved) => isWhole(saved, 0, 60),
+    figureOf: (saved) => Number(saved) * MINUTE,
+  },
+  burst: {
+    levels: ["low", "moderate", "aggressive"],
+    takes: "a whole number from 2 to 32 or never",
+    typed: "",
+    example: "4",
+    savedOf: (value) => (value === "never" ? value : /^[1-9][0-9]*$/.test(value) ? Number(value) : null),
+    isAllowed: (saved) => saved === "never" || isWhole(saved, 2, 32),
+    figureOf: (saved) => (saved === "never" ? Infinity : saved),
   },
 };
 
@@ -77,8 +91,8 @@ const SET_AT = Object.keys(LEVELS).filter((level) => settableAt(level).size > 0)
 
 const listed = (words: Iterable<string>) => [...words].join(", ").replace(/, (?=[^,]*$)/, " and ");
 
-/** What the file has: the number of each figure that was set, by its level. */
-type Saved = Record<string, Record<string, number>>;
+/** What the file has: each figure that was set, by its level. */
+type Saved = Record<string, Record<string, SavedFigure>>;
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -92,7 +106,7 @@ function wrongIn(saved: unknown): string | null {
     for (const [figure, value] of Object.entries(its)) {
       const how = settable.get(figure);
       if (how === undefined) return `it has ${figure} at ${level}, where only ${listed(settable.keys())} can be set`;
-      if (typeof value !== "number" || !how.isAllowed(value)) return `it has ${JSON.stringify(value)} as ${figure} at ${level}, which takes ${how.takes}`;
+      if (!how.isAllowed(value)) return `it has ${JSON.stringify(value)} as ${figure} at ${level}, which takes ${how.takes}`;
     }
   }
   return null;
@@ -141,16 +155,16 @@ export function figuresNow(): { figures: LevelFigures; why: null } | { figures: 
   }
 }
 
-/** Sets that figure of that level to a value as the command has it, such as 3m, and gives back the figures of every level. It throws a HiveError, having saved nothing, when one of the three isn't allowed, or when the file can't be used or saved. */
+/** Sets that figure of that level to a value as the command has it, such as 3m or never, and gives back the figures of every level. It throws a HiveError, having saved nothing, when one of the three isn't allowed, or when the file can't be used or saved. */
 export function saveFigure(level: string, figure: string, value: string): LevelFigures {
   const settable = settableAt(level);
   if (settable.size === 0) throw new HiveError(`hive rent set takes the levels ${listed(SET_AT)}, as in ${exampleAt(SET_AT[0]!)}.`);
   const how = settable.get(figure);
   if (how === undefined) throw new HiveError(`hive rent set ${level} takes the figure${settable.size === 1 ? "" : "s"} ${listed(settable.keys())}, as in ${exampleAt(level)}.`);
-  const number = how.savedOf(value);
-  if (number === null || !how.isAllowed(number)) throw new HiveError(`hive rent set ${level} ${figure} takes ${how.takes} ${how.typed}, as in ${how.example}.`);
+  const set = how.savedOf(value);
+  if (set === null || !how.isAllowed(set)) throw new HiveError(`hive rent set ${level} ${figure} takes ${how.takes}${how.typed}, as in ${how.example}.`);
   const before = readSaved();
-  const saved = { ...before, [level]: { ...before[level], [figure]: number } };
+  const saved = { ...before, [level]: { ...before[level], [figure]: set } };
   const file = dispatcherFile("rent-figures.json");
   try {
     hiveFolder("dispatcher");

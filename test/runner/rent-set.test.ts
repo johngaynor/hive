@@ -17,8 +17,9 @@ const MODERATE = "At moderate, the dispatcher rents a machine for each run that 
 const AGGRESSIVE = "At aggressive, the dispatcher rents a machine for each run that has waited 3 minutes and 1 spare, 32 at most, and gives each back after 1 minute with no run. The spare stays while a run waits or a rented machine has one. A run that no busy machine could take doesn't wait.\n";
 const FILE = "~/.hive/dispatcher/rent-figures.json";
 const LEVELS = "hive rent set takes the levels low, moderate and aggressive, as in hive rent set low wait 3m.\n";
-const FIGURES = "hive rent set low takes the figure wait, as in hive rent set low wait 3m.\n";
+const FIGURES = "hive rent set low takes the figures wait and burst, as in hive rent set low wait 3m.\n";
 const VALUES = "hive rent set low wait takes a whole number of minutes from 0 to 60 with m, as in 3m.\n";
+const BURSTS = "hive rent set low burst takes a whole number from 2 to 32 or never, as in 4.\n";
 const SET = '{"moderate":{"wait":7}}\n';
 
 /** Whether a dispatcher runs, or 500 for one that can't answer, or "older" for one of an older hive. */
@@ -36,12 +37,18 @@ const SAYS: [what: string, file: string | null, dispatcher: Dispatcher, given: s
   ["low wait 3m keeps what is set at another level", SET, true, ["low", "wait", "3m"], 0, low("has waited 3 minutes"), '{"moderate":{"wait":7},"low":{"wait":3}}\n'],
   ["moderate wait 3m replaces what is set there, and keeps the rest", '{"moderate":{"wait":7},"low":{"wait":4}}', true, ["moderate", "wait", "3m"], 0, MODERATE, '{"moderate":{"wait":3},"low":{"wait":4}}\n'],
   ["low wait 3m sets it beside a level with nothing set", '{"low":{}}', true, ["low", "wait", "3m"], 0, low("has waited 3 minutes"), '{"low":{"wait":3}}\n'],
+  ["low burst 4 sets 4 runs at low alone", null, true, ["low", "burst", "4"], 0, low("has waited 10 minutes, or at once when 4 or more runs wait"), '{"low":{"burst":4}}\n'],
+  ["moderate burst 2 sets the fewest runs, beside the time that is set there", '{"moderate":{"wait":3}}', true, ["moderate", "burst", "2"], 0, MODERATE.replace("5 or more", "2 or more"), '{"moderate":{"wait":3,"burst":2}}\n'],
+  ["aggressive burst 32 sets the most runs, beside the time that is set there", '{"aggressive":{"wait":3}}', true, ["aggressive", "burst", "32"], 0, AGGRESSIVE.replace("3 minutes and", "3 minutes, or at once when 32 or more runs wait, and"), '{"aggressive":{"wait":3,"burst":32}}\n'],
+  ["moderate burst never has each run wait, however many do", '{"moderate":{"wait":3}}', true, ["moderate", "burst", "never"], 0, MODERATE.replace(", or at once when 5 or more runs wait", ""), '{"moderate":{"wait":3,"burst":"never"}}\n'],
   ["low wait 3m sets it with no dispatcher, and says so", null, false, ["low", "wait", "3m"], 0, `${low("has waited 3 minutes")}No dispatcher is running, so this counts once one runs.\n`, '{"low":{"wait":3}}\n'],
   ["low wait 3m sets it with a dispatcher that can't answer, and says so", null, 500, ["low", "wait", "3m"], 0, `${low("has waited 3 minutes")}The dispatcher didn't say how its machines stand. It answered with 500.\n`, '{"low":{"wait":3}}\n'],
   ["low wait 3m sets it with a dispatcher of an older hive, and says so", null, "older", ["low", "wait", "3m"], 0, `${low("has waited 3 minutes")}The dispatcher is of an older hive, so it doesn't go by the level. Stop it, then start it again.\n`, '{"low":{"wait":3}}\n'],
   ...["fast", "constructor", "max", "off", ""].map((level): (typeof SAYS)[number] => [`refuses the level ${JSON.stringify(level)}`, SET, true, [level, "wait", "3m"], 1, LEVELS, SET]),
   ...["most", "constructor", ""].map((figure): (typeof SAYS)[number] => [`refuses the figure ${JSON.stringify(figure)}`, SET, true, ["low", figure, "3m"], 1, FIGURES, SET]),
-  ...["61m", "3", "2h", "1.5m", "03m", "-1m", "m", ""].map((time): (typeof SAYS)[number] => [`refuses the time ${JSON.stringify(time)}`, SET, true, ["low", "wait", time], 1, VALUES, SET]),
+  ["refuses the level max for burst too", SET, true, ["max", "burst", "4"], 1, LEVELS, SET],
+  ...["61m", "3", "2h", "1.5m", "03m", "-1m", "m", "never", ""].map((time): (typeof SAYS)[number] => [`refuses the time ${JSON.stringify(time)}`, SET, true, ["low", "wait", time], 1, VALUES, SET]),
+  ...["1", "33", "04", "4m", "1.5", "Never", ""].map((many): (typeof SAYS)[number] => [`refuses the burst ${JSON.stringify(many)}`, SET, true, ["low", "burst", many], 1, BURSTS, SET]),
   ...[[], ["low"], ["low", "wait"], ["low", "wait", "3m", "now"]].map((given): (typeof SAYS)[number] => [`prints the usage for ${given.length} arguments`, SET, true, given, 2, `${USAGE}\n`, SET]),
   ...([
     ["{", "it isn't JSON"],
@@ -53,9 +60,10 @@ const SAYS: [what: string, file: string | null, dispatcher: Dispatcher, given: s
     ['{"fast":{"wait":3}}', "it has fast, and only low, moderate and aggressive have figures that can be set"],
     ['{"constructor":{}}', "it has constructor, and only low, moderate and aggressive have figures that can be set"],
     ['{"max":{"wait":3}}', "it has max, and only low, moderate and aggressive have figures that can be set"],
-    ['{"low":{"wait":3,"most":9}}', "it has most at low, where only wait can be set"],
-    ['{"low":{"constructor":3}}', "it has constructor at low, where only wait can be set"],
-    ...["61", "-1", "1.5", '"3"', "null"].map((value) => [`{"moderate":{"wait":${value}}}`, `it has ${value} as wait at moderate, which takes a whole number of minutes from 0 to 60`]),
+    ['{"low":{"wait":3,"most":9}}', "it has most at low, where only wait and burst can be set"],
+    ['{"low":{"constructor":3}}', "it has constructor at low, where only wait and burst can be set"],
+    ...["61", "-1", "1.5", '"3"', '"never"', "null"].map((value) => [`{"moderate":{"wait":${value}}}`, `it has ${value} as wait at moderate, which takes a whole number of minutes from 0 to 60`]),
+    ...["1", "33", "2.5", '"4"', "null"].map((value) => [`{"moderate":{"burst":${value}}}`, `it has ${value} as burst at moderate, which takes a whole number from 2 to 32 or never`]),
     ['{"low":{"wait":"\\u001b[31m"}}', 'it has "\\u001b[31m" as wait at low, which takes a whole number of minutes from 0 to 60'],
     ['{"\\u001b[31m":{}}', "it has ␛[31m, and only low, moderate and aggressive have figures that can be set"],
   ] as [string, string][]).map(([file, why]): (typeof SAYS)[number] => [`low wait 3m is refused while the file has ${JSON.stringify(file)}`, file, true, ["low", "wait", "3m"], 1, `${FILE} can't be used, since ${why}. Put it right, or remove it for hive's own figures.\n`, file]),
