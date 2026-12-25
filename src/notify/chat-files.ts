@@ -81,6 +81,11 @@ export function saveChat(id: string, chat: Chat): void {
   save(fileOf(id, CHAT), `${JSON.stringify(chat)}\n`);
 }
 
+/** Clears away what is kept of an older chat called `id`, when there is one. Another bot numbers its threads from the start again, so a new thread can have the number of one that the last bot opened. */
+export function forgetChat(id: string): void {
+  if (existsSync(fileOf(id))) rmSync(fileOf(id), { recursive: true, force: true });
+}
+
 /** Keeps `text`, the message of `update`, until the chat's hive has given it to Claude, and gives back whether it did. It doesn't when that message waits already, or was the last one that Claude was given, since the notifier can read an update twice. Its number is never compared by size: after a week with no updates, Telegram goes on from any other. */
 export function keepMessage(id: string, update: number, text: string): boolean {
   if (waits(id, update) || turnOf(id)?.update === update) return false;
@@ -134,8 +139,14 @@ export function saveTurn(id: string, turn: Turn): void {
 /** Whether the chat has ended, by /end. */
 export const hasEnded = (id: string): boolean => existsSync(fileOf(id, ENDED));
 
-/** Whether it is the /end of `update` that ended the chat. */
-export const isEndedBy = (id: string, update: number): boolean => read(fileOf(id, ENDED))?.trim() === String(update);
+/** Whether it is the /end of `update` that ended the chat. When that can't be read, it counts as another one. */
+export function isEndedBy(id: string, update: number): boolean {
+  try {
+    return read(fileOf(id, ENDED))?.trim() === String(update);
+  } catch {
+    return false;
+  }
+}
 
 /** Ends the chat, by the /end of `update`. Its hive then neither asks nor sends anything more. */
 export function endBy(id: string, update: number): void {

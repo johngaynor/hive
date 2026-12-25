@@ -3,8 +3,10 @@
 // how a /new opens one.
 // Starts hive: notifier
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
@@ -388,6 +390,106 @@ test("a chat that can't be read holds up no other, and the notifier says why onc
   const why = `Didn't go on with the chat in thread ${FIRST_THREAD}: ${chatFile(FIRST_THREAD, "chat.json")} can't be read: Unexpected end of JSON input\n`;
   assert.equal(notifier.said().split(why).length, 2, notifier.said());
 });
+
+test("a chat that is answered already by the time that the look has the bot's token gets no second process, and is gone on with once that one is killed", async (t) => {
+  const { telegram } = fresh(t);
+  const claude = talkingClaude(t);
+  emptySpace(t, "acme");
+  const [hold, held, gone] = ["hold", "held", "gone"].map((name) => path.join(homedir(), ".hive", name)) as [string, string, string];
+  t.after(() => [hold, held, gone].forEach((file) => rmSync(file, { force: true })));
+  commands(t, { security: `if mv "${hold}" "${held}" 2>/dev/null; then while [ -e "${held}" ]; do sleep 0.05; done; touch "${gone}"; fi\necho 987:old` }); // It holds up only the first that asks once hold is there.
+  const { HIVE_TELEGRAM_TOKEN: _, ...env } = telegram.env;
+  const notifier = await startNotifier(t, { ...telegram, env });
+  writeFileSync(hold, "");
+  keepChatIn(FIRST_THREAD, {}, { session: "s1" });
+  writeFileSync(chatFile(FIRST_THREAD, "turn"), '{"update":20,"ended":false}\n');
+  await until("the look waits for the token", () => existsSync(held));
+  telegram.sendIn(PAIRED, FIRST_THREAD, "And why?");
+  await atWork(claude, 1, FIRST_UPDATE);
+  rmSync(held);
+  await until("the look has the token", () => existsSync(gone));
+  await wait(1000); // Nothing shows that the look has passed the chat over.
+  assert.equal(notifier.said().split("Went on with the chat").length, 2, notifier.said());
+  await kill(hiveOf(), claude.calls()[0]!.pid);
+  await until("the thread is told of both replies", () => saidIn(telegram).length === 2);
+  assert.deepEqual(saidIn(telegram), [CUT_OFF, CUT_OFF]);
+  assert.equal(await notifier.stop(), 130);
+});
+
+test("when the claude of an earlier reply doesn't end, the thread is told so once, and no other goes on with its session", async (t) => {
+  const { telegram } = fresh(t);
+  const claude = talkingClaude(t);
+  emptySpace(t, "acme");
+  const left = spawn("sh", ["-c", "trap '' TERM; echo ready; while :; do sleep 0.1; done"], { stdio: ["ignore", "pipe", "inherit"] });
+  t.after(() => void left.kill("SIGKILL"));
+  await once(left.stdout, "data");
+  const since = "Thu Jan  1 00:00:00 2026";
+  commands(t, { ps: `case "$*" in *"-p ${left.pid}") echo "S    ${since}" ;; *) PATH="${process.env.PATH}" exec ps "$@" ;; esac` }); // It goes on for ps also once it was killed, since a test can make no process that can't be.
+  keepChatIn(FIRST_THREAD, { 20: "And why?" }, { session: "s1" });
+  writeFileSync(chatFile(FIRST_THREAD, "claude"), `${left.pid} ${since}`);
+  const notifier = await startNotifier(t, telegram);
+  await until("the thread is told", () => saidIn(telegram).length > 0, 50); // It has 10 seconds to end after each of two signals.
+  await wait(2500); // The notifier looks at the chats every 2 seconds.
+  assert.deepEqual(saidIn(telegram), ["Claude couldn't be started: A claude that is left of an earlier reply doesn't end, so this chat can't go on."]);
+  assert.equal(left.signalCode, "SIGKILL", "it was killed, since it didn't end when it was asked to");
+  assert.deepEqual(claude.calls(), []);
+  assert.equal(await notifier.stop(), 130);
+});
+
+test("when claude's process can't be noted, the thread says why there is no reply, and claude isn't given the message", async (t) => {
+  const { telegram } = fresh(t);
+  const claude = talkingClaude(t);
+  claude.letGo();
+  emptySpace(t, "acme");
+  keepChatIn(FIRST_THREAD, { 20: "And why?" }, { session: "s1" });
+  symlinkSync(chatFile(FIRST_THREAD, "nowhere", "claude"), chatFile(FIRST_THREAD, "claude")); // No file can be made in a folder that isn't there.
+  const notifier = await startNotifier(t, telegram);
+  await settled(20);
+  assert.equal(saidIn(telegram).length, 1);
+  assert.match(String(saidIn(telegram)[0]), /^Claude gave no reply: the session was stopped before it began, since hive couldn't note its process: ENOENT: /);
+  assert.deepEqual(claude.calls(), []);
+  assert.equal(await notifier.stop(), 130);
+});
+
+test("a /new whose thread has the number of an older chat's, as with another bot, starts a chat of its own", async (t) => {
+  const { telegram } = fresh(t);
+  const claude = talkingClaude(t);
+  claude.letGo();
+  emptySpace(t, "acme");
+  keepChatIn(FIRST_THREAD, { 20: "Since when?" }, { session: "old" });
+  writeFileSync(chatFile(FIRST_THREAD, "turn"), '{"update":10,"ended":false}\n');
+  writeFileSync(chatFile(FIRST_THREAD, "ended"), "30\n");
+  const notifier = await startNotifier(t, telegram);
+  telegram.send(PAIRED, "/new What is it?");
+  await settled(FIRST_UPDATE);
+  assert.deepEqual(saidIn(telegram), ["Re: What is it?"]);
+  assert.deepEqual(claude.calls().map(({ message, resumed }) => [message, resumed]), [["What is it?", null]]);
+  assert.equal(await notifier.stop(), 130);
+});
+
+/** Each row is which file of the chat a folder is in the place of as /end comes, what the thread is told, what the notifier's output says of it, and what the next message there gets. */
+const IN_THE_WAY: [what: string, name: string, says: (file: string) => string, output: (file: string) => string | null, then: string][] = [
+  ["can't be kept", "ended.new", (file) => `This chat couldn't be ended: EISDIR: illegal operation on a directory, open '${file}'`, (file) => `Didn't end the chat in thread ${FIRST_THREAD}: EISDIR: illegal operation on a directory, open '${file}'`, "Re: And why?"],
+  ["was kept, but can't be read,", "ended", () => OVER, () => null, OVER],
+];
+for (const [what, name, says, output, then] of IN_THE_WAY) {
+  test(`an /end whose note ${what} is answered in the thread, and the notifier goes on`, async (t) => {
+    const at = await chatting(t);
+    at.claude.letGo("And why?");
+    const file = chatFile(FIRST_THREAD, name);
+    mkdirSync(file);
+    at.telegram.sendIn(PAIRED, FIRST_THREAD, "/end");
+    await at.taken();
+    at.telegram.sendIn(PAIRED, FIRST_THREAD, "And why?");
+    await until("the next message is answered", () => saidIn(at.telegram).length === 3);
+    assert.deepEqual(saidIn(at.telegram), ["Re: What is it?", says(file), then]);
+    assert.deepEqual(renamed(at.telegram), []);
+    await at.stop();
+    const said = at.notifier.said();
+    assert.equal(said.includes("Didn't end the chat"), output(file) !== null, said);
+    assert.ok(said.includes(output(file) ?? ""), said);
+  });
+}
 
 /** Each row is a chat that is ended: its first message, the name that its thread gets, the text that ends it, and what more is so: that Claude is at work with a message that waits, that Telegram refuses the name, or that the notifier reads the /end twice. */
 const ENDS: [what: string, first: string, name: string, end: string, more?: { working?: true; refused?: true; twice?: true }][] = [

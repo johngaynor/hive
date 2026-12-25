@@ -396,6 +396,7 @@ test("a /new whose chat can't be kept says why in its thread, and the notifier g
   assert.deepEqual(claude.calls(), []);
   assert.equal(await notifier.stop(), 130);
   assert.ok(notifier.said().includes(`\nStarted no chat: ${why}\n`), notifier.said());
+  assert.equal(notifier.said().split(`\nCouldn't look for chats with Claude: ${whyOf(() => readdirSync(notifierFile("chats")))}\n`).length, 2, notifier.said());
 });
 
 test("when the chat can't be told why a /new started none, the notifier says so, and goes on", async (t) => {

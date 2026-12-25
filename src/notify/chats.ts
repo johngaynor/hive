@@ -19,7 +19,7 @@ import { inOneLine } from "../plain.ts";
 import { notifierFile } from "../runner/reach.ts";
 import { SpacesUnread, eachLink, listSpaces } from "../space/space.ts";
 import type { SpaceListing } from "../space/space.ts";
-import { OUTPUT, chatsIn, dropMessage, dropMessages, endBy, fileOf, hasEnded, isAnswered, isChats, isDue, isEndedBy, keepMessage, readChat, saveChat, signalTo, standOf } from "./chat-files.ts";
+import { OUTPUT, chatsIn, dropMessage, dropMessages, endBy, fileOf, forgetChat, hasEnded, isAnswered, isChats, isDue, isEndedBy, keepMessage, readChat, saveChat, signalTo, standOf } from "./chat-files.ts";
 import { cutTo, findToken } from "./notifier.ts";
 import type { Notifier, Update } from "./notifier.ts";
 
@@ -76,6 +76,7 @@ export async function newChat(service: Notifier, token: string, chat: string, up
       saveNew(noted);
       const opened = await service.openThread!(token, chat, `${space.name}: ${message.split("\n")[0]!.trim()}`);
       thread = opened.thread;
+      forgetChat(`${chat}-${thread}`); // Before the thread is noted, since a chat that is kept in a noted thread counts as this one.
       noted = { ...noted, ...opened };
       saveNew(noted);
       checkPaired(chat); // And again, since Telegram can take as long. The thread is there then, and stays empty.
@@ -190,12 +191,13 @@ const threadOf = (id: string): string => id.split("-")[1]!;
 
 /** Starts the hive of the chat called `id` when there is something for it to do that no hive does, unless the last one was started while the chat stood as it does now. Without the bot's token it starts none, and says so in the thread. */
 async function goOn(service: Notifier, token: string, chat: string, id: string, says: (line: string) => void): Promise<void> {
-  if (!isDue(id) || stood.get(id) === standOf(id) || isAnswered(id)) return;
+  const isLeft = () => isDue(id) && stood.get(id) !== standOf(id) && !isAnswered(id);
+  if (!isLeft()) return;
   readChat(id); // Before the hive starts, so that a chat that can't be read has none.
   const thread = threadOf(id);
   const none = await findToken(service).then(() => null, saidBy);
   checkPaired(chat);
-  if (!isDue(id) || stood.get(id) === standOf(id)) return; // Another message or an /end may have come during that wait.
+  if (!isLeft()) return; // Another message, whose hive is at work by now, or an /end may have come during that wait.
   if (none !== null) {
     stood.set(id, standOf(id));
     says(`Didn't go on with the chat in thread ${thread}: ${none.split("\n")[0]}`);

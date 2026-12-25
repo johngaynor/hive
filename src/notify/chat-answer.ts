@@ -64,10 +64,15 @@ export async function answerChat(id: string, says: (line: string) => void): Prom
   }
 }
 
-/** Sees to the turn that an earlier hive didn't end, and then takes a turn for each message, until none waits or the chat has ended. */
+/** Sees to the turn that an earlier hive didn't end, and then takes a turn for each message, until none waits or the chat has ended. When the claude of that hive can't be ended, it takes none, and the messages go on waiting. */
 async function answerAll(talk: Talk): Promise<void> {
   const { id } = talk;
-  await stopLeft(id);
+  try {
+    await stopLeft(id);
+  } catch (error) {
+    await give(talk, [notStarted(error)], "So the thread isn't told why Claude couldn't be started.");
+    throw error;
+  }
   const left = turnOf(id);
   // A message that still waits was never known to be in the session, and got no reply, so it is asked again below.
   if (left?.ended === false && (left.update === null || !waits(id, left.update))) {
