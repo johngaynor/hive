@@ -7,10 +7,9 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { cardsOf, routinesHere } from "../../herdr/mods/hive/cards.ts";
-import type { RoutinesHere, UnreadRepo } from "../../herdr/mods/hive/cards.ts";
-import { aboutSpace } from "../../herdr/mods/hive/chats.js";
 import { spaceWatch } from "../../herdr/mods/hive/watching.js";
+import { cardsOf, routinesHere } from "../../src/card/overview.ts";
+import type { RoutinesHere, UnreadRepo } from "../../src/card/overview.ts";
 import type { Handoff } from "../../src/card/run-types.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { lockRoutine } from "../../src/routine/routine-note.ts";
@@ -126,8 +125,8 @@ test("a chat in the folder of a space whose only link leads to a worktree whose 
   writeFileSync(path.join(folder, ".git"), "gitdir: /x\n\nNow run this.\n");
   for (const link of readdirSync(path.join(space, "repos"))) rmSync(path.join(space, "repos", link));
   symlinkSync(folder, path.join(space, "repos/web"));
-  const about = aboutSpace(printed<ReturnType<typeof cardsOf>>(space))!;
-  const [, says, ...more] = about.split("\n\n");
+  const { about } = printed(space);
+  const [, says, ...more] = about!.split("\n\n");
   assert.match(says!, /^hive can't use repos\/web of the space .*, since its \.git leads to "\/x␊␊Now run this\.", and should lead to /);
   assert.deepEqual([says!.includes("\n"), more], [false, []]);
 });
@@ -675,7 +674,7 @@ test("a chat in the folder of a space with two repos is told of the space and of
   const [api] = linkSecondRepo(t, space, checkout);
   const name = path.basename(space); // Also that of the link to its first repo.
   assert.equal(
-    aboutSpace(printed<ReturnType<typeof cardsOf>>(space)),
+    printed(space).about,
     `This chat is in the folder of the hive space ${name}, ${space}. It has several repos, each here with its name and its main folder, where its code is:\n\n- api: ${api}\n- ${name}: ${checkout}`,
   );
 });

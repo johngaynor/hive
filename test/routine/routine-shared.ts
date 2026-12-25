@@ -8,7 +8,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
-import { routinesOf } from "../../herdr/mods/hive/cards.ts";
+import { routinesOf } from "../../src/card/overview.ts";
 import type { Use } from "../../src/runner/compute.ts";
 import { readEnded } from "../../src/routine/ended.ts";
 import { readLines, readLog } from "../../src/card/log.ts";
