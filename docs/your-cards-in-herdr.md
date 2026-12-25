@@ -118,7 +118,7 @@ For all else Fleet goes by what the tile Test runs reads every 2 seconds, also w
 
 Under that, the section **Level** has a row for each level, Off, Low, Moderate, Aggressive and Max, with what [each level does](rented-machines.md#let-hive-rent-by-itself):
 
-- **Rents a machine for** says which runs a machine is rented for, such as `each run that waits 5 min, or at once when 5 wait`. Pointing at it shows the whole of it when it is cut short.
+- **Rents a machine for** says which runs a machine is rented for, such as `each run that waits 5 min, or at once when 5 wait`. Pointing at it shows the whole of it when it is cut short. At Low, Moderate and Aggressive, the time in it is the one that [`hive rent set`](rented-machines.md#set-how-long-a-run-waits-before-a-machine-is-rented-for-it) sets. All three have a dash when the file of those times can't be read or has anything in it that isn't allowed.
 - **Most** is how many machines are rented at most.
 - **Idle for** is how long a machine has no run before it is given back, such as `1 min`, `at once` or `never`. At Low, Moderate and Aggressive, it is the time that [`hive rent idle`](rented-machines.md#set-how-long-a-machine-has-no-run-before-it-is-given-back) sets, or a dash when its file can't be read or has no such time in it.
 
@@ -325,7 +325,7 @@ The dispatcher's lines there are about a card, by its issue's name when it has o
 - **A machine that can't run the tests, has vanished or whose worker was stopped,** and why. One that the dispatcher refuses since its token is missing or wrong isn't listed, as anyone on your network can send that. The dispatcher's own terminal has it.
 - **The dispatcher itself,** when it started and stopped. When it starts again because hive's own code has changed, it has a line for both. One that was killed has none for that.
 
-The newest 100 of the dispatcher's lines are kept, so they are still there when the dispatcher starts again. When a line can't be written, such as when the disk is full, the dispatcher goes on without it.
+The newest 300 of the dispatcher's lines are kept, so they are still there when the dispatcher starts again. When a line can't be written, such as when the disk is full, the dispatcher goes on without it.
 
 **The panel, which is all that hive draws in Herdr, is for one repo:** that of a terminal of the Herdr space, or else of the Herdr space's folder. V3 doesn't show the terminals that a space has, but they count here, the one that you were in first. So when that folder is a [space's folder](spaces.md#spaces), such as `~/.hive/spaces/acme`, the panel is for the space's one repo with no terminal open in it: it has its cards, its issues and its watch. Where the space has no repo, or only a link that leads nowhere, the panel says so, as `hive run <factory> <card>` does there, in place of "Open a terminal in a repo". But when that folder is the folder of a space with several repos, of which git opens at least two, the panel is for the whole space, wherever the Herdr space's terminals are, such as in a card's worktree or in one of the repos. In two cases it goes by the order above there too, so that a terminal in a repo makes it that repo's:
 

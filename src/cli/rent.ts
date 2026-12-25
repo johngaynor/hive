@@ -2,7 +2,7 @@
 
 import { idleText, setIdle } from "../runner/idle.ts";
 import { giveBack, rentMachines, rentedText } from "../runner/instances.ts";
-import { levelText, rentedByHand, setLevel } from "../runner/level.ts";
+import { figuresText, levelText, rentedByHand, resetFigure, setFigure, setLevel } from "../runner/level.ts";
 import { makeProfile } from "../runner/make-profile.ts";
 import { profileText, removeProfile, setProfile } from "../runner/profile.ts";
 import { usageText } from "../runner/rent-usage.ts";
@@ -35,6 +35,16 @@ export async function rentDown(which: string): Promise<void> {
 /** hive rent level: sets the level at which the dispatcher rents by itself, for that `time` when there is one, or with no `level` says which it is, until when, and how many machines are rented. */
 export async function rentLevel(level?: string, time?: string): Promise<void> {
   say(level === undefined ? await levelText() : await setLevel(level, time));
+}
+
+/** hive rent set: sets one figure of a level to `value`, such as for how long a run waits there before a machine is rented for it, or with no `level` lists every figure that can be set, and marks those that are. */
+export async function rentSet(level?: string, figure?: string, value?: string): Promise<void> {
+  say(level === undefined ? figuresText() : await setFigure(level, figure!, value!));
+}
+
+/** hive rent reset: puts one figure of a level back to hive's default, or with no `figure` all of them. */
+export async function rentReset(level: string, figure?: string): Promise<void> {
+  say(await resetFigure(level, figure));
 }
 
 /** hive rent idle: sets how long a rented machine has no run before the dispatcher gives it back, or with no `time` says how long that is. */

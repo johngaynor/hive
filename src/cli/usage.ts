@@ -119,18 +119,27 @@ export const USAGE = `Usage:
   hive rent down <name>       Give that rented machine back: it gets no new runs, and its instance at AWS is terminated once it has no run.
                               The name is the one that hive rent lists. With Ctrl-C before that, the machine is kept
   hive rent down --all        The same for every rented machine
-  hive rent level <level>     Have the dispatcher rent a machine at AWS for each run that waits, and give each back once it is idle:
+  hive rent level <level>     Have the dispatcher rent a machine at AWS for each run that waits, and give each back once it is idle.
+                              By default, until hive rent set and hive rent idle set another time:
                               low rents for a run that has waited 10 minutes, 5 at most,
                               moderate rents for a run that has waited 5 minutes, or at once when 5 or more wait, 8 at most,
                               both rent at once for a run that no busy machine could take,
                               aggressive rents 32, with 1 spare among them while a run waits or a rented machine has one,
                               and off, as it is until you set another, rents none and gives each back once it has no run and no run waits for it.
-                              The first three give each back after the idle time with no run, which is 1 minute until hive rent idle sets another
+                              The first three give each back after 1 minute with no run, which is the idle time
   hive rent level <level> --for <time>
                               The same for a while, such as 30m or 2h, after which the level before holds again.
                               max is only ever set so: it rents 32 at once, on spot only, whether runs wait or not, and holds them until then
   hive rent level             Say the level, until when it holds if it was set for a while, how many machines are rented,
                               and why when AWS can't be reached
+  hive rent set <level> wait <time>
+                              Set how long a run waits at low, moderate or aggressive before a machine is rented for it, from 0m to 60m,
+                              such as 3m, and say what the level does then. The dispatcher goes by it from its next look.
+                              By default, it is 10m at low, 5m at moderate and 0m at aggressive, whose spare is rented at once whatever the time
+  hive rent set               List every figure that hive rent set takes, level by level, with hive's default beside each one that you set
+  hive rent reset <level> [<figure>]
+                              Put that figure of the level, such as wait, back to hive's default, or with none given, all that you set there,
+                              and say what the level does then. The dispatcher goes by it from its next look
   hive rent idle <time>       Set how long a rented machine has no run before it is given back at low, moderate and aggressive,
                               from 1m to 60m, such as 5m. The dispatcher goes by it from its next look
   hive rent idle              Say how long that is

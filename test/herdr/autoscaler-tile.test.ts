@@ -14,7 +14,7 @@ import type { TestContext } from "node:test";
 import { promisify } from "node:util";
 import { levelRows } from "../../herdr/mods/hive/autoscaler.ts";
 import { plain } from "../../src/plain.ts";
-import { LEVELS } from "../../src/runner/level.ts";
+import { LEVELS } from "../../src/runner/figures.ts";
 import { momentOf } from "../../src/runner/prices.ts";
 import { OWN, dispatcherFile } from "../../src/runner/reach.ts";
 import type { WorkerState } from "../../src/runner/reach.ts";
@@ -54,8 +54,8 @@ const TABLE: Row[] = [
 ];
 /** The same as autoscaler.ts prints it. */
 const ROWS = TABLE.map(([level, rents, most, idle]) => ({ level, rents, most, idle, needsTime: level === "max" }));
-/** The same with another idle time in the words of the table. */
-const idleRows = (idle: string) => ROWS.map((row) => (["low", "moderate", "aggressive"].includes(row.level) ? { ...row, idle } : row));
+/** The same with other words of the table at those levels, which are the three that go by the idle time and by how long a run waits unless others are given. */
+const rowsWith = (words: Partial<(typeof ROWS)[number]>, levels = ["low", "moderate", "aggressive"]) => ROWS.map((row) => (levels.includes(row.level) ? { ...row, ...words } : row));
 /** The same for a hive with other figures. */
 const CHANGED: Row[] = [
   ["off", "nothing", "0", "2 min"],
@@ -112,8 +112,8 @@ const KINDS_SAID = [
   { time: "2026-12-22T14:05:41.000Z", did: "level", what: "low → moderate", why: "you set it, from now on" },
 ];
 
-/** Each row is the file with the level, or null for none, what the dispatcher answers, or 500 for an error, or null when none runs, and what autoscaler.ts prints beside what each level does, with ~ for the test's home folder. `scaler` is what scaler.jsonl has, or null for a folder in its place. With none there is no such file, and no line. `idle` is what the file of the idle time has, and what each level does is in what is printed then. */
-const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | null, prints: object, scaler?: string | null, idle?: string][] = [
+/** Each row is the file with the level, or null for none, what the dispatcher answers, or 500 for an error, or null when none runs, and what autoscaler.ts prints beside what each level does, with ~ for the test's home folder. `scaler` is what scaler.jsonl has, or null for a folder in its place. With none there is no such file, and no line. `idle` is what the file of the idle time has, and `figures` that of the figures that are set, and what each level does is in what is printed then. */
+const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | null, prints: object, scaler?: string | null, idle?: string, figures?: string][] = [
   ["a level with no end, and the sum of the prices", "moderate\n", having(0.5, 0.25), { level: { level: "moderate", until: null }, dispatcher: running(0.75, { idle: 2 }) }],
   ["how many runs wait, and how many of the rented machines alone have a run and are idle", "low\n", MIXED, { level: { level: "low", until: null }, dispatcher: running(2.5, { waiting: 3, busy: 2, idle: 1 }) }],
   ["why a rent was refused", "low\n", { ...having(0.5), renting: { rented: 1, why: RENT_REFUSED } }, { level: { level: "low", until: null }, dispatcher: running(0.5, { idle: 1, why: RENT_REFUSED }) }],
@@ -127,10 +127,14 @@ const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | nul
   ["a sign for each control character", "fast\n", null, { level: { level: null, problem: NO_LEVEL }, dispatcher: { state: "off" } }],
   ["what the scaler did of the four kinds, the newest first, while no dispatcher runs", "low\n", null, { level: { level: "low", until: null }, dispatcher: { state: "off" }, did: { lines: KINDS_SAID } }, KINDS],
   ["why what the scaler did can't be read, beside the level and the dispatcher", "low\n", having(0.5), { level: { level: "low", until: null }, dispatcher: running(0.5, { idle: 1 }), did: { lines: [], problem: FOLDER } }, null],
-  ["the idle time that is set, at the levels that go by it", "low\n", null, { levels: idleRows("5 min"), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "5\n"],
-  ["a dash for an idle time that can't be told, beside the level", "low\n", null, { levels: idleRows("–"), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "61\n"],
+  ["the idle time that is set, at the levels that go by it", "low\n", null, { levels: rowsWith({ idle: "5 min" }), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "5\n"],
+  ["a dash for an idle time that can't be told, beside the level", "low\n", null, { levels: rowsWith({ idle: "–" }), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "61\n"],
+  ["the 3 minutes that are set for a run to wait at low, while another level holds", "moderate\n", null, { levels: rowsWith({ rents: "each run that waits 3 min" }, ["low"]), level: { level: "moderate", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":3}}\n'],
+  ["the 1 minute that is set for a run to wait at low", "low\n", null, { levels: rowsWith({ rents: "each run that waits 1 min" }, ["low"]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":1}}\n'],
+  ["each waiting run at low when 0 minutes are set there", "low\n", null, { levels: rowsWith({ rents: "each waiting run" }, ["low"]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":0}}\n'],
+  ["a dash for what a machine is rented for when the figures that are set can't be told, beside the idle time that is", "low\n", null, { levels: rowsWith({ rents: "–", idle: "5 min" }), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "5\n", '{"low":{"wait":61}}\n'],
 ];
-for (const [what, file, dispatcher, prints, scaler, idle] of PRINTS) {
+for (const [what, file, dispatcher, prints, scaler, idle, figures] of PRINTS) {
   test(`autoscaler.ts prints ${what}, and doesn't call aws`, async (t) => {
     if (dispatcher !== null) await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify(dispatcher === 500 ? {} : dispatcher)));
     else homeAlone(t);
@@ -138,6 +142,7 @@ for (const [what, file, dispatcher, prints, scaler, idle] of PRINTS) {
     if (scaler === null) mkdirSync(dispatcherFile("scaler.jsonl"));
     else if (scaler !== undefined) writeFileSync(dispatcherFile("scaler.jsonl"), scaler);
     if (idle !== undefined) writeFileSync(dispatcherFile("rent-idle"), idle);
+    if (figures !== undefined) writeFileSync(dispatcherFile("rent-figures.json"), figures);
     setEnv(t, "TZ", "Asia/Kolkata");
     const called = fakeAws(t, "never");
     const stdout = await printed();
