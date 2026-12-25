@@ -17,7 +17,7 @@ import { fileOf, git } from "../../src/git/git.ts";
 import { dropWorktree, makeWorktree } from "../../src/git/worktree.ts";
 import { isGoing } from "../../src/lock.ts";
 import { lockWatch } from "../../src/watch/file.ts";
-import { answered, breakPs, clonedRepo, commands, event, fakeClaude, fromChat, ghIssue, newRun, setEnv, until } from "../fake-claude.ts";
+import { answered, breakPs, clonedRepo, commands, event, fakeClaude, fromChat, ghIssue, loseGit, newRun, until } from "../fake-claude.ts";
 import { CLI, FACTORY, asks, hive, stops, twoSlices, workingClaude } from "../fake-cli.ts";
 import { handoff, watched } from "../fake-watch.ts";
 import { remember } from "../leftovers.ts";
@@ -394,30 +394,45 @@ for (const [what, put, nth] of PS_FAILS_ONCE) {
   });
 }
 
+/** Has the worktree in `folder` have no run, as if hive had never saved one there. */
+function loseRun(folder: string): void {
+  recordOf(folder).drop();
+  rmSync(fileOf(folder));
+}
+
 /**
  * Each row is what hive follow asks git when none can be started, as while the
  * computer can start no more processes. Then comes who has the card for hive
- * follow to ask that, what git is asked last before there is none, or null when
- * there is none from the start, and whether it can be started again later.
+ * follow to ask that, what git is asked last before there is none, and how often
+ * by then, or null when there is none from the start, whether it can be started
+ * again later, and how the card stands then.
  */
-const NO_GIT: [what: string, put: (folder: string) => ReturnType<typeof standIn> | null, after: string | null, isBack: boolean][] = [
-  ["where the card's files are", () => null, null, true],
-  ["whether the watch has a card whose hive has printed nothing here", standIn, "--git-common-dir", true],
-  ["whether the watch has a card whose hive has printed nothing here", standIn, "--git-common-dir", false],
-  ["which worktrees there are", () => null, "--git-path hive-run.json", true],
-  ["for the files that say how the card stands", () => null, "--git-path hive-run.lock", true],
-  ["whether a card whose worktree is on no branch has one", (folder) => (git(folder, "checkout", "--quiet", "--detach"), null), "--git-path hive-pull.json", true],
+const NO_GIT: [what: string, put: (folder: string) => ReturnType<typeof standIn> | null, after: [asked: string | null, times?: number], isBack: boolean, stands?: RegExp][] = [
+  ["where the card's files are", () => null, [null], true],
+  ["whether the watch has a card whose hive has printed nothing here", standIn, ["--git-common-dir"], true],
+  ["whether the watch has a card whose hive has printed nothing here", standIn, ["--git-common-dir"], false],
+  ["which worktrees there are", () => null, ["--git-path hive-run.json"], true],
+  ["for the files that say how the card stands", () => null, ["--git-path hive-run.lock"], true],
+  ["whether a card whose worktree is on no branch has one", (folder) => (git(folder, "checkout", "--quiet", "--detach"), null), ["--git-path hive-pull.json"], true, /^Stuck: stopped before build was done \(.* to card\/a-card\)$/],
+  [
+    "whether a card whose worktree is on no branch and has no run has one",
+    (folder) => {
+      git(folder, "checkout", "--quiet", "--detach");
+      loseRun(folder);
+      return null;
+    },
+    ["--git-common-dir", 3], // For the log, for the watch, and for whether the card is being started.
+    true,
+    /^Stuck: its start was cut off, /,
+  ],
 ];
-for (const [what, put, after, isBack] of NO_GIT) {
+for (const [what, put, after, isBack, stands = /^Stuck: stopped before build was done$/] of NO_GIT) {
   test(`when no git can be started as hive follow asks it ${what}, it asks again for 20 seconds, and then ${isBack ? "goes on once git can" : "fails and says why"}`, async (t) => {
     const { checkout, folder } = newCard(t, [handoff("plan", "build")]);
     const own = put(folder);
-    const { PATH } = process.env;
-    const bin = commands(t, { ps: `PATH="${PATH}" exec ps "$@"` });
-    if (after !== null) writeFileSync(path.join(bin, "git"), `#!/bin/sh\nPATH="${PATH}"\ncase "$*" in *"${after}"*) rm "$0" ;; esac\nexec git "$@"\n`, { mode: 0o755 });
-    setEnv(t, "PATH", bin); // There is no other git on it.
+    const { isGone, bringBack } = loseGit(t, ...after);
     const { said, over, pass, ends } = followsHere(t, checkout, folder);
-    assert.ok(!existsSync(path.join(bin, "git")), "git was asked that, and is gone since");
+    assert.ok(isGone(), "git was asked that, and is gone since");
     await setTimeout(1500); // It looks every second.
     pass(20);
     await setTimeout(1500);
@@ -428,13 +443,13 @@ for (const [what, put, after, isBack] of NO_GIT) {
       assert.deepEqual([said(), over], ["", ["Couldn't tell who runs this card or how it stands, since git couldn't be started: spawnSync git ENOENT"]]);
       return;
     }
-    setEnv(t, "PATH", PATH);
+    bringBack();
     if (own !== null) {
       await until("it goes on", () => said() !== "");
       own.end();
     }
     await ends();
-    assert.deepEqual([said(), over], [own === null ? "" : nothingYet(own.pid), [lastLine(checkout, /^Stuck: stopped before build was done( \(.* to card\/a-card\))?$/).trimEnd()]]);
+    assert.deepEqual([said(), over], [own === null ? "" : nothingYet(own.pid), [lastLine(checkout, stands).trimEnd()]]);
   });
 }
 
@@ -451,9 +466,7 @@ const UNTOLD: [why: string, spoil: (folder: string, checkout: string) => void, s
     "it has no run any more",
     (folder) => {
       git(folder, "checkout", "--quiet", "-b", "another"); // Or it would be a card whose start was cut off.
-      const run = fileOf(folder);
-      recordOf(folder).drop();
-      rmSync(run);
+      loseRun(folder);
     },
     () => "hive can't tell how this card stands, since its worktree has no run any more",
   ],

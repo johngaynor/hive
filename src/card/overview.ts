@@ -41,7 +41,7 @@ import { PsFailed } from "../lock.ts";
 import { plain } from "../plain.ts";
 import { SpacesUnread, asOnDisk, linkedRepos, openedRepos, repoOfSpace, spaceAt, spaceLabel, spaceLabels } from "../space/space.ts";
 import type { LinkedRepo, OtherRepo } from "../space/space.ts";
-import { checkoutOf, git, neverStarted, works } from "../git/git.ts";
+import { checkoutOf, git, neverStarted, works, worksOnceStarted } from "../git/git.ts";
 import { routineRunning } from "../routine/routine-note.ts";
 import { ChangedRun, isLocked, readRun, runnerOf, savedAt } from "./run-file.ts";
 import type { Run } from "./run-types.ts";
@@ -684,6 +684,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
   const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, factory: null, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, stop: null, said: null, clear: null, subagents: 0, tests: null, repo: null };
   // With no hive, it is an agent whose hive was killed, and hive stop says how to end that.
   const stop = { key: folder, command: [...HIVE, "stop"] };
+  const ask = failsForNow ? worksOnceStarted : works;
   let running = false;
   try {
     running = isLocked(folder); // Asked first, since a hive saves its run before it lets go of it.
@@ -692,7 +693,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
     card.subagents = subagents?.open.length ?? 0;
     const run = readRun(folder);
     if (run === null) {
-      const cut = cutOffStart(repo, worktree);
+      const cut = cutOffStart(repo, worktree, ask);
       return cut && { ...card, ...cut, since: statSync(path.join(folder, ".git")).mtimeMs };
     }
     Object.assign(card, headOf(run.card), { issue: sourceOf(run.card)?.link ?? null, factory: run.from ?? run.factory });
@@ -721,7 +722,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
     // One that has merged or was broken down stands on no step any more.
     if (merged === null && slices === undefined) card.model = factory.steps[on]?.model ?? "";
     const stand: Stand = merged ?? (running ? { status: "Working", ...doing(run, lines, next, slices !== undefined, subagents), stop } : whyStopped(run, entry, { next, gate, slices }, watch, card.since));
-    return { ...card, ...(branch === null && stand.status !== "Working" ? leftOff(stand, folder) : stand) };
+    return { ...card, ...(branch === null && stand.status !== "Working" ? leftOff(stand, folder, ask) : stand) };
   } catch (error) {
     const made = statSync(path.join(folder, ".git"), { throwIfNoEntry: false });
     if (made === undefined) return null; // No git can be started in a folder that is gone either.
@@ -731,9 +732,9 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
   }
 }
 
-/** How a card stands when its worktree is on no branch. One that has ended is stuck on that, since no watch looks at its pull request until it is back on its branch. */
-function leftOff(stand: Stand, folder: string): Stand {
-  const note = offBranch(folder);
+/** How a card stands when its worktree is on no branch. One that has ended is stuck on that, since no watch looks at its pull request until it is back on its branch. `ask` is as offBranch takes it. */
+function leftOff(stand: Stand, folder: string, ask: typeof works): Stand {
+  const note = offBranch(folder, folder, ask);
   return ["No PR", "See PR", "On PR"].includes(stand.status) ? { status: "Stuck", text: note } : { ...stand, text: `${stand.text} (${note})` };
 }
 

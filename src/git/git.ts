@@ -270,13 +270,23 @@ export function whyShut(folder: string): string | null {
   }
 }
 
-/** Whether a git command succeeds. One that a signal ended, as by Ctrl-C, or that hive didn't start, as where the worktree's .git was replaced, or that couldn't be started in a folder that can be entered, gave no answer, so that is an error and not a no. */
+/** Whether a git command succeeds. One that a signal ended, as by Ctrl-C, or that hive didn't start, as where the worktree's .git was replaced, gave no answer, so that is an error and not a no. One that couldn't be started counts as a no, since what asks goes on at that, such as a pass of the watch. */
 export function works(folder: string, ...args: string[]): boolean {
+  try {
+    return worksOnceStarted(folder, ...args);
+  } catch (error) {
+    if (neverStarted(error)) return false;
+    throw error;
+  }
+}
+
+/** As works, but one that couldn't be started is an error too, which neverStarted tells, for what can ask again later. */
+export function worksOnceStarted(folder: string, ...args: string[]): boolean {
   try {
     git(folder, ...args);
     return true;
   } catch (error) {
-    if (error instanceof HiveError || (error as { signal?: string | null }).signal || (neverStarted(error) && whyShut(folder) === null)) throw error;
+    if (error instanceof HiveError || (error as { signal?: string | null }).signal || neverStarted(error)) throw error;
     return false;
   }
 }
