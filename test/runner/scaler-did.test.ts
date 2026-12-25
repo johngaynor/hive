@@ -91,8 +91,7 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
       cloud.add("rent-1");
       await works("ubuntu@rent-1");
       assert.deepEqual(await look(MINUTE), ["rent-1"]);
-      await until("it is terminated", () => cloud.terminated().length > 0);
-      for (let looks = 0; looks < 2; looks++) assert.deepEqual(await look(), ["rent-1"]); // By then the aws that terminated it has answered. A stop would end one that hasn't, and the machine would count as kept.
+      await until("hive has the answer that it is terminated", () => cloud.answeredTerminations() > 0); // A stop would end an aws that hasn't answered, and the machine would count as kept.
       assert.deepEqual(did(), [], "its worker is still there");
       await here.stop();
       assert.deepEqual(did(), [`Gave back rent-1, 0 still rented: ${IDLE}`]);
