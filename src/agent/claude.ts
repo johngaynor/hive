@@ -110,6 +110,8 @@ interface Event {
   tool_use_id?: string;
   task_type?: string;
   description?: string;
+  /** The session that it is of. */
+  session_id?: string;
 }
 
 /** A part of what the agent says, does or is told. */
@@ -125,10 +127,12 @@ interface Block {
 }
 
 /** The event that a session ends with. */
-interface Result extends Event {
+export interface Result extends Event {
   session_id: string;
   total_cost_usd: number;
   result?: string;
+  /** Whether an error ended it, which `result` then says. */
+  is_error?: boolean;
   structured_output?: unknown;
   /** The HTTP status of the API error that ended it, if one did. */
   api_error_status?: number | null;
@@ -197,23 +201,24 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
 
   const events = stdout.split("\n").map(eventIn);
   const limit = limitIn(events);
-  /** Says why there is no answer, and on a chosen account also which one, on the first line, since the panel shows only that. A limit that it stopped at comes first. */
-  const noAnswer = (why: string) => {
-    const said = account === null ? `the session ended with no answer: ${why}` : `the session on ${shownAccount(account)} ended with no answer: ${why}\nIf that account is signed out, sign in to it with:\n  ${signIn(account)}`;
-    return limit === undefined ? said : `the session ${limitLine(limit, why)}\n${said}`;
-  };
   // It isn't always the last event.
   const result = events.findLast((event) => event?.type === "result") as Result | undefined;
-  if (result === undefined) throw new SessionError(noAnswer(stderr.trim() || `claude exited with ${code}`), undefined, limit);
+  if (result === undefined) throw new SessionError(noAnswer(stderr.trim() || `claude exited with ${code}`, account, limit), undefined, limit);
   const session = { id: result.session_id, cost: result.total_cost_usd };
   // A later turn, as when a wakeup fires after the hand-off, may end with only prose. The answer is still the one given before it, and the cost the total at the end.
   const answered = events.findLast((event) => event?.type === "result" && (event as Result).structured_output !== undefined) as Result | undefined;
-  if (code !== 0 || answered === undefined) throw new SessionError(noAnswer(result.result || "claude gave no reason"), session, limit);
+  if (code !== 0 || answered === undefined) throw new SessionError(noAnswer(result.result || "claude gave no reason", account, limit), session, limit);
   return { ...session, answer: answered.structured_output };
 }
 
+/** Says that a session ended with no answer and `why`, and on a chosen `account`, by its folder, also which one, on the first line, since the panel shows only that. A limit that it stopped at comes first. */
+export function noAnswer(why: string, account: string | null, limit: Limit | undefined): string {
+  const said = account === null ? `the session ended with no answer: ${why}` : `the session on ${shownAccount(account)} ended with no answer: ${why}\nIf that account is signed out, sign in to it with:\n  ${signIn(account)}`;
+  return limit === undefined ? said : `the session ${limitLine(limit, why)}\n${said}`;
+}
+
 /** The limit that a session was stopped at, if any: a usage limit, when the API refused it for that or answered 429, or no credit left. When it was a usage limit, also when it resets and which it is, from the last event that says. */
-function limitIn(events: (Event | null)[]): Limit | undefined {
+export function limitIn(events: (Event | null)[]): Limit | undefined {
   const refused = events.findLast((event) => event?.type === "assistant" && (event.error === "rate_limit" || event.error === "billing_error"));
   if (refused?.error === "billing_error") return { kind: "credits" };
   const result = events.findLast((event) => event?.type === "result") as Result | undefined;
@@ -233,7 +238,7 @@ function limitIn(events: (Event | null)[]): Limit | undefined {
 }
 
 /** The event in a line, or null when it holds none, as in one that was cut off. */
-function eventIn(line: string): Event | null {
+export function eventIn(line: string): Event | null {
   try {
     return JSON.parse(line) as Event;
   } catch {
@@ -364,9 +369,14 @@ function sessionEnv({ key, folder }: Payer, own: NodeJS.ProcessEnv): NodeJS.Proc
     // Claude Code then keeps the key from what it runs, so that a misled agent can't put it in a commit or a pull request.
     env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB = "1";
   }
-  // Claude Code would put either before the folder's sign-in, and so run on another account.
-  if (folder !== null) for (const name of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"]) delete env[name];
-  return inAccount(env, folder);
+  return onAccount(env, folder);
+}
+
+/** `env` with Claude Code on the account in `folder`, as inAccount has it, and without the tokens that Claude Code would put before the sign-in there, and so run on another account. When `folder` is null, those stay. */
+export function onAccount(env: NodeJS.ProcessEnv, folder: string | null): NodeJS.ProcessEnv {
+  const moved = inAccount(env, folder);
+  if (folder !== null) for (const name of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"]) delete moved[name];
+  return moved;
 }
 
 /**
@@ -438,7 +448,7 @@ export const TESTS = "hive test";
  * the user's own that a chat on an account hands on, they keep it from those
  * there too. An absolute path starts with `//` in a rule.
  */
-function secrets(): string[] {
+export function secrets(): string[] {
   const { gh, claude } = movedIn(process.env);
   return [...SECRETS, ...(gh === undefined ? [] : [`Read(/${gh}/**)`]), ...claude.map((folder) => `Read(/${path.join(folder, ".credentials.json*")})`)];
 }
@@ -453,8 +463,11 @@ const SECRETS = [
   "Read(~/.claude/.credentials.json*)",
 ];
 
-/** What no agent may read in another repo of the card's space, at any depth: where its keys and sign-ins may be, and a git folder, whose settings can hold a token in a remote's URL. */
-const SHIELDED = [".env", ".env.*", "*.pem", "*.key", "*.p12", ".npmrc", ".claude/settings.local.json", ".git/**"];
+/** The files in a repo, at any depth, where its keys and sign-ins may be. */
+export const KEY_FILES = [".env", ".env.*", "*.pem", "*.key", "*.p12", ".npmrc", ".claude/settings.local.json"];
+
+/** What no agent may read in another repo of the card's space, at any depth: its KEY_FILES, and a git folder, whose settings can hold a token in a remote's URL. */
+const SHIELDED = [...KEY_FILES, ".git/**"];
 
 /** The folder that a session works in, and its git folders. */
 type Place = GitFolders & { folder: string };
@@ -481,13 +494,21 @@ function gitFoldersKept(folder: string, place: Place): string[] {
 }
 
 /** Whether `inner` is the folder `outer`, or in it. */
-const isIn = (inner: string, outer: string) => `${inner}${path.sep}`.startsWith(`${outer}${path.sep}`);
+export const isIn = (inner: string, outer: string) => `${inner}${path.sep}`.startsWith(`${outer}${path.sep}`);
 
 /** The rule that keeps the file tools from changing anything in the folder. An absolute path starts with `//` in a rule. */
-const unchanged = (folder: string) => `Edit(/${folder}/**)`;
+export const unchanged = (folder: string) => `Edit(/${folder}/**)`;
 
 /** The rules that keep the file tools from changing another repo of the card's space, or reading what shieldedIn has there. */
 const otherRepoRules = (folder: string, place: Place) => [unchanged(folder), ...shieldedIn(folder, place).map((glob) => `Read(/${glob})`)];
+
+/** What has every command of a session run in Claude Code's sandbox, but for those that `excludedCommands` names. */
+export const SANDBOXED = {
+  enabled: true,
+  failIfUnavailable: true, // Claude Code would otherwise run each command with the user's full rights.
+  autoAllowBashIfSandboxed: false, // It would allow any command in the sandbox, as well as those that hive does.
+  allowUnsandboxedCommands: false, // Or the agent could ask to run a command outside it.
+};
 
 /** The paths in a list of the repo's sandbox settings. */
 const pathsIn = (list: unknown) => (Array.isArray(list) ? list.filter((entry): entry is string => typeof entry === "string") : []);
@@ -511,10 +532,7 @@ function sandboxOf(repo: unknown, { folder, may, push, trial, others = [], skill
   const gh = may === "change" || may === "edit" ? GH_COMMANDS.filter((command) => allowedAt(may, trial !== undefined).withAny.includes(`gh ${command}`)).map((command) => `gh ${command} *`) : [];
   const worktrees = worktreesIn(path.join(shared, "worktrees"));
   return {
-    enabled: true,
-    failIfUnavailable: true,// Claude Code would otherwise run each command with the user's full rights.
-    autoAllowBashIfSandboxed: false, // It would allow any command in the sandbox, as well as those that hive does.
-    allowUnsandboxedCommands: false, // Or the agent could ask to run a command outside it.
+    ...SANDBOXED,
     excludedCommands: [...tests, ...git, ...gh],
     filesystem: {
       denyRead: [...hidden(), ...pathsIn(denyRead), ...others.flatMap((other) => shieldedIn(other, { folder, own, shared })), ...(trial?.hidden ?? [])],
@@ -691,25 +709,25 @@ function sessionSettings(repo: Settings, spec: SessionSpec, folders: GitFolders)
 }
 
 /** Claude Code's tools for the web. */
-const WEB_TOOLS = ["WebSearch", "WebFetch"];
+export const WEB_TOOLS = ["WebSearch", "WebFetch"];
 
 /** Claude Code's tools that change files. */
-const EDIT_TOOLS = ["Edit", "Write", "NotebookEdit"];
+export const EDIT_TOOLS = ["Edit", "Write", "NotebookEdit"];
 
 /**
  * Claude Code's tools that start subagents. Skill is one of them since, by its
  * docs, Claude Code runs a skill with `context: fork` in a subagent. It has the
  * one tool for all skills, so an agent that is refused it can load none.
  */
-const SUBAGENT_TOOLS = ["Agent", "Workflow", "Skill"];
+export const SUBAGENT_TOOLS = ["Agent", "Workflow", "Skill"];
 
 /**
- * Claude Code's tools that search files, which no agent may use. By its docs, a
- * Grep from a folder above a file isn't stopped by the `Read(…)` rules that
- * shield the file. Claude Code leaves both out by default, but brings them back
- * when the repo's own rules deny Bash.
+ * Claude Code's tools that search files, which no agent may use, nor a chat in
+ * Telegram. By its docs, a Grep from a folder above a file isn't stopped by the
+ * `Read(…)` rules that shield the file. Claude Code leaves both out by default,
+ * but brings them back when the repo's own rules deny Bash.
  */
-const SEARCH_TOOLS = ["Grep", "Glob"];
+export const SEARCH_TOOLS = ["Grep", "Glob"];
 
 function sessionArgs(spec: SessionSpec, folders: GitFolders): string[] {
   const { resume, model, effort, prompt, answer, may, trial, web, subagents, commands, settings: repo, skills } = spec;

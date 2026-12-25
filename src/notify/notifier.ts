@@ -13,6 +13,8 @@ export interface Notifier {
   keys: string[];
   /** The macOS keychain item that holds its token when no variable does. */
   item: string;
+  /** The most characters that a message can have, as a string's `length` counts them. */
+  longest: number;
   /** Checks that the service takes the token, and gives back what the bot is called there. Throws a HiveError that says why when it doesn't. */
   check(token: string): Promise<string>;
   /** Sends `text` to the chat `chat`, and gives back the id of the message there. Throws a HiveError that says why when it can't, a Refused one when trying again won't help. */
@@ -23,12 +25,17 @@ export interface Notifier {
   answerPress(token: string, id: string): Promise<void>;
   /** Waits for the updates from `offset` on, until there is one or the service ends the wait, or `signal` comes, and gives them back. Throws a HiveError that says why when they can't be read. */
   updates(token: string, offset: number, signal: AbortSignal): Promise<Update[]>;
+  /** Opens a thread called `name` in the private chat `chat`, and gives back its id and its name, which is cut when it was too long. Throws as send does. A service that has no threads leaves it out. */
+  openThread?(token: string, chat: string, name: string): Promise<{ thread: number; name: string }>;
+  /** Shows for a few seconds, in the thread `thread` of `chat`, that the bot is typing. Throws as send does. */
+  showTyping?(token: string, chat: string, thread: number): Promise<void>;
 }
 
-/** How a message is sent: with no sound, and with buttons under it, in rows. */
+/** How a message is sent: with no sound, with buttons under it, in rows, and in a thread of the chat, or in its main view with none. */
 export interface Sending {
   silent?: boolean;
   buttons?: Button[][];
+  thread?: number;
 }
 
 /** A button under a message: one that the bot is told of when it is pressed, with `data`, or one that opens `url`. */
@@ -44,6 +51,8 @@ export interface Update {
   from: string | null;
   /** What it says, which is empty when it has no text. Never to be logged, since anyone can send the bot anything. */
   text: string;
+  /** The thread of the chat that it was sent in, or null when it was sent in none, or is a press. */
+  thread: number | null;
   /** The id of the message that it replies to, or null when it is no reply. */
   replyTo: number | null;
   /** The button that was pressed, or null when it is no press: the press's own id, and what the button holds. */
@@ -52,6 +61,12 @@ export interface Update {
 
 /** A refusal that won't change when the same is asked again, such as of a message that the service can't take. */
 export class Refused extends HiveError {}
+
+/** The start of `text`, of at most `longest` characters as its `length` counts them, with no emoji or other character cut in half. */
+export function cutTo(text: string, longest: number): string {
+  if (text.length <= longest) return text;
+  return text.slice(0, /[\uD800-\uDBFF]/.test(text[longest - 1]!) ? longest - 1 : longest); // Such a character has two halves, and this is a first one.
+}
 
 /** How long the keychain has to answer, in milliseconds. */
 const PATIENCE = 30_000;

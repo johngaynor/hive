@@ -1,0 +1,111 @@
+// Runs the Claude Code session of a chat in Telegram, which answers one message
+// from the folder of a hive space, and can only read. A card's agent has a
+// worktree, a guard and an answer of a set shape, as claude.ts has it. A chat has
+// none of these, and shares with it what keeps a session from keys, from the web
+// and from changing anything.
+
+import { execFile } from "node:child_process";
+import { realpathSync } from "node:fs";
+import { createInterface } from "node:readline";
+import { promisify } from "node:util";
+import { whenKilled } from "../card/stop.ts";
+import { HiveError } from "../error.ts";
+import { EDIT_TOOLS, KEY_FILES, SANDBOXED, SEARCH_TOOLS, SUBAGENT_TOOLS, WEB_TOOLS, eventIn, limitIn, noAnswer, onAccount, secrets, unchanged } from "./claude.ts";
+import type { Result } from "./claude.ts";
+import { hidden } from "./hidden.ts";
+import { keylessEnv } from "./keys.ts";
+
+export interface ChatSpec {
+  /** The folder of the hive space that it works in. */
+  folder: string;
+  /** The main folders of the space's repos, which it may read, but for their KEY_FILES, and never change. None is in `folder`: whoever gives them sees to that, since what a command may read there goes before what it may not. */
+  repos: string[];
+  /** Added to Claude Code's own system prompt. */
+  prompt: string;
+  /** What the human asks. */
+  message: string;
+  /** The folder of the account that it runs on, or null for the sign-in that claude itself has. */
+  account: string | null;
+  /** Told the session's id, once, as soon as Claude Code says it. */
+  session: (id: string) => void;
+}
+
+/** Runs the session until it ends, and gives back its reply. Throws a HiveError that says why when there is none. */
+export async function runChat(spec: ChatSpec): Promise<string> {
+  const { folder, message, account } = spec;
+  const running = promisify(execFile)("claude", chatArgs(spec), { cwd: folder, env: chatEnv(account), maxBuffer: Infinity });
+  // Claude Code prints its result when it fails too, so a failure is read the same way.
+  const ended = running.then(
+    (output) => ({ ...output, code: 0 }),
+    (error: { stdout?: string; stderr?: string; code?: string | number }) => ({ stdout: "", stderr: "", code: 1, ...error }),
+  );
+  // Otherwise it would go on alone once hive is killed, with no one to send its reply.
+  void ended.then(whenKilled((signal) => running.child.kill(signal)));
+  running.child.stdin?.on("error", () => {}); // It may end without reading the message. How it ended says why.
+  running.child.stdin?.end(message);
+  let isTold = false;
+  createInterface({ input: running.child.stdout! }).on("line", (line) => {
+    const id = eventIn(line)?.session_id;
+    if (isTold || typeof id !== "string") return;
+    isTold = true;
+    spec.session(id);
+  });
+  const { code, stdout, stderr } = await ended;
+  if (code === "ENOENT") throw new HiveError("claude isn't installed, or isn't on your PATH");
+  const events = stdout.split("\n").map(eventIn);
+  const result = events.findLast((event) => event?.type === "result") as Result | undefined;
+  const said = result?.result?.trim() ?? "";
+  if (code === 0 && result?.is_error !== true && said !== "") return said;
+  const why = result === undefined ? stderr.trim() || `claude exited with ${code}` : said || "claude gave no reason";
+  throw new HiveError(noAnswer(why, account, limitIn(events)));
+}
+
+/** This process's environment without hive's keys, for a claude on `account`. It is marked as a chat, as one in Herdr is. Claude Code's retry watchdog is off, since the human waits for the reply, so at a usage limit it ends at once and says so. */
+function chatEnv(account: string | null): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...keylessEnv(), HIVE_CHAT: "1" };
+  delete env.CLAUDE_CODE_RETRY_WATCHDOG;
+  return onAccount(env, account);
+}
+
+/**
+ * The settings of the session. Its working folders are the space's, which it runs
+ * in, and those of `repos`. Nothing can change a file in them, and neither the
+ * Read tool nor a command can read a repo's KEY_FILES. The rules for the space's
+ * folder also cover a repo's keys by its link there. A repo's git folder can be
+ * read, its settings too, since `git log` needs them, as in a card's own repo.
+ * hidden() keeps the commands from all of `~/.hive`, so the space's folder is
+ * opened to them again. It can be a link to somewhere else, so both paths count.
+ */
+function chatSettings({ folder, repos }: ChatSpec): object {
+  const space = [...new Set([folder, realpathSync.native(folder)])];
+  return {
+    permissions: {
+      deny: [...secrets(), ...[...space, ...repos].flatMap((one) => [unchanged(one), ...keysIn(one).map((glob) => `Read(/${glob})`)])],
+      additionalDirectories: repos,
+    },
+    sandbox: {
+      ...SANDBOXED,
+      excludedCommands: [],
+      filesystem: { denyRead: [...hidden(), ...repos.flatMap(keysIn)], allowRead: space, denyWrite: [...space, ...repos] },
+    },
+  };
+}
+
+/** The KEY_FILES in `folder`, as paths for the sandbox. */
+const keysIn = (folder: string) => KEY_FILES.map((file) => `${folder}/**/${file}`);
+
+function chatArgs(spec: ChatSpec): string[] {
+  return [
+    "--print",
+    "--output-format=stream-json",
+    "--verbose", // Claude Code gives its events only with this.
+    `--append-system-prompt=${spec.prompt}`,
+    "--setting-sources=", // None of the user's own settings, nor of the space's, could then allow it more.
+    `--settings=${JSON.stringify(chatSettings(spec))}`,
+    "--strict-mcp-config",
+    // Commands that only read run. All else is refused, since there is no one to ask.
+    "--permission-prompts=none",
+    "--permission-mode=manual",
+    `--disallowedTools=${[...EDIT_TOOLS, "ScheduleWakeup", ...SEARCH_TOOLS, ...SUBAGENT_TOOLS, ...WEB_TOOLS].join(",")}`,
+  ];
+}

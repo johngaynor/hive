@@ -3,7 +3,7 @@
 // and what Telegram says has the token taken out.
 
 import { HiveError } from "../error.ts";
-import { Refused } from "./notifier.ts";
+import { Refused, cutTo } from "./notifier.ts";
 import type { Button, Notifier, Update } from "./notifier.ts";
 
 const API = "https://api.telegram.org";
@@ -14,19 +14,24 @@ const WAIT = 50;
 /** How long any other ask may take, in milliseconds. */
 const PATIENCE = 30_000;
 
+/** The most characters that a thread's name can have. */
+const LONGEST_NAME = 128;
+
 export const telegram: Notifier = {
   name: "Telegram",
   keys: ["HIVE_TELEGRAM_TOKEN"],
   item: "hive-telegram",
+  longest: 4096,
 
   async check(token) {
     const { username } = (await ask(token, "getMe", {})) as { username?: string };
     return username === undefined ? "bot" : `@${username}`;
   },
 
-  async send(token, chat, text, { silent = false, buttons = [] } = {}) {
+  async send(token, chat, text, { silent = false, buttons = [], thread } = {}) {
     const sent = (await ask(token, "sendMessage", {
       chat_id: chatId(chat),
+      ...(thread !== undefined && { message_thread_id: thread }),
       text,
       link_preview_options: { is_disabled: true },
       ...(silent && { disable_notification: true }),
@@ -49,12 +54,31 @@ export const telegram: Notifier = {
     return (result as Told[]).map(({ update_id, message, callback_query }) => {
       if (callback_query !== undefined) {
         const { id, data, from, message: under } = callback_query;
-        return { id: update_id, chat: idOf(under?.chat?.id), from: idOf(from?.id), text: "", replyTo: null, press: { id: String(id), data: data ?? "" } };
+        return { id: update_id, chat: idOf(under?.chat?.id), from: idOf(from?.id), text: "", thread: null, replyTo: null, press: { id: String(id), data: data ?? "" } };
       }
       // A message sent as a chat, as an anonymous admin's is, has a stand-in user as its `from`, so it is from no one person.
       const from = message?.sender_chat === undefined ? idOf(message?.from?.id) : null;
-      return { id: update_id, chat: idOf(message?.chat?.id), from, text: message?.text ?? "", replyTo: message?.reply_to_message?.message_id ?? null, press: null };
+      // A reply in a group with no threads can have a message_thread_id too.
+      const thread = message?.is_topic_message === true ? (message.message_thread_id ?? null) : null;
+      const to = message?.reply_to_message;
+      // Telegram has a plain message in a thread as a reply to the message that the thread starts with.
+      const isPlain = thread !== null && (to?.message_id === thread || to?.forum_topic_created !== undefined);
+      return { id: update_id, chat: idOf(message?.chat?.id), from, text: message?.text ?? "", thread, replyTo: isPlain ? null : (to?.message_id ?? null), press: null };
     }) satisfies Update[];
+  },
+
+  async openThread(token, chat, name) {
+    const cut = cutTo(name, LONGEST_NAME);
+    const made = (await ask(token, "createForumTopic", { chat_id: chatId(chat), name: cut }).catch((error: unknown) => {
+      if (!(error instanceof Refused)) throw error;
+      throw new Refused(`${error.message.replace(/\.?$/, ".")} Threads are switched on for the bot with Threaded Mode in @BotFather.`);
+    })) as { message_thread_id?: number } | undefined;
+    if (made?.message_thread_id === undefined) throw new HiveError("Telegram said that it did createForumTopic, but not which thread it made.");
+    return { thread: made.message_thread_id, name: cut };
+  },
+
+  async showTyping(token, chat, thread) {
+    await ask(token, "sendChatAction", { chat_id: chatId(chat), message_thread_id: thread, action: "typing" });
   },
 };
 
@@ -72,6 +96,11 @@ interface Message {
   from?: User;
   /** The chat that it was sent as, as an anonymous admin of a group sends one. */
   sender_chat?: { id?: number | string };
+  /** The thread that it is in, which Telegram calls a topic, when `is_topic_message` is true. */
+  message_thread_id?: number;
+  is_topic_message?: boolean;
+  /** On the message that a thread starts with, which has no text. */
+  forum_topic_created?: object;
 }
 
 interface User {

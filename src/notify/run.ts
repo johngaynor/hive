@@ -23,6 +23,7 @@ import { reposOfSpaces } from "../space/space.ts";
 import { accountsOf, briefOf, cardsOfRepos, isBrief, neededOf, testsOf } from "./brief.ts";
 import { HELPING, MERGING, buttonsOf, cardDataOf, helpingOf, messageOf, pressOf, runIn, standOf, wayOf } from "./cards.ts";
 import type { Asked, Letter, Listed, Sent } from "./cards.ts";
+import { isChats, newChat, newIn, tell } from "./chats.ts";
 import { NOTIFIERS } from "./index.ts";
 import { mergeOffered, offerOf } from "./merge.ts";
 import { Refused, findToken } from "./notifier.ts";
@@ -265,9 +266,17 @@ function saveSent(all: AllSent): void {
   save(notifierFile("sent"), `${JSON.stringify(all)}\n`);
 }
 
-/** Does what the person who paired the chat asked there: a press of one of a message's buttons, or of the brief's, a reply to a message, or the brief, by /brief or /executive_brief. A reply to the brief, and anything else from that chat, is passed over. */
+/** Does what the person who paired the chat asked there: a press of one of a message's buttons, or of the brief's, a reply to a message, the brief, by /brief or /executive_brief, or a chat with Claude, by /new. The brief and /new are taken from any thread. All is answered in the main one, but any other text in the thread of a chat with Claude, a reply too: that is told there that the chat takes no more. A reply to the brief, and anything else from that chat, is passed over. */
 async function fromPaired(service: Notifier, token: string, chat: string, update: Update, on: Told): Promise<void> {
-  if (update.press === null && update.replyTo === null && isBrief(update.text)) return sendBrief(service, token, chat, on);
+  if (update.press === null && update.replyTo === null) {
+    if (isBrief(update.text)) return sendBrief(service, token, chat, on);
+    const asked = newIn(update.text);
+    if (asked !== null) return newChat(service, token, chat, update, asked, on.says);
+  }
+  if (update.press === null && update.thread !== null && isChats(chat, update.thread)) {
+    if (update.text.trim() === "") return;
+    return tell(service, token, chat, update.thread, "This chat takes no more messages yet. Start another with /new <message>.", on.says);
+  }
   const all = readSent().sent.filter((sent) => sent.chat === chat);
   let sent: Sent | undefined;
   let asked: Asked;
