@@ -181,7 +181,7 @@ for (const [what, replace, says] of REPLACED) {
   });
 }
 
-// A chat that looks into a card goes by how hive log ends before each git and gh that it runs there, as herdr/mods/hive/chat.md says.
+// A chat that looks into a card goes by how hive log ends before each git and gh that it runs there, as src/agent/chat-prompt.md says.
 for (const args of [["resume"], ["stop"], ["test"], ["test", "--changed"], ["log"]]) {
   test(`hive ${args.join(" ")} fails in a worktree whose .git was replaced, and starts nothing`, (t) => {
     const claude = fakeClaude(t, [asks]);
