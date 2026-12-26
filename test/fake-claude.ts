@@ -552,8 +552,25 @@ export function cutOffGit(t: TestContext, args: string): void {
   commands(t, { git: `case "$*" in *"${args}"*) mkdir "$0-was-cut-off" 2>/dev/null && kill -INT $$ ;; esac\nPATH="${process.env.PATH}" exec git "$@"` });
 }
 
+/**
+ * Leaves only the real git and ps on the PATH, and takes that git away too once it
+ * was run `times` times with `after`, one argument after another, or at once when
+ * `after` is null, so that no git can be started, as when the computer can start no
+ * more processes. `isGone` says whether that is so yet, and `bringBack` puts all
+ * that was on the PATH back.
+ */
+export function loseGit(t: TestContext, after: string | null, times = 1): { isGone: () => boolean; bringBack: () => void } {
+  const { PATH } = process.env;
+  const folder = commands(t, { ps: `PATH="${PATH}" exec ps "$@"` });
+  const script = path.join(folder, "git");
+  const count = `echo >> "$0-asked"\n  [ $(($(wc -l < "$0-asked"))) -lt ${times} ] || rm "$0"`;
+  if (after !== null) writeFileSync(script, `#!/bin/sh\nPATH="${PATH}"\ncase "$*" in *"${after}"*)\n  ${count} ;;\nesac\nexec git "$@"\n`, { mode: 0o755 });
+  setEnv(t, "PATH", folder);
+  return { isGone: () => !existsSync(script), bringBack: () => setEnv(t, "PATH", PATH) };
+}
+
 /** The variables that each test has set. */
-const changed = new WeakMap<TestContext, Set<string>>();
+const changed =new WeakMap<TestContext, Set<string>>();
 
 /** Sets an environment variable for one test, or takes it away when `value` is undefined. */
 export function setEnv(t: TestContext, name: string, value: string | undefined): void {

@@ -37,10 +37,11 @@ import { readOwnRoutine, routines } from "../routine/routine.ts";
 import { readRuns } from "../runner/runs.ts";
 import { standsHere } from "../runner/stands.ts";
 import { HiveError, saidBy } from "../error.ts";
+import { PsFailed } from "../lock.ts";
 import { plain } from "../plain.ts";
 import { SpacesUnread, asOnDisk, linkedRepos, openedRepos, repoOfSpace, spaceAt, spaceLabel, spaceLabels } from "../space/space.ts";
 import type { LinkedRepo, OtherRepo } from "../space/space.ts";
-import { checkoutOf, git, works } from "../git/git.ts";
+import { checkoutOf, git, neverStarted, works, worksOnceStarted } from "../git/git.ts";
 import { routineRunning } from "../routine/routine-note.ts";
 import { ChangedRun, isLocked, readRun, runnerOf, savedAt } from "./run-file.ts";
 import type { Run } from "./run-types.ts";
@@ -474,6 +475,27 @@ function cardsIn(checkout: string, folders: string[] = []) {
   return { repo, label: unlessGone(() => spaceLabel(checkout)), labels, allLabels: all, namesIn: names, cards: cards.sort(byNeed), closed, watch };
 }
 
+/** Whether `error` may be so only for now, so that what failed can be tried again later: ps can't say which processes are going, or git couldn't be started. */
+export function isForNow(error: unknown): boolean {
+  return error instanceof PsFailed || neverStarted(error);
+}
+
+/** How the card in the worktree `folder` of the repo whose main folder is `repo` stands, with the status and the text that cardsOf gives, or null when that worktree isn't there any more. Throws a HiveError with the reason when cardsOf has no such card though the worktree is there, and an error that isForNow says yes to as it is. */
+export function standOf(repo: string, folder: string): Pick<Card, "status" | "text"> | null {
+  let why = "git doesn't list the worktree in this folder, as when it was moved by hand, which git worktree repair puts right when you run it here.";
+  const { worktrees } = worktreesOf(repo, (closed, error) => {
+    if (closed.folder === folder) why = `its worktree can't be opened: ${(error as Error).message}`;
+  });
+  const worktree = worktrees.find((one) => one.folder === folder);
+  if (worktree !== undefined) {
+    const card = look(repo, worktree, readLog(logOf(repo)), inMilliseconds(watchOf(repo)), true);
+    if (card !== null) return { status: card.status, text: card.text };
+    why = "its worktree has no run any more";
+  }
+  if (hasGone(folder)) return null;
+  throw new HiveError(`hive can't tell how this card stands, since ${why}`);
+}
+
 /** How long the dispatcher has to say which runs go on, in milliseconds, since the cards wait for that too. */
 const ASKS = 2000;
 
@@ -654,14 +676,15 @@ function inMilliseconds(running: { pid: number; since: Date } | null): Watch["ru
   return running && { pid: running.pid, since: running.since.getTime() };
 }
 
-/** How the card in the worktree stands, or null when there is none, or it is only being started, or its worktree is being removed. */
-function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch: Watch["running"]): Card | null {
+/** How the card in the worktree stands, or null when there is none, or it is only being started, or its worktree is being removed. When something fails, the card is stuck on that, or with `failsForNow`, it throws an error that isForNow says yes to. */
+function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch: Watch["running"], failsForNow = false): Card | null {
   const { folder, branch } = worktree;
   const name = path.basename(folder);
   // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that.
   const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, factory: null, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, stop: null, said: null, clear: null, subagents: 0, tests: null, repo: null };
   // With no hive, it is an agent whose hive was killed, and hive stop says how to end that.
   const stop = { key: folder, command: [...HIVE, "stop"] };
+  const ask = failsForNow ? worksOnceStarted : works;
   let running = false;
   try {
     running = isLocked(folder); // Asked first, since a hive saves its run before it lets go of it.
@@ -670,7 +693,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
     card.subagents = subagents?.open.length ?? 0;
     const run = readRun(folder);
     if (run === null) {
-      const cut = cutOffStart(repo, worktree);
+      const cut = cutOffStart(repo, worktree, ask);
       return cut && { ...card, ...cut, since: statSync(path.join(folder, ".git")).mtimeMs };
     }
     Object.assign(card, headOf(run.card), { issue: sourceOf(run.card)?.link ?? null, factory: run.from ?? run.factory });
@@ -699,18 +722,19 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
     // One that has merged or was broken down stands on no step any more.
     if (merged === null && slices === undefined) card.model = factory.steps[on]?.model ?? "";
     const stand: Stand = merged ?? (running ? { status: "Working", ...doing(run, lines, next, slices !== undefined, subagents), stop } : whyStopped(run, entry, { next, gate, slices }, watch, card.since));
-    return { ...card, ...(branch === null && stand.status !== "Working" ? leftOff(stand, folder) : stand) };
+    return { ...card, ...(branch === null && stand.status !== "Working" ? leftOff(stand, folder, ask) : stand) };
   } catch (error) {
     const made = statSync(path.join(folder, ".git"), { throwIfNoEntry: false });
-    if (made === undefined) return null;
+    if (made === undefined) return null; // No git can be started in a folder that is gone either.
+    if (failsForNow && isForNow(error)) throw error;
     const stand = error instanceof ChangedRun && running ? { status: "Working" as const, stop } : {}; // Its agent goes on all the same, so it can be stopped.
     return { ...card, ...stand, since: card.since || made.mtimeMs, text: error instanceof FactoryError ? error.inOneLine : firstLine((error as Error).message) };
   }
 }
 
-/** How a card stands when its worktree is on no branch. One that has ended is stuck on that, since no watch looks at its pull request until it is back on its branch. */
-function leftOff(stand: Stand, folder: string): Stand {
-  const note = offBranch(folder);
+/** How a card stands when its worktree is on no branch. One that has ended is stuck on that, since no watch looks at its pull request until it is back on its branch. `ask` is as offBranch takes it. */
+function leftOff(stand: Stand, folder: string, ask: typeof works): Stand {
+  const note = offBranch(folder, folder, ask);
   return ["No PR", "See PR", "On PR"].includes(stand.status) ? { status: "Stuck", text: note } : { ...stand, text: `${stand.text} (${note})` };
 }
 
