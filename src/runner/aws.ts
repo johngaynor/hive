@@ -21,9 +21,11 @@ export class AwsError extends HiveError {
   readonly code: string | null;
   /** Whether aws was stopped, at the limit or before, so that AWS may have done what it was asked. */
   readonly isUnanswered: boolean;
+  /** Whether a SIGINT ended aws, as a Ctrl-C does, which reaches aws too and can end it before hive has heard its own. */
+  readonly isInterrupted: boolean;
 
   /** `profile` is the one that aws was given, or null when hive named none. */
-  constructor(said: string, isUnanswered: boolean, profile: string | null) {
+  constructor(said: string, isUnanswered: boolean, profile: string | null, isInterrupted = false) {
     super(
       profile === null
         ? `hive can't reach AWS with this computer's sign-in: ${said}. Sign in, such as with aws sso login or aws configure, and run this again.`
@@ -32,6 +34,7 @@ export class AwsError extends HiveError {
     this.said = said;
     this.code = /An error occurred \(([^\s)]+)\)/.exec(said)?.[1] ?? null;
     this.isUnanswered = isUnanswered;
+    this.isInterrupted = isInterrupted;
   }
 }
 
@@ -90,12 +93,13 @@ export async function awsText(args: string[], limit = LIMIT, stop?: AbortSignal,
     const env = { ...process.env, ...(isAlone ? NO_KEY : {}), AWS_PAGER: "", ...(profile === null ? {} : { AWS_PROFILE: profile }) };
     return (await promisify(execFile)("aws", args, { env, timeout: limit, killSignal: "SIGKILL", maxBuffer: Infinity, ...(stop === undefined ? {} : { signal: stop }) })).stdout;
   } catch (error) {
-    const { code, killed } = error as { code?: unknown; killed?: boolean };
+    const { code, killed, signal } = error as { code?: unknown; killed?: boolean; signal?: unknown };
     if (code === "ABORT_ERR") throw new AwsError("aws was stopped before it answered", true, profile);
     if (code === "ENOENT") throw new NoAws();
     if (killed === true) throw new AwsError(`aws gave no answer in ${limit / 1000} seconds`, true, profile);
     const said = saidBy(error);
-    throw new AwsError(said.startsWith("Command failed: ") ? SILENT : said.replace(/\s+/g, " ").replace(/\.$/, ""), false, profile); // Node's own words for it, which have the arguments.
+    const isInterrupted = signal === "SIGINT" || code === 130; // A program that catches the SIGINT itself exits with 130, and Node then names no signal.
+    throw new AwsError(said.startsWith("Command failed: ") ? SILENT : said.replace(/\s+/g, " ").replace(/\.$/, ""), false, profile, isInterrupted); // Node's own words for it, which have the arguments.
   }
 }
 
