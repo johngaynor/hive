@@ -27,6 +27,7 @@ import { lockRun, saveRun } from "../src/card/run-file.ts";
 import { readTests } from "../src/runner/tests-report.ts";
 import { makeWorktree } from "../src/git/worktree.ts";
 import { TAKES_AREAS, clonedRepo, commands, newRun, setEnv, until as untilIn } from "./fake-claude.ts";
+import { heard } from "./heard.ts";
 
 export const CLI = path.join(import.meta.dirname, "../src/cli.ts");
 
@@ -136,14 +137,7 @@ export interface Started {
 /** A run of hive test, in a repo of its own unless it is given a checkout, and of all the tests unless it is given areas. */
 export function startTest(t: TestContext, checkout = repoWithFile(t).checkout, ...areas: string[]): Started {
   const running = spawn(process.execPath, [CLI, "test", ...areas], { cwd: checkout, stdio: ["ignore", "pipe", "pipe"] });
-  return { process: running, checkout, said: heard(running), doing: () => readTests(checkout)?.doing, ended: once(running, "close").then(([code]) => code as number | null) };
-}
-
-/** All that it prints, from now on. */
-function heard({ stdout, stderr }: ChildProcess): () => string {
-  let said = "";
-  for (const output of [stdout!, stderr!]) output.on("data", (chunk: Buffer) => (said += chunk));
-  return () => said;
+  return { process: running, checkout, said: heard("hive test", running).said, doing: () => readTests(checkout)?.doing, ended: once(running, "close").then(([code]) => code as number | null) };
 }
 
 /**
@@ -184,8 +178,8 @@ export async function startDispatcher(t: TestContext, just: string): Promise<Dis
 export async function dispatcherIn(home: string, port?: number, checkout?: string): Promise<Dispatching> {
   const env = { ...process.env, ...(port === undefined ? {} : { HIVE_DISPATCHER_PORT: String(port) }) };
   const running = spawn(process.execPath, [checkout === undefined ? CLI : "src/cli.ts", "dispatcher"], { cwd: checkout ?? home, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
-  const said = heard(running);
-  await untilIn("the dispatcher can take runs", () => said().includes("Ctrl-C") || running.exitCode !== null);
+  const { said, has } = heard("hive dispatcher", running);
+  await has("Ctrl-C", 10);
   const worker = () => Number(spawnSync("pgrep", ["-P", String(running.pid)], { encoding: "utf8" }).stdout.trim());
   return { process: running, home, said, worker };
 }
@@ -421,7 +415,7 @@ export async function startUnfit(t: TestContext, home: string, port: number, sai
 /** Runs hive worker on that computer, in a process group of its own, as in a terminal. `at` is the dispatcher's whole address, or only its port. */
 export function startWorker({ home, env, cli = CLI }: Computer, at: number | string, ...name: string[]): Working {
   const running = spawn(process.execPath, [cli, "worker", typeof at === "number" ? `127.0.0.1:${at}` : at, ...name], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
-  return { process: running, said: heard(running), ended: once(running, "close").then(([code]) => code as number | null) };
+  return { process: running, said: heard("hive worker", running).said, ended: once(running, "close").then(([code]) => code as number | null) };
 }
 
 /** A network between a worker and the dispatcher at `port`. While it is cut, what either sends doesn't arrive, and neither is told so. `change` has what the worker sends arrive as something else. */

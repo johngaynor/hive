@@ -8,10 +8,11 @@ import { expanded } from "../../src/factory/expand.ts";
 import { FactoryError, readFactory } from "../../src/factory/factory.ts";
 import { fetchImport, readImports, withBundles } from "../../src/factory/imports.ts";
 import type { Import } from "../../src/factory/imports.ts";
+import { skillsOf } from "../../src/factory/skills.ts";
 import { readOwnRoutine } from "../../src/routine/routine.ts";
 import { copyOfFactory, setEnv, swap, waitLess } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
-import { sharedDefault, sharedRepo, sharedRoutine, strict, tempFolder, withImports, withManifest, writeWorker } from "./imports-shared.ts";
+import { sharedDefault, sharedRepo, sharedRoutine, skillsWith, strict, tempFolder, withImports, withManifest, withSkills, writeWorker } from "./imports-shared.ts";
 
 const SHA = "131a6e04ef01c287967a0470a55a9cf48b05b907";
 const RIGHT = `source: acme/parts@${SHA}\n`;
@@ -34,7 +35,18 @@ const WRONG: [what: string, files: Record<string, string>, problems: string[]][]
   ["with a SHA in capitals", { "base.yaml": `source: acme/parts@${SHA.toUpperCase()}` }, [`imports/base.yaml: its source names "${SHA.toUpperCase()}", ${ONLY_A_COMMIT}`]],
   ["on another host", { "base.yaml": `source: gitlab.com:acme/group/parts@${SHA}` }, ["imports/base.yaml: its source is on gitlab.com, and hive can only fetch from github.com"]],
   ["with a codeForge", { "base.yaml": `source: { owner: acme, repo: parts, ref: ${SHA}, codeForge: github }` }, ["imports/base.yaml: its source names a codeForge, which hive can't read yet"]],
-  ...["runners", "routers", "skills"].map((kind): [string, Record<string, string>, string[]] => [`with ${kind}`, { "base.yaml": `${RIGHT}${kind}: { include: [one] }\n` }, [`imports/base.yaml: it selects ${kind}, which hive can't read yet`]]),
+  ...["runners", "routers"].map((kind): [string, Record<string, string>, string[]] => [`with ${kind}`, { "base.yaml": `${RIGHT}${kind}: { include: [one] }\n` }, [`imports/base.yaml: it selects ${kind}, which hive can't read yet`]]),
+  ...([["code/tidy", "a path"], ["/tidy", "a path"], ["code-*", "a glob"], ["**/tidy", "a glob"], ["t?dy", "a glob"], ["[a-z]idy", "a glob"]] as const).map(([entry, what]): [string, Record<string, string>, string[]] => [
+    `that names ${entry} among its skills`,
+    { "base.yaml": `${RIGHT}skills: { include: [tidy, "${entry}"] }\n` },
+    [`imports/base.yaml: its skills names ${entry}, ${what}, which hive can't read yet`],
+  ]),
+  [
+    "that also excludes a path and a glob from its skills",
+    { "base.yaml": `${RIGHT}skills: { include: [code/tidy, tidy, code/tidy], exclude: ["code-*", code/tidy] }\n` },
+    ["imports/base.yaml: its skills names code/tidy, a path, which hive can't read yet", "imports/base.yaml: its skills names code-*, a glob, which hive can't read yet"],
+  ],
+  ["with a skill whose name isn't text beside a path", { "base.yaml": `${RIGHT}skills: { include: [code/tidy, 7] }\n` }, ["imports/base.yaml skills.include.1: must be string"]],
   ["with .. in its owner", { "base.yaml": `source: a/../../../x/parts@${SHA}` }, ['imports/base.yaml: its source names "a/../../../x/parts", which can\'t be a repo of github.com']],
   ["with an owner in an owner", { "base.yaml": `source: { owner: acme/group, repo: parts, ref: ${SHA} }` }, ['imports/base.yaml: its source names "acme/group/parts", which can\'t be a repo of github.com']],
   ["with .. as its repo", { "base.yaml": `source: acme/..@${SHA}` }, ['imports/base.yaml: its source names "acme/..", which can\'t be a repo of github.com']],
@@ -84,14 +96,14 @@ for (const [what, make, start] of UNREADABLE) {
 test("each way to write a source gives its import, in the order of the aliases", (t) => {
   const folder = withImports(tempFolder(t), {
     "base-2.yaml": `source: { owner: acme, repo: parts, ref: ${SHA}, codeForge: null }\npath: shared/one\n`,
-    "base.yaml": `${RIGHT}blueprints: { include: [default] }\nworkers: { include: [foreman, reviewer, foreman], exclude: [reviewer] }\nsettings: { include: [strict, loose], exclude: [loose] }\nautomations: { include: [nightly, weekly], exclude: [weekly] }\nscorers: { include: [Tone of voice, Tests ran], exclude: [Tests ran] }\n`,
+    "base.yaml": `${RIGHT}blueprints: { include: [default] }\nworkers: { include: [foreman, reviewer, foreman], exclude: [reviewer] }\nsettings: { include: [strict, loose], exclude: [loose] }\nautomations: { include: [nightly, weekly], exclude: [weekly] }\nscorers: { include: [Tone of voice, Tests ran], exclude: [Tests ran] }\nskills: { include: [tidy, look, tidy], exclude: [look] }\n`,
     "with-host.yml": `source: "github.com : acme/parts.x@${SHA}"\n`,
     "notes.md": "Not an import.",
   });
-  const from = { host: "github.com", owner: "acme", repo: "parts", commit: SHA, blueprints: [], workers: [], settings: [], automations: [], scorers: [] };
+  const from = { host: "github.com", owner: "acme", repo: "parts", commit: SHA, blueprints: [], workers: [], settings: [], automations: [], scorers: [], skills: [] };
   assert.deepEqual(readImports(folder), {
     imports: [
-      { alias: "base", file: "imports/base.yaml", ...from, blueprints: ["default"], workers: ["foreman"], settings: ["strict"], automations: ["nightly"], scorers: ["Tone of voice"] },
+      { alias: "base", file: "imports/base.yaml", ...from, blueprints: ["default"], workers: ["foreman"], settings: ["strict"], automations: ["nightly"], scorers: ["Tone of voice"], skills: ["tidy"] },
       { alias: "base-2", file: "imports/base-2.yaml", ...from, path: "shared/one" },
       { alias: "with-host", file: "imports/with-host.yml", ...from, repo: "parts.x" },
     ],
@@ -112,6 +124,7 @@ const REFUSED: [what: string, read: (folder: string) => unknown, from: "factory"
   ["a routine with an import by a bundle that isn't fetched, read without a fetch,", readUnfetched, "routine", `${RIGHT}bundles: [default]\n`, "", [NOT_FETCHED]],
   ["a routine with a wrong import", readUnfetched, "routine", "source: acme/parts", "", [NO_COMMIT]],
   ...["automations", "scorers"].map((kind): (typeof REFUSED)[number] => [`a routine with an import that selects ${kind}`, readUnfetched, "routine", `${RIGHT}${kind}: { include: [one] }\n`, "", [`imports/base.yaml: it selects ${kind}, which hive can't read yet`]]),
+  ["a routine with an import that selects skills, one of them by a path,", readUnfetched, "routine", `${RIGHT}skills: { include: [tidy, code/look] }\n`, "", ["imports/base.yaml: it selects skills, and hive gives no agent a skill yet in a routine"]],
   ["a routine with such an import and a key that the spec doesn't have", readUnfetched, "routine", RIGHT, "more: true\n", ["factory.yaml: must NOT have additional properties: more", NOT_FETCHED]],
 ];
 
@@ -225,22 +238,25 @@ test("a routine that imports by a bundle reads as the one that lists its bluepri
   assert.deepEqual(readOwnRoutine(folder), listing);
 });
 
-const TWO_BUNDLES = "{ default: { blueprints: [default], workers: [foreman, reviewer] }, more: { workers: [reviewer, auditor] }, models: { settings: [strict, loose] } }";
+const TWO_BUNDLES = "{ default: { blueprints: [default], workers: [foreman, reviewer] }, more: { workers: [reviewer, auditor] }, models: { settings: [strict, loose] }, skilled: { workers: [auditor], skills: [tidy, look] } }";
 
-/** Each row is what an import file selects by from TWO_BUNDLES, and the blueprints, workers and settings that this comes to. */
-const COMBINED: [what: string, selects: string, comes: [blueprints: string[], workers: string[], settings: string[]]][] = [
-  ["a bundle alone", "bundles: [default]", [["default"], ["foreman", "reviewer"], []]],
-  ["a bundle and an include", "bundles: [default]\nworkers: { include: [auditor, foreman] }", [["default"], ["foreman", "reviewer", "auditor"], []]],
-  ["a bundle and an exclude", "bundles: [default]\nworkers: { include: [auditor, tester], exclude: [reviewer, tester] }", [["default"], ["foreman", "auditor"], []]],
-  ["two bundles that share a name", "bundles: [more, default]", [["default"], ["reviewer", "auditor", "foreman"], []]],
-  ["a bundle of settings", "bundles: [models]\nsettings: { include: [docs], exclude: [loose] }", [[], [], ["strict", "docs"]]],
+/** Each row is what an import file selects by from TWO_BUNDLES, and the blueprints, workers, settings and skills that this comes to. */
+const COMBINED: [what: string, selects: string, comes: [blueprints: string[], workers: string[], settings: string[], skills: string[]]][] = [
+  ["a bundle alone", "bundles: [default]", [["default"], ["foreman", "reviewer"], [], []]],
+  ["a bundle and an include", "bundles: [default]\nworkers: { include: [auditor, foreman] }", [["default"], ["foreman", "reviewer", "auditor"], [], []]],
+  ["a bundle and an exclude", "bundles: [default]\nworkers: { include: [auditor, tester], exclude: [reviewer, tester] }", [["default"], ["foreman", "auditor"], [], []]],
+  ["two bundles that share a name", "bundles: [more, default]", [["default"], ["reviewer", "auditor", "foreman"], [], []]],
+  ["a bundle of settings", "bundles: [models]\nsettings: { include: [docs], exclude: [loose] }", [[], [], ["strict", "docs"], []]],
+  ["a bundle with skills", "bundles: [skilled]", [[], ["auditor"], [], ["tidy", "look"]]],
+  ["a bundle with skills and an include", "bundles: [skilled]\nskills: { include: [ask, tidy] }", [[], ["auditor"], [], ["tidy", "look", "ask"]]],
+  ["a bundle with skills and an exclude", "bundles: [skilled]\nskills: { include: [ask, plan], exclude: [look, plan] }", [[], ["auditor"], [], ["tidy", "ask"]]],
 ];
 for (const [what, selects, comes] of COMBINED) {
   test(`an import that selects by ${what} selects all that these name, less what is excluded`, (t) => {
     const { sha } = sharedDefault(t, (factory) => withManifest(factory, TWO_BUNDLES));
     const { imports, problems } = withBundles(readImports(withImports(tempFolder(t), { "base.yaml": bundling(sha, selects) })));
     assert.deepEqual(problems, []);
-    assert.deepEqual(imports.map(({ blueprints, workers, settings }) => [blueprints, workers, settings]), [comes]);
+    assert.deepEqual(imports.map(({ blueprints, workers, settings, skills }) => [blueprints, workers, settings, skills]), [comes]);
   });
 }
 
@@ -260,8 +276,14 @@ const BUNDLES_WRONG: [what: string, shared: (factory: string) => void, problems:
   ["has a manifest that isn't YAML", manifestText("bundles: 'all"), (repo) => [`the manifest of ${repo}: ${MANIFEST}: Missing closing 'quote at line 1, column 14:`]],
   ["has a manifest that is a link", (factory) => symlinkSync("factory.yaml", path.join(factory, MANIFEST)), () => [`${MANIFEST} in factories/default is a link, and hive takes only files`]],
   ["has a manifest that is a folder", (factory) => { mkdirSync(path.join(factory, MANIFEST)); writeFileSync(path.join(factory, MANIFEST, "notes.md"), ""); }, (repo) => [`the manifest of ${repo}: ${MANIFEST}: it can't be read: EISDIR: illegal operation on a directory, read`]],
-  ...["runners", "automations", "scorers", "routers", "skills"].map((kind): [string, (factory: string) => void, () => string[]] => [`selects a bundle with ${kind}`, manifestOf(`{ default: { blueprints: [default], ${kind}: [one] } }`), () => [`its bundle default has ${kind}, which hive can't read yet`]]),
-  ["selects a bundle with two such kinds", manifestOf("{ default: { skills: [one], runners: [big] } }"), () => ["runners", "skills"].map((kind) => `its bundle default has ${kind}, which hive can't read yet`)],
+  ...["runners", "automations", "scorers", "routers"].map((kind): [string, (factory: string) => void, () => string[]] => [`selects a bundle with ${kind}`, manifestOf(`{ default: { blueprints: [default], ${kind}: [one] } }`), () => [`its bundle default has ${kind}, which hive can't read yet`]]),
+  ["selects a bundle with two such kinds", manifestOf("{ default: { routers: [one], runners: [big] } }"), () => ["runners", "routers"].map((kind) => `its bundle default has ${kind}, which hive can't read yet`)],
+  [
+    "selects a bundle with a skill by a path and one by a glob",
+    manifestOf('{ default: { blueprints: [default], skills: [code/tidy, tidy, "code-*"] }, other: { skills: [web/look] } }'),
+    () => ["code/tidy, a path", "code-*, a glob"].map((entry) => `its bundle default names the skill ${entry}, which hive can't read yet`),
+  ],
+  ["selects a bundle with a skill that isn't there", manifestOf("{ default: { blueprints: [default], workers: [foreman, reviewer], skills: [tidy] } }"), () => ["it selects the skill tidy, and factories/default has no folder of that name with a SKILL.md in its skills/"]],
   ["selects a bundle with a blueprint that isn't there", manifestOf("{ default: { blueprints: [default, strict], workers: [foreman, reviewer] } }"), () => ["it selects the blueprint strict, and factories/default gives only default"]],
   ["selects a bundle with a worker that isn't there", manifestOf("{ default: { blueprints: [default], workers: [foreman, reviewer, auditor] } }"), () => ["it selects the worker auditor, and factories/default has no workers/auditor/worker.md"]],
   ["selects a bundle with a settings block that isn't there", manifestOf("{ default: { blueprints: [default], workers: [foreman, reviewer], settings: [strict] } }"), (repo) => [`${repo} has no settings/strict.yaml`]],
@@ -280,6 +302,40 @@ for (const [what, shared, problems, selects] of BUNDLES_WRONG) {
       assert.deepEqual(error.problems, problems(`acme/parts at ${sha}`).map((problem) => `imports/base.yaml: ${problem}`));
       return true;
     });
+  });
+}
+
+/** Each row is why a factory can't have the skill tidy that its import selects, by what the import does so, what makes it so in the shared factory and in the factory itself, given the commit, and the problem. `has` is whether it has another tidy, with a license, once the import excludes that one. */
+const SETTLED: [why: string, by: "bundles" | "skills", shared: (factory: string) => void, own: (folder: string, sha: string) => void, problem: string, has: boolean][] = [
+  ["its import doesn't have", "skills", () => {}, () => {}, "imports/base.yaml: it selects the skill tidy, and factories/default has no folder of that name with a SKILL.md in its skills/", false],
+  ["it has one of itself", "skills", withSkills("skills/tidy"), skillsWith(["skills/code/tidy"], "license: MIT"), "skills/code/tidy: imports/base.yaml selects a skill of that name too", true],
+  [
+    "a bundle brings and it has one of itself", "bundles",
+    (factory) => { withSkills("skills/tidy")(factory); withManifest(factory, "{ all: { skills: [tidy] } }"); },
+    skillsWith(["skills/code/tidy"], "license: MIT"), "skills/code/tidy: imports/base.yaml selects a skill of that name too", true,
+  ],
+  [
+    "another import selects too", "skills",
+    (factory) => { const other = path.join(factory, "../other"); cpSync(factory, other, { recursive: true }); skillsWith(["skills/tidy"], "license: MIT")(other); withSkills("skills/tidy")(factory); },
+    (folder, sha) => { withImports(folder, { "other.yaml": bundling(sha, "skills: { include: [tidy] }", "factories/other") }); }, "imports/other.yaml: it selects the skill tidy, which imports/base.yaml selects too", true,
+  ],
+];
+for (const [why, by, shared, own, problem, has] of SETTLED) {
+  test(`a factory whose import selects a skill that ${why} is refused, and can be used once the import excludes it`, (t) => {
+    const { sha } = sharedDefault(t, shared);
+    const folder = strict(path.join(tempFolder(t), "strict"), sha);
+    own(folder, sha);
+    const selecting = (selects: string) => withImports(folder, { "base.yaml": bundling(sha, `blueprints: { include: [default] }\nworkers: { include: [foreman, reviewer] }\n${by === "bundles" ? "bundles: [all]\n" : ""}${selects}`) });
+    selecting(by === "bundles" ? "" : "skills: { include: [tidy] }");
+    assert.throws(() => expanded(folder), (error) => {
+      assert.ok(error instanceof FactoryError, String(error));
+      assert.deepEqual(error.problems, [problem]);
+      return true;
+    });
+    selecting("skills: { include: [tidy], exclude: [tidy] }");
+    const plain = expanded(folder);
+    assert.deepEqual(skillsOf(plain, "foreman"), { skills: has ? [{ name: "tidy", at: "skills/tidy" }] : [], problems: [] });
+    if (has) assert.match(readFileSync(path.join(plain, "skills/tidy/SKILL.md"), "utf8"), /^license: MIT$/m, "the other one");
   });
 }
 
@@ -314,7 +370,7 @@ function fakeGithub(t: TestContext) {
   return { ...shared, old, tip };
 }
 
-const importOf = (commit: string, folder?: string): Import => ({ alias: "base", file: "imports/base.yaml", host: "github.com", owner: "acme", repo: "parts", commit, blueprints: [], workers: [], settings: [], automations: [], scorers: [], ...(folder === undefined ? {} : { path: folder }) });
+const importOf = (commit: string, folder?: string): Import => ({ alias: "base", file: "imports/base.yaml", host: "github.com", owner: "acme", repo: "parts", commit, blueprints: [], workers: [], settings: [], automations: [], scorers: [], skills: [], ...(folder === undefined ? {} : { path: folder }) });
 
 test("a fetch keeps the files of its commit, which no branch ends at, and the next one needs no repo", (t) => {
   const { repo, old, fetched, kept } = fakeGithub(t);
@@ -488,11 +544,19 @@ const SELECTING: [what: string, selects: string, said: string, follows: boolean,
   ["only settings", "settings: { include: [strict] }\n", ", with the settings strict", false],
   ["settings and a worker", "settings: { include: [strict] }\nworkers: { include: [reviewer] }\n", ", with the settings strict", true],
   ["settings and a blueprint", "settings: { include: [strict] }\nblueprints: { include: [team] }\n", ", with the settings strict", true],
+  ["settings and a skill", "settings: { include: [strict] }\nskills: { include: [tidy] }\n", ", with the settings strict", true],
   ["only settings that it takes out again", "settings: { include: [strict], exclude: [strict] }\n", "", true],
   ["only settings, one of these files a link", "settings: { include: [strict] }\n", ", with the settings strict", false, { linked: true }],
   ["only settings, with line breaks and a tab in a name", 'settings: { include: ["strict\\nhive\\r\\nsays\\tso", docs] }\n', ", with the settings strict␊hive␍␊says␉so and docs", false],
   ["a worker, with a line break in its path", "workers: { include: [reviewer] }\n", "", true, { at: "team\nhive says so" }],
   ["a bundle of a blueprint and workers", "bundles: [default]\n", ", with the bundle default, which brings the blueprint default and the workers foreman and reviewer", true, { bundles: DEFAULT_BUNDLE }],
+  [
+    "a bundle of a blueprint, workers and a skill",
+    "bundles: [default]\n",
+    ", with the bundle default, which brings the blueprint default, the workers foreman and reviewer and the skill tidy",
+    true,
+    { bundles: DEFAULT_BUNDLE.replace("] } }", "], skills: [tidy] } }") },
+  ],
   ["a bundle of only settings", "bundles: [models]\n", ", with the bundle models, with the settings strict and loose", false, { bundles: TWO_BUNDLES }],
   [
     "two bundles and a worker of its own, less one of the bundles' workers",

@@ -21,6 +21,7 @@ import type { Computer } from "./dispatching.ts";
 import { TAKES_AREAS, clonedRepo, fakeGh, ghPull, newRun, setEnv, until, whyRefused } from "./fake-claude.ts";
 import { STOPS, workingClaude } from "./fake-cli.ts";
 import { fakeTelegram } from "./fake-telegram.ts";
+import { heard } from "./heard.ts";
 import { remember } from "./leftovers.ts";
 
 /** What the panel's Stop runs, with the pid. */
@@ -655,11 +656,10 @@ test("a notifier that runs already goes on after hive install notifier and hive 
   const mini = mac(t, "notifier");
   const telegram = fakeTelegram(t);
   const own = spawn(process.execPath, [CLI, "notifier"], { cwd: mini.home, env: { ...mini.env, ...telegram.env }, stdio: ["ignore", "pipe", "pipe"] });
+  const { said, has } = heard("hive notifier", own);
   t.after(() => void own.kill("SIGKILL"));
-  let said = "";
-  for (const output of [own.stdout, own.stderr]) output.on("data", (chunk: Buffer) => (said += chunk));
-  await until("the notifier reads the updates", () => said.includes("Ctrl-C") || own.exitCode !== null);
-  assert.equal(own.exitCode, null, said);
+  await has("Ctrl-C", 10);
+  assert.equal(own.exitCode, null, said());
 
   const installed = mini.hive("install", "notifier");
   assert.deepEqual([installed.status, installed.stderr], [0, ""]);
