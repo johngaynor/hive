@@ -93,11 +93,11 @@ export function keepEnds(levels: Levels, at: number, add = addLine): void {
   for (const { ends, from, to } of changes) if (ends > last) add({ time: new Date(ends).toISOString(), did: "level", from, to, why: "its time ended" });
 }
 
-/** When a time such as 30m or 2h is over that starts at `from`. It throws a HiveError when it is no such time, or ends after the last date that there is. */
-function endOf(time: string, from: number): number {
+/** When a time such as 30m or 2h is over that starts at `from`, and that was given to `command`, such as hive rent level, with --for. It throws a HiveError, which names the command, when it is no such time, or ends after the last date that there is. */
+export function endOf(time: string, from: number, command: string): number {
   const [, many, unit] = /^([1-9][0-9]*)([mh])$/.exec(time) ?? [];
   const ends = new Date(from + Number(many) * (unit === "h" ? 60 : 1) * MINUTE).getTime();
-  if (Number.isNaN(ends)) throw new HiveError(`hive rent level can't be set for ${time}. Give a whole number from 1 up with m or h, as in 30m or 2h.`);
+  if (Number.isNaN(ends)) throw new HiveError(`${command} can't be set for ${time}. Give a whole number from 1 up with m or h, as in 30m or 2h.`);
   return ends;
 }
 
@@ -121,7 +121,7 @@ export async function setLevel(word: string, time?: string): Promise<string> {
   let levels: Levels = { forAWhile: [], last: word };
   if (time === undefined) before = levelsBefore();
   else {
-    const ends = endOf(time, now);
+    const ends = endOf(time, now, "hive rent level");
     before = readLevels();
     levels = { forAWhile: [{ level: word, ends }, ...before.forAWhile.filter((one) => one.ends > ends)], last: before.last }; // The others never hold again.
   }
