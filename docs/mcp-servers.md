@@ -142,23 +142,27 @@ The tests show this with a stand-in for Claude Code. `node test/real-claude.ts` 
 
 ## What hive takes out of a session
 
-A server can hand its own secret back, in a tool's result or in an error, and the agent can repeat it. So hive takes the values of the secrets that a session's servers use out of all that Claude Code prints, before it shows, saves or passes on any of it. `<the secret DOCS_TOKEN>` takes the place of the value of `DOCS_TOKEN`, as `<the key>` does of the Anthropic API key in a session that is billed to one. This is a backstop, since hive never gives the agent a value itself.
+A server can hand its own secret back, in a tool's result or in an error, and the agent can repeat it. So hive takes the values that the secrets of a session's servers have as it starts out of what Claude Code prints, before it shows, saves or passes on any of it. `<the secret DOCS_TOKEN>` takes the place of the value of `DOCS_TOKEN`, as `<the key>` does of the Anthropic API key in a session that is billed to one. This is a backstop, since hive never gives the agent a value itself.
 
-- **So it is in nothing that hive makes of the session:** the step's hand-off, the card's `hive-run.json` and `hive-output.txt`, [the log](the-log.md#the-log), [the events file](the-events-file.md#the-events-file), what [the notifier](telegram-notifications.md#telegram-notifications) sends, and what hive writes to the card's issue, such as a question.
+- **So none of them is in what hive makes of the session,** but for those that are out of its reach, as listed below. That is the step's hand-off, the card's `hive-run.json` and `hive-output.txt`, [the log](the-log.md#the-log), [the events file](the-events-file.md#the-events-file), what [the notifier](telegram-notifications.md#telegram-notifications) sends, and what hive writes to the card's issue, such as a question.
 - **It goes by the approved entry of each server,** which has the names of its secrets. For a session with no server, hive reads no approval and no secret.
 - **hive reads each secret once, before the session starts,** and holds it only in memory. It asks both the variable `HIVE_SECRET_<name>` and the keychain, and takes out both values when they differ. The variable goes before the keychain, but not for a server in a session, which gets [only the one in the keychain](#how-a-server-gets-its-secrets). When two secrets have the same value, the name of the first goes in its place.
 - **A value of fewer than 8 characters stays in,** since taking it out would cut up ordinary text. `hive secret set` keeps such a value, and doesn't say so.
 - **A secret that is missing stops nothing here,** nor does a server that isn't approved as the session starts, since hive then knows of no value to take out.
 - **When hive can't read a secret, the session doesn't start,** such as while the keychain is locked, also when the variable is set: hive couldn't take out a value that it doesn't know. It says `the session can't start, since hive can't read the secret DOCS_TOKEN: <why>`. The same goes for an approval that can't be read or whose text was changed, with the problem that [the table above](#how-a-server-gets-its-secrets) has for it after `the session can't start, since`. On a computer with no macOS keychain, hive asks only the variable.
 
-Some places and forms of a value are out of its reach:
+Some places, some forms of a value and some values are out of its reach:
 
 - **Claude Code's own transcript of the session.** Claude Code writes that itself, with every tool result.
 - **What the agent writes itself,** into a file, a commit or a pull request, from a value that a tool returned.
 - **A part of a value, or one in another form,** such as in base64. hive finds a value only whole, as it is or as JSON has it in a text, such as with a `\` before each `"` or with `\u0026` for a `&`. In JSON that is a text in other JSON, it finds only a value that JSON writes as it is.
 - **A value that a server gets only later,** since you set the secret, or approved the server, after hive had read them. A server that starts or connects while the session runs can get it.
+- **A value from before, in a session that is carried on.** An agent that got a value at one step still has it at the next, and can say it again there. hive doesn't know it any more once you have given the secret another value or taken it out, once you have taken back the approval of its server, and once the factory no longer gives the worker that server. So when you change a secret, make the old value invalid where you got it.
 
-A value that is an ordinary word is taken out wherever that word stands in what the agent says, also where hive goes by it. So with `Critical` as a value, a finding of that grade no longer has it. What Claude Code says itself of the session, such as which servers are connected, hive still goes by as it is.
+A value that is an ordinary word is taken out wherever that word stands in what the agent writes itself. So with `Critical` as a value, a finding of that grade is logged without it. Two kinds of words stay as they are, since hive goes by them, though a value can be the same:
+
+- **What Claude Code says itself of the session,** such as which servers are connected.
+- **What hive gave the agent to choose from in its answer:** whether the step is done, and the name of the next step. With `security` as a value, a card still goes on to a step of that name.
 
 ## Why you approve each entry
 

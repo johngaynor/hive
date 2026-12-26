@@ -17,8 +17,8 @@ import { outputOf, readRun } from "../../src/card/run-file.ts";
 import { allow, entryOf, hashOf } from "../../src/factory/mcp-allowed.ts";
 import type { McpServer } from "../../src/factory/servers.ts";
 import { fileOf } from "../../src/git/git.ts";
-import { API_KEY, allIn, answered, clonedRepo, commands, event, fakeClaude, fakeKeychain, fromChat, linearIssue, setBilling, setEnv, standInForLinear, until } from "../fake-claude.ts";
-import { CLI, FACTORY, stops } from "../fake-cli.ts";
+import { API_KEY, allIn, answered, clonedRepo, commands, copyOfFactory, event, fakeClaude, fakeKeychain, fromChat, linearIssue, setBilling, setEnv, standInForLinear, swap, until } from "../fake-claude.ts";
+import { CLI, FACTORY, hive, stops } from "../fake-cli.ts";
 import { ME, holding } from "../fake-keychain.ts";
 import "../leftovers.ts";
 
@@ -234,6 +234,9 @@ const QUOTING = 'a "quoted" \\ value';
 const SIGNS = String.raw`a&b/<c>é😀-"\ `.trim();
 const SIGNS_IN_JSON = [String.raw`a\u0026b/\u003cc\u003eé😀-\"\\`, String.raw`a&b\/<c>\u00e9\ud83d\ude00-\"\\`, String.raw`a\u0026b\u002F\u003Cc\u003E\u00E9\uD83D\uDE00\u002D\u0022\u005C`];
 
+/** A value with each control character that JSON has a letter for. */
+const CONTROLS = "a\bb\fc\nd\re\tf";
+
 /** A value as long as a big file with a key in it, of which JSON writes much another way. */
 const LONG = '{"key":"/+\n"}'.repeat(2000);
 
@@ -253,6 +256,10 @@ const TAKEN_OUT: [what: string, secrets: Record<string, { variable?: string; ite
   ],
   ['a value with a " and a \\ in it, also in JSON that is itself text', { ONE: { variable: QUOTING } }, `${QUOTING} in ${JSON.stringify({ token: QUOTING })}`, '<the secret ONE> in {"token":"<the secret ONE>"}'],
   ["a value as other writers of JSON have it in a text", { ONE: { variable: SIGNS } }, [SIGNS, ...SIGNS_IN_JSON].join(" or "), "<the secret ONE> or <the secret ONE> or <the secret ONE> or <the secret ONE>"],
+  ["a value whose first character JSON can write with a \\", { ONE: { variable: "&x9-token-1" } }, String.raw`{"token":"\u0026x9-token-1"}`, '{"token":"<the secret ONE>"}'],
+  ["a value with control characters, in JSON that is itself text", { ONE: { variable: CONTROLS } }, JSON.stringify({ token: CONTROLS }), '{"token":"<the secret ONE>"}'],
+  ["a value as it is, whose \\ and the letter after it would be another character in JSON", { ONE: { variable: String.raw`corp\builder-7` } }, String.raw`It is corp\builder-7.`, "It is <the secret ONE>."],
+  ["a value right after itself", { ONE: { item: "token-12" } }, "token-12token-12", "<the secret ONE><the secret ONE>"],
   ["a long value, also in JSON that is itself text", { ONE: { variable: LONG } }, `${LONG} in ${JSON.stringify({ token: LONG })}`, '<the secret ONE> in {"token":"<the secret ONE>"}'],
   ["a value with signs that a pattern gives a meaning", { ONE: { item: "^a.b*c+(d)|[e]{2}?$" } }, "^a.b*c+(d)|[e]{2}?$, not axb*c+(d)", "<the secret ONE>, not axb*c+(d)"],
   ["the value of the variable and that of the keychain, which differ", { ONE: { variable: "of-the-shell", item: "of-the-keychain" } }, "of-the-shell and of-the-keychain", "<the secret ONE> and <the secret ONE>"],
@@ -310,6 +317,17 @@ for (const [what, value] of WORDS) {
     assert.deepEqual({ id, answer, lines }, { id: "session-1", answer: { status: "done", handoff: shown }, lines: [shown, "Bash echo <the secret ONE>"] });
   });
 }
+
+test("a session's answer keeps each word that hive gave it to choose from, also when that is a secret's value, and that value stays nowhere else in it", async (t) => {
+  setEnv(t, "HIVE_SECRET_ONE", "security");
+  const docs = approved(t, "docs", { url: DOCS.url, headers: { Authorization: "Bearer {{ONE}}" } });
+  const [toChoose, text] = [{ enum: ["security", "build"] }, { type: "string" }];
+  const shape = { type: "object", properties: { next: toChoose, handoff: text, findings: { type: "array", items: { type: "object", properties: { step: toChoose, class: text } } } } };
+  const given = { next: "security", handoff: "security", findings: [{ step: "security", class: "security" }] };
+  const claude = fakeClaude(t, [`${init(connected("docs"))}${JSON.stringify({ type: "result", session_id: "s1", total_cost_usd: 0.25, structured_output: given })}\n`]);
+  const { answer } = await runSession({ ...specOf(claude.folder, [docs]), answer: shape });
+  assert.deepEqual(answer, { next: "security", handoff: "<the secret ONE>", findings: [{ step: "security", class: "<the secret ONE>" }] });
+});
 
 /** Each row is how a session with the server docs fails, whose secret has the value `rate_limit`, with what Claude Code prints after or in its first event, and the message and the limit that the session then fails with. */
 const FAILS: [what: string, status: string, prints: object[], says: RegExp, limit: SessionError["limit"]][] = [
@@ -467,4 +485,26 @@ test("a card whose step has an MCP server leaves the value of its secret in no f
   // By its start alone, which is the same however the rest is written.
   const places = { "git's folder": allIn(path.join(checkout, ".git")), "~/.hive": allIn(path.join(process.env.HOME!, ".hive")), "what Linear was sent": asked().join("\n"), "what the first hive printed": failed };
   for (const [where, text] of Object.entries(places)) assert.ok(!text.includes("s3cret-"), `the value is in ${where}`);
+});
+
+test("a card goes on to the step that its agent picks, and asks when it says so, also when both words are values of its MCP server's secrets", (t) => {
+  setEnv(t, "HIVE_SECRET_ONE", "security");
+  setEnv(t, "HIVE_SECRET_TWO", "needs-human");
+  const factory = copyOfFactory(t);
+  const choice = "      to:\n        - { stage: security, when: It has a server. }\n        - { stage: build, when: It has none. }\n";
+  const security = "    security:\n      worker: foreman\n      x-hive: { may: change }\n      prompt: { file: stages/build.md }\n      outputs: What it found.\n      to: build\n";
+  swap(factory, "factory.yaml", "      to: build\n", `${choice}${security}`);
+  const claude = fakeClaude(t, [
+    `${init(connected("docs"))}${answered("main", { status: "done", handoff: "The plan.", next: "security" })}`,
+    `${init(connected("docs"))}${answered("main", { status: "needs-human", handoff: "Is security yours?" })}`,
+  ]);
+  const { checkout } = clonedRepo(t);
+  giveSteps(t, path.dirname(checkout), [approved(t, "docs", { url: DOCS.url, headers: { One: "{{ONE}}", Two: "{{TWO}}" } })]);
+  const { stderr } = hive(checkout, "run", factory, "A card");
+  const { handoffs } = readRun(`${checkout}-worktrees/a-card`)!;
+  assert.deepEqual(handoffs.map(({ step, next, needsHuman, text }) => [step, next, needsHuman, text]), [
+    ["plan", "security", false, "The plan."],
+    ["security", null, true, "Is <the secret ONE> yours?"],
+  ], stderr);
+  assert.equal(claude.calls().length, 2);
 });
