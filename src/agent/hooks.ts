@@ -11,7 +11,7 @@
 // It also tells a chat in Telegram whether git in a repo's main folder would take
 // its hooks from where a card's agent can write.
 
-import { existsSync, readdirSync, readlinkSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { settingOf } from "../git/git.ts";
 
@@ -36,12 +36,12 @@ export function hooksFor(folder: string, shared: string, env: NodeJS.ProcessEnv)
   return canWrite(hooks, folder, agents) ? "/dev/null" : hooks;
 }
 
-/** Whether git in the main folder `main`, whose git folder is `shared`, with the environment `env`, can take a hook from where `agents` can write, by its folder or by a link in that. The main folder itself isn't such a place, so a `.husky` there is none. */
+/** Whether git in the main folder `main`, whose git folder is `shared`, with the environment `env`, can take a hook from where `agents` can write, by its folder or by a link in that. The main folder itself isn't such a place, so a `.husky` there is none. Nor is a file in place of the folder, such as /dev/null, where git finds no hook. It throws when the folder can't be listed, since git may still find a hook in it by its name. */
 export function hasOpenHooks(main: string, shared: string, env: NodeJS.ProcessEnv, agents: Writable): boolean {
   return hooksOf(main, shared, env).some((place) => {
     if (canWrite(place, main, agents)) return true;
     const at = path.isAbsolute(place) ? place : `${main}/${place}`;
-    return existsSync(at) && readdirSync(at).some((name) => canWrite(`${place}/${name}`, main, agents));
+    return existsSync(at) && statSync(at).isDirectory() && readdirSync(at).some((name) => canWrite(`${place}/${name}`, main, agents));
   });
 }
 

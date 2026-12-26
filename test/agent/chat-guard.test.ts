@@ -3,7 +3,7 @@
 // Starts hive: none
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import path from "node:path";
 import { text as textOf } from "node:stream/consumers";
@@ -242,8 +242,8 @@ test("a chat's git fetch asks where git would take its hooks from a place that a
   const space = ownSpaceFolder(main);
   const worktree = makeWorktree(main, "A card").folder;
   const above = path.dirname(main);
-  const [inWorktree, outside] = [path.join(worktree, ".husky"), path.join(above, "hooks of the user")];
-  for (const folder of [inWorktree, outside]) mkdirSync(folder);
+  const [inWorktree, outside, unlisted] = [path.join(worktree, ".husky"), path.join(above, "hooks of the user"), path.join(above, "hooks unlisted")];
+  for (const folder of [inWorktree, outside, unlisted]) mkdirSync(folder);
   gitIn(main, "config", "core.hooksPath", inWorktree);
   /** Another repo of the space, with core.hooksPath set to `hooksPath`, if that isn't null, once `put` has made what it needs there. */
   const repo = (name: string, hooksPath: string | null, put: (folder: string) => void = () => {}) => {
@@ -271,7 +271,7 @@ test("a chat's git fetch asks where git would take its hooks from a place that a
     repo("a hook a link", null, link(path.join(inWorktree, "reference-transaction"), ".git/hooks/reference-transaction")),
     repo("a hook of husky's a link", ".husky", link("../.git/husky/reference-transaction", ".husky/reference-transaction")),
     repo("links in a circle", "round", link("round", "round")),
-    repo("a file in place of the folder", ".husky", (folder) => writeFileSync(path.join(folder, ".husky"), "")), // hive can't list it.
+    ...(process.getuid?.() === 0 ? [] : [repo("a folder that hive can't list", unlisted)]), // git still finds each hook in it by its name. Root can list every folder.
     repo("settings that git can't read", null, (folder) => writeFileSync(path.join(folder, ".git/config"), "[core\n")),
   ];
   const closed = [
@@ -283,10 +283,18 @@ test("a chat's git fetch asks where git would take its hooks from a place that a
     repo("the hooks of the git folder", ".git/hooks"),
     repo("outside", outside),
     repo("hooks a link outside", null, link(outside, ".git/hooks")),
+    repo("no folder but dev null", "/dev/null"),
+    repo("hooks a link to dev null", null, link("/dev/null", ".git/hooks")),
+    repo("a file in place of the folder", ".husky", (folder) => writeFileSync(path.join(folder, ".husky"), "")),
   ];
   const rows = (folders: string[], decides: Row[2]) => folders.flatMap((folder): Row[] => [["git fetch origin", folder, decides], [`cd "${folder}" && git fetch origin`, space, decides]]);
   const others = ["hive log", "gh pr view"].map((command): Row => [command, main, "allow"]);
-  assert.equal(await wrongAmong(t, [...rows(open, "defer"), ...rows(closed, "allow"), ...others], space, [...open, ...closed]), "");
+  chmodSync(unlisted, 0o300);
+  try {
+    assert.equal(await wrongAmong(t, [...rows(open, "defer"), ...rows(closed, "allow"), ...others], space, [...open, ...closed]), "");
+  } finally {
+    chmodSync(unlisted, 0o700); // So that the test's folder can be removed.
+  }
 });
 
 test("a command that only looks at cards and pull requests needs no tap, on its own, in a repo of the space or in the worktree of a card, and any other form of it does", async (t) => {
