@@ -27,16 +27,18 @@
 // click on it opens the menu of level-menu.js, which hands a pick over through seen.js.
 // This tile, which stays, looks for one and sets that level from now on, or Max for 10
 // minutes, through level.ts, as hive rent level does. Under the dropdown is Spike,
-// which rents up to 32 machines once through spike.ts, as hive rent spike does, and
-// leaves the level as it is. It is dimmed at a level at which that is of no use. Only
-// one of the two scripts runs at a time, and the tile then reads again at once. Why
-// one was refused shows in red under Spike, until the next set or spike or a later
-// read of the level, and that a spike worked shows there until a later read.
+// which rents machines once, up to as many as are rented at most at max, through
+// spike.ts, as hive rent spike does, and leaves the level as it is. It is dimmed at a
+// level at which that is of no use. Only one of the two scripts runs at a time, and the
+// tile then reads again at once. Why one was refused shows in red under Spike, until
+// the next set or spike or a later read of the level, and that a spike worked shows
+// there until a later read. A dash stands for how many machines are rented at most when
+// that can't be told.
 //
 // balance.ts reads that from the lines that the dispatcher keeps, a line a minute,
-// and from its file of the level, and balance-chart.js works out the charts. The tile
-// reads once a minute, and after each set and spike. Its frame is that of the other
-// tiles, from tile.js.
+// and from its files of the level and of the figures that are set, and balance-chart.js
+// works out the charts. The tile reads once a minute, and after each set and spike. Its
+// frame is that of the other tiles, from tile.js.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, window } from "herdr";
@@ -72,8 +74,11 @@ const WORDS_TOP = 4;
 const AT_REST = { busy: false, why: null };
 /** How a spike stands at first: spike.ts doesn't run, and there is neither a reason why the last one was refused nor one that has just `worked`. While it runs, the square of Spike is `faint` for half of each blink. */
 const NO_SPIKE = { busy: false, faint: false, why: null, worked: false };
-/** Why a spike is of no use at a level, by its name. Any other takes one. */
-const USELESS = { off: "Off gives each machine back at once. Set a level first.", max: "Max holds 32 machines already." };
+/** Why a spike is of no use at a level, by its name, from that level as balance.ts has it. Any other takes one. */
+const USELESS = {
+  off: () => "Off gives each machine back at once. Set a level first.",
+  max: ({ most }) => `Max holds ${most ?? "–"} ${most === 1 ? "machine" : "machines"} already.`,
+};
 
 /** The view that shows, by its name in VIEWS. */
 let chosen = "2h";
@@ -86,7 +91,7 @@ function choose(view, cx) {
 }
 
 /** Why a spike can't be asked for while that level holds, as balance.ts has it, or null when it can. */
-const whyNoSpike = (holds) => (holds ? USELESS[holds.level] ?? null : "The level can't be read.");
+const whyNoSpike = (holds) => (holds ? USELESS[holds.level]?.(holds) ?? null : "The level can't be read.");
 
 /** Has `script` do what it is for, level.ts with a level and a time or none, or spike.ts, and gives back why it couldn't, or null. runs-tile.js has cancel-run.ts cancel a run with it too, and autoscaler-tile.js has the like for level.ts. */
 export async function have(script, ...args) {
@@ -110,7 +115,7 @@ export async function take(script, ...args) {
 }
 
 export class BalanceTile {
-  /** What balance.ts last said: the chart of each view, or null for one with no line of its time, and the level. It is null as a whole when there is no line of the 8 hours, `{ problem }` when they can't be read, and undefined before the first read. */
+  /** What balance.ts last said: the chart of each view, or null for one with no line of its time, the level, and how many machines are rented at most at max. It is null as a whole when there is no line of the 8 hours, `{ problem }` when they can't be read, and undefined before the first read. */
   data = undefined;
   busy = false;
   /** How setting a level stands: whether level.ts runs, and why the last set failed, or null. */
@@ -209,11 +214,11 @@ export class BalanceTile {
 
 /** The moment at which the samples are drawn. */
 const SAMPLED = 1000 * MINUTE;
-/** That level and the chart of that view alone at SAMPLED, in the form in which `take` gives every view's, with a line for each bar for which `isKept`, counted back from now: machines that come and go, idle at times, with rented ones among them, and too few at others, and runs that wait in most. Some of the runs are shards, or with `isOld` the lines don't say so. */
+/** That level and the chart of that view alone at SAMPLED, in the form in which `take` gives every view's, with a line for each bar for which `isKept`, counted back from now: machines that come and go, idle at times, with rented ones among them, and too few at others, and runs that wait in most. Some of the runs are shards, or with `isOld` the lines don't say so. How many machines are rented at most at max can't be told where that can't be told of the level either. */
 function sampleOf(view, isKept, level, isOld = false) {
   const { period, count } = VIEWS[view];
   const lines = Array.from({ length: count }, (_, i) => i).filter(isKept).map((i) => ({ time: new Date(SAMPLED - i * period).toISOString(), own: 3, rented: i % 7, running: i % 5, waiting: i % 11, ...(isOld ? {} : { shards: Math.min(i % 3, i % 5) }) }));
-  return { [view]: balanceChart(lines, SAMPLED, view), level };
+  return { [view]: balanceChart(lines, SAMPLED, view), level, max: level?.most === null ? null : 32 };
 }
 /** One sample, of `data` in that view, with `set` as how setting a level stands and `spike` as how a spike does. */
 const sample = (t, name, view, data, set = AT_REST, spike = NO_SPIKE) => div().id(`balance-sample-${name}`).w(480).h(232).flex_none().child(tile(t, `balance-sample-${name}-tile`, view, data, { set, spike }, { open: () => {}, spike: () => {} }));
@@ -246,14 +251,14 @@ export function moreSamples(t) {
   return charts.map(([view, isKept, holds]) => sample(t, view, view, sampleOf(view, isKept, holds)));
 }
 
-/** Spike in each of its states, each as the level that holds, or null for none, and how a spike stands: at rest, while spike.ts runs, after it was refused and after it worked, and dimmed for each of the three reasons. They are apart from the other samples too, which have no room for them. */
+/** Spike in each of its states, each as the level that holds, or null for none, and how a spike stands: at rest, while spike.ts runs, after it was refused and after it worked, where how many machines are rented at most can't be told, and dimmed for each of the three reasons. They are apart from the other samples too, which have no room for them. */
 export function spikeSamples(t) {
   const [low, off, max] = [{ level: "low", most: 5, ends: null }, { level: "off", most: 0, ends: null }, { level: "max", most: 32, ends: SAMPLED + 10 * MINUTE }];
   return [
     [low, {}],
     [low, { busy: true, faint: true }],
     [low, { why: "No dispatcher is running, so nothing was rented. Start it, then spike again." }],
-    [low, { worked: true }],
+    [{ ...low, most: null }, { worked: true }],
     [off, {}],
     [max, {}],
     [null, {}],
@@ -271,7 +276,7 @@ function tile(t, id, view, data, stands, on) {
   if (data?.problem !== undefined) return box.child(words(`Couldn't read the last ${span}: ${data.problem}`, t.ansi1));
   if (!chart) return box.child(words(`No dispatcher ran in the last ${span}.`, t.muted));
   return box.child(top(figures(t, view, chart)))
-    .child(h_flex().id(`${id}-body`).flex_none().w_full().gap(SCALER_GAP).items_start().child(plot(t, id, chart)).child(scaler(t, `${id}-scaler`, data.level, stands, on)))
+    .child(h_flex().id(`${id}-body`).flex_none().w_full().gap(SCALER_GAP).items_start().child(plot(t, id, chart)).child(scaler(t, `${id}-scaler`, data, stands, on)))
     .child(key(t, `${id}-key`));
 }
 
@@ -328,8 +333,8 @@ function key(t, id) {
     h_flex().flex_none().gap(4).items_center().child(div().flex_none().size(7).bg(color)).child(words)));
 }
 
-/** The Scaler column: the dropdown with the level that holds, or a dash, over Spike, over what that level does, why the last set or spike failed, or that a spike worked. `holds` is that level as balance.ts has it, or null when it can't be read. While level.ts or spike.ts runs, the dropdown is dimmed, and neither it nor Spike takes a click. */
-function scaler(t, id, holds, { set, spike }, on) {
+/** The Scaler column: the dropdown with the level that holds, or a dash, over Spike, over what that level does, why the last set or spike failed, or that a spike worked. `holds` is that level as balance.ts has it, or null when it can't be read, and `max` how many machines are rented at most at max. While level.ts or spike.ts runs, the dropdown is dimmed, and neither it nor Spike takes a click. */
+function scaler(t, id, { level: holds, max }, { set, spike }, on) {
   const busy = set.busy || spike.busy;
   const why = set.why ?? spike.why;
   const useless = whyNoSpike(holds);
@@ -347,13 +352,13 @@ function scaler(t, id, holds, { set, spike }, on) {
     .child(div().text_size(11).text_color(t.muted).child("Scaler"))
     .child(dropdown)
     .child(rents)
-    .child(why === null ? caption.text_color(t.dim).child(spike.worked ? "Spiked to 32" : captionOf(holds)) : caption.w_full().truncate().text_color(t.ansi1).tooltip(why).child(why));
+    .child(why === null ? caption.text_color(t.dim).child(spike.worked ? `Spiked to ${max ?? "–"}` : captionOf(holds)) : caption.w_full().truncate().text_color(t.ansi1).tooltip(why).child(why));
 }
 
 /** What is under Spike, but for how a set or a spike ended. */
 function captionOf(holds) {
   if (holds === null) return "No level set";
-  return holds.ends === null ? `up to ${holds.most} rented` : `until ${timeOf(holds.ends)}`;
+  return holds.ends === null ? `up to ${holds.most ?? "–"} rented` : `until ${timeOf(holds.ends)}`;
 }
 
 /**

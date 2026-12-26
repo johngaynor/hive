@@ -12,7 +12,7 @@ import { dispatcherFile } from "../../src/runner/reach.ts";
 import { CLI, LIMIT, ownHome, test } from "../dispatching.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 
-const asked = (level: string, after = "1 minute") => `Asked the dispatcher to rent up to 32 machines. The level stays ${level}, which gives each back after ${after} with no run.\n`;
+const asked = (level: string, after = "1 minute", machines = "32 machines") => `Asked the dispatcher to rent up to ${machines}. The level stays ${level}, which gives each back after ${after} with no run.\n`;
 const OFF = "The level is off, which gives each machine back as soon as it has no run, so a spike would rent for nothing. Set another level with hive rent level, then spike again.\n";
 const NO_DISPATCHER = "No dispatcher is running, so nothing was rented. Start it, then spike again.\n";
 const NO_FIGURES = "~/.hive/dispatcher/rent-figures.json can't be used, since it has 61 as wait at low, which takes a whole number of minutes from 0 to 60. Put it right, or remove it for hive's own figures.\n";
@@ -34,7 +34,17 @@ const SAYS: [what: string, file: string | null, dispatcher: boolean | 500 | "old
   ["is refused at off", "off\n", true, [], false, OFF],
   ["is refused when no level was set", null, true, [], false, OFF],
   ["is refused at max", `max ${FAR}\nlow\n`, true, [], false, "The level is max, which holds 32 machines already.\n"],
-  ["is refused when the file has no level", "fast\n", true, [], false, "~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive, max and off. Set one with hive rent level <level>.\n"],
+  ...([
+    [10, "10 machines"],
+    [1, "1 machine"],
+  ] as const).flatMap(([most, machines]): typeof SAYS => {
+    const figures = `{"low":{"most":9},"max":{"most":${most}}}`;
+    return [
+      [`asks for up to ${machines} when that is set for max`, "low\n", true, [], true, asked("low", "1 minute", machines), undefined, undefined, figures],
+      [`is refused at max, which holds ${machines} when that is set`, `max ${FAR}\nlow\n`, true, [], false, `The level is max, which holds ${machines} already.\n`, undefined, undefined, figures],
+    ];
+  }),
+  ["is refused when the file has no level","fast\n", true, [], false, "~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive, max and off. Set one with hive rent level <level>.\n"],
   ["is refused when the level can't be read", "a folder", true, [], false, "The level at which the dispatcher rents can't be read from ~/.hive/dispatcher/rent-level: EISDIR: illegal operation on a directory, read\n"],
   ["is refused when the figures can't be read", "low\n", true, [], false, "The figures of the rent levels can't be read from ~/.hive/dispatcher/rent-figures.json: EISDIR: illegal operation on a directory, read\n", undefined, undefined, "a folder"],
   ...([

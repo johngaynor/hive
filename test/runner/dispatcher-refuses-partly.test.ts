@@ -91,7 +91,7 @@ test("a run that a worker can't start goes back, and not to that worker again, a
   await until("it takes runs again", () => said().includes("Mini.local: takes runs.\n"));
   await setTimeout(2000);
   assert.ok(b.said().endsWith(back), b.said());
-  assert.match(didFor(home, "a-card").slice(1).join("\n"), /^a-card: Started on mini\na-card: Back in the queue: The tests couldn't be run on mini: couldn't make a folder in [^\n]*$/);
+  assert.match(didFor(home, "a-card").slice(2).join("\n"), /^a-card: Queued as one run\na-card: Started on mini\na-card: Back in the queue: The tests couldn't be run on mini: couldn't make a folder in [^\n]*$/);
   await finish(a, home);
   await finish(b, home);
   assert.deepEqual(statuses(home), ["passed", "passed"]);

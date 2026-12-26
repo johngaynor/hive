@@ -22,8 +22,9 @@
 // its output say. One that has gone is told of until it is back, or until AWS
 // lists its machine no more when that was a rented one.
 //
-// It also notes what it did, for the Services tile of hive-v3 in Herdr: what
-// became of each run and of each worker. It decides nothing by that.
+// It also notes what it did, for the Services tile of hive-v3 in Herdr: how each
+// run was queued, what became of it and of each worker, how many machines it
+// rented by itself and which it gave back. It decides nothing by that.
 
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
@@ -59,8 +60,9 @@ import { pricedNames, pricesIn, pricesText } from "./prices.ts";
 import { costOf, openTimes } from "./rented.ts";
 import { rentedNameOf, rentedNamesOf } from "./instances.ts";
 import { openScalerLog } from "./scaler-log.ts";
+import type { GaveBack, Refused, Rented } from "./scaler-log.ts";
 import { ASKS, openScaler } from "./scaler.ts";
-import type { Facts, WorkerFact } from "./scaler.ts";
+import type { Facts, Noted, WorkerFact } from "./scaler.ts";
 
 const OWN_WORKER = path.join(import.meta.dirname, "own-worker.ts");
 
@@ -126,7 +128,7 @@ interface Told {
   looked?: (leaving: string[]) => void;
 }
 
-/** Notes one thing that the dispatcher did, for Herdr: the card, checkout or machine it is about, and what, of which only the first line counts. A worker may have written some of it. `tests` marks it as on a test run, for the Services tile's pill Tests. */
+/** Notes one thing that the dispatcher did, for Herdr: the card, checkout or machine it is about, or `Scaler`, and what, of which only the first line counts. A worker may have written some of it. `tests` marks it as on a test run, for the Services tile's pill Tests. */
 type Recorder = (name: string, text: string, tests?: true) => void;
 
 /** A run that waits or runs, or that has ended while its hive test hasn't read all of it. */
@@ -412,6 +414,18 @@ function nameOf(checkout: string): string {
   }
 }
 
+/** What hive test tells of how it split a run: the id that its runs share, how many shards the run wanted, and why it got fewer. The last is shown as it is, so it is short and in one line. */
+const IS_SPLIT = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
+const IS_WANTED = /^[1-9]\d{0,8}$/;
+const IS_WHY = /^\P{Cc}{1,200}$/u;
+
+/** How a run was queued, for those notes: as how many shards, or as one run, of how many `wanted`, and why it got fewer, when its hive test said so. */
+function queuedAs(shards: number, wanted: number, why: string | null): string {
+  if (wanted === 1) return "Queued as one run";
+  if (shards === wanted) return `Queued as ${shards} shards, as wanted`;
+  return `Queued as ${shards === 1 ? "one run" : `${shards} shards`} of ${wanted} wanted${why === null ? "" : `: ${why}`}`;
+}
+
 /** How a run ended, for those notes. `worker` is the one that had it, if any, and `last` the last line that its hive test is told. */
 function howEnded(how: End, worker?: string, last?: Line): string {
   if (how === "cancelled") {
@@ -431,6 +445,8 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   const missing = new Set<number>();
   const takes = new Map<string, Take>();
   const workers = new Map<string, Standing>();
+  /** The workers that this dispatcher has heard from, also those that have gone or are listed no more. One goes once it isn't connected and the scaler knows of no rented machine that it is on, since a later machine may have the same name. */
+  const heardFrom = new Set<string>();
   /** The requests for work that are held open, the oldest first. */
   let free: { worker: string; to: ServerResponse; done: () => void }[] = [];
   /** Why each name was refused last, so that it is said once and not each time that it tries again. */
@@ -524,6 +540,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     const standing = workers.get(worker)!;
     const wasThere = isThere(standing);
     Object.assign(standing, { heard: Date.now(), isHeard: true, isGone: false });
+    heardFrom.add(worker);
     if (!wasThere) lookPrices();
   };
   /** When this dispatcher started, in milliseconds since 1970. */
@@ -846,6 +863,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     const isSame = before !== undefined && !before.isGone && before.why === why;
     const ranAt = before === undefined || before.isGone ? null : before.ranAt;
     workers.set(name, { id, heard: now, isHeard: true, isGone: false, why, since: isSame ? before.since : now, ranAt, tools });
+    heardFrom.add(name);
     lookPrices();
     if (isSame) return;
     refusals.delete(name);
@@ -1016,7 +1034,20 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       const name = rentedNameOf(worker);
       return isGone && name !== null && !there.includes(name) ? [worker] : [];
     }));
-  const scaler = openScaler(rentFacts, says, dropGivenBack, scalerLog.keep, on.looked);
+  /** Keeps a line of the scaler, and notes for Herdr how many machines were rented or which one was given back, also when the line can't be kept. */
+  const keepScaled = (line: Rented | Refused | GaveBack, noted?: Noted) => {
+    scalerLog.keep(line);
+    if (noted === undefined) return;
+    const { did, machines } = line;
+    const { count, reason } = noted;
+    record("Scaler", did === "gave-back" ? `Gave back ${machines[0]}, ${count} still rented: ${reason}` : `Rented ${machines.length} ${machines.length === 1 ? "machine" : "machines"}, with ${count} already rented: ${reason}`);
+  };
+  const hasConnected = (machine: string) => [...heardFrom].some((worker) => isOf(machine, worker));
+  const scaler = openScaler(rentFacts, says, dropGivenBack, keepScaled, (leaving, rented) => {
+    const isConnected = (worker: string) => workers.has(worker) && isThere(workers.get(worker)!);
+    if (rented !== null) for (const worker of [...heardFrom]) if (!isConnected(worker) && !rented.some((name) => isOf(name, worker))) heardFrom.delete(worker);
+    on.looked?.(leaving);
+  });
   let rentsNoMore = Promise.resolve();
 
   return {
@@ -1024,10 +1055,16 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       const [agent, checkout, shard = "", pinned = ""] = [query.get("queue"), query.get("checkout"), query.get("shard") ?? undefined, query.get("pinned") ?? undefined];
       const without = areasIn(query.get("without"));
       if (agent === null || checkout === null || (shard !== "" && !IS_SHARD.test(shard)) || !without.every((area) => AREA.test(area)) || (pinned !== "" && pinned !== OWN && !isName(pinned))) return refuse(to, 400);
+      const [split, wanted, why] = [query.get("split"), query.get("wanted"), query.get("why")]; // A hive test of an older hive gives none of them.
+      const shards = shard === "" ? 1 : Number(shard.split("/")[1]);
+      if ((split !== null && !IS_SPLIT.test(split)) || (wanted !== null && (!IS_WANTED.test(wanted) || Number(wanted) < shards)) || (why !== null && !IS_WHY.test(why))) return refuse(to, 400);
       const files = Buffer.concat((await request.toArray()) as Buffer[]);
       if (to.destroyed || closed) return void to.destroy();
       const areas = areasIn(query.get("areas"));
-      const id = queue.add(agent, checkout, areas, shard, query.get("first") === "yes", pinned, without); // A hive test of an older hive marks none.
+      let queued: string | null = null;
+      if (split !== null && pinned !== "") queued = `Queued ${areas.join(" ")} for ${shownName(pinned)}, where hive.yaml pins it`;
+      else if (split !== null && wanted !== null && !queue.hasSplit(split)) queued = queuedAs(shards, Number(wanted), why); // Asked before the run is there itself.
+      const id = queue.add(agent, checkout, areas, shard, query.get("first") === "yes", pinned, without, split ?? ""); // A hive test of an older hive marks none.
       let kept: Kept;
       try {
         kept = keep(id, files);
@@ -1041,6 +1078,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       runs.set(id, run);
       to.writeHead(200, { "x-run": id, [AREAS]: "yes", [SHARDS]: "yes", [PINNED]: "yes", [WITHOUT]: "yes" });
       startFollowing(id, run, to, 0);
+      if (queued !== null) recordRun(run, queued); // Before settle, which may give the run to a worker and note that.
       settle();
       if (runs.has(id) && isWaiting(id)) tell(id, { waiting: true });
     },
@@ -1197,7 +1235,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       lookPrices(); // So that it has a price or a level that was just set.
       const waiting = queue.order().flatMap((id) => runs.get(id) ?? []);
       const pinnedTo = waiting.flatMap(({ pinned }) => (pinned === "" ? [] : [pinned]));
-      const state: State = { workers: [...workers].map(([name, standing]) => stateOf(name, standing)), waiting: waiting.map(({ checkout }) => checkout), ...(pinnedTo.length === 0 ? {} : { pinned: pinnedTo.length, pinnedTo }), rentedCost: times.cost(Date.now()), renting: scaler.state(), level: levelAt(levels, Date.now()) };
+      const state: State = { workers: [...workers].map(([name, standing]) => stateOf(name, standing)), waiting: waiting.map(({ checkout }) => checkout), ...(pinnedTo.length === 0 ? {} : { pinned: pinnedTo.length, pinnedTo }), rentedCost: times.cost(Date.now()), renting: scaler.state(hasConnected), level: levelAt(levels, Date.now()) };
       to.writeHead(200, { "content-type": "application/json", connection: "close" }).end(JSON.stringify(state));
     },
     purge: (to, query) => {

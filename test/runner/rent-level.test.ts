@@ -54,7 +54,7 @@ for (const [level, waiting, rents, idle, wait] of AT_LEVELS) {
     await look();
     await look();
     assert.deepEqual(cloud.launched(), drawn(rents));
-    assert.deepEqual((await standsHere())!.renting, { rented: rents, why: null });
+    assert.deepEqual((await standsHere())!.renting, { rented: rents, why: null, starting: rents });
 
     const machines: Working[] = [];
     for (const name of drawn(rents)) machines.push(await works(`ubuntu@${name}`));
@@ -352,6 +352,27 @@ const SAYS: [what: string, around: Around, given: string | string[] | null, ends
     ["moderate", 3, MODERATE.replace("5 minutes", "3 minutes")],
     ["aggressive", 3, AGGRESSIVE.replace("run that waits", "run that has waited 3 minutes").replace("\n", " A run that no busy machine could take doesn't wait.\n")],
   ] as const).map(([level, wait, says]): (typeof SAYS)[number] => [`says that a run waits ${count(wait, "minute")} at ${level} when that is set, whatever is set at another level`, { file: `${level}\n`, figures: JSON.stringify({ [level === "low" ? "moderate" : "low"]: { wait: 9 }, [level]: { wait } }), dispatcher: NONE_RENTED }, null, { status: 0, stdout: `${says}No machine is rented.\n`, stderr: "" }, `${level}\n`, 0]),
+  ...([
+    ["low", LOW.replace("5 at most", "10 at most")],
+    ["moderate", MODERATE.replace("8 at most", "10 at most")],
+    ["aggressive", AGGRESSIVE.replace("32 at most", "10 at most")],
+  ] as const).map(([level, says]): (typeof SAYS)[number] => [`says that 10 machines are rented at most at ${level} when that is set, whatever is set at another level`, { file: `${level}\n`, figures: JSON.stringify({ [level === "low" ? "moderate" : "low"]: { most: 9 }, max: { most: 20 }, [level]: { most: 10 } }), dispatcher: NONE_RENTED }, null, { status: 0, stdout: `${says}No machine is rented.\n`, stderr: "" }, `${level}\n`, 0]),
+  ...([
+    [10, "10 machines"],
+    [1, "1 machine"],
+  ] as const).map(([most, machines]): (typeof SAYS)[number] => [`says that ${machines} ${most === 1 ? "is" : "are"} rented at max when that is set`, { file: `max ${AT_1602}\nlow\n`, figures: `{"low":{"most":9},"max":{"most":${most}}}`, dispatcher: NONE_RENTED }, null, { status: 0, stdout: `${until1602(MAX.replace("32 machines", machines), "low")}No machine is rented.\n`, stderr: "" }, `max ${AT_1602}\nlow\n`, 0]),
+  ...([
+    ['{"low":{"most":9},"max":{"most":10}}', "Max holds 10 machines, at about $1.31 an hour, so it needs a time"],
+    ['{"max":{"most":1}}', "Max holds 1 machine, at about $0.13 an hour, so it needs a time"],
+    [BAD_FIGURES, "Max needs a time"],
+    ["a folder", "Max needs a time"],
+  ] as const).map(([figures, says]): (typeof SAYS)[number] => [`refuses max without a time while the file of the figures ${figures === "a folder" ? "can't be read" : `has ${figures.trim()}`}`, { file: "low\n", figures }, "max", { status: 1, stdout: "", stderr: `${says}, as in hive rent level max --for 2h.\n` }, "low\n", 0]),
+  ...([
+    ["low", { burst: 4 }, LOW.replace("10 minutes", "10 minutes, or at once when 4 or more runs wait")],
+    ["moderate", { burst: "never" }, MODERATE.replace(", or at once when 5 or more runs wait", "")],
+    ["aggressive", { burst: 4 }, AGGRESSIVE],
+    ["aggressive", { burst: 4, wait: 3 }, AGGRESSIVE.replace("run that waits and", "run that has waited 3 minutes, or at once when 4 or more runs wait, and").replace("\n", " A run that no busy machine could take doesn't wait.\n")],
+  ] as const).map(([level, figures, says]): (typeof SAYS)[number] => [`says from how many waiting runs on none has to wait at ${level}, where that counts, when ${JSON.stringify(figures)} is set`, { file: `${level}\n`, figures: JSON.stringify({ [level]: figures }), dispatcher: NONE_RENTED }, null, { status: 0, stdout: `${says}No machine is rented.\n`, stderr: "" }, `${level}\n`, 0]),
   ["says why what a level for a while does can't be told when the file of the figures has one that isn't allowed", { file: `low ${AT_1602}\noff\n`, figures: BAD_FIGURES, dispatcher: NONE_RENTED }, null, { status: 0, stdout: `The level is low until 22 Dec 16:02, and then off${NO_FIGURES}No machine is rented.\n`, stderr: "" }, `low ${AT_1602}\noff\n`, 0],
   ["says why what max does can't be told when the file of the figures can't be read", { file: `max ${AT_1602}\nlow\n`, figures: "a folder", dispatcher: NONE_RENTED }, null, { status: 0, stdout: `The level is max until 22 Dec 16:02, and then low${FIGURES_UNREAD}No machine is rented.\n`, stderr: "" }, `max ${AT_1602}\nlow\n`, 0],
   ["sets low while what it does can't be told, and says why", { figures: BAD_FIGURES }, "low", { status: 0, stdout: `The level is low${NO_FIGURES}${NO_DISPATCHER}`, stderr: "" }, "low\n", 0],

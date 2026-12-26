@@ -78,6 +78,8 @@ export interface Cloud {
   hides: () => void;
   /** Has each list of the machines but the next one wait until what this gives back is called. */
   holdsLists: () => () => void;
+  /** How many lists of the machines have got to that wait. What `fails` says from then on doesn't reach them any more. */
+  heldLists: () => number;
   /** How many calls there were in all, or that did `what`. */
   calls: (what?: string) => number;
   /** The profile that the environment of each call names, in order, empty when it names none. */
@@ -89,6 +91,8 @@ export interface Cloud {
   /** The names of the machines that hive launched and terminated, in order. A launch that gives no answer is one of them. */
   launched: () => string[];
   terminated: () => string[];
+  /** How many calls that terminate machines hive has an answer to, as each whose process has gone. The process is a child of the test's own, so it goes only once the test's process has seen it end. */
+  answeredTerminations: () => number;
 }
 
 /** What the aws of cloudAws does, in Node. Each machine is a file, so that two calls at once don't undo each other. */
@@ -106,7 +110,9 @@ for (const file of ["fails", "fails-" + what]) {
 if (what === "describe-instances") {
   if (!args.includes("Name=tag:hive-rent,Values=yes") || !args.includes("Name=instance-state-name,Values=pending,running")) throw new Error("it lists more than what hive rented");
   const nth = readFileSync(of("calls"), "utf8").split("\\n").filter((call) => call === what).length;
-  while (existsSync(of("holds")) && nth > Number(readFileSync(of("holds"), "utf8"))) await new Promise((resolve) => setTimeout(resolve, 20));
+  const isHeld = () => existsSync(of("holds")) && nth > Number(readFileSync(of("holds"), "utf8"));
+  if (isHeld()) appendFileSync(of("held"), nth + "\\n");
+  while (isHeld()) await new Promise((resolve) => setTimeout(resolve, 20));
   const all = existsSync(of("hides")) ? [] : readdirSync(of("machines")).flatMap((id) => {
     try {
       return [JSON.parse(readFileSync(of("machines/" + id), "utf8"))];
@@ -135,6 +141,7 @@ if (what === "describe-instances") {
     console.log(existsSync(of("garbles-" + name)) ? "Hello" : '{"Instances":[{}]}');
   }
 } else if (what === "terminate-instances") {
+  appendFileSync(of("terminating"), process.pid + "\\n");
   for (const id of args.slice(1, args.indexOf("--output"))) {
     rmSync(of("machines/" + id));
     appendFileSync(of("terminated"), id.slice(2) + "\\n");
@@ -178,13 +185,24 @@ export function cloudAws(t: TestContext, now: number): Cloud {
       writeFileSync(of("holds"), String(calls("describe-instances") + 1));
       return () => writeFileSync(of("holds"), "Infinity"); // An aws may be reading it just then.
     },
+    heldLists: () => linesOf("held").length,
     calls,
     profiles: () => linesOf("profiles"),
     answeredLaunches: () => linesOf("calls").filter((call, i, all) => call === "run-instances" && (all[i + 1] ?? call) !== call).length,
     tries: () => linesOf("tries"),
     launched: () => linesOf("launched"),
     terminated: () => linesOf("terminated"),
+    answeredTerminations: () => linesOf("terminating").filter((pid) => !isThere(Number(pid))).length,
   };
+}
+
+/** Whether there is a process with that ID, also one that has ended and that its parent hasn't seen end yet. */
+function isThere(pid: number): boolean {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
 }
 
 /** The access key that the aws of accountAws makes. */

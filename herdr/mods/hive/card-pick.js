@@ -39,8 +39,8 @@ function pickOf({ folder, repo: name = null }, { space, repo, repos }) {
   return { folder, space, repo: repo ?? repos?.find((one) => one.name === name)?.folder ?? null, name };
 }
 
-/** Whether the read `at`, which hasn't the picked card, had its repo's cards and could open its worktree if that were there. In the same Herdr space, the cards can be those of another repo, or none, when hive can't use the space. */
-function hasReadOf({ repo, repos, unread, closed }, { folder, repo: its, name }) {
+/** Whether the read `at`, which hasn't a card, had its repo's cards and could open its worktree if that were there. The card is given as `picked` has it. In the same Herdr space, the cards can be those of another repo, or none, when hive can't use the space. */
+export function hasReadOf({ repo, repos, unread, closed }, { folder, repo: its, name }) {
   if (closed?.includes(folder)) return false;
   if (repo) return repo === its;
   // By its main folder when the card had no name for it, since the space had one repo then.

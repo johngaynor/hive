@@ -1,6 +1,6 @@
 // A spike: machines that the user has the dispatcher rent once, up to as many as
-// max holds, whatever the level. The level stays, and gives each back by its own
-// rules.
+// max holds, which the user can set, whatever the level. The level stays, and gives
+// each back by its own rules.
 //
 // hive rent spike leaves the moment at which it was asked for in
 // ~/.hive/dispatcher/rent-spike, as in `2026-12-22T14:21:02.000Z`. The dispatcher's
@@ -10,16 +10,14 @@
 import { rmSync } from "node:fs";
 import { HiveError } from "../error.ts";
 import { hiveFolder, read, save } from "../files.ts";
-import { LEVELS, readFigures } from "./figures.ts";
+import { readFigures } from "./figures.ts";
 import { afterIdle, idleNow } from "./idle.ts";
 import { levelNow } from "./level.ts";
 import { dispatcherFile } from "./reach.ts";
+import { count } from "./runs.ts";
 import { standsHere } from "./stands.ts";
 
 const MINUTE = 60_000;
-
-/** How many machines are rented in all after a spike. */
-export const SPIKE = LEVELS.max.most;
 
 /** How long after it was asked for a spike may still be taken, in milliseconds. docs/rented-machines.md names it too. */
 const LASTS = 2 * MINUTE;
@@ -33,7 +31,7 @@ export async function askForSpike(): Promise<string> {
   const level = levelNow();
   if (level === "off") throw new HiveError("The level is off, which gives each machine back as soon as it has no run, so a spike would rent for nothing. Set another level with hive rent level, then spike again.");
   const { holds, most } = figures[level];
-  if (holds) throw new HiveError(`The level is ${level}, which holds ${most} machines already.`);
+  if (holds) throw new HiveError(`The level is ${level}, which holds ${count(most, "machine")} already.`);
   const file = dispatcherFile("rent-spike");
   try {
     hiveFolder("dispatcher");
@@ -42,7 +40,7 @@ export async function askForSpike(): Promise<string> {
     throw new HiveError(`The spike can't be saved to ${file}: ${(error as Error).message}`);
   }
   const { idle, why } = idleNow();
-  return `Asked the dispatcher to rent up to ${SPIKE} machines. The level stays ${level}, which gives each back ${afterIdle(idle)}.${why === null ? "" : `\n${why}`}`;
+  return `Asked the dispatcher to rent up to ${count(figures.max.most, "machine")}. The level stays ${level}, which gives each back ${afterIdle(idle)}.${why === null ? "" : `\n${why}`}`;
 }
 
 /** When the spike was asked for that no look has taken yet, in milliseconds since 1970, or null when there is none. It throws a HiveError when the file can't be read or has no time. */
