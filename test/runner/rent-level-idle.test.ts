@@ -10,9 +10,9 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import type { TestContext } from "node:test";
 import { setFigure, setLevel } from "../../src/runner/level.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
-import { test } from "../dispatching.ts";
+import { test, until } from "../dispatching.ts";
 import { MINUTE } from "./dispatcher-shared.ts";
-import { LOOK, sceneOf } from "./rent-level-shared.ts";
+import { LOOK, allEnded, busyMini, drawn, isFree, sceneOf } from "./rent-level-shared.ts";
 import type { Scene } from "./rent-level-shared.ts";
 
 /** Writes that to rent-idle, or puts a folder in its place for null, and gives back its path. */
@@ -77,6 +77,31 @@ const SCENES: [what: string, level: string, play: (scene: Scene, t: TestContext)
       assert.deepEqual(await look(), ["rent-1"]);
       const why = text === null ? `The idle time can't be read from ${file}: EISDIR` : `${file} has no idle time that hive knows. Set one with hive rent idle <time>, as in hive rent idle 1m.\n`;
       assert.equal(scene.here.said().split(why).length - 1, 1);
+    },
+  ]),
+  ...([
+    ["low alone", {}, 1],
+    ["all three levels", { moderate: { idle: 5 }, aggressive: { idle: 5 } }, 0],
+  ] as const).map(([where, others, times]): (typeof SCENES)[number] => [
+    `a dispatcher that starts with a rent-idle that can't be understood, beside an idle time of 5 minutes at ${where}, goes by what is set at low, and ${times === 0 ? "says nothing of that file" : "says why once"}`,
+    "low",
+    async (scene) => {
+      const { cloud, look, works, handsIn } = scene;
+      const file = setIdleFile("soon\n");
+      writeFileSync(dispatcherFile("rent-figures.json"), JSON.stringify({ low: { wait: 3, idle: 5 }, ...others }));
+      await scene.again();
+      await busyMini(scene);
+      const run = await handsIn("a");
+      await look(3 * MINUTE - LOOK);
+      assert.deepEqual(cloud.launched(), []);
+      await look();
+      assert.deepEqual(cloud.launched(), drawn(1));
+      (await works("ubuntu@rent-10001")).passAll();
+      await allEnded([run]);
+      await until("it has no run", isFree("ubuntu@rent-10001"));
+      assert.deepEqual(await look(5 * MINUTE - LOOK), []);
+      assert.deepEqual(await look(), ["rent-10001"]);
+      assert.equal(scene.here.said().split(file).length - 1, times);
     },
   ]),
   [

@@ -30,6 +30,7 @@ const IDLE_VALUES = "hive rent set low idle takes a whole number of minutes from
 const BURSTS = "hive rent set low burst takes a whole number from 2 to 32 or never, as in 4.\n";
 const SET = '{"moderate":{"wait":7}}\n';
 const BOTH = '{"moderate":{"wait":7},"low":{"wait":4}}\n';
+const EACH_IDLE = '{"low":{"idle":2},"moderate":{"idle":3},"aggressive":{"idle":4}}\n';
 /** What the list has when nothing is set. */
 const LISTED = "low          wait    10m\nlow          idle    1m\nlow          burst   never\nmoderate     wait    5m\nmoderate     idle    1m\nmoderate     burst   5\naggressive   wait    0m\naggressive   idle    1m\naggressive   burst   never\n";
 const RESET_LEVELS = "hive rent reset takes the levels low, moderate and aggressive, as in hive rent reset low wait.\n";
@@ -48,7 +49,7 @@ const unusable = (what: string, given: string[]): Row[] => [
   [`${what} is refused while the file isn't JSON`, "{", true, given, 1, `${FILE} can't be used, since it isn't JSON. Put it right, or remove it for hive's own figures.\n`, "{"],
   [`${what} is refused while the file has a figure that isn't allowed`, '{"low":{"wait":61}}', true, given, 1, `${FILE} can't be used, since it has 61 as wait at low, which takes a whole number of minutes from 0 to 60. Put it right, or remove it for hive's own figures.\n`, '{"low":{"wait":61}}'],
   [`${what} is refused while the file can't be read`, "a folder", true, given, 1, `The figures of the rent levels can't be read from ${FILE}: EISDIR: illegal operation on a directory, read\n`, "a folder"],
-  [`${what} is refused while rent-idle can't be understood`, SET, true, given, 1, NO_IDLE, SET, ["61\n", "61\n"]],
+  ...([["", SET], [", also with an idle time set at each level", EACH_IDLE]] as const).map(([also, has]): Row => [`${what} is refused while rent-idle can't be understood${also}`, has, true, given, 1, NO_IDLE, has, ["61\n", "61\n"]]),
   [`${what} is refused while rent-idle can't be read`, null, true, given, 1, IDLE_UNREAD, null, ["a folder", "a folder"]],
 ];
 
@@ -90,7 +91,7 @@ const SAYS: Row[] = [
   ["low wait 3m leaves a level its own idle time as it takes that of rent-idle over", '{"aggressive":{"idle":2}}', true, ["low", "wait", "3m"], 0, idling(low("has waited 3 minutes"), "5 minutes"), '{"aggressive":{"idle":2},"low":{"idle":5,"wait":3},"moderate":{"idle":5}}\n', ["5\n", null]],
   ["low burst 4 takes the time of rent-idle over too", null, true, ["low", "burst", "4"], 0, idling(low("has waited 10 minutes, or at once when 4 or more runs wait"), "5 minutes"), '{"low":{"idle":5,"burst":4},"moderate":{"idle":5},"aggressive":{"idle":5}}\n', ["5\n", null]],
   ["low idle 3m leaves moderate and aggressive the time of rent-idle", null, true, ["low", "idle", "3m"], 0, idling(low("has waited 10 minutes"), "3 minutes"), '{"low":{"idle":3},"moderate":{"idle":5},"aggressive":{"idle":5}}\n', ["5\n", null]],
-  ...unusable("low wait 3m", ["low", "wait", "3m"]).slice(-2),
+  ...unusable("low wait 3m", ["low", "wait", "3m"]).slice(-3),
   ...["fast", "constructor", "max", "off", ""].map((level): Row => [`refuses the level ${JSON.stringify(level)}`, SET, true, [level, "wait", "3m"], 1, LEVELS, SET]),
   ...["most", "constructor", ""].map((figure): Row => [`refuses the figure ${JSON.stringify(figure)}`, SET, true, ["low", figure, "3m"], 1, FIGURES, SET]),
   ["refuses the level max for burst too", SET, true, ["max", "burst", "4"], 1, LEVELS, SET],
