@@ -758,9 +758,10 @@ test("the panel says that hive was killed during a step, also when the step had 
   log("build", "killed");
   log("build/tests", "failed"); // The tests are a process of their own, which can end after hive.
   assert.deepEqual(only(checkout), [["Stuck", "hive was killed during build"]]);
-  const { resume, answer, said } = cardsOf([checkout]).cards[0]!;
-  assert.ok(resume !== null && answer !== null);
-  assert.equal(said!.text, "What build said.\nMore.");
+  const card = cardsOf([checkout]).cards[0]!;
+  assert.ok(card.resume !== null && card.answer !== null);
+  assert.equal(card.said!.text, "What build said.\nMore.");
+  assert.deepEqual(takeOf(card), TAKES);
 });
 
 const NOTE = "its worktree is on no branch, and needs to go back to card/a-card";

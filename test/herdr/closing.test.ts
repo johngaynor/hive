@@ -68,6 +68,7 @@ const CLOSES: [what: string, tabs: object[], idle: number[], gone: string[], car
   ["a tab of Take over in a folder that is gone, where something runs", [take("t1")], [], [GONE], [], {}, []],
   ["a tab of Take over in the card's folder, where a shell is idle, while the card is stuck", [take("t1")], [100], [], [card({ folder: GONE, status: "Stuck", asks: null })], {}, []],
   ["a tab of Take over in the repo's main folder, once the card's own is gone", [take("t1", { folders: [MAIN] })], [100], [GONE], [], {}, ["t1"]],
+  ["a tab of Take over in the repo's main folder, while the card is in the folder that its worktree was moved to", [take("t1", { folders: [MAIN] })], [100], [GONE], [card({ folder: "/code/moved/export" })], {}, []],
 ];
 for (const [what, tabs, idle, gone, cards, answers, closes, mains = [MAIN]] of CLOSES) {
   test(`${closes.length > 0 ? "closes" : "keeps"} ${what}`, () => {
