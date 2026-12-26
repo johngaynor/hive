@@ -19,7 +19,7 @@ import { lineNow } from "../herdr/mods/hive/tests.ts";
 import type { Use } from "../src/runner/compute.ts";
 import { dispatch } from "../src/runner/dispatcher.ts";
 import type { Did, Entry } from "../src/card/log.ts";
-import { hiveFolder, save } from "../src/files.ts";
+import { hiveFolder, writeOwn } from "../src/files.ts";
 import { ask } from "../src/runner/reach.ts";
 import { standsHere } from "../src/runner/stands.ts";
 import { git } from "../src/git/git.ts";
@@ -75,11 +75,11 @@ export const uses = () => {
   return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Use) : [];
 };
 
-/** Writes hive's history of the runs that it has counted, in the home folder that the test has by then: one that passed as one and took that many seconds, or one for each of them, the newest first. Each was of `areas`, or of all the tests with none, left out `without`, when it is given any, and had that many tests. The repo is named as clonedRepo names its folder. */
-export function countedBefore(seconds: number | number[], areas: string[] = [], without: string[] = [], tests = 500): void {
+/** Writes hive's history of the runs that it has counted, in the home folder that the test has by then: one that passed as one and took that many seconds, or one for each of them, the newest first. Each was of `areas`, or of all the tests with none, left out `without`, when it is given any, and had that many tests. With `adds`, they go after the runs that the history has already, and otherwise in place of those. The repo is named as clonedRepo names its folder. */
+export function countedBefore(seconds: number | number[], areas: string[] = [], without: string[] = [], tests = 500, { adds = false } = {}): void {
   const orNone = (names: string[]) => (names.length > 0 ? names : undefined);
   const lines = [seconds].flat().map((took, i) => JSON.stringify({ time: `2026-12-${20 - i}T10:00:00.000Z`, repo: "repo", seconds: took, cpu: 900, passed: true, tests, areas: orNone(areas), without: orNone(without) }));
-  save(path.join(hiveFolder(), "compute.jsonl"), `${lines.reverse().join("\n")}\n`); // The oldest first, as hive adds them.
+  writeOwn(path.join(hiveFolder(), "compute.jsonl"), `${lines.reverse().join("\n")}\n`, adds ? "a" : "w"); // The oldest first, as hive adds them.
 }
 
 /** Whether the dispatcher says that its two machines are idle. */
