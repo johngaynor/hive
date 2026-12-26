@@ -46,7 +46,7 @@ function othersHeard(factory: Factory, { handoffs }: Pick<Run, "handoffs">, { se
   return heardIn(factory, handoffs, session).some((name) => name !== step.name);
 }
 
-/** Those of `lines` that aren't of a run that crashed before it had a session, as when claude isn't on the PATH. Its two lines come one after the other. */
+/** Those of `lines` that aren't of a run that crashed with no session in the log, as when claude isn't on the PATH. Its two lines come one after the other. */
 function withoutEmpty(lines: Entry[]): Entry[] {
   const isEmpty = (line?: Entry) => line?.event === "crashed" && line.session === undefined;
   return lines.filter((line, i) => !isEmpty(line) && !(line.event === "started" && isEmpty(lines[i + 1])));
@@ -55,7 +55,7 @@ function withoutEmpty(lines: Entry[]): Entry[] {
 /** A session for the human to open. */
 export interface ToTake {
   session: string;
-  /** Whether the step crashed in it with the web or an MCP server, by the log, since no hand-off may say so. */
+  /** Whether the step crashed in it with the web or an MCP server, by the log. The run may have no hand-off or take-over of this session that says so. */
   crashedHearing: boolean;
 }
 
@@ -66,12 +66,14 @@ export interface ToTake {
  * whether a hive runs the card. `lines` are those of the log on the steps of
  * `run`, as stepsIn gives them.
  *
- * It is the newest that the step has had since the last hand-off, by a take-over
- * or a crash, or else the one that it carries on by itself. A step that starts a
- * new one each time, such as a review, can also go on in that of its own last
- * hand-off, unless it was stopped or killed since: then it had another one, and
- * hive doesn't know which. A run that crashed before it had a session changes
- * none of this.
+ * It is that of the step's last run, when that crashed, or that of the human's
+ * last take-over since the last hand-off, whichever is the newer. With neither,
+ * it is the one that the step carries on by itself. A step that starts a new one
+ * each time, such as a review, has that of its own last hand-off then, when no
+ * step has handed off since, and no other had the web or an MCP server in it.
+ * But once the step was stopped or killed after that hand-off, or after a crash,
+ * neither of those two counts: it can have had another one, and hive doesn't know
+ * which. A run that crashed with no session in the log is as if it hadn't been.
  */
 export function sessionToTake(factory: Factory, run: Run, lines: Entry[]): ToTake | null {
   const { next, gate, slices } = position(factory, run);

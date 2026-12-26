@@ -93,7 +93,7 @@ export interface Taken {
   from: string;
   /** When it ended, in UTC. Not there while it is open, nor when hive take couldn't save it, as when it was killed with no chance to, or something else had changed the run. */
   to?: string;
-  /** How many hand-offs there were then. Until there are more, the step carries on this session, and is told that they had it. */
+  /** How many hand-offs there were then. Until there are more, the step is told that they had it, and carries on the session of the last such take-over. */
   after: number;
   /** Whether that session has had the web or an MCP server, as `heard` of a hand-off says it: the step's name when it has, and otherwise null. A run of the step that is to have either in it puts the name here as it starts, when no hand-off is of the session. Not there in one that an older hive saved, whose step counts by the factory as it is now. */
   heard?: string | null;

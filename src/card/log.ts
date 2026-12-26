@@ -5,10 +5,10 @@
 // a card's worktree or a routine's checkout goes. A second file beside it has
 // what the repo's watches did, for the Services tile of hive-v3 in Herdr, which
 // shows only the newest of that. A third, among the dispatcher's own files, has the
-// same of this computer's dispatcher, for that tile too. hive goes by the log only to say
-// why a card has stopped, and for the session of a step that crashed, which hive take
-// opens. It leaves a card whose hive was killed to the human. It decides nothing by
-// the other two files.
+// same of this computer's dispatcher, for that tile too. hive goes by the log to say
+// why a card has stopped, and by how its step's last run ended to tell which session
+// of the step hive take opens, if any. It leaves a card whose hive was killed to the
+// human. It decides nothing by the other two files.
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -47,7 +47,7 @@ export interface Entry {
   session?: string | undefined;
   /** The grade and class of each finding that a step with `x-findings` gave as it ended, and who found it first when it said so, in their order. With none, it gave none, or the step can't give them, or the line is from before hive kept them. */
   findings?: Finding[] | undefined;
-  /** Whether a step that crashed had the web or an MCP server in its session, which has no hand-off that could say so. hive take goes by it when it opens that session. With none, the step had neither, or the line is from before hive kept it. */
+  /** Whether a step that crashed had the web or an MCP server. A run that crashed hands off nothing that could say so. hive take goes by it when it opens the session of that run. With none, the step had neither, or the line is from before hive kept it. */
   heard?: true | undefined;
   /** Why it crashed. */
   why?: string;

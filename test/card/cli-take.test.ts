@@ -37,12 +37,30 @@ const AT_REVIEW = [...AT_BUILD, done("build", "review")];
 /** What `step` handed off as failed, in the session called `session`. */
 const failed = (step: string, session?: string): Handoff => ({ ...done(step, "", session), next: null });
 
-/** Logs of `step` of the card in `folder` what `event` says, as of this many minutes ago, in `session`, if any. */
-const logs = (folder: string, step: string, event: Entry["event"], minutes: number, session?: string) =>
-  appendLine(logOf(folder), { time: minutesAgo(minutes).toISOString(), card: "a-card", run: newRun("A card", folder).started, step, event, session });
+/** The hand-offs of a card whose review failed, in the session called critic. */
+const FAILED_AT_REVIEW = [...AT_REVIEW, failed("review", "critic")];
 
-/** Logs that `step` of that card began this many minutes ago, and crashed before it had a session, as when claude isn't on the PATH. */
-const crashesAtOnce = (folder: string, step: string, minutes: number) => (["started", "crashed"] as const).forEach((event) => logs(folder, step, event, minutes));
+/** Logs of `step` of the card in `folder` what `event` says, as of this many minutes ago, in `session`, if any. With `of`, the line is of that card or run of the same repo. */
+const logs = (folder: string, step: string, event: Entry["event"], minutes: number, session?: string, of: Pick<Entry, "card" | "run"> = {}) =>
+  appendLine(logOf(folder), { time: minutesAgo(minutes).toISOString(), card: "a-card", run: newRun("A card", folder).started, step, event, session, ...of });
+
+/** Logs a whole run of `step` of that card, as hive does: that it began, this many minutes ago, and a minute later that it ended with `event`, in `session`, if any. A step that crashed with none did so before it had one, as when claude isn't on the PATH. */
+function ran(folder: string, step: string, event: Entry["event"], minutes: number, session?: string): void {
+  logs(folder, step, "started", minutes);
+  logs(folder, step, event, minutes - 1, session);
+}
+
+/** That the human had `step` of that card in `session`, from 30 to 20 minutes ago, once there were `after` hand-offs, which it logs as hive does. */
+function had(folder: string, step: string, session: string, after: number): Taken {
+  logs(folder, `${step}/taken`, "started", 30);
+  logs(folder, `${step}/taken`, "ended", 20, session);
+  return { ...takenOver(30, 20), step, session, after };
+}
+
+/** Logs, as the newest lines, that review crashed on another card of the repo and on an earlier one of the same name, since the cards of a repo share the log. */
+function othersCrash(folder: string): void {
+  for (const whose of [{ card: "another-card" }, { run: "2025-01-01T00:00:00.000Z" }]) logs(folder, "review", "crashed", 1, "another", whose);
+}
 
 /** What the agent of a step is told, and what takes its place in a session that the human has taken over. */
 const NO_ONE = "No one is at the keyboard while you work, so nothing can be asked or approved until the step ends.";
@@ -131,28 +149,41 @@ const TAKEN: [what: string, set: (t: TestContext, repo: ReturnType<typeof cloned
   ],
   [
     "review, which crashed in a session of its own",
-    (_, { checkout }) => {
-      logs(checkout, "review", "started", 20);
-      logs(checkout, "review", "crashed", 10, "critic");
-      return { handoffs: AT_REVIEW };
-    },
+    (_, { checkout }) => (ran(checkout, "review", "crashed", 20, "critic"), { handoffs: AT_REVIEW }),
     [/^--resume=critic$/, /^--permission-mode=manual$/],
     { billedTo: null },
   ],
-  ["plan, whose first run crashed", (_, { checkout }) => (logs(checkout, "plan", "crashed", 10, "first"), { handoffs: [] }), [/^--resume=first$/], { billedTo: null }],
-  ["review, which handed off as failed", (_, { checkout }) => (logs(checkout, "review", "failed", 10, "critic"), { handoffs: [...AT_REVIEW, failed("review", "critic")] }), [/^--resume=critic$/], { billedTo: null }],
+  ["plan, whose first run crashed", (_, { checkout }) => (ran(checkout, "plan", "crashed", 10, "first"), { handoffs: [] }), [/^--resume=first$/], { billedTo: null }],
+  ["review, which handed off as failed", (_, { checkout }) => (ran(checkout, "review", "failed", 10, "critic"), { handoffs: FAILED_AT_REVIEW }), [/^--resume=critic$/], { billedTo: null }],
+  [
+    "review, which handed off as failed, and then crashed in a new one",
+    (_, { checkout }) => {
+      ran(checkout, "review", "failed", 20, "critic");
+      ran(checkout, "review", "crashed", 10, "newer");
+      return { handoffs: FAILED_AT_REVIEW };
+    },
+    [/^--resume=newer$/],
+    { billedTo: null },
+  ],
   [
     "review, which crashed in a new one since the human had it",
-    (_, { checkout }) => (logs(checkout, "review", "crashed", 10, "newer"), { handoffs: AT_REVIEW, taken: [{ ...takenOver(30, 20), step: "review", session: "critic", after: 2 }] }),
+    (_, { checkout }) => {
+      ran(checkout, "review", "crashed", 40, "critic");
+      const taken = [had(checkout, "review", "critic", 2)];
+      ran(checkout, "review", "crashed", 10, "newer");
+      return { handoffs: AT_REVIEW, taken };
+    },
     [/^--resume=newer$/],
     { billedTo: null },
   ],
   [
     "review, which crashed in a new one since the human had it, and then crashed before it had any",
     (_, { checkout }) => {
-      logs(checkout, "review", "crashed", 10, "newer");
-      crashesAtOnce(checkout, "review", 5);
-      return { handoffs: AT_REVIEW, taken: [{ ...takenOver(30, 20), step: "review", session: "critic", after: 2 }] };
+      ran(checkout, "review", "crashed", 40, "critic");
+      const taken = [had(checkout, "review", "critic", 2)];
+      ran(checkout, "review", "crashed", 10, "newer");
+      ran(checkout, "review", "crashed", 5);
+      return { handoffs: AT_REVIEW, taken };
     },
     [/^--resume=newer$/],
     { billedTo: null },
@@ -160,8 +191,8 @@ const TAKEN: [what: string, set: (t: TestContext, repo: ReturnType<typeof cloned
   [
     "plan, whose first run crashed, and whose next two crashed before they had any",
     (_, { checkout }) => {
-      logs(checkout, "plan", "crashed", 30, "first");
-      for (const minutes of [20, 10]) crashesAtOnce(checkout, "plan", minutes);
+      ran(checkout, "plan", "crashed", 30, "first");
+      for (const minutes of [20, 10]) ran(checkout, "plan", "crashed", minutes);
       return { handoffs: [] };
     },
     [/^--resume=first$/],
@@ -169,14 +200,40 @@ const TAKEN: [what: string, set: (t: TestContext, repo: ReturnType<typeof cloned
   ],
   [
     "review, which handed off as failed, and then crashed before it had a new one",
-    (_, { checkout }) => (crashesAtOnce(checkout, "review", 10), { handoffs: [...AT_REVIEW, failed("review", "critic")] }),
+    (_, { checkout }) => {
+      ran(checkout, "review", "failed", 20, "critic");
+      ran(checkout, "review", "crashed", 10);
+      return { handoffs: FAILED_AT_REVIEW };
+    },
     [/^--resume=critic$/],
     { billedTo: null },
   ],
   [
-    "review, which the human had in another one since it crashed",
-    (_, { checkout }) => (logs(checkout, "review", "crashed", 40, "critic"), { handoffs: AT_REVIEW, taken: [{ ...takenOver(30, 20), step: "review", session: "newer", after: 2 }] }),
+    "review, which handed off as failed in one and crashed in the next, and which the human had in another one since",
+    (_, { checkout }) => {
+      ran(checkout, "review", "failed", 60, "critic");
+      ran(checkout, "review", "crashed", 40, "second");
+      return { handoffs: FAILED_AT_REVIEW, taken: [had(checkout, "review", "newer", 3)] };
+    },
     [/^--resume=newer$/],
+    { billedTo: null },
+  ],
+  [
+    "build, which crashed in another one than it carries on by itself, before the tests ran in its worktree",
+    (_, { checkout }) => {
+      ran(checkout, "build", "crashed", 20, "newer");
+      ran(checkout, "build/tests", "passed", 10);
+      return { handoffs: AT_BUILD };
+    },
+    [/^--resume=newer$/],
+    { billedTo: null },
+  ],
+  ["build, which the human had in another one than it carries on by itself", (_, { checkout }) => ({ handoffs: AT_BUILD, taken: [had(checkout, "build", "newer", 1)] }), [/^--resume=newer$/], { billedTo: null }],
+  [
+    // As when the factory got a gate after plan only since build crashed.
+    "plan, which the human sent the card back to once build had crashed",
+    (_, { checkout }) => (ran(checkout, "build", "crashed", 20, "newer"), { handoffs: [{ ...done("plan", "build"), answers: ["Sort by date."] }] }),
+    [/^--resume=main$/],
     { billedTo: null },
   ],
 ];
@@ -189,6 +246,7 @@ for (const [what, set, args, env, heardBy = []] of TAKEN) {
     const { folder } = makeWorktree(checkout, "A card");
     for (const name of [...SETS, "GIT_CONFIG_PARAMETERS"]) setEnv(t, name, undefined);
     saveRun({ ...newRun("A card", folder), ...set(t, repo) });
+    othersCrash(folder);
     git(checkout, "config", "core.hooksPath", ".husky"); // So that hive has git take its hooks from elsewhere.
     const noted = path.join(claude.folder, "noted");
     commands(t, { claude: `{ echo "\${PATH%%:*}"; for name in ${SETS.join(" ")}; do echo "$name=$(printenv "$name")"; done; } >> "${noted}"\nexec "${claude.folder}/claude" "$@"` });
@@ -438,12 +496,34 @@ const REFUSED: [what: string, refused: Refused][] = [
   ["is at review, through a factory that has come to have a skill since", { set: (t, folder) => saveRun({ ...readRun(folder)!, factory: withSkill(copyOfFactory(t)), handoffs: AT_REVIEW }), says: fresh("review") }],
   ["is at plan, right after research, which had the web", { run: { handoffs: [done("research", "plan")] }, says: fresh("plan") }],
   ["is at plan, which failed in the session in which research had the web, as an older hive left it", { run: { handoffs: [done("research", "plan"), failed("plan")] }, says: fresh("plan") }],
-  ["is at its first step, which crashed before it had a session", { run: { handoffs: [] }, set: (_, folder) => logs(folder, "plan", "crashed", 10), says: fresh("plan") }],
-  ["is at review, which failed, and began again since with no word of how that ended", { run: { handoffs: [...AT_REVIEW, failed("review", "critic")] }, set: (_, folder) => logs(folder, "review", "started", 10), says: fresh("review") }],
-  ["is at review, which failed, and was killed as it ran again", { run: { handoffs: [...AT_REVIEW, failed("review", "critic")] }, set: (_, folder) => logs(folder, "review", "killed", 10), says: fresh("review") }],
+  ["is at its first step, which crashed before it had a session", { run: { handoffs: [] }, set: (_, folder) => ran(folder, "plan", "crashed", 10), says: fresh("plan") }],
+  [
+    "is at review, which failed, and began again since with no word of how that ended",
+    { run: { handoffs: FAILED_AT_REVIEW }, set: (_, folder) => (ran(folder, "review", "failed", 20, "critic"), logs(folder, "review", "started", 10)), says: fresh("review") },
+  ],
+  [
+    "is at review, which failed, crashed in a new session, and was killed as it ran again",
+    {
+      run: { handoffs: FAILED_AT_REVIEW },
+      set: (_, folder) => {
+        ran(folder, "review", "failed", 30, "critic");
+        ran(folder, "review", "crashed", 20, "second");
+        ran(folder, "review", "killed", 10);
+      },
+      says: fresh("review"),
+    },
+  ],
   [
     "is at review, which failed, was stopped as it ran again, and then crashed before it had a session",
-    { run: { handoffs: [...AT_REVIEW, failed("review", "critic")] }, set: (_, folder) => (logs(folder, "review", "started", 20), crashesAtOnce(folder, "review", 10)), says: fresh("review") },
+    {
+      run: { handoffs: FAILED_AT_REVIEW },
+      set: (_, folder) => {
+        ran(folder, "review", "failed", 30, "critic");
+        logs(folder, "review", "started", 20);
+        ran(folder, "review", "crashed", 10);
+      },
+      says: fresh("review"),
+    },
   ],
   [
     "is stuck where hive's log can't be read",
@@ -485,6 +565,7 @@ for (const [what, { run = {}, set, says, asked = [] }] of REFUSED) {
     holdOf(folder).put("Linear");
     carriedIn(folder).tell({ pid: 1, told: 1 });
     set?.(t, folder, gh);
+    othersCrash(folder);
     const before = stands(folder);
 
     const { status, stdout, stderr } = hive(folder, "take");

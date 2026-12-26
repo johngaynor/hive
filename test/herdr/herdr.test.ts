@@ -739,6 +739,9 @@ test("the panel says why a step's session gave no answer, until the step has run
   assert.deepEqual(said(), { step: "plan", text: "Out of usage.\nMore.", session: null });
   assert.deepEqual(takeOf(cardsOf([checkout]).cards[0]!), startsNew("plan"), "it crashed before it had a session");
   await assert.rejects(logStep(run, "plan", () => Promise.reject(new SessionError("Cut off.\nMore.", { id: "s1", cost: 0 }))));
+  // Neither line that comes after says how the card's own step ended.
+  await logTests(run.folder, run, "plan", async () => ({ code: 0, stopped: false, seconds: 1 }));
+  await logStep({ ...run, started: "2025-01-01T00:00:00.000Z" }, "plan", async () => handoff("plan", "build"));
   assert.deepEqual(said(), { step: "plan", text: "Cut off.\nMore.", session: "s1" });
   assert.deepEqual(takeOf(cardsOf([checkout]).cards[0]!), TAKES, "a session that only the log has can be taken over");
   await logStep(run, "plan", async () => handoff("plan", "build"));
