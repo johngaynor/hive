@@ -1,8 +1,9 @@
 // The hive of one chat with Claude in Telegram, which the notifier starts for a
 // message or a tap there and doesn't wait for. It has Claude answer each message
 // that waits, one after the other, shows the reply as it is written, and sends
-// each reply to the chat's thread itself. When Claude asks for a command, it sends
-// that with two buttons. Then it ends, so that nothing runs while nobody writes,
+// each reply to the chat's thread itself. When Claude asks for a command, or for a
+// change to a file, it sends that with two buttons. What is said of a command here
+// goes for a change too. Then it ends, so that nothing runs while nobody writes,
 // also while a tap is awaited, however long that takes. Only this hive decides
 // what becomes of such a command, but for the /end of the chat, which the notifier
 // sees to.
@@ -52,7 +53,7 @@ const UNSEEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]|(?! )\p{Z}/gu;
 
 /** What the chat is told of where it is, after what a chat in Herdr is told. */
 const ON_A_PHONE = [
-  "This chat is in Telegram, and the user reads it on a phone, so keep your replies short. Your Markdown is shown there, with its headings, lists, tables and code blocks, but no images and no HTML. You can read files and run commands that only read. You have no tool that changes a file, so propose a card for a change to a repo.",
+  "This chat is in Telegram, and the user reads it on a phone, so keep your replies short. Your Markdown is shown there, with its headings, lists, tables and code blocks, but no images and no HTML. You can read files and run commands that only read. A change to a repo goes through a card, so propose one. Only once the user has said yes to a change in the checkout, by the rules above, make it with Edit or Write, in the repo's main folder and by its full path there. The user then gets the whole change with the buttons Approve and Deny, and it is made only once they have tapped Approve. That tap comes after their typed yes, and doesn't replace it. Make one change at a time. When the user taps Deny, don't make it in another form, and ask what they want instead.",
   "A command that needs more, such as `hive run`, `hive answer` or a call to Linear, has to leave the sandbox: run it with Bash and `dangerouslyDisableSandbox` set to true. The user then gets the whole command with the buttons Approve and Deny, and it runs only once they have tapped Approve.",
   "Right before each such command, say in a line or two what it does and why, such as which card it starts and what that asks for. That tap is the yes that the rules above ask for, so don't ask for a typed one too. Run one such command at a time, and write it plainly. When the user taps Deny, don't run it in another form, and ask what they want instead.",
   "A few commands that only look at cards and pull requests have to leave the sandbox too, so set `dangerouslyDisableSandbox` for them as well, but they run with no tap and need no word before them: `hive log`, `hive log --repo <name>`, `hive watching`, `hive factories`, `hive factories --json`, `git fetch origin`, `gh pr view` and `gh pr checks`. The last two can have the number of a pull request or a branch, and flags such as `--comments` for `gh pr view`, and `--json` and `--jq` for both. Run each as the whole command, on its own or as `cd \"<main folder>\" && <command>`, with the main folder of a repo of the space. In the worktree of a card, run it only as `cd \"<worktree>\" && hive log > /dev/null && <command>`, with one of `gh pr view` and `gh pr checks` as above, `git branch --show-current`, `git rev-parse --path-format=absolute --git-path hive-run.json`, the same with `hive-pull.json`, and `git rev-parse --path-format=absolute --git-common-dir`. `git worktree list` in a repo's main folder gives its worktrees. Write each folder out in full, just as this prompt or git gives it. In any other form, such as with a pipe, a redirection, a variable or another command beside it, the user is asked.",
@@ -69,11 +70,11 @@ const STOPPED = "Stopped.";
 /** What the thread is told once Claude Code has cleared the chat's session away. */
 const GONE = "Claude Code no longer has this chat. Start another with /new <message>.";
 
-/** What the thread is told when what was kept of the command that waits can't be read, and so not which message has its buttons. */
-const ASKED_LOST = "What hive kept of the last command that Claude asked for can't be read, so that command isn't run and its buttons do nothing. Ask Claude for it again.";
+/** What the thread is told when what was kept of the command or the change that waits can't be read, and so neither which of the two it is nor which message has its buttons. */
+const ASKED_LOST = "hive can't read what it kept of what Claude last asked for, so that isn't done and its buttons do nothing. Ask Claude for it again.";
 
 /** What the thread is told when a tap can't be read. */
-const TAP_LOST = "Your tap can't be read, so nothing was run. Tap Approve or Deny again.";
+const TAP_LOST = "Your tap can't be read, so nothing was done. Tap Approve or Deny again.";
 
 /** The chat that this hive answers. */
 interface Talk {
@@ -156,7 +157,7 @@ async function answerAll(talk: Talk): Promise<void> {
       continue;
     }
     if (asked === UNREAD) {
-      await give(talk, [asIs(ASKED_LOST)], "So the thread isn't told that a command can't be read.");
+      await give(talk, [asIs(ASKED_LOST)], "So the thread isn't told that what Claude asked for can't be read.");
       dropAsked(id);
       continue;
     }
@@ -249,7 +250,7 @@ async function takeTap(talk: Talk, asked: Asked, answer: "approved" | "denied"):
     forgetStop(id); // One of the same number is of what came before the command, and none can come until the turn goes on.
     saveTurn(id, { update, ended: false });
     dropAsked(id);
-    await sendAnswer(talk, live, await askClaude(talk, ready, live, update, null, { call: asked.call, approved: answer === "approved" }));
+    await sendAnswer(talk, live, await askClaude(talk, ready, live, update, null, { call: asked.call, approved: answer === "approved", seen: asked.seen }));
     saveTurn(id, { update, ended: true });
   });
 }
@@ -436,18 +437,19 @@ function partsOf(text: string, longest: number): string[] {
  * for a part of a line break, since a shell doesn't: a `\` before it no longer has
  * the next line go on from this one. The command is kept before that part is sent,
  * so that a fast tap finds it, and again with the id of the message. When the
- * service refuses a part, no button comes.
+ * service refuses a part, no button comes. All of this goes for a change too.
  */
 async function sendAnswer(talk: Talk, live: Live, { parts, asks }: Answer): Promise<void> {
   const { id, chat, thread, service } = talk;
   live.isOver = true;
   await Promise.race([live.drafting, wait(DRAFTING, undefined, { ref: false })]);
   if (asks === null) return void (await give(talk, parts, "The rest of the reply isn't sent."));
-  const lost = "The command that Claude asks for isn't sent in full, so it can't be approved.";
-  const command = partsOf(plain(asks.command.replaceAll("\r", "␍")).replace(UNSEEN, "�"), service.longest - ROOM);
-  const text = command.pop()!; // There is one, since runChat gives no blank command.
-  if (!(await give(talk, [...parts, ...command.map(asIs)], lost))) return;
-  const asked: Asked = { key: randomBytes(4).toString("hex"), call: asks.call, message: null, text, waited: waitingIn(id) };
+  const [what, whole, seen] = "change" in asks ? ["change", asks.change, asks.seen] : ["command", asks.command];
+  const lost = `The ${what} that Claude asks for isn't sent in full, so it can't be approved.`;
+  const shown = partsOf(plain(whole.replaceAll("\r", "␍")).replace(UNSEEN, "�"), service.longest - ROOM);
+  const text = shown.pop()!; // There is one, since runChat gives no blank command, and a change has its file's path.
+  if (!(await give(talk, [...parts, ...shown.map(asIs)], lost))) return;
+  const asked: Asked = { key: randomBytes(4).toString("hex"), call: asks.call, message: null, text, waited: waitingIn(id), seen };
   saveAsked(id, asked);
   const message = await unlessRefused(talk, lost, () => keepTrying(talk, (token) => service.send(token, chat, text, { thread, buttons: chatButtons(thread, asked.key) })));
   if (message === null) dropAsked(id);
@@ -470,7 +472,7 @@ const sayOutcome = (talk: Talk, asked: Asked, outcome: string): Promise<void> =>
 async function changeAsked(talk: Talk, { message }: Asked, text: string, buttons: Button[][] = []): Promise<void> {
   if (message === null) return;
   const { chat, service } = talk;
-  await unlessRefused(talk, "So the message with the command doesn't say what became of it.", () => keepTrying(talk, (token) => service.edit(token, chat, message, text, buttons)));
+  await unlessRefused(talk, "So the message with what Claude asked for doesn't say what became of it.", () => keepTrying(talk, (token) => service.edit(token, chat, message, text, buttons)));
 }
 
 /** What `work` gives back, or null when the service refuses it, which `says` is told, with `lost`. When it refuses the token, nothing else could be sent either, so it throws a HiveError that says the same. */
