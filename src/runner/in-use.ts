@@ -8,10 +8,10 @@
 // soon. Which checkout the run is of is in a file of its own, and nothing here
 // goes by it.
 
-import { readFileSync, statSync, utimesSync } from "node:fs";
+import { readFileSync, renameSync, statSync, utimesSync } from "node:fs";
 import path from "node:path";
 import { HiveError } from "../error.ts";
-import { hiveFolder, save } from "../files.ts";
+import { hiveFolder, save, writeOwn } from "../files.ts";
 import { isHeld, lock } from "../lock.ts";
 
 /** Notes that this process runs the tests of `checkout` here, since `began`, until the function it gives back is called. Gives null when another run has the note, or may have. */
@@ -19,19 +19,26 @@ export function noteInUse(checkout: string, began = new Date()): (() => void) | 
   const [taken, file] = [fileOf("machines"), fileOf("checkouts")];
   const free = unlessUnsure(() => lock(taken, IN_USE), null);
   if (free === null) return null;
-  const note = () => {
-    try {
-      save(file, checkout);
-      utimesSync(taken, began, began); // Its time says since when the run goes on.
-    } catch {
-      // Such as a disk that is full. The run counts for more than what the panel can say of it.
-    }
-  };
-  note();
+  unlessFails(() => {
+    // The checkout has that time before it is in place, and the lock, which is newer until then, gets it last. So whoever reads the two at any moment has the checkout only with since when its run goes on.
+    writeOwn(`${file}.new`, checkout);
+    utimesSync(`${file}.new`, began, began);
+    renameSync(`${file}.new`, file);
+    utimesSync(taken, began, began);
+  });
   return () => {
-    note(); // Again, since its time now says when this computer was last in use.
+    unlessFails(() => save(file, checkout)); // Again, since its time now says when this computer was last in use.
     free();
   };
+}
+
+/** Does `work`, or as much of it as goes, such as on a disk that is full. The run counts for more than what the panel can say of it. */
+function unlessFails(work: () => void): void {
+  try {
+    work();
+  } catch {
+    // As above.
+  }
 }
 
 /** Whether a run has the note, of which checkout it is, and since when this computer is in use, or isn't. */
