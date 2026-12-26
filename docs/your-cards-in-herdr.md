@@ -398,6 +398,7 @@ While Agents is picked, the section's search box finds cards. It looks in a card
 - **hive finds the tab by the process of your `hive take`.** When Herdr knows of no tab with that process, a click goes to the card's tab `hive take: <card>`, if there is one in which something runs, or in which Herdr doesn't know what runs. So when your session is in a terminal outside Herdr and you have started something else in that tab since, the click goes to that.
 - **When it finds no such tab,** the card says so in red, with the process, such as `Herdr finds no tab with your session. hive take runs as process 4123, in the terminal where you started it.` It says that too when you ran `hive take` by hand in a tab of another name and Herdr doesn't know what runs there. The view stays.
 - **When that process has ended** since the card was last read, and there is no such tab, the card says that `hive take` no longer runs as it. Once the card has been read again, it shows how it stands now instead.
+- **When hive can't look whether that process still runs,** and there is no such tab, the card says that Herdr finds none, and that `hive take` ran as that process when the card was last read.
 - **When Herdr can't go to the tab,** the card says `Couldn't go to its tab:` and why. Each of these goes when you press the button again, or take the card over anew.
 - **It is dimmed** while hive looks for the tab and Herdr goes to it.
 

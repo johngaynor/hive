@@ -167,8 +167,9 @@ for (const [what, tabs, idle, runs] of TAKES) {
 
 const IN_NO_TAB = "Herdr finds no tab with your session. hive take runs as process 4123, in the terminal where you started it.";
 const HAS_ENDED = "hive take no longer runs as process 4123. The card says how it stands once it has been read again.";
-/** Each row is the tabs that are there as Go to tab is clicked, the idle shells when idle.ts is asked, and what Herdr is asked for, or what Go to tab says when it finds none. Before it says that, idle.ts is asked whether the hive take still runs, and can't tell in a row that ends with null. */
-const GOES: [what: string, tabs: Record<string, There>, idle: Idle | undefined, runs: unknown[] | string, cantTell?: null][] = [
+const CANT_TELL = "Herdr finds no tab with your session. hive take ran as process 4123 when the card was last read, and hive couldn't look whether it still does.";
+/** Each row is the tabs that are there as Go to tab is clicked, the idle shells when idle.ts is asked, and what Herdr is asked for, or what Go to tab says when it finds none. Before it says that, idle.ts is asked whether the hive take still runs. `fails` is how that ends when it can't tell. */
+const GOES: [what: string, tabs: Record<string, There>, idle: Idle | undefined, runs: unknown[] | string, fails?: () => object][] = [
   ["with hive take run by hand in a tab of another name", { t1: {}, t2: { name: "zsh", folder: "/home", pid: TAKER } }, undefined, [goesTo("t2")]],
   ["with it run in a tab of another Herdr space", { t1: { name: "zsh", space: "s2", pid: TAKER } }, undefined, [goesToSpace("s2"), goesTo("t1")]],
   ["with it run by hand beside the tab of Take over, where something else runs", { t1: { name: TAKE }, t2: { name: "zsh", pid: TAKER } }, undefined, [goesTo("t2")]],
@@ -177,7 +178,8 @@ const GOES: [what: string, tabs: Record<string, There>, idle: Idle | undefined, 
   ["with the tab of Take over, of which Herdr has no pane yet", { t1: { name: TAKE, pane: null, pid: null } }, [], [goesTo("t1")]],
   ["with a process of the same id on another computer", { t1: { name: "zsh", space: "far", pid: TAKER } }, undefined, IN_NO_TAB],
   ["with no tab there", {}, undefined, IN_NO_TAB],
-  ["with no tab there, when idle.ts can't tell whether hive take runs", {}, undefined, IN_NO_TAB, null],
+  ["with no tab there, when idle.ts can't tell whether hive take runs", {}, undefined, CANT_TELL, () => saysIdle(null)],
+  ["with no tab there, when idle.ts can't be started", {}, undefined, CANT_TELL, () => Promise.reject(new Error("spawn node ENOENT"))],
   ["with only a tab whose pane has no terminal", { t1: { name: "zsh", terminal: null } }, undefined, IN_NO_TAB],
   ["with only a tab of another name whose process Herdr doesn't know, which may be your session", { t1: { name: "zsh", pid: null } }, undefined, IN_NO_TAB],
   ["with the tab of Take over, where a shell is idle", { t1: { name: TAKE } }, [100], IN_NO_TAB],
@@ -185,11 +187,11 @@ const GOES: [what: string, tabs: Record<string, There>, idle: Idle | undefined, 
   ["with the tab of Take over, where a shell is idle since you left your session", { t1: { name: TAKE } }, [100], HAS_ENDED],
   ["with no tab there since your session ended with its own", {}, undefined, HAS_ENDED],
 ];
-for (const [what, tabs, idle, runs, cantTell] of GOES) {
+for (const [what, tabs, idle, runs, fails] of GOES) {
   test(`${what}, Go to tab ${typeof runs === "string" ? `says "${runs}", and opens and closes none` : "goes to the tab of the session"}`, async () => {
     const goes = (last?: () => object) => follow(() => thereAre(tabs), idle, CARDS.slice(0, 1), undefined, "goToTake", last);
     if (typeof runs !== "string") return assert.deepEqual(await goes(), runs);
-    await assert.rejects(goes(() => saysIdle(cantTell === null ? null : [], runs === HAS_ENDED ? [TAKER] : [])), { message: runs });
+    await assert.rejects(goes(fails ?? (() => saysIdle([], runs === HAS_ENDED ? [TAKER] : []))), { message: runs });
     assert.deepEqual(world.runs, []);
   });
 }

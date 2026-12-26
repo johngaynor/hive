@@ -10,11 +10,11 @@ import { answerTabs, seen, tabOf, tellAnswerTabs } from "./seen.js";
 /** Whether tabs are being looked at, so that two looks don't close the same tab twice. */
 let looking = false;
 
-/** The pids of the tabs' processes that are idle shells, those of them that are bare, the folders that are gone, of the tabs' and of `more`, and the pids whose processes have ended, as idle.ts says. What can't be told gives nothing, so that every tab stays. chat.js asks it of the chats' terminals too. */
+/** The pids of the tabs' processes that are idle shells, those of them that are bare, the folders that are gone, of the tabs' and of `more`, and the pids whose processes have ended, as idle.ts says. What can't be told gives nothing, so that every tab stays, and null for `ended`, so that no process passes for one that was seen to run. chat.js asks it of the chats' terminals too. */
 export async function probe(tabs, more = []) {
   const pids = [...new Set(tabs.flatMap((tab) => tab.pids).filter((pid) => pid !== null))];
   const folders = [...new Set([...tabs.flatMap((tab) => tab.folders), ...more].filter((folder) => typeof folder === "string"))];
-  const unknown = { idle: new Set(), bare: new Set(), gone: new Set(), ended: new Set() };
+  const unknown = { idle: new Set(), bare: new Set(), gone: new Set(), ended: null };
   try {
     const { code, stdout } = await exec("node", [`${appHome()}/mods/hive/idle.ts`, JSON.stringify({ pids, folders })]);
     if (code !== 0) return unknown;
@@ -124,8 +124,8 @@ async function goOrOpen(name, argv, card, spaceId) {
  * `pid`, whatever that tab is called. Herdr may not know that process. Then it is the
  * card's own tab of Take over in which something runs or may run. With neither, or
  * when Herdr can't go there, it throws why. The hive take can have ended since the card
- * was read, so it looks at that before it says where it runs. It opens and closes no
- * tab.
+ * was read, so it looks at that before it says where it runs, and when it can't, it
+ * says so. It opens and closes no tab.
  */
 export async function goToTake(card) {
   const id = tabOf(card.pid);
@@ -134,6 +134,7 @@ export async function goToTake(card) {
   const { busy } = await tabsNamed(takeName(card.name), card);
   if (busy !== undefined) return goTo(busy.id, busy.space);
   const { ended } = await probe([{ pids: [card.pid], folders: [] }]);
+  if (ended === null) throw new Error(`Herdr finds no tab with your session. hive take ran as process ${card.pid} when the card was last read, and hive couldn't look whether it still does.`);
   if (ended.has(card.pid)) throw new Error(`hive take no longer runs as process ${card.pid}. The card says how it stands once it has been read again.`);
   throw new Error(`Herdr finds no tab with your session. hive take runs as process ${card.pid}, in the terminal where you started it.`);
 }
