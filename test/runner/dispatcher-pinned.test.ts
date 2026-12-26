@@ -1,7 +1,8 @@
 // Starts hive: dispatcher, worker, test
 // Runs of a test area that the repo's hive.yaml pins to one machine, by itself or
 // as part of a wider run: they go only to that one, before the others that wait,
-// and fail when it can't take them.
+// and fail when it can't take them. Also the runs that aren't pinned, which that
+// machine gets for 24 hours only when no other one could take them.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -9,11 +10,15 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
+import { dispatcherFile } from "../../src/runner/reach.ts";
+import type { Line } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
-import { AGAIN, LOST, NAMED, PINNED_AREA, SAYS_SHARD, SAYS_WITHOUT, WAITS, bothIdle, cardAt, countedBefore, dispatchHere, dispatcherIn, hasBegun, hiveTest, isGoing, letEnd, otherComputer, ownHome, pinnedRepo, pinsTo, portOf, repoWithFile, runsOn, shardsIn, startTest, startWorker, startedBy, statuses, test, tokenOf, until, uses, withoutIn } from "../dispatching.ts";
-import type { Computer, Dispatching, Named } from "../dispatching.ts";
+import { AGAIN, LOST, NAMED, PINNED_AREA, SAYS_SHARD, SAYS_WITHOUT, WAITS, bothIdle, cardAt, countedBefore, dispatchHere, dispatcherIn, finish, hasBegun, hiveTest, isGoing, letEnd, otherComputer, ownHome, pinnedRepo, pinsTo, portOf, repoWithFile, runsOn, shardsIn, startNamed, startTest, startWorker, startedBy, statuses, test, tokenOf, until, uses, withoutIn } from "../dispatching.ts";
+import type { Computer, Dispatching, Named, Started } from "../dispatching.ts";
 import { remember } from "../leftovers.ts";
-import { BACK, FAILS, REASON, nameThisMac, put, ranOn, startAll, stop, untilAsked } from "./dispatcher-shared.ts";
+import { BACK, FAILS, MINUTE, REASON, nameThisMac, put, ranOn, startAll, stop, untilAsked } from "./dispatcher-shared.ts";
+import { DAY, isFree, sceneOf, standOf } from "./rent-level-shared.ts";
+import type { Scene, Working } from "./rent-level-shared.ts";
 
 /** Starts a dispatcher whose files `off`, `held` and `tiers` have what `files` says from the start. */
 async function dispatcherWith(t: TestContext, just: string, files: Record<string, string> = {}): Promise<Dispatching> {
@@ -270,6 +275,159 @@ test("a pinned run that fails before any test starts, on a machine that hasn't s
   const { status, stderr } = hiveTest(pinnedRepo(t, "mini").checkout, PINNED_AREA);
   assert.deepEqual([status, stderr.includes(BACK), ranOn(mini.home), existsSync(path.join(home, "began"))], [7, false, ["pinned"], false], stderr);
 });
+
+/** Each row is what a run is that isn't pinned, and how it is handed in, whose tests are called y. The shards are 2, of which mini takes one, and in every other row mini has another run. In the last row, the dispatcher starts again while y waits. */
+const HELD_BACK: [what: string, start: (t: TestContext) => Started, isShard?: boolean, startsAgain?: boolean][] = [
+  ["of all the tests", (t) => startNamed(t, "y")],
+  ["of one area", (t) => startNamed(t, "y", "runner")],
+  ["of the fast step, which is first,", (t) => startTest(t, cardAt(t, "y", undefined, undefined, "fast").folder)],
+  ["that is a shard", (t) => (countedBefore(600), startTest(t, cardAt(t, "y", 2).folder)), true],
+  ["of all the tests, with a dispatcher that has started again since,", (t) => startNamed(t, "y"), false, true],
+];
+
+for (const [what, start, isShard = false, startsAgain = false] of HELD_BACK) {
+  test(`a run ${what} waits for the busy machine of a higher tier while this Mac, which a run was pinned to, is free, and a pinned run that comes later starts there at once`, async (t) => {
+    const dispatcher = await dispatcherWith(t, NAMED, { tiers: "2 mini\n" });
+    const { home, said } = dispatcher;
+    await until("this Mac takes runs", () => said().includes("this Mac: takes runs.\n"));
+    const mini = await joins(t, dispatcher, "mini");
+    const p = startPinned(t, "this Mac", "p");
+    await until("p runs on this Mac", () => hasBegun(home, "p"));
+    letEnd(home, "p");
+    assert.equal(await p.ended, 0, p.said());
+    await until("both machines are idle", bothIdle);
+
+    const b = isShard ? null : startNamed(t, "b");
+    if (b !== null) await until("b runs on mini", () => hasBegun(mini.home, "b"));
+    const y = start(t);
+    if (isShard) await until("a shard runs on mini", () => hasBegun(mini.home, "y"));
+    const waits = ["passed", "running", "waiting"];
+    await until("y waits", () => statuses(home).join() === waits.join());
+    if (startsAgain) {
+      const port = portOf(home);
+      await stop(dispatcher);
+      await until("both wait for the dispatcher", () => [b!, y].every(({ said }) => said().endsWith(LOST)));
+      const again = await dispatcherIn(home, port);
+      await until("both are back, and this Mac is free", () => [b!, y].every(({ said }) => said().includes(AGAIN)) && again.said().includes("this Mac: takes runs.\n"));
+    }
+    await untilAsked();
+    assert.deepEqual([hasBegun(home, "y"), statuses(home)], [false, waits]);
+    assert.equal((await standsHere())!.machines.find(({ name }) => name === "this Mac")?.state, "idle");
+
+    const q = startPinned(t, "this Mac", "q");
+    await until("q runs on this Mac", () => hasBegun(home, "q"));
+    assert.deepEqual(statuses(home), [...waits, "running"]);
+    if (b !== null) await finish(b, mini.home);
+    letEnd(mini.home, "y");
+    assert.equal(await y.ended, 0, y.said());
+    assert.deepEqual([hasBegun(mini.home, "y"), hasBegun(home, "y")], [true, false]);
+    letEnd(home, "q");
+    assert.equal(await q.ended, 0, q.said());
+  });
+}
+
+/** The worker on the machine mini, which is kept once a run was pinned to mini. */
+const KEPT = "you@mini.local";
+
+/** Hands in a run that is pinned to the machine `pin`, whose worker is `name`, and has that pass it. */
+async function passesPinned({ handsIn }: Scene, machine: Working, run: string, pin = "mini", name = KEPT): Promise<void> {
+  await handsIn(run, undefined, pin);
+  await until(`${pin} has ${run}`, () => machine.has() === `/${run}`);
+  machine.ends({ code: 0 });
+  await until(`${pin} is free`, async () => machine.has() === null && (await isFree(name)()));
+}
+
+/** Has the dispatcher's file of the machines that are off, or that are held, name the machine other. */
+const marks = (file: "off" | "held") => writeFileSync(dispatcherFile(file), file === "off" ? "this Mac\nother\n" : "other\n"); // The scene has this Mac switched off.
+
+/** Has the machine other, which is free, be off or held, and waits until the dispatcher goes by that. */
+async function isMarked({ works }: Scene, file: "off" | "held"): Promise<void> {
+  await works("other");
+  marks(file);
+  await until(`other is ${file}`, async () => (await standOf("other"))?.state === (file === "off" ? "off" : "unreachable"));
+}
+
+/** Each row is why no machine but mini can take a run that isn't pinned, what makes it so before the run comes, and what the machine other, which gets the run first, ends it with, if it does. */
+const TAKEN: [why: string, set: (scene: Scene) => Promise<Working | void>, ends?: Line][] = [
+  ["no other machine is connected", async () => {}],
+  ["the other one is switched off", (scene) => isMarked(scene, "off")],
+  ["the other one is held", (scene) => isMarked(scene, "held")],
+  ["the other one can't run tests", async ({ connects }) => void (await connects("other", "just isn't installed"))],
+  ["the other one has vanished", async ({ works }) => (await works("other")).vanish()],
+  ["the other one is kept too", async (scene) => passesPinned(scene, await scene.works("other"), "q", "other", "other")],
+  ["the other one couldn't start it", ({ works }) => works("other"), { unstarted: "just isn't installed" }],
+  ["it went back from the other one", ({ works }) => works("other"), { code: 7 }],
+];
+
+for (const [why, set, ends] of TAKEN) {
+  test(`a machine that a run was pinned to takes one that isn't pinned when ${why}`, async (t) => {
+    const scene = await sceneOf(t, null);
+    const mini = await scene.works(KEPT);
+    await passesPinned(scene, mini, "p");
+    const other = await set(scene);
+    await scene.handsIn("a");
+    if (ends !== undefined) {
+      await until("the other one has the run", () => other!.has() === "/a");
+      other!.ends(ends);
+    }
+    await until("mini has the run", () => mini.has() === "/a");
+  });
+}
+
+/** Each row is how the machine other stops taking runs while it has one and another waits, and the runs that mini then gets. */
+const GOES: [how: string, goes: (other: Working) => Promise<void>, gets: string[]][] = [
+  ["leaves", (other) => other.leave(), ["/first", "/a"]],
+  ["is switched off", async () => marks("off"), ["/a"]],
+  ["is held", async () => marks("held"), ["/a"]],
+  ["can't run tests any more", (other) => other.rests("just isn't installed"), ["/a"]],
+];
+
+for (const [how, goes, gets] of GOES) {
+  test(`a run that waits for a busy machine goes to the free one that a run was pinned to once the busy one ${how}`, async (t) => {
+    const scene = await sceneOf(t, null);
+    const mini = await scene.works(KEPT);
+    await passesPinned(scene, mini, "p");
+    const other = await scene.works("other");
+    await scene.handsIn("first");
+    await until("the other one has a run", () => other.has() === "/first");
+    await scene.handsIn("a");
+    await untilAsked();
+    assert.equal(mini.has(), null);
+    await goes(other);
+    for (const run of gets) {
+      await until(`mini has ${run}`, () => mini.has() === run);
+      mini.ends({ code: 0 });
+    }
+  });
+}
+
+for (const startsAgain of [false, true]) {
+  test(`a machine takes other runs again once 24 hours have passed since the last run that was pinned to it came${startsAgain ? ", also when the dispatcher has started again since" : ""}`, async (t) => {
+    const scene = await sceneOf(t, null);
+    let mini = await scene.works(KEPT);
+    await scene.handsIn("p", undefined, "mini");
+    await until("mini has p", () => mini.has() === "/p");
+    scene.pass(20 * MINUTE);
+    await scene.handsIn("q", undefined, "mini"); // The 24 hours count from now, and not from when it starts or ends, which is 10 and 25 minutes later.
+    scene.pass(10 * MINUTE);
+    mini.ends({ code: 0 });
+    await until("mini has q", () => mini.has() === "/q");
+    scene.pass(15 * MINUTE);
+    mini.ends({ code: 0 });
+    await until("mini is free", async () => mini.has() === null && (await isFree(KEPT)()));
+    if (startsAgain) {
+      await scene.again();
+      mini = await scene.works(KEPT);
+    }
+    scene.pass(DAY - 25 * MINUTE - 1);
+    await scene.connects("other"); // It asks for no run, so that none meets the limit of 1 hour as the clock moves on.
+    await scene.handsIn("a");
+    await untilAsked();
+    assert.equal(mini.has(), null, "mini is still kept");
+    scene.pass(1);
+    await until("mini has the run", () => mini.has() === "/a");
+  });
+}
 
 /** How long a machine has to come back in these tests, in milliseconds. */
 const LEASE = 8000;
