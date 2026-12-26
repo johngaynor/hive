@@ -569,21 +569,23 @@ for (const isSetting of [false, true]) {
   });
 }
 
-/** Each row is a Refused line, with its time in UTC, what the chat's first message then starts with, in the time of Kolkata, and whether level.ts runs meanwhile. */
+/** A Refused line that is newer than those of LINE_CHATS, with another machine and reason. */
+const NEWER = { time: "2026-12-26T09:30:40.000Z", did: "refused", what: "rent-90412", why: "hive can't reach AWS." };
+/** Each row is a Refused line under NEWER, with its time in UTC, what the chat's first message then starts with, in the time of Kolkata, and whether level.ts runs meanwhile. */
 const LINE_CHATS: [what: string, line: { time: string; what: string }, first: string, isSetting: boolean][] = [
   ["a machine, whose day in UTC is the one before", { time: "2026-12-25T20:51:02.000Z", what: "rent-48213" }, "Look into the refused rent of rent-48213 at 2026-12-26 02:21:02: ", false],
   ["no machine, on a day and in a month of one digit", { time: "2026-01-05T03:35:07.000Z", what: "" }, "Look into the refused rent at 2026-01-05 09:05:07: ", false],
   ["a machine, also while level.ts runs", { time: "2026-12-26T08:51:02.000Z", what: "rent-48213" }, "Look into the refused rent of rent-48213 at 2026-12-26 14:21:02: ", true],
 ];
 for (const [what, line, first, isSetting] of LINE_CHATS) {
-  test(`a click on the chat icon of a Refused line with ${what}, starts a chat whose first message has the local date and time, the machine if there is one, and the whole reason on one line`, async (t) => {
+  test(`a click on the chat icon of a Refused line with ${what}, starts a chat whose first message has the local date and time, the machine if there is one, and the whole reason on one line, and not those of a newer Refused line`, async (t) => {
     setEnv(t, "TZ", "Asia/Kolkata");
-    const { click, setLevel, clickable } = await refusing(null, [SPARE, { ...REFUSAL, ...line }]);
+    const { click, setLevel, clickable } = await refusing(null, [NEWER, SPARE, { ...REFUSAL, ...line }]);
     if (isSetting) {
       setLevel();
-      assert.deepEqual(clickable(), ["autoscaler-did-chat-1"]);
+      assert.deepEqual(clickable(), ["autoscaler-did-chat-0", "autoscaler-did-chat-2"]);
     }
-    await endReads(click("did-chat-1"));
+    await endReads(click("did-chat-2"));
     assert.equal(world.hcs.length, 1);
     const [args] = world.hcs[0];
     assert.deepEqual(args.slice(4, 8), ["--cwd", "/code/api", "--label", "hive.chat=/code/api"]);
@@ -620,8 +622,8 @@ test("when the chat about a refused rent can't start, the Autoscaler tile says w
   assert.deepEqual(now(), failed);
 
   timers[0]!.tick(context());
-  await reads(null);
-  assert.deepEqual(now(), [[], null], "with neither, there is no icon that could start the next chat");
+  await reads(null, [SPARE, { ...SPARE, did: "gave-back" }, { ...SPARE, did: "level", what: "low → moderate" }]);
+  assert.deepEqual(now(), [[], null], "with neither, also with a line of each other kind, there is no icon that could start the next chat");
   timers[0]!.tick(context());
   await reads("hive can't reach AWS.");
   assert.deepEqual(now(), failed, "it is back with the next reason");
