@@ -103,21 +103,26 @@ test("what Claude Code is told to run for each MCP server is this hive, which fi
   assert.deepEqual(ran([mcpServers.files.command, ...mcpServers.files.args]), [0, secret, ""]);
 });
 
-/** Each row is a name that could be read as more or other than one server in the list of tools that are allowed, and how hive shows it. */
-const BAD_NAMES: [name: string, shown: string][] = [
-  ["x,Bash", "'x,Bash'"],
-  ["my docs", "'my docs'"],
-  ["a__b", "'a__b'"],
-  ["docs_", "'docs_'"],
-  ["", "''"],
-  ["docs\n", "'docs␊'"],
+const badName = (shown: string) => `the session can't start, since its MCP server ${shown} has a name that can't be in a rule for Claude Code's tools. Give it one with only the letters from A to Z, digits and -, and single _ between them`;
+const BAD_URL = "the session can't start, since the url of its MCP server docs has a ${ in it, and Claude Code could put a variable of its own environment there, such as a key";
+
+/** Each row is what a server has that Claude Code could read as more or other than what is written: a name, in the list of tools that are allowed, or a url. Then what hive says of it. */
+const UNSAFE: [what: string, server: SessionServer, says: string][] = [
+  ['the name "x,Bash"', { ...FILES, name: "x,Bash" }, badName("'x,Bash'")],
+  ["a space in its name", { ...FILES, name: "my docs" }, badName("'my docs'")],
+  ["two _ in a row in its name", { ...FILES, name: "a__b" }, badName("'a__b'")],
+  ["a _ at the end of its name", { ...FILES, name: "docs_" }, badName("'docs_'")],
+  ["an empty name", { ...FILES, name: "" }, badName("''")],
+  ["a line break in its name", { ...FILES, name: "docs\n" }, badName("'docs␊'")],
+  ["a variable in the query of its url", { ...DOCS, url: "https://mcp.example.com/mcp?k=${ANTHROPIC_API_KEY}" }, BAD_URL],
+  ["a variable in place of the host in its url", { ...DOCS, url: "https://${HOST:-mcp.example.com}/mcp" }, BAD_URL],
 ];
-for (const [name, shown] of BAD_NAMES) {
-  test(`a session with an MCP server called ${JSON.stringify(name)} doesn't start`, async (t) => {
+for (const [what, server, says] of UNSAFE) {
+  test(`a session with an MCP server that has ${what} doesn't start`, async (t) => {
     const claude = fakeClaude(t, [BOTH]);
-    await assert.rejects(runSession(specOf(claude.folder, [DOCS, { ...FILES, name }])), (error) => {
+    await assert.rejects(runSession(specOf(claude.folder, [server])), (error) => {
       assert.ok(error instanceof SessionError);
-      assert.equal(error.message, `the session can't start, since its MCP server ${shown} has a name that can't be in a rule for Claude Code's tools. Give it one with only the letters from A to Z, digits and -, and single _ between them`);
+      assert.equal(error.message, says);
       return true;
     });
     assert.equal(claude.calls().length, 0);

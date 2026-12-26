@@ -69,7 +69,7 @@ export interface SessionSpec {
   others?: string[] | undefined;
   /** A folder of skills for it to load, which it can only with `subagents`, and which it may read and never change: a plugin of Claude Code's, with `.claude-plugin/plugin.json` and `skills/<name>/SKILL.md` in it. Whoever gives it sees to it that it is there and an absolute path with no link in it, since nothing here checks that, as pluginOf does for a step of a card. No other session is given one. */
   skills?: string | undefined;
-  /** The MCP servers that it has, whose tools it may all use. It is stopped when Claude Code doesn't say as it begins that each is connected, since the agent would work, and be paid for, without a tool that it was promised. */
+  /** The MCP servers that it has, whose tools it may all use. It is stopped when Claude Code doesn't say as it begins that each is connected, since the agent would work, and be paid for, without a tool that it was promised. Whoever gives them sees to it that the entry of each is approved, since nothing here checks that: hive finds it out only as Claude Code runs it, and Claude Code may go on with one with a `url` whose headers it didn't get. */
   servers?: SessionServer[] | undefined;
   /** Told once the agent's process is there, which it never is when claude can't be started. */
   started?: (() => void) | undefined;
@@ -785,11 +785,17 @@ function serverRule({ name }: SessionServer): string {
  * of each one's own entry is this hive, by the full path of its node and its own
  * file, so that no other `hive` or `node` on the PATH is taken. It is told only
  * the hash of the approved entry, and fills in the secrets once Claude Code runs
- * it. Claude Code gives a `headersHelper` to a shell.
+ * it. Claude Code gives a `headersHelper` to a shell. By its docs, it also puts
+ * variables of its environment in the place of a `${NAME}` in the `url` of a
+ * server in a `.mcp.json`, and its environment can have the key that the session
+ * is billed to. So a `url` with one is refused here. No URL needs one, since a `{`
+ * is written `%7B` there.
  */
 function serverConfig(servers: SessionServer[]): object {
   const hive = [process.execPath, path.join(import.meta.dirname, "../cli.ts"), "mcp"] as const;
-  const entryFor = ({ hash, url }: SessionServer) => {
+  const entryFor = ({ name, hash, url }: SessionServer) => {
+    // Nothing of the url is said, since any part of it could be a password.
+    if (url?.includes("${")) throw new SessionError(`the session can't start, since the url of its MCP server ${name} has a \${ in it, and Claude Code could put a variable of its own environment there, such as a key`);
     if (url !== undefined) return { type: "http", url, headersHelper: [...hive, "headers", hash].map(quoted).join(" ") };
     const [command, ...args] = hive;
     return { type: "stdio", command, args: [...args, "serve", hash] };
