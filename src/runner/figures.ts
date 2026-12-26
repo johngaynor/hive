@@ -2,13 +2,16 @@
 // which are the defaults, and over them those that the user set with hive rent set.
 //
 // ~/.hive/dispatcher/rent-figures.json has only what was set, by level and figure,
-// as in `{"low":{"wait":3}}`, so that a default that changes later counts for all
-// who didn't set that figure. hive rent reset takes a figure out again. level.ts has
-// which level holds, and scaler.ts goes by its figures.
+// as in `{"low":{"wait":3,"most":10}}`, so that a default that changes later counts
+// for all who didn't set that figure. hive rent reset takes a figure out again.
+// level.ts has which level holds, and scaler.ts goes by its figures. A spike goes by
+// the most of max.
 
 import { HiveError } from "../error.ts";
 import { hiveFolder, read, save } from "../files.ts";
+import { MOST } from "./instances.ts";
 import { dispatcherFile } from "./reach.ts";
+import { count } from "./runs.ts";
 
 const MINUTE = 60_000;
 
@@ -49,9 +52,9 @@ interface Settable {
   levels: Level[];
   /** Which values it takes at a level with those figures, in words. */
   takes: (its: Figures) => string;
-  /** How the command has one, in words that go right after those, or "" when it has them as they are, and one as an example. */
+  /** How the command has one, in words that go right after those, or "" when it has them as they are, and one of those values as an example. */
   typed: string;
-  example: string;
+  example: (its: Figures) => string;
   /** What the file has for a value as the command has it, or null when the text is none. isAllowed says whether it can be set, whatever the level's other figures are. goTogether has what goes by those. */
   savedOf: (value: string) => SavedFigure | null;
   isAllowed: (saved: unknown) => boolean;
@@ -72,7 +75,7 @@ const SETTABLE: Partial<Record<keyof Figures, Settable>> = {
     levels: ["low", "moderate", "aggressive"],
     takes: () => "a whole number of minutes from 0 to 60",
     typed: " with m",
-    example: "3m",
+    example: () => "3m",
     savedOf: (value) => (/^(0|[1-9][0-9]*)m$/.test(value) ? Number(value.slice(0, -1)) : null),
     isAllowed: (saved) => isWhole(saved, 0, 60),
     figureOf: (saved) => Number(saved) * MINUTE,
@@ -82,17 +85,28 @@ const SETTABLE: Partial<Record<keyof Figures, Settable>> = {
     levels: ["low", "moderate", "aggressive"],
     takes: () => "a whole number from 2 to 32 or never",
     typed: "",
-    example: "4",
+    example: () => "4",
     savedOf: (value) => (value === "never" ? value : /^[1-9][0-9]*$/.test(value) ? Number(value) : null),
     isAllowed: (saved) => saved === "never" || isWhole(saved, 2, 32),
     figureOf: (saved) => (saved === "never" ? Infinity : saved),
     written: (figure) => (figure === Infinity ? "never" : String(figure)),
   },
+  most: {
+    levels: ["low", "moderate", "aggressive", "max"],
+    // More than the level's spares, or there would be no room for all of them beside a machine that has a run.
+    takes: ({ spares }) => `a whole number from ${spares + 1} to ${MOST}${spares === 0 ? "" : ` while the level has ${count(spares, "spare")}`}`,
+    typed: "",
+    example: () => "10",
+    savedOf: (value) => (/^[1-9][0-9]*$/.test(value) ? Number(value) : null),
+    isAllowed: (saved) => isWhole(saved, 1, MOST),
+    figureOf: Number,
+    written: String,
+  },
   spares: {
     levels: ["low", "moderate", "aggressive"],
     takes: ({ most }) => (most > MOST_SPARES ? `a whole number from 0 to ${MOST_SPARES}` : `a whole number from 0 to ${most - 1} while its most is ${most}`),
     typed: "",
-    example: "2",
+    example: ({ most }) => String(Math.min(2, most - 1)),
     savedOf: (value) => (/^(0|[1-9][0-9]*)$/.test(value) ? Number(value) : null),
     isAllowed: (saved) => isWhole(saved, 0, MOST_SPARES),
     figureOf: Number,
@@ -105,6 +119,9 @@ const goTogether = ({ most, spares }: Figures) => spares < most;
 
 /** How each figure that can be set at that level is, by its name, with none for a level that has no such figure or that hive doesn't know. */
 const settableAt = (level: string): Map<string, Settable> => new Map(Object.entries(SETTABLE).filter(([, { levels }]) => (levels as string[]).includes(level)));
+
+/** The first of those, for a level that has one, which stands for them in an example. */
+const firstAt = (level: string) => [...settableAt(level)][0]!;
 
 /** The levels that have a figure that can be set. */
 const SET_AT = (Object.keys(LEVELS) as Level[]).filter((level) => settableAt(level).size > 0);
@@ -122,14 +139,23 @@ function wrongIn(saved: unknown): string | null {
   for (const [level, its] of Object.entries(saved)) {
     const settable = settableAt(level);
     if (settable.size === 0) return `it has ${level}, and only ${listed(SET_AT)} have figures that can be set`;
-    if (!isObject(its)) return `${level} in it isn't an object of figures, as in {"wait":3}`;
+    if (!isObject(its)) {
+      const [figure, how] = firstAt(level);
+      return `${level} in it isn't an object of figures, as in ${JSON.stringify({ [figure]: how.savedOf(how.example(LEVELS[level as Level])) })}`;
+    }
+    // The level's figures with those of the file that are allowed by themselves, which the words on what a figure takes go by.
+    const allowed = Object.fromEntries(Object.entries(its).filter(([figure, value]) => settable.get(figure)?.isAllowed(value))) as Saved[string];
+    const figures = withSaved({ [level]: allowed })[level as Level];
     for (const [figure, value] of Object.entries(its)) {
       const how = settable.get(figure);
       if (how === undefined) return `it has ${figure} at ${level}, where only ${listed(settable.keys())} can be set`;
-      if (!how.isAllowed(value)) return `it has ${JSON.stringify(value)} as ${figure} at ${level}, which takes ${how.takes(LEVELS[level as Level])}`;
+      if (!how.isAllowed(value)) return `it has ${JSON.stringify(value)} as ${figure} at ${level}, which takes ${how.takes(figures)}`;
     }
-    const figures = withSaved({ [level]: its as Saved[string] })[level as Level];
-    if (!goTogether(figures)) return `it has ${figures.spares} as spares at ${level}, which takes ${SETTABLE.spares!.takes(figures)}`;
+    if (!goTogether(figures)) {
+      // The spares are named when the file has them, and else the most, which it then has.
+      const figure = Object.hasOwn(its, "spares") ? "spares" : "most";
+      return `it has ${figures[figure]} as ${figure} at ${level}, which takes ${SETTABLE[figure]!.takes(figures)}`;
+    }
   }
   return null;
 }
@@ -205,7 +231,10 @@ export function saveFigure(level: string, figure: string, value: string): LevelF
   const before = readSaved(); // Before the value is judged, since which ones are allowed can go by the level's other figures.
   const set = how.savedOf(value);
   const saved = set === null || !how.isAllowed(set) ? null : { ...before, [level]: { ...before[level], [figure]: set } };
-  if (saved === null || !goTogether(withSaved(saved)[level as Level])) throw new HiveError(`hive rent set ${level} ${figure} takes ${how.takes(withSaved(before)[level as Level])}${how.typed}, as in ${how.example}.`);
+  if (saved === null || !goTogether(withSaved(saved)[level as Level])) {
+    const its = withSaved(before)[level as Level];
+    throw new HiveError(`hive rent set ${level} ${figure} takes ${how.takes(its)}${how.typed}, as in ${how.example(its)}.`);
+  }
   return saveAll(saved);
 }
 
@@ -254,6 +283,6 @@ function howFor(command: Changes, level: string, figure: string): Settable {
 
 /** That command with a figure of that level, as an example. */
 function exampleOf(command: Changes, level: string): string {
-  const [[figure, { example }]] = [...settableAt(level)] as [[string, Settable]];
-  return `hive rent ${command} ${level} ${figure}${command === "set" ? ` ${example}` : ""}`;
+  const [figure, { example }] = firstAt(level);
+  return `hive rent ${command} ${level} ${figure}${command === "set" ? ` ${example(LEVELS[level as Level])}` : ""}`;
 }

@@ -14,7 +14,6 @@ import { isDeepStrictEqual, promisify } from "node:util";
 import { balanceChart } from "../../herdr/mods/hive/balance-chart.js";
 import { LEVELS } from "../../src/runner/figures.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
-import { SPIKE } from "../../src/runner/spike.ts";
 import { setEnv } from "../fake-claude.ts";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
 
@@ -60,8 +59,8 @@ for (const [what, figures, means, inShards = byView(() => null)] of PRINTED) {
     const before = Date.now();
     const lines = linesAt(before, figures);
     const said = await printed(t, (file) => writeFileSync(file, `${textOfLines(lines)}{"time":"20`));
-    const level = { level: "off", most: 0, ends: null }; // As for a hive that never had one set.
-    const either = [before, Date.now()].map((now) => ({ ...byView((view) => balanceChart(lines, now, view)), level })); // Another minute may have begun meanwhile.
+    const levels = { level: { level: "off", most: 0, ends: null }, max: 32 }; // As for a hive that never had one set, nor a figure.
+    const either = [before, Date.now()].map((now) => ({ ...byView((view) => balanceChart(lines, now, view)), ...levels })); // Another minute may have begun meanwhile.
     assert.ok(either.some((one) => isDeepStrictEqual(one, said)), JSON.stringify(said));
     assert.deepEqual(byView((view) => said[view]?.mean ?? null), means);
     assert.deepEqual(byView((view) => said[view]?.inShards ?? null), inShards);
@@ -98,13 +97,14 @@ const barsOf = (before: number, tips: string[]) => [
   { shards: 0, others: 25, ownIdle: 50, rentedIdle: 25, waiting: 0, tip: tips[3] },
 ];
 const MARKS = ["+4", "+2", "0", "−2", "−4"];
-/** What balance.ts prints: the chart of each view, whose bars, times, mean, waiting time and share of shards differ, and the level. */
+/** What balance.ts prints: the chart of each view, whose bars, times, mean, waiting time and share of shards differ, the level, and how many machines are rented at most at max. */
 const SAID = {
   "30m": { bars: barsOf(26, TIPS["30m"]), marks: MARKS, times: ["13:21", "13:31", "13:41", "now"], rented: 1, mean: "1.2", waited: 7, inShards: 100 as number | null },
   "1h": { bars: barsOf(56, TIPS["1h"]), marks: MARKS, times: ["12:51", "13:06", "13:21", "13:36", "now"], rented: 1, mean: "1.1", waited: 9, inShards: 0 },
   "2h": { bars: barsOf(116, TIPS["2h"]), marks: MARKS, times: ["11:51", "12:21", "12:51", "13:21", "now"], rented: 1, mean: "0.9", waited: 12, inShards: 31 },
   "8h": { bars: barsOf(92, TIPS["8h"]), marks: MARKS, times: ["06:05", "08:05", "10:05", "12:05", "now"], rented: 1, mean: "0.6", waited: 135, inShards: 8 },
   level: { level: "moderate", most: 8, ends: null as number | null },
+  max: 10,
 };
 /** The switch's texts while that view shows, each with its colour. */
 const switchOf = (view: View): [text: string, color: string][] => EVERY.map((each) => [VIEWS[each].word, each === view ? "background" : "muted"]);
@@ -334,8 +334,8 @@ function takesClick(el: any): boolean {
   return true;
 }
 
-/** What balance.ts prints with the chart while that level holds, or with none that can be read. */
-const holding = (level: string | null, ends: number | null = null) => says({ ...SAID, level: level === null ? null : { level, most: 7, ends } });
+/** What balance.ts prints with the chart while that level holds, or with none that can be read. `most` is how many machines are rented at most there, and `max` how many at max, each null when it can't be told. */
+const holding = (level: string | null, ends: number | null = null, { most = 7, max = SAID.max }: { most?: number | null; max?: number | null } = {}) => says({ ...SAID, level: level === null ? null : { level, most, ends }, max });
 
 /** The tile once it has read that this level holds, with its dropdown, the level on it, its caption, and a pick from its menu. */
 async function setting(level: string | null = "moderate", ends: number | null = null) {
@@ -550,7 +550,7 @@ for (const [script, what, ended, why] of UNSAID) {
 const NO_SPIKE = "No dispatcher is running, so nothing was rented. Start it, then spike again.";
 const SPIKE_REFUSED = { code: 1, stdout: "", stderr: `${NO_SPIKE}\n` };
 const RED = [NO_SPIKE, "ansi1", true, NO_SPIKE];
-const SPIKED = [`Spiked to ${SPIKE}`, "dim", null, null];
+const SPIKED = ["Spiked to 10", "dim", null, null];
 const USUAL = ["up to 7 rented", "dim", null, null];
 
 for (const level of ["low", "moderate", "aggressive"]) {
@@ -614,28 +614,42 @@ test("Spike is dimmed and takes no click while a level is being set, and says no
   assert.equal(isLit(it.spike()), true);
 });
 
-/** Each row is a level at which a spike is of no use, or null for none that can be read, when it ends, and what the tooltip of Spike says. */
-const USELESS: [level: string | null, ends: number | null, tip: string][] = [
+/** Each row is a level at which a spike is of no use, or null for none that can be read, when it ends, what the tooltip of Spike says, and how many machines are rented at most there, or null when that can't be told. */
+const USELESS: [level: string | null, ends: number | null, tip: string, most?: number | null][] = [
   ["off", null, "Off gives each machine back at once. Set a level first."],
-  ["max", SOON, `Max holds ${LEVELS.max.most} machines already.`],
+  ["max", SOON, "Max holds 7 machines already."],
+  ["max", SOON, "Max holds 1 machine already.", 1],
+  ["max", SOON, "Max holds – machines already.", null],
   [null, null, "The level can't be read."],
 ];
-for (const [level, ends, tip] of USELESS) {
+for (const [level, ends, tip, most] of USELESS) {
   test(`Spike is dimmed, takes no click and says "${tip}" while ${level ?? "no known level"} holds`, async () => {
     const it = await setting("low");
     const before = it.spike(); // As it was drawn while it took a click.
-    await it.reads(holding(level, ends));
+    await it.reads(holding(level, ends, { most }));
     assert.deepEqual([isLit(it.spike()), textOf(it.spike()), ...its(it.spike(), "tip")], [false, "Spike", tip]);
     assert.equal(it.clickSpike(before).notified, 0);
     assert.deepEqual(it.spikes(), []);
     assert.equal(isLit(it.dropdown()), true, "a level can be set");
   });
 
-  test(`Spike stays busy, with no tooltip, when a read that ends while spike.ts runs has ${level ?? "no known level"}`, async () => {
+  test(`Spike stays busy, with no "${tip}", when a read that ends while spike.ts runs has ${level ?? "no known level"}`, async () => {
     const it = await setting("low");
     it.clickSpike();
-    await it.reads(holding(level, ends));
+    await it.reads(holding(level, ends, { most }));
     assert.deepEqual([it.shown(), textOf(it.spike()), ...its(it.spike(), "tip", "click", "alpha")], [FACES.find(([one]) => one === level)![2], "Spiking…", null, null, null]);
+  });
+}
+
+for (const [max, said] of [[1, "1"], [null, "–"]] as const) {
+  test(`the caption of the Scaler column says "Spiked to ${said}" once a spike worked while max ${max === null ? "has a most that can't be told" : `rents ${max} at most`}, and the newer one that the read after it has`, async () => {
+    const it = await setting();
+    await it.reads(holding("moderate", null, { max }));
+    it.clickSpike();
+    await it.endLast(DONE);
+    assert.deepEqual(it.caption(), [`Spiked to ${said}`, "dim", null, null]);
+    await it.endLast(holding("moderate", null, { max: 20 }));
+    assert.deepEqual(it.caption(), ["Spiked to 20", "dim", null, null]);
   });
 }
 
@@ -732,8 +746,9 @@ test("the square before Spiking… blinks while spike.ts runs and the tile can b
 const [LATER, OVER] = [2, -1].map((hours) => new Date(Date.now() + hours * 60 * 60_000)) as [Date, Date];
 const UNTIL = `until ${[LATER.getHours(), LATER.getMinutes()].map((part) => String(part).padStart(2, "0")).join(":")}`;
 const forever = (level: keyof typeof LEVELS) => ({ level, most: LEVELS[level].most, ends: null });
-/** Each row is the text of the dispatcher's file rent-level, or null for none, or a folder in its place, what balance.ts prints of it, and the level that the dropdown then says, with its caption. */
-const FILES: [what: string, text: string | null | "a folder", level: object | null, shown: string, caption: string][] = [
+const BAD_FIGURES = '{"low":{"wait":61}}';
+/** Each row is the text of the dispatcher's file rent-level, or null for none, or a folder in its place, what balance.ts prints of it, and the level that the dropdown then says, with its caption. The row can go on with the text of the file of the figures that are set, or a folder in its place, and how many machines balance.ts prints that are rented at most at max, or null when that can't be told. */
+const FILES: [what: string, text: string | null | "a folder", level: object | null, shown: string, caption: string, figures?: string, max?: number | null][] = [
   ["there is no file", null, forever("off"), "Off", `up to ${LEVELS.off.most} rented`],
   ...(["off", "low", "moderate", "aggressive"] as const).map((level, i): [string, string, object, string, string] => [`${level} has no end`, `${level}\n`, forever(level), CHOICES[i]!, `up to ${LEVELS[level].most} rented`]),
   ["low holds for a while", `low ${LATER.toISOString()}\nmoderate\n`, { level: "low", most: LEVELS.low.most, ends: LATER.getTime() }, "Low", UNTIL],
@@ -741,15 +756,23 @@ const FILES: [what: string, text: string | null | "a folder", level: object | nu
   ["max holds", `max ${LATER.toISOString()}\nlow\n`, { level: "max", most: LEVELS.max.most, ends: LATER.getTime() }, "Max", UNTIL],
   ["the file has no level that hive knows", "fast\n", null, "–", "No level set"],
   ["the file can't be read", "a folder", null, "–", "No level set"],
+  ["10 are set for low and 20 for max", "low\n", { level: "low", most: 10, ends: null }, "Low", "up to 10 rented", '{"low":{"most":10},"max":{"most":20}}', 20],
+  ["max holds and 10 are set for it", `max ${LATER.toISOString()}\nlow\n`, { level: "max", most: 10, ends: LATER.getTime() }, "Max", UNTIL, '{"low":{"most":9},"max":{"most":10}}', 10],
+  ["20 are set for max and the file has no level that hive knows", "fast\n", null, "–", "No level set", '{"max":{"most":20}}', 20],
+  ["low has no end and a figure that is set isn't allowed", "low\n", { level: "low", most: null, ends: null }, "Low", "up to – rented", BAD_FIGURES, null],
+  ["low has no end and the file of the figures can't be read", "low\n", { level: "low", most: null, ends: null }, "Low", "up to – rented", "a folder", null],
+  ["off has no end and a figure that is set isn't allowed", "off\n", forever("off"), "Off", "up to 0 rented", BAD_FIGURES, null],
 ];
-for (const [what, text, level, shown, caption] of FILES) {
+for (const [what, text, level, shown, caption, figures, max = 32] of FILES) {
   test(`balance.ts prints the level with the chart, and the tile says "${caption.replace(UNTIL, "until <HH:MM>")}", when ${what}`, async (t) => {
     const said = await printed(t, (file) => {
       writeFileSync(file, `${JSON.stringify({ time: new Date().toISOString(), own: 2, rented: 1, running: 3, waiting: 0 })}\n`);
       if (text === "a folder") mkdirSync(dispatcherFile("rent-level"));
       else if (text !== null) writeFileSync(dispatcherFile("rent-level"), text);
+      if (figures === "a folder") mkdirSync(dispatcherFile("rent-figures.json"));
+      else if (figures !== undefined) writeFileSync(dispatcherFile("rent-figures.json"), figures);
     });
-    assert.deepEqual(said.level, level);
+    assert.deepEqual([said.level, said.max], [level, max]);
     assert.deepEqual(byView((view) => said[view]?.bars.length), byView((view) => VIEWS[view].bars), "the charts are there");
 
     const { see, answer } = await tile();
