@@ -2044,6 +2044,7 @@ const LOCKED = 'console.error("security: User interaction is not allowed."); pro
 /** Each row is a value that hive secret set is given: what is special, the value, what the keychain does before it does what it is asked, and what hive says when it isn't kept, or null when it is. */
 const GIVEN: [what: string, value: string, spoil: string, says: string | null][] = [
   ["of the longest that fits", "x".repeat(LONGEST), "", null],
+  ["of 7 characters, which is too short for hive to take out of what a session prints,", "abc-xyz", "", null],
   ["one longer than that", "x".repeat(LONGEST + 1), "", TOO_LONG],
   ["that is empty", "", "", NO_VALUE],
   ["that is blank", " \n\n", "", NO_VALUE],

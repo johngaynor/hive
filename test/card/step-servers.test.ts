@@ -1,18 +1,26 @@
-// Starts hive: mcp
-// What a session that is given MCP servers hands to Claude Code, and how it ends
-// when one of them isn't connected.
+// Starts hive: mcp, run, resume
+// What a session that is given MCP servers hands to Claude Code, how it ends when
+// one of them isn't connected, and that the values of their secrets are in nothing
+// that hive keeps or passes on of what Claude Code prints.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { pathToFileURL } from "node:url";
 import { SessionError, runSession } from "../../src/agent/claude.ts";
 import type { SessionServer, SessionSpec } from "../../src/agent/claude.ts";
-import { allow, entryOf, forget, hashOf } from "../../src/factory/mcp-allowed.ts";
+import type { Event } from "../../src/card/events.ts";
+import { readLines } from "../../src/card/log.ts";
+import { outputOf, readRun } from "../../src/card/run-file.ts";
+import { allow, entryOf, hashOf } from "../../src/factory/mcp-allowed.ts";
 import type { McpServer } from "../../src/factory/servers.ts";
-import { answered, clonedRepo, commands, event, fakeClaude, setEnv } from "../fake-claude.ts";
-import { CLI } from "../fake-cli.ts";
+import { fileOf } from "../../src/git/git.ts";
+import { API_KEY, allIn, answered, clonedRepo, commands, event, fakeClaude, fakeKeychain, fromChat, linearIssue, setBilling, setEnv, standInForLinear, until } from "../fake-claude.ts";
+import { CLI, FACTORY, stops } from "../fake-cli.ts";
+import { holding } from "../fake-keychain.ts";
+import "../leftovers.ts";
 
 /** A server with a `url` and one with a `command`, as a session is given them. */
 const DOCS = { name: "docs", hash: "0d".repeat(32), url: "https://mcp.example.com/mcp?of=it's" };
@@ -24,6 +32,18 @@ const specOf = (folder: string, servers: SessionServer[] | undefined): SessionSp
 /** What claude prints as a session begins, with `servers` as its list of MCP servers, or no list. */
 const init = (servers?: unknown): string => `${JSON.stringify({ type: "system", subtype: "init", session_id: "s1", mcp_servers: servers })}\n`;
 const connected = (...names: string[]) => names.map((name) => ({ name, status: "connected" }));
+
+/** The file of the approval with that hash. */
+const approvalOf = (hash: string) => path.join(process.env.HOME!, ".hive/mcp-allowed", `${hash}.json`);
+
+/** Approves the entry of the server called `name` until the test ends, and gives the server as a session is given it. */
+function approved(t: TestContext, name: string, server: McpServer): SessionServer {
+  const entry = entryOf(name, server);
+  const hash = hashOf(entry);
+  allow(entry);
+  t.after(() => rmSync(approvalOf(hash), { recursive: true, force: true })); // A test can put a folder there.
+  return { name, hash, url: server.url };
+}
 
 const ANSWER = answered("s1", { status: "done", handoff: "Done." }, 0.25);
 /** What claude prints in a session that has both servers. */
@@ -80,14 +100,8 @@ test("a session that Claude Code no longer has is given its MCP servers again wh
 test("what Claude Code is told to run for each MCP server is this hive, which fills in the secret that no argument has", async (t) => {
   const secret = "s3cret of {{ONE}}";
   setEnv(t, "HIVE_SECRET_ONE", secret);
-  const approved = (name: string, server: McpServer): SessionServer => {
-    const entry = entryOf(name, server);
-    allow(entry);
-    t.after(() => forget(hashOf(entry)));
-    return { name, hash: hashOf(entry), url: server.url };
-  };
-  const docs = approved("docs", { url: DOCS.url, headers: { Authorization: "Bearer {{ONE}}" } });
-  const files = approved("files", { command: process.execPath, args: ["-e", "process.stdout.write(process.env.TOKEN)"], env: { TOKEN: "{{ONE}}" } });
+  const docs = approved(t, "docs", { url: DOCS.url, headers: { Authorization: "Bearer {{ONE}}" } });
+  const files = approved(t, "files", { command: process.execPath, args: ["-e", "process.stdout.write(process.env.TOKEN)"], env: { TOKEN: "{{ONE}}" } });
   const claude = fakeClaude(t, [`${init(connected("docs", "files"))}${ANSWER}`]);
   commands(t, { hive: "echo another hive", node: "echo another node" }); // Whoever runs hive can have either first on the PATH.
   await runSession(specOf(claude.folder, [docs, files]));
@@ -212,3 +226,159 @@ for (const [what, output, code, why, session] of UNTOLD) {
     });
   });
 }
+
+/** A value that JSON writes another way. */
+const QUOTING = 'a "quoted" \\ value';
+
+/**
+ * Each row is what a session hands off, the secrets of its servers, each with what
+ * its variable and its keychain item have, the hand-off as claude prints it, and as
+ * hive gives it back. The first secret is that of a server with a `url`, and the
+ * others are those of one with a `command`. With a `key`, the session is billed to
+ * that. When it `isGone`, Claude Code no longer has the session to go on with.
+ */
+const TAKEN_OUT: [what: string, secrets: Record<string, { variable?: string; item?: string }>, says: string, gives: string, more?: { key?: string; isGone?: true }][] = [
+  [
+    "each value whole, where one is the start of another and one its end",
+    { ONE: { item: "token-12" }, TWO: { item: "token-1234-end" }, THREE: { item: "1234-end" } },
+    "token-1234-end, token-12 and 1234-end, and token-12 again",
+    "<the secret TWO>, <the secret ONE> and <the secret THREE>, and <the secret ONE> again",
+  ],
+  ['a value with a " and a \\ in it, also in JSON that is itself text', { ONE: { variable: QUOTING } }, `${QUOTING} in ${JSON.stringify({ token: QUOTING })}`, '<the secret ONE> in {"token":"<the secret ONE>"}'],
+  ["a value with signs that a pattern gives a meaning", { ONE: { item: "^a.b*c+(d)|[e]{2}?$" } }, "^a.b*c+(d)|[e]{2}?$, not axb*c+(d)", "<the secret ONE>, not axb*c+(d)"],
+  ["the value of the variable and that of the keychain, which differ", { ONE: { variable: "of-the-shell", item: "of-the-keychain" } }, "of-the-shell and of-the-keychain", "<the secret ONE> and <the secret ONE>"],
+  ["a value that is in what takes the place of another", { ONE: { item: "another-value" }, TWO: { item: "the secret" } }, "another-value isn't the secret", "<the secret ONE> isn't <the secret TWO>"],
+  ['the value of a secret with a " and a $& in its name', { ONE: {}, 'my "$&"': { variable: "of-an-odd-name" } }, "It is of-an-odd-name.", 'It is <the secret my "$&">.'],
+  ["the first name of a value that two secrets have", { ONE: { item: "the-same-value" }, TWO: { item: "the-same-value" } }, "It is the-same-value.", "It is <the secret ONE>."],
+  ["a value beside the Anthropic key, which another secret has too", { ONE: { item: "of-the-keychain" }, TWO: { item: API_KEY } }, `${API_KEY} and of-the-keychain`, "<the key> and <the secret ONE>", { key: API_KEY }],
+  ["a value beside an Anthropic key of 6 characters", { ONE: { item: "of-the-keychain" } }, "sk-ant and of-the-keychain", "<the key> and <the secret ONE>", { key: "sk-ant" }],
+  ["a value of 8 characters, but none of 7", { ONE: { item: "1234567" }, TWO: { item: "abcdefgh" } }, "1234567 and abcdefgh", "1234567 and <the secret TWO>"],
+  ["a value beside a secret whose value is empty", { ONE: { item: "" }, TWO: { item: "of-the-keychain" } }, "It is of-the-keychain.", "It is <the secret TWO>."],
+  ["a value beside a secret that is missing", { ONE: {}, TWO: { item: "of-the-keychain" } }, "It is of-the-keychain.", "It is <the secret TWO>."],
+  ["a value in the session that takes the place of one that Claude Code no longer has", { ONE: { item: "of-the-keychain" } }, "It is of-the-keychain.", "It is <the secret ONE>.", { isGone: true }],
+];
+for (const [what, secrets, says, gives, { key, isGone = false } = {}] of TAKEN_OUT) {
+  test(`hive takes the values of its MCP servers' secrets out of what a session hands off: ${what}`, async (t) => {
+    const [first, ...others] = Object.keys(secrets);
+    const items: Record<string, string> = key === undefined ? {} : { "hive-anthropic": key };
+    for (const [name, { variable, item }] of Object.entries(secrets)) {
+      setEnv(t, `HIVE_SECRET_${name}`, variable);
+      if (item !== undefined) items[`hive-secret/${name}`] = item;
+    }
+    const keychain = fakeKeychain(t, items);
+    if (key !== undefined) setBilling(t, "api");
+    const docs = approved(t, "docs", { url: DOCS.url, headers: { Authorization: `Bearer {{${first}}}` } });
+    const files = approved(t, "files", { command: "files-mcp", env: Object.fromEntries(others.map((name, at) => [`TOKEN_${at}`, `{{${name}}}`])) });
+    const session = `${init(connected("docs", "files"))}${answered("s1", { status: "done", handoff: says })}`;
+    const claude = fakeClaude(t, isGone ? [new Error("No conversation found with session ID: old"), session] : [session]);
+
+    const { answer } = await runSession({ ...specOf(claude.folder, [docs, files]), ...(isGone ? { resume: "old" } : {}) });
+    assert.deepEqual(answer, { status: "done", handoff: gives });
+    assert.equal(claude.calls().length, isGone ? 2 : 1);
+    assert.deepEqual(keychain().filter((asked) => !asked.includes("hive-anthropic")).sort(), Object.keys(secrets).map((name) => `find-generic-password -s hive-secret/${name} -w`).sort(), "each is read once");
+  });
+}
+
+for (const servers of [undefined, []]) {
+  test(`a session with ${servers === undefined ? "no word on MCP servers" : "an empty list of them"} hands off what claude prints, also the value of a secret, and hive looks for none`, async (t) => {
+    setEnv(t, "HIVE_SECRET_ONE", "of-the-shell");
+    const keychain = fakeKeychain(t, { "hive-secret/ONE": "of-the-keychain" });
+    const answer = { status: "done" as const, handoff: "of-the-shell and of-the-keychain" };
+    const claude = fakeClaude(t, [answered("s1", answer)]);
+    assert.deepEqual((await runSession(specOf(claude.folder, servers))).answer, answer);
+    assert.deepEqual(keychain(), []);
+  });
+}
+
+/** Each row is what hive can't read as a session starts, how that comes to be for a server whose approval has that hash, and why the session then doesn't start. The server's secret is `O\tNE`, and its variable is set. */
+const UNREADABLE: [what: string, spoil: (t: TestContext, hash: string) => void, why: (hash: string) => string][] = [
+  ["the keychain, which is locked", (t) => void holding(t, [], 'console.error("security: User interaction is not allowed."); process.exit(36);'), () => "hive can't read the secret O␉NE: security: User interaction is not allowed."],
+  ["an approval as it was approved, since it was changed by hand", (_, hash) => appendFileSync(approvalOf(hash), " "), (hash) => `${approvalOf(hash)} isn't what was approved, since its text doesn't have the hash that it is named by. Approve the server again with hive mcp allow <factory> <server>.`],
+  [
+    "an approval at all, since a folder is in its place",
+    (_, hash) => {
+      rmSync(approvalOf(hash));
+      mkdirSync(approvalOf(hash));
+    },
+    (hash) => `hive can't tell whether an MCP server is approved, since it can't read ${approvalOf(hash)}: EISDIR: illegal operation on a directory, read`,
+  ],
+];
+for (const [what, spoil, why] of UNREADABLE) {
+  test(`a session with an MCP server doesn't start when hive can't read ${what}`, async (t) => {
+    setEnv(t, "HIVE_SECRET_O\tNE", "of-the-shell");
+    const docs = approved(t, "docs", { url: DOCS.url, headers: { Authorization: "Bearer {{O\tNE}}" } });
+    spoil(t, docs.hash);
+    const claude = fakeClaude(t, [`${init(connected("docs"))}${ANSWER}`]);
+    await assert.rejects(runSession(specOf(claude.folder, [docs])), (error) => {
+      assert.ok(error instanceof SessionError);
+      assert.equal(error.message, `the session can't start, since ${why(docs.hash)}`);
+      return true;
+    });
+    assert.equal(claude.calls().length, 0);
+  });
+}
+
+/** Has each hive that the test starts from here on give `servers` to the session of every step, since no step gives its session any yet. The two modules that do so go in `folder`. */
+function giveSteps(t: TestContext, folder: string, servers: SessionServer[]): void {
+  const [hook, given] = [path.join(folder, "hook.mjs"), path.join(folder, "given.mjs")];
+  const real = JSON.stringify(import.meta.resolve("../../src/agent/claude.ts"));
+  writeFileSync(given, `import { runSession as start } from ${real};\nexport * from ${real};\nexport const runSession = (spec, ...more) => start({ ...spec, servers: ${JSON.stringify(servers)} }, ...more);\n`);
+  writeFileSync(
+    hook,
+    `import { registerHooks } from "node:module";
+const isTheSteps = (name, { parentURL = "" }) => name === "../agent/claude.ts" && parentURL.endsWith("/src/card/step.ts");
+registerHooks({ resolve: (name, from, next) => (isTheSteps(name, from) ? { url: ${JSON.stringify(pathToFileURL(given))}, shortCircuit: true } : next(name, from)) });
+`,
+  );
+  setEnv(t, "NODE_OPTIONS", `${process.env.NODE_OPTIONS ?? ""} --import=${pathToFileURL(hook)}`.trim());
+}
+
+test("a card whose step has an MCP server leaves the value of its secret in no file of hive's, no event and no comment on its issue, both when the session fails with it and when it asks with it", async (t) => {
+  const secret = 's3cret-"one"\\of it';
+  setEnv(t, "HIVE_SECRET_ONE", secret);
+  const claude = fakeClaude(t, [
+    new Error(`The server said ${secret}.`),
+    [
+      init(connected("docs")),
+      event("assistant", { type: "text", text: `I was given ${secret}.` }),
+      event("user", { type: "tool_result", is_error: true, content: `Refused ${secret}` }),
+      answered("main", { status: "needs-human", handoff: `Is ${secret} yours?` }),
+    ].join(""),
+  ]);
+  const { checkout } = clonedRepo(t);
+  const asked = standInForLinear(t, checkout, linearIssue({ number: 12, title: "Export orders", state: "unstarted" }));
+  giveSteps(t, path.dirname(checkout), [approved(t, "docs", { url: DOCS.url, headers: { Authorization: "Bearer {{ONE}}" } })]);
+  const folder = `${checkout}-worktrees/lab-12-export-orders`;
+  /** Has a chat run hive, whose card then runs on by itself, and gives all that is in hive-output.txt once that has ended with how to go on. */
+  const keptOf = async (cwd: string, ...args: string[]): Promise<string> => {
+    const { printed } = await fromChat(cwd, ...args);
+    assert.ok(existsSync(folder), printed);
+    await stops(folder);
+    const kept = () => readFileSync(outputOf(folder), "utf8");
+    await until("the card's hive has said how to go on", () => /\n {2}node .* answer "<[^>]+>"\n$/.test(kept())); // It says so after it has let go of the card.
+    return kept();
+  };
+  const failed = await keptOf(checkout, "run", FACTORY, "LAB-12");
+  const asks = await keptOf(folder, "resume");
+  assert.deepEqual(claude.calls().map(({ args }) => args.some((arg) => arg.startsWith("--mcp-config="))), [true, true], "each session has the server");
+
+  const [run, log] = [fileOf(folder), path.join(checkout, ".git/hive-log.jsonl")].map((file) => readFileSync(file, "utf8")) as [string, string];
+  const said = "The server said <the secret ONE>.";
+  const question = "Is <the secret ONE> yours?";
+  assert.ok(failed.includes(said), failed);
+  for (const text of ["I was given <the secret ONE>.", "failed: Refused <the secret ONE>", question]) assert.ok(asks.includes(text), asks);
+  assert.equal(readRun(folder)!.handoffs.at(-1)!.text, question);
+  assert.ok(run.includes(question), run);
+  assert.ok(log.includes(said), log);
+  const events = readLines<Event>(path.join(process.env.HOME!, ".hive/events.jsonl")).filter((one) => one.worktree === folder && one.event !== "started");
+  assert.deepEqual(events.map((one) => [one.event, one.summary, one.question]), [
+    ["failed", `plan crashed: the session ended with no answer: ${said}`, undefined],
+    ["needs-human", `plan asks you: ${question}`, question],
+  ]);
+  const comments = asked().map((body) => JSON.parse(body) as { query: string; variables: { text: string } }).filter(({ query }) => query.includes("commentCreate"));
+  assert.deepEqual(comments.map(({ variables }) => variables.text.split("\n")[0]), [question]);
+
+  // By its start alone, which is the same however the rest is written.
+  const places = { "git's folder": allIn(path.join(checkout, ".git")), "~/.hive": allIn(path.join(process.env.HOME!, ".hive")), "what Linear was sent": asked().join("\n"), "what the first hive printed": failed };
+  for (const [where, text] of Object.entries(places)) assert.ok(!text.includes("s3cret-"), `the value is in ${where}`);
+});
