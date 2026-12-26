@@ -14,6 +14,7 @@ import { FROM_LAUNCHD, hasWatch, installKind, installWatches, uninstallKind, uni
 import type { Kind } from "../launchd.ts";
 import { answerChat } from "../notify/chat-answer.ts";
 import { notify, threadsOn } from "../notify/run.ts";
+import type { unpair } from "../notify/run.ts";
 import { AlreadyRuns, dispatch, portIn } from "../runner/dispatcher.ts";
 import { switchMachine } from "../runner/off.ts";
 import { pricesNow, setPrice } from "../runner/prices.ts";
@@ -126,9 +127,12 @@ export function paired(code: string): string {
   return `Send this code to the bot in Telegram, from the chat that is to be paired:\n  ${code}\nThe first chat that sends it is paired, and it works only once. A new ${HIVE} notifier pair replaces it.${runs}`;
 }
 
-/** What hive notifier unpair says of the chat it forgot, or of none. */
-export function unpaired(chat: string | null): string {
-  return chat === null ? "No chat is paired, so none was forgotten." : `The chat ${chat} is no longer paired. To pair one again:\n  ${HIVE} notifier pair`;
+/** What hive notifier unpair says of the chat it forgot, and of why the bot's menu may be left there, or of no chat. */
+export function unpaired(forgotten: Awaited<ReturnType<typeof unpair>>): string {
+  if (forgotten === null) return "No chat is paired, so none was forgotten.";
+  const { chat, menuLeft } = forgotten;
+  const left = menuLeft === null ? "" : `\nIts menu may still list the bot's commands, since hive couldn't take that away: ${menuLeft} To try again, pair the chat and unpair it again.`;
+  return `The chat ${chat} is no longer paired. To pair one again:\n  ${HIVE} notifier pair${left}`;
 }
 
 /** hive notifier threads on: switches the bot's threads on, for hive alone to open, and says so once both are. */

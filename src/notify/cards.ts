@@ -63,6 +63,19 @@ export interface Sent {
   cards?: Listed[];
   /** Of the brief: set once its Help all has run, so that another tap is passed over. */
   helped?: true;
+  /** Of the question which space a /new is for: what its buttons go by. It is of no card, so its `worktree` is null. */
+  question?: Question;
+  /** Of that question: the space that a tap has started the chat in, so that another tap starts none. */
+  started?: string;
+}
+
+/** What is kept of the question which space a /new is for. */
+interface Question {
+  /** The number of the update that the /new came in, and what it asks. */
+  update: number;
+  message: string;
+  /** The names of the spaces as the question was sent, which its buttons hold the index of. */
+  spaces: string[];
 }
 
 /** A card that the brief lists, as it is kept. */
@@ -137,12 +150,16 @@ export function messageOf(event: Event, card: Card | null, n: number, offer: Off
 /** The data of the brief's button, under the message with number `n`, that sends the message of the card it lists at `index`. */
 export const cardDataOf = (n: number, index: number): string => `${n}:c${index}`;
 
-/** What a press's data asks of which message: a button that acts, or one of the brief's, by the index of its card. Null when it is no such data. */
-export function pressOf(data: string): { n: number; letter: Letter } | { n: number; card: number } | null {
+/** The data of the button, under the question with number `n`, that picks the space it lists at `index`. */
+export const spaceDataOf = (n: number, index: number): string => `${n}:p${index}`;
+
+/** What a press's data asks of which message: a button that acts, one of the brief's, by the index of its card, or one that picks a space, by its index. Null when it is no such data. */
+export function pressOf(data: string): { n: number; letter: Letter } | { n: number; card: number } | { n: number; space: number } | null {
   const [, n, letter] = /^(\d+):([yarsmgxhd])$/.exec(data) ?? [];
   if (n !== undefined) return { n: Number(n), letter: letter as Letter };
-  const [, of, card] = /^(\d+):c(\d+)$/.exec(data) ?? [];
-  return of === undefined ? null : { n: Number(of), card: Number(card) };
+  const [, of, kind, index] = /^(\d+):([cp])(\d+)$/.exec(data) ?? [];
+  if (of === undefined) return null;
+  return kind === "c" ? { n: Number(of), card: Number(index) } : { n: Number(of), space: Number(index) };
 }
 
 /** What the human asked of a message: a button, or a reply with its text. */

@@ -198,7 +198,7 @@ export const USAGE = `Usage:
   hive notifier               Read what is sent to hive's Telegram bot, until you stop it. One runs on a computer at most.
                               The bot's token is in HIVE_TELEGRAM_TOKEN, or else in the keychain item hive-telegram
   hive notifier pair          Print a code that pairs the chat that sends it to the bot first. Only one chat is paired
-  hive notifier unpair        Forget the chat that is paired
+  hive notifier unpair        Forget the chat that is paired, and take the bot's menu of commands away there
   hive notifier test          Send the chat that is paired a test message, whether or not the notifier runs
   hive notifier threads on    Switch threads on for the bot, which /new needs, and keep its users from opening any themselves,
                               whether or not the notifier runs or a chat is paired

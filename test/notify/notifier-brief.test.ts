@@ -212,7 +212,7 @@ for (const listing of [false, true]) {
     telegram.send(PAIRED, "/brief"); // Taken after the reply, so that once it is sent, the reply has been seen to.
     await until("the second brief is sent", () => sentOf(telegram).length === 2);
     await wait(1200);
-    assert.deepEqual(telegram.asked().map(({ method }) => method).filter((method) => method !== "getMe"), ["sendMessage", "sendMessage"]);
+    assert.deepEqual(telegram.asked().map(({ method }) => method).filter((method) => method !== "getMe" && method !== "setMyCommands"), ["sendMessage", "sendMessage"]);
     assert.equal(await notifier.stop(), 130);
   });
 }
