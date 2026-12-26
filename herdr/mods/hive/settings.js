@@ -87,7 +87,12 @@
 // to start it with `hive notifier` in a terminal, since the button of Services
 // says Stop once the watch and the dispatcher run.
 //
-// Rented machines' sets how long a rented machine has no run before the dispatcher
+// Rented machines' shows every figure of the rent levels in a table, which rent-table.js
+// draws. rent-figures.ts reads them with the code of `hive rent set`, each time the view
+// comes to show and again after a click below, whether its time was saved or not. When
+// they can't be read, it says why in red in place of the table.
+//
+// Below that, it sets how long a rented machine has no run before the dispatcher
 // gives it back, one choice for this computer too, for the levels low, moderate and
 // aggressive together. rent-idle.ts reads and sets it with the code of `hive rent
 // idle`. A time that is none of the four choices is one more while it holds. When
@@ -99,6 +104,7 @@ import { Input, InputState, h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, spaces, writeTextFile } from "herdr";
 import { SIZES, WIDGETS, barOn, barSize, setBar, setBarSize, setWidget, widgetsOff } from "./bar.js";
 import { READ_MS, setTeam, teamFor } from "./issues.js";
+import { UNREAD_FIGURES, rentTable } from "./rent-table.js";
 import { presses, seen } from "./seen.js";
 import { keyOf } from "./teams.js";
 import { frame, looseFrame } from "./tile.js";
@@ -287,6 +293,10 @@ export class Settings {
   switches = UNREAD_SWITCHES;
   /** How many minutes a rented machine has no run before it is given back, as rent-idle.ts last said, or null when that isn't known or isn't the same at the three levels, whether rent-idle.ts runs, and what is said of it. */
   idle = UNREAD_IDLE;
+  /** The figures of the rent levels, as rent-figures.ts last said, in the form that rent-table.js draws. */
+  figures = UNREAD_FIGURES;
+  /** How many reads of those have started. What an earlier one says is left out once a later one has, since it may be from before an idle time was saved. */
+  figuresReads = 0;
   /** The names of the API keys that were saved or removed since api-key.ts last answered. The name of the picked one is the same then, but the spend is another key's. */
   changedKeys = new Set();
   /** What keys.ts said, or null before that. */
@@ -429,6 +439,8 @@ export class Settings {
       this.idle = UNREAD_IDLE;
       this.askIdle(cx);
     }
+    this.figures = UNREAD_FIGURES;
+    this.askFigures(cx);
   }
 
   draw(t, _narrow, _width, height = Infinity, cx) {
@@ -436,7 +448,7 @@ export class Settings {
     const of = (say, text) => (say?.of === text ? say : null);
     const saves = { busy: this.keyBusy, ...Object.fromEntries(Object.keys(this.keyBoxes).map((key) => [key, of(this.keySays[key], this.typed(key))])) };
     const credits = { busy: this.creditBusy, ...Object.fromEntries(Object.entries(this.creditBoxes).map(([name, box]) => [name, of(this.creditSays[name], box.value())])) };
-    const state = { space: this.space?.name ?? null, say: of(this.say, this.box.value()), busy: this.busy, saves, billing: this.billing, account: this.account, apiKey: this.apiKey, keys: this.keys, removals: this.removals, bar: { on: barOn(), off: widgetsOff(), size: barSize() }, usage: usage(), picked: picked(), spend: this.spend, credits, notifier: this.notifier, switches: this.switches, idle: this.idle, running: seen().notifier, presses: presses(), now: Date.now() };
+    const state = { space: this.space?.name ?? null, say: of(this.say, this.box.value()), busy: this.busy, saves, billing: this.billing, account: this.account, apiKey: this.apiKey, keys: this.keys, removals: this.removals, bar: { on: barOn(), off: widgetsOff(), size: barSize() }, usage: usage(), picked: picked(), spend: this.spend, credits, notifier: this.notifier, switches: this.switches, idle: this.idle, figures: this.figures, running: seen().notifier, presses: presses(), now: Date.now() };
     const does = { save: (cx) => this.save(cx), saveKey: (key, cx) => this.saveKey(key, cx), bill: (mode, cx) => this.bill(mode, cx), workOn: (choice, cx) => this.workOn(choice, cx), payWith: (name, cx) => this.payWith(name, cx), remove: (key, cx) => this.remove(key, cx), removeApiKey: (name, cx) => this.removeApiKey(name, cx), switchBar: (cx) => this.switchBar(cx), sizeBar: (size, cx) => this.sizeBar(size, cx), switchWidget: (name, cx) => this.switchWidget(name, cx), pickAccount: (name, cx) => this.pickAccount(name, cx), setCredit: (name, cx) => this.setCredit(name, cx), notify: (command, cx) => this.runNotifier(command, cx), toggle: (event, cx) => this.toggle(event, cx), giveBackAfter: (minutes, cx) => this.giveBackAfter(minutes, cx) };
     return page(t, height, this.box, this.keyBoxes, this.keyName, this.creditBoxes, state, does);
   }
@@ -560,7 +572,7 @@ export class Settings {
     this.askIdle(cx, minutes);
   }
 
-  /** Has rent-idle.ts set the idle time of the three levels to `minutes`, when there are any, and marks what it then says holds, which is nothing when theirs differ. When it fails, nothing is marked, with why in red. */
+  /** Has rent-idle.ts set the idle time of the three levels to `minutes`, when there are any, and marks what it then says holds, which is nothing when theirs differ. When it fails, nothing is marked, with why in red. The table of the levels is read again after a set, also after one that failed, since the time can be saved by then. */
   askIdle(cx, minutes) {
     this.running.add("idle");
     cx.spawn(async (cx) => {
@@ -570,6 +582,23 @@ export class Settings {
         this.idle = { minutes: null, busy: false, say: { text: error.message, bad: true } };
       }
       this.running.delete("idle");
+      if (minutes !== undefined) this.askFigures(cx);
+      cx.notify();
+    });
+  }
+
+  /** Has rent-figures.ts read the figures of the rent levels. What shows of them stays until it has answered. When it fails, there are none, with why in red. */
+  askFigures(cx) {
+    const read = ++this.figuresReads;
+    cx.spawn(async (cx) => {
+      let figures;
+      try {
+        figures = { list: await runFigures(), say: null };
+      } catch (error) {
+        figures = { list: null, say: { text: error.message, bad: true } };
+      }
+      if (read !== this.figuresReads) return;
+      this.figures = figures;
       cx.notify();
     });
   }
@@ -940,6 +969,13 @@ async function runIdle(minutes) {
   return JSON.parse(stdout);
 }
 
+/** The figures of the rent levels that rent-figures.ts says hold, each as listFigures in src/runner/figures.ts has it, but with no `m` after a time. It throws an Error that says why when it couldn't. */
+async function runFigures() {
+  const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/rent-figures.ts`]);
+  if (code !== 0) throw new Error(stderr.trim() || `node ended with ${code}`);
+  return JSON.parse(stdout);
+}
+
 /** Which events notify.ts says the notifier sends, as `{ on, problem }`, once it has switched one as `change` says, such as `["on", "started"]`, when that isn't empty. It throws an Error that says why when it couldn't. */
 async function runNotify(change) {
   const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/notify.ts`, ...change]);
@@ -1105,7 +1141,7 @@ function money(cents, short = false) {
 }
 
 /** The three columns of tiles. Each has GAP at its right, so that they are as wide as the layout's first column, Space, which has it too. `height` is how high they are, Infinity before that is known. Linear and Rented machines are as high as they need, but each at most half of that. */
-function page(t, height, box, keyBoxes, keyName, creditBoxes, { space, say, busy, saves = { busy: false }, billing, account = { on: { folder: null, signIn: null }, busy: false, say: null }, apiKey = { on: { name: "default", missing: false }, busy: false, say: null }, keys, removals = {}, bar ={ on: false, off: [], size: "thin" }, usage = null, picked = null, spend = null, credits = { busy: false }, notifier = { busy: false, say: null }, switches = UNREAD_SWITCHES, idle = UNREAD_IDLE, running, presses = { starts: {}, stops: {} }, now = 0 }, { save, saveKey, bill, workOn, payWith, remove, removeApiKey, switchBar, sizeBar, switchWidget, pickAccount, setCredit, notify, toggle, giveBackAfter }) {
+function page(t, height, box, keyBoxes, keyName, creditBoxes, { space, say, busy, saves = { busy: false }, billing, account = { on: { folder: null, signIn: null }, busy: false, say: null }, apiKey = { on: { name: "default", missing: false }, busy: false, say: null }, keys, removals = {}, bar ={ on: false, off: [], size: "thin" }, usage = null, picked = null, spend = null, credits = { busy: false }, notifier = { busy: false, say: null }, switches = UNREAD_SWITCHES, idle = UNREAD_IDLE, figures = UNREAD_FIGURES, running, presses = { starts: {}, stops: {} }, now = 0 }, { save, saveKey, bill, workOn, payWith, remove, removeApiKey, switchBar, sizeBar, switchWidget, pickAccount, setCredit, notify, toggle, giveBackAfter }) {
   const spent = keys?.admin?.set === true ? spendLine(spend) : null;
   // With one account, there is nothing to pick.
   const on = usage !== null && usage.length > 1 ? shown(usage, picked) : undefined;
@@ -1178,6 +1214,7 @@ function page(t, height, box, keyBoxes, keyName, creditBoxes, { space, say, busy
       .children(telegramLines(t, keys, removals, notifier, remove, notify))
       .children(notifierStatus(t, notifierLine(running, presses, now)));
   const rented = atMostHalf("rented")
+      .child(rentTable(t, figures))
       .child(div().text_color(t.foreground).child("Idle for"))
       .child(h_flex().flex_none().flex_wrap().gap(8).items_center().children(idleChoices(idle.minutes).map((minutes) => choice(t, `settings-idle-${minutes}`, `${minutes} min`, minutes === idle.minutes, idle.busy, (cx) => giveBackAfter(minutes, cx)))))
       .child(div().text_color(t.muted).child("A rented machine is given back after this long with no run, at the levels low, moderate and aggressive. A spare stays while a run waits or a rented machine has one, and for this long after."))

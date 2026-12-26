@@ -67,22 +67,43 @@ const IDLE_SCRIPT = "/home/herdr/mods/hive/rent-idle.ts";
 /** What rent-idle.ts answers when a rented machine is given back after that many minutes with no run, or for null when the levels have times that differ. */
 const IDLE = (minutes: number | null) => ({ code: 0, stdout: `${minutes}\n`, stderr: "" });
 
-/** Opens the settings, as the view that V3 shows, which then wait for the billing to be read. `opened` is the `cx` they were made with. What keys.ts, account.ts, api-key.ts, notify.ts and rent-idle.ts are asked is kept out of `world`. They have answered `keys`, `account`, `apiKey`, `switches` and `idle`, or wait for `answerKeys`, `answerAccount`, `answerApiKey`, `answerSwitches` and `answerIdle` when that is null. */
-async function open(more: object = {}, keys: object | null = KEYS(), account: object | null = ON(null), apiKey: object | null = PAYS("default"), switches: object | null = SWITCHED(DEFAULT_ON), idle: object | null = IDLE(1)) {
+const FIGURES_SCRIPT = "/home/herdr/mods/hive/rent-figures.ts";
+/** hive's default of each figure of the rent levels that can be set, in the order and the form in which rent-figures.ts gives them. */
+const LEVEL_DEFAULTS = {
+  low: { wait: "10", idle: "1", burst: "never", most: "5", spares: "0" },
+  moderate: { wait: "5", idle: "1", burst: "5", most: "8", spares: "0" },
+  aggressive: { wait: "0", idle: "1", burst: "never", most: "32", spares: "1" },
+  max: { most: "32" },
+};
+/** Figures that were set, by level and figure. */
+type SetFigures = Record<string, Record<string, string>>;
+/** What rent-figures.ts answers when those figures were set, and the others are hive's defaults. */
+const LEVELS_AT = (set: SetFigures = {}) => ({
+  code: 0,
+  stdout: `${JSON.stringify(Object.entries(LEVEL_DEFAULTS).flatMap(([level, its]) => Object.entries(its).map(([figure, byDefault]) => {
+    const value = set[level]?.[figure];
+    return { level, figure, value: value ?? byDefault, byDefault, isSet: value !== undefined };
+  })))}\n`,
+  stderr: "",
+});
+
+/** Opens the settings, as the view that V3 shows, which then wait for the billing to be read. `opened` is the `cx` they were made with. What keys.ts, account.ts, api-key.ts, notify.ts, rent-idle.ts and rent-figures.ts are asked is kept out of `world`. They have answered `keys`, `account`, `apiKey`, `switches`, `idle` and `figures`, or wait for `answerKeys`, `answerAccount`, `answerApiKey`, `answerSwitches`, `answerIdle` and `answerFigures` when that is null. */
+async function open(more: object = {}, keys: object | null = KEYS(), account: object | null = ON(null), apiKey: object | null = PAYS("default"), switches: object | null = SWITCHED(DEFAULT_ON), idle: object | null = IDLE(1), figures: object | null = LEVELS_AT()) {
   await v3World("settings", more);
   const { Settings } = await import("../../herdr/mods/hive/settings.js");
   const opened = context();
   const settings = new Settings(opened);
   opened.open = false;
-  const asked = world.asked.splice(1, 5);
-  assert.deepEqual(asked.map((one: unknown[]) => one.slice(0, 2)), [["node", ["/home/herdr/mods/hive/keys.ts"]], ["node", [ACCOUNT_SCRIPT]], ["node", [API_KEY_SCRIPT]], ["node", [NOTIFY_SCRIPT]], ["node", [IDLE_SCRIPT]]]);
-  const [answerKeys, answerAccount, answerApiKey, answerSwitches, answerIdle] = world.reads.splice(1, 5);
+  const asked = world.asked.splice(1, 6);
+  assert.deepEqual(asked.map((one: unknown[]) => one.slice(0, 2)), [["node", ["/home/herdr/mods/hive/keys.ts"]], ["node", [ACCOUNT_SCRIPT]], ["node", [API_KEY_SCRIPT]], ["node", [NOTIFY_SCRIPT]], ["node", [IDLE_SCRIPT]], ["node", [FIGURES_SCRIPT]]]);
+  const [answerKeys, answerAccount, answerApiKey, answerSwitches, answerIdle, answerFigures] = world.reads.splice(1, 6);
   if (keys !== null) answerKeys(keys);
   if (account !== null) answerAccount(account);
   if (apiKey !== null) answerApiKey(apiKey);
   if (switches !== null) answerSwitches(switches);
   if (idle !== null) answerIdle(idle);
-  return { settings, opened, answerKeys, answerAccount, answerApiKey, answerSwitches, answerIdle };
+  if (figures !== null) answerFigures(figures);
+  return { settings, opened, answerKeys, answerAccount, answerApiKey, answerSwitches, answerIdle, answerFigures };
 }
 
 /** What is drawn in the tile of a section, linear, bar, claude, notifications or rented, with its title first. */
@@ -178,7 +199,7 @@ for (const [was, other, spaces] of CHOICES) {
 
     world.reads.shift()(BILLED(was));
     await Promise.all(opened.spawned);
-    assert.equal(opened.later.notified, 6, "the dialog is drawn again after each of its six reads");
+    assert.equal(opened.later.notified, 7, "the dialog is drawn again after each of its seven reads");
     const before = billing(settings);
     assert.deepEqual([before.on, before.dimmed, before.red], [[was], [false, false], []]);
     assert.ok(before.texts.some((text) => /cards and routines on this computer, from their next step on\. A chat never gets the key: one that starts in API mode runs on the account that claude is signed in to\.$/.test(text)));
@@ -489,7 +510,7 @@ const KEY_LINES: [what: string, space: boolean, answer: object, linear: Lines, a
 ];
 for (const [what, space, answer, linear, admin] of KEY_LINES) {
   test(`the Linear and the Claude section each say how their key stands when ${what}`, async () => {
-    const { settings, opened, answerKeys } = await open(space ? {} : { spaces: [] }, null, null, null, null, null);
+    const { settings, opened, answerKeys } = await open(space ? {} : { spaces: [] }, null, null, null, null, null, null);
     /** The headings, the controls, and what is said of the keys, from the top. */
     const shown = () =>
       read(settings.draw(THEME)).texts
@@ -910,9 +931,10 @@ for (const [what, first, red, click, given, answer, lit, after] of SWITCHES) {
   });
 }
 
-/** The Rented machines section: its choices in the order they are drawn, those that are marked, whether they are dimmed, and all that it says, with its colours. */
+/** The Rented machines section without its table: its choices in the order they are drawn, those that are marked, whether they are dimmed, and all that it says, with its colours. */
 function rented(settings: any) {
-  const { texts, ids } = tile(settings, "rented");
+  const { texts: all, ids } = tile(settings, "rented");
+  const texts = [all[0]!, ...all.slice(all.findIndex(({ text }) => text === "Idle for"))];
   const choices = [...ids].filter(([id]) => String(id).startsWith("settings-idle-")).map(([, at]) => ({ label: at.kids[0] as string, at }));
   return {
     choices: choices.map(({ label }) => label),
@@ -974,10 +996,135 @@ for (const [what, first, choices, on, red, click, given, answer, then, after, re
     await Promise.all(spawned);
     const now = rented(settings);
     assert.deepEqual([now.choices, now.on, now.dimmed, now.said], [then, after, then.map(() => false), redAfter.map((text) => [text, "ansi1"])]);
+    assert.deepEqual(world.asked.slice(2), [["node", [FIGURES_SCRIPT]]], "only the figures of the table are read again");
     now.click("3 min");
-    assert.equal(world.asked.length, after[0] === "3 min" ? 2 : 3, "another can be set after that");
+    assert.equal(world.asked.length, after[0] === "3 min" ? 3 : 4, "another can be set after that");
   });
 }
+
+/** The first thing under the title of the Rented machines section: the rows of the table of the levels' figures, with its heads first, the colour of each head, and the figures that aren't just in the usual colour, each with its colour and its tooltip. With no table, `rows` is null, and `said` has what is there in its place, with its colour. */
+function levelTable(settings: any) {
+  const { texts, ids } = tile(settings, "rented");
+  const [first] = ids.get("settings-rented-body").kids;
+  assert.equal(read(first).texts.length, texts.findIndex(({ text }) => text === "Idle for") - 1, "nothing else is between the title and Idle for");
+  if (!ids.has("settings-rent-figures")) return { rows: null, said: read(first).texts.map(({ text, color }) => [text, color]) };
+  const [names, box] = first.kids;
+  const columns = [names, ...box.kids];
+  const cells = box.kids.flatMap((column: any) => column.kids.slice(1));
+  return {
+    rows: names.kids.map((_: unknown, i: number) => columns.map((column) => read(column.kids[i]).texts.map(({ text }) => text).join())),
+    heads: columns.map((column) => read(column.kids[0]).texts[0]!.color),
+    marked: Object.fromEntries(cells.filter((cell: any) => cell.color !== "foreground" || "tip" in cell).map((cell: any) => [cell.elementId, [cell.color, cell.tip]])),
+  };
+}
+
+const HEADS = ["Level", "Most machines", "Idle for (min)", "Wait (min)", "Rent at once from (runs)", "Spares"];
+/** Figures that are set at every level, in the form of rent-figures.ts. That of aggressive's wait is its default. */
+const SOME_SET: SetFigures = { low: { wait: "3", idle: "5", burst: "4" }, moderate: { most: "10", burst: "never" }, aggressive: { wait: "0", spares: "2" }, max: { most: "20" } };
+/** Each row is the figures that are set, the rows of the table under its heads, and the cells in the accent colour, each with its tooltip. */
+const TABLES: [what: string, set: SetFigures, rows: string[][], marked: Record<string, string>][] = [
+  ["no figure is set", {}, [
+    ["Low", "5", "1", "10", "never", "0"],
+    ["Moderate", "8", "1", "5", "5", "0"],
+    ["Aggressive", "32", "1", "0", "never", "1"],
+    ["Max", "32", "never", "–", "–", "–"],
+  ], {}],
+  ["figures are set at every level, one of them to its default", SOME_SET, [
+    ["Low", "5", "5", "3", "4", "0"],
+    ["Moderate", "10", "1", "5", "never", "0"],
+    ["Aggressive", "32", "1", "0", "never", "2"],
+    ["Max", "20", "never", "–", "–", "–"],
+  ], {
+    "low-idle": "The default is 1 min", "low-wait": "The default is 10 min", "low-burst": "The default is never",
+    "moderate-most": "The default is 8", "moderate-burst": "The default is 5",
+    "aggressive-wait": "The default is 0 min", "aggressive-spares": "The default is 1",
+    "max-most": "The default is 32",
+  }],
+];
+for (const [what, set, rows, marked] of TABLES) {
+  test(`when ${what}, the table over Idle for has every figure of each level, with those that are set, and no others, in the accent colour with hive's default in a tooltip`, async () => {
+    const { settings } = await open({}, KEYS(), ON(null), PAYS("default"), SWITCHED(DEFAULT_ON), IDLE(1), LEVELS_AT(set));
+    await setImmediate();
+    assert.deepEqual(levelTable(settings), {
+      rows: [HEADS, ...rows],
+      heads: HEADS.map(() => "muted"),
+      marked: Object.fromEntries(Object.entries(marked).map(([cell, tip]) => [`settings-rent-${cell}`, ["accent", tip]])),
+    });
+  });
+}
+
+const FIGURES_READING = [["Reading the figures of each level…", "muted"]];
+const FIGURES_UNREAD = "The figures of the rent levels can't be read from /home/.hive/dispatcher/rent-figures.json: EACCES: permission denied";
+/** Answers the one run of that script that waits for an answer. */
+function answerRun(script: string, answer: object): void {
+  const waits = world.asked.flatMap(([, [ran]]: [string, string[]], i: number) => (ran === script ? [i] : []));
+  assert.equal(waits.length, 1, `${script} runs once`);
+  world.asked.splice(waits[0], 1);
+  world.reads.splice(waits[0], 1)[0](answer);
+}
+/** Clicks 3 min, whose save rent-idle.ts answers so. */
+const clicks = (answer: object) => async (settings: any) => {
+  rented(settings).click("3 min");
+  answerRun(IDLE_SCRIPT, answer);
+};
+/** Leaves the view, and has it show again. */
+async function showsAgain(settings: any): Promise<void> {
+  await goTo("overview");
+  settings.draw(THEME, false, 900, 800, context());
+  await goTo("settings");
+  settings.draw(THEME, false, 900, 800, context());
+}
+/** The idle times in the table, from low to max, or what is said in its place. */
+const idleTimes = (settings: any) => {
+  const { rows, said } = levelTable(settings);
+  return rows === null ? said : rows.slice(1).map((row: string[]) => row[2]);
+};
+const AT_IDLE = (minutes: string) => LEVELS_AT(Object.fromEntries(["low", "moderate", "aggressive"].map((level) => [level, { idle: minutes }])));
+const TIMES = (minutes: string) => [minutes, minutes, minutes, "never"];
+const RED = [[FIGURES_UNREAD, "ansi1"]];
+/** Each row is what rent-figures.ts answers first, and what then shows, what happens after that, what shows until rent-figures.ts has answered again, and that answer with what it shows. */
+const FIGURE_READS: [what: string, first: object, shown: unknown[], then: (settings: any) => Promise<void>, meanwhile: unknown[], second: object, after: unknown[]][] = [
+  ["a click on 3 min is saved", LEVELS_AT(), TIMES("1"), clicks(IDLE(3)), TIMES("1"), AT_IDLE("3"), TIMES("3")],
+  ["the save of 3 min fails", LEVELS_AT(), TIMES("1"), clicks(FAILED(IDLE_UNSAVED)), TIMES("1"), AT_IDLE("5"), TIMES("5")],
+  ["a click on 3 min is saved, after which they can't be read", LEVELS_AT(), TIMES("1"), clicks(IDLE(3)), TIMES("1"), FAILED(FIGURES_UNREAD), RED],
+  ["a click on 3 min is saved, before which they couldn't be read", FAILED(FIGURES_UNREAD), RED, clicks(IDLE(3)), RED, AT_IDLE("3"), TIMES("3")],
+  ["the settings show again", LEVELS_AT(), TIMES("1"), showsAgain, FIGURES_READING, AT_IDLE("5"), TIMES("5")],
+];
+for (const [what, first, shown, then, meanwhile, second, after] of FIGURE_READS) {
+  test(`the levels' figures are read as the settings open, and again once ${what}, and the table, or why there is none, goes by the last read`, async () => {
+    const { settings, opened, answerFigures } = await open({}, KEYS(), ON(null), PAYS("default"), SWITCHED(DEFAULT_ON), IDLE(1), null);
+    world.reads.shift()(BILLED("subscription"));
+    world.asked = [];
+    await setImmediate();
+    assert.deepEqual(idleTimes(settings), FIGURES_READING);
+    const { notified } = opened.later;
+    answerFigures(first);
+    await setImmediate();
+    assert.deepEqual([idleTimes(settings), opened.later.notified], [shown, notified + 1]);
+
+    await then(settings);
+    await setImmediate();
+    assert.deepEqual(idleTimes(settings), meanwhile);
+    answerRun(FIGURES_SCRIPT, second);
+    await setImmediate();
+    assert.deepEqual(idleTimes(settings), after);
+  });
+}
+
+test("figures that were read before an idle time was saved are left out, when that read ends after the one that the save ends with", async () => {
+  const { settings, answerFigures } = await open({}, KEYS(), ON(null), PAYS("default"), SWITCHED(DEFAULT_ON), IDLE(1), null);
+  world.reads.shift()(BILLED("subscription"));
+  world.asked = [];
+  await setImmediate();
+  await clicks(IDLE(3))(settings);
+  await setImmediate();
+  answerRun(FIGURES_SCRIPT, AT_IDLE("3"));
+  await setImmediate();
+  assert.deepEqual(idleTimes(settings), TIMES("3"));
+  answerFigures(LEVELS_AT());
+  await setImmediate();
+  assert.deepEqual(idleTimes(settings), TIMES("3"));
+});
 
 const SINCE = Date.now() - 1000;
 /** Each row is what the panel shares of the notifier, the colour of the dot of its line, and what the line says, each with its colour. */
@@ -1115,6 +1262,19 @@ test("in a narrow column, a new API key's name has its own line, the Billing and
   for (const id of ["settings-billing-api", "settings-notifier-test"]) assert.equal(rowOf(id).wraps, true, `the buttons beside ${id} wrap`);
 });
 
+test("in a narrow column, the table of the levels' figures squeezes none of its columns, and the figures scroll sideways beside the levels' names, which stay", async () => {
+  const { settings } = await open();
+  await setImmediate();
+  const [table] = tile(settings, "rented").ids.get("settings-rented-body").kids;
+  const [names, box, ...more] = table.kids;
+  assert.deepEqual([table.stacked, table.spans, table.apart, more], ["across", true, 8, []]);
+  assert.deepEqual([names.stacked, names.wide, names.fixed], ["down", 70, true]);
+  assert.deepEqual([box.elementId, box.stacked, box.scrollsX, box.grows, box.leastWide, box.apart], ["settings-rent-figures", "across", true, true, 0, 8]);
+  // The columns are what is right in the box, since it scrolls as far as those reach. A row there would only be as wide as the box.
+  assert.deepEqual(box.kids.map((column: any) => [column.stacked, column.wide, column.fixed]), Array(5).fill(["down", 60, true]));
+  for (const column of [names, ...box.kids]) assert.deepEqual(column.kids.map(({ high, fixed }: any) => [high, fixed]), [40, 26, 26, 26, 26].map((high) => [high, true]), "each row is as high in every column, so that the figures are beside their level's name");
+});
+
 /** What the dialog has kept of the bar's size. */
 const sizeSets = () => world.sets.filter(([key]: [string]) => key === "hive-bar-size");
 const RESIZE = (px: number) => ["layout.resize", { id: "hive-bar", px }];
@@ -1248,7 +1408,7 @@ test("after Pair, the dialog looks every 3 seconds whether a chat has paired, as
 });
 
 /** The scripts that the settings read with, by name, in order, with those that the answer of keys.ts has it run. */
-const READS = ["billing.ts", "keys.ts", "account.ts", "api-key.ts", "notify.ts", "rent-idle.ts", "spend.ts"];
+const READS = ["billing.ts", "keys.ts", "account.ts", "api-key.ts", "notify.ts", "rent-idle.ts", "rent-figures.ts", "spend.ts"];
 /** What each of them answers. The Admin key is set, so spend.ts runs too. */
 const ANSWERED: Record<string, object> = {
   "billing.ts": BILLED("subscription"),
@@ -1257,6 +1417,7 @@ const ANSWERED: Record<string, object> = {
   "api-key.ts": PAYS("default"),
   "notify.ts": SWITCHED(DEFAULT_ON),
   "rent-idle.ts": IDLE(1),
+  "rent-figures.ts": LEVELS_AT(),
   "spend.ts": { code: 0, stdout: JSON.stringify({ spend: { cents: 1234, refreshedAt: null }, credit: { dollars: 200, day: null } }), stderr: "" },
 };
 
@@ -2212,8 +2373,23 @@ const IDLE_RUNS: [what: string, files: IdleFiles, args: string[], answer: object
   ] as const).flatMap(([how, figures, why]) => [[], ["5m"]].map((args): (typeof IDLE_RUNS)[number] => [`says why the figures of the levels can't be used${how}, given ${args[0] ?? "nothing"}`, [figures, "5\n"], args, FAILED(`${FIGURES_FILE} can't be used, since ${why}. Put it right, or remove it for hive's own figures.`), [figures, "5\n"]])),
   ["refuses what is no time", allAt(5), ["61m"], FAILED("hive rent idle takes a whole number of minutes from 1 to 60 with m, as in 5m."), allAt(5)],
 ];
-for (const [what, files, args, answer, after] of IDLE_RUNS) {
-  test(`the panel's script for the idle time ${what}`, (t) => {
+/** Each row is what the two files have, and what the panel's script for the levels' figures answers. */
+const FIGURE_RUNS: [what: string, files: IdleFiles, answer: object][] = [
+  ["gives hive's defaults when none was set", [null, null], LEVELS_AT()],
+  ["marks each figure that was set, also one that was to its default", ['{"low":{"wait":3,"idle":5,"burst":4},"moderate":{"most":10,"burst":"never"},"aggressive":{"wait":0,"spares":2},"max":{"most":20}}', null], LEVELS_AT(SOME_SET)],
+  ["marks the time of rent-idle at each level that has none of its own", ['{"low":{"idle":5}}', "7\n"], LEVELS_AT({ low: { idle: "5" }, moderate: { idle: "7" }, aggressive: { idle: "7" } })],
+  ["says why rent-figures.json can't be used, with a sign for each control character", ['{"\\u001b[2Jlow":{"idle":5}}', null], FAILED(`${FIGURES_FILE} can't be used, since it has ␛[2Jlow, and only low, moderate, aggressive and max have figures that can be set. Put it right, or remove it for hive's own figures.`)],
+  ["says why rent-figures.json can't be read", ["a folder", null], FAILED(`The figures of the rent levels can't be read from ${FIGURES_FILE}: EISDIR: illegal operation on a directory, read`)],
+  ["says why rent-idle can't be understood", [null, "soon\n"], IDLE_UNKNOWN],
+  ["says why rent-idle can't be read", [null, "a folder"], FAILED(`The idle time can't be read from ${IDLE_FILE}: EISDIR: illegal operation on a directory, read`)],
+];
+/** Each row is as in IDLE_RUNS, after what the script is for and its file. */
+const RENT_RUNS: [about: string, script: string, ...run: (typeof IDLE_RUNS)[number]][] = [
+  ...IDLE_RUNS.map((run): (typeof RENT_RUNS)[number] => ["the idle time", "rent-idle.ts", ...run]),
+  ...FIGURE_RUNS.map(([what, files, answer]): (typeof RENT_RUNS)[number] => ["the levels' figures", "rent-figures.ts", what, files, [], answer, files]),
+];
+for (const [about, script, what, files, args, answer, after] of RENT_RUNS) {
+  test(`the panel's script for ${about} ${what}`, (t) => {
     t.after(() => rmSync(path.dirname(IDLE_FILE), { recursive: true, force: true }));
     mkdirSync(path.dirname(IDLE_FILE), { recursive: true });
     const at = [FIGURES_FILE, IDLE_FILE];
@@ -2221,7 +2397,7 @@ for (const [what, files, args, answer, after] of IDLE_RUNS) {
       if (file === "a folder") mkdirSync(at[i]!);
       else if (file !== null) writeFileSync(at[i]!, file);
     }
-    assert.deepEqual(runScript("rent-idle.ts", ...args), answer);
+    assert.deepEqual(runScript(script, ...args), answer);
     assert.deepEqual(at.map((file) => (!existsSync(file) ? null : statSync(file).isDirectory() ? "a folder" : readFileSync(file, "utf8"))), after);
   });
 }
