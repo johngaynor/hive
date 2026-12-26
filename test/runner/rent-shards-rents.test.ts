@@ -79,6 +79,7 @@ const SPLITS: [set: number, testShards: number | boolean, seconds: number | null
   [8, true, 301, false, true, 8, BY_SETTING, "Queued as 8 shards, as wanted"],
   [8, true, null, false, false, 8, BY_SETTING, "Queued as 8 shards, as wanted"],
   [8, 4, null, false, false, 4, BY_FILE, "Queued as 4 shards of 8 wanted: test-shards in hive.yaml is 4"],
+  [8, true, null, false, true, 8, BY_SETTING, "Queued as 8 shards, as wanted"],
 ];
 
 for (const [set, testShards, seconds, idle, isPinned, shards, why, queued] of SPLITS) {
@@ -107,6 +108,7 @@ const QUEUED = "Queued as 3 shards of 6 wanted: 3 machines are free";
 const AS_OFF = "The tests go as if hive rent shards were off, since hive can't tell what it is set to:";
 const UNREAD = `${AS_OFF} What hive rent shards is set to can't be read from ~/.hive/dispatcher/rent-shards: EISDIR: illegal operation on a directory, read`;
 const UNKNOWN = `${AS_OFF} ~/.hive/dispatcher/rent-shards has no number of shards that hive knows. Set one with hive rent shards 8, or turn it off with hive rent shards off.`;
+const NONE_COUNTED = "The tests run as one, since hive has counted no run of these tests that passed, so it can't tell how long they take.";
 
 /** What a row of GOES_AS_OFF has that isn't the usual: the setting's file, or "a folder" in its place, where it is 8 otherwise, the level, where it is low, the file of the figures with which the dispatcher starts, where there is none, the repo's test-shards, where that is true, or null for none, how long the tests took before, where that is 600 seconds, or null when no run was counted, or "a folder" in place of the history, whether the repo pins PINNED_AREA to mini, which those seconds then leave out, the area that the run is of, and what else happens while only the first of the 3 machines is there. */
 interface Given {
@@ -120,6 +122,13 @@ interface Given {
   first?: (scene: Scene) => Promise<void>;
 }
 
+/** Has the dispatcher say that it can't rent, since this computer has no sign-in for AWS. */
+async function noSignIn({ cloud, look }: Scene): Promise<void> {
+  cloud.fails("Unable to locate credentials");
+  await look();
+  assert.notEqual((await standsHere())!.renting!.why, null);
+}
+
 /** Each row is why a run goes as it does while hive rent shards is off, what is so then, and what hive test and the dispatcher say of how it goes, when that isn't USUAL and QUEUED. In each, 3 machines are idle. */
 const GOES_AS_OFF: [why: string, given: Given, says?: string[], queued?: string][] = [
   ["it is off", { setting: "off\n" }],
@@ -128,13 +137,9 @@ const GOES_AS_OFF: [why: string, given: Given, says?: string[], queued?: string]
   ["the run is of one area", { area: "runner" }],
   ["the run is of one area, and the setting can't be read, of which nothing is said", { area: "runner", setting: "a folder" }],
   ["the level is off", { level: "off" }],
-  ["the dispatcher says that it can't rent", {
-    first: async ({ cloud, look }) => {
-      cloud.fails("Unable to locate credentials");
-      await look();
-      assert.notEqual((await standsHere())!.renting!.why, null);
-    },
-  }],
+  ["the level is off, also when no run was counted", { level: "off", before: null }, [NONE_COUNTED], "Queued as one run"],
+  ["the dispatcher says that it can't rent", { first: noSignIn }],
+  ["the dispatcher says that it can't rent, also when no run was counted", { first: noSignIn, before: null }, [NONE_COUNTED], "Queued as one run"],
   ...([
     ["AWS has just refused to launch a machine for a run", {}],
     ["AWS has just refused to launch a machine that max holds", { level: "max 2099-12-22T10:32:00.000Z\nlow", figures: '{"max":{"most":1}}' }],
@@ -154,7 +159,7 @@ const GOES_AS_OFF: [why: string, given: Given, says?: string[], queued?: string]
   ["the setting can't be read", { setting: "a folder" }, [UNREAD, USUAL]],
   ["the setting can't be understood", { setting: "soon\n" }, [UNKNOWN, USUAL]],
   ["the setting can't be understood, also when the tests took 300 seconds before", { setting: "soon\n", before: 300 }, [UNKNOWN, goesAs(3, "by how long they took before")], "Queued as 3 shards, as wanted"],
-  ["the run is of one area, of which no run was counted", { area: "runner", before: null }, ["The tests run as one, since hive has counted no run of these tests that passed, so it can't tell how long they take."], "Queued as one run"],
+  ["the run is of one area, of which no run was counted", { area: "runner", before: null }, [NONE_COUNTED], "Queued as one run"],
   ["the history can't be read", { before: "a folder" }, ["The tests run as one, since hive can't read how long these tests took: EISDIR: illegal operation on a directory, read"], "Queued as one run"],
 ];
 
@@ -192,22 +197,27 @@ const answers500 = "the dispatcher can't say which machines are free: The dispat
 /** A dispatcher that has 3 idle machines and says that much of how it rents. */
 const older = (says: object) => (to: ServerResponse) => void to.writeHead(200).end(JSON.stringify({ workers: [OWN, "mini", "studio"].map((name) => ({ name, state: "idle", why: null, since: 5, checkout: null })), waiting: [], ...says }));
 
-/** Each row is what the dispatcher is that hive test asks how it stands, whether the repo pins PINNED_AREA to mini, how it answers, what hive test says of how the tests go, and each run that it hands in but for the pinned one: its shard, how many were wanted, why it got fewer, and its mark. */
-const CANT_TELL: [what: string, isPinned: boolean, state: (to: ServerResponse) => void, says: string[], runs: (string | null)[][]][] = [
-  ["can't say how it stands", false, (to) => void to.writeHead(500).end(), [`The tests run as one, since ${answers500}`], [[null, "8", CANT_SAY, null]]],
-  ["can't say how it stands, beside a pinned area", true, (to) => void to.writeHead(500).end(), [`The other tests run as one, since ${answers500}`, "The tests go as 2 runs, and what they print shows once all have ended."], [[null, "8", CANT_SAY, null]]],
-  ["has just ended", false, (to) => {
-    rmSync(dispatcherFile("lock"));
-    to.destroy(); // It still takes the run, so that the test sees what is sent with it.
-  }, [], [[null, "8", CANT_SAY, null]]],
+/** Each row is what the dispatcher is that hive test asks how it stands, whether the repo pins PINNED_AREA to mini, how many seconds the tests took before, or null when no run was counted, how it answers, what hive test says of how the tests go, and each run that it hands in but for the pinned one: its shard, how many were wanted, why it got fewer, and its mark. */
+const CANT_TELL: [what: string, isPinned: boolean, seconds: number | null, state: (to: ServerResponse) => void, says: string[], runs: (string | null)[][]][] = [
+  ...[600, null].flatMap((seconds): typeof CANT_TELL => [
+    ["can't say how it stands", false, seconds, (to) => void to.writeHead(500).end(), [`The tests run as one, since ${answers500}`], [[null, "8", CANT_SAY, null]]],
+    ["has just ended", false, seconds, (to) => {
+      rmSync(dispatcherFile("lock"));
+      to.destroy(); // It still takes the run, so that the test sees what is sent with it.
+    }, [], [[null, "8", CANT_SAY, null]]],
+  ]),
+  ["can't say how it stands, beside a pinned area", true, 600, (to) => void to.writeHead(500).end(), [`The other tests run as one, since ${answers500}`, "The tests go as 2 runs, and what they print shows once all have ended."], [[null, "8", CANT_SAY, null]]],
   ...([
     ["the level", { renting: { rented: 0, why: null }, cantRent: null }],
     ["whether it can rent", { renting: { rented: 0, why: null }, level: "low" }],
-  ] as [string, object][]).map(([what, says]): (typeof CANT_TELL)[number] => [`is of an older hive and doesn't say ${what}`, false, older(says), [USUAL], ["1/3", "2/3", "3/3"].map((shard) => [shard, "6", "3 machines are free", null])]),
+  ] as [string, object][]).flatMap(([what, says]): typeof CANT_TELL => [
+    [`is of an older hive and doesn't say ${what}`, false, 600, older(says), [USUAL], ["1/3", "2/3", "3/3"].map((shard) => [shard, "6", "3 machines are free", null])],
+    [`is of an older hive and doesn't say ${what}`, false, null, older(says), [NONE_COUNTED], [[null, "1", null, null]]],
+  ]),
 ];
 
-for (const [what, isPinned, state, says, runs] of CANT_TELL) {
-  test(`with hive rent shards 8, a long run of all the tests goes as ${runs.length === 1 ? "one" : `${runs.length} shards that rent nothing`} when the dispatcher ${what}`, async (t) => {
+for (const [what, isPinned, seconds, state, says, runs] of CANT_TELL) {
+  test(`with hive rent shards 8, a ${seconds === null ? "run of all the tests of which no run was counted" : "long run of all the tests"} goes as ${runs.length === 1 ? "one" : `${runs.length} shards that rent nothing`} when the dispatcher ${what}`, async (t) => {
     ownHome(t, "exit 0"); // For its just. The stand-in has a home folder of its own.
     const handedIn: (string | null)[][] = [];
     let looks = 0;
@@ -224,7 +234,7 @@ for (const [what, isPinned, state, says, runs] of CANT_TELL) {
       to.writeHead(200, { "x-run": "7", [AREAS]: "yes", [SHARDS]: "yes", [PINNED]: "yes", [WITHOUT]: "yes" }).end(asText({ running: true }) + asText({ code: 0 }));
     });
     writeFileSync(dispatcherFile("rent-shards"), "8\n");
-    countedBefore(600, [], isPinned ? [PINNED_AREA] : []);
+    if (seconds !== null) countedBefore(seconds, [], isPinned ? [PINNED_AREA] : []);
     const run = starts(t, repoWithFile(t, true, isPinned ? "mini" : undefined).checkout);
     assert.equal(await run.ended, 0, run.said());
     assert.deepEqual(goesIn(run), says);
