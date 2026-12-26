@@ -5,7 +5,7 @@ import { giveBack, rentMachines, rentedText } from "../runner/instances.ts";
 import { figuresText, levelText, rentedByHand, resetFigure, setFigure, setLevel } from "../runner/level.ts";
 import { makeProfile } from "../runner/make-profile.ts";
 import { profileText, removeProfile, setProfile } from "../runner/profile.ts";
-import { rentShardsText, setRentShards } from "../runner/rent-shards.ts";
+import { rentShardsText, setRentShards } from "../runner/rent-shards-text.ts";
 import { usageText } from "../runner/rent-usage.ts";
 import { askForSpike } from "../runner/spike.ts";
 import { say } from "./out.ts";

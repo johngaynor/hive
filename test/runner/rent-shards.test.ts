@@ -37,6 +37,7 @@ const SAYS: [what: string, file: string | null, level: string | null, dispatcher
   ["alone says the number when the level can't be read, and why", "8\n", "a folder", true, [], 0, `${on(8)}The level at which the dispatcher rents can't be read from ~/.hive/dispatcher/rent-level: EISDIR: illegal operation on a directory, read\n`, "8\n"],
   ["8 saves the number with no dispatcher, and says so", null, "low\n", false, ["8"], 0, on(8) + NO_DISPATCHER, "8\n"],
   ["8 says both that the level is off and that no dispatcher runs", null, "off\n", false, ["8"], 0, on(8) + LEVEL_OFF + NO_DISPATCHER, "8\n"],
+  ["8 saves the number on a computer on which no dispatcher ever ran, where its folder isn't there yet", null, null, false, ["8"], 0, on(8) + LEVEL_OFF + NO_DISPATCHER, "8\n"],
   ["off says that no dispatcher runs", "8\n", "low\n", false, ["off"], 0, OFF + NO_DISPATCHER, "off\n"],
   ["8 saves the number with a dispatcher that can't answer, and says so", null, "low\n", 500, ["8"], 0, `${on(8)}The dispatcher didn't say how its machines stand. It answered with 500.\n`, "8\n"],
   ["8 saves the number with a dispatcher of an older hive, and says so", null, "low\n", "older", ["8"], 0, `${on(8)}The dispatcher is of an older hive, so it doesn't go by the level. Stop it, then start it again.\n`, "8\n"],
@@ -58,10 +59,11 @@ for (const [what, file, level, dispatcher, given, status, says, then] of SAYS) {
     if (dispatcher === false) ownHome(t, "exit 0");
     else await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify({ workers: [], waiting: [], ...(dispatcher === "older" ? {} : { renting: { rented: 0, why: null } }), ...(dispatcher === true ? { cantRent: null } : typeof dispatcher === "object" ? dispatcher : {}) })));
     const setting = dispatcherFile("rent-shards");
-    mkdirSync(path.dirname(setting), { recursive: true });
     for (const [at, has] of [[setting, file], [dispatcherFile("rent-level"), level]] as const) {
+      if (has === null) continue; // With neither file, the dispatcher's folder isn't there, unless one runs.
+      mkdirSync(path.dirname(at), { recursive: true });
       if (has === "a folder") mkdirSync(at);
-      else if (has !== null) writeFileSync(at, has);
+      else writeFileSync(at, has);
     }
     const ended = await new Promise((resolve) => {
       execFile(process.execPath, [CLI, "rent", "shards", ...given], { timeout: LIMIT, killSignal: "SIGKILL" }, (error, stdout, stderr) => {

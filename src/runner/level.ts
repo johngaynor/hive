@@ -18,6 +18,7 @@ import { mayHaveRented, rentedInstances } from "./instances.ts";
 import { momentOf, table } from "./prices.ts";
 import { dispatcherFile } from "./reach.ts";
 import type { RentingState } from "./reach.ts";
+import { hasRentShards } from "./rent-shards.ts";
 import { count } from "./runs.ts";
 import { KEPT, addLine, readScaled } from "./scaler-log.ts";
 import { asked } from "./stands.ts";
@@ -193,12 +194,12 @@ function described(levels: Levels, at: number): string {
   return now.figures === null ? `${start}. What it does can't be told.\n${now.why}` : `${start}: ${does(now.figures[level], now.noIdle[level])}`;
 }
 
-/** What a level with those figures does that isn't off, in words that go after its name. When its idle time can't be told, a line of its own says why, which is `whyNoIdle`. */
+/** What a level with those figures does that isn't off, in words that go after its name. Where a run has to wait, they name the shards that don't while hive rent shards has a number. When its idle time can't be told, a line of its own says why, which is `whyNoIdle`. */
 function does({ most, spares, idle, wait, burst, holds }: Figures, whyNoIdle?: string): string {
   if (holds) return `the dispatcher rents ${count(most, "machine")} at once, on spot only, and gives none back for being idle.`;
   const together = wait === 0 || burst === Infinity ? "" : `, or at once when ${burst} or more runs wait`;
   const [beside, stays] = spares === 0 ? ["", ""] : [`${together === "" ? "" : ","} and ${count(spares, "spare")}`, ` The ${spares === 1 ? "spare stays" : "spares stay"} while a run waits or a rented machine has one.`];
-  const [waits, atOnce] = wait === 0 ? ["waits", ""] : [`has waited ${count(wait / MINUTE, "minute")}${together}`, " A run that no busy machine could take doesn't wait."];
+  const [waits, atOnce] = wait === 0 ? ["waits", ""] : [`has waited ${count(wait / MINUTE, "minute")}${together}`, ` A run that no busy machine could take doesn't wait${hasRentShards() ? ", and neither does a shard that comes of hive rent shards" : ""}.`];
   return `the dispatcher rents a machine for each run that ${waits}${beside}, ${most} at most, and gives each back ${afterIdle(whyNoIdle === undefined ? idle : null)}.${stays}${atOnce}${whyNoIdle === undefined ? "" : `\n${whyNoIdle}`}`;
 }
 

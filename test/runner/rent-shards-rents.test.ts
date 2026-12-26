@@ -16,7 +16,7 @@ import { fileOf } from "../../src/git/git.ts";
 import { setFigure } from "../../src/runner/level.ts";
 import { readLoads } from "../../src/runner/load.ts";
 import { AREAS, OWN, PINNED, SHARDS, WITHOUT, asText, dispatcherFile } from "../../src/runner/reach.ts";
-import { setRentShards } from "../../src/runner/rent-shards.ts";
+import { setRentShards } from "../../src/runner/rent-shards-text.ts";
 import { readScaled } from "../../src/runner/scaler-log.ts";
 import type { Rented } from "../../src/runner/scaler-log.ts";
 import { standsHere } from "../../src/runner/stands.ts";
@@ -105,7 +105,7 @@ const AS_OFF = "The tests go as if hive rent shards were off, since hive can't t
 const UNREAD = `${AS_OFF} What hive rent shards is set to can't be read from ~/.hive/dispatcher/rent-shards: EISDIR: illegal operation on a directory, read`;
 const UNKNOWN = `${AS_OFF} ~/.hive/dispatcher/rent-shards has no number of shards that hive knows. Set one with hive rent shards 8, or turn it off with hive rent shards off.`;
 
-/** What a row of GOES_AS_OFF has that isn't the usual: the setting's file, or "a folder" in its place, where it is 8 otherwise, the level, where it is low, the file of the figures with which the dispatcher starts, where there is none, the repo's test-shards, where that is true, or null for none, how long the tests took before, where that is 600 seconds, or null when no run was counted, or "a folder" in place of the history, the area that the run is of, and what else happens before the run. */
+/** What a row of GOES_AS_OFF has that isn't the usual: the setting's file, or "a folder" in its place, where it is 8 otherwise, the level, where it is low, the file of the figures with which the dispatcher starts, where there is none, the repo's test-shards, where that is true, or null for none, how long the tests took before, where that is 600 seconds, or null when no run was counted, or "a folder" in place of the history, the area that the run is of, and what else happens while only the first of the 3 machines is there. */
 interface Given {
   setting?: string;
   level?: string;
@@ -130,6 +130,18 @@ const GOES_AS_OFF: [why: string, given: Given, says?: string[], queued?: string]
       assert.notEqual((await standsHere())!.renting!.why, null);
     },
   }],
+  ...([
+    ["AWS has just refused to launch a machine for a run", {}],
+    ["AWS has just refused to launch a machine that max holds", { level: "max 2099-12-22T10:32:00.000Z\nlow", figures: '{"max":{"most":1}}' }],
+  ] as [string, Given][]).map(([why, given]): (typeof GOES_AS_OFF)[number] => [why, {
+    ...given,
+    first: async ({ cloud, look, handsIn }) => {
+      cloud.fails("An error occurred (UnauthorizedOperation) when calling the RunInstances operation: No launch for you", "run-instances");
+      for (const run of ["a", "b"]) await handsIn(run); // mini has the first, so that low rents for the second after 10 minutes.
+      await look(10 * MINUTE);
+      assert.match((await standsHere())!.renting!.why!, /^No machine was rented as rent-10001\. AWS said:\n {2}hive-rent-arm64: .*No launch for you/);
+    },
+  }]),
   ["the dispatcher rents nothing, since it started with figures of the levels that it can't use", { figures: "{" }],
   ["test-shards is false", { testShards: false }, [], "Queued as one run"],
   ["there is no test-shards", { testShards: null }, [], "Queued as one run"],
@@ -150,8 +162,14 @@ for (const [why, { setting = "8\n", level = "low", figures, testShards = true, b
     }
     if (setting === "a folder") mkdirSync(dispatcherFile("rent-shards"));
     else writeFileSync(dispatcherFile("rent-shards"), setting);
-    for (const name of ["mini", "studio", "imac"]) (await scene.works(name)).passAll();
+    const mini = await scene.works("mini");
     await first?.(scene);
+    mini.passAll();
+    for (const name of ["studio", "imac"]) (await scene.works(name)).passAll();
+    await until("the 3 machines are idle and no run waits", async () => {
+      const { machines, waiting } = (await standsHere())!;
+      return waiting === 0 && machines.filter(({ state, isOwn }) => state === "idle" && !isOwn).length === 3;
+    });
     if (before === "a folder") mkdirSync(path.join(hiveFolder(), "compute.jsonl"));
     else if (before !== null) countedBefore(before, area === undefined ? [] : [area]);
     const { checkout } = repoWithFile(t, testShards ?? undefined);
@@ -265,38 +283,44 @@ const RENTS: [what: string, level: string, play: (scene: Scene, t: TestContext) 
       await passes(run, 8);
     },
   ],
-  [
-    "at low with most 10, the first look rents a machine for each of the 8 shards",
-    "low",
-    async (scene, t) => {
-      const mini = await busyMini(scene);
-      await setFigure("low", "most", "10");
-      const run = await shardsWait(t, 8);
-      await scene.look();
-      assert.deepEqual(scene.cloud.launched(), drawn(8));
-      mini.passAll();
-      await passes(run, 8);
-    },
-  ],
   ...([
-    ["the number was set to 2", () => setRentShards("2")],
-    ["it was turned off", () => setRentShards("off")],
-    ["the dispatcher started again", async ({ again }, { checkout }) => {
-      await again();
-      const parts = [1, 2, 3].map((n) => fileOf(checkout, `hive-tests-part-${n}.txt`));
-      await until("each shard's hive test is back", () => parts.every((file) => readFileSync(file, "utf8").includes(AGAIN))); // Each notes it there until all have ended.
+    ["8 shards, more than low rents by default, once its most was set to 10", 8, { before: () => setFigure("low", "most", "10") }],
+    ["3 shards that were handed in once the file of the figures couldn't be used any more, since the dispatcher keeps those that it had", 3, {
+      before: async ({ look }) => {
+        writeFileSync(dispatcherFile("rent-figures.json"), "{");
+        await look();
+      },
     }],
-  ] as [string, (scene: Scene, run: Started) => Promise<unknown>][]).map(([what, happens]): (typeof RENTS)[number] => [
-    `at low, the first look rents a machine for each of 3 shards that were handed in before ${what}`,
+    ["3 shards that were handed in once the file of the figures was put right, which the dispatcher couldn't use as it started", 3, {
+      before: async ({ again, look }) => {
+        writeFileSync(dispatcherFile("rent-figures.json"), "{");
+        await again();
+        assert.match((await standsHere())!.cantRent!, /it isn't JSON/);
+        writeFileSync(dispatcherFile("rent-figures.json"), "{}");
+        await look();
+      },
+    }],
+    ["3 shards that were handed in before the number was set to 2", 3, { after: () => setRentShards("2") }],
+    ["3 shards that were handed in before it was turned off", 3, { after: () => setRentShards("off") }],
+    ["3 shards that were handed in before the dispatcher started again", 3, {
+      after: async ({ again }, { checkout }) => {
+        await again();
+        const parts = [1, 2, 3].map((n) => fileOf(checkout, `hive-tests-part-${n}.txt`));
+        await until("each shard's hive test is back", () => parts.every((file) => readFileSync(file, "utf8").includes(AGAIN))); // Each notes it there until all have ended.
+      },
+    }],
+  ] as [string, number, { before?: (scene: Scene) => Promise<unknown>; after?: (scene: Scene, run: Started) => Promise<unknown> }][]).map(([what, shards, { before, after }]): (typeof RENTS)[number] => [
+    `at low, the next look rents a machine for each of ${what}`,
     "low",
     async (scene, t) => {
+      await before?.(scene);
       await busyMini(scene);
-      const run = await shardsWait(t, 3);
-      await happens(scene, run);
+      const run = await shardsWait(t, shards);
+      await after?.(scene, run);
       await scene.look();
-      assert.deepEqual(scene.cloud.launched(), drawn(3));
+      assert.deepEqual(scene.cloud.launched(), drawn(shards));
       (await scene.works("imac")).passAll();
-      await passes(run, 3);
+      await passes(run, shards);
     },
   ]),
   [

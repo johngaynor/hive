@@ -134,7 +134,7 @@ export const USAGE = `Usage:
                               By default, until hive rent set and hive rent idle set other figures:
                               low rents for a run that has waited 10 minutes, 5 at most,
                               moderate rents for a run that has waited 5 minutes, or at once when 5 or more wait, 8 at most,
-                              both rent at once for a run that no busy machine could take,
+                              both rent at once for a run that no busy machine could take, and for a shard that comes of hive rent shards,
                               aggressive rents 32, with 1 spare among them while a run waits or a rented machine has one,
                               and off, as it is until you set another, rents none and gives each back once it has no run and no run waits for it.
                               The first three give each back after 1 minute with no run, which is the idle time
@@ -147,7 +147,8 @@ export const USAGE = `Usage:
   hive rent set <level> wait <time>
                               Set how long a run waits at low, moderate or aggressive before a machine is rented for it, from 0m to 60m,
                               such as 3m, and say what the level does then. The dispatcher goes by it from its next look.
-                              By default, it is 10m at low, 5m at moderate and 0m at aggressive. A spare is rented at once whatever the time
+                              By default, it is 10m at low, 5m at moderate and 0m at aggressive. A spare is rented at once whatever the time,
+                              and so is a machine for a run that no busy machine could take and for a shard that comes of hive rent shards
   hive rent set <level> idle <time>
                               Set how long a rented machine has no run at low, moderate or aggressive before it is given back,
                               from 1m to 60m, such as 5m, and say what the level does then. The dispatcher goes by it from its next look.

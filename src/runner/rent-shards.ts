@@ -1,6 +1,7 @@
 // Into how many shards a long run of all the tests goes, each of which rents a
 // machine when none is there for it, as the user sets it with hive rent shards. It is
-// off until they do.
+// off until they do. rent-shards-text.ts has what that command says of it, and
+// level.ts names these shards in what a level does.
 //
 // ~/.hive/dispatcher/rent-shards has it on one line, as `8` or `off`. hive test
 // reads it as it splits a run, as tests.ts says, and marks each shard that comes of
@@ -10,10 +11,7 @@
 import { HiveError } from "../error.ts";
 import { hiveFolder, read, save } from "../files.ts";
 import { MOST } from "./instances.ts";
-import { levelNow } from "./level.ts";
 import { dispatcherFile } from "./reach.ts";
-import { count } from "./runs.ts";
-import { asked } from "./stands.ts";
 
 /** How many seconds the tests of a run have to have taken before, and more, for it to go by this. docs/rented-machines.md and docs/tests.md name it too. */
 export const OVER = 5 * 60;
@@ -43,8 +41,18 @@ export function readRentShards(): number | null {
   return shards;
 }
 
-/** Sets the number of shards to the one that the user gave, or to off, whatever the file had, and says what holds now. It throws a HiveError, having saved nothing, when it is neither, or when the file can't be saved. */
-export async function setRentShards(word: string): Promise<string> {
+/** Whether a number is set, so that long runs come as shards for which a machine is rented however short they have waited. It is false when that can't be told, since hive test then goes as if it were off. */
+export function hasRentShards(): boolean {
+  try {
+    return readRentShards() !== null;
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    return false;
+  }
+}
+
+/** Sets the number of shards to the one that the user gave, or to off, whatever the file had, and gives it back, with null for off. It throws a HiveError, having saved nothing, when it is neither, or when the file can't be saved. */
+export function saveRentShards(word: string): number | null {
   const shards = shardsIn(word);
   if (shards === undefined) throw new HiveError(`hive rent shards takes a whole number from ${FEWEST} to ${MOST}, or off, as in hive rent shards 8.`);
   const file = dispatcherFile("rent-shards");
@@ -54,31 +62,5 @@ export async function setRentShards(word: string): Promise<string> {
   } catch (error) {
     throw new HiveError(`What hive rent shards is to be set to can't be saved to ${file}: ${(error as Error).message}`);
   }
-  return described(shards);
-}
-
-/** What hive rent shards alone says of what holds. It throws a HiveError as readRentShards does. */
-export const rentShardsText = (): Promise<string> => described(readRentShards());
-
-/** What a run does with so many shards set, or null for off, with what keeps that number from counting now, and what there is to say of the dispatcher. */
-async function described(shards: number | null): Promise<string> {
-  const { note, renting, cantRent } = await asked();
-  if (shards === null) return ["hive rent shards is off, so a run goes as shards by how long its tests took and how many machines are free.", ...note].join("\n");
-  const says = [`A run of all the tests goes as ${shards} shards when it took longer than ${count(OVER / 60, "minute")} before, and the dispatcher rents a machine for each shard that has none, up to the level's most.`];
-  let isOff = false;
-  try {
-    isOff = levelNow() === "off";
-  } catch (error) {
-    if (!(error instanceof HiveError)) throw error;
-    says.push(error.message);
-  }
-  if (isOff) says.push("The level is off, so nothing is rented and the tests go as if this were off, until you set another with hive rent level.");
-  else if (renting !== undefined) says.push(...ofDispatcher(cantRent)); // Else `note` says why it can't be told.
-  return [...says, ...note].join("\n");
-}
-
-/** That the dispatcher rents for none of the shards, and why, by the `cantRent` that it says, or nothing when it does rent. */
-function ofDispatcher(cantRent: string | null | undefined): string[] {
-  if (cantRent === undefined) return ["The dispatcher is of an older hive, so it rents for no shard by itself, and the tests go as if this were off. Stop it, then start it again."];
-  return cantRent === null ? [] : [`The dispatcher can't rent now, so the tests go as if this were off until it can:\n${cantRent}`];
+  return shards;
 }
