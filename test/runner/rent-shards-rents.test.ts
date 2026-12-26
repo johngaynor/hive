@@ -108,13 +108,14 @@ const AS_OFF = "The tests go as if hive rent shards were off, since hive can't t
 const UNREAD = `${AS_OFF} What hive rent shards is set to can't be read from ~/.hive/dispatcher/rent-shards: EISDIR: illegal operation on a directory, read`;
 const UNKNOWN = `${AS_OFF} ~/.hive/dispatcher/rent-shards has no number of shards that hive knows. Set one with hive rent shards 8, or turn it off with hive rent shards off.`;
 
-/** What a row of GOES_AS_OFF has that isn't the usual: the setting's file, or "a folder" in its place, where it is 8 otherwise, the level, where it is low, the file of the figures with which the dispatcher starts, where there is none, the repo's test-shards, where that is true, or null for none, how long the tests took before, where that is 600 seconds, or null when no run was counted, or "a folder" in place of the history, the area that the run is of, and what else happens while only the first of the 3 machines is there. */
+/** What a row of GOES_AS_OFF has that isn't the usual: the setting's file, or "a folder" in its place, where it is 8 otherwise, the level, where it is low, the file of the figures with which the dispatcher starts, where there is none, the repo's test-shards, where that is true, or null for none, how long the tests took before, where that is 600 seconds, or null when no run was counted, or "a folder" in place of the history, whether the repo pins PINNED_AREA to mini, which those seconds then leave out, the area that the run is of, and what else happens while only the first of the 3 machines is there. */
 interface Given {
   setting?: string;
   level?: string;
   figures?: string;
   testShards?: boolean | null;
   before?: number | "a folder" | null;
+  isPinned?: boolean;
   area?: string;
   first?: (scene: Scene) => Promise<void>;
 }
@@ -123,6 +124,7 @@ interface Given {
 const GOES_AS_OFF: [why: string, given: Given, says?: string[], queued?: string][] = [
   ["it is off", { setting: "off\n" }],
   ["the tests took 300 seconds before", { before: 300 }, [goesAs(3, "by how long they took before")], "Queued as 3 shards, as wanted"],
+  ["the tests beside a pinned area took 300 seconds before", { before: 300, isPinned: true }, [goesAs(3, "by how long they took before")], "Queued as 3 shards, as wanted"],
   ["the run is of one area", { area: "runner" }],
   ["the run is of one area, and the setting can't be read, of which nothing is said", { area: "runner", setting: "a folder" }],
   ["the level is off", { level: "off" }],
@@ -156,7 +158,7 @@ const GOES_AS_OFF: [why: string, given: Given, says?: string[], queued?: string]
   ["the history can't be read", { before: "a folder" }, ["The tests run as one, since hive can't read how long these tests took: EISDIR: illegal operation on a directory, read"], "Queued as one run"],
 ];
 
-for (const [why, { setting = "8\n", level = "low", figures, testShards = true, before = 600, area, first }, says = [USUAL], queued = QUEUED] of GOES_AS_OFF) {
+for (const [why, { setting = "8\n", level = "low", figures, testShards = true, before = 600, isPinned = false, area, first }, says = [USUAL], queued = QUEUED] of GOES_AS_OFF) {
   test(`a run goes as it does while hive rent shards is off, and rents by none of its shards, when ${why}`, async (t) => {
     const scene = await sceneOf(t, level);
     if (figures !== undefined) {
@@ -174,13 +176,13 @@ for (const [why, { setting = "8\n", level = "low", figures, testShards = true, b
       return waiting === 0 && machines.filter(({ state, isOwn }) => state === "idle" && !isOwn).length === 3;
     });
     if (before === "a folder") mkdirSync(path.join(hiveFolder(), "compute.jsonl"));
-    else if (before !== null) countedBefore(before, area === undefined ? [] : [area]);
-    const { checkout } = repoWithFile(t, testShards ?? undefined);
+    else if (before !== null) countedBefore(before, area === undefined ? [] : [area], isPinned ? [PINNED_AREA] : []);
+    const { checkout } = repoWithFile(t, testShards ?? undefined, isPinned ? "mini" : undefined);
     const run = starts(t, checkout, ...(area === undefined ? [] : [area]));
     assert.equal(await run.ended, 0, run.said());
     assert.deepEqual(goesIn(run), says);
     assert.deepEqual(queuedIn(), [queued]);
-    assert.deepEqual(marksIn(checkout), queued === "Queued as one run" ? ["whole: none"] : ["1/3: none", "2/3: none", "3/3: none"]);
+    assert.deepEqual(marksIn(checkout), queued === "Queued as one run" ? ["whole: none"] : sorted([...(isPinned ? ["mini: none"] : []), "1/3: none", "2/3: none", "3/3: none"]));
   });
 }
 

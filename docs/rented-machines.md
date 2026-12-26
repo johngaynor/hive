@@ -656,7 +656,7 @@ hive rent shards 8
 hive rent shards off
 ```
 
-**A run that hive has counted no passing run of goes as a long one,** such as the first in a repo, since hive can't tell how long it takes. What is said here of a long run holds for it too. So a first run goes as 8 shards however short its tests are, and once one has passed, the next go by [how long the tests took](tests.md#taking-turns-with-the-tests).
+**A run that hive has counted no passing run of goes as a long one,** such as the first in a repo, since hive can't tell how long it takes. What is said here of a long run holds for it too. So it goes as 8 shards however short its tests are, and so does each run after it, for whose shards machines are rented again, until one has passed. From then on, they go by [how long the tests took](tests.md#taking-turns-with-the-tests). With fewer test files than shards, some shards have no file. The repo's `just test` has to pass such a shard, as hive's own does. Otherwise no such run passes, and each next one goes as 8 shards again. A smaller `test-shards` in the repo's `hive.yaml` makes them fewer.
 
 It is off until you set a number, and then holds for every repo until you set another one or `off`. The first of these commands says `A run of all the tests goes as 8 shards when it took longer than 5 minutes before or hive has counted no run of it that passed, and the dispatcher rents a machine for each shard that has none, up to the level's most.` The second says `hive rent shards is off, so a run goes as shards by how long its tests took and how many machines are free.` `hive rent shards` alone says which of the two holds. With no dispatcher running, or one that can't answer, each of them says that too.
 
