@@ -8,7 +8,7 @@
 // A new samples function goes in here, as a group of its own or in one with room.
 import { CHECKED } from "./checked.js";
 import { samples as askSamples } from "./ask-dialog.js";
-import { samples as autoscalerTileSamples } from "./autoscaler-tile.js";
+import { chatSamples as autoscalerChatSamples, samples as autoscalerTileSamples } from "./autoscaler-tile.js";
 import { samples as balanceSamples, moreSamples as balanceMoreSamples, shardsSamples as balanceShardsSamples, spikeSamples as balanceSpikeSamples } from "./balance.js";
 import { samples as barSamples } from "./bar.js";
 import { samples as cardTimelineTileSamples } from "./card-timeline-tile.js";
@@ -81,6 +81,7 @@ export const GROUPS = {
   flow: flowTileSamples,
   fleet: fleetTileSamples,
   autoscaler: autoscalerTileSamples,
+  "autoscaler-chat": autoscalerChatSamples,
   "scaling-trends": scalingTileSamples,
   "scaling-trends-day": scalingDaySamples,
   "scaling-trends-month": scalingMonthSamples,

@@ -4,7 +4,8 @@
 // what the scaler did, with no question to AWS, what level.ts sets and refuses, what
 // spike.ts says, which Test balance's Spike runs, what the tile draws of it all, when
 // it reads, how it sets the level that is picked, through level.ts, and the chat that
-// its icon starts about a refused rent.
+// its icons, on the row Rent refused and on each Refused line of the list, start about
+// a refused rent.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -361,8 +362,9 @@ for (const [what, said, texts, light, tips, marked] of DRAWN) {
   });
 }
 
-test("each line of the Autoscaler tile's list has its time, what was done in its colour, the machines or the levels, and the reason on one line, cut to fit with the whole of it in its tooltip", async () => {
+test("each line of the Autoscaler tile's list has its time, what was done in its colour, the machines or the levels, and the reason on one line, cut to fit with the whole of it in its tooltip, and only a Refused line ends in a chat icon, which is muted", async () => {
   const { see, answer } = await tile(v3("compute"));
+  world.spaces = [API];
   see();
   const REFUSED = "hive can't reach AWS:\n  Unable to locate credentials.";
   await answer(says({ level: MODERATE, dispatcher: running(0), did: { lines: [
@@ -381,6 +383,9 @@ test("each line of the Autoscaler tile's list has its time, what was done in its
   ]);
   const cutOf = (id: string) => [ids.get(id).cut, ids.get(id).tip];
   assert.deepEqual([cutOf("autoscaler-did-what-0"), cutOf("autoscaler-did-why-1")], [[true, "rent-15, rent-16"], [true, REFUSED]]);
+  assert.deepEqual([...ids.keys()].filter((id) => /^autoscaler-did-chat-/.test(id)), ["autoscaler-did-chat-1"]);
+  assert.equal(ids.get("autoscaler-did-1").kids.at(-1), ids.get("autoscaler-did-chat-1"), "at the right end of its line");
+  assert.deepEqual(lookOf(ids.get("autoscaler-did-chat-1")), ["muted", "foreground", true, true, LOOK]);
 });
 
 test("the Autoscaler tile lists the newest 200 of 250 lines, the newest first whatever their order in the file, in a list that scrolls in the height that is left", async (t) => {
@@ -410,15 +415,23 @@ test("the Autoscaler tile lists the newest 200 of 250 lines, the newest first wh
   assert.ok(least >= 3 * rows[0].high, "in a low window the list keeps room for a few lines");
 });
 
-test("the samples of the Autoscaler tile are as wide as the layout has it, and have a refused rent with a dimmed chat icon and one whose chat couldn't start", async () => {
+test("the samples of the Autoscaler tile are as wide as the layout has it, and have a refused rent, in the row and in the list alone, with its chat icon, with a dimmed one and with one whose chat couldn't start", async () => {
   const layout = v3("compute");
   await tile(layout); // main.js goes first, as in Herdr, since its files import each other.
-  const { samples } = await import("../../herdr/mods/hive/autoscaler-tile.js");
-  const all: any[] = samples(THEME);
+  const { chatSamples, samples } = await import("../../herdr/mods/hive/autoscaler-tile.js");
   const { px } = nodeOf(layout, "v3-autoscaler").size;
-  assert.deepEqual(all.map(({ wide }) => wide), all.map(() => px));
-  const refused = all.map((sample) => drawn(sample).ids).filter((ids) => ids.has("autoscaler-refused"));
-  assert.deepEqual(refused.map((ids) => [ids.get("autoscaler-refused-chat")?.color, ids.has("autoscaler-chat-why")]), [["ansi1", false], ["dim", false], ["ansi1", true]]);
+  /** The colours of the icon of the row and of those in the list, and whether it says why a chat couldn't start, of each sample that has an icon. */
+  const icons = (all: any[]) => {
+    assert.deepEqual(all.map(({ wide }) => wide), all.map(() => px));
+    return all.map((sample) => drawn(sample).ids).map((ids) => {
+      const inList = [...ids].filter(([id]) => /^autoscaler-did-chat-/.test(id)).map(([, icon]) => icon.color);
+      return [ids.get("autoscaler-refused-chat")?.color ?? null, inList, ids.has("autoscaler-chat-why")];
+    }).filter(([row, inList]) => row !== null || inList.length > 0);
+  };
+  const usual = icons(samples(THEME));
+  assert.deepEqual(usual.filter(([row]) => row !== null), [["ansi1", [], false]]);
+  assert.deepEqual(usual.find(([row]) => row === null), [null, ["muted"], false]);
+  assert.deepEqual(icons(chatSamples(THEME)), [["dim", [], false], ["ansi1", [], true], [null, ["dim"], false], [null, ["muted"], true]]);
 });
 
 test("the Autoscaler tile is drawn again after the first read, and then only when what it read has changed", async () => {
@@ -503,34 +516,42 @@ test("the Autoscaler tile says in red the whole reason why a rent was refused, o
 /** What the chat icon of a refused rent says when a click on it starts a chat. */
 const LOOK = "Look into this in a chat";
 
-/** The tile once it has read why a rent was refused, in the Herdr space `API`. Each read ends in its place in `world.reads`, and not taken out of it as `answer` does, since `endReads` counts them as `world.asked` does. */
-async function refusing() {
+/** A line of the list on a refused rent, as autoscaler.ts prints it. */
+const REFUSAL = { time: at(14, 12, 11), did: "refused", what: "rent-5", why: RENT_REFUSED };
+
+/** The tile once it has read `why` a rent is refused, or null for none, and the `lines` of the list, in the Herdr space `API`. Each read ends in its place in `world.reads`, and not taken out of it as `answer` does, since `endReads` counts them as `world.asked` does. */
+async function refusing(why: string | null = RENT_REFUSED, lines: object[] = []) {
   const { see, timers } = await tile(v3("compute"));
   world.spaces = [API];
   const el = (id: string) => see().ids.get(`autoscaler-${id}`);
-  /** Ends the read that was started last, which gives that reason, or null for none. */
-  const reads = async (why: string | null) => {
-    world.reads.at(-1)(says({ level: MODERATE, dispatcher: running(0.5, { idle: 1, why }) }));
+  /** Ends the read that was started last, which gives that reason, or null for none, and those lines. */
+  const reads = async (why: string | null, lines: object[] = []) => {
+    world.reads.at(-1)(says({ level: MODERATE, dispatcher: running(0.5, { idle: 1, why }), did: { lines } }));
     await new Promise(setImmediate);
   };
   see();
-  await reads(RENT_REFUSED);
-  /** Clicks the icon, and gives the number of the first read of the chat that this starts, for endReads. */
-  const click = () => {
+  await reads(why, lines);
+  /** Clicks the icon of the row, or the one with that id, and gives the number of the first read of the chat that this starts, for endReads. */
+  const click = (id = "refused-chat") => {
     const from = world.asked.length;
-    el("refused-chat").click({}, context());
+    el(id).click({}, context());
     return from;
   };
-  return { see, timers, el, reads, click };
+  /** Sets a level, which level.ts then goes on with. */
+  const setLevel = () => {
+    for (const id of ["level-low", "set"]) el(id).click({}, context());
+  };
+  const clickable = () => [...see().ids].filter(([, element]) => "click" in element).map(([id]) => id);
+  return { timers, el, reads, click, setLevel, clickable };
 }
 
 /** Each row is whether level.ts runs meanwhile, when nothing else in the tile takes a click. */
 for (const isSetting of [false, true]) {
   test(`a click on the red chat icon at the right end of the row Rent refused starts one chat in the folder of the Herdr space, whose first message has the whole reason on one line${isSetting ? ", also while level.ts runs" : ""}`, async () => {
-    const { see, el, click } = await refusing();
+    const { el, click, setLevel, clickable } = await refusing();
     if (isSetting) {
-      for (const id of ["level-low", "set"]) el(id).click({}, context());
-      assert.deepEqual([...see().ids].filter(([, element]) => "click" in element).map(([id]) => id), ["autoscaler-refused-chat"]);
+      setLevel();
+      assert.deepEqual(clickable(), ["autoscaler-refused-chat"]);
     }
     const end = el("refused").kids.at(-1);
     assert.deepEqual([end.kids.map((kid: any) => kid.elementId), end.high, end.middled, end.fixed], [["autoscaler-refused-chat"], el("refused").kids[2].high, true, true], "beside the first line of the reason, as the diamond is");
@@ -548,19 +569,44 @@ for (const isSetting of [false, true]) {
   });
 }
 
-// Each row is why no chat can start, the Herdr spaces that there are then, and what the icon says.
+/** A Refused line that is newer than those of LINE_CHATS, with another machine and reason. */
+const NEWER = { time: "2026-12-26T09:30:40.000Z", did: "refused", what: "rent-90412", why: "hive can't reach AWS." };
+/** Each row is a Refused line under NEWER, with its time in UTC, what the chat's first message then starts with, in the time of Kolkata, and whether level.ts runs meanwhile. */
+const LINE_CHATS: [what: string, line: { time: string; what: string }, first: string, isSetting: boolean][] = [
+  ["a machine, whose day in UTC is the one before", { time: "2026-12-25T20:51:02.000Z", what: "rent-48213" }, "Look into the refused rent of rent-48213 at 2026-12-26 02:21:02: ", false],
+  ["no machine, on a day and in a month of one digit", { time: "2026-01-05T03:35:07.000Z", what: "" }, "Look into the refused rent at 2026-01-05 09:05:07: ", false],
+  ["a machine, also while level.ts runs", { time: "2026-12-26T08:51:02.000Z", what: "rent-48213" }, "Look into the refused rent of rent-48213 at 2026-12-26 14:21:02: ", true],
+];
+for (const [what, line, first, isSetting] of LINE_CHATS) {
+  test(`a click on the chat icon of a Refused line with ${what}, starts a chat whose first message has the local date and time, the machine if there is one, and the whole reason on one line, and not those of a newer Refused line`, async (t) => {
+    setEnv(t, "TZ", "Asia/Kolkata");
+    const { click, setLevel, clickable } = await refusing(null, [NEWER, SPARE, { ...REFUSAL, ...line }]);
+    if (isSetting) {
+      setLevel();
+      assert.deepEqual(clickable(), ["autoscaler-did-chat-0", "autoscaler-did-chat-2"]);
+    }
+    await endReads(click("did-chat-2"));
+    assert.equal(world.hcs.length, 1);
+    const [args] = world.hcs[0];
+    assert.deepEqual(args.slice(4, 8), ["--cwd", "/code/api", "--label", "hive.chat=/code/api"]);
+    assert.equal(args.at(-2), `${first}No machine was rented as rent-5. AWS said: hive-rent-arm64: You have requested more vCPU capacity than your current limit`);
+    assert.deepEqual(world.kept["hive-chats"], { "/code/api": "t1" }, "it is picked in the Chat section");
+  });
+}
+
+// Each row is why no chat can start, the Herdr spaces that there are then, and what the icons say.
 for (const [what, spaces, why] of [
   ["with no Herdr space open", [{ ...API, active: false }], "Open a space to chat in it."],
   ["in a Herdr space on another computer", [{ ...API, machine: "you@mini-1" }], "Chats run only on this computer, and this space is on another one."],
 ] as [string, object[], string][]) {
-  test(`${what}, the chat icon of the row Rent refused is dimmed, says why when you point at it, and takes no click`, async () => {
-    const { el } = await refusing();
+  test(`${what}, the chat icons of the row Rent refused and of a Refused line are dimmed, say why when you point at them, and take no click`, async () => {
+    const { el } = await refusing(RENT_REFUSED, [REFUSAL]);
     world.spaces = spaces;
-    assert.deepEqual(lookOf(el("refused-chat")), ["dim", null, false, false, why]);
+    for (const id of ["refused-chat", "did-chat-0"]) assert.deepEqual(lookOf(el(id)), ["dim", null, false, false, why], id);
   });
 }
 
-test("when the chat about a refused rent can't start, the Autoscaler tile says why in red right over the row Rent refused, while that is there, until a chat starts", async () => {
+test("when the chat about a refused rent can't start, the Autoscaler tile says why in red right under the cells, while the row Rent refused or a Refused line is there, until a chat starts", async () => {
   const { timers, el, reads, click } = await refusing();
   /** The ids of what is from the cells to the list, and the texts of the line, or null for none. */
   const now = () => {
@@ -576,8 +622,8 @@ test("when the chat about a refused rent can't start, the Autoscaler tile says w
   assert.deepEqual(now(), failed);
 
   timers[0]!.tick(context());
-  await reads(null);
-  assert.deepEqual(now(), [[], null], "with no row, there is no icon that could start the next chat");
+  await reads(null, [SPARE, { ...SPARE, did: "gave-back" }, { ...SPARE, did: "level", what: "low → moderate" }]);
+  assert.deepEqual(now(), [[], null], "with neither, also with a line of each other kind, there is no icon that could start the next chat");
   timers[0]!.tick(context());
   await reads("hive can't reach AWS.");
   assert.deepEqual(now(), failed, "it is back with the next reason");
@@ -588,6 +634,17 @@ test("when the chat about a refused rent can't start, the Autoscaler tile says w
   await endReads(from);
   assert.equal(world.hcs.length, 2);
   assert.deepEqual(now(), usual);
+
+  timers[0]!.tick(context());
+  await reads(null, [SPARE, REFUSAL]);
+  assert.deepEqual(now(), [[], null]);
+  world.hcEnds = { code: 1, stdout: "", stderr: "no room\n" };
+  await endReads(click("did-chat-1"));
+  assert.deepEqual(now(), [["chat-why"], failed[1]], "in the same place while only the list has an icon");
+  world.hcEnds = null;
+  await endReads(click("did-chat-1"));
+  assert.equal(world.hcs.length, 4);
+  assert.deepEqual(now(), [[], null]);
 });
 
 test("the Autoscaler tile reads as Compute comes on and then every 15 seconds,but not while Overview shows or the window is hidden", async () => {
