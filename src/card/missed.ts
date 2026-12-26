@@ -7,7 +7,7 @@
 import { HiveError, saidBy } from "../error.ts";
 import { read } from "../files.ts";
 import { git, gitRaw, neverStarted, worksOnceStarted } from "../git/git.ts";
-import { hasOrigin, latestOf } from "../git/origin.ts";
+import { latestOf } from "../git/origin.ts";
 import { inOneLine } from "../plain.ts";
 import { changesFrom, ownArea } from "../runner/changed.ts";
 import type { Change, Paths } from "../runner/changed.ts";
@@ -83,8 +83,8 @@ function named({ card, commit }: Entry): string {
 function judge(checkout: string, { commit, tree, failedTests }: Entry, mainOf: () => Main): Judged {
   if (typeof tree !== "string") return { why: "its line has no tree" };
   if (!Array.isArray(failedTests) || failedTests.length === 0) return { why: "its line names no failed test" };
-  if (!isIn(checkout, commit, "commit")) return { why: "its commit is gone from git" };
-  if (!isIn(checkout, tree, "tree")) return { why: "its tree is gone from git" };
+  if (!isIn(checkout, commit)) return { why: "its commit is gone from git" };
+  if (!isIn(checkout, tree)) return { why: "its tree is gone from git" };
   const { newest, line } = mainOf();
   let changes: Change[];
   try {
@@ -103,9 +103,9 @@ function judge(checkout: string, { commit, tree, failedTests }: Entry, mainOf: (
   return { missed: [...new Set(files)].sort(order) };
 }
 
-/** Whether git still has the commit or the tree with this hash. Anything but a full hash is none that it has. A git that gives no answer is an error. */
-function isIn(checkout: string, hash: string | undefined, kind: "commit" | "tree"): hash is string {
-  return typeof hash === "string" && /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(hash) && worksOnceStarted(checkout, "cat-file", "-e", `${hash}^{${kind}}`);
+/** Whether git still has the commit or the tree with this hash. Anything but a full hash is none that it has. It doesn't ask for its kind, as with ^{tree}, since git would have to read it then, and one that is damaged would count as gone. A git that gives no answer is an error. */
+function isIn(checkout: string, hash: string | undefined): hash is string {
+  return typeof hash === "string" && /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(hash) && worksOnceStarted(checkout, "cat-file", "-e", hash);
 }
 
 /** Whether `error`, from a git of hive's, says nothing of what git was asked: hive didn't start that git, it couldn't be started, or a signal ended it. */
@@ -113,9 +113,9 @@ function gaveNoAnswer(error: unknown): boolean {
   return error instanceof HiveError || neverStarted(error) || Boolean((error as { signal?: string | null }).signal);
 }
 
-/** Asks origin for its default branch. */
+/** Asks origin for its default branch. It doesn't ask hasOrigin whether there is one, which takes a git that couldn't be started for a no. */
 function mainOf(checkout: string): Main {
-  if (!hasOrigin(checkout)) throw new HiveError("This repo has no origin to tell what each run had changed against.");
+  if (!worksOnceStarted(checkout, "remote", "get-url", "origin")) throw new HiveError("This repo has no origin to tell what each run had changed against.");
   const newest = latestOf(checkout).commit;
   return { newest, line: new Set(gitRaw(checkout, { maxBuffer: Infinity }, "rev-list", "--first-parent", newest).split("\n")) };
 }

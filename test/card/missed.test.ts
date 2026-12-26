@@ -45,6 +45,21 @@ function committing(checkout: string, ...files: string[]) {
   return codeOf(checkout);
 }
 
+/** The same, once files in src/a/ have changed whose paths are over 1 MB together, which is more than Node takes from git by itself. They are only in the tree, not on disk. */
+function changingMany(checkout: string) {
+  const blob = gitRaw(checkout, { input: "Mine\n" }, "hash-object", "-w", "--stdin").trim();
+  const inside = Array.from({ length: 6000 }, (_, n) => `100644 blob ${blob}\t${"x".repeat(200)}${n}.ts\n`).join("");
+  const treeWith = (input: string) => gitRaw(checkout, { input }, "mktree").trim();
+  return { commit: git(checkout, "rev-parse", "HEAD"), tree: treeWith(`040000 tree ${treeWith(`040000 tree ${treeWith(inside)}\ta\n`)}\tsrc\n`) };
+}
+
+/** Damages the object `hash` of the repo in `checkout`, so that git still has it and can't read it. */
+function damage(checkout: string, hash: string): void {
+  const file = path.join(checkout, ".git/objects", hash.slice(0, 2), hash.slice(2));
+  rmSync(file);
+  writeFileSync(file, "");
+}
+
 /** Tests that failed, one in each of `files`. */
 const failing = (...files: string[]) => ({ failedTests: files.map((file) => ({ name: `a test of ${file}`, file })) });
 
@@ -65,6 +80,7 @@ function saysOfOne(commit: string, { missed, why }: { missed?: string; why?: str
 const JUDGED: [what: string, line: (checkout: string, commitToOrigin: (file: string) => string) => Partial<Entry>, judged: { missed?: string; why?: string }][] = [
   ["in the own folder of a file that only the tree has changed", (c) => ({ ...changing(c, "src/a/x.ts"), uncommitted: true, ...failing("test/a/x.test.ts") }), {}],
   ["outside the own folder of a file that only the tree has changed", (c) => ({ ...changing(c, "src/a/x.ts"), uncommitted: true, ...failing("test/b/x.test.ts") }), { missed: "test/b/x.test.ts" }],
+  ["in the own folder of changed files whose paths are over 1 MB together", (c) => ({ ...changingMany(c), ...failing("test/a/x.test.ts") }), {}],
   ["in the own folder of a file that is committed", (c) => ({ ...committing(c, "src/a/x.ts"), ...failing("test/a/x.test.ts") }), {}],
   ["in the own folder of a file that only origin has changed since", (c, commitToOrigin) => (commitToOrigin("src/b/x.ts"), { ...committing(c, "src/a/x.ts"), ...failing("test/b/x.test.ts") }), { missed: "test/b/x.test.ts" }],
   ["both in an own folder and outside", (c) => ({ ...changing(c, "src/a/x.ts"), ...failing("test/b/x.test.ts", "test/a/x.test.ts") }), {}],
@@ -99,6 +115,24 @@ const JUDGED: [what: string, line: (checkout: string, commitToOrigin: (file: str
   [
     "with a tree that git can't compare, and a test with no file",
     (c) => ({ commit: codeOf(c).commit, tree: gitRaw(c, { input: `040000 tree ${GONE}\tsrc\n` }, "mktree", "--missing").trim(), failedTests: [{ name: "a test" }] }),
+    { why: "git can't compare its tree: <what git said>" },
+  ],
+  [
+    "with a commit that is there but damaged",
+    (c) => {
+      const code = committing(c, "src/a/x.ts");
+      damage(c, code.commit);
+      return { ...code, ...failing("test/b/x.test.ts") };
+    },
+    { why: "git can't compare its tree: <what git said>" },
+  ],
+  [
+    "with a tree that is there but damaged",
+    (c) => {
+      const code = changing(c, "src/a/x.ts");
+      damage(c, code.tree);
+      return { ...code, ...failing("test/b/x.test.ts") };
+    },
     { why: "git can't compare its tree: <what git said>" },
   ],
   ["with a test with no file, beside one outside", (c) => ({ ...changing(c, "src/a/x.ts"), failedTests: [...failing("test/b/x.test.ts").failedTests, { name: "a test" }] }), { why: "a test that failed has no file in the log" }],
@@ -212,6 +246,7 @@ for (const [what, spoil, more, code, says] of REFUSED) {
 /** Each row is a git that gives no answer, what makes it so, which may give back whether it has come to that, and what hive says. */
 const NO_ANSWER: [what: string, spoil: (t: TestContext) => (() => boolean) | void, says: RegExp][] = [
   ["can't be started once the log was found", (t) => loseGit(t, "rev-parse --path-format=absolute --git-common-dir").isGone, /spawnSync git ENOENT/],
+  ["can't be started once the commit and the tree were found", (t) => loseGit(t, "cat-file -e", 2).isGone, /spawnSync git ENOENT/],
   ["is ended by a signal as it looks for the commit", (t) => cutOffGit(t, "cat-file -e"), /SIGINT/],
   ["is ended by a signal as it looks for the merge base", (t) => cutOffGit(t, "merge-base"), /SIGINT/],
   ["is ended by a signal as it compares the tree", (t) => cutOffGit(t, "diff --name-status"), /SIGINT/],

@@ -41,7 +41,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { parse } from "yaml";
 import { saidBy } from "../error.ts";
-import { git } from "../git/git.ts";
+import { git, gitRaw } from "../git/git.ts";
 import { hasOrigin, latestOf } from "../git/origin.ts";
 import { routineIn } from "../routine/routine-note.ts";
 import { TOLD_FIRST } from "./failed.ts";
@@ -485,9 +485,10 @@ function changesIn(checkout: string): Change[] {
   return [...changes, ...untracked.map((file) => ({ file, deleted: false }))];
 }
 
-/** The files that differ between the commit `base` and `tree`, or, with no `tree`, the files that git follows in `checkout`, as they are on disk. */
+/** The files that differ between the commit `base` and `tree`, or, with no `tree`, the files that git follows in `checkout`, as they are on disk. With a `tree`, the list may be of any length. Without one, git fails on a list that is more than Node takes by itself, and hive test --changed then runs all the tests. */
 export function changesFrom(checkout: string, base: string, tree?: string): Change[] {
-  const status = git(checkout, "diff", "--name-status", "--no-renames", "--no-relative", "--ignore-submodules=dirty", "-z", base, ...(tree === undefined ? [] : [tree])).split("\0").filter((part) => part !== "");
+  const [limit, against] = tree === undefined ? [{}, []] : [{ maxBuffer: Infinity }, [tree]];
+  const status = gitRaw(checkout, limit, "diff", "--name-status", "--no-renames", "--no-relative", "--ignore-submodules=dirty", "-z", base, ...against).split("\0").filter((part) => part !== "");
   const changes: Change[] = [];
   for (let at = 0; at + 1 < status.length; at += 2) changes.push({ file: status[at + 1]!, deleted: status[at] === "D" });
   return changes;
