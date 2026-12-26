@@ -96,9 +96,10 @@ Claude is told why, and you aren't asked, when a change is to one of these:
 - **A file in the space's own folder,** or anywhere else in `~/.hive`.
 - **A file in a git folder,** whatever that is called.
 - **A file that can have keys in it,** in any folder of a repo, in capitals or not: `.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `.npmrc` and `.claude/settings.local.json`. So a `.env.example` can't be changed here either.
-- **A file that isn't plain UTF-8 text,** since hive can't show you all of the change.
+- **A file that isn't plain UTF-8 text, or that hive can't read,** since hive can't show you all of the change.
+- **A file of which only some lines end in CRLF,** when Claude asks with its Edit tool, since Claude Code could change the ends of other lines too. A Write, which gives the whole file, does come with the buttons.
 
-Claude is also told to put the call right, with no buttons, when it names the file by another path than its real one, when the text that it wants to replace isn't in the file or is there more than once, when it takes out only the end of a line, since Claude Code could take the line break too, and when nothing would change.
+Claude is also told to put the call right, with no buttons, when it names the file by another path than its real one, when the file or the text that it wants to replace isn't there, or that text is there more than once, when it takes out only the end of a line, since Claude Code could take the line break too, and when nothing would change.
 
 **Claude Code may still refuse a change that you approved,** for a file that it protects by itself, such as one in `.claude`. The message says `Approved` then, the file is as it was, and Claude says so in the thread.
 

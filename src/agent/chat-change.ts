@@ -32,8 +32,14 @@ interface Change {
 }
 
 const NOT_TEXT = "hive can't show a change to this file, since it isn't plain text, so the user isn't asked.";
+/** What Claude is told of a folder, a link that leads nowhere, and a file that hive may not read, also after a tap. */
+export const NOT_READ = "hive can't read this as a file, so it can't show the change, and it isn't made.";
+const MIXED = "Some lines of this file end in CRLF and others don't. An Edit could change more of them than hive can show, so the user isn't asked.";
 const UNSAID = "This call doesn't say what to change.";
-const NOT_THERE = "old_string isn't in the file. Read the file again.";
+const HALF = "This call has half of a character in it, which no file of text can hold.";
+const NO_FILE = "This file isn't there, so nothing in it can be replaced.";
+const HAS_TEXT = "This file has text in it, so old_string can't be empty.";
+const NOT_THERE ="old_string isn't in the file. Read the file again.";
 const TOO_OFTEN = "old_string is in the file more than once. Give more of the text around it, or set replace_all.";
 
 /** Why no chat may change the file `file_path` of a call, wherever the user taps, or null when one may. The file is taken by its real path alone, so that no link leads elsewhere than what the user reads. */
@@ -92,7 +98,7 @@ export function seenOf(file: string): string | null {
 export function changeOf(tool: string, input: Record<string, unknown>): Change | Refusal {
   const file = String(input.file_path);
   const bytes = bytesOf(file);
-  if (bytes === "odd") return { refused: NOT_TEXT };
+  if (bytes === "odd") return { refused: NOT_READ };
   const before = bytes === null ? null : textIn(bytes);
   if (before === undefined) return { refused: NOT_TEXT };
   const after = tool === "Write" ? written(input) : edited(before, input);
@@ -111,18 +117,21 @@ function textIn(bytes: Buffer): string | undefined {
   }
 }
 
-/** Whether it is text that a file can hold just as it is, which half of a character isn't. */
-const isText = (value: unknown): value is string => typeof value === "string" && value.isWellFormed();
-
-const written = ({ content }: Record<string, unknown>): string | Refusal => (isText(content) ? content : { refused: UNSAID });
+/** What a Write makes of its file. */
+function written({ content }: Record<string, unknown>): string | Refusal {
+  if (typeof content !== "string") return { refused: UNSAID };
+  return content.isWellFormed() ? content : { refused: HALF };
+}
 
 /** What an Edit makes of a file that has `before`, or that isn't there with null. */
 function edited(before: string | null, { old_string: from, new_string: to, replace_all: all }: Record<string, unknown>): string | Refusal {
-  if (!isText(from) || !isText(to)) return { refused: UNSAID };
-  if (from === "") return before === null || before === "" ? to : { refused: TOO_OFTEN };
-  if (before === null) return { refused: NOT_THERE };
-  // Claude reads each line break as \n, and Claude Code writes a file whose lines all end in CRLF back with those.
-  const isCrlf = before.includes("\r\n") && !/(?<!\r)\n/.test(before);
+  if (typeof from !== "string" || typeof to !== "string") return { refused: UNSAID };
+  if (!from.isWellFormed() || !to.isWellFormed()) return { refused: HALF };
+  if (from === "") return before === null || before === "" ? to : { refused: HAS_TEXT };
+  if (before === null) return { refused: NO_FILE };
+  // Claude reads each line break as \n, and Claude Code writes a file whose lines all end in CRLF back with those. One with both kinds it may write back with a single kind.
+  const isCrlf = before.includes("\r\n");
+  if (isCrlf && /(?<!\r)\n/.test(before)) return { refused: MIXED };
   const [out, put] = isCrlf ? [from, to].map((text) => text.replace(/\r?\n/g, "\r\n")) as [string, string] : [from, to];
   const parts = before.split(out);
   if (parts.length === 1) return { refused: NOT_THERE };

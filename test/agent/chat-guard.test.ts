@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -97,6 +97,8 @@ interface At {
 }
 
 const README = "Teh app\nruns, and runs\n";
+/** Lines of which only some end in CRLF. */
+const MIXED = "Teh app\r\nruns\nwell\r\n";
 
 function places(t: TestContext): At {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-guarded-")));
@@ -111,6 +113,9 @@ function places(t: TestContext): At {
   git(repo, "init", "--quiet", "--bare", "sub/kept");
   writeFileSync(path.join(repo, "latin1.txt"), Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]));
   writeFileSync(path.join(repo, "nul.txt"), "a\0b\n");
+  writeFileSync(path.join(repo, "mixed.md"), MIXED);
+  writeFileSync(path.join(repo, "shut.md"), README);
+  chmodSync(path.join(repo, "shut.md"), 0o000);
   return { space, repo, beside, home: homedir() };
 }
 
@@ -125,6 +130,10 @@ const KEYS = "This file can have keys in it, so no chat may change it and the us
 const NO_TEXT = "hive can't show a change to this file, since it isn't plain text, so the user isn't asked.";
 const NO_PATH = "This call has no full path of a file.";
 const NOT_SAID = "This call doesn't say what to change.";
+const NOT_READ = "hive can't read this as a file, so it can't show the change, and it isn't made.";
+const HALF = "This call has half of a character in it, which no file of text can hold.";
+const NO_FILE = "This file isn't there, so nothing in it can be replaced.";
+const MIXED_ENDS = "Some lines of this file end in CRLF and others don't. An Edit could change more of them than hive can show, so the user isn't asked.";
 
 const readme = ({ repo }: At) => path.join(repo, "README.md");
 const hashOf = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -147,6 +156,7 @@ const FILES: [what: string, file: (at: At) => unknown, input: Record<string, unk
   ["an approved Write of a file that wasn't there then", readme, PUT, "deny", OTHER_NOW, "approved", "none"],
   ["an approved Edit of a file that is gone since", ({ repo }) => path.join(repo, "gone.md"), FIX, "deny", OTHER_NOW, "approved", "readme"],
   ["an approved Edit with nothing kept of its file", readme, FIX, "deny", OTHER_NOW, "approved", "nothing"],
+  ["an approved Edit of a file that is a folder by now", ({ repo }) => path.join(repo, "sub"), FIX, "deny", NOT_READ, "approved", "readme"],
 
   ["no path", () => undefined, PUT, "deny", NO_PATH],
   ["a path that isn't full", () => "README.md", FIX, "deny", NO_PATH],
@@ -154,7 +164,7 @@ const FILES: [what: string, file: (at: At) => unknown, input: Record<string, unk
   ["a path by the repo's link in the space", ({ space }) => path.join(space, "repos/app/README.md"), FIX, "deny", (at) => `Name the file by its real path, which is ${readme(at)}.`],
   ["a new file by that link", ({ space }) => path.join(space, "repos/app/docs/new.md"), PUT, "deny", ({ repo }) => `Name the file by its real path, which is ${path.join(repo, "docs/new.md")}.`],
   ["a link in the repo that leads out of it", ({ repo }) => path.join(repo, "out.md"), FIX, "deny", ({ beside }) => `Name the file by its real path, which is ${path.join(beside, "README.md")}.`],
-  ["a link in the repo to a file that isn't there", ({ repo }) => path.join(repo, "nowhere.md"), PUT, "deny", NO_TEXT],
+  ["a link in the repo to a file that isn't there", ({ repo }) => path.join(repo, "nowhere.md"), PUT, "deny", NOT_READ],
   ["a file beside the repo and the space", ({ beside }) => path.join(beside, "README.md"), FIX, "deny", OUTSIDE_ALL],
   ["one of those that was approved", ({ beside }) => path.join(beside, "README.md"), FIX, "deny", OUTSIDE_ALL, "approved", "readme"],
   ["a file in a folder whose name starts with the repo's", ({ repo }) => `${repo}-worktrees/a.md`, PUT, "deny", OUTSIDE_ALL],
@@ -169,16 +179,21 @@ const FILES: [what: string, file: (at: At) => unknown, input: Record<string, unk
   ...["sub/.env", "sub/.env.local", "sub/a.pem", "sub/a.key", "sub/a.p12", "sub/.npmrc", "sub/.claude/settings.local.json", ".env", "sub/.ENV", "sub/.env/a.md"].map((file): (typeof FILES)[number] => [file, ({ repo }) => path.join(repo, file), PUT, "deny", KEYS]),
   ["one of those that was approved", ({ repo }) => path.join(repo, ".env"), PUT, "deny", KEYS, "approved", "none"],
 
-  ["a folder", ({ repo }) => path.join(repo, "sub"), PUT, "deny", NO_TEXT],
+  ["a folder", ({ repo }) => path.join(repo, "sub"), PUT, "deny", NOT_READ],
+  ["a file below one that is no folder", ({ repo }) => path.join(repo, "README.md/a.md"), PUT, "deny", NOT_READ],
+  ...(process.getuid?.() === 0 ? [] : [["a file that hive may not read", ({ repo }) => path.join(repo, "shut.md"), FIX, "deny", NOT_READ] as (typeof FILES)[number]]), // Root can read every file.
+  ["an Edit of a file with CRLF at the end of some lines", ({ repo }) => path.join(repo, "mixed.md"), FIX, "deny", MIXED_ENDS],
+  ["a Write over that file", ({ repo }) => path.join(repo, "mixed.md"), PUT, "defer"],
   ["a file that isn't UTF-8", ({ repo }) => path.join(repo, "latin1.txt"), PUT, "deny", NO_TEXT],
   ["a file with a NUL in it", ({ repo }) => path.join(repo, "nul.txt"), PUT, "deny", NO_TEXT],
   ["a Write with no content", readme, { content: 1 }, "deny", NOT_SAID],
   ["an Edit with no new_string", readme, { old_string: "Teh" }, "deny", NOT_SAID],
-  ["an Edit with half of a character", readme, { old_string: "Teh", new_string: "\ud83d" }, "deny", NOT_SAID],
+  ["an Edit with half of a character", readme, { old_string: "Teh", new_string: "\ud83d" }, "deny", HALF],
+  ["a Write with half of a character", readme, { content: "\ud83d" }, "deny", HALF],
   ["an Edit of what isn't there", readme, { old_string: "tHe", new_string: "The" }, "deny", "old_string isn't in the file. Read the file again."],
-  ["an Edit of a file that isn't there", ({ repo }) => path.join(repo, "none.md"), FIX, "deny", "old_string isn't in the file. Read the file again."],
+  ["an Edit of a file that isn't there", ({ repo }) => path.join(repo, "none.md"), FIX, "deny", NO_FILE],
   ["an Edit of what is there twice", readme, { old_string: "runs", new_string: "ran" }, "deny", "old_string is in the file more than once. Give more of the text around it, or set replace_all."],
-  ["an Edit of a file that has text as if it were new", readme, { old_string: "", new_string: "New." }, "deny", "old_string is in the file more than once. Give more of the text around it, or set replace_all."],
+  ["an Edit of a file that has text as if it were new", readme, { old_string: "", new_string: "New." }, "deny", "This file has text in it, so old_string can't be empty."],
   ["an Edit that takes the end of a line out", readme, { old_string: " app", new_string: "" }, "deny", "Keep some of the text beside it in both old_string and new_string."],
   ["an Edit that changes nothing", readme, { old_string: "Teh", new_string: "Teh" }, "deny", "This change changes nothing."],
   ["a Write that changes nothing", readme, { content: README }, "deny", "This change changes nothing."],
@@ -211,7 +226,7 @@ const ODD: [what: string, call: unknown, message: string][] = [
   ["no call", undefined, UNSAID],
   ["no id", { name: "Bash", input: { command: "ls" } }, UNSAID],
   ["no command", { id: CALL, name: "Bash", input: {} }, UNSAID],
-  ["an Edit of a file that is gone by then", { id: CALL, name: "Edit", input: { file_path: path.join(tmpdir(), "hive-none/README.md"), ...FIX } }, "claude stopped to ask for a change to a file, but hive can't show it: old_string isn't in the file. Read the file again."],
+  ["an Edit of a file that is gone by then", { id: CALL, name: "Edit", input: { file_path: path.join(tmpdir(), "hive-none/README.md"), ...FIX } }, "claude stopped to ask for a change to a file, but hive can't show it: This file isn't there, so nothing in it can be replaced."],
 ];
 for (const [what, call, message] of ODD) {
   test(`a claude that stops for a tap with ${what} in its result gives no reply`, async (t) => {

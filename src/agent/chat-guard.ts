@@ -57,13 +57,17 @@ function decide(input: Record<string, unknown>, id: unknown, args: string[]): De
 
 /** What the hook says of the call `id` of `tool`, which is Edit or Write, with `input`, in a session that started with `args`. */
 async function decideChange(tool: string, input: Record<string, unknown>, id: unknown, args: string[]): Promise<Decision> {
-  const { changeOf, seenOf, whyKept } = await import("./chat-change.ts"); // Only here, since it loads much that a command doesn't need.
+  const { NOT_READ, changeOf, seenOf, whyKept } = await import("./chat-change.ts"); // Only here, since it loads much that a command doesn't need.
   const given = (name: string) => args.flatMap((arg) => (arg.startsWith(`--${name}=`) ? [arg.slice(name.length + 3)] : []));
   const kept = whyKept(input.file_path, { space: given("space"), repos: given("repo") });
   if (kept !== null) return deny(kept);
   if (args.includes(`--denied=${id}`)) return deny("The user tapped Deny, so this change wasn't made.");
   const isApproved = args.includes(`--approved=${id}`);
-  if (isApproved && !given("seen").includes(seenOf(input.file_path as string) ?? "")) return deny("The file has changed since the user saw this change, so it wasn't made. Read the file again, and ask for the change anew.");
+  if (isApproved) {
+    const seen = seenOf(input.file_path as string);
+    if (seen === null) return deny(NOT_READ);
+    if (!given("seen").includes(seen)) return deny("The file has changed since the user saw this change, so it wasn't made. Read the file again, and ask for the change anew.");
+  }
   const change = changeOf(tool, input);
   if ("refused" in change) return deny(change.refused);
   return { permissionDecision: isApproved ? "allow" : "defer" };
