@@ -26,7 +26,7 @@ import type { Limit } from "./resets.ts";
 import { clearSubagents, noteSubagents, subagentName } from "./subagents.ts";
 import type { Subagent } from "./subagents.ts";
 
-/** An MCP server that a session is given, which hive itself starts, or fills in the headers of, by the hash of its approved entry, as docs/mcp-servers.md says. So nothing here holds a secret. */
+/** An MCP server that a session is given, which hive itself starts, or fills in the headers of, by the hash of its approved entry, as docs/mcp-servers.md says. So no secret that the factory names is here. A key that it writes out in the `url` itself is. */
 export interface SessionServer {
   /** What Claude Code calls it, and its tools after it. */
   name: string;
@@ -69,7 +69,7 @@ export interface SessionSpec {
   others?: string[] | undefined;
   /** A folder of skills for it to load, which it can only with `subagents`, and which it may read and never change: a plugin of Claude Code's, with `.claude-plugin/plugin.json` and `skills/<name>/SKILL.md` in it. Whoever gives it sees to it that it is there and an absolute path with no link in it, since nothing here checks that, as pluginOf does for a step of a card. No other session is given one. */
   skills?: string | undefined;
-  /** The MCP servers that it has, whose tools it may all use. It is stopped when Claude Code doesn't say as it begins that each is connected, since the agent would work, and be paid for, without a tool that it was promised. Whoever gives them sees to it that the entry of each is approved, since nothing here checks that: hive finds it out only as Claude Code runs it, and Claude Code may go on with one with a `url` whose headers it didn't get. */
+  /** The MCP servers that it has, whose tools it may use, but for one that a `deny` or `ask` rule of `settings` names. It is stopped when the `init` event that it begins with doesn't have each as connected, since the agent would work, and be paid for, without a tool that it was promised. With no such event, it goes on to its end, and only then its answer doesn't count. Whoever gives them sees to it that the entry of each is approved, since nothing here checks that: hive finds it out only as Claude Code runs it, and Claude Code may go on with one with a `url` whose headers it didn't get. */
   servers?: SessionServer[] | undefined;
   /** Told once the agent's process is there, which it never is when claude can't be started. */
   started?: (() => void) | undefined;
@@ -774,7 +774,7 @@ export const SEARCH_TOOLS = ["Grep", "Glob"];
 /** The names of MCP servers that a session takes. A comma or a space in one would end the rule for its tools and start another, such as `Bash`, and `__` parts a server's name from its tool's there. */
 const SERVER_NAME = /^[A-Za-z0-9-]+(_[A-Za-z0-9-]+)*$/;
 
-/** The rule that lets an agent use every tool of the MCP server called `name`. */
+/** The rule that allows every tool of the MCP server called `name`. A `deny` or `ask` rule of the repo's own goes before it. */
 function serverRule({ name }: SessionServer): string {
   if (!SERVER_NAME.test(name)) throw new SessionError(`the session can't start, since its MCP server ${inOneLine(quoted(name))} has a name that can't be in a rule for Claude Code's tools. Give it one with only the letters from A to Z, digits and -, and single _ between them`);
   return `mcp__${name}`;

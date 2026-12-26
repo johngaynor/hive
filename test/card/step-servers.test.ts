@@ -16,7 +16,7 @@ import { CLI } from "../fake-cli.ts";
 
 /** A server with a `url` and one with a `command`, as a session is given them. */
 const DOCS = { name: "docs", hash: "0d".repeat(32), url: "https://mcp.example.com/mcp?of=it's" };
-const FILES = { name: "my-files_2", hash: "1f".repeat(32) };
+const FILES = { name: "My-files_2", hash: "1f".repeat(32) };
 
 /** A session in `folder` that is given `servers`. */
 const specOf = (folder: string, servers: SessionServer[] | undefined): SessionSpec => ({ folder, model: "", effort: "", prompt: "You are it.", message: "Do it.", answer: {}, may: "read", web: false, subagents: false, commands: [], settings: {}, servers });
@@ -40,7 +40,7 @@ function givenIn(args: string[]): { flags: string[]; config: unknown } {
 const CONFIG = {
   mcpServers: {
     docs: { type: "http", url: DOCS.url, headersHelper: `'${process.execPath}' '${CLI}' 'mcp' 'headers' '${DOCS.hash}'` },
-    "my-files_2": { type: "stdio", command: process.execPath, args: [CLI, "mcp", "serve", FILES.hash] },
+    "My-files_2": { type: "stdio", command: process.execPath, args: [CLI, "mcp", "serve", FILES.hash] },
   },
 };
 const START = ["--print"];
@@ -50,16 +50,16 @@ const LINT = { commands: ["just lint"], web: true };
 
 /** Each row is a session, what it is given beside what specOf has, its servers, and all that claude is to get but its settings, where `--mcp-config=` stands for that flag with CONFIG. */
 const GIVEN: [what: string, more: Partial<SessionSpec>, servers: SessionServer[] | undefined, flags: string[]][] = [
-  ["a new session with one of each kind", LINT, [DOCS, FILES], [...START, ...SHAPE, "--mcp-config=", "--strict-mcp-config", "--permission-prompts=none", "--allowedTools=Bash(just lint),WebSearch,WebFetch,mcp__docs,mcp__my-files_2", "--permission-mode=manual", REFUSED]],
-  ["a session that is carried on with one of each kind", { ...LINT, resume: "s0" }, [DOCS, FILES], [...START, "--resume=s0", ...SHAPE, "--mcp-config=", "--strict-mcp-config", "--permission-prompts=none", "--allowedTools=Bash(just lint),WebSearch,WebFetch,mcp__docs,mcp__my-files_2", "--permission-mode=manual", REFUSED]],
-  ["a session that is allowed nothing else", {}, [DOCS, FILES], [...START, ...SHAPE, "--mcp-config=", "--strict-mcp-config", "--permission-prompts=none", "--allowedTools=mcp__docs,mcp__my-files_2", "--permission-mode=manual", `${REFUSED},WebSearch,WebFetch`]],
+  ["a new session with one of each kind", LINT, [DOCS, FILES], [...START, ...SHAPE, "--mcp-config=", "--strict-mcp-config", "--permission-prompts=none", "--allowedTools=Bash(just lint),WebSearch,WebFetch,mcp__docs,mcp__My-files_2", "--permission-mode=manual", REFUSED]],
+  ["a session that is carried on with one of each kind", { ...LINT, resume: "s0" }, [DOCS, FILES], [...START, "--resume=s0", ...SHAPE, "--mcp-config=", "--strict-mcp-config", "--permission-prompts=none", "--allowedTools=Bash(just lint),WebSearch,WebFetch,mcp__docs,mcp__My-files_2", "--permission-mode=manual", REFUSED]],
+  ["a session that is allowed nothing else", {}, [DOCS, FILES], [...START, ...SHAPE, "--mcp-config=", "--strict-mcp-config", "--permission-prompts=none", "--allowedTools=mcp__docs,mcp__My-files_2", "--permission-mode=manual", `${REFUSED},WebSearch,WebFetch`]],
   ["a session that is told of none", LINT, undefined, [...START, ...SHAPE, "--strict-mcp-config", "--permission-prompts=none", "--allowedTools=Bash(just lint),WebSearch,WebFetch", "--permission-mode=manual", REFUSED]],
   ["a session with an empty list of them, which is allowed nothing,", {}, [], [...START, ...SHAPE, "--strict-mcp-config", "--permission-prompts=none", "--permission-mode=manual", `${REFUSED},WebSearch,WebFetch`]],
 ];
 
 for (const [what, more, servers, flags] of GIVEN) {
   const has = servers !== undefined && servers.length > 0;
-  test(`${what} ${has ? "gets each MCP server as a command of hive's by its hash, and may use its tools" : "gets no argument on MCP servers but the one that every session has"}`, async (t) => {
+  test(`${what} ${has ? "gets each MCP server as a command of hive's by its hash, and a rule that allows its tools" : "gets no argument on MCP servers but the one that every session has"}`, async (t) => {
     const claude = fakeClaude(t, [BOTH]);
     await runSession({ ...specOf(claude.folder, servers), ...more });
     assert.deepEqual(givenIn(claude.calls()[0]!.args), { flags, config: has ? CONFIG : undefined });
@@ -73,7 +73,7 @@ test("a session that Claude Code no longer has is given its MCP servers again wh
   assert.deepEqual(calls.map((args) => args.includes("--resume=old")), [true, false]);
   for (const args of calls) {
     assert.deepEqual(givenIn(args).config, CONFIG);
-    assert.ok(args.includes("--allowedTools=mcp__docs,mcp__my-files_2"));
+    assert.ok(args.includes("--allowedTools=mcp__docs,mcp__My-files_2"));
   }
 });
 
@@ -111,7 +111,10 @@ const UNSAFE: [what: string, server: SessionServer, says: string][] = [
   ['the name "x,Bash"', { ...FILES, name: "x,Bash" }, badName("'x,Bash'")],
   ["a space in its name", { ...FILES, name: "my docs" }, badName("'my docs'")],
   ["two _ in a row in its name", { ...FILES, name: "a__b" }, badName("'a__b'")],
+  ["a _ at the start of its name", { ...FILES, name: "_docs" }, badName("'_docs'")],
   ["a _ at the end of its name", { ...FILES, name: "docs_" }, badName("'docs_'")],
+  ["a wildcard for a name", { ...FILES, name: "*" }, badName("'*'")],
+  ["a bracket in its name", { ...FILES, name: "docs)" }, badName("'docs)'")],
   ["an empty name", { ...FILES, name: "" }, badName("''")],
   ["a line break in its name", { ...FILES, name: "docs\n" }, badName("'docs␊'")],
   ["a variable in the query of its url", { ...DOCS, url: "https://mcp.example.com/mcp?k=${ANTHROPIC_API_KEY}" }, BAD_URL],
@@ -129,15 +132,21 @@ for (const [what, server, says] of UNSAFE) {
   });
 }
 
-/** Puts a claude first on the PATH that prints `said`, and then waits until `goOn` is called, but no longer than 20 seconds, and answers. When it hears a SIGTERM while it waits, it prints `last` and ends, and `isStopped` says so. */
-function waitingClaude(t: TestContext, said: string, last = "") {
+/** What a claude does as it is stopped. */
+interface Last {
+  prints: string;
+  exits: number;
+}
+
+/** Puts a claude first on the PATH that prints `said`, and then waits until `goOn` is called, but no longer than 20 seconds, and answers. When it hears a SIGTERM while it waits, it prints what `last` has and ends with its exit code, and `isStopped` says so. */
+function waitingClaude(t: TestContext, said: string, last: Last = { prints: "", exits: 143 }) {
   const folder = commands(t, {});
   const [go, stopped] = [path.join(folder, "go"), path.join(folder, "stopped")];
   const script = `cat > /dev/null
 stop() {
   touch "${stopped}"
-  printf '%s' '${last}'
-  exit 143
+  printf '%s' '${last.prints}'
+  exit ${last.exits}
 }
 trap stop TERM
 printf '%s' '${said}'
@@ -148,16 +157,18 @@ printf '%s' '${ANSWER}'`;
   return { goOn: () => writeFileSync(go, ""), isStopped: () => existsSync(stopped) };
 }
 
-/** Each row is what Claude Code lists of DOCS and FILES as the session begins, and what hive says of those that aren't connected. The last prints its result as it is stopped. */
-const NOT_CONNECTED: [what: string, listed: unknown, says: string, last?: string][] = [
+/** Each row is what Claude Code lists of DOCS and FILES as the session begins, and what hive says of those that aren't connected. The last two still answer as they are stopped, the second with the exit code of a session in which all went well. */
+const NOT_CONNECTED: [what: string, listed: unknown, says: string, last?: Last][] = [
   ["failed beside one that is connected", [{ name: "docs", status: "failed" }, ...connected(FILES.name)], "docs (failed)"],
-  ["is still pending", [...connected("docs"), { name: FILES.name, status: "pending" }], "my-files_2 (pending)"],
+  ["is still pending", [...connected("docs"), { name: FILES.name, status: "pending" }], "My-files_2 (pending)"],
   ["has a status with a line break in it", [{ name: "docs", status: "failed\nby hand" }, ...connected(FILES.name)], "docs (failed␊by hand)"],
   ["has a status that is no text", [{ name: "docs", status: 3 }, ...connected(FILES.name)], "docs (no status)"],
   ["isn't in the list", [null, ...connected(FILES.name, "docs-2")], "docs (not in Claude Code's list)"],
-  ["isn't told of, since there is no list,", undefined, "docs (not in Claude Code's list), my-files_2 (not in Claude Code's list)"],
-  ["failed beside one that isn't in the list", [{ name: "docs", status: "failed" }], "docs (failed), my-files_2 (not in Claude Code's list)"],
-  ["failed, and that still gives an answer as it is stopped,",[{ name: "docs", status: "failed" }, ...connected(FILES.name)], "docs (failed)", ANSWER],
+  ["isn't told of, since there is no list,", undefined, "docs (not in Claude Code's list), My-files_2 (not in Claude Code's list)"],
+  ["isn't told of, since what is there is no list,", {}, "docs (not in Claude Code's list), My-files_2 (not in Claude Code's list)"],
+  ["failed beside one that isn't in the list", [{ name: "docs", status: "failed" }], "docs (failed), My-files_2 (not in Claude Code's list)"],
+  ["failed, and that still gives an answer as it is stopped,", [{ name: "docs", status: "failed" }, ...connected(FILES.name)], "docs (failed)", { prints: ANSWER, exits: 143 }],
+  ["failed, and that ends well with an answer as it is stopped,", [{ name: "docs", status: "failed" }, ...connected(FILES.name)], "docs (failed)", { prints: ANSWER, exits: 0 }],
 ];
 for (const [what, listed, says, last] of NOT_CONNECTED) {
   test(`a session with an MCP server that ${what} is stopped, and fails with which it was`, async (t) => {
@@ -185,14 +196,15 @@ test("a session goes on by the first event that lists its MCP servers, whatever 
   assert.equal(claude.isStopped(), false);
 });
 
-/** Each row is what claude does in a session with DOCS and FILES without a word on them, why the session then fails, and the session that the error has. */
-const UNTOLD: [what: string, output: string | Error, why: string, session: SessionError["session"]][] = [
-  ["answers", ANSWER, "the session's answer doesn't count, since Claude Code didn't say whether the MCP servers of the step are connected: docs, my-files_2", { id: "s1", cost: 0.25 }],
-  ["fails by itself", new Error("Out of memory."), "the session ended with no answer: Out of memory.", undefined],
+/** Each row is what claude does in a session with DOCS and FILES without a word on them, with its exit code, why the session then fails, and the session that the error has. */
+const UNTOLD: [what: string, output: string | Error, code: number, why: string, session: SessionError["session"]][] = [
+  ["answers", ANSWER, 0, "the session's answer doesn't count, since Claude Code didn't say whether the MCP servers of the step are connected: docs, My-files_2", { id: "s1", cost: 0.25 }],
+  ["fails by itself with an error", new Error("Out of memory."), 1, "the session ended with no answer: Out of memory.", undefined],
+  ["fails by itself with a result", JSON.stringify({ type: "result", session_id: "s1", total_cost_usd: 0.25, is_error: true, result: "Not logged in" }), 1, "the session ended with no answer: Not logged in", { id: "s1", cost: 0.25 }],
 ];
-for (const [what, output, why, session] of UNTOLD) {
+for (const [what, output, code, why, session] of UNTOLD) {
   test(`a session that ${what} without a word on its MCP servers has failed, and says why`, async (t) => {
-    const claude = fakeClaude(t, [output]);
+    const claude = fakeClaude(t, [output], code);
     await assert.rejects(runSession(specOf(claude.folder, [DOCS, FILES])), (error) => {
       assert.ok(error instanceof SessionError);
       assert.deepEqual([error.message, error.session], [why, session]);

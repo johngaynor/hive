@@ -41,9 +41,10 @@
 // the skill loads. For that, it puts a skill in the account's own skills folder,
 // and removes it. It checks that a session that is given an MCP server of the
 // script's own, which takes 3 seconds to start, lists it as connected in its first
-// event, and that the agent can call the server's one tool, and that hive stops a
-// session whose server ends at once. It prints the servers that each listed. For
-// these, it approves the two entries in ~/.hive/mcp-allowed, and takes that back.
+// event, and that the agent can call the server's one tool, and that a session
+// whose server ends at once fails with that server's name, before its agent gives
+// an answer. It prints the servers that each listed. For these, it approves the
+// two entries in ~/.hive/mcp-allowed, and takes that back.
 // Then it starts a chat as the notifier does for a /new in
 // Telegram, in a space that it makes in ~/.hive/spaces, beside a second folder,
 // and removes both. It checks that the chat reads the README of the space's repo
@@ -137,6 +138,8 @@ interface Printed {
   /** What the session cost, and each model's part of it, in its `result` event. */
   total_cost_usd?: number;
   modelUsage?: Record<string, { costUSD: number }>;
+  /** The agent's answer, in the same event. */
+  structured_output?: unknown;
 }
 
 /** A part of a message, such as the call of a tool, or what it gave back. */
@@ -620,7 +623,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   ]);
 
   const gone = await withServer("hive-real-gone", ["-e", "process.exit(3)"], IDLE);
-  tell("MCP server", [["hive ends a session whose server ended at once, and names it", gone.failed?.startsWith("the session can't go on, since not every MCP server of the step is connected: hive-real-gone (") === true]]);
+  tell("MCP server", [
+    ["a session whose server ended at once fails, and hive names the server", gone.failed?.startsWith("the session can't go on, since not every MCP server of the step is connected: hive-real-gone (") === true],
+    // Without this, one that hive's signal didn't stop would pass, since hive says the same of it once its agent has done all of its task.
+    ["it ended before its agent gave an answer", gone.init !== undefined && gone.events.every(({ structured_output }) => structured_output === undefined)],
+  ]);
 
   // A chat in Telegram, in a space of its own among yours, since the sandbox hides ~/.hive from it but for the space's folder.
   const spaces = path.join(hiveFolder, "spaces");
