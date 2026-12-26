@@ -143,7 +143,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await handsIn("a"); // Neither is switched off yet, since that waits for AWS.
       await until("one has the run", () => machines.some(({ has }) => has() !== null));
       const stands = (await standsHere())!;
-      assert.deepEqual([stands.machines.filter(({ state }) => state === "idle").length, stands.renting], [1, { rented: 2, why: null }]);
+      assert.deepEqual([stands.machines.filter(({ state }) => state === "idle").length, stands.renting], [1, { rented: 2, why: null, leaving: 2 }]);
       goesOn();
     },
   ],

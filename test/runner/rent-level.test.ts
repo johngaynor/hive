@@ -54,7 +54,7 @@ for (const [level, waiting, rents, idle, wait] of AT_LEVELS) {
     await look();
     await look();
     assert.deepEqual(cloud.launched(), drawn(rents));
-    assert.deepEqual((await standsHere())!.renting, { rented: rents, why: null });
+    assert.deepEqual((await standsHere())!.renting, { rented: rents, why: null, starting: rents });
 
     const machines: Working[] = [];
     for (const name of drawn(rents)) machines.push(await works(`ubuntu@${name}`));
