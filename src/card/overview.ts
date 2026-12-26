@@ -847,7 +847,7 @@ function whyStopped(factory: Factory, run: Run, entries: Entry[] | null, { next,
   if (slices !== undefined && isFinished(slices)) return { ...stuck("broken down, but its worktree is still there"), answer: null }; // It has no step left to tell anything.
   if (slices !== undefined) return stuck("its breakdown into sub-issues isn't finished");
   if (next === END) return ended(run, watch);
-  const atStep = (text: string): Stand => ({ ...stuck(text), ...takeOver(factory, run, entries, next, key), had: hadIt(run) });
+  const atStep = (text: string): Stand => ({ ...stuck(text), ...takeOver(factory, run, entries, next, key), had: hadIt(run, factory.steps[next]!) });
   if (ranTooOften(run, next)) return atStep(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`);
   if (entry?.event === "crashed") {
     const text = entry.limit === undefined ? `${next} stopped: ${firstLine(entry.why!)}` : stoppedText(next, entry.why!);

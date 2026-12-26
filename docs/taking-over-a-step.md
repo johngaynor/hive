@@ -15,11 +15,11 @@ hive resume
 hive answer "<what to change>"
 ```
 
-In Herdr, **Hand back** in the card's dialog does the first, and **Send** the second. The dialog says which step you had, and from when to when, until that step hands off.
+In Herdr, **Hand back** in the card's dialog does the first, and **Send** the second. While the card is stuck at the step that you had, the dialog says so, and from when to when, until the next hand-off.
 
 The step then runs once more in that session, so it has seen all that you did there. Its agent hands off, not you: what is said in your session is no hand-off.
 
-**The agent is told that you had the step,** and from when to when, in UTC, for each time that you took it since the last hand-off. It is told that what you and it did there and in the worktree stands, that it isn't to undo that or do it over but to check it as its own work, and to hand off the whole of the step. After `hive answer`, it also has what you said. When hive was killed with no chance to end your session, it is told only since when you had it. That holds for each run of the step until one hands off, also after one that crashed. No later run is told of it.
+**The agent is told that you had the step,** and from when to when, in UTC, for each time that you took it since the last hand-off. It is told that what you and it did there and in the worktree stands, that it isn't to undo that or do it over but to check it as its own work, and to hand off the whole of the step. After `hive answer`, it also has what you said. When hive was killed with no chance to end your session, it is told only since when you had it. That holds for each run of the step until the card's next hand-off, also after a run that crashed. No later run is told of it.
 
 **The card is held from when you take it until you hand it back.** No hive runs it meanwhile, no watch starts a step of it or merges its pull request, and auto-merge is off on that. This holds too once the session has ended, its terminal was closed or hive was killed.
 

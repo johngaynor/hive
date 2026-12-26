@@ -1,6 +1,6 @@
 // Which session a card's next step carries on, which one hive take opens, which
 // take-overs the step is told of, whether the human has a step now that they took
-// over so, with the words for that, which one they had since the last hand-off,
+// over so, with the words for that, when they last had it since the last hand-off,
 // and since when a step runs that they may have had. It only reads the run, who
 // has it and the lines of the log that it is given, and imports none of what runs
 // the steps, so that what asks any of these needs none of run.ts or step.ts.
@@ -23,7 +23,7 @@ export function heardIn(factory: Factory, had: Pick<Handoff, "step" | "session" 
   return its.flatMap(({ step: name, heard }, i) => heard ?? (i > said && hears(factory.steps[name]!) ? name : []));
 }
 
-/** The times that the human took `step` over since the last hand-off of `run`, in turn. The step goes on in the session of the last of them, and is told of them all, until it hands off. */
+/** The times that the human took `step` over since the last hand-off of `run`, in turn. The step goes on in the session of the last of them, and is told of them all, until the next hand-off. */
 export function takenSince({ handoffs, taken = [] }: Pick<Run, "handoffs" | "taken">, { name }: Pick<Step, "name">): Taken[] {
   return taken.filter(({ step, after }) => step === name && after === handoffs.length);
 }
@@ -111,9 +111,9 @@ export interface Had {
   to: number | null;
 }
 
-/** The last step of `run` that the human had since its last hand-off, or null when they had none. It counts until the step hands off, also when the step has run since and crashed or was stopped. It says nothing of whether they have it still. */
-export function hadIt({ handoffs, taken = [] }: Pick<Run, "handoffs" | "taken">): Had | null {
-  const last = taken.findLast(({ after }) => after === handoffs.length);
+/** When the human last had `step` since the last hand-off of `run`, or null when they didn't. It counts until the next hand-off, also when the step has run since and crashed or was stopped. It says nothing of whether they have it still. */
+export function hadIt(run: Pick<Run, "handoffs" | "taken">, step: Pick<Step, "name">): Had | null {
+  const last = takenSince(run, step).at(-1);
   return last === undefined ? null : { step: last.step, from: Date.parse(last.from), to: last.to === undefined ? null : Date.parse(last.to) };
 }
 
