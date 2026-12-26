@@ -58,9 +58,9 @@ export async function rentSpike(): Promise<void> {
   say(await askForSpike());
 }
 
-/** hive rent shards: sets into how many shards a long run of all the tests goes, each of which rents a machine when none is there for it, or turns that off for `off`, or with no `word` says which of the two holds. */
-export async function rentShards(word?: string): Promise<void> {
-  say(word === undefined ? await rentShardsText() : await setRentShards(word));
+/** hive rent shards: sets into how many shards a long run of all the tests goes, each of which rents a machine when none is there for it, for that `time` when there is one, or turns that off for `off`, or with no `word` says which of the two holds, and until when. */
+export async function rentShards(word?: string, time?: string): Promise<void> {
+  say(word === undefined ? await rentShardsText() : await setRentShards(word, time));
 }
 
 /** hive rent profile: has hive ask AWS with the profile called `name` from now on, once AWS has answered with it, or with this computer's own sign-in for --none. With no `name` it says with which of them hive asks. */
