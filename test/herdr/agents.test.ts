@@ -187,6 +187,14 @@ test("a click on Follow opens a tab in front that runs hive follow in the card's
   assert.deepEqual([can(FOLDER, "follow"), red(), world.asked], [true, [], []]);
 });
 
+test("a click on Follow just after you have gone to another Herdr space, while the panel still has the cards of the one before, opens the tab in the one before", async () => {
+  const { click, settled } = await panel(working());
+  world.spaces = ["s1", "s2"].map((id) => ({ id, name: id, active: id === "s2", tabs: [] }));
+  click(undefined, "follow");
+  await settled();
+  assert.deepEqual(world.runs.slice(0, 2), [["space.select", { id: "s1" }], FOLLOWS]);
+});
+
 test("a card says why when its tab can't be opened, under why it couldn't be stopped, and the view stays, until Follow is pressed again or its next step begins", async () => {
   const { see, can, red, click, end, settled } = await panel(working());
   click();

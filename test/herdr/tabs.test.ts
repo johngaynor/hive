@@ -43,6 +43,14 @@ test("a new answer closes the card's own idle tabs, and not those that are, or m
   assert.deepEqual(answerTabs().pending.map(({ folder, key, before }: any) => [folder, key, before]), [[HERE, "q2", ["others", "unknown"]]]);
 });
 
+test("when Herdr can't close the card's old tab, a new answer goes out all the same, and the old tab doesn't pass for its own", async () => {
+  const { openAnswer, answerTabs, probed } = await tabsIn({ own: HERE });
+  world.answer = (asked: string) => (asked === "tab.close" ? Promise.reject(new Error("Herdr won't")) : undefined);
+  await probed(openAnswer(CARDS[0], ["hive", "answer"], "q2", "s1"));
+  assert.deepEqual(world.runs.map(([what]: string[]) => what), ["tab.close", "tab.new"]);
+  assert.deepEqual(answerTabs().pending.map(({ before }: any) => before), [["own"]]);
+});
+
 test("a look gives an answer its own tab, and closes that one once the card has gone on, and not one that may be of a card of the same name", async () => {
   const { closeIdle, tellAnswerTabs, answerTabs, probed } = await tabsIn({ unknown: "/home", others: TWIN, own: HERE });
   tellAnswerTabs({ pending: [{ space: "s1", name: "hive: export", folder: HERE, key: "q1", before: [], at: Date.now() }], tabs: {} });
@@ -51,18 +59,19 @@ test("a look gives an answer its own tab, and closes that one once the card has 
   assert.deepEqual(closed(), ["own"]);
 });
 
-/** A tab that is there: a follow tab of the space s1 where the process 100 runs in the card's folder, but for what is said. With null for `pid`, Herdr doesn't know the process. */
+/** A tab that is there: a follow tab of the space s1 where the process 100 runs in the card's folder, but for what is said. With null for `folder` or `pid`, Herdr doesn't know that of its pane, and with null for `pane`, it has no pane of the tab yet. */
 interface There {
   name?: string;
   space?: "s1" | "s2" | "far";
-  folder?: string;
+  folder?: string | null;
   pid?: number | null;
+  pane?: null;
 }
 /** Has these tabs there, by their ids, in the Herdr spaces s1 and s2, of which `active` is the one that you are in, and one on another computer. */
 function thereAre(tabs: Record<string, There>, active = "s1"): void {
-  const all = Object.entries(tabs).map(([id, { name = "hive follow: export", space = "s1", folder = HERE, pid = 100 }]) => ({ id, name, space, folder, pid }));
+  const all = Object.entries(tabs).map(([id, { name = "hive follow: export", space = "s1", folder = HERE, pid = 100, pane }]) => ({ id, name, space, folder, pid, pane }));
   world.spaces = ["s1", "s2", "far"].map((id) => ({ id, name: id, active: id === active, ...(id === "far" ? { machine: "mini" } : {}), tabs: all.filter(({ space }) => space === id).map(({ id, name }) => ({ id, name, active: false })) }));
-  world.panes = all.map(({ id, folder }) => ({ tab: id, terminal: id, cwd: folder }));
+  world.panes = all.filter(({ pane }) => pane !== null).map(({ id, folder }) => ({ tab: id, terminal: id, ...(folder === null ? {} : { cwd: folder }) }));
   world.terminals = all.map(({ id, pid }) => ({ address: id, ...(pid === null ? {} : { foreground: { pid } }) }));
 }
 
@@ -71,47 +80,62 @@ const goesTo = (id: string) => ["tab.select", { id }];
 const closes = (id: string) => ["tab.close", { id, confirmed: true }];
 const goesToSpace = (id: string) => ["space.select", { id }];
 
-/** What idle.ts says, of the processes that are idle shells and the folders that are gone, or null when it fails. */
-type Said = { idle?: number[]; gone?: string[] } | null;
-/** Has Follow clicked on the card in HERE, read in s1 with `cards`, where there are the tabs that `there` gives. `meanwhile` is done before idle.ts, when it is asked, says what it `said`. */
-async function follow(there: () => void, said?: Said, cards = CARDS, meanwhile = () => {}): Promise<unknown[]> {
+/** The folders that exist: both cards' worktrees, the main folders of their repos, and one of no repo. */
+const EXIST = [HERE, TWIN, "/code/api", "/code/web", "/home"];
+/** The processes that are idle shells, for idle.ts to say so of those that it is asked about, or null when it fails. */
+type Idle = number[] | null;
+/** What idle.ts says to what it was last asked, and of nothing else, as the real one does: which folders are gone goes by EXIST. */
+function saysIdle(idle: Idle): object {
+  if (idle === null) return { code: 1, stdout: "", stderr: "Couldn't tell: ps failed" };
+  const [, [script, given]] = world.asked.at(-1);
+  assert.ok(script.endsWith("/idle.ts"), script);
+  const { pids, folders } = JSON.parse(given);
+  return { code: 0, stdout: JSON.stringify({ idle: idle.filter((pid) => pids.includes(pid)), gone: folders.filter((folder: string) => folder.startsWith("/") && !EXIST.includes(folder)) }), stderr: "" };
+}
+/** Has Follow clicked on the card in HERE, read in s1 with `cards`, where there are the tabs that `there` gives. `meanwhile` is done before idle.ts answers. With no `idle`, it isn't asked. */
+async function follow(there: () => void, idle?: Idle, cards = CARDS, meanwhile = () => {}): Promise<unknown[]> {
   newWorld({ kept: { "hive-seen": { repo: null, space: "s1", cards } } });
   fakeHerdr();
   there();
   const { openFollow }: any = await import("../../herdr/mods/hive/tabs.js");
   const doing = openFollow({ ...card(HERE), follow: ["hive", "follow"] }, "s1");
-  assert.equal(world.reads.length, said === undefined ? 0 : 1, "idle.ts is asked only where there is a tab to ask about");
-  if (said !== undefined) {
+  assert.equal(world.reads.length, idle === undefined ? 0 : 1, "idle.ts is asked only where there is a tab to ask about");
+  if (idle !== undefined) {
     meanwhile();
-    world.reads.shift()(said === null ? { code: 1, stdout: "", stderr: "Couldn't tell: ps failed" } : { code: 0, stdout: JSON.stringify({ idle: [], gone: [], ...said }), stderr: "" });
+    world.reads.shift()(saysIdle(idle));
   }
   await doing;
   return world.runs;
 }
 
-/** Each row is the tabs that are there, what idle.ts says when it is asked, what Herdr is asked for, and the cards that the panel has when not both of the same name. */
-const FOLLOWS: [what: string, tabs: Record<string, There>, said: Said | undefined, runs: unknown[], cards?: typeof CARDS][] = [
+/** Each row is the tabs that are there, the idle shells when idle.ts is asked, what Herdr is asked for, and the cards that the panel has when not both of the same name. */
+const FOLLOWS: [what: string, tabs: Record<string, There>, idle: Idle | undefined, runs: unknown[], cards?: typeof CARDS][] = [
   ["with no tab there", {}, undefined, [opens]],
-  ["with one where something runs", { t1: {} }, {}, [goesTo("t1")]],
-  ["with one where something runs in another Herdr space", { t1: { space: "s2" } }, {}, [goesToSpace("s2"), goesTo("t1")]],
-  ["with one where a shell is idle", { t1: {} }, { idle: [100] }, [closes("t1"), opens]],
-  ["with one where a shell is idle in another Herdr space", { t1: { space: "s2" } }, { idle: [100] }, [closes("t1"), opens]],
-  ["with one whose process Herdr doesn't know", { t1: { pid: null } }, {}, [closes("t1"), opens]],
+  ["with one where something runs", { t1: {} }, [], [goesTo("t1")]],
+  ["with one where something runs in another Herdr space", { t1: { space: "s2" } }, [], [goesToSpace("s2"), goesTo("t1")]],
+  ["with one where a shell is idle", { t1: {} }, [100], [closes("t1"), opens]],
+  ["with one where a shell is idle in another Herdr space", { t1: { space: "s2" } }, [100], [closes("t1"), opens]],
+  ["with one whose process Herdr doesn't know", { t1: { pid: null } }, [], [closes("t1"), opens]],
   ["with one that idle.ts can't tell of", { t1: {} }, null, [goesTo("t1")]],
-  ["with one that is idle and one where something runs", { t1: {}, t2: { pid: 101 } }, { idle: [100] }, [goesTo("t2")]],
-  ["with two that are idle", { t1: {}, t2: { pid: 101 } }, { idle: [100, 101] }, [closes("t1"), closes("t2"), opens]],
-  ["with one in the main folder of its repo, where hive follow goes itself", { t1: { folder: "/code/api" } }, {}, [goesTo("t1")]],
-  ["with that of the card of the same name in another repo", { t1: { folder: TWIN } }, {}, [opens]],
-  ["with that one in the main folder of its repo", { t1: { folder: "/code/web" } }, {}, [opens]],
-  ["with that one in the main folder of its repo, whose cards the panel doesn't show", { t1: { folder: "/code/web" } }, {}, [opens], [card(HERE)]],
-  ["with one that a cd took out of its folder", { t1: { folder: "/home" } }, { idle: [100], gone: ["/home-worktrees/export"] }, [closes("t1"), opens], [card(HERE)]],
+  ["with one that is idle and one where something runs", { t1: {}, t2: { pid: 101 } }, [100], [goesTo("t2")]],
+  ["with two that are idle", { t1: {}, t2: { pid: 101 } }, [100, 101], [closes("t1"), closes("t2"), opens]],
+  ["with one in the main folder of its repo, where hive follow goes itself", { t1: { folder: "/code/api" } }, [], [goesTo("t1")]],
+  ["with that of the card of the same name in another repo", { t1: { folder: TWIN } }, [], [opens]],
+  ["with that of the card of the same name in another repo, whose cards the panel doesn't show", { t1: { folder: TWIN } }, [], [opens], [card(HERE)]],
+  ["with that one in the main folder of its repo", { t1: { folder: "/code/web" } }, [], [opens]],
+  ["with that one in the main folder of its repo, whose cards the panel doesn't show", { t1: { folder: "/code/web" } }, [], [opens], [card(HERE)]],
+  ["with one that a cd took out of its folder", { t1: { folder: "/home" } }, [100], [closes("t1"), opens], [card(HERE)]],
+  ["with one that a cd took out of its folder, which may be that of the card of the same name in another repo", { t1: { folder: "/home" } }, [100], [opens]],
+  ["with one where something runs, whose folder Herdr doesn't know", { t1: { folder: null } }, [], [goesTo("t1")], [card(HERE)]],
+  ["with one whose folder Herdr doesn't know, which may be that of the card of the same name in another repo", { t1: { folder: null } }, [], [opens]],
+  ["with one that Herdr has no pane of yet", { t1: { pane: null } }, [], [goesTo("t1")], [card(HERE)]],
   ["with only an answer's tab and that of another card", { t1: { name: "hive: export" }, t2: { name: "hive follow: sort" } }, undefined, [opens]],
   ["with one in a space of another computer", { t1: { space: "far" } }, undefined, [opens]],
 ];
-for (const [what, tabs, said, runs, cards] of FOLLOWS) {
+for (const [what, tabs, idle, runs, cards] of FOLLOWS) {
   const [does] = runs.at(-1) as [string];
   test(`${what}, Follow ${does === "tab.select" ? "goes to the tab where something runs" : `${runs.length > 1 ? "closes what is idle and " : ""}opens one`}`, async () => {
-    assert.deepEqual(await follow(() => thereAre(tabs), said, cards), runs);
+    assert.deepEqual(await follow(() => thereAre(tabs), idle, cards), runs);
   });
 }
 
@@ -122,27 +146,43 @@ const MEANWHILE: [what: string, tabs: Record<string, There>, runs: unknown[]][] 
 ];
 for (const [what, tabs, runs] of MEANWHILE) {
   test(`with an idle tab ${what} while it is looked at, Follow ${runs[0] === opens ? "opens one" : "goes to it"}`, async () => {
-    assert.deepEqual(await follow(() => thereAre({ t1: {} }), { idle: [100] }, CARDS, () => thereAre(tabs)), runs);
+    assert.deepEqual(await follow(() => thereAre({ t1: {} }), [100], CARDS, () => thereAre(tabs)), runs);
   });
 }
+
+test("when an idle tab closes by itself just before Herdr is asked to close it, Follow opens one", async () => {
+  const there = () => {
+    thereAre({ t1: {} });
+    world.answer = (asked: string) => {
+      if (asked !== "tab.close") return undefined;
+      thereAre({});
+      return Promise.reject(new Error("there is no such tab"));
+    };
+  };
+  assert.deepEqual(await follow(there, [100]), [closes("t1"), opens]);
+});
 
 test("when you are in another Herdr space than the one that the card was read in, Follow goes back to that one and opens the tab there", async () => {
   assert.deepEqual(await follow(() => thereAre({}, "s2")), [goesToSpace("s1"), opens]);
 });
 
-/** Each row is what Herdr refuses to do, the command for that, the tabs that are there, what idle.ts says when it is asked, and what Follow then says. */
-const REFUSED: [what: string, command: string, tabs: Record<string, There>, said: Said | undefined, says: string][] = [
-  ["open the tab", "tab.new", {}, undefined, "Couldn't open a tab: Herdr won't"],
-  ["go to the tab where something runs", "tab.select", { t1: {} }, {}, "Couldn't go to its tab: Herdr won't"],
-  ["go to the space where that tab is", "space.select", { t1: { space: "s2" } }, {}, "Couldn't go to its tab: Herdr won't"],
+/** Each row is what Herdr refuses to do, the tabs that are there, the space that you are in, the idle shells when idle.ts is asked, what Herdr is asked for, of which it refuses the last, and what Follow then says. */
+const REFUSED: [what: string, tabs: Record<string, There>, active: string, idle: Idle | undefined, runs: unknown[][], says: string][] = [
+  ["open the tab", {}, "s1", undefined, [opens], "Couldn't open a tab: Herdr won't"],
+  ["go to the space that the card was read in", {}, "s2", undefined, [goesToSpace("s1")], "Couldn't open a tab: Herdr won't"],
+  ["close the tab where a shell is idle", { t1: {} }, "s1", [100], [closes("t1")], "Couldn't open a tab: the old one couldn't be closed: Herdr won't"],
+  ["go to the tab where something runs", { t1: {} }, "s1", [], [goesTo("t1")], "Couldn't go to its tab: Herdr won't"],
+  ["go to the space where that tab is", { t1: { space: "s2" } }, "s1", [], [goesToSpace("s2")], "Couldn't go to its tab: Herdr won't"],
 ];
-for (const [what, command, tabs, said, says] of REFUSED) {
-  test(`when Herdr can't ${what}, Follow says "${says}"`, async () => {
+for (const [what, tabs, active, idle, runs, says] of REFUSED) {
+  test(`when Herdr can't ${what}, Follow says "${says}", and does nothing more`, async () => {
+    const [refused] = runs.at(-1)!;
     const there = () => {
-      thereAre(tabs);
-      world.answer = (asked: string) => (asked === command ? Promise.reject(new Error("Herdr won't")) : undefined);
+      thereAre(tabs, active);
+      world.answer = (asked: string) => (asked === refused ? Promise.reject(new Error("Herdr won't")) : undefined);
     };
-    await assert.rejects(follow(there, said), { message: says });
+    await assert.rejects(follow(there, idle), { message: says });
+    assert.deepEqual(world.runs, runs);
   });
 }
 

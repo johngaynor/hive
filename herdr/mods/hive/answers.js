@@ -37,9 +37,9 @@ export function stopOf({ stop, pid, since }, presses) {
 }
 
 /**
- * Whether the card can be followed now, and why its tab couldn't be opened, or
- * null. `follows` is a map of the last press of Follow on each card, by the card's
- * folder: empty while its tab is being opened, and then when that `ended`, and
+ * Whether the card can be followed now, and why its tab couldn't be opened or gone
+ * to, or null. `follows` is a map of the last press of Follow on each card, by the
+ * card's folder: empty while that is under way, and then when it `ended`, and
  * `why` if it failed. As with Stop, that counts until the card's next step begins.
  */
 export function followOf({ follow, folder, since }, follows) {

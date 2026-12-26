@@ -24,8 +24,8 @@ const MAIN = "/code/api";
 const card = (more: object = {}) => ({ name: "export", folder: HERE, status: "Asking", pid: null, asks: { key: "q2" }, ...more });
 const ANSWER = { folder: HERE, key: "q1" };
 
-/** Each row is the tabs, the pids of the idle shells, the folders that are gone, the card as read, and the tabs that answered, and which tabs close. */
-const CLOSES: [what: string, tabs: object[], idle: number[], gone: string[], cards: object[], answers: object, closes: string[]][] = [
+/** Each row is the tabs, the pids of the idle shells, the folders that are gone, the card as read, and the tabs that answered, which tabs close, and the main folders of the repos that the panel shows when not only MAIN. */
+const CLOSES: [what: string, tabs: object[], idle: number[], gone: string[], cards: object[], answers: object, closes: string[], mains?: string[]][] = [
   ["a tab in a folder that is gone, where nothing runs", [tab("t1")], [100], [GONE], [], {}, ["t1"]],
   ["a tab in a folder that is still there", [tab("t1")], [100], [], [], {}, []],
   ["a tab in a folder that is gone, where something runs", [tab("t1")], [], [GONE], [], {}, []],
@@ -57,13 +57,14 @@ const CLOSES: [what: string, tabs: object[], idle: number[], gone: string[], car
   ["a follow tab in the repo's main folder, once the card's own is gone", [follow("t1", { folders: [MAIN] })], [100], [GONE], [], {}, ["t1"]],
   ["a follow tab in the repo's main folder, while the card's own is there", [follow("t1", { folders: [MAIN] })], [100], [], [], {}, []],
   ["a follow tab in the repo's main folder, while the card is in the folder that its worktree was moved to", [follow("t1", { folders: [MAIN] })], [100], [GONE], [card({ folder: "/code/moved/export" })], {}, []],
-  ["a follow tab in the repo's main folder, once the card's own is gone, while another card is there", [follow("t1", { folders: [MAIN] })], [100], [GONE], [card({ name: "sort" })], {}, ["t1"]],
-  ["a follow tab in the main folder of a repo that the panel doesn't show",[follow("t1", { folders: ["/code/web"] })], [100], [GONE, TWIN], [], {}, []],
+  ["a follow tab in the repo's main folder, once the card's own is gone, while another card is in the folder that its worktree was moved to", [follow("t1", { folders: [MAIN] })], [100], [GONE], [card({ name: "sort", folder: "/code/moved/sort" })], {}, ["t1"]],
+  ["a follow tab in the repo's main folder, once the card's own is gone, while another repo that the panel shows has a card of the same name", [follow("t1", { folders: [MAIN] })], [100], [GONE], [card({ folder: TWIN })], {}, ["t1"], [MAIN, "/code/web"]],
+  ["a follow tab in the main folder of a repo that the panel doesn't show", [follow("t1", { folders: ["/code/web"] })], [100], [GONE, TWIN], [], {}, []],
   ["an answer's tab in the repo's main folder, once the card's own is gone", [tab("t1", { folders: [MAIN] })], [100], [GONE], [], {}, []],
 ];
-for (const [what, tabs, idle, gone, cards, answers, closes] of CLOSES) {
+for (const [what, tabs, idle, gone, cards, answers, closes, mains = [MAIN]] of CLOSES) {
   test(`${closes.length > 0 ? "closes" : "keeps"} ${what}`, () => {
-    assert.deepEqual(toClose({ tabs, cards, idle: new Set(idle), gone: new Set(gone), answers, mains: [MAIN] }), closes);
+    assert.deepEqual(toClose({ tabs, cards, idle: new Set(idle), gone: new Set(gone), answers, mains }), closes);
   });
 }
 

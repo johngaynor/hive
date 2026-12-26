@@ -146,7 +146,7 @@ export function claim(answers, { space, tabs, now, live, spaces, cards }) {
  * that the cards were read of.
  *
  * A tab closes when nothing runs in it and either:
- * - every folder it is in is gone, such as that of a card that has merged and been cleared away. A follow tab in a main folder goes by its card's folder there, and stays while its card is in one that its worktree was moved to. Or
+ * - every folder it is in is gone, such as that of a card that has merged and been cleared away. A follow tab in one of `mains` goes by its card's folder there, and stays while its card is in one that its worktree was moved to. In the main folder of any other repo it stays, since that is there. Or
  * - it answered a question, and the card no longer asks that one, no hive runs it, and it isn't stuck. A step that failed leaves the card stuck, or still asking, so that its tab says why.
  */
 export function toClose({ tabs, cards, idle, gone, answers, mains }) {
