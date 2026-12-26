@@ -1019,24 +1019,38 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       const name = rentedNameOf(worker);
       return isGone && name !== null && !there.includes(name) ? [worker] : [];
     }));
-  /** Why a machine couldn't be rented when Herdr was last told so, as reasonOf has it, or null when it wasn't since this dispatcher started or last rented one. */
-  let notRented: string | null = null;
-  /** Keeps a line of the scaler, and notes for Herdr how many machines were rented, which one was given back or why none could be rented, also when the line can't be kept. A rent that fails for the same reason as the last one that was noted isn't noted again until one works. */
+  /** Each reason for which a rent failed in the scaler's look that goes on now, as reasonOf has it. */
+  const failedNow = new Set<string>();
+  /** Those of them since that look's last line on what was rented, which the next look goes by. */
+  const failedSince = new Set<string>();
+  /** The reasons that the last look with a failure left in failedSince, or none once a rent has worked. */
+  let failedBefore = new Set<string>();
+  /** Keeps a line of the scaler, and notes for Herdr how many machines were rented, which one was given back or why one couldn't be rented, also when the line can't be kept. A rent that fails isn't noted when one failed for the same reason before in the same look, or in the last look in which any did with none that worked since. */
   const keepScaled = (line: Rented | Refused | GaveBack, noted?: Noted) => {
     scalerLog.keep(line);
     if (line.did === "refused") {
       const reason = reasonOf(line.why);
-      if (reason !== notRented) record("Scaler", `Couldn't rent a machine: ${line.why.trim().replace(/\s*\n\s*/g, " ")}`);
-      notRented = reason;
+      if (!failedNow.has(reason) && !failedBefore.has(reason)) record("Scaler", `Couldn't rent a machine: ${line.why.trim().replace(/\s*\n\s*/g, " ")}`);
+      failedNow.add(reason);
+      failedSince.add(reason);
       return;
     }
-    if (line.did === "rented") notRented = null;
+    if (line.did === "rented") {
+      failedSince.clear();
+      failedBefore.clear();
+    }
     if (noted === undefined) return;
     const { did, machines } = line;
     const { count, reason } = noted;
     record("Scaler", did === "gave-back" ? `Gave back ${machines[0]}, ${count} still rented: ${reason}` : `Rented ${machines.length} ${machines.length === 1 ? "machine" : "machines"}, with ${count} already rented: ${reason}`);
   };
-  const scaler = openScaler(rentFacts, says, dropGivenBack, keepScaled, on.looked);
+  const endLook = (leaving: string[]) => {
+    if (failedNow.size > 0) failedBefore = new Set(failedSince);
+    failedNow.clear();
+    failedSince.clear();
+    on.looked?.(leaving);
+  };
+  const scaler = openScaler(rentFacts, says, dropGivenBack, keepScaled, endLook);
   let rentsNoMore = Promise.resolve();
 
   return {

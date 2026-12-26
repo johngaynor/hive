@@ -13,7 +13,7 @@ import { readScaled } from "../../src/runner/scaler-log.ts";
 import { askForSpike } from "../../src/runner/spike.ts";
 import { didFor, test, until } from "../dispatching.ts";
 import { MINUTE } from "./dispatcher-shared.ts";
-import { busyMini, cantReach, names, sceneOf } from "./rent-level-shared.ts";
+import { SECOND, busyMini, cantReach, drawn, names, sceneOf } from "./rent-level-shared.ts";
 import type { Scene } from "./rent-level-shared.ts";
 
 /** The lines that the tile gets of the scaler, each without its name. */
@@ -157,6 +157,41 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
       assert.ok(["rent-10005", "rent-10007"].some((name) => failure === notAllowed(name, encoded(name))), failure); // They are launched at the same time.
     },
   ],
+  [
+    "machines that AWS refuses for two reasons in one look have a line for each, and none in the next look",
+    "off",
+    async ({ cloud, look }) => {
+      const reasons = [NOT_ALLOWED, "An error occurred (RequestLimitExceeded) when calling the RunInstances operation: Request limit exceeded"];
+      for (const [i, name] of [...drawn(8), ...drawn(8, 32)].entries()) cloud.refuses(name, reasons[i % 2]!); // The second 8 are tried in place of the first.
+      await setLevel("max", "2h");
+      await look();
+      assert.equal(refusals(), 8);
+      await look(MINUTE);
+      assert.equal(refusals(), 16);
+      const [rented, ...failures] = did();
+      assert.equal(rented, "Rented 24 machines, with 0 already rented: the level max holds 32");
+      assert.deepEqual(failures.map((line) => reasons.findIndex((reason) => line.endsWith(reason))).sort(), [0, 1], failures.join("\n"));
+    },
+  ],
+  ...([
+    ["and after it too have one line, and none in the next look", ["rent-10005", "rent-10020"], [notAllowed("rent-10005"), "Rented 30 machines, with 0 already rented: the level max holds 32"]],
+    ["alone have one line, and another in the next look", ["rent-10005"], [notAllowed("rent-10005"), "Rented 31 machines, with 0 already rented: the level max holds 32", notAllowed("rent-10033")]],
+  ] as [string, string[], string[]][]).map(([what, refused, lines]): (typeof SCENES)[number] => [
+    `machines that AWS refuses before the last one of a look is rented ${what}`,
+    "off",
+    async ({ cloud, look, pass }) => {
+      for (const name of [...refused, ...drawn(refused.length, 32)]) cloud.refuses(name, NOT_ALLOWED);
+      const goesOn = cloud.holdsLaunches();
+      await setLevel("max", "2h");
+      const looked = look();
+      await until("8 are being launched, one of them in place of the refused one", () => cloud.launched().length >= 8);
+      pass(SECOND);
+      goesOn();
+      await looked;
+      await look(MINUTE);
+      assert.deepEqual([did(), refusals()], [lines, 2 * refused.length]);
+    },
+  ]),
   [
     "a rent that fails as before has a line again after one that worked",
     "aggressive",
