@@ -189,6 +189,8 @@ export function wayOf(sent: Pick<Sent, "worktree" | "keys">, asked: Asked, card:
     case "r":
       return sent.keys.resume !== undefined && card.resume?.key === sent.keys.resume ? way(card.resume.command, "hive resume") : stale("the card is no longer stuck where it was");
     case "s":
+      // It has no way to stop while the human has its step, and still works, so what is said of any other card wouldn't be true.
+      if (card.yours) return stale(`you have its step, so there is nothing to stop. Leave its session with /exit${card.pid === null ? "" : `, or end it with: kill ${card.pid}`}`);
       return sent.keys.stop !== undefined && card.stop !== null && stopKeyOf(card) === sent.keys.stop ? way(card.stop.command, "hive stop") : stale("the card is no longer working where it was");
     default:
       return { not: "Not sent: this button runs no command." }; // Those that merge are seen to by themselves.

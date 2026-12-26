@@ -265,6 +265,25 @@ test("a Stop sent as a card worked doesn't stop it once a step has handed off an
   assert.deepEqual(wayOf(sent, { letter: "s" }, { ...working, text: "build" }), { not: "Not sent: the card is no longer working where it was. It is now Working: build." });
 });
 
+/** Each row is a card whose step the human has when Stop is pressed, by its process and its hand-offs, and what the message then says of how to end their session. */
+const THEIRS: [what: string, pid: number | null, handoffs: Run["handoffs"], says: string][] = [
+  ["at the step that it was at", 4123, [], "Leave its session with /exit, or end it with: kill 4123."],
+  ["at a later step", 4123, [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }], "Leave its session with /exit, or end it with: kill 4123."],
+  ["whose process isn't known", null, [], "Leave its session with /exit."],
+];
+for (const [what, pid, handoffs, says] of THEIRS) {
+  test(`a Stop sent as a card worked runs nothing while the human has the card's step, ${what}, and the message says so and how to end their session`, async (t) => {
+    const folder = cardWith(t, []);
+    const working = { folder, status: "Working", text: "plan", asks: null, answer: null, resume: null, stop: { key: folder, command: ["node", CLI, "stop"] }, yours: false } as unknown as DashboardCard;
+    const event = { id: "1", time: new Date().toISOString(), event: "started", repo: "/repo", card: "a-card", title: "A card", worktree: folder, summary: "Started, at plan" } as const;
+    const { keys } = messageOf(event, working, 1);
+    saveRun({ ...readRun(folder)!, handoffs });
+    const theirs: DashboardCard = { ...working, text: "you have plan, since 14:02", stop: null, yours: true, pid };
+    assert.deepEqual(wayOf({ worktree: folder, keys }, { letter: "s" }, theirs), { not: `Not sent: you have its step, so there is nothing to stop. ${says} It is now Working: you have plan, since 14:02.` });
+    assert.deepEqual(messageOf(event, theirs, 2).actions, [], "a message sent meanwhile offers no Stop");
+  });
+}
+
 test("a press whose card still stands as it did, but whose command refuses, runs nothing, and the message says what the command said", async (t) => {
   // A card whose breakdown isn't finished: the panel offers Resume, and hive resume fails, since GitHub refuses to read its issue.
   const resume = WAYS.find(({ name }) => name.startsWith("Resume"))!;
