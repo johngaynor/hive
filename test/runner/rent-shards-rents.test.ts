@@ -119,6 +119,7 @@ interface Given {
 /** Each row is why a run goes as it does while hive rent shards is off, what is so then, and what hive test and the dispatcher say of how it goes, when that isn't USUAL and QUEUED. In each, 3 machines are idle. */
 const GOES_AS_OFF: [why: string, given: Given, says?: string[], queued?: string][] = [
   ["it is off", { setting: "off\n" }],
+  ["it is off again, since the time of a number that was set for a while is over", { setting: "16 until 2020-12-22T10:32:00.000Z\noff\n" }],
   ["the tests took 300 seconds before", { before: 300 }, [goesAs(3, "by how long they took before")], "Queued as 3 shards, as wanted"],
   ["the run is of one area", { area: "runner" }],
   ["the run is of one area, and the setting can't be read, of which nothing is said", { area: "runner", setting: "a folder" }],

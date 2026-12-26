@@ -204,7 +204,7 @@
 4.8 test/runner/rent-profile.test.ts
 17.3 test/runner/rent-set.test.ts
 43.0 test/runner/rent-shards-rents.test.ts
-6.8 test/runner/rent-shards.test.ts
+15.0 test/runner/rent-shards.test.ts
 70.3 test/runner/rent-spike-rents.test.ts
 2.6 test/runner/rent-spike.test.ts
 16.9 test/runner/rent-up.test.ts
