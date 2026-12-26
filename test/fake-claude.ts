@@ -1155,16 +1155,17 @@ export function newRun(card: string, folder: string): Run {
   return { factory: FACTORY, card, folder, started: "2026-01-01T00:00:00.000Z", handoffs: [] };
 }
 
-const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+export const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
 
-/** The human's take-over of build, which began this many minutes ago and hasn't ended. */
-export const takenOver = (minutes: number): Taken => ({ step: "build", session: "main", from: minutesAgo(minutes).toISOString(), after: 1 });
+/** The human's take-over of build, which began this many minutes ago and hasn't ended, or ended `to` minutes ago. */
+export const takenOver = (minutes: number, to?: number): Taken => ({ step: "build", session: "main", from: minutesAgo(minutes).toISOString(), after: 1, ...(to !== undefined && { to: minutesAgo(to).toISOString() }) });
 
-/** Each row is the last take-over of build that the run of a card at build has, whose hive got it as gotAnHourAgo says, and whether the human has the step. */
-export const TAKE_OVERS: [what: string, taken: Taken, isTheirs: boolean][] = [
-  ["goes on", takenOver(30), true],
-  ["has ended", { ...takenOver(30), to: minutesAgo(20).toISOString() }, false],
-  ["a hive that was killed left with no end", takenOver(90), false],
+/** Each row is the take-overs of build that the run of a card at build has, in turn, whose hive got it as gotAnHourAgo says, and whether the human has the step, since the last of them. */
+export const TAKE_OVERS: [what: string, taken: Taken[], isTheirs: boolean][] = [
+  ["goes on", [takenOver(30)], true],
+  ["goes on, after an earlier one that has ended", [takenOver(50, 40), takenOver(30)], true],
+  ["has ended", [takenOver(30, 20)], false],
+  ["a hive that was killed left with no end", [takenOver(90)], false],
 ];
 
 /** Has these tests stand in for a hive that got the run in `folder` an hour ago, until the test ends. */

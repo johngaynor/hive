@@ -91,7 +91,7 @@ export interface Taken {
   session: string;
   /** When that session opened, in UTC. */
   from: string;
-  /** When it ended, in UTC. Not there while it is open, nor when hive take was killed with no chance to say so. */
+  /** When it ended, in UTC. Not there while it is open, nor when hive take couldn't save it, as when it was killed with no chance to, or something else had changed the run. */
   to?: string;
   /** How many hand-offs there were then. */
   after: number;

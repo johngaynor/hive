@@ -359,12 +359,13 @@ for (const [what, taken, isTheirs] of TAKE_OVERS) {
   test(`the panel shows a running card whose step the human has taken over as ${isTheirs ? "theirs, since they took it" : "any other that runs, since its last step"}, when the take-over ${what}`, (t) => {
     const { checkout } = clonedRepo(t);
     const { folder, run } = cardAt(checkout, "A card", [handoff("plan", "build")]);
-    saveRun({ ...run, taken: [taken] });
+    saveRun({ ...run, taken });
     gotAnHourAgo(t, folder);
+    const { from } = taken.at(-1)!;
     const planned = new Date(Date.now() - 2 * 3600_000).toISOString();
-    for (const line of [{ time: planned, step: "plan", event: "done" }, { time: taken.from, step: "build/taken", event: "started" }]) appendLine(path.join(checkout, ".git/hive-log.jsonl"), { card: "a-card", run: run.started, ...line });
+    for (const line of [{ time: planned, step: "plan", event: "done" }, { time: from, step: "build/taken", event: "started" }]) appendLine(path.join(checkout, ".git/hive-log.jsonl"), { card: "a-card", run: run.started, ...line });
     const [card] = cardsOf([folder]).cards;
-    assert.deepEqual([card!.status, card!.text, card!.tests, card!.since], ["Working", isTheirs ? `you have build, since ${clockOf(taken.from)}` : "build", null, Date.parse(isTheirs ? taken.from : planned)]);
+    assert.deepEqual([card!.status, card!.text, card!.tests, card!.since], ["Working", isTheirs ? `you have build, since ${clockOf(from)}` : "build", null, Date.parse(isTheirs ? from : planned)]);
   });
 }
 

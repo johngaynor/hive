@@ -85,18 +85,18 @@ test("the figures of a card with two runs are of the newest one alone, though th
 });
 
 /** The rows of TAKE_OVERS, each with whether something other than hive changed the run, which then says nothing of who has the step. */
-const TIMED: [what: string, taken: Taken, isTheirs: boolean, isChanged: boolean][] = [
+const TIMED: [what: string, taken: Taken[], isTheirs: boolean, isChanged: boolean][] = [
   ...TAKE_OVERS.map(([what, taken, isTheirs]): (typeof TIMED)[number] => [what, taken, isTheirs, false]),
-  ["goes on, in a run that something else changed", takenOver(30), false, true],
+  ["goes on, in a run that something else changed", [takenOver(30)], false, true],
 ];
 for (const [what, taken, isTheirs, isChanged] of TIMED) {
   test(`the rows of Card timeline have a step that never said how it ended as ${isTheirs ? "stopped" : "running"} when the human's take-over of it ${what}, no row for the take-over, and the tests that run since as running`, (t) => {
     const { checkout } = clonedRepo(t, { space: false });
     const { folder, run } = cardAt(checkout, "A card", [handoff("plan", "build")]);
-    saveRun({ ...run, taken: [taken] });
-    if (isChanged) writeFileSync(fileOf(folder), JSON.stringify({ ...run, taken: [taken], card: "Another card" }));
+    saveRun({ ...run, taken });
+    if (isChanged) writeFileSync(fileOf(folder), JSON.stringify({ ...run, taken, card: "Another card" }));
     gotAnHourAgo(t, folder);
-    const lines = [line("build", "started"), line("build/tests", "started"), line("build/taken", "started", { time: taken.from })];
+    const lines = [line("build", "started"), line("build/tests", "started"), line("build/taken", "started", { time: taken.at(-1)!.from })];
     /** The process that the reader gives, how the steps ended by the rows, and how the runs of their tests went, with these lines in the log. */
     const said = (...lines: object[]) => {
       writeFileSync(logIn(checkout), textOf(...lines));

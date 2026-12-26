@@ -7,6 +7,7 @@ import { HiveError } from "../error.ts";
 import { END } from "../factory/factory.ts";
 import type { Factory } from "../factory/factory.ts";
 import { hasOrigin } from "../git/origin.ts";
+import { wrongWith } from "../git/worktree.ts";
 import { STUCK, TO_ANSWER, repliesTo } from "./go-on.ts";
 import type { Tell } from "./go-on.ts";
 import { findAndKeep } from "./hold.ts";
@@ -38,8 +39,8 @@ export async function takeStep(factory: Factory, run: Run, tell: Pick<Tell, "say
   const [heldBy, note] = [hold.by(), carried.note()]; // Only now, since a watch may have told of the last hand-offs, or stopped the card from Linear, while GitHub was asked.
 
   let from = new Date();
-  /** Notes that the session has ended, once it is there. */
-  let over = () => {};
+  /** Notes that the session has ended, once it is there, as noteTaken gives it. */
+  let over: () => string | null = () => null;
   const started = () => {
     from = new Date();
     const before = readRun(folder)!;
@@ -66,35 +67,54 @@ export async function takeStep(factory: Factory, run: Run, tell: Pick<Tell, "say
     throw error;
   }
 
-  over();
+  const wrong = over();
   const { code, signal } = ended;
   if (signal !== null) tell.fail(`Claude Code was ended by ${signal}.`);
   else if (code !== 0) tell.fail(`Claude Code ended with ${code}. When it said that it has no such session, it has cleared that away, or it is one of another account than hive's agents are on now.`);
+  if (wrong !== null) tell.fail(wrong); // The card can't go on until that is put right.
   tell.say(`You had ${step} from ${timeOf(from)} to ${timeOf(new Date())}, and its session has ended. The card is held, and no hive watch runs it until you hand it back. The step then runs once more, as it was or with what to do differently:\n${tell.commands(folder, ...STUCK)}`);
 }
 
-/** Saves in `run` that the human has a step, as `own` says, which haveIt goes by from then on, and logs it. Gives back what logs and saves that their session has ended, which is done too when this hive is killed by a signal that it hears. */
-function noteTaken(run: Run, own: Taken): () => void {
+/** Saves in `run` that the human has a step, as `own` says, which haveIt goes by from then on, and logs it. Gives back what logs and saves that their session has ended, and gives why that can't be saved, as saveEnd does. It is done too when this hive is killed by a signal that it hears. */
+function noteTaken(run: Run, own: Taken): () => string | null {
   run.taken = [...(run.taken ?? []), own];
   resaveRun(run); // The card hasn't got any further, so savedAt still says when its step began.
   const log = logTaken(run, own.step, own.session);
   const end = (write: () => void) => {
     write(); // First, since it never fails.
-    own.to = new Date().toISOString();
-    try {
-      resaveRun(run);
-    } catch {} // No hive has the run from here on, so the take-over counts for nothing without its end too.
+    return saveEnd(run.folder, own);
   };
   const over = whenKilled(() => end(log.killed));
   return () => {
     over();
-    end(log.ended);
+    return end(log.ended);
   };
 }
 
-/** Saves the run as it was `before`, when that can be done. When it can't, what the run has too much counts for nothing once no hive has it, and what failed first is what there is to say. */
+/**
+ * Saves in the run in `folder` that the take-over `own` has just ended. The run
+ * may have changed while the human had the step, so this goes by how it is now,
+ * and leaves one that isn't as hive saved it as it is. Gives back why it can't be
+ * saved, or null. No hive has the run from here on, so a take-over counts for
+ * nothing without its end too.
+ */
+function saveEnd(folder: string, own: Taken): string | null {
+  try {
+    const run = readRun(folder);
+    const last = run?.taken?.at(-1);
+    if (run === null || last?.from !== own.from) return null; // The human has put another run there, or none.
+    last.to = new Date().toISOString();
+    resaveRun(run);
+    return null;
+  } catch (error) {
+    return wrongWith(error);
+  }
+}
+
+/** Saves the run as it was `before`, when that can be done, and nothing but hive has changed it since. Otherwise, what the run has too much counts for nothing once no hive has it, and what failed first is what there is to say. */
 function putBack(before: Run): void {
   try {
+    readRun(before.folder); // It throws for a run that something else has changed.
     resaveRun(before);
   } catch {}
 }

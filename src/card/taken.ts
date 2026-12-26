@@ -1,12 +1,13 @@
 // Which session a card's next step carries on, and so which one hive take opens,
-// and whether the human has a step now that they took over so, with the words for
-// that. It only reads the run and who has it, and imports none of what runs the
-// steps, so that what asks either of these needs none of run.ts or step.ts.
+// whether the human has a step now that they took over so, with the words for
+// that, and since when a step runs that they may have had. It only reads the run
+// and who has it, and imports none of what runs the steps, so that what asks any
+// of these needs none of run.ts or step.ts.
 
 import { END, sharedWithin } from "../factory/factory.ts";
 import type { Factory, Step } from "../factory/factory.ts";
 import { position, stayIn } from "./position.ts";
-import { lockedAt, runnerOf } from "./run-file.ts";
+import { lockedAt, runnerOf, savedAt } from "./run-file.ts";
 import type { Handoff, Run } from "./run-types.ts";
 
 /** Whether the session of `step` can read what a web page or an MCP server says. */
@@ -52,6 +53,13 @@ export function haveIt({ folder, taken = [] }: Pick<Run, "folder" | "taken">): T
   if (last === undefined || last.to !== undefined || runnerOf(folder) === null) return null;
   const [since, locked] = [new Date(last.from), lockedAt(folder)];
   return locked === null || since < locked ? null : { step: last.step, since };
+}
+
+/** Since when the step that `run` is at runs, for a run that a hive has while the human hasn't that step. A step saves the run as it begins, and a take-over leaves savedAt as it was. So when the human took a step over since, it is when that ended, or when it began if it has no end: a hive take that was killed can have left their session at work. */
+export function runsSince({ folder, taken = [] }: Pick<Run, "folder" | "taken">): Date {
+  const [saved, last] = [savedAt(folder), taken.at(-1)];
+  const theirs = last === undefined ? saved : new Date(last.to ?? last.from);
+  return theirs > saved ? theirs : saved;
 }
 
 /** How the watch and Herdr list a card whose step the human has. */
