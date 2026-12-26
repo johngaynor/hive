@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "../fake-herdr.ts";
 
 const FOLDER = "/code/api-worktrees/export";
 /** A card that the hive with this `pid` runs, as cards.ts gives it. With null, only its agent is left. */
-const working = ({ folder = FOLDER, pid = 7, ...more }: { folder?: string; pid?: number | null; [more: string]: unknown } = {}) => ({ id: "LAB-1", title: "Export orders", name: "export", folder, status: "Working", text: "build", since: 1000, steps: ["plan", "build"], at: 1, model: "", cost: null, pid, asks: null, link: null, resume: null, answer: null, said: null, clear: null, stop: { key: folder, command: ["node", "cli.ts", "stop"] }, ...more });
-const other = (name: string, status: string, more: object = {}) => working({ name, folder: `/code/${name}`, status, pid: null, stop: null, ...more });
+const working = ({ folder = FOLDER, pid = 7, ...more }: { folder?: string; pid?: number | null; [more: string]: unknown } = {}) => ({ id: "LAB-1", title: "Export orders", name: "export", folder, status: "Working", text: "build", since: 1000, steps: ["plan", "build"], at: 1, model: "", cost: null, pid, asks: null, link: null, resume: null, answer: null, said: null, clear: null, stop: { key: folder, command: ["node", "cli.ts", "stop"] }, follow: ["node", "cli.ts", "follow"], ...more });
+const other = (name: string, status: string, more: object = {}) => working({ name, folder: `/code/${name}`, status, pid: null, stop: null, follow: null, ...more });
 const STOPPED = { code: 0, stdout: "The card has stopped.\n", stderr: "" };
 
 /** The section of the issues with these cards read and its pill Agents picked, and what a person does to it. */
@@ -18,7 +19,7 @@ async function panel(...cards: object[]) {
   start.open = false;
   read(section.draw(THEME, false, 600, 400, context())).ids.get("tab-Agents").click({}, context());
   let spawned: Promise<unknown>[] = [];
-  const see = (...cards: object[]) => void (world.kept["hive-seen"] = { repo: "/code/api", cards });
+  const see = (...cards: object[]) => void (world.kept["hive-seen"] = { repo: "/code/api", space: "s1", cards });
   see(...cards);
   const draw = () => {
     const cx = context();
@@ -29,15 +30,17 @@ async function panel(...cards: object[]) {
   return {
     see,
     draw,
-    /** Whether a card's Stop can be pressed, or null when it has none. */
-    can: (folder = FOLDER) => {
-      const button = draw().ids.get(`stop-${folder}`);
-      return button === undefined ? null : "click" in button;
+    /** Whether a card's Stop, or its `button`, can be pressed, or null when it has none. */
+    can: (folder = FOLDER, button = "stop") => {
+      const drawn = draw().ids.get(`${button}-${folder}`);
+      return drawn === undefined ? null : "click" in drawn;
     },
-    /** A click on Stop as it was `drawn`, which goes on to what it is in until something stops it, as Herdr's does. */
-    click: (drawn = draw()) => {
+    /** What is said in red. */
+    red: () => draw().texts.filter(({ color }) => color === "ansi1").map(({ text }) => text),
+    /** A click on Stop, or on `button`, as it was `drawn`, which goes on to what it is in until something stops it, as Herdr's does. */
+    click: (drawn = draw(), button = "stop") => {
       const cx = context();
-      for (const id of ["stop", "stop-box", "card"]) {
+      for (const id of [button, "stop-box", "card"]) {
         const element = drawn.ids.get(`${id}-${FOLDER}`);
         assert.ok(element !== undefined, `there is a ${id}`);
         if (!cx.stopped && "click" in element) element.click({}, cx);
@@ -52,15 +55,19 @@ async function panel(...cards: object[]) {
       await Promise.all(spawned);
       spawned = [];
     },
+    /** All that the clicks started has ended. */
+    settled: () => Promise.all(spawned),
   };
 }
 
-test("only a card that a hive runs, or whose agent is left, can be stopped", async () => {
+test("only a card that a hive runs, or whose agent is left, can be stopped and followed", async () => {
   const { can } = await panel(working(), other("stuck", "Stuck", { resume: { key: "r1", command: [] } }), other("resumed", "Stuck", { resume: { key: "r2", command: [] } }), other("pull", "On PR"), working({ folder: "/code/killed", pid: null }));
   world.kept["hive-answers"] = { r2: null };
-  assert.deepEqual([can(), can("/code/stuck"), can("/code/pull")], [true, null, null]);
-  assert.equal(can("/code/killed"), true, "its hive was killed, and its agent is left");
-  assert.equal(can("/code/resumed"), false, "it shows as Working, but no hive runs it yet");
+  for (const button of ["stop", "follow"]) {
+    assert.deepEqual([can(FOLDER, button), can("/code/stuck", button), can("/code/pull", button)], [true, null, null], button);
+    assert.equal(can("/code/killed", button), true, `${button}: its hive was killed, and its agent is left`);
+    assert.equal(can("/code/resumed", button), false, `${button}: it shows as Working, but no hive runs it yet`);
+  }
 });
 
 /** Each row is a card, by how many subagents it has open, if it says, and how many bees its line starts with. */
@@ -71,8 +78,8 @@ const BEES: [what: string, card: object, bees: number][] = [
   ["a working card with 3 open", working({ subagents: 3 }), 3],
   ["a working card with 5 open", working({ subagents: 5 }), 3],
   ["a working card that an older panel read, with no number", working(), 0],
-  ["a card on its pull request with 2 open", working({ status: "On PR", stop: null, subagents: 2 }), 0],
-  ["a stuck card with 2 open whose resume is on its way", working({ status: "Stuck", stop: null, resume: { key: "r1", command: [] }, subagents: 2 }), 2],
+  ["a card on its pull request with 2 open", working({ status: "On PR", stop: null, follow: null, subagents: 2 }), 0],
+  ["a stuck card with 2 open whose resume is on its way", working({ status: "Stuck", stop: null, follow: null, resume: { key: "r1", command: [] }, subagents: 2 }), 2],
 ];
 for (const [what, card, bees] of BEES) {
   test(`the line of ${what} starts with ${bees} beating bees`, async () => {
@@ -151,12 +158,60 @@ test("a long number shows whole, in a column as wide as it needs, and a short on
   assert.equal(short.wide, long.wide, "the numbers line up");
 });
 
-test("a working card has Stop as its one button, and one on its pull request has none, also when the panel read an app of theirs before its update", async () => {
+test("a working card has Stop and Follow side by side as its buttons, and one on its pull request has none, also when the panel read an app of theirs before its update", async () => {
   const app = { name: "web", url: "http://100.64.0.1:56009" };
   const { draw } = await panel(working({ app }), other("pull", "On PR", { app }));
   const { ids } = draw();
   const buttons = (folder: string) => [...ids.keys()].map(String).filter((id) => id.endsWith(folder) && "click" in ids.get(id));
-  assert.deepEqual([FOLDER, "/code/pull"].map(buttons), [[`stop-box-${FOLDER}`, `stop-${FOLDER}`], []]);
+  assert.deepEqual([FOLDER, "/code/pull"].map(buttons), [[`stop-box-${FOLDER}`, `stop-${FOLDER}`, `follow-${FOLDER}`], []]);
+  const box = ids.get(`stop-box-${FOLDER}`);
+  assert.deepEqual([box.stacked, read(box).texts.map(({ text }) => text)], ["across", ["Stop", "Follow"]]);
+});
+
+const FOLLOWS = ["tab.new", { name: "hive follow: export", space: "s1", folder: FOLDER, argv: ["node", "cli.ts", "follow"], focus: true }];
+
+test("a click on Follow opens a tab in front that runs hive follow in the card's folder, and then shows the view Terminal, once for two clicks while the tab is being opened", async () => {
+  const { draw, can, red, click, settled } = await panel(working());
+  let opened = () => {};
+  world.answer = (what: string) => (what === "tab.new" ? new Promise<void>((resolve) => (opened = resolve)) : undefined);
+  const before = draw();
+  click(before, "follow");
+  assert.equal(can(FOLDER, "follow"), false);
+  assert.equal(can(), true, "it can be stopped meanwhile");
+  click(before, "follow"); // It can come before the button is drawn as dimmed.
+  await setImmediate();
+  assert.deepEqual(world.runs, [FOLLOWS], "the view waits for the tab");
+  opened();
+  await settled();
+  assert.deepEqual(world.runs, [FOLLOWS, ["layout.select", { stack: "v3-views", child: "v3-terminal" }]]);
+  assert.deepEqual([can(FOLDER, "follow"), red(), world.asked], [true, [], []]);
+});
+
+test("a click on Follow just after you have gone to another Herdr space, while the panel still has the cards of the one before, opens the tab in the one before", async () => {
+  const { click, settled } = await panel(working());
+  world.spaces = ["s1", "s2"].map((id) => ({ id, name: id, active: id === "s2", tabs: [] }));
+  click(undefined, "follow");
+  await settled();
+  assert.deepEqual(world.runs.slice(0, 2), [["space.select", { id: "s1" }], FOLLOWS]);
+});
+
+test("a card says why when its tab can't be opened, under why it couldn't be stopped, and the view stays, until Follow is pressed again or its next step begins", async () => {
+  const { see, can, red, click, end, settled } = await panel(working());
+  click();
+  await end({ code: 1, stdout: "", stderr: "Its agent is still at work.\n" });
+  world.answer = (what: string) => (what === "tab.new" ? Promise.reject(new Error("the space is gone")) : undefined);
+  click(undefined, "follow");
+  await settled();
+  assert.deepEqual(red(), ["Its agent is still at work.", "Couldn't open a tab: the space is gone"]);
+  assert.deepEqual([can(FOLDER, "follow"), world.runs], [true, [FOLLOWS]], "it isn't asked for another view");
+
+  see(working({ since: Date.now() + 60_000 }));
+  assert.deepEqual(red(), []);
+  see(working());
+  world.answer = () => new Promise(() => {});
+  click(undefined, "follow");
+  await setImmediate();
+  assert.deepEqual([red(), can(FOLDER, "follow"), world.runs.length], [["Its agent is still at work."], false, 2]);
 });
 
 test("Stop can't be pressed again until the card runs anew", async () => {
@@ -205,18 +260,17 @@ const FAILED: [what: string, ends: () => unknown, says: string, pid: number | nu
 ];
 for (const [what, ends, says, pid] of FAILED) {
   test(`a card says why when hive stop ${what}, until Stop is pressed again or its next step begins`, async () => {
-    const { see, draw, can, click, end } = await panel(working());
-    const why = () => draw().texts.filter(({ color }) => color === "ansi1").map(({ text }) => text);
+    const { see, can, red, click, end } = await panel(working());
     click();
     see(working({ pid }));
     await end(ends());
-    assert.deepEqual(why(), [says]);
+    assert.deepEqual(red(), [says]);
     assert.equal(can(), true);
 
     see(working({ pid, since: Date.now() + 60_000 }));
-    assert.deepEqual(why(), []);
+    assert.deepEqual(red(), []);
     see(working({ pid }));
     click();
-    assert.deepEqual([why(), can(), world.asked.length], [[], false, 2]);
+    assert.deepEqual([red(), can(), world.asked.length], [[], false, 2]);
   });
 }

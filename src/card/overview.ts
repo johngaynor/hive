@@ -75,6 +75,8 @@ interface Stand {
   answer?: Way | null;
   /** How `hive stop` stops it, when it is running. */
   stop?: Way | null;
+  /** The command of `hive follow`, which prints what its step is doing, when it is running. */
+  follow?: string[] | null;
   /** What the last step to say anything said, when the card is stuck. */
   said?: Said | null;
   /** How far its tests are, when hive runs them. */
@@ -144,6 +146,8 @@ export interface Card extends Stand {
   answer: Way | null;
   /** What stops it, or null when it isn't running. */
   stop: Way | null;
+  /** The command that prints what its step is doing, to be run in its folder, or null when it isn't running. */
+  follow: string[] | null;
   /** What the last step to say anything said, or null when the card isn't stuck, or none has. */
   said: Said | null;
   /** The commands that clear it away, for the human to run, or null when its start wasn't cut off. */
@@ -681,9 +685,9 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
   const { folder, branch } = worktree;
   const name = path.basename(folder);
   // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that.
-  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, factory: null, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, stop: null, said: null, clear: null, subagents: 0, tests: null, repo: null };
-  // With no hive, it is an agent whose hive was killed, and hive stop says how to end that.
-  const stop = { key: folder, command: [...HIVE, "stop"] };
+  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, factory: null, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, stop: null, follow: null, said: null, clear: null, subagents: 0, tests: null, repo: null };
+  // What a running card can be given. With no hive, it is an agent whose hive was killed: hive stop says how to end that, and hive follow says so too.
+  const ways = { stop: { key: folder, command: [...HIVE, "stop"] }, follow: [...HIVE, "follow"] };
   const ask = failsForNow ? worksOnceStarted : works;
   let running = false;
   try {
@@ -721,13 +725,13 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
     const merged = next === END || !running ? mergedStand(run, watch) : null;
     // One that has merged or was broken down stands on no step any more.
     if (merged === null && slices === undefined) card.model = factory.steps[on]?.model ?? "";
-    const stand: Stand = merged ?? (running ? { status: "Working", ...doing(run, lines, next, slices !== undefined, subagents), stop } : whyStopped(run, entry, { next, gate, slices }, watch, card.since));
+    const stand: Stand = merged ?? (running ? { status: "Working", ...doing(run, lines, next, slices !== undefined, subagents), ...ways } : whyStopped(run, entry, { next, gate, slices }, watch, card.since));
     return { ...card, ...(branch === null && stand.status !== "Working" ? leftOff(stand, folder, ask) : stand) };
   } catch (error) {
     const made = statSync(path.join(folder, ".git"), { throwIfNoEntry: false });
     if (made === undefined) return null; // No git can be started in a folder that is gone either.
     if (failsForNow && isForNow(error)) throw error;
-    const stand = error instanceof ChangedRun && running ? { status: "Working" as const, stop } : {}; // Its agent goes on all the same, so it can be stopped.
+    const stand = error instanceof ChangedRun && running ? { status: "Working" as const, ...ways } : {}; // Its agent goes on all the same, so it can be stopped and followed.
     return { ...card, ...stand, since: card.since || made.mtimeMs, text: error instanceof FactoryError ? error.inOneLine : firstLine((error as Error).message) };
   }
 }
