@@ -920,7 +920,8 @@ test("the record of an older hive that these tests write is named as hive names 
   const { folder } = strictOf(t);
   const plain = expanded(folder);
   const numbered = Array.from({ length: 1000 }, (_, records) => path.basename(olderRecord(folder, `${records}`, plain)));
-  assert.deepEqual(readdirSync(path.dirname(plain)).filter((name) => name.endsWith(".json") && !numbered.includes(name)), []);
+  const [record, ...more] = readdirSync(path.dirname(plain)).filter((name) => name !== path.basename(plain));
+  assert.deepEqual([numbered.includes(record!), more], [true, []], record);
 });
 
 /** Gives the harness of an import's workerDefaults another end. */

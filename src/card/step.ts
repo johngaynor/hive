@@ -52,10 +52,13 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
     : outer === undefined
       ? undefined
       : stayIn(factory, run, outer).findLast((handoff) => !handoff.skipped && sharedWithin(factory.steps[handoff.step]!) === outer);
-  // What a web page or an MCP server said stays in the session that read it, and out of the one that writes and pushes code. The factory as it is now needn't have what the step had then.
+  // What a web page or an MCP server said stays in the session that read it, and out of the one that writes and pushes code. The factory as it is now needn't give a step what it had then, nor the worker that it had, so the hand-offs of that session say which step heard either.
   const hears = ({ web, mcp }: Step) => web || mcp.length > 0;
-  const heardBy = ({ heard, step: name }: Handoff) => heard ?? (hears(factory.steps[name]!) ? name : undefined);
-  const before = last === undefined || ![undefined, step.name].includes(heardBy(last)) ? undefined : last;
+  const heardIn = ({ session }: Handoff) => {
+    const its = handoffs.filter((handoff) => handoff.session === session);
+    return its.find(({ heard }) => heard !== undefined)?.heard ?? its.find(({ step: name }) => hears(factory.steps[name]!))?.step;
+  };
+  const before = last === undefined || ![undefined, step.name].includes(heardIn(last)) ? undefined : last;
   // A session that is carried on keeps the model it had, so going back to Claude Code's own choice has to be asked for.
   const hadModel = before !== undefined && factory.steps[before.step]!.model !== "";
   const links = designLinks(card);
@@ -87,7 +90,7 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
   const reads = rights.replace(readOutside(["this folder"]), readOutside(inside));
   const otherRepos = otherReposPrompt(others);
   const servers = await serversOf(step, agent, run);
-  const heard = hears(step) ? step.name : before && heardBy(before);
+  const heard = hears(step) ? step.name : before && heardIn(before);
   if (before !== undefined && heard !== undefined && before.heard !== heard) {
     before.heard = heard; // Before the session goes on, since a step that crashes hands off nothing that could say so.
     save?.();

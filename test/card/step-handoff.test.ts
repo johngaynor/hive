@@ -211,20 +211,29 @@ for (const [what, went, step, resumed] of SESSIONS) {
   });
 }
 
-/** Each row is what the first step of a card had, in the words of its stage, and what these are once the factory has lost it, which is while the card is under way and right after that step. Then the steps that run, whether each asks the human, who then answers, and the session that it carries on, if any. The nth of them is s<n>. */
-const LOST: [what: string, had: string, has: string, ran: [step: string, asks: boolean, resumed?: string][]][] = [
-  ["an MCP server", "x-mcp: [docs], prompt: Find it.", "prompt: Find it.", [["seek", false], ["third", false]]],
-  ["an MCP server, as a step of the main agent", "x-mcp: [docs], prompt: Ask for it.", "prompt: Ask for it.", [["ask", false], ["fix", false]]],
-  ["the web", "x-web: true, prompt: Look it up.", "prompt: Look it up.", [["read", false], ["third", false]]],
-  ["an MCP server, and that then ran again in its own session without it", "x-mcp: [docs], prompt: Find it.", "prompt: Find it.", [["seek", true], ["seek", false, "s1"], ["third", false]]],
+/** Takes what a step has at the start of its keys, before its prompt, out of the factory in `folder`. */
+const losing = (had: string, prompt: string) => (folder: string) => swap(folder, "factory.yaml", `${had}, prompt: ${prompt}`, `prompt: ${prompt}`);
+/** Gives the steps second and seek of SCOPES to the worker checker, and seek no MCP server. */
+const givingAway = (folder: string) => {
+  swap(folder, "factory.yaml", "worker: auditor\n          prompt: Audit it again.", "worker: checker\n          prompt: Audit it again.");
+  swap(folder, "factory.yaml", "seek: { worker: auditor, x-mcp: [docs]", "seek: { worker: checker");
+};
+
+/** Each row is what a step before the last one had, and how the factory changes while the card is under way, right before the step `at`, counted from 0. Then the steps that run, whether each asks the human, who then answers, and the session that it carries on, if any. The nth of them is s<n>. */
+const CHANGED: [what: string, change: (folder: string) => void, ran: [step: string, asks: boolean, resumed?: string][], at?: number][] = [
+  ["an MCP server, also when the factory has lost that since", losing("x-mcp: [docs]", "Find it."), [["seek", false], ["third", false]]],
+  ["an MCP server as the main agent's, also when the factory has lost that since", losing("x-mcp: [docs]", "Ask for it."), [["ask", false], ["fix", false]]],
+  ["the web, also when the factory has lost that since", losing("x-web: true", "Look it up."), [["read", false], ["third", false]]],
+  ["an MCP server, also when that ran again in its own session once the factory had lost it", losing("x-mcp: [docs]", "Find it."), [["seek", true], ["seek", false, "s1"], ["third", false]]],
+  ["an MCP server, also when only the first step of that session is still its worker's", givingAway, [["first", false], ["second", false, "s1"], ["seek", false, "s1"], ["third", false]], 3],
 ];
-for (const [what, had, has, ran] of LOST) {
-  test(`a step gets a fresh session after another of its worker that had ${what}, also when the factory has lost that since`, async (t) => {
+for (const [what, change, ran, at = 1] of CHANGED) {
+  test(`a step gets a fresh session after another of its worker that had ${what}`, async (t) => {
     const folder = withScopes(t);
     const claude = fakeClaude(t, ran.map(([, asks, resumed], i) => withDocs(resumed ?? `s${i + 1}`, { status: asks ? "needs-human" : "done", handoff: "Did it.", next: "third" })));
     let run = newRun("A card", claude.folder);
     for (const [i, [step, asks]] of ran.entries()) {
-      if (i === 1) swap(folder, "factory.yaml", had, has);
+      if (i === at) change(folder);
       const its = readFactory(folder, { anyForeman: true }); // As that of a card under way is read.
       run.handoffs.push({ ...(await runStep(its, its.steps[step]!, run)), ...(asks && { answers: ["yes"] }) });
       run = JSON.parse(JSON.stringify(run)); // As the next hive reads it.
