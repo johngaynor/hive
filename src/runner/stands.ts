@@ -40,7 +40,7 @@ export interface Stands {
   rentedCost: State["rentedCost"];
   /** How the dispatcher rents machines by itself. It is left out when the dispatcher is of an older hive. */
   renting?: State["renting"];
-  /** Why it rents no machine for a run that waits, whatever the level, or null when it does. It is left out as `cantRent` is in State. */
+  /** Why it rents no machine for a run that waits, whatever the level, or null when nothing but the level keeps it from that, as at off. It is left out as `cantRent` is in State. */
   cantRent?: State["cantRent"];
   /** The level at which it rents them. It is left out when the dispatcher is of an older hive. */
   level?: State["level"];

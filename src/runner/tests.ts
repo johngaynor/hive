@@ -363,7 +363,7 @@ interface Queued {
   wanted: number;
   /** Why it got fewer, or undefined when it didn't. */
   why?: string | undefined;
-  /** Whether hive rent shards split it, so that the dispatcher rents a machine for each of its shards that has none. It is left out for a run that can't be split. */
+  /** Whether hive rent shards split it, so that the dispatcher rents a machine for each of its shards that has none. It is false for any other run of hive test, also one that can't be split, and left out for a routine's. */
   rents?: boolean;
 }
 
