@@ -405,14 +405,21 @@ for (const startsAgain of [false, true]) {
   test(`a machine takes other runs again once 24 hours have passed since the last run that was pinned to it came${startsAgain ? ", also when the dispatcher has started again since" : ""}`, async (t) => {
     const scene = await sceneOf(t, null);
     let mini = await scene.works(KEPT);
-    await passesPinned(scene, mini, "p");
-    scene.pass(60 * MINUTE);
-    await passesPinned(scene, mini, "q");
+    await scene.handsIn("p", undefined, "mini");
+    await until("mini has p", () => mini.has() === "/p");
+    scene.pass(20 * MINUTE);
+    await scene.handsIn("q", undefined, "mini"); // The 24 hours count from now, and not from when it starts or ends, which is 10 and 25 minutes later.
+    scene.pass(10 * MINUTE);
+    mini.ends({ code: 0 });
+    await until("mini has q", () => mini.has() === "/q");
+    scene.pass(15 * MINUTE);
+    mini.ends({ code: 0 });
+    await until("mini is free", async () => mini.has() === null && (await isFree(KEPT)()));
     if (startsAgain) {
       await scene.again();
       mini = await scene.works(KEPT);
     }
-    scene.pass(DAY - 1);
+    scene.pass(DAY - 25 * MINUTE - 1);
     await scene.connects("other"); // It asks for no run, so that none meets the limit of 1 hour as the clock moves on.
     await scene.handsIn("a");
     await untilAsked();

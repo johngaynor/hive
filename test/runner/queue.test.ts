@@ -136,7 +136,11 @@ test("the table tells when the last run that is pinned to each machine came, als
   for (const [at, pinned] of [[1000, "mini"], [2000, "this Mac"], [3000, "mini"], [4000, ""]] as const) {
     t.mock.timers.setTime(at);
     const id = queue.add("A", "", [], "", false, pinned);
-    if (at === 3000) queue.end(id, "passed");
+    if (at !== 3000) continue;
+    t.mock.timers.setTime(3300);
+    assert.equal(queue.next("mini", [id - 2, id - 1]), id);
+    t.mock.timers.setTime(3600);
+    queue.end(id, "passed");
   }
   const last = new Map([["mini", 3000], ["this Mac", 2000]]);
   assert.deepEqual(queue.pinnedLast(), last);
