@@ -53,7 +53,7 @@ function nextShown(next: Setting | null, set: Setting): string {
 async function described(all: RentShards, at: number): Promise<string> {
   const { set, ends } = shardsAt(all, at);
   const { note, cantRent, forShards } = await asked();
-  if (set === null) return ["hive rent shards is off, so a run goes as shards by how long its tests took and how many machines are free.", ...note].join("\n");
+  if (set === null) return ["hive rent shards is off, so a run goes as shards by how long its tests took and how many machines could take it.", ...note].join("\n");
   const until = ends === null ? "" : ` This holds until ${momentOf(ends)}, and then it is ${nextShown(shardsAt(all, ends).set, set)}.`;
   const says = [`A run of all the tests goes as ${set.shards} shards when it ${tookLonger(set)} before or hive has counted no run of it that passed, and the dispatcher rents a machine for each shard that has none, up to the level's most.${until}`];
   let isOff = false;

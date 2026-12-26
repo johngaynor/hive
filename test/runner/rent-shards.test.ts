@@ -29,7 +29,7 @@ function rentShards(t: TestContext, args: string[]): Promise<{ status: unknown; 
 }
 
 const on = (n: number, over = "5 minutes") => `A run of all the tests goes as ${n} shards when it took longer than ${over} before or hive has counted no run of it that passed, and the dispatcher rents a machine for each shard that has none, up to the level's most.\n`;
-const OFF = "hive rent shards is off, so a run goes as shards by how long its tests took and how many machines are free.\n";
+const OFF = "hive rent shards is off, so a run goes as shards by how long its tests took and how many machines could take it.\n";
 const LEVEL_OFF = "The level is off, so nothing is rented and the tests go as if this were off, until you set another with hive rent level.\n";
 const NO_DISPATCHER = "No dispatcher is running, so this counts once one runs.\n";
 const NO_SIGN_IN = { cantRent: "hive can't reach AWS with this computer's sign-in: Unable to locate credentials." };

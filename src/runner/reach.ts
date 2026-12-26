@@ -327,7 +327,7 @@ export interface RentingState {
   rented: number | null;
   /** Why AWS couldn't say, or why a machine couldn't be rented, or null when nothing failed. */
   why: string | null;
-  /** How many of the machines that are idle now are spare, and so not free for the shards of a run. One whose worker has `isKept` isn't counted, since that says so already. It is left out when none is, and by a dispatcher of an older hive. */
+  /** How many of the machines that are idle now are spare. Only a hive test of an older hive goes by it, which leaves them out of the machines that it splits a run by. This one counts them. One whose worker has `isKept` isn't in it, since an older hive test leaves that out already. It is left out when none is, and by a dispatcher of an older hive. */
   spare?: number | undefined;
   /** How many of the rented machines are starting. Such a one isn't being given back, and no worker on it has connected since this dispatcher started. It is left out when none is, when `rented` is null, and by a dispatcher of an older hive. */
   starting?: number | undefined;

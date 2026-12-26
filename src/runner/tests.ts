@@ -46,7 +46,7 @@ import type { RoutineNote } from "../routine/routine-note.ts";
 import { isLocked, readRun } from "../card/run-file.ts";
 import { readTestRules } from "../repo/commands.ts";
 import { standsHere } from "./stands.ts";
-import type { Stands } from "./stands.ts";
+import type { Stand, Stands } from "./stands.ts";
 import { TO_RUN, countTests, lockTests, noteTester, noteTests, readReport, reportTests, testsReport } from "./tests-report.ts";
 import { TIMES, inArea, readTimes } from "./times.ts";
 
@@ -88,8 +88,8 @@ exit $code`;
  * computer, they go through that, and as shards, as testInParts says, when the
  * test-shards in the repo's hive.yaml on origin's default branch is true or a
  * number, and either hive rent shards has set how many, as shardsSet says, or
- * they took long enough before, or are estimated to, as shardsWanted says, and the dispatcher's machines are free
- * for them, as shardsNow says. Each area of the
+ * they took long enough before, or are estimated to, as shardsWanted says, and 2 or more of the dispatcher's
+ * machines could take them, as shardsNow says. Each area of the
  * run that test-on there pins goes as a run of its own, only to the machine that it is pinned to, and the rest leaves it out, as
  * partsOf says. Otherwise they run here at once, on a Mac in
  * hive's sandbox, as on a worker, and in the checkout of hive that runs this
@@ -375,15 +375,13 @@ const CANT_SAY = "the dispatcher couldn't say which machines are free";
  * Into how many shards a run goes now that is best split into `wanted`, 2 or more,
  * as shardsWanted has it, when `testShards` is the most that the repo's hive.yaml
  * gives, or Infinity when that sets no most. It asks the dispatcher how its
- * machines stand, just before the run is handed in. The run goes as one, and it says why, when a run waits for a machine,
- * when fewer than 2 machines are idle, or when the dispatcher can't say. Otherwise
- * it goes as the smallest of `wanted`, `testShards` and the number of idle machines,
+ * machines stand, just before the run is handed in. The run goes as one, and it says why, when fewer than
+ * 2 machines could take it, or when the dispatcher can't say. Otherwise it goes as the
+ * smallest of `wanted`, `testShards` and the number of machines that could take it,
  * and the first of those that is the smallest is why. It is said to be by how long
  * the tests took also when mostShards made `wanted` smaller, or when that goes by an estimate. The level that the dispatcher
- * rents at changes nothing of it. A machine that the dispatcher keeps as a spare
- * doesn't count as idle, nor does one that it keeps for pinned runs while a machine
- * that isn't kept could take runs, and a run that waits for the one machine that it is
- * pinned to doesn't count as one that waits. When the dispatcher has just ended, it goes as
+ * rents at changes nothing of it, and neither do the runs that wait. Which machines
+ * could take it is as couldTake says, so a shard may wait for a busy one. When the dispatcher has just ended, it goes as
  * one, and says nothing, since handing it in says that none runs. With `hasPins`,
  * all of this is of the rest of the run, beside its pinned areas. Those aren't
  * counted here, so one of them or a shard may wait for a machine. The `split` is null
@@ -394,19 +392,20 @@ async function shardsNow(wanted: number, testShards: number, hasPins: boolean): 
   const why = asOne(hasPins);
   const stands = await standsOrWhy(hasPins);
   if (stands === null) return { split: null, fewer: CANT_SAY };
-  const goesAsOne = (fewer: string) => {
+  const machines = stands.machines.filter(couldTake).length;
+  if (machines < 2) {
+    const fewer = machines === 1 ? "only 1 machine could take them" : "no machine could take them now";
     console.error(`${why} ${fewer}.`);
     return { split: null, fewer };
-  };
-  const waiting = stands.waiting - (stands.pinned ?? 0);
-  if (waiting > 0) return goesAsOne(`${waiting === 1 ? "1 run waits" : `${waiting} runs wait`} for a machine`);
-  const free = stands.machines.filter(({ state, isKept }) => state === "idle" && isKept !== true).length - (stands.renting?.spare ?? 0);
-  if (free < 2) return goesAsOne("fewer than 2 machines are free");
-  const n = Math.min(wanted, testShards, free);
+  }
+  const n = Math.min(wanted, testShards, machines);
   if (n === wanted) return { split: { n, why: "by how long they took before" } };
   if (n === testShards) return byFile(n);
-  return { split: { n, why: "one for each machine that is free" }, fewer: `${n} machines are free` };
+  return { split: { n, why: "one for each machine that could take them" }, fewer: `only ${n} machines could take them` };
 }
+
+/** Whether a run that isn't pinned could go to the machine, now or once it has ended the run that it has. One that is kept for pinned runs has `isKept` only while a machine that isn't kept could take runs, and a spare is as any other. What a dispatcher of an older hive leaves out keeps no machine from counting. */
+const couldTake = ({ state, isOff, isConnected, isKept }: Stand) => (state === "idle" || state === "busy") && isOff !== true && isConnected !== false && isKept !== true;
 
 /** What a run that wanted more shards goes as when test-shards in the repo's hive.yaml is what made it `n`. */
 const byFile = (n: number) => ({ split: { n, why: "as the repo's hive.yaml says" }, fewer: `test-shards in hive.yaml is ${n}` });
