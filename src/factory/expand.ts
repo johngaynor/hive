@@ -932,7 +932,7 @@ function readTheirs(one: Import, root: string, chain: Import[], fetch: boolean, 
     return [];
   });
   const { scorers, problems: ofScorers } = selectedScorers(one, root, from, its, areKnown);
-  const { skills, problems: ofSkills } = selectedSkills(one, root, from, its, unusable.length > 0);
+  const { skills, problems: ofSkills } = selectedSkills(one, root, from, its);
   const problems = [
     ...unusable,
     ...wrong(
@@ -1001,24 +1001,28 @@ function selectedScorers(one: Import, root: string, from: string, its: ReturnTyp
  * Every file of the skills that `one` selects, as Shared has them, and what is wrong
  * with finding them and with the skills, each as the end of a problem of `one`. `root`,
  * `from` and `its` are as for selectedScorers. One that the import's own import files
- * select is only in `from`, which has none of the import's own, so what `from` lacks is
- * looked for in `root`. But when the import `isUnusable`, or something in the skills of
- * `from` can't be read, `from` can lack one that these select. So one that they select,
- * or may, by a bundle or since an import file has a problem itself, isn't looked for in
- * `root` then, where another of that name, such as one inside another skill, would be
- * taken for it. Why it is lacking is told: with the import, or here, as what can't be
- * read. When `root` lacks one, each thing there that can have hidden it is a problem too.
+ * select is only in `from`, right in its `skills`, which has none of the import's own.
+ * So what `from` lacks is looked for in `root`. But one that these import files select,
+ * or may, by a bundle or since one has a problem itself, isn't in two states, where
+ * another of its name in `root`, such as one inside another skill, would be taken for it:
+ * - The import couldn't be expanded, so that `from` is `root`. Why is told with the import.
+ * - `skills` in `from`, or the skill's own folder there, can't be read, which is told
+ *   here. It is looked for all the same when `root` has a skill of its name that is
+ *   inside no other, since an import that is given another of that name isn't expanded.
+ * When `root` lacks one, each thing there that can have hidden it is a problem too.
  */
-function selectedSkills(one: Import, root: string, from: string, its: ReturnType<typeof readImports>, isUnusable: boolean): { skills: Files; problems: string[] } {
+function selectedSkills(one: Import, root: string, from: string, its: ReturnType<typeof readImports>): { skills: Files; problems: string[] } {
   if (one.skills.length === 0) return { skills: new Map(), problems: [] };
   const mayBeGiven = (name: string) => its.problems.length > 0 || its.imports.some((other) => other.skills.includes(name) || isBundled(other));
   const given = from === root ? null : sharedSkills(from, one.skills);
+  /** What can hide the skill called `name` in `from`. */
+  const hiding = (name: string) => (given?.unseen ?? []).filter(({ at }) => at === "skills" || at === `skills/${name}`);
+  const ofRoot = foldersOfSkills(root, true).map((at) => path.basename(at));
   const lacking = given?.missing ?? one.skills;
-  const ofFrom = given?.unseen ?? [];
-  const untold = isUnusable || ofFrom.length > 0 ? lacking.filter(mayBeGiven) : [];
+  const untold = lacking.filter((name) => mayBeGiven(name) && (given === null || (hiding(name).length > 0 && !ofRoot.includes(name))));
   const own = sharedSkills(root, lacking.filter((name) => !untold.includes(name)));
   const missing = own.missing.map((name) => `it selects the skill ${name}, and ${whereOf(one)} has no folder of that name with a SKILL.md in its skills/`);
-  const unseen = [...(untold.length === 0 ? [] : ofFrom), ...(missing.length === 0 ? [] : own.unseen)];
+  const unseen = [...untold.flatMap(hiding), ...(missing.length === 0 ? [] : own.unseen)].map(({ problem }) => problem);
   return { skills: new Map([...(given?.files ?? []), ...own.files]), problems: [...new Set([...missing, ...unseen, ...(given?.problems ?? []), ...own.problems])] };
 }
 

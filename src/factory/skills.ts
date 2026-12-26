@@ -48,6 +48,13 @@ interface Place {
   outer: string | null;
 }
 
+/** What hive doesn't look into for the skills in the `skills` of a factory, so that it can hide one: a link that is in no skill's folder, `skills` too, or a folder that can't be read. */
+interface Unseen {
+  /** Its path from the factory's folder. */
+  at: string;
+  problem: string;
+}
+
 /** What a folder and all below it has. */
 interface Found {
   skills: Skill[];
@@ -134,12 +141,11 @@ function filesOf({ folder, level, reader }: Pick<Source, "folder" | "level" | "r
  * inside another skill's counts only when no other has the name, and is refused then
  * as inside that one. Any other skill there is let be, whatever is wrong with it, but
  * for one inside the folder of a skill of `names`. `missing` has each of `names` that
- * no folder has, and `unseen` what can have hidden one: each link in no skill's
- * folder, and each folder that can't be read.
+ * no folder has, and `unseen` what can have hidden one.
  */
-export function sharedSkills(folder: string, names: string[]): { files: Map<string, Buffer>; problems: string[]; missing: string[]; unseen: string[] } {
+export function sharedSkills(folder: string, names: string[]): { files: Map<string, Buffer>; problems: string[]; missing: string[]; unseen: Unseen[] } {
   const from: Source = { folder, level: FACTORY_WIDE, ofRoutine: false, isShared: true, reader: readFile };
-  const { places, problems: unseen } = placesIn(folder, true);
+  const { places, unseen } = placesIn(folder, true);
   const missing: string[] = [];
   const found = names.flatMap((name): Found[] => {
     const all = places.filter((place) => place.name === name);
@@ -157,16 +163,16 @@ export function foldersOfSkills(folder: string, isShared: boolean): string[] {
   return placesIn(folder, isShared).places.filter(({ outer }) => outer === null).map(({ at }) => at);
 }
 
-/** Each folder of a skill, as isOfSkill has it, at any depth in the `skills` of the factory in `folder`, but for `skills` itself. It looks into no folder that is a link. `problems` has each link that is in no skill's folder, `skills` too, and each folder that can't be read. */
-function placesIn(folder: string, isShared: boolean): { places: Place[]; problems: string[] } {
+/** Each folder of a skill, as isOfSkill has it, at any depth in the `skills` of the factory in `folder`, but for `skills` itself. It looks into no folder that is a link. */
+function placesIn(folder: string, isShared: boolean): { places: Place[]; unseen: Unseen[] } {
   const places: Place[] = [];
-  const problems: string[] = [];
+  const unseen: Unseen[] = [];
   const look = (at: string, outer: string | null): void => {
     let inside: Dirent[];
     try {
       inside = readdirSync(path.join(folder, at), { withFileTypes: true }).sort((one, other) => (one.name < other.name ? -1 : 1));
     } catch (error) {
-      problems.push(...unread(folder, at, error));
+      unseen.push(...unread(folder, at, error).map((problem) => ({ at, problem })));
       return;
     }
     const isSkill = at !== FACTORY_WIDE && isOfSkill(path.join(folder, at), inside.map(({ name }) => name), isShared);
@@ -175,12 +181,12 @@ function placesIn(folder: string, isShared: boolean): { places: Place[]; problem
     for (const entry of inside) {
       const below = `${at}/${entry.name}`;
       if (entry.isDirectory()) look(below, nearest);
-      else if (entry.isSymbolicLink() && nearest === null) problems.push(linkProblem(below));
+      else if (entry.isSymbolicLink() && nearest === null) unseen.push({ at: below, problem: linkProblem(below) });
     }
   };
-  if (isLink(path.join(folder, FACTORY_WIDE))) problems.push(linkProblem(FACTORY_WIDE));
+  if (isLink(path.join(folder, FACTORY_WIDE))) unseen.push({ at: FACTORY_WIDE, problem: linkProblem(FACTORY_WIDE) });
   else look(FACTORY_WIDE, null);
-  return { places, problems };
+  return { places, unseen };
 }
 
 /** Whether the folder `here`, with `names` in it, is one of a skill: it has a SKILL.md that is no folder, also when that can't be read. A link to a folder is one too when `isShared`, as in Source, since it isn't followed there. */
