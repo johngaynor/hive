@@ -117,7 +117,7 @@ function askIn(events: (Event | null)[], result: Result): Reply {
   return { said: texts.filter((text) => text !== "").join("\n\n"), asks };
 }
 
-const UNSAID = "claude stopped to ask for a command, but didn't say which";
+const UNSAID = "claude stopped to ask for something, but didn't say what";
 
 /** The command that `call`, a call of Bash or Monitor with `input`, asks for. */
 function commandIn(call: string, { command }: Record<string, unknown> = {}): Reply["asks"] {

@@ -56,11 +56,11 @@ const CUT_OFF = "This reply was cut off. The next message goes on from there.";
 /** What the thread is told once Claude Code has cleared the chat's session away. */
 const GONE = "Claude Code no longer has this chat. Start another with /new <message>.";
 
-/** What the thread is told when what was kept of the command that waits can't be read, and so not which message has its buttons. */
-const ASKED_LOST = "What hive kept of the last command that Claude asked for can't be read, so that command isn't run and its buttons do nothing. Ask Claude for it again.";
+/** What the thread is told when what was kept of the command or the change that waits can't be read, and so neither which of the two it is nor which message has its buttons. */
+const ASKED_LOST = "hive can't read what it kept of what Claude last asked for, so that isn't done and its buttons do nothing. Ask Claude for it again.";
 
 /** What the thread is told when a tap can't be read. */
-const TAP_LOST = "Your tap can't be read, so nothing was run. Tap Approve or Deny again.";
+const TAP_LOST = "Your tap can't be read, so nothing was done. Tap Approve or Deny again.";
 
 /** The chat that this hive answers. */
 interface Talk {
@@ -116,7 +116,7 @@ async function answerAll(talk: Talk): Promise<void> {
       continue;
     }
     if (asked === UNREAD) {
-      await give(talk, [ASKED_LOST], "So the thread isn't told that a command can't be read.");
+      await give(talk, [ASKED_LOST], "So the thread isn't told that what Claude asked for can't be read.");
       dropAsked(id);
       continue;
     }
@@ -372,7 +372,7 @@ const sayOutcome = (talk: Talk, asked: Asked, outcome: string): Promise<void> =>
 async function changeAsked(talk: Talk, { message }: Asked, text: string, buttons: Button[][] = []): Promise<void> {
   if (message === null) return;
   const { chat, service } = talk;
-  await unlessRefused(talk, "So the message with the command doesn't say what became of it.", () => keepTrying(talk, (token) => service.edit(token, chat, message, text, buttons)));
+  await unlessRefused(talk, "So the message with what Claude asked for doesn't say what became of it.", () => keepTrying(talk, (token) => service.edit(token, chat, message, text, buttons)));
 }
 
 /** What `work` gives back, or null when the service refuses it, which `says` is told, with `lost`. When it refuses the token, nothing else could be sent either, so it throws a HiveError that says the same. */

@@ -45,6 +45,8 @@ const TOO_OFTEN = "old_string is in the file more than once. Give more of the te
 /** Why no chat may change the file `file_path` of a call, wherever the user taps, or null when one may. The file is taken by its real path alone, so that no link leads elsewhere than what the user reads. */
 export function whyKept(file: unknown, { space, repos }: Folders): string | null {
   if (typeof file !== "string" || !path.isAbsolute(file)) return "This call has no full path of a file.";
+  const lost = lostIn(file);
+  if (lost !== null) return `hive can't tell where ${lost} leads, so it can't show which file would change, and the change isn't made.`;
   const { real, folder } = placeOf(file);
   if (real !== file) return `Name the file by its real path, which is ${real}.`;
   const hives = path.join(homedir(), ".hive");
@@ -58,6 +60,21 @@ export function whyKept(file: unknown, { space, repos }: Folders): string | null
 
 /** SHIELDED as patterns of a path in a repo, at any depth. A folder with such a name has all in it kept too, as Claude Code's own rules do. Capitals don't count, since a Mac's disk takes `.ENV` for `.env`. */
 const KEPT = SHIELDED.map((glob) => new RegExp(`(^|/)${glob.replace(/\/\*\*$/, "").replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", "[^/]*")}(/|$)`, "i"));
+
+/** The link that `file` is, or that is above it, that can't be followed, as one that leads to nothing or to itself, or null when there is none. placeOf would take its own path for the real one. */
+function lostIn(file: string): string | null {
+  try {
+    realpathSync.native(file);
+    return null;
+  } catch {
+    try {
+      lstatSync(file);
+      return file;
+    } catch {
+      return lostIn(path.dirname(file)); // The root can always be followed, so this ends.
+    }
+  }
+}
 
 /** The real path of `file`, and the nearest folder above it that is there. For what isn't there, the real path goes by that folder. */
 function placeOf(file: string): { real: string; folder: string } {

@@ -11,8 +11,8 @@ import { changeOf } from "../../src/agent/chat-change.ts";
 
 const LINES = "one\ntwo\nthree\nfour\nfive\n";
 const NO_BREAK = "\\ No newline at end of file";
-/** Enough different lines out and in that no table of a diff is made of them. */
-const many = (what: string) => Array.from({ length: 2100 }, (_, at) => `${what} ${at}`);
+/** Enough lines out and in that no table of a diff is made of them. The one in the middle is the same in each, which a table would find. */
+const many = (what: string) => Array.from({ length: 2101 }, (_, at) => (at === 1050 ? "same" : `${what} ${at}`));
 
 /** Each row is what the file has, or null when it isn't there, the call's input beside the path, which is a Write's when it has `content`, and what the user reads under the path. */
 const CHANGES: [what: string, before: string | null, input: Record<string, unknown>, text: string][] = [

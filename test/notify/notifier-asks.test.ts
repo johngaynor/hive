@@ -517,21 +517,24 @@ for (const [act, outcome, reply] of RECONSIDERED) {
   });
 }
 
-const ASKED_LOST = "What hive kept of the last command that Claude asked for can't be read, so that command isn't run and its buttons do nothing. Ask Claude for it again.";
-const TAP_LOST = "Your tap can't be read, so nothing was run. Tap Approve or Deny again.";
+const ASKED_LOST = "hive can't read what it kept of what Claude last asked for, so that isn't done and its buttons do nothing. Ask Claude for it again.";
+const TAP_LOST = "Your tap can't be read, so nothing was done. Tap Approve or Deny again.";
 
-/** Each row is a file that can't be read, how it came to be so, what the thread is told, and what a tap on Approve does after that. */
-const SPOILED: [name: "asked" | "tap", how: string, spoil: (file: string) => void, told: string, runs: number][] = [
+/** Each row is a file that can't be read, how it came to be so, what the thread is told, what a tap on Approve does after that, and the change that waits, if it isn't a command. */
+const SPOILED: [name: "asked" | "tap", how: string, spoil: (file: string) => void, told: string, runs: number, change?: Change][] = [
   ["asked", "has half of its text", (file) => writeFileSync(file, '{"key":"'), ASKED_LOST, 0],
   ["asked", "has no key in it", (file) => writeFileSync(file, "{}"), ASKED_LOST, 0],
   ["asked", "is a folder", (file) => (rmSync(file), mkdirSync(file)), ASKED_LOST, 0],
   ["asked", "has half of its text, and so has that of its turn", (file) => (writeFileSync(chatFile(FIRST_THREAD, "turn"), '{"upd'), writeFileSync(file, '{"key":"')), ASKED_LOST, 0],
   ["tap", "has half of its text", (file) => writeFileSync(file, '{"key":"'), TAP_LOST, 1],
   ["tap", "is a folder", (file) => mkdirSync(file), TAP_LOST, 1],
+  ["asked", "has half of its text", (file) => writeFileSync(file, '{"key":"'), ASKED_LOST, 0, FIX],
+  ["tap", "has half of its text", (file) => writeFileSync(file, '{"key":"'), TAP_LOST, 1, FIX],
 ];
-for (const [name, how, spoil, told, runs] of SPOILED) {
-  test(`when the file ${name} of a command that waits ${how}, the thread is told once, and a tap on Approve then ${runs === 1 ? "runs the command" : "does nothing"}`, async (t) => {
-    const { telegram, ...at } = await asking(t);
+for (const [name, how, spoil, told, runs, change] of SPOILED) {
+  const kind = change === undefined ? "command" : "change";
+  test(`when the file ${name} of a ${kind} that waits ${how}, the thread is told once, and a tap on Approve then ${runs === 1 ? `goes on with the ${kind}` : "does nothing"}`, async (t) => {
+    const { telegram, ...at } = await asking(t, { change });
     const { message, approve } = await at.open();
     spoil(chatFile(FIRST_THREAD, name));
     await says(telegram, told);
@@ -596,7 +599,7 @@ test("an approved command runs also when Telegram refuses to change its message,
   telegram.press(PAIRED, message, approve);
   await says(telegram, "It said: done");
   assert.deepEqual([at.runs(), editsOf(telegram)], [1, []]);
-  assert.equal(outputOf(), "Telegram couldn't do editMessageText: Bad Request: chat not found\nSo the message with the command doesn't say what became of it.\n");
+  assert.equal(outputOf(), "Telegram couldn't do editMessageText: Bad Request: chat not found\nSo the message with what Claude asked for doesn't say what became of it.\n");
   await at.stop();
 });
 
@@ -686,7 +689,7 @@ function keychain(t: TestContext): string {
 /** Each row is what becomes of a tap on Approve while the message is being changed to say Approved, how, with the file that has the bot's token, and what the thread is told. */
 const LOST: [what: string, lose: (telegram: FakeTelegram, buttons: Buttons, token: string) => void, told: RegExp][] = [
   ["is forgotten, since the notifier can't go on with a tap on Deny after it", (telegram, { message, deny }, token) => (rmSync(token), telegram.press(PAIRED, message, deny)), NO_TOKEN],
-  ["can't be read any more", () => writeFileSync(chatFile(FIRST_THREAD, "tap"), "{"), /^Your tap can't be read, so nothing was run\. Tap Approve or Deny again\.$/],
+  ["can't be read any more", () => writeFileSync(chatFile(FIRST_THREAD, "tap"), "{"), /^Your tap can't be read, so nothing was done\. Tap Approve or Deny again\.$/],
 ];
 for (const [what, lose, told] of LOST) {
   test(`when a tap on Approve ${what} while the message is being changed to say Approved, the command isn't run, and its buttons come back and work`, async (t) => {

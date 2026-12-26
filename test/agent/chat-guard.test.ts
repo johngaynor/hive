@@ -2,7 +2,7 @@
 // file, run as Claude Code runs it, from the settings that runChat gives.
 // Starts hive: none
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -110,6 +110,9 @@ function places(t: TestContext): At {
   for (const one of [repo, beside, space]) writeFileSync(path.join(one, "README.md"), README);
   symlinkSync(path.join(beside, "README.md"), path.join(repo, "out.md"));
   symlinkSync(path.join(beside, "new.md"), path.join(repo, "nowhere.md"));
+  symlinkSync(path.join(beside, "gone"), path.join(repo, "assets"));
+  symlinkSync("round", path.join(repo, "round"));
+  execFileSync("mkfifo", [path.join(repo, "pipe")]);
   git(repo, "init", "--quiet", "--bare", "sub/kept");
   writeFileSync(path.join(repo, "latin1.txt"), Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]));
   writeFileSync(path.join(repo, "nul.txt"), "a\0b\n");
@@ -134,6 +137,9 @@ const NOT_READ = "hive can't read this as a file, so it can't show the change, a
 const HALF = "This call has half of a character in it, which no file of text can hold.";
 const NO_FILE = "This file isn't there, so nothing in it can be replaced.";
 const MIXED_ENDS = "Some lines of this file end in CRLF and others don't. An Edit could change more of them than hive can show, so the user isn't asked.";
+
+/** Why a file by the link `name` in the repo is refused. */
+const lostLink = (name: string) => ({ repo }: At) => `hive can't tell where ${path.join(repo, name)} leads, so it can't show which file would change, and the change isn't made.`;
 
 const readme = ({ repo }: At) => path.join(repo, "README.md");
 const hashOf = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -164,7 +170,11 @@ const FILES: [what: string, file: (at: At) => unknown, input: Record<string, unk
   ["a path by the repo's link in the space", ({ space }) => path.join(space, "repos/app/README.md"), FIX, "deny", (at) => `Name the file by its real path, which is ${readme(at)}.`],
   ["a new file by that link", ({ space }) => path.join(space, "repos/app/docs/new.md"), PUT, "deny", ({ repo }) => `Name the file by its real path, which is ${path.join(repo, "docs/new.md")}.`],
   ["a link in the repo that leads out of it", ({ repo }) => path.join(repo, "out.md"), FIX, "deny", ({ beside }) => `Name the file by its real path, which is ${path.join(beside, "README.md")}.`],
-  ["a link in the repo to a file that isn't there", ({ repo }) => path.join(repo, "nowhere.md"), PUT, "deny", NOT_READ],
+  ["a link in the repo to a file that isn't there", ({ repo }) => path.join(repo, "nowhere.md"), PUT, "deny", lostLink("nowhere.md")],
+  ["a new file by a link in the repo to a folder that isn't there", ({ repo }) => path.join(repo, "assets/a.md"), PUT, "deny", lostLink("assets")],
+  ["a new file in a new folder by that link", ({ repo }) => path.join(repo, "assets/new/a.md"), PUT, "deny", lostLink("assets")],
+  ["one of those that was approved", ({ repo }) => path.join(repo, "assets/a.md"), PUT, "deny", lostLink("assets"), "approved", "none"],
+  ["a new file by a link that leads to itself", ({ repo }) => path.join(repo, "round/a.md"), PUT, "deny", lostLink("round")],
   ["a file beside the repo and the space", ({ beside }) => path.join(beside, "README.md"), FIX, "deny", OUTSIDE_ALL],
   ["one of those that was approved", ({ beside }) => path.join(beside, "README.md"), FIX, "deny", OUTSIDE_ALL, "approved", "readme"],
   ["a file in a folder whose name starts with the repo's", ({ repo }) => `${repo}-worktrees/a.md`, PUT, "deny", OUTSIDE_ALL],
@@ -180,6 +190,8 @@ const FILES: [what: string, file: (at: At) => unknown, input: Record<string, unk
   ["one of those that was approved", ({ repo }) => path.join(repo, ".env"), PUT, "deny", KEYS, "approved", "none"],
 
   ["a folder", ({ repo }) => path.join(repo, "sub"), PUT, "deny", NOT_READ],
+  ["a Write over a named pipe, which a read would wait for", ({ repo }) => path.join(repo, "pipe"), PUT, "deny", NOT_READ],
+  ["an approved Edit of a file that is a named pipe by now", ({ repo }) => path.join(repo, "pipe"), FIX, "deny", NOT_READ, "approved", "readme"],
   ["a file below one that is no folder", ({ repo }) => path.join(repo, "README.md/a.md"), PUT, "deny", NOT_READ],
   ...(process.getuid?.() === 0 ? [] : [["a file that hive may not read", ({ repo }) => path.join(repo, "shut.md"), FIX, "deny", NOT_READ] as (typeof FILES)[number]]), // Root can read every file.
   ["an Edit of a file with CRLF at the end of some lines", ({ repo }) => path.join(repo, "mixed.md"), FIX, "deny", MIXED_ENDS],
@@ -211,7 +223,7 @@ test("the hook of a chat has each change to a file of the space's repos wait for
     }
     const file = fileOf(at);
     const input = JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "content" in rest ? "Write" : "Edit", tool_input: { file_path: file, ...rest }, tool_use_id: CALL });
-    const { status, stdout, stderr } = spawnSync("sh", ["-c", hooks.get(start)!], { encoding: "utf8", input });
+    const { status, stdout, stderr } = spawnSync("sh", ["-c", hooks.get(start)!], { encoding: "utf8", input, timeout: 60_000, killSignal: "SIGKILL" }); // One that waits for a pipe never ends.
     const said = `${what}, ${file}, with the tap ${tap}`;
     assert.deepEqual([status, stderr], [0, ""], said);
     const reason = typeof why === "function" ? why(at) : why;
@@ -221,10 +233,11 @@ test("the hook of a chat has each change to a file of the space's repos wait for
 });
 
 /** Each row is what is wrong with the result of a claude that stopped for a command. */
-const UNSAID = "claude stopped to ask for a command, but didn't say which";
+const UNSAID = "claude stopped to ask for something, but didn't say what";
 const ODD: [what: string, call: unknown, message: string][] = [
   ["no call", undefined, UNSAID],
   ["no id", { name: "Bash", input: { command: "ls" } }, UNSAID],
+  ["an Edit that has no id", { name: "Edit", input: { file_path: "/README.md", ...FIX } }, UNSAID],
   ["no command", { id: CALL, name: "Bash", input: {} }, UNSAID],
   ["an Edit of a file that is gone by then", { id: CALL, name: "Edit", input: { file_path: path.join(tmpdir(), "hive-none/README.md"), ...FIX } }, "claude stopped to ask for a change to a file, but hive can't show it: This file isn't there, so nothing in it can be replaced."],
 ];
