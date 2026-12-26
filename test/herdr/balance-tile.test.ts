@@ -747,7 +747,7 @@ const [LATER, OVER] = [2, -1].map((hours) => new Date(Date.now() + hours * 60 * 
 const UNTIL = `until ${[LATER.getHours(), LATER.getMinutes()].map((part) => String(part).padStart(2, "0")).join(":")}`;
 const forever = (level: keyof typeof LEVELS) => ({ level, most: LEVELS[level].most, ends: null });
 const BAD_FIGURES = '{"low":{"wait":61}}';
-/** Each row is the text of the dispatcher's file rent-level, or null for none, or a folder in its place, what balance.ts prints of it, and the level that the dropdown then says, with its caption. The row can go on with the text of the file of the figures that are set, and how many machines balance.ts prints that are rented at most at max, or null when that can't be told. */
+/** Each row is the text of the dispatcher's file rent-level, or null for none, or a folder in its place, what balance.ts prints of it, and the level that the dropdown then says, with its caption. The row can go on with the text of the file of the figures that are set, or a folder in its place, and how many machines balance.ts prints that are rented at most at max, or null when that can't be told. */
 const FILES: [what: string, text: string | null | "a folder", level: object | null, shown: string, caption: string, figures?: string, max?: number | null][] = [
   ["there is no file", null, forever("off"), "Off", `up to ${LEVELS.off.most} rented`],
   ...(["off", "low", "moderate", "aggressive"] as const).map((level, i): [string, string, object, string, string] => [`${level} has no end`, `${level}\n`, forever(level), CHOICES[i]!, `up to ${LEVELS[level].most} rented`]),
@@ -759,8 +759,9 @@ const FILES: [what: string, text: string | null | "a folder", level: object | nu
   ["10 are set for low and 20 for max", "low\n", { level: "low", most: 10, ends: null }, "Low", "up to 10 rented", '{"low":{"most":10},"max":{"most":20}}', 20],
   ["max holds and 10 are set for it", `max ${LATER.toISOString()}\nlow\n`, { level: "max", most: 10, ends: LATER.getTime() }, "Max", UNTIL, '{"low":{"most":9},"max":{"most":10}}', 10],
   ["20 are set for max and the file has no level that hive knows", "fast\n", null, "–", "No level set", '{"max":{"most":20}}', 20],
-  ["low has no end and the figures that are set can't be told", "low\n", { level: "low", most: null, ends: null }, "Low", "up to – rented", BAD_FIGURES, null],
-  ["off has no end and the figures that are set can't be told", "off\n", forever("off"), "Off", "up to 0 rented", BAD_FIGURES, null],
+  ["low has no end and a figure that is set isn't allowed", "low\n", { level: "low", most: null, ends: null }, "Low", "up to – rented", BAD_FIGURES, null],
+  ["low has no end and the file of the figures can't be read", "low\n", { level: "low", most: null, ends: null }, "Low", "up to – rented", "a folder", null],
+  ["off has no end and a figure that is set isn't allowed", "off\n", forever("off"), "Off", "up to 0 rented", BAD_FIGURES, null],
 ];
 for (const [what, text, level, shown, caption, figures, max = 32] of FILES) {
   test(`balance.ts prints the level with the chart, and the tile says "${caption.replace(UNTIL, "until <HH:MM>")}", when ${what}`, async (t) => {
@@ -768,7 +769,8 @@ for (const [what, text, level, shown, caption, figures, max = 32] of FILES) {
       writeFileSync(file, `${JSON.stringify({ time: new Date().toISOString(), own: 2, rented: 1, running: 3, waiting: 0 })}\n`);
       if (text === "a folder") mkdirSync(dispatcherFile("rent-level"));
       else if (text !== null) writeFileSync(dispatcherFile("rent-level"), text);
-      if (figures !== undefined) writeFileSync(dispatcherFile("rent-figures.json"), figures);
+      if (figures === "a folder") mkdirSync(dispatcherFile("rent-figures.json"));
+      else if (figures !== undefined) writeFileSync(dispatcherFile("rent-figures.json"), figures);
     });
     assert.deepEqual([said.level, said.max], [level, max]);
     assert.deepEqual(byView((view) => said[view]?.bars.length), byView((view) => VIEWS[view].bars), "the charts are there");

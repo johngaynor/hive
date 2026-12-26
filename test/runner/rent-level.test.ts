@@ -365,7 +365,8 @@ const SAYS: [what: string, around: Around, given: string | string[] | null, ends
     ['{"low":{"most":9},"max":{"most":10}}', "Max holds 10 machines, at about $1.31 an hour, so it needs a time"],
     ['{"max":{"most":1}}', "Max holds 1 machine, at about $0.13 an hour, so it needs a time"],
     [BAD_FIGURES, "Max needs a time"],
-  ] as const).map(([figures, says]): (typeof SAYS)[number] => [`refuses max without a time while the file of the figures has ${figures.trim()}`, { file: "low\n", figures }, "max", { status: 1, stdout: "", stderr: `${says}, as in hive rent level max --for 2h.\n` }, "low\n", 0]),
+    ["a folder", "Max needs a time"],
+  ] as const).map(([figures, says]): (typeof SAYS)[number] => [`refuses max without a time while the file of the figures ${figures === "a folder" ? "can't be read" : `has ${figures.trim()}`}`, { file: "low\n", figures }, "max", { status: 1, stdout: "", stderr: `${says}, as in hive rent level max --for 2h.\n` }, "low\n", 0]),
   ...([
     ["low", { burst: 4 }, LOW.replace("10 minutes", "10 minutes, or at once when 4 or more runs wait")],
     ["moderate", { burst: "never" }, MODERATE.replace(", or at once when 5 or more runs wait", "")],
