@@ -1,4 +1,5 @@
-4.2 test/agent/chat-guard.test.ts
+0.2 test/agent/chat-change.test.ts
+11.0 test/agent/chat-guard.test.ts
 0.1 test/agent/chat-prompt.test.ts
 1.1 test/agent/secrets.test.ts
 1.0 test/agent/subagents.test.ts
@@ -136,7 +137,7 @@
 0.1 test/node.test.ts
 0.1 test/notify/brief.test.ts
 45.6 test/notify/notifier-acts.test.ts
-109.0 test/notify/notifier-asks.test.ts
+145.8 test/notify/notifier-asks.test.ts
 34.5 test/notify/notifier-brief.test.ts
 93.1 test/notify/notifier-chats.test.ts
 48.6 test/notify/notifier-events.test.ts

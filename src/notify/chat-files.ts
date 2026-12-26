@@ -32,7 +32,7 @@ export interface Turn {
   ended: boolean;
 }
 
-/** A command that Claude asks for, which waits for the user's tap. */
+/** A command, or a change to a file, that Claude asks for, which waits for the user's tap. What is said of such a command here and in what uses this goes for a change too. */
 export interface Asked {
   /** What its buttons hold, so that a tap on those of an earlier one counts for none. */
   key: string;
@@ -44,6 +44,8 @@ export interface Asked {
   text: string;
   /** The messages that waited right before it was sent, by the numbers of their updates. They wait for the tap too. Any other was typed in the tap's place. */
   waited: number[];
+  /** Of a change, what tells its file from another version of it, as Tap has it. */
+  seen?: string | undefined;
 }
 
 /** The user's tap on one of the buttons with `key`. */
@@ -198,9 +200,9 @@ function jsonIn(file: string): Record<string, unknown> | null | typeof UNREAD {
 export function askedIn(id: string): Asked | null | typeof UNREAD {
   const kept = jsonIn(fileOf(id, ASKED));
   if (kept === null || kept === UNREAD) return kept;
-  const { key, call, message, text, waited } = kept;
+  const { key, call, message, text, waited, seen } = kept;
   if (typeof key !== "string" || typeof call !== "string" || typeof text !== "string" || !Array.isArray(waited)) return UNREAD;
-  return { key, call, message: typeof message === "number" ? message : null, text, waited: waited as number[] };
+  return { key, call, message: typeof message === "number" ? message : null, text, waited: waited as number[], ...(typeof seen === "string" && { seen }) };
 }
 
 export function saveAsked(id: string, asked: Asked): void {

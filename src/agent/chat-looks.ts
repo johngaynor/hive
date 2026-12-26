@@ -3,6 +3,10 @@
 // as a whole, in the forms that are here, and in a folder whose git folder is the
 // one that it should be, since git and gh obey the settings there. Whatever isn't
 // surely one of these waits for the user's tap, as chat-guard.ts has it.
+//
+// A file in a main folder that the user let the chat change can run with one of
+// these, such as a hook of git's, or hive's own code where its checkout is a repo
+// of the space. That isn't looked at here, and the chats' doc says so.
 
 import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";

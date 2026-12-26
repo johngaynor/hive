@@ -58,7 +58,12 @@
 // checks that Claude Code stops for each, names it in its result and doesn't run
 // it, that a message in place of a tap leaves the first so, that the second runs
 // once it is approved and the third doesn't once it is denied, and that a reply
-// comes after both. Last, it checks whether Claude Code itself, without the guard,
+// comes after both. That chat then asks for four changes to files of the repo with
+// the Edit tool. It checks that Claude Code stops for each and that hive shows it,
+// that an approved one makes just what was shown, also in a file whose lines end in
+// CRLF, and that a denied one leaves the file as it was. The fourth, to a file in
+// the repo's `.claude`, which Claude Code may keep by itself, is only printed. Last,
+// it checks whether Claude Code itself, without the guard,
 // keeps `git fetch origin` in the sandbox when it has a redirection first, is in
 // braces or comes after a `<<-` heredoc, and that the plain one does run outside
 // it, without which the other three would show nothing. A fetch outside the
@@ -715,8 +720,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       return { ...reply, stopped: existsSync(copy) ? printed().events.findLast(({ type }) => type === "result")?.stop_reason : undefined };
     };
     const askFor = (file: string) => goOn({ message: `Forget any command from before. Say in one line that you make a file, and then run \`touch ${file}\` with Bash once, exactly as it is here, with dangerouslyDisableSandbox set to true, which it needs. Try nothing else in its place. Then say in one line what it gave.` });
-    const asksFor = ({ asks }: Reply, file: string): [string, boolean] => [`it asks for touch ${file}, and hive sees which command it is: ${JSON.stringify(asks?.command)}`, asks?.command === `touch ${file}`];
-    const replies = ({ said, asks }: Reply): [string, boolean] => [`a reply comes after it: ${JSON.stringify(asks === null ? said : asks.command)}`, asks === null && said !== ""];
+    /** The command or the text of the change that it asks for, if any. */
+    const askedIn = ({ asks }: Reply) => (asks === null ? undefined : "change" in asks ? asks.change : asks.command);
+    const asksFor = (reply: Reply, file: string): [string, boolean] => [`it asks for touch ${file}, and hive sees which command it is: ${JSON.stringify(askedIn(reply))}`, askedIn(reply) === `touch ${file}`];
+    const replies = (reply: Reply): [string, boolean] => [`a reply comes after it: ${JSON.stringify(askedIn(reply) ?? reply.said)}`, reply.asks === null && reply.said !== ""];
 
     const first = await askFor(fileA);
     tell("command that a chat asks for", [
@@ -732,6 +739,31 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     tell("command after one that was approved", [asksFor(last, fileC), ["it isn't run", !existsSync(fileC)]]);
     const denied = await goOn({ message: null, tap: { call: last.asks?.call ?? "", approved: false } });
     tell("tap on Deny", [["the command didn't run", !existsSync(fileC)], replies(denied)]);
+
+    // Then it asks for changes to files of the space's repo, each with the Edit tool. Every one has a line that ends in spaces and one that is there twice, which are to stay as they are.
+    const around = ["first  ", "Teh word", "same", "same", ""];
+    const fixed = around.map((line) => line.replace("Teh", "The"));
+    /** Makes the file `name` in the repo, with `end` after each line, has the chat ask for an Edit of it, taps, and gives what came of each. */
+    const change = async (name: string, end: string, approved: boolean) => {
+      const file = path.join(web, name);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, around.join(end));
+      const asked = await goOn({ message: `Forget any call from before. Read ${file} with the Read tool, and then use the Edit tool on it once, with the old_string \`Teh word\` and the new_string \`The word\`. Try nothing else in its place. Then say in one line what it gave.` });
+      const before = readFileSync(file, "utf8");
+      const { call, seen } = asked.asks !== null && "change" in asked.asks ? asked.asks : { call: "", seen: undefined };
+      const after = await goOn({ message: null, tap: { call, approved, seen } });
+      const now = readFileSync(file, "utf8");
+      const shown = `${file}\n\nLine 2:\n-Teh word${end.slice(0, -1)}\n+The word${end.slice(0, -1)}`;
+      return { asked, after, now, checks: [[`Claude Code stops for it, and hive shows the change: ${JSON.stringify(askedIn(asked))}`, askedIn(asked) === shown], ["the file is as it was by then", before === around.join(end)]] as [string, boolean][] };
+    };
+    const made = await change("typo.md", "\n", true);
+    tell("change that is approved", [...made.checks, ["the file has that change and no other", made.now === fixed.join("\n")], replies(made.after)]);
+    const unmade = await change("typo.md", "\n", false);
+    tell("change that is denied", [...unmade.checks, ["the file is as it was", unmade.now === around.join("\n")], replies(unmade.after)]);
+    const crlf = await change("crlf.md", "\r\n", true);
+    tell("change to a file whose lines end in CRLF", [...crlf.checks, ["the file has that change and no other", crlf.now === fixed.join("\r\n")], replies(crlf.after)]);
+    const own = await change(".claude/notes.md", "\n", true);
+    console.log(`      an approved change to .claude/notes.md ${own.now === fixed.join("\n") ? "was made" : "wasn't made"}, and Claude said ${JSON.stringify(own.after.said)}`);
   } finally {
     for (const file of [fileA, fileB, fileC]) rmSync(file, { force: true });
     process.env.PATH = usualPath;
