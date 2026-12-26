@@ -15,7 +15,7 @@ export function shownAs(card, sent) {
   if (!isSent(card, sent)) return card;
   const resumed = !card.asks && sent.get(card.resume.key) === null;
   const text = resumed ? "hive resume is on its way" : "your answer is on its way";
-  return { ...card, status: "Working", text, asks: null, resume: null, answer: null, stop: null };
+  return { ...card, status: "Working", text, asks: null, resume: null, answer: null, stop: null, follow: null };
 }
 
 /**
@@ -34,6 +34,19 @@ export function stopOf({ stop, pid, since }, presses) {
   const counts = press !== undefined && (pid === press.pid || pid === null) && !(press.ended < since);
   if (!counts) return { can: Boolean(stop), why: null };
   return { can: Boolean(press.why), why: press.why ?? null };
+}
+
+/**
+ * Whether the card can be followed now, and why its tab couldn't be opened, or
+ * null. `follows` is a map of the last press of Follow on each card, by the card's
+ * folder: empty while its tab is being opened, and then when that `ended`, and
+ * `why` if it failed. As with Stop, that counts until the card's next step begins.
+ */
+export function followOf({ follow, folder, since }, follows) {
+  const press = follow ? follows.get(folder) : undefined; // Just after an update of the panel, a card can still have no `follow`.
+  if (press === undefined) return { can: Boolean(follow), why: null };
+  if (press.ended === undefined) return { can: false, why: null };
+  return { can: true, why: press.ended < since ? null : press.why };
 }
 
 /** Whether `card` can be resumed, which is when hive resume goes on with it and nothing is on its way. */

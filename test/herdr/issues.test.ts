@@ -892,10 +892,10 @@ for (const tab of ["Issues", "Dependencies"]) {
 
 const LAYOUT = JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", "herdr/layouts/hive-v3.json"), "utf8"));
 /** A card as cards.ts gives it, for the list of Agents. */
-const AGENT = (name: string, status: string, more: object = {}) => ({ ...CARD(name, status, 1), name, text: "build", pid: null, model: "", asks: null, link: null, resume: null, answer: null, stop: null, subagents: 0, ...more });
+const AGENT = (name: string, status: string, more: object = {}) => ({ ...CARD(name, status, 1), name, text: "build", pid: null, model: "", asks: null, link: null, resume: null, answer: null, stop: null, follow: null, subagents: 0, ...more });
 const FOLDER = "/code/api-worktrees/LAB-7";
 /** A card that a hive runs, in FOLDER. */
-const RUNS = (more: object = {}) => AGENT("LAB-7", "Working", { pid: 7, stop: { key: "s7", command: ["node", "cli.ts", "stop"] }, ...more });
+const RUNS = (more: object = {}) => AGENT("LAB-7", "Working", { pid: 7, stop: { key: "s7", command: ["node", "cli.ts", "stop"] }, follow: ["node", "cli.ts", "follow"], ...more });
 
 /** The section in the layout hive-v3, with `seen` as what was last read of the repo, and `kept` besides that. */
 async function panelIn(seen: object, kept: object = {}, width?: number) {
@@ -942,7 +942,7 @@ for (const [width, steps] of [[400, true], [399, false]] as const) {
     assert.equal("scrollsY" in list, true);
     assert.deepEqual(list.kids.map(({ elementId }: { elementId: string }) => elementId), cards.map(({ folder }) => `card-${folder}`));
     const texts = read(list.kids[1]).texts.map(({ text }) => text);
-    assert.deepEqual([texts.slice(0, 6), texts.length, texts.at(-1)], [["LAB-7", "api", "About LAB-7", "Fable · build", "Working", "Stop"], 8, "$12.35"], "the one between them is its time");
+    assert.deepEqual([texts.slice(0, 7), texts.length, texts.at(-1)], [["LAB-7", "api", "About LAB-7", "Fable · build", "Working", "Stop", "Follow"], 9, "$12.35"], "the one between them is its time");
     assert.equal(ids.has(`steps-${FOLDER}`), steps);
 
     const resumed = read(list.kids[0]).texts.map(({ text }) => text);

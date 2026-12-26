@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fakeHerdr, newWorld, world } from "../fake-herdr.ts";
+import { setImmediate } from "node:timers/promises";
+import { context, fakeHerdr, newWorld, onlyCards, world } from "../fake-herdr.ts";
 
 const HERE = "/code/api-worktrees/export";
 /** The worktree of a card of the same name in another repo of the space. */
@@ -45,7 +46,117 @@ test("a new answer closes the card's own idle tabs, and not those that are, or m
 test("a look gives an answer its own tab, and closes that one once the card has gone on, and not one that may be of a card of the same name", async () => {
   const { closeIdle, tellAnswerTabs, answerTabs, probed } = await tabsIn({ unknown: "/home", others: TWIN, own: HERE });
   tellAnswerTabs({ pending: [{ space: "s1", name: "hive: export", folder: HERE, key: "q1", before: [], at: Date.now() }], tabs: {} });
-  await probed(closeIdle("s1", CARDS));
+  await probed(closeIdle("s1", CARDS, ["/code/api"]));
   assert.deepEqual(answerTabs(), { pending: [], tabs: { own: { folder: HERE, key: "q1" } } });
   assert.deepEqual(closed(), ["own"]);
 });
+
+/** A tab that is there: a follow tab of the space s1 where the process 100 runs in the card's folder, but for what is said. With null for `pid`, Herdr doesn't know the process. */
+interface There {
+  name?: string;
+  space?: "s1" | "s2" | "far";
+  folder?: string;
+  pid?: number | null;
+}
+/** Has these tabs there, by their ids, in the Herdr spaces s1 and s2, of which `active` is the one that you are in, and one on another computer. */
+function thereAre(tabs: Record<string, There>, active = "s1"): void {
+  const all = Object.entries(tabs).map(([id, { name = "hive follow: export", space = "s1", folder = HERE, pid = 100 }]) => ({ id, name, space, folder, pid }));
+  world.spaces = ["s1", "s2", "far"].map((id) => ({ id, name: id, active: id === active, ...(id === "far" ? { machine: "mini" } : {}), tabs: all.filter(({ space }) => space === id).map(({ id, name }) => ({ id, name, active: false })) }));
+  world.panes = all.map(({ id, folder }) => ({ tab: id, terminal: id, cwd: folder }));
+  world.terminals = all.map(({ id, pid }) => ({ address: id, ...(pid === null ? {} : { foreground: { pid } }) }));
+}
+
+const opens = ["tab.new", { name: "hive follow: export", space: "s1", folder: HERE, argv: ["hive", "follow"], focus: true }];
+const goesTo = (id: string) => ["tab.select", { id }];
+const closes = (id: string) => ["tab.close", { id, confirmed: true }];
+const goesToSpace = (id: string) => ["space.select", { id }];
+
+/** What idle.ts says, of the processes that are idle shells and the folders that are gone, or null when it fails. */
+type Said = { idle?: number[]; gone?: string[] } | null;
+/** Has Follow clicked on the card in HERE, read in s1 with `cards`, where there are the tabs that `there` gives. `meanwhile` is done before idle.ts, when it is asked, says what it `said`. */
+async function follow(there: () => void, said?: Said, cards = CARDS, meanwhile = () => {}): Promise<unknown[]> {
+  newWorld({ kept: { "hive-seen": { repo: null, space: "s1", cards } } });
+  fakeHerdr();
+  there();
+  const { openFollow }: any = await import("../../herdr/mods/hive/tabs.js");
+  const doing = openFollow({ ...card(HERE), follow: ["hive", "follow"] }, "s1");
+  assert.equal(world.reads.length, said === undefined ? 0 : 1, "idle.ts is asked only where there is a tab to ask about");
+  if (said !== undefined) {
+    meanwhile();
+    world.reads.shift()(said === null ? { code: 1, stdout: "", stderr: "Couldn't tell: ps failed" } : { code: 0, stdout: JSON.stringify({ idle: [], gone: [], ...said }), stderr: "" });
+  }
+  await doing;
+  return world.runs;
+}
+
+/** Each row is the tabs that are there, what idle.ts says when it is asked, what Herdr is asked for, and the cards that the panel has when not both of the same name. */
+const FOLLOWS: [what: string, tabs: Record<string, There>, said: Said | undefined, runs: unknown[], cards?: typeof CARDS][] = [
+  ["with no tab there", {}, undefined, [opens]],
+  ["with one where something runs", { t1: {} }, {}, [goesTo("t1")]],
+  ["with one where something runs in another Herdr space", { t1: { space: "s2" } }, {}, [goesToSpace("s2"), goesTo("t1")]],
+  ["with one where a shell is idle", { t1: {} }, { idle: [100] }, [closes("t1"), opens]],
+  ["with one where a shell is idle in another Herdr space", { t1: { space: "s2" } }, { idle: [100] }, [closes("t1"), opens]],
+  ["with one whose process Herdr doesn't know", { t1: { pid: null } }, {}, [closes("t1"), opens]],
+  ["with one that idle.ts can't tell of", { t1: {} }, null, [goesTo("t1")]],
+  ["with one that is idle and one where something runs", { t1: {}, t2: { pid: 101 } }, { idle: [100] }, [goesTo("t2")]],
+  ["with two that are idle", { t1: {}, t2: { pid: 101 } }, { idle: [100, 101] }, [closes("t1"), closes("t2"), opens]],
+  ["with one in the main folder of its repo, where hive follow goes itself", { t1: { folder: "/code/api" } }, {}, [goesTo("t1")]],
+  ["with that of the card of the same name in another repo", { t1: { folder: TWIN } }, {}, [opens]],
+  ["with that one in the main folder of its repo", { t1: { folder: "/code/web" } }, {}, [opens]],
+  ["with that one in the main folder of its repo, whose cards the panel doesn't show", { t1: { folder: "/code/web" } }, {}, [opens], [card(HERE)]],
+  ["with one that a cd took out of its folder", { t1: { folder: "/home" } }, { idle: [100], gone: ["/home-worktrees/export"] }, [closes("t1"), opens], [card(HERE)]],
+  ["with only an answer's tab and that of another card", { t1: { name: "hive: export" }, t2: { name: "hive follow: sort" } }, undefined, [opens]],
+  ["with one in a space of another computer", { t1: { space: "far" } }, undefined, [opens]],
+];
+for (const [what, tabs, said, runs, cards] of FOLLOWS) {
+  const [does] = runs.at(-1) as [string];
+  test(`${what}, Follow ${does === "tab.select" ? "goes to the tab where something runs" : `${runs.length > 1 ? "closes what is idle and " : ""}opens one`}`, async () => {
+    assert.deepEqual(await follow(() => thereAre(tabs), said, cards), runs);
+  });
+}
+
+/** Each row is what becomes of an idle follow tab while idle.ts looks at it, and what Herdr is asked for. */
+const MEANWHILE: [what: string, tabs: Record<string, There>, runs: unknown[]][] = [
+  ["in which something is started", { t1: { pid: 101 } }, [goesTo("t1")]],
+  ["that is closed", {}, [opens]],
+];
+for (const [what, tabs, runs] of MEANWHILE) {
+  test(`with an idle tab ${what} while it is looked at, Follow ${runs[0] === opens ? "opens one" : "goes to it"}`, async () => {
+    assert.deepEqual(await follow(() => thereAre({ t1: {} }), { idle: [100] }, CARDS, () => thereAre(tabs)), runs);
+  });
+}
+
+test("when you are in another Herdr space than the one that the card was read in, Follow goes back to that one and opens the tab there", async () => {
+  assert.deepEqual(await follow(() => thereAre({}, "s2")), [goesToSpace("s1"), opens]);
+});
+
+/** Each row is where the panel is, and what cards.ts then gives of its repos. */
+const SHOWN: [what: string, repos: object][] = [
+  ["in one repo", { repo: "/code/api" }],
+  ["in a space with several repos", { repo: null, repos: [{ name: "web", folder: "/code/web" }, { name: "api", folder: "/code/api" }] }],
+];
+for (const [what, repos] of SHOWN) {
+  test(`${what}, the panel's look at an idle follow tab that Herdr has in the main folder of a repo asks whether the card's own folder is gone, and closes the tab once it is`, async () => {
+    newWorld();
+    fakeHerdr();
+    thereAre({ t1: { folder: "/code/api" } });
+    const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+    const hive: any = new Hive();
+    const look = async (looks: (cx: any) => void, gone: string[]) => {
+      const cx = context();
+      world.asked = []; // onlyCards goes by what is asked from here on.
+      looks(cx);
+      onlyCards();
+      world.reads.shift()({ code: 0, stdout: JSON.stringify({ cards: [], watch: null, ...repos }), stderr: "" });
+      await Promise.all(cx.spawned);
+      const [, [script, given]] = world.asked.at(-1);
+      assert.ok(script.endsWith("/idle.ts"), script);
+      assert.ok(JSON.parse(given).folders.includes(HERE), given);
+      world.reads.shift()({ code: 0, stdout: JSON.stringify({ idle: [100], gone }), stderr: "" });
+      await setImmediate();
+      return world.runs.filter(([what]: [string]) => what.startsWith("tab.")); // The look also has Herdr hide the bottom bar.
+    };
+    assert.deepEqual(await look((cx) => hive.init({}, cx), []), []);
+    assert.deepEqual(await look((cx) => hive.look(cx), [HERE]), [closes("t1")]);
+  });
+}
