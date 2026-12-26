@@ -38,17 +38,21 @@ export function entryOf(name: string, server: McpServer): McpEntry {
 
 /** The hash that an approval of `entry` goes by: the SHA-256 of the entry's one text. */
 export function hashOf(entry: McpEntry): string {
-  return createHash("sha256").update(textOf(entry)).digest("hex");
+  return sha256(textOf(entry));
 }
 
-/** Whether the user has approved the entry with that hash. Throws a HiveError when that can't be read. */
+/** Whether the user has approved the entry with that hash. It looks only at whether the file of the approval is there, while `allowed` also checks what is in it. Throws a HiveError when that can't be read. */
 export function isAllowed(hash: string): boolean {
-  const file = fileOf(hash);
-  try {
-    return read(file) !== null;
-  } catch (error) {
-    throw new HiveError(`hive can't tell whether an MCP server is approved, since it can't read ${file}: ${saidBy(error)}`);
-  }
+  return approvalOf(hash) !== null;
+}
+
+/** The entry with that hash that the user has approved, or null when there is none, as for a text that is no hash. Throws a HiveError when that can't be read, or isn't what the hash is of, as after a change by hand. */
+export function allowed(hash: string): McpEntry | null {
+  if (!/^[0-9a-f]{64}$/.test(hash)) return null; // So that no other text leads to a file.
+  const text = approvalOf(hash);
+  if (text === null) return null;
+  if (sha256(text) !== hash) throw new HiveError(`${fileOf(hash)} isn't what was approved, since its text doesn't have the hash that it is named by. Approve the server again with hive mcp allow <factory> <server>.`);
+  return JSON.parse(text) as McpEntry;
 }
 
 /** Records that the user has approved `entry`. Throws a HiveError when that can't be written. */
@@ -77,6 +81,18 @@ export function forget(hash: string): boolean {
 function fileOf(hash: string): string {
   return path.join(homedir(), ".hive", ALLOWED, `${hash}.json`);
 }
+
+/** The text of the approval of the entry with that hash, or null when there is none. Throws a HiveError when that can't be read. */
+function approvalOf(hash: string): string | null {
+  const file = fileOf(hash);
+  try {
+    return read(file);
+  } catch (error) {
+    throw new HiveError(`hive can't tell whether an MCP server is approved, since it can't read ${file}: ${saidBy(error)}`);
+  }
+}
+
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
 /** The one text of `value`, which is what JSON can hold: its JSON with no white space and the keys of each mapping sorted, so that the order in which a factory writes them makes no other entry. */
 function textOf(value: unknown): string {

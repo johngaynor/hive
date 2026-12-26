@@ -46,7 +46,7 @@ const pushForm = (branch: string | undefined) => (branch === undefined ? "no pus
 const GH_READS_FORM = "`pr view`, `pr list`, `pr checks`, `pr diff`, `run view`, `run list`, `issue view` or `issue list`";
 const ghForm = (noPulls: boolean) => (noPulls ? `\`gh\` with ${GH_READS_FORM}` : `\`gh\` with \`pr create\`, \`pr edit\`, ${GH_READS_FORM}, with its body only as text or on stdin, as in \`--body-file - <<'EOF'\``);
 const ON_ITS_OWN = "on its own, by its plain name, with no variable set before it, no redirection and nothing else in the command";
-const FOR_HUMANS = "No agent may run hive mcp or hive secret, since only the human approves an MCP server and keeps a secret. Ask them to run it.";
+const FOR_HUMANS = "No agent may run hive mcp or hive secret, since only the human approves an MCP server and keeps a secret, and only Claude Code itself runs hive mcp serve and hive mcp headers. Ask the human to run any of the others.";
 
 /** A gh flag: its long name, its short one or "", and whether it takes a value. */
 type Flag = [long: string, short: string, value: boolean];

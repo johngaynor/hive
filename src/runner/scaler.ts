@@ -229,8 +229,8 @@ const textOf = (error: unknown) => (error instanceof Error ? error.message : Str
 /** The line on a try to rent that has just failed, for the machine of that name, or for none that had one yet. */
 const refusedLine = (name: string | null, error: unknown): Refused => ({ time: new Date().toISOString(), did: "refused", machines: name === null ? [] : [name], why: textOf(error) });
 
-/** Why a machine couldn't be launched, without what differs from one launch to the next: its name, and the message that AWS encodes anew each time. */
-const reasonOf = (why: string) => why.replace(/\brent-[1-9][0-9]*\b/g, "").replace(/(Encoded authorization failure message: )\S+/g, "$1");
+/** Why a machine couldn't be launched, without what differs from one launch to the next: its name, and the message that AWS encodes anew each time. The dispatcher goes by it too for what it notes for Herdr. */
+export const reasonOf = (why: string) => why.replace(/\brent-[1-9][0-9]*\b/g, "").replace(/(Encoded authorization failure message: )\S+/g, "$1");
 
 interface Scaler {
   /** Notes which workers are connected, and looks whether to rent or give back when it is time to and the last look is done. It doesn't wait for that. */
