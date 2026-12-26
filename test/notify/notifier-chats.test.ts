@@ -831,14 +831,15 @@ const settingsFor = (space: string[], mains: string[]) => ({
     enabled: true,
     failIfUnavailable: true,
     autoAllowBashIfSandboxed: false,
-    allowUnsandboxedCommands: false,
+    allowUnsandboxedCommands: true,
     excludedCommands: [],
     filesystem: { denyRead: [...hidden({}), ...mains.flatMap((folder) => KEY_FILES.map((file) => `${folder}/**/${file}`))], allowRead: space, denyWrite: [...space, ...mains] },
   },
+  hooks: { PreToolUse: [{ matcher: "Bash|Monitor", hooks: [{ type: "command", command: `'${process.execPath}' '${path.join(import.meta.dirname, "../../src/agent/chat-guard.ts")}'`, onFailure: "block" }] }] },
 });
 
 const ON_A_PHONE =
-  "This chat is in Telegram, and the user reads it on a phone, so keep your replies short. Here you can only read files and run commands that only read: you can change nothing, reach no host and run no hive. For anything else, say what to run at the computer.";
+  "This chat is in Telegram, and the user reads it on a phone, so keep your replies short. You can read files and run commands that only read. You have no tool that changes a file, so propose a card for a change to a repo. A command that needs more, such as `hive run`, `hive answer` or a call to Linear, has to leave the sandbox: run it with Bash and `dangerouslyDisableSandbox` set to true. The user then gets the whole command with the buttons Approve and Deny, and it runs only once they have tapped Approve. Right before each such command, say in a line or two what it does and why, such as which card it starts and what that asks for. That tap is the yes that the rules above ask for, so don't ask for a typed one too. Run one such command at a time, and write it plainly. When the user taps Deny, don't run it in another form, and ask what they want instead. For Linear, call https://api.linear.app/graphql with curl in such a command, which reads the key itself and gives it to curl on stdin, since any program can read a command's arguments, as in `printf 'Authorization: %s\\n' \"$(security find-generic-password -s hive-linear -w)\" | curl -sS -H @- -H 'Content-Type: application/json' --data '{\"query\":\"{ viewer { name } }\"}' https://api.linear.app/graphql`. Never print the key. A command that has to do with the bot's token or its pairing, or that runs `hive notifier`, is refused, and the user isn't asked.";
 
 /** Each row is the account that agents run on, or null in API mode, how the space gets its repos, which gives their main folders and what a chat in Herdr is told of them, and the tokens of the user's own that claude still has. */
 const SESSIONS: [what: string, account: string | null, repos: (t: TestContext) => { mains: string[]; about: Parameters<typeof aboutSpace>[0] }, tokens: string[]][] = [

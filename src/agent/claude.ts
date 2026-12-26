@@ -106,7 +106,7 @@ export class SessionError extends HiveError {
 }
 
 /** What hive reads of the lines that Claude Code prints, each an event in JSON. */
-interface Event {
+export interface Event {
   type: string;
   message?: { content?: string | Block[] };
   /** Of an `assistant` event, why the API refused it, such as `rate_limit` or `billing_error`. */
@@ -135,7 +135,8 @@ interface Event {
 interface Block {
   type: string;
   text?: string;
-  /** A tool it uses, and with what. */
+  /** A tool it uses, and with what, and the id of that call. */
+  id?: string;
   name?: string;
   input?: Record<string, unknown>;
   /** What a tool gave back. */
@@ -153,6 +154,10 @@ export interface Result extends Event {
   structured_output?: unknown;
   /** The HTTP status of the API error that ended it, if one did. */
   api_error_status?: number | null;
+  /** Why it stopped, which is `tool_deferred` when a hook answered `defer` to a call of a tool. */
+  stop_reason?: string | null;
+  /** The call that it stopped for then. */
+  deferred_tool_use?: { id?: unknown; input?: { command?: unknown } } | null;
 }
 
 /** Runs a session until it ends. `billing` is the key or the account that it is billed to, and `values` what valuesOf gives for its MCP servers. Both are read as it starts. In all that it gives back, throws or tells `spec` of what Claude Code prints, that key and those values are taken out, but for the session's id and a word of the answer that hive gave to choose from. A session that is carried on can also say a value that isn't in `values` any more, such as one that a secret had before, and that stays in. */
@@ -486,12 +491,14 @@ function short(text: string): string {
   return line.length <= 100 ? line : `${line.slice(0, 99)}…`;
 }
 
+/** This process's PATH with the folder of this hive's own `hive` first, so that a session runs this one. */
+export const withOwnHive = (): string => `${path.join(import.meta.dirname, "../../bin")}${path.delimiter}${process.env.PATH}`;
+
 /** `own`, which gitEnv gives, with this hive as its `hive`. Of Anthropic's it has only `key`, or none when that is null, so that a key which the shell happens to set doesn't pay. With a `folder`, Claude Code goes by the sign-in there, and the user's own CLAUDE_CONFIG_DIR, if any, is handed on beside it, so that a `hive test` of the agent hides what is there. With none, it goes by the user's own, and never by an account's folder that a chat handed down to this hive, since the choice may have changed since the chat started. Claude Code's retry watchdog is always on. Claude Code hands this on to each command, also outside the sandbox, but with a `key` it keeps that, other credentials and CLAUDE_CONFIG_DIR from them. */
 function sessionEnv({ key, folder }: Payer, own: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const bin = path.join(import.meta.dirname, "../../bin");
   const env: NodeJS.ProcessEnv = {
     ...own,
-    PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+    PATH: withOwnHive(),
     BASH_MAX_TIMEOUT_MS: String(2 ** 31 - 1), // The longest it can wait, which is over three weeks. The hook of unlimited gives it to the tests.
     HIVE_FOR_AGENT: "yes", // So that hive test keeps a run that failed short enough for Claude Code to show it whole.
     // No one is at the keyboard, so at a usage limit, a rate limit or an overload the session waits until it resets and goes on, whatever the shell says. A limit then costs time, not the step.
