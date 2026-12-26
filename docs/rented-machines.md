@@ -681,7 +681,7 @@ It then says until when that is and what holds then, as in `This holds until 22 
 hive rent shards 8 --over 10m
 ```
 
-A run of all the tests then goes as 8 shards when it took longer than 10 minutes before, and one that took 10 minutes or less goes as it does while this is off. The command says so, as in `A run of all the tests goes as 8 shards when it took longer than 10 minutes before`. The time is a whole number of minutes from `1m` to `60m`. Any other is refused with `hive rent shards --over takes a whole number of minutes from 1 to 60 with m, as in 10m.`, and what you had set stays.
+A run of all the tests then goes as 8 shards when it took longer than 10 minutes before, and one that took 10 minutes or less goes as it does while this is off. The command says so, as in `A run of all the tests goes as 8 shards when it took longer than 10 minutes before`. The time is a whole number of minutes from `1m` to `60m`. Any other time is refused with `hive rent shards --over takes a whole number of minutes from 1 to 60 with m, as in 10m.`, and what you had set stays.
 
 - **It holds for the number that you set it with.** A number that you set without `--over` is for runs that took longer than 5 minutes, whatever time was set before. `off` takes no `--over`.
 - **It goes together with `--for`,** in either order, as in `hive rent shards 16 --over 2m --for 2h`. What held before then holds again with its own time. The command says that time when it is another one, as in `and then it is 8 again, for runs that took longer than 10 minutes.`
@@ -720,7 +720,7 @@ When the dispatcher can't say how it stands, a long run of all the tests goes as
 
 **[A spike](#rent-a-spike) is something else:** it rents up to the most of `max` once, whatever runs wait, and changes nothing of how a run is split. This rents only for such a run, each time that there is one, and no more machines than it has shards that wait. The machines of a spike take these shards as any other run, and none is rented for a shard that one of them is free for.
 
-The number is kept in `~/.hive/dispatcher/rent-shards`, where one that was set for a while has a line of its own above the last one, with the moment at which it ends, such as `16 until 2026-12-22T16:02:00.000Z`. A time that was set with `--over` is right after its number, as in `8 over 10m` or `16 over 2m until 2026-12-22T16:02:00.000Z`. A line with none is for runs that took longer than 5 minutes. `hive test` reads the file each time that it could split a run of all the tests:
+The number is kept in `~/.hive/dispatcher/rent-shards`, where one that was set for a while has a line of its own above the last one, with the moment at which it ends, such as `16 until 2026-12-22T16:02:00.000Z`. A time other than 5 minutes that was set with `--over` is right after its number, as in `8 over 10m` or `16 over 2m until 2026-12-22T16:02:00.000Z`. A line with none is for runs that took longer than 5 minutes, also after `--over 5m`. `hive test` reads the file each time that it could split a run of all the tests:
 
 - **When that file can't be read, or isn't as `hive rent shards` saves it,** `hive rent shards` alone says why and ends with 1. `hive test` says `The tests go as if hive rent shards were off, since hive can't tell what it is set to:` with why, and goes on. Set a number or `off` to put a new file in its place.
 - **When the number can't be saved,** such as with a folder in place of the file, the command says why and ends with 1.

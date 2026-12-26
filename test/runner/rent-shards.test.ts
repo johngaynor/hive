@@ -107,7 +107,7 @@ const SAYS: [what: string, file: string | null, level: string | null, dispatcher
   ["alone says no time once that of a number for a while is over", `16 until ${OVER_BY_NOW}\n8\n`, "low\n", true, [], 0, on(8), `16 until ${OVER_BY_NOW}\n8\n`],
   ["4 takes the place of a number for a while and of the one before it", `16 until ${AT_1602}\n8\n`, "low\n", true, ["4"], 0, on(4), "4\n"],
   ["off takes the place of a number for a while and of the one before it", `16 until ${AT_1602}\n8\n`, "low\n", true, ["off"], 0, OFF, "off\n"],
-  ...[`16 until ${AT_1602}\n`, "16\n8\n", "16 until soon\n8\n", "16 until 2099-12-22\n8\n", `16 ${AT_1602}\n8\n`, `16 until ${AT_1602} more\n8\n`, `33 until ${AT_1602}\n8\n`, `off until ${AT_1602}\n8\n`, "8 over\n", "8 over 0m\n", "8 over 61m\n", "8 over 10\n", "8 10m\n", "8 over 10m more\n", "off over 10m\n", `16 over until ${AT_1602}\n8\n`, `16 until ${AT_1602} over 10m\n8\n`, `until ${AT_1602}\n8\n`].map((file): (typeof SAYS)[number] => [`alone says so when the file has ${JSON.stringify(file)}`, file, "low\n", true, [], 1, UNKNOWN, file]),
+  ...[`16 until ${AT_1602}\n`, "16\n8\n", "16 until soon\n8\n", "16 until 2099-12-22\n8\n", `16 ${AT_1602}\n8\n`, `16 until ${AT_1602} more\n8\n`, `33 until ${AT_1602}\n8\n`, `off until ${AT_1602}\n8\n`, "8 over\n", "8 over 0m\n", "8 over 61m\n", "8 over 10\n", "8 10m\n", "8 under 10m\n", "33 over 10m\n", "8 over 10m more\n", "off over 10m\n", `16 before ${AT_1602}\n8\n`, `16 over until ${AT_1602}\n8\n`, `16 until ${AT_1602} over 10m\n8\n`, `until ${AT_1602}\n8\n`].map((file): (typeof SAYS)[number] => [`alone says so when the file has ${JSON.stringify(file)}`, file, "low\n", true, [], 1, UNKNOWN, file]),
   ...["0m", "-1h", "1.5h", "30", "2d", "h", "02h", `${"9".repeat(20)}h`].map((time): (typeof SAYS)[number] => [`refuses the time ${time}`, "4\n", "low\n", true, ["16", "--for", time], 1, `hive rent shards can't be set for ${time}. Give a whole number from 1 up with m or h, as in 30m or 2h.\n`, "4\n"]),
   ["refuses a number that isn't allowed before its time", "4\n", "low\n", true, ["33", "--for", "0m"], 1, REFUSED, "4\n"],
   ["sets no number for a while when the file can't be read, since what holds after it isn't known", "a folder", "low\n", true, ["16", "--for", "2h"], 1, UNREAD, "a folder"],
@@ -189,5 +189,5 @@ for (const [what, sets, holds] of IN_TURN) {
 }
 
 test("the usage has each form of hive rent shards, with what it does", async () => {
-  for (const form of [/\n  hive rent shards <n> {2,}\S/, /\n  hive rent shards <n> --for <time>\n +\S.* what held before holds again\n/, /\n  hive rent shards <n> --over <time>\n +\S.*from 1m to 60m.*\n +\S.* --for, in either order\n/, /\n  hive rent shards off +\S/, /\n  hive rent shards {2,}\S.* until when/]) assert.match(USAGE, form);
+  for (const form of [/\n  hive rent shards <n> {2,}\S/, /\n  hive rent shards <n> --for <time>\n +\S.* what held before holds again\n/, /\n  hive rent shards <n> --over <time>\n +\S.*from 1m to 60m.*\n +\S.* --for, in either order\n/, /\n  hive rent shards off {8}\S/, /\n  hive rent shards {12}\S.* until when/]) assert.match(USAGE, form);
 });
