@@ -33,10 +33,24 @@ export interface Notifier {
   switchThreadsOn?(token: string): Promise<void>;
   /** Shows for a few seconds, in the thread `thread` of `chat`, that the bot is typing. Throws as send does. */
   showTyping?(token: string, chat: string, thread: number): Promise<void>;
+  /** How it shows Markdown. A service that can't leaves it out. */
+  rich?: Rich;
   /** Has the bot's menu in `chat`, and in no other chat, list `commands`, in their order. Throws as send does. A service that has no such menu leaves it out. */
   showCommands?(token: string, chat: string, commands: Command[]): Promise<void>;
   /** Takes away the menu that showCommands gave `chat`, also when it has none. Throws as send does. A service that has no such menu leaves it out. */
   hideCommands?(token: string, chat: string): Promise<void>;
+}
+
+/** How a service shows Markdown in the threads of a private chat. */
+export interface Rich {
+  /** The most characters that such a message can have, as a string's `length` counts them. */
+  longest: number;
+  /** The most blocks that it can have, such as paragraphs, list items and rows of a table. */
+  blocks: number;
+  /** Sends `markdown` to the thread `thread` of `chat`. Throws as `send` of the service does. */
+  send(token: string, chat: string, thread: number, markdown: string): Promise<void>;
+  /** Shows `markdown` in the thread for a while as what is being written, with a Stop, in place of what the last one with the same number `draft` showed. An update says when Stop is tapped, with that number. Throws as `send` of the service does. */
+  draft(token: string, chat: string, thread: number, draft: number, markdown: string): Promise<void>;
 }
 
 /** A command that the bot takes, without the slash before it, and what it does. */
@@ -71,6 +85,18 @@ export interface Update {
   replyTo: number | null;
   /** The button that was pressed, or null when it is no press: the press's own id, what the button holds, and the id of the message that it is under, or null when the service doesn't say. */
   press: { id: string; data: string; message: number | null } | null;
+  /** The number of the draft whose Stop was tapped, or null when none was. */
+  stopped: number | null;
+}
+
+/** The service takes nothing more for `seconds` seconds. */
+export class MustWait extends HiveError {
+  readonly seconds: number;
+
+  constructor(message: string, seconds: number) {
+    super(message);
+    this.seconds = seconds;
+  }
 }
 
 /** A refusal that won't change when the same is asked again, such as of a message that the service can't take. */

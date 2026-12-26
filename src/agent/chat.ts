@@ -1,6 +1,6 @@
 // Runs the Claude Code session of a chat in Telegram for one message, from the
 // folder of a hive space, where it can only read by itself. For a command that
-// needs more, the session ends with that call left open, and it is started again
+// has to leave the sandbox, but for a few in chat-looks.ts, the session ends with that call left open, and it is started again
 // with no message once the user has tapped Approve or Deny, as chat-guard.ts has
 // it. The chat's next message goes on with that session. A card's agent has a
 // worktree, a guard and an answer of a set shape, as claude.ts has it. A chat has
@@ -39,6 +39,14 @@ export interface ChatSpec {
   started?: (pid: number) => void;
   /** Told the session's id, once, as soon as Claude Code says it. */
   session: (id: string) => void;
+  /** Told what Claude has written so far, each time that this grows. It is the piece that Claude writes now: after a command it begins another one, and only the last one is in the reply. */
+  wrote?: (text: string) => void;
+}
+
+/** An event that Claude Code prints while a message is being written, as far as hive reads it. */
+interface Streamed {
+  type?: string;
+  event?: { type?: string; content_block?: { type?: string }; delta?: { type?: string; text?: string } };
 }
 
 /** What a session ended with: what Claude said, and the command that it asks to run outside the sandbox, by the id of that call, or null when it asks for none. With one, what it said is what came right before it, which can be nothing. */
@@ -78,11 +86,20 @@ export async function runChat(spec: ChatSpec): Promise<Reply> {
   }
   running.child.stdin?.end(message ?? "");
   let isTold = false;
+  let piece = "";
   createInterface({ input: running.child.stdout! }).on("line", (line) => {
-    const id = eventIn(line)?.session_id;
-    if (isTold || typeof id !== "string") return;
-    isTold = true;
-    spec.session(id);
+    const told = eventIn(line);
+    const id = told?.session_id;
+    if (!isTold && typeof id === "string") {
+      isTold = true;
+      spec.session(id);
+    }
+    const { type, event } = (told ?? {}) as Streamed;
+    if (type !== "stream_event") return;
+    if (event?.type === "content_block_start" && event.content_block?.type === "text") piece = "";
+    if (event?.type !== "content_block_delta" || event.delta?.type !== "text_delta" || !event.delta.text) return;
+    piece += event.delta.text;
+    spec.wrote?.(piece);
   });
   const { code, signal, stdout, stderr } = await ended;
   if (code === "ENOENT") throw new HiveError("claude isn't installed, or isn't on your PATH");
@@ -132,7 +149,8 @@ function chatEnv(account: string | null): NodeJS.ProcessEnv {
  * space's folder is opened to them again, with the KEY_FILES of whatever else is
  * in it. It can be a link to somewhere else, so both paths count. None of this
  * holds for a command that Claude asks to run outside the sandbox, which the
- * hook has wait for the user's tap.
+ * hook has wait for the user's tap, but for the few that chat-looks.ts knows to
+ * only look at cards and pull requests.
  */
 function chatSettings({ folder, repos, tap }: ChatSpec): object {
   const space = [...new Set([folder, realpathSync.native(folder)])];
@@ -147,7 +165,7 @@ function chatSettings({ folder, repos, tap }: ChatSpec): object {
       excludedCommands: [],
       filesystem: { denyRead: [...hidden(), ...repos.flatMap(keysIn)], allowRead: space, denyWrite: [...space, ...repos] },
     },
-    hooks: { PreToolUse: [chatGuard(tap)] },
+    hooks: { PreToolUse: [chatGuard({ space: folder, repos }, tap)] },
   };
 }
 
@@ -159,12 +177,13 @@ function chatArgs(spec: ChatSpec): string[] {
     "--print",
     "--output-format=stream-json",
     "--verbose", // Claude Code gives its events only with this.
+    "--include-partial-messages", // And what it writes, as it writes it, only with this.
     ...(typeof spec.resume === "string" ? [`--resume=${spec.resume}`] : []),
     `--append-system-prompt=${spec.prompt}`,
     "--setting-sources=", // None of the user's own settings, nor of the space's, could then allow it more.
     `--settings=${JSON.stringify(chatSettings(spec))}`,
     "--strict-mcp-config",
-    // Commands that only read run, and one outside the sandbox that the user approved. All else is refused, since there is no one to ask.
+    // Commands that only read run, and one outside the sandbox that the user approved or that the hook allows. All else is refused, since there is no one to ask.
     "--permission-prompts=none",
     "--permission-mode=manual",
     `--disallowedTools=${[...EDIT_TOOLS, "ScheduleWakeup", ...SEARCH_TOOLS, ...SUBAGENT_TOOLS, ...WEB_TOOLS].join(",")}`,
