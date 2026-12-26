@@ -36,7 +36,7 @@ process.on("uncaughtException", crash); // Such as one thrown in a callback, whi
 const [command, ...args] = process.argv.slice(2);
 try {
   if (command !== "space" && command !== "secret" && !(command === "rent" && (args[0] === "profile" || args[0] === "spike" || args[0] === "idle" || args[0] === "set" || args[0] === "reset" || (args[0] === "shards" && args.length <= 2))) && args.some((arg) => arg.trim() === "")) fail(USAGE, 2); // hive space, hive secret, hive rent profile, hive rent idle, hive rent set, hive rent reset and hive rent shards with one word say themselves what is wrong with an empty name, time or other word, and hive rent spike ends with 1 for any argument.
-  else if (command === "show" && args.length === 1) say(show(readFactory(expanded(args[0]!))));
+  else if (command === "show" && args.length === 1) say(await show(readFactory(expanded(args[0]!))));
   else if (command === "show" && args.length === 2 && args[1] === "--mermaid") say(mermaid(graphOf(readFactory(expanded(args[0]!)))));
   else if (command === "expand" && args.length === 1) say(expandedText(args[0]!));
   else if (command === "mcp" && args[0] === "allow") args.length === 3 ? say(mcpAllow(args[1]!, args[2]!)) : fail(USAGE, 2); // Before the last one of these, which would take allow for a factory, as it would forget, serve and headers.

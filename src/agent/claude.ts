@@ -160,8 +160,8 @@ export interface Result extends Event {
   deferred_tool_use?: { id?: unknown; name?: unknown; input?: Record<string, unknown> } | null;
 }
 
-/** Runs a session until it ends. `billing` is the key or the account that it is billed to, and `values` what valuesOf gives for its MCP servers. Both are read as it starts. In all that it gives back, throws or tells `spec` of what Claude Code prints, that key and those values are taken out, but for the session's id and a word of the answer that hive gave to choose from. A session that is carried on can also say a value that isn't in `values` any more, such as one that a secret had before, and that stays in. */
-export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop), values?: Promise<TakenOut>): Promise<Session & { answer: unknown }> {
+/** Runs a session until it ends. `billing` is the key or the account that it is billed to, and `values` what valuesOf gives for its MCP servers. Both are read as it starts. In all that it gives back, throws or tells `spec` of what Claude Code prints, that key and those values are taken out, but for the session's id and a word of the answer that hive gave to choose from. A session that is carried on can also say a value that isn't in `values` any more, such as one that a secret had before, and that stays in. `resumed` says whether it carried on the one of `spec.resume`, and is false when Claude Code no longer had that and a new one took its place. */
+export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop), values?: Promise<TakenOut>): Promise<Session & { answer: unknown; resumed: boolean }> {
   values ??= billing.then(() => valuesOf(spec.servers, spec.stop)); // After the key, since macOS can ask the user about each, and not at all when none can pay.
   await Promise.allSettled([billing, values]); // What is wrong with them is said only below, since an interrupt ends the keychain's command too.
   const note = agentNote(spec.folder);
@@ -244,7 +244,7 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   const answered = events.findLast((event) => event?.type === "result" && (event as Result).structured_output !== undefined) as Result | undefined;
   if (code !== 0 || answered === undefined) throw new SessionError(noAnswer(result.result || "claude gave no reason", account, limit), session, limit);
   if (servers.length > 0 && init === undefined) throw new SessionError(`the session's answer doesn't count, since Claude Code didn't say whether the MCP servers of the step are connected: ${servers.map(({ name }) => name).join(", ")}`, session);
-  return { ...session, answer: answered.structured_output };
+  return { ...session, answer: answered.structured_output, resumed: spec.resume !== undefined };
 }
 
 /** Whether the event says what the session has as it begins, such as its MCP servers. Others of type `system` can come before it. */

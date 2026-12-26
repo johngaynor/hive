@@ -6,7 +6,7 @@ A factory names the secrets that its workers get, such as the token of an [MCP s
 - **`hive secret <name>`** says whether the secret is there, and where. It never says what it is.
 - **`hive secret rm <name>`** takes it out.
 
-**hive gives no agent a secret yet.** It still [refuses a factory that names one](the-factory-spec.md#what-hive-refuses-of-020) everywhere but in `hive mcp`, so no card goes through it. Only [`hive mcp serve` and `hive mcp headers`](mcp-servers.md#how-a-server-gets-its-secrets) hand a value on, for an MCP server that you have approved, and nothing runs these two by itself yet.
+**hive gives no agent a secret itself.** Only [`hive mcp serve` and `hive mcp headers`](mcp-servers.md#how-a-server-gets-its-secrets) hand a value on, to an MCP server that you have approved, as Claude Code starts the server for a step that [names it](step-keys.md#giving-a-step-mcp-servers). While a secret of such a server isn't in the keychain, [the step stops before its session starts](mcp-servers.md#what-hive-checks-before-a-session), and says so.
 
 ## Keeping one
 
@@ -34,13 +34,13 @@ A value that is refused leaves the keychain as it was.
 
 ## The variable that goes before it
 
-The variable `HIVE_SECRET_<name>` in hive's own environment goes before the keychain, as `HIVE_SECRET_DOCS_TOKEN` does for `DOCS_TOKEN`. `hive secret DOCS_TOKEN` then says that the secret is there, in that variable, and doesn't ask the keychain. A blank one counts as not set.
+The variable `HIVE_SECRET_<name>` in hive's own environment goes before the keychain, as `HIVE_SECRET_DOCS_TOKEN` does for `DOCS_TOKEN`. `hive secret DOCS_TOKEN` then says that the secret is there, in that variable, and doesn't ask the keychain. A blank one counts as not set. An MCP server in a session [gets only the value in the keychain](mcp-servers.md#how-a-server-gets-its-secrets), since [no session has the variable](#who-gets-none).
 
-`hive secret set` and `hive secret rm` change only the keychain. Once they have, they also say when the variable is set, since hive then goes by that. When a value is refused or the keychain fails, they say only why.
+`hive secret set` and `hive secret rm` change only the keychain. Once they have, they also say when the variable is set, since hive then goes by that, but for an MCP server in a session. When a value is refused or the keychain fails, they say only why.
 
 ## On a computer that isn't a Mac
 
-hive keeps secrets in no other keychain, so the variable is the only place there. `hive secret set` says so and exits with 1, before it asks for a value, and `hive secret rm` exits with 1 too. Both say when the variable is set. This sets the variable in bash or zsh, and doesn't show the value:
+hive keeps secrets in no other keychain, so the variable is the only place there. It serves a `hive mcp serve` or `hive mcp headers` that you run yourself, but no session: [hive doesn't start an MCP server with a secret there yet](mcp-servers.md#what-hive-checks-before-a-session). `hive secret set` says that there is no keychain and exits with 1, before it asks for a value, and `hive secret rm` exits with 1 too. Both say when the variable is set. This sets the variable in bash or zsh, and doesn't show the value:
 
 ```sh
 read -rs HIVE_SECRET_DOCS_TOKEN && export HIVE_SECRET_DOCS_TOKEN

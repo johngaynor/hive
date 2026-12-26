@@ -71,7 +71,7 @@ const UNREAD_KEYS: [what: string, from: string, to: string, problem: string][] =
     "a misspelt x-may",
     "x-may: edit ",
     "x-mya: edit ",
-    "factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-tests and x-findings, each flat or under x-hive",
+    "factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-tests, x-findings and x-mcp, each flat or under x-hive",
   ],
   [
     "x-label on an edge from one step to another",
@@ -1606,7 +1606,7 @@ for (const [what, yaml, saved, kind, refused, spaceSays, runsIn = "checkout"] of
 type Keys = Record<string, unknown>;
 const written = (keys: Keys) => Object.entries(keys).map(([key, value]) => `${key}: ${JSON.stringify(value)}\n`).join("");
 
-/** A copy of the test factory with more keys at the top of its factory.yaml and in its two workers. The test gets a home of its own, and `approvals` is where hive keeps the approvals in it. `change` gives a worker other keys in place of those. */
+/** A copy of the test factory with more keys at the top of its factory.yaml and in its two workers. The `x-mcp` of the steps plan and review names each MCP server that the step's worker then has. The test gets a home of its own, and `approvals` is where hive keeps the approvals in it. `change` gives a worker other keys in place of those. */
 function withServers(t: TestContext, { top = {}, foreman = {}, reviewer = {} }: { top?: Keys; foreman?: Keys; reviewer?: Keys }) {
   const home = tempFolder(t);
   setEnv(t, "HOME", home);
@@ -1614,9 +1614,15 @@ function withServers(t: TestContext, { top = {}, foreman = {}, reviewer = {} }: 
   swap(folder, "factory.yaml", "workerDefaults:\n", `${written(top)}workerDefaults:\n`);
   const own = { foreman, reviewer };
   const roles = { foreman: "workerRole: foreman\n", reviewer: "workerRole: review\n" };
+  const steps = { foreman: "    plan:\n", reviewer: "    review:\n" };
+  const named = { foreman: "", reviewer: "" };
   const change = (worker: keyof typeof own, keys: Keys) => {
     swap(folder, `workers/${worker}/worker.md`, `${roles[worker]}${written(own[worker])}`, `${roles[worker]}${written(keys)}`);
     own[worker] = keys;
+    const names = [top, keys].flatMap(({ mcpServers }) => Object.keys(mcpServers ?? {}));
+    const line = names.length === 0 ? "" : `      x-mcp: ${JSON.stringify(names)}\n`;
+    swap(folder, "factory.yaml", `${steps[worker]}${named[worker]}`, `${steps[worker]}${line}`);
+    named[worker] = line;
   };
   for (const [worker, keys] of Object.entries(own) as [keyof typeof own, Keys][]) {
     own[worker] = {};
@@ -1636,7 +1642,7 @@ function printed({ status, stdout, stderr }: ReturnType<typeof hive>): string {
 
 test("hive mcp lists each MCP server of each worker, hive mcp allow prints and records each entry of a name, and hive mcp forget takes them out", (t) => {
   const { folder, approvals } = withServers(t, {
-    top: { mcpServers: { files: { command: "files-mcp", args: ["--root", "my files"] } }, scorerDefaults: { mcpServers: { graded: { command: "graded-mcp" } } } },
+    top: { mcpServers: { files: { command: "files-mcp", args: ["--root", "my files"] } } },
     foreman: { secrets: ["DOCS_TOKEN"], mcpServers: { docs: { command: "npx", args: ["-y", "docs-mcp"], env: { TOKEN: "{{DOCS_TOKEN}}", LEVEL: "info" } } } },
     reviewer: { secrets: ["DOCS_USER", "DOCS_KEY"], mcpServers: { docs: { url: "https://mcp.example.com:8443/mcp", headers: { "X-User": "{{DOCS_USER}}", Authorization: "Bearer {{DOCS_KEY}}" } } } },
   });
@@ -1808,14 +1814,59 @@ test("hive mcp says so of a factory that gives no worker an MCP server", (t) => 
   assert.equal(printed(hive(folder, "mcp", folder)), `${folder} gives no worker an MCP server.\n`);
 });
 
-/** Each row is a factory with an MCP server and a problem beside the refusal of that, and the problem, which is all that is told. */
+const toKeep = (secret: string) => `Keep it with hive secret set ${secret}.`;
+const NO_START = "and hive doesn't start a server with a secret yet on a computer with no macOS keychain";
+/** Each row is a computer: the secrets that its keychain has, or null when there is none, what that does before it does what it is asked, and the secrets whose variable is set. Then what hive show says of the secrets of docs, ONE and SHARED, and of that of files, which is SHARED too. */
+const LACKING: [what: string, items: string[] | null, spoil: string, variables: string[], docs: string[], files: string[]][] = [
+  ["whose keychain has both secrets", ["ONE", "SHARED"], "", [], [], []],
+  ["that has neither secret", [], "", [], [`lacks the secret ONE, which docs needs. ${toKeep("ONE")}`, `lacks the secret SHARED, which docs needs. ${toKeep("SHARED")}`], [`lacks the secret SHARED, which files needs. ${toKeep("SHARED")}`]],
+  [
+    "that has one of the secrets only in its variable",
+    ["SHARED"],
+    "",
+    ["ONE", "SHARED"],
+    [`lacks the secret ONE, which docs needs. It is only in the variable HIVE_SECRET_ONE, and a server in a session gets none from there. ${toKeep("ONE")}`],
+    [],
+  ],
+  ["with no keychain", null, "", ["ONE", "SHARED"], [`lacks the secret ONE, which docs needs, ${NO_START}`, `lacks the secret SHARED, which docs needs, ${NO_START}`], [`lacks the secret SHARED, which files needs, ${NO_START}`]],
+  [
+    "whose keychain is locked",
+    ["ONE", "SHARED"],
+    'console.error("security: User interaction is not allowed."); process.exit(36);',
+    ["ONE"],
+    ["ONE", "SHARED"].map((name) => `can't tell whether the secret ${name}, which docs needs, is there: security: User interaction is not allowed.`),
+    ["can't tell whether the secret SHARED, which files needs, is there: security: User interaction is not allowed."],
+  ],
+];
+for (const [what, items, spoil, variables, ofDocs, ofFiles] of LACKING) {
+  test(`on a computer ${what}, show names the MCP servers of each step, and each secret of them that is missing there, with exit 0`, (t) => {
+    const docs = { url: "https://mcp.example.com/mcp", headers: { One: "{{ONE}}", Two: "{{SHARED}}" } };
+    const files = { command: "files-mcp", env: { TOKEN: "{{SHARED}}" } };
+    const { folder } = withServers(t, { foreman: { secrets: ["ONE", "SHARED"], mcpServers: { docs, files } } });
+    swap(folder, "factory.yaml", "    build:\n", "    build:\n      x-mcp: [docs]\n");
+    for (const name of variables) setEnv(t, `HIVE_SECRET_${name}`, "of-the-shell");
+    const keychain = items === null ? null : holding(t, items.map((name) => [`hive-secret/${name}`, ME, "of-the-keychain"]), spoil);
+    if (keychain === null) setEnv(t, "PATH", tempFolder(t));
+    const steps = printed(hive(folder, "show", folder)).split("\n\n").slice(1).map((step) => step.trimEnd().split("\n"));
+    const told = steps.map(([name, ...lines]) => [name!.split(" ")[0], lines.filter((line) => /^ {2}(has|lacks|can't tell) /.test(line))]).filter(([, lines]) => lines!.length > 0);
+    assert.deepEqual(told, [
+      ["plan", ["has the MCP servers docs and files", ...ofDocs, ...ofFiles].map((line) => `  ${line}`)],
+      ["build", ["has the MCP server docs", ...ofDocs].map((line) => `  ${line}`)],
+    ]);
+    const looks = keychain?.asked().map(({ args }) => args) ?? [];
+    assert.deepEqual(looks.filter((args) => args.includes("-w")), [], "no value is read");
+  });
+}
+
+/** Each row is a factory with an MCP server and a problem, which is all that is told. */
 const OTHER_PROBLEM: [what: string, keys: Parameters<typeof withServers>[1], problem: string][] = [
   ["hooks", { top: { hooks: [] }, reviewer: { mcpServers: { docs: { command: "docs-mcp" } } } }, "factory.yaml: it has hooks, which hive can't run yet"],
+  ["one in scorerDefaults", { top: { scorerDefaults: { mcpServers: { graded: { command: "graded-mcp" } } } }, reviewer: { mcpServers: { docs: { command: "docs-mcp" } } } }, "factory.yaml scorerDefaults: it has mcpServers, which hive can't give an agent yet"],
   ["a server that uses a secret which the worker doesn't have", { reviewer: { mcpServers: { docs: REACHES_DOCS } } }, "workers/reviewer: its MCP server docs uses the secret A, which the worker doesn't have"],
 ];
 for (const [what, keys, problem] of OTHER_PROBLEM) {
   for (const [form, args] of [["<factory>", []], ["allow", ["allow"]], ["forget", ["forget"]]] as const) {
-    test(`hive mcp ${form} prints only the other problem of a factory with an MCP server and ${what}, and records nothing`, (t) => {
+    test(`hive mcp ${form} prints the problem of a factory with an MCP server and ${what}, and records nothing`, (t) => {
       const { folder, approvals } = withServers(t, keys);
       const { status, stdout, stderr } = hive(folder, "mcp", ...args, folder, ...(args.length === 0 ? [] : ["docs"]));
       assert.deepEqual([status, stdout, stderr], [1, "", `${folder} can't be used:\n- ${problem}\n`]);
@@ -1881,14 +1932,15 @@ test("when hive mcp allow or forget fails at the second entry of a name, it says
   }
 });
 
-test("hive mcp lists the servers that workers have from an import and its settings block, hive show still refuses that factory in the same words, and a new commit of the import with other args isn't approved", (t) => {
+test("hive mcp and hive show go by the servers that workers have from an import and its settings block, and a new commit of the import with other args isn't approved", (t) => {
   const files = (...args: string[]) => ({ mcpServers: { files: { command: "files-mcp", args } } });
   const { sha, commitFactory } = sharedDefault(t, (shared) => {
-    const atTop = written({ mcpServers: { top: { command: "top-mcp" } } }); // hive takes nothing from the top of an import's factory.yaml or of a settings block.
-    swap(shared, "factory.yaml", "workerDefaults:\n", `${atTop}workerDefaults:\n`);
+    swap(shared, "factory.yaml", "workerDefaults:\n", `${written({ mcpServers: { top: { command: "top-mcp" } } })}workerDefaults:\n`); // hive takes nothing from the top of an import's factory.yaml.
+    swap(shared, "factory.yaml", "    plan:\n", "    plan:\n      x-mcp: [files]\n");
+    swap(shared, "factory.yaml", "    review:\n", "    review:\n      x-mcp: [docs]\n");
     swap(shared, "workers/foreman/worker.md", "workerRole: foreman\n", `workerRole: foreman\n${written(files("--root", "docs"))}`);
     mkdirSync(path.join(shared, "settings"));
-    writeFileSync(path.join(shared, "settings/shared.yaml"), `${atTop}${written({ workerDefaults: { model: "opus", mcpServers: { docs: { command: "docs-mcp" } } } })}`);
+    writeFileSync(path.join(shared, "settings/shared.yaml"), written({ workerDefaults: { model: "opus", mcpServers: { docs: { command: "docs-mcp" } } } }));
   });
   const folder = path.join(tempFolder(t), "strict");
   const takes = (sha: string) => {
@@ -1899,12 +1951,8 @@ test("hive mcp lists the servers that workers have from an import and its settin
   const here = path.dirname(folder);
   const list = (args: string, approved: string) => `files, for the worker foreman: ${approved}\n  runs files-mcp --root ${args}\n  gets no secret\n\ndocs, for the worker reviewer: not approved\n  runs docs-mcp\n  gets no secret\n`;
   takes(sha);
-  const refused = hive(here, "show", folder);
-  assert.equal(refused.status, 1);
-  for (const where of ["settings shared: it has mcpServers", "factory.yaml: it has mcpServers", "workers/foreman: it has mcpServers"]) assert.ok(refused.stderr.includes(`${where}, which hive can't give an agent yet`), refused.stderr);
+  assert.deepEqual(printed(hive(here, "show", folder)).match(/^ {2}has .+$/gm), ["  has the MCP server files", "  has the MCP server docs"]);
   assert.equal(printed(hive(here, "mcp", folder)), list("docs", "not approved"));
-  const again = hive(here, "show", folder);
-  assert.deepEqual([again.status, again.stdout, again.stderr], [1, "", refused.stderr], "what hive mcp expanded isn't taken for a factory that can be used");
 
   printed(hive(here, "mcp", "allow", folder, "files"));
   assert.equal(printed(hive(here, "mcp", folder)), list("docs", "approved"));
@@ -2003,27 +2051,27 @@ test("hive secret takes the variable of a secret before the keychain, but not a 
   const asked = keychain.asked().length;
   assert.deepEqual(secret([SECRET]), { status: 0, stdout: `${SECRET} is there, in the environment variable ${SECRET_VARIABLE}.\n`, stderr: "" });
   assert.equal(keychain.asked().length, asked, "the keychain isn't asked");
-  assert.deepEqual(secret(["set", SECRET], VALUE), { status: 0, stdout: `Kept ${SECRET} in the keychain item ${SECRET_ITEM}.\nThe environment variable ${SECRET_VARIABLE} is set too, and goes before it.\n`, stderr: "" });
+  assert.deepEqual(secret(["set", SECRET], VALUE), { status: 0, stdout: `Kept ${SECRET} in the keychain item ${SECRET_ITEM}.\nThe environment variable ${SECRET_VARIABLE} is set too, and goes before it, but not for an MCP server in a session.\n`, stderr: "" });
   assert.deepEqual(keychain.items(), [...OTHER_ITEMS, [SECRET_ITEM, ME, VALUE]]);
   for (const did of [`Took ${SECRET} out of the keychain.`, `${SECRET} wasn't in the keychain.`]) {
-    assert.deepEqual(secret(["rm", SECRET]), { status: 0, stdout: `${did}\nhive still has it from the environment variable ${SECRET_VARIABLE}.\n`, stderr: "" });
+    assert.deepEqual(secret(["rm", SECRET]), { status: 0, stdout: `${did}\nhive still has it from the environment variable ${SECRET_VARIABLE}, but no MCP server in a session gets that.\n`, stderr: "" });
   }
   assert.deepEqual(keychain.items(), OTHER_ITEMS);
 });
 
 const NO_KEYCHAIN = "There is no macOS keychain here, since hive finds no security command";
-const onlyPlace = (name: string, how: string) => `${NO_KEYCHAIN}, so the only place for it is the environment variable HIVE_SECRET_${name}${how}\n`;
-const TO_SET = `Set that in the terminal that you run hive in, and not in your shell's profile, which an agent's commands load too. In bash or zsh:\n  read -rs ${SECRET_VARIABLE} && export ${SECRET_VARIABLE}`;
+const onlyPlace = (name: string, how: string, isSet = false) => `${NO_KEYCHAIN}, so the only place for it is the environment variable HIVE_SECRET_${name}${isSet ? ", which is set now" : ""}. No MCP server in a session gets a secret from there yet. ${how}\n`;
+const TO_SET = `Set the variable in the terminal that you run hive in, and not in your shell's profile, which an agent's commands load too. In bash or zsh:\n  read -rs ${SECRET_VARIABLE} && export ${SECRET_VARIABLE}`;
 const NO_VARIABLE = "A shell can't set a variable of that name, so give the secret a name that has only letters, digits and _.";
 /** Each row is a hive secret on a computer with no `security`, as on one that isn't a Mac: what it is given, whether the variable of the secret is set, how it exits, and what it says, on stdout when it exits with 0, and else on stderr. */
 const ELSEWHERE: [args: string[], isSet: boolean, status: number, says: string][] = [
   [[SECRET], true, 0, `${SECRET} is there, in the environment variable ${SECRET_VARIABLE}.\n`],
-  [[SECRET], false, 0, `${SECRET} isn't there. ${onlyPlace(SECRET, `. ${TO_SET}`)}`],
-  [["my-token"], false, 0, `my-token isn't there. ${onlyPlace("my-token", `. ${NO_VARIABLE}`)}`],
-  [["set", SECRET], true, 1, `${SECRET} isn't kept. ${onlyPlace(SECRET, `, which is set now. ${TO_SET}`)}`],
-  [["set", SECRET], false, 1, `${SECRET} isn't kept. ${onlyPlace(SECRET, `. ${TO_SET}`)}`],
-  [["set", "my-token"], false, 1, `my-token isn't kept. ${onlyPlace("my-token", `. ${NO_VARIABLE}`)}`],
-  [["rm", SECRET], true, 1, `${NO_KEYCHAIN}, so there is none to take ${SECRET} out of.\nhive still has it from the environment variable ${SECRET_VARIABLE}.\n`],
+  [[SECRET], false, 0, `${SECRET} isn't there. ${onlyPlace(SECRET, TO_SET)}`],
+  [["my-token"], false, 0, `my-token isn't there. ${onlyPlace("my-token", NO_VARIABLE)}`],
+  [["set", SECRET], true, 1, `${SECRET} isn't kept. ${onlyPlace(SECRET, TO_SET, true)}`],
+  [["set", SECRET], false, 1, `${SECRET} isn't kept. ${onlyPlace(SECRET, TO_SET)}`],
+  [["set", "my-token"], false, 1, `my-token isn't kept. ${onlyPlace("my-token", NO_VARIABLE)}`],
+  [["rm", SECRET], true, 1, `${NO_KEYCHAIN}, so there is none to take ${SECRET} out of.\nhive still has it from the environment variable ${SECRET_VARIABLE}, but no MCP server in a session gets that.\n`],
   [["rm", SECRET], false, 1, `${NO_KEYCHAIN}, so there is none to take ${SECRET} out of.\n`],
 ];
 for (const [args, isSet, status, says] of ELSEWHERE) {
