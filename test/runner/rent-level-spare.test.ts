@@ -78,7 +78,8 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     ["one of 2 idle machines is the spare goes as one", [], "The tests run as one, since fewer than 2 machines are free."],
     ["one of 3 idle machines is the spare goes as 2 shards", ["studio"], "The tests run as 2 shards, one for each machine that is free, and what they print shows once all have ended."],
     ["one of 4 idle machines is the spare goes as the 3 shards that hive.yaml says", ["studio", "imac"], "The tests run as 3 shards, as the repo's hive.yaml says, and what they print shows once all have ended."],
-  ] as [string, string[], string][]).map(([what, others, says]): (typeof SCENES)[number] => [
+    ["one of 3 idle machines is the spare and kept for pinned runs too goes as 2 shards", ["studio"], "The tests run as 2 shards, one for each machine that is free, and what they print shows once all have ended.", true],
+  ] as [string, string[], string, boolean?][]).map(([what, others, says, isKept = false]): (typeof SCENES)[number] => [
     `a run of all the tests with test-shards: 3 while ${what}`,
     "aggressive",
     async (scene, t) => {
@@ -92,8 +93,12 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       mini.passAll();
       await until("mini has no run", isFree("mini"));
       for (const name of ["ubuntu@rent-10002", ...others]) (await works(name)).passAll();
+      if (isKept) {
+        await allEnded([await handsIn("p", undefined, "rent-10002")]);
+        await until("rent-10002 has no run", isFree("ubuntu@rent-10002"));
+      }
       const { machines, renting } = (await standsHere())!;
-      assert.deepEqual([machines.filter(({ state }) => state === "idle").length, renting], [2 + others.length, { rented: 2, why: null, spare: 1 }]);
+      assert.deepEqual([machines.filter(({ state }) => state === "idle").length, renting], [2 + others.length, { rented: 2, why: null, ...(isKept ? {} : { spare: 1 }) }]);
       countedBefore(600);
       const split = startTest(t, repoWithFile(t, 3).checkout);
       assert.equal(await split.ended, 0, split.said());
