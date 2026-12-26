@@ -14,8 +14,8 @@ import { tellPickedLevel } from "./seen.js";
 /** The levels, each with its word, and Max with the time that a pick sets it for, since it needs one. level.ts has to take that time. */
 export const CHOICES = [["off", "Off"], ["low", "Low"], ["moderate", "Moderate"], ["aggressive", "Aggressive"], ["max", "Max", "10m"]];
 
-/** How wide the menu is, in pixels. */
-const WIDE = 160;
+/** How wide the menu is, in pixels. That of shards-menu.js is as wide. */
+export const WIDE = 160;
 const HIGH = menuHeight(CHOICES.length);
 
 /** Opens the menu while that level holds, or null when none can be read. */

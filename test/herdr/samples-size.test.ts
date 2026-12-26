@@ -68,16 +68,16 @@ test("the samples' group rent-table draws a Reset beside each figure that is set
   assert.deepEqual(tables.map((ids) => ids.get("settings-rent-low-wait-reset")?.alpha), [undefined, 1, 0.5, 1]);
 });
 
-test("the samples' group balance-shards draws the tile Test balance with hive rent shards off, at a number, at one for a while and with why it can't be read, and in a narrow tile", () => {
+test("the samples' group balance-shards draws the tile Test balance with hive rent shards off, at a number, at one for a while, with why it can't be read and with why a pick wasn't saved, and in a narrow tile", () => {
   newWorld();
   const [, draw] = groups.find(([name]) => name === "balance-shards")!;
   const drawn = draw(THEME, {}).map((sample) => {
     const { ids } = read(sample);
     const [number, caption, side] = ["shards-number", "shards-caption", "side"].map((end) => ids.get(`${sample.elementId}-tile-${end}`));
     const [said] = caption === undefined ? [] : read(caption).texts;
-    return [sample.wide, side === undefined ? "beside" : "under", number.kids[0], said === undefined ? null : [said.text.replace(/\d\d:\d\d$/, "<HH:MM>").replace(/ from .*$/, ""), said.color]];
+    return [sample.wide, side === undefined ? "beside" : "under", read(number).texts.map(({ text }) => text).join(" "), said === undefined ? null : [said.text.replace(/\d\d:\d\d$/, "<HH:MM>").replace(/ (from|to) \/.*$/, ""), said.color]];
   });
-  const [forAWhile, unread] = [["until <HH:MM>", "dim"], ["What hive rent shards is set to can't be read", "ansi1"]];
+  const [forAWhile, unread, unsaved] = [["until <HH:MM>", "dim"], ["What hive rent shards is set to can't be read", "ansi1"], ["What hive rent shards is to be set to can't be saved", "ansi1"]];
   assert.deepEqual(drawn, [
     [480, "beside", "Off", null],
     [480, "beside", "12", null],
@@ -85,6 +85,8 @@ test("the samples' group balance-shards draws the tile Test balance with hive re
     [480, "beside", "–", unread],
     [400, "under", "12", forAWhile],
     [400, "under", "–", unread],
+    [480, "beside", "12", unsaved],
+    [400, "under", "12", unsaved],
   ]);
 });
 

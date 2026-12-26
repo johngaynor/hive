@@ -79,6 +79,17 @@ export function tellPickedLevel(level) {
   setShared(PICKED_LEVEL, level);
 }
 
+const PICKED_SHARDS = "hive-v3-picked-shards";
+
+/** What was picked in the menu of shards-menu.js, as a number such as "8" or as off, for the tile Test balance to save, or null once it has taken it. */
+export function pickedShards() {
+  return shared(PICKED_SHARDS) ?? null;
+}
+
+export function tellPickedShards(word) {
+  setShared(PICKED_SHARDS, word);
+}
+
 const PRESSES ="hive-watch-presses";
 
 /**
