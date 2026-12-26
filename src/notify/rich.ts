@@ -1,8 +1,9 @@
 // Makes the messages with Markdown that a reply of Claude is sent in. Telegram also
 // takes images, buttons and other HTML in Markdown. It would load an image from its
 // address, which can carry what Claude read, and a button could act as one of hive's
-// own. So nothing of these is left but in code, and code is written so that Telegram
-// can't take less of the reply for code than hive does here.
+// own. So nothing of these is left but in a code block. Code between backticks with
+// one of these in it is sent so that it does nothing also where Telegram doesn't
+// take it for code.
 
 import { cutTo } from "./notifier.ts";
 
@@ -51,24 +52,39 @@ const LINE = /[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/g;
 /** The start of a code block: its indentation, a list's marker if it comes right after one, the fence and the rest, where a fence of backticks can have none. */
 const FENCE = /^([ \t]*)((?:[-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}(?=[^`]*$)|~{3,})(.*)$/;
 
-/** The line under the header of a table. */
-const DELIMITER = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+/** The line under the header of a table. As in GitHub's Markdown, a vertical tab and a form feed count as spaces there. */
+const DELIMITER = /^[ \t\v\f]*\|?[ \t\v\f]*:?-+:?[ \t\v\f]*(?:\|[ \t\v\f]*:?-+:?[ \t\v\f]*)*\|?[ \t\v\f]*$/;
 
 /** A line that may be that one, also of a table in a list or a quote. */
-const MAY_DELIMIT = /^(?=.*-)[ \t>|:\-*+\d.)]*$/;
+const MAY_DELIMIT = /^(?=.*-)[ \t\v\f>|:\-*+\d.)]*$/;
+
+/** What would do something in code between backticks if Telegram didn't take it for code. */
+const RISKY = /<|!\[|\$/;
 
 /** The messages that `text` is sent in, each within `limits` as far as hive can count. A blank one is left out. */
 export function richMessages(text: string, limits: Limits): RichMessage[] {
   const messages: RichMessage[] = [];
   let [markdown, source, blocks, isApart] = ["", "", 0, false];
+  /** The least indentation of the lines since the message began, or since its last code block, or null before the first. A list that they are in is broken off there, and with their indentation they would be code. */
+  let base: number | null = null;
   const end = () => {
     if (markdown.trim() !== "") messages.push({ markdown: markdown.trimEnd(), source });
     else if (messages.length > 0) messages.at(-1)!.source += source;
-    [markdown, source, blocks, isApart] = ["", "", 0, false];
+    [markdown, source, blocks, isApart, base] = ["", "", 0, false, null];
+  };
+  /** The line without that indentation. It is never longer than before with the lines before it, since a blank line is added only once one of these has lost some. */
+  const outdented = (line: string, nth: number) => {
+    if (isBlank(line)) return line;
+    const indent = widthOf(/^[ \t]*/.exec(line)![0]);
+    // A numbered item right after text would go on with that text.
+    const isNext = base !== null && indent < base && /^[ \t]*\d{1,9}[.)]/.test(line) && (nth > 0 || !markdown.endsWith("\n"));
+    base = Math.min(base ?? indent, indent);
+    return `${isNext ? "\n" : ""}${withoutIndent(line, base)}`;
   };
   const add = (unit: Unit, lines: Line[], raw: string) => {
     source += raw;
-    const body = bodyOf(unit, lines);
+    const body = unit.isApart ? bodyOf(unit, lines) : bodyOf(unit, lines).split("\n").map(outdented).join("\n");
+    if (unit.isApart) base = null;
     if (body === "" && isApart) return; // The blank line after a code block comes with what is next.
     markdown = markdown === "" ? body : unit.isApart || isApart ? `${markdown.replace(/\n+$/, "")}\n\n${body}` : `${markdown}\n${body}`;
     blocks += blocksOf(unit, lines);
@@ -132,7 +148,7 @@ function piecesOf(line: Line, room: number, sent: Unit["sent"]): Line[] {
   let rest = line.raw;
   while (sent(withoutBreak(rest)).length > room) {
     let full = cutTo(rest, room);
-    // What is sent is at most 5 times as long, so a piece always has some of it.
+    // What is sent is at most 6 times as long, so a piece always has some of it.
     for (let length = sent(full).length; length > room; length = sent(full).length) full = cutTo(full, Math.max(1, Math.min(full.length - 1, Math.floor((full.length * room) / length))));
     const space = full.lastIndexOf(" ") + 1;
     const raw = space > full.length / 2 ? full.slice(0, space) : full;
@@ -144,6 +160,16 @@ function piecesOf(line: Line, room: number, sent: Unit["sent"]): Line[] {
 
 const withoutBreak = (raw: string): string => raw.replace(/[\r\n]+$/, "");
 const isBlank = (body: string): boolean => /^[ \t]*$/.test(body);
+
+/** How many columns the spaces and tabs `indent` take, with a tab stop at each fourth. */
+const widthOf = (indent: string): number => [...indent].reduce((width, one) => width + (one === "\t" ? 4 - (width % 4) : 1), 0);
+
+/** `line` without the first `columns` of its indentation, which has at least as many. */
+function withoutIndent(line: string, columns: number): string {
+  let at = 0;
+  for (let width = 0; width < columns; at++) width += line[at] === "\t" ? 4 - (width % 4) : 1;
+  return line.slice(at);
+}
 
 function unitsOf(text: string): Unit[] {
   const all = text.match(LINE) ?? [];
@@ -226,7 +252,7 @@ function blocksIn(line: string): number {
   if (isBlank(line)) return 0;
   let blocks = 1;
   for (let rest = line; ; ) {
-    const [mark] = /^[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t]|$))/.exec(rest) ?? [];
+    const [mark] = /^[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t\v\f]|$))/.exec(rest) ?? [];
     if (mark === undefined) return blocks;
     blocks += mark.endsWith(">") ? 1 : 2;
     rest = rest.slice(mark.length);
@@ -238,7 +264,9 @@ function blocksIn(line: string): number {
  * between backticks of this line, and in a table only within one cell. Every other
  * backtick is escaped, so that Telegram pairs none with one that hive didn't, and
  * so are three tildes or more, which would begin or end a code block when the line
- * is cut right before them, or is in a quote.
+ * is cut right before them, or is in a quote. Telegram may still take a backtick
+ * that begins code here for a part of a link's address, its title or a label, so
+ * codeSent sees to what is in the code.
  */
 function escaped(line: string, mayBeInTable: boolean): string {
   let made = "";
@@ -262,7 +290,7 @@ function escaped(line: string, mayBeInTable: boolean): string {
     } else if (line[at] === "`") {
       const run = /^`+/.exec(line.slice(at))![0];
       const span = spanAt(line, at, run.length, mayBeInTable);
-      made += span ?? "\\`".repeat(run.length);
+      made += span === null ? "\\`".repeat(run.length) : codeSent(span, run.length, mayBeInTable);
       at += (span ?? run).length;
     } else {
       made += line[at] === "<" ? "&lt;" : line[at] === "$" ? "\\$" : line[at];
@@ -270,6 +298,20 @@ function escaped(line: string, mayBeInTable: boolean): string {
     }
   }
   return made;
+}
+
+/**
+ * The code `span`, which is between runs of `count` backticks, as it is sent: as it
+ * is, or with something risky in it between `<code>` tags, with each sign as an
+ * entity. It then shows the same, and can't be anything but text also where
+ * Telegram takes no code to begin there.
+ */
+function codeSent(span: string, count: number, mayBeInTable: boolean): string {
+  if (!RISKY.test(span)) return span;
+  let inside = span.slice(count, -count);
+  if (inside.startsWith(" ") && inside.endsWith(" ")) inside = inside.slice(1, -1); // As Markdown does, so that code can begin or end with a backtick.
+  if (mayBeInTable) inside = inside.replaceAll("\\|", "|"); // A table takes the backslash off, in code too.
+  return `<code>${inside.replace(/[!-/:-@[-`{-~]/g, (sign) => `&#${sign.charCodeAt(0)};`)}</code>`;
 }
 
 /** The code at `at` in `line`, with the runs of `count` backticks that it is between, or null when there is none. */
