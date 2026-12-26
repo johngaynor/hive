@@ -177,6 +177,7 @@ test("hive dispatcher cancel for one shard that waits cancels that one, and its 
   await until("the other shard is cancelled", () => ends().length === 2);
   assert.deepEqual(ends(), ["a-card: Cancelled by hand", "a-card: Cancelled, since its hive test has ended"]);
   assert.deepEqual(statuses(home), ["cancelled", "cancelled"]);
+  assert.ok(!didFor(home, "a-card").some((line) => /shards (?:passed|failed) in/.test(line)), didFor(home, "a-card").join("\n"));
 });
 
 test("the usage has hive dispatcher cancel right after hive dispatcher purge", async () => {

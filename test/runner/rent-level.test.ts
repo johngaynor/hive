@@ -214,6 +214,8 @@ const WAITS: [what: string, runs: RunFact[], seconds: number, worker: WorkerFact
   ["rents at once for a run that a busy machine could take", [run(BUSY)], 0, null, "low", 1, 0],
   ["rents only the spare for a run that has waited 2 minutes 59 seconds and that a busy machine could take", [run(BUSY)], 179, null, "aggressive", 1, 3],
   ["rents for a run that has waited 3 minutes and that a busy machine could take, and a spare", [run(BUSY)], 180, null, "aggressive", 2, 3],
+  ["rents at once for a shard of hive rent shards, and none for a plain run that has just begun to wait beside it, both of which a busy machine could take", [run({ of: "a", skipsWait: true, ...BUSY }), run({ of: "b", ...BUSY })], 0, null, "low", 1],
+  ["rents at once for 4 shards of hive rent shards and for the plain run beside them, since that makes 5, all of which a busy machine could take", ["a", "b", "c", "d", "e"].map((of) => run({ of, ...(of === "e" ? {} : { skipsWait: true }), ...BUSY })), 0, null, "moderate", 5],
 ];
 
 for (const [what, runs, seconds, stands, level, rent, set] of WAITS) {
@@ -262,6 +264,7 @@ const MAX = "The level is max: the dispatcher rents 32 machines at once, on spot
 const OFF = "The level is off: the dispatcher rents no machines, and gives each one that is rented back once it has no run and no run waits for it.\n";
 const NO_DISPATCHER = "No dispatcher is running, so this counts once one runs.\n";
 const OLDER = "The dispatcher is of an older hive, so it doesn't go by the level. Stop it, then start it again.\n";
+const OLDEST = "The dispatcher is of an older hive, so it can't say which machines run the tests. Stop it, then start it again.\n";
 const ANSWERED_500 = "The dispatcher didn't say how its machines stand. It answered with 500.\n";
 const UNKNOWN ="How many machines are rented can't be told.\n";
 const NO_SIGN_IN = "Unable to locate credentials";
@@ -272,12 +275,13 @@ const TWO: AwsAnswer = { prints: { Reservations: [{ Instances: names(2).map((nam
 /** An answer of aws with none. */
 const NONE: AwsAnswer = { prints: { Reservations: [] } };
 
-/** What stands in for the rest: the file with the level, or null for none, or "a folder" in its place, the files with the idle time and with the figures that are set in the same way, what the dispatcher says of how it rents, or 500 for an error, or nothing when none runs, whether a machine has a price, or "a folder" in place of the file with the prices, and what aws answers. */
+/** What stands in for the rest: the file with the level, or null for none, or "a folder" in its place, the files with the idle time, with the figures that are set and with what hive rent shards is set to in the same way, what the dispatcher says of how it rents, or 500 for an error, or 404 for one of a hive so old that it can't say how its machines stand, or nothing when none runs, whether a machine has a price, or "a folder" in place of the file with the prices, and what aws answers. */
 interface Around {
   file?: string | null;
   idle?: string | null;
   figures?: string | null;
-  dispatcher?: object | 500;
+  shards?: string | null;
+  dispatcher?: object | 500 | 404;
   hasPrice?: boolean | "a folder";
   aws?: AwsAnswer;
 }
@@ -312,8 +316,13 @@ const IDLE_UNREAD = "The idle time can't be read from ~/.hive/dispatcher/rent-id
 const BAD_FIGURES = '{"low":{"wait":61}}\n';
 const NO_FIGURES = ". What it does can't be told.\n~/.hive/dispatcher/rent-figures.json can't be used, since it has 61 as wait at low, which takes a whole number of minutes from 0 to 60. Put it right, or remove it for hive's own figures.\n";
 const FIGURES_UNREAD = ". What it does can't be told.\nThe figures of the rent levels can't be read from ~/.hive/dispatcher/rent-figures.json: EISDIR: illegal operation on a directory, read\n";
-/** A dispatcher that has no machine rented. */
+/** A dispatcher that has no machine rented. It is of a hive that rents for no shard of hive rent shards by itself, and so doesn't say whether it can rent. */
 const NONE_RENTED = { renting: { rented: 0, why: null } };
+/** The same of a hive that does. */
+const RENTS_SHARDS = { ...NONE_RENTED, cantRent: null };
+/** What hive says of a level at which a run has to wait while hive rent shards has a number, from what it says of it with none. */
+const withShards = (said: string) => said.replace("could take doesn't wait.", "could take doesn't wait, and neither does a shard that comes of hive rent shards.");
+const AGGRESSIVE_AFTER_3 = AGGRESSIVE.replace("run that waits", "run that has waited 3 minutes").replace("\n", " A run that no busy machine could take doesn't wait.\n");
 
 /** Each row is what is there, what the command is given, or null for nothing, how it ends, the file with the level then, and how often it calls aws. The test's home folder is ~ in what it says. */
 const SAYS: [what: string, around: Around, given: string | string[] | null, ends: Ended, file: string | null, calls: number][] = [
@@ -367,7 +376,7 @@ const SAYS: [what: string, around: Around, given: string | string[] | null, ends
     ["low", 1, LOW.replace("10 minutes", "1 minute")],
     ["low", 0, LOW.replace("has waited 10 minutes", "waits").replace(" A run that no busy machine could take doesn't wait.", "")],
     ["moderate", 3, MODERATE.replace("5 minutes", "3 minutes")],
-    ["aggressive", 3, AGGRESSIVE.replace("run that waits", "run that has waited 3 minutes").replace("\n", " A run that no busy machine could take doesn't wait.\n")],
+    ["aggressive", 3, AGGRESSIVE_AFTER_3],
   ] as const).map(([level, wait, says]): (typeof SAYS)[number] => [`says that a run waits ${count(wait, "minute")} at ${level} when that is set, whatever is set at another level`, { file: `${level}\n`, figures: JSON.stringify({ [level === "low" ? "moderate" : "low"]: { wait: 9 }, [level]: { wait } }), dispatcher: NONE_RENTED }, null, { status: 0, stdout: `${says}No machine is rented.\n`, stderr: "" }, `${level}\n`, 0]),
   ["says how many spares low has when that is set", { file: "low\n", figures: '{"low":{"spares":2}}', dispatcher: NONE_RENTED }, null, { status: 0, stdout: `${LOW.replace("10 minutes", "10 minutes and 2 spares").replace("with no run.", "with no run. The spares stay while a run waits or a rented machine has one.")}No machine is rented.\n`, stderr: "" }, "low\n", 0],
   ...([
@@ -395,12 +404,32 @@ const SAYS: [what: string, around: Around, given: string | string[] | null, ends
   ["says why what max does can't be told when the file of the figures can't be read", { file: `max ${AT_1602}\nlow\n`, figures: "a folder", dispatcher: NONE_RENTED }, null, { status: 0, stdout: `The level is max until 22 Dec 16:02, and then low${FIGURES_UNREAD}No machine is rented.\n`, stderr: "" }, `max ${AT_1602}\nlow\n`, 0],
   ["sets low while what it does can't be told, and says why", { figures: BAD_FIGURES }, "low", { status: 0, stdout: `The level is low${NO_FIGURES}${NO_DISPATCHER}`, stderr: "" }, "low\n", 0],
   ["sets off while the figures can't be told, and says nothing of them", { file: "low\n", figures: BAD_FIGURES }, "off", { status: 0, stdout: OFF + NO_DISPATCHER, stderr: "" }, "off\n", 0],
+  ...([
+    ["names the shards that don't wait at low while hive rent shards has a number", { file: "low\n", shards: "8\n" }, withShards(LOW)],
+    ["names the shards that don't wait at moderate while hive rent shards has a number", { file: "moderate\n", shards: "8\n" }, withShards(MODERATE)],
+    ["names the shards that don't wait at aggressive while hive rent shards has a number and a time is set there", { file: "aggressive\n", shards: "8\n", figures: '{"aggressive":{"wait":3}}' }, withShards(AGGRESSIVE_AFTER_3)],
+    ["names no shards at aggressive, where no run has to wait, while hive rent shards has a number", { file: "aggressive\n", shards: "8\n" }, AGGRESSIVE],
+    ["names no shards at low while hive rent shards is off", { file: "low\n", shards: "off\n" }, LOW],
+    ["names no shards at low while the file of hive rent shards can't be understood, since no run goes by it then", { file: "low\n", shards: "soon\n" }, LOW],
+    ["names no shards at low while the file of hive rent shards can't be read, since no run goes by it then", { file: "low\n", shards: "a folder" }, LOW],
+    ["names no shards at low while hive rent shards has a number and the dispatcher is of an older hive, which rents for none by itself", { file: "low\n", shards: "8\n", dispatcher: NONE_RENTED }, LOW],
+  ] as [string, Around, string][]).map(([what, around, says]): (typeof SAYS)[number] => [what, { dispatcher: RENTS_SHARDS, ...around }, null, { status: 0, stdout: `${says}No machine is rented.\n`, stderr: "" }, around.file!, 0]),
+  ...([
+    ["names the shards that don't wait", "", { dispatcher: RENTS_SHARDS }, withShards(LOW)],
+    ["names the shards that don't wait", ", also with no dispatcher", {}, withShards(LOW) + NO_DISPATCHER],
+    ["names the shards that don't wait", ", also with a dispatcher that can't answer", { dispatcher: 500 }, withShards(LOW) + ANSWERED_500],
+    ["names the shards that don't wait", ", also with a dispatcher that can't rent now", { dispatcher: { renting: { rented: null, why: NO_SIGN_IN }, cantRent: NO_SIGN_IN } }, withShards(LOW)],
+    ["names no shards", " and the dispatcher is of an older hive, which rents for none by itself", { dispatcher: NONE_RENTED }, LOW],
+    ["names no shards", " and the dispatcher is of an older hive still, which doesn't go by the level", { dispatcher: {} }, LOW + OLDER],
+    ["names no shards", " and the dispatcher is of a hive so old that it can't say how its machines stand", { dispatcher: 404 }, LOW + OLDEST],
+  ] as [string, string, Around, string][]).map(([what, when, around, stdout]): (typeof SAYS)[number] => [`sets low, and ${what}, while hive rent shards has a number${when}`, { shards: "8\n", ...around }, "low", { status: 0, stdout, stderr: "" }, "low\n", 0]),
+  ["names no shards at low while hive rent shards has a number and the dispatcher is of a hive so old that it can't say how its machines stand, and asks aws itself", { file: "low\n", shards: "8\n", dispatcher: 404, aws: TWO }, null, { status: 0, stdout: `${LOW}2 machines are rented.\n${OLDEST}`, stderr: "" }, "low\n", 1],
 ];
 
-for (const [what, { file = null, idle = null, figures = null, dispatcher, hasPrice = false, aws = "never" }, given, ends, after, calls] of SAYS) {
+for (const [what, { file = null, idle = null, figures = null, shards = null, dispatcher, hasPrice = false, aws = "never" }, given, ends, after, calls] of SAYS) {
   test(`hive rent level ${what}`, async (t) => {
     if (dispatcher === undefined) ownHome(t, "exit 0");
-    else await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify({ workers: [], waiting: [], ...(dispatcher === 500 ? {} : dispatcher) })));
+    else await fakeDispatcher(t, (to) => to.writeHead(typeof dispatcher === "number" ? dispatcher : 200).end(JSON.stringify({ workers: [], waiting: [], ...(typeof dispatcher === "number" ? {} : dispatcher) })));
     const at = dispatcherFile("rent-level");
     mkdirSync(path.dirname(at), { recursive: true });
     if (file === "a folder") mkdirSync(at);
@@ -409,6 +438,8 @@ for (const [what, { file = null, idle = null, figures = null, dispatcher, hasPri
     else if (idle !== null) writeFileSync(dispatcherFile("rent-idle"), idle);
     if (figures === "a folder") mkdirSync(dispatcherFile("rent-figures.json"));
     else if (figures !== null) writeFileSync(dispatcherFile("rent-figures.json"), figures);
+    if (shards === "a folder") mkdirSync(dispatcherFile("rent-shards"));
+    else if (shards !== null) writeFileSync(dispatcherFile("rent-shards"), shards);
     if (hasPrice === "a folder") mkdirSync(dispatcherFile("prices"));
     else if (hasPrice) writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-2\n");
     const called = fakeAws(t, aws);
