@@ -285,8 +285,10 @@ function isProgram(file: string): boolean {
 /**
  * Opens a session in this terminal, for the human to go on with, and waits until
  * it has ended. It has the limits and all else that runSession gives a session
- * of this `spec`, whose `message` and `answer` aren't used. `ready` is what
- * readyToOpen gave. Of the functions in `spec`, only `started` is called. Gives
+ * of this `spec`, whose `message` and `answer` aren't used. What Claude Code prints
+ * goes to the terminal as it is, so hive takes no secret out of it and doesn't see
+ * whether each of the `servers` is connected. `ready` is what readyToOpen gave. Of
+ * the functions in `spec`, only `started` is called. Gives
  * back the exit code of Claude Code, or the signal that ended it. Ctrl-C is
  * Claude Code's to hear while it is there, and hive goes on. One that comes
  * before that keeps the session from starting, and this then throws a NotBegun.
