@@ -24,7 +24,8 @@
 //
 // It also notes what it did, for the Services tile of hive-v3 in Herdr: how each
 // run was queued, what became of it and of each worker, how many machines it
-// rented by itself and which it gave back. It decides nothing by that.
+// rented by itself, which it gave back and why it couldn't rent one. It decides
+// nothing by that.
 
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
@@ -61,7 +62,7 @@ import { costOf, openTimes } from "./rented.ts";
 import { rentedNameOf, rentedNamesOf } from "./instances.ts";
 import { openScalerLog } from "./scaler-log.ts";
 import type { GaveBack, Refused, Rented } from "./scaler-log.ts";
-import { ASKS, openScaler } from "./scaler.ts";
+import { ASKS, openScaler, reasonOf } from "./scaler.ts";
 import type { Facts, Noted, WorkerFact } from "./scaler.ts";
 
 const OWN_WORKER = path.join(import.meta.dirname, "own-worker.ts");
@@ -1046,16 +1047,41 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       const name = rentedNameOf(worker);
       return isGone && name !== null && !there.includes(name) ? [worker] : [];
     }));
-  /** Keeps a line of the scaler, and notes for Herdr how many machines were rented or which one was given back, also when the line can't be kept. */
+  /** Each reason for which a rent that failed was noted in the scaler's look that goes on now, as reasonOf has it. */
+  const notedNow = new Set<string>();
+  /** Each reason for which one failed in that look, noted or not, since its last line on what was rented. The next look goes by them. */
+  const failedSince = new Set<string>();
+  /** The reasons that the last look with a failure left in failedSince, or none once a rent has worked. */
+  let failedBefore = new Set<string>();
+  /** Keeps a line of the scaler, and notes for Herdr how many machines were rented, which one was given back or why one couldn't be rented, also when the line can't be kept. A rent that fails isn't noted when the same reason was noted before in the same look, or when one failed for it in the last look in which any did and none has worked since. */
   const keepScaled = (line: Rented | Refused | GaveBack, noted?: Noted) => {
     scalerLog.keep(line);
+    if (line.did === "refused") {
+      const reason = reasonOf(line.why);
+      failedSince.add(reason);
+      if (notedNow.has(reason) || failedBefore.has(reason)) return;
+      notedNow.add(reason);
+      record("Scaler", `Couldn't rent a machine: ${line.why.trim().replace(/\s*\n\s*/g, " ")}`);
+      return;
+    }
+    if (line.did === "rented") {
+      failedSince.clear();
+      failedBefore.clear();
+    }
     if (noted === undefined) return;
     const { did, machines } = line;
     const { count, reason } = noted;
     record("Scaler", did === "gave-back" ? `Gave back ${machines[0]}, ${count} still rented: ${reason}` : `Rented ${machines.length} ${machines.length === 1 ? "machine" : "machines"}, with ${count} already rented: ${reason}`);
   };
+  /** Ends the failures of a look, so that the next one goes by why rents failed in it. One with no failure leaves that as it was. */
+  const endFailures = () => {
+    if (failedSince.size > 0) failedBefore = new Set(failedSince);
+    notedNow.clear();
+    failedSince.clear();
+  };
   const hasConnected = (machine: string) => [...heardFrom].some((worker) => isOf(machine, worker));
   const scaler = openScaler(rentFacts, says, dropGivenBack, keepScaled, (leaving, rented) => {
+    endFailures();
     const isConnected = (worker: string) => workers.has(worker) && isThere(workers.get(worker)!);
     if (rented !== null) for (const worker of [...heardFrom]) if (!isConnected(worker) && !rented.some((name) => isOf(name, worker))) heardFrom.delete(worker);
     on.looked?.(leaving);

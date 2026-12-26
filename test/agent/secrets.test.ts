@@ -33,3 +33,19 @@ for (const [what, variable, items, spoil, gives] of READ) {
     if (gives === "from the variable" && keychain !== null) assert.deepEqual(keychain.asked(), [], "the keychain isn't asked");
   });
 }
+
+/** Each row is a name that hive takes for no secret, and the name of the one that a lookup of it would find. */
+const NO_NAMES: [what: string, name: string, found: string][] = [
+  ["a NUL character in it, after the name of one that is there", "TEST_ONE\0MORE", "TEST_ONE"],
+  ["half of a surrogate pair in it, which a program is given as another character", "TEST_ONE\ud800", "TEST_ONE\ufffd"],
+  ["a line break in it", "TEST_ONE\nMORE", "TEST_ONE\nMORE"],
+];
+for (const [what, name, found] of NO_NAMES) {
+  test(`a secret whose name has ${what} is null, and nothing is looked up`, async (t) => {
+    const keychain = holding(t, [[`hive-secret/${found}`, ME, "from the keychain"]]);
+    assert.equal(await readSecret(name), null, "with its item");
+    setEnv(t, `HIVE_SECRET_${found}`, "from the variable");
+    assert.equal(await readSecret(name), null, "with its variable");
+    assert.deepEqual(keychain.asked(), [], "the keychain isn't asked");
+  });
+}
