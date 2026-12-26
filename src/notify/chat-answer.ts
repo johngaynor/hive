@@ -1,21 +1,29 @@
 // The hive of one chat with Claude in Telegram, which the notifier starts for a
-// message there and doesn't wait for. It has Claude answer each message that waits,
-// one after the other, shows meanwhile that it is typing, and sends each reply to
-// the chat's thread itself. Then it ends, so that nothing runs while nobody writes.
+// message or a tap there and doesn't wait for. It has Claude answer each message
+// that waits, one after the other, shows meanwhile that it is typing, and sends
+// each reply to the chat's thread itself. When Claude asks for a command, it sends
+// that with two buttons. Then it ends, so that nothing runs while nobody writes,
+// also while a tap is awaited, however long that takes. Only this hive decides
+// what becomes of such a command, but for the /end of the chat, which the notifier
+// sees to.
 
+import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { aboutSpace } from "../agent/chat-prompt.ts";
 import { CutOff, SessionGone, runChat } from "../agent/chat.ts";
+import type { Reply } from "../agent/chat.ts";
+import type { Tap } from "../agent/chat-guard.ts";
 import { hearInterrupt } from "../card/stop.ts";
 import { HiveError, saidBy } from "../error.ts";
-import { dropMessage, hasEnded, isClaudeAtWork, isDue, lockChat, noteClaude, readChat, readMessage, saveChat, saveTurn, signalTo, turnOf, waitingIn, waits } from "./chat-files.ts";
-import type { Chat } from "./chat-files.ts";
-import { checkPaired, reposIn } from "./chats.ts";
+import { plain } from "../plain.ts";
+import { UNREAD, askedIn, dropAsked, dropMessage, dropTap, hasEnded, isClaudeAtWork, isDue, isWrittenInstead, lockChat, noteClaude, readChat, readMessage, saveAsked, saveChat, saveTurn, signalTo, tapOn, turnOf, waitingIn, waits } from "./chat-files.ts";
+import type { Asked, Chat } from "./chat-files.ts";
+import { OUTCOMES, chatButtons, checkPaired, reposIn, withOutcome } from "./chats.ts";
 import { NOTIFIERS } from "./index.ts";
 import { Refused, TokenRefused, cutTo, findToken } from "./notifier.ts";
-import type { Notifier } from "./notifier.ts";
+import type { Button, Notifier } from "./notifier.ts";
 
 /** How long it waits before it tries again to send what couldn't be sent for now, in milliseconds, as the notifier does with an event. */
 const AGAIN = 5000;
@@ -26,15 +34,32 @@ const TYPING = 4000;
 /** How long a claude that was left at work has to end after each signal, in milliseconds. */
 const ENDING = 10_000;
 
+/** The characters that the longest of OUTCOMES takes under a command. */
+const ROOM = Math.max(...Object.values(OUTCOMES).map((outcome) => withOutcome("", outcome).length));
+
+/** The characters that a phone shows nothing of, or that turn the text around, beside the control characters that plain() has signs for, and those that look like a space or a line break and are none to a shell, such as U+00A0, U+2028 and U+2800. Something could be hidden in them, which the user would approve without seeing it. A few emoji have one in them too, and show it. */
+const UNSEEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]|(?! )\p{Z}/gu;
+
 /** What the chat is told of where it is, after what a chat in Herdr is told. */
-const ON_A_PHONE =
-  "This chat is in Telegram, and the user reads it on a phone, so keep your replies short. Here you can only read files and run commands that only read: you can change nothing, reach no host and run no hive. For anything else, say what to run at the computer.";
+const ON_A_PHONE = [
+  "This chat is in Telegram, and the user reads it on a phone, so keep your replies short. You can read files and run commands that only read. You have no tool that changes a file, so propose a card for a change to a repo.",
+  "A command that needs more, such as `hive run`, `hive answer` or a call to Linear, has to leave the sandbox: run it with Bash and `dangerouslyDisableSandbox` set to true. The user then gets the whole command with the buttons Approve and Deny, and it runs only once they have tapped Approve.",
+  "Right before each such command, say in a line or two what it does and why, such as which card it starts and what that asks for. That tap is the yes that the rules above ask for, so don't ask for a typed one too. Run one such command at a time, and write it plainly. When the user taps Deny, don't run it in another form, and ask what they want instead.",
+  "For Linear, call https://api.linear.app/graphql with curl in such a command, which reads the key itself and gives it to curl on stdin, since any program can read a command's arguments, as in `printf 'Authorization: %s\\n' \"$(security find-generic-password -s hive-linear -w)\" | curl -sS -H @- -H 'Content-Type: application/json' --data '{\"query\":\"{ viewer { name } }\"}' https://api.linear.app/graphql`. Never print the key.",
+  "A command that has to do with the bot's token or its pairing, or that runs `hive notifier`, is refused, and the user isn't asked.",
+].join(" ");
 
 /** What the thread is told of a reply that didn't get there in whole. Claude Code keeps what there was of it in the session. */
 const CUT_OFF = "This reply was cut off. The next message goes on from there.";
 
 /** What the thread is told once Claude Code has cleared the chat's session away. */
 const GONE = "Claude Code no longer has this chat. Start another with /new <message>.";
+
+/** What the thread is told when what was kept of the command that waits can't be read, and so not which message has its buttons. */
+const ASKED_LOST = "What hive kept of the last command that Claude asked for can't be read, so that command isn't run and its buttons do nothing. Ask Claude for it again.";
+
+/** What the thread is told when a tap can't be read. */
+const TAP_LOST = "Your tap can't be read, so nothing was run. Tap Approve or Deny again.";
 
 /** The chat that this hive answers. */
 interface Talk {
@@ -48,7 +73,7 @@ interface Talk {
   says: (line: string) => void;
 }
 
-/** Has Claude answer the messages that wait in the chat called `id`, and sends each reply, or why there is none, to the chat's thread. Says there first when an earlier reply was cut off. Does nothing while another hive answers the chat. `says` is told what goes wrong. Throws a HiveError when the bot's token is refused or the chat isn't paired any more, and when there is no token, so that the thread can't be told anything. */
+/** Has Claude answer the messages that wait in the chat called `id`, or go on after a tap there, and sends each reply, or why there is none, to the chat's thread. Says there first when an earlier reply was cut off. Does nothing while another hive answers the chat. `says` is told what goes wrong. Throws a HiveError when the bot's token is refused or the chat isn't paired any more, and when there is no token, so that the thread can't be told anything. */
 export async function answerChat(id: string, says: (line: string) => void): Promise<void> {
   const [chat, thread] = id.split("-") as [string, string];
   const service = NOTIFIERS[0]!; // As the notifier has it.
@@ -65,28 +90,68 @@ export async function answerChat(id: string, says: (line: string) => void): Prom
   }
 }
 
-/** Sees to the turn that an earlier hive didn't end, and then takes a turn for each message, until none waits or the chat has ended. When the claude of that hive can't be ended, it takes none, and the messages go on waiting. */
+/** Sees to the turn that an earlier hive didn't end, and then takes a turn for each message, and for a tap, until nothing is left to do or the chat has ended. While a command waits for a tap, the messages that waited before its buttons came wait too. When the claude of that hive can't be ended, it takes none, and all goes on waiting. */
 async function answerAll(talk: Talk): Promise<void> {
   const { id } = talk;
   try {
     await stopLeft(id);
   } catch (error) {
     await give(talk, [notStarted(error)], "So the thread isn't told why Claude couldn't be started.");
+    dropTap(id); // The buttons go on working, and a message that is typed now takes the place of the tap.
     throw error;
   }
-  const left = turnOf(id);
-  // A message that still waits was never known to be in the session, and got no reply, so it is asked again below.
-  if (left?.ended === false && (left.update === null || !waits(id, left.update))) {
-    await give(talk, [CUT_OFF], "So the thread isn't told that its reply was cut off.");
-    saveTurn(id, { update: left.update, ended: true });
-  }
+  await endLeft(talk);
   while (!hasEnded(id)) {
-    const [update] = waitingIn(id);
-    if (update === undefined) return;
+    const waiting = waitingIn(id);
     const last = turnOf(id);
-    if (last?.ended === true && last.update === update) dropMessage(id, update); // It was answered, and the hive that did it was killed right then.
-    else await takeTurn(talk, update);
+    if (last?.ended === true && last.update !== null && waiting.includes(last.update)) {
+      dropMessage(id, last.update); // It was answered, and the hive that did it was killed right then.
+      continue;
+    }
+    const asked = askedIn(id);
+    if (asked === null) {
+      if (waiting.length === 0) return;
+      await takeTurn(talk, waiting.slice(0, 1));
+      continue;
+    }
+    if (asked === UNREAD) {
+      await give(talk, [ASKED_LOST], "So the thread isn't told that a command can't be read.");
+      dropAsked(id);
+      continue;
+    }
+    const answer = answerTo(id, asked, waiting);
+    if (answer === null) return;
+    if (answer === UNREAD) {
+      await give(talk, [TAP_LOST], "So the thread isn't told that a tap can't be read.");
+      dropTap(id);
+    } else if (answer === "wrote") {
+      await sayOutcome(talk, asked, OUTCOMES.wrote);
+      dropAsked(id);
+      await takeTurn(talk, waiting);
+    } else await takeTap(talk, asked, answer);
   }
+}
+
+/** What the user answered to the command of `asked` so far, by the messages that wait and the tap that is kept, or null for nothing yet. A message that was typed in the tap's place counts over a tap, whichever came first, so that the command isn't run. */
+function answerTo(id: string, asked: Asked, waiting = waitingIn(id)): "wrote" | "approved" | "denied" | typeof UNREAD | null {
+  if (isWrittenInstead(asked, waiting)) return "wrote";
+  const tap = tapOn(id, asked);
+  if (tap === null || tap === UNREAD) return tap;
+  return tap.approved ? "approved" : "denied";
+}
+
+/** Ends the turn that an earlier hive didn't, when there is one, and tells the thread when its reply was cut off. A message that still waits was never known to be in the session, and got no reply, so its turn is left for it to be asked again. */
+async function endLeft(talk: Talk): Promise<void> {
+  const { id } = talk;
+  const left = turnOf(id);
+  if (left?.ended !== false) return;
+  const asked = askedIn(id);
+  if (asked !== UNREAD && (asked === null || asked.message === null)) {
+    dropAsked(id); // Its buttons may never have come.
+    if (left.update !== null && waits(id, left.update)) return;
+    await give(talk, [CUT_OFF], "So the thread isn't told that its reply was cut off.");
+  } // Otherwise the command came with its buttons, and with that all of the reply, or answerAll tells the thread that it can't be read.
+  saveTurn(id, { update: left.update, ended: true });
 }
 
 /** Ends the claude that an earlier hive left at work when it was killed, since only one may go on with a session at a time. */
@@ -98,18 +163,62 @@ async function stopLeft(id: string): Promise<void> {
   throw new HiveError("A claude that is left of an earlier reply doesn't end, so this chat can't go on.");
 }
 
-/** Has Claude answer the message of `update`, and sends the reply. The turn is noted as it begins and as it ends, so that the next hive knows of a reply that was cut off. */
-async function takeTurn(talk: Talk, update: number): Promise<void> {
-  const { id, service } = talk;
-  const sent = new AbortController();
-  const typing = showTyping(talk, sent.signal);
-  try {
-    const reply = await replyTo(talk, update);
-    await give(talk, partsOf(reply, service.longest), "The rest of the reply isn't sent.");
+/** Has Claude answer the messages of `updates` as one, and sends the reply. The turn is noted as it begins and as it ends, by the last of them, so that the next hive knows of a reply that was cut off. */
+async function takeTurn(talk: Talk, updates: number[]): Promise<void> {
+  const { id } = talk;
+  const update = updates.at(-1)!;
+  await whileTyping(talk, async () => {
+    await sendReply(talk, await replyTo(talk, updates));
     saveTurn(id, { update, ended: true });
-    dropMessage(id, update); // Last, since one that waits while its turn has ended is known to be answered.
+    for (const one of updates) dropMessage(id, one); // Last, since one that waits while its turn has ended is known to be answered.
+  });
+}
+
+/**
+ * Has Claude go on after the user's tap on `asked`, and sends the reply. When
+ * readyFor says that Claude can't be started, the thread is told why and the tap
+ * is forgotten, so that the buttons go on working. Otherwise the message with the
+ * command says what was tapped, and the command is forgotten before claude is
+ * started. So it runs once at most, whenever this hive is killed: the next one
+ * takes the tap again while the command is still kept, and after that says that
+ * the reply was cut off. When claude itself can't be started then, as when it
+ * isn't on the PATH, the thread is told that, the command isn't run, and its
+ * buttons are gone. When the user has answered otherwise by the time that the
+ * command would be forgotten, this does nothing more, and that answer counts. When
+ * there is no answer to read by then, the buttons come back.
+ */
+async function takeTap(talk: Talk, asked: Asked, answer: "approved" | "denied"): Promise<void> {
+  const { id, chat } = talk;
+  let ready: Ready;
+  try {
+    ready = await readyFor(id);
+  } catch (error) {
+    await give(talk, [notStarted(error)], "So the thread isn't told why Claude couldn't be started.");
+    return dropTap(id);
+  }
+  checkPaired(chat);
+  if (answerTo(id, asked) !== answer) return; // That took a while.
+  await sayOutcome(talk, asked, OUTCOMES[answer]);
+  const now = answerTo(id, asked); // So did this, when the service couldn't be reached.
+  if (now === null || now === UNREAD) return changeAsked(talk, asked, asked.text, chatButtons(talk.thread, asked.key)); // The notifier forgot the tap, as when a later one failed there, or it can't be read. It takes another one.
+  if (now !== answer) return;
+  const update = turnOf(id)?.update ?? null;
+  await whileTyping(talk, async () => {
+    saveTurn(id, { update, ended: false });
+    dropAsked(id);
+    await sendReply(talk, await askClaude(talk, ready, null, { call: asked.call, approved: answer === "approved" }));
+    saveTurn(id, { update, ended: true });
+  });
+}
+
+/** Does `work` while the thread shows that the bot is typing. */
+async function whileTyping(talk: Talk, work: () => Promise<void>): Promise<void> {
+  const done = new AbortController();
+  const typing = showTyping(talk, done.signal);
+  try {
+    await work();
   } finally {
-    sent.abort();
+    done.abort();
     await typing;
   }
 }
@@ -117,40 +226,66 @@ async function takeTurn(talk: Talk, update: number): Promise<void> {
 /** What the thread is told when `error` comes before claude is started. */
 const notStarted = (error: unknown) => `Claude couldn't be started: ${saidBy(error)}`;
 
-/** What Claude replies to the message of `update`, or why it doesn't. It is empty when the chat has ended meanwhile. Throws a HiveError when the chat isn't paired any more, and the message goes on waiting then. */
-async function replyTo({ id, chat, says }: Talk, update: number): Promise<string> {
-  let kept: Chat;
-  let message: string | null;
-  let repos: string[];
-  let prompt: string;
+/** A reply that only says `text`. */
+const only = (text: string): Reply => ({ said: text, asks: null });
+
+/** What claude is started with. */
+interface Ready {
+  kept: Chat;
+  repos: string[];
+  prompt: string;
+}
+
+/** What claude is started with in the chat called `id`. Throws an error that says why it can't be. */
+async function readyFor(id: string): Promise<Ready> {
+  const kept = readChat(id);
+  if (!existsSync(kept.space)) throw new HiveError(`the space's folder ${kept.space} isn't there any more.`);
+  if (kept.account !== null && !existsSync(kept.account)) throw new HiveError(`the account's folder ${kept.account} isn't there any more.`);
+  const repos = reposIn(kept.space); // Read again, since a link may have changed since the notifier looked.
+  return { kept, repos, prompt: await promptFor(kept.space) };
+}
+
+/** What Claude replies to the messages of `updates`, in one with a blank line between them, or why it doesn't. It is empty when the chat has ended meanwhile. Throws a HiveError when the chat isn't paired any more, and the messages go on waiting then. */
+async function replyTo(talk: Talk, updates: number[]): Promise<Reply> {
+  const { id, says } = talk;
+  let messages: string[];
+  let ready: Ready;
   try {
-    message = readMessage(id, update);
-    saveTurn(id, { update, ended: false });
-    kept = readChat(id);
-    if (!existsSync(kept.space)) throw new HiveError(`the space's folder ${kept.space} isn't there any more.`);
-    if (kept.account !== null && !existsSync(kept.account)) throw new HiveError(`the account's folder ${kept.account} isn't there any more.`);
-    repos = reposIn(kept.space); // Read again, since a link may have changed since the notifier looked.
-    prompt = await promptFor(kept.space);
+    messages = updates.map((update) => readMessage(id, update)).filter((message) => message !== null);
+    saveTurn(id, { update: updates.at(-1)!, ended: false });
+    ready = await readyFor(id);
   } catch (error) {
-    return notStarted(error);
+    return only(notStarted(error));
   }
-  if (message === null || hasEnded(id)) return "";
+  if (messages.length === 0) return only("");
+  return askClaude(talk, ready, messages.join("\n\n"), undefined, () => {
+    // They are in the session from now on. The last one goes last, since the turn is known by it.
+    try {
+      for (const update of updates) dropMessage(id, update);
+    } catch (error) {
+      says(`A message that Claude has still waits: ${saidBy(error)}`);
+    }
+  });
+}
+
+/** What Claude says to `message`, or, with none, to the `tap` on the command that it asked for, or why it says nothing. It is empty when the chat has ended meanwhile. `taken` is told once the session is known, which is kept by then. Throws a HiveError when the chat isn't paired any more. */
+async function askClaude({ id, chat, says }: Talk, { kept, repos, prompt }: Ready, message: string | null, tap?: Tap, taken = () => {}): Promise<Reply> {
+  if (hasEnded(id)) return only("");
   checkPaired(chat); // Again, since the reply before this one, or a claude that was left at work, can have taken a while.
-  /** Keeps the session, and then has the message wait no more, since it is in the session from now on. */
   const keepSession = (session: string) => {
     try {
       saveChat(id, { ...kept, session });
-      dropMessage(id, update);
     } catch (error) {
-      says(`The chat's session isn't kept: ${saidBy(error)}`); // The reply comes all the same.
+      return says(`The chat's session isn't kept: ${saidBy(error)}`); // The reply comes all the same.
     }
+    taken();
   };
   try {
-    return await runChat({ folder: kept.space, repos, prompt, message, account: kept.account, resume: kept.session, started: (pid) => noteClaude(id, pid), session: keepSession });
+    return await runChat({ folder: kept.space, repos, prompt, message, tap, account: kept.account, resume: kept.session, started: (pid) => noteClaude(id, pid), session: keepSession });
   } catch (error) {
-    if (error instanceof SessionGone) return GONE;
+    if (error instanceof SessionGone) return only(GONE);
     await hearInterrupt(); // As the computer shuts down, this hive is killed too. The next one then tells the thread that the reply was cut off, or asks again when Claude Code hadn't said its session.
-    return error instanceof CutOff ? CUT_OFF : `Claude gave no reply: ${saidBy(error)}`;
+    return only(error instanceof CutOff ? CUT_OFF : `Claude gave no reply: ${saidBy(error)}`);
   }
 }
 
@@ -193,33 +328,78 @@ function partsOf(text: string, longest: number): string[] {
   return [...parts, rest].filter((part) => part.trim() !== "");
 }
 
-/** Sends `parts` to the thread, one after the other. Once the service refuses one, the rest is given up on, and `says` is told so, with `lost`. When it refuses the token, no other part or reply could be sent either, so it throws a HiveError that says the same. */
-async function give(talk: Talk, parts: string[], lost: string): Promise<void> {
+/**
+ * Sends the reply to the thread. The command that it asks for comes after what
+ * Claude said, whole, with a visible sign in place of each character that a
+ * phone wouldn't show or that would turn the text around, and with the buttons
+ * under its last part. That goes for each carriage return too, which plain() takes
+ * for a part of a line break, since a shell doesn't: a `\` before it no longer has
+ * the next line go on from this one. The command is kept before that part is sent,
+ * so that a fast tap finds it, and again with the id of the message. When the
+ * service refuses a part, no button comes.
+ */
+async function sendReply(talk: Talk, { said, asks }: Reply): Promise<void> {
+  const { id, thread, service } = talk;
+  const parts = partsOf(said, service.longest);
+  if (asks === null) return void (await give(talk, parts, "The rest of the reply isn't sent."));
+  const lost = "The command that Claude asks for isn't sent in full, so it can't be approved.";
+  const command = partsOf(plain(asks.command.replaceAll("\r", "␍")).replace(UNSEEN, "�"), service.longest - ROOM);
+  const text = command.pop()!; // There is one, since runChat gives no blank command.
+  if ((await give(talk, [...parts, ...command], lost)) === null) return;
+  const asked: Asked = { key: randomBytes(4).toString("hex"), call: asks.call, message: null, text, waited: waitingIn(id) };
+  saveAsked(id, asked);
+  const message = await give(talk, [text], lost, chatButtons(thread, asked.key));
+  if (message === null) dropAsked(id);
+  else saveAsked(id, { ...asked, message });
+}
+
+/** Sends `parts` to the thread, one after the other, with `buttons` under each, and gives back the id of the last one, which is 0 when there is none. Once the service refuses one, the rest is given up on, `says` is told so, with `lost`, and it gives null. */
+async function give(talk: Talk, parts: string[], lost: string, buttons: Button[][] = []): Promise<number | null> {
+  const { chat, thread, service } = talk;
+  return unlessRefused(talk, lost, async () => {
+    let message = 0;
+    for (const part of parts) message = await keepTrying(talk, (token) => service.send(token, chat, part, { thread, buttons }));
+    return message;
+  });
+}
+
+/** Has the message with the command of `asked` say what has become of it, with no buttons. */
+const sayOutcome = (talk: Talk, asked: Asked, outcome: string): Promise<void> => changeAsked(talk, asked, withOutcome(asked.text, outcome));
+
+/** Has the message with the command of `asked` say `text`, with `buttons` under it. One that the service refuses to change stays as it is, which `says` is told. */
+async function changeAsked(talk: Talk, { message }: Asked, text: string, buttons: Button[][] = []): Promise<void> {
+  if (message === null) return;
+  const { chat, service } = talk;
+  await unlessRefused(talk, "So the message with the command doesn't say what became of it.", () => keepTrying(talk, (token) => service.edit(token, chat, message, text, buttons)));
+}
+
+/** What `work` gives back, or null when the service refuses it, which `says` is told, with `lost`. When it refuses the token, nothing else could be sent either, so it throws a HiveError that says the same. */
+async function unlessRefused<T>(talk: Talk, lost: string, work: () => Promise<T>): Promise<T | null> {
   try {
-    for (const part of parts) await sendPart(talk, part);
+    return await work();
   } catch (error) {
     if (error instanceof TokenRefused) throw new HiveError(`${error.message}\n${lost}`);
     if (!(error instanceof Refused)) throw error;
     talk.says(`${error.message}\n${lost}`);
+    return null;
   }
 }
 
 /**
- * Sends `part` to the thread, and tries again for as long as the service can't
- * take it for now, which `says` is told once for each reason. The token may have
- * been replaced since this hive began, so it is looked up again for each try.
- * Throws a Refused when the service refuses the part, a TokenRefused when it
- * refuses the token, and a HiveError once the chat isn't paired any more or has
- * ended, since it would otherwise try for ever.
+ * Does `work` with the bot's token, and tries again for as long as the service
+ * can't take it for now, which `says` is told once for each reason. The token may
+ * have been replaced since this hive began, so it is looked up again for each try.
+ * Throws a Refused when the service refuses it, a TokenRefused when it refuses the
+ * token, and a HiveError once the chat isn't paired any more or has ended, since
+ * it would otherwise try for ever.
  */
-async function sendPart({ id, chat, thread, service, token, says }: Talk, part: string): Promise<void> {
+async function keepTrying<T>({ id, chat, thread, service, token, says }: Talk, work: (token: string) => Promise<T>): Promise<T> {
   for (let said = ""; ; await wait(AGAIN)) {
     const newest = await findToken(service).catch(() => token);
     checkPaired(chat);
     if (hasEnded(id)) throw new HiveError(`The chat in thread ${thread} has ended, so hive sends nothing more there.`);
     try {
-      await service.send(newest, chat, part, { thread });
-      return;
+      return await work(newest);
     } catch (error) {
       if (!(error instanceof HiveError) || error instanceof Refused || error instanceof TokenRefused) throw error;
       if (error.message !== said) says(`${error.message}\nIt tries again every ${AGAIN / 1000} seconds.`);
