@@ -601,6 +601,10 @@ const REFUSED: [what: string, refused: Refused][] = [
     { run: { handoffs: FAILED_AT_REVIEW }, set: (_, folder) => (ran(folder, "review", "failed", 20, "critic"), logs(folder, "review", "started", 10)), says: fresh("review") },
   ],
   [
+    "is at review, which failed and was stopped as it ran again, both under an older hive, once a newer one had begun a session of build",
+    { run: { handoffs: FAILED_AT_REVIEW, began: began("build", "main", 1, 30) }, set: (_, folder) => (ran(folder, "review", "failed", 20, "critic"), logs(folder, "review", "started", 10)), says: fresh("review") },
+  ],
+  [
     "is at review, which failed, crashed in a new session, and was killed as it ran again",
     {
       run: { handoffs: FAILED_AT_REVIEW },

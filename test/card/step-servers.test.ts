@@ -387,12 +387,15 @@ const NOT_BEGUN: [what: string, url: string, tell: (stopping: AbortController) =
 for (const [what, url, tell, times, says] of NOT_BEGUN) {
   test(`no claude is started for a session when ${what}`, async (t) => {
     const claude = fakeClaude(t, [ANSWER]);
+    const starts = path.join(claude.folder, "starts");
+    commands(t, { claude: `echo started >> "${starts}"\nexec "${claude.folder}/claude" "$@"` }); // The stand-in itself notes a call only once it has its message, which a claude that hive left alone never gets.
     const stopping = new AbortController();
     const told: string[] = [];
     const begins = (session: string) => (told.push(session), tell(stopping));
     await assert.rejects(runSession({ ...specOf(claude.folder, [approved(t, "docs", { url })]), begins, stop: stopping.signal }), { message: says });
     assert.equal(told.length, times);
-    assert.equal(claude.calls().length, 0);
+    await runSession(specOf(claude.folder, undefined)); // One that was started before it has said so by the time that this one has ended.
+    assert.equal(readFileSync(starts, "utf8"), "started\n", "only the session after it is started");
   });
 }
 

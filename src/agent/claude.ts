@@ -186,14 +186,16 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   // The key comes last, so that it counts where a secret has the same value.
   const clean = cleaner(new Map([...takenOut, ...(key === null ? [] : [[key, "<the key>"] as const])]));
   const folders = gitFolders(spec.folder);
-  const env = sessionEnv(payer, gitEnv(spec.folder, folders));
   const newId = begins === undefined || spec.resume !== undefined ? undefined : randomUUID();
-  const args = sessionArgs(spec, folders, { newId }); // First, since it can throw, and no session begins then.
+  /** The environment and the arguments of claude, by what git's folders and settings hold now, such as the worktrees that there are. */
+  const startWith = () => ({ env: sessionEnv(payer, gitEnv(spec.folder, folders)), args: sessionArgs(spec, folders, { newId }) });
   if (begins !== undefined) {
+    startWith(); // Only for what it throws, since no session begins then.
     begins((spec.resume ?? newId)!);
     await hearInterrupt(); // As above, since it may run git too.
     if (stop?.aborted) throw notBegun();
   }
+  const { env, args } = startWith(); // Not before that wait, or a worktree that is made meanwhile wouldn't be kept from the agent's commands.
   const running = promisify(execFile)("claude", args, { cwd: spec.folder, env, maxBuffer: Infinity });
   // Claude Code prints its result when it fails too, so a failure is read the same way.
   const ended = running.then(
@@ -344,8 +346,8 @@ export async function openSession(spec: SessionSpec, { folders, env }: Ready): P
   const why = (error: unknown) => notStarted((error as NodeJS.ErrnoException).code, spec.folder, env);
   const run = async () => {
     const note = agentNote(spec.folder);
-    const args = sessionArgs(spec, folders, { byHand: true });
     await stopWhenInterrupted();
+    const args = sessionArgs(spec, folders, { byHand: true }); // Not before that wait, as in runSession.
     let child: ReturnType<typeof spawn>;
     try {
       child = spawn("claude", args, { cwd: spec.folder, env, stdio: "inherit" });
