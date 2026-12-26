@@ -96,17 +96,22 @@ export async function newChat(service: Notifier, token: string, chat: string, up
   }
 }
 
-/** Has the chat with Claude in the thread `thread` of `chat` go on with what `update` says there: it keeps that, and starts the chat's hive, unless one is at work there, which goes on with it by itself. One that has ended is told so in place of that. When it can't go on, the message isn't kept, and the thread is told why. */
+/** Has the chat with Claude in the thread `thread` of `chat` go on with what `update` says there: it keeps that, and starts the chat's hive, unless one is at work there, which goes on with it by itself. One that has ended is told so in place of that. When it can't go on, the message isn't kept, and the thread is told why. A tap from before it is forgotten then too, since the message was typed in its place. */
 export async function sayInChat(service: Notifier, token: string, chat: string, thread: number, update: Update, says: (line: string) => void): Promise<void> {
   const id = `${chat}-${thread}`;
   if (hasEnded(id)) return tell(service, token, chat, thread, `${ENDED} Start another with /new <message>.`, says);
   try {
-    await findToken(service); // As for a /new.
-    checkPaired(chat);
-    readChat(id);
-    const isAtWork = isAnswered(id);
-    if (!keepMessage(id, update.id, update.text.trim()) || isAtWork) return; // If that hive has let go of the chat by now, the next look goes on with it.
-    says(wentOn(thread, await startFor(id, update)));
+    try {
+      await findToken(service); // As for a /new.
+      checkPaired(chat);
+      readChat(id);
+      const isAtWork = isAnswered(id);
+      if (!keepMessage(id, update.id, update.text.trim()) || isAtWork) return; // If that hive has let go of the chat by now, the next look goes on with it.
+      says(wentOn(thread, await startFor(id, update)));
+    } catch (error) {
+      dropTap(id);
+      throw error;
+    }
   } catch (error) {
     // Any error, as with a /new.
     const why = saidBy(error);
@@ -150,7 +155,7 @@ export async function pressInChat(service: Notifier, token: string, chat: string
   const id = `${chat}-${thread}`;
   try {
     const asked = askedIn(id);
-    if (asked === UNREAD) return says(`Didn't take a tap in the chat in thread ${thread}: ${unreadIn(id)}`); // The chat's hive tells the thread, which the next look starts for that.
+    if (asked === UNREAD) return says(`Didn't take a tap in the chat in thread ${thread}: ${unreadIn(id)}`); // The next look starts the chat's hive, which tells the thread, but not once the chat has ended.
     if (asked?.key !== key) return;
     if (hasEnded(id)) return await sayNotRun(service, token, chat, id, message);
     try {

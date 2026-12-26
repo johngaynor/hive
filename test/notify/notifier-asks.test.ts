@@ -192,9 +192,9 @@ for (const [button, what, command, parts, outcome, runs, reply] of TAPS) {
 }
 
 test("each character that a phone wouldn't show, or that turns the text around, shows as a sign in the command that the buttons are under", async (t) => {
-  // A control character, a zero-width space, a soft hyphen, a letter among the tags, a variation selector, a filler, and a carriage return, which has the \ before it not join the lines.
-  const { telegram, ...at } = await asking(t, { command: () => "echo a\u202Eb\u001B[2K c\u200Bd\u00ADe\u{E0041}f\u{E0101}g\u3164h \\\r\necho i\nj" });
-  assert.equal((await at.open()).text, "echo a�b␛[2K c�d�e�f�g�h \\␍\necho i\nj");
+  // A control character, a zero-width space, a soft hyphen, a letter among the tags, a variation selector, a filler, and a carriage return, which has the \ before it not join the lines. Then a line separator, a paragraph separator, a blank of braille and a space that doesn't break, which no shell takes for a line break or a space.
+  const { telegram, ...at } = await asking(t, { command: () => "echo a\u202Eb\u001B[2K c\u200Bd\u00ADe\u{E0041}f\u{E0101}g\u3164h \\\r\necho i\nj\u2028k\u2029l\u2800m\u00A0n\to" });
+  assert.equal((await at.open()).text, "echo a�b␛[2K c�d�e�f�g�h \\␍\necho i\nj�k�l�m�n\to");
   await at.stop();
 });
 
@@ -451,6 +451,7 @@ const SPOILED: [name: "asked" | "tap", how: string, spoil: (file: string) => voi
   ["asked", "has half of its text", (file) => writeFileSync(file, '{"key":"'), ASKED_LOST, 0],
   ["asked", "has no key in it", (file) => writeFileSync(file, "{}"), ASKED_LOST, 0],
   ["asked", "is a folder", (file) => (rmSync(file), mkdirSync(file)), ASKED_LOST, 0],
+  ["asked", "has half of its text, and so has that of its turn", (file) => (writeFileSync(chatFile(FIRST_THREAD, "turn"), '{"upd'), writeFileSync(file, '{"key":"')), ASKED_LOST, 0],
   ["tap", "has half of its text", (file) => writeFileSync(file, '{"key":"'), TAP_LOST, 1],
   ["tap", "is a folder", (file) => mkdirSync(file), TAP_LOST, 1],
 ];
@@ -576,13 +577,69 @@ const UNTAKEN: [what: string, spoil: (telegram: FakeTelegram, buttons: Buttons, 
     /^Claude couldn't be started: EISDIR: /,
     () => rmSync(chatFile(FIRST_THREAD, "output"), { recursive: true }),
   ],
+  [
+    "its process ended before that, and the bot's token is gone as a message is typed in its place",
+    async (telegram, { message, approve }, token, stall) => {
+      await stall(() => telegram.press(PAIRED, message, approve));
+      rmSync(token);
+      telegram.sendIn(PAIRED, FIRST_THREAD, "Never mind.");
+    },
+    NO_TOKEN,
+    (token) => writeFileSync(token, "987:old\n"),
+  ],
+  [
+    "its process ended before that, and none can be started for a message that is typed in its place",
+    async (telegram, { message, approve }, _token, stall) => {
+      await stall(() => telegram.press(PAIRED, message, approve));
+      rmSync(chatFile(FIRST_THREAD, "output"));
+      mkdirSync(chatFile(FIRST_THREAD, "output"));
+      telegram.sendIn(PAIRED, FIRST_THREAD, "Never mind.");
+    },
+    /^Claude couldn't be started: EISDIR: /,
+    () => rmSync(chatFile(FIRST_THREAD, "output"), { recursive: true }),
+  ],
 ];
+/** Puts a keychain first on the PATH that has the bot's token for as long as the file that this gives is there. */
+function keychain(t: TestContext): string {
+  const token = path.join(realpathSync(mkdtempSync(path.join(tmpdir(), "hive-token-"))), "token");
+  t.after(() => rmSync(path.dirname(token), { recursive: true }));
+  writeFileSync(token, "987:old\n");
+  commands(t, { security: `cat "${token}"` });
+  return token;
+}
+
+/** Each row is what becomes of a tap on Approve while the message is being changed to say Approved, how, with the file that has the bot's token, and what the thread is told. */
+const LOST: [what: string, lose: (telegram: FakeTelegram, buttons: Buttons, token: string) => void, told: RegExp][] = [
+  ["is forgotten, since the notifier can't go on with a tap on Deny after it", (telegram, { message, deny }, token) => (rmSync(token), telegram.press(PAIRED, message, deny)), NO_TOKEN],
+  ["can't be read any more", () => writeFileSync(chatFile(FIRST_THREAD, "tap"), "{"), /^Your tap can't be read, so nothing was run\. Tap Approve or Deny again\.$/],
+];
+for (const [what, lose, told] of LOST) {
+  test(`when a tap on Approve ${what} while the message is being changed to say Approved, the command isn't run, and its buttons come back and work`, async (t) => {
+    const token = keychain(t);
+    const { telegram, ...at } = await asking(t, { keyless: true });
+    const buttons = await at.open();
+    telegram.hold("editMessageText");
+    telegram.press(PAIRED, buttons.message, buttons.approve);
+    await until("the message is being changed", () => editsOf(telegram).length === 1);
+    lose(telegram, buttons, token);
+    await at.taken();
+    telegram.hold(null);
+    await until("the thread is told, and the buttons are back", () => told.test(saidIn(telegram).at(-1)!) && editsOf(telegram).length === 2 && isFree());
+    const [, back] = telegram.asked().filter(({ method }) => method === "editMessageText");
+    assert.equal(textOf(back!), at.command);
+    assert.deepEqual(buttonsOf(back!).map((button) => button.callback_data), [buttons.approve, buttons.deny]);
+    assert.equal(at.runs(), 0);
+    writeFileSync(token, "987:old\n");
+    telegram.press(PAIRED, buttons.message, buttons.approve);
+    await says(telegram, "It said: done");
+    assert.equal(at.runs(), 1);
+    await at.stop();
+  });
+}
+
 for (const [what, spoil, why, mend] of UNTAKEN) {
   test(`a tap on Approve that isn't taken since ${what} is forgotten once the thread is told so, and a message typed after that has the command not run`, async (t) => {
-    const token = path.join(realpathSync(mkdtempSync(path.join(tmpdir(), "hive-token-"))), "token");
-    t.after(() => rmSync(path.dirname(token), { recursive: true }));
-    writeFileSync(token, "987:old\n");
-    commands(t, { security: `cat "${token}"` });
+    const token = keychain(t);
     const stall = stalling(t);
     const { telegram, ...at } = await asking(t, { keyless: true });
     const buttons = await at.open();

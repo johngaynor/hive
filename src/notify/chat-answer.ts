@@ -37,8 +37,8 @@ const ENDING = 10_000;
 /** The characters that the longest of OUTCOMES takes under a command. */
 const ROOM = Math.max(...Object.values(OUTCOMES).map((outcome) => withOutcome("", outcome).length));
 
-/** The characters that a phone shows nothing of, or that turn the text around, beside the control characters that plain() has signs for. Text for Claude could be hidden in them, which the user would approve without seeing it. A few emoji have one in them too, and show it. */
-const UNSEEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+/** The characters that a phone shows nothing of, or that turn the text around, beside the control characters that plain() has signs for, and those that look like a space or a line break and are none to a shell, such as U+00A0, U+2028 and U+2800. Something could be hidden in them, which the user would approve without seeing it. A few emoji have one in them too, and show it. */
+const UNSEEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]|(?! )\p{Z}/gu;
 
 /** What the chat is told of where it is, after what a chat in Herdr is told. */
 const ON_A_PHONE = [
@@ -146,11 +146,11 @@ async function endLeft(talk: Talk): Promise<void> {
   const left = turnOf(id);
   if (left?.ended !== false) return;
   const asked = askedIn(id);
-  if (asked === null || asked === UNREAD || asked.message === null) {
+  if (asked !== UNREAD && (asked === null || asked.message === null)) {
     dropAsked(id); // Its buttons may never have come.
     if (left.update !== null && waits(id, left.update)) return;
     await give(talk, [CUT_OFF], "So the thread isn't told that its reply was cut off.");
-  } // Otherwise the command came with its buttons, and with that all of the reply.
+  } // Otherwise the command came with its buttons, and with that all of the reply, or answerAll tells the thread that it can't be read.
   saveTurn(id, { update: left.update, ended: true });
 }
 
@@ -184,7 +184,8 @@ async function takeTurn(talk: Talk, updates: number[]): Promise<void> {
  * the reply was cut off. When claude itself can't be started then, as when it
  * isn't on the PATH, the thread is told that, the command isn't run, and its
  * buttons are gone. When the user has answered otherwise by the time that the
- * command would be forgotten, this does nothing more, and their last answer counts.
+ * command would be forgotten, this does nothing more, and that answer counts. When
+ * there is no answer to read by then, the buttons come back.
  */
 async function takeTap(talk: Talk, asked: Asked, answer: "approved" | "denied"): Promise<void> {
   const { id, chat } = talk;
@@ -198,7 +199,9 @@ async function takeTap(talk: Talk, asked: Asked, answer: "approved" | "denied"):
   checkPaired(chat);
   if (answerTo(id, asked) !== answer) return; // That took a while.
   await sayOutcome(talk, asked, OUTCOMES[answer]);
-  if (![answer, UNREAD, null].includes(answerTo(id, asked))) return; // So did this, when the service couldn't be reached. With no tap to read any more, the one that the message tells of counts.
+  const now = answerTo(id, asked); // So did this, when the service couldn't be reached.
+  if (now === null || now === UNREAD) return changeAsked(talk, asked, asked.text, chatButtons(talk.thread, asked.key)); // The notifier forgot the tap, as when a later one failed there, or it can't be read. It takes another one.
+  if (now !== answer) return;
   const update = turnOf(id)?.update ?? null;
   await whileTyping(talk, async () => {
     saveTurn(id, { update, ended: false });
@@ -360,11 +363,14 @@ async function give(talk: Talk, parts: string[], lost: string, buttons: Button[]
   });
 }
 
-/** Has the message with the command of `asked` say what has become of it, with no buttons. One that the service refuses to change stays as it is, which `says` is told. */
-async function sayOutcome(talk: Talk, { message, text }: Asked, outcome: string): Promise<void> {
+/** Has the message with the command of `asked` say what has become of it, with no buttons. */
+const sayOutcome = (talk: Talk, asked: Asked, outcome: string): Promise<void> => changeAsked(talk, asked, withOutcome(asked.text, outcome));
+
+/** Has the message with the command of `asked` say `text`, with `buttons` under it. One that the service refuses to change stays as it is, which `says` is told. */
+async function changeAsked(talk: Talk, { message }: Asked, text: string, buttons: Button[][] = []): Promise<void> {
   if (message === null) return;
   const { chat, service } = talk;
-  await unlessRefused(talk, "So the message with the command doesn't say what became of it.", () => keepTrying(talk, (token) => service.edit(token, chat, message, withOutcome(text, outcome))));
+  await unlessRefused(talk, "So the message with the command doesn't say what became of it.", () => keepTrying(talk, (token) => service.edit(token, chat, message, text, buttons)));
 }
 
 /** What `work` gives back, or null when the service refuses it, which `says` is told, with `lost`. When it refuses the token, nothing else could be sent either, so it throws a HiveError that says the same. */
