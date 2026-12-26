@@ -32,14 +32,14 @@ test("once the last shard of a hive test has ended, the dispatcher notes how lon
     t.mock.timers.setTime(began + ms);
     writeFileSync(path.join(home, `go-${shardsIn(home).at(-1)!.split("/")[0]}`), "");
   };
-  letLastEnd(60 * SECOND);
+  letLastEnd(240 * SECOND);
   await until("the other shard runs", () => shardsIn(home).length === 2);
   assert.deepEqual(did().filter(sumsUp), [], "there is none while a shard still runs");
   letLastEnd(425 * SECOND);
   assert.equal(await run.ended, 0, run.said());
 
-  const last = shardsIn(home).at(-1)!.split("/")[0];
-  assert.deepEqual(did().slice(-2), ["a-card: Passed on this Mac", `a-card: 2 shards passed in 7m 05s, slowest: shard ${last} at 6m 05s`]);
+  const first = shardsIn(home)[0]!.split("/")[0]; // The other took 3m 05s.
+  assert.deepEqual(did().slice(-2), ["a-card: Passed on this Mac", `a-card: 2 shards passed in 7m 05s, slowest: shard ${first} at 4m 00s`]);
   assert.equal(did().filter((line) => line === "a-card: Passed on this Mac").length, 2);
   assert.equal(did().filter(sumsUp).length, 1);
 });
@@ -142,6 +142,35 @@ const SUMMED: [what: string, play: (scene: Scene) => Promise<void>, line: string
       await ends(studio, PASSED);
     },
     "2 shards passed in 2m 30s, slowest: shard 2 at 0m 50s",
+  ],
+  [
+    "of which the slowest failed before the other passed",
+    async (scene) => {
+      const mini = await scene.works("mini");
+      await handsIn(scene, 1);
+      await starts(mini, "mini", 1);
+      const studio = await scene.works("studio");
+      await ends(mini, FAILED); // It goes back for studio at once, and so ends when it fails there too.
+      await starts(studio, "studio", 1);
+      scene.pass(90 * SECOND);
+      await handsIn(scene, 2);
+      await starts(mini, "mini", 2);
+      scene.pass(10 * SECOND);
+      await ends(studio, FAILED);
+      scene.pass(20 * SECOND);
+      await ends(mini, PASSED);
+    },
+    "2 shards failed in 2m 00s, slowest: shard 1 at 1m 40s",
+  ],
+  [
+    "that are equally slow, of which the first ended first",
+    async (scene) => {
+      const { mini, studio } = await bothRun(scene);
+      scene.pass(45 * SECOND);
+      await ends(mini, PASSED);
+      await ends(studio, PASSED);
+    },
+    "2 shards passed in 0m 45s, slowest: shard 1 at 0m 45s",
   ],
   [
     "that are equally slow, of which the second ended first",
