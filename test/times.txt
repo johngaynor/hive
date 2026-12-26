@@ -57,6 +57,7 @@
 1.9 test/git/origin.test.ts
 2.4 test/git/pulls.test.ts
 17.0 test/git/worktree.test.ts
+1.8 test/heard.test.ts
 0.2 test/herdr/agents.test.ts
 0.1 test/herdr/answers.test.ts
 0.1 test/herdr/ask-dialog.test.ts

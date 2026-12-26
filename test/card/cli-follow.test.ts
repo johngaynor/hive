@@ -20,6 +20,7 @@ import { lockWatch } from "../../src/watch/file.ts";
 import { answered, breakPs, clonedRepo, commands, event, fakeClaude, fromChat, ghIssue, loseGit, newRun, until } from "../fake-claude.ts";
 import { CLI, FACTORY, asks, hive, stops, twoSlices, workingClaude } from "../fake-cli.ts";
 import { handoff, watched } from "../fake-watch.ts";
+import { heard } from "../heard.ts";
 import { remember } from "../leftovers.ts";
 
 const BEGINS = "Running plan, with foreman. This can take a few minutes.\n";
@@ -35,36 +36,22 @@ function lastLine(checkout: string, stands: string | RegExp): string {
 }
 
 /** How long hive follow has to print something, or to end. */
-const FOLLOW_MS = 30_000;
+const FOLLOW_SECONDS = 30;
 
 /**
  * Runs hive follow in `folder` as a process of its own, in a process group of its
  * own, as in a terminal. `out` is what it has printed so far. `has` waits until it
- * has printed a text, and fails at once when it has ended without that. `ended`
- * waits until it has ended, and gives how. Each fails with what it has printed by
- * then.
+ * has printed a text, as heard does. `ended` waits until it has ended, and gives
+ * how, or fails with what it has printed by then.
  */
 function follows(folder: string) {
   const following = spawn(process.execPath, [CLI, "follow"], { cwd: folder, stdio: ["ignore", "pipe", "pipe"], detached: true });
-  const said = { out: "", err: "" };
-  following.stdout.setEncoding("utf8").on("data", (text) => (said.out += text));
-  following.stderr.setEncoding("utf8").on("data", (text) => (said.err += text));
-  let how: [code: number | null, signal: string | null] | null = null;
-  following.on("close", (...ended) => (how = ended)); // It comes once all that it printed has been read.
-  const printed = () => `It printed ${JSON.stringify(said.out)}, and as errors ${JSON.stringify(said.err)}.`;
-  const has = async (text: string) => {
-    for (const end = Date.now() + FOLLOW_MS; ; await setTimeout(50)) {
-      const over = how; // Taken before the look at what it printed, so that a text that came just before its end counts.
-      if (said.out.includes(text)) return;
-      if (over !== null) assert.fail(`hive follow ended with ${over[0] ?? over[1]} without printing ${JSON.stringify(text)}. ${printed()}`);
-      if (Date.now() > end) assert.fail(`waited too long until hive follow prints ${JSON.stringify(text)}. ${printed()}`);
-    }
-  };
+  const { out, err, how, printed, has } = heard("hive follow", following);
   const ended = async () => {
-    for (const end = Date.now() + FOLLOW_MS; how === null; await setTimeout(50)) if (Date.now() > end) assert.fail(`waited too long until hive follow ends. ${printed()}`);
-    return { how, ...said };
+    for (const end = Date.now() + FOLLOW_SECONDS * 1000; how() === null; await setTimeout(50)) if (Date.now() > end) assert.fail(`waited too long until hive follow ends. ${printed()}`);
+    return { how: how(), out: out(), err: err() };
   };
-  return { pid: following.pid!, out: () => said.out, has, ended };
+  return { pid: following.pid!, out, has: (text: string) => has(text, FOLLOW_SECONDS), ended };
 }
 
 /** Has each session of the claude that is first on the PATH say what `says` gives it, whenever that is called, and answer only once `finish` is, each time for one session. */
