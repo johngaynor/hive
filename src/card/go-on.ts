@@ -82,8 +82,9 @@ export async function runSteps(factory: Factory, run: Run, tell: Tell): Promise<
     const stop = await runCard(factory, run, {
       start: ({ name, agent }) => {
         startedAfter = run.handoffs.length;
-        tell.say(`Running ${name}, with ${agent}. This can take a few minutes.`);
-        underWay(run);
+        const running = `Running ${name}, with ${agent}. This can take a few minutes.`;
+        tell.say(running);
+        underWay(run, running);
       },
       doing: tell.doing,
       handoff: (handoff) => tell.handoff(handoff, run.trial !== undefined),
