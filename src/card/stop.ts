@@ -15,18 +15,23 @@ import { watchOf } from "../watch/file.ts";
 /** How long a hive and its agent get to end. Herdr's panel gives the watches of a space with several repos as long, and hive follow an agent that is left. */
 export const MOST_SECONDS = 20;
 
+/** That the human has a step of the card, which is why nothing of it is stopped. hive take holds such a card. */
+export class IsTheirs extends HiveError {}
+
 /**
  * Sends SIGINT to the process group of `pid`, the hive that runs the card in
  * `checkout`, so that the sessions it runs hear it too. It looks right before
  * whether that is still to be done, and throws a HiveError when it isn't. That
  * hive may have let go of the card. Or it is a hive bench whose trial has ended:
- * it has that for a while yet, and goes on with the others. It throws another
- * error when there is no such process, or when the worktree has gone.
+ * it has that for a while yet, and goes on with the others. Or it is one that
+ * `refuse` throws for. It throws another error when there is no such process, or
+ * when the worktree has gone.
  */
-function interrupt(checkout: string, pid: number): void {
+function interrupt(checkout: string, pid: number, refuse: () => void): void {
   const group = groupOf(pid);
   if (runnerOf(checkout) !== pid) throw notRunning(checkout);
-  if (trialAt(checkout) !== null && hasEnded(checkout)) throw trialOver(); // Last, since a trial's end is saved before it is let go of.
+  if (trialAt(checkout) !== null && hasEnded(checkout)) throw trialOver(); // After that, since a trial's end is saved before it is let go of.
+  refuse();
   process.kill(-group, "SIGINT");
 }
 
@@ -114,13 +119,15 @@ function endBy(signal: NodeJS.Signals): void {
  * The watch itself has a card only for a moment, such as before it hands it to
  * that hive, and is never interrupted, since it and its other cards go on. A
  * watch of an older hive ran the steps itself, so there it is only the agent.
- * `by` is where the stop came from. Gives back whether the worktree has gone from
+ * `by` is where the stop came from. `refuse` is called right before the card's own
+ * hive is interrupted, and throws an IsTheirs when it isn't to be, which leaves
+ * the card held. Gives back whether the worktree has gone from
  * its place with the stop, as that of a benchmark's trial does, since the hive
  * bench that runs it stops the whole benchmark then. That hive bench may still be
  * at work on removing the trial's repo. Throws a HiveError with the reason when it
  * can't.
  */
-export async function stopRun(checkout: string, by: StoppedBy = "you"): Promise<boolean> {
+export async function stopRun(checkout: string, by: StoppedBy = "you", refuse: () => void = () => {}): Promise<boolean> {
   const pid = runnerOf(checkout);
   if (pid === null) throw notRunning(checkout);
   const byWatch = pid === watchOf(checkout)?.pid;
@@ -130,8 +137,9 @@ export async function stopRun(checkout: string, by: StoppedBy = "you"): Promise<
   try {
     hold.put(by); // First, so that the watch neither goes on to the next step nor sends the card back meanwhile.
     if (byWatch) stopAgent();
-    else interrupt(checkout, pid);
+    else interrupt(checkout, pid, refuse);
   } catch (error) {
+    if (error instanceof IsTheirs) throw error; // The hold stays on, since hive take may have put it on meanwhile.
     if (!wasOn) hold.lift();
     const gone = await goneMeanwhile(checkout); // Before any git, which can't run in a worktree that has gone.
     if (gone !== null) throw gone;

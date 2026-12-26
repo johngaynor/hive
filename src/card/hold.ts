@@ -1,8 +1,9 @@
 // What `hive stop` does with a card. One that is running is stopped, and one
 // that has been through all its steps is held while it waits on its pull
 // request, so that no watch sends it back and GitHub doesn't merge it by
-// itself. Any other is stopped already. Also what the watch does with a card
-// whose issue was cancelled in Linear, which is held wherever it has got to.
+// itself. One whose step the human has is left alone, with how to end that. Any
+// other is stopped already. Also what the watch does with a card whose issue was
+// cancelled in Linear, which is held wherever it has got to.
 
 import { existsSync } from "node:fs";
 import { HiveError } from "../error.ts";
@@ -11,10 +12,11 @@ import { readPull, turnOffAutoMerge } from "../git/pulls.ts";
 import type { Pull } from "../git/pulls.ts";
 import type { NoGitThere } from "../git/place.ts";
 import { endsTrial, position } from "./position.ts";
-import { stopRun } from "./stop.ts";
+import { IsTheirs, stopRun } from "./stop.ts";
 import { factoryFor } from "./run-factory.ts";
-import { ChangedRun, cancellationOf, holdOf, isLocked, isTrialByRecord, readRun } from "./run-file.ts";
-import type { Trial } from "./run-types.ts";
+import { ChangedRun, cancellationOf, holdOf, isLocked, isTrialByRecord, readRun, runnerOf } from "./run-file.ts";
+import type { Run, Trial } from "./run-types.ts";
+import { haveIt, timeOf } from "./taken.ts";
 import { hasOwnBranch, offBranch, ownBranch, worktreesOf, wrongWith } from "../git/worktree.ts";
 import type { OffBranch, Worktree } from "../git/worktree.ts";
 
@@ -36,8 +38,9 @@ interface Stopped {
   isGone: boolean;
 }
 
-/** Stops the card in `checkout`, or holds it when it is at its end. Throws a HiveError with the reason when it can do neither. One whose run something else changed is stopped too while it runs. Its pull request is kept unmerged, whether it runs or not, and when it doesn't, the reason says what is wrong. */
+/** Stops the card in `checkout`, or holds it when it is at its end. Throws a HiveError with the reason when it can do neither, as while the human has its step. One whose run something else changed is stopped too while it runs. Its pull request is kept unmerged, whether it runs or not, and when it doesn't, the reason says what is wrong. */
 export async function stopCard(checkout: string): Promise<Stopped> {
+  refuseTheirs(checkout);
   if (!isLocked(checkout)) {
     try {
       readRun(checkout);
@@ -93,10 +96,26 @@ export async function stopFromLinear(checkout: string): Promise<boolean> {
   return true;
 }
 
-/** Stops what runs the card. When that has let go of it by itself meanwhile, as the watch does after a moment, a card at its end is still there to hold, and a benchmark's trial may have ended. Gives back whether its worktree has gone with the stop, as stopRun says. */
+/** Throws an IsTheirs that says how to end their session when the human has a step of the card in `checkout`. A run that can't be read, or that something other than hive changed, isn't known to say so, and what runs the card is stopped then. */
+function refuseTheirs(checkout: string): void {
+  let run: Run | null;
+  try {
+    run = readRun(checkout);
+  } catch (error) {
+    if (error instanceof HiveError) return;
+    throw error;
+  }
+  const theirs = run === null ? null : haveIt(run);
+  if (theirs === null) return;
+  const pid = runnerOf(checkout);
+  if (pid === null) return; // Their session has just ended.
+  throw new IsTheirs(`You have ${theirs.step} of this card since ${timeOf(theirs.since)}, so there is nothing to stop. Leave its session with /exit, or end it with:\n  kill ${pid}`);
+}
+
+/** Stops what runs the card, unless the human has its step by then. When that has let go of it by itself meanwhile, as the watch does after a moment, a card at its end is still there to hold, and a benchmark's trial may have ended. Gives back whether its worktree has gone with the stop, as stopRun says. */
 async function stopRunning(checkout: string): Promise<boolean> {
   try {
-    return await stopRun(checkout);
+    return await stopRun(checkout, "you", () => refuseTheirs(checkout));
   } catch (error) {
     if (!existsSync(checkout) || isLocked(checkout) || (!isAtEnd(checkout) && nowIn(checkout).ended === null)) throw error;
     return false;

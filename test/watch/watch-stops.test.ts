@@ -1,15 +1,15 @@
 // Starts hive: carry-on
 import assert from "node:assert/strict";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { git } from "../../src/git/git.ts";
-import { holdOf, readRun } from "../../src/card/run-file.ts";
+import { fileOf, git } from "../../src/git/git.ts";
+import { holdOf, readRun, saveRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { clonedRepo, commands, ghPull } from "../fake-claude.ts";
-import { BRANCH, CONFLICT, NOTE, REVIEWED, commitOn, detach, idle, opened, watched } from "../fake-watch.ts";
+import { TAKE_OVERS, clockOf, clonedRepo, commands, ghPull, gotAnHourAgo, minutesAgo } from "../fake-claude.ts";
+import { BRANCH, CONFLICT, NOTE, REVIEWED, commitOn, detach, handoff, idle, opened, watched } from "../fake-watch.ts";
 
 /** Has each session from here on stop its card as the human does, just before it ends. */
 function stopsItsCard(t: TestContext): void {
@@ -53,6 +53,23 @@ test("a card that was stopped at its end is sent back for a conflict once the st
   assert.match(status!.text, /^pr is running, .* conflicts with main$/);
   assert.equal(calls().length, 1);
 });
+
+/** When the run was last saved, as it is when a step hands off or the human goes on with the card: before each of the take-overs of TAKE_OVERS, or after them. */
+const SAVED: [when: string, minutes: number][] = [["before", 120], ["since", 5]];
+for (const [what, taken, isTheirs] of TAKE_OVERS) {
+  for (const [when, minutes] of SAVED) {
+    test(`the watch lists a running card whose step the human has taken over as ${isTheirs ? "theirs" : "any other that runs"} when the take-over ${what}, and the run was last saved ${when}`, async (t) => {
+      const { folder, watch } = watched(t, [handoff("plan", "build")]);
+      saveRun({ ...readRun(folder)!, taken });
+      const saved = minutesAgo(minutes);
+      utimesSync(fileOf(folder), saved, saved);
+      gotAnHourAgo(t, folder);
+      const { from, to = from } = taken.at(-1)!;
+      const [status] = await pass(watch);
+      assert.deepEqual([status!.text, status!.needsYou], [isTheirs ? `you have build, since ${clockOf(from)}` : `build is running, since ${clockOf(when === "before" ? to : saved)}`, false]);
+    });
+  }
+}
 
 /** Each row is what GitHub says of the pull request of a card on no branch, and what the watch does once the card is back on its branch. */
 const BACK: [what: string, pull: object, then: RegExp | null][] = [

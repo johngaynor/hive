@@ -1,6 +1,6 @@
 # The log
 
-hive adds a line to a log each time a step starts or ends, each time the tests that a step or a routine runs do, and each time [a judge that grades a step](#the-score-of-a-step) does. The repo's cards share one, `hive-log.jsonl` in git's own folder, which only you can read, and it stays after a card has merged.
+hive adds a line to a log each time a step starts or ends, each time the tests that a step or a routine runs do, each time [a judge that grades a step](#the-score-of-a-step) does, and each time your session on a step that you took over does. The repo's cards share one, `hive-log.jsonl` in git's own folder, which only you can read, and it stays after a card has merged.
 Each line has the time, the card, when its run began, the step and what happened:
 
 | Event | Meaning |
@@ -11,6 +11,16 @@ Each line has the time, the card, when its run began, the step and what happened
 | `failed` | It said it couldn't be done |
 | `crashed` | Its session gave no answer, and `why` says what Claude Code said. When that was since the session stopped at a usage limit, `limit` is `"usage"`, with `resets`, the time in UTC when the limit starts again, where Claude Code said it. When it was since the account or API key had no credit left, `limit` is `"credits"` |
 | `killed` | hive was killed during the step, such as when its terminal was closed. The line has no session and no cost |
+| `ended` | Your session on a step that you took over ended, as below |
+
+A step that you [took over](taking-over-a-step.md#taking-over-a-step) has two lines of its own, whose step is the step's name with `/taken` after it. The first is `started`, as your session opens. The second is `ended` once the session has ended, whatever ended it, with how many seconds you had the step and which session it was. When hive was killed, such as when its terminal was closed, it is `killed` instead, with the seconds and no session. When hive was killed with no chance to say so, there is no second line:
+
+```json
+{"time":"2026-12-26T14:02:10.000Z","card":"lab-12-a-card","run":"2026-12-26T13:01:40.000Z","step":"build/taken","event":"started"}
+{"time":"2026-12-26T14:22:10.000Z","card":"lab-12-a-card","run":"2026-12-26T13:01:40.000Z","step":"build/taken","event":"ended","seconds":1200,"session":"5f0c2a9e-7d1b-4c3a-9e8f-2b6d4a1c0e7f"}
+```
+
+`hive log` sums these up in a line of their own, such as `build/taken: 3 runs, 41 minutes, $0.00`, and counts them nowhere else. They have no cost, since [what your turns cost](taking-over-a-step.md#what-the-limits-leave-to-you) is in that of the step's next run.
 
 Tests have the step that ran them as their step, such as `build/tests`, and end as `passed` or `failed`. Their time is part of that step's time too. When they report how far they are, `tests` says how many there were. Their line as they end has `cpu`, the processor seconds that they took, with all that they started, when that is known. A run that went through [the dispatcher](tests.md#taking-turns-with-the-tests) also has `waited`, how many whole seconds passed from when it was started until the machine that ran it to its end began the tests. Besides the wait in line, that counts packing the checkout, handing it in and the time on a machine that was lost. So it is 0 only when all of that took less than a second, and can be a second or two when a machine was free. For a run in shards, it is the shortest wait of a shard, counted once the checkout was packed. A run with no dispatcher never waits, so it has no `waited`. Their `seconds` is the whole time, the wait in line included. Lines from before hive kept these don't have them.
 
