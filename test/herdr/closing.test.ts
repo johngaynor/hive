@@ -18,6 +18,8 @@ const TWIN = "/code/web-worktrees/export";
 const tab = (id: string, more: object = {}) => ({ id, name: tabName("export"), folders: [GONE], pids: [100], ...more });
 /** The same of a tab that Follow opened. */
 const follow = (id: string, more: object = {}) => tab(id, { name: "hive follow: export", ...more });
+/** And of one that Take over opened. */
+const take = (id: string, more: object = {}) => tab(id, { name: "hive take: export", ...more });
 /** The main folder of the repo that the panel shows, whose worktree GONE is. */
 const MAIN = "/code/api";
 /** A card as cards.ts gives it. */
@@ -61,6 +63,14 @@ const CLOSES: [what: string, tabs: object[], idle: number[], gone: string[], car
   ["a follow tab in the repo's main folder, once the card's own is gone, while another repo that the panel shows has a card of the same name", [follow("t1", { folders: [MAIN] })], [100], [GONE], [card({ folder: TWIN })], {}, ["t1"], [MAIN, "/code/web"]],
   ["a follow tab in the main folder of a repo that the panel doesn't show", [follow("t1", { folders: ["/code/web"] })], [100], [GONE, TWIN], [], {}, []],
   ["an answer's tab in the repo's main folder, once the card's own is gone", [tab("t1", { folders: [MAIN] })], [100], [GONE], [], {}, []],
+  ["a tab of Take over in a folder that is gone, where a shell is idle", [take("t1")], [100], [GONE], [], {}, ["t1"]],
+  ["a tab of Take over in a folder that is gone, whose process isn't known", [take("t1", { pids: [null] })], [], [GONE], [], {}, []],
+  ["a tab of Take over in a folder that is gone, where something runs", [take("t1")], [], [GONE], [], {}, []],
+  ["a tab of Take over in a folder that is gone, where a shell is idle beside a process that isn't known", [take("t1", { folders: [GONE, GONE], pids: [100, null] })], [100], [GONE], [], {}, []],
+  ["a tab of Take over with no pane", [take("t1", { folders: [], pids: [] })], [100], [GONE], [], {}, []],
+  ["a tab of Take over in the card's folder, where a shell is idle, while the card is stuck", [take("t1")], [100], [], [card({ folder: GONE, status: "Stuck", asks: null })], {}, []],
+  ["a tab of Take over in the repo's main folder, once the card's own is gone", [take("t1", { folders: [MAIN] })], [100], [GONE], [], {}, ["t1"]],
+  ["a tab of Take over in the repo's main folder, while the card is in the folder that its worktree was moved to", [take("t1", { folders: [MAIN] })], [100], [GONE], [card({ folder: "/code/moved/export" })], {}, []],
 ];
 for (const [what, tabs, idle, gone, cards, answers, closes, mains = [MAIN]] of CLOSES) {
   test(`${closes.length > 0 ? "closes" : "keeps"} ${what}`, () => {
@@ -105,8 +115,8 @@ for (const [what, one, answers, isIts] of TWINS) {
   });
 }
 
-test("the tabs of a space are those whose names start with hive: or hive follow:, with the folder and the process of each pane", () => {
-  const space = { tabs: [{ id: "t1", name: "hive: export" }, { id: "t2", name: "hive watch" }, { id: "t3", name: "zsh" }, { id: "t4", name: "hive: sort" }, { id: "t5" }, { id: "t6", name: "hive follow: sort" }, { id: "t7", name: "hive follow" }] };
+test("the tabs of a space are those whose names start with hive:, hive follow: or hive take:, with the folder and the process of each pane", () => {
+  const space = { tabs: [{ id: "t1", name: "hive: export" }, { id: "t2", name: "hive watch" }, { id: "t3", name: "zsh" }, { id: "t4", name: "hive: sort" }, { id: "t5" }, { id: "t6", name: "hive follow: sort" }, { id: "t7", name: "hive follow" }, { id: "t8", name: "hive take: sort" }, { id: "t9", name: "hive take" }] };
   const panes = [
     { tab: "t1", terminal: "a", cwd: "/x" },
     { tab: "t1", terminal: "b", cwd: "/y" },
@@ -114,12 +124,14 @@ test("the tabs of a space are those whose names start with hive: or hive follow:
     { tab: "t4", terminal: "mini/d", cwd: "/z" },
     { tab: "t4", terminal: "e", cwd: "/z" },
     { tab: "t6", terminal: "a", cwd: "/z" },
+    { tab: "t8", terminal: "b", cwd: "/z" },
   ];
   const terminals = [{ address: "a", foreground: { pid: 5 } }, { address: "b" }, { address: "mini/d", foreground: { pid: 6 } }, { address: "d", foreground: { pid: 8 } }];
   assert.deepEqual(hiveTabs(space, panes, terminals), [
     { id: "t1", name: "hive: export", folders: ["/x", "/y"], pids: [5, null] },
     { id: "t4", name: "hive: sort", folders: ["/z", "/z"], pids: [null, null] },
     { id: "t6", name: "hive follow: sort", folders: ["/z"], pids: [5] },
+    { id: "t8", name: "hive take: sort", folders: ["/z"], pids: [null] },
   ]);
 });
 

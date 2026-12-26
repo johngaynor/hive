@@ -6,7 +6,9 @@ When a card is stuck at a step, such as one that failed or that you stopped, you
 hive take
 ```
 
-It opens Claude Code in your terminal, in the session that the step would carry on, and with [the limits of the step's agent](what-an-agent-can-do.md#what-an-agent-can-do). Leave it with `/exit`, and hand the card back with one of these two:
+In Herdr, **Take over** in [the dialog of a stuck card](your-cards-in-herdr.md#your-cards-in-herdr) runs it for you in a tab.
+
+`hive take` opens Claude Code in your terminal, in the session that the step would carry on, and with [the limits of the step's agent](what-an-agent-can-do.md#what-an-agent-can-do). Leave it with `/exit`, and hand the card back with one of these two:
 
 ```sh
 hive resume
