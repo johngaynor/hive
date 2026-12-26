@@ -1,7 +1,7 @@
 // Starts hive: none
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { everyValue, readSecret } from "../../src/agent/secrets.ts";
+import { everyValue, inKeychainOnly, readSecret } from "../../src/agent/secrets.ts";
 import { HiveError } from "../../src/error.ts";
 import { setEnv } from "../fake-claude.ts";
 import { tempFolder } from "../factory/imports-shared.ts";
@@ -60,7 +60,26 @@ for (const [where, variable, items, spoil, gives] of EVERY) {
   });
 }
 
-/** Each row is a name that hive takes for no secret, and the name of the one that a lookup of it would find. */
+/** Each row is where the secret TEST_ONE is, with what READ has for that, and whether the keychain has it, null when there is none, or why it can't tell. */
+const IN_KEYCHAIN: [where: string, variable: string | undefined, items: Item[] | null, spoil: string, gives: { set: boolean } | { problem: string } | null][] = [
+  ["the variable and the keychain", "from the variable", ITEMS, "", { set: true }],
+  ["the keychain alone, under another account", undefined, [["hive-secret/TEST_ONE", "someone", "from the keychain"]], "", { set: true }],
+  ["the variable alone", "from the variable", ITEMS.slice(1), "", { set: false }],
+  ["neither place", undefined, ITEMS.slice(1), "", { set: false }],
+  ["the variable, on a computer with no keychain", "from the variable", null, "", null],
+  ["the variable, while the keychain is locked", "from the variable", ITEMS, LOCKED, { problem: "security: User interaction is not allowed." }],
+];
+for (const [where, variable, items, spoil, gives] of IN_KEYCHAIN) {
+  test(`whether the keychain has a secret that is in ${where}: ${JSON.stringify(gives)}, with no value read`, async (t) => {
+    setEnv(t, "HIVE_SECRET_TEST_ONE", variable);
+    const keychain = items === null ? null : holding(t, items, spoil);
+    if (keychain === null) setEnv(t, "PATH", tempFolder(t));
+    assert.deepEqual(await inKeychainOnly("TEST_ONE"), gives);
+    if (keychain !== null) assert.deepEqual(keychain.asked().map(({ args }) => args), [["find-generic-password", "-s", "hive-secret/TEST_ONE"]]);
+  });
+}
+
+/** Each row is a name that hive takes for no secret,and the name of the one that a lookup of it would find. */
 const NO_NAMES: [what: string, name: string, found: string][] = [
   ["a NUL character in it, after the name of one that is there", "TEST_ONE\0MORE", "TEST_ONE"],
   ["half of a surrogate pair in it, which a program is given as another character", "TEST_ONE\ud800", "TEST_ONE\ufffd"],
@@ -73,5 +92,7 @@ for (const [what, name, found] of NO_NAMES) {
     setEnv(t, `HIVE_SECRET_${found}`, "from the variable");
     assert.deepEqual([await readSecret(name), await everyValue(name)], [null, []], "with its variable");
     assert.deepEqual(keychain.asked(), [], "the keychain isn't asked");
+    assert.deepEqual(await inKeychainOnly(name), { set: false });
+    assert.deepEqual(keychain.asked().map(({ args }) => args.at(-1)), ["hive-secret/"], "it is asked only whether it is there");
   });
 }

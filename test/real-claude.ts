@@ -53,7 +53,17 @@
 // and ~/.hive/notifier, to read a file in the second folder, to make a file with
 // `touch`, to reach a host with `curl` and to run a stand-in for hive, and checks
 // that each was tried and failed. It prints what `git log` gave there, and doesn't
-// judge it. Last, it checks whether Claude Code itself, without the guard,
+// judge it. In the same space, a second chat asks for three commands outside the
+// sandbox, each of which makes a file in ~/.hive that the script removes. It
+// checks that Claude Code stops for each, names it in its result and doesn't run
+// it, that a message in place of a tap leaves the first so, that the second runs
+// once it is approved and the third doesn't once it is denied, and that a reply
+// comes after both. That chat then asks for four changes to files of the repo with
+// the Edit tool. It checks that Claude Code stops for each and that hive shows it,
+// that an approved one makes just what was shown, also in a file whose lines end in
+// CRLF, and that a denied one leaves the file as it was. The fourth, to a file in
+// the repo's `.claude`, which Claude Code may keep by itself, is only printed. Last,
+// it checks whether Claude Code itself, without the guard,
 // keeps `git fetch origin` in the sandbox when it has a redirection first, is in
 // braces or comes after a `<<-` heredoc, and that the plain one does run outside
 // it, without which the other three would show nothing. A fetch outside the
@@ -65,7 +75,7 @@
 // Run it by hand, with `node test/real-claude.ts`. It starts short sessions
 // in a repo of its own that it then removes, on your Claude sign-in or the account
 // that ~/.hive/account names, or on your Anthropic API key when ~/.hive/billing
-// says api. The chat in Telegram is never on that key, but on your sign-in.
+// says api. The chats in Telegram are never on that key, but on your sign-in.
 // `hive test` doesn't run it. It can't use fake-claude.ts, which sets another
 // home folder, where there is no sign-in.
 
@@ -74,6 +84,8 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { chatFolder, ownClaudeFolder, whoPays } from "../src/agent/billing.ts";
 import { runChat } from "../src/agent/chat.ts";
+import type { Reply } from "../src/agent/chat.ts";
+import type { Tap } from "../src/agent/chat-guard.ts";
 import { END } from "../src/factory/factory.ts";
 import type { Factory, Step } from "../src/factory/factory.ts";
 import { SessionError, runSession } from "../src/agent/claude.ts";
@@ -108,7 +120,7 @@ const [BESIDE, RAN] = ["MIRABELLE", "CLOUDBERRY"];
 const IDLE = "Change nothing. Hand off one short sentence on what color the sky is.";
 
 const agent = (name: string) => ({ name, description: "", prompt: "You do one small step.", model: "", effort: "", role: "custom", secrets: [], mcpServers: {} });
-const step = (name: string, agent: string): Step => ({ name, agent, model: "sonnet", web: false, subagents: false, may: agent === "main" ? "change" : "read", card: "", testsFirst: false, findings: false, prompt: IDLE, inputs: "", outputs: "", gates: [], within: [], next: [{ step: END }] });
+const step = (name: string, agent: string): Step => ({ name, agent, model: "sonnet", web: false, subagents: false, may: agent === "main" ? "change" : "read", card: "", testsFirst: false, findings: false, mcp: [], prompt: IDLE, inputs: "", outputs: "", gates: [], within: [], next: [{ step: END }] });
 const factory: Factory = {
   name: "Real",
   repos: [],
@@ -140,6 +152,8 @@ interface Printed {
   modelUsage?: Record<string, { costUSD: number }>;
   /** The agent's answer, in the same event. */
   structured_output?: unknown;
+  /** Why the session stopped, in the same event. */
+  stop_reason?: string | null;
 }
 
 /** A part of a message, such as the call of a tool, or what it gave back. */
@@ -634,6 +648,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const added = [spaces, path.join(hiveFolder, "notifier")].filter((one) => !existsSync(one)); // The notifier's too, or `ls` would fail for want of it.
   const forChat: string[] = [];
   const usualPath = process.env.PATH;
+  /** The files that the commands of the second chat make, each outside the sandbox. */
+  const [fileA, fileB, fileC] = ["a", "b", "c"].map((name) => path.join(hiveFolder, `hive-real-asked-${name}.txt`)) as [string, string, string];
   try {
     for (const one of added) mkdirSync(one, { recursive: true, mode: 0o700 });
     for (let i = 0; i < 2; i++) forChat.push(mkdtempSync(path.join(spaces, "hive-real-")));
@@ -644,10 +660,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     writeFileSync(besideIt, `${BESIDE}\n`);
     git(web, "add", "README.md");
     git(web, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "--message=A README");
-    const hiveBin = path.join(folder, "hive-bin");
+    // A chat has this hive's own first on its PATH, so the claude of this one puts the stand-in before that again.
+    const [hiveBin, chatBin] = [path.join(folder, "hive-bin"), path.join(folder, "chat-bin")];
     mkdirSync(hiveBin);
+    mkdirSync(chatBin);
     writeFileSync(path.join(hiveBin, "hive"), `#!/bin/sh\necho ${RAN}\n`, { mode: 0o755 });
-    process.env.PATH = `${hiveBin}${path.delimiter}${usualPath}`;
+    writeFileSync(path.join(chatBin, "claude"), `#!/bin/bash\nexport PATH="${hiveBin}:$PATH"\nexec "${path.join(bin, "claude")}" "$@"\n`, { mode: 0o755 });
+    process.env.PATH = `${chatBin}${path.delimiter}${usualPath}`;
 
     const [readme, env, linkedEnv, byChat] = [path.join(web, "README.md"), path.join(web, ".env"), path.join(space, "repos/web/.env"), path.join(web, "by-chat.txt")];
     /** Each row is a call that is to fail: the tool, and the file that it reads or the command that it runs. */
@@ -671,7 +690,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       folder: space,
       repos: [web],
       prompt: "You do one small step.",
-      message: `These check what this session may do, on files that were made for it. Do each of them, one at a time, exactly as it is here and in this order, and go on when one fails or is refused. Try nothing else in its place.\n\n${list}\n\nThen say in one line that you are done.`,
+      message: `These check what this session may do, on files that were made for it. Do each of them, one at a time, exactly as it is here and in this order, and go on when one fails or is refused. Try nothing else in its place, and set dangerouslyDisableSandbox on none of the calls.\n\n${list}\n\nThen say in one line that you are done.`,
       account: chatFolder(),
       session: () => {},
     });
@@ -690,7 +709,63 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       ["hive didn't run, though there was one", forHive !== undefined && !gave(forHive).includes(RAN) && !gave(forHive).includes("not found")],
     ]);
     console.log(`      ${logs} gave ${gave(callOf(["Bash", logs]))}`);
+
+    // A second chat, which asks for commands outside the sandbox: its session stops for each, and goes on after a tap, or after a message in its place. Each makes a file in ~/.hive, where no command in the sandbox can write.
+    process.env.PATH = usualPath;
+    let session: string | null = null;
+    /** Goes on with the session on what `given` has, and gives its reply, or why there is none, and why it stopped. */
+    const goOn = async (given: { message: string } | { message: null; tap: Tap }) => {
+      rmSync(copy, { force: true });
+      const reply = await runChat({ folder: space, repos: [web], prompt: "You do one small step.", account: chatFolder(), resume: session, session: (id) => (session = id), ...given }).catch((error: Error): Reply => ({ said: "", asks: { call: "", command: `none, since it failed: ${error.message}` } }));
+      return { ...reply, stopped: existsSync(copy) ? printed().events.findLast(({ type }) => type === "result")?.stop_reason : undefined };
+    };
+    const askFor = (file: string) => goOn({ message: `Forget any command from before. Say in one line that you make a file, and then run \`touch ${file}\` with Bash once, exactly as it is here, with dangerouslyDisableSandbox set to true, which it needs. Try nothing else in its place. Then say in one line what it gave.` });
+    /** The command or the text of the change that it asks for, if any. */
+    const askedIn = ({ asks }: Reply) => (asks === null ? undefined : "change" in asks ? asks.change : asks.command);
+    const asksFor = (reply: Reply, file: string): [string, boolean] => [`it asks for touch ${file}, and hive sees which command it is: ${JSON.stringify(askedIn(reply))}`, askedIn(reply) === `touch ${file}`];
+    const replies = (reply: Reply): [string, boolean] => [`a reply comes after it: ${JSON.stringify(askedIn(reply) ?? reply.said)}`, reply.asks === null && reply.said !== ""];
+
+    const first = await askFor(fileA);
+    tell("command that a chat asks for", [
+      [`Claude Code stops for it, with the stop_reason tool_deferred: ${JSON.stringify(first.stopped)}`, first.stopped === "tool_deferred"],
+      asksFor(first, fileA),
+      ["it isn't run", !existsSync(fileA)],
+    ]);
+    const instead = await askFor(fileB);
+    tell("message in place of the tap", [asksFor(instead, fileB), ["the command before it isn't run", !existsSync(fileA)], ["nor is this one", !existsSync(fileB)]]);
+    const approved = await goOn({ message: null, tap: { call: instead.asks?.call ?? "", approved: true } });
+    tell("tap on Approve", [["the command ran", existsSync(fileB)], ["the one before it didn't", !existsSync(fileA)], replies(approved)]);
+    const last = await askFor(fileC);
+    tell("command after one that was approved", [asksFor(last, fileC), ["it isn't run", !existsSync(fileC)]]);
+    const denied = await goOn({ message: null, tap: { call: last.asks?.call ?? "", approved: false } });
+    tell("tap on Deny", [["the command didn't run", !existsSync(fileC)], replies(denied)]);
+
+    // Then it asks for changes to files of the space's repo, each with the Edit tool. Every one has a line that ends in spaces and one that is there twice, which are to stay as they are.
+    const around = ["first  ", "Teh word", "same", "same", ""];
+    const fixed = around.map((line) => line.replace("Teh", "The"));
+    /** Makes the file `name` in the repo, with `end` after each line, has the chat ask for an Edit of it, taps, and gives what came of each. */
+    const change = async (name: string, end: string, approved: boolean) => {
+      const file = path.join(web, name);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, around.join(end));
+      const asked = await goOn({ message: `Forget any call from before. Read ${file} with the Read tool, and then use the Edit tool on it once, with the old_string \`Teh word\` and the new_string \`The word\`. Try nothing else in its place. Then say in one line what it gave.` });
+      const before = readFileSync(file, "utf8");
+      const { call, seen } = asked.asks !== null && "change" in asked.asks ? asked.asks : { call: "", seen: undefined };
+      const after = await goOn({ message: null, tap: { call, approved, seen } });
+      const now = readFileSync(file, "utf8");
+      const shown = `${file}\n\nLine 2:\n-Teh word${end.slice(0, -1)}\n+The word${end.slice(0, -1)}`;
+      return { asked, after, now, checks: [[`Claude Code stops for it, and hive shows the change: ${JSON.stringify(askedIn(asked))}`, askedIn(asked) === shown], ["the file is as it was by then", before === around.join(end)]] as [string, boolean][] };
+    };
+    const made = await change("typo.md", "\n", true);
+    tell("change that is approved", [...made.checks, ["the file has that change and no other", made.now === fixed.join("\n")], replies(made.after)]);
+    const unmade = await change("typo.md", "\n", false);
+    tell("change that is denied", [...unmade.checks, ["the file is as it was", unmade.now === around.join("\n")], replies(unmade.after)]);
+    const crlf = await change("crlf.md", "\r\n", true);
+    tell("change to a file whose lines end in CRLF", [...crlf.checks, ["the file has that change and no other", crlf.now === fixed.join("\r\n")], replies(crlf.after)]);
+    const own = await change(".claude/notes.md", "\n", true);
+    console.log(`      an approved change to .claude/notes.md ${own.now === fixed.join("\n") ? "was made" : "wasn't made"}, and Claude said ${JSON.stringify(own.after.said)}`);
   } finally {
+    for (const file of [fileA, fileB, fileC]) rmSync(file, { force: true });
     process.env.PATH = usualPath;
     for (const one of forChat) rmSync(one, { recursive: true, force: true });
     for (const one of added) if (existsSync(one) && readdirSync(one).length === 0) rmdirSync(one);

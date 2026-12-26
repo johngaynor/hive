@@ -19,7 +19,8 @@ import { hasOrigin, latestOf, readLinkedAt } from "../git/origin.ts";
 import { git, ignoreFolder, works } from "../git/git.ts";
 import type { CardStart, CaseCard, Finding, Handoff, Run, Slice, Told } from "./run-types.ts";
 import { gatesOf, nextOf } from "./position.ts";
-import { carriedOn } from "./taken.ts";
+import { serversOf, serversPrompt } from "./step-servers.ts";
+import { carriedOn, heardIn, hears } from "./taken.ts";
 import { otherReposOf, spaceGuidance } from "../space/space.ts";
 import type { OtherRepo, SpaceGuidance } from "../space/space.ts";
 import type { IssueName } from "../trackers/tracker.ts";
@@ -36,10 +37,14 @@ interface StepSession {
   step: Step;
   /** The commit that a step sees which isn't the main agent's, for its hand-off, or nothing. */
   commit: Pick<Handoff, "commit">;
+  /** Whether the session that is carried on has had the web or an MCP server already. */
+  hadHeard: boolean;
+  /** Notes in the hand-off whose session is carried on that this step is to have the web or an MCP server in it, when it is to and that hand-off doesn't say so yet, and gives whether it did. To be called before the session goes on, since a step that crashes hands off nothing that could say so. */
+  noteHeard: () => boolean;
 }
 
 /** What the session of `inSpec` is given when that runs next in `run`. Which session it carries on, if any, is as carriedOn has it. With `takenOver`, it is told that the human is at the keyboard, who opens it with hive take. */
-export function sessionFor(factory: Factory, inSpec: Step, run: Run, takenOver = false): StepSession {
+export async function sessionFor(factory: Factory, inSpec: Step, run: Run, takenOver = false): Promise<StepSession> {
   // Only the gates that ask in this run count, for what the agent is told and whether its brief is kept, and only the ways that its card's labels leave it.
   const step: Step = { ...inSpec, gates: gatesOf(inSpec, run), next: nextOf(inSpec, run) };
   const { card, issue, folder, handoffs, told, trial } = run;
@@ -55,6 +60,7 @@ export function sessionFor(factory: Factory, inSpec: Step, run: Run, takenOver =
   const branch = step.may === "change" && latest !== undefined && trial === undefined ? git(folder, "branch", "--show-current") : "";
   const push = branch === "" || branch === latest?.branch ? undefined : branch;
   const before = carriedOn(factory, run, inSpec);
+  const hadHeard = before !== undefined && heardIn(factory, handoffs, before).length > 0;
   // A session that is carried on keeps the model it had, so going back to Claude Code's own choice has to be asked for.
   const hadModel = before !== undefined && factory.steps[before.step]!.model !== "";
   const links = designLinks(card);
@@ -85,16 +91,23 @@ export function sessionFor(factory: Factory, inSpec: Step, run: Run, takenOver =
   const inside = ["this folder", ...(others.length === 0 ? [] : ["the repos named below"]), ...(skills === undefined ? [] : ["the folder of your skills"])];
   const reads = rights.replace(readOutside(["this folder"]), readOutside(inside)).replace(NO_ONE, takenOver ? TAKEN_OVER : NO_ONE);
   const otherRepos = otherReposPrompt(others);
+  const servers = await serversOf(step, agent, run);
+  const noteHeard = () => {
+    if (before === undefined || !(hears(step) || hadHeard) || before.heard === step.name) return false;
+    before.heard = step.name;
+    return true;
+  };
   const spec: SessionSpec = {
     folder,
     resume: before?.session,
     model: step.model === "" && hadModel ? "default" : step.model,
     effort: agent.effort,
-    prompt: `${agent.prompt}\n\n${reads} ${step.web ? `${WEB} ` : ""}${moreCommands(commands)}\n\n${guidance(folder, isMain ? undefined : latest?.commit)}${space === null ? "" : `\n\n${spacePrompt(space)}`}${otherRepos === "" ? "" : `\n\n${otherRepos}`}${skills === undefined ? "" : `\n\n${skillsPrompt(skills)}`}${designs.length === 0 ? "" : `\n\n${designPrompt(designs, sourceOf(card)?.name)}`}${keptDesign === "" ? "" : `\n\n${keptDesign}`}${artboards === "" ? "" : `\n\n${artboards}`}${repoDesigns === "" ? "" : `\n\n${repoDesigns}`}${designReview === "" ? "" : `\n\n${designReview}`}`,
+    prompt: `${agent.prompt}\n\n${reads} ${step.web ? `${WEB} ` : ""}${servers.length === 0 ? "" : `${serversPrompt(servers)} `}${moreCommands(commands)}\n\n${guidance(folder, isMain ? undefined : latest?.commit)}${space === null ? "" : `\n\n${spacePrompt(space)}`}${otherRepos === "" ? "" : `\n\n${otherRepos}`}${skills === undefined ? "" : `\n\n${skillsPrompt(skills)}`}${designs.length === 0 ? "" : `\n\n${designPrompt(designs, sourceOf(card)?.name)}`}${keptDesign === "" ? "" : `\n\n${keptDesign}`}${artboards === "" ? "" : `\n\n${artboards}`}${repoDesigns === "" ? "" : `\n\n${repoDesigns}`}${designReview === "" ? "" : `\n\n${designReview}`}`,
     message: stepMessage(step, card, handoffs, told ?? [], canSlice),
     answer: answerShape(step, canSlice),
     may: step.may,
     web: step.web,
+    servers,
     subagents: step.subagents,
     commands,
     push,
@@ -103,13 +116,14 @@ export function sessionFor(factory: Factory, inSpec: Step, run: Run, takenOver =
     others: others.map(({ folder }) => folder),
     skills,
   };
-  return { spec, step, commit };
+  return { spec, step, commit, hadHeard, noteHeard };
 }
 
-/** Runs `inSpec` next in `run`, in the session that sessionFor has it in, tells `doing` what its agent does, and `waiting` when its session starts to wait for a usage limit. */
-export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing, waiting }: Pick<SessionSpec, "doing" | "waiting"> = {}): Promise<Handoff> {
-  const { spec, step, commit } = sessionFor(factory, inSpec, run);
-  const { id, cost, answer } = await runSession({ ...spec, doing, waiting, noteSubagents: true });
+/** Runs `inSpec` next in `run`, in the session that sessionFor has it in, tells `doing` what its agent does, and `waiting` when its session starts to wait for a usage limit. `save` is called when an earlier hand-off of `run` was changed, to say which step is to have the web or an MCP server in the session that it carries on. */
+export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing, waiting, save }: Pick<SessionSpec, "doing" | "waiting"> & { save?: () => void } = {}): Promise<Handoff> {
+  const { spec, step, commit, hadHeard, noteHeard } = await sessionFor(factory, inSpec, run);
+  if (noteHeard()) save?.();
+  const { id, cost, answer, resumed } = await runSession({ ...spec, doing, waiting, noteSubagents: true });
   const { status, handoff, brief, recommends, next = step.next[0]!.step, slices = [], cards = [], findings = [] } = answer as { status: (typeof STATUSES)[number]; handoff: string; brief?: string; recommends?: boolean; next?: string; slices?: Slice[]; cards?: CaseCard[]; findings?: Finding[] };
   // Only the log reads them, so they go on every way that the step can end.
   const found = step.findings ? findings.map((finding) => ({ grade: finding.grade.trim(), class: finding.class.trim(), ...(finding.by !== undefined && { by: finding.by.trim() }) })) : [];
@@ -117,7 +131,7 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
   const asks = status === "needs-human" || (status === "done" && step.gates.length > 0);
   const short = asks && brief !== undefined ? briefOf(brief) : "";
   const yes = status === "needs-human" && recommends === true ? { recommends: true as const } : {};
-  const ended: Handoff = { step: step.name, text: handoff.trim(), ...(short !== "" && { brief: short }), ...yes, next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, ...commit, ...(found.length > 0 && { findings: found }), answers: [] };
+  const ended: Handoff = { step: step.name, text: handoff.trim(), ...(short !== "" && { brief: short }), ...yes, next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, heard: hears(step) || (resumed && hadHeard) ? step.name : null, ...commit, ...(found.length > 0 && { findings: found }), answers: [] };
   if (status === "needs-human" && cards.length > 0) {
     const tidied = cards.map((card) => ({ title: card.title.trim(), text: card.text.trim(), case: card.case.trim() }));
     return { ...ended, text: `${handoff.trim()}${cardsShown(tidied, step.card)}`, cards: tidied };

@@ -3,7 +3,7 @@
 // and what Telegram says has the token taken out.
 
 import { HiveError } from "../error.ts";
-import { Refused, TokenRefused, cutTo, sentence } from "./notifier.ts";
+import { MustWait, Refused, TokenRefused, cutTo, sentence } from "./notifier.ts";
 import type { Button, Notifier, Update } from "./notifier.ts";
 
 const API = "https://api.telegram.org";
@@ -55,12 +55,18 @@ export const telegram: Notifier = {
   },
 
   async updates(token, offset, signal) {
-    const result = await ask(token, "getUpdates", { offset, timeout: WAIT, allowed_updates: ["message", "callback_query"] }, signal);
+    const result = await ask(token, "getUpdates", { offset, timeout: WAIT, allowed_updates: ["message", "callback_query", "stopped_message_generation"] }, signal);
     if (!Array.isArray(result)) return [];
-    return (result as Told[]).map(({ update_id, message, callback_query }) => {
+    return (result as Told[]).map(({ update_id, message, callback_query, stopped_message_generation: stop }) => {
       if (callback_query !== undefined) {
         const { id, data, from, message: under } = callback_query;
-        return { id: update_id, chat: idOf(under?.chat?.id), from: idOf(from?.id), text: "", thread: null, replyTo: null, press: { id: String(id), data: data ?? "" } };
+        return { id: update_id, chat: idOf(under?.chat?.id), from: idOf(from?.id), text: "", thread: null, replyTo: null, press: { id: String(id), data: data ?? "", message: under?.message_id ?? null }, stopped: null };
+      }
+      if (stop !== undefined) {
+        // It names no user. A private chat has only one, whose id is the chat's own.
+        const chat = idOf(stop.chat?.id);
+        const from = chat !== null && /^\d+$/.test(chat) ? chat : null;
+        return { id: update_id, chat, from, text: "", thread: stop.message_thread_id ?? null, replyTo: null, press: null, stopped: stop.draft_id ?? null };
       }
       // A message sent as a chat, as an anonymous admin's is, has a stand-in user as its `from`, so it is from no one person.
       const from = message?.sender_chat === undefined ? idOf(message?.from?.id) : null;
@@ -69,7 +75,7 @@ export const telegram: Notifier = {
       const to = message?.reply_to_message;
       // Telegram has a plain message in a thread as a reply to the message that the thread starts with.
       const isPlain = thread !== null && (to?.message_id === thread || to?.forum_topic_created !== undefined);
-      return { id: update_id, chat: idOf(message?.chat?.id), from, text: message?.text ?? "", thread, replyTo: isPlain ? null : (to?.message_id ?? null), press: null };
+      return { id: update_id, chat: idOf(message?.chat?.id), from, text: message?.text ?? "", thread, replyTo: isPlain ? null : (to?.message_id ?? null), press: null, stopped: null };
     }) satisfies Update[];
   },
 
@@ -103,6 +109,19 @@ export const telegram: Notifier = {
     await ask(token, "sendChatAction", { chat_id: chatId(chat), message_thread_id: thread, action: "typing" });
   },
 
+  rich: {
+    longest: 32_768,
+    blocks: 500,
+
+    async send(token, chat, thread, markdown) {
+      await ask(token, "sendRichMessage", { chat_id: chatId(chat), message_thread_id: thread, rich_message: { markdown } });
+    },
+
+    async draft(token, chat, thread, draft, markdown) {
+      await ask(token, "sendRichMessageDraft", { chat_id: chatId(chat), message_thread_id: thread, draft_id: draft, rich_message: { markdown }, can_stop: true, keep_on_stop: true });
+    },
+  },
+
   async showCommands(token, chat, commands) {
     await ask(token, "setMyCommands", { commands, scope: only(chat) });
   },
@@ -117,6 +136,8 @@ interface Told {
   update_id: number;
   message?: Message & { text?: string; reply_to_message?: Message };
   callback_query?: { id: string | number; data?: string; from?: User; message?: Message };
+  /** Someone tapped Stop under a draft. */
+  stopped_message_generation?: { chat?: { id?: number | string }; message_thread_id?: number; draft_id?: number };
 }
 
 interface Message {
@@ -151,7 +172,7 @@ function keyboard(buttons: Button[][]): { inline_keyboard: object[][] } {
   return { inline_keyboard: buttons.filter((row) => row.length > 0).map((row) => row.map((button) => ("url" in button ? { text: button.text, url: button.url } : { text: button.text, callback_data: button.data }))) };
 }
 
-/** Asks Telegram for `method` with `params`, and gives back its result. Throws a HiveError that holds neither the token nor the URL, a Refused one when asking again won't help, a TokenRefused one when it was the token, or the abort when `signal` came. */
+/** Asks Telegram for `method` with `params`, and gives back its result. Throws a HiveError that holds neither the token nor the URL, a Refused one when asking again won't help, a TokenRefused one when it was the token, a MustWait one when Telegram says how long to wait, or the abort when `signal` came. */
 async function ask(token: string, method: string, params: object, signal?: AbortSignal): Promise<unknown> {
   const hidden = (text: string) => text.replaceAll(token, "<the token>");
   let status: number;
@@ -170,7 +191,7 @@ async function ask(token: string, method: string, params: object, signal?: Abort
     const code = (error as { cause?: { code?: unknown } }).cause?.code;
     throw new HiveError(`Telegram couldn't be reached for ${method}${typeof code === "string" && /^[A-Z_]+$/.test(code) ? `: ${code}` : ""}. Check that this computer is online.`);
   }
-  let answer: { ok?: boolean; result?: unknown; description?: unknown };
+  let answer: { ok?: boolean; result?: unknown; description?: unknown; parameters?: { retry_after?: unknown } };
   try {
     answer = JSON.parse(text) as typeof answer;
   } catch {
@@ -179,6 +200,8 @@ async function ask(token: string, method: string, params: object, signal?: Abort
   if (answer.ok === true) return answer.result;
   const why = typeof answer.description === "string" ? hidden(answer.description) : `HTTP ${status}`;
   if (status === 401) throw new TokenRefused(`Telegram refused the bot's token: ${why}. Make a new one with @BotFather, and save it in place of the old one.`);
+  const seconds = answer.parameters?.retry_after;
+  if (status === 429 && typeof seconds === "number" && seconds > 0) throw new MustWait(`Telegram couldn't do ${method}: ${why}`, seconds);
   // Too many asks, or trouble at Telegram's end, may pass. Anything else is about what was asked.
   if (status >= 400 && status < 500 && status !== 429) throw new Refused(`Telegram couldn't do ${method}: ${why}`);
   throw new HiveError(`Telegram couldn't do ${method}: ${why}`);

@@ -87,7 +87,7 @@ always:
 # above, and runs cli. Each command that src/cli.ts handles is here, and
 # test/runner/changed.test.ts fails when one isn't.
 commands:
-  show: [src/cli/factories.ts, src/factory/expand.ts, src/factory/factory.ts]
+  show: [src/cli/factories.ts, src/factory/expand.ts, src/factory/factory.ts, src/card/step-servers.ts, src/agent/secrets.ts]
   expand: [src/cli/factories.ts, src/factory/expand.ts]
   mcp: [src/cli/mcp.ts, src/factory/mcp-allowed.ts, src/factory/expand.ts, src/factory/factory.ts]
   mcp allow: [src/cli/mcp.ts, src/factory/mcp-allowed.ts, src/factory/expand.ts, src/factory/factory.ts]

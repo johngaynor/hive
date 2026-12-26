@@ -7,7 +7,18 @@ import type { Factory, Step } from "../factory/factory.ts";
 import { position, stayIn } from "./position.ts";
 import type { Handoff, Run } from "./run-types.ts";
 
-/** The hand-off whose session `step` carries on when it runs next in `run`, or undefined when it starts a new one. The main agent carries on the session of its last step, unless that was another step and had the web. So does the worker of a step with steps inside it, at its own steps right there, from when the card came into that step. Any other agent starts a new one. */
+/** Whether the session of `step` can read what a web page or an MCP server says. */
+export const hears = ({ web, mcp }: Step): boolean => web || mcp.length > 0;
+
+/** The names of the steps that have had the web or an MCP server in the session of `handoff`, one of `handoffs`. */
+export function heardIn(factory: Factory, handoffs: Handoff[], { session }: Handoff): string[] {
+  const its = handoffs.filter((handoff) => handoff.session === session);
+  // An older hive's hand-offs don't say. Those before the last one that does were settled as the step of that began.
+  const said = its.findLastIndex(({ heard }) => heard !== undefined);
+  return its.flatMap(({ step: name, heard }, i) => heard ?? (i > said && hears(factory.steps[name]!) ? name : []));
+}
+
+/** The hand-off whose session `step` carries on when it runs next in `run`, or undefined when it starts a new one. The main agent carries on the session of its last step, unless another step had the web or an MCP server in it. So does the worker of a step with steps inside it, at its own steps right there, from when the card came into that step. Any other agent starts a new one. */
 export function carriedOn(factory: Factory, run: Pick<Run, "handoffs" | "labels">, step: Step): Handoff | undefined {
   const outer = sharedWithin(step);
   // A step that an older hive skipped has no session, so the one before it counts.
@@ -16,8 +27,8 @@ export function carriedOn(factory: Factory, run: Pick<Run, "handoffs" | "labels"
     : outer === undefined
       ? undefined
       : stayIn(factory, run, outer).findLast((handoff) => !handoff.skipped && sharedWithin(factory.steps[handoff.step]!) === outer);
-  // What a web page said stays in the session that read it, and out of the one that writes and pushes code.
-  return last !== undefined && last.step !== step.name && factory.steps[last.step]!.web ? undefined : last;
+  // What a web page or an MCP server said stays in the session that read it, and out of the one that writes and pushes code. The factory as it is now needn't give a step what it had then, nor the worker that it had, so the hand-offs of that session say which steps heard either.
+  return last !== undefined && heardIn(factory, run.handoffs, last).some((name) => name !== step.name) ? undefined : last;
 }
 
 /** The session that a human can take over from the step that the card is at, or null when there is none: the card waits for an answer, has no step left, or is a benchmark's trial, or its step would start a new session. It says nothing of whether a hive runs the card. */

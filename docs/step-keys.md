@@ -19,7 +19,7 @@ The first of these that is set counts, and `hive show` prints what each step end
 3. The factory's default, in `workerDefaults`.
 4. Claude Code's own choice.
 
-The main agent carries on its session when the model changes between two of its steps, and remembers what it did there. Only [a step that can use the web](#letting-a-step-use-the-web) has the next one start afresh.
+The main agent carries on its session when the model changes between two of its steps, and remembers what it did there. Only a step that [can use the web](#letting-a-step-use-the-web) or [has an MCP server](#giving-a-step-mcp-servers) has the next one start afresh.
 Each model has a cache of its own, though, so such a change costs one read of the session so far with no cache.
 When one of its steps has a model and the next has none, hive asks Claude Code for its `default` model, since the session would otherwise stay on the one before.
 
@@ -34,6 +34,7 @@ Each key but `x-push` and `x-test-runs`, which hive refuses, can also be written
 | [`x-hive`](#the-same-keys-under-x-hive) | A step, an edge of a start, a gate, or the top of a routine | A mapping of the keys below that hive reads in that place, each without its `x-` | Only the flat keys count | The form is the spec's own, for the settings of any runtime | What it loses is what each key in it says below |
 | [`x-may`](#what-a-steps-agent-may-do) | A step | `read`, `edit` or `change`. Only `read` for a step of any worker but the blueprint's | `change` for the blueprint's worker, `read` for any other | None. `hooks`, on a worker, `workerDefaults` or the factory, is nearest, and hive refuses it | **Harm:** the reviewer could edit, commit and push, and so could research, which reads the web |
 | [`x-web`](#letting-a-step-use-the-web) | A step | `true` or `false` | `false` | `networkPolicy`, in part: it names hosts and not tools, on a worker or the factory and not on a step. hive refuses it | **Harm:** with no policy, the network is open at every step, and the session that read pages goes on to write and push |
+| [`x-mcp`](#giving-a-step-mcp-servers) | A step | A list of names of MCP servers that the step's worker has | The step's session gets none | `mcpServers`, on a worker, `workerDefaults` or the factory, and never on a step. hive reads that too | **Harm:** every step of a worker gets all of the worker's servers, also one that writes and pushes |
 | [`x-label`](#starting-at-another-step-by-a-label) on an edge | An edge of the start, the blueprint's or one inside a step | The name of a label | The edge is for any other card. Exactly one has to be without it | `when` on the edge, in part: prose that an agent judges. An edge has both, and hive goes by the label | **Harm:** an agent picks the first step, and a card wrongly sent to fast gets no review and no qa |
 | [`x-label`](#asking-at-a-gate-only-by-a-label) on a gate | A gate of a step | The name of a label | The gate asks every card | `when` on the gate, in part: prose that an agent judges | Mild: the gate may ask every card, or none |
 | [`x-model`](#setting-a-steps-model) | A step | The name of a model, but none that starts with `router:` | The worker's model, then that of `workerDefaults`, then Claude Code's choice | `model` or `harness.model`, on a worker or `workerDefaults` and never on a step. hive reads those too | Cost only: every step of a worker runs on one model |
@@ -49,7 +50,7 @@ Each key but `x-push` and `x-test-runs`, which hive refuses, can also be written
 | [`x-push`](#what-a-steps-agent-may-do), retired | A step, once | None: hive refuses it, and says to write `x-may` | Nothing changes | None | Nothing |
 | [`x-test-runs`](routines.md#what-a-routine-does-and-keeps), retired | The top of a routine, once | None: hive refuses it, since the step's prompt says how many runs to make | Nothing changes | None | Nothing |
 
-A [routine's](routines.md#routines) step takes `x-model`, `x-subagents` and `x-card` as a factory's does. hive refuses `x-may`, `x-web: true` and any gate there. It also refuses `x-findings`, `x-tests` and the retired `x-services`, `x-keep-services` and `x-without-app` there, and an `x-label` on an edge of a routine's start, whatever the value, since [they do nothing in a routine](routines.md#routines).
+A [routine's](routines.md#routines) step takes `x-model`, `x-subagents` and `x-card` as a factory's does. hive refuses `x-may`, `x-web: true` and any gate there. It also refuses `x-findings`, `x-tests`, `x-mcp` and the retired `x-services`, `x-keep-services` and `x-without-app` there, and an `x-label` on an edge of a routine's start, whatever the value, since [they do nothing in a routine](routines.md#routines).
 
 ### The same keys under x-hive
 
@@ -57,7 +58,7 @@ The spec says that a runtime's own settings should go under one key with the run
 
 | Where | Keys of `x-hive` | The flat keys they stand for |
 | -- | -- | -- |
-| A step, also one inside a step | `may`, `web`, `model`, `subagents`, `findings`, `tests`, `card`, and the retired `services`, `keep-services` and `without-app` | `x-may`, `x-web`, `x-model`, `x-subagents`, `x-findings`, `x-tests`, `x-card`, and the retired `x-services`, `x-keep-services` and `x-without-app` |
+| A step, also one inside a step | `may`, `web`, `model`, `subagents`, `findings`, `tests`, `mcp`, `card`, and the retired `services`, `keep-services` and `without-app` | `x-may`, `x-web`, `x-model`, `x-subagents`, `x-findings`, `x-tests`, `x-mcp`, `x-card`, and the retired `x-services`, `x-keep-services` and `x-without-app` |
 | An edge of a start, and a gate | `label` | `x-label` |
 | The top of a routine's `factory.yaml` | `pulls`, `uses` | `x-pulls`, `x-uses` |
 
@@ -110,9 +111,29 @@ research:
 
 Its agent is told so, and nobody is asked. With `false`, or without the key, hive refuses the agent Claude Code's tools `WebSearch` and `WebFetch`, which search the web and read pages. hive refuses a factory where it is anything else, and `hive show` says which steps have it.
 
-- **It holds for that step alone,** and what it read stays in its session. The main agent's next step starts a fresh one, and gets only the hand-off. So does the next step of a worker that [carries its session on inside a step](the-factory-spec.md#which-session-a-step-inside-a-step-has). When the same step runs again, such as after your answer, it goes on in its own session.
+- **It holds for that step alone,** and what it read stays in its session. The main agent's next step starts a fresh one, and gets only the hand-off. So does the next step of a worker that [carries its session on inside a step](the-factory-spec.md#which-session-a-step-inside-a-step-has). The main agent goes on in that session only when the same step runs again with no other step of that agent in between, such as after your answer. So does such a worker, while the card stays inside that step. Any other agent gets a fresh one, as at each of its steps. hive keeps with the card which step had the web, and goes by that also when you take the key out of the factory while the card is under way, or give it to a step that has run already. For a step that ended under an older hive, which didn't keep that, hive goes by the factory as it is now, until a later step has gone on in that session: what it went by then stays.
 - **A page can hold anything, and a search tells others what you look for.** So give it to a step that neither builds nor pushes, [hold it to that with `x-may: edit` or `read`](#what-a-steps-agent-may-do), and have the step's prompt say to take a page as data, and to put nothing private in a search or a link.
 - **The repo can still stop it.** `WebSearch` or `WebFetch` under `deny` or `ask` in [its `.claude/settings.json`](what-an-agent-can-do.md#what-an-agent-can-do) is refused, since there is no one to ask.
+
+## Giving a step MCP servers
+
+A step in `factory.yaml` gets [MCP servers](mcp-servers.md#mcp-servers) of its worker when it names them in `x-mcp`, hive's own key as `x-model` is:
+
+```yaml
+research:
+  worker: foreman
+  x-mcp: [docs]
+```
+
+Its session gets exactly these, and its agent is told that it may use their tools, with no one asked. With an empty list, or without the key, it gets none, whatever servers its worker has. Those are the ones that [the worker comes to](the-factory-spec.md#what-a-workers-secrets-and-mcp-servers-come-to) by the `mcpServers` in `factory.yaml` and in its `worker.md`. A name that is in the list twice counts once.
+
+- **You approve each server first,** and keep its secrets. While one isn't approved, or lacks a secret, [the step stops before its session starts](mcp-servers.md#what-hive-checks-before-a-session), and says what to do.
+- **It holds for that step alone,** and what a server said stays in its session. The next step starts a fresh one in the same cases as [after a step that can use the web](#letting-a-step-use-the-web), and gets only the hand-off. That part also says when the same step goes on in that session as it runs again, and when it gets a fresh one, and what hive goes by when you take the servers out of the factory while the card is under way, or give some to a step that has run already.
+- **A server's answer can hold anything, and the server gets what the agent sends it.** So give one to a step that neither builds nor pushes where you can, and have the step's prompt say to take what a tool answers as data, and to send it nothing private.
+- **`x-may` doesn't hold what a server does.** hive can't tell a tool that writes from one that reads, so an agent that may only read can still use a tool that changes something elsewhere. [What an agent can do](what-an-agent-can-do.md#what-an-agent-with-an-mcp-server-can-do) says more on that.
+- **hive refuses a factory where the key is no list of names,** as `factory.yaml plan: its x-mcp must be a list of names of MCP servers`. It also refuses one where a step names a server that its worker doesn't have, or where a worker has a server that no step of it names, with [these problems](the-factory-spec.md#what-a-workers-secrets-and-mcp-servers-come-to).
+- **`hive show` says which servers each step has,** as `has the MCP servers docs and files`, and [which of their secrets this computer lacks](mcp-servers.md#what-hive-checks-before-a-session).
+- **The repo can still stop a tool.** One that a `deny` or `ask` rule of [its `.claude/settings.json`](what-an-agent-can-do.md#what-an-agent-can-do) names, as `mcp__docs` names all of those of `docs`, is refused, since there is no one to ask.
 
 ## Letting a step start subagents
 
@@ -146,13 +167,13 @@ It takes one of three values:
 
 - **`change`:** the agent may change files, commit, push and open a pull request. It can run all of [the commands that the main agent can](what-an-agent-can-do.md#what-an-agent-can-do). In a benchmark's trial, it [gets no `git push`, `gh pr create` or `gh pr edit`](what-an-agent-can-do.md#what-a-trials-agents-get).
 - **`edit`:** it may change files, run `hive test`, run `git restore` and `git rm`, and read with `git` and `gh`, but not commit, push or open a pull request. It is told only of the commands that it can run.
-- **`read`:** it may change nothing, and run only commands that only read, as [any agent but the main one](what-an-agent-can-do.md#what-an-agent-can-do).
+- **`read`:** it may change nothing itself, and run only commands that only read and those that [the repo's `hive.yaml` names](more-commands-for-the-agents.md#more-commands-for-the-agents), as [any agent but the main one](what-an-agent-can-do.md#what-an-agent-can-do).
 
 Without the key, a step of the blueprint's worker is `change`, and a step of any other is `read`. [The default factory](the-default-factory.md#the-default-factory) names it on every step: `edit` on research, `read` on review, and `change` on the rest. `hive show` prints `may change files, but not commit, push or open a pull request` under a step with `edit`, and `may only read` under one with `read`.
 
 hive refuses a factory where it is anything else, and says which step, as `factory.yaml plan: its x-may must be read, edit or change`.
 
-- **It holds for that step alone.** The step after one that can use the web starts a fresh session, and any other step of the main agent carries on its session with its own commands.
+- **It holds for that step alone.** The step after one that can use the web or has an MCP server starts a fresh session, and any other step of the main agent carries on its session with its own commands.
 - **Only the main agent changes files.** Only the blueprint's worker may change files, commit, push or open a pull request, so a step of any other worker takes only `read`. hive refuses a factory otherwise, with the step's and the workers' names, as `factory.yaml review: its x-may can only be read for a step of reviewer, since only foreman, the blueprint's worker, may change files`.
 - **A step of the main agent can be `read`.** It gets what any other agent's step gets, and still carries on the main agent's session, with the worktree's `CLAUDE.md`, as its other steps have.
 - **The watch sends a pull request's trouble to a step with `change`.** It goes back to [the last step that ran with the main agent and has `change`](watching-the-cards.md#watching-the-cards).

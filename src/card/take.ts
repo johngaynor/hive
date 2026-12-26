@@ -28,7 +28,7 @@ import { sessionToTake } from "./taken.ts";
 export async function takeStep(factory: Factory, run: Run, tell: Pick<Tell, "say" | "fail" | "commands">): Promise<void> {
   const { folder } = run;
   const step = stepToTake(factory, run, tell);
-  const { spec } = sessionFor(factory, factory.steps[step]!, run, true);
+  const { spec, noteHeard } = await sessionFor(factory, factory.steps[step]!, run, true);
   const ready = await readyToOpen(spec);
   const mayMerge = hasOrigin(folder) ? await findAndKeep(folder, () => run.started) : null;
   if (mayMerge !== null) throw new HiveError(`GitHub may still merge its pull request by itself, since ${mayMerge.replace(/\.$/, "")}. Once that is put right, run this again:\n${tell.commands(folder, "take")}`);
@@ -38,6 +38,7 @@ export async function takeStep(factory: Factory, run: Run, tell: Pick<Tell, "say
   let from = new Date();
   const started = () => {
     from = new Date();
+    noteHeard(); // As runStep does, so that what a web page or an MCP server says here stays out of the next step's session. Only now, so that a session that can't begin leaves the run as it was.
     saveRun(run); // So that the watch says since when the card runs by this, as savedAt has it.
     tell.say(`Opening the session of ${step}. The card is held, and the step's limits hold in it, but not for a line that you start with !. Leave it with /exit.`);
   };
