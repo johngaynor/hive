@@ -375,8 +375,9 @@ const CANT_SAY = "the dispatcher couldn't say which machines are free";
  * and the first of those that is the smallest is why. It is said to be by how long
  * the tests took also when mostShards made `wanted` smaller, or when that goes by an estimate. The level that the dispatcher
  * rents at changes nothing of it. A machine that the dispatcher keeps as a spare
- * doesn't count as idle, and a run that waits for the one machine that it is pinned
- * to doesn't count as one that waits. When the dispatcher has just ended, it goes as
+ * doesn't count as idle, nor does one that it keeps for pinned runs while a machine
+ * that isn't kept could take runs, and a run that waits for the one machine that it is
+ * pinned to doesn't count as one that waits. When the dispatcher has just ended, it goes as
  * one, and says nothing, since handing it in says that none runs. With `hasPins`,
  * all of this is of the rest of the run, beside its pinned areas. Those aren't
  * counted here, so one of them or a shard may wait for a machine. The `split` is null
@@ -399,7 +400,7 @@ async function shardsNow(wanted: number, testShards: number, hasPins: boolean): 
   };
   const waiting = stands.waiting - (stands.pinned ?? 0);
   if (waiting > 0) return goesAsOne(`${waiting === 1 ? "1 run waits" : `${waiting} runs wait`} for a machine`);
-  const free = stands.machines.filter(({ state }) => state === "idle").length - (stands.renting?.spare ?? 0);
+  const free = stands.machines.filter(({ state, isKept }) => state === "idle" && isKept !== true).length - (stands.renting?.spare ?? 0);
   if (free < 2) return goesAsOne("fewer than 2 machines are free");
   const n = Math.min(wanted, testShards, free);
   if (n === wanted) return { split: { n, why: "by how long they took before" } };
