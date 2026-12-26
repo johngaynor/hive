@@ -17,6 +17,8 @@ The step then runs once more in that session, so it has seen all that you did th
 
 **The card is held from when you take it until you hand it back.** No hive runs it meanwhile, no watch starts a step of it or merges its pull request, and auto-merge is off on that. This holds too once the session has ended, its terminal was closed or hive was killed. While the session is open, the watch shows the card as running. `hive stop` in another terminal then interrupts your session as it does an agent, and the card stays held.
 
+The card is held as one that you stopped, also when it was [stopped from Linear](watching-the-cards.md#stopping-a-card-from-linear) before. So a move of its issue to Todo has it go on no more, and while its issue is canceled, the watch can start what that blocks, also as you work on it. To have that wait for the card, move the issue to In Progress before you take the card.
+
 After `hive resume` or `hive answer`, the watch turns auto-merge on again [where the repo asks for that](merging-without-you.md#merging-without-you). It doesn't where only you had turned it on.
 
 ## Which steps can be taken over
@@ -26,13 +28,13 @@ One that would carry an earlier session on. In [the default factory](the-default
 `hive take` also refuses, says why, exits with 1 and leaves the card as it was:
 
 - while the card runs, or waits for your answer
-- once it has been through all its steps, or was broken down
+- once it has been through all its steps, waits for the issues of its failed checks, or was broken down
 - for a benchmark's trial
 - when GitHub can't say whether auto-merge is off, or can't turn it off
 - when Claude Code can't be started, as when `claude` isn't on your PATH
 - in a chat with Claude
 
-When something goes wrong only as Claude Code starts, hive says what, and the card is held only if it was before. But auto-merge stays off where hive had just turned it off. A `hive stop` in that moment, before Claude Code is there, doesn't leave the card held either, so run it again.
+When something goes wrong only as Claude Code starts, hive says what, and the card is held only if it was before. But auto-merge stays off where hive had just turned it off. After Ctrl-C or a `hive stop` in that moment, the card stays held, and hive says so.
 
 ## What the limits leave to you
 

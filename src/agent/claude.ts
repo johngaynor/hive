@@ -105,6 +105,9 @@ export class SessionError extends HiveError {
   }
 }
 
+/** That a session was interrupted before it began. For one that the human opens, that is by Ctrl-C or by hive stop in another terminal, which can't be told apart. */
+export class NotBegun extends SessionError {}
+
 /** What hive reads of the lines that Claude Code prints, each an event in JSON. */
 interface Event {
   type: string;
@@ -240,7 +243,7 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
 
 /** Why a session hasn't begun, in the same words for one that runs by itself and one that the human opens. */
 const notInstalled = () => new SessionError("claude isn't installed, or isn't on your PATH");
-const notBegun = () => new SessionError("the session was stopped before it began");
+const notBegun = () => new NotBegun("the session was stopped before it began");
 const notNoted = (error: unknown) => new SessionError(`the session was stopped before it began, since hive couldn't note its process: ${(error as Error).message}`);
 
 /** What readyToOpen has found out for openSession. */
@@ -280,8 +283,9 @@ function isProgram(file: string): boolean {
  * readyToOpen gave. Of the functions in `spec`, only `started` is called. Gives
  * back the exit code of Claude Code, or the signal that ended it. Ctrl-C is
  * Claude Code's to hear while it is there, and hive goes on. One that comes
- * before that keeps the session from starting. Throws a SessionError when it
- * never began, in the words of runSession.
+ * before that keeps the session from starting, and this then throws a NotBegun.
+ * When the session can't begin for anything else, it throws a SessionError in the
+ * words of runSession, or what `started` threw.
  */
 export async function openSession(spec: SessionSpec, { folders, env, account }: Ready): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
   let interrupted = false;
@@ -292,16 +296,9 @@ export async function openSession(spec: SessionSpec, { folders, env, account }: 
     if (interrupted) throw notBegun();
   };
   const notStarted = ({ code }: NodeJS.ErrnoException) => (code === "ENOENT" ? notInstalled() : new SessionError(noAnswer(`claude exited with ${code}`, account, undefined)));
-  try {
-    let note: (pid: number) => void;
-    let args: string[];
-    try {
-      note = agentNote(spec.folder);
-      args = sessionArgs(spec, folders, true);
-    } catch (error) {
-      await stopWhenInterrupted(); // It may be why this failed.
-      throw error;
-    }
+  const run = async () => {
+    const note = agentNote(spec.folder);
+    const args = sessionArgs(spec, folders, true);
     await stopWhenInterrupted();
     let child: ReturnType<typeof spawn>;
     try {
@@ -315,20 +312,27 @@ export async function openSession(spec: SessionSpec, { folders, env, account }: 
     });
     // Otherwise it would go on alone once hive is killed.
     const over = whenKilled((signal) => child.kill(signal));
+    void ended.then(over, over);
+    if (child.pid === undefined) await ended; // It throws why.
     try {
-      if (child.pid !== undefined) {
-        note(child.pid);
-        spec.started?.();
+      try {
+        note(child.pid!);
+      } catch (error) {
+        throw notNoted(error);
       }
-      return await ended;
+      spec.started?.();
     } catch (error) {
-      if (error instanceof SessionError) throw error; // It couldn't be started.
       child.kill("SIGKILL"); // If hive were killed, no one would know of this agent.
       await ended;
-      throw notNoted(error);
-    } finally {
-      over();
+      throw error;
     }
+    return ended;
+  };
+  try {
+    return await run();
+  } catch (error) {
+    await stopWhenInterrupted(); // It may be why this failed.
+    throw error;
   } finally {
     process.off("SIGINT", hear);
   }

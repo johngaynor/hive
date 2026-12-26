@@ -2,7 +2,7 @@
 // the step's own session in this terminal, with the step's limits, and holds the
 // card from then until the human hands it back.
 
-import { openSession, readyToOpen } from "../agent/claude.ts";
+import { NotBegun, openSession, readyToOpen } from "../agent/claude.ts";
 import { HiveError } from "../error.ts";
 import { END } from "../factory/factory.ts";
 import type { Factory } from "../factory/factory.ts";
@@ -10,8 +10,8 @@ import { hasOrigin } from "../git/origin.ts";
 import { STUCK, TO_ANSWER, repliesTo } from "./go-on.ts";
 import type { Tell } from "./go-on.ts";
 import { findAndKeep } from "./hold.ts";
-import { position } from "./position.ts";
-import { carriedIn, holdOf, isTrialByRecord } from "./run-file.ts";
+import { isFinished, issuesShown, position, waitsFor } from "./position.ts";
+import { carriedIn, holdOf, isTrialByRecord, saveRun } from "./run-file.ts";
 import type { Run } from "./run-types.ts";
 import { sessionFor } from "./step.ts";
 import { sessionToTake } from "./taken.ts";
@@ -22,7 +22,8 @@ import { sessionToTake } from "./taken.ts";
  * also when this hive is killed meanwhile, and auto-merge stays off. Throws a
  * HiveError when the step can't be taken over, and changes nothing then. When
  * the session fails only as it starts, the hold and the watch's note are as they
- * were too, and only auto-merge stays off.
+ * were too, and only auto-merge stays off. But the card stays held when it was
+ * interrupted then, since hive stop may have done that.
  */
 export async function takeStep(factory: Factory, run: Run, tell: Pick<Tell, "say" | "fail" | "commands">): Promise<void> {
   const { folder } = run;
@@ -37,6 +38,7 @@ export async function takeStep(factory: Factory, run: Run, tell: Pick<Tell, "say
   let from = new Date();
   const started = () => {
     from = new Date();
+    saveRun(run); // So that the watch says since when the card runs by this, as savedAt has it.
     tell.say(`Opening the session of ${step}. The card is held, and the step's limits hold in it, but not for a line that you start with !. Leave it with /exit.`);
   };
   let ended: Awaited<ReturnType<typeof openSession>>;
@@ -45,6 +47,7 @@ export async function takeStep(factory: Factory, run: Run, tell: Pick<Tell, "say
     carried.drop();
     ended = await openSession({ ...spec, started }, ready);
   } catch (error) {
+    if (error instanceof NotBegun) throw new HiveError(`${error.message}. The card is held, and no hive watch runs it until you go on with it, as it was or with what to do differently:\n${tell.commands(folder, ...STUCK)}`);
     // Nothing has run, so the card is as it was before.
     if (heldBy !== "you") hold.lift();
     if (heldBy === "Linear") hold.put("Linear");
@@ -64,7 +67,12 @@ function stepToTake(factory: Factory, run: Run, { commands }: Pick<Tell, "comman
   if (run.trial !== undefined || isTrialByRecord(folder)) throw new HiveError("This is a benchmark's trial, and no one takes a step of it over.");
   const { next, gate, slices } = position(factory, run);
   if (gate !== undefined) throw new HiveError(`This card waits for your answer, so no step of it is stuck. ${TO_ANSWER}:\n${commands(folder, "resume", ...repliesTo(run))}`);
+  if (slices !== undefined && !isFinished(slices)) {
+    throw new HiveError(`This card's breakdown into sub-issues isn't finished, so no step of it is stuck. To make the rest, or to say what ${run.handoffs.at(-1)!.step} is to do instead:\n${commands(folder, "resume", 'answer "<what to do instead>"')}`);
+  }
   if (slices !== undefined) throw new HiveError("This card was broken down into sub-issues, so it has no step left to take over.");
+  const issues = waitsFor(run);
+  if (issues !== null) throw new HiveError(`This card waits for ${issuesShown(issues)}, so no step of it is stuck.`);
   if (next === END) throw new HiveError("This card has been through all its steps, so it has none left to take over.");
   if (sessionToTake(factory, run) === null) throw new HiveError(`${next} would start a new session on this card, so there is none to open. To run the step, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
   return next;

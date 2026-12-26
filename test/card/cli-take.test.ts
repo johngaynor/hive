@@ -1,7 +1,7 @@
 // Starts hive: take, resume, answer
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -174,6 +174,8 @@ for (const [what, { end, how, says, isLeft = false, back = ["resume"] }] of ENDS
     const { checkout } = clonedRepo(t);
     const { folder } = makeWorktree(checkout, "A card");
     saveRun({ ...newRun("A card", folder), byWatch: true, handoffs: AT_BUILD });
+    const longAgo = new Date(Date.now() - 3 * 60 * 60 * 1000);
+    utimesSync(fileOf(folder), longAgo, longAgo); // When it was saved last, which was before the human took it.
     carriedIn(folder).tell({ pid: 1, told: 1 });
     // The stand-in notes a call only once it is told to end, so each session is noted here as it starts.
     const real = path.dirname(started);
@@ -183,6 +185,7 @@ for (const [what, { end, how, says, isLeft = false, back = ["resume"] }] of ENDS
     const asked = () => gh.merges().map(({ asked }) => asked);
     const watched = async () => (await pass(newWatch(checkout))).map(({ text, needsYou }) => [text, needsYou]);
 
+    const from = new Date();
     // It has a process group of its own, as in a terminal.
     const taking = spawn(process.execPath, [CLI, "take"], { cwd: folder, stdio: ["ignore", "pipe", "pipe"], detached: true });
     const take = heard("hive take", taking);
@@ -192,7 +195,8 @@ for (const [what, { end, how, says, isLeft = false, back = ["resume"] }] of ENDS
     assert.deepEqual([begun(), asked(), carriedIn(folder).note()], ["--resume=main\n", [TURN_OFF], null]);
     assert.deepEqual([holdOf(folder).by(), hive(folder, "resume").stderr], ["you", RUNNING]);
     const [[text, needsYou]] = (await watched()) as [[string, boolean]];
-    assert.match(text, /^build is running, since \d\d:\d\d$/);
+    const since = [from, new Date()].map((time) => `build is running, since ${time.toTimeString().slice(0, 5)}`);
+    assert.ok(since.includes(text), `the watch says since when the human has it, and not: ${text}`);
     assert.equal(needsYou, false);
     assert.equal(begun(), "--resume=main\n");
 
@@ -233,6 +237,9 @@ const fresh = (step: string) => `${step} would start a new session on this card,
 const waits = (...replies: string[]) => `This card waits for your answer, so no step of it is stuck. To see what it asks, or to answer it:\n${ways("resume", ...replies)}`;
 const mayMerge = (why: string) => `GitHub may still merge its pull request by itself, since ${why}. Once that is put right, run this again:\n${ways("take")}`;
 
+const SLICE = { title: "Download a CSV", text: "A button.", needs: [] };
+const ISSUE = { id: "i21", name: "LAB-21", title: "Fix it", link: "https://linear.app/acme/issue/LAB-21" };
+
 /** Has only git, ps, gh and security be on the PATH, each as it was, and so no claude, whatever whoever runs the tests has. */
 function loseClaude(t: TestContext): void {
   const { PATH } = process.env;
@@ -244,7 +251,15 @@ const REFUSED: [what: string, refused: Refused][] = [
   ["asks a step's question", { run: { handoffs: [...AT_BUILD, { step: "build", text: "Text or a number?", next: null, needsHuman: true, session: "main", answers: [] }] }, says: waits("answer yes", 'answer "<your answer>"') }],
   ["waits at a gate", { run: { labels: ["Flow/approve-plan"] }, says: waits("answer approve", 'answer "<what to change>"') }],
   ["has been through all its steps", { run: { handoffs: [...AT_BUILD, done("pr", END)] }, says: "This card has been through all its steps, so it has none left to take over.\n" }],
-  ["was broken down", { run: { handoffs: [{ ...done("plan", END), slices: [{ title: "Download a CSV", text: "A button.", needs: [] }] }] }, says: "This card was broken down into sub-issues, so it has no step left to take over.\n" }],
+  ["was broken down", { run: { handoffs: [{ ...done("plan", END), slices: [{ ...SLICE, linked: true }] }] }, says: "This card was broken down into sub-issues, so it has no step left to take over.\n" }],
+  [
+    "has a breakdown that isn't finished",
+    { run: { handoffs: [{ ...done("plan", END), slices: [{ ...SLICE, linked: true }, SLICE] }] }, says: `This card's breakdown into sub-issues isn't finished, so no step of it is stuck. To make the rest, or to say what plan is to do instead:\n${ways("resume", 'answer "<what to do instead>"')}` },
+  ],
+  [
+    "waits for the issue of its failed check",
+    { run: { handoffs: [...AT_BUILD, { ...done("pr", END), next: null, needsHuman: true, cards: [{ title: "Fix it", text: "It fails.", case: "test/a.test.ts: it adds", put: { issue: ISSUE, how: "added" } }] }] }, says: "This card waits for LAB-21 Fix it, https://linear.app/acme/issue/LAB-21, so no step of it is stuck.\n" },
+  ],
   ["is a benchmark's trial", { run: { trial: { stopBefore: [], repo: "/repo" } }, says: "This is a benchmark's trial, and no one takes a step of it over.\n" }],
   ["is at its first step", { run: { handoffs: [] }, says: fresh("plan") }],
   ["is at review", { run: { handoffs: [...AT_BUILD, done("build", "review")] }, says: fresh("review") }],
@@ -287,8 +302,10 @@ for (const [what, { run = {}, set, says, asked = [] }] of REFUSED) {
   });
 }
 
-/** Each row is what goes wrong once hive take holds the card, and before the session has begun, who held the card before, if anyone, the command that it goes wrong at, as a script that does so while `on` holds, and what hive says. */
-const NOT_BEGUN: [what: string, before: "Linear" | null, scripts: (on: string) => Record<string, string>, says: string][] = [
+const STAYS = `the session was stopped before it began. The card is held, and no hive watch runs it until you go on with it, as it was or with what to do differently:\n${ways(...STUCK)}`;
+
+/** Each row is what goes wrong once hive take holds the card, and before the session has begun, who held the card before, if anyone, the command that it goes wrong at, as a script that does so while `on` is true, and what hive says. Last comes whether the card stays held by the human. `interrupt` does what Ctrl-C and hive stop do, to the script's own process group, which is hive's, and only once, since the test runs these commands too. */
+const NOT_BEGUN: [what: string, before: "Linear" | null, scripts: (on: string, interrupt: string) => Record<string, string>, says: string, stays?: true][] = [
   ...([null, "Linear"] as const).map((before): (typeof NOT_BEGUN)[number] => [
     "its process can't be noted",
     before,
@@ -296,16 +313,23 @@ const NOT_BEGUN: [what: string, before: "Linear" | null, scripts: (on: string) =
     "the session was stopped before it began, since hive couldn't note its process: ps failed: ps: no more processes\n",
   ]),
   [
-    "Ctrl-C comes before Claude Code is there",
+    "Ctrl-C or hive stop comes before Claude Code is there",
     null,
-    // It reaches the whole process group, that git too.
-    (on) => ({ git: `case "$*" in *hive-agent.lock*) if ${on}; then kill -INT 0; fi ;; esac\nPATH="${process.env.PATH}" exec git "$@"` }),
-    "the session was stopped before it began\n",
+    (on, interrupt) => ({ git: `case "$*" in *hive-agent.lock*) if ${on}; then ${interrupt}; fi ;; esac\nPATH="${process.env.PATH}" exec git "$@"` }),
+    STAYS,
+    true,
+  ],
+  [
+    "Ctrl-C or hive stop comes as its process is noted",
+    "Linear",
+    (on, interrupt) => ({ ps: `if ${on}; then ${interrupt}; fi\nPATH="${process.env.PATH}" exec ps "$@"` }),
+    STAYS,
+    true,
   ],
 ];
-for (const [what, before, scripts, says] of NOT_BEGUN) {
-  test(`when ${what}, hive take says so, and leaves a card that ${before === null ? "wasn't held" : "was stopped from Linear"} as it was, but for auto-merge, which stays off`, async (t) => {
-    workingClaude(t);
+for (const [what, before, scripts, says, stays = false] of NOT_BEGUN) {
+  test(`when ${what}, hive take says so, and ${stays ? "holds" : "leaves"} a card that ${before === null ? "wasn't held" : "was stopped from Linear"}${stays ? ", with auto-merge off" : " as it was, but for auto-merge, which stays off"}`, async (t) => {
+    const { started } = workingClaude(t);
     const gh = fakeGh(t);
     gh.set({ "card/a-card": ghPull(AUTO_MERGE) });
     const { checkout } = clonedRepo(t);
@@ -315,13 +339,14 @@ for (const [what, before, scripts, says] of NOT_BEGUN) {
     const note = { pid: 1, told: 1 };
     carriedIn(folder).tell(note);
     const hold = fileOf(folder, "hive-stopped");
-    commands(t, scripts(`[ -e "${hold}" ] && [ ! -s "${hold}" ]`)); // The human's hold is empty, and one from Linear isn't.
+    // The human's hold is empty, and one from Linear isn't. A folder can be made only once.
+    commands(t, scripts(`[ -e "${hold}" ] && [ ! -s "${hold}" ]`, `mkdir "${started}-interrupted" 2>/dev/null && kill -INT 0`));
 
     const taking = spawn(process.execPath, [CLI, "take"], { cwd: folder, stdio: ["ignore", "pipe", "pipe"], detached: true });
     const take = heard("hive take", taking);
     await until("hive take has ended", () => take.how() !== null, 30);
     assert.deepEqual([take.how(), take.out(), take.err()], [[1, null], "", says]);
-    assert.deepEqual([holdOf(folder).by(), carriedIn(folder).note(), isLocked(folder)], [before, note, false]);
+    assert.deepEqual([holdOf(folder).by(), carriedIn(folder).note(), isLocked(folder)], [...(stays ? ["you", null] : [before, note]), false]);
     assert.deepEqual(gh.merges().map(({ asked }) => asked), [TURN_OFF]);
   });
 }

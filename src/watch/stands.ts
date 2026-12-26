@@ -14,7 +14,7 @@ import { keepChanged, keepUnmerged } from "../card/hold.ts";
 import { noteDid } from "../card/log.ts";
 import { MOST_TIMES, fixedAt, isUnscored, position, sentFor, waitsFor } from "../card/position.ts";
 import { factoryFor, moveRun, plainOf } from "../card/run-factory.ts";
-import { ChangedRun, holdOf, isLocked, readRun, resaveRun, savedAt } from "../card/run-file.ts";
+import { ChangedRun, agentIn, holdOf, isLocked, readRun, resaveRun, savedAt } from "../card/run-file.ts";
 import type { Run } from "../card/run-types.ts";
 import { standsHere } from "../runner/stands.ts";
 import type { Status, Watch } from "./types.ts";
@@ -66,6 +66,11 @@ function tellPanel(watch: Watch, needs: Need[]): void {
   } catch {}
 }
 
+/** Whether the hive that has the card in `folder` goes on with it, so that why the card stopped before no longer holds: its agent is at work, or the card is at its breakdown, which needs none. Any other may only look whether it can go on, as a hive take or a hive answer that is refused does. */
+function isRunOn(folder: string): boolean {
+  return agentIn(folder) !== null || readRun(folder)!.handoffs.at(-1)?.slices !== undefined;
+}
+
 /**
  * Gives null for a worktree that holds no card, or whose card is cleared away.
  * Whatever goes wrong is told as how this card stands, so that the watch goes
@@ -86,7 +91,7 @@ async function look(watch: Watch, card: Worktree | OffBranch, asks: () => Asks, 
     }
     if (!watch.working.has(card.folder)) pickUp(watch, card.folder, stop);
     if (isLocked(card.folder)) {
-      if (!watch.working.has(card.folder)) watch.stuck.delete(card.folder); // Another hive has it, so why it stopped before no longer holds.
+      if (!watch.working.has(card.folder) && isRunOn(card.folder)) watch.stuck.delete(card.folder);
       if (await hasChanged(true)) return again();
       return inHand(running(card));
     }

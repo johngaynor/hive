@@ -128,7 +128,7 @@ export async function take(): Promise<void> {
   if (isInChat()) throw new HiveError(`hive take opens Claude Code in a terminal, and this is a chat. Run it in a terminal:\n${commands(folder, "take")}`);
   await alone(folder, async () => {
     const run = runHere();
-    const factory = moveRun(run, (move) => move()); // It isn't saved, so that a card that can't be taken over stays as it was. The next resume or answer saves it.
+    const factory = moveRun(run, (move) => move()); // Not saved here, so that a card that can't be taken over stays as it was. takeStep saves it once the session is there.
     await takeStep(factory, run, tell);
   });
 }
