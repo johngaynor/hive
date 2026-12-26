@@ -12,7 +12,7 @@ import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { dispatch } from "../../src/runner/dispatcher.ts";
 import { saveRun } from "../../src/card/run-file.ts";
-import { CLI, HERE, LIMIT, NAMED, WAITS, cardAt, didIn, dispatcherIn, hasBegun, hiveTest, isGoing, letEnd, logOf, markedIn, otherComputer, ownHome, ownTokenOf, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "../dispatching.ts";
+import { CLI, HERE, LIMIT, NAMED, WAITS, cardAt, countedBefore, didFor, didIn, dispatcherIn, finish, hasBegun, hiveTest, isGoing, keepBusy, letEnd, logOf, markedIn, otherComputer, ownHome, ownTokenOf, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "../dispatching.ts";
 import type { Named } from "../dispatching.ts";
 import { KEY, commitAll, newRun, setEnv, until } from "../fake-claude.ts";
 import { HEADING } from "../last-part.ts";
@@ -169,6 +169,49 @@ test("a run of the fast step stops none that is running, and goes out next, befo
   await until("the one that waited has its turn", () => hasBegun(home, "b"));
   letEnd(home, "b");
   assert.equal(await b.ended, 0, b.said());
+});
+
+test("while every machine is busy and a run waits, a long run still goes as shards, and another card's run that comes after it goes out before its second shard", async (t) => {
+  const { home, said } = await startDispatcher(t, NAMED);
+  const mini = otherComputer(t, tokenOf(home));
+  startWorker(mini, portOf(home), "mini");
+  await until("both take runs", () => ["mini", "this Mac"].every((name) => said().includes(`${name}: takes runs.\n`)));
+  const homes = [home, mini.home];
+  const a = await keepBusy(t, ...homes);
+  const b = startNamed(t, "b");
+  await until("b runs on the other machine", () => homes.some((one) => hasBegun(one, "b")));
+  const [ofA, ofB] = (hasBegun(home, "a") ? homes : homes.toReversed()) as [string, string]; // Each run from here on goes to the one that has a, since b goes on to the end.
+  const handedIn = (count: number) => until(`${count} runs are handed in`, () => rowsIn(home).length === count);
+  const w = startNamed(t, "w");
+  await handedIn(3);
+  countedBefore(600);
+  const s = startTest(t, cardAt(t, "s", 32, "S card").folder);
+  await handedIn(5);
+  const d = startNamed(t, "d");
+  await handedIn(6);
+  const [first, second, third, ...shards] = rowsIn(home).slice(0, 5).map(([, status]) => status);
+  assert.deepEqual([first, second, third, shards], ["running", "running", "waiting", ["waiting", "waiting"]]);
+  assert.match(s.said(), /^The tests run as 2 shards, one for each machine that could take them, /);
+
+  /** How the shards of s and the run of d stand. */
+  const stand = () => {
+    const [one, two, other] = rowsIn(home).slice(3).map(([, status]) => status);
+    return [[one, two].sort(), other];
+  };
+  letEnd(ofA, "a");
+  await until("w has its turn", () => hasBegun(ofA, "w"));
+  assert.deepEqual(stand(), [["waiting", "waiting"], "waiting"]);
+  letEnd(ofA, "w");
+  await until("a shard has its turn", () => hasBegun(ofA, "s"));
+  assert.deepEqual(stand(), [["running", "waiting"], "waiting"]);
+  letEnd(ofA, "s");
+  await until("d has its turn", () => hasBegun(ofA, "d"));
+  assert.deepEqual(stand(), [["passed", "waiting"], "running"], "the second shard still waits");
+  letEnd(ofA, "d");
+  for (const { ended, said } of [a, w, d, s]) assert.equal(await ended, 0, said());
+  assert.deepEqual(stand(), [["passed", "passed"], "passed"]);
+  assert.equal(didFor(home, "s-card")[0], "s-card: Queued as 2 shards of 6 wanted: only 2 machines could take them");
+  await finish(b, ofB);
 });
 
 test("a worker that was told that nothing waits yet asks again, and gets a run at once", async (t) => {

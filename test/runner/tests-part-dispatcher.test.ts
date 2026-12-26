@@ -57,7 +57,7 @@ const SHARDED: [what: string, parts: string[], fails: string[], forAgent: boolea
 for (const [what, parts, fails, forAgent] of SHARDED) {
   test(`through a dispatcher, hive test of all the tests goes ${what}, passes only when each part did, prints each one's output in turn, then the tests that failed in every one, and logs the sum of their tests`, async (t) => {
     const { home, said } = await startDispatcher(t, PART_FAILS);
-    startWorker(otherComputer(t, tokenOf(home)), portOf(home), "mini"); // So that 2 machines are free for the 2 shards.
+    startWorker(otherComputer(t, tokenOf(home)), portOf(home), "mini"); // So that 2 machines could take the 2 shards.
     await until("mini takes runs", () => said().includes(TAKES));
     const [isSplit, isPinned] = [parts.includes("1"), parts.includes("pinned")];
     const { repo, folder } = cardAt(t, "a", isSplit ? 2 : undefined, undefined, undefined, isPinned ? "this Mac" : undefined);

@@ -41,18 +41,17 @@ const PINNED_TO_MINI = `Queued ${PINNED_AREA} for mini, where hive.yaml pins it`
 
 /** Each row is what a run is, and its lines on queueing, in order. */
 const QUEUED: [what: string, given: Given, lines: string[]][] = [
-  ["in 2 shards, since 2 machines are free", { shards: true, seconds: 600, mini: true }, ["Queued as 2 shards of 6 wanted: 2 machines are free"]],
-  ["in 2 shards, since hive.yaml says so, though no more machines are free", { shards: 2, seconds: 600, mini: true }, ["Queued as 2 shards of 6 wanted: test-shards in hive.yaml is 2"]],
+  ["in 2 shards, since 2 machines could take them,", { shards: true, seconds: 600, mini: true }, ["Queued as 2 shards of 6 wanted: only 2 machines could take them"]],
+  ["in 2 shards, since hive.yaml says so, though no more machines could take them,", { shards: 2, seconds: 600, mini: true }, ["Queued as 2 shards of 6 wanted: test-shards in hive.yaml is 2"]],
   ["in as many shards as it wanted", { shards: true, seconds: 200, mini: true }, ["Queued as 2 shards, as wanted"]],
-  ["as one, since 1 run waits", { shards: true, seconds: 600, waiting: 1 }, ["Queued as one run of 6 wanted: 1 run waits for a machine"]],
-  ["as one, since 2 runs wait", { shards: true, seconds: 600, waiting: 2 }, ["Queued as one run of 6 wanted: 2 runs wait for a machine"]],
-  ["as one, since only the dispatcher's own worker is free", { shards: true, seconds: 600 }, ["Queued as one run of 6 wanted: fewer than 2 machines are free"]],
+  ["as one, since the only machine is busy, while 1 run waits,", { shards: true, seconds: 600, waiting: 1 }, ["Queued as one run of 6 wanted: only 1 machine could take them"]],
+  ["as one, since only the dispatcher's own worker is there, and free,", { shards: true, seconds: 600 }, ["Queued as one run of 6 wanted: only 1 machine could take them"]],
   ["as one, since its tests are short", { shards: true, seconds: 100, mini: true }, ["Queued as one run"]],
   ["as one, in a repo with no test-shards", { seconds: 600, mini: true }, ["Queued as one run"]],
   ["as one, with no earlier run", { shards: true, mini: true }, ["Queued as one run"]],
   ["as one, for a routine", { shards: true, seconds: 600, mini: true, isRoutine: true }, ["Queued as one run"]],
   ["of only a pinned area", { shards: true, seconds: 600, mini: true, isPinned: true, areas: [PINNED_AREA] }, [PINNED_TO_MINI]],
-  ["of a pinned area and the rest in 2 shards", { shards: true, seconds: 600, mini: true, isPinned: true }, [PINNED_TO_MINI, "Queued as 2 shards of 6 wanted: 2 machines are free"]],
+  ["of a pinned area and the rest in 2 shards", { shards: true, seconds: 600, mini: true, isPinned: true }, [PINNED_TO_MINI, "Queued as 2 shards of 6 wanted: only 2 machines could take them"]],
 ];
 
 for (const [what, { shards, seconds, mini = false, waiting = 0, isPinned = false, isRoutine = false, areas = [] }, lines] of QUEUED) {
@@ -111,9 +110,9 @@ const SPLIT = "0b0e7a52-6c1f-4d0c-9a55-3f1f5d2c7e10";
 test("shards that are handed in before and after the dispatcher starts again get one line on how their run was queued, and another run gets its own", async (t) => {
   const home = ownHome(t, "exit 0");
   const first = await dispatchHere(t, {});
-  const sent = { split: SPLIT, wanted: "6", why: "2 machines are free" };
+  const sent = { split: SPLIT, wanted: "6", why: "only 2 machines could take them" };
   assert.equal(await post(home, first.port, { ...sent, shard: "1/2" }), 200);
-  const line = "Queued as 2 shards of 6 wanted: 2 machines are free";
+  const line = "Queued as 2 shards of 6 wanted: only 2 machines could take them";
   assert.deepEqual(queuedIn(home, "posted"), [line]);
   remember();
   await first.stop();

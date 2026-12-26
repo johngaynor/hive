@@ -106,8 +106,8 @@ for (const [set, testShards, seconds, idle, isPinned, shards, why, queued, over]
   });
 }
 
-const USUAL = goesAs(3, "one for each machine that is free");
-const QUEUED = "Queued as 3 shards of 6 wanted: 3 machines are free";
+const USUAL = goesAs(3, "one for each machine that could take them");
+const QUEUED = "Queued as 3 shards of 6 wanted: only 3 machines could take them";
 const AS_OFF = "The tests go as if hive rent shards were off, since hive can't tell what it is set to:";
 const UNREAD = `${AS_OFF} What hive rent shards is set to can't be read from ~/.hive/dispatcher/rent-shards: EISDIR: illegal operation on a directory, read`;
 const UNKNOWN = `${AS_OFF} ~/.hive/dispatcher/rent-shards can't be understood, since it isn't as hive rent shards saves it. Set a number with hive rent shards 8, or turn it off with hive rent shards off.`;
@@ -217,7 +217,7 @@ const CANT_TELL: [what: string, isPinned: boolean, seconds: number | null, state
     ["the level", { renting: { rented: 0, why: null }, cantRent: null }],
     ["whether it can rent", { renting: { rented: 0, why: null }, level: "low" }],
   ] as [string, object][]).flatMap(([what, says]): typeof CANT_TELL => [
-    [`is of an older hive and doesn't say ${what}`, false, 600, older(says), [USUAL], ["1/3", "2/3", "3/3"].map((shard) => [shard, "6", "3 machines are free", null])],
+    [`is of an older hive and doesn't say ${what}`, false, 600, older(says), [USUAL], ["1/3", "2/3", "3/3"].map((shard) => [shard, "6", "only 3 machines could take them", null])],
     [`is of an older hive and doesn't say ${what}`, false, null, older(says), [NONE_COUNTED], [[null, "1", null, null]]],
   ]),
 ];

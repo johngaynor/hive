@@ -122,12 +122,10 @@ fi`;
 /** Each row is how the machines stand when hive test asks, in a repo with test-shards: 3: the names of the free workers beside the dispatcher's own, how many runs wait, the TEST_SHARD of each run that the run goes as, what hive test says of that, and the areas that it is given, or none for all the tests. They took 600 seconds before. */
 const SPLITS: [what: string, others: string[], waiting: number, shards: string[], says: string, ...areas: string[]][] = [
   ["3 workers are free, it goes as 3 shards side by side", ["mini", "studio"], 0, ["1/3", "2/3", "3/3"], "The tests run as 3 shards, as the repo's hive.yaml says, and what they print shows once all have ended."],
-  ["2 workers are free, it goes as 2 shards side by side", ["mini"], 0, ["1/2", "2/2"], "The tests run as 2 shards, one for each machine that is free, and what they print shows once all have ended."],
-  ["only the dispatcher's own worker is free, it goes as one", [], 0, ["none"], "The tests run as one, since fewer than 2 machines are free."],
-  ["1 run waits for a machine, it goes as one", [], 1, ["none"], "The tests run as one, since 1 run waits for a machine."],
-  ["2 runs wait for a machine, it goes as one", [], 2, ["none"], "The tests run as one, since 2 runs wait for a machine."],
-  ["a run is of some areas and only the dispatcher's own worker is free, it goes as one", [], 0, ["none"], "The tests run as one, since fewer than 2 machines are free.", "runner", "card"],
-  ["a run is of some areas and 1 run waits for a machine, it goes as one", [], 1, ["none"], "The tests run as one, since 1 run waits for a machine.", "runner", "card"],
+  ["2 workers are free, it goes as 2 shards side by side", ["mini"], 0, ["1/2", "2/2"], "The tests run as 2 shards, one for each machine that could take them, and what they print shows once all have ended."],
+  ["only the dispatcher's own worker is there, and free, it goes as one", [], 0, ["none"], "The tests run as one, since only 1 machine could take them."],
+  ["only the dispatcher's own worker is there, and busy while 1 run waits, it goes as one", [], 1, ["none"], "The tests run as one, since only 1 machine could take them."],
+  ["a run is of some areas and only the dispatcher's own worker is there, and free, it goes as one", [], 0, ["none"], "The tests run as one, since only 1 machine could take them.", "runner", "card"],
 ];
 
 for (const [what, others, waiting, shards, says, ...areas] of SPLITS) {
@@ -170,8 +168,8 @@ for (const [what, others, waiting, shards, says, ...areas] of SPLITS) {
   });
 }
 
-const FEWER = "The tests run as one, since fewer than 2 machines are free.";
-const EACH_FREE = "The tests run as 2 shards, one for each machine that is free, and what they print shows once all have ended.";
+const FEWER = "The tests run as one, since only 1 machine could take them.";
+const EACH_FREE = "The tests run as 2 shards, one for each machine that could take them, and what they print shows once all have ended.";
 
 /** Each row is how the machines stand when hive test asks, in a repo with test-shards: 3 and with tests that took 600 seconds before: those that are kept for pinned runs, which are free, and how each other one stands. Then the TEST_SHARD of each run that the run goes as, the machines that these run on, and what hive test says of that. */
 const WITH_KEPT: [what: string, kept: string[], others: Record<string, "idle" | "busy" | "off">, shards: string[], on: string[], says: string][] = [

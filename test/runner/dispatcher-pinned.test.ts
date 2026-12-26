@@ -533,7 +533,7 @@ test("a run of all the tests goes in shards on the free machines while a pinned 
   countedBefore(600);
   const c = startTest(t, cardAt(t, "c", 3).folder);
   await until("both of the free machines have a shard", () => [home, studio.home].every((one) => hasBegun(one, "c")));
-  assert.match(c.said(), /^The tests run as 2 shards, one for each machine that is free, /);
+  assert.match(c.said(), /^The tests run as 2 shards, one for each machine that could take them, /);
   for (const one of [home, studio.home]) letEnd(one, "c");
   assert.equal(await c.ended, 0, c.said());
   for (const { name } of [a, b]) letEnd(mini.home, name);
