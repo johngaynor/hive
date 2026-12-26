@@ -9,7 +9,9 @@
 // No message holds a value.
 
 import { HiveError } from "../error.ts";
+import { asWord } from "../plain.ts";
 import { NO_SECURITY, keep, longestOf, readValue, remove, standingOf } from "./keychain.ts";
+import type { Standing } from "./keychain.ts";
 import { SECRET_PREFIX } from "./keys.ts";
 
 /** The keychain item of the secret called `name`. */
@@ -62,16 +64,32 @@ export type Place = "environment" | "keychain" | "nowhere" | "nowhere, with no k
 /** Where the secret `name` is, which reads no value from the keychain. It throws a HiveError when the keychain can't tell. */
 export async function placeOf(name: string): Promise<Place> {
   if (isInEnvironment(name)) return "environment";
-  const standing = await standingOf(secretItem(name));
-  if ("set" in standing) return standing.set ? "keychain" : "nowhere";
-  if (standing.problem === NO_SECURITY) return "nowhere, with no keychain";
-  throw new HiveError(`hive can't tell whether ${name} is there: ${standing.problem}`);
+  const standing = await inKeychainOnly(name);
+  if (standing === null) return "nowhere, with no keychain";
+  if ("problem" in standing) throw new HiveError(`hive can't tell whether ${name} is there: ${standing.problem}`);
+  return standing.set ? "keychain" : "nowhere";
+}
+
+/** Whether the keychain has the secret `name`, whatever its variable has, or why it can't tell. It is null when there is no keychain. The keychain has none that hive takes no such name for. This reads no value, so a blank one counts as there. */
+export async function inKeychainOnly(name: string): Promise<Standing | null> {
+  // No secret has an empty name. So for a name that hive doesn't take, and that `security` may not either, this asks only whether there is a keychain.
+  const standing = await standingOf(secretItem(isSecretName(name) ? name : ""));
+  return "problem" in standing && standing.problem === NO_SECURITY ? null : standing;
 }
 
 /** Whether there is a keychain here to put a secret in. A locked one is there too. */
 export async function hasKeychain(name: string): Promise<boolean> {
   const standing = await standingOf(secretItem(name));
   return "set" in standing || standing.problem !== NO_SECURITY;
+}
+
+/** What the user can do about the secret `name` of a factory when it isn't there, as a sentence. */
+export async function howToKeep(name: string): Promise<string> {
+  if (!isSecretName(name)) return "hive secret set takes no such name, so give the secret another one in the factory.";
+  // Any other character is printed by its code or as a sign, and the factory can write it by a code too, so a command that the user copies from either could keep another secret.
+  if (!/^[ -~]+$/.test(name)) return "Its name has a character that isn't shown here as it is, so give the secret another one in the factory, such as one of only ASCII letters, digits and _, and run hive secret set with that.";
+  const command = `hive secret set ${asWord(name)}`;
+  return (await hasKeychain(name)) ? `Keep it with ${command}.` : `There is no macOS keychain here to keep it in, and ${command} says where else it can be.`;
 }
 
 /** Puts `given`, but for the space around it, in the keychain as the value of the secret `name`, in place of one that is there. It throws a HiveError when that is no value that can be kept, and then the keychain is as it was, or when the keychain doesn't take it. */

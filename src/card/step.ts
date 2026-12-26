@@ -19,6 +19,7 @@ import { hasOrigin, latestOf, readLinkedAt } from "../git/origin.ts";
 import { git, ignoreFolder, works } from "../git/git.ts";
 import type { CardStart, CaseCard, Finding, Handoff, Run, Slice, Told } from "./run-types.ts";
 import { gatesOf, nextOf, stayIn } from "./position.ts";
+import { serversOf, serversPrompt } from "./step-servers.ts";
 import { otherReposOf, spaceGuidance } from "../space/space.ts";
 import type { OtherRepo, SpaceGuidance } from "../space/space.ts";
 import type { IssueName } from "../trackers/tracker.ts";
@@ -28,7 +29,7 @@ export function isSeenTo({ put }: CaseCard): boolean {
   return put !== undefined && !("how" in put && put.how === "made" && put.start === undefined);
 }
 
-/** Runs `step` next in `run`, tells `doing` what its agent does, and `waiting` when its session starts to wait for a usage limit. The main agent carries on the session of its last step, unless that was another step and had the web. So does the worker of a step with steps inside it, at its own steps right there, from when the card came into that step. Any other agent starts a fresh one. */
+/** Runs `step` next in `run`, tells `doing` what its agent does, and `waiting` when its session starts to wait for a usage limit. The main agent carries on the session of its last step, unless that was another step and had the web or an MCP server. So does the worker of a step with steps inside it, at its own steps right there, from when the card came into that step. Any other agent starts a fresh one. */
 export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing, waiting }: Pick<SessionSpec, "doing" | "waiting"> = {}): Promise<Handoff> {
   // Only the gates that ask in this run count, for what the agent is told and whether its brief is kept, and only the ways that its card's labels leave it.
   const step: Step = { ...inSpec, gates: gatesOf(inSpec, run), next: nextOf(inSpec, run) };
@@ -51,8 +52,9 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
     : outer === undefined
       ? undefined
       : stayIn(factory, run, outer).findLast((handoff) => !handoff.skipped && sharedWithin(factory.steps[handoff.step]!) === outer);
-  // What a web page said stays in the session that read it, and out of the one that writes and pushes code.
-  const before = last !== undefined && last.step !== step.name && factory.steps[last.step]!.web ? undefined : last;
+  // What a web page or an MCP server said stays in the session that read it, and out of the one that writes and pushes code.
+  const hearsOthers = ({ web, mcp }: Step) => web || mcp.length > 0;
+  const before = last !== undefined && last.step !== step.name && hearsOthers(factory.steps[last.step]!) ? undefined : last;
   // A session that is carried on keeps the model it had, so going back to Claude Code's own choice has to be asked for.
   const hadModel = before !== undefined && factory.steps[before.step]!.model !== "";
   const links = designLinks(card);
@@ -83,16 +85,18 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
   const inside = ["this folder", ...(others.length === 0 ? [] : ["the repos named below"]), ...(skills === undefined ? [] : ["the folder of your skills"])];
   const reads = rights.replace(readOutside(["this folder"]), readOutside(inside));
   const otherRepos = otherReposPrompt(others);
+  const servers = await serversOf(step, agent, run.factory);
   const { id, cost, answer } = await runSession({
     folder,
     resume: before?.session,
     model: step.model === "" && hadModel ? "default" : step.model,
     effort: agent.effort,
-    prompt: `${agent.prompt}\n\n${reads} ${step.web ? `${WEB} ` : ""}${moreCommands(commands)}\n\n${guidance(folder, isMain ? undefined : latest?.commit)}${space === null ? "" : `\n\n${spacePrompt(space)}`}${otherRepos === "" ? "" : `\n\n${otherRepos}`}${skills === undefined ? "" : `\n\n${skillsPrompt(skills)}`}${designs.length === 0 ? "" : `\n\n${designPrompt(designs, sourceOf(card)?.name)}`}${keptDesign === "" ? "" : `\n\n${keptDesign}`}${artboards === "" ? "" : `\n\n${artboards}`}${repoDesigns === "" ? "" : `\n\n${repoDesigns}`}${designReview === "" ? "" : `\n\n${designReview}`}`,
+    prompt: `${agent.prompt}\n\n${reads} ${step.web ? `${WEB} ` : ""}${servers.length === 0 ? "" : `${serversPrompt(servers)} `}${moreCommands(commands)}\n\n${guidance(folder, isMain ? undefined : latest?.commit)}${space === null ? "" : `\n\n${spacePrompt(space)}`}${otherRepos === "" ? "" : `\n\n${otherRepos}`}${skills === undefined ? "" : `\n\n${skillsPrompt(skills)}`}${designs.length === 0 ? "" : `\n\n${designPrompt(designs, sourceOf(card)?.name)}`}${keptDesign === "" ? "" : `\n\n${keptDesign}`}${artboards === "" ? "" : `\n\n${artboards}`}${repoDesigns === "" ? "" : `\n\n${repoDesigns}`}${designReview === "" ? "" : `\n\n${designReview}`}`,
     message: stepMessage(step, card, handoffs, told ?? [], canSlice),
     answer: answerShape(step, canSlice),
     may: step.may,
     web: step.web,
+    servers,
     subagents: step.subagents,
     commands,
     push,

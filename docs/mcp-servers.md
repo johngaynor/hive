@@ -1,6 +1,6 @@
 # MCP servers
 
-A factory can name MCP servers for its workers, under [`mcpServers`](the-factory-spec.md#what-a-workers-secrets-and-mcp-servers-come-to). `hive mcp` shows you which, and has you approve each one's exact entry:
+A factory can name MCP servers for its workers, under [`mcpServers`](the-factory-spec.md#what-a-workers-secrets-and-mcp-servers-come-to), and a step gives its agent those that it names in [`x-mcp`](step-keys.md#giving-a-step-mcp-servers). hive starts no session with one before you have approved its exact entry. `hive mcp` shows you which there are, and has you approve them:
 
 - **`hive mcp <factory>`** lists each MCP server of each worker.
 - **`hive mcp allow <factory> <server>`** approves the servers of that name, as the factory has them now.
@@ -11,7 +11,7 @@ Two more commands are for Claude Code to run, in place of an approved server's o
 - **`hive mcp serve <hash>`** runs the program of a server with a `command`.
 - **`hive mcp headers <hash>`** prints the headers of a server with a `url`.
 
-**hive gives no agent an MCP server yet,** so nothing runs these two by itself. Its code can [start a session with some](#how-a-server-reaches-a-session), but no step passes it any. hive still [refuses a factory that has a server](the-factory-spec.md#what-hive-refuses-of-020) everywhere but in `hive mcp`, so no card goes through it.
+**Only the session of a card's step gets a server,** also in [a benchmark's trial](what-an-agent-can-do.md#what-a-trials-agents-get). The agent of a routine and the judge of a scorer get none yet, so hive [refuses a routine or a scorer that has one](the-factory-spec.md#what-hive-refuses-of-020).
 
 ## Which servers there are
 
@@ -28,10 +28,10 @@ docs, for the worker reviewer: not approved
 
 - **Each worker has the servers that it comes to,** as [the factory spec's doc](the-factory-spec.md#what-a-workers-secrets-and-mcp-servers-come-to) says. So one at the top of `factory.yaml` is listed once for every worker. What an import or its settings give a worker is listed too, and hive fetches the import for that when it hasn't yet.
 - **The list is short.** It leaves out a server's `env` and `headers`, and all of its `url` but the host, with the port when that isn't the usual one. A `url` that hive can't parse could have a password anywhere in it, so the list shows nothing of it, and says `reaches no host, since hive can't parse its url`. `hive mcp allow` prints the whole entry.
-- **It leaves out the servers that hive gives no worker:** those of [scorers](the-factory-spec.md#scorers), those in an import's `factory.yaml`, at its top or in its `workerDefaults`, and those at the top of a [settings block](the-factory-spec.md#shared-settings).
+- **It leaves out the servers that hive gives no worker,** which are those in an import's `factory.yaml`, at its top or in its `workerDefaults`.
 - **Of a factory with none, it says** `<folder> gives no worker an MCP server.`
-- **Anything else that `hive show` would refuse the factory for comes first.** Each of the three commands that take a factory takes one that `hive show` refuses only for its `mcpServers` or `secrets`. With any other problem that it tells of, such as a server that uses a secret which the worker doesn't have, each says `<folder> can't be used:`, lists each one, changes no approval and exits with 1.
-- **Some problems only `hive factories` lists.** `hive mcp` takes a routine's folder too, as `hive show` does, and can't tell which it is. So neither says that [an automation starts cards at a stage that isn't there](the-factory-spec.md#what-hive-refuses-of-020), or that a factory has a key that only a routine has, such as `x-pulls`, and `hive mcp allow` approves a server of such a factory.
+- **The factory has to be one that `hive show` takes.** With any problem that `hive show` tells of, such as a server that uses a secret which the worker doesn't have, or one that no step names, each of the three commands that take a factory says `<folder> can't be used:`, lists each problem, changes no approval and exits with 1.
+- **Some problems only `hive factories` lists.** `hive mcp` takes a routine's folder too, as `hive show` does, and can't tell which it is. So neither says that [an automation starts cards at a stage that isn't there](the-factory-spec.md#what-hive-refuses-of-020), or that a factory has a key that only a routine has, such as `x-pulls`, and `hive mcp allow` approves a server of such a factory. Nor does either say that a routine can't have a server, which `hive do` tells of.
 
 ## Approving one
 
@@ -74,7 +74,7 @@ A secret's value is in no factory and in no approval, which only have its name, 
 
 Both take the hash of [an approval](#what-an-approval-is-of), which is the name of its file without the `.json`, and put the value of each secret in the place of its `{{NAME}}`. The value comes from the variable `HIVE_SECRET_<name>` in the command's own environment, or else from the keychain, as [the doc on secrets](secrets.md#the-variable-that-goes-before-it) says. A `{{NAME}}` in a value itself is left as it is.
 
-**In a session of hive's, only the keychain could give a value.** There Claude Code would start the command, and hive [takes every `HIVE_SECRET_<name>` out of its environment](secrets.md#who-gets-none), so it has none to hand on. On a computer with no macOS keychain, the variable is the only place for a secret. So no server in a session there could get one: the command would say that the secret isn't there. It finds the variable only where what starts it has that, such as a terminal that you set it in.
+**In a session of hive's, only the keychain gives a value.** There Claude Code starts the command, and hive [takes every `HIVE_SECRET_<name>` out of its environment](secrets.md#who-gets-none), so it has none to hand on. The command finds the variable only where what starts it has that, such as a terminal that you set it in. On a computer with no macOS keychain, the variable is the only place for a secret, so no server in a session there could get one. [hive starts no session there](#what-hive-checks-before-a-session) yet with a server that takes a secret, and does with one that takes none.
 
 **`hive mcp serve <hash>` runs the `command` with its `args`.** The program has hive's stdin, stdout and stderr, and hive ends with its exit code, or with 128 and the signal's number when a signal ended it, such as 143 for SIGTERM. hive hands a SIGINT, SIGTERM or SIGHUP that it gets itself on to the program, and waits until that has ended. Another signal that ends hive, such as SIGKILL, does so before it can do either. The program then goes on, with its secrets, until it ends by itself, as many a server does once its stdin is closed, and its folder stays.
 
@@ -106,9 +106,28 @@ Each of these is a problem, which goes to stderr, with exit code 1. No value is 
 
 `hive mcp <factory>` looks only at whether the file of an approval is there. So it lists a server whose file was changed as approved, though neither command takes it. `hive mcp allow` writes the file anew.
 
+## What hive checks before a session
+
+Right before the session of a step with [`x-mcp`](step-keys.md#giving-a-step-mcp-servers) starts, hive checks that you have approved each server that the step names, as the card's factory has it, and that the keychain has each of its secrets. When something is missing, the step stops with a line for each thing. No session is started or paid for. Do what the lines say, and `hive resume` then goes on:
+
+| When | Line |
+| -- | -- |
+| The entry isn't approved, also when it has changed since you approved it | `The MCP server docs isn't approved. Approve its entry with hive mcp allow <factory> docs, which prints it.` |
+| Its approval can't be read, or was changed by hand | The problem that [the table above](#how-a-server-gets-its-secrets) has for it |
+| A secret isn't there | `The MCP server docs needs the secret DOCS_TOKEN, which isn't there. Keep it with hive secret set DOCS_TOKEN.`, or what that table has after the first sentence for a name that `hive secret set` can't take or that isn't shown as it is |
+| A secret is only in its variable, which [no session has](#how-a-server-gets-its-secrets) | `The MCP server docs needs the secret DOCS_TOKEN, which is only in the variable HIVE_SECRET_DOCS_TOKEN, and a server in a session gets none from there. Keep it with hive secret set DOCS_TOKEN.` |
+| The keychain can't tell, such as when it is locked | `hive can't tell whether DOCS_TOKEN is there: <why>` |
+| The computer has no macOS keychain, and the server takes a secret, with a `command` or a `url` | `The MCP server docs takes the secret DOCS_TOKEN, and hive doesn't start a server with a secret yet on a computer with no macOS keychain.` That is all that it says of this server, since nothing that you could do there would start it |
+| The worker no longer has the server, since the factory was changed while the card was under way | `factory.yaml plan: its x-mcp names docs, and its worker foreman has no MCP server of that name` |
+
+- **`<factory>` is the card's own.** For a factory that hive [expands](the-factory-spec.md#the-expanded-factory), it is the folder that it expanded to, whose servers the card keeps.
+- **hive reads no value for this.** It only asks whether the keychain has the item, so a secret whose value is blank counts as there.
+- **`hive show <factory>` says some of it sooner.** Under each step with servers, it names these and each of their secrets that this computer lacks, as `lacks the secret DOCS_TOKEN, which docs needs. Keep it with hive secret set DOCS_TOKEN.` It doesn't say which servers are approved, as [`hive mcp <factory>`](#which-servers-there-are) does.
+- **An approval or a secret can still go after the check,** before Claude Code starts the server. `hive mcp serve` and `hive mcp headers` [look for both again](#how-a-server-gets-its-secrets) as Claude Code runs them, and hand on nothing when one is gone. What becomes of the session then is told [below](#how-a-server-reaches-a-session), where hive goes by the status.
+
 ## How a server reaches a session
 
-`runSession` in `src/agent/claude.ts`, which starts the session of every step, can be given MCP servers: for each its name, the hash of its approved entry, and its `url` when it has one. No step gives it any yet. A session that is given some differs from any other in two arguments, in how it can end, and in [what hive takes out of it](#what-hive-takes-out-of-a-session), for which hive reads their approvals and secrets before it starts.
+`runSession` in `src/agent/claude.ts`, which starts the session of every step, is given the MCP servers of the step: for each its name, the hash of its approved entry, and its `url` when it has one. A session that is given some differs from any other in two arguments, in how it can end, and in [what hive takes out of it](#what-hive-takes-out-of-a-session), for which hive reads their approvals and secrets before it starts.
 
 **It gets the servers with `--mcp-config`,** as JSON, in which hive itself takes the place of each server's own entry:
 
@@ -134,7 +153,7 @@ Each of these is a problem, which goes to stderr, with exit code 1. No value is 
   - Run `hive mcp <factory>` first. It lists a server as `not approved` when you never approved it, when you took that back and when its entry has changed since. `hive mcp allow` approves the entry as it is now.
   - For one that is `approved` there, run `hive mcp serve <hash>`, in a terminal with no `HIVE_SECRET_<name>` set, since a session has none. It says what is wrong with the approval or a secret, or shows what the program prints. A program that starts well may print nothing and wait, until you end it with Ctrl-C. For a server with a `url`, run `hive mcp headers <hash>`, which prints the secrets when nothing is wrong.
   - The hash is the name, without the `.json`, of [the approval's file](#what-an-approval-is-of) that holds the entry as the factory has it now. A file with an older entry of the server, which you approved before it changed, tells only of a session that was given that one. When no file holds the entry as it is now, though it is `approved`, the text of its file was changed, and `hive mcp allow` writes it anew.
-- **hive goes only by the status.** It doesn't check before the session that each server is approved or that its secrets are there. One with a `command` can't start then, so it isn't connected. For one with a `url`, `hive mcp headers` fails, and whether Claude Code connects without the headers is up to Claude Code and the server. When it does, the server is there as `connected`, and the session goes on. With an approval or a secret that hive can't read, though, [the session doesn't start](#what-hive-takes-out-of-a-session).
+- **hive goes only by the status.** When an approval or a secret goes after [the check before the session](#what-hive-checks-before-a-session), a server with a `command` can't start, so it isn't connected. For one with a `url`, `hive mcp headers` fails, and whether Claude Code connects without the headers is up to Claude Code and the server. When it does, the server is there as `connected`, and the session goes on. With an approval or a secret that hive can't read, though, [the session doesn't start](#what-hive-takes-out-of-a-session).
 - **It can still cost a little.** The agent's first turn can have begun by the time that hive has read the event.
 - **hive looks only once.** A server that is lost later doesn't have hive stop the session.
 
@@ -148,8 +167,8 @@ A server can hand its own secret back, in a tool's result or in an error, and th
 - **It goes by the approved entry of each server,** which has the names of its secrets. For a session with no server, hive reads no approval and no secret.
 - **hive reads each secret once, before the session starts,** and holds it only in memory. It asks both the variable `HIVE_SECRET_<name>` and the keychain, and takes out both values when they differ. The variable goes before the keychain, but not for a server in a session, which gets [only the one in the keychain](#how-a-server-gets-its-secrets). When two secrets have the same value, the name of the first goes in its place.
 - **A value of fewer than 8 characters stays in,** since taking it out would cut up ordinary text. `hive secret set` keeps such a value, and doesn't say so.
-- **A secret that is missing stops nothing here,** nor does a server that isn't approved as the session starts, since hive then knows of no value to take out.
-- **When hive can't read a secret, the session doesn't start,** such as while the keychain is locked, also when the variable is set: hive couldn't take out a value that it doesn't know. It says `the session can't start, since hive can't read the secret DOCS_TOKEN: <why>`. The same goes for an approval that can't be read or whose text was changed, with the problem that [the table above](#how-a-server-gets-its-secrets) has for it after `the session can't start, since`. On a computer with no macOS keychain, hive asks only the variable.
+- **A secret or an approval that has gone since [the check before the session](#what-hive-checks-before-a-session) stops nothing here,** since hive then knows of no value to take out.
+- **When hive can't read a secret, the session doesn't start,** such as while the keychain is locked, also when the variable is set: hive couldn't take out a value that it doesn't know. It says `the session can't start, since hive can't read the secret DOCS_TOKEN: <why>`. The same goes for an approval that can't be read or whose text was changed, with the problem that [the table above](#how-a-server-gets-its-secrets) has for it after `the session can't start, since`.
 
 Some places, some forms of a value and some values are out of its reach:
 
@@ -157,7 +176,7 @@ Some places, some forms of a value and some values are out of its reach:
 - **What the agent writes itself,** into a file, a commit or a pull request, from a value that a tool returned.
 - **A part of a value, or one in another form,** such as in base64. hive finds a value only whole, as it is or as JSON has it in a text, such as with a `\` before each `"` or with `\u0026` for a `&`. In JSON that is a text in other JSON, it finds only a value that JSON writes as it is.
 - **A value that a server gets only later,** since you set the secret, or approved the server, after hive had read them. A server that starts or connects while the session runs can get it.
-- **A value from before, in a session that is carried on.** An agent that got a value at one step still has it at the next, and can say it again there. hive knows only the values that it read as this step's session started. So it no longer knows an old one once you have given the secret another value or taken it out, nor any once no approved server of the session uses the secret: you took back the approval, the factory no longer gives the worker the server, or the server's entry has another secret now. So when you change a secret, make the old value invalid where you got it.
+- **A value from before, in a session that is carried on.** An agent that got a value at a step still has it when that step runs again, and can say it again then. hive knows only the values that it read as the session started this time. So it no longer knows an old one once you have given the secret another value or taken it out, nor any once no approved server of the session uses the secret: you took back the approval, the factory no longer gives the worker the server, or the server's entry has another secret now. So when you change a secret, make the old value invalid where you got it.
 
 A value that is an ordinary word is taken out wherever that word stands in what the agent says. So with `Critical` as a value, a finding of that grade is logged without it. But hive still goes by two kinds of words as they are, though a value can be the same:
 

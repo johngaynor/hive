@@ -6,10 +6,11 @@ import { test } from "node:test";
 import { HiveError } from "../../src/error.ts";
 import { END, readFactory } from "../../src/factory/factory.ts";
 import type { Step } from "../../src/factory/factory.ts";
+import { allow, entryOf, forget, hashOf } from "../../src/factory/mcp-allowed.ts";
 import type { Handoff } from "../../src/card/run-types.ts";
 import { runStep } from "../../src/card/step.ts";
 import { git } from "../../src/git/git.ts";
-import { answered, clonedRepo, commitAll, copyOfFactory, fakeClaude, fickleOrigin, newRun } from "../fake-claude.ts";
+import { answered, clonedRepo, commitAll, copyOfFactory, fakeClaude, fickleOrigin, newRun, swap } from "../fake-claude.ts";
 import type { OriginDoes } from "../fake-claude.ts";
 import { nested } from "../factory/nested-shared.ts";
 import { SECRETS, factory, timer } from "./step-shared.ts";
@@ -116,7 +117,7 @@ test("a step with one way on takes it without asking, and a step that isn't done
   }
 });
 
-/** A step audit of the worker auditor, which can lead back to itself, with steps of auditor, checker and lead inside it, and deep, a step of checker with steps inside it. After it comes more, another of auditor's. */
+/** A step audit of the worker auditor, which can lead back to itself, with steps of auditor, checker and lead inside it, and deep, a step of checker with steps inside it. After it comes more, another of auditor's. The test gives auditor and lead the MCP server docs. */
 const SCOPES = `blueprint:
   worker: lead
   start: { to: triage }
@@ -130,7 +131,7 @@ const SCOPES = `blueprint:
         second:
           worker: auditor
           prompt: Audit it again.
-          to: [{ stage: third, when: On. }, { stage: deep, when: Deeper. }, { stage: fix, when: Broken. }, { stage: count, when: Many. }, { stage: read, when: Unknown. }, { stage: either, when: Else. }]
+          to: [{ stage: third, when: On. }, { stage: deep, when: Deeper. }, { stage: fix, when: Broken. }, { stage: count, when: Many. }, { stage: read, when: Unknown. }, { stage: seek, when: Kept elsewhere. }, { stage: ask, when: Told elsewhere. }, { stage: either, when: Else. }]
         third:
           worker: auditor
           prompt: Conclude.
@@ -138,6 +139,8 @@ const SCOPES = `blueprint:
           to: [{ stage: second, when: Again. }, { stage: end, when: Done. }]
         either: { worker: auditor, prompt: Choose., to: [{ stage: first, when: Over. }, { stage: end, when: Done. }] }
         read: { worker: auditor, x-web: true, prompt: Look it up., to: third }
+        seek: { worker: auditor, x-mcp: [docs], prompt: Find it., to: third }
+        ask: { worker: lead, x-mcp: [docs], prompt: Ask for it., to: fix }
         count: { worker: checker, prompt: Count it., to: third }
         fix: { worker: lead, prompt: Fix it., to: third }
         deep:
@@ -177,13 +180,22 @@ const SESSIONS: [what: string, went: Went[], step: string, resumed: string | und
   ["of the outer scope's worker in a scope of another's", [["first", "second"], ["second", "probe"], ["probe", "peek"]], "peek", undefined],
   ["after another step of its worker that had the web", [["second", "read"], ["read", "third"]], "third", undefined],
   ["that has the web and runs again", [["second", "read"], ["read", null, { needsHuman: true, answers: ["yes"] }]], "read", "s2"],
-  ["of the scope's own worker after one that hive skipped", [["first", "second"], ["second", "third", { skipped: true }]], "third", "s1"],
+  ["after another step of its worker that had an MCP server", [["second", "seek"], ["seek", "third"]], "third", undefined],
+  ["of the main agent after another step of it that had an MCP server", [["triage", "first"], ["first", "second"], ["second", "ask"], ["ask", "fix"]], "fix", undefined],
+  ["that has an MCP server and runs again", [["second", "seek"], ["seek", null, { needsHuman: true, answers: ["yes"] }]], "seek", "s2"],
+  ["of the scope's own worker after one that hive skipped",[["first", "second"], ["second", "third", { skipped: true }]], "third", "s1"],
   ["of the scope's own worker after a skipped one that has the web", [["second", "read"], ["read", "third", { skipped: true }]], "third", "s1"],
 ];
 for (const [what, went, step, resumed] of SESSIONS) {
   test(`a step ${what} ${resumed === undefined ? "gets a fresh session" : "carries on a session"}`, async (t) => {
-    const its = readFactory(nested(copyOfFactory(t), SCOPES));
-    const claude = fakeClaude(t, [answered("new", { status: "done", handoff: "Done.", next: its.steps[step]!.next[0]!.step })]);
+    const folder = nested(copyOfFactory(t), SCOPES);
+    const docs = { command: "docs-mcp" };
+    for (const worker of ["lead", "auditor"]) swap(folder, `workers/${worker}/worker.md`, "---\n", `---\nmcpServers: ${JSON.stringify({ docs })}\n`);
+    allow(entryOf("docs", docs));
+    t.after(() => forget(hashOf(entryOf("docs", docs))));
+    const its = readFactory(folder);
+    const init = JSON.stringify({ type: "system", subtype: "init", session_id: "new", mcp_servers: [{ name: "docs", status: "connected" }] });
+    const claude = fakeClaude(t, [`${init}\n${answered("new", { status: "done", handoff: "Done.", next: its.steps[step]!.next[0]!.step })}`]);
     const handoffs = went.map(([step, next, more], i): Handoff => ({ step, text: "Did it.", next, needsHuman: false, ...(more?.skipped ? {} : { session: `s${i + 1}` }), answers: [], ...more }));
     await runStep(its, its.steps[step]!, { ...newRun("A card", claude.folder), handoffs });
     assert.equal(claude.calls()[0]!.args.find((arg) => arg.startsWith("--resume=")), resumed === undefined ? undefined : `--resume=${resumed}`);

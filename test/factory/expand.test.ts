@@ -876,10 +876,11 @@ for (const [what, shared, own, routine, factory, isKept] of INSIDE_IMPORTING) {
     const factoryNoRecord = after(asFactory);
     const there = isKept ? 1 : 0;
     const refused = { problems: routine(sha), folders: there, records: there };
-    const ofFactory = { problems: factory(sha), folders: there, records: there };
+    const recorded = factory(sha).length > 0 ? 0 : there; // One that is refused gets no record.
+    const ofFactory = { problems: factory(sha), folders: there, records: recorded };
     assert.deepEqual(
       { first, onRecord, noRecord, factoryOnRecord, factoryNoRecord },
-      { first: refused, onRecord: refused, noRecord: refused, factoryOnRecord: ofFactory, factoryNoRecord: { ...ofFactory, records: factory(sha).length > 0 ? 0 : there } }, // One that is refused gets no record.
+      { first: refused, onRecord: refused, noRecord: refused, factoryOnRecord: { ...ofFactory, records: there + recorded }, factoryNoRecord: ofFactory }, // Each has a record of its own, since a routine is refused more.
     );
   });
 }
@@ -923,7 +924,6 @@ const LET_THROUGH: [what: string, records: string, change: (factory: string) => 
   ["names a runner in workerDefaults", "1", harnessEnd('model: "" }\n  runner: big'), "factory.yaml workerDefaults: it names a runner, and hive runs every agent on this computer"],
   ["has harness.auth in workerDefaults", "3", harnessEnd('model: "", auth: { source: environment } }'), "factory.yaml workerDefaults: its harness has auth, which hive can't carry out yet"],
   ["has a wrong declaration in a worker that isn't selected", "4", (factory) => writeWorker(factory, "other", "description: Theirs.", "<slot/>"), "workers/other/worker.md: its tag <slot/> has no name"],
-  ["has secrets in workerDefaults", "5", harnessEnd('model: "" }\n  secrets: [NPM_TOKEN]'), "factory.yaml workerDefaults: it has secrets, which hive can't give an agent yet"],
   ["has an x- key at its top that hive doesn't know", "12", withKeys("x-other: 1"), "factory.yaml: it has x-other, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, flat or under x-hive, and only in a routine"],
   ["has x-may in workerDefaults", "14",harnessEnd('model: "" }\n  x-may: read'), "factory.yaml workerDefaults: it has x-may, which does nothing there. hive reads it only on a step, and not in a routine"],
   ["names a router as the model in workerDefaults", "17", harnessEnd("model: router:base/cheap }"), "factory.yaml workerDefaults: its model is a router, which hive can't read yet"],
@@ -1051,58 +1051,77 @@ for (const [what, local, shared, gives] of MERGED) {
 }
 
 const NPM = 'mcpServers: { npm: { command: npm-mcp, env: { TOKEN: "{{NPM_TOKEN}}" } } }';
-const NOT_GIVEN = "which hive can't give an agent yet";
 /** Has the workerDefaults of a factory that extends have the secret NPM_TOKEN. */
 const withSecret = (folder: string) => swap(folder, "factory.yaml", "workerDefaults: {", "workerDefaults: { secrets: [NPM_TOKEN],");
-/** The refusals of that secret, and of the MCP server that the factory's own reviewer has. */
-const REFUSED = [`factory.yaml workerDefaults: it has secrets, ${NOT_GIVEN}`, `workers/reviewer: it has mcpServers, ${NOT_GIVEN}`];
+/** What the workers of a factory with that secret come to when its reviewer clears it and has the MCP server that uses it. */
+const COMES_TO = ["workers/reviewer: its MCP server npm uses the secret NPM_TOKEN, which the worker doesn't have", "workers/foreman: no MCP server of it uses its secret NPM_TOKEN"];
 /**
  * Each row is a factory with the secret NPM_TOKEN in its workerDefaults, whose own
  * reviewer has an MCP server that uses it: the other settings of that reviewer, the
- * problems, by the commit of the import, what else is changed in the factory, and
- * the settings of the shared reviewer, where these don't only clear the secrets.
- * What a worker comes to is told only where that is known, so in the first alone.
+ * problems, what else is changed in the factory, and the settings of the shared
+ * reviewer, where these don't only clear the secrets. What a worker comes to is
+ * told only where that is known, so in the first two alone.
  */
-const SECRETS_OF: [what: string, own: string, problems: (sha: string) => string[], change?: (folder: string) => void, shared?: string][] = [
-  [
-    "a worker that extends a shared one which clears the secrets",
-    "extends: base/reviewer",
-    () => [...REFUSED, "workers/reviewer: its MCP server npm uses the secret NPM_TOKEN, which the worker doesn't have", "workers/foreman: no MCP server of it uses its secret NPM_TOKEN"],
-  ],
-  [
-    "a worker that clears its secrets and extends a shared one with a secret, for which its import is refused",
-    "extends: base/reviewer\nsecrets: []",
-    (sha) => [...REFUSED, `${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: workers/reviewer: it has secrets, ${NOT_GIVEN}`],
-    undefined,
-    "secrets: [OTHER]",
-  ],
-  ["a worker that extends one which its import doesn't select", "extends: base/other", () => [...REFUSED, `workers/reviewer: it extends base/other, and ${BASE} doesn't select the worker other`]],
-  ["a worker of a shared one's name that doesn't extend it", "secrets: []", () => [...REFUSED, `workers/reviewer: ${BASE} selects a worker of that name too`]],
-  ["a worker that its schema refuses", "extends: base/reviewer\nshift: night", () => ["workers/reviewer/worker.md: must NOT have additional properties: shift", ...REFUSED]],
-  ["an override of a worker in place", "extends: base/reviewer", () => [...noOverride("foreman"), ...REFUSED], overriding("workers/@base/foreman")],
-  ["a factory.yaml that its schema refuses", "extends: base/reviewer", () => ["factory.yaml: must NOT have additional properties: shift", ...REFUSED], withKeys("shift: night")],
-  ["an extends at its top that names nothing", "extends: base/reviewer", () => [...REFUSED, `factory.yaml: it extends base/none, and ${BASE} doesn't select the settings none`], withKeys("extends: base/none")],
+const SECRETS_OF: [what: string, own: string, problems: string[], change?: (folder: string) => void, shared?: string][] = [
+  ["a worker that extends a shared one which clears the secrets", "extends: base/reviewer", COMES_TO],
+  ["a worker that clears its secrets and extends a shared one with a secret that no server uses", "extends: base/reviewer\nsecrets: []", COMES_TO, undefined, "secrets: [OTHER]"],
+  ["a worker that extends one which its import doesn't select", "extends: base/other", [`workers/reviewer: it extends base/other, and ${AT_BASE} doesn't select the worker other`]],
+  ["a worker of a shared one's name that doesn't extend it", "secrets: []", [`workers/reviewer: ${AT_BASE} selects a worker of that name too`]],
+  ["a worker that its schema refuses", "extends: base/reviewer\nshift: night", ["workers/reviewer/worker.md: must NOT have additional properties: shift"]],
+  ["an override of a worker in place", "extends: base/reviewer", noOverride("foreman"), overriding("workers/@base/foreman")],
+  ["a factory.yaml that its schema refuses", "extends: base/reviewer", ["factory.yaml: must NOT have additional properties: shift"], withKeys("shift: night")],
+  ["an extends at its top that names nothing", "extends: base/reviewer", [`factory.yaml: it extends base/none, and ${AT_BASE} doesn't select the settings none`], withKeys("extends: base/none")],
   [
     "an import file with a problem",
     "extends: base/reviewer",
-    () => [...REFUSED, 'imports/more.yaml: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>'],
+    ['imports/more.yaml: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>'],
     (folder) => void withImports(folder, { "more.yaml": importing("main") }),
   ],
 ];
 for (const [what, own, problems, change, shared = "secrets: []"] of SECRETS_OF) {
   test(`a factory with a secret in workerDefaults, an MCP server of a worker that uses it, and ${what} is told what a worker comes to only where that is known`, (t) => {
-    const { folder, sha } = strictOf(t, (factory) => writeWorker(factory, "reviewer", `workerRole: review\n${shared}`, "Theirs."));
+    const { folder } = strictOf(t, (factory) => writeWorker(factory, "reviewer", `workerRole: review\n${shared}`, "Theirs."));
     withSecret(folder);
     writeWorker(folder, "reviewer", `${own}\n${NPM}`, "");
     change?.(folder);
-    assert.deepEqual(problemsIn(() => expanded(folder)), problems(sha));
+    assert.deepEqual(problemsIn(() => expanded(folder)), problems);
   });
 }
 
-test("an import that itself extends another and has a secret is refused for that, and isn't told that no server uses it", (t) => {
-  const { folder, second } = chainOf(t, withSecret);
-  assert.deepEqual(problemsIn(() => expanded(folder)), inner(second, REFUSED[0]!));
+test("a factory can use an import that itself extends another and has a secret that no server uses", (t) => {
+  const { folder } = chainOf(t, withSecret);
+  assert.deepEqual(problemsIn(() => expanded(folder)), []);
 });
+
+/** An MCP server and the secret that it uses, as a level of a factory has them. */
+const SERVED = { mcpServers: { docs: { command: "docs-mcp", env: { TOKEN: "{{DOCS_TOKEN}}" } } }, secrets: ["DOCS_TOKEN"] };
+const SERVED_LINES = Object.entries(SERVED).map(([key, value]) => `${key}: ${JSON.stringify(value)}`);
+/** Each row is where a shared routine has SERVED, how it gets that, where what is told of it is, whether the one that imports it gets the server, and what is changed in that one. */
+const SERVED_BY: [where: string, put: (shared: string) => void, at: string, isTaken: boolean, own?: (folder: string) => void][] = [
+  ["of the worker that an import gives", (shared) => swap(shared, "workers/finder/worker.md", "---\n", `---\n${SERVED_LINES.join("\n")}\n`), "workers/finder", true],
+  ["in the workerDefaults of a settings block", (shared) => block(`workerDefaults: ${JSON.stringify({ model: "opus", ...SERVED })}`)(shared), "settings strict workerDefaults", true, (folder) => { topped(folder, FROM_BLOCK); selecting(folder); }],
+  ["at the top of an import", withKeys(...SERVED_LINES), "factory.yaml", false],
+  ["in the workerDefaults of an import", (shared) => swap(shared, "factory.yaml", "workerDefaults:\n", `workerDefaults:\n${SERVED_LINES.map((line) => `  ${line}\n`).join("")}`), "factory.yaml workerDefaults", false],
+];
+for (const [where, put, at, isTaken, own] of SERVED_BY) {
+  test(`a factory ${isTaken ? "takes" : "can be used and doesn't get"} the MCP server ${where}, and a routine of the same files is refused for it, also right after the factory was expanded`, (t) => {
+    const { folder, sha } = sharedRoutine(t, (shared) => {
+      put(shared);
+      if (isTaken) swap(shared, "factory.yaml", "to: end", "to: end\n      x-mcp: [docs]");
+    });
+    own?.(folder);
+    const refusals = ["mcpServers", "secrets"].map((key) => `${BASE}: ${at}: it has ${key}, which hive can't give an agent yet`);
+    const problems = [...(own === undefined ? [`${BASE}: the factory in routines/dead-code of acme/parts at ${sha} can't be used:`] : []), ...refusals];
+    const asRoutine = () => problemsIn(() => readOwnRoutine(folder));
+    assert.deepEqual(asRoutine(), problems);
+    for (const when of ["the first time", "from its record"]) {
+      const { agents, steps } = readFactory(expanded(folder));
+      const { mcpServers, secrets } = agents.finder!;
+      assert.deepEqual([{ mcpServers, secrets }, steps.find!.mcp], isTaken ? [SERVED, ["docs"]] : [{ mcpServers: {}, secrets: [] }, []], when);
+      assert.deepEqual(asRoutine(), problems, `after the factory ${when}`);
+    }
+  });
+}
 
 /** Gives a factory the repo acme/web, and a reviewer that requires it. */
 const requiringWeb = (factory: string) => {
@@ -2812,13 +2831,12 @@ const SETTINGS_WRONG: [what: string, shared: (folder: string) => void, problems:
   ],
   [
     "extends a settings block with what hive can't carry out in its workerDefaults",
-    block('workerDefaults:\n  hooks: []\n  mcpServers: { docs: { url: "https://example.com" } }\n  secrets: [NPM_TOKEN]\n  runner: big\n  x-may: read\n  x-hive: { may: read }\n  harness: { type: claude-code, model: router:base/cheap, reasoningLevel: ultra, auth: { source: environment } }'),
+    block('workerDefaults:\n  hooks: []\n  runner: big\n  x-may: read\n  x-hive: { may: read }\n  harness: { type: claude-code, model: router:base/cheap, reasoningLevel: ultra, auth: { source: environment } }'),
     () => [
       NO_HOOKS,
       "its harness has auth, which hive can't carry out yet",
       "it names a runner, and hive runs every agent on this computer",
       "its model is a router, which hive can't read yet",
-      ...["mcpServers", "secrets"].map(notGiven),
       NOT_THERE,
       "its x-hive has may, which hive doesn't know there",
       'its reasoningLevel is "ultra", and hive can only give low, medium, high, xhigh or max',

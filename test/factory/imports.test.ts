@@ -166,6 +166,7 @@ const FROM_IMPORT: [what: string, change: { shared?: (routine: string) => void; 
   ["a gate from its import", { shared: ending("to: end\n      gates: { ok: { prompt: OK?, outputs: A yes. } }") }, "factory.yaml find: it has a gate, and no one is asked anything in a routine"],
   ["x-web from its import", { shared: ending("to: end\n      x-web: true") }, "factory.yaml find: it has x-web, and a routine's agent can't use the web"],
   ["x-may from its import", { shared: ending("to: end\n      x-may: read") }, "factory.yaml find: it has x-may, and what a routine's agent may do is fixed"],
+  ["x-mcp from its import", { shared: ending("to: end\n      x-mcp: [docs]") }, "factory.yaml find: it has x-mcp, which does nothing in a routine"],
   ["x-services from its import", { shared: ending("to: end\n      x-services: none") }, "factory.yaml find: it has x-services, which does nothing in a routine"],
   [
     "x-label on an edge of the start from its import",

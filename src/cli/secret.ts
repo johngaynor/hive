@@ -7,7 +7,8 @@ import { Writable } from "node:stream";
 import { text } from "node:stream/consumers";
 import { checkSecretName, hasKeychain, isInEnvironment, keepSecret, placeOf, removeSecret, secretItem, secretVariable } from "../agent/secrets.ts";
 import { HiveError } from "../error.ts";
-import { HIVE, asWord, complain, fail, say } from "./out.ts";
+import { asWord } from "../plain.ts";
+import { HIVE, complain, fail, say } from "./out.ts";
 
 /** How long the terminal stays as it is after Enter, in milliseconds, so that the next line of a value that was pasted comes to hive, and not to the shell, which would show it and run it. */
 const PASTE = 100;

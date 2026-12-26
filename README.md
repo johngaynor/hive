@@ -230,7 +230,7 @@ Each subject has a doc of its own in `docs/`:
 - [Benchmarks](docs/benchmarks.md): a factory's benchmark suites and tasks, how to run them, what hive refuses, and a trial's repo and card.
 - [The default factory](docs/the-default-factory.md): the steps that hive's own factory takes a card through, and the labels that change them.
 - [The docs factory](docs/the-docs-factory.md): hive's factory for a card that changes only docs, its steps and how to use it.
-- [A step's keys](docs/step-keys.md): the keys of a step or a gate: `x-model`, `x-web`, `x-subagents`, `x-may`, `x-findings` and `x-label`. Also a worker's effort, and the keys that are retired.
+- [A step's keys](docs/step-keys.md): the keys of a step or a gate: `x-model`, `x-web`, `x-subagents`, `x-may`, `x-mcp`, `x-findings` and `x-label`. Also a worker's effort, and the retired keys.
 - [The code](docs/the-code.md): how hive's own code is laid out.
 
 ## The default factory

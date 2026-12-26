@@ -4,21 +4,24 @@
 // that hive keeps or passes on of what Claude Code prints.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { pathToFileURL } from "node:url";
+import { parse, stringify } from "yaml";
 import { SessionError, runSession } from "../../src/agent/claude.ts";
 import type { SessionServer, SessionSpec } from "../../src/agent/claude.ts";
 import type { Event } from "../../src/card/events.ts";
 import { readLines } from "../../src/card/log.ts";
 import { outputOf, readRun } from "../../src/card/run-file.ts";
+import { runStep } from "../../src/card/step.ts";
+import { HiveError } from "../../src/error.ts";
+import { readFactory } from "../../src/factory/factory.ts";
 import { allow, entryOf, hashOf } from "../../src/factory/mcp-allowed.ts";
 import type { McpServer } from "../../src/factory/servers.ts";
 import { fileOf } from "../../src/git/git.ts";
-import { API_KEY, allIn, answered, clonedRepo, commands, copyOfFactory, event, fakeClaude, fakeKeychain, fromChat, linearIssue, setBilling, setEnv, standInForLinear, swap, until } from "../fake-claude.ts";
-import { CLI, FACTORY, hive, stops } from "../fake-cli.ts";
+import { API_KEY, allIn, answered, clonedRepo, commands, copyOfFactory, event, fakeClaude, fakeKeychain, fromChat, linearIssue, newRun, setBilling, setEnv, standInForLinear, swap, until } from "../fake-claude.ts";
+import { CLI, hive, stops } from "../fake-cli.ts";
 import { ME, holding } from "../fake-keychain.ts";
 import "../leftovers.ts";
 
@@ -394,9 +397,12 @@ for (const servers of [undefined, []]) {
   });
 }
 
-/** Each row is what hive can't read as a session starts, how that comes to be for a server whose approval has that hash, and why the session then doesn't start. The server's secret is `O\tNE`, and its variable is set. */
+/** What `security` does when the keychain is locked. */
+const LOCKED = 'console.error("security: User interaction is not allowed."); process.exit(36);';
+
+/** Each row is what hive can't read as a session starts,how that comes to be for a server whose approval has that hash, and why the session then doesn't start. The server's secret is `O\tNE`, and its variable is set. */
 const UNREADABLE: [what: string, spoil: (t: TestContext, hash: string) => void, why: (hash: string) => string][] = [
-  ["the keychain, which is locked", (t) => void holding(t, [], 'console.error("security: User interaction is not allowed."); process.exit(36);'), () => "hive can't read the secret O␉NE: security: User interaction is not allowed."],
+  ["the keychain, which is locked", (t) => void holding(t, [], LOCKED),() => "hive can't read the secret O␉NE: security: User interaction is not allowed."],
   ["an approval as it was approved, since it was changed by hand", (_, hash) => appendFileSync(approvalOf(hash), " "), (hash) => `${approvalOf(hash)} isn't what was approved, since its text doesn't have the hash that it is named by. Approve the server again with hive mcp allow <factory> <server>.`],
   [
     "an approval at all, since a folder is in its place",
@@ -422,24 +428,188 @@ for (const [what, spoil, why] of UNREADABLE) {
   });
 }
 
-/** Has each hive that the test starts from here on give `servers` to the session of every step, since no step gives its session any yet. The two modules that do so go in `folder`. */
-function giveSteps(t: TestContext, folder: string, servers: SessionServer[]): void {
-  const [hook, given] = [path.join(folder, "hook.mjs"), path.join(folder, "given.mjs")];
-  const real = JSON.stringify(import.meta.resolve("../../src/agent/claude.ts"));
-  writeFileSync(given, `import { runSession as start } from ${real};\nexport * from ${real};\nexport const runSession = (spec, ...more) => start({ ...spec, servers: ${JSON.stringify(servers)} }, ...more);\n`);
-  writeFileSync(
-    hook,
-    `import { registerHooks } from "node:module";
-const isTheSteps = (name, { parentURL = "" }) => name === "../agent/claude.ts" && parentURL.endsWith("/src/card/step.ts");
-registerHooks({ resolve: (name, from, next) => (isTheSteps(name, from) ? { url: ${JSON.stringify(pathToFileURL(given))}, shortCircuit: true } : next(name, from)) });
-`,
-  );
-  setEnv(t, "NODE_OPTIONS", `${process.env.NODE_OPTIONS ?? ""} --import=${pathToFileURL(hook)}`.trim());
+/** Gives the foreman of the copy of the test factory in `folder` the MCP servers `servers`, with each secret that they use, and its steps in `x-mcp` what `steps` has for them. Gives back `folder`. */
+function serving(folder: string, servers: Record<string, McpServer>, steps: Record<string, string[]>): string {
+  const secrets = [...new Set([...JSON.stringify(servers).matchAll(/\{\{([^}]+)\}\}/g)].map(([, name]) => name))];
+  swap(folder, "workers/foreman/worker.md", "workerRole: foreman\n", `workerRole: foreman\nmcpServers: ${JSON.stringify(servers)}\nsecrets: ${JSON.stringify(secrets)}\n`);
+  const file = path.join(folder, "factory.yaml");
+  const spec = parse(readFileSync(file, "utf8"));
+  for (const [step, names] of Object.entries(steps)) spec.blueprint.stages[step]["x-hive"].mcp = names;
+  writeFileSync(file, stringify(spec));
+  return folder;
 }
+
+test("the session of each step gets just the MCP servers that its x-mcp names and is told of them, and that of a step without it gets none", async (t) => {
+  const servers = { docs: { url: DOCS.url }, files: { command: "files-mcp" } };
+  const steps = { plan: ["docs"], build: ["files"], qa: ["files", "docs"], pr: [] };
+  const factory = readFactory(serving(copyOfFactory(t), servers, { plan: steps.plan, build: steps.build, qa: steps.qa }));
+  const [docs, files] = [approved(t, "docs", servers.docs), approved(t, "files", servers.files)];
+  const claude = fakeClaude(t, Object.values(steps).map((names) => `${init(connected(...names))}${ANSWER}`));
+  const run = newRun("A card", claude.folder);
+  for (const step of Object.keys(steps)) run.handoffs.push(await runStep(factory, factory.steps[step]!, run));
+  const given = claude.calls().map(({ args }) => {
+    const argument = (flag: string) => args.find((arg) => arg.startsWith(flag))!;
+    return { config: givenIn(args).config, rules: argument("--allowedTools=").match(/mcp__[\w-]+/g), told: argument("--append-system-prompt=").match(/You may use the tools [^.]*\./)?.[0] };
+  });
+  const [toDocs, toFiles] = [{ docs: { type: "http", url: DOCS.url, headersHelper: `'${process.execPath}' '${CLI}' 'mcp' 'headers' '${docs.hash}'` } }, { files: { type: "stdio", command: process.execPath, args: [CLI, "mcp", "serve", files.hash] } }];
+  assert.deepEqual(given, [
+    { config: { mcpServers: toDocs }, rules: ["mcp__docs"], told: "You may use the tools of the MCP server docs in this step, with no one asked." },
+    { config: { mcpServers: toFiles }, rules: ["mcp__files"], told: "You may use the tools of the MCP server files in this step, with no one asked." },
+    { config: { mcpServers: { ...toFiles, ...toDocs } }, rules: ["mcp__files", "mcp__docs"], told: "You may use the tools of the MCP servers files and docs in this step, with no one asked." },
+    { config: undefined, rules: null, told: undefined },
+  ]);
+});
+
+/** A server with a `url` that is given the secrets `names`, and one with a `command` that is. */
+const reaching = (...names: string[]): McpServer => ({ url: DOCS.url, ...(names.length === 0 ? {} : { headers: Object.fromEntries(names.map((name, at) => [`Token-${at}`, `{{${name}}}`])) }) });
+const running = (...names: string[]): McpServer => ({ command: "files-mcp", ...(names.length === 0 ? {} : { env: Object.fromEntries(names.map((name, at) => [`TOKEN_${at}`, `{{${name}}}`])) }) });
+
+/** What a computer has for the servers of a step: those of them whose entry isn't approved, the secrets that the keychain has, those whose variable is set, and what spoils that, given the hash of the entry of docs. */
+interface Here {
+  unapproved?: string[];
+  items?: string[];
+  variables?: string[];
+  spoil?: (t: TestContext, docs: string) => void;
+}
+const isntApproved = (folder: string, name: string) => `The MCP server ${name} isn't approved. Approve its entry with hive mcp allow ${folder} ${name}, which prints it.`;
+const isntThere = (server: string, secret: string, how = `Keep it with hive secret set ${secret}.`) => `The MCP server ${server} needs the secret ${secret}, which isn't there. ${how}`;
+const onlyVariable = (secret: string, variable: string) => `The MCP server docs needs the secret ${secret}, which is only in the variable ${variable}, and a server in a session gets none from there. Keep it with hive secret set ${secret}.`;
+const CHANGED_BY_HAND = "isn't what was approved, since its text doesn't have the hash that it is named by. Approve the server again with hive mcp allow <factory> <server>.";
+
+/** Each row is a step that can't start: what is wrong with its worker's MCP servers, those, the ones that its `x-mcp` names, what the computer has, and what hive says, given the factory's folder and the file of the approval of docs. */
+const STOPPED: [what: string, servers: Record<string, McpServer>, names: string[], here: Here, says: (folder: string, approval: string) => string[]][] = [
+  ["one that isn't approved", { docs: reaching() }, ["docs"], { unapproved: ["docs"] }, (folder) => [isntApproved(folder, "docs")]],
+  ["one whose entry has changed since it was approved", { docs: { ...running(), args: ["--all"] } }, ["docs"], { unapproved: ["docs"], spoil: (t) => void approved(t, "docs", running()) }, (folder) => [isntApproved(folder, "docs")]],
+  [
+    "one whose approval was changed by hand, and whose secret isn't there either",
+    { docs: reaching("ONE") },
+    ["docs"],
+    { spoil: (_, docs) => appendFileSync(approvalOf(docs), " ") },
+    (_, approval) => [`${approval} ${CHANGED_BY_HAND}`, isntThere("docs", "ONE")],
+  ],
+  [
+    "one whose approval can't be read, beside one that isn't approved",
+    { docs: reaching(), files: running() },
+    ["docs", "files"],
+    { unapproved: ["files"], spoil: (_, docs) => (rmSync(approvalOf(docs)), mkdirSync(approvalOf(docs))) },
+    (folder, approval) => [`hive can't tell whether an MCP server is approved, since it can't read ${approval}: EISDIR: illegal operation on a directory, read`, isntApproved(folder, "files")],
+  ],
+  ["one with a secret that is nowhere", { docs: running("ONE") }, ["docs"], {}, () => [isntThere("docs", "ONE")]],
+  ["one with a secret that is only in its variable", { docs: reaching("ONE") }, ["docs"], { variables: ["ONE"] }, () => [onlyVariable("ONE", "HIVE_SECRET_ONE")]],
+  ["one with a secret of two words that is only in its variable", { docs: reaching("my token") }, ["docs"], { variables: ["my token"] }, () => [onlyVariable("'my token'", "'HIVE_SECRET_my token'")]],
+  ["one with a secret whose name hive doesn't take", { docs: reaching("ONE=1") }, ["docs"], {}, () => [isntThere("docs", "ONE=1", "hive secret set takes no such name, so give the secret another one in the factory.")]],
+  [
+    "one with a secret whose name has another letter than it seems",
+    { docs: reaching("Tоken") }, // The o is Cyrillic.
+    ["docs"],
+    {},
+    () => [isntThere("docs", "'T\\u043eken'", "Its name has a character that isn't shown here as it is, so give the secret another one in the factory, such as one of only ASCII letters, digits and _, and run hive secret set with that.")],
+  ],
+  [
+    "one with two secrets while the keychain is locked, though the variable of one is set",
+    { docs: reaching("TWO", "ONE") },
+    ["docs"],
+    { variables: ["ONE"], spoil: (t) => void holding(t, [], LOCKED) },
+    () => ["ONE", "TWO"].map((name) => `hive can't tell whether ${name} is there: security: User interaction is not allowed.`),
+  ],
+  [
+    "two that lack three things between them",
+    { docs: reaching("ONE", "TWO"), files: running("TWO", "THREE") },
+    ["files", "docs"],
+    { unapproved: ["files"], items: ["TWO"] },
+    (folder) => [isntApproved(folder, "files"), isntThere("files", "THREE"), isntThere("docs", "ONE")],
+  ],
+  [
+    "one that its worker no longer has, since the factory was changed while the card was under way, beside one that isn't approved",
+    { docs: reaching() },
+    ["files", "docs"],
+    { unapproved: ["docs"] },
+    (folder) => ["factory.yaml plan: its x-mcp names files, and its worker foreman has no MCP server of that name", isntApproved(folder, "docs")],
+  ],
+];
+for (const [what, servers, names, { unapproved = [], items = [], variables = [], spoil }, says] of STOPPED) {
+  test(`a step that names ${what} stops before its session starts, and says all that puts it right, with no value read`, async (t) => {
+    const folder = serving(copyOfFactory(t), servers, { plan: names });
+    for (const [name, server] of Object.entries(servers)) if (!unapproved.includes(name)) approved(t, name, server);
+    for (const name of variables) setEnv(t, `HIVE_SECRET_${name}`, "of-the-shell");
+    const keychain = holding(t, items.map((name) => [`hive-secret/${name}`, ME, "of-the-keychain"]));
+    const docs = hashOf(entryOf("docs", servers.docs!));
+    spoil?.(t, docs);
+    const claude = fakeClaude(t, [ANSWER]);
+    const factory = readFactory(folder, { anyForeman: true }); // As that of a card under way is read.
+    await assert.rejects(runStep(factory, factory.steps.plan!, { ...newRun("A card", claude.folder), factory: folder }), (error) => {
+      assert.ok(error instanceof HiveError, String(error));
+      assert.equal(error.message, says(folder, approvalOf(docs)).join("\n"));
+      return true;
+    });
+    assert.deepEqual(claude.calls(), []);
+    assert.deepEqual(keychain.asked().filter(({ args }) => args.includes("-w")), []);
+  });
+}
+
+/** Leaves no `security` on the PATH until the test ends, as on a computer that isn't a Mac: only the git, the ps and the claude that are first on it now. */
+function loseKeychain(t: TestContext): void {
+  const { PATH } = process.env;
+  setEnv(t, "PATH", commands(t, Object.fromEntries(["git", "ps", "claude"].map((name) => [name, `PATH="${PATH}" exec ${name} "$@"`]))));
+}
+
+const noServer = (secrets: string) => `The MCP server docs takes the ${secrets}, and hive doesn't start a server with a secret yet on a computer with no macOS keychain.`;
+/** Each row is the server docs of a step on a computer with no keychain, whether its entry is approved, and why the step then stops, or null when its session starts. The variable of each secret is set. */
+const NO_KEYCHAIN: [what: string, docs: McpServer, isApproved: boolean, says: string | null][] = [
+  ["a url and a secret", reaching("ONE"), true, noServer("secret ONE")],
+  ["a command and a secret", running("ONE"), true, noServer("secret ONE")],
+  ["a command and two secrets", running("TWO", "ONE"), true, noServer("secrets ONE and TWO")],
+  ["a url and a secret, which isn't approved either,", reaching("ONE"), false, noServer("secret ONE")],
+  ["a url and no secret", reaching(), true, null],
+  ["a command and no secret", running(), true, null],
+];
+for (const [what, docs, isApproved, says] of NO_KEYCHAIN) {
+  test(`on a computer with no keychain, a step whose MCP server has ${what} ${says === null ? "starts its session with it" : "stops before its session starts, though the variable is set"}`, async (t) => {
+    const folder = serving(copyOfFactory(t), { docs }, { plan: ["docs"] });
+    if (isApproved) approved(t, "docs", docs);
+    for (const name of ["ONE", "TWO"]) setEnv(t, `HIVE_SECRET_${name}`, "of-the-shell");
+    const claude = fakeClaude(t, [`${init(connected("docs"))}${ANSWER}`]);
+    loseKeychain(t);
+    const factory = readFactory(folder);
+    const step = runStep(factory, factory.steps.plan!, { ...newRun("A card", claude.folder), factory: folder });
+    if (says === null) assert.equal((await step).text, "Done.");
+    else await assert.rejects(step, new HiveError(says));
+    assert.deepEqual(claude.calls().map(({ args }) => args.some((arg) => /^--allowedTools=.*,mcp__docs$/.test(arg))), says === null ? [true] : []);
+  });
+}
+
+test("a card whose step's MCP server isn't approved and lacks its secret stops with the two commands that put it right, and hive resume then starts its first session, with the server", (t) => {
+  const { checkout } = clonedRepo(t);
+  const docs = reaching("ONE");
+  const factory = path.join(path.dirname(checkout), "my factory"); // Its name has to be quoted in a command.
+  cpSync(serving(copyOfFactory(t), { docs }, { plan: ["docs"] }), factory, { recursive: true });
+  const approval = approvalOf(hashOf(entryOf("docs", docs)));
+  t.after(() => rmSync(approval, { force: true }));
+  const keychain = holding(t, []);
+  const claude = fakeClaude(t, [`${init(connected("docs"))}${answered("main", { status: "needs-human", handoff: "Text or a number?" })}`]);
+  const { status, stderr } = hive(checkout, "run", factory, "A card");
+  assert.equal(status, 1);
+  assert.equal(claude.calls().length, 0);
+  assert.ok(stderr.includes(`${isntApproved(`'${factory}'`, "docs")}\n${isntThere("docs", "ONE")}\n`), stderr);
+  const folder = `${checkout}-worktrees/a-card`;
+  assert.deepEqual(readRun(folder)!.handoffs, []);
+
+  commands(t, { hive: `exec '${process.execPath}' '${CLI}' "$@"` });
+  const said = [/ with (hive mcp allow .+ docs), which prints it\./, / with (hive secret set ONE)\./].map((command) => command.exec(stderr)![1]!);
+  for (const command of said) {
+    const ran = spawnSync("sh", ["-c", command], { cwd: checkout, encoding: "utf8", input: "of-the-user\n" });
+    assert.equal(ran.status, 0, ran.stderr);
+  }
+  assert.deepEqual([existsSync(approval), keychain.items()], [true, [["hive-secret/ONE", ME, "of-the-user"]]]);
+
+  const resumed = hive(folder, "resume");
+  assert.deepEqual(claude.calls().map(({ args }) => args.filter((arg) => /^--(allowedTools=|resume)/.test(arg)).map((arg) => arg.match(/mcp__\w+/)?.[0])), [["mcp__docs"]], resumed.stderr);
+  assert.equal(readRun(folder)!.handoffs.at(-1)!.text, "Text or a number?");
+});
 
 test("a card whose step has an MCP server leaves the value of its secret in no file of hive's, no event and no comment on its issue, both when the session fails with it and when it asks with it", async (t) => {
   const secret = 's3cret-"one"\\of it';
-  setEnv(t, "HIVE_SECRET_ONE", secret);
+  holding(t, [["hive-secret/ONE", ME, secret]]);
   const claude = fakeClaude(t, [
     new Error(`The server said ${secret}.`),
     [
@@ -451,7 +621,9 @@ test("a card whose step has an MCP server leaves the value of its secret in no f
   ]);
   const { checkout } = clonedRepo(t);
   const asked = standInForLinear(t, checkout, linearIssue({ number: 12, title: "Export orders", state: "unstarted" }));
-  giveSteps(t, path.dirname(checkout), [approved(t, "docs", { url: DOCS.url, headers: { Authorization: "Bearer {{ONE}}" } })]);
+  const docs = { url: DOCS.url, headers: { Authorization: "Bearer {{ONE}}" } };
+  approved(t, "docs", docs);
+  const factory = serving(copyOfFactory(t), { docs }, { plan: ["docs"] });
   const folder = `${checkout}-worktrees/lab-12-export-orders`;
   /** Has a chat run hive, whose card then runs on by itself, and gives all that is in hive-output.txt once that has ended with how to go on. */
   const keptOf = async (cwd: string, ...args: string[]): Promise<string> => {
@@ -462,7 +634,7 @@ test("a card whose step has an MCP server leaves the value of its secret in no f
     await until("the card's hive has said how to go on", () => /\n {2}node .* answer "<[^>]+>"\n$/.test(kept())); // It says so after it has let go of the card.
     return kept();
   };
-  const failed = await keptOf(checkout, "run", FACTORY, "LAB-12");
+  const failed = await keptOf(checkout, "run", factory, "LAB-12");
   const asks = await keptOf(folder, "resume");
   assert.deepEqual(claude.calls().map(({ args }) => args.some((arg) => arg.startsWith("--mcp-config="))), [true, true], "each session has the server");
 
@@ -488,18 +660,19 @@ test("a card whose step has an MCP server leaves the value of its secret in no f
 });
 
 test("a card goes on to the step that its agent picks, and asks when it says so, also when both words are values of its MCP server's secrets", (t) => {
-  setEnv(t, "HIVE_SECRET_ONE", "security");
-  setEnv(t, "HIVE_SECRET_TWO", "needs-human");
+  holding(t, [["hive-secret/ONE", ME, "security"], ["hive-secret/TWO", ME, "needs-human"]]);
+  const docs = { url: DOCS.url, headers: { One: "{{ONE}}", Two: "{{TWO}}" } };
+  approved(t, "docs", docs);
   const factory = copyOfFactory(t);
   const choice = "      to:\n        - { stage: security, when: It has a server. }\n        - { stage: build, when: It has none. }\n";
   const security = "    security:\n      worker: foreman\n      x-hive: { may: change }\n      prompt: { file: stages/build.md }\n      outputs: What it found.\n      to: build\n";
   swap(factory, "factory.yaml", "      to: build\n", `${choice}${security}`);
+  serving(factory, { docs }, { plan: ["docs"], security: ["docs"] });
   const claude = fakeClaude(t, [
     `${init(connected("docs"))}${answered("main", { status: "done", handoff: "The plan.", next: "security" })}`,
     `${init(connected("docs"))}${answered("main", { status: "needs-human", handoff: "Is security yours?" })}`,
   ]);
   const { checkout } = clonedRepo(t);
-  giveSteps(t, path.dirname(checkout), [approved(t, "docs", { url: DOCS.url, headers: { One: "{{ONE}}", Two: "{{TWO}}" } })]);
   const { stderr } = hive(checkout, "run", factory, "A card");
   const { handoffs } = readRun(`${checkout}-worktrees/a-card`)!;
   assert.deepEqual(handoffs.map(({ step, next, needsHuman, text }) => [step, next, needsHuman, text]), [

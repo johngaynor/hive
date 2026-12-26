@@ -266,6 +266,13 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["nothing for whether a step may start subagents", "factory.yaml", "to: build\n", "to: build\n      x-subagents: null\n", "factory.yaml plan: its x-subagents must be true or false"],
   ["text for whether a step gives its findings", "factory.yaml", "to: build\n", 'to: build\n      x-findings: "true"\n', "factory.yaml plan: its x-findings must be true or false"],
   ["nothing for whether a step gives its findings", "factory.yaml", "to: build\n", "to: build\n      x-findings: null\n", "factory.yaml plan: its x-findings must be true or false"],
+  ...["docs", "null", "[docs, 7]", "{ docs: true }"].map((value): [string, string, string, string, string] => [
+    `x-mcp: ${value} on a step`,
+    "factory.yaml",
+    "to: build\n",
+    `to: build\n      x-mcp: ${value}\n`,
+    "factory.yaml plan: its x-mcp must be a list of names of MCP servers",
+  ]),
   ...["write", "null", '"push"', "true", "[edit]"].map((value): [string, string, string, string, string] => [
     `x-may: ${value} on a step`,
     "factory.yaml",
@@ -301,6 +308,7 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
     ["subagents: maybe", "to: build\n", "\n      to: build\n", "factory.yaml plan: its x-hive.subagents must be true or false"],
     ["findings: maybe", "to: build\n", "\n      to: build\n", "factory.yaml plan: its x-hive.findings must be true or false"],
     ["tests: last", "to: build\n", "\n      to: build\n", 'factory.yaml plan: its x-hive.tests can only be first, not "last"'],
+    ["mcp: docs", "to: build\n", "\n      to: build\n", "factory.yaml plan: its x-hive.mcp must be a list of names of MCP servers"],
     ['card: " "', "to: build\n", "\n      to: build\n", "factory.yaml plan: its x-hive.card must be the name of a label"],
     ["may: edit", "x-may: read ", " ", "factory.yaml review: its x-hive.may can only be read for a step of reviewer, since only foreman, the blueprint's worker, may change files"],
     ['label: " "', "x-label: Flow/research", "", "factory.yaml start: the x-hive.label of its edge to research must be the name of a label"],
@@ -498,7 +506,7 @@ const NO_ROUTINE: [what: string, end: string, problem: string, repos?: string][]
   ["steps inside its step, and an agent that isn't there", withInside({ worker: "two" }), `${INSIDE}\nfactory.yaml look: there is no agent two in workers/`],
   ["steps inside its step, and nothing else wrong", withInside({}), INSIDE],
   // It isn't told to put a key on a step inside, since a routine can have none there.
-  ...["x-services: all", "x-keep-services: true", "x-without-app: tell", "x-tests: first", "x-findings: true"].flatMap((key): [string, string, string][] => [
+  ...["x-services: all", "x-keep-services: true", "x-without-app: tell", "x-tests: first", "x-findings: true", "x-mcp: [docs]"].flatMap((key): [string, string, string][] => [
     [`steps inside its step, which has ${key}`, withInside({ more: `, ${key}` }), `${INSIDE}\nfactory.yaml look: it has ${key.split(":")[0]}, which does nothing in a routine`],
     [`steps inside its step, one of which has ${key}`, withInside({ inner: `, ${key}` }), `${INSIDE}\nfactory.yaml read: it has ${key.split(":")[0]}, which does nothing in a routine`],
   ]),
@@ -518,7 +526,7 @@ const NO_ROUTINE: [what: string, end: string, problem: string, repos?: string][]
   ["a gate", blueprint("to: end, gates: { ok: { prompt: OK?, outputs: A yes. } }"), "factory.yaml look: it has a gate, and no one is asked anything in a routine"],
   ["the web", blueprint("to: end, x-web: true"), "factory.yaml look: it has x-web, and a routine's agent can't use the web"],
   ...["read", "edit", "change"].map((value): [string, string, string] => [`x-may: ${value}`, blueprint(`to: end, x-may: ${value}`), "factory.yaml look: it has x-may, and what a routine's agent may do is fixed"]),
-  ...["x-services: all", "x-services: none", "x-services: database", "x-keep-services: true", "x-keep-services: false", "x-without-app: tell", "x-tests: first", "x-findings: true", "x-findings: false"].map((key): [string, string, string] => [
+  ...["x-services: all", "x-services: none", "x-services: database", "x-keep-services: true", "x-keep-services: false", "x-without-app: tell", "x-tests: first", "x-findings: true", "x-findings: false", "x-mcp: [docs]", "x-mcp: []"].map((key): [string, string, string] => [
     key,
     blueprint(`to: end, ${key}`),
     `factory.yaml look: it has ${key.split(":")[0]}, which does nothing in a routine`,
@@ -539,7 +547,7 @@ const NO_ROUTINE: [what: string, end: string, problem: string, repos?: string][]
   ["x-hive.uses: many", `x-hive: { uses: many }\n${blueprint("to: end")}`, "factory.yaml: its x-hive.uses must be a whole number from 1 to 365"],
   ["x-hive.web", blueprint("to: end, x-hive: { web: true }"), "factory.yaml look: it has x-hive.web, and a routine's agent can't use the web"],
   ["x-hive.may", blueprint("to: end, x-hive: { may: read }"), "factory.yaml look: it has x-hive.may, and what a routine's agent may do is fixed"],
-  ...["services: none", "keep-services: false", "without-app: tell", "tests: first", "findings: false"].map((key): [string, string, string] => [
+  ...["services: none", "keep-services: false", "without-app: tell", "tests: first", "findings: false", "mcp: [docs]"].map((key): [string, string, string] => [
     `x-hive.${key}`,
     blueprint(`to: end, x-hive: { ${key} }`),
     `factory.yaml look: it has x-hive.${key.split(":")[0]}, which does nothing in a routine`,
@@ -667,12 +675,19 @@ for (const [what, start, labelled, firsts] of WAYS_IN) {
   });
 }
 
+/** Gives the foreman of the factory in `folder`, whose worker is called `worker`, the MCP servers `names`, and gives back `folder`. */
+function serving(folder: string, worker: string, ...names: string[]): string {
+  swap(folder, `workers/${worker}/worker.md`, "workerRole: foreman\n", `workerRole: foreman\nmcpServers: ${JSON.stringify(Object.fromEntries(names.map((name) => [name, { command: `${name}-mcp` }])))}\n`);
+  return folder;
+}
+
 test("a step inside a step keeps hive's own keys, and may change files only as one of the blueprint's worker", (t) => {
   const { build, check } = readFactory(nested(copyOfFactory(t))).steps;
-  assert.deepEqual([build!.model, build!.may, check!.model, check!.may], ["sonnet", "edit", "opus", "read"]);
-  const more = ", x-web: true, x-subagents: true, x-card: Bug, x-tests: first, x-findings: true, gates: { ok: { prompt: OK?, outputs: A yes. } }";
-  const step = readFactory(nested(copyOfFactory(t), root(`ship: ${outer(`make: ${leaf("end", more)}`, "make", "end")}`))).steps.make!;
-  assert.deepEqual([step.may, step.web, step.subagents, step.card, step.testsFirst, step.findings, step.gates.length], ["change", true, true, "Bug", true, true, 1]);
+  assert.deepEqual([build!.model, build!.may, build!.mcp, check!.model, check!.may], ["sonnet", "edit", [], "opus", "read"]);
+  const more = ", x-web: true, x-subagents: true, x-card: Bug, x-tests: first, x-findings: true, x-mcp: [files, docs, files], gates: { ok: { prompt: OK?, outputs: A yes. } }";
+  const folder = nested(copyOfFactory(t), root(`ship: ${outer(`make: ${leaf("end", more)}`, "make", "end")}`));
+  const step = readFactory(serving(folder, "lead", "docs", "files")).steps.make!;
+  assert.deepEqual([step.may, step.web, step.subagents, step.card, step.testsFirst, step.findings, step.mcp, step.gates.length], ["change", true, true, "Bug", true, true, ["files", "docs"], 1]);
 });
 
 /** A blueprint whose step ship has build and check inside it, with `more` on ship. */
@@ -713,7 +728,7 @@ const NESTED_WRONG: [what: string, blueprint: string, problems: string[]][] = [
   ],
   ["a worker of the outer step that isn't there", shipping("", "nobody"), ["factory.yaml ship: there is no agent nobody in workers/"]],
   ["gates on the outer step", shipping(", gates: { ok: { prompt: OK?, outputs: A yes. } }"), [`factory.yaml ship: ${ON_INSIDE}: put its gates on a step inside it`]],
-  ...["x-model: opus", "x-model: null", "x-web: false", "x-subagents: true", "x-may: read", "x-card: Bug", "x-tests: first", "x-findings: true"].map((key): [string, string, string[]] => [
+  ...["x-model: opus", "x-model: null", "x-web: false", "x-subagents: true", "x-may: read", "x-card: Bug", "x-tests: first", "x-findings: true", "x-mcp: [docs]"].map((key): [string, string, string[]] => [
     `${key} on the outer step`,
     shipping(`, ${key}`),
     [`factory.yaml ship: ${ON_INSIDE}: put its ${key.split(":")[0]} on a step inside it`],
@@ -903,13 +918,15 @@ const sending = (url: string) => ({ url, headers: { Authorization: "Bearer {{A}}
 const lacks = (secret: string, server = "docs") => `workers/one: its MCP server ${server} uses the secret ${secret}, which the worker doesn't have`;
 const noneUses = (secret: string) => `workers/one: no MCP server of it uses its secret ${secret}`;
 
-/** A row of NOT_YET for a factory that has `top` at its top, `defaults` in its workerDefaults and `own` in its worker. Its problems are the refusal of each key there that isn't empty, and then `problems`. */
-function withLevels(what: string, { top = {}, defaults = {}, own = {} }: { top?: Level; defaults?: Level; own?: Level }, ...problems: string[]): [string, string, string, string] {
+/** A row of NOT_YET for a factory or a routine that has `top` at its top, `defaults` in its workerDefaults and `own` in its worker. The problems of a routine are the refusal of each key there that isn't empty, and then `problems`. A factory has only those, and its step names each server. */
+function withLevels(what: string, { top = {}, defaults = {}, own = {} }: { top?: Level; defaults?: Level; own?: Level }, ...problems: string[]): (typeof NOT_YET)[number] {
   const lines = (level: Level) => Object.entries(level).map(([key, value]) => `${key}: ${JSON.stringify(value)}\n`).join("");
   const refused = Object.entries({ "factory.yaml": top, "factory.yaml workerDefaults": defaults, "workers/one": own }).flatMap(([where, level]) =>
     (["mcpServers", "secrets"] as const).filter((key) => Object.keys(level[key] ?? {}).length > 0).map((key) => `${where}: it has ${key}, which hive can't give an agent yet`),
   );
-  return [what, `${SPEC_HEAD}${lines(top)}workerDefaults: ${JSON.stringify({ model: "opus", ...defaults })}\n${blueprint("to: end")}`, lines(own), [...refused, ...problems].join("\n")];
+  const servers = [top, defaults, own].flatMap(({ mcpServers = {} }) => Object.keys(mcpServers));
+  const specWith = (step: string) => `${SPEC_HEAD}${lines(top)}workerDefaults: ${JSON.stringify({ model: "opus", ...defaults })}\n${blueprint(step)}`;
+  return [what, specWith("to: end"), lines(own), [...refused, ...problems].join("\n"), undefined, undefined, { spec: specWith(`to: end, x-mcp: ${JSON.stringify(servers)}`), problem: problems.join("\n") }];
 }
 const LEVELS: [where: string, level: "top" | "defaults" | "own"][] = [["at its top", "top"], ["in workerDefaults", "defaults"], ["in a worker", "own"]];
 /** A level with the secret A, and a server that uses it. */
@@ -925,12 +942,14 @@ const USES_A: Level = { secrets: ["A"], mcpServers: { docs: using("A") } };
  * it reads its own, one of its own where it doesn't read that one, and a
  * `spawnableBy`, which only the spec's text rules out beside a blueprint. And it
  * says what is wrong with the secrets and the MCP servers that a worker comes to,
- * beside refusing both. A row with `scorer` is of what only a factory's scorers
- * can't have, and a routine takes it: the top of its scorer tone's scorer.md, or
- * null for none. `suite` is the files of its suite speed, which only a factory is
- * refused for too.
+ * beside refusing both in a routine. A row with `scorer` is of what only a factory's
+ * scorers can't have, and a routine takes it: the top of its scorer tone's scorer.md,
+ * or null for none. `suite` is the files of its suite speed, which only a factory is
+ * refused for too. In one with `asFactory`, the rest is of a routine alone, and that
+ * is the factory.yaml of a factory and its problems, which are an empty text for one
+ * that can be used.
  */
-const NOT_YET: [what: string, spec: string, worker: string, problem: string, scorer?: string | null, suite?: Record<string, string>][] = [
+const NOT_YET: [what: string, spec: string, worker: string, problem: string, scorer?: string | null, suite?: Record<string, string>, asFactory?: { spec: string; problem: string }][] = [
   ['schemaVersion "0.1"', `${SPEC_HEAD.replace('"0.2.0"', '"0.1"')}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is "0.1", and hive reads only "0.2.0", so change it to "0.2.0"'],
   ["schemaVersion 0.1, a number", `${SPEC_HEAD.replace('"0.2.0"', "0.1")}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is 0.1, and hive reads only "0.2.0", so change it to "0.2.0"'],
   ...[HOOKS, "[]"].flatMap((hooks): [string, string, string, string][] => [
@@ -944,12 +963,9 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string, sco
     `spawnableBy: ${names}\n`,
     "workers/one: it has spawnableBy, which the spec doesn't allow beside a blueprint",
   ]),
-  ...[["mcpServers", MCP_SERVERS, ""], ["secrets", SECRETS, `\n${noneUses("NPM_TOKEN")}`]].flatMap(([key, value, more]): [string, string, string, string][] => [
-    [key!, `${SPEC_HEAD}${key}: ${value}\n${DEFAULTS}${blueprint("to: end")}`, "", `factory.yaml: it has ${key}, which hive can't give an agent yet${more}`],
-    [`${key} in workerDefaults`, `${SPEC_HEAD}workerDefaults: { model: opus, ${key}: ${value} }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: it has ${key}, which hive can't give an agent yet${more}`],
-    [`${key} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `${key}: ${value}\n`, `workers/one: it has ${key}, which hive can't give an agent yet${more}`],
-  ]),
   ...LEVELS.flatMap(([where, level]) => [
+    withLevels(`mcpServers ${where}`, { [level]: { mcpServers: { tickets: { command: "tickets-mcp" } } } }),
+    withLevels(`secrets ${where}`, { [level]: { secrets: ["NPM_TOKEN"] } }, noneUses("NPM_TOKEN")),
     withLevels(`an MCP server ${where} that uses a secret which is nowhere`, { [level]: { mcpServers: { docs: using("NPM_TOKEN") } } }, lacks("NPM_TOKEN")),
     withLevels(`an MCP server ${where} and the secret that it uses`, { [level]: { mcpServers: { docs: using("NPM_TOKEN") }, secrets: ["NPM_TOKEN"] } }),
   ]),
@@ -1013,6 +1029,9 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string, sco
     `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`,
     "secrets: [A]\nshift: night\n",
     "workers/one/worker.md: must NOT have additional properties: shift\nworkers/one: it has secrets, which hive can't give an agent yet",
+    undefined,
+    undefined,
+    { spec: `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, problem: "workers/one/worker.md: must NOT have additional properties: shift" },
   ],
   ["cloudProviders", `${SPEC_HEAD}cloudProviders: { aws: { roleArn: "arn:aws:iam::123456789012:role/worker" } }\n${DEFAULTS}${blueprint("to: end")}`, "", "factory.yaml: it has cloudProviders, which hive gives no agent, since hive issues no identity for a cloud to trust"],
   ...["{ source: environment }", "{ source: secret, secretName: CLAUDE_KEY }"].flatMap((auth): [string, string, string, string][] => [
@@ -1071,7 +1090,7 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string, sco
     `x-mya: ${value} on a step`,
     `${SPEC_HEAD}${DEFAULTS}${blueprint(`to: end, x-mya: ${value}`)}`,
     "",
-    "factory.yaml look: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-tests and x-findings, each flat or under x-hive",
+    "factory.yaml look: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-tests, x-findings and x-mcp, each flat or under x-hive",
   ]),
   [
     "x-lable on an edge of the start",
@@ -1223,21 +1242,66 @@ for (const [what, workers, problem] of FOREMEN) {
   }
 }
 
-for (const [what, spec, worker, problem, scorer, suite] of NOT_YET) {
-  test(`a factory ${scorer === undefined ? "or a routine with" : "with"} ${what} is refused${scorer === undefined ? "" : ", and a routine isn't"}`, (t) => {
+/** Checks that `read` refuses the factory or the routine in `folder` with `problem`, one on each line. */
+const refuses = (read: (folder: string) => unknown, folder: string, problem: string) =>
+  assert.throws(() => read(folder), (error) => {
+    assert.ok(error instanceof FactoryError, String(error));
+    assert.deepEqual(error.problems, problem.split("\n"));
+    return true;
+  });
+for (const [what, spec, worker, problem, scorer, suite, asFactory] of NOT_YET) {
+  const only = scorer !== undefined ? ", and a routine isn't" : asFactory === undefined ? "" : asFactory.problem === "" ? ", and a factory isn't" : ", a routine also for having it";
+  test(`${scorer !== undefined ? "a factory" : asFactory?.problem === "" ? "a routine" : "a factory or a routine"} with ${what} is refused${only}`, (t) => {
     const folder = oneStep(t, spec, worker);
     if (scorer != null) writeScorer(folder, "tone", scorer);
     if (suite !== undefined) writeSuite(folder, "speed", suite);
-    if (scorer !== undefined) assert.equal(readRoutine(folder).agent.model, "opus");
-    for (const read of scorer === undefined ? [readFactory, readRoutine] : [readFactory]) {
-      assert.throws(() => read(folder), (error) => {
-        assert.ok(error instanceof FactoryError, String(error));
-        assert.deepEqual(error.problems, problem.split("\n"));
-        return true;
-      });
-    }
+    if (scorer === undefined) refuses(readRoutine, folder, problem);
+    else assert.equal(readRoutine(folder).agent.model, "opus");
+    const factory = asFactory === undefined ? folder : oneStep(t, asFactory.spec, worker);
+    if (asFactory?.problem === "") assert.equal(readFactory(factory).agents.one!.model, "opus");
+    else refuses(readFactory, factory, asFactory?.problem ?? problem);
   });
 }
+
+/** Each row is the names of the MCP servers at the top of a factory, of its worker one and of its worker other, the key for them that its step look, of one, and its step tell, of other, have, and its problems. */
+const MISNAMED: [what: string, servers: { top?: string[]; one?: string[]; other?: string[] }, steps: { look?: string; tell?: string }, ...problems: string[]][] = [
+  ["names an MCP server that no worker has", {}, { look: "x-mcp: [docs]" }, "factory.yaml look: its x-mcp names docs, and its worker one has no MCP server of that name"],
+  ["names an MCP server under x-hive that no worker has", {}, { look: "x-hive: { mcp: [docs] }" }, "factory.yaml look: its x-hive.mcp names docs, and its worker one has no MCP server of that name"],
+  ["names an MCP server that only another worker has", { other: ["docs"] }, { look: "x-mcp: [docs]", tell: "x-mcp: [docs]" }, "factory.yaml look: its x-mcp names docs, and its worker one has no MCP server of that name"],
+  ["names no MCP server, though its worker has two", { one: ["docs", "files"] }, {}, "workers/one: no step of it names its MCP server docs in x-mcp", "workers/one: no step of it names its MCP server files in x-mcp"],
+  [
+    "leaves its worker's MCP server to a step of another worker",
+    { one: ["docs"] },
+    { tell: "x-mcp: [docs]" },
+    "factory.yaml tell: its x-mcp names docs, and its worker other has no MCP server of that name",
+    "workers/one: no step of it names its MCP server docs in x-mcp",
+  ],
+  ["is the only one that names the MCP server at the top, which is every worker's", { top: ["docs"] }, { look: "x-mcp: [docs]" }, "workers/other: no step of it names its MCP server docs in x-mcp"],
+  // The worker's has a Cyrillic letter for its o.
+  [
+    "names an MCP server that only looks like the one its worker has",
+    { one: ["my dоcs"] },
+    { look: "x-mcp: [my docs]" },
+    "factory.yaml look: its x-mcp names 'my docs', and its worker one has no MCP server of that name",
+    "workers/one: no step of it names its MCP server 'my d\\u043ecs' in x-mcp",
+  ],
+];
+for (const [what, { top = [], one = [], other = [] }, { look, tell }, ...problems] of MISNAMED) {
+  test(`a factory with a step that ${what} is refused, but not for a card under way`, (t) => {
+    const servers = (names: string[]) => `mcpServers: ${JSON.stringify(Object.fromEntries(names.map((name) => [name, { command: "a-mcp" }])))}\n`;
+    const step = (worker: string, to: string, more?: string) => `{ worker: ${worker}, prompt: Look., to: ${to}${more === undefined ? "" : `, ${more}`} }`;
+    const folder = oneStep(t, `${SPEC_HEAD}${servers(top)}${DEFAULTS}blueprint: { worker: one, start: { to: look }, stages: { look: ${step("one", "tell", look)}, tell: ${step("other", "end", tell)} } }`, servers(one));
+    mkdirSync(path.join(folder, "workers/other"));
+    writeFileSync(path.join(folder, "workers/other/worker.md"), `---\n${servers(other)}---\nYou tell.`);
+    refuses(readFactory, folder, problems.join("\n"));
+    assert.equal(readFactory(folder, { anyForeman: true }).first, "look");
+  });
+}
+
+test("a factory with a step whose x-mcp is no list isn't told too that no step names its worker's MCP server", (t) => {
+  const folder = oneStep(t, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end, x-mcp: docs")}`, "mcpServers: { docs: { command: docs-mcp } }\n");
+  refuses(readFactory, folder, "factory.yaml look: its x-mcp must be a list of names of MCP servers");
+});
 
 /** What is wrong with a server that the schema refuses is the schema's alone to say, and what is right beside it is still checked. */
 test("a factory with MCP servers that the schema refuses is told of what is wrong in the others too", (t) => {
@@ -1255,9 +1319,6 @@ test("a factory with MCP servers that the schema refuses is told of what is wron
     assert.ok(error instanceof FactoryError, String(error));
     const ofSchema = /^(factory\.yaml|workers\/one\/worker\.md) (mcpServers|secrets)/;
     assert.deepEqual(error.problems.filter((problem) => !ofSchema.test(problem)), [
-      "factory.yaml: it has mcpServers, which hive can't give an agent yet",
-      "workers/one: it has mcpServers, which hive can't give an agent yet",
-      "workers/one: it has secrets, which hive can't give an agent yet",
       "workers/one: its MCP server e has the secret A in its args, where ps would show it",
       "workers/one: its MCP server f would send the secret A over http to mcp.example.com",
     ]);
@@ -1269,12 +1330,8 @@ test("a factory with MCP servers that the schema refuses is told of what is wron
 test("a factory whose factory.yaml the schema refuses isn't told what its workers come to, and a routine is told only of the schema", (t) => {
   const folder = oneStep(t, `${SPEC_HEAD}shift: night\n${DEFAULTS}${blueprint("to: end")}`, 'secrets: [A, B]\nmcpServers: { docs: { command: docs-mcp, args: ["{{A}}"] } }\n');
   const ofSchema = "factory.yaml: must NOT have additional properties: shift";
-  const others = [
-    "workers/one: it has mcpServers, which hive can't give an agent yet",
-    "workers/one: it has secrets, which hive can't give an agent yet",
-    "workers/one: its MCP server docs has the secret A in its args, where ps would show it",
-  ];
-  for (const [read, problems] of [[readFactory, [ofSchema, ...others]], [readRoutine, [ofSchema]]] as const) {
+  const inArgs = "workers/one: its MCP server docs has the secret A in its args, where ps would show it";
+  for (const [read, problems] of [[readFactory, [ofSchema, inArgs]], [readRoutine, [ofSchema]]] as const) {
     assert.throws(() => read(folder), (error) => {
       assert.ok(error instanceof FactoryError, String(error));
       assert.deepEqual(error.problems, problems);
@@ -1595,9 +1652,13 @@ function under(data: unknown, keys: string[], isDropped = false): unknown {
   return Object.fromEntries([...all.filter(([key]) => !keys.includes(key)), ...(ours.length === 0 || isDropped ? [] : [["x-hive", Object.fromEntries(ours)]])]);
 }
 
-const ON_STEPS = ["x-may", "x-web", "x-model", "x-subagents", "x-findings", "x-tests", "x-card", "x-label"];
+const ON_STEPS = ["x-may", "x-web", "x-model", "x-subagents", "x-findings", "x-tests", "x-mcp", "x-card", "x-label"];
 const AT_TOP = ["x-pulls", "x-uses"];
-const flatCopy = (t: TestContext) => flatten(copyOfFactory(t));
+const flatCopy = (t: TestContext) => {
+  const folder = serving(flatten(copyOfFactory(t)), "foreman", "docs");
+  swap(folder, "factory.yaml", "to: build\n", "to: build\n      x-mcp: [docs]\n");
+  return folder;
+};
 /** A routine whose keys hive reads from its top and its step. */
 const routineWithKeys = (t: TestContext) => oneStep(t, `${SPEC_HEAD}x-pulls: 100\nx-uses: 7\nworkerDefaults: { model: haiku }\n${blueprint("to: end, x-model: opus, x-card: Flow/research, x-subagents: true")}`);
 const nestedWithKeys = (t: TestContext) =>
