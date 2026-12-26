@@ -17,6 +17,7 @@ import { ANTHROPIC_KEY, keylessEnv } from "./keys.ts";
 import { hearInterrupt, whenKilled } from "../card/stop.ts";
 import { git } from "../git/git.ts";
 import { gitFoldersOf } from "../git/place.ts";
+import { inOneLine, quoted } from "../plain.ts";
 import { agentNote } from "../card/run-file.ts";
 import { clearLimitWait, limitWaitOf, limitWaitText, noteLimitWait } from "./limit-wait.ts";
 import type { LimitWait } from "./limit-wait.ts";
@@ -24,6 +25,16 @@ import { limitLine } from "./resets.ts";
 import type { Limit } from "./resets.ts";
 import { clearSubagents, noteSubagents, subagentName } from "./subagents.ts";
 import type { Subagent } from "./subagents.ts";
+
+/** An MCP server that a session is given, which hive itself starts, or fills in the headers of, by the hash of its approved entry, as docs/mcp-servers.md says. So nothing here holds a secret. */
+export interface SessionServer {
+  /** What Claude Code calls it, and its tools after it. */
+  name: string;
+  /** The hash that the approval of its entry goes by, as hashOf gives it. */
+  hash: string;
+  /** Where one with a `url` is. One with none has a `command`. */
+  url?: string | undefined;
+}
 
 export interface SessionSpec {
   /** The folder it works in. */
@@ -58,6 +69,8 @@ export interface SessionSpec {
   others?: string[] | undefined;
   /** A folder of skills for it to load, which it can only with `subagents`, and which it may read and never change: a plugin of Claude Code's, with `.claude-plugin/plugin.json` and `skills/<name>/SKILL.md` in it. Whoever gives it sees to it that it is there and an absolute path with no link in it, since nothing here checks that, as pluginOf does for a step of a card. No other session is given one. */
   skills?: string | undefined;
+  /** The MCP servers that it has, whose tools it may all use. It is stopped when Claude Code doesn't say as it begins that each is connected, since the agent would work, and be paid for, without a tool that it was promised. */
+  servers?: SessionServer[] | undefined;
   /** Told once the agent's process is there, which it never is when claude can't be started. */
   started?: (() => void) | undefined;
   /** Told what the agent does while it does it, a short line at a time. */
@@ -110,6 +123,8 @@ interface Event {
   tool_use_id?: string;
   task_type?: string;
   description?: string;
+  /** Of an `init`, which says what the session has as it begins: its MCP servers, each with whether it is `connected`. */
+  mcp_servers?: unknown;
   /** The session that it is of. */
   session_id?: string;
 }
@@ -143,7 +158,7 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   await Promise.allSettled([billing]); // What is wrong with it is said only below, since an interrupt ends the keychain's command too.
   const note = agentNote(spec.folder);
   await hearInterrupt(); // An agent that starts after it would go on alone, and maybe without the repo's settings, when the git that looked for them was interrupted.
-  const { doing, stop } = spec;
+  const { doing, stop, servers = [] } = spec;
   if (stop?.aborted) throw new SessionError("the session was stopped before it began");
   const payer = await billing.catch((error: Error) => {
     throw new SessionError(error.message);
@@ -181,8 +196,14 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   const opened = openSubagents(spec);
   /** The description of each subagent, by the call that started it. One that has ended stays, for an event of its that comes later. */
   const subagents = new Map<string, string | undefined>();
+  let hasBegun = false;
   createInterface({ input: running.child.stdout! }).on("line", (line) => {
     const event = eventIn(keyless(line));
+    // Claude Code goes on without a server that didn't connect. Only the first counts, as below.
+    if (!hasBegun && isInit(event)) {
+      hasBegun = true;
+      if (notConnected(servers, event).length > 0) running.child.kill("SIGTERM");
+    }
     waits.seen(event);
     opened.seen(event);
     if (startsSubagent(event)) subagents.set(event.tool_use_id, event.description);
@@ -203,12 +224,30 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   const limit = limitIn(events);
   // It isn't always the last event.
   const result = events.findLast((event) => event?.type === "result") as Result | undefined;
-  if (result === undefined) throw new SessionError(noAnswer(stderr.trim() || `claude exited with ${code}`, account, limit), undefined, limit);
-  const session = { id: result.session_id, cost: result.total_cost_usd };
+  const session = result && { id: result.session_id, cost: result.total_cost_usd };
+  const init = events.find(isInit);
+  const off = init === undefined ? [] : notConnected(servers, init);
+  if (off.length > 0) throw new SessionError(`the session can't go on, since not every MCP server of the step is connected: ${off.join(", ")}`, session);
+  if (result === undefined || session === undefined) throw new SessionError(noAnswer(stderr.trim() || `claude exited with ${code}`, account, limit), undefined, limit);
   // A later turn, as when a wakeup fires after the hand-off, may end with only prose. The answer is still the one given before it, and the cost the total at the end.
   const answered = events.findLast((event) => event?.type === "result" && (event as Result).structured_output !== undefined) as Result | undefined;
   if (code !== 0 || answered === undefined) throw new SessionError(noAnswer(result.result || "claude gave no reason", account, limit), session, limit);
+  if (servers.length > 0 && init === undefined) throw new SessionError(`the session's answer doesn't count, since Claude Code didn't say whether the MCP servers of the step are connected: ${servers.map(({ name }) => name).join(", ")}`, session);
   return { ...session, answer: answered.structured_output };
+}
+
+/** Whether the event says what the session has as it begins, such as its MCP servers. Others of type `system` can come before it. */
+const isInit = (event: Event | null): event is Event => event?.type === "system" && event.subtype === "init";
+
+/** Each of `servers` that `init`, the event that isInit tells of, doesn't have as connected, with its status there in brackets. */
+function notConnected(servers: SessionServer[], { mcp_servers: listed }: Event): string[] {
+  const all: ({ name?: unknown; status?: unknown } | null)[] = Array.isArray(listed) ? listed : [];
+  return servers.flatMap(({ name }) => {
+    const found = all.find((server) => server?.name === name);
+    if (found?.status === "connected") return [];
+    const status = typeof found?.status === "string" ? inOneLine(found.status) : "no status";
+    return [`${name} (${found ? status : "not in Claude Code's list"})`];
+  });
 }
 
 /** Whether a claude that was to go on with a session ended with `code` since it has that session no more, as `stderr` says then. */
@@ -732,11 +771,37 @@ export const SUBAGENT_TOOLS = ["Agent", "Workflow", "Skill"];
  */
 export const SEARCH_TOOLS = ["Grep", "Glob"];
 
+/** The names of MCP servers that a session takes. A comma or a space in one would end the rule for its tools and start another, such as `Bash`, and `__` parts a server's name from its tool's there. */
+const SERVER_NAME = /^[A-Za-z0-9-]+(_[A-Za-z0-9-]+)*$/;
+
+/** The rule that lets an agent use every tool of the MCP server called `name`. */
+function serverRule({ name }: SessionServer): string {
+  if (!SERVER_NAME.test(name)) throw new SessionError(`the session can't start, since its MCP server ${inOneLine(quoted(name))} has a name that can't be in a rule for Claude Code's tools. Give it one with only the letters from A to Z, digits and -, and single _ between them`);
+  return `mcp__${name}`;
+}
+
+/**
+ * The MCP servers of a session, as `claude --mcp-config` takes them. In the place
+ * of each one's own entry is this hive, by the full path of its node and its own
+ * file, so that no other `hive` or `node` on the PATH is taken. It is told only
+ * the hash of the approved entry, and fills in the secrets once Claude Code runs
+ * it. Claude Code gives a `headersHelper` to a shell.
+ */
+function serverConfig(servers: SessionServer[]): object {
+  const hive = [process.execPath, path.join(import.meta.dirname, "../cli.ts"), "mcp"] as const;
+  const entryFor = ({ hash, url }: SessionServer) => {
+    if (url !== undefined) return { type: "http", url, headersHelper: [...hive, "headers", hash].map(quoted).join(" ") };
+    const [command, ...args] = hive;
+    return { type: "stdio", command, args: [...args, "serve", hash] };
+  };
+  return { mcpServers: Object.fromEntries(servers.map((server) => [server.name, entryFor(server)])) };
+}
+
 function sessionArgs(spec: SessionSpec, folders: GitFolders): string[] {
-  const { resume, model, effort, prompt, answer, may, trial, web, subagents, commands, settings: repo, skills } = spec;
+  const { resume, model, effort, prompt, answer, may, trial, web, subagents, commands, settings: repo, skills, servers = [] } = spec;
   const settings = sessionSettings(repo, spec, folders);
   const always = may === "change" || may === "edit" ? rulesFor(allowedAt(may, trial !== undefined)) : may === "test" ? [TESTS] : [];
-  const allowed = [...[...always, ...commands].map((command) => `Bash(${command})`), ...(web ? WEB_TOOLS : [])];
+  const allowed = [...[...always, ...commands].map((command) => `Bash(${command})`), ...(web ? WEB_TOOLS : []), ...servers.map(serverRule)];
   const mayEdit = may === "change" || may === "edit";
   // No agent may schedule a wakeup: its session would stay open after it hands off, and a later turn would come after its answer.
   // The web tools are refused by name too, since Claude Code lets WebFetch read some documentation sites that nobody allowed.
@@ -755,7 +820,8 @@ function sessionArgs(spec: SessionSpec, folders: GitFolders): string[] {
     "--setting-sources=",
     ...(skills === undefined ? [] : [`--plugin-dir=${skills}`]), // Also for a session that is carried on, since it holds only for the claude that it is given to.
     `--settings=${JSON.stringify(settings)}`,
-    "--strict-mcp-config",
+    ...(servers.length === 0 ? [] : [`--mcp-config=${JSON.stringify(serverConfig(servers))}`]), // Also for a session that is carried on, since Claude Code keeps none of them.
+    "--strict-mcp-config", // So that it has no other, such as one of whoever runs hive.
     // Commands that only read always run. Whatever else isn't allowed here is refused, since there is no one to ask.
     "--permission-prompts=none",
     ...(allowed.length === 0 ? [] : [`--allowedTools=${allowed.join(",")}`]),
