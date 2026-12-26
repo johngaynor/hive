@@ -1,6 +1,6 @@
 # Rented machines
 
-A Linux machine that you rent can take test runs from [the dispatcher](tests.md#taking-turns-with-the-tests), as [any other machine](tests.md#running-the-tests-on-other-machines) can. In a higher tier than your own machines, it gets only the runs that they have no room for.
+A Linux machine that you rent can take test runs from [the dispatcher](tests.md#taking-turns-with-the-tests), as [any other machine](tests.md#running-the-tests-on-other-machines) can. In a higher tier than your own machines, it gets only the runs that they have no room for, and those that would otherwise go to one that is [kept for pinned runs](tests.md#a-test-area-that-runs-on-one-machine).
 
 **It costs money for as long as it runs,** also when no tests run. So [give it back](#give-it-back) when you are done. A machine [from an image](#make-an-image) that you forget [ends itself](#when-a-machine-ends-itself) after 12 hours, or after 30 minutes without the dispatcher. One that you set up by hand runs until you give it back. [What rented machines cost](tests.md#what-rented-machines-cost) says how to give it its price in hive.
 
@@ -216,7 +216,7 @@ Do this before the worker starts, also on the dispatcher's computer:
 hive machine tier <user>@<name> 4
 ```
 
-Any [tier](tests.md#running-the-tests-on-other-machines) above those of your own machines does. The machine then takes only the runs that are left over.
+Any [tier](tests.md#running-the-tests-on-other-machines) above those of your own machines does. The machine then takes only the runs that are left over. Only one of your own that is [kept for pinned runs](tests.md#a-test-area-that-runs-on-one-machine) comes after it, whatever its tier: a run that isn't pinned goes there only when no other machine could take it.
 
 ## Start the worker
 
@@ -408,7 +408,7 @@ The dispatcher looks every 15 seconds which runs wait and which machines AWS lis
 
 **A run counts as waiting** when no machine has it and its `hive test` is still there, but for these:
 
-- **A run that one of your own machines is free to take** doesn't count. A machine is your own when it has no price.
+- **A run that one of your own machines is free to take** doesn't count. A machine is your own when it has no price. A run that waits for another machine, since the free one is [kept for pinned runs](tests.md#a-test-area-that-runs-on-one-machine), does count.
 - **A run that is [pinned to one machine](tests.md#a-test-area-that-runs-on-one-machine)** doesn't count, since no other machine could take it.
 - **A run in [shards](tests.md#taking-turns-with-the-tests) counts as one,** and only while no machine has any of its shards.
 - **A run for which a rented machine is free or on its way** has no other one rented. A machine is on its way from its launch until its worker has connected. A machine isn't free for a run that couldn't be started there, or that [went back from there](tests.md#running-the-tests-on-other-machines) and is to go to another machine.
@@ -416,7 +416,7 @@ The dispatcher looks every 15 seconds which runs wait and which machines AWS lis
 **At `low`, a machine is rented for a run only once the run has waited 10 minutes, and at `moderate` 5 minutes,** since one of the busy machines is often free before that. These are the defaults, and you can [set another time](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it), also at `aggressive`. As the dispatcher looks every 15 seconds, the machine is rented up to 15 seconds after that:
 
 - **The time is each run's own.** It counts from when the run last started to wait, by the rules above. A run in shards has one time, from when it started to wait as a whole. A run that a machine took and that then went back in its queue starts anew.
-- **Until then, the run still goes to any machine that asks for one,** your own or rented. When one takes it, nothing is rented for it.
+- **Until then, the run still goes to any machine that asks for one,** your own or rented, but for one that is [kept for pinned runs](tests.md#a-test-area-that-runs-on-one-machine) while another could take the run. When one takes it, nothing is rented for it.
 - **At `moderate`, 5 or more runs that wait at once don't have to wait that long,** however long each has waited, since more work is then coming. Runs for which a rented machine is free or on its way count towards the 5 too. With 4 or fewer, each goes by its own time again. `low` and `aggressive` have no such rule by default, and you can [set the number](#set-from-how-many-waiting-runs-on-none-has-to-wait) at all three.
 - **A run that no busy machine could take doesn't wait,** since it would gain nothing by it, so a machine is rented for it at the next look. A busy machine could take it when it is your own or rented, has a run, is switched on, isn't held and can run tests, and the run isn't one that couldn't be started there, or that [went back from there](tests.md#running-the-tests-on-other-machines) and is to go to another machine. A machine that has just ended a run still counts as busy until it asks for the next one, for a minute at most, since it looks at its tools first.
 - **The time only holds back renting.** In all else, a run that hasn't waited that long counts as waiting. So no machine that could take it is given back meanwhile, as said below.

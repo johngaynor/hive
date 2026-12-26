@@ -125,6 +125,26 @@ test("the table keeps what the worker of a run runs the tests with while it has 
   assert.deepEqual(found(), ["mini", null]);
 });
 
+test("the table tells when the last run that is pinned to each machine came, also one that has ended, and once it is opened again", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  const folder = mkdtempSync(path.join(tmpdir(), "hive-queue-"));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const file = path.join(folder, "runs.db");
+  let queue = openQueue(file);
+  t.after(() => queue.close());
+  assert.deepEqual(queue.pinnedLast(), new Map());
+  for (const [at, pinned] of [[1000, "mini"], [2000, "this Mac"], [3000, "mini"], [4000, ""]] as const) {
+    t.mock.timers.setTime(at);
+    const id = queue.add("A", "", [], "", false, pinned);
+    if (at === 3000) queue.end(id, "passed");
+  }
+  const last = new Map([["mini", 3000], ["this Mac", 2000]]);
+  assert.deepEqual(queue.pinnedLast(), last);
+  queue.close();
+  queue = openQueue(file);
+  assert.deepEqual(queue.pinnedLast(), last);
+});
+
 test("how long a run has gone on counts from when a worker got it, and again from the start once it has been back in the queue", (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
   const folder = mkdtempSync(path.join(tmpdir(), "hive-queue-"));
