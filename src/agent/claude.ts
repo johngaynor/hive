@@ -14,6 +14,8 @@ import { GH_COMMANDS } from "./guard.ts";
 import { hidden, movedIn } from "./hidden.ts";
 import { hooksFor, withHooksEntry, withoutHooksEntry } from "./hooks.ts";
 import { ANTHROPIC_KEY, keylessEnv } from "./keys.ts";
+import { everyValue } from "./secrets.ts";
+import { allowed } from "../factory/mcp-allowed.ts";
 import { hearInterrupt, whenKilled } from "../card/stop.ts";
 import { git } from "../git/git.ts";
 import { gitFoldersOf } from "../git/place.ts";
@@ -69,7 +71,7 @@ export interface SessionSpec {
   others?: string[] | undefined;
   /** A folder of skills for it to load, which it can only with `subagents`, and which it may read and never change: a plugin of Claude Code's, with `.claude-plugin/plugin.json` and `skills/<name>/SKILL.md` in it. Whoever gives it sees to it that it is there and an absolute path with no link in it, since nothing here checks that, as pluginOf does for a step of a card. No other session is given one. */
   skills?: string | undefined;
-  /** The MCP servers that it has, whose tools it may use, but for one that a `deny` or `ask` rule of `settings` names. It is stopped when the `init` event that it begins with doesn't have each as connected, since the agent would work, and be paid for, without a tool that it was promised. With no such event, it goes on to its end, and only then its answer doesn't count. Whoever gives them sees to it that the entry of each is approved, since nothing here checks that: hive finds it out only as Claude Code runs it, and Claude Code may go on with one with a `url` whose headers it didn't get. */
+  /** The MCP servers that it has, whose tools it may use, but for one that a `deny` or `ask` rule of `settings` names. It is stopped when the `init` event that it begins with doesn't have each as connected, since the agent would work, and be paid for, without a tool that it was promised. With no such event, it goes on to its end, and only then its answer doesn't count. Whoever gives them sees to it that the entry of each is approved, since nothing here checks that: hive finds it out only as Claude Code runs it, and Claude Code may go on with one with a `url` whose headers it didn't get. The value that each secret of an approved entry has as the session starts is taken out of what Claude Code prints, as docs/mcp-servers.md says, with what stays in. The session doesn't start when an approval or such a secret can't be read. One that is missing stops nothing here. */
   servers?: SessionServer[] | undefined;
   /** Told once the agent's process is there, which it never is when claude can't be started. */
   started?: (() => void) | undefined;
@@ -153,9 +155,10 @@ export interface Result extends Event {
   api_error_status?: number | null;
 }
 
-/** Runs a session until it ends. `billing` is the key or the account that it is billed to, and is read as it starts. */
-export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)): Promise<Session & { answer: unknown }> {
-  await Promise.allSettled([billing]); // What is wrong with it is said only below, since an interrupt ends the keychain's command too.
+/** Runs a session until it ends. `billing` is the key or the account that it is billed to, and `values` what valuesOf gives for its MCP servers. Both are read as it starts. In all that it gives back, throws or tells `spec` of what Claude Code prints, that key and those values are taken out, but for the session's id and a word of the answer that hive gave to choose from. A session that is carried on can also say a value that isn't in `values` any more, such as one that a secret had before, and that stays in. */
+export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop), values?: Promise<TakenOut>): Promise<Session & { answer: unknown }> {
+  values ??= billing.then(() => valuesOf(spec.servers, spec.stop)); // After the key, since macOS can ask the user about each, and not at all when none can pay.
+  await Promise.allSettled([billing, values]); // What is wrong with them is said only below, since an interrupt ends the keychain's command too.
   const note = agentNote(spec.folder);
   await hearInterrupt(); // An agent that starts after it would go on alone, and maybe without the repo's settings, when the git that looked for them was interrupted.
   const { doing, stop, servers = [] } = spec;
@@ -163,9 +166,12 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   const payer = await billing.catch((error: Error) => {
     throw new SessionError(error.message);
   });
+  const takenOut = await values.catch((error: Error) => {
+    throw new SessionError(`the session can't start, since ${inOneLine(error.message)}`);
+  });
   const { key, folder: account } = payer;
-  /** What Claude Code prints, without the key, since hive shows, saves and logs much of it. */
-  const keyless = (text: string) => (key === null ? text : text.replaceAll(key, "<the key>"));
+  // The key comes last, so that it counts where a secret has the same value.
+  const clean = cleaner(new Map([...takenOut, ...(key === null ? [] : [[key, "<the key>"] as const])]));
   const folders = gitFolders(spec.folder);
   const running = promisify(execFile)("claude", sessionArgs(spec, folders), { cwd: spec.folder, env: sessionEnv(payer, gitEnv(spec.folder, folders)), maxBuffer: Infinity });
   // Claude Code prints its result when it fails too, so a failure is read the same way.
@@ -198,7 +204,7 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   const subagents = new Map<string, string | undefined>();
   let hasBegun = false;
   createInterface({ input: running.child.stdout! }).on("line", (line) => {
-    const event = eventIn(keyless(line));
+    const event = eventIn(line, clean);
     // Claude Code goes on without a server that didn't connect. Only the first counts, as below.
     if (!hasBegun && isInit(event)) {
       hasBegun = true;
@@ -211,22 +217,22 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
     const by = parent === undefined ? undefined : subagentName(subagents.get(parent) ?? event?.task_description);
     if (doing !== undefined) for (const text of seenIn(event, spec.folder, by)) doing(text);
   });
-  const { code, ...printed } = await ended;
+  const { code, stdout, stderr: complaint } = await ended;
   waits.ended();
   opened.ended();
-  const [stdout, stderr] = [keyless(printed.stdout), keyless(printed.stderr)];
+  const stderr = clean?.(complaint) ?? complaint;
   stop?.removeEventListener("abort", pass);
   if (code === "ENOENT") throw new SessionError("claude isn't installed, or isn't on your PATH");
   // Claude Code clears old sessions away. The message holds all that the steps before handed off, so a new one can go on from there, billed as the step began.
-  if (spec.resume !== undefined && isGone(code, stderr)) return runSession({ ...spec, resume: undefined }, billing);
+  if (spec.resume !== undefined && isGone(code, complaint)) return runSession({ ...spec, resume: undefined }, billing, values);
 
-  const events = stdout.split("\n").map(eventIn);
+  const events = stdout.split("\n").map((line) => eventIn(line, clean, spec.answer));
   const limit = limitIn(events);
   // It isn't always the last event.
   const result = events.findLast((event) => event?.type === "result") as Result | undefined;
   const session = result && { id: result.session_id, cost: result.total_cost_usd };
   const init = events.find(isInit);
-  const off = init === undefined ? [] : notConnected(servers, init);
+  const off = init === undefined ? [] : notConnected(servers, init, clean);
   if (off.length > 0) throw new SessionError(`the session can't go on, since not every MCP server of the step is connected: ${off.join(", ")}`, session);
   if (result === undefined || session === undefined) throw new SessionError(noAnswer(stderr.trim() || `claude exited with ${code}`, account, limit), undefined, limit);
   // A later turn, as when a wakeup fires after the hand-off, may end with only prose. The answer is still the one given before it, and the cost the total at the end.
@@ -239,13 +245,13 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
 /** Whether the event says what the session has as it begins, such as its MCP servers. Others of type `system` can come before it. */
 const isInit = (event: Event | null): event is Event => event?.type === "system" && event.subtype === "init";
 
-/** Each of `servers` that `init`, the event that isInit tells of, doesn't have as connected, with its status there in brackets. */
-function notConnected(servers: SessionServer[], { mcp_servers: listed }: Event): string[] {
+/** Each of `servers` that `init`, the event that isInit tells of, doesn't have as connected, with its status there in brackets, as `clean` gives that, if it is given. */
+function notConnected(servers: SessionServer[], { mcp_servers: listed }: Event, clean: Clean = (text) => text): string[] {
   const all: ({ name?: unknown; status?: unknown } | null)[] = Array.isArray(listed) ? listed : [];
   return servers.flatMap(({ name }) => {
     const found = all.find((server) => server?.name === name);
     if (found?.status === "connected") return [];
-    const status = typeof found?.status === "string" ? inOneLine(found.status) : "no status";
+    const status = typeof found?.status === "string" ? inOneLine(clean(found.status)) : "no status";
     return [`${name} (${found ? status : "not in Claude Code's list"})`];
   });
 }
@@ -279,10 +285,97 @@ export function limitIn(events: (Event | null)[]): Limit | undefined {
   return { kind: "usage", ...(at !== undefined && { resets: new Date(at) }), ...(name !== undefined && { name }) };
 }
 
-/** The event in a line, or null when it holds none, as in one that was cut off. */
-export function eventIn(line: string): Event | null {
+/** What hive takes out of what Claude Code prints, since it shows, saves and logs much of that: each text, with what goes in its place. */
+type TakenOut = Map<string, string>;
+
+/** How many characters a secret's value has at least for hive to take it out. A shorter one would cut up ordinary text. */
+const SHORTEST = 8;
+
+/** The values of the secrets that the approved entries of `servers` use, each with the secret's name to go in its place. A secret that is missing has none, nor has a server whose entry isn't approved. It throws a HiveError when an approval or the keychain can't be read, since a server could still get a value then that hive doesn't know. `stop` ends the wait for the keychain, and it throws then too. */
+async function valuesOf(servers: SessionServer[] = [], stop?: AbortSignal): Promise<TakenOut> {
+  const found: TakenOut = new Map();
+  for (const name of new Set(servers.flatMap(({ hash }) => allowed(hash)?.secrets ?? []))) {
+    stop?.throwIfAborted();
+    // One after the other, since macOS can ask the user about each.
+    for (const value of await everyValue(name, stop)) if (value.length >= SHORTEST && !found.has(value)) found.set(value, `<the secret ${name}>`);
+  }
+  return found;
+}
+
+/** Gives a text without what hive takes out. */
+type Clean = (text: string) => string;
+
+/** Gives a text with all that `takenOut` has taken out of it, also as JSON has that in a text, since a tool can give back JSON. Undefined when there is nothing to take out. It goes over the text once, and takes the longest that fits, so that a value inside another isn't taken out of that, nor one out of what went in the place of another. It makes no pattern of a value, since a long one can be too large for that, and the error would quote it. */
+function cleaner(takenOut: TakenOut): Clean | undefined {
+  if (takenOut.size === 0) return undefined;
+  const longestFirst = [...takenOut].sort(([one], [other]) => other.length - one.length);
+  const starts = new Set(["\\", ...longestFirst.map(([value]) => value[0])]);
+  return (text) => {
+    let [cleaned, from] = ["", 0];
+    for (let at = 0; at < text.length; at++) {
+      if (!starts.has(text[at])) continue; // Only for speed.
+      for (const [value, by] of longestFirst) {
+        const end = endOf(value, text, at);
+        if (end === null) continue;
+        cleaned += text.slice(from, at) + by;
+        from = end;
+        at = end - 1;
+        break;
+      }
+    }
+    return cleaned + text.slice(from);
+  };
+}
+
+/** A character as JSON writes it with a `\`. What writes JSON differs in which it writes so: that of Go does so with a `&`, and that of PHP with a `/`. */
+const ESCAPED = /\\(?:u[0-9A-Fa-f]{4}|["\\/bfnrt])/y;
+
+/** Where `value` ends in `text` when it starts there at `at`, as it is or as JSON can have it in a text, or null when it doesn't. */
+function endOf(value: string, text: string, at: number): number | null {
+  if (text.startsWith(value, at)) return at + value.length;
+  for (let next = 0; next < value.length; next++) {
+    ESCAPED.lastIndex = at;
+    const escaped = ESCAPED.exec(text)?.[0];
+    if ((escaped === undefined ? text[at] : JSON.parse(`"${escaped}"`)) !== value[next]) return null;
+    at += escaped?.length ?? 1;
+  }
+  return at;
+}
+
+/** The fields at the top of an event with Claude Code's own words that hive goes by. A secret's value can be such a word too, such as the name of its server, so they stay as they are. Of these, hive shows only the status of a server, without what it takes out, and the session's id. */
+const OWN_WORDS = ["type", "subtype", "error", "session_id", "parent_tool_use_id", "tool_use_id", "task_type", "usage_limit", "rate_limit_info", "mcp_servers"];
+
+/** What stays as it is in a value that hive takes secrets out of: all of it when it is `whole`, or each word that an `enum` has, which `properties` and `items` lead to as in a JSON Schema. */
+interface Kept {
+  whole?: true;
+  enum?: unknown[];
+  properties?: Record<string, Kept>;
+  items?: Kept;
+}
+
+/** What stays as it is in an event: OWN_WORDS, the `type` of each part of its message, and in the session's answer, whose shape is `answer`, each word that hive gave the agent to choose from, such as the names of the next steps. hive goes by all of these. */
+const keptIn = (answer: object): Kept => ({
+  properties: {
+    ...Object.fromEntries(OWN_WORDS.map((field) => [field, { whole: true as const }])),
+    message: { properties: { content: { items: { properties: { type: { whole: true } } } } } },
+    structured_output: answer,
+  },
+});
+
+/** `value` with each text in it as `clean` gives it, but for what is `kept`. */
+function cleanedIn(value: unknown, clean: Clean, kept: Kept = {}): unknown {
+  if (kept.whole === true || kept.enum?.includes(value)) return value;
+  if (typeof value === "string") return clean(value);
+  if (Array.isArray(value)) return value.map((one) => cleanedIn(one, clean, kept.items));
+  if (typeof value !== "object" || value === null) return value;
+  return Object.fromEntries(Object.entries(value).map(([field, one]) => [field, cleanedIn(one, clean, kept.properties?.[field])]));
+}
+
+/** The event in a line, or null when it holds none, as in one that was cut off. With `clean`, each text in it is as that gives it, but for what keptIn has for `answer`, the shape of the session's answer. That isn't given the line, since JSON writes some characters another way there, such as a `"`. */
+export function eventIn(line: string, clean?: Clean, answer: object = {}): Event | null {
   try {
-    return JSON.parse(line) as Event;
+    const event: unknown = JSON.parse(line);
+    return (clean === undefined ? event : cleanedIn(event, clean, keptIn(answer))) as Event;
   } catch {
     return null;
   }

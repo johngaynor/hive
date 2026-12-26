@@ -91,7 +91,7 @@ export async function runChat(spec: ChatSpec): Promise<string> {
   const { code, signal, stdout, stderr } = await ended;
   if (code === "ENOENT") throw new HiveError("claude isn't installed, or isn't on your PATH");
   if (typeof spec.resume === "string" && isGone(code, stderr)) throw new SessionGone(stderr.trim());
-  const events = stdout.split("\n").map(eventIn);
+  const events = stdout.split("\n").map((line) => eventIn(line));
   const result = events.findLast((event) => event?.type === "result") as Result | undefined;
   if (result === undefined && isTold && (signal !== null || BY_SIGNAL.includes(code))) throw new CutOff("a signal ended claude before its reply was there");
   const said = result?.result?.trim() ?? "";

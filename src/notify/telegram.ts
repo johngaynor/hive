@@ -3,7 +3,7 @@
 // and what Telegram says has the token taken out.
 
 import { HiveError } from "../error.ts";
-import { MustWait, Refused, TokenRefused, cutTo } from "./notifier.ts";
+import { MustWait, Refused, TokenRefused, cutTo, sentence } from "./notifier.ts";
 import type { Button, Notifier, Update } from "./notifier.ts";
 
 const API = "https://api.telegram.org";
@@ -121,6 +121,14 @@ export const telegram: Notifier = {
       await ask(token, "sendRichMessageDraft", { chat_id: chatId(chat), message_thread_id: thread, draft_id: draft, rich_message: { markdown }, can_stop: true, keep_on_stop: true });
     },
   },
+
+  async showCommands(token, chat, commands) {
+    await ask(token, "setMyCommands", { commands, scope: only(chat) });
+  },
+
+  async hideCommands(token, chat) {
+    await ask(token, "deleteMyCommands", { scope: only(chat) });
+  },
 };
 
 /** What Telegram tells of an update, as far as hive reads it. */
@@ -153,8 +161,8 @@ interface User {
 const idOf = (id: number | string | undefined): string | null => (id === undefined ? null : String(id));
 const chatId = (chat: string): number | string => (/^-?\d+$/.test(chat) ? Number(chat) : chat);
 
-/** `text` with a full stop at its end, for another sentence to come after it. */
-const sentence = (text: string): string => text.replace(/\.?$/, ".");
+/** The chat `chat` alone, as what the bot's menu is for. */
+const only = (chat: string) => ({ type: "chat", chat_id: chatId(chat) });
 
 /** How the human has the settings `threads` as they are to be, without hive. Either may be so already, as once they have changed it there and Telegram still refuses hive's change, or when getMe is wrong. */
 const byHand = (threads: typeof THREADS): string => `Change what isn't so yet for the bot in @BotFather: ${threads.map(({ by }) => by).join(", and ")}.`;

@@ -88,23 +88,20 @@
 // says Stop once the watch and the dispatcher run.
 //
 // Rented machines' shows every figure of the rent levels in a table, which rent-table.js
-// draws. rent-figures.ts reads them with the code of `hive rent set`, each time the view
-// comes to show and again after a click below on a time that isn't marked, whether that
-// was saved or not. When they can't be read, it says why in red in place of the table.
-//
-// Below that, it sets how long a rented machine has no run before the dispatcher
-// gives it back, one choice for this computer too, for the levels low, moderate and
-// aggressive together. rent-idle.ts reads and sets it with the code of `hive rent
-// idle`. A time that is none of the four choices is one more while it holds. When
-// the three levels don't all have the same time, none is marked, and a click gives
-// them one. When it can't be read or set, none is marked, and the section says why
-// in red.
+// draws, each that can be set in a box. rent-figures.ts reads them with the code of
+// `hive rent set`, each time the view comes to show. Enter in a box has it save what is
+// typed there, for that figure of that level alone, and the table then shows the figures
+// as it says that they hold. What is typed in another box stays. Enter in a box that has
+// the figure that the table shows saves nothing. The boxes are dimmed while one is
+// saved, and Enter then does nothing. One that hive refuses stays in its box, and why is
+// said in red under the table, until that box has another text or another is saved.
+// When the figures can't be read, it says why in red in place of the table.
 import { div } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, spaces, writeTextFile } from "herdr";
 import { SIZES, WIDGETS, barOn, barSize, setBar, setBarSize, setWidget, widgetsOff } from "./bar.js";
 import { READ_MS, setTeam, teamFor } from "./issues.js";
-import { UNREAD_FIGURES, rentTable } from "./rent-table.js";
+import { UNREAD_FIGURES, asShown, figureBoxes, figureKey, rentTable } from "./rent-table.js";
 import { presses, seen } from "./seen.js";
 import { keyOf } from "./teams.js";
 import { frame, looseFrame } from "./tile.js";
@@ -169,8 +166,6 @@ const CREDITS = {
 const BILLING = "hive-billing";
 /** The ways to bill, as ~/.hive/billing has them, and what the view calls each. */
 const MODES = { subscription: "Subscription", api: "API" };
-/** The choices of how long a rented machine has no run before it is given back, in minutes. */
-const IDLE_MINUTES = [1, 3, 5, 10];
 
 /** How hive's agents were billed when the view last read or set it, as api or subscription, or null when that isn't known. ~/.hive/billing is what counts, and can have changed since. */
 function billing() {
@@ -236,8 +231,6 @@ const UNREAD_ACCOUNT = { on: null, busy: true, say: { text: "Reading which accou
 const UNREAD_API_KEY = { on: null, busy: true, say: { text: "Reading which API key hive's agents are billed to…", bad: false } };
 /** The same of the switches of the notifier's events. `on` has the names of those that are on. */
 const UNREAD_SWITCHES = { on: [], busy: true, say: { text: "Reading which events are sent…", bad: false } };
-/** The same of the idle time of the rented machines. `minutes` is the one that holds at the three levels, or null while that isn't known or when theirs differ. */
-const UNREAD_IDLE = { minutes: null, busy: true, say: { text: "Reading how long that is…", bad: false } };
 
 /** Accounts as usage.js shares them, for STATES. The folder of each is called as it is. */
 const limit = (used, resets) => ({ used, resets, resetsAt: Infinity });
@@ -254,21 +247,20 @@ const SEVERAL = [
 /** The hive that keys.ts names, and what `hive notifier pair` says and what it says with no token, for STATES. */
 const HIVE = ["node", "/Users/you/hive/src/cli.ts"];
 const PAIRING = "Send this code to the bot in Telegram, from the chat that is to be paired:\n  K7QX3M9P\nThe first chat that sends it is paired, and it works only once. A new node /Users/you/hive/src/cli.ts notifier pair replaces it.";
-/** The events that are on with no ~/.hive/notify, what notify.ts says of a broken one and of one it can't save, what rent-idle.ts says of a file that it can't understand, and when the notifier started, for STATES. */
+/** The events that are on with no ~/.hive/notify, what notify.ts says of a broken one and of one it can't save, and when the notifier started, for STATES. */
 const DEFAULT_ON = ["needs-human", "failed", "waiting-on-you", "limit-wait", "cant-rent"];
 const BROKEN = "/Users/you/.hive/notify has a line that names no event: \"sarted\", so the notifier sends the defaults: needs-human, failed, waiting-on-you, limit-wait, cant-rent. Put there the events to send, one on each line, from: started, needs-human, failed, pr-opened, waiting-on-you, limit-wait, cant-rent, merged, routine-ended.";
 const NOT_SWITCHED = "Which events the notifier sends can't be saved in /Users/you/.hive/notify: EACCES: permission denied, open '/Users/you/.hive/notify.new'";
-const NO_IDLE = "/Users/you/.hive/dispatcher/rent-idle has no idle time that hive knows. Set one with hive rent idle <time>, as in hive rent idle 1m.";
 const NOTIFIER_SINCE = Date.now() - 3 * 3_600_000;
 const NO_TOKEN = "HIVE_TELEGRAM_TOKEN isn't set, and hive found no token in the macOS keychain either, in an item called hive-telegram. Make a bot with @BotFather in Telegram, then save its token in the keychain with this, which asks for it:\n  security add-generic-password -U -s hive-telegram -a \"$USER\" -w";
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it. Each has one of the Linear team, one of the billing, some have one of the agents' account, which is else the one that claude is signed in to, as Settings has it, one of the keys and one of the usage, which have nothing to do with each other, and some have one of a key that is being saved or wasn't kept. `bar` is as bar.js has it, off when there is none. `saves` has whether a key is being saved, and what is said of the save of each, `keys` is what keys.ts said, or null before that, `removals` is as in Settings, `usage` is as usage.js has it, or null while it is being read, `picked` is the name of the account picked, null when none is, and `spend` is as in Settings, and `credits` has whether the credit or its day is being set, and what is said of each. `notifier`, `switches` and `idle` are as in Settings, `running` is what the panel last read of the notifier, as seen.js has it, or undefined before that, `presses` is as seen.js has them, and `now` is the time that the notifier's line is said at. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it. Each has one of the Linear team, one of the billing, some have one of the agents' account, which is else the one that claude is signed in to, as Settings has it, one of the keys and one of the usage, which have nothing to do with each other, and some have one of a key that is being saved or wasn't kept. `bar` is as bar.js has it, off when there is none. `saves` has whether a key is being saved, and what is said of the save of each, `keys` is what keys.ts said, or null before that, `removals` is as in Settings, `usage` is as usage.js has it, or null while it is being read, `picked` is the name of the account picked, null when none is, and `spend` is as in Settings, and `credits` has whether the credit or its day is being set, and what is said of each. `notifier` and `switches` are as in Settings, `running` is what the panel last read of the notifier, as seen.js has it, or undefined before that, `presses` is as seen.js has them, and `now` is the time that the notifier's line is said at. */
 const STATES = [
   { space: null, say: null, billing: UNREAD, account: UNREAD_ACCOUNT, apiKey: UNREAD_API_KEY, keys: null, usage: null },
-  { space: "api", say: null, bar: { on: true, off: [], size: "regular" }, saves: { busy: true, linear: { text: KEYS.linear.saving, bad: false } }, billing: { mode: "subscription", busy: false, say: null }, keys: { linear: { set: true }, admin: { set: false }, environment: false, apiKeys: ["default", "work"], telegram: { set: true }, paired: null, hive: HIVE }, apiKey: { on: { name: "default", missing: false }, busy: false, say: null }, account: { on: { folder: SEVERAL[1].name, signIn: null }, busy: true, say: { text: "Setting it to out…", bad: false } }, usage: SEVERAL, picked: SEVERAL[1].name, notifier: { busy: false, say: { text: PAIRING, bad: false } }, switches: { on: [...DEFAULT_ON, "started"], busy: false, say: null }, idle: { minutes: 5, busy: false, say: null }, running: { running: { pid: 7, since: NOTIFIER_SINCE } }, now: NOTIFIER_SINCE + 3 * 3_600_000 },
-  { space: "api", say: { text: "Asking Linear for the team LAB…", bad: false }, busy: true, bar: { on: true, off: ["services"], size: "thin" }, saves: { busy: true, anthropic: { text: KEYS.anthropic.saving, bad: false }, telegram: { text: "Telegram refused the bot's token: Unauthorized. Make a new one with @BotFather, and save it in place of the old one.", bad: true } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: false }, admin: { set: true }, environment: true, apiKeys: [], telegram: { set: false }, paired: null, hive: HIVE }, apiKey: { on: { name: "work", missing: true }, busy: false, say: null }, account: { on: { folder: "second", signIn: "CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login" }, busy: false, say: null }, usage: ONE, spend: { reading: true }, notifier: { busy: false, say: { text: NO_TOKEN, bad: true } }, switches: { on: DEFAULT_ON, busy: false, say: { text: BROKEN, bad: true } }, idle: { minutes: 7, busy: false, say: null }, running: { running: null } },
-  { space: "api", say: { text: "This space's team is Lab (LAB).", bad: false }, saves: { busy: false, linear: { text: "Linear refused the key in the box. Create a new one in Linear's settings, under Security & access, and put it in the box.", bad: true }, anthropic: { text: "The key isn't kept, since the macOS keychain didn't take it. Check that the keychain is unlocked, and save the key again.", bad: true }, telegram: { text: KEYS.telegram.saving, bad: false } }, billing: { mode: "subscription", busy: true, say: { text: "Setting it to API…", bad: false } }, keys: { linear: { set: true }, admin: { set: true }, environment: true, apiKeys: ["default", "a-key-with-a-name-that-is-far-too-long-to-fit-beside-the-others-here", "work"], telegram: { set: true }, paired: "123456789", hive: HIVE }, apiKey: { on: { name: "default", missing: false }, busy: true, say: { text: "Setting it to work…", bad: false } }, removals: { "hive-linear": removing("Linear key"), "hive-anthropic": removing("API key default"), "hive-anthropic/work": refused("API key work", "security: SecKeychainItemDelete: User interaction is not allowed."), "hive-anthropic-admin": removing("Admin key"), "hive-telegram": removing("Telegram bot's token") }, spend: { spend: { cents: 123456.5, refreshedAt: "2026-12-18T04:02:11Z" } }, notifier: { busy: true, say: { text: NOTIFIER_SAYS.test, bad: false } }, switches: { on: DEFAULT_ON, busy: true, say: { text: "Switching Merged on…", bad: false } }, idle: { minutes: 1, busy: true, say: { text: "Setting it to 10 min…", bad: false } }, running: { problem: "EISDIR: illegal operation on a directory, read" } },
-  { space: "api", say: null, billing: { mode: "subscription", busy: false, say: null }, keys: { linear: { set: true }, admin: { set: false }, environment: false, telegram: { set: false }, paired: null, hive: HIVE }, switches: { on: [], busy: false, say: { text: NOT_SWITCHED, bad: true } }, idle: { minutes: null, busy: false, say: { text: NO_IDLE, bad: true } }, running: { running: null }, presses: { starts: { notifier: NOTIFIER_SINCE }, stops: {} }, now: NOTIFIER_SINCE + 1000 },
+  { space: "api", say: null, bar: { on: true, off: [], size: "regular" }, saves: { busy: true, linear: { text: KEYS.linear.saving, bad: false } }, billing: { mode: "subscription", busy: false, say: null }, keys: { linear: { set: true }, admin: { set: false }, environment: false, apiKeys: ["default", "work"], telegram: { set: true }, paired: null, hive: HIVE }, apiKey: { on: { name: "default", missing: false }, busy: false, say: null }, account: { on: { folder: SEVERAL[1].name, signIn: null }, busy: true, say: { text: "Setting it to out…", bad: false } }, usage: SEVERAL, picked: SEVERAL[1].name, notifier: { busy: false, say: { text: PAIRING, bad: false } }, switches: { on: [...DEFAULT_ON, "started"], busy: false, say: null }, running: { running: { pid: 7, since: NOTIFIER_SINCE } }, now: NOTIFIER_SINCE + 3 * 3_600_000 },
+  { space: "api", say: { text: "Asking Linear for the team LAB…", bad: false }, busy: true, bar: { on: true, off: ["services"], size: "thin" }, saves: { busy: true, anthropic: { text: KEYS.anthropic.saving, bad: false }, telegram: { text: "Telegram refused the bot's token: Unauthorized. Make a new one with @BotFather, and save it in place of the old one.", bad: true } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: false }, admin: { set: true }, environment: true, apiKeys: [], telegram: { set: false }, paired: null, hive: HIVE }, apiKey: { on: { name: "work", missing: true }, busy: false, say: null }, account: { on: { folder: "second", signIn: "CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login" }, busy: false, say: null }, usage: ONE, spend: { reading: true }, notifier: { busy: false, say: { text: NO_TOKEN, bad: true } }, switches: { on: DEFAULT_ON, busy: false, say: { text: BROKEN, bad: true } }, running: { running: null } },
+  { space: "api", say: { text: "This space's team is Lab (LAB).", bad: false }, saves: { busy: false, linear: { text: "Linear refused the key in the box. Create a new one in Linear's settings, under Security & access, and put it in the box.", bad: true }, anthropic: { text: "The key isn't kept, since the macOS keychain didn't take it. Check that the keychain is unlocked, and save the key again.", bad: true }, telegram: { text: KEYS.telegram.saving, bad: false } }, billing: { mode: "subscription", busy: true, say: { text: "Setting it to API…", bad: false } }, keys: { linear: { set: true }, admin: { set: true }, environment: true, apiKeys: ["default", "a-key-with-a-name-that-is-far-too-long-to-fit-beside-the-others-here", "work"], telegram: { set: true }, paired: "123456789", hive: HIVE }, apiKey: { on: { name: "default", missing: false }, busy: true, say: { text: "Setting it to work…", bad: false } }, removals: { "hive-linear": removing("Linear key"), "hive-anthropic": removing("API key default"), "hive-anthropic/work": refused("API key work", "security: SecKeychainItemDelete: User interaction is not allowed."), "hive-anthropic-admin": removing("Admin key"), "hive-telegram": removing("Telegram bot's token") }, spend: { spend: { cents: 123456.5, refreshedAt: "2026-12-18T04:02:11Z" } }, notifier: { busy: true, say: { text: NOTIFIER_SAYS.test, bad: false } }, switches: { on: DEFAULT_ON, busy: true, say: { text: "Switching Merged on…", bad: false } }, running: { problem: "EISDIR: illegal operation on a directory, read" } },
+  { space: "api", say: null, billing: { mode: "subscription", busy: false, say: null }, keys: { linear: { set: true }, admin: { set: false }, environment: false, telegram: { set: false }, paired: null, hive: HIVE }, switches: { on: [], busy: false, say: { text: NOT_SWITCHED, bad: true } }, running: { running: null }, presses: { starts: { notifier: NOTIFIER_SINCE }, stops: {} }, now: NOTIFIER_SINCE + 1000 },
   { space: "api", say: null, saves: { busy: true, admin: { text: KEYS.admin.saving, bad: false } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, admin: { set: true }, environment: false }, account: { on: null, busy: false, say: { text: "/Users/you/.hive/account has something other than the name of a folder in it, so hive can't tell which account its agents run on.", bad: true } }, usage: ONE, spend: { spend: { cents: 0, refreshedAt: null } } },
   { space: "api", say: null, saves: { busy: false, admin: { text: "What is in the box isn't a key: it has spaces or other characters that no key has. Create a new one in the Claude Console, under Admin keys, and put it in the box.", bad: true } }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, admin: { set: true }, environment: false }, spend: { problem: "Anthropic refused the Admin key. Create one in the Claude Console, under Admin keys, and save it here." } },
   { space: "api", say: null, credits: { busy: true }, billing: { mode: "api", busy: false, say: null }, keys: { linear: { set: true }, admin: { set: true }, environment: false }, usage: ONE, spend: { spend: { cents: 1234, refreshedAt: "2026-12-18T04:02:11Z", used: 1234 }, credit: { dollars: 200, day: 15 } } },
@@ -291,12 +283,12 @@ export class Settings {
   apiKey = UNREAD_API_KEY;
   /** Which events the notifier sends, as notify.ts last said, whether notify.ts runs, and what is said of it. */
   switches = UNREAD_SWITCHES;
-  /** How many minutes a rented machine has no run before it is given back, as rent-idle.ts last said, or null when that isn't known or isn't the same at the three levels, whether rent-idle.ts runs, and what is said of it. */
-  idle = UNREAD_IDLE;
   /** The figures of the rent levels, as rent-figures.ts last said, in the form that rent-table.js draws. */
   figures = UNREAD_FIGURES;
-  /** How many reads of those have started. What an earlier one says is left out once a later one has, since it may be from before an idle time was saved. */
-  figuresReads = 0;
+  /** The key of the figure that is being saved, such as `low wait`, or null. Only one is at a time, since each save writes the file of the figures whole. */
+  savingFigure = null;
+  /** What rent-figures.ts said went wrong with the last figure that it was to save, such as why hive refused it, with the key of its box and the text that it was said of, or null once Enter saves another. Once that box has another text, it is no longer said. */
+  figureRefusal = null;
   /** The names of the API keys that were saved or removed since api-key.ts last answered. The name of the picked one is the same then, but the spend is another key's. */
   changedKeys = new Set();
   /** What keys.ts said, or null before that. */
@@ -328,7 +320,7 @@ export class Settings {
   /** Whether the view showed when last looked, and how often V3 had been asked for a view by then. */
   open = false;
   asks = 0;
-  /** Which of billing, account, apiKey, switches, idle and keys are being read or set. */
+  /** Which of billing, account, apiKey, switches, figures and keys are being read or set. */
   running = new Set();
   /** The key in `keyBoxes` that is being saved, and the box of `creditBoxes` whose value is being set, or null. */
   savingKey = null;
@@ -347,7 +339,15 @@ export class Settings {
     /** The box for the name of the API key in `keyBoxes.anthropic`. */
     this.keyName = InputState.new({ placeholder: "Name, such as work" });
     this.creditBoxes = Object.fromEntries(Object.entries(CREDITS).map(([name, { placeholder }]) => [name, InputState.new({ placeholder })]));
+    /** The box of each figure of the rent levels, by its key of rent-table.js, such as `low wait`. */
+    this.figureBoxes = figureBoxes();
+    /** What the view last put in each of those, which it puts the figure that holds in place of, but not what was typed. */
+    this.figureFilled = Object.fromEntries(Object.keys(this.figureBoxes).map((key) => [key, ""]));
     if (checking()) return;
+    for (const [key, box] of Object.entries(this.figureBoxes)) {
+      box.on("submit", (_event, cx) => this.saveFigure(key, cx));
+      box.on("change", (_event, cx) => cx.notify()); // What is said of it under the table goes once its text is another.
+    }
     for (const [name, box] of Object.entries(this.creditBoxes)) {
       box.on("submit", (_event, cx) => this.setCredit(name, cx));
       box.on("change", (_event, cx) => cx.notify());
@@ -435,12 +435,12 @@ export class Settings {
       this.switches = UNREAD_SWITCHES;
       this.askSwitches(cx);
     }
-    if (!running.has("idle")) {
-      this.idle = UNREAD_IDLE;
-      this.askIdle(cx);
+    for (const [key, box] of Object.entries(this.figureBoxes)) if (key !== this.savingFigure) box.set_value(this.figureFilled[key]);
+    this.figureRefusal = null;
+    if (!running.has("figures")) {
+      this.figures = UNREAD_FIGURES;
+      this.askFigures(cx);
     }
-    this.figures = UNREAD_FIGURES;
-    this.askFigures(cx);
   }
 
   draw(t, _narrow, _width, height = Infinity, cx) {
@@ -448,9 +448,11 @@ export class Settings {
     const of = (say, text) => (say?.of === text ? say : null);
     const saves = { busy: this.keyBusy, ...Object.fromEntries(Object.keys(this.keyBoxes).map((key) => [key, of(this.keySays[key], this.typed(key))])) };
     const credits = { busy: this.creditBusy, ...Object.fromEntries(Object.entries(this.creditBoxes).map(([name, box]) => [name, of(this.creditSays[name], box.value())])) };
-    const state = { space: this.space?.name ?? null, say: of(this.say, this.box.value()), busy: this.busy, saves, billing: this.billing, account: this.account, apiKey: this.apiKey, keys: this.keys, removals: this.removals, bar: { on: barOn(), off: widgetsOff(), size: barSize() }, usage: usage(), picked: picked(), spend: this.spend, credits, notifier: this.notifier, switches: this.switches, idle: this.idle, figures: this.figures, running: seen().notifier, presses: presses(), now: Date.now() };
-    const does = { save: (cx) => this.save(cx), saveKey: (key, cx) => this.saveKey(key, cx), bill: (mode, cx) => this.bill(mode, cx), workOn: (choice, cx) => this.workOn(choice, cx), payWith: (name, cx) => this.payWith(name, cx), remove: (key, cx) => this.remove(key, cx), removeApiKey: (name, cx) => this.removeApiKey(name, cx), switchBar: (cx) => this.switchBar(cx), sizeBar: (size, cx) => this.sizeBar(size, cx), switchWidget: (name, cx) => this.switchWidget(name, cx), pickAccount: (name, cx) => this.pickAccount(name, cx), setCredit: (name, cx) => this.setCredit(name, cx), notify: (command, cx) => this.runNotifier(command, cx), toggle: (event, cx) => this.toggle(event, cx), giveBackAfter: (minutes, cx) => this.giveBackAfter(minutes, cx) };
-    return page(t, height, this.box, this.keyBoxes, this.keyName, this.creditBoxes, state, does);
+    const refusal = this.figureRefusal === null ? null : of(this.figureRefusal, this.figureBoxes[this.figureRefusal.key].value());
+    const figures = { ...this.figures, busy: this.savingFigure !== null, refusal: refusal?.text ?? null };
+    const state = { space: this.space?.name ?? null, say: of(this.say, this.box.value()), busy: this.busy, saves, billing: this.billing, account: this.account, apiKey: this.apiKey, keys: this.keys, removals: this.removals, bar: { on: barOn(), off: widgetsOff(), size: barSize() }, usage: usage(), picked: picked(), spend: this.spend, credits, notifier: this.notifier, switches: this.switches, figures, running: seen().notifier, presses: presses(), now: Date.now() };
+    const does = { save: (cx) => this.save(cx), saveKey: (key, cx) => this.saveKey(key, cx), bill: (mode, cx) => this.bill(mode, cx), workOn: (choice, cx) => this.workOn(choice, cx), payWith: (name, cx) => this.payWith(name, cx), remove: (key, cx) => this.remove(key, cx), removeApiKey: (name, cx) => this.removeApiKey(name, cx), switchBar: (cx) => this.switchBar(cx), sizeBar: (size, cx) => this.sizeBar(size, cx), switchWidget: (name, cx) => this.switchWidget(name, cx), pickAccount: (name, cx) => this.pickAccount(name, cx), setCredit: (name, cx) => this.setCredit(name, cx), notify: (command, cx) => this.runNotifier(command, cx), toggle: (event, cx) => this.toggle(event, cx) };
+    return page(t, height, this.box, this.keyBoxes, this.keyName, this.creditBoxes, this.figureBoxes, state, does);
   }
 
   /** What is typed for `key`, which is in two boxes for an API key. */
@@ -460,8 +462,8 @@ export class Settings {
   }
 
   samples(t) {
-    const does = { save() {}, saveKey() {}, bill() {}, workOn() {}, payWith() {}, remove() {}, removeApiKey() {}, switchBar() {}, sizeBar() {}, switchWidget() {}, pickAccount() {}, setCredit() {}, notify() {}, toggle() {}, giveBackAfter() {} };
-    return STATES.map((state, i) => div().id(`settings-sample-${i}`).w(1080).h(900).flex_none().child(page(t, 900, this.box, this.keyBoxes, this.keyName, this.creditBoxes, state, does)));
+    const does = { save() {}, saveKey() {}, bill() {}, workOn() {}, payWith() {}, remove() {}, removeApiKey() {}, switchBar() {}, sizeBar() {}, switchWidget() {}, pickAccount() {}, setCredit() {}, notify() {}, toggle() {} };
+    return STATES.map((state, i) => div().id(`settings-sample-${i}`).w(1080).h(900).flex_none().child(page(t, 900, this.box, this.keyBoxes, this.keyName, this.creditBoxes, this.figureBoxes, state, does)));
   }
 
   /** Has spend.ts keep what is in the box of `name` in CREDITS, and shows the spend that it then reads. When spend.ts refuses it, it says why under the box, and the line stays as it was. */
@@ -564,43 +566,45 @@ export class Settings {
     });
   }
 
-  /** Has a rented machine be given back after that many minutes with no run. The old time stays marked until the new one is saved. */
-  giveBackAfter(minutes, cx) {
-    if (this.idle.busy || minutes === this.idle.minutes) return; // A click can come before the choices are drawn as dimmed.
-    this.idle = { minutes: this.idle.minutes, busy: true, say: { text: `Setting it to ${minutes} min…`, bad: false } };
+  /** Has rent-figures.ts save what is in the box of the figure `key`, such as `low wait`, unless that is the figure that the table shows, which would mark a default as set by the user. */
+  saveFigure(key, cx) {
+    if (this.running.has("figures")) return; // Enter does nothing while another is saved.
+    const shown = this.figures.list?.find(({ level, figure }) => figureKey(level, figure) === key);
+    if (shown === undefined || asShown(shown.figure, this.figureBoxes[key].value()) === shown.value) return;
+    this.savingFigure = key;
+    this.figureRefusal = null;
     cx.notify();
-    this.askIdle(cx, minutes);
+    this.askFigures(cx, key);
   }
 
-  /** Has rent-idle.ts set the idle time of the three levels to `minutes`, when there are any, and marks what it then says holds, which is nothing when theirs differ. When it fails, nothing is marked, with why in red. The table of the levels is read again after a set, also after one that failed, since the time can be saved by then. */
-  askIdle(cx, minutes) {
-    this.running.add("idle");
+  /** Has rent-figures.ts save what is in the box of the figure `key`, when there is one, and shows the figures that it then says hold. One that it refuses stays in its box, with why under the table. What shows stays until it has answered. When it can't read the figures, there are none, with why in red. */
+  askFigures(cx, key = null) {
+    const sent = key === null ? null : this.figureBoxes[key].value();
+    this.running.add("figures");
     cx.spawn(async (cx) => {
       try {
-        this.idle = { minutes: await runIdle(minutes), busy: false, say: null };
+        const { figures, problem } = await runFigures(key === null ? [] : [...key.split(" "), sent.trim()]);
+        if (problem !== null) this.figureRefusal = { key, of: sent, text: problem };
+        if (key !== null) this.figureFilled[key] = problem === null && this.figureBoxes[key].value() === sent ? sent : null; // With null, which no box has, its text stays, also when the figure from before was typed again meanwhile.
+        this.tookFigures(figures);
       } catch (error) {
-        this.idle = { minutes: null, busy: false, say: { text: error.message, bad: true } };
+        this.figures = { list: null, say: { text: error.message, bad: true } };
       }
-      this.running.delete("idle");
-      if (minutes !== undefined) this.askFigures(cx);
+      this.savingFigure = null;
+      this.running.delete("figures");
       cx.notify();
     });
   }
 
-  /** Has rent-figures.ts read the figures of the rent levels. What shows of them stays until it has answered. When it fails, there are none, with why in red. */
-  askFigures(cx) {
-    const read = ++this.figuresReads;
-    cx.spawn(async (cx) => {
-      let figures;
-      try {
-        figures = { list: await runFigures(), say: null };
-      } catch (error) {
-        figures = { list: null, say: { text: error.message, bad: true } };
-      }
-      if (read !== this.figuresReads) return;
-      this.figures = figures;
-      cx.notify();
-    });
+  /** Shows the figures in `list`, which rent-figures.ts said hold, each in its box, but not over what was typed there. */
+  tookFigures(list) {
+    for (const { level, figure, value } of list) {
+      const key = figureKey(level, figure);
+      const box = this.figureBoxes[key];
+      if (box.value() === this.figureFilled[key]) box.set_value(value);
+      this.figureFilled[key] = value;
+    }
+    this.figures = { list, say: null };
   }
 
   /** Has billing.ts set `mode`, when there is one, and marks what it then says is on. Once it is set to another mode, the spend is read again, since it is a key's in API mode and the organization's else, and the one from before would pass for the other. */
@@ -962,16 +966,9 @@ async function runBilling(mode) {
   return stdout.trim();
 }
 
-/** The idle time that rent-idle.ts says holds, in minutes, or null when the levels don't all have the same, once it has set it to `minutes`, when there are any. It throws an Error that says why when it couldn't. */
-async function runIdle(minutes) {
-  const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/rent-idle.ts`, ...(minutes === undefined ? [] : [`${minutes}m`])]);
-  if (code !== 0) throw new Error(stderr.trim() || `node ended with ${code}`);
-  return JSON.parse(stdout);
-}
-
-/** The figures of the rent levels that rent-figures.ts says hold, each as listFigures in src/runner/figures.ts has it, but with no `m` after a time. It throws an Error that says why when it couldn't. */
-async function runFigures() {
-  const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/rent-figures.ts`]);
+/** What rent-figures.ts says of the figures of the rent levels, as `{ figures, problem }`, once it has saved one as `change` says, such as `["low", "wait", "3"]`, when that isn't empty. `figures` are those that hold, each as listFigures in src/runner/figures.ts has it, but with no `m` after a time, and `problem` is why the one in `change` wasn't saved, or that it was but the older rent-idle can't be removed, or null. It throws an Error that says why when the figures can't be read. */
+async function runFigures(change) {
+  const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/rent-figures.ts`, ...change]);
   if (code !== 0) throw new Error(stderr.trim() || `node ended with ${code}`);
   return JSON.parse(stdout);
 }
@@ -1141,7 +1138,7 @@ function money(cents, short = false) {
 }
 
 /** The three columns of tiles. Each has GAP at its right, so that they are as wide as the layout's first column, Space, which has it too. `height` is how high they are, Infinity before that is known. Linear and Rented machines are as high as they need, but each at most half of that. */
-function page(t, height, box, keyBoxes, keyName, creditBoxes, { space, say, busy, saves = { busy: false }, billing, account = { on: { folder: null, signIn: null }, busy: false, say: null }, apiKey = { on: { name: "default", missing: false }, busy: false, say: null }, keys, removals = {}, bar ={ on: false, off: [], size: "thin" }, usage = null, picked = null, spend = null, credits = { busy: false }, notifier = { busy: false, say: null }, switches = UNREAD_SWITCHES, idle = UNREAD_IDLE, figures = UNREAD_FIGURES, running, presses = { starts: {}, stops: {} }, now = 0 }, { save, saveKey, bill, workOn, payWith, remove, removeApiKey, switchBar, sizeBar, switchWidget, pickAccount, setCredit, notify, toggle, giveBackAfter }) {
+function page(t, height, box, keyBoxes, keyName, creditBoxes, figureBoxes, { space, say, busy, saves = { busy: false }, billing, account = { on: { folder: null, signIn: null }, busy: false, say: null }, apiKey = { on: { name: "default", missing: false }, busy: false, say: null }, keys, removals = {}, bar ={ on: false, off: [], size: "thin" }, usage = null, picked = null, spend = null, credits = { busy: false }, notifier = { busy: false, say: null }, switches = UNREAD_SWITCHES, figures = UNREAD_FIGURES, running, presses = { starts: {}, stops: {} }, now = 0 }, { save, saveKey, bill, workOn, payWith, remove, removeApiKey, switchBar, sizeBar, switchWidget, pickAccount, setCredit, notify, toggle }) {
   const spent = keys?.admin?.set === true ? spendLine(spend) : null;
   // With one account, there is nothing to pick.
   const on = usage !== null && usage.length > 1 ? shown(usage, picked) : undefined;
@@ -1214,11 +1211,7 @@ function page(t, height, box, keyBoxes, keyName, creditBoxes, { space, say, busy
       .children(telegramLines(t, keys, removals, notifier, remove, notify))
       .children(notifierStatus(t, notifierLine(running, presses, now)));
   const rented = atMostHalf("rented")
-      .child(rentTable(t, figures))
-      .child(div().text_color(t.foreground).child("Idle for"))
-      .child(h_flex().flex_none().flex_wrap().gap(8).items_center().children(idleChoices(idle.minutes).map((minutes) => choice(t, `settings-idle-${minutes}`, `${minutes} min`, minutes === idle.minutes, idle.busy, (cx) => giveBackAfter(minutes, cx)))))
-      .child(div().text_color(t.muted).child("A rented machine is given back after this long with no run, at the levels low, moderate and aggressive. A spare stays while a run waits or a rented machine has one, and for this long after."))
-      .when(idle.say !== null, (el) => el.child(said(t, idle.say)));
+      .child(rentTable(t, figures, figureBoxes));
   const column = () => v_flex().flex_1().min_w(0).h_full().pr(GAP).gap(GAP);
   return h_flex().id("settings-columns").size_full().items_start().bg(t.chrome)
     .child(column()
@@ -1229,9 +1222,6 @@ function page(t, height, box, keyBoxes, keyName, creditBoxes, { space, say, busy
       .child(section(t, looseFrame(t, "settings-notifications-tile").flex_1().min_h(0).w_full(), "Notifications", notifications))
       .child(section(t, looseFrame(t, "settings-rented-tile").flex_none().w_full(), "Rented machines", rented)));
 }
-
-/** The idle times to choose from, in minutes: the four, and the one that holds when it is none of them. `holds` is null when there is no one time to mark. */
-const idleChoices = (holds) => (holds === null || IDLE_MINUTES.includes(holds) ? IDLE_MINUTES : [...IDLE_MINUTES, holds].sort((a, b) => a - b));
 
 /** A section in its tile `box`: its name as the title, and under it `body`, which scrolls when what it holds is higher than it. */
 const section = (t, box, title, body) => box.gap(APART)

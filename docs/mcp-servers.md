@@ -108,7 +108,7 @@ Each of these is a problem, which goes to stderr, with exit code 1. No value is 
 
 ## How a server reaches a session
 
-`runSession` in `src/agent/claude.ts`, which starts the session of every step, can be given MCP servers: for each its name, the hash of its approved entry, and its `url` when it has one. No step gives it any yet. A session that is given some differs from any other in two arguments, and in how it can end.
+`runSession` in `src/agent/claude.ts`, which starts the session of every step, can be given MCP servers: for each its name, the hash of its approved entry, and its `url` when it has one. No step gives it any yet. A session that is given some differs from any other in two arguments, in how it can end, and in [what hive takes out of it](#what-hive-takes-out-of-a-session), for which hive reads their approvals and secrets before it starts.
 
 **It gets the servers with `--mcp-config`,** as JSON, in which hive itself takes the place of each server's own entry:
 
@@ -134,11 +134,35 @@ Each of these is a problem, which goes to stderr, with exit code 1. No value is 
   - Run `hive mcp <factory>` first. It lists a server as `not approved` when you never approved it, when you took that back and when its entry has changed since. `hive mcp allow` approves the entry as it is now.
   - For one that is `approved` there, run `hive mcp serve <hash>`, in a terminal with no `HIVE_SECRET_<name>` set, since a session has none. It says what is wrong with the approval or a secret, or shows what the program prints. A program that starts well may print nothing and wait, until you end it with Ctrl-C. For a server with a `url`, run `hive mcp headers <hash>`, which prints the secrets when nothing is wrong.
   - The hash is the name, without the `.json`, of [the approval's file](#what-an-approval-is-of) that holds the entry as the factory has it now. A file with an older entry of the server, which you approved before it changed, tells only of a session that was given that one. When no file holds the entry as it is now, though it is `approved`, the text of its file was changed, and `hive mcp allow` writes it anew.
-- **hive goes only by the status.** It doesn't check before the session that each server is approved or that its secrets are there. One with a `command` can't start then, so it isn't connected. For one with a `url`, `hive mcp headers` fails, and whether Claude Code connects without the headers is up to Claude Code and the server. When it does, the server is there as `connected`, and the session goes on.
+- **hive goes only by the status.** It doesn't check before the session that each server is approved or that its secrets are there. One with a `command` can't start then, so it isn't connected. For one with a `url`, `hive mcp headers` fails, and whether Claude Code connects without the headers is up to Claude Code and the server. When it does, the server is there as `connected`, and the session goes on. With an approval or a secret that hive can't read, though, [the session doesn't start](#what-hive-takes-out-of-a-session).
 - **It can still cost a little.** The agent's first turn can have begun by the time that hive has read the event.
 - **hive looks only once.** A server that is lost later doesn't have hive stop the session.
 
 The tests show this with a stand-in for Claude Code. `node test/real-claude.ts` shows [with the real one](what-an-agent-can-do.md#what-an-agent-can-do) that a server with a `command` connects and that the agent can call its tool, and that a session with one that ends at once fails before its agent gives an answer.
+
+## What hive takes out of a session
+
+A server can hand its own secret back, in a tool's result or in an error, and the agent can repeat it. So hive takes the values that the secrets of a session's servers have as it starts out of what Claude Code prints, before it shows, saves or passes on any of it. `<the secret DOCS_TOKEN>` takes the place of the value of `DOCS_TOKEN`, as `<the key>` does of the Anthropic API key in a session that is billed to one. This is a backstop, since hive never gives the agent a value itself.
+
+- **So none of them is in what hive makes of the session,** but for what the two lists below name. That is the step's hand-off, the card's `hive-run.json` and `hive-output.txt`, [the log](the-log.md#the-log), [the events file](the-events-file.md#the-events-file), what [the notifier](telegram-notifications.md#telegram-notifications) sends, and what hive writes to the card's issue, such as a question.
+- **It goes by the approved entry of each server,** which has the names of its secrets. For a session with no server, hive reads no approval and no secret.
+- **hive reads each secret once, before the session starts,** and holds it only in memory. It asks both the variable `HIVE_SECRET_<name>` and the keychain, and takes out both values when they differ. The variable goes before the keychain, but not for a server in a session, which gets [only the one in the keychain](#how-a-server-gets-its-secrets). When two secrets have the same value, the name of the first goes in its place.
+- **A value of fewer than 8 characters stays in,** since taking it out would cut up ordinary text. `hive secret set` keeps such a value, and doesn't say so.
+- **A secret that is missing stops nothing here,** nor does a server that isn't approved as the session starts, since hive then knows of no value to take out.
+- **When hive can't read a secret, the session doesn't start,** such as while the keychain is locked, also when the variable is set: hive couldn't take out a value that it doesn't know. It says `the session can't start, since hive can't read the secret DOCS_TOKEN: <why>`. The same goes for an approval that can't be read or whose text was changed, with the problem that [the table above](#how-a-server-gets-its-secrets) has for it after `the session can't start, since`. On a computer with no macOS keychain, hive asks only the variable.
+
+Some places, some forms of a value and some values are out of its reach:
+
+- **Claude Code's own transcript of the session.** Claude Code writes that itself, with every tool result.
+- **What the agent writes itself,** into a file, a commit or a pull request, from a value that a tool returned.
+- **A part of a value, or one in another form,** such as in base64. hive finds a value only whole, as it is or as JSON has it in a text, such as with a `\` before each `"` or with `\u0026` for a `&`. In JSON that is a text in other JSON, it finds only a value that JSON writes as it is.
+- **A value that a server gets only later,** since you set the secret, or approved the server, after hive had read them. A server that starts or connects while the session runs can get it.
+- **A value from before, in a session that is carried on.** An agent that got a value at one step still has it at the next, and can say it again there. hive knows only the values that it read as this step's session started. So it no longer knows an old one once you have given the secret another value or taken it out, nor any once no approved server of the session uses the secret: you took back the approval, the factory no longer gives the worker the server, or the server's entry has another secret now. So when you change a secret, make the old value invalid where you got it.
+
+A value that is an ordinary word is taken out wherever that word stands in what the agent says. So with `Critical` as a value, a finding of that grade is logged without it. But hive still goes by two kinds of words as they are, though a value can be the same:
+
+- **What Claude Code says itself of the session,** such as which servers are connected. What hive shows of that is without the value too, but for the session's id.
+- **What hive gave the agent to choose from in its answer:** whether the step is done, and the name of the next step. These stay as they are where hive keeps and shows them. So with `security` as a value, a card still goes on to a step of that name.
 
 ## Why you approve each entry
 

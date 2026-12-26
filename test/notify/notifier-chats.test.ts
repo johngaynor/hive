@@ -53,8 +53,11 @@ function keepChat(message: string | null, more: Parameters<typeof keepChatIn>[2]
   keepChatIn(THREAD, message === null ? {} : { [FIRST_UPDATE]: message }, more);
 }
 
-/** Keeps that the bot sent `chat` the message CARDS, which is of a card, or is the brief when `more` has the cards that it lists. */
-function keepSent(chat: number, more: { cards?: [] } = {}): void {
+/** What is kept of the question which space a /new is for, which came before the fake's first update. */
+const ASKED = { update: FIRST_UPDATE - 1, message: "Since when?", spaces: ["acme", "beta"] };
+
+/** Keeps that the bot sent `chat` the message CARDS, which is of a card, or is the brief when `more` has the cards that it lists, or the question which space a /new is for when it has that. */
+function keepSent(chat: number, more: { cards?: []; question?: typeof ASKED } = {}): void {
   writeFileSync(notifierFile("sent"), JSON.stringify({ next: 2, sent: [{ n: 1, chat: String(chat), message: CARDS, at: Date.now(), text: "a-card: A card", links: [], worktree: null, keys: {}, ...more }] }));
 }
 
@@ -105,6 +108,7 @@ const TEXTS: [what: string, spaces: string[], text: string, name: string, messag
   ["another chat's reply to answer", ["acme"], "/new What is it?", "acme: What is it?", "What is it?", "acme", (telegram, text) => telegram.sendIn(PAIRED, THREAD, text, 1)],
   ["a message of no card to answer", ["acme"], "/new What is it?", "acme: What is it?", "What is it?", "acme", (telegram, text) => telegram.reply(PAIRED, 1, text)],
   ["the brief to answer", ["acme"], "/new What is it?", "acme: What is it?", "What is it?", "acme", (telegram, text) => (keepSent(PAIRED, { cards: [] }), telegram.reply(PAIRED, CARDS, text))],
+  ["the question which space another is for to answer", ["acme"], "/new What is it?", "acme: What is it?", "What is it?", "acme", (telegram, text) => (keepSent(PAIRED, { question: ASKED }), telegram.reply(PAIRED, CARDS, text))],
 ];
 for (const [what, spaces, text, name, message, space, send = (telegram: FakeTelegram, text: string) => telegram.send(PAIRED, text)] of TEXTS) {
   test(`/new with ${what} opens a thread, where Claude answers from the space's folder`, async (t) => {
@@ -338,7 +342,7 @@ const REFUSED: [what: string, setUp: (t: TestContext) => void, text: string, why
   ["no message", (t) => emptySpace(t, "acme"), "/new", "Say what to ask after /new, as in /new What does this repo do?"],
   ["a space's name and no message", (t) => ["acme", "beta"].forEach((name) => emptySpace(t, name)), "/new beta ", "Say what to ask after the space's name, as in /new beta What does this repo do?"],
   ["no space there", () => {}, "/new What is it?", "There is no space on this computer. Make one with hive space new."],
-  ["several spaces and none named", (t) => ["acme", "beta"].forEach((name) => emptySpace(t, name)), "/new What is it?", "Say which space it is for after /new, as in /new acme <message>. The spaces are:\nacme\nbeta"],
+  ["several spaces and no message", (t) => ["acme", "beta"].forEach((name) => emptySpace(t, name)), "/new", "Say what to ask after /new, as in /new What does this repo do?"],
   [
     "a group paired",
     (t) => emptySpace(t, "acme"),
@@ -387,6 +391,148 @@ for (const [what, setUp, text, why, { fails, pairing } = {}] of REFUSED) {
     assert.deepEqual(JSON.parse(saved("new") ?? "null"), fails === undefined ? null : { update: FIRST_UPDATE, chat: String(chat), thread: null });
   });
 }
+
+const WHICH = "Which space is this chat for?";
+const CHANGED = "what changed this week?";
+/** Each edit of a message: its id, what it says then, and its rows of buttons. */
+const editsOf = (telegram: FakeTelegram) => telegram.asked().filter(({ method }) => method === "editMessageText").map(({ body }) => [body.message_id, body.text, (body.reply_markup as { inline_keyboard: object[][] }).inline_keyboard]);
+/** Taps the button called `name` under the question, which is the first message that the bot sent. */
+const pick = (telegram: FakeTelegram, name: string) => telegram.press(PAIRED, 1, buttonsOf(sentOf(telegram)[0]!).find(({ text }) => text === name)!.callback_data!);
+
+test("/new with several spaces and none named asks which in the main thread, a tap on one starts the chat there, and a second tap starts nothing", async (t) => {
+  const { telegram, saved } = fresh(t);
+  const claude = fakeClaude(t, [replies(REPLY), replies("A second one.")]);
+  for (const name of ["acme", "beta"]) emptySpace(t, name);
+  const notifier = await startNotifier(t, telegram);
+  telegram.sendIn(PAIRED, THREAD + 1, `/new ${CHANGED}`);
+  await taken({ telegram, saved });
+  assert.deepEqual(messagesOf(telegram), [[PAIRED, undefined, WHICH]]);
+  const rows = (sentOf(telegram)[0]!.body.reply_markup as { inline_keyboard: { text: string; callback_data: string }[][] }).inline_keyboard;
+  assert.deepEqual(rows.map((row) => row.map(({ text }) => text)), [["acme"], ["beta"]]);
+  for (const { callback_data } of rows.flat()) assert.ok(Buffer.byteLength(callback_data) <= 64, callback_data);
+  assert.deepEqual([threadsOf(telegram), claude.calls()], [[], []]);
+
+  pick(telegram, "beta");
+  await answered(notifier);
+  await taken({ telegram, saved });
+  const started = () => {
+    assert.deepEqual(threadsOf(telegram), [{ chat_id: PAIRED, name: `beta: ${CHANGED}` }]);
+    assert.deepEqual(claude.calls().map(({ message, cwd }) => [message, cwd]), [[CHANGED, spaceFolder("beta")]]);
+    assert.deepEqual(messagesOf(telegram).slice(1), [[PAIRED, FIRST_THREAD, REPLY]]);
+  };
+  started();
+  assert.deepEqual(editsOf(telegram), [[1, "Started in beta.", []]]);
+
+  pick(telegram, "acme");
+  await taken({ telegram, saved });
+  assert.equal(await notifier.stop(), 130);
+  started();
+  assert.equal([...notifier.said().matchAll(STARTED)].length, 1, notifier.said());
+  assert.deepEqual(editsOf(telegram).at(-1), [1, "Started in beta.", []]);
+  assert.ok(!notifier.said().includes(CHANGED), notifier.said());
+});
+
+for (const [what, isNoted] of [["once the question was noted as answered", true], ["before the question was noted as answered", false]] as const) {
+  test(`a /new and a tap on a space that each come twice, the tap ${what}, get one question, one thread and one claude`, async (t) => {
+    const { telegram, saved } = fresh(t);
+    const claude = fakeClaude(t, [replies(REPLY), replies("A second one.")]);
+    for (const name of ["acme", "beta"]) emptySpace(t, name);
+    let notifier = await startNotifier(t, telegram);
+    /** Has the notifier read the update `update` again, as when it was killed before it saved how far it had read. */
+    const again = async (update: number) => {
+      assert.equal(await notifier.stop(), 130);
+      writeFileSync(notifierFile("offset"), `${update}\n`);
+      notifier = await startNotifier(t, telegram);
+      await taken({ telegram, saved });
+    };
+    telegram.send(PAIRED, `/new ${CHANGED}`);
+    await taken({ telegram, saved });
+    await again(FIRST_UPDATE);
+    assert.deepEqual(messagesOf(telegram), [[PAIRED, undefined, WHICH]]);
+    pick(telegram, "beta");
+    await answered(notifier);
+    await taken({ telegram, saved });
+    if (!isNoted) {
+      const all = JSON.parse(saved("sent")!) as { sent: { started?: string }[] };
+      assert.equal(all.sent[0]!.started, "beta");
+      delete all.sent[0]!.started;
+      writeFileSync(notifierFile("sent"), JSON.stringify(all));
+    }
+    await again(FIRST_UPDATE + 1);
+    assert.equal(await notifier.stop(), 130);
+    assert.deepEqual([threadsOf(telegram).length, claude.calls().length], [1, 1]);
+    assert.deepEqual(messagesOf(telegram), [[PAIRED, undefined, WHICH], [PAIRED, FIRST_THREAD, REPLY]]);
+    assert.deepEqual(editsOf(telegram), Array(2).fill([1, "Started in beta.", []]));
+  });
+}
+
+/** Two spaces with a tab in their names. What the bot says of a space, that its chat has started or that it is gone, has a sign in place of the tab. A button and a thread have the name as it is. */
+const [ACME, BETA] = ["acme\tweb", "beta\tweb"];
+
+/** Each row is a tap on BETA that starts no chat: how things are by then, what the bot says, in which thread, and how things are put right after it. */
+const TAPS: [what: string, before: (telegram: FakeTelegram) => void, thread: number | undefined, says: string | (() => string), after?: (telegram: FakeTelegram) => void][] = [
+  ["a space that is no longer there", () => rmSync(spaceFolder(BETA), { recursive: true }), undefined, "No chat was started. The space beta␉web is no longer there."],
+  [
+    "a space whose thread Telegram refuses",
+    (telegram) => telegram.fail("rejects", "createForumTopic"),
+    undefined,
+    "No chat was started. Telegram couldn't do createForumTopic: Bad Request: chat not found. If threads are off for the bot, run this on the computer: hive notifier threads on",
+    (telegram) => telegram.fail(null),
+  ],
+  [
+    "a space whose chat can't be kept",
+    () => writeFileSync(notifierFile("chats"), ""), // No folder can be made in a file.
+    FIRST_THREAD,
+    () => `Claude couldn't be started: ${whyOf(() => mkdirSync(chatFile(FIRST_THREAD, "waiting"), { recursive: true }))}`,
+    () => rmSync(notifierFile("chats")),
+  ],
+  [
+    "a space that comes again, with no thread noted",
+    () => writeFileSync(notifierFile("new"), JSON.stringify({ update: FIRST_UPDATE + 1, chat: String(PAIRED), thread: null })),
+    undefined,
+    "This tap may not have started a chat. If no thread came, tap again.",
+  ],
+];
+for (const [what, before, thread, says, after = () => {}] of TAPS) {
+  test(`a tap on ${what} says why and starts no claude, and a tap on another space then starts the chat`, async (t) => {
+    const { telegram, saved } = fresh(t);
+    const claude = fakeClaude(t, [replies(REPLY)]);
+    for (const name of [ACME, BETA]) emptySpace(t, name);
+    const notifier = await startNotifier(t, telegram);
+    telegram.send(PAIRED, `/new ${CHANGED}`);
+    await taken({ telegram, saved });
+    before(telegram);
+    const why = typeof says === "string" ? says : says();
+    pick(telegram, BETA);
+    await taken({ telegram, saved });
+    assert.deepEqual(messagesOf(telegram), [[PAIRED, undefined, WHICH], [PAIRED, thread, why]]);
+    assert.deepEqual([editsOf(telegram), claude.calls()], [[], []]);
+    after(telegram);
+    pick(telegram, ACME);
+    await answered(notifier);
+    await taken({ telegram, saved });
+    assert.equal(await notifier.stop(), 130);
+    assert.equal(threadsOf(telegram).at(-1)!.name, `${ACME}: ${CHANGED}`);
+    assert.deepEqual(claude.calls().map(({ message, cwd }) => [message, cwd]), [[CHANGED, spaceFolder(ACME)]]);
+    assert.deepEqual(editsOf(telegram), [[1, "Started in acme␉web.", []]]);
+    assert.ok(!notifier.said().includes(CHANGED), notifier.said());
+  });
+}
+
+test("when the question which space a /new is for can't be sent, the notifier says so, and the next /new is asked about", async (t) => {
+  const { telegram, saved } = fresh(t);
+  for (const name of ["acme", "beta"]) emptySpace(t, name);
+  const notifier = await startNotifier(t, telegram);
+  telegram.fail("rejects", "sendMessage");
+  telegram.send(PAIRED, `/new ${CHANGED}`);
+  await taken({ telegram, saved });
+  telegram.fail(null);
+  telegram.send(PAIRED, `/new ${CHANGED}`);
+  await taken({ telegram, saved });
+  assert.deepEqual(messagesOf(telegram), [[PAIRED, undefined, WHICH]]);
+  assert.equal(await notifier.stop(), 130);
+  assert.ok(notifier.said().endsWith("\nTelegram couldn't do sendMessage: Bad Request: chat not found\n"), notifier.said());
+});
 
 const sendsNew = (telegram: FakeTelegram) => telegram.send(PAIRED, "/new What is it?");
 const saysMore = (telegram: FakeTelegram) => telegram.sendIn(PAIRED, THREAD, "And why?");
@@ -552,7 +698,7 @@ for (const [what, meanwhile, says, keep = () => {}, send = sendsNew] of WHILE_LO
     await taken({ telegram, saved });
     await until("the notifier says why", () => notifier.said().includes(`\n${says}`));
     assert.equal(await notifier.stop(), 130);
-    assert.deepEqual(telegram.tried().map(({ method }) => method), ["getMe"]);
+    assert.deepEqual(telegram.tried().map(({ method }) => method), ["getMe", "setMyCommands"]);
     assert.doesNotMatch(notifier.said(), new RegExp(STARTED.source, "m"));
     assert.deepEqual(claude.calls(), []);
   });
@@ -577,7 +723,7 @@ for (const [what, fails, why] of WHILE_OPENING) {
     telegram.hold(null);
     await taken({ telegram, saved });
     assert.equal(await notifier.stop(), 130);
-    assert.deepEqual(telegram.tried().map(({ method }) => method), ["getMe", "createForumTopic"]);
+    assert.deepEqual(telegram.tried().map(({ method }) => method), ["getMe", "setMyCommands", "createForumTopic"]);
     assert.ok(notifier.said().includes(`\nStarted no chat: ${why}`), notifier.said());
     assert.ok(!notifier.said().includes("Started a chat"), notifier.said());
     assert.ok(!existsSync(notifierFile("chats")), "the message isn't kept");
@@ -704,7 +850,7 @@ for (const [who, sender, chat, pairing, says] of STRANGERS) {
     telegram.send(chat, "/new What is it?", sender);
     await taken({ telegram, saved });
     assert.equal(await notifier.stop(), 130);
-    assert.deepEqual(telegram.tried().map(({ method }) => method), ["getMe"]);
+    assert.deepEqual(telegram.tried().map(({ method }) => method), pairing.chat === GROUP ? ["getMe"] : ["getMe", "setMyCommands"]);
     assert.ok(notifier.said().endsWith(`\n${says}\n`), notifier.said());
     assert.deepEqual(claude.calls(), []);
   });
@@ -860,7 +1006,7 @@ test("while Claude answers, an event is sent, a press of its button is answered 
 const WHERE_TO_END = /^Send \/end in the thread of the chat that it is to end\.$/;
 const OF_NO_CARD = /^a-card: A card\n\nNot sent: this message is of no card\.$/;
 
-/** Each row is a message while a chat is kept in THREAD, and what the bot is asked for then: the method, the thread, which is undefined for the main one, and the text. */
+/** Each row is a message or a press while a chat is kept in THREAD, and what the bot is asked for then, but for the answer to the press: the method, the thread, which is undefined for the main one, and the text. */
 const IN_THREADS: [what: string, send: (telegram: FakeTelegram) => void, asks: [method: string, thread: number | undefined, text: RegExp][], pairing?: Pairing][] = [
   ["/brief in a thread that is no chat's is answered in the main thread", (telegram) => telegram.sendIn(PAIRED, THREAD + 1, "/brief"), [["sendMessage", undefined, /^Agents: /]]],
   ["/brief in a chat's thread is answered in the main thread", (telegram) => telegram.sendIn(PAIRED, THREAD, "/brief"), [["sendMessage", undefined, /^Agents: /]]],
@@ -871,6 +1017,8 @@ const IN_THREADS: [what: string, send: (telegram: FakeTelegram) => void, asks: [
   ["/end in the main thread is told where to send it", (telegram) => telegram.send(PAIRED, "/end"), [["sendMessage", undefined, WHERE_TO_END]]],
   ["/end in a thread that is no chat's is told in the main thread where to send it", (telegram) => telegram.sendIn(PAIRED, THREAD + 1, "/end@hive_test_bot"), [["sendMessage", undefined, WHERE_TO_END]]],
   ["/end as a reply to a card's message is told where to send it, and doesn't act on the card", (telegram) => telegram.reply(PAIRED, CARDS, "/end"), [["sendMessage", undefined, WHERE_TO_END]]],
+  ["a reply to the question which space a /new is for is passed over", (telegram) => (keepSent(PAIRED, { question: ASKED }), telegram.reply(PAIRED, CARDS, "beta")), []],
+  ["a press under that question of a button that it doesn't have is passed over", (telegram) => (keepSent(PAIRED, { question: ASKED }), [..."yarsmgxhd", "c0", "p2"].forEach((button) => telegram.press(PAIRED, CARDS, `1:${button}`))), []],
   ["a message with no text in a chat's thread is passed over", (telegram) => telegram.sendIn(PAIRED, THREAD, null), []],
   ["a reply to a card's message in a group with no threads acts on the card", (telegram) => telegram.reply(GROUP, CARDS, "yes", PAIRED), [["editMessageText", undefined, OF_NO_CARD]], { chat: GROUP, user: PAIRED }],
 ];
@@ -884,7 +1032,7 @@ for (const [what, send, asks, pairing] of IN_THREADS) {
     send(telegram);
     await taken({ telegram, saved });
     assert.equal(await notifier.stop(), 130);
-    const asked = telegram.asked().filter(({ method }) => method !== "getMe");
+    const asked = telegram.asked().filter(({ method }) => method !== "getMe" && method !== "setMyCommands" && method !== "answerCallbackQuery");
     assert.deepEqual(asked.map(({ method, body }) => [method, body.message_thread_id]), asks.map(([method, thread]) => [method, thread]));
     for (const [i, [, , text]] of asks.entries()) assert.match(textOf(asked[i]!), text);
     assert.ok(!notifier.said().includes("And why?"), notifier.said());
