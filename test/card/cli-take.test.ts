@@ -1,14 +1,16 @@
-// Starts hive: take, resume, answer
+// Starts hive: take, resume, answer, stop
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { agentIn, carriedIn, holdOf, isLocked, lockRun, readRun, runnerOf, saveRun, savedAt } from "../../src/card/run-file.ts";
+import { readLog } from "../../src/card/log.ts";
+import { cardsOf } from "../../src/card/overview.ts";
+import { agentIn, carriedIn, holdOf, isLocked, lockRun, readRun, recordOf, runnerOf, saveRun, savedAt } from "../../src/card/run-file.ts";
 import type { StoppedBy } from "../../src/card/run-file.ts";
-import type { Handoff, Run } from "../../src/card/run-types.ts";
+import type { Handoff, Run, Taken } from "../../src/card/run-types.ts";
 import { expanded } from "../../src/factory/expand.ts";
 import { END } from "../../src/factory/factory.ts";
 import { allow, entryOf, forget, hashOf } from "../../src/factory/mcp-allowed.ts";
@@ -17,7 +19,7 @@ import { fileOf, git } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { AUDITED, nested } from "../factory/nested-shared.ts";
-import { API_KEY, IN_CHAT, clonedRepo, commands, copyOfFactory, fakeClaude, fakeGh, fakeGhIssue, fakeKeychain, ghPull, loseClaude, newRun, setAccount, setBilling, setEnv, swap, until } from "../fake-claude.ts";
+import { API_KEY, IN_CHAT, clockOf, clonedRepo, closeRecords, commands, copyOfFactory, fakeClaude, fakeGh, fakeGhIssue, fakeKeychain, ghPull, loseClaude, minutesAgo, newRun, setAccount, setBilling, setEnv, swap, takenOver, until } from "../fake-claude.ts";
 import { CLI, asks, hive, workingClaude } from "../fake-cli.ts";
 import { heard } from "../heard.ts";
 import { remember } from "../leftovers.ts";
@@ -157,6 +159,11 @@ for (const [what, set, args, env, heardBy = []] of TAKEN) {
 const AUTO_MERGE = { autoMergeRequest: { mergeMethod: "SQUASH" } };
 const TURN_OFF = "https://gh.test/1 --disable-auto";
 
+/** The log of the repo whose main folder is `checkout`. */
+const logIn = (checkout: string) => path.join(checkout, ".git/hive-log.jsonl");
+/** Whether that log has a line on a step that the human took over. */
+const saysTaken = (checkout: string) => readLog(logIn(checkout)).some(({ step }) => step.endsWith("/taken"));
+
 /** The commands of this hive to copy, as it prints them in the card's own worktree. */
 const ways = (...own: string[]) => own.map((command) => `  node ${CLI} ${command}\n`).join("");
 const STUCK = ["resume", 'answer "<what to change>"'];
@@ -191,13 +198,14 @@ const ENDS: [what: string, ends: Ends][] = [
 ];
 for (const [what, { end, how, says, isLeft = false, back = ["resume"] }] of ENDS) {
   test(`a card whose step the human has taken over is run by no other hive and by no watch, and isn't merged by itself, while the session is open and once ${what}, until hive ${back[0]}`, async (t) => {
-    const { started, finish } = workingClaude(t);
+    const { started, ended, finish } = workingClaude(t);
     const gh = fakeGh(t);
     gh.set({ "card/a-card": ghPull(AUTO_MERGE) });
     const { checkout } = clonedRepo(t);
     const { folder } = makeWorktree(checkout, "A card");
-    saveRun({ ...newRun("A card", folder), byWatch: true, handoffs: AT_BUILD });
-    const longAgo = new Date(Date.now() - 3 * 60 * 60 * 1000);
+    const earlier = takenOver(200, 190);
+    saveRun({ ...newRun("A card", folder), byWatch: true, handoffs: AT_BUILD, taken: [earlier] });
+    const longAgo = minutesAgo(180);
     utimesSync(fileOf(folder), longAgo, longAgo); // When it was saved last, which was before the human took it.
     carriedIn(folder).tell({ pid: 1, told: 1 });
     // The stand-in notes a call only once it is told to end, so each session is noted here as it starts.
@@ -218,17 +226,28 @@ for (const [what, { end, how, says, isLeft = false, back = ["resume"] }] of ENDS
     assert.deepEqual([begun(), asked(), carriedIn(folder).note()], ["--resume=main\n", [TURN_OFF], null]);
     assert.deepEqual([holdOf(folder).by(), hive(folder, "resume").stderr], ["you", RUNNING]);
     const [[text, needsYou]] = (await watched()) as [[string, boolean]];
-    const since = [from, new Date()].map((time) => `build is running, since ${time.toTimeString().slice(0, 5)}`);
-    assert.ok(since.includes(text), `the watch says since when the human has it, and not: ${text}`);
+    const theirs = [from, new Date()].map((time) => `you have build, since ${clockOf(time)}`);
+    assert.ok(theirs.includes(text), `the watch says since when the human has it, and not: ${text}`);
     assert.equal(needsYou, false);
+    const inHerdr = () => cardsOf([checkout]).cards.map(({ status, text }) => [status, text]);
+    assert.deepEqual(inHerdr(), [["Working", text]]);
+    const { since } = cardsOf([checkout]).cards[0]!;
+    assert.ok(since >= from.getTime() && since <= Date.now(), "its age in Herdr counts from when the human took it");
     assert.equal(begun(), "--resume=main\n");
+    const logged = () => readLog(logIn(checkout)).map(({ step, event, seconds, session }) => [step, event, typeof seconds, session]);
+    const opened = ["build/taken", "started", "undefined", undefined];
+    assert.deepEqual(logged(), [opened]);
 
     const session = agentIn(folder)!;
+    const stop = hive(folder, "stop");
+    assert.deepEqual([stop.status, stop.stdout, stop.stderr], [1, "", `You have build of this card since ${text.slice(-5)}, so there is nothing to stop. Leave its session with /exit, or end it with:\n  kill ${taking.pid}\n`]);
+    assert.deepEqual([agentIn(folder), existsSync(ended), take.how(), holdOf(folder).by()], [session, false, null, "you"], "hive stop interrupts nothing");
+
     end(taking.pid!, session, finish);
     if (isLeft) {
       await until("hive has ended", () => taking.signalCode !== null, 30);
-      assert.equal(hive(folder, "resume").stderr, `The hive that ran this card was stopped, but its agent is still at work. Wait until it ends, or stop it with:\n  kill ${session}\n`);
-      await watched();
+      for (const command of ["resume", "stop"]) assert.equal(hive(folder, command).stderr, `The hive that ran this card was stopped, but its agent is still at work. Wait until it ends, or stop it with:\n  kill ${session}\n`);
+      assert.deepEqual([await watched(), inHerdr()], [[[`build is running, since ${text.slice(-5)}`, false]], [["Working", "build"]]], "neither says that the human has it");
       assert.equal(begun(), "--resume=main\n");
       process.kill(session, "SIGTERM");
     }
@@ -239,12 +258,74 @@ for (const [what, { end, how, says, isLeft = false, back = ["resume"] }] of ENDS
     assert.equal(take.err(), says ?? "");
 
     assert.equal(holdOf(folder).by(), "you");
-    assert.deepEqual(await watched(), [["stopped by you before build was done, https://gh.test/1", true]]);
+    assert.deepEqual([await watched(), inHerdr()], [[["stopped by you before build was done, https://gh.test/1", true]], [["Stuck", "stopped before build was done"]]]);
     assert.deepEqual([begun(), asked()], ["--resume=main\n", [TURN_OFF]]);
+    // A hive that is killed by SIGKILL can say nothing any more.
+    assert.deepEqual(logged(), [opened, ...(isLeft ? [] : [["build/taken", ...(says === undefined ? ["killed", "number", undefined] : ["ended", "number", "main"])]])]);
+    const [first, ...taken] = readRun(folder)!.taken!;
+    assert.deepEqual([first, taken.map(({ step, session, after, to }) => [step, session, after, to === undefined])], [earlier, [["build", "main", 1, isLeft]]]);
 
     finish();
     assert.match(hive(folder, ...back).stdout, /^Running build, with foreman\./);
     assert.deepEqual([holdOf(folder).by(), begun()], [null, "--resume=main\n--resume=main\n"]);
+  });
+}
+
+/** Puts the run in `folder` with `more` in the place of the one there, straight in its file, as something other than hive does. */
+const edit = (folder: string, more: Partial<Run>) => writeFileSync(fileOf(folder), JSON.stringify({ ...readRun(folder)!, ...more }));
+const CHANGED = "The run in \\S+/hive-run\\.json was changed by something other than hive, so this card can't go on\\. .*\\n";
+const changes = (folder: string) => edit(folder, { card: "Another card" });
+
+/** What becomes of a card's run while the human has the session of its step open. */
+interface Meanwhile {
+  change: (folder: string, t: TestContext) => void;
+  /** What is wrong with the run then, in the words of hive, as a regular expression, or nothing. */
+  wrong?: string;
+  /** What ends the session, when it doesn't end by itself: hive stop, or a kill of hive take, which says nothing then. */
+  by?: "hive stop" | "kill";
+  /** Whether the run then says when the session ended. In any case it stays as it is otherwise. */
+  saysWhen?: true;
+}
+const MEANWHILE: [what: string, meanwhile: Meanwhile][] = [
+  ["something else has changed", { change: changes, wrong: CHANGED }],
+  ["something else has changed", { change: changes, wrong: CHANGED, by: "hive stop" }],
+  ["something else has changed", { change: changes, wrong: CHANGED, by: "kill" }],
+  ["something else has removed", { change: (folder) => rmSync(fileOf(folder)), wrong: "The run that hive saved in \\S+/hive-run\\.json is gone, so this card can't go on\\. .*\\n" }],
+  ["the human has removed, with hive's record of it,", { change: (folder) => (rmSync(fileOf(folder)), recordOf(folder).drop()), wrong: "It is gone, so this card can't go on\\. Look at what its worktree and branch hold, and start the card again once they are gone\\.\\n" }],
+  ["hive can't save, since it can't write its records,", { change: (_, t) => closeRecords(t), wrong: "hive can't keep a record of the run in \\S+/hive-run\\.json, since it can't read or write \\S+\\. EACCES: .*\\n" }],
+  ["the human has changed, and dropped hive's record of,", { change: (folder) => (changes(folder), recordOf(folder).drop()), saysWhen: true }],
+  ["the human has put back as it was before, and dropped hive's record of,", { change: (folder) => (edit(folder, { taken: undefined }), recordOf(folder).drop()) }],
+];
+for (const [what, { change, wrong, by, saysWhen = false }] of MEANWHILE) {
+  const says = wrong === undefined || by === "kill" ? "" : `${by === "hive stop" ? "Claude Code ended with 1\\. .*\\n" : ""}You had build from <time> to <time>, and its session has ended\\. The card is held, and this is wrong with its run: ${wrong}`;
+  test(`a run that ${what} while the human has a step stays as it is once ${by === undefined ? "their session has ended" : `${by} has ended their session`}${says === "" ? "" : ", and hive take says what is wrong with it, and not to go on"}`, async (t) => {
+    const { started, finish } = workingClaude(t);
+    fakeGh(t).set({ "card/a-card": ghPull(AUTO_MERGE) });
+    const { folder } = makeWorktree(clonedRepo(t).checkout, "A card");
+    saveRun({ ...newRun("A card", folder), handoffs: AT_BUILD });
+    const taking = spawn(process.execPath, [CLI, "take"], { cwd: folder, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    const take = heard("hive take", taking);
+    await take.has(OPENING, 30);
+    await until("the session is at work", () => existsSync(started), 30);
+    remember();
+
+    change(folder, t);
+    const kept = () => (existsSync(fileOf(folder)) ? readFileSync(fileOf(folder), "utf8") : null);
+    const before = kept();
+    if (by === undefined) finish();
+    else if (by === "kill") process.kill(taking.pid!, "SIGTERM");
+    else assert.match(hive(folder, "stop").stdout, new RegExp(`^The card has stopped\\. ${wrong}$`));
+    await until("hive take and its session have ended", () => take.how() !== null && !isLocked(folder), 30);
+    if (saysWhen) {
+      const { taken: [own], ...run } = JSON.parse(before!) as Run & { taken: [Taken] };
+      const { to } = readRun(folder)!.taken![0]!;
+      assert.ok(to !== undefined && to >= own.from, `it ended at ${to}`);
+      assert.deepEqual(JSON.parse(kept()!), { ...run, taken: [{ ...own, to }] });
+    } else assert.equal(kept(), before);
+    const shown = (text: string) => text.replace(/ \d\d:\d\d\b/g, " <time>");
+    assert.match(shown(take.err()), new RegExp(`^${says}$`));
+    assert.equal(shown(take.out()), `${OPENING}${by === undefined ? asks : ""}${wrong === undefined ? HELD : ""}`);
+    assert.deepEqual([take.how(), holdOf(folder).by()], [by === "kill" ? [null, "SIGTERM"] : [wrong === undefined ? 0 : 1, null], "you"]);
   });
 }
 
@@ -329,7 +410,7 @@ for (const [what, { run = {}, set, says, asked = [] }] of REFUSED) {
 
     const { status, stdout, stderr } = hive(folder, "take");
     assert.deepEqual([status, stdout, stderr], [1, "", typeof says === "string" ? says : says(folder)]);
-    assert.deepEqual(stands(folder), before);
+    assert.deepEqual([stands(folder), saysTaken(checkout)], [before, false]);
     assert.deepEqual([claude.calls(), gh.merges().map(({ asked }) => asked)], [[], asked]);
   });
 }
@@ -342,12 +423,12 @@ interface NotBegun {
   before?: StoppedBy;
   /** What else is set up, given the card's worktree. */
   set?: (t: TestContext, folder: string) => void;
-  /** The commands that something happens at, as scripts, in which `on` is true from when hive take has the hold on and the watch's note dropped. `interrupt` interrupts a process, as Ctrl-C and hive stop do, and only once, since the test runs these commands too. `files` are those of the hold and of the watch's note. */
-  scripts?: (on: string, interrupt: (pid: string) => string, files: { hold: string; note: string }) => Record<string, string>;
+  /** The commands that something happens at, as scripts, in which `on` is true from when hive take has the hold on and the watch's note dropped. `interrupt` interrupts a process, as Ctrl-C and hive stop do, and only once, since the test runs these commands too. `files` are those of the hold, of the watch's note and of the run. */
+  scripts?: (on: string, interrupt: (pid: string) => string, files: { hold: string; note: string; run: string }) => Record<string, string>;
   says: string | RegExp;
   /** Whether the human holds the card from then on. */
   stays?: true;
-  /** What a watch has changed of how the card stands since hive take began. */
+  /** What a watch, or something other than hive, has changed of how the card stands since hive take began. */
   meanwhile?: Partial<ReturnType<typeof stands>>;
 }
 
@@ -358,6 +439,8 @@ const noPs = (on: string) => ({ ps: `if ${on}; then echo "ps: no more processes"
 const NOT_NOTED = "the session was stopped before it began, since hive couldn't note its process: ps failed: ps: no more processes\n";
 /** The last git that hive runs before it starts Claude Code, which does `first` once. */
 const lastGit = (on: string, first: string) => ({ git: `case "$*" in *hive-agent.lock*) if ${on}; then ${first}; fi ;; esac\n${really("git")}` });
+/** The git with which hive finds the log, which does `first` before that. */
+const logGit = (on: string, first: string) => ({ git: `case "$*" in *--git-common-dir*) if ${on}; then ${first}; fi ;; esac\n${really("git")}` });
 const RECORDS = path.join(homedir(), ".hive/saved-runs");
 
 const NOT_BEGUN: [what: string, notBegun: NotBegun][] = [
@@ -381,6 +464,12 @@ const NOT_BEGUN: [what: string, notBegun: NotBegun][] = [
   ["the repo's CLAUDE.md is too long for the arguments of a command", { before: "Linear", set: (_, folder) => writeFileSync(path.join(folder, "CLAUDE.md"), "x".repeat(2 * 1024 * 1024)), says: "claude can't be started, since what hive gives it is too long, such as the repo's CLAUDE.md (E2BIG)\n" }],
   ["Ctrl-C or hive stop comes before Claude Code is there, and ends the git that hive waits for", { scripts: (on, interrupt) => lastGit(on, interrupt("0")), says: STAYS, stays: true }],
   ["Ctrl-C or hive stop comes before Claude Code is there, and hive hears it only once its git has answered", { scripts: (on, interrupt) => lastGit(on, interrupt("$PPID")), says: STAYS, stays: true }],
+  // The run says by then that the human has the step.
+  ["Ctrl-C or hive stop comes as Claude Code starts, and ends the git with which hive finds the log", { scripts: (on, interrupt) => logGit(on, interrupt("0")), says: STAYS, stays: true }],
+  [
+    "Ctrl-C or hive stop comes as Claude Code starts, and ends the git with which hive finds the log, right after something else has changed the run",
+    { scripts: (on, interrupt, { run }) => logGit(on, `touch -r "${run}" "${run}.was"; printf Changed > "${run}"; touch -r "${run}.was" "${run}"; ${interrupt("0")}`), says: new RegExp(`^the session was stopped before it began\\. The card is held, and this is wrong with its run: ${CHANGED}$`), stays: true, meanwhile: { run: "Changed" } },
+  ],
   ["Ctrl-C or hive stop comes as its process is noted", { before: "Linear", scripts: (on, interrupt) => ({ ps: `if ${on}; then ${interrupt("0")}; fi\n${really("ps")}` }), says: STAYS, stays: true }],
 ];
 for (const [what, { before, set, scripts, says, stays = false, meanwhile }] of NOT_BEGUN) {
@@ -395,9 +484,9 @@ for (const [what, { before, set, scripts, says, stays = false, meanwhile }] of N
     if (before !== undefined) holdOf(folder).put(before);
     carriedIn(folder).tell({ pid: 1, told: 1 });
     set?.(t, folder);
-    const [hold, note] = ["hive-stopped", "hive-carried.json"].map((name) => fileOf(folder, name)) as [string, string];
+    const [hold, note, run] = ["hive-stopped", "hive-carried.json", "hive-run.json"].map((name) => fileOf(folder, name)) as [string, string, string];
     // The human's hold is empty, and one from Linear isn't. A folder can be made only once.
-    if (scripts !== undefined) commands(t, scripts(`[ -e "${hold}" ] && [ ! -s "${hold}" ] && [ ! -e "${note}" ]`, (pid) => `mkdir "${started}-interrupted" 2>/dev/null && kill -INT ${pid}`, { hold, note }));
+    if (scripts !== undefined) commands(t, scripts(`[ -e "${hold}" ] && [ ! -s "${hold}" ] && [ ! -e "${note}" ]`, (pid) => `mkdir "${started}-interrupted" 2>/dev/null && kill -INT ${pid}`, { hold, note, run }));
     const stood = stands(folder);
 
     const taking = spawn(process.execPath, [CLI, "take"], { cwd: folder, stdio: ["ignore", "pipe", "pipe"], detached: true });
@@ -407,6 +496,6 @@ for (const [what, { before, set, scripts, says, stays = false, meanwhile }] of N
     if (typeof says === "string") assert.equal(take.err(), says);
     else assert.match(take.err(), says);
     assert.deepEqual(stands(folder), { ...stood, ...meanwhile, ...(stays && { hold: "you", note: null }) }); // With a session left at work, it would be locked.
-    assert.deepEqual(gh.merges().map(({ asked }) => asked), [TURN_OFF]);
+    assert.deepEqual([gh.merges().map(({ asked }) => asked), saysTaken(checkout)], [[TURN_OFF], false]);
   });
 }

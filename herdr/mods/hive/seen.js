@@ -120,5 +120,6 @@ export function tellAnswerTabs(answers) {
 export function tabOf(pid) {
   // Another computer's terminals have its name and a / in their address. The same id is another process there.
   const terminal = terminals().find(({ address, foreground }) => !address.includes("/") && foreground?.pid === pid);
-  return panes().find((pane) => pane.terminal === terminal?.address)?.tab ?? null;
+  if (terminal === undefined) return null; // A pane can have no terminal, and must not pass for the one of a process that is in none.
+  return panes().find((pane) => pane.terminal === terminal.address)?.tab ?? null;
 }

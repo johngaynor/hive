@@ -42,9 +42,19 @@ export function stopOf({ stop, pid, since }, presses) {
  * card's folder: empty while that is under way, and then when it `ended`, and
  * `why` if it failed. As with Stop, that counts until the card's next step begins.
  */
-export function followOf({ follow, folder, since }, follows) {
-  const press = follow ? follows.get(folder) : undefined; // Just after an update of the panel, a card can still have no `follow`.
-  if (press === undefined) return { can: Boolean(follow), why: null };
+export function followOf({ follow, ...card }, follows) {
+  return pressOf(Boolean(follow), card, follows); // Just after an update of the panel, a card can still have no `follow`.
+}
+
+/** The same for Go to tab, on a card whose step you have, by the presses of that in `goes`. A failure counts until you take the card over anew. */
+export function goToOf({ yours, ...card }, goes) {
+  return pressOf(Boolean(yours), card, goes); // It can have no `yours` then either.
+}
+
+/** Whether a button that goes to a tab of the card can be pressed now, which a card that doesn't have it, as `has` says, never can, and why its last press failed, or null. `presses` is as followOf takes it. */
+function pressOf(has, { folder, since }, presses) {
+  const press = has ? presses.get(folder) : undefined;
+  if (press === undefined) return { can: has, why: null };
   if (press.ended === undefined) return { can: false, why: null };
   return { can: true, why: press.ended < since ? null : press.why };
 }

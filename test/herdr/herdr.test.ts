@@ -24,7 +24,7 @@ import { DISPATCHING, NOTIFYING, OWN, dispatcherFile, notifierFile } from "../..
 import type { WorkerState } from "../../src/runner/reach.ts";
 import { MOST_TIMES } from "../../src/card/position.ts";
 import { keepRun } from "../../src/runner/runs.ts";
-import type { Handoff } from "../../src/card/run-types.ts";
+import type { Handoff, Taken } from "../../src/card/run-types.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { lock, thisProcess } from "../../src/lock.ts";
 import { agentNote, lockRun, lockStart, readRun, recordOf as savedRecordOf, saveRun } from "../../src/card/run-file.ts";
@@ -35,7 +35,7 @@ import { underWayThrough } from "../../src/space/edit.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { sharedDefault, sharedRoutine, strict } from "../factory/imports-shared.ts";
 import { BY_LABEL, nested } from "../factory/nested-shared.ts";
-import { PLAN_GATE, all, clonedRepo, commands, copyOfFactory, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, setEnv, spoilRecords, whyRefused } from "../fake-claude.ts";
+import { PLAN_GATE, TAKE_OVERS, all, clockOf, clonedRepo, commands, copyOfFactory, fakeGh, fakeLinear, ghLink, ghPull, gotAnHourAgo, inSpace, leaveSpace, setEnv, spoilRecords, takenOver, whyRefused } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { BROKEN, CAN, DO, HUNDRED, cardAt, closed, ends, handoff, holding, printed, record, routineAt, worker } from "./herdr-shared.ts";
 
@@ -372,6 +372,43 @@ for (const [what, handoffs, lines, text, more] of JUDGES) {
     const line = (await pass(newWatch(checkout)))[0]!.text;
     if (text === AT_END) assert.equal(line, AT_END);
     else assert.equal(line.replace(/\d\d:\d\d$/, "<time>"), `${text} is ${more === "waits" ? `waiting for ${until}` : "running"}, since <time>`);
+  });
+}
+
+for (const [what, taken, isTheirs] of TAKE_OVERS) {
+  test(`the panel shows a running card whose step the human has taken over as ${isTheirs ? "theirs, since they took it" : "any other that runs, since its last step"}, when the take-over ${what}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { folder, run } = cardAt(checkout, "A card", [handoff("plan", "build")]);
+    saveRun({ ...run, taken });
+    gotAnHourAgo(t, folder);
+    const { from } = taken.at(-1)!;
+    const planned = new Date(Date.now() - 2 * 3600_000).toISOString();
+    for (const line of [{ time: planned, step: "plan", event: "done" }, { time: from, step: "build/taken", event: "started" }]) appendLine(path.join(checkout, ".git/hive-log.jsonl"), { card: "a-card", run: run.started, ...line });
+    const [card] = cardsOf([folder]).cards;
+    assert.deepEqual([card!.status, card!.text, card!.tests, card!.since], ["Working", isTheirs ? `you have build, since ${clockOf(from)}` : "build", null, Date.parse(isTheirs ? from : planned)]);
+    assert.deepEqual([card!.yours, card!.stop === null, card!.follow === null], [isTheirs, isTheirs, isTheirs], "there is a way to their session in place of the commands that stop and follow a step");
+    assert.deepEqual([card!.pid, card!.had], [process.pid, null], "the process is that of the hive that has the run, and no step counts as one that they had while the card runs");
+  });
+}
+
+/** Each row is the hand-offs of a stuck card, the human's take-overs of its steps, in turn, which of these the panel says that they had, by its place, or null for none, and the line of the log that the step's next run ended in, if it ran since. */
+const HAD: [what: string, handoffs: Handoff[], taken: Taken[], which: number | null, ran?: Partial<Entry>][] = [
+  ["no take-over", [handoff("build", null)], [], null],
+  ["a take-over that ended", [handoff("build", null)], [takenOver(30, 20)], 0],
+  ["a take-over whose end hive didn't see", [handoff("build", null)], [takenOver(30)], 0],
+  ["two take-overs, of which the last counts", [handoff("build", null)], [takenOver(50, 40), takenOver(30, 20)], 1],
+  ["a take-over after which the step ran again and crashed", [handoff("build", null)], [takenOver(30, 20)], 0, { step: "build", event: "crashed", why: "Out of usage." }],
+  ["a take-over from before the step's last hand-off", [handoff("build", null), handoff("build", "review")], [takenOver(30, 20)], null],
+];
+for (const [what, handoffs, taken, which, ran] of HAD) {
+  test(`the panel says ${which === null ? "nothing of a step that the human had" : "which step the human had, and from when to when,"} on a stuck card with ${what}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { folder, run } = cardAt(checkout, "A card", handoffs);
+    saveRun({ ...run, taken });
+    if (ran !== undefined) appendLine(path.join(checkout, ".git/hive-log.jsonl"), { time: new Date().toISOString(), card: "a-card", run: run.started, ...ran });
+    const [card] = cardsOf([folder]).cards;
+    const its = which === null ? null : taken[which]!;
+    assert.deepEqual([card!.status, card!.yours, card!.had], ["Stuck", false, its && { step: "build", from: Date.parse(its.from), to: its.to === undefined ? null : Date.parse(its.to) }]);
   });
 }
 

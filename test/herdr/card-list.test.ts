@@ -1,8 +1,9 @@
 // Starts hive: none
 // How far the tests of a card are, in its row of the list Agents, as the section of
 // issues-section.js draws it from what cards.ts gives and, on several machines, from
-// what tests.ts prints. The rest of that list is in agents.test.ts, what cards.ts
-// gives in herdr.test.ts, and what tests.ts prints in test/runner/stands.test.ts.
+// what tests.ts prints, and the button of a card whose step the human has. The rest of
+// that list is in agents.test.ts, what cards.ts gives in herdr.test.ts, what tests.ts
+// prints in test/runner/stands.test.ts, and which tab the button goes to in tabs.test.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "../fake-herdr.ts";
@@ -195,7 +196,67 @@ test("the search finds a card by the count of its tests, though its line doesn't
   assert.deepEqual(rows(), [`card-${FOLDER}`]);
 });
 
-test("the samples that Herdr's check draws have a card with a reported total and a failed test, one with an estimated total, one with no total, and one on 3 machines, of which one has a failed test", async () => {
+/** A card whose step the human has, in the session of the hive take that is the process 4123. */
+const yours = (more: object = {}) => working("you have build, since 14:02", { pid: 4123, yours: true, had: null, stop: null, follow: null, ...more });
+/** What Herdr has when that process runs in the tab t1, and what it is asked for to show that. */
+const IN_TAB = { tabs: [{ id: "t1", name: "zsh", active: false }], panes: [{ tab: "t1", terminal: "t1", cwd: "/home" }], terminals: [{ address: "t1", foreground: { pid: 4123 } }] };
+const SELECTS = ["tab.select", { id: "t1" }];
+const TERMINAL = ["layout.select", { stack: "v3-views", child: "v3-terminal" }];
+/** The section with this card, and with the session in the tab t1, unless `isThere` is false. `press` clicks on Go to tab, as it is drawn now or as it was `drawn`, and gives what that started. */
+async function taken(card: object, isThere = true) {
+  const { draw } = await agents(card);
+  if (isThere) Object.assign(world, IN_TAB);
+  const button = () => draw().ids.get(`go-to-${FOLDER}`);
+  const press = (drawn = button()) => {
+    const cx = context();
+    drawn.click({}, cx);
+    cx.open = false;
+    return Promise.all(cx.spawned);
+  };
+  return { draw, button, press, lit: () => "click" in button(), red: () => draw().texts.filter(({ color }) => color === "ansi1").map(({ text }) => text) };
+}
+
+test("a card whose step the human has gets Go to tab in place of Stop and Follow, and two clicks on it go to the tab of the session once, and then show the view Terminal", async () => {
+  const { draw, button, press, lit, red } = await taken(yours());
+  const { ids } = draw();
+  assert.deepEqual([...idsOf(ids, "stop-"), ...idsOf(ids, "follow-"), ...idsOf(ids, "go-to-")], [`stop-box-${FOLDER}`, `go-to-${FOLDER}`]);
+  assert.deepEqual(read(ids.get(`stop-box-${FOLDER}`)).texts.map(({ text }) => text), ["Go to tab"]);
+  let shown = () => {};
+  world.answer = (what: string) => (what === "tab.select" ? new Promise<void>((resolve) => (shown = resolve)) : undefined);
+  const before = button();
+  assert.ok(lit());
+  const pressed = press(before);
+  assert.ok(!lit(), "it is dimmed while Herdr goes there");
+  const again = press(before); // It can come before the button is drawn as dimmed.
+  await new Promise(setImmediate);
+  assert.deepEqual(world.runs, [SELECTS], "the view waits for the tab");
+  shown();
+  await Promise.all([pressed, again]);
+  assert.deepEqual([world.runs, lit(), red()], [[SELECTS, TERMINAL], true, []]);
+});
+
+test("a card whose session Herdr finds in no tab says so in red with the process of its hive take, and the view stays, until Go to tab is pressed again or the human takes the card over anew", async () => {
+  const { press, lit, red } = await taken(yours(), false);
+  const says = "Herdr finds no tab with your session. hive take runs as process 4123, in the terminal where you started it.";
+  const pressed = press();
+  await new Promise(setImmediate);
+  assert.deepEqual([JSON.parse(world.asked.at(-1)[1][1]).pids, lit()], [[4123], false], "idle.ts is asked whether that process runs");
+  world.reads.at(-1)({ code: 0, stdout: JSON.stringify({ idle: [], bare: [], gone: [], ended: [] }), stderr: "" });
+  await pressed;
+  assert.deepEqual([red(), lit(), world.runs], [[says], true, []]);
+
+  const reads = (card: object) => void (world.kept["hive-seen"] = { repo: "/code/api", cards: [card] });
+  reads(yours({ since: Date.now() + 60_000 }));
+  assert.deepEqual(red(), []);
+  reads(yours());
+  assert.deepEqual(red(), [says]);
+
+  Object.assign(world, IN_TAB);
+  await press();
+  assert.deepEqual([red(), lit(), world.runs], [[], true, [SELECTS, TERMINAL]]);
+});
+
+test("the samples that Herdr's check draws have a card with a reported total and a failed test, one with an estimated total, one with no total, and one on 3 machines, of which one has a failed test, and two whose step the human has, of which one couldn't be gone to", async () => {
   const { section } = await agents();
   const { ids } = read(section.agentsSamples(THEME)[0]);
   const bars = idsOf(ids, "tests-").filter((id) => /^tests-bar-|-bar$/.test(id)).map((id) => filled(ids.get(id)));
@@ -209,4 +270,6 @@ test("the samples that Herdr's check draws have a card with a reported total and
     ["87:muted"],
     ["1/3:muted", "mini-1:muted", "96/185:muted", "2/3:muted", "this Mac:muted", "1 failed:ansi1", "71/185:muted", "3/3:muted", "rent-51549:muted", "47/185:muted"],
   ]);
+  const goTo = idsOf(ids, "go-to-").map((id) => said(ids.get(`card-${id.slice("go-to-".length)}`)).filter((text) => text.startsWith("Go to tab:") || text.endsWith(":ansi1")));
+  assert.deepEqual(goTo, [["Go to tab:foreground"], ["Herdr finds no tab with your session. hive take runs as process 4123, in the terminal where you started it.:ansi1", "Go to tab:foreground"]]);
 });

@@ -58,19 +58,22 @@ function stretchesOf({ pid }, lines) {
  * Each run of the tests of a step, in the order that they started, with the line of its
  * `end` and how it `went`. One that was stopped has no line for its end, so one without
  * that is running only when it is the last run of the tests of the step that runs, and
- * began after that step did. Else it was stopped.
- * @param {{ pid: number | null }} read
+ * began after that step did, or since the human has the step, which is from `theirs` on.
+ * Else it was stopped.
+ * @param {{ pid: number | null, theirs?: string }} read
  * @param {Line[]} lines
  * @returns {{ line: Line, end: Line | null, went: Went }[]}
  */
 export function testsOf(read, lines) {
+  const { theirs } = read;
   const running = stretchesOf(read, lines).find(({ runs }) => runs)?.line;
   return lines.flatMap((line, i) => {
     if (!isOfTests(line) || !isStart(line)) return [];
     const next = lines.slice(i + 1).find(({ step }) => step === line.step);
     if (next !== undefined && !isStart(next)) return [{ line, end: next, went: next.event === "passed" ? "passed" : "failed" }];
-    const isRunning = next === undefined && running !== undefined && stepOf(line) === running.step && i > lines.indexOf(running);
-    return [{ line, end: null, went: isRunning ? "running" : "stopped" }];
+    const isOfStep = running !== undefined && stepOf(line) === running.step && i > lines.indexOf(running);
+    const isTheirs = theirs !== undefined && Date.parse(line.time) >= Date.parse(theirs);
+    return [{ line, end: null, went: next === undefined && (isOfStep || isTheirs) ? "running" : "stopped" }];
   });
 }
 
@@ -135,7 +138,8 @@ export function figuresOf({ model, cost, steps, at }, lines, now) {
 /**
  * What is in the chart, which is `width` wide and goes from the first line at its left to
  * `now` at its right, or null when no step started in the lines, or there is no room or no
- * known width. All places are in pixels. `height` is without the times below.
+ * known width. All places are in pixels. `height` is without the times below. `read` is as
+ * testsOf takes it.
  *
  * - `lanes` has one for each of the card's `steps`, and then for each other step in the lines. One `isReached` when the lines have its step, or its tests.
  * - `bars` are the steps, each in the lane with that number, with its time as `words` when it is wide enough. The one that `runs` goes to now.
@@ -147,7 +151,7 @@ export function figuresOf({ model, cost, steps, at }, lines, now) {
  *
  * A line can be of later than now, or of before the first one, when the clock was set back.
  * It then counts as one of now, or of the first.
- * @param {{ pid: number | null }} read
+ * @param {{ pid: number | null, theirs?: string }} read
  * @param {string[]} steps
  * @param {Line[]} lines
  * @param {number} now

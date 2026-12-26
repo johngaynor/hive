@@ -1,7 +1,8 @@
 // Prints, as JSON, which of the given processes are shells with nothing running
-// under them, which of those are bare, and which of the given folders don't
-// exist. The panel runs this before it closes a tab, and before it ends a chat
-// that came back as a bare shell. It is given `{ "pids": [...], "folders": [...] }`
+// under them, which of those are bare, which of the given folders don't exist, and
+// which of the processes have ended. The panel runs this before it closes a tab,
+// before it ends a chat that came back as a bare shell, and before it says where a
+// hive take runs that is in no tab. It is given `{ "pids": [...], "folders": [...] }`
 // as its one argument, and changes nothing.
 //
 // Anything that can't be told counts as running, so the tab stays. That includes
@@ -37,8 +38,8 @@ export function processes(): string {
   return execFileSync("ps", ["-A", "-ww", "-o", "pid=,ppid=,tty=,command="], { encoding: "utf8", maxBuffer: Infinity });
 }
 
-/** Which of `pids` are shells at their prompt that no process has as its parent, which of those have nothing in their terminal but shells at their prompt and `login`, and which of `folders` are gone. */
-export function idleOf(pids: number[], folders: string[], table = processes()): { idle: number[]; bare: number[]; gone: string[] } {
+/** Which of `pids` are shells at their prompt that no process has as its parent, which of those have nothing in their terminal but shells at their prompt and `login`, which of `folders` are gone, and which of `pids` have ended. */
+export function idleOf(pids: number[], folders: string[], table = processes()): { idle: number[]; bare: number[]; gone: string[]; ended: number[] } {
   const terminalOf = new Map<number, string>();
   const commands = new Map<number, string>();
   const parents = new Set<number>();
@@ -57,6 +58,7 @@ export function idleOf(pids: number[], folders: string[], table = processes()): 
     idle,
     bare: idle.filter((pid) => !busy.has(terminalOf.get(pid)!)),
     gone: folders.filter((folder) => path.isAbsolute(folder) && !existsSync(folder)),
+    ended: pids.filter((pid) => !commands.has(pid)),
   };
 }
 

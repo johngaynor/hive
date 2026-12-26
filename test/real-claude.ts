@@ -85,7 +85,7 @@ import path from "node:path";
 import { chatFolder, ownClaudeFolder, whoPays } from "../src/agent/billing.ts";
 import { runChat } from "../src/agent/chat.ts";
 import type { Reply } from "../src/agent/chat.ts";
-import type { Tap } from "../src/agent/chat-guard.ts";
+import type { Tap } from "../src/agent/chat-hook.ts";
 import { END } from "../src/factory/factory.ts";
 import type { Factory, Step } from "../src/factory/factory.ts";
 import { SessionError, runSession } from "../src/agent/claude.ts";

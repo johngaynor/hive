@@ -214,18 +214,25 @@ const BARE: [what: string, processes: string[], bare: boolean][] = [
 ];
 for (const [what, processes, bare] of BARE) {
   test(`an idle shell ${what} is ${bare ? "" : "not "}bare`, () => {
-    assert.deepEqual(idleOf([9], [], processes.join("\n")), { idle: [9], bare: bare ? [9] : [], gone: [] });
+    assert.deepEqual(idleOf([9], [], processes.join("\n")), { idle: [9], bare: bare ? [9] : [], gone: [], ended: [] });
   });
 }
 
 test("a shell with something under it is neither idle nor bare", () => {
-  assert.deepEqual(idleOf([9], [], "5 1 ?? herdr-core\n9 5 ttys003 -zsh\n10 9 ttys003 make"), { idle: [], bare: [], gone: [] });
+  assert.deepEqual(idleOf([9], [], "5 1 ?? herdr-core\n9 5 ttys003 -zsh\n10 9 ttys003 make"), { idle: [], bare: [], gone: [], ended: [] });
 });
 
 test("a process that has ended is not an idle shell, and nor is anything that is no pid", async () => {
   const ended = spawn("true");
   await once(ended, "close");
   assert.deepEqual(idleOf([ended.pid!, 0.5, -3], []).idle, []);
+});
+
+test("the processes that have ended are the ones that idle.ts says so of, as it prints them, and not one that runs", async () => {
+  const ended = spawn("true");
+  await once(ended, "close");
+  const out = execFileSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/idle.ts"), JSON.stringify({ pids: [process.pid, ended.pid], folders: [] })], { encoding: "utf8" });
+  assert.deepEqual(JSON.parse(out).ended, [ended.pid]);
 });
 
 test("a shell at its prompt is idle also when the list of all processes is longer than the 1 MB that Node allows by default", (t) => {
@@ -244,5 +251,5 @@ test("the folders that don't exist are the ones that idle.ts says are gone, as i
   t.after(() => rmSync(here, { recursive: true }));
   const folders = [here, path.join(here, "removed"), "relative"];
   const out = execFileSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/idle.ts"), JSON.stringify({ pids: [], folders })], { encoding: "utf8" });
-  assert.deepEqual(JSON.parse(out), { idle: [], bare: [], gone: [path.join(here, "removed")] });
+  assert.deepEqual(JSON.parse(out), { idle: [], bare: [], gone: [path.join(here, "removed")], ended: [] });
 });

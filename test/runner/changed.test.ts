@@ -8,7 +8,7 @@ import type { TestContext } from "node:test";
 import { git } from "../../src/git/git.ts";
 import { noteRoutine } from "../../src/routine/routine-note.ts";
 import { CARRY_ON } from "../../src/card/detach.ts";
-import { pickedFor, readChanged } from "../../src/runner/changed.ts";
+import { importersIn, pickedFor, readChanged } from "../../src/runner/changed.ts";
 import type { Listed } from "../../src/runner/changed.ts";
 import { inArea, readTimes } from "../../src/runner/times.ts";
 import { RUNS_HERE, hiveTest } from "../dispatching.ts";
@@ -62,6 +62,10 @@ const BASE: Record<string, string> = {
   "test/factory/factory.test.ts": "one\n",
   "test/card/by-path.test.ts": 'const folder = "factories/default";\n',
   "test/card/by-name.test.ts": "const through = \"hive's factory default\";\n",
+  "src/watch/hook.ts": 'import { h } from "./hooked.ts";\n',
+  "src/watch/hooked.ts": "export const h = 1;\n",
+  "test/card/starts.test.ts": "// Starts hive: none\n// Starts file: src/watch/n.ts, src/watch/hook.ts\n",
+  "test/card/starts-late.test.ts": 'import "node:fs";\n// Starts file: src/watch/hook.ts\n',
   "package.json": "{}\n",
 };
 
@@ -137,6 +141,15 @@ const PICKED: [what: string, change: (checkout: string) => void, areas: string, 
     "cli/installs, for test/cli/installs.test.ts, which starts hive install worker, whose modules reach src/watch/w.ts",
     `cli/odd, for test/cli/odd.test.ts, which counts as starting hive install worker, whose modules reach src/watch/w.ts, since ${FROB}`,
     "watch, for src/watch/w.ts",
+  )],
+  ["a source file that a test file says it starts", (c) => write(c, "src/watch/hook.ts"), "card/starts watch", runs("card/starts, for test/card/starts.test.ts, which starts src/watch/hook.ts", "watch, for src/watch/hook.ts")],
+  ["a source file that one which a test file says it starts imports", (c) => write(c, "src/watch/hooked.ts"), "card/starts watch", runs(
+    "card/starts, for test/card/starts.test.ts, which starts src/watch/hook.ts, whose imports reach src/watch/hooked.ts",
+    "watch, for src/watch/hooked.ts, src/watch/hook.ts, whose imports reach src/watch/hooked.ts",
+  )],
+  ["a source file that a test file says it starts, and one that it imports", (c) => (write(c, "src/watch/hook.ts", `${BASE["src/watch/hook.ts"]}// Two\n`), write(c, "src/watch/hooked.ts")), "card/starts watch", runs(
+    "card/starts, for test/card/starts.test.ts, which starts src/watch/hook.ts",
+    "watch, for src/watch/hook.ts, src/watch/hooked.ts",
   )],
   ["src/cli.ts", (c) => write(c, "src/cli.ts"), "cli/bare cli/installs cli/odd cli/runs", runs(
     `cli/bare, for test/cli/bare.test.ts, which counts as starting every command of src/cli.ts, since ${NO_HEADER}`,
@@ -286,6 +299,7 @@ test("hive test --changed says that its pick is 51% of the suite, and runs only 
 const HIVES_OWN: [file: string, areas: string[]][] = [
   ["src/card/events.ts", ["card", "cli", "herdr/ended", "herdr/herdr", "herdr/settings", "log", "routine", "runner/stands", "runner/tests", "runner/tests-panel", "space/space", "watch"]],
   ["src/notify/run.ts", ["notify", "install"]],
+  ["src/agent/gh-commands.ts", ["agent", "bench", "card", "routine", "watch"]],
   ["src/bench/run.ts", ["bench", "cli"]],
   ["src/bench/show.ts", ["bench", "cli"]],
   ["README.md", ["docs", "repo/commands", "watch/watch-main"]],
@@ -311,6 +325,33 @@ for (const [file, areas] of HIVES_OWN) {
     assert.deepEqual(areas.filter((area) => !runsAmong(picked, area)), [], says);
   });
 }
+
+/** Each row is a hook of hive's own that judges what an agent or a chat asks to run, and all the areas that a change to it runs. */
+const HOOKS: [file: string, areas: string[]][] = [
+  ["src/agent/guard.ts", ["agent", "card/step-guard", "notify/notifier-asks"]],
+  ["src/agent/chat-guard.ts", ["agent", "notify/notifier-asks"]],
+];
+
+for (const [file, areas] of HOOKS) {
+  test(`hive test --changed runs only the own area of hive's own ${file} and the tests that start it`, () => {
+    const picked = pickedFor(HIVE, [{ file, deleted: false }], hivesList());
+    assert.deepEqual(picked.areas, areas, picked.says);
+  });
+}
+
+test("each file that a test file of hive's own says it starts is there, and a change to it runs that test", () => {
+  const { files } = importersIn(HIVE);
+  const starts = files.filter((file) => file.endsWith(".test.ts")).flatMap((file) => {
+    const line = /^\/\/ Starts file:(.*)$/m.exec(readFileSync(path.join(HIVE, file), "utf8"));
+    return line === null ? [] : line[1]!.split(",").map((started): [test: string, started: string] => [file, started.trim()]);
+  });
+  assert.ok(starts.length > 0);
+  assert.deepEqual(starts.filter(([, started]) => !files.includes(started)), []);
+  for (const [file, started] of starts) {
+    const { says } = pickedFor(HIVE, [{ file: started, deleted: false }], hivesList(), { narrows: false });
+    assert.ok(says.includes(`${file}, which starts ${started}`), says);
+  }
+});
 
 /** Each row is a file of a factory that hive ships, and the areas that a change to it must not pick, since their test files name only the other factory. It is the pick before it is narrowed, since narrowing one that is too wide would leave them out. */
 const NOT_PICKED: [file: string, areas: string[]][] = [
