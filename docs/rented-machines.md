@@ -691,7 +691,7 @@ A run of all the tests then goes as 8 shards when it took longer than 10 minutes
 
 **These runs go as they do while it is off,** by [how long their tests took and how many machines are free](tests.md#taking-turns-with-the-tests), and rent as any other run:
 
-- A run of all the tests that took 5 minutes or less before, or no longer than the time that you set with `--over`, by the same history, or of which hive has counted no run that passed, whatever that time is.
+- A run of all the tests that took no longer before than the time that you set with `--over`, or than 5 minutes when you set none, by the same history. So does one of which hive has counted no run that passed, whatever that time is.
 - A run of some areas, and a run in a repo whose `test-shards` is `false` or missing. A [routine's](routines.md#routines) run and one with no dispatcher are never split.
 - Every run while the level is `off`. The number is saved then too, and `hive rent shards` says `The level is off, so nothing is rented and the tests go as if this were off, until you set another with hive rent level.` When the file with the level can't be read or has no level in it, it says why in place of that.
 - Every run while the dispatcher can't rent, as when AWS can't be reached or has just refused a launch, or when it started with [a file of the figures](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it) that it can't use. `hive rent shards` then says `The dispatcher can't rent now, so the tests go as if this were off until it can:` with why. A machine that AWS refused for [a spike](#rent-a-spike) doesn't count, since the level goes on renting after that. The next two paragraphs say from when and until when the dispatcher holds that it can't rent.
