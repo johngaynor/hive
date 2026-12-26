@@ -1,10 +1,11 @@
 // The tabs of Herdr that answers to cards run in, those that Follow has hive follow run
 // in, and those that Take over has hive take run in: it opens each, goes to a tab of
 // Follow or Take over that is there, and closes those that have done. closing.js says
-// which those are.
+// which those are. For Go to tab it goes to the tab that your session on a card runs in,
+// also one that hive didn't open.
 import { appHome, exec, panes, run, spaces, terminals } from "herdr";
 import { cardFolders, claim, followName, followTabs, hiveTabs, isBusy, replaced, tabName, takeName, toClose } from "./closing.js";
-import { answerTabs, seen, tellAnswerTabs } from "./seen.js";
+import { answerTabs, seen, tabOf, tellAnswerTabs } from "./seen.js";
 
 /** Whether tabs are being looked at, so that two looks don't close the same tab twice. */
 let looking = false;
@@ -109,20 +110,48 @@ export const openTake = (card, spaceId) => goOrOpen(takeName(card.name), card.ta
  * Those that aren't the card's by followTabs are left as they are, also one that may be.
  */
 async function goOrOpen(name, argv, card, spaceId) {
-  const named = spaces().filter(({ machine }) => !machine).flatMap((space) => hiveTabs(space, panes(), terminals()).filter((tab) => tab.name === name).map((tab) => ({ space: space.id, tab })));
-  if (named.length > 0) {
-    const tabs = named.map(({ tab }) => tab);
-    const { idle, gone } = await probe(tabs, tabs.flatMap((tab) => cardFolders(tab, tab.folders)));
-    const its = followTabs({ tabs, name, card, cards: seen().cards ?? [], gone });
-    const there = tabIds();
-    // One that has changed since the look began may have something running in it by now.
-    const busy = named.find(({ space, tab }) => its.includes(tab) && there.includes(tab.id) && (isBusy(tab, idle) || unchanged(space, [tab]).length === 0));
-    if (busy !== undefined) return inSpace(busy.space, "Couldn't go to its tab", "tab.select", { id: busy.tab.id });
-    const [left] = await close(its.map(({ id }) => id).filter((id) => there.includes(id)));
-    if (left !== undefined) throw new Error(`Couldn't open a tab: the old one couldn't be closed: ${left.why}`);
-  }
+  const { busy, idle } = await tabsNamed(name, card);
+  if (busy !== undefined) return goTo(busy.id, busy.space);
+  const [left] = await close(idle);
+  if (left !== undefined) throw new Error(`Couldn't open a tab: the old one couldn't be closed: ${left.why}`);
   await inSpace(spaceId, "Couldn't open a tab", "tab.new", { name, space: spaceId, folder: card.folder, argv, focus: true });
 }
+
+/**
+ * Goes to the tab with your session on the card, whose step you have, in whichever
+ * space of this computer it is: the one that its hive take runs in, by the card's
+ * `pid`, whatever that tab is called. Herdr may not know that process. Then it is the
+ * card's own tab of Take over in which something runs or may run. With neither, or
+ * when Herdr can't go there, it throws why. It opens and closes no tab.
+ */
+export async function goToTake(card) {
+  const id = tabOf(card.pid);
+  const space = here().find(({ tabs }) => tabs.some((tab) => tab.id === id));
+  if (space !== undefined) return goTo(id, space.id);
+  const { busy } = await tabsNamed(takeName(card.name), card);
+  if (busy === undefined) throw new Error(`Your session is in no tab of this Herdr. It is in the terminal where hive take runs as process ${card.pid}.`);
+  await goTo(busy.id, busy.space);
+}
+
+/** Herdr's spaces on this computer. */
+const here = () => spaces().filter(({ machine }) => !machine);
+
+/** The card's tabs with this `name`, by followTabs, in all the spaces of this computer: as `busy` the first in which something runs or may run, by its id and the id of its space, or undefined with none, and as `idle` the ids of all of them then, in which nothing runs. */
+async function tabsNamed(name, card) {
+  const named = here().flatMap((space) => hiveTabs(space, panes(), terminals()).filter((tab) => tab.name === name).map((tab) => ({ space: space.id, tab })));
+  if (named.length === 0) return { busy: undefined, idle: [] };
+  const tabs = named.map(({ tab }) => tab);
+  const { idle, gone } = await probe(tabs, tabs.flatMap((tab) => cardFolders(tab, tab.folders)));
+  const its = followTabs({ tabs, name, card, cards: seen().cards ?? [], gone });
+  const there = tabIds();
+  // One that has changed since the look began may have something running in it by now.
+  const busy = named.find(({ space, tab }) => its.includes(tab) && there.includes(tab.id) && (isBusy(tab, idle) || unchanged(space, [tab]).length === 0));
+  if (busy !== undefined) return { busy: { id: busy.tab.id, space: busy.space }, idle: [] };
+  return { busy: undefined, idle: its.map(({ id }) => id).filter((id) => there.includes(id)) };
+}
+
+/** Goes to the tab with this `id`, in the space with the id `space`. */
+const goTo = (id, space) => inSpace(space, "Couldn't go to its tab", "tab.select", { id });
 
 /** Goes to the space with the id and has Herdr do `command` there, or throws why it can't, after `couldnt`. */
 async function inSpace(id, couldnt, command, given) {

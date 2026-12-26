@@ -1,8 +1,9 @@
 // Which session a card's next step carries on, and so which one hive take opens,
 // whether the human has a step now that they took over so, with the words for
-// that, and since when a step runs that they may have had. It only reads the run
-// and who has it, and imports none of what runs the steps, so that what asks any
-// of these needs none of run.ts or step.ts.
+// that, which one they had since the last hand-off, and since when a step runs
+// that they may have had. It only reads the run and who has it, and imports none
+// of what runs the steps, so that what asks any of these needs none of run.ts or
+// step.ts.
 
 import { END, sharedWithin } from "../factory/factory.ts";
 import type { Factory, Step } from "../factory/factory.ts";
@@ -53,6 +54,19 @@ export function haveIt({ folder, taken = [] }: Pick<Run, "folder" | "taken">): T
   if (last === undefined || last.to !== undefined || runnerOf(folder) === null) return null;
   const [since, locked] = [new Date(last.from), lockedAt(folder)];
   return locked === null || since < locked ? null : { step: last.step, since };
+}
+
+/** A step that the human had, from when to when, in milliseconds since 1970. `to` is null when hive didn't see the end of it. */
+export interface Had {
+  step: string;
+  from: number;
+  to: number | null;
+}
+
+/** The last step of `run` that the human had since its last hand-off, or null when they had none. It counts until the step hands off, also when the step has run since and crashed or was stopped. It says nothing of whether they have it still. */
+export function hadIt({ handoffs, taken = [] }: Pick<Run, "handoffs" | "taken">): Had | null {
+  const last = taken.findLast(({ after }) => after === handoffs.length);
+  return last === undefined ? null : { step: last.step, from: Date.parse(last.from), to: last.to === undefined ? null : Date.parse(last.to) };
 }
 
 /** Since when the watch says that the step of `run` runs, for a run that a hive has while the human hasn't that step. It is when the run was last saved, as it is when a step hands off and when the human goes on with the card, but a take-over leaves that time as it was. So when they took the step over after that, it is when that ended, or when it began if it has no end: a hive take that was killed can have left their session at work. */
