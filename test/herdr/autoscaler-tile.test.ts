@@ -139,6 +139,7 @@ const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | nul
     ["no burst at moderate when never is set there", "moderate", { burst: "never" }, "each run that waits 5 min"],
     ["no burst at aggressive when 4 runs are set there and no run has to wait", "aggressive", { burst: 4 }, "each waiting run, plus 1 spare"],
     ["the 4 runs and the 3 minutes that are set at aggressive, beside its spare", "aggressive", { burst: 4, wait: 3 }, "each run that waits 3 min, or at once when 4 wait, plus 1 spare"],
+    ["the 2 spares that are set at low", "low", { spares: 2 }, "each run that waits 10 min, plus 2 spares"],
   ] as const).map(([what, level, figures, rents]): (typeof PRINTS)[number] => [what, "low\n", null, { levels: rowsWith({ rents }, [level]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, JSON.stringify({ [level]: figures })]),
   ["the 10 machines that are set at most at low and at max", "low\n", null, { levels: rowsWith({ most: "10" }, ["low", "max"]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"most":10},"max":{"most":10}}\n'],
   ...([
