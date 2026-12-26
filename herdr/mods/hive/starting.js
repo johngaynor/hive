@@ -12,7 +12,7 @@ export function startsIn(at) {
 }
 
 /** The text as one word of an sh command. */
-const quoted = (text) => `'${text.replaceAll("'", "'\\''")}'`;
+export const quoted = (text) => `'${text.replaceAll("'", "'\\''")}'`;
 
 /**
  * The program and its arguments that run `command`, a hive do, in `folder`.
