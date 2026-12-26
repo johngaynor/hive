@@ -13,12 +13,17 @@
 // Take over is the one that it does itself: it has `hive take` open the step's own
 // session in a tab, as openTake in tabs.js finds or opens it, then shows the view
 // Terminal and closes the dialog. It is dimmed for a step with no such session.
+//
+// Once that session has ended, the dialog says that you had the step, and from when to
+// when, and the button for what `hive resume` does is called Hand back, until the step
+// hands off.
 import { div } from "gpui-kit";
 import { InputState, TextView, v_flex } from "gpui-base";
 import { checking, closeOverlay, props } from "herdr";
 import { shownAs, takeOf } from "./answers.js";
 import { AGE_MS, money } from "./card-look.js";
 import { BOX_MS, Followed, SIZE, boxRow, close, factLines, failureLines, failuresOf, handOver, noteLine, openDialog, sendButton, sentLine } from "./card-dialog.js";
+import { timeOf } from "./chart.js";
 import { button, buttonsRow, dialogOf, fact, issueButton, onStep } from "./dialog.js";
 import { modelName } from "./find.js";
 import { stoodFor } from "./needs.js";
@@ -149,6 +154,8 @@ export function samples(t) {
     { ...none, card: cutOff, take: null },
     { ...none, card: { ...card, status: "Working", text: "build" }, note: "The card is no longer stuck. It is Working: build", take: null },
     { ...none, card: null, note: "The card is gone.", take: null },
+    { ...none, card: { ...card, had: { step: "build", from: 0, to: 720_000 } } },
+    { ...none, card: { ...card, had: { step: "build", from: 0, to: null } } },
   ].map((state, i) => div().id(`stuck-sample-${i}`).h(SIZE.height).flex_none().child(page(t, state, { close() {}, goOn() {}, takeOver() {} })));
 }
 
@@ -157,7 +164,7 @@ function page(t, { card, note, sent, take, box, failures }, on) {
   const stuck = note === null;
   const canGoOn = stuck && sent === undefined;
   const ways = !canGoOn ? [] : [
-    ...(card.resume ? [resumeButton(t, card.resume, on)] : []),
+    ...(card.resume ? [resumeButton(t, card, on)] : []),
     ...(take ? [button(t, "stuck-take", "Take over", "Go on with the step yourself in its own session, as hive take does", take.can ? () => on.takeOver() : undefined)] : []),
     ...(card.answer ? [sendButton(t, "stuck", box, on.goOn)] : []),
   ];
@@ -193,11 +200,12 @@ function why(t, card) {
   ];
 }
 
-/** The step that the card is on, the model of it, what all its steps cost so far, and its worktree, each when hive knows it, and `noTake`, which is why its step can't be taken over, if there is one. */
+/** The step that the card is on, that you had it and from when to when, if you did, the model of it, what all its steps cost so far, and its worktree, each when hive knows it, and `noTake`, which is why its step can't be taken over, if there is one. */
 function facts(t, card, noTake) {
-  const { model, cost, name, folder } = card;
+  const { had, model, cost, name, folder } = card; // Just after an update of the panel, a card can still have no `had`.
   return [
     ...(card.at < card.steps.length ? [onStep(t, card)] : []),
+    ...(had ? [fact(t, "You had it", `${had.step}, from ${timeOf(had.from)} ${had.to === null ? "on" : `to ${timeOf(had.to)}`}`)] : []),
     ...(model ? [fact(t, "Agent", modelName(model))] : []),
     ...(cost != null ? [fact(t, "Cost", `${money(cost)} so far, at API prices`)] : []),
     fact(t, "Worktree", div().id("stuck-worktree").w_full().truncate().tooltip(folder).child(name)),
@@ -205,9 +213,10 @@ function facts(t, card, noTake) {
   ];
 }
 
-/** The button for `hive resume`, named after the step that it runs. A card that was broken down has no step left to run, and one that an older panel read doesn't say. */
-function resumeButton(t, { step }, on) {
-  const label = step ? `Run ${step} again` : "Resume";
-  const tip = step === null ? "Finish breaking it down, as hive resume does" : "Go on with it as it was, as hive resume does";
+/** The button for `hive resume`, named after the step that it runs, or after what it does for you when you had that step. A card that was broken down has no step left to run, and one that an older panel read doesn't say. */
+function resumeButton(t, { resume: { step }, had }, on) {
+  const [label, tip] = had
+    ? ["Hand back", `Have ${step} run once more on what you did, as hive resume does`]
+    : [step ? `Run ${step} again` : "Resume", step === null ? "Finish breaking it down, as hive resume does" : "Go on with it as it was, as hive resume does"];
   return button(t, "stuck-resume", label, tip, (_event, cx) => on.goOn(null, cx), true);
 }
