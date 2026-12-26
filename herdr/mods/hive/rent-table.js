@@ -4,15 +4,18 @@
 //
 // Each figure that rent-figures.ts lists can be set, and is in a box to type in, which
 // settings.js makes with figureBoxes() and fills. The others are plain text. Under the
-// table is what went wrong with the last figure that was to be saved, in red, such as
-// why hive refused it.
+// table is what went wrong with the last figure that was to be saved or put back, in
+// red, such as why hive refused it.
 //
 // A figure that the user set is in the accent colour, with hive's default in its
-// tooltip. That goes by what rent-figures.ts says is set, which is also so for one that
-// was set to its default, and for an idle time from the older file rent-idle.
+// tooltip and a Reset beside its box, which puts that default back. That goes by what
+// rent-figures.ts says is set, which is also so for one that was set to its default, and
+// for an idle time from the older file rent-idle.
 //
 // The section is narrower than the table in most windows. So the figures are in a box
 // that scrolls sideways, and the names of the levels are beside that, where they stay.
+// For the same reason, a column has room for a Reset only while one of its figures is
+// set. The boxes are as wide either way.
 import { div } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
 
@@ -25,9 +28,10 @@ const TIMES = ["idle", "wait"];
 /** What a level has for a figure that can't be set there. Max rents all of its machines at once and holds them, so it has none for the others. */
 const FIXED = { max: { idle: "never" } };
 
-/** How wide the names of the levels are, how wide each column of figures and each box in it is, and how far apart they are, in pixels. */
+/** How wide the names of the levels are, how wide each box is, and a column of figures with no Reset, how wide a Reset is, and how far apart all of them are, in pixels. */
 const NAMES = 70;
 const COLUMN = 60;
+const RESET = 32;
 const APART = 8;
 /** How high the heads are, which has room for three lines, how high each level's row is, and how high a box in it is. */
 const HEAD = 40;
@@ -48,14 +52,15 @@ export const figureBoxes = () => Object.fromEntries(LEVELS.flatMap(([level]) => 
 /** What is typed for that figure, as the table would show it: with no spaces around it, and for a time with no `m` after it, which hive rent set takes and rent-figures.ts leaves out. */
 export const asShown = (figure, typed) => (TIMES.includes(figure) ? typed.trim().replace(/m$/, "") : typed.trim());
 
-/** The table, or what is said in its place. `list` and `say` are as in UNREAD_FIGURES, `busy` is whether a figure is being saved, which dims the boxes, `refusal` is what went wrong with the last one, or null, and `boxes` is what figureBoxes() gave. */
-export function rentTable(t, { list, say, busy = false, refusal = null }, boxes) {
+/** The table, or what is said in its place. `list` and `say` are as in UNREAD_FIGURES, `busy` is whether a figure is being saved or put back, which dims the boxes and each Reset, `refusal` is what went wrong with the last one, or null, `boxes` is what figureBoxes() gave, and `reset` is what a click on a Reset calls, with the key of its figure and `cx`. */
+export function rentTable(t, { list, say, busy = false, refusal = null }, boxes, reset) {
   if (list === null) return div().text_color(say.bad ? t.ansi1 : t.muted).child(say.text);
+  const wide = (figure) => (list.some((one) => one.figure === figure && one.isSet) ? COLUMN + APART + RESET : COLUMN);
   // The columns are right in the box that scrolls, and not rows, since it scrolls as far as what is right in it reaches, and a row would only be as wide as the box.
   const table = h_flex().flex_none().w_full().items_start().gap(APART).text_size(12).text_color(t.foreground)
     .child(column(t, NAMES, "Level", LEVELS.map(([, name]) => cell().child(name))))
     .child(h_flex().id("settings-rent-figures").flex_1().min_w(0).items_start().gap(APART).overflow_x_scroll()
-      .children(FIGURES.map(([figure, head]) => column(t, COLUMN, head, LEVELS.map(([level]) => figureCell(t, list, level, figure, busy, boxes))))));
+      .children(FIGURES.map(([figure, head]) => column(t, wide(figure), head, LEVELS.map(([level]) => figureCell(t, list, level, figure, busy, boxes, reset))))));
   return v_flex().flex_none().w_full().gap(APART)
     .child(table)
     .when(refusal !== null, (el) => el.child(div().text_color(t.ansi1).child(refusal)));
@@ -69,15 +74,19 @@ const column = (t, wide, head, cells) => v_flex().flex_none().w(wide)
 /** A cell with nothing in it. All are as high, so that a figure is beside its level's name. */
 const cell = () => h_flex().flex_none().h(ROW).items_center();
 
-/** A figure of a level, in its box, or as plain text, in line with that of the boxes, when it isn't in `list` and so can't be set. */
-function figureCell(t, list, level, figure, busy, boxes) {
-  const drawn = cell().id(`settings-rent-${level}-${figure}`);
+/** A figure of a level, in its box, with a Reset beside that when it is set, or as plain text, in line with that of the boxes, when it isn't in `list` and so can't be set. The tooltip is the whole cell's, so it shows over the Reset too. */
+function figureCell(t, list, level, figure, busy, boxes, reset) {
+  const id = `settings-rent-${level}-${figure}`;
+  const key = figureKey(level, figure);
+  const drawn = cell().id(id);
   const one = list.find((one) => one.level === level && one.figure === figure);
   if (one === undefined) return drawn.pl(INSIDE + 1).text_color(t.foreground).child(FIXED[level]?.[figure] ?? "–");
   return drawn
-    .when(one.isSet, (el) => el.tooltip(`The default is ${one.byDefault}${TIMES.includes(figure) ? " min" : ""}`))
     .child(h_flex().flex_none().w(COLUMN).h(BOX).items_center().rounded(6).border_1().border_color(t.border).opacity(busy ? 0.5 : 1)
-      .child(Input.new(boxes[figureKey(level, figure)]).flex_1().min_w(0).h(BOX - 2).px(INSIDE).text_size(12).text_color(one.isSet ? t.accent : t.foreground)));
+      .child(Input.new(boxes[key]).flex_1().min_w(0).h(BOX - 2).px(INSIDE).text_size(12).text_color(one.isSet ? t.accent : t.foreground)))
+    .when(one.isSet, (el) => el.gap(APART).tooltip(`The default is ${one.byDefault}${TIMES.includes(figure) ? " min" : ""}`)
+      .child(div().id(`${id}-reset`).flex_none().w(RESET).text_size(10).text_color(t.muted).cursor_pointer().opacity(busy ? 0.5 : 1)
+        .hover((s) => s.text_color(t.foreground)).on_click((_event, cx) => reset(key, cx)).child("Reset")));
 }
 
 /** hive's defaults, as rent-figures.ts gives them, and the same with some that were set, for the samples. */
@@ -95,7 +104,7 @@ const SOME_SET = DEFAULTS.map((one) => {
 const REFUSED = "hive rent set low wait takes a whole number of minutes from 0 to 60 with m, as in 3m.";
 const UNUSABLE = "/Users/you/.hive/dispatcher/rent-figures.json can't be used, since it isn't JSON. Put it right, or remove it for hive's own figures.";
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, hive's defaults, figures that are set, the same while one is saved, one that hive refused, and figures that can't be read, each as wide as the section is in a window 1512 wide. `boxes` is what figureBoxes() gave, which nothing has filled there. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, hive's defaults, figures that are set, each with its Reset, the same while one is saved, one that hive refused, and figures that can't be read, each as wide as the section is in a window 1512 wide. `boxes` is what figureBoxes() gave, which nothing has filled there. */
 export function samples(t, boxes) {
   return [
     UNREAD_FIGURES,
@@ -104,5 +113,5 @@ export function samples(t, boxes) {
     { list: SOME_SET, say: null, busy: true },
     { list: SOME_SET, say: null, refusal: REFUSED },
     { list: null, say: { text: UNUSABLE, bad: true } },
-  ].map((figures, i) => v_flex().id(`rent-table-sample-${i}`).w(193).h(240).flex_none().child(rentTable(t, figures, boxes)));
+  ].map((figures, i) => v_flex().id(`rent-table-sample-${i}`).w(193).h(240).flex_none().child(rentTable(t, figures, boxes, () => {})));
 }

@@ -3,6 +3,7 @@
 // updates at a time. It is kept to one by a lock, as the dispatcher is. Pairing,
 // unpairing, the test message and switching threads on need no update, so they
 // work whether or not it runs, and of its files touch only those of the pairing.
+// The bot's menu of commands goes with the pairing: only the paired chat has it.
 
 import { randomInt, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
@@ -18,17 +19,18 @@ import { readLines } from "../card/log.ts";
 import { NOTIFYING, notifierFile } from "../runner/reach.ts";
 import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
+import { inOneLine } from "../plain.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
 import { reposOfSpaces } from "../space/space.ts";
 import { accountsOf, briefOf, cardsOfRepos, isBrief, neededOf, testsOf } from "./brief.ts";
-import { HELPING, MERGING, buttonsOf, cardDataOf, helpingOf, messageOf, pressOf, runIn, standOf, wayOf } from "./cards.ts";
+import { HELPING, MERGING, buttonsOf, cardDataOf, helpingOf, messageOf, pressOf, runIn, spaceDataOf, standOf, wayOf } from "./cards.ts";
 import type { Asked, Letter, Listed, Sent } from "./cards.ts";
 import { isChats } from "./chat-files.ts";
 import { chatPressOf, endChat, isEnd, lookAtChats, newChat, newIn, pressInChat, sayInChat, tell } from "./chats.ts";
 import { NOTIFIERS } from "./index.ts";
 import { mergeOffered, offerOf } from "./merge.ts";
-import { Refused, findToken } from "./notifier.ts";
-import type { Button, Notifier, Update } from "./notifier.ts";
+import { Refused, findToken, sentence } from "./notifier.ts";
+import type { Button, Command, Notifier, Update } from "./notifier.ts";
 import { readSwitches } from "./switches.ts";
 
 /** The letters of the brief's Help all, of the Help all under its question, and of its Cancel. */
@@ -39,6 +41,13 @@ export const PAIRED = "Paired with hive";
 
 /** What the test message says. */
 export const TEST_MESSAGE = "This is a test message from hive.";
+
+/** What the bot's menu lists in the paired chat. */
+const COMMANDS: Command[] = [
+  { command: "new", description: "Start a chat with Claude" },
+  { command: "end", description: "End this chat" },
+  { command: "brief", description: "How your cards stand" },
+];
 
 /** What a code is made of: letters and digits, but for those that look alike. */
 const CODE_CHARACTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -78,6 +87,7 @@ export async function notify(on: Told, stop: AbortSignal): Promise<void> {
     const token = await findToken(service);
     const bot = await service.check(token);
     startCursor(); // Before it says that it runs, so that it sends each event written after that.
+    await showMenu(service, token, on);
     on.listening?.(bot);
     // Each goes on by itself, so that none waits while another tries again, and all end when one fails.
     const ended = new AbortController();
@@ -87,6 +97,41 @@ export async function notify(on: Told, stop: AbortSignal): Promise<void> {
     if (failed !== undefined) throw failed;
   } finally {
     free();
+  }
+}
+
+/** Whether `chat` is a private chat, whose id is its person's. A group's is negative. */
+const isPrivate = (chat: string): boolean => /^\d+$/.test(chat);
+
+/** Has the bot's menu list its commands in the paired chat, when that is a private one. When the chat isn't paired any more once that is done, the menu is taken away again: hive notifier unpair first forgets the chat and then takes the menu away, so one of the two comes after the menu was set. When it can't be set, the notifier says why, and goes on. */
+async function showMenu(service: Notifier, token: string, on: Told): Promise<void> {
+  const chat = read("chat");
+  if (chat === null || !isPrivate(chat)) return;
+  let why: string | null = null;
+  try {
+    await service.showCommands?.(token, chat, COMMANDS);
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    why = sentence(error.message);
+  }
+  if (read("chat") === chat) {
+    if (why !== null) on.says(`The bot's menu couldn't be set in the chat ${chat}: ${why} The notifier tries again the next time that it starts.`);
+    return;
+  }
+  // Also after a failure, since Telegram may have set it all the same.
+  const left = await hideMenu(service, token, chat);
+  if (left !== null) on.says(`The bot's menu may still be in the chat ${chat}, which isn't paired any more: ${left}`);
+}
+
+/** Takes the bot's menu away in `chat`, when that is a private one, and gives back null, or why it couldn't. */
+async function hideMenu(service: Notifier, token: string, chat: string): Promise<string | null> {
+  if (!isPrivate(chat)) return null;
+  try {
+    await service.hideCommands?.(token, chat);
+    return null;
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    return sentence(error.message);
   }
 }
 
@@ -267,7 +312,7 @@ function saveSent(all: AllSent): void {
   save(notifierFile("sent"), `${JSON.stringify(all)}\n`);
 }
 
-/** Does what the person who paired the chat asked there: a press of one of a message's buttons, or of the brief's, or of those under a command that Claude asks for in a chat, a reply to a message, the brief, by /brief or /executive_brief, or a chat with Claude, by /new. The brief and /new are taken from any thread, and a /new also as a reply, but for one to a message of a card or a routine that is still kept, which is taken as any reply to that is. In the thread of a chat with Claude, /end ends that chat, and any other text there, a reply too, is its next message. An /end anywhere else, whatever it replies to, is only told where to send it. What becomes of a chat is told in its own thread, and all else is answered in the main one. Any other reply to the brief, and anything else from that chat, is passed over. */
+/** Does what the person who paired the chat asked there: a press of one of a message's buttons, of the brief's, of a space under the question which one a /new is for, or of those under a command that Claude asks for in a chat, a reply to a message, the brief, by /brief or /executive_brief, or a chat with Claude, by /new. The brief and /new are taken from any thread, and a /new also as a reply, but for one to a message of a card or a routine that is still kept, which is taken as any reply to that is. In the thread of a chat with Claude, /end ends that chat, and any other text there, a reply too, is its next message. An /end anywhere else, whatever it replies to, is only told where to send it. What becomes of a chat is told in its own thread, and all else is answered in the main one. Any other reply to the brief or to the question which space a /new is for, and anything else from that chat, is passed over. */
 async function fromPaired(service: Notifier, token: string, chat: string, update: Update, on: Told): Promise<void> {
   const all = readSent().sent.filter((sent) => sent.chat === chat);
   if (update.press === null) {
@@ -279,8 +324,11 @@ async function fromPaired(service: Notifier, token: string, chat: string, update
     }
     if (!isReply && isBrief(update.text)) return sendBrief(service, token, chat, on);
     const asked = newIn(update.text);
-    const isCards = isReply && all.some(({ message, cards }) => message === update.replyTo && cards === undefined);
-    if (asked !== null && !isCards) return newChat(service, token, chat, update, asked, on.says);
+    const isCards = isReply && all.some(({ message, cards, question }) => message === update.replyTo && cards === undefined && question === undefined);
+    if (asked !== null && !isCards) {
+      const spaces = await newChat(service, token, chat, update, asked, on.says);
+      return Array.isArray(spaces) ? askSpace(service, token, chat, { update: update.id, message: asked, spaces }, on) : undefined;
+    }
     if (inChat) {
       if (update.text.trim() === "") return;
       return sayInChat(service, token, chat, update.thread!, update, on.says);
@@ -299,6 +347,8 @@ async function fromPaired(service: Notifier, token: string, chat: string, update
     if (press === null) return;
     sent = all.find(({ n }) => n === press.n);
     if ("card" in press) return sent === undefined ? undefined : sendListed(service, token, chat, sent, press.card, on);
+    if ("space" in press) return sent === undefined ? undefined : startIn(service, token, sent, press.space, update, on);
+    if (sent?.question !== undefined) return; // It has no buttons but its spaces.
     if (sent?.cards !== undefined && HELPS.includes(press.letter)) return helpAll(service, token, sent, press.letter, on);
     if (sent !== undefined && MERGING.includes(press.letter)) return seeToMerge(service, token, sent, press.letter, on);
     asked = { letter: press.letter };
@@ -306,9 +356,36 @@ async function fromPaired(service: Notifier, token: string, chat: string, update
     sent = all.find(({ message }) => message === update.replyTo);
     asked = { reply: update.text.trim() };
   } else return;
-  if (sent === undefined || sent.cards !== undefined) return; // A message from before what is kept, or of no event, or the brief.
+  if (sent === undefined || sent.cards !== undefined || sent.question !== undefined) return; // A message from before what is kept, or of no event, or the brief, or the question which space a /new is for.
   const outcome = await doneBy(sent, asked, on);
   await editSent(service, token, sent, `${sent.text}\n\n${outcome}`, [sent.links], on);
+}
+
+/** Asks `chat` which space the /new of `question` is for, with a button on its own row for each, and keeps that. One that Telegram hands over again once its question is kept isn't asked about again. A notifier that is killed after Telegram took the question and before it is kept asks a second time, and the buttons of the first then do nothing. When the question can't be sent, the notifier says why, and goes on. */
+async function askSpace(service: Notifier, token: string, chat: string, question: NonNullable<Sent["question"]>, on: Told): Promise<void> {
+  const isSame = (sent: Sent) => sent.chat === chat && sent.question?.update === question.update && sent.question.message === question.message;
+  if (readSent().sent.some(isSame)) return;
+  const text = "Which space is this chat for?";
+  const n = reserve();
+  try {
+    const message = await service.send(token, chat, text, { buttons: question.spaces.map((name, index) => [{ text: name, data: spaceDataOf(n, index) }]) });
+    keep({ n, chat, message, at: Date.now(), text, links: [], worktree: null, keys: {}, question });
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    on.says(error.message);
+  }
+}
+
+/** Starts the chat that the question `sent` is about in the space that it lists at `index`, by the tap of `update`, and has the question say so, with no buttons. When none starts, newChat has told why, and the question stays as it is, for another tap. Once one has started, another tap only has the question say so again, in case that failed before. A press of no space the question lists does nothing. */
+async function startIn(service: Notifier, token: string, sent: Sent, index: number, update: Update, on: Told): Promise<void> {
+  const name = sent.question?.spaces[index];
+  if (sent.question === undefined || name === undefined) return;
+  if (sent.started === undefined) {
+    if ((await newChat(service, token, sent.chat, update, sent.question.message, on.says, name)) !== true) return;
+    const all = readSent();
+    saveSent({ ...all, sent: all.sent.map((kept) => (kept.n === sent.n ? { ...kept, started: name } : kept)) });
+  }
+  await editSent(service, token, sent, `Started in ${inOneLine(sent.started ?? name)}.`, [], on);
 }
 
 /** Runs what was asked of `sent` in its card's worktree, as `wayOf` says, and gives back what was sent, or why not. The notifier's output notes the command that it ran or couldn't run. */
@@ -464,7 +541,7 @@ async function take(service: Notifier, token: string, update: Update, on: Told):
       if (!(error instanceof HiveError)) throw error;
       on.says(error.message);
     }
-    return;
+    return showMenu(service, token, on);
   }
   on.says(`Ignored an update from chat ${update.chat}, which isn't paired.`);
 }
@@ -479,7 +556,7 @@ function pairedPerson(chat: string): { person: string } | { not: string } {
   const user = read("user");
   if (user !== null) return { person: user };
   if (existsSync(notifierFile("user"))) return { not: `since who paired it can't be read from ~/.hive/notifier/user.` };
-  if (/^\d+$/.test(chat)) return { person: chat };
+  if (isPrivate(chat)) return { person: chat };
   return { not: "which an older hive paired without keeping who paired it." };
 }
 
@@ -494,13 +571,14 @@ export async function pair(): Promise<string> {
   return code;
 }
 
-/** Forgets the chat that is paired, and who paired it, and gives the chat back, or null when none was. */
-export async function unpair(): Promise<string | null> {
-  await findToken(notifier());
+/** Forgets the chat that is paired, and who paired it, and then takes the bot's menu away there. Gives back the chat, and why its menu may be left, or null when it isn't. Gives back null when no chat was paired. */
+export async function unpair(): Promise<{ chat: string; menuLeft: string | null } | null> {
+  const service = notifier();
+  const token = await findToken(service);
   const chat = read("chat");
   rmSync(notifierFile("chat"), { force: true });
   rmSync(notifierFile("user"), { force: true, recursive: true }); // Also when something unreadable, such as a folder, is in its place.
-  return chat;
+  return chat === null ? null : { chat, menuLeft: await hideMenu(service, token, chat) };
 }
 
 /** Sends the test message to the chat that is paired, and gives that back. Throws when none is. */

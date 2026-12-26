@@ -92,10 +92,14 @@
 // `hive rent set`, each time the view comes to show. Enter in a box has it save what is
 // typed there, for that figure of that level alone, and the table then shows the figures
 // as it says that they hold. What is typed in another box stays. Enter in a box that has
-// the figure that the table shows saves nothing. The boxes are dimmed while one is
-// saved, and Enter then does nothing. One that hive refuses stays in its box, and why is
-// said in red under the table, until that box has another text or another is saved.
-// When the figures can't be read, it says why in red in place of the table.
+// the figure that the table shows saves nothing. Beside each figure that is set is a
+// Reset, which has rent-figures.ts put hive's default back for that figure alone, with
+// the code of `hive rent reset`. That is then in its box, in place of what was typed
+// there before the click. The boxes and each Reset are dimmed while a figure is saved or
+// put back, and Enter and a click on a Reset then do nothing. A figure that hive refuses
+// stays in its box, and so does one that it refuses to put back. Why is said in red
+// under the table, until that box has another text or another figure is saved or put
+// back. When the figures can't be read, it says why in red in place of the table.
 import { div } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, spaces, writeTextFile } from "herdr";
@@ -285,9 +289,9 @@ export class Settings {
   switches = UNREAD_SWITCHES;
   /** The figures of the rent levels, as rent-figures.ts last said, in the form that rent-table.js draws. */
   figures = UNREAD_FIGURES;
-  /** The key of the figure that is being saved, such as `low wait`, or null. Only one is at a time, since each save writes the file of the figures whole. */
+  /** The key of the figure that is being saved or put back, such as `low wait`, or null. Only one is at a time, since each writes the file of the figures whole. */
   savingFigure = null;
-  /** What rent-figures.ts said went wrong with the last figure that it was to save, such as why hive refused it, with the key of its box and the text that it was said of, or null once Enter saves another. Once that box has another text, it is no longer said. */
+  /** What rent-figures.ts said went wrong with the last figure that it was to save or put back, such as why hive refused it, with the key of its box and the text that it was said of, or null once another is saved or put back. Once that box has another text, it is no longer said. */
   figureRefusal = null;
   /** The names of the API keys that were saved or removed since api-key.ts last answered. The name of the picked one is the same then, but the spend is another key's. */
   changedKeys = new Set();
@@ -451,7 +455,7 @@ export class Settings {
     const refusal = this.figureRefusal === null ? null : of(this.figureRefusal, this.figureBoxes[this.figureRefusal.key].value());
     const figures = { ...this.figures, busy: this.savingFigure !== null, refusal: refusal?.text ?? null };
     const state = { space: this.space?.name ?? null, say: of(this.say, this.box.value()), busy: this.busy, saves, billing: this.billing, account: this.account, apiKey: this.apiKey, keys: this.keys, removals: this.removals, bar: { on: barOn(), off: widgetsOff(), size: barSize() }, usage: usage(), picked: picked(), spend: this.spend, credits, notifier: this.notifier, switches: this.switches, figures, running: seen().notifier, presses: presses(), now: Date.now() };
-    const does = { save: (cx) => this.save(cx), saveKey: (key, cx) => this.saveKey(key, cx), bill: (mode, cx) => this.bill(mode, cx), workOn: (choice, cx) => this.workOn(choice, cx), payWith: (name, cx) => this.payWith(name, cx), remove: (key, cx) => this.remove(key, cx), removeApiKey: (name, cx) => this.removeApiKey(name, cx), switchBar: (cx) => this.switchBar(cx), sizeBar: (size, cx) => this.sizeBar(size, cx), switchWidget: (name, cx) => this.switchWidget(name, cx), pickAccount: (name, cx) => this.pickAccount(name, cx), setCredit: (name, cx) => this.setCredit(name, cx), notify: (command, cx) => this.runNotifier(command, cx), toggle: (event, cx) => this.toggle(event, cx) };
+    const does = { save: (cx) => this.save(cx), saveKey: (key, cx) => this.saveKey(key, cx), bill: (mode, cx) => this.bill(mode, cx), workOn: (choice, cx) => this.workOn(choice, cx), payWith: (name, cx) => this.payWith(name, cx), remove: (key, cx) => this.remove(key, cx), removeApiKey: (name, cx) => this.removeApiKey(name, cx), switchBar: (cx) => this.switchBar(cx), sizeBar: (size, cx) => this.sizeBar(size, cx), switchWidget: (name, cx) => this.switchWidget(name, cx), pickAccount: (name, cx) => this.pickAccount(name, cx), setCredit: (name, cx) => this.setCredit(name, cx), notify: (command, cx) => this.runNotifier(command, cx), toggle: (event, cx) => this.toggle(event, cx), resetFigure: (key, cx) => this.resetFigure(key, cx) };
     return page(t, height, this.box, this.keyBoxes, this.keyName, this.creditBoxes, this.figureBoxes, state, does);
   }
 
@@ -462,7 +466,7 @@ export class Settings {
   }
 
   samples(t) {
-    const does = { save() {}, saveKey() {}, bill() {}, workOn() {}, payWith() {}, remove() {}, removeApiKey() {}, switchBar() {}, sizeBar() {}, switchWidget() {}, pickAccount() {}, setCredit() {}, notify() {}, toggle() {} };
+    const does = { save() {}, saveKey() {}, bill() {}, workOn() {}, payWith() {}, remove() {}, removeApiKey() {}, switchBar() {}, sizeBar() {}, switchWidget() {}, pickAccount() {}, setCredit() {}, notify() {}, toggle() {}, resetFigure() {} };
     return STATES.map((state, i) => div().id(`settings-sample-${i}`).w(1080).h(900).flex_none().child(page(t, 900, this.box, this.keyBoxes, this.keyName, this.creditBoxes, this.figureBoxes, state, does)));
   }
 
@@ -568,25 +572,42 @@ export class Settings {
 
   /** Has rent-figures.ts save what is in the box of the figure `key`, such as `low wait`, unless that is the figure that the table shows, which would mark a default as set by the user. */
   saveFigure(key, cx) {
-    if (this.running.has("figures")) return; // Enter does nothing while another is saved.
+    if (this.running.has("figures")) return; // Enter does nothing while another is saved or put back.
     const shown = this.figures.list?.find(({ level, figure }) => figureKey(level, figure) === key);
     if (shown === undefined || asShown(shown.figure, this.figureBoxes[key].value()) === shown.value) return;
+    this.changeFigure(key, cx);
+  }
+
+  /** Has rent-figures.ts put hive's default back for the figure `key`, such as `low wait`, whatever is in its box. */
+  resetFigure(key, cx) {
+    if (this.running.has("figures")) return; // A click can come before each Reset is drawn as dimmed.
+    this.changeFigure(key, cx, true);
+  }
+
+  /** Has rent-figures.ts save the figure `key`, or put it back when `isReset`, with the boxes and each Reset dimmed until it has answered, and nothing said of the one before. */
+  changeFigure(key, cx, isReset = false) {
     this.savingFigure = key;
     this.figureRefusal = null;
     cx.notify();
-    this.askFigures(cx, key);
+    this.askFigures(cx, key, isReset);
   }
 
-  /** Has rent-figures.ts save what is in the box of the figure `key`, when there is one, and shows the figures that it then says hold. One that it refuses stays in its box, with why under the table. What shows stays until it has answered. When it can't read the figures, there are none, with why in red. */
-  askFigures(cx, key = null) {
-    const sent = key === null ? null : this.figureBoxes[key].value();
+  /** Has rent-figures.ts save what is in the box of the figure `key`, when there is one, or put hive's default back for it when `isReset`, and shows the figures that it then says hold. One that it refuses to save stays in its box, and so does what was typed over one that it refuses to put back, with why under the table. What shows stays until it has answered. When it can't read the figures, there are none, with why in red. */
+  askFigures(cx, key = null, isReset = false) {
+    const box = this.figureBoxes[key];
+    const sent = box?.value();
     this.running.add("figures");
     cx.spawn(async (cx) => {
       try {
-        const { figures, problem } = await runFigures(key === null ? [] : [...key.split(" "), sent.trim()]);
-        if (problem !== null) this.figureRefusal = { key, of: sent, text: problem };
-        if (key !== null) this.figureFilled[key] = problem === null && this.figureBoxes[key].value() === sent ? sent : null; // With null, which no box has, its text stays, also when the figure from before was typed again meanwhile.
+        const { figures, problem } = await runFigures(key === null ? [] : isReset ? ["--reset", ...key.split(" ")] : [...key.split(" "), sent.trim()]);
+        if (key !== null) {
+          // A figure can be put back also when there is a problem, which is then that the older rent-idle can't be removed.
+          const isDone = isReset ? !figures.find(({ level, figure }) => figureKey(level, figure) === key).isSet : problem === null;
+          if (isDone && box.value() === sent) this.figureFilled[key] = sent; // So that the box gets the figure that holds.
+          else if (isDone || !isReset) this.figureFilled[key] = null; // Which no box has, so that its text stays, also when the figure from before was typed again meanwhile.
+        }
         this.tookFigures(figures);
+        if (problem !== null) this.figureRefusal = { key, of: isReset ? box.value() : sent, text: problem }; // Why a figure can't be put back doesn't go by what is in its box.
       } catch (error) {
         this.figures = { list: null, say: { text: error.message, bad: true } };
       }
@@ -966,7 +987,7 @@ async function runBilling(mode) {
   return stdout.trim();
 }
 
-/** What rent-figures.ts says of the figures of the rent levels, as `{ figures, problem }`, once it has saved one as `change` says, such as `["low", "wait", "3"]`, when that isn't empty. `figures` are those that hold, each as listFigures in src/runner/figures.ts has it, but with no `m` after a time, and `problem` is why the one in `change` wasn't saved, or that it was but the older rent-idle can't be removed, or null. It throws an Error that says why when the figures can't be read. */
+/** What rent-figures.ts says of the figures of the rent levels, as `{ figures, problem }`, once it has saved one as `change` says, such as `["low", "wait", "3"]`, or put one back, as with `["--reset", "low", "wait"]`, when that isn't empty. `figures` are those that hold, each as listFigures in src/runner/figures.ts has it, but with no `m` after a time, and `problem` is why the one in `change` wasn't saved or put back, or that it was but the older rent-idle can't be removed, or null. It throws an Error that says why when the figures can't be read. */
 async function runFigures(change) {
   const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/rent-figures.ts`, ...change]);
   if (code !== 0) throw new Error(stderr.trim() || `node ended with ${code}`);
@@ -1138,7 +1159,7 @@ function money(cents, short = false) {
 }
 
 /** The three columns of tiles. Each has GAP at its right, so that they are as wide as the layout's first column, Space, which has it too. `height` is how high they are, Infinity before that is known. Linear and Rented machines are as high as they need, but each at most half of that. */
-function page(t, height, box, keyBoxes, keyName, creditBoxes, figureBoxes, { space, say, busy, saves = { busy: false }, billing, account = { on: { folder: null, signIn: null }, busy: false, say: null }, apiKey = { on: { name: "default", missing: false }, busy: false, say: null }, keys, removals = {}, bar ={ on: false, off: [], size: "thin" }, usage = null, picked = null, spend = null, credits = { busy: false }, notifier = { busy: false, say: null }, switches = UNREAD_SWITCHES, figures = UNREAD_FIGURES, running, presses = { starts: {}, stops: {} }, now = 0 }, { save, saveKey, bill, workOn, payWith, remove, removeApiKey, switchBar, sizeBar, switchWidget, pickAccount, setCredit, notify, toggle }) {
+function page(t, height, box, keyBoxes, keyName, creditBoxes, figureBoxes, { space, say, busy, saves = { busy: false }, billing, account = { on: { folder: null, signIn: null }, busy: false, say: null }, apiKey = { on: { name: "default", missing: false }, busy: false, say: null }, keys, removals = {}, bar ={ on: false, off: [], size: "thin" }, usage = null, picked = null, spend = null, credits = { busy: false }, notifier = { busy: false, say: null }, switches = UNREAD_SWITCHES, figures = UNREAD_FIGURES, running, presses = { starts: {}, stops: {} }, now = 0 }, { save, saveKey, bill, workOn, payWith, remove, removeApiKey, switchBar, sizeBar, switchWidget, pickAccount, setCredit, notify, toggle, resetFigure }) {
   const spent = keys?.admin?.set === true ? spendLine(spend) : null;
   // With one account, there is nothing to pick.
   const on = usage !== null && usage.length > 1 ? shown(usage, picked) : undefined;
@@ -1211,7 +1232,7 @@ function page(t, height, box, keyBoxes, keyName, creditBoxes, figureBoxes, { spa
       .children(telegramLines(t, keys, removals, notifier, remove, notify))
       .children(notifierStatus(t, notifierLine(running, presses, now)));
   const rented = atMostHalf("rented")
-      .child(rentTable(t, figures, figureBoxes));
+      .child(rentTable(t, figures, figureBoxes, resetFigure));
   const column = () => v_flex().flex_1().min_w(0).h_full().pr(GAP).gap(GAP);
   return h_flex().id("settings-columns").size_full().items_start().bg(t.chrome)
     .child(column()

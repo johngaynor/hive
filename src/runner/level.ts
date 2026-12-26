@@ -18,6 +18,7 @@ import { mayHaveRented, rentedInstances } from "./instances.ts";
 import { momentOf, table } from "./prices.ts";
 import { dispatcherFile } from "./reach.ts";
 import type { RentingState } from "./reach.ts";
+import { hasRentShards } from "./rent-shards.ts";
 import { count } from "./runs.ts";
 import { KEPT, addLine, readScaled } from "./scaler-log.ts";
 import { asked } from "./stands.ts";
@@ -142,8 +143,8 @@ export async function setLevel(word: string, time?: string): Promise<string> {
   }
   const from = before === null ? word : levelAt(before, now); // With none to name, there is no line.
   if (from !== word) tries(() => addLine({ time: new Date(now).toISOString(), did: "level", from, to: word, why: time === undefined ? "you set it, from now on" : `you set it, for ${time}` }));
-  const { note } = await asked();
-  return [described(levels, now), ...(unkept === null ? [] : [unkept]), ...note].join("\n");
+  const { note, forShards } = await asked();
+  return [described(levels, now, forShards), ...(unkept === null ? [] : [unkept]), ...note].join("\n");
 }
 
 /** The levels as the file has them, or null when it can't be read or understood. */
@@ -159,10 +160,10 @@ function levelsBefore(): Levels | null {
 /** What hive rent level says of the level that holds now: what it does, until when it holds if it was set for a while, how many machines are rented, and why that can't be told or a machine couldn't be rented. It asks AWS itself when the dispatcher can't say, but not for a hive that has never rented and is at off. It throws a HiveError as readLevels does. */
 export async function levelText(): Promise<string> {
   const [levels, now] = [readLevels(), Date.now()];
-  const { note, renting } = await asked();
+  const { note, renting, forShards } = await asked();
   const { rented, why } = renting !== undefined && (renting.rented !== null || renting.why !== null) ? renting : await rentingNow(levelAt(levels, now));
   const many = rented === null ? "How many machines are rented can't be told." : rented === 0 ? "No machine is rented." : `${count(rented, "machine")} ${rented === 1 ? "is" : "are"} rented.`;
-  return [described(levels, now), many, ...(why === null ? [] : [why]), ...note].join("\n");
+  return [described(levels, now, forShards), many, ...(why === null ? [] : [why]), ...note].join("\n");
 }
 
 /** What hive rent set alone says: a line for each figure that can be set, level by level, with hive's default beside each one that the user set. It throws a HiveError as listFigures does. */
@@ -180,25 +181,25 @@ export async function resetFigure(level: string, figure?: string): Promise<strin
 
 /** What to say of a level once its figures were changed to those that `all` has for it, with what there is to say of the dispatcher. */
 async function doesNow(level: string, all: LevelFigures): Promise<string> {
-  const { note } = await asked();
-  return [`At ${level}, ${does(all[level as Level])}`, ...note].join("\n"); // Changing them throws for any other word.
+  const { note, forShards } = await asked();
+  return [`At ${level}, ${does(all[level as Level], forShards)}`, ...note].join("\n"); // Changing them throws for any other word.
 }
 
-/** What the level does that holds at that moment, with until when it holds and which one does then, if it was set for a while. When the figures that are set can't be told, a line of its own says why in place of what it does, but not at off, which has none that can be set. */
-function described(levels: Levels, at: number): string {
+/** What the level does that holds at that moment, with until when it holds and which one does then, if it was set for a while. When the figures that are set can't be told, a line of its own says why in place of what it does, but not at off, which has none that can be set. `forShards` is as `does` takes it. */
+function described(levels: Levels, at: number, forShards: boolean): string {
   const { level, ends } = holdsAt(levels, at);
   const start = `The level is ${level}${ends === null ? "" : ` until ${momentOf(ends)}, and then ${levelAt(levels, ends)}`}`;
   if (level === "off") return `${start}: the dispatcher rents no machines, and gives each one that is rented back once it has no run and no run waits for it.`;
   const now = figuresNow();
-  return now.figures === null ? `${start}. What it does can't be told.\n${now.why}` : `${start}: ${does(now.figures[level], now.noIdle[level])}`;
+  return now.figures === null ? `${start}. What it does can't be told.\n${now.why}` : `${start}: ${does(now.figures[level], forShards, now.noIdle[level])}`;
 }
 
-/** What a level with those figures does that isn't off, in words that go after its name. When its idle time can't be told, a line of its own says why, which is `whyNoIdle`. */
-function does({ most, spares, idle, wait, burst, holds }: Figures, whyNoIdle?: string): string {
+/** What a level with those figures does that isn't off, in words that go after its name. Where a run has to wait, they name the shards that don't while hive rent shards has a number, but only when the dispatcher rents `forShards`, as asked says. When its idle time can't be told, a line of its own says why, which is `whyNoIdle`. */
+function does({ most, spares, idle, wait, burst, holds }: Figures, forShards: boolean, whyNoIdle?: string): string {
   if (holds) return `the dispatcher rents ${count(most, "machine")} at once, on spot only, and gives none back for being idle.`;
   const together = wait === 0 || burst === Infinity ? "" : `, or at once when ${burst} or more runs wait`;
   const [beside, stays] = spares === 0 ? ["", ""] : [`${together === "" ? "" : ","} and ${count(spares, "spare")}`, ` The ${spares === 1 ? "spare stays" : "spares stay"} while a run waits or a rented machine has one.`];
-  const [waits, atOnce] = wait === 0 ? ["waits", ""] : [`has waited ${count(wait / MINUTE, "minute")}${together}`, " A run that no busy machine could take doesn't wait."];
+  const [waits, atOnce] = wait === 0 ? ["waits", ""] : [`has waited ${count(wait / MINUTE, "minute")}${together}`, ` A run that no busy machine could take doesn't wait${forShards && hasRentShards() ? ", and neither does a shard that comes of hive rent shards" : ""}.`];
   return `the dispatcher rents a machine for each run that ${waits}${beside}, ${most} at most, and gives each back ${afterIdle(whyNoIdle === undefined ? idle : null)}.${stays}${atOnce}${whyNoIdle === undefined ? "" : `\n${whyNoIdle}`}`;
 }
 
