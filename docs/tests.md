@@ -86,13 +86,15 @@ An agent is told 1,000 characters of that at most, since [Claude Code shows it o
 
 It never refuses. It runs all the tests instead, and says why, when a file can't be placed, such as `package.json` or a file at the root of `src/` other than `src/cli.ts`, when a file is in the `all:` list of `test/changed.yaml`, when no changed file is in a test area, such as for a change to only `test/real-claude.ts`, when nothing has changed, when git can't tell what has, and in a repo with no `test/changed.yaml` or one that hive can't use, such as with an `always:` that isn't a list of areas, a repo whose `just test` takes no areas, or a routine's checkout. The `all:` list has the files that need all the tests though the rules above would pick fewer for most of them, such as `src/git/git.ts` and `src/git/worktree.ts`, which nearly all of hive uses, and `src/runner/times.ts`, which reads `test/times.txt` for what runs the tests. Of the files under `test/`, it has `test/run.sh`, `test/run.ts`, `test/count.ts`, `test/report.ts` and `test/shards.ts`, which run the tests, `test/ends.ts`, which `test/run.ts` loads in the process of each test file, and [`test/fixture/`](#the-factory-that-hives-own-tests-use). An entry that ends in `/` stands for a folder. A changed file that its path can't place runs all the tests, whatever imports it.
 
+When several cards test at once, [have them take turns](#taking-turns-with-the-tests). With no dispatcher running for that, `hive test` says so, and runs the tests in the checkout itself, at once.
+
 ### When the pick is more than half of the suite
 
-`hive test --changed` then runs less than it picked, and leaves the rest to the pull request's checks, which run all the tests. It goes by the seconds that [`test/times.txt`](#how-hives-own-tests-are-dealt-out-to-shards) in the checkout lists: when those of the test files in the picked areas are more than 50% of all of them, it runs these areas in place of the pick:
+`hive test --changed` then leaves out what only imports, names or starts the changed files, for the pull request's checks to run. So a repo with both `test/changed.yaml` and `test/times.txt` should have checks that run all the tests, as hive's own do. It goes by the seconds that [`test/times.txt`](#how-hives-own-tests-are-dealt-out-to-shards) in the checkout lists: when those of the test files in the picked areas are more than 50% of all of them, it runs these areas in place of the pick:
 
 - the area of each changed test file, and of each other changed file by its path, as above, such as `agent` for `src/agent/claude.ts` and `docs` for a doc, but none for what only imports, names or starts it;
 - `cli` for `src/cli.ts` and each file under `src/cli/`, also one that `commands:` names or that is deleted, when `test/cli.test.ts` is there;
-- each area in the `always:` list of `test/changed.yaml`, for tests that check the whole repo. hive's own has `docs`, `imports`, `runner/changed` and `shards`. Without the key, there are none.
+- each area in the `always:` list of `test/changed.yaml`, for tests that check the whole repo. hive's own has `docs`, `imports`, `runner/changed` and `shards`. Without the key, there are none. hive doesn't look whether each has a test, so one that has none fails the run, as [any such area](#test-areas) does.
 
 It says so first, with the share rounded to a whole number. For a change to only `src/cli/usage.ts`:
 
@@ -106,7 +108,7 @@ hive test --changed runs these areas:
   shards, which test/changed.yaml always runs
 ```
 
-A file area still runs with the folder area that holds it, so such a change in `src/runner/` runs `docs`, `imports`, `runner` and `shards`. What is left isn't narrowed again, though `runner` alone is about half of hive's suite.
+A file area still runs with the folder area that holds it, so such a change in `src/runner/` runs `docs`, `imports`, `runner` and `shards`. What is left isn't narrowed again, though `runner` alone is about half of hive's suite. When the pick had only the own areas to begin with, as for `src/runner/worker.sh`, which nothing imports, the areas that always run come on top, and nothing is left out.
 
 The pick runs as it is, with no such line and none of the `always:` areas beside it, in these cases:
 
@@ -115,8 +117,6 @@ The pick runs as it is, with no such line and none of the `always:` areas beside
 - **There is no `test/times.txt`, it can't be read or has a bad line, or it adds up to 0 seconds.** hive says nothing of that.
 
 Where all the tests run, as for a file in the `all:` list or one that can't be placed, nothing is narrowed.
-
-When several cards test at once, [have them take turns](#taking-turns-with-the-tests). With no dispatcher running for that, `hive test` says so, and runs the tests in the checkout itself, at once.
 
 ## How far the tests are
 
