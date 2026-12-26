@@ -76,13 +76,18 @@ function saysOfOne(commit: string, { missed, why }: { missed?: string; why?: str
   ].join("\n");
 }
 
-/** Each row is a failed run, what its line has, and how it is judged: caught with neither, missed with the files listed, or why it can't be. */
-const JUDGED: [what: string, line: (checkout: string, commitToOrigin: (file: string) => string) => Partial<Entry>, judged: { missed?: string; why?: string }][] = [
+/** Why a run can't be judged when git failed at it. What git says for GIT_SAID differs between its versions, so the test looks at that by itself. */
+const GIT_SAID = "<what git said>";
+const CANT_COMPARE = `git can't compare its tree: ${GIT_SAID}`;
+
+/** Each row is a failed run, what its line has, and how it is judged: caught with neither, missed with the files listed, or why it can't be. For CANT_COMPARE, `names` gives the hash of the object that git can't read, which git names in what it says. */
+const JUDGED: [what: string, line: (checkout: string, commitToOrigin: (file: string) => string) => Partial<Entry>, judged: { missed?: string; why?: string; names?: (line: Partial<Entry>) => string }][] = [
   ["in the own folder of a file that only the tree has changed", (c) => ({ ...changing(c, "src/a/x.ts"), uncommitted: true, ...failing("test/a/x.test.ts") }), {}],
   ["outside the own folder of a file that only the tree has changed", (c) => ({ ...changing(c, "src/a/x.ts"), uncommitted: true, ...failing("test/b/x.test.ts") }), { missed: "test/b/x.test.ts" }],
   ["in the own folder of changed files whose paths are over 1 MB together", (c) => ({ ...changingMany(c), ...failing("test/a/x.test.ts") }), {}],
   ["in the own folder of a file that is committed", (c) => ({ ...committing(c, "src/a/x.ts"), ...failing("test/a/x.test.ts") }), {}],
   ["in the own folder of a file that only origin has changed since", (c, commitToOrigin) => (commitToOrigin("src/b/x.ts"), { ...committing(c, "src/a/x.ts"), ...failing("test/b/x.test.ts") }), { missed: "test/b/x.test.ts" }],
+  ["in the own folder of a file that only the tree has changed, on a commit that origin's default branch has moved on from", (c, commitToOrigin) => (commitToOrigin("src/b/x.ts"), { ...changing(c, "src/a/x.ts"), ...failing("test/a/x.test.ts") }), {}],
   ["both in an own folder and outside", (c) => ({ ...changing(c, "src/a/x.ts"), ...failing("test/b/x.test.ts", "test/a/x.test.ts") }), {}],
   ["in an own folder, beside a test with no file", (c) => ({ ...changing(c, "src/a/x.ts"), failedTests: [{ name: "a test" }, ...failing("test/a/x.test.ts").failedTests] }), {}],
   ["in test/cli.test.ts, for src/cli.ts, in a checkout without that test", (c) => ({ ...changing(c, "src/cli.ts"), ...failing("test/cli.test.ts") }), {}],
@@ -115,7 +120,15 @@ const JUDGED: [what: string, line: (checkout: string, commitToOrigin: (file: str
   [
     "with a tree that git can't compare, and a test with no file",
     (c) => ({ commit: codeOf(c).commit, tree: gitRaw(c, { input: `040000 tree ${GONE}\tsrc\n` }, "mktree", "--missing").trim(), failedTests: [{ name: "a test" }] }),
-    { why: "git can't compare its tree: <what git said>" },
+    { why: CANT_COMPARE, names: () => GONE },
+  ],
+  [
+    "with a commit that shares no history with the default branch",
+    (c) => {
+      const { tree } = changing(c, "src/a/x.ts");
+      return { commit: git(c, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit-tree", tree, "-m", "Apart"), tree, ...failing("test/b/x.test.ts") };
+    },
+    { why: "git can't compare its tree: it finds no commit that the run's commit and the default branch have in common" },
   ],
   [
     "with a commit that is there but damaged",
@@ -124,7 +137,7 @@ const JUDGED: [what: string, line: (checkout: string, commitToOrigin: (file: str
       damage(c, code.commit);
       return { ...code, ...failing("test/b/x.test.ts") };
     },
-    { why: "git can't compare its tree: <what git said>" },
+    { why: CANT_COMPARE, names: ({ commit }) => commit! },
   ],
   [
     "with a tree that is there but damaged",
@@ -133,7 +146,7 @@ const JUDGED: [what: string, line: (checkout: string, commitToOrigin: (file: str
       damage(c, code.tree);
       return { ...code, ...failing("test/b/x.test.ts") };
     },
-    { why: "git can't compare its tree: <what git said>" },
+    { why: CANT_COMPARE, names: ({ tree }) => tree! },
   ],
   ["with a test with no file, beside one outside", (c) => ({ ...changing(c, "src/a/x.ts"), failedTests: [...failing("test/b/x.test.ts").failedTests, { name: "a test" }] }), { why: "a test that failed has no file in the log" }],
 ];
@@ -145,9 +158,13 @@ for (const [what, lineOf, judged] of JUDGED) {
     const line = lineOf(checkout, commitToOrigin);
     logged(checkout, line);
     const { status, stdout, stderr } = hive(checkout, "log", "--missed");
-    // Git's own words differ between its versions, but they are on this one line.
-    const said = stdout.replace(/(?<=git can't compare its tree: ).+/, "<what git said>");
-    assert.deepEqual([status, said, stderr], [0, saysOfOne(line.commit?.slice(0, 7) ?? "no commit", judged), ""]);
+    const says = saysOfOne(line.commit?.slice(0, 7) ?? "no commit", judged);
+    if (judged.names === undefined) return assert.deepEqual([status, stdout, stderr], [0, says, ""]);
+    const [before, after] = says.split(GIT_SAID) as [string, string];
+    assert.deepEqual([status, stdout.slice(0, before.length), stdout.slice(-after.length), stderr], [0, before, after, ""]);
+    const said = stdout.slice(before.length, -after.length);
+    assert.ok(said.includes(judged.names(line)), said);
+    assert.doesNotMatch(said, /^Command failed|\n/, "it is what git said, on one line, and not Node's words for a command that failed");
   });
 }
 
@@ -168,6 +185,7 @@ test("hive log --missed counts the runs of some areas by cards, with the cards o
     { ...outside, run: "2" },
     { ...outside, run: "2" },
     { ...outside, card: "b\tcard", tree: undefined },
+    { ...code, failedTests: undefined },
     // None of these is a card's run of some areas that has ended.
     { ...outside, card: undefined, run: undefined, step: "flaky-tests/tests" },
     { ...outside, areas: undefined },
@@ -180,10 +198,10 @@ test("hive log --missed counts the runs of some areas by cards, with the cards o
   assert.equal(
     stdout,
     [
-      "Runs of some areas of the tests, by cards: 8",
-      "  Failed: 6, on 4 cards",
+      "Runs of some areas of the tests, by cards: 9",
+      "  Failed: 7, on 4 cards",
       "  Failed only outside the changed files' own tests: 4, on 3 cards",
-      "  Can't be judged: 1, on 1 card",
+      "  Can't be judged: 2, on 2 cards",
       "",
       "Failed only outside the changed files' own tests:",
       `  z-card, ${at}: test/b/x.test.ts`,
@@ -193,6 +211,7 @@ test("hive log --missed counts the runs of some areas by cards, with the cards o
       "",
       "Can't be judged:",
       `  b␉card, ${at}: its line has no tree`,
+      `  a-card, ${at}: its line names no failed test`,
       "",
       "1 line of the log couldn't be read, and was skipped.",
       "",
@@ -247,6 +266,8 @@ for (const [what, spoil, more, code, says] of REFUSED) {
 const NO_ANSWER: [what: string, spoil: (t: TestContext) => (() => boolean) | void, says: RegExp][] = [
   ["can't be started once the log was found", (t) => loseGit(t, "rev-parse --path-format=absolute --git-common-dir").isGone, /spawnSync git ENOENT/],
   ["can't be started once the commit and the tree were found", (t) => loseGit(t, "cat-file -e", 2).isGone, /spawnSync git ENOENT/],
+  ["can't be started as it is to look for the merge base", (t) => loseGit(t, "rev-list --first-parent").isGone, /spawnSync git ENOENT/],
+  ["can't be started as it is to compare the tree", (t) => loseGit(t, "merge-base").isGone, /spawnSync git ENOENT/],
   ["is ended by a signal as it looks for the commit", (t) => cutOffGit(t, "cat-file -e"), /SIGINT/],
   ["is ended by a signal as it looks for the merge base", (t) => cutOffGit(t, "merge-base"), /SIGINT/],
   ["is ended by a signal as it compares the tree", (t) => cutOffGit(t, "diff --name-status"), /SIGINT/],

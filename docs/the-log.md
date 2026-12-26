@@ -149,10 +149,10 @@ A failed run that can't be judged is in none of the missed ones. The first of th
 | `its commit is gone from git` | The repo no longer has the commit, or the line has none |
 | `its tree is gone from git` | The repo no longer has the tree |
 | `its commit was merged as it is into the default branch` | A merge commit took it in, so git no longer shows where it left the default branch. A squash or a rebase makes new commits, so it doesn't cause this |
-| `git can't compare its tree: …` | git failed at it, such as on a commit or a tree that is there but damaged, and this is what it said |
+| `git can't compare its tree: …` | git failed at it, such as on a commit or a tree that is there but damaged, and what follows is what git said. Or git finds no commit that the run's commit and the default branch have in common, as when the default branch's history was replaced, and hive says that instead |
 | `a test that failed has no file in the log` | None of the files that the line has is in the own tests of a changed file, and the test with no file may be |
 
-No commit holds the tree of a run with changes that weren't committed, so git clears it away in time. That leaves old runs that can't be judged, so run the command again now and then rather than once late.
+When a run had changes that weren't committed, a commit holds its tree only if just that content was committed later. In time, git clears away a tree that no commit holds. That leaves old runs that can't be judged, so run the command again now and then rather than once late.
 
 Later runs show fewer misses than a wide pick would. Since LAB-1955, on `main` from 26 December 2026, 03:24 UTC, `hive test --changed` narrows a pick of more than half of the suite already, so such a run leaves out the tests that it could have failed in outside the own ones.
 

@@ -88,8 +88,9 @@ function judge(checkout: string, { commit, tree, failedTests }: Entry, mainOf: (
   const { newest, line } = mainOf();
   let changes: Change[];
   try {
-    const base = git(checkout, "merge-base", commit, newest);
-    // What the card had committed is on both sides then, so it wouldn't count as changed. On the first-parent line, the card had committed nothing yet.
+    const base = baseOf(checkout, commit, newest);
+    if (base === null) return { why: "git can't compare its tree: it finds no commit that the run's commit and the default branch have in common" };
+    // What the card had committed is on both sides then, so it wouldn't count as changed. On the first-parent line, the card is taken to have committed nothing yet.
     if (base === commit && !line.has(commit)) return { why: "its commit was merged as it is into the default branch" };
     changes = changesFrom(checkout, base, tree);
   } catch (error) {
@@ -101,6 +102,16 @@ function judge(checkout: string, { commit, tree, failedTests }: Entry, mainOf: (
   if (files.some((file) => own.some((area) => inArea(file, area)))) return null;
   if (files.length < failedTests.length) return { why: "a test that failed has no file in the log" };
   return { missed: [...new Set(files)].sort(order) };
+}
+
+/** The merge base of two commits, or null when git finds none, as when the history of the default branch was replaced, or in a shallow clone that was cut off too late. git merge-base exits with 1 then and says nothing. */
+function baseOf(checkout: string, commit: string, newest: string): string | null {
+  try {
+    return git(checkout, "merge-base", commit, newest);
+  } catch (error) {
+    if ((error as { status?: number | null }).status === 1) return null; // Any other status is a failure.
+    throw error;
+  }
 }
 
 /** Whether git still has the commit or the tree with this hash. Anything but a full hash is none that it has. It doesn't ask for its kind, as with ^{tree}, since git would have to read it then, and one that is damaged would count as gone. A git that gives no answer is an error. */
