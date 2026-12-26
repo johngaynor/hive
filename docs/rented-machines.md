@@ -675,11 +675,23 @@ It then says until when that is and what holds then, as in `This holds until 22 
 - **A number that you set for a while over another one for a while** goes back to that one when its time isn't over yet, and otherwise to the one before it.
 - **When the file with the number can't be read or understood,** `--for` is refused with why, since what to go back to isn't known. Set a number or `off` without `--for` first.
 
-**What it costs:** a rented machine is about 13 cents an hour on spot, so 8 of them are about $1.05 an hour while they are up. Each also costs while it starts, and until it has had no run for [the level's idle time](#set-how-long-a-machine-has-no-run-before-it-is-given-back), which is 1 minute by default. So a run in 8 shards costs more than the same run on one machine, since its tests take as long in all, and each machine has that time of its own beside them. [`hive rent usage`](#see-how-much-of-their-time-had-a-run) says what the machines cost.
+**`--over` sets from how long a run is split,** in place of 5 minutes, so you can pay for the longest runs alone, or for shorter ones too:
+
+```sh
+hive rent shards 8 --over 10m
+```
+
+A run of all the tests then goes as 8 shards when it took longer than 10 minutes before, and one that took 10 minutes or less goes as it does while this is off. The command says so, as in `A run of all the tests goes as 8 shards when it took longer than 10 minutes before`. The time is a whole number of minutes from `1m` to `60m`. Any other is refused with `hive rent shards --over takes a whole number of minutes from 1 to 60 with m, as in 10m.`, and what you had set stays.
+
+- **It holds for the number that you set it with.** A number that you set without `--over` is for runs that took longer than 5 minutes, whatever time was set before. `off` takes no `--over`.
+- **It goes together with `--for`,** in either order, as in `hive rent shards 16 --over 2m --for 2h`. What held before then holds again with its own time. The command says that time when it is another one, as in `and then it is 8 again, for runs that took longer than 10 minutes.`
+- **With a short time, a run is split too that would go as one while this is off,** such as one of 70 seconds with `--over 1m`.
+
+**What it costs:** a rented machine is about 13 cents an hour on spot, so 8 of them are about $1.05 an hour while they are up. Each also costs while it starts, and until it has had no run for [the level's idle time](#set-how-long-a-machine-has-no-run-before-it-is-given-back), which is 1 minute by default. So a run in 8 shards costs more than the same run on one machine, since its tests take as long in all, and each machine has that time of its own beside them. The shorter the run, the larger the part of that time in what it costs. [`hive rent usage`](#see-how-much-of-their-time-had-a-run) says what the machines cost.
 
 **These runs go as they do while it is off,** by [how long their tests took and how many machines are free](tests.md#taking-turns-with-the-tests), and rent as any other run:
 
-- A run of all the tests that took 5 minutes or less before, by the same history, or of which hive has counted no run that passed.
+- A run of all the tests that took 5 minutes or less before, or no longer than the time that you set with `--over`, by the same history, or of which hive has counted no run that passed, whatever that time is.
 - A run of some areas, and a run in a repo whose `test-shards` is `false` or missing. A [routine's](routines.md#routines) run and one with no dispatcher are never split.
 - Every run while the level is `off`. The number is saved then too, and `hive rent shards` says `The level is off, so nothing is rented and the tests go as if this were off, until you set another with hive rent level.` When the file with the level can't be read or has no level in it, it says why in place of that.
 - Every run while the dispatcher can't rent, as when AWS can't be reached or has just refused a launch, or when it started with [a file of the figures](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it) that it can't use. `hive rent shards` then says `The dispatcher can't rent now, so the tests go as if this were off until it can:` with why. A machine that AWS refused for [a spike](#rent-a-spike) doesn't count, since the level goes on renting after that. The next two paragraphs say from when and until when the dispatcher holds that it can't rent.
@@ -708,7 +720,7 @@ When the dispatcher can't say how it stands, a long run of all the tests goes as
 
 **[A spike](#rent-a-spike) is something else:** it rents up to the most of `max` once, whatever runs wait, and changes nothing of how a run is split. This rents only for such a run, each time that there is one, and no more machines than it has shards that wait. The machines of a spike take these shards as any other run, and none is rented for a shard that one of them is free for.
 
-The number is kept in `~/.hive/dispatcher/rent-shards`, where one that was set for a while has a line of its own above the last one, with the moment at which it ends, such as `16 until 2026-12-22T16:02:00.000Z`. `hive test` reads the file each time that it could split a run of all the tests:
+The number is kept in `~/.hive/dispatcher/rent-shards`, where one that was set for a while has a line of its own above the last one, with the moment at which it ends, such as `16 until 2026-12-22T16:02:00.000Z`. A time that was set with `--over` is right after its number, as in `8 over 10m` or `16 over 2m until 2026-12-22T16:02:00.000Z`. A line with none is for runs that took longer than 5 minutes. `hive test` reads the file each time that it could split a run of all the tests:
 
 - **When that file can't be read, or isn't as `hive rent shards` saves it,** `hive rent shards` alone says why and ends with 1. `hive test` says `The tests go as if hive rent shards were off, since hive can't tell what it is set to:` with why, and goes on. Set a number or `off` to put a new file in its place.
 - **When the number can't be saved,** such as with a folder in place of the file, the command says why and ends with 1.
