@@ -1,17 +1,18 @@
 // Starts hive: take, resume, answer, stop
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { promisify } from "node:util";
 import { appendLine, logOf, readLog } from "../../src/card/log.ts";
 import type { Entry } from "../../src/card/log.ts";
 import { cardsOf } from "../../src/card/overview.ts";
 import { agentIn, carriedIn, holdOf, isLocked, lockRun, readRun, recordOf, runnerOf, saveRun, savedAt } from "../../src/card/run-file.ts";
 import type { StoppedBy } from "../../src/card/run-file.ts";
-import type { Handoff, Run, Taken } from "../../src/card/run-types.ts";
+import type { Began, Handoff, Run, Taken } from "../../src/card/run-types.ts";
 import { expanded } from "../../src/factory/expand.ts";
 import { END } from "../../src/factory/factory.ts";
 import { allow, entryOf, forget, hashOf } from "../../src/factory/mcp-allowed.ts";
@@ -56,6 +57,9 @@ function had(folder: string, step: string, session: string, after: number): Take
   logs(folder, `${step}/taken`, "ended", 20, session);
   return { ...takenOver(30, 20), step, session, after };
 }
+
+/** That hive began a session for `step` this many minutes ago, called `session`, once there were `after` hand-offs. */
+const began = (step: string, session: string, after: number, minutes: number): Began => ({ step, session, at: minutesAgo(minutes).toISOString(), after });
 
 /** Logs, as the newest lines, that review crashed on another card of the repo and on an earlier one of the same name, since the cards of a repo share the log. */
 function othersCrash(folder: string): void {
@@ -236,6 +240,52 @@ const TAKEN: [what: string, set: (t: TestContext, repo: ReturnType<typeof cloned
     [/^--resume=main$/],
     { billedTo: null },
   ],
+  [
+    "review, which handed off as failed, and was then stopped in a new one",
+    (_, { checkout }) => {
+      ran(checkout, "review", "failed", 20, "critic");
+      logs(checkout, "review", "started", 10);
+      return { handoffs: FAILED_AT_REVIEW, began: began("review", "newer", 3, 10) };
+    },
+    [/^--resume=newer$/],
+    { billedTo: null },
+  ],
+  [
+    "review, which handed off as failed, and was then stopped before hive had begun a new one",
+    (_, { checkout }) => {
+      ran(checkout, "review", "failed", 20, "critic");
+      logs(checkout, "review", "started", 10);
+      return { handoffs: FAILED_AT_REVIEW, began: began("review", "critic", 2, 20) };
+    },
+    [/^--resume=critic$/],
+    { billedTo: null },
+  ],
+  [
+    "review, which crashed, which the human had since, and whose hive was then killed in a new one",
+    (_, { checkout }) => {
+      ran(checkout, "review", "crashed", 40, "critic");
+      const taken = [had(checkout, "review", "critic", 2)];
+      ran(checkout, "review", "killed", 10);
+      return { handoffs: AT_REVIEW, taken, began: began("review", "newer", 2, 10) };
+    },
+    [/^--resume=newer$/],
+    { billedTo: null },
+  ],
+  [
+    "review, which was stopped in one, and which the human had in another one since",
+    (_, { checkout }) => {
+      logs(checkout, "review", "started", 40);
+      return { handoffs: AT_REVIEW, taken: [had(checkout, "review", "newer", 2)], began: began("review", "critic", 2, 40) };
+    },
+    [/^--resume=newer$/],
+    { billedTo: null },
+  ],
+  [
+    "plan, whose first run crashed in another one than hive had begun, by the log",
+    (_, { checkout }) => (ran(checkout, "plan", "crashed", 10, "newer"), { handoffs: [], began: began("plan", "first", 0, 10) }),
+    [/^--resume=newer$/],
+    { billedTo: null },
+  ],
 ];
 for (const [what, set, args, env, heardBy = []] of TAKEN) {
   test(`hive take opens the session of ${what}, in its own terminal, with all that hive resume gives the step but what only a session that prints has`, (t) => {
@@ -311,7 +361,7 @@ const ENDS: [what: string, ends: Ends][] = [
   ["it ends by itself", { end: (_, __, finish) => finish(), how: [0, null], says: "" }],
   [
     "a Ctrl-C ends it, which reaches hive too",
-    { end: (hive) => process.kill(-hive, "SIGINT"), how: [1, null], says: "Claude Code ended with 1. When it said that it has no such session, it has cleared that away, or it is one of another account than hive's agents are on now.\n", back: ["answer", "Do it differently"] },
+    { end: (hive) => process.kill(-hive, "SIGINT"), how: [1, null], says: "Claude Code ended with 1. When it said that it has no such session, it has cleared that away, it is one of another account than hive's agents are on now, or the step was stopped before Claude Code had saved any of it.\n", back: ["answer", "Do it differently"] },
   ],
   ["it is killed", { end: (_, session) => process.kill(session, "SIGKILL"), how: [1, null], says: "Claude Code was ended by SIGKILL.\n" }],
   ["hive is ended by kill", { end: (hive) => process.kill(hive, "SIGTERM"), how: [null, "SIGTERM"] }],
@@ -390,6 +440,52 @@ for (const [what, { end, how, says, isLeft = false, back = ["resume"] }] of ENDS
     finish();
     assert.match(hive(folder, ...back).stdout, /^Running build, with foreman\./);
     assert.deepEqual([holdOf(folder).by(), begun()], [null, "--resume=main\n--resume=main\n"]);
+  });
+}
+
+/** Each row is a step that starts a session of its own, what the card's run has by then, and what ends that as the step is at work, given the card's worktree and the process of its hive. */
+const CUT_SHORT: [step: string, run: Partial<Run>, how: string, cut: (folder: string, hive: number) => Promise<unknown>][] = [
+  ["plan", {}, "hive stop stopped it", (folder) => promisify(execFile)(process.execPath, [CLI, "stop"], { cwd: folder })],
+  ["review", { handoffs: AT_REVIEW }, "hive stop stopped it", (folder) => promisify(execFile)(process.execPath, [CLI, "stop"], { cwd: folder })],
+  ["research", { start: "research" }, "its hive was ended by kill", async (_, hive) => process.kill(hive, "SIGTERM")],
+  [
+    "review",
+    { handoffs: AT_REVIEW },
+    "its hive was killed with no chance to end it, and it was ended after that",
+    async (folder, hive) => {
+      const agent = agentIn(folder)!;
+      process.kill(hive, "SIGKILL");
+      await until("hive has ended", () => runnerOf(folder) === null, 30);
+      process.kill(agent, "SIGTERM");
+    },
+  ],
+];
+for (const [step, run, how, cut] of CUT_SHORT) {
+  test(`hive take opens the first session that ${step} has on a card, once ${how}, and the step's next run carries it on`, async (t) => {
+    const { started, finish } = workingClaude(t);
+    fakeGh(t);
+    const { folder } = makeWorktree(clonedRepo(t).checkout, "A card");
+    saveRun({ ...newRun("A card", folder), ...run });
+    // The stand-in notes no call that is cut short, so the session of each is noted here as it starts.
+    const real = path.dirname(started);
+    const sessions = path.join(real, "sessions");
+    commands(t, { claude: `for arg; do case "$arg" in --resume=*|--session-id=*) echo "$arg" >> "${sessions}" ;; esac; done\nexec "${real}/claude" "$@"` });
+
+    // It has a process group of its own, as in a terminal, or the interrupt would reach these tests.
+    const running = spawn(process.execPath, [CLI, "resume"], { cwd: folder, stdio: "ignore", detached: true });
+    await until("the step is at work", () => existsSync(started) && agentIn(folder) !== null, 30);
+    remember();
+    await cut(folder, running.pid!);
+    await until("hive and its agent have ended", () => (running.exitCode ?? running.signalCode) !== null && !isLocked(folder), 30);
+    assert.equal(readRun(folder)!.handoffs.length, run.handoffs?.length ?? 0, "it handed off nothing");
+
+    finish();
+    const take = hive(folder, "take");
+    assert.deepEqual([take.status, take.stderr], [0, ""]);
+    assert.match(hive(folder, "resume").stdout, new RegExp(`^Running ${step}, `));
+    const noted = readFileSync(sessions, "utf8").trimEnd().split("\n");
+    const id = /^--session-id=(.+)$/.exec(noted[0]!)?.[1];
+    assert.deepEqual(noted, [`--session-id=${id}`, `--resume=${id}`, `--resume=${id}`]);
   });
 }
 
@@ -492,6 +588,9 @@ const REFUSED: [what: string, refused: Refused][] = [
   ["is a benchmark's trial", { run: { trial: { stopBefore: [], repo: "/repo" } }, says: "This is a benchmark's trial, and no one takes a step of it over.\n" }],
   ["is at its first step", { run: { handoffs: [] }, says: fresh("plan") }],
   ["is at review", { run: { handoffs: AT_REVIEW }, says: fresh("review") }],
+  ["is at review again, whose last session hive began before the card's last hand-off", { run: { handoffs: [...AT_REVIEW, done("review", "build", "critic"), done("build", "review")], began: began("review", "critic", 2, 30) }, says: fresh("review") }],
+  // As when the factory has come to have the card go elsewhere after its last hand-off.
+  ["is at review, where the last session that hive began was of another step", { run: { handoffs: AT_REVIEW, began: began("qa", "newer", 2, 10) }, says: fresh("review") }],
   // hive resume saves the run of such a card with what its factory expands to.
   ["is at review, through a factory that has come to have a skill since", { set: (t, folder) => saveRun({ ...readRun(folder)!, factory: withSkill(copyOfFactory(t)), handoffs: AT_REVIEW }), says: fresh("review") }],
   ["is at plan, right after research, which had the web", { run: { handoffs: [done("research", "plan")] }, says: fresh("plan") }],
@@ -500,6 +599,10 @@ const REFUSED: [what: string, refused: Refused][] = [
   [
     "is at review, which failed, and began again since with no word of how that ended",
     { run: { handoffs: FAILED_AT_REVIEW }, set: (_, folder) => (ran(folder, "review", "failed", 20, "critic"), logs(folder, "review", "started", 10)), says: fresh("review") },
+  ],
+  [
+    "is at review, which failed and was stopped as it ran again, both under an older hive, once a newer one had begun a session of build",
+    { run: { handoffs: FAILED_AT_REVIEW, began: began("build", "main", 1, 30) }, set: (_, folder) => (ran(folder, "review", "failed", 20, "critic"), logs(folder, "review", "started", 10)), says: fresh("review") },
   ],
   [
     "is at review, which failed, crashed in a new session, and was killed as it ran again",
@@ -597,8 +700,10 @@ const really = (name: string) => `PATH="${process.env.PATH}" exec ${name} "$@"`;
 /** A ps that can't say what the session's process is. */
 const noPs = (on: string) => ({ ps: `if ${on}; then echo "ps: no more processes" >&2; exit 1; fi\n${really("ps")}` });
 const NOT_NOTED = "the session was stopped before it began, since hive couldn't note its process: ps failed: ps: no more processes\n";
-/** The last git that hive runs before it starts Claude Code, which does `first` once. */
-const lastGit = (on: string, first: string) => ({ git: `case "$*" in *hive-agent.lock*) if ${on}; then ${first}; fi ;; esac\n${really("git")}` });
+/** Has the git with which hive finds where to note the session's process, before it waits to hear an interrupt, do `first` before that. */
+const noteGit = (on: string, first: string) => ({ git: `case "$*" in *hive-agent.lock*) if ${on}; then ${first}; fi ;; esac\n${really("git")}` });
+/** Has the git that hive asks for core.hooksPath after that wait, right before it starts Claude Code, do `first` before it answers. */
+const hooksGit = (on: string, first: string) => ({ git: `case "$*" in *"--get core.hooksPath") if ${on}; then ${first}; fi ;; esac\n${really("git")}` });
 /** The git with which hive finds the log, which does `first` before that. */
 const logGit = (on: string, first: string) => ({ git: `case "$*" in *--git-common-dir*) if ${on}; then ${first}; fi ;; esac\n${really("git")}` });
 const RECORDS = path.join(homedir(), ".hive/saved-runs");
@@ -622,8 +727,10 @@ const NOT_BEGUN: [what: string, notBegun: NotBegun][] = [
   ],
   ["the claude on the PATH is a script whose interpreter is gone", { set: (t) => writeFileSync(loseClaude(t), "#!/gone/sh\n", { mode: 0o755 }), says: /^\/\S+\/claude can't be started, since what runs it isn't there, such as the program that its first line names\n$/ }],
   ["the repo's CLAUDE.md is too long for the arguments of a command", { before: "Linear", set: (_, folder) => writeFileSync(path.join(folder, "CLAUDE.md"), "x".repeat(2 * 1024 * 1024)), says: "claude can't be started, since what hive gives it is too long, such as the repo's CLAUDE.md (E2BIG)\n" }],
-  ["Ctrl-C or hive stop comes before Claude Code is there, and ends the git that hive waits for", { scripts: (on, interrupt) => lastGit(on, interrupt("0")), says: STAYS, stays: true }],
-  ["Ctrl-C or hive stop comes before Claude Code is there, and hive hears it only once its git has answered", { scripts: (on, interrupt) => lastGit(on, interrupt("$PPID")), says: STAYS, stays: true }],
+  ["Ctrl-C or hive stop comes before Claude Code is there, and ends the git that hive waits for", { scripts: (on, interrupt) => noteGit(on, interrupt("0")), says: STAYS, stays: true }],
+  ["Ctrl-C or hive stop comes before Claude Code is there, and hive hears it only once its git has answered", { scripts: (on, interrupt) => noteGit(on, interrupt("$PPID")), says: STAYS, stays: true }],
+  ["Ctrl-C or hive stop comes right before Claude Code is started, and ends the git that hive asks for core.hooksPath", { scripts: (on, interrupt) => hooksGit(on, interrupt("0")), says: STAYS, stays: true }],
+  ["Ctrl-C or hive stop comes right before Claude Code is started, and hive hears it only once the git that it asks for core.hooksPath has answered", { scripts: (on, interrupt) => hooksGit(on, interrupt("$PPID")), says: STAYS, stays: true }],
   // The run says by then that the human has the step.
   ["Ctrl-C or hive stop comes as Claude Code starts, and ends the git with which hive finds the log", { scripts: (on, interrupt) => logGit(on, interrupt("0")), says: STAYS, stays: true }],
   [

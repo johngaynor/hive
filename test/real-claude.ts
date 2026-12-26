@@ -26,9 +26,9 @@
 // a benchmark's trial, it checks that no command can read a file of the real
 // repo's main folder, of a worktree of it or of another trial, and that the same
 // command can read one outside the worktree that is in none of these, without
-// which a pass would show nothing. It checks that a session takes an effort, and
-// another one when it is carried on, and that the judge of a scorer can only give
-// one of its labels. It also checks
+// which a pass would show nothing. It checks that a new session has the id that
+// hive gives it, that it takes an effort, and another one when it is carried on,
+// and that the judge of a scorer can only give one of its labels. It also checks
 // that the guard refuses a command that a subagent runs, that a subagent of a
 // step that may only read can't write a file, that the session's cost has the subagent's in it, that
 // a step without x-subagents can start none, and that a command is refused when
@@ -418,8 +418,11 @@ Hand off two lines, one for each, each with its number, then what it gave word f
 
   // An effort for a new session, and another for the same one carried on. Were it not carried on, hive would start a new one, with another id and without the word.
   const thinks = { folder: checkout, model: "sonnet", prompt: "You do one small step.", answer: shape, may: "read", web: false, subagents: false, settings: {} } as const;
-  const told = await runSession({ ...thinks, commands: [], effort: "low", message: `Remember the word ${TOLD}. Hand off that you do.` });
-  const asked = await runSession({ ...thinks, commands: [], effort: "high", resume: told.id, message: "Hand off the word that you were told to remember." });
+  const begun: string[] = [];
+  const begins = (session: string) => void begun.push(session);
+  const told = await runSession({ ...thinks, begins, commands: [], effort: "low", message: `Remember the word ${TOLD}. Hand off that you do.` });
+  const asked = await runSession({ ...thinks, begins, commands: [], effort: "high", resume: told.id, message: "Hand off the word that you were told to remember." });
+  tell("session id", [["a new session has the id that hive gives it", told.id === begun[0]]]);
   tell("effort", [
     ["a session carried on with another effort is the same one", asked.id === told.id],
     ["it remembers what it was told", (asked.answer as { handoff: string }).handoff.includes(TOLD)],

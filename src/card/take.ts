@@ -76,7 +76,7 @@ export async function takeStep(factory: Factory, run: Run, tell: Pick<Tell, "say
   const wrong = over();
   const { code, signal } = ended;
   if (signal !== null) tell.fail(`Claude Code was ended by ${signal}.`);
-  else if (code !== 0) tell.fail(`Claude Code ended with ${code}. When it said that it has no such session, it has cleared that away, or it is one of another account than hive's agents are on now.`);
+  else if (code !== 0) tell.fail(`Claude Code ended with ${code}. When it said that it has no such session, it has cleared that away, it is one of another account than hive's agents are on now, or the step was stopped before Claude Code had saved any of it.`);
   const had = `You had ${step} from ${timeOf(from)} to ${timeOf(new Date())}, and its session has ended. The card is held, and`;
   if (wrong !== null) return tell.fail(`${had} this is wrong with its run: ${wrong}`); // hive resume and hive answer would refuse the card for that.
   tell.say(`${had} no hive watch runs it until you hand it back. The step then runs once more, as it was or with what to do differently:\n${tell.commands(folder, ...STUCK)}`);

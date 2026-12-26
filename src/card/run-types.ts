@@ -31,6 +31,8 @@ export interface Run {
   handoffs: Handoff[];
   /** What the human said to do differently each time it was stuck. It isn't kept with a hand-off, since a step that crashed has none. */
   told?: Told[];
+  /** The last session that hive began for a step, new or carried on. It says so before Claude Code is there, so a hive that was stopped in between leaves one that never was. Not there until the first. */
+  began?: Began;
   /** Each time that the human took a step over with hive take and its session opened, in turn. Not there until then. */
   taken?: Taken[];
   /** The last time that a watch had GitHub bring the branch of its pull request up to date. */
@@ -82,6 +84,19 @@ export interface Told {
   text: string;
   /** How many hand-offs there were then. The next one is of the step that it was said to. */
   after: number;
+}
+
+/** A session that hive began for a step. */
+export interface Began {
+  step: string;
+  /** The Claude Code session, whose id hive gave it when it is a new one. */
+  session: string;
+  /** When, in UTC. */
+  at: string;
+  /** How many hand-offs there were then. With more, the step has handed off since, or another one has. */
+  after: number;
+  /** That the step was to have the web or an MCP server in it, or that it had had either before. */
+  heard?: true;
 }
 
 /** A step that the human took over with hive take. */

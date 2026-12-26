@@ -17,7 +17,7 @@ import { cardsShown, isSeenTo, runStep } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
 import { MOST_ANSWERS, MOST_TIMES, QUESTION, endsTrial, isFinished, isUnscored, position, ranTooOften, waitsFor } from "./position.ts";
 import { holdOf, resaveRun, saveRun } from "./run-file.ts";
-import type { CardPut, CardStart, CaseCard, Handoff, Run, Trial } from "./run-types.ts";
+import type { Began, CardPut, CardStart, CaseCard, Handoff, Run, Trial } from "./run-types.ts";
 import { hears } from "./taken.ts";
 import type { IssueName } from "../trackers/tracker.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
@@ -109,12 +109,24 @@ export async function runCard(
     let handoff: Handoff;
     let from: string | null = null;
     try {
+      const { began: before } = run;
+      const begins = (began?: Began) => {
+        if (began === undefined) delete run.began;
+        else run.began = began;
+        resaveRun(run); // The card hasn't got any further, so savedAt stays as it was.
+      };
       const work = async () => {
         try {
           if (scorers.length > 0) from = commitIn(run.folder);
-          return await runStep(factory, step, run, { doing: on.doing, waiting: waitingAs(next), save: () => resaveRun(run) });
+          return await runStep(factory, step, run, { doing: on.doing, waiting: waitingAs(next), save: () => resaveRun(run), begins });
         } catch (error) {
           await hearInterrupt(); // A step that was interrupted didn't crash, so the log isn't to say so.
+          // The session that hive said it began never was, so the one before it is the step's last.
+          if (run.began !== before && (error as SessionError).session === undefined) {
+            try {
+              begins(before);
+            } catch {} // Why the step crashed is what there is to say.
+          }
           throw error;
         }
       };
