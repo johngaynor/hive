@@ -37,7 +37,7 @@ export async function rentLevel(level?: string, time?: string): Promise<void> {
   say(level === undefined ? await levelText() : await setLevel(level, time));
 }
 
-/** hive rent set: sets one figure of a level to `value`, such as for how long a run waits there before a machine is rented for it, or with no `level` lists every figure that can be set, and marks those that are. */
+/** hive rent set: sets one figure of a level to `value`, such as for how long a run waits there before a machine is rented for it, or how long one has no run before it is given back. With no `level` it lists every figure that can be set, and marks those that are. */
 export async function rentSet(level?: string, figure?: string, value?: string): Promise<void> {
   say(level === undefined ? figuresText() : await setFigure(level, figure!, value!));
 }
@@ -47,7 +47,7 @@ export async function rentReset(level: string, figure?: string): Promise<void> {
   say(await resetFigure(level, figure));
 }
 
-/** hive rent idle: sets how long a rented machine has no run before the dispatcher gives it back, or with no `time` says how long that is. */
+/** hive rent idle: sets how long a rented machine has no run before the dispatcher gives it back, at the three levels that have such a time, or with no `time` says how long that is. */
 export async function rentIdle(time?: string): Promise<void> {
   say(time === undefined ? idleText() : await setIdle(time));
 }

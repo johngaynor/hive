@@ -149,6 +149,10 @@ export const USAGE = `Usage:
                               Set how long a run waits at low, moderate or aggressive before a machine is rented for it, from 0m to 60m,
                               such as 3m, and say what the level does then. The dispatcher goes by it from its next look.
                               By default, it is 10m at low, 5m at moderate and 0m at aggressive, whose spare is rented at once whatever the time
+  hive rent set <level> idle <time>
+                              Set how long a rented machine has no run at low, moderate or aggressive before it is given back,
+                              from 1m to 60m, such as 5m, and say what the level does then. The dispatcher goes by it from its next look.
+                              By default, it is 1m at each. hive rent idle <time> sets all three at once
   hive rent set <level> burst <n>
                               Set from how many runs that wait at once none of them has to wait at low, moderate or aggressive,
                               from 2 to 32, or never, and say what the level does then. The dispatcher goes by it from its next look.
@@ -162,8 +166,8 @@ export const USAGE = `Usage:
                               Put that figure of the level, such as wait, back to hive's default, or with none given, all that you set there,
                               and say what the level does then. The dispatcher goes by it from its next look
   hive rent idle <time>       Set how long a rented machine has no run before it is given back at low, moderate and aggressive,
-                              from 1m to 60m, such as 5m. The dispatcher goes by it from its next look
-  hive rent idle              Say how long that is
+                              all three at once, from 1m to 60m, such as 5m. The dispatcher goes by it from its next look
+  hive rent idle              Say how long that is, at each of the three when it isn't the same at all of them
   hive rent spike             Have the dispatcher rent machines once, on spot only, until as many are rented in all as max rents at most,
                               which is 32 by default, whatever the level's own most. The level stays, and gives each back once it is idle.
                               At off and at max it is refused
