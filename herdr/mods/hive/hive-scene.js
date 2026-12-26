@@ -106,11 +106,17 @@ const cards = (count, statusOf) => combsOf(Array.from({ length: count }, (_, i) 
 const sampleCards = (count) => cards(count, all);
 const sample = (id, combs) => div().id(`scene-sample-${id}`).flex_none().child(paintScene(combs, SAMPLED, 1).relative());
 
+/** The scene with only the first `half` of these combs, which is 1, or the second, which is 2, for a scene that a check has no time to draw whole. */
+function halfSamples(id, combs, half) {
+  const middle = Math.ceil(combs.length / 2);
+  return [sample(`${id}-${half}`, half === 1 ? combs.slice(0, middle) : combs.slice(middle))];
+}
+
 /** What `herdr-app check` draws, so that a mistake in the scene fails it: the scene with no card, with cards of every state, with as many as there are cells, and with more. Each is a check of its own, since building and painting its paths takes long. */
 export const noneSamples = () => [sample(0, risen(cards(0, all)))];
 export const fewSamples = () => [sample(1, risen(cards(7, all)))];
 export const fullSamples = () => [sample(2, risen(cards(48, () => "Working")))];
-export const overSamples = () => [sample(3, risen(cards(60, all)))];
+export const overSamples = (half) => halfSamples(3, risen(cards(60, all)), half);
 
 /** The same for a comb that is rising beside one that stands, which has paths at other heights to build, and so is a check of its own. */
 export function movingSamples() {
@@ -123,19 +129,11 @@ export function movingSamples() {
 /** This many rented machines on their clouds, of which every other one runs tests. */
 const sampleClouds = (count) => cloudsOf(Array.from({ length: count }, (_, i) => ({ name: `rent-${i + 1}`, state: i % 2 ? "idle" : "busy", isRented: true }))).combs;
 
-/** The parts of the scene with this many rented machines beside its cards, since a check has no time for all of it: the combs on the floor, and the first or the second `half` of those on clouds. */
-const cardsPart = (carded, rented) => [sample(`clouds-${rented}-cards`, risen(sampleCards(carded)))];
-function machinesPart(rented, half) {
-  const combs = risen(sampleClouds(rented), CLOUDS);
-  const middle = Math.ceil(combs.length / 2);
-  return [sample(`clouds-${rented}-machines-${half}`, half === 1 ? combs.slice(0, middle) : combs.slice(middle))];
-}
-
-/** The same with rented machines: as many cards and machines as there is room for, and more of both, each part a check of its own. */
-export const cloudCardsSamples = () => cardsPart(48, 24);
-export const cloudMachinesSamples = (half) => machinesPart(24, half);
-export const moreCloudCardsSamples = () => cardsPart(60, 30);
-export const moreCloudMachinesSamples = (half) => machinesPart(30, half);
+/** The same with rented machines: as many cards and machines as there is room for, and more of both. A check has no time for all of either, so each part is a check of its own: the combs on the floor, and those on clouds. */
+export const cloudCardsSamples = () => [sample("clouds-24-cards", risen(sampleCards(48)))];
+export const cloudMachinesSamples = (half) => halfSamples("clouds-24-machines", risen(sampleClouds(24), CLOUDS), half);
+export const moreCloudCardsSamples = (half) => halfSamples("clouds-30-cards", risen(sampleCards(60)), half);
+export const moreCloudMachinesSamples = (half) => halfSamples("clouds-30-machines", risen(sampleClouds(30), CLOUDS), half);
 
 /** The same for a machine whose comb is rising beside one that stands, and for one whose cloud still swells. */
 export function movingCloudSamples() {
