@@ -625,8 +625,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const gone = await withServer("hive-real-gone", ["-e", "process.exit(3)"], IDLE);
   tell("MCP server", [
     ["a session whose server ended at once fails, and hive names the server", gone.failed?.startsWith("the session can't go on, since not every MCP server of the step is connected: hive-real-gone (") === true],
-    // Without this, one that hive's signal didn't stop would pass, since hive says the same of it once its agent has done all of its task.
-    ["it ended before its agent gave an answer", gone.init !== undefined && gone.events.every(({ structured_output }) => structured_output === undefined)],
+    // Without this, one that hive's signal didn't stop would pass, since hive says the same of it once its agent has done all of its task. The agent answers by a call of StructuredOutput, and the session can end between that and its `result` event.
+    ["it ended before its agent gave an answer", gone.init !== undefined && !gone.agentCalls.some(({ name }) => name === "StructuredOutput") && gone.events.every(({ structured_output }) => structured_output === undefined)],
   ]);
 
   // A chat in Telegram, in a space of its own among yours, since the sandbox hides ~/.hive from it but for the space's folder.
