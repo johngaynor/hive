@@ -56,6 +56,7 @@
 1.9 test/git/origin.test.ts
 2.4 test/git/pulls.test.ts
 17.0 test/git/worktree.test.ts
+1.8 test/heard.test.ts
 0.2 test/herdr/agents.test.ts
 0.1 test/herdr/answers.test.ts
 0.1 test/herdr/ask-dialog.test.ts
@@ -129,6 +130,7 @@
 11.9 test/leftovers.test.ts
 1.8 test/lock.test.ts
 7.8 test/log.test.ts
+9.8 test/mcp-serve.test.ts
 0.1 test/node.test.ts
 0.1 test/notify/brief.test.ts
 45.6 test/notify/notifier-acts.test.ts
@@ -205,7 +207,7 @@
 1.4 test/runner/rent-usage.test.ts
 63.3 test/runner/rented.test.ts
 0.9 test/runner/sandbox.test.ts
-23.9 test/runner/scaler-did.test.ts
+60.4 test/runner/scaler-did.test.ts
 97.6 test/runner/scaler-log.test.ts
 0.4 test/runner/shown.test.ts
 3.0 test/runner/stands.test.ts

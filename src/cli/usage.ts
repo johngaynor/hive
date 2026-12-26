@@ -11,12 +11,16 @@ export const USAGE = `Usage:
   hive imports <factory>      Fetch all that a factory or a routine imports, at any depth, and print where each import is
   hive expand <factory>       Print the plain factory that one that imports, or has skills, expands to, or the same for a routine
   hive mcp <factory>          List each MCP server that a factory gives a worker, with what it runs or reaches, the secrets that it gets,
-                              and whether you have approved it. hive starts none of them yet
+                              and whether you have approved it. hive gives no session one yet
   hive mcp allow <factory> <server>
                               Approve each MCP server of that name in the factory exactly as it is written there now, and print it whole.
                               Once anything in it changes, it is no longer approved
   hive mcp forget <factory> <server>
                               Take the approval of each MCP server of that name out, as it is written in the factory now
+  hive mcp serve <hash>       Run the program of the approved MCP server with that hash, with the values of its secrets in its environment,
+                              as Claude Code is to do. The hash is the name of the approval's file in ~/.hive/mcp-allowed
+  hive mcp headers <hash>     Print the headers of the approved MCP server with that hash as JSON, with the values of its secrets in them,
+                              for Claude Code
   hive secret <name>          Say whether the secret of that name for agents is there, in the macOS keychain or in the variable
                               HIVE_SECRET_<name>, which goes before that, and never what it is. hive gives no agent one yet
   hive secret set <name>      Ask for the secret's value without showing it, or read it from stdin when that is no terminal,
@@ -110,7 +114,7 @@ export const USAGE = `Usage:
   hive machine on <name>      Have the dispatcher give that machine runs again, also when it holds the machine
                               since 2 runs failed on it before any test started
   hive machine tier <name> <n>
-                              Have the dispatcher give that machine a run only when no machine of a lower tier is free.
+                              Have the dispatcher give that machine a run only when no machine of a lower tier is free for it.
                               Every machine is in tier 1 until it is set, also one that isn't connected yet
   hive machine price <name> <dollars>
                               Mark that machine as rented, at that price for each hour that it is connected, such as 0.357.
