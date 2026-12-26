@@ -277,14 +277,17 @@ interface Ready {
   env: NodeJS.ProcessEnv;
 }
 
-/** Finds out what openSession needs, and starts nothing, so that what would keep the session from starting is known before anything is changed for it: a claude to run, who pays for it, git's folders, and its environment. That is what runSession gives a session, but without Claude Code's retry watchdog, since the human sees a usage limit themselves. Throws a SessionError in the words of runSession. */
-export async function readyToOpen({ folder }: SessionSpec): Promise<Ready> {
+/** Finds out what openSession needs, and starts nothing, so that what would keep the session from starting is known before anything is changed for it: a claude to run, who pays for it, git's folders, its environment, and whether a session takes the name and the url of each of its MCP servers. The environment is the one that runSession gives a session, but without Claude Code's retry watchdog, since the human sees a usage limit themselves. Throws a SessionError in the words of runSession. */
+export async function readyToOpen({ folder, servers = [] }: SessionSpec): Promise<Ready> {
   const payer = await whoPays().catch((error: Error) => {
     throw new SessionError(error.message);
   });
   const folders = gitFolders(folder);
   const { CLAUDE_CODE_RETRY_WATCHDOG: _, ...env } = sessionEnv(payer, gitEnv(folder, folders));
   if (!claudesOn(folder, env).some(isProgram)) throw notStarted("ENOENT", folder, env);
+  // Only to refuse here what sessionArgs would, since openSession works the arguments out once the card is held.
+  servers.forEach(serverRule);
+  serverConfig(servers);
   return { folders, env };
 }
 

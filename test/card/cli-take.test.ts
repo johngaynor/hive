@@ -11,6 +11,8 @@ import type { StoppedBy } from "../../src/card/run-file.ts";
 import type { Handoff, Run } from "../../src/card/run-types.ts";
 import { expanded } from "../../src/factory/expand.ts";
 import { END } from "../../src/factory/factory.ts";
+import { allow, entryOf, forget, hashOf } from "../../src/factory/mcp-allowed.ts";
+import type { McpServer } from "../../src/factory/servers.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
@@ -62,8 +64,20 @@ function withSkill(folder: string): string {
   return folder;
 }
 
-/** Each row is a card that is stuck at a step, how it is set up, which gives what its run has, what the step's session is to be given among its arguments, and some of what its environment is to have. */
-const TAKEN: [what: string, set: (t: TestContext, repo: ReturnType<typeof clonedRepo>) => Partial<Run>, args: RegExp[], env: object][] = [
+/** Gives the main worker of the copy of the test factory in `folder` the MCP server `name`, and its step build that server, and gives back `folder`. With `isApproved`, the server's entry is approved until the test ends. */
+function withServer(t: TestContext, folder: string, { name = "docs", server = { command: "docs-mcp" } as McpServer, isApproved = true } = {}): string {
+  swap(folder, "workers/foreman/worker.md", "workerRole: foreman\n", `workerRole: foreman\nmcpServers: ${JSON.stringify({ [name]: server })}\n`);
+  swap(folder, "factory.yaml", "prompt: { file: stages/build.md }", `x-mcp: [${name}]\n      prompt: { file: stages/build.md }`);
+  if (isApproved) {
+    const entry = entryOf(name, server);
+    allow(entry);
+    t.after(() => forget(hashOf(entry)));
+  }
+  return folder;
+}
+
+/** Each row is a card that is stuck at a step, how it is set up, which gives what its run has, what the step's session is to be given among its arguments, some of what its environment is to have, and what hive take notes on its hand-offs of what the session is to hear. */
+const TAKEN: [what: string, set: (t: TestContext, repo: ReturnType<typeof clonedRepo>) => Partial<Run>, args: RegExp[], env: object, noted?: string[]][] = [
   [
     "build on a chosen account, with an effort, a skill of its worker's, and the settings and a command of origin's default branch",
     (t, { commitToOrigin }) => {
@@ -88,6 +102,7 @@ const TAKEN: [what: string, set: (t: TestContext, repo: ReturnType<typeof cloned
     { billedTo: API_KEY, scrub: "1" },
   ],
   ["plan, whose first run handed off as failed", () => ({ handoffs: [{ ...done("plan", "build"), next: null }] }), [/^--resume=main$/], { billedTo: null }],
+  ["build, which has an MCP server of its worker's", (t) => ({ factory: withServer(t, copyOfFactory(t)), handoffs: AT_BUILD }), [/^--resume=main$/, /^--mcp-config=.*"docs"/, /^--allowedTools=.*mcp__docs/], { billedTo: null }, ["build"]],
   [
     "a step inside a step whose worker isn't the main one and may only read, in a repo with no origin",
     (t, { checkout }) => {
@@ -99,7 +114,7 @@ const TAKEN: [what: string, set: (t: TestContext, repo: ReturnType<typeof cloned
     { billedTo: null },
   ],
 ];
-for (const [what, set, args, env] of TAKEN) {
+for (const [what, set, args, env, heardBy = []] of TAKEN) {
   test(`hive take opens the session of ${what}, in its own terminal, with all that hive resume gives the step but what only a session that prints has`, (t) => {
     const claude = fakeClaude(t, ["What Claude Code shows.\n", asks]);
     fakeGh(t);
@@ -116,6 +131,7 @@ for (const [what, set, args, env] of TAKEN) {
     const take = spawnSync(process.execPath, [CLI, "take"], { cwd: folder, encoding: "utf8", input: typed });
     assert.deepEqual([take.status, take.stderr], [0, ""]);
     assert.ok(take.stdout.includes("What Claude Code shows.\n"), take.stdout);
+    assert.deepEqual(readRun(folder)!.handoffs.flatMap(({ heard }) => heard ?? []), heardBy);
     hive(folder, "resume");
     const [taken, resumed, ...more] = claude.calls();
     assert.ok(taken !== undefined && resumed !== undefined && more.length === 0, "each starts one session");
@@ -253,6 +269,9 @@ const stands = (folder: string) => ({ run: readFileSync(fileOf(folder), "utf8"),
 /** What hive says of the only claude on the PATH, after loseClaude, when that isn't a program. */
 const noProgram = () => `${path.join(process.env.PATH!, "claude")} isn't a program that you may run, and there is no other claude on your PATH\n`;
 
+/** Puts the card through a factory whose step build has an MCP server, as withServer gives it one. */
+const serving = (given: Parameters<typeof withServer>[2]) => (t: TestContext, folder: string) => saveRun({ ...readRun(folder)!, factory: withServer(t, copyOfFactory(t), given) });
+
 const REFUSED: [what: string, refused: Refused][] = [
   ["is running", { set: (t, folder) => t.after(lockRun(folder)!), says: RUNNING }],
   ["asks a step's question", { run: { handoffs: [...AT_BUILD, { step: "build", text: "Text or a number?", next: null, needsHuman: true, session: "main", answers: [] }] }, says: waits("answer yes", 'answer "<your answer>"') }],
@@ -276,6 +295,9 @@ const REFUSED: [what: string, refused: Refused][] = [
   ["has a pull request that GitHub can't be asked about", { set: (_, __, gh) => gh.set({ "card/a-card": "error connecting to api.github.com" }), says: mayMerge("GitHub couldn't be asked about its pull request: error connecting to api.github.com") }],
   // Its error ends in a full stop of its own.
   ["has auto-merge on that can't be turned off", { set: (_, __, gh) => gh.set({ "card/a-card": ghPull({ ...AUTO_MERGE, refuses: "It is down." }) }), says: mayMerge("auto-merge couldn't be turned off: It is down"), asked: [TURN_OFF] }],
+  ["is stuck at a step whose MCP server isn't approved", { set: serving({ isApproved: false }), says: (folder) => `The MCP server docs isn't approved. Approve its entry with hive mcp allow ${readRun(folder)!.factory} docs, which prints it.\n` }],
+  ["is stuck at a step with an MCP server whose name no session takes", { set: serving({ name: "a__b" }), says: "the session can't start, since its MCP server 'a__b' has a name that can't be in a rule for Claude Code's tools. Give it one with only the letters from A to Z, digits and -, and single _ between them\n" }],
+  ["is stuck at a step with an MCP server whose url no session takes", { set: serving({ server: { url: "https://mcp.example.com/${PATH}" } }), says: "the session can't start, since the url of its MCP server docs has a ${ in it, and Claude Code could put a variable of its own environment there, such as a key\n" }],
   ["is stuck where claude isn't on the PATH", { set: (t) => void loseClaude(t), says: "claude isn't installed, or isn't on your PATH\n" }],
   ["is stuck where the claude on the PATH can't be run", { set: (t) => writeFileSync(loseClaude(t), "#!/bin/sh\n", { mode: 0o644 }), says: noProgram }],
   ["is stuck where the claude on the PATH is a folder", { set: (t) => mkdirSync(loseClaude(t)), says: noProgram }],

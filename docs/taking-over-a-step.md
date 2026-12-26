@@ -32,22 +32,25 @@ One that would carry an earlier session on. In [the default factory](the-default
 - for a benchmark's trial
 - when GitHub can't say whether auto-merge is off, or can't turn it off
 - when Claude Code can't be started, as when `claude` isn't on your PATH
+- when the step has [MCP servers](step-keys.md#giving-a-step-mcp-servers) and [one isn't approved or lacks a secret](mcp-servers.md#what-hive-checks-before-a-session), or has [a name or a `url` that no session takes](mcp-servers.md#how-a-server-reaches-a-session)
 - in a chat with Claude
 
 When something goes wrong only as Claude Code starts, hive says what, and the card is held only if it was before. But auto-merge stays off where hive had just turned it off. After Ctrl-C or a `hive stop` in that moment, the card stays held, and hive says so.
 
 ## What the limits leave to you
 
-The session has the step's sandbox, guard, rules, permission mode, model, effort, skills and account, and the repo's settings from origin's default branch, as `hive resume` would give them. It differs in this:
+The session has the step's sandbox, guard, rules, permission mode, model, effort, skills, MCP servers and account, and the repo's settings from origin's default branch, as `hive resume` would give them. It differs in this:
 
 - **A line that you start with `!` runs as you,** outside the sandbox and the guard. The limits are on what the agent runs, not on what you type.
 - **You are asked about much of what the step's agent is refused.** With no one at the keyboard, Claude Code refuses what it would have to ask about, and here that is yours to approve:
   - a command that the step's rules don't allow
   - a file outside the folders that the session works in, which the Read, Edit or Write tool wants. That can be the `.env` of another project, or the `config` of the repo's git folder, which can have git run a program. The sandbox doesn't stop these tools, since it holds only for commands.
   - a host on the network that a command in the sandbox wants to reach
+  - what an `ask` rule of the repo's settings names, such as a tool of an MCP server
 
   What the guard refuses stays refused, and so does what hive's rules keep from every agent, such as reading `~/.ssh` or changing the other repos of the card's space. The session may have read text that you don't trust, such as an issue or a web page, so read what it asks for before you approve it.
 - **The repo's hooks run here too,** outside the sandbox, [as at any step](what-an-agent-can-do.md#what-an-agent-can-do). One for `PermissionRequest`, which Claude Code runs only with someone at the keyboard, can answer such a question before you do. The status line of the repo's settings isn't shown, and their `fileSuggestion` isn't used, since each is a program that would run as you.
+- **hive doesn't watch the step's MCP servers.** The session goes on when one didn't connect, so look with `/mcp`. And hive takes [no value of a secret](mcp-servers.md#what-hive-takes-out-of-a-session) out of what you see.
 - **Shift+Tab changes the permission mode,** as in any session of Claude Code.
 - **A usage limit isn't waited out.** Claude Code tells you of it.
 - **What your turns cost is in the cost of the step's next run,** since that is the session's.
