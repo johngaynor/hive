@@ -136,7 +136,7 @@ audit:
 
 - **It ends when the card leaves the outer step.** When the card comes into `audit` again, `first` starts a fresh session, also when `audit` leads right back to itself. A step that runs again, for your answer or a change that you ask for at its gate, hasn't left, and carries its session on.
 - **Each outer step has a session of its own.** Two outer steps of `auditor` don't share one. In an outer step of another worker, also one inside `audit`, a step of `auditor` starts a fresh one.
-- **A step that you [took over](taking-over-a-step.md#taking-over-a-step) goes on in the session that you had,** until it hands off, whichever worker does it.
+- **A step that you [took over](taking-over-a-step.md#taking-over-a-step) goes on in the session that you had,** until the card's next hand-off, whichever worker does it.
 - **The web and an MCP server end it too.** After a step that [could use the web](step-keys.md#letting-a-step-use-the-web) or [had an MCP server](step-keys.md#giving-a-step-mcp-servers), another step starts a fresh session, for the blueprint's worker and the outer step's alike.
 - **The outer step's worker may still only read,** and is given the `CLAUDE.md` of origin's default branch, as any worker but the blueprint's.
 - **hive can't always tell that a card left.** When a step goes to `first` by an edge inside `audit`, and also by `end` and the `to` of `audit`, its hand-off says only `first`. hive then takes it that the card stayed, and carries the session on.
