@@ -62,12 +62,12 @@ function keeping(file: string, record: string, act: () => void): void {
   }
 }
 
-/** Saves a run that hasn't got any further, such as one whose factory was expanded, so that savedAt still gives when it was saved before. */
+/** Saves a run that hasn't got any further, such as one whose factory was expanded, so that savedAt still gives when it was saved before. One that wasn't saved yet is saved as saveRun does. */
 export function resaveRun(run: Run): void {
   const file = fileOf(run.folder);
-  const { atime, mtime } = statSync(file);
+  const before = statSync(file, { throwIfNoEntry: false });
   saveRun(run);
-  utimesSync(file, atime, mtime);
+  if (before !== undefined) utimesSync(file, before.atime, before.mtime);
 }
 
 /** The record of what hive last saved of the run in `checkout`. Only getting it runs git, so it can be dropped after the worktree has gone. */

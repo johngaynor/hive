@@ -5,7 +5,7 @@
 
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { setTimeout } from "node:timers/promises";
+import { setImmediate, setTimeout } from "node:timers/promises";
 import { trialAt } from "../bench/folder.ts";
 import { HiveError } from "../error.ts";
 import { agentIn, agentLeftIn, holdOf, readRun, runnerOf } from "./run-file.ts";
@@ -84,6 +84,11 @@ function groupOf(pid: number): number {
  */
 export async function hearInterrupt(): Promise<void> {
   await setTimeout(100);
+}
+
+/** Has this process hear an interrupt that it has got already, and waits for nothing more, so that what was found out right before still holds. One that ended a git may reach this process only a moment later, which is for hearInterrupt. */
+export async function hearNow(): Promise<void> {
+  for (let turn = 0; turn < 2; turn++) await setImmediate(); // The event loop may look for signals only after the first.
 }
 
 /** The signals that kill hive and that it hears first, as from kill, or when its terminal is closed. */

@@ -17,7 +17,7 @@ import { listed } from "../factory/imports.ts";
 import { pluginOf } from "../factory/plugin.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "../git/origin.ts";
 import { git, ignoreFolder, works } from "../git/git.ts";
-import type { CardStart, CaseCard, Finding, Handoff, Run, Slice, Taken, Told } from "./run-types.ts";
+import type { Began, CardStart, CaseCard, Finding, Handoff, Run, Slice, Taken, Told } from "./run-types.ts";
 import { gatesOf, nextOf } from "./position.ts";
 import { serversOf, serversPrompt } from "./step-servers.ts";
 import { carriedOn, heardIn, hears, takenSince } from "./taken.ts";
@@ -65,7 +65,7 @@ export async function sessionFor(factory: Factory, inSpec: Step, run: Run, toTak
   // The last hand-off of the session that is carried on. One that the human has or had may have none, as after a crash.
   const before = theirs === undefined ? carriedOn(factory, run, inSpec) : handoffs.findLast((handoff) => handoff.session === theirs);
   const resume = theirs ?? before?.session;
-  const hadHeard = toTake?.crashedHearing === true || (resume !== undefined && heardIn(factory, [...handoffs, ...taken], resume).length > 0);
+  const hadHeard = toTake?.heard === true || (resume !== undefined && heardIn(factory, [...handoffs, ...taken], resume).length > 0);
   // A session that is carried on keeps the model it had, so going back to Claude Code's own choice has to be asked for. The human can have picked any with /model in theirs.
   const hadModel = theirs !== undefined || (before !== undefined && factory.steps[before.step]!.model !== "");
   const links = designLinks(card);
@@ -125,11 +125,12 @@ export async function sessionFor(factory: Factory, inSpec: Step, run: Run, toTak
   return { spec, step, commit, hadHeard, noteHeard };
 }
 
-/** Runs `inSpec` next in `run`, in the session that sessionFor has it in, tells `doing` what its agent does, and `waiting` when its session starts to wait for a usage limit. `save` is called when an earlier hand-off or take-over of `run` was changed, to say which step is to have the web or an MCP server in the session that it carries on. */
-export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing, waiting, save }: Pick<SessionSpec, "doing" | "waiting"> & { save?: () => void } = {}): Promise<Handoff> {
+/** Runs `inSpec` next in `run`, in the session that sessionFor has it in, tells `doing` what its agent does, and `waiting` when its session starts to wait for a usage limit. `save` is called when an earlier hand-off or take-over of `run` was changed, to say which step is to have the web or an MCP server in the session that it carries on. `begins` is told of the step's session right before claude is started for it, and again when a new one takes the place of one that Claude Code no longer had. When it throws, no claude is started. */
+export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing, waiting, save, begins }: Pick<SessionSpec, "doing" | "waiting"> & { save?: () => void; begins?: (began: Began) => void } = {}): Promise<Handoff> {
   const { spec, step, commit, hadHeard, noteHeard } = await sessionFor(factory, inSpec, run);
   if (noteHeard()) save?.();
-  const { id, cost, answer, resumed } = await runSession({ ...spec, doing, waiting, noteSubagents: true });
+  const tell = (session: string) => begins?.({ step: step.name, session, at: new Date().toISOString(), after: run.handoffs.length, ...((hears(step) || (session === spec.resume && hadHeard)) && { heard: true }) });
+  const { id, cost, answer, resumed } = await runSession({ ...spec, begins: begins && tell, doing, waiting, noteSubagents: true });
   const { status, handoff, brief, recommends, next = step.next[0]!.step, slices = [], cards = [], findings = [] } = answer as { status: (typeof STATUSES)[number]; handoff: string; brief?: string; recommends?: boolean; next?: string; slices?: Slice[]; cards?: CaseCard[]; findings?: Finding[] };
   // Only the log reads them, so they go on every way that the step can end.
   const found = step.findings ? findings.map((finding) => ({ grade: finding.grade.trim(), class: finding.class.trim(), ...(finding.by !== undefined && { by: finding.by.trim() }) })) : [];

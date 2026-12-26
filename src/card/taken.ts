@@ -55,8 +55,8 @@ function withoutEmpty(lines: Entry[]): Entry[] {
 /** A session for the human to open. */
 export interface ToTake {
   session: string;
-  /** Whether the step crashed in it with the web or an MCP server, by the log. The run may have no hand-off or take-over of this session that says so. */
-  crashedHearing: boolean;
+  /** Whether the web or an MCP server was in it, by the log's line on the crash, or by what the run says of the session that hive began last. The run may have no hand-off or take-over of this session that says so. */
+  heard: boolean;
 }
 
 /**
@@ -66,28 +66,36 @@ export interface ToTake {
  * whether a hive runs the card. `lines` are those of the log on the steps of
  * `run`, as stepsIn gives them.
  *
- * It goes by the last run in `lines`, whichever step that is of, but passes over
- * each that crashed with no session in the log. When that run is of this step and
- * crashed, the session is the run's, or that of the human's last take-over of the
- * step since the last hand-off, whichever is the newer. Otherwise it is that of
- * such a take-over, or else the one that the step carries on by itself, or else
- * that of the step's own last hand-off, as for a review, which starts a new one
- * each time. A hand-off counts so only when it is the card's last, no other step
- * had the web or an MCP server in its session, and the last run has an end in the
- * log and wasn't killed, since hive doesn't know which session such a run had.
+ * It is the newest of these three, all of this step since the last hand-off: the
+ * session that hive began last, as the run says it, that of the human's last
+ * take-over, and that of the last run in `lines`, when that crashed. The last run
+ * is of whichever step, but one that crashed with no session in the log is passed
+ * over. With none of the three, it is the session that the step carries on by
+ * itself, or else that of the step's own last hand-off, as for a review, which
+ * starts a new one each time. A hand-off counts so only when it is the card's last,
+ * no other step had the web or an MCP server in its session, and none can have come
+ * after that: the last run has an end in the log and wasn't killed, or the run says
+ * that hive began no session since. An older hive didn't say which it began, so
+ * after one, a run that was cut short can have had a session that hive doesn't know.
  */
 export function sessionToTake(factory: Factory, run: Run, lines: Entry[]): ToTake | null {
   const { next, gate, slices } = position(factory, run);
   if (run.trial !== undefined || gate !== undefined || slices !== undefined || next === END) return null;
   const step = factory.steps[next]!;
-  const [theirs, line, last] = [takenSince(run, step).at(-1), withoutEmpty(lines).at(-1), run.handoffs.at(-1)];
-  if (line?.event === "crashed" && line.step === next && line.session !== undefined && (theirs === undefined || line.time > theirs.from)) {
-    return { session: line.session, crashedHearing: line.heard === true };
+  const [theirs, line, last, { began }] = [takenSince(run, step).at(-1), withoutEmpty(lines).at(-1), run.handoffs.at(-1), run];
+  const since: (ToTake & { at: string })[] = [];
+  if (theirs !== undefined) since.push({ session: theirs.session, heard: false, at: theirs.from }); // The take-over itself says whether either was in it.
+  if (began?.step === next && began.after === run.handoffs.length) since.push({ session: began.session, heard: began.heard === true, at: began.at });
+  if (line?.event === "crashed" && line.step === next && line.session !== undefined) since.push({ session: line.session, heard: line.heard === true, at: line.time });
+  if (since.length > 0) {
+    const { session, heard } = since.reduce((newest, one) => (one.at >= newest.at ? one : newest)); // Of two at the same time, the crash is the later one.
+    return { session, heard };
   }
-  const ranSince = line?.event === "started" || line?.event === "killed";
-  const own = last?.step === next && !ranSince && !othersHeard(factory, run, last, step) ? last : undefined;
-  const session = (theirs ?? carriedOn(factory, run, step) ?? own)?.session;
-  return session === undefined ? null : { session, crashedHearing: false };
+  const wasCut = line?.event === "started" || line?.event === "killed";
+  const mayHaveNewer = wasCut && began?.session !== last?.session;
+  const own = last?.step === next && !mayHaveNewer && !othersHeard(factory, run, last, step) ? last : undefined;
+  const session = (carriedOn(factory, run, step) ?? own)?.session;
+  return session === undefined ? null : { session, heard: false };
 }
 
 /** A step that the human has, and since when. */

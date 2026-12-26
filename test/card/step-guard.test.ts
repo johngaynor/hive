@@ -13,7 +13,7 @@ import type { Run } from "../../src/card/run-types.ts";
 import { scoreStep } from "../../src/card/score.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { runStep } from "../../src/card/step.ts";
-import { runSession } from "../../src/agent/claude.ts";
+import { openSession, readyToOpen, runSession } from "../../src/agent/claude.ts";
 import type { SessionSpec } from "../../src/agent/claude.ts";
 import { readFactory } from "../../src/factory/factory.ts";
 import { git } from "../../src/git/git.ts";
@@ -306,6 +306,38 @@ for (const [what, make] of WORKTREES) {
     assert.deepEqual(denyWrite.filter((file) => path.dirname(file) === worktrees), [path.join(worktrees, "another"), path.join(worktrees, "car")], "the others are named, and no link to its own is");
     const own = realpathSync(path.join(worktrees, "card"));
     assert.deepEqual(denyWrite.filter((file) => existsSync(file) && `${own}/`.startsWith(`${realpathSync(file)}/`)), [], "nor is its own, or a folder that holds it, by any path");
+  });
+}
+
+/** Each row is a session, and what starts it and has `change` done while hive waits to hear an interrupt, which is its last wait of any length before that start. */
+const STARTS: [what: string, start: (spec: SessionSpec, change: () => void) => Promise<unknown>][] = [
+  ["runs by itself", (spec, change) => runSession({ ...spec, begins: () => void setImmediate(change) })], // hive goes on to that wait at once.
+  [
+    "the human opens",
+    async (spec, change) => {
+      const ended = openSession(spec, await readyToOpen(spec));
+      change(); // openSession has got to that wait by now, since it does all before it at once.
+      await ended;
+    },
+  ],
+];
+for (const [what, start] of STARTS) {
+  test(`a worktree that is made and a core.hooksPath that is set right before the start of a session that ${what} count for it`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const beside = path.dirname(checkout);
+    const folder = path.join(beside, "card");
+    git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
+    const [settings, hooks] = [path.join(beside, "settings.json"), path.join(beside, "hooks-path")];
+    commands(t, { claude: `for arg; do case "$arg" in --settings=*) printf %s "\${arg#--settings=}" > "${settings}" ;; esac; done\ngit config core.hooksPath > "${hooks}"\n[ "$1" != --print ] || echo '${answered("s1", { status: "done", handoff: "Done." })}'` });
+    const spec: SessionSpec = { folder, model: "", effort: "", prompt: "", message: "Do it.", answer: {}, may: "change", web: false, subagents: false, commands: [], settings: {} };
+    await start(spec, () => {
+      git(checkout, "worktree", "add", "--quiet", "--detach", path.join(beside, "later"));
+      git(checkout, "config", "core.hooksPath", ".husky");
+    });
+    const { denyWrite } = JSON.parse(readFileSync(settings, "utf8")).sandbox.filesystem as { denyWrite: string[] };
+    const later = path.join(checkout, ".git/worktrees/later");
+    const open = [later, ...pointersIn(later)].filter((file) => !denyWrite.includes(file));
+    assert.deepEqual({ open, hooks: readFileSync(hooks, "utf8") }, { open: [], hooks: `${path.join(checkout, ".git/hooks")}\n` }, "the worktree's git folder is kept from its commands by its full name, and its git takes its hooks from the shared git folder");
   });
 }
 
