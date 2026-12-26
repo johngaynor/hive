@@ -3,8 +3,9 @@
 // machines cost together for an hour, how many runs wait, how many rented machines
 // have a run and are idle, and why a rent was refused, what each level does, and
 // what the scaler did, with why, as JSON. autoscaler-tile.js draws it. It goes by
-// the files of the level and of what the user set of the levels' figures, the
-// dispatcher, scaler.jsonl and LEVELS alone, and never asks AWS.
+// the files of the level, of what the user set of the levels' figures and of what
+// hive rent shards is set to, the dispatcher, scaler.jsonl and LEVELS alone, and
+// never asks AWS.
 
 import { HiveError, saidBy } from "../../../src/error.ts";
 import { plain } from "../../../src/plain.ts";
@@ -12,9 +13,11 @@ import { LEVELS, figuresNow } from "../../../src/runner/figures.ts";
 import type { Figures, Level, LevelFigures } from "../../../src/runner/figures.ts";
 import { holdsAt, readLevels } from "../../../src/runner/level.ts";
 import { momentOf } from "../../../src/runner/prices.ts";
+import { hasRentShards } from "../../../src/runner/rent-shards.ts";
 import { readScaled } from "../../../src/runner/scaler-log.ts";
 import type { GaveBack, LevelChange, Refused, Rented, ScalerLine } from "../../../src/runner/scaler-log.ts";
-import { standsHere } from "../../../src/runner/stands.ts";
+import { rentsForShards, standsHere } from "../../../src/runner/stands.ts";
+import type { Stands } from "../../../src/runner/stands.ts";
 
 /** How many lines of what the scaler did are given at most. */
 const MOST = 200;
@@ -69,12 +72,12 @@ export interface Autoscaler {
   did: { lines: Did[]; problem?: string };
 }
 
-/** What each level does, in words, with off first and the others in the order that they are given in. `levels` is null when the figures that the user set can't be told. Then the rows are those of the defaults, with a dash for what a machine is rented for and for the idle time at each level where one is for the runs that wait, and for how many are at most at each level that rents any. `noIdle` has each level whose idle time alone can't be told, which gets a dash for it. */
-export function levelRows(levels: LevelFigures | null, noIdle: Partial<Record<Level, string>> = {}): LevelRow[] {
+/** What each level does, in words, with off first and the others in the order that they are given in. `levels` is null when the figures that the user set can't be told. Then the rows are those of the defaults, with a dash for what a machine is rented for and for the idle time at each level where one is for the runs that wait, and for how many are at most at each level that rents any. `noIdle` has each level whose idle time alone can't be told, which gets a dash for it. `hasShards` is whether the words name the shards of hive rent shards, which have to wait at no level. */
+export function levelRows(levels: LevelFigures | null, noIdle: Partial<Record<Level, string>> = {}, hasShards = false): LevelRow[] {
   const { off, ...others } = levels ?? LEVELS;
   return Object.entries({ off, ...others }).map(([level, figures]) => {
     const isUnknown = levels === null && rentsByRuns(figures);
-    return { level, rents: isUnknown ? "–" : rentsFor(figures), most: levels === null && figures.most > 0 ? "–" : String(figures.most), idle: isUnknown || level in noIdle ? "–" : idleFor(figures.idle), needsTime: figures.holds };
+    return { level, rents: isUnknown ? "–" : rentsFor(figures, hasShards), most: levels === null && figures.most > 0 ? "–" : String(figures.most), idle: isUnknown || level in noIdle ? "–" : idleFor(figures.idle), needsTime: figures.holds };
   });
 }
 
@@ -83,10 +86,11 @@ const rentsByRuns = ({ most, holds }: Figures) => most > 0 && !holds;
 
 const minutes = (ms: number) => `${ms / 60_000} min`;
 
-function rentsFor({ most, spares, wait, burst, holds }: Figures): string {
+function rentsFor({ most, spares, wait, burst, holds }: Figures, hasShards: boolean): string {
   if (most === 0) return "nothing";
   if (holds) return "nothing: all at once, for a set time";
-  const runs = wait === 0 ? "each waiting run" : `each run that waits ${minutes(wait)}${burst === Infinity ? "" : `, or at once when ${burst} wait`}`;
+  const atOnce = [...(burst === Infinity ? [] : [`when ${burst} wait`]), ...(hasShards ? ["for a shard of hive rent shards"] : [])];
+  const runs = wait === 0 ? "each waiting run" : `each run that waits ${minutes(wait)}${atOnce.length === 0 ? "" : `, or at once ${atOnce.join(" or ")}`}`;
   return spares === 0 ? runs : `${runs}, plus ${spares} ${spares === 1 ? "spare" : "spares"}`;
 }
 
@@ -100,9 +104,10 @@ async function levelHere(): Promise<Holds> {
   return { level, until: ends === null ? null : momentOf(ends) };
 }
 
-async function dispatcherHere(): Promise<Dispatcher> {
-  const stands = await standsHere();
+/** The dispatcher from what standsHere gives, or from why it can't answer. */
+function dispatcherIn(stands: Stands | HiveError | null): Autoscaler["dispatcher"] {
   if (stands === null) return { state: "off" };
+  if (stands instanceof HiveError) return { state: "unknown", problem: stands.message };
   const rented = stands.rentedCost === undefined ? null : stands.machines.filter((machine) => machine.rented !== undefined);
   const count = (state: "busy" | "idle") => rented?.filter((machine) => machine.state === state).length ?? null;
   return {
@@ -128,23 +133,23 @@ function didHere(): Autoscaler["did"] {
 }
 
 /** What `asked` gives, or what `orElse` makes of why hive can't say it. */
-async function unless<Said, Else>(asked: Promise<Said>, orElse: (problem: string) => Else): Promise<Said | Else> {
+async function unless<Said, Else>(asked: Promise<Said>, orElse: (error: HiveError) => Else): Promise<Said | Else> {
   try {
     return await asked;
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
-    return orElse(error.message);
+    return orElse(error);
   }
 }
 
-/** The level, the dispatcher and what the scaler did, each read by itself, so that one that can't be read doesn't hide the others. */
+/** The level, the dispatcher and what the scaler did, each read by itself, so that one that can't be read doesn't hide the others. The levels name the shards of hive rent shards as hive rent level does: not with a dispatcher of an older hive, which rents for none of them by itself. */
 async function autoscaler(): Promise<Autoscaler> {
-  const [level, dispatcher] = await Promise.all([
-    unless(levelHere(), (problem) => ({ level: null, problem })),
-    unless(dispatcherHere(), (problem) => ({ state: "unknown" as const, problem })),
+  const [level, stands] = await Promise.all([
+    unless(levelHere(), ({ message }) => ({ level: null, problem: message })),
+    unless(standsHere(), (error) => error),
   ]);
   const now = figuresNow();
-  return { levels: now.figures === null ? levelRows(null) : levelRows(now.figures, now.noIdle), level, dispatcher, did: didHere() };
+  return { levels: now.figures === null ? levelRows(null) : levelRows(now.figures, now.noIdle, rentsForShards(stands) && hasRentShards()), level, dispatcher: dispatcherIn(stands), did: didHere() };
 }
 
 // Each text shows control characters as signs, as all that hive prints in a terminal does.
