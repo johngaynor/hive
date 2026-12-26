@@ -164,20 +164,32 @@ for (const [what, chat, menus] of [["a private chat paired sets the bot's menu t
   });
 }
 
-test("a chat that is unpaired while the notifier sets the bot's menu there doesn't keep it", async (t) => {
-  const mac = computer(t);
-  const notifier = await startNotifier(t, mac);
-  mac.hive("notifier", "pair");
-  mac.telegram.hold("setMyCommands");
-  mac.telegram.send(A, mac.saved("code")!);
-  await until("Telegram is asked to set the menu", () => menusOf(mac.telegram).length === 1);
-  assert.equal(mac.hive("notifier", "unpair").status, 0);
-  assert.deepEqual(menusOf(mac.telegram), [menuIn(A), noMenuIn(A)]);
-  mac.telegram.hold(null);
-  await until("the notifier has taken the update", () => mac.saved("offset") === "101");
-  assert.deepEqual(menusOf(mac.telegram), [menuIn(A), noMenuIn(A), noMenuIn(A)]);
-  assert.equal(await notifier.stop(), 130);
-});
+/** Each row is what Telegram fails while the chat is unpaired as the notifier sets the bot's menu there, if anything, and what the notifier says of the menu. */
+const UNPAIRED_MEANWHILE: [what: string, fails: "setMyCommands" | "deleteMyCommands" | null, says: string[]][] = [
+  ["doesn't keep it", null, []],
+  ["has it taken away also when Telegram gave no answer to the set, which isn't said to be tried again", "setMyCommands", []],
+  ["may keep it when Telegram can't be reached to take it away, which the notifier says", "deleteMyCommands", [`The bot's menu may still be in the chat ${A}, which isn't paired any more: Telegram couldn't be reached for deleteMyCommands. Check that this computer is online.`]],
+];
+for (const [what, fails, says] of UNPAIRED_MEANWHILE) {
+  test(`a chat that is unpaired while the notifier sets the bot's menu there ${what}`, async (t) => {
+    const mac = computer(t);
+    const menus = () => mac.telegram.tried().filter(({ method }) => method.endsWith("MyCommands")).map(({ method, body }) => [method, body]);
+    const notifier = await startNotifier(t, mac);
+    mac.hive("notifier", "pair");
+    if (fails === "setMyCommands") mac.telegram.fail("throws", fails);
+    mac.telegram.hold("setMyCommands");
+    mac.telegram.send(A, mac.saved("code")!);
+    await until("Telegram is asked to set the menu", () => menus().length === 1);
+    assert.equal(mac.hive("notifier", "unpair").status, 0);
+    assert.deepEqual(menus(), [menuIn(A), noMenuIn(A)]);
+    if (fails === "deleteMyCommands") mac.telegram.fail("throws", fails); // Only for the notifier's own ask.
+    mac.telegram.hold(null);
+    await until("the notifier has taken the update", () => mac.saved("offset") === "101");
+    assert.deepEqual(menus(), [menuIn(A), noMenuIn(A), noMenuIn(A)]);
+    assert.equal(await notifier.stop(), 130);
+    assert.deepEqual(notifier.said().split("\n").filter((line) => line.includes("menu")), says);
+  });
+}
 
 /** Each row is how Telegram fails to take the bot's menu away, and what hive notifier unpair says of why. */
 const LEFT: [fails: "throws" | "rejects", why: string][] = [

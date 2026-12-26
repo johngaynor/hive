@@ -107,13 +107,18 @@ const isPrivate = (chat: string): boolean => /^\d+$/.test(chat);
 async function showMenu(service: Notifier, token: string, on: Told): Promise<void> {
   const chat = read("chat");
   if (chat === null || !isPrivate(chat)) return;
+  let why: string | null = null;
   try {
     await service.showCommands?.(token, chat, COMMANDS);
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
-    on.says(`The bot's menu couldn't be set in the chat ${chat}: ${sentence(error.message)} The notifier tries again the next time that it starts.`);
+    why = sentence(error.message);
   }
-  if (read("chat") === chat) return; // Also looked at after a failure, since Telegram may have set it all the same.
+  if (read("chat") === chat) {
+    if (why !== null) on.says(`The bot's menu couldn't be set in the chat ${chat}: ${why} The notifier tries again the next time that it starts.`);
+    return;
+  }
+  // Also after a failure, since Telegram may have set it all the same.
   const left = await hideMenu(service, token, chat);
   if (left !== null) on.says(`The bot's menu may still be in the chat ${chat}, which isn't paired any more: ${left}`);
 }
@@ -354,7 +359,7 @@ async function fromPaired(service: Notifier, token: string, chat: string, update
   await editSent(service, token, sent, `${sent.text}\n\n${outcome}`, [sent.links], on);
 }
 
-/** Asks `chat` which space the /new of `question` is for, with a button on its own row for each, and keeps that. One that Telegram hands over twice, as when the notifier was killed before it saved how far it had read, is asked about once. When the question can't be sent, the notifier says why, and goes on. */
+/** Asks `chat` which space the /new of `question` is for, with a button on its own row for each, and keeps that. One that Telegram hands over again once its question is kept isn't asked about again. A notifier that is killed after Telegram took the question and before it is kept asks a second time, and the buttons of the first then do nothing. When the question can't be sent, the notifier says why, and goes on. */
 async function askSpace(service: Notifier, token: string, chat: string, question: NonNullable<Sent["question"]>, on: Told): Promise<void> {
   const isSame = (sent: Sent) => sent.chat === chat && sent.question?.update === question.update && sent.question.message === question.message;
   if (readSent().sent.some(isSame)) return;
