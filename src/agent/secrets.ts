@@ -41,16 +41,16 @@ export async function readSecret(name: string): Promise<string | null> {
   return inEnvironment(name) || (await inKeychain(name)) || null;
 }
 
-/** Each value that the secret `name` has, that of its variable first and then that of the keychain, or only one when they are the same. An MCP server in a session gets that of the keychain, since the session has no such variable, and one that the user starts by hand that of the variable. There is none when it is in neither place, as for one that hive takes no such name for. It throws a HiveError when the keychain can't tell, also with the variable set. */
-export async function everyValue(name: string): Promise<string[]> {
+/** Each value that the secret `name` has, that of its variable first and then that of the keychain, or only one when they are the same. An MCP server in a session gets that of the keychain, since the session has no such variable, and one that the user starts by hand that of the variable. There is none when it is in neither place, as for one that hive takes no such name for. It throws a HiveError when the keychain can't tell, also with the variable set, and when `stop` ends the wait for it. */
+export async function everyValue(name: string, stop?: AbortSignal): Promise<string[]> {
   if (!isSecretName(name)) return [];
-  const values = [inEnvironment(name), await inKeychain(name)];
+  const values = [inEnvironment(name), await inKeychain(name, stop)];
   return [...new Set(values)].filter((value) => value !== "");
 }
 
-/** What the keychain has as the secret `name`, or "" when it has none or a blank one, or there is no keychain. It throws a HiveError when the keychain can't tell. */
-async function inKeychain(name: string): Promise<string> {
-  const read = await readValue(secretItem(name));
+/** What the keychain has as the secret `name`, or "" when it has none or a blank one, or there is no keychain. It throws a HiveError when the keychain can't tell, and when `stop` ends the wait for it. */
+async function inKeychain(name: string, stop?: AbortSignal): Promise<string> {
+  const read = await readValue(secretItem(name), stop);
   if ("value" in read) return read.value ?? "";
   if (read.problem === NO_SECURITY) return "";
   throw new HiveError(`hive can't read the secret ${name}: ${read.problem}`);

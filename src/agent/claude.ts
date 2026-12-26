@@ -155,11 +155,10 @@ export interface Result extends Event {
   api_error_status?: number | null;
 }
 
-/** Runs a session until it ends. `billing` is the key or the account that it is billed to, and `values` what valuesOf gives for its MCP servers. Both are read as it starts. In all that it gives back, throws or tells `spec` of what Claude Code prints, that key and those values are taken out. */
+/** Runs a session until it ends. `billing` is the key or the account that it is billed to, and `values` what valuesOf gives for its MCP servers. Both are read as it starts. In all that it gives back, throws or tells `spec` of what Claude Code prints, that key and those values are taken out, but for the session's id. */
 export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop), values?: Promise<TakenOut>): Promise<Session & { answer: unknown }> {
-  await Promise.allSettled([billing]); // What is wrong with it is said only below, since an interrupt ends the keychain's command too.
-  values ??= valuesOf(spec.servers); // Only now, since macOS can ask the user about the key as well.
-  await Promise.allSettled([values]);
+  values ??= billing.then(() => valuesOf(spec.servers, spec.stop)); // After the key, since macOS can ask the user about each, and not at all when none can pay.
+  await Promise.allSettled([billing, values]); // What is wrong with them is said only below, since an interrupt ends the keychain's command too.
   const note = agentNote(spec.folder);
   await hearInterrupt(); // An agent that starts after it would go on alone, and maybe without the repo's settings, when the git that looked for them was interrupted.
   const { doing, stop, servers = [] } = spec;
@@ -225,7 +224,7 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   stop?.removeEventListener("abort", pass);
   if (code === "ENOENT") throw new SessionError("claude isn't installed, or isn't on your PATH");
   // Claude Code clears old sessions away. The message holds all that the steps before handed off, so a new one can go on from there, billed as the step began.
-  if (spec.resume !== undefined && isGone(code, stderr)) return runSession({ ...spec, resume: undefined }, billing, values);
+  if (spec.resume !== undefined && isGone(code, complaint)) return runSession({ ...spec, resume: undefined }, billing, values);
 
   const events = stdout.split("\n").map((line) => eventIn(line, clean));
   const limit = limitIn(events);
@@ -233,7 +232,7 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   const result = events.findLast((event) => event?.type === "result") as Result | undefined;
   const session = result && { id: result.session_id, cost: result.total_cost_usd };
   const init = events.find(isInit);
-  const off = init === undefined ? [] : notConnected(servers, init);
+  const off = init === undefined ? [] : notConnected(servers, init, clean);
   if (off.length > 0) throw new SessionError(`the session can't go on, since not every MCP server of the step is connected: ${off.join(", ")}`, session);
   if (result === undefined || session === undefined) throw new SessionError(noAnswer(stderr.trim() || `claude exited with ${code}`, account, limit), undefined, limit);
   // A later turn, as when a wakeup fires after the hand-off, may end with only prose. The answer is still the one given before it, and the cost the total at the end.
@@ -246,13 +245,13 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
 /** Whether the event says what the session has as it begins, such as its MCP servers. Others of type `system` can come before it. */
 const isInit = (event: Event | null): event is Event => event?.type === "system" && event.subtype === "init";
 
-/** Each of `servers` that `init`, the event that isInit tells of, doesn't have as connected, with its status there in brackets. */
-function notConnected(servers: SessionServer[], { mcp_servers: listed }: Event): string[] {
+/** Each of `servers` that `init`, the event that isInit tells of, doesn't have as connected, with its status there in brackets, as `clean` gives that, if it is given. */
+function notConnected(servers: SessionServer[], { mcp_servers: listed }: Event, clean: Clean = (text) => text): string[] {
   const all: ({ name?: unknown; status?: unknown } | null)[] = Array.isArray(listed) ? listed : [];
   return servers.flatMap(({ name }) => {
     const found = all.find((server) => server?.name === name);
     if (found?.status === "connected") return [];
-    const status = typeof found?.status === "string" ? inOneLine(found.status) : "no status";
+    const status = typeof found?.status === "string" ? inOneLine(clean(found.status)) : "no status";
     return [`${name} (${found ? status : "not in Claude Code's list"})`];
   });
 }
@@ -292,29 +291,74 @@ type TakenOut = Map<string, string>;
 /** How many characters a secret's value has at least for hive to take it out. A shorter one would cut up ordinary text. */
 const SHORTEST = 8;
 
-/** The values of the secrets that the approved entries of `servers` use, each with the secret's name to go in its place. A secret that is missing has none, nor has a server whose entry isn't approved. It throws a HiveError when an approval or the keychain can't be read, since a server could still get a value then that hive doesn't know. */
-async function valuesOf(servers: SessionServer[] = []): Promise<TakenOut> {
+/** The values of the secrets that the approved entries of `servers` use, each with the secret's name to go in its place. A secret that is missing has none, nor has a server whose entry isn't approved. It throws a HiveError when an approval or the keychain can't be read, since a server could still get a value then that hive doesn't know. `stop` ends the wait for the keychain, and it throws then too. */
+async function valuesOf(servers: SessionServer[] = [], stop?: AbortSignal): Promise<TakenOut> {
   const found: TakenOut = new Map();
   for (const name of new Set(servers.flatMap(({ hash }) => allowed(hash)?.secrets ?? []))) {
+    stop?.throwIfAborted();
     // One after the other, since macOS can ask the user about each.
-    for (const value of await everyValue(name)) if (value.length >= SHORTEST && !found.has(value)) found.set(value, `<the secret ${name}>`);
+    for (const value of await everyValue(name, stop)) if (value.length >= SHORTEST && !found.has(value)) found.set(value, `<the secret ${name}>`);
   }
   return found;
 }
 
-/** Gives a text with all that `takenOut` has taken out of it, also as JSON writes that in a text, since a tool can give back JSON. Undefined when there is nothing to take out. It goes over the text once, and takes the longest that fits, so that a value inside another isn't taken out of that, nor one out of what went in the place of another. */
-function cleaner(takenOut: TakenOut): ((text: string) => string) | undefined {
+/** Gives a text without what hive takes out. */
+type Clean = (text: string) => string;
+
+/** Gives a text with all that `takenOut` has taken out of it, also as JSON has that in a text, since a tool can give back JSON. Undefined when there is nothing to take out. It goes over the text once, and takes the longest that fits, so that a value inside another isn't taken out of that, nor one out of what went in the place of another. It makes no pattern of a value, since a long one can be too large for that, and the error would quote it. */
+function cleaner(takenOut: TakenOut): Clean | undefined {
   if (takenOut.size === 0) return undefined;
-  const all: TakenOut = new Map([...[...takenOut].map(([text, by]) => [JSON.stringify(text).slice(1, -1), by] as const), ...takenOut]);
-  const longestFirst = [...all.keys()].sort((one, other) => other.length - one.length);
-  const any = new RegExp(longestFirst.map((text) => text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")).join("|"), "g");
-  return (text) => text.replace(any, (found) => all.get(found)!);
+  const longestFirst = [...takenOut].sort(([one], [other]) => other.length - one.length);
+  const starts = new Set(["\\", ...longestFirst.map(([value]) => value[0])]);
+  return (text) => {
+    let [cleaned, from] = ["", 0];
+    for (let at = 0; at < text.length; at++) {
+      if (!starts.has(text[at])) continue; // Only for speed.
+      for (const [value, by] of longestFirst) {
+        const end = endOf(value, text, at);
+        if (end === null) continue;
+        cleaned += text.slice(from, at) + by;
+        from = end;
+        at = end - 1;
+        break;
+      }
+    }
+    return cleaned + text.slice(from);
+  };
 }
 
-/** The event in a line, or null when it holds none, as in one that was cut off. Each text in it is as `clean` gives it, if that is given. It isn't given the line, since JSON writes some characters another way there, such as a `"`. */
-export function eventIn(line: string, clean?: (text: string) => string): Event | null {
+/** A character as JSON writes it with a `\`. What writes JSON differs in which it writes so: that of Go does so with a `&`, and that of PHP with a `/`. */
+const ESCAPED = /\\(?:u[0-9A-Fa-f]{4}|["\\/bfnrt])/y;
+
+/** Where `value` ends in `text` when it starts there at `at`, as it is or as JSON can have it in a text, or null when it doesn't. */
+function endOf(value: string, text: string, at: number): number | null {
+  if (text.startsWith(value, at)) return at + value.length;
+  for (let next = 0; next < value.length; next++) {
+    ESCAPED.lastIndex = at;
+    const escaped = ESCAPED.exec(text)?.[0];
+    if ((escaped === undefined ? text[at] : JSON.parse(`"${escaped}"`)) !== value[next]) return null;
+    at += escaped?.length ?? 1;
+  }
+  return at;
+}
+
+/** The fields at the top of an event with Claude Code's own words that hive goes by. A secret's value can be such a word too, such as the name of its server, so they stay as they are. Of these, hive shows only the status of a server, without what it takes out, and the session's id. */
+const OWN_WORDS = ["type", "subtype", "error", "session_id", "parent_tool_use_id", "tool_use_id", "task_type", "usage_limit", "rate_limit_info", "mcp_servers"];
+
+/** `value` with each text in it as `clean` gives it, but for its fields `kept`, which stay as they are. In an event that has some, so does the `type` of its message and of each part of that. */
+function cleanedIn(value: unknown, clean: Clean, kept: string[]): unknown {
+  if (typeof value === "string") return clean(value);
+  if (Array.isArray(value)) return value.map((one) => cleanedIn(one, clean, kept));
+  if (typeof value !== "object" || value === null) return value;
+  const keptIn = (field: string) => (kept.length > 0 && ["message", "content"].includes(field) ? ["type"] : []);
+  return Object.fromEntries(Object.entries(value).map(([field, one]) => [field, kept.includes(field) ? one : cleanedIn(one, clean, keptIn(field))]));
+}
+
+/** The event in a line, or null when it holds none, as in one that was cut off. Each text in it but OWN_WORDS is as `clean` gives it, if that is given. That isn't given the line, since JSON writes some characters another way there, such as a `"`. */
+export function eventIn(line: string, clean?: Clean): Event | null {
   try {
-    return JSON.parse(line, clean && ((_, value: unknown) => (typeof value === "string" ? clean(value) : value))) as Event;
+    const event: unknown = JSON.parse(line);
+    return (clean === undefined ? event : cleanedIn(event, clean, OWN_WORDS)) as Event;
   } catch {
     return null;
   }

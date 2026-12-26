@@ -19,7 +19,7 @@ import type { McpServer } from "../../src/factory/servers.ts";
 import { fileOf } from "../../src/git/git.ts";
 import { API_KEY, allIn, answered, clonedRepo, commands, event, fakeClaude, fakeKeychain, fromChat, linearIssue, setBilling, setEnv, standInForLinear, until } from "../fake-claude.ts";
 import { CLI, FACTORY, stops } from "../fake-cli.ts";
-import { holding } from "../fake-keychain.ts";
+import { ME, holding } from "../fake-keychain.ts";
 import "../leftovers.ts";
 
 /** A server with a `url` and one with a `command`, as a session is given them. */
@@ -230,6 +230,13 @@ for (const [what, output, code, why, session] of UNTOLD) {
 /** A value that JSON writes another way. */
 const QUOTING = 'a "quoted" \\ value';
 
+/** A value that other writers of JSON write in still other ways than JSON.stringify, and how those of Go and PHP do, and one that writes each sign by its code in capitals. */
+const SIGNS = String.raw`a&b/<c>é😀-"\ `.trim();
+const SIGNS_IN_JSON = [String.raw`a\u0026b/\u003cc\u003eé😀-\"\\`, String.raw`a&b\/<c>\u00e9\ud83d\ude00-\"\\`, String.raw`a\u0026b\u002F\u003Cc\u003E\u00E9\uD83D\uDE00\u002D\u0022\u005C`];
+
+/** A value as long as a big file with a key in it, of which JSON writes much another way. */
+const LONG = '{"key":"/+\n"}'.repeat(2000);
+
 /**
  * Each row is what a session hands off, the secrets of its servers, each with what
  * its variable and its keychain item have, the hand-off as claude prints it, and as
@@ -245,6 +252,8 @@ const TAKEN_OUT: [what: string, secrets: Record<string, { variable?: string; ite
     "<the secret TWO>, <the secret ONE> and <the secret THREE>, and <the secret ONE> again",
   ],
   ['a value with a " and a \\ in it, also in JSON that is itself text', { ONE: { variable: QUOTING } }, `${QUOTING} in ${JSON.stringify({ token: QUOTING })}`, '<the secret ONE> in {"token":"<the secret ONE>"}'],
+  ["a value as other writers of JSON have it in a text", { ONE: { variable: SIGNS } }, [SIGNS, ...SIGNS_IN_JSON].join(" or "), "<the secret ONE> or <the secret ONE> or <the secret ONE> or <the secret ONE>"],
+  ["a long value, also in JSON that is itself text", { ONE: { variable: LONG } }, `${LONG} in ${JSON.stringify({ token: LONG })}`, '<the secret ONE> in {"token":"<the secret ONE>"}'],
   ["a value with signs that a pattern gives a meaning", { ONE: { item: "^a.b*c+(d)|[e]{2}?$" } }, "^a.b*c+(d)|[e]{2}?$, not axb*c+(d)", "<the secret ONE>, not axb*c+(d)"],
   ["the value of the variable and that of the keychain, which differ", { ONE: { variable: "of-the-shell", item: "of-the-keychain" } }, "of-the-shell and of-the-keychain", "<the secret ONE> and <the secret ONE>"],
   ["a value that is in what takes the place of another", { ONE: { item: "another-value" }, TWO: { item: "the secret" } }, "another-value isn't the secret", "<the secret ONE> isn't <the secret TWO>"],
@@ -256,6 +265,7 @@ const TAKEN_OUT: [what: string, secrets: Record<string, { variable?: string; ite
   ["a value beside a secret whose value is empty", { ONE: { item: "" }, TWO: { item: "of-the-keychain" } }, "It is of-the-keychain.", "It is <the secret TWO>."],
   ["a value beside a secret that is missing", { ONE: {}, TWO: { item: "of-the-keychain" } }, "It is of-the-keychain.", "It is <the secret TWO>."],
   ["a value in the session that takes the place of one that Claude Code no longer has", { ONE: { item: "of-the-keychain" } }, "It is of-the-keychain.", "It is <the secret ONE>.", { isGone: true }],
+  ["a value that is a word of what Claude Code says when it no longer has a session", { ONE: { item: "conversation" } }, "It is conversation.", "It is <the secret ONE>.", { isGone: true }],
 ];
 for (const [what, secrets, says, gives, { key, isGone = false } = {}] of TAKEN_OUT) {
   test(`hive takes the values of its MCP servers' secrets out of what a session hands off: ${what}`, async (t) => {
@@ -278,6 +288,82 @@ for (const [what, secrets, says, gives, { key, isGone = false } = {}] of TAKEN_O
     assert.deepEqual(keychain().filter((asked) => !asked.includes("hive-anthropic")).sort(), Object.keys(secrets).map((name) => `find-generic-password -s hive-secret/${name} -w`).sort(), "each is read once");
   });
 }
+
+/** Each row is a value that is also a word which hive goes by in what Claude Code prints, and what that word is. */
+const WORDS: [what: string, value: string][] = [
+  ["the name of its server", "postgres"],
+  ["the status of a server that is connected", "connected"],
+  ["the type of an event", "assistant"],
+  ["the type of a part of a message", "tool_use"],
+  ["the id of the session", "session-1"],
+];
+for (const [what, value] of WORDS) {
+  test(`a session goes on when the value of its MCP server's secret is also ${what}, and only what it says is without that`, async (t) => {
+    setEnv(t, "HIVE_SECRET_ONE", value);
+    const server = approved(t, "postgres", { url: DOCS.url, headers: { Authorization: "Bearer {{ONE}}" } });
+    const says = `It is ${value}.`;
+    const uses = { type: "tool_use", name: "Bash", input: { command: `echo ${value}` } };
+    const claude = fakeClaude(t, [[init(connected("postgres")), event("assistant", { type: "text", text: says }), event("assistant", uses), answered("session-1", { status: "done", handoff: says })].join("")]);
+    const lines: string[] = [];
+    const { id, answer } = await runSession({ ...specOf(claude.folder, [server]), doing: (line) => void lines.push(line) });
+    const shown = "It is <the secret ONE>.";
+    assert.deepEqual({ id, answer, lines }, { id: "session-1", answer: { status: "done", handoff: shown }, lines: [shown, "Bash echo <the secret ONE>"] });
+  });
+}
+
+/** Each row is how a session with the server docs fails, whose secret has the value `rate_limit`, with what Claude Code prints after or in its first event, and the message and the limit that the session then fails with. */
+const FAILS: [what: string, status: string, prints: object[], says: RegExp, limit: SessionError["limit"]][] = [
+  ["stops at a usage limit is known to have", "connected", [{ type: "assistant", error: "rate_limit" }, { type: "result", session_id: "s1", total_cost_usd: 0, is_error: true, result: "Refused: rate_limit" }], /no answer: Refused: <the secret ONE>$/, { kind: "usage" }],
+  ["has a server that isn't connected says how that stands", "failed: rate_limit", [], /connected: docs \(failed: <the secret ONE>\)$/, undefined],
+];
+for (const [what, status, prints, says, limit] of FAILS) {
+  test(`a session that ${what}, without the value of a secret, also when that is a word which hive goes by`, async (t) => {
+    setEnv(t, "HIVE_SECRET_ONE", "rate_limit");
+    const docs = approved(t, "docs", { url: DOCS.url, headers: { Authorization: "Bearer {{ONE}}" } });
+    const claude = fakeClaude(t, [`${init([{ name: "docs", status }])}${prints.map((one) => `${JSON.stringify(one)}\n`).join("")}`], 1);
+    await assert.rejects(runSession(specOf(claude.folder, [docs])), (error) => {
+      assert.ok(error instanceof SessionError);
+      assert.match(error.message, says);
+      assert.deepEqual(error.limit, limit);
+      return true;
+    });
+  });
+}
+
+/** Each row is what hive waits for as a session is stopped before it starts, the item of that in the keychain, and each item that hive has asked for in all. */
+const HELD: [what: string, held: string, asked: string[]][] = [
+  ["the Anthropic key", "hive-anthropic", ["hive-anthropic"]],
+  ["the first of two secrets", "hive-secret/ONE", ["hive-anthropic", "hive-secret/ONE"]],
+];
+for (const [what, held, asked] of HELD) {
+  test(`a session that is stopped while hive waits for ${what} ends that wait, asks the keychain for nothing more and doesn't start`, async (t) => {
+    setBilling(t, "api");
+    const late = path.join(commands(t, {}), "late");
+    const waits = `if (args[2] === ${JSON.stringify(held)}) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20_000); fs.writeFileSync(${JSON.stringify(late)}, ""); }`;
+    const keychain = holding(t, [["hive-anthropic", ME, API_KEY], ["hive-secret/ONE", ME, "of-the-keychain"], ["hive-secret/TWO", ME, "of-the-other-one"]], waits);
+    const docs = approved(t, "docs", { url: DOCS.url, headers: { One: "{{ONE}}", Two: "{{TWO}}" } });
+    const claude = fakeClaude(t, [`${init(connected("docs"))}${ANSWER}`]);
+    const items = () => keychain.asked().map(({ args }) => args[2]);
+    const stopping = new AbortController();
+    const failed = assert.rejects(runSession({ ...specOf(claude.folder, [docs]), stop: stopping.signal }), new SessionError("the session was stopped before it began"));
+    await until(`hive waits for ${what}`, () => items().includes(held));
+    stopping.abort("SIGTERM");
+    await failed;
+    assert.ok(!existsSync(late), "the wait was ended");
+    assert.deepEqual(items(), asked);
+    assert.equal(claude.calls().length, 0);
+  });
+}
+
+test("a session that has no key to be billed to says so, and hive asks for no secret of its MCP server's first", async (t) => {
+  setBilling(t, "api");
+  const keychain = holding(t, [["hive-secret/ONE", ME, "of-the-keychain"]]);
+  const docs = approved(t, "docs", { url: DOCS.url, headers: { Authorization: "Bearer {{ONE}}" } });
+  const claude = fakeClaude(t, [`${init(connected("docs"))}${ANSWER}`]);
+  await assert.rejects(runSession(specOf(claude.folder, [docs])), /hive found no key in the macOS keychain/);
+  assert.deepEqual(keychain.asked().map(({ args }) => args[2]), ["hive-anthropic"]);
+  assert.equal(claude.calls().length, 0);
+});
 
 for (const servers of [undefined, []]) {
   test(`a session with ${servers === undefined ? "no word on MCP servers" : "an empty list of them"} hands off what claude prints, also the value of a secret, and hive looks for none`, async (t) => {
