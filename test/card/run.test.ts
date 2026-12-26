@@ -1,10 +1,11 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { userInfo } from "node:os";
+import { homedir, userInfo } from "node:os";
+import { SessionError } from "../../src/agent/claude.ts";
 import { fromOfCase } from "../../src/card/card.ts";
 import { fileFlaky } from "../../src/card/flaky.ts";
 import { goOn } from "../../src/card/go-on.ts";
@@ -21,7 +22,8 @@ import { fileOf } from "../../src/git/git.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import type { CardStart, CaseCard, Handoff, Run } from "../../src/card/run-types.ts";
 import type { Factory } from "../../src/factory/factory.ts";
-import { FACTORY, KEY, STATES, answered, clonedRepo, copyOfFactory, fakeClaude, fakeGhIssues, fakeLinear, ghLink, inSpace, linearIssue, linkSecondRepo, modeOf, newRun, noteDocker, swap } from "../fake-claude.ts";
+import { allow, entryOf, forget, hashOf } from "../../src/factory/mcp-allowed.ts";
+import { FACTORY, KEY, STATES, answered, clonedRepo, commands, copyOfFactory, fakeClaude, fakeGhIssues, fakeLinear, ghLink, inSpace, linearIssue, linkSecondRepo, loseClaude, modeOf, newRun, noteDocker, swap } from "../fake-claude.ts";
 import { BY_LABEL, nested } from "../factory/nested-shared.ts";
 import { settingsIn } from "./step-shared.ts";
 
@@ -259,6 +261,82 @@ test("a step that fails 5 times in a row stops the run, which says how to go on"
   await goOn(factory, run, tell);
   assert.deepEqual(failed, ['The run stops here, since build has run 5 times with no word from you in between. To have it go on all the same, or with what to do differently:\nresume\nanswer "<what to change>"']);
   assert.equal(claude.calls().length, 1 + MOST_TIMES, "no session starts after the fifth");
+});
+
+const planned: Handoff = { step: "plan", text: "The plan.", next: "build", session: "main", answers: [] };
+/** Each row is the session that a step starts in the end, the hand-offs before that, what claude prints at each start, and what it is told of its session at each. */
+const BEGUN: [what: string, handoffs: Handoff[], outputs: (string | Error)[], told: RegExp[]][] = [
+  ["a new one", [], [asks], [/^--session-id=/]],
+  ["the one that it carries on", [planned], [asks], [/^--resume=main$/]],
+  ["a new one in the place of one that is gone", [planned], [new Error("No conversation found with session ID: main"), asks], [/^--resume=main$/, /^--session-id=/]],
+];
+for (const [what, handoffs, outputs, told] of BEGUN) {
+  test(`the saved run has the id of a step's session before claude is started for it, when that is ${what}`, async (t) => {
+    const claude = fakeClaude(t, outputs);
+    const run: Run = { ...newRun("A card", claude.folder), handoffs };
+    saveRun(run);
+    const [file, copy] = [fileOf(claude.folder), path.join(claude.folder, "run-at-start")];
+    const { PATH } = process.env;
+    commands(t, {
+      claude: `n=0; while [ -e "${copy}-$n" ]; do n=$((n + 1)); done\ncp "${file}" "${copy}-$n"\nexec "${claude.folder}/claude" "$@"`,
+      git: `case "$*" in *"--git-path hive-run.json") sleep 0.2 ;; esac\nPATH="${PATH}" exec git "$@"`, // So that a save which begins once claude is started comes too late for the copy.
+    });
+    assert.equal(await runCard(factory, run), "gate");
+
+    const given = claude.calls().map(({ args }) => args.filter((arg) => /^--(resume|session-id)=/.test(arg)));
+    assert.equal(given.length, told.length);
+    const sessions = given.map(([flag = "", ...more], n) => {
+      assert.match(flag, told[n]!);
+      assert.deepEqual(more, []);
+      return flag.slice(flag.indexOf("=") + 1);
+    });
+    const beganIn = (text: string) => (JSON.parse(text) as Run).began?.session;
+    assert.deepEqual(sessions.map((_, n) => beganIn(readFileSync(`${copy}-${n}`, "utf8"))), sessions);
+    assert.equal(readRun(claude.folder)!.began?.session, sessions.at(-1));
+  });
+}
+
+const DOCS = entryOf("docs", { command: "docs-mcp" });
+/** The test factory, whose first step has the MCP server of DOCS. */
+const serving: Factory = {
+  ...factory,
+  agents: { ...factory.agents, foreman: { ...factory.agents.foreman!, mcpServers: { docs: { command: "docs-mcp" } } } },
+  steps: { ...factory.steps, plan: { ...factory.steps.plan!, mcp: ["docs"] } },
+};
+/** Each row is why the first step of a card ends before its session has begun, what claude prints then, what else is set up, why the step crashed, and its factory when that isn't the test factory. */
+const NEVER_BEGAN: [why: string, output: string | Error, set: (t: TestContext) => void, says: RegExp, its?: Factory][] = [
+  ["claude isn't on the PATH", asks, (t) => void loseClaude(t), /^claude isn't installed/],
+  ["claude fails and says nothing of a session", new Error("It broke."), () => {}, /: It broke\.$/],
+  [
+    "hive ends it, as its MCP server isn't connected",
+    `${JSON.stringify({ type: "system", subtype: "init", session_id: "main", mcp_servers: [{ name: "docs", status: "failed" }] })}\n`,
+    (t) => {
+      allow(DOCS);
+      t.after(() => forget(hashOf(DOCS)));
+    },
+    /not every MCP server of the step is connected/,
+    serving,
+  ],
+];
+for (const [why, output, set, says, its = factory] of NEVER_BEGAN) {
+  test(`a run whose step crashed before its session began, since ${why}, has the session that hive began before that, if any`, async (t) => {
+    const { folder } = fakeClaude(t, [output]);
+    set(t);
+    for (const began of [undefined, { step: "plan", session: "first", at: "2026-12-25T14:02:00.000Z", after: 0 }]) {
+      const run: Run = { ...newRun("A card", folder), ...(began && { began }) };
+      saveRun(run);
+      await assert.rejects(runCard(its, run), (error) => error instanceof SessionError && error.session === undefined && says.test(error.message));
+      assert.deepEqual(readRun(folder)!.began, began);
+    }
+  });
+}
+
+test("a step that crashed before its session began says why, also when hive can't save the run any more", async (t) => {
+  const { folder } = fakeClaude(t, [asks]);
+  const records = path.join(homedir(), ".hive/saved-runs");
+  t.after(() => chmodSync(records, 0o700));
+  commands(t, { claude: `chmod 500 "${records}"\necho "It broke." >&2\nexit 1` });
+  await assert.rejects(runCard(factory, newRun("A card", folder)), /: It broke\.$/);
 });
 
 /** Each row is what the human says to research in the end, where the card goes then, how the run stops, and the steps that ran after the rounds. */
