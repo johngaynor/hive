@@ -14,9 +14,9 @@
 // session in a tab, as openTake in tabs.js finds or opens it, then shows the view
 // Terminal and closes the dialog. It is dimmed for a step with no such session.
 //
-// Once that session has ended, the dialog says that you had the step, and from when to
-// when, and the button for what `hive resume` does is called Hand back, until the step
-// hands off.
+// Once that session has ended, and while the card is stuck at that step, the dialog says
+// that you had it, and from when to when, and the button for what `hive resume` does is
+// called Hand back, until the card's next hand-off.
 import { div } from "gpui-kit";
 import { InputState, TextView, v_flex } from "gpui-base";
 import { checking, closeOverlay, props } from "herdr";

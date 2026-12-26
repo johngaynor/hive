@@ -18,6 +18,7 @@ import { hearInterrupt } from "./stop.ts";
 import { MOST_ANSWERS, MOST_TIMES, QUESTION, endsTrial, isFinished, isUnscored, position, ranTooOften, waitsFor } from "./position.ts";
 import { holdOf, resaveRun, saveRun } from "./run-file.ts";
 import type { CardPut, CardStart, CaseCard, Handoff, Run, Trial } from "./run-types.ts";
+import { hears } from "./taken.ts";
 import type { IssueName } from "../trackers/tracker.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
 import type { SessionError } from "../agent/claude.ts";
@@ -108,7 +109,7 @@ export async function runCard(
     let handoff: Handoff;
     let from: string | null = null;
     try {
-      handoff = await logStep(run, next, async () => {
+      const work = async () => {
         try {
           if (scorers.length > 0) from = commitIn(run.folder);
           return await runStep(factory, step, run, { doing: on.doing, waiting: waitingAs(next), save: () => resaveRun(run) });
@@ -116,7 +117,8 @@ export async function runCard(
           await hearInterrupt(); // A step that was interrupted didn't crash, so the log isn't to say so.
           throw error;
         }
-      });
+      };
+      handoff = await logStep(run, next, work, hears(step));
     } catch (error) {
       const { message, limit } = error as SessionError;
       const summary = limit === undefined ? `${next} crashed: ${firstLine(message)}` : stoppedText(next, message);

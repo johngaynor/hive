@@ -27,7 +27,7 @@ import type { EndedRoutine } from "../routine/ended.ts";
 import { END, FactoryError } from "../factory/factory.ts";
 import type { Factory } from "../factory/factory.ts";
 import { factoryFor } from "./run-factory.ts";
-import { judgeAtWork, linesOf, logOf, readDidOrThrow, readDispatched, readLog, stepsIn } from "./log.ts";
+import { judgeAtWork, linesOf, logOf, readDidOrThrow, readDispatched, readLogOrThrow, stepsIn } from "./log.ts";
 import type { Did, Entry } from "./log.ts";
 import { hasOrigin, readAt } from "../git/origin.ts";
 import { NoGitInMain, NoGitThere } from "../git/place.ts";
@@ -78,7 +78,7 @@ interface Stand {
   answer?: Way | null;
   /** How `hive take` opens the session of its step, when it can. */
   take?: Way | null;
-  /** Why it can't, when the step has no session to open. */
+  /** Why it can't, when the step has no session to open, or hive can't tell which. */
   noTake?: string | null;
   /** How `hive stop` stops it, when it is running. */
   stop?: Way | null;
@@ -155,9 +155,9 @@ export interface Card extends Stand {
   resume: Resume | null;
   /** What tells it what to do differently, or null when it isn't stuck, or `hive answer` doesn't take that. */
   answer: Way | null;
-  /** What opens the session of the step that it is stuck at, for the human to go on with, or null when it isn't stuck at a step, or that has no session to open. */
+  /** What opens the session of the step that it is stuck at, for the human to go on with, or null when it isn't stuck at a step, or that has no session to open, or hive can't tell which. */
   take: Way | null;
-  /** Why the step that it is stuck at has no session to open, or null when it has one, or the card isn't stuck at a step. A benchmark's trial has neither this nor `take`, since no one takes a step of it over. */
+  /** Why `take` is null for the step that it is stuck at, or null when it isn't, or the card isn't stuck at a step. A benchmark's trial has neither this nor `take`, since no one takes a step of it over. */
   noTake: string | null;
   /** What stops it, or null when it isn't running, or the human has its step. */
   stop: Way | null;
@@ -490,12 +490,18 @@ function cardsIn(checkout: string, folders: string[] = []) {
   const closed: string[] = []; // Those that can't be opened.
   const gone: string[] = []; // Those that have lost their .git.
   const { repo, worktrees } = worktreesOf(checkout, ({ folder }) => closed.push(folder), (folder) => gone.push(folder));
-  const log = readLog(logOf(repo));
+  const log = logIn(repo);
   const watch = readWatch(repo);
   const cards = worktrees.flatMap((worktree) => look(repo, worktree, log, watch.running) ?? []);
   // A space may still link to one that is closed or gone.
   const { labels, all, names } = spaceLabels([repo, ...worktrees.map(({ folder }) => folder), ...closed, ...gone], folders);
   return { repo, label: unlessGone(() => spaceLabel(checkout)), labels, allLabels: all, namesIn: names, cards: cards.sort(byNeed), closed, watch };
+}
+
+/** The lines of the log of the repo whose main folder is `repo`, or null when it is there and can't be read. */
+function logIn(repo: string): Entry[] | null {
+  const file = logOf(repo);
+  return unlessGone(() => readLogOrThrow(file));
 }
 
 /** Whether `error` may be so only for now, so that what failed can be tried again later: ps can't say which processes are going, or git couldn't be started. */
@@ -511,7 +517,7 @@ export function standOf(repo: string, folder: string): Pick<Card, "status" | "te
   });
   const worktree = worktrees.find((one) => one.folder === folder);
   if (worktree !== undefined) {
-    const card = look(repo, worktree, readLog(logOf(repo)), inMilliseconds(watchOf(repo)), true);
+    const card = look(repo, worktree, logIn(repo), inMilliseconds(watchOf(repo)), true);
     if (card !== null) return { status: card.status, text: card.text };
     why = "its worktree has no run any more";
   }
@@ -699,8 +705,8 @@ function inMilliseconds(running: { pid: number; since: Date } | null): Watch["ru
   return running && { pid: running.pid, since: running.since.getTime() };
 }
 
-/** How the card in the worktree stands, or null when there is none, or it is only being started, or its worktree is being removed. When something fails, the card is stuck on that, or with `failsForNow`, it throws an error that isForNow says yes to. */
-function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch: Watch["running"], failsForNow = false): Card | null {
+/** How the card in the worktree stands, or null when there is none, or it is only being started, or its worktree is being removed. When something fails, the card is stuck on that, or with `failsForNow`, it throws an error that isForNow says yes to. `log` is as logIn gives it. */
+function look(repo: string, worktree: Worktree | OffBranch, log: Entry[] | null, watch: Watch["running"], failsForNow = false): Card | null {
   const { folder, branch } = worktree;
   const name = path.basename(folder);
   // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that.
@@ -720,7 +726,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
       return cut && { ...card, ...cut, since: statSync(path.join(folder, ".git")).mtimeMs };
     }
     Object.assign(card, headOf(run.card), { issue: sourceOf(run.card)?.link ?? null, factory: run.from ?? run.factory });
-    const lines = linesOf(run, log);
+    const lines = linesOf(run, log ?? []);
     const entries = stepsIn(lines);
     const entry = entries.at(-1);
     const theirs = running ? haveIt(run) : null;
@@ -745,7 +751,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
     const merged = next === END || !running ? mergedStand(run, watch) : null;
     // One that has merged or was broken down stands on no step any more.
     if (merged === null && slices === undefined) card.model = factory.steps[on]?.model ?? "";
-    const stand: Stand = merged ?? (running ? { status: "Working", ...doing(run, lines, next, slices !== undefined, subagents, theirs), ...(theirs === null ? ways : { yours: true }) } : whyStopped(factory, run, entry, { next, gate, slices }, watch, card.since));
+    const stand: Stand = merged ?? (running ? { status: "Working", ...doing(run, lines, next, slices !== undefined, subagents, theirs), ...(theirs === null ? ways : { yours: true }) } : whyStopped(factory, run, log && entries, { next, gate, slices }, watch, card.since));
     return { ...card, ...(branch === null && stand.status !== "Working" ? leftOff(stand, folder, ask) : stand) };
   } catch (error) {
     const made = statSync(path.join(folder, ".git"), { throwIfNoEntry: false });
@@ -823,9 +829,9 @@ function ended(run: Run, watch: Watch["running"]): Stand {
   return { status: seen.pull === "none" ? "No PR" : seen.needsYou ? "See PR" : "On PR", text: seen.text, link: seen.url ?? null };
 }
 
-/** Why a card isn't running: it has reached the end, or it waits for the human. */
-function whyStopped(factory: Factory, run: Run, entry: Entry | undefined, { next, gate, slices }: ReturnType<typeof position>, watch: Watch["running"], since: number): Stand {
-  const last = run.handoffs.at(-1);
+/** Why a card isn't running: it has reached the end, or it waits for the human. `entries` are the log's lines on its steps, or null when the log can't be read. */
+function whyStopped(factory: Factory, run: Run, entries: Entry[] | null, { next, gate, slices }: ReturnType<typeof position>, watch: Watch["running"], since: number): Stand {
+  const [last, entry] = [run.handoffs.at(-1), entries?.at(-1)];
   const key = [run.folder, run.started, run.handoffs.length, since].join(" ");
   const resume = { key, command: [...HIVE, "resume"], step: slices === undefined ? next : null };
   const answer = { key, command: [...HIVE, "answer"] };
@@ -841,7 +847,7 @@ function whyStopped(factory: Factory, run: Run, entry: Entry | undefined, { next
   if (slices !== undefined && isFinished(slices)) return { ...stuck("broken down, but its worktree is still there"), answer: null }; // It has no step left to tell anything.
   if (slices !== undefined) return stuck("its breakdown into sub-issues isn't finished");
   if (next === END) return ended(run, watch);
-  const atStep = (text: string): Stand => ({ ...stuck(text), ...takeOver(factory, run, next, key), had: hadIt(run) });
+  const atStep = (text: string): Stand => ({ ...stuck(text), ...takeOver(factory, run, entries, next, key), had: hadIt(run, factory.steps[next]!) });
   if (ranTooOften(run, next)) return atStep(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`);
   if (entry?.event === "crashed") {
     const text = entry.limit === undefined ? `${next} stopped: ${firstLine(entry.why!)}` : stoppedText(next, entry.why!);
@@ -852,10 +858,11 @@ function whyStopped(factory: Factory, run: Run, entry: Entry | undefined, { next
   return atStep(`stopped before ${next} was done`);
 }
 
-/** What `hive take` can do with a card that is stuck at `step`, at the stop with this `key`: open the step's session, or why it has none to open. It has neither for a benchmark's trial, which hive take refuses whatever its session. */
-function takeOver(factory: Factory, run: Run, step: string, key: string): Pick<Stand, "take" | "noTake"> {
+/** What `hive take` can do with a card that is stuck at `step`, at the stop with this `key`: open the step's session, or why it can't. `entries` are as whyStopped has them. It has neither for a benchmark's trial, which hive take refuses whatever its session. */
+function takeOver(factory: Factory, run: Run, entries: Entry[] | null, step: string, key: string): Pick<Stand, "take" | "noTake"> {
   if (run.trial !== undefined) return {};
-  if (sessionToTake(factory, run) === null) return { noTake: `${step} would start a new session, so there is none to open` };
+  if (entries === null) return { noTake: "hive's log can't be read, so hive can't tell which session to open" };
+  if (sessionToTake(factory, run, entries) === null) return { noTake: `${step} would start a new session, so there is none to open` };
   return { take: { key, command: [...HIVE, "take"] } };
 }
 

@@ -8,16 +8,18 @@ hive take
 
 In Herdr, **Take over** in [the dialog of a stuck card](your-cards-in-herdr.md#your-cards-in-herdr) runs it for you in a tab.
 
-`hive take` opens Claude Code in your terminal, in the session that the step would carry on, and with [the limits of the step's agent](what-an-agent-can-do.md#what-an-agent-can-do). Leave it with `/exit`, and hand the card back with one of these two:
+`hive take` opens Claude Code in your terminal, in [the step's own session](#which-steps-can-be-taken-over), and with [the limits of the step's agent](what-an-agent-can-do.md#what-an-agent-can-do). Leave it with `/exit`, and hand the card back with one of these two:
 
 ```sh
 hive resume
 hive answer "<what to change>"
 ```
 
-In Herdr, **Hand back** in the card's dialog does the first, and **Send** the second. The dialog says which step you had, and from when to when, until that step hands off.
+In Herdr, **Hand back** in the card's dialog does the first, and **Send** the second. While the card is stuck at the step that you had, the dialog says so, and from when to when, until the next hand-off.
 
 The step then runs once more in that session, so it has seen all that you did there. Its agent hands off, not you: what is said in your session is no hand-off.
+
+**The agent is told that you had the step,** and from when to when, in UTC, for each time that you took it since the last hand-off. It is told that what you and it did there and in the worktree stands, that it isn't to undo that or do it over but to check it as its own work, and to hand off the whole of the step. After `hive answer`, it also has what you said. When hive was killed with no chance to end your session, it is told only since when you had it. That holds for each run of the step until the card's next hand-off, also after a run that crashed. No later run is told of it.
 
 **The card is held from when you take it until you hand it back.** No hive runs it meanwhile, no watch starts a step of it or merges its pull request, and auto-merge is off on that. This holds too once the session has ended, its terminal was closed or hive was killed.
 
@@ -33,13 +35,26 @@ After `hive resume` or `hive answer`, the watch turns auto-merge on again [where
 
 ## Which steps can be taken over
 
-One that would carry an earlier session on. In [the default factory](the-default-factory.md#the-default-factory) that is build, qa and pr, and a research, plan or fast step that has handed off before. A hand-off that says that the step failed counts too. A step that would start a new session has none to open, such as every run of review, and a research, plan or fast step that has never handed off. That is so too when its session ended without a hand-off, as when Claude Code crashed, though the log has that session.
+One that has a session to open. That is the first of these that there is:
+
+1. **The newest that the step has had since the last hand-off:** the one that you had when you last took it over, or that of its last run, when that crashed since. [The log](the-log.md#the-log) has the session of a run that crashed. It has none when Claude Code hadn't said yet which it was, as when `claude` isn't on your PATH, or when hive ended it as it began, since an MCP server wasn't connected, and Claude Code gave no result. Such a run doesn't count here.
+2. **The earlier one that it carries on by itself.** In [the default factory](the-default-factory.md#the-default-factory) that is so for build, qa and pr, and for a research, plan or fast step that has handed off before.
+3. **That of its own last hand-off,** also at a step that starts a new session each time, such as review. That is so when the card's last hand-off is the step's, as when it said that it failed or when it asked you something and you have answered.
+
+The step then goes on in that session once you hand it back, also when it would have started a new one.
+
+So `hive take` refuses a step that has none of them:
+
+- **It has had no session yet, and would start a new one,** such as the first review of a card, or its first step.
+- **hive doesn't know the session that it had,** since it was stopped or killed in a new one. Once review was stopped or killed, the session of its hand-off before that doesn't count any more either.
+- **Another step [had the web or an MCP server](step-keys.md#letting-a-step-use-the-web) in the only one that there is.**
 
 `hive take` also refuses, says why, exits with 1 and leaves the card as it was:
 
 - while the card runs, or waits for your answer
 - once it has been through all its steps, waits for the issues of its failed checks, or was broken down
 - for a benchmark's trial
+- while the log can't be read, since only that says in which session a step crashed
 - when GitHub can't say whether auto-merge is off, or can't turn it off
 - when Claude Code can't be started, as when `claude` isn't on your PATH
 - when the step has [MCP servers](step-keys.md#giving-a-step-mcp-servers) and [one isn't approved or lacks a secret](mcp-servers.md#what-hive-checks-before-a-session), or has [a name or a `url` that no session takes](mcp-servers.md#how-a-server-reaches-a-session)
@@ -62,9 +77,10 @@ The session has the step's sandbox, guard, rules, permission mode, model, effort
 - **The repo's hooks run here too,** outside the sandbox, [as at any step](what-an-agent-can-do.md#what-an-agent-can-do). One for `PermissionRequest`, which Claude Code runs only with someone at the keyboard, can answer such a question before you do. The status line of the repo's settings isn't shown, and their `fileSuggestion` isn't used, since each is a program that would run as you.
 - **hive doesn't watch the step's MCP servers.** The session goes on when one didn't connect, so look with `/mcp`. And hive takes [no value of a secret](mcp-servers.md#what-hive-takes-out-of-a-session) out of what you see.
 - **Shift+Tab changes the permission mode,** as in any session of Claude Code.
+- **A model that you pick with `/model` is for your turns only.** The step's next run has the step's own again, or Claude Code's default when the step names none.
 - **A usage limit isn't waited out.** Claude Code tells you of it.
 - **What your turns cost is in the cost of the step's next run,** since that is the session's.
 
 Claude Code may first ask whether you trust the folder. In API mode it may also ask whether to use the key that hive gives it. With a no, your turns are billed to Claude Code's own sign-in, if it has one.
 
-When Claude Code says that it has no such session, it has cleared that away, or the session is one of another account than hive's agents are on now. The card is held then too, and `hive resume` goes on in a new session.
+When Claude Code says that it has no such session, it has cleared that away, or the session is one of another account than hive's agents are on now. The card is held then too, and `hive resume` goes on in a new session. That is so as well when the session goes only after you had it. The agent is told the same there, and to go by the worktree for what it doesn't see in its session.

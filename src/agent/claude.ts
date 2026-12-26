@@ -95,12 +95,12 @@ interface Session {
 
 /** A session that gave no answer, with why. */
 export class SessionError extends HiveError {
-  /** The session, unless it ended before it said which it was. */
-  session: Session | undefined;
+  /** The session, unless it ended before it said which it was, or with no result as hive stopped it for an MCP server that isn't connected. It has no cost when it ended with no result otherwise, as when claude was killed. */
+  session: (Pick<Session, "id"> & Partial<Session>) | undefined;
   /** The limit that it stopped at, when that is why. */
   limit: Limit | undefined;
 
-  constructor(message: string, session?: Session, limit?: Limit) {
+  constructor(message: string, session?: SessionError["session"], limit?: Limit) {
     super(message);
     this.session = session;
     this.limit = limit;
@@ -244,8 +244,12 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   const session = result && { id: result.session_id, cost: result.total_cost_usd };
   const init = events.find(isInit);
   const off = init === undefined ? [] : notConnected(servers, init, clean);
+  // Stopped as it began, it has done nothing to go on with. So it counts as a session only when it still gave a result.
   if (off.length > 0) throw new SessionError(`the session can't go on, since not every MCP server of the step is connected: ${off.join(", ")}`, session);
-  if (result === undefined || session === undefined) throw new SessionError(noAnswer(stderr.trim() || `claude exited with ${code}`, account, limit), undefined, limit);
+  if (result === undefined || session === undefined) {
+    const id = events.find((event) => typeof event?.session_id === "string")?.session_id; // Each event says it, from the first on.
+    throw new SessionError(noAnswer(stderr.trim() || `claude exited with ${code}`, account, limit), id === undefined ? undefined : { id }, limit);
+  }
   // A later turn, as when a wakeup fires after the hand-off, may end with only prose. The answer is still the one given before it, and the cost the total at the end.
   const answered = events.findLast((event) => event?.type === "result" && (event as Result).structured_output !== undefined) as Result | undefined;
   if (code !== 0 || answered === undefined) throw new SessionError(noAnswer(result.result || "claude gave no reason", account, limit), session, limit);
