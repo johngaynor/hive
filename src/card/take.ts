@@ -5,23 +5,24 @@
 import { NotBegun, openSession, readyToOpen } from "../agent/claude.ts";
 import { HiveError } from "../error.ts";
 import { END } from "../factory/factory.ts";
-import type { Factory } from "../factory/factory.ts";
+import type { Factory, Step } from "../factory/factory.ts";
 import { hasOrigin } from "../git/origin.ts";
 import { wrongWith } from "../git/worktree.ts";
 import { STUCK, TO_ANSWER, repliesTo } from "./go-on.ts";
 import type { Tell } from "./go-on.ts";
 import { findAndKeep } from "./hold.ts";
-import { logTaken } from "./log.ts";
+import { linesOf, logOf, logTaken, readLog, stepsIn } from "./log.ts";
 import { isFinished, issuesShown, position, waitsFor } from "./position.ts";
 import { carriedIn, holdOf, isTrialByRecord, readRun, resaveRun } from "./run-file.ts";
 import type { Run, Taken } from "./run-types.ts";
 import { sessionFor } from "./step.ts";
 import { whenKilled } from "./stop.ts";
-import { sessionToTake, timeOf } from "./taken.ts";
+import { hears, sessionToTake, timeOf } from "./taken.ts";
+import type { ToTake } from "./taken.ts";
 
 /**
- * Opens the session that the card's step carries on, and waits until it has
- * ended. This process has to have the run locked. The hold stays on after that,
+ * Opens the session that sessionToTake gives for the card's step, and waits until
+ * it has ended. This process has to have the run locked. The hold stays on after that,
  * also when this hive is killed meanwhile, and auto-merge stays off. Throws a
  * HiveError when the step can't be taken over, and changes nothing then. When
  * the session fails only as it starts, the hold and the watch's note are as they
@@ -30,8 +31,9 @@ import { sessionToTake, timeOf } from "./taken.ts";
  */
 export async function takeStep(factory: Factory, run: Run, tell: Pick<Tell, "say" | "fail" | "commands">): Promise<void> {
   const { folder } = run;
-  const step = stepToTake(factory, run, tell);
-  const { spec, noteHeard } = await sessionFor(factory, factory.steps[step]!, run, true);
+  const { step: inSpec, ...toTake } = stepToTake(factory, run, tell);
+  const step = inSpec.name;
+  const { spec, hadHeard, noteHeard } = await sessionFor(factory, inSpec, run, toTake);
   const ready = await readyToOpen(spec);
   const mayMerge = hasOrigin(folder) ? await findAndKeep(folder, () => run.started) : null;
   if (mayMerge !== null) throw new HiveError(`GitHub may still merge its pull request by itself, since ${mayMerge.replace(/\.$/, "")}. Once that is put right, run this again:\n${tell.commands(folder, "take")}`);
@@ -46,7 +48,7 @@ export async function takeStep(factory: Factory, run: Run, tell: Pick<Tell, "say
     const before = readRun(folder)!;
     try {
       noteHeard(); // As runStep does, so that what a web page or an MCP server says here stays out of the next step's session. Only now, so that a session that can't begin leaves the run as it was.
-      over = noteTaken(run, { step, session: spec.resume!, from: from.toISOString(), after: run.handoffs.length });
+      over = noteTaken(run, { step, session: toTake.session, from: from.toISOString(), after: run.handoffs.length, heard: hears(inSpec) || hadHeard ? step : null });
     } catch (error) {
       putBack(before); // The session is ended before the human sees anything of it.
       throw error;
@@ -135,8 +137,8 @@ function putBack(before: Run): void {
   } catch {}
 }
 
-/** The step that the card is stuck at, whose session can be opened. Throws a HiveError that says why when there is none. */
-function stepToTake(factory: Factory, run: Run, { commands }: Pick<Tell, "commands">): string {
+/** The step that the card is stuck at, with the session of it to open. Throws a HiveError that says why when there is none. */
+function stepToTake(factory: Factory, run: Run, { commands }: Pick<Tell, "commands">): ToTake & { step: Step } {
   const { folder } = run;
   if (run.trial !== undefined || isTrialByRecord(folder)) throw new HiveError("This is a benchmark's trial, and no one takes a step of it over.");
   const { next, gate, slices } = position(factory, run);
@@ -148,6 +150,7 @@ function stepToTake(factory: Factory, run: Run, { commands }: Pick<Tell, "comman
   const issues = waitsFor(run);
   if (issues !== null) throw new HiveError(`This card waits for ${issuesShown(issues)}, so no step of it is stuck.`);
   if (next === END) throw new HiveError("This card has been through all its steps, so it has none left to take over.");
-  if (sessionToTake(factory, run) === null) throw new HiveError(`${next} would start a new session on this card, so there is none to open. To run the step, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
-  return next;
+  const toTake = sessionToTake(factory, run, stepsIn(linesOf(run, readLog(logOf(folder)))));
+  if (toTake === null) throw new HiveError(`${next} would start a new session on this card, so there is none to open. To run the step, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
+  return { ...toTake, step: factory.steps[next]! };
 }

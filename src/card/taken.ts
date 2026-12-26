@@ -1,24 +1,31 @@
-// Which session a card's next step carries on, and so which one hive take opens,
-// whether the human has a step now that they took over so, with the words for
-// that, and since when a step runs that they may have had. It only reads the run
-// and who has it, and imports none of what runs the steps, so that what asks any
-// of these needs none of run.ts or step.ts.
+// Which session a card's next step carries on, which one hive take opens, which
+// take-overs the step is told of, whether the human has a step now that they took
+// over so, with the words for that, and since when a step runs that they may have
+// had. It only reads the run, who has it and the lines of the log that it is
+// given, and imports none of what runs the steps, so that what asks any of these
+// needs none of run.ts or step.ts.
 
 import { END, sharedWithin } from "../factory/factory.ts";
 import type { Factory, Step } from "../factory/factory.ts";
+import type { Entry } from "./log.ts";
 import { position, stayIn } from "./position.ts";
 import { lockedAt, runnerOf, savedAt } from "./run-file.ts";
-import type { Handoff, Run } from "./run-types.ts";
+import type { Handoff, Run, Taken } from "./run-types.ts";
 
 /** Whether the session of `step` can read what a web page or an MCP server says. */
 export const hears = ({ web, mcp }: Step): boolean => web || mcp.length > 0;
 
-/** The names of the steps that have had the web or an MCP server in the session of `handoff`, one of `handoffs`. */
-export function heardIn(factory: Factory, handoffs: Handoff[], { session }: Handoff): string[] {
-  const its = handoffs.filter((handoff) => handoff.session === session);
-  // An older hive's hand-offs don't say. Those before the last one that does were settled as the step of that began.
+/** The names of the steps that have had the web or an MCP server in `session`, by `had`: hand-offs, and after them the take-overs since, if any. */
+export function heardIn(factory: Factory, had: Pick<Handoff, "step" | "session" | "heard">[], session: string | undefined): string[] {
+  const its = had.filter((one) => one.session === session);
+  // An older hive's hand-offs and take-overs don't say. Those before the last one that does were settled as the step of that began.
   const said = its.findLastIndex(({ heard }) => heard !== undefined);
   return its.flatMap(({ step: name, heard }, i) => heard ?? (i > said && hears(factory.steps[name]!) ? name : []));
+}
+
+/** The times that the human took `step` over since the last hand-off of `run`, in turn. The step goes on in the session of the last of them, and is told of them all, until it hands off. */
+export function takenSince({ handoffs, taken = [] }: Pick<Run, "handoffs" | "taken">, { name }: Pick<Step, "name">): Taken[] {
+  return taken.filter(({ step, after }) => step === name && after === handoffs.length);
 }
 
 /** The hand-off whose session `step` carries on when it runs next in `run`, or undefined when it starts a new one. The main agent carries on the session of its last step, unless another step had the web or an MCP server in it. So does the worker of a step with steps inside it, at its own steps right there, from when the card came into that step. Any other agent starts a new one. */
@@ -31,14 +38,46 @@ export function carriedOn(factory: Factory, run: Pick<Run, "handoffs" | "labels"
       ? undefined
       : stayIn(factory, run, outer).findLast((handoff) => !handoff.skipped && sharedWithin(factory.steps[handoff.step]!) === outer);
   // What a web page or an MCP server said stays in the session that read it, and out of the one that writes and pushes code. The factory as it is now needn't give a step what it had then, nor the worker that it had, so the hand-offs of that session say which steps heard either.
-  return last !== undefined && heardIn(factory, run.handoffs, last).some((name) => name !== step.name) ? undefined : last;
+  return last !== undefined && othersHeard(factory, run, last, step) ? undefined : last;
 }
 
-/** The session that a human can take over from the step that the card is at, or null when there is none: the card waits for an answer, has no step left, or is a benchmark's trial, or its step would start a new session. It says nothing of whether a hive runs the card. */
-export function sessionToTake(factory: Factory, run: Run): string | null {
+/** Whether another step than `step` has had the web or an MCP server in the session of `handoff`, one of those of `run`. */
+function othersHeard(factory: Factory, { handoffs }: Pick<Run, "handoffs">, { session }: Handoff, step: Step): boolean {
+  return heardIn(factory, handoffs, session).some((name) => name !== step.name);
+}
+
+/** A session for the human to open. */
+export interface ToTake {
+  session: string;
+  /** Whether the step crashed in it with the web or an MCP server, by the log, since no hand-off may say so. */
+  crashedHearing: boolean;
+}
+
+/**
+ * The session that a human can take over from the step that the card is at, or
+ * null when there is none: the card waits for an answer, has no step left, or is
+ * a benchmark's trial, or its step would start a new session. It says nothing of
+ * whether a hive runs the card. `lines` are those of the log on the steps of
+ * `run`, as stepsIn gives them.
+ *
+ * It is the newest that the step has had since the last hand-off, by a take-over
+ * or a crash, or else the one that it carries on by itself. A step that starts a
+ * new one each time, such as a review, can also go on in that of its own last
+ * hand-off, unless it began again since: then it had another one, and hive
+ * doesn't know which.
+ */
+export function sessionToTake(factory: Factory, run: Run, lines: Entry[]): ToTake | null {
   const { next, gate, slices } = position(factory, run);
   if (run.trial !== undefined || gate !== undefined || slices !== undefined || next === END) return null;
-  return carriedOn(factory, run, factory.steps[next]!)?.session ?? null;
+  const step = factory.steps[next]!;
+  const [theirs, line, last] = [takenSince(run, step).at(-1), lines.at(-1), run.handoffs.at(-1)];
+  if (line?.event === "crashed" && line.step === next && line.session !== undefined && (theirs === undefined || line.time > theirs.from)) {
+    return { session: line.session, crashedHearing: line.heard === true };
+  }
+  const ranSince = line?.event === "started" || line?.event === "killed";
+  const own = last?.step === next && !ranSince && !othersHeard(factory, run, last, step) ? last : undefined;
+  const session = (theirs ?? carriedOn(factory, run, step) ?? own)?.session;
+  return session === undefined ? null : { session, crashedHearing: false };
 }
 
 /** A step that the human has, and since when. */

@@ -17,10 +17,11 @@ import { listed } from "../factory/imports.ts";
 import { pluginOf } from "../factory/plugin.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "../git/origin.ts";
 import { git, ignoreFolder, works } from "../git/git.ts";
-import type { CardStart, CaseCard, Finding, Handoff, Run, Slice, Told } from "./run-types.ts";
+import type { CardStart, CaseCard, Finding, Handoff, Run, Slice, Taken, Told } from "./run-types.ts";
 import { gatesOf, nextOf } from "./position.ts";
 import { serversOf, serversPrompt } from "./step-servers.ts";
-import { carriedOn, heardIn, hears } from "./taken.ts";
+import { carriedOn, heardIn, hears, takenSince } from "./taken.ts";
+import type { ToTake } from "./taken.ts";
 import { otherReposOf, spaceGuidance } from "../space/space.ts";
 import type { OtherRepo, SpaceGuidance } from "../space/space.ts";
 import type { IssueName } from "../trackers/tracker.ts";
@@ -39,12 +40,12 @@ interface StepSession {
   commit: Pick<Handoff, "commit">;
   /** Whether the session that is carried on has had the web or an MCP server already. */
   hadHeard: boolean;
-  /** Notes in the hand-off whose session is carried on that this step is to have the web or an MCP server in it, when it is to and that hand-off doesn't say so yet, and gives whether it did. To be called before the session goes on, since a step that crashes hands off nothing that could say so. */
+  /** Notes that this step is to have the web or an MCP server in the session that is carried on, when it is to and that isn't noted yet, and gives whether it did: in the last hand-off of that session, or in the human's last take-over of it when it has no hand-off. To be called before the session goes on, since a step that crashes hands off nothing that could say so. */
   noteHeard: () => boolean;
 }
 
-/** What the session of `inSpec` is given when that runs next in `run`. Which session it carries on, if any, is as carriedOn has it. With `takenOver`, it is told that the human is at the keyboard, who opens it with hive take. */
-export async function sessionFor(factory: Factory, inSpec: Step, run: Run, takenOver = false): Promise<StepSession> {
+/** What the session of `inSpec` is given when that runs next in `run`. It carries on the session in which the human last had the step since the last hand-off, and otherwise the one that carriedOn gives, if any. With `toTake`, it is for that session, which the human opens with hive take, and is told that they are at the keyboard. */
+export async function sessionFor(factory: Factory, inSpec: Step, run: Run, toTake?: ToTake): Promise<StepSession> {
   // Only the gates that ask in this run count, for what the agent is told and whether its brief is kept, and only the ways that its card's labels leave it.
   const step: Step = { ...inSpec, gates: gatesOf(inSpec, run), next: nextOf(inSpec, run) };
   const { card, issue, folder, handoffs, told, trial } = run;
@@ -59,10 +60,14 @@ export async function sessionFor(factory: Factory, inSpec: Step, run: Run, taken
   // The main agent may push the card's branch at a step that may change, and never the default one. Only the main agent's step can be one. In a benchmark's trial it may push nothing.
   const branch = step.may === "change" && latest !== undefined && trial === undefined ? git(folder, "branch", "--show-current") : "";
   const push = branch === "" || branch === latest?.branch ? undefined : branch;
-  const before = carriedOn(factory, run, inSpec);
-  const hadHeard = before !== undefined && heardIn(factory, handoffs, before).length > 0;
-  // A session that is carried on keeps the model it had, so going back to Claude Code's own choice has to be asked for.
-  const hadModel = before !== undefined && factory.steps[before.step]!.model !== "";
+  const taken = takenSince(run, inSpec);
+  const theirs = toTake?.session ?? taken.at(-1)?.session;
+  // The last hand-off of the session that is carried on. One that the human has or had may have none, as after a crash.
+  const before = theirs === undefined ? carriedOn(factory, run, inSpec) : handoffs.findLast((handoff) => handoff.session === theirs);
+  const resume = theirs ?? before?.session;
+  const hadHeard = toTake?.crashedHearing === true || (resume !== undefined && heardIn(factory, [...handoffs, ...taken], resume).length > 0);
+  // A session that is carried on keeps the model it had, so going back to Claude Code's own choice has to be asked for. The human can have picked any with /model in theirs.
+  const hadModel = theirs !== undefined || (before !== undefined && factory.steps[before.step]!.model !== "");
   const links = designLinks(card);
   if (links.length > 0) ignoreFolder(folder, DESIGN_FOLDER); // With it showing as a change, a merged card's worktree couldn't be removed.
   // Kind by kind, the space's design wins over the repo's in a space with one repo, and the repo's in one with several.
@@ -89,21 +94,22 @@ export async function sessionFor(factory: Factory, inSpec: Step, run: Run, taken
   // A step that may only read is told what any other agent's is, though the main agent's carries its session on.
   const rights = step.may === "read" ? OTHER_AGENTS : mainAgent(step.may, trial !== undefined);
   const inside = ["this folder", ...(others.length === 0 ? [] : ["the repos named below"]), ...(skills === undefined ? [] : ["the folder of your skills"])];
-  const reads = rights.replace(readOutside(["this folder"]), readOutside(inside)).replace(NO_ONE, takenOver ? TAKEN_OVER : NO_ONE);
+  const reads = rights.replace(readOutside(["this folder"]), readOutside(inside)).replace(NO_ONE, toTake === undefined ? NO_ONE : TAKEN_OVER);
   const otherRepos = otherReposPrompt(others);
   const servers = await serversOf(step, agent, run);
   const noteHeard = () => {
-    if (before === undefined || !(hears(step) || hadHeard) || before.heard === step.name) return false;
-    before.heard = step.name;
+    const noted = before ?? taken.findLast(({ session }) => session === resume);
+    if (noted === undefined || !(hears(step) || hadHeard) || noted.heard === step.name) return false;
+    noted.heard = step.name;
     return true;
   };
   const spec: SessionSpec = {
     folder,
-    resume: before?.session,
+    resume,
     model: step.model === "" && hadModel ? "default" : step.model,
     effort: agent.effort,
     prompt: `${agent.prompt}\n\n${reads} ${step.web ? `${WEB} ` : ""}${servers.length === 0 ? "" : `${serversPrompt(servers)} `}${moreCommands(commands)}\n\n${guidance(folder, isMain ? undefined : latest?.commit)}${space === null ? "" : `\n\n${spacePrompt(space)}`}${otherRepos === "" ? "" : `\n\n${otherRepos}`}${skills === undefined ? "" : `\n\n${skillsPrompt(skills)}`}${designs.length === 0 ? "" : `\n\n${designPrompt(designs, sourceOf(card)?.name)}`}${keptDesign === "" ? "" : `\n\n${keptDesign}`}${artboards === "" ? "" : `\n\n${artboards}`}${repoDesigns === "" ? "" : `\n\n${repoDesigns}`}${designReview === "" ? "" : `\n\n${designReview}`}`,
-    message: stepMessage(step, card, handoffs, told ?? [], canSlice),
+    message: stepMessage(step, card, handoffs, told ?? [], taken, canSlice),
     answer: answerShape(step, canSlice),
     may: step.may,
     web: step.web,
@@ -119,7 +125,7 @@ export async function sessionFor(factory: Factory, inSpec: Step, run: Run, taken
   return { spec, step, commit, hadHeard, noteHeard };
 }
 
-/** Runs `inSpec` next in `run`, in the session that sessionFor has it in, tells `doing` what its agent does, and `waiting` when its session starts to wait for a usage limit. `save` is called when an earlier hand-off of `run` was changed, to say which step is to have the web or an MCP server in the session that it carries on. */
+/** Runs `inSpec` next in `run`, in the session that sessionFor has it in, tells `doing` what its agent does, and `waiting` when its session starts to wait for a usage limit. `save` is called when an earlier hand-off or take-over of `run` was changed, to say which step is to have the web or an MCP server in the session that it carries on. */
 export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing, waiting, save }: Pick<SessionSpec, "doing" | "waiting"> & { save?: () => void } = {}): Promise<Handoff> {
   const { spec, step, commit, hadHeard, noteHeard } = await sessionFor(factory, inSpec, run);
   if (noteHeard()) save?.();
@@ -422,7 +428,14 @@ export function handedOff(handoffs: Handoff[], told: Told[]): string[] {
   ]);
 }
 
-function stepMessage(step: Step, card: string, handoffs: Handoff[], told: Told[], canSlice: boolean): string {
+/** When the human had a step, by `taken`, as its agent is told, to the minute and in UTC. */
+function timesOf(taken: Taken[]): string {
+  const shown = (time: string) => time.slice(0, "2026-12-25T14:02".length).replace("T", " ");
+  return taken.map(({ from, to }) => (to === undefined ? `from ${shown(from)} UTC on, with no word of when that ended` : `from ${shown(from)} to ${shown(to)} UTC`)).join(", and ");
+}
+
+/** What a step's agent is told to do. `taken` are the human's take-overs of it since the last hand-off, as takenSince gives them. */
+function stepMessage(step: Step, card: string, handoffs: Handoff[], told: Told[], taken: Taken[], canSlice: boolean): string {
   const parts = [
     `# The card
 
@@ -453,6 +466,11 @@ ${card}`,
   if (now.length > 0) {
     parts.push("The card was stuck at this step, and the human has said what to do differently. Do as they say, and hand off the whole of the step, not only what that changes.");
     for (const { text } of now) parts.push(`**The human said:** ${text}`);
+  }
+  if (taken.length > 0) {
+    parts.push(
+      `The human took this step over before this run. They worked in its session ${timesOf(taken)}. What they and you did there and in the worktree stands, so don't undo it or do it over. If you don't see it in this session, the one that they used is gone, so go by the worktree. Check what is there as you would your own work, finish what the step still needs, and hand off the whole of the step, not only what changed.`,
+    );
   }
   parts.push(step.prompt);
   if (step.inputs !== "") parts.push(`This step is given: ${step.inputs}`);

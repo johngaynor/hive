@@ -79,7 +79,7 @@ export const USAGE = `Usage:
   hive resume                 In a card's worktree, pick up its run, such as at a step that failed
   hive take                   In a card's worktree, open the session of the step that it is stuck at in this terminal, with the step's limits,
                               to go on with it yourself. The card is held until resume or answer hands it back.
-                              It refuses at a step that would start a new session, such as a review
+                              It refuses at a step with no session to open, such as a review that hasn't run yet
   hive stop                   In a card's worktree, stop its run, whichever terminal it is in, or only this card when hive watch runs it.
                               No watch runs it again until resume or answer goes on with it.
                               It refuses while you have a step of the card with hive take, unless something else has changed its run.

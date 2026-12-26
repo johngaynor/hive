@@ -9,7 +9,7 @@ Each line has the time, the card, when its run began, the step and what happened
 | `done` | It handed off, and `next` is where the card went |
 | `needs-human` | It asked you something |
 | `failed` | It said it couldn't be done |
-| `crashed` | Its session gave no answer, and `why` says what Claude Code said. When that was since the session stopped at a usage limit, `limit` is `"usage"`, with `resets`, the time in UTC when the limit starts again, where Claude Code said it. When it was since the account or API key had no credit left, `limit` is `"credits"` |
+| `crashed` | Its session gave no answer, and `why` says what Claude Code said. When that was since the session stopped at a usage limit, `limit` is `"usage"`, with `resets`, the time in UTC when the limit starts again, where Claude Code said it. When it was since the account or API key had no credit left, `limit` is `"credits"`. When the step had [the web](step-keys.md#letting-a-step-use-the-web) or [an MCP server](step-keys.md#giving-a-step-mcp-servers), `heard` is `true`, so that what it read stays out of the next step's session when you [take the step over](taking-over-a-step.md#which-steps-can-be-taken-over) |
 | `killed` | hive was killed during the step, such as when its terminal was closed. The line has no session and no cost |
 | `ended` | Your session on a step that you took over ended, as below |
 

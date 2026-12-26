@@ -6,7 +6,8 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { readLog } from "../../src/card/log.ts";
+import { appendLine, logOf, readLog } from "../../src/card/log.ts";
+import type { Entry } from "../../src/card/log.ts";
 import { cardsOf } from "../../src/card/overview.ts";
 import { agentIn, carriedIn, holdOf, isLocked, lockRun, readRun, recordOf, runnerOf, saveRun, savedAt } from "../../src/card/run-file.ts";
 import type { StoppedBy } from "../../src/card/run-file.ts";
@@ -29,6 +30,16 @@ const done = (step: string, next: string, session = "main"): Handoff => ({ step,
 
 /** The hand-offs of a card that is stuck at build, which carries on the session of plan. */
 const AT_BUILD = [done("plan", "build")];
+
+/** Those of one that is stuck at review, whose worker isn't the main one, and which has a session of its own each time. */
+const AT_REVIEW = [...AT_BUILD, done("build", "review")];
+
+/** What `step` handed off as failed, in the session called `session`. */
+const failed = (step: string, session?: string): Handoff => ({ ...done(step, "", session), next: null });
+
+/** Logs of `step` of the card in `folder` what `event` says, as of this many minutes ago, in `session`, if any. */
+const logs = (folder: string, step: string, event: Entry["event"], minutes: number, session?: string) =>
+  appendLine(logOf(folder), { time: minutesAgo(minutes).toISOString(), card: "a-card", run: newRun("A card", folder).started, step, event, session });
 
 /** What the agent of a step is told, and what takes its place in a session that the human has taken over. */
 const NO_ONE = "No one is at the keyboard while you work, so nothing can be asked or approved until the step ends.";
@@ -113,6 +124,30 @@ const TAKEN: [what: string, set: (t: TestContext, repo: ReturnType<typeof cloned
       return { factory: nested(copyOfFactory(t), AUDITED), handoffs: [done("triage", "first"), done("first", "count", "auditor"), done("count", "second", "other")] };
     },
     [/^--resume=auditor$/, /^--permission-mode=manual$/, /^--disallowedTools=Edit,/],
+    { billedTo: null },
+  ],
+  [
+    "review, which crashed in a session of its own",
+    (_, { checkout }) => {
+      logs(checkout, "review", "started", 20);
+      logs(checkout, "review", "crashed", 10, "critic");
+      return { handoffs: AT_REVIEW };
+    },
+    [/^--resume=critic$/, /^--permission-mode=manual$/],
+    { billedTo: null },
+  ],
+  ["plan, whose first run crashed", (_, { checkout }) => (logs(checkout, "plan", "crashed", 10, "first"), { handoffs: [] }), [/^--resume=first$/], { billedTo: null }],
+  ["review, which handed off as failed", (_, { checkout }) => (logs(checkout, "review", "failed", 10, "critic"), { handoffs: [...AT_REVIEW, failed("review", "critic")] }), [/^--resume=critic$/], { billedTo: null }],
+  [
+    "review, which crashed in a new one since the human had it",
+    (_, { checkout }) => (logs(checkout, "review", "crashed", 10, "newer"), { handoffs: AT_REVIEW, taken: [{ ...takenOver(30, 20), step: "review", session: "critic", after: 2 }] }),
+    [/^--resume=newer$/],
+    { billedTo: null },
+  ],
+  [
+    "review, which the human had in another one since it crashed",
+    (_, { checkout }) => (logs(checkout, "review", "crashed", 40, "critic"), { handoffs: AT_REVIEW, taken: [{ ...takenOver(30, 20), step: "review", session: "newer", after: 2 }] }),
+    [/^--resume=newer$/],
     { billedTo: null },
   ],
 ];
@@ -369,10 +404,14 @@ const REFUSED: [what: string, refused: Refused][] = [
   ],
   ["is a benchmark's trial", { run: { trial: { stopBefore: [], repo: "/repo" } }, says: "This is a benchmark's trial, and no one takes a step of it over.\n" }],
   ["is at its first step", { run: { handoffs: [] }, says: fresh("plan") }],
-  ["is at review", { run: { handoffs: [...AT_BUILD, done("build", "review")] }, says: fresh("review") }],
+  ["is at review", { run: { handoffs: AT_REVIEW }, says: fresh("review") }],
   // hive resume saves the run of such a card with what its factory expands to.
-  ["is at review, through a factory that has come to have a skill since", { set: (t, folder) => saveRun({ ...readRun(folder)!, factory: withSkill(copyOfFactory(t)), handoffs: [...AT_BUILD, done("build", "review")] }), says: fresh("review") }],
+  ["is at review, through a factory that has come to have a skill since", { set: (t, folder) => saveRun({ ...readRun(folder)!, factory: withSkill(copyOfFactory(t)), handoffs: AT_REVIEW }), says: fresh("review") }],
   ["is at plan, right after research, which had the web", { run: { handoffs: [done("research", "plan")] }, says: fresh("plan") }],
+  ["is at plan, which failed in the session in which research had the web, as an older hive left it", { run: { handoffs: [done("research", "plan"), failed("plan")] }, says: fresh("plan") }],
+  ["is at its first step, which crashed before it had a session", { run: { handoffs: [] }, set: (_, folder) => logs(folder, "plan", "crashed", 10), says: fresh("plan") }],
+  ["is at review, which failed, and began again since with no word of how that ended", { run: { handoffs: [...AT_REVIEW, failed("review", "critic")] }, set: (_, folder) => logs(folder, "review", "started", 10), says: fresh("review") }],
+  ["is at review, which failed, and was killed as it ran again", { run: { handoffs: [...AT_REVIEW, failed("review", "critic")] }, set: (_, folder) => logs(folder, "review", "killed", 10), says: fresh("review") }],
   ["has a pull request that GitHub can't be asked about", { set: (_, __, gh) => gh.set({ "card/a-card": "error connecting to api.github.com" }), says: mayMerge("GitHub couldn't be asked about its pull request: error connecting to api.github.com") }],
   // Its error ends in a full stop of its own.
   ["has auto-merge on that can't be turned off", { set: (_, __, gh) => gh.set({ "card/a-card": ghPull({ ...AUTO_MERGE, refuses: "It is down." }) }), says: mayMerge("auto-merge couldn't be turned off: It is down"), asked: [TURN_OFF] }],

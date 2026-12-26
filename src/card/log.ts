@@ -6,8 +6,9 @@
 // what the repo's watches did, for the Services tile of hive-v3 in Herdr, which
 // shows only the newest of that. A third, among the dispatcher's own files, has the
 // same of this computer's dispatcher, for that tile too. hive goes by the log only to say
-// why a card has stopped, and leaves one whose hive was killed to the human. It
-// decides nothing by the other two files.
+// why a card has stopped, and for the session of a step that crashed, which hive take
+// opens. It leaves a card whose hive was killed to the human. It decides nothing by
+// the other two files.
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -46,6 +47,8 @@ export interface Entry {
   session?: string | undefined;
   /** The grade and class of each finding that a step with `x-findings` gave as it ended, and who found it first when it said so, in their order. With none, it gave none, or the step can't give them, or the line is from before hive kept them. */
   findings?: Finding[] | undefined;
+  /** Whether a step that crashed had the web or an MCP server in its session, which has no hand-off that could say so. hive take goes by it when it opens that session. With none, the step had neither, or the line is from before hive kept it. */
+  heard?: true | undefined;
   /** Why it crashed. */
   why?: string;
   /** When it crashed since its session stopped at a usage limit, or for want of credit, which. */
@@ -98,8 +101,8 @@ export interface FailedTest {
   file?: string;
 }
 
-/** Does `work`, which runs `step` next in `run`, and logs when it starts and how it ends. */
-export async function logStep(run: Run, step: string, work: () => Promise<Handoff>): Promise<Handoff> {
+/** Does `work`, which runs `step` next in `run`, and logs when it starts and how it ends. `hears` says whether the step has the web or an MCP server. */
+export async function logStep(run: Run, step: string, work: () => Promise<Handoff>, hears = false): Promise<Handoff> {
   const hold = holdOf(run.folder);
   const { file, write, seconds } = begin(run.folder, run, step);
   const ended = whenKilled(() => {
@@ -113,7 +116,7 @@ export async function logStep(run: Run, step: string, work: () => Promise<Handof
     return handoff;
   } catch (error) {
     if (hold.isOn()) throw error; // The human stopped it, so it didn't crash.
-    write({ event: "crashed", seconds: seconds(), ...crashOf(file, error as SessionError) });
+    write({ event: "crashed", seconds: seconds(), ...crashOf(file, error as SessionError), heard: hears || undefined });
     throw error;
   } finally {
     ended();

@@ -737,9 +737,10 @@ test("the panel says why a step's session gave no answer, until the step has run
   assert.deepEqual(only(checkout), [["Stuck", "plan stopped: Out of usage."]]);
   const said = () => cardsOf([checkout]).cards[0]!.said;
   assert.deepEqual(said(), { step: "plan", text: "Out of usage.\nMore.", session: null });
+  assert.deepEqual(takeOf(cardsOf([checkout]).cards[0]!), startsNew("plan"), "it crashed before it had a session");
   await assert.rejects(logStep(run, "plan", () => Promise.reject(new SessionError("Cut off.\nMore.", { id: "s1", cost: 0 }))));
   assert.deepEqual(said(), { step: "plan", text: "Cut off.\nMore.", session: "s1" });
-  assert.deepEqual(takeOf(cardsOf([checkout]).cards[0]!), startsNew("plan"), "a session that only the log has can't be taken over");
+  assert.deepEqual(takeOf(cardsOf([checkout]).cards[0]!), TAKES, "a session that only the log has can be taken over");
   await logStep(run, "plan", async () => handoff("plan", "build"));
   saveRun({ ...run, handoffs: [handoff("plan", "build")] });
   assert.deepEqual(only(checkout), [["Stuck", "stopped before build was done"]]);
