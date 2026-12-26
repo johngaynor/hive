@@ -20,7 +20,7 @@ import { inOneLine } from "../plain.ts";
 import { notifierFile } from "../runner/reach.ts";
 import { SpacesUnread, eachLink, listSpaces } from "../space/space.ts";
 import type { SpaceListing } from "../space/space.ts";
-import { OUTPUT, askedIn, chatsIn, dropAsked, dropMessage, dropMessages, dropTap, endBy, fileOf, forgetChat, hasEnded, isAnswered, isChats, isDue, isEndedBy, isWrittenInstead, keepMessage, readChat, saveChat, saveTap, signalTo, standOf, tapOn, waitingIn } from "./chat-files.ts";
+import { ASKED, OUTPUT, UNREAD, askedIn, chatsIn, dropAsked, dropMessage, dropMessages, dropTap, endBy, fileOf, forgetChat, hasEnded, isAnswered, isChats, isDue, isEndedBy, keepMessage, readChat, saveChat, saveTap, signalTo, standOf, tapOn } from "./chat-files.ts";
 import type { Tapped } from "./chat-files.ts";
 import { cutTo, findToken } from "./notifier.ts";
 import type { Button, Notifier, Update } from "./notifier.ts";
@@ -138,31 +138,34 @@ export function chatPressOf(data: string): ChatPress | null {
 /**
  * Has the chat with Claude in `chat` go on with the press of a button under a
  * command there, in the message `message`: it keeps the tap, and starts the
- * chat's hive, unless one is at work there, which sees to the tap by itself. Only
- * the first tap on the command that waits counts, and none once a message was
- * typed in its place. A later one only starts a hive for the first, when the one
- * that was started for that has ended before it took it. In a chat that has ended, the message is told so in place
- * of that, as when it was still on its way at the /end. When the chat can't go
- * on, the tap isn't kept, so the buttons go on working, and the thread is told why.
+ * chat's hive, unless one is at work there, which sees to the tap by itself. While
+ * an earlier tap is still kept, which that hive has yet to take or ended before it
+ * did, one on Deny takes its place, and one on Approve never does. That hive also
+ * sees whether a message was typed in place of the tap. In a chat that has ended,
+ * the message is told so in place of that, as when it was still on its way at the
+ * /end. When the chat can't go on, no tap is kept, also none from before, so the
+ * buttons go on working, and the thread is told why.
  */
 export async function pressInChat(service: Notifier, token: string, chat: string, { thread, key, approved }: ChatPress, message: number | null, says: (line: string) => void): Promise<void> {
   const id = `${chat}-${thread}`;
   try {
     const asked = askedIn(id);
+    if (asked === UNREAD) return says(`Didn't take a tap in the chat in thread ${thread}: ${unreadIn(id)}`); // The chat's hive tells the thread, which the next look starts for that.
     if (asked?.key !== key) return;
-    if (hasEnded(id)) return await sayNotRun(service, token, chat, id, message ?? asked.message);
-    if (isWrittenInstead(asked, waitingIn(id))) return;
-    await findToken(service); // As for a /new.
-    checkPaired(chat);
-    readChat(id);
-    const isAtWork = isAnswered(id);
-    if (tapOn(id, asked) === null) saveTap(id, { key, approved });
-    if (isAtWork) return; // If that hive has let go of the chat by now, the next look goes on with it.
-    const pid = await startHive(id).catch((error: unknown) => {
+    if (hasEnded(id)) return await sayNotRun(service, token, chat, id, message);
+    try {
+      await findToken(service); // As for a /new.
+      checkPaired(chat);
+      readChat(id);
+      const isAtWork = isAnswered(id);
+      const kept = tapOn(id, asked);
+      if (!approved || kept === null || kept === UNREAD) saveTap(id, { key, approved });
+      if (isAtWork) return; // If that hive has let go of the chat by now, the next look goes on with it.
+      says(wentOn(thread, await startHive(id)));
+    } catch (error) {
       dropTap(id);
       throw error;
-    });
-    says(wentOn(thread, pid));
+    }
   } catch (error) {
     // Any error, as with a /new.
     const why = saidBy(error);
@@ -171,11 +174,16 @@ export async function pressInChat(service: Notifier, token: string, chat: string
   }
 }
 
-/** Has the message `message`, with the command that waits for a tap in the chat called `id`, say that the chat has ended, with no buttons, and then forgets the command. When the service can't do that, it is kept, so that a later tap on it does. It never runs, since the chat has ended. */
+/** Why nothing can be done with the command that waits in the chat called `id` once askedIn gives UNREAD. */
+const unreadIn = (id: string) => `${fileOf(id, ASKED)} can't be read.`;
+
+/** Has the message with the command that waits for a tap in the chat called `id` say that the chat has ended, with no buttons, and then forgets the command. `message` is the id of that message when a tap on it gave that, or null for the one that is kept. When the service can't do that, the command is kept, so that a later tap on it does. It never runs, since the chat has ended. Throws a HiveError when what was kept of the command can't be read. */
 async function sayNotRun(service: Notifier, token: string, chat: string, id: string, message: number | null): Promise<void> {
   const asked = askedIn(id);
-  if (asked === null || message === null) return; // It is on its way to the service.
-  await service.edit(token, chat, message, withOutcome(asked.text, OUTCOMES.ended));
+  if (asked === UNREAD) throw new HiveError(unreadIn(id));
+  const under = message ?? asked?.message ?? null;
+  if (asked === null || under === null) return; // There is none, or it is on its way to the service.
+  await service.edit(token, chat, under, withOutcome(asked.text, OUTCOMES.ended));
   dropAsked(id);
 }
 
@@ -205,7 +213,7 @@ export async function endChat(service: Notifier, token: string, chat: string, th
     ["stop the hive that answers", () => signalTo(id, "hive", "SIGTERM")], // It hands the signal on to its claude.
     ["stop the claude of", () => signalTo(id, "claude", "SIGTERM")], // Which may be left of a hive that was killed.
     ["remove the messages that wait in", () => dropMessages(id)],
-    ["take the buttons away in", () => sayNotRun(service, token, chat, id, askedIn(id)?.message ?? null)],
+    ["take the buttons away in", () => sayNotRun(service, token, chat, id, null)],
     ["rename the thread of", () => service.renameThread?.(token, chat, thread, `Ended: ${readChat(id).name}`)],
   ];
   for (const [what, work] of doing) {

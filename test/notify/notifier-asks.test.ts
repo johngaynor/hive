@@ -192,26 +192,84 @@ for (const [button, what, command, parts, outcome, runs, reply] of TAPS) {
 }
 
 test("each character that a phone wouldn't show, or that turns the text around, shows as a sign in the command that the buttons are under", async (t) => {
-  // A control character, a zero-width space, a soft hyphen, a letter among the tags, a variation selector and a filler.
-  const { telegram, ...at } = await asking(t, { command: () => "echo a\u202Eb\u001B[2K c\u200Bd\u00ADe\u{E0041}f\u{E0101}g\u3164h" });
-  assert.equal((await at.open()).text, "echo a�b␛[2K c�d�e�f�g�h");
+  // A control character, a zero-width space, a soft hyphen, a letter among the tags, a variation selector, a filler, and a carriage return, which has the \ before it not join the lines.
+  const { telegram, ...at } = await asking(t, { command: () => "echo a\u202Eb\u001B[2K c\u200Bd\u00ADe\u{E0041}f\u{E0101}g\u3164h \\\r\necho i\nj" });
+  assert.equal((await at.open()).text, "echo a�b␛[2K c�d�e�f�g�h \\␍\necho i\nj");
   await at.stop();
 });
+
+/** Kills the chat's process, with whatever else `more` names, as when the computer goes down. */
+function killHive(...more: number[]): void {
+  const pids = [parseInt(readFileSync(chatFile(FIRST_THREAD, "lock"), "utf8")), ...more];
+  remember(...pids);
+  for (const pid of pids) process.kill(pid, "SIGKILL");
+}
+
+/** What the chat's processes printed. */
+const outputOf = () => readFileSync(chatFile(FIRST_THREAD, "output"), "utf8");
 
 test("a command that was approved and is cut off as it runs isn't run again, and the thread says that the reply was cut off", async (t) => {
   const { telegram, ...at } = await asking(t, { command: (file) => `echo a line >> "${file}"; while [ -e "${path.dirname(file)}" ]; do sleep 0.05; done` });
   const { message, text, approve } = await at.open();
   telegram.press(PAIRED, message, approve);
   await until("the command runs", () => at.runs() === 1);
-  const pids = [parseInt(readFileSync(chatFile(FIRST_THREAD, "lock"), "utf8")), at.calls()[1]!.pid];
-  remember(...pids);
-  for (const pid of pids) process.kill(pid, "SIGKILL");
+  killHive(at.calls()[1]!.pid);
   await says(telegram, CUT_OFF);
   await wait(2500); // The notifier looks at the chats every 2 seconds.
   assert.equal(at.runs(), 1);
   assert.equal(at.calls().length, 2);
   assert.deepEqual(saidIn(telegram), [SAID, text, CUT_OFF]);
   assert.deepEqual(editsOf(telegram), [[message, `${text}\n\nApproved`, []]]);
+  await at.stop();
+});
+
+test("a command whose message says Approved as the chat's process is killed, before it was run, is run once when the notifier starts again", async (t) => {
+  const { telegram, ...at } = await asking(t);
+  const { message, approve } = await at.open();
+  telegram.hold("editMessageText");
+  telegram.press(PAIRED, message, approve);
+  await until("the message is being changed", () => editsOf(telegram).length === 1);
+  killHive();
+  telegram.hold(null);
+  await at.stop();
+  await at.start();
+  await says(telegram, "It said: done");
+  assert.equal(at.runs(), 1);
+  const approved = [message, `${at.command}\n\nApproved`, []];
+  assert.deepEqual(editsOf(telegram), [approved, approved]);
+  await at.stop();
+});
+
+test("buttons that were on their way as the chat's process was killed do nothing, and the thread says that the reply was cut off", async (t) => {
+  const { telegram, ...at } = await asking(t, { says: [] });
+  telegram.hold("sendMessage");
+  telegram.send(PAIRED, `/new ${FIRST}`);
+  await until("the buttons are on their way", () => saidIn(telegram).length === 1);
+  const [approve] = buttonsOf(sentOf(telegram)[0]!).map((button) => button.callback_data!) as [string];
+  killHive();
+  telegram.hold(null);
+  await says(telegram, CUT_OFF);
+  telegram.press(PAIRED, 1, approve);
+  await at.taken();
+  await wait(2500); // The notifier looks at the chats every 2 seconds.
+  assert.deepEqual([at.runs(), at.calls().length, editsOf(telegram)], [0, 1, []]);
+  assert.deepEqual(saidIn(telegram), [at.command, CUT_OFF]);
+  await at.stop();
+});
+
+test("buttons that came right before the chat's process was killed go on working, and the thread isn't told that the reply was cut off", async (t) => {
+  const { telegram, ...at } = await asking(t);
+  const { message, approve } = await at.open();
+  await at.stop();
+  const turn = chatFile(FIRST_THREAD, "turn");
+  const read = () => JSON.parse(readFileSync(turn, "utf8")) as { ended: boolean };
+  writeFileSync(turn, JSON.stringify({ ...read(), ended: false })); // As that process leaves it.
+  await at.start();
+  await until("the turn is noted as ended", () => read().ended && isFree());
+  assert.deepEqual(saidIn(telegram), [SAID, at.command]);
+  telegram.press(PAIRED, message, approve);
+  await says(telegram, "It said: done");
+  assert.equal(at.runs(), 1);
   await at.stop();
 });
 
@@ -316,11 +374,180 @@ test("a tap that Claude can't be started for is told why, and the buttons go on 
   await at.stop();
 });
 
+/** Gives a function that does `act` and waits until the process that the notifier starts for it has ended before it took anything, since ps fails for it. */
+function stalling(t: TestContext): (act: () => void) => Promise<void> {
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-broken-")));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const broken = path.join(folder, "broken");
+  const real = `PATH="${process.env.PATH}"`;
+  commands(t, { ps: `if [ -e "${broken}" ]; then case "$(${real} ps -ww -o args= -p $PPID)" in *"notifier chat "*) echo "ps: it is broken" >&2; exit 2 ;; esac; fi\n${real} exec ps "$@"` });
+  return async (act) => {
+    writeFileSync(broken, "");
+    act();
+    await until("the process has ended", () => outputOf().includes("ps: it is broken"));
+    rmSync(broken);
+  };
+}
+
+/** What the user can do once the buttons are there. */
+const ACTS = {
+  "a tap on Approve": (telegram: FakeTelegram, { message, approve }: Buttons) => telegram.press(PAIRED, message, approve),
+  "a tap on Deny": (telegram: FakeTelegram, { message, deny }: Buttons) => telegram.press(PAIRED, message, deny),
+  "a message": (telegram: FakeTelegram) => telegram.sendIn(PAIRED, FIRST_THREAD, "Leave it."),
+};
+type Act = keyof typeof ACTS;
+
+/** Each row is what the user did, which the process that was started for it ended before it took, what they do then, what the message with the command says after that, how often the command ran, and what the thread gets. */
+const KEPT: [first: Act, then: Act, outcome: string, runs: number, reply: string][] = [
+  ["a tap on Approve", "a tap on Approve", "Approved", 1, "It said: done"],
+  ["a tap on Approve", "a tap on Deny", "Denied", 0, `It was refused: ${DENIED}`],
+  ["a tap on Approve", "a message", WROTE, 0, "Re: Leave it."],
+  ["a tap on Deny", "a tap on Approve", "Denied", 0, `It was refused: ${DENIED}`],
+  ["a message", "a tap on Approve", WROTE, 0, "Re: Leave it."],
+];
+for (const [first, then, outcome, runs, reply] of KEPT) {
+  test(`after ${first} whose process ended before it took that, ${then} has the command ${runs === 1 ? "run once" : "not run"}`, async (t) => {
+    const stall = stalling(t);
+    const { telegram, ...at } = await asking(t);
+    const buttons = await at.open();
+    await stall(() => ACTS[first](telegram, buttons));
+    await wait(2500); // The notifier looks at the chats every 2 seconds.
+    assert.deepEqual([at.runs(), editsOf(telegram)], [0, []]);
+    ACTS[then](telegram, buttons);
+    await says(telegram, reply);
+    assert.equal(at.runs(), runs);
+    assert.deepEqual(editsOf(telegram), [[buttons.message, `${at.command}\n\n${outcome}`, []]]);
+    await at.stop();
+  });
+}
+
+/** Each row is what the user does while the message is being changed to say Approved, what it says at last, and what the thread gets. */
+const RECONSIDERED: [act: Act, outcome: string, reply: string][] = [
+  ["a tap on Deny", "Denied", `It was refused: ${DENIED}`],
+  ["a message", WROTE, "Re: Leave it."],
+];
+for (const [act, outcome, reply] of RECONSIDERED) {
+  test(`${act} while the message is being changed to say Approved has the command not run, and the message says so`, async (t) => {
+    const { telegram, ...at } = await asking(t);
+    const buttons = await at.open();
+    telegram.hold("editMessageText");
+    telegram.press(PAIRED, buttons.message, buttons.approve);
+    await until("the message is being changed", () => editsOf(telegram).length === 1);
+    ACTS[act](telegram, buttons);
+    await at.taken();
+    telegram.hold(null);
+    await says(telegram, reply);
+    assert.equal(at.runs(), 0);
+    assert.deepEqual(editsOf(telegram).map(([, text]) => text), [`${at.command}\n\nApproved`, `${at.command}\n\n${outcome}`]);
+    await at.stop();
+  });
+}
+
+const ASKED_LOST = "What hive kept of the last command that Claude asked for can't be read, so that command isn't run and its buttons do nothing. Ask Claude for it again.";
+const TAP_LOST = "Your tap can't be read, so nothing was run. Tap Approve or Deny again.";
+
+/** Each row is a file that can't be read, how it came to be so, what the thread is told, and what a tap on Approve does after that. */
+const SPOILED: [name: "asked" | "tap", how: string, spoil: (file: string) => void, told: string, runs: number][] = [
+  ["asked", "has half of its text", (file) => writeFileSync(file, '{"key":"'), ASKED_LOST, 0],
+  ["asked", "has no key in it", (file) => writeFileSync(file, "{}"), ASKED_LOST, 0],
+  ["asked", "is a folder", (file) => (rmSync(file), mkdirSync(file)), ASKED_LOST, 0],
+  ["tap", "has half of its text", (file) => writeFileSync(file, '{"key":"'), TAP_LOST, 1],
+  ["tap", "is a folder", (file) => mkdirSync(file), TAP_LOST, 1],
+];
+for (const [name, how, spoil, told, runs] of SPOILED) {
+  test(`when the file ${name} of a command that waits ${how}, the thread is told once, and a tap on Approve then ${runs === 1 ? "runs the command" : "does nothing"}`, async (t) => {
+    const { telegram, ...at } = await asking(t);
+    const { message, approve } = await at.open();
+    spoil(chatFile(FIRST_THREAD, name));
+    await says(telegram, told);
+    telegram.press(PAIRED, message, approve);
+    if (runs === 0) telegram.sendIn(PAIRED, FIRST_THREAD, "Go on.");
+    const reply = runs === 0 ? "Re: Go on." : "It said: done";
+    await says(telegram, reply);
+    assert.deepEqual([at.runs(), editsOf(telegram).length], [runs, runs]);
+    assert.deepEqual(saidIn(telegram), [SAID, at.command, told, reply]);
+    await at.stop();
+  });
+}
+
+test("a command that can't be read, and that no process can tell the thread of, has the notifier's output say so at a tap and at /end", async (t) => {
+  const stall = stalling(t);
+  const { telegram, ...at } = await asking(t);
+  const { message, approve } = await at.open();
+  const file = chatFile(FIRST_THREAD, "asked");
+  await stall(() => writeFileSync(file, "{"));
+  telegram.press(PAIRED, message, approve);
+  await at.taken();
+  telegram.sendIn(PAIRED, FIRST_THREAD, "/end");
+  await says(telegram, ENDED);
+  await at.taken();
+  const said = at.notifier.said();
+  assert.ok(said.includes(`Didn't take a tap in the chat in thread ${FIRST_THREAD}: ${file} can't be read.`), said);
+  assert.ok(said.includes(`Couldn't take the buttons away in the chat in thread ${FIRST_THREAD}: ${file} can't be read.`), said);
+  assert.equal(at.runs(), 0);
+  await at.stop();
+});
+
+/** Each row is which part of a command Telegram refuses while it takes the others. */
+const REFUSED: [what: string, command: undefined | typeof longCommand][] = [
+  ["the first part of a long command", longCommand],
+  ["the message with the buttons", undefined],
+];
+for (const [what, command] of REFUSED) {
+  test(`when Telegram refuses ${what}, no buttons come, the chat's output says so, and the chat goes on`, async (t) => {
+    const { telegram, ...at } = await asking(t, { says: [], ...(command !== undefined && { command }) });
+    telegram.hold("sendMessage");
+    telegram.fail("rejects", "sendMessage");
+    telegram.send(PAIRED, `/new ${FIRST}`);
+    await until("the first message is on its way", () => telegram.tried().some(({ method, failed }) => method === "sendMessage" && failed));
+    telegram.fail(null); // So that only the one on its way is refused.
+    telegram.hold(null);
+    await until("the chat's process has ended", isFree);
+    assert.deepEqual(saidIn(telegram), []);
+    assert.ok(!existsSync(chatFile(FIRST_THREAD, "asked")));
+    assert.equal(outputOf(), "Telegram couldn't do sendMessage: Bad Request: chat not found\nThe command that Claude asks for isn't sent in full, so it can't be approved.\n");
+    telegram.sendIn(PAIRED, FIRST_THREAD, "Leave it.");
+    await says(telegram, "Re: Leave it.");
+    assert.equal(at.runs(), 0);
+    await at.stop();
+  });
+}
+
+test("an approved command runs also when Telegram refuses to change its message, which the chat's output says", async (t) => {
+  const { telegram, ...at } = await asking(t);
+  const { message, approve } = await at.open();
+  telegram.fail("rejects", "editMessageText");
+  telegram.press(PAIRED, message, approve);
+  await says(telegram, "It said: done");
+  assert.deepEqual([at.runs(), editsOf(telegram)], [1, []]);
+  assert.equal(outputOf(), "Telegram couldn't do editMessageText: Bad Request: chat not found\nSo the message with the command doesn't say what became of it.\n");
+  await at.stop();
+});
+
+test("a command whose message couldn't be changed at /end has it say so at the next tap, and never runs", async (t) => {
+  const { telegram, ...at } = await asking(t);
+  const { message, approve } = await at.open();
+  telegram.fail("throws", "editMessageText");
+  telegram.sendIn(PAIRED, FIRST_THREAD, "/end");
+  await says(telegram, ENDED);
+  await at.taken();
+  assert.match(at.notifier.said(), /^Couldn't take the buttons away in the chat in thread \d+: Telegram couldn't be reached for editMessageText\./m);
+  telegram.fail(null);
+  telegram.press(PAIRED, message, approve);
+  await until("the message says so", () => editsOf(telegram).length > 0);
+  await at.taken();
+  assert.deepEqual(editsOf(telegram), [[message, `${at.command}\n\n${OVER}`, []]]);
+  assert.deepEqual([at.runs(), at.calls().length], [0, 1]);
+  await at.stop();
+});
+
 /** Keeps a tap on Approve, as a notifier does that is killed before it has started the chat's process. */
 const keepTap = ({ approve }: Buttons) => writeFileSync(chatFile(FIRST_THREAD, "tap"), JSON.stringify({ key: approve.split(":")[2], approved: true }));
 
-/** Each row is what keeps a tap on Approve from being taken, how that comes to be, with the file that has the bot's token, why the thread is told, and how it is put right. */
-const UNTAKEN: [what: string, spoil: (telegram: FakeTelegram, buttons: Buttons, token: string) => void, why: RegExp, mend: (token: string) => void][] = [
+const NO_TOKEN = /^Claude couldn't be started: HIVE_TELEGRAM_TOKEN isn't set, /;
+
+/** Each row is what keeps a tap on Approve from being taken, how that comes to be, with the file that has the bot's token and what stalling gives, why the thread is told, and how it is put right. */
+const UNTAKEN: [what: string, spoil: (telegram: FakeTelegram, buttons: Buttons, token: string, stall: (act: () => void) => Promise<void>) => unknown, why: RegExp, mend: (token: string) => void][] = [
   [
     "whether an earlier claude is still at work can't be told",
     (telegram, { message, approve }) => (rmSync(chatFile(FIRST_THREAD, "claude"), { force: true }), mkdirSync(chatFile(FIRST_THREAD, "claude")), telegram.press(PAIRED, message, approve)),
@@ -330,8 +557,24 @@ const UNTAKEN: [what: string, spoil: (telegram: FakeTelegram, buttons: Buttons, 
   [
     "the bot's token is gone as the notifier looks for what is left to do",
     (_telegram, buttons, token) => (rmSync(token), keepTap(buttons)),
-    /^Claude couldn't be started: HIVE_TELEGRAM_TOKEN isn't set, /,
+    NO_TOKEN,
     (token) => writeFileSync(token, "987:old\n"),
+  ],
+  [
+    "the bot's token is gone as the button is pressed again, after a process that ended before it took the first tap",
+    async (telegram, { message, approve }, token, stall) => {
+      await stall(() => telegram.press(PAIRED, message, approve));
+      rmSync(token);
+      telegram.press(PAIRED, message, approve);
+    },
+    NO_TOKEN,
+    (token) => writeFileSync(token, "987:old\n"),
+  ],
+  [
+    "the chat's process can't be started",
+    (telegram, { message, approve }) => (rmSync(chatFile(FIRST_THREAD, "output")), mkdirSync(chatFile(FIRST_THREAD, "output")), telegram.press(PAIRED, message, approve)),
+    /^Claude couldn't be started: EISDIR: /,
+    () => rmSync(chatFile(FIRST_THREAD, "output"), { recursive: true }),
   ],
 ];
 for (const [what, spoil, why, mend] of UNTAKEN) {
@@ -340,9 +583,10 @@ for (const [what, spoil, why, mend] of UNTAKEN) {
     t.after(() => rmSync(path.dirname(token), { recursive: true }));
     writeFileSync(token, "987:old\n");
     commands(t, { security: `cat "${token}"` });
+    const stall = stalling(t);
     const { telegram, ...at } = await asking(t, { keyless: true });
     const buttons = await at.open();
-    spoil(telegram, buttons, token);
+    await spoil(telegram, buttons, token, stall);
     await until("the thread is told, and the tap is forgotten", () => why.test(saidIn(telegram).at(-1)!) && !existsSync(chatFile(FIRST_THREAD, "tap")) && isFree());
     mend(token);
     telegram.sendIn(PAIRED, FIRST_THREAD, "Leave it.");
@@ -352,26 +596,6 @@ for (const [what, spoil, why, mend] of UNTAKEN) {
     await at.stop();
   });
 }
-
-test("a tap whose process ended before it took it is taken after another tap", async (t) => {
-  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-broken-")));
-  t.after(() => rmSync(folder, { recursive: true }));
-  const broken = path.join(folder, "broken");
-  const real = `PATH="${process.env.PATH}"`;
-  commands(t, { ps: `if [ -e "${broken}" ]; then case "$(${real} ps -ww -o args= -p $PPID)" in *"notifier chat "*) echo "ps: it is broken" >&2; exit 2 ;; esac; fi\n${real} exec ps "$@"` });
-  const { telegram, ...at } = await asking(t);
-  const { message, approve } = await at.open();
-  writeFileSync(broken, "");
-  telegram.press(PAIRED, message, approve);
-  await until("the process has ended", () => readFileSync(chatFile(FIRST_THREAD, "output"), "utf8").includes("ps: it is broken"));
-  rmSync(broken);
-  await wait(2500); // The notifier looks at the chats every 2 seconds.
-  assert.deepEqual([at.runs(), editsOf(telegram)], [0, []]);
-  telegram.press(PAIRED, message, approve);
-  await says(telegram, "It said: done");
-  assert.equal(at.runs(), 1);
-  await at.stop();
-});
 
 test("a command that no chat may run comes with no buttons, and Claude says why it wasn't run", async (t) => {
   const { telegram, ...at } = await asking(t, { command: () => "hive notifier pair" });

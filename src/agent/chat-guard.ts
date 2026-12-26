@@ -23,7 +23,7 @@ export interface Tap {
 /** What no command of a chat may have in it: the variable and the keychain item that hold the bot's token, and the folder of the notifier's files. */
 const OF_THE_BOT = ["HIVE_TELEGRAM_TOKEN", "hive-telegram", ".hive/notifier"];
 
-/** The entry of this hook in a chat's settings, for a session that starts with `tap`, if any. Claude Code refuses the command when the hook crashes, can't start or takes too long. */
+/** The entry of this hook in a chat's settings, for a session that starts with `tap`, if any. When the hook crashes, can't start or takes too long, `onFailure` has Claude Code refuse the command, from v2.1.295. An older one runs it, with no tap. */
 export function chatGuard(tap: Tap | undefined): object {
   const args = [import.meta.filename, ...(tap === undefined ? [] : [`--${tap.approved ? "approved" : "denied"}=${tap.call}`])];
   const command = [process.execPath, ...args].map((arg) => `'${arg.replaceAll("'", `'\\''`)}'`).join(" ");

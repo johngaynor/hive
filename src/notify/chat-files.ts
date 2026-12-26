@@ -55,7 +55,7 @@ export interface Tapped {
 const CHAT = "chat.json";
 const WAITING = "waiting";
 const TURN = "turn";
-const ASKED = "asked";
+export const ASKED = "asked";
 const TAP = "tap";
 const ENDED = "ended";
 const LOCK = "lock";
@@ -160,19 +160,25 @@ export function saveTurn(id: string, turn: Turn): void {
   save(fileOf(id, TURN), `${JSON.stringify(turn)}\n`);
 }
 
-/** The JSON in the file, or null when it isn't there or can't be read, as after a power cut. */
-function jsonIn(file: string): Record<string, unknown> | null {
+/** In place of what a file holds: the file is there, but can't be read, as after a power cut. */
+export const UNREAD = "unread";
+
+/** The JSON object in the file, or null when the file isn't there. One with other JSON in it is an empty one. */
+function jsonIn(file: string): Record<string, unknown> | null | typeof UNREAD {
   try {
-    return JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown> | null;
+    const text = read(file);
+    return text === null ? null : Object(JSON.parse(text));
   } catch {
-    return null;
+    return UNREAD;
   }
 }
 
-/** The command that waits for a tap in the chat, or null when none does, or what was kept of it can't be read. */
-export function askedIn(id: string): Asked | null {
-  const { key, call, message, text, waited } = jsonIn(fileOf(id, ASKED)) ?? {};
-  if (typeof key !== "string" || typeof call !== "string" || typeof text !== "string" || !Array.isArray(waited)) return null;
+/** The command that waits for a tap in the chat, or null when none does. */
+export function askedIn(id: string): Asked | null | typeof UNREAD {
+  const kept = jsonIn(fileOf(id, ASKED));
+  if (kept === null || kept === UNREAD) return kept;
+  const { key, call, message, text, waited } = kept;
+  if (typeof key !== "string" || typeof call !== "string" || typeof text !== "string" || !Array.isArray(waited)) return UNREAD;
   return { key, call, message: typeof message === "number" ? message : null, text, waited: waited as number[] };
 }
 
@@ -187,9 +193,12 @@ export function dropAsked(id: string): void {
 }
 
 /** The tap on the buttons of `asked`, or null when there was none. One on those of another command is none. */
-export function tapOn(id: string, asked: Asked): Tapped | null {
-  const { key, approved } = jsonIn(fileOf(id, TAP)) ?? {};
-  return key === asked.key && typeof approved === "boolean" ? { key: asked.key, approved } : null;
+export function tapOn(id: string, asked: Asked): Tapped | null | typeof UNREAD {
+  const kept = jsonIn(fileOf(id, TAP));
+  if (kept === null || kept === UNREAD) return kept;
+  const { key, approved } = kept;
+  if (typeof key !== "string" || typeof approved !== "boolean") return UNREAD;
+  return key === asked.key ? { key, approved } : null;
 }
 
 export function saveTap(id: string, tap: Tapped): void {
@@ -221,19 +230,20 @@ export function endBy(id: string, update: number): void {
   save(fileOf(id, ENDED), `${update}\n`);
 }
 
-/** Whether there is something for the chat's hive to do: a turn that hasn't ended, or a message that waits. While a command waits for a tap, that is the tap, or a message that was typed in its place. */
+/** Whether there is something for the chat's hive to do: a turn that hasn't ended, or a message that waits. While a command waits for a tap, that is the tap, or a message that was typed in its place. When what was kept of the command or of the tap can't be read, it is to tell the thread so. */
 export function isDue(id: string): boolean {
   if (hasEnded(id)) return false;
   if (turnOf(id)?.ended === false) return true;
   const waiting = waitingIn(id);
   const asked = askedIn(id);
+  if (asked === UNREAD) return true;
   return asked === null ? waiting.length > 0 : tapOn(id, asked) !== null || isWrittenInstead(asked, waiting);
 }
 
 /** How the chat stands, to tell whether that has changed. */
 export function standOf(id: string): string {
   const asked = askedIn(id);
-  return JSON.stringify([turnOf(id), waitingIn(id), asked?.key, asked === null ? null : tapOn(id, asked)?.key]);
+  return JSON.stringify([turnOf(id), waitingIn(id), ...(asked === null || asked === UNREAD ? [asked] : [asked.key, tapOn(id, asked)])]);
 }
 
 /** Has this process answer the chat, until the function that it gives back is called, or gives null when another one does. Throws as lock does. */

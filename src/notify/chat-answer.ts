@@ -18,8 +18,8 @@ import type { Tap } from "../agent/chat-guard.ts";
 import { hearInterrupt } from "../card/stop.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { plain } from "../plain.ts";
-import { askedIn, dropAsked, dropMessage, dropTap, hasEnded, isClaudeAtWork, isDue, isWrittenInstead, lockChat, noteClaude, readChat, readMessage, saveAsked, saveChat, saveTurn, signalTo, tapOn, turnOf, waitingIn, waits } from "./chat-files.ts";
-import type { Asked, Chat, Tapped } from "./chat-files.ts";
+import { UNREAD, askedIn, dropAsked, dropMessage, dropTap, hasEnded, isClaudeAtWork, isDue, isWrittenInstead, lockChat, noteClaude, readChat, readMessage, saveAsked, saveChat, saveTurn, signalTo, tapOn, turnOf, waitingIn, waits } from "./chat-files.ts";
+import type { Asked, Chat } from "./chat-files.ts";
 import { OUTCOMES, chatButtons, checkPaired, reposIn, withOutcome } from "./chats.ts";
 import { NOTIFIERS } from "./index.ts";
 import { Refused, TokenRefused, cutTo, findToken } from "./notifier.ts";
@@ -54,6 +54,12 @@ const CUT_OFF = "This reply was cut off. The next message goes on from there.";
 
 /** What the thread is told once Claude Code has cleared the chat's session away. */
 const GONE = "Claude Code no longer has this chat. Start another with /new <message>.";
+
+/** What the thread is told when what was kept of the command that waits can't be read, and so not which message has its buttons. */
+const ASKED_LOST = "What hive kept of the last command that Claude asked for can't be read, so that command isn't run and its buttons do nothing. Ask Claude for it again.";
+
+/** What the thread is told when a tap can't be read. */
+const TAP_LOST = "Your tap can't be read, so nothing was run. Tap Approve or Deny again.";
 
 /** The chat that this hive answers. */
 interface Talk {
@@ -96,24 +102,42 @@ async function answerAll(talk: Talk): Promise<void> {
   }
   await endLeft(talk);
   while (!hasEnded(id)) {
-    const waiting = waitingIn(id); // Before the tap is read, since a message that comes after a tap doesn't take its place.
+    const waiting = waitingIn(id);
     const last = turnOf(id);
     if (last?.ended === true && last.update !== null && waiting.includes(last.update)) {
       dropMessage(id, last.update); // It was answered, and the hive that did it was killed right then.
       continue;
     }
     const asked = askedIn(id);
-    const tap = asked === null ? null : tapOn(id, asked);
-    if (asked !== null && tap !== null) await takeTap(talk, asked, tap);
-    else if (asked === null) {
+    if (asked === null) {
       if (waiting.length === 0) return;
       await takeTurn(talk, waiting.slice(0, 1));
-    } else if (isWrittenInstead(asked, waiting)) {
+      continue;
+    }
+    if (asked === UNREAD) {
+      await give(talk, [ASKED_LOST], "So the thread isn't told that a command can't be read.");
+      dropAsked(id);
+      continue;
+    }
+    const answer = answerTo(id, asked, waiting);
+    if (answer === null) return;
+    if (answer === UNREAD) {
+      await give(talk, [TAP_LOST], "So the thread isn't told that a tap can't be read.");
+      dropTap(id);
+    } else if (answer === "wrote") {
       await sayOutcome(talk, asked, OUTCOMES.wrote);
       dropAsked(id);
       await takeTurn(talk, waiting);
-    } else return;
+    } else await takeTap(talk, asked, answer);
   }
+}
+
+/** What the user answered to the command of `asked` so far, by the messages that wait and the tap that is kept, or null for nothing yet. A message that was typed in the tap's place counts over a tap, whichever came first, so that the command isn't run. */
+function answerTo(id: string, asked: Asked, waiting = waitingIn(id)): "wrote" | "approved" | "denied" | typeof UNREAD | null {
+  if (isWrittenInstead(asked, waiting)) return "wrote";
+  const tap = tapOn(id, asked);
+  if (tap === null || tap === UNREAD) return tap;
+  return tap.approved ? "approved" : "denied";
 }
 
 /** Ends the turn that an earlier hive didn't, when there is one, and tells the thread when its reply was cut off. A message that still waits was never known to be in the session, and got no reply, so its turn is left for it to be asked again. */
@@ -122,7 +146,7 @@ async function endLeft(talk: Talk): Promise<void> {
   const left = turnOf(id);
   if (left?.ended !== false) return;
   const asked = askedIn(id);
-  if (asked === null || asked.message === null) {
+  if (asked === null || asked === UNREAD || asked.message === null) {
     dropAsked(id); // Its buttons may never have come.
     if (left.update !== null && waits(id, left.update)) return;
     await give(talk, [CUT_OFF], "So the thread isn't told that its reply was cut off.");
@@ -151,14 +175,18 @@ async function takeTurn(talk: Talk, updates: number[]): Promise<void> {
 }
 
 /**
- * Has Claude go on after the user's `tap` on `asked`, and sends the reply. When
- * Claude can't be started, the thread is told why and the tap is forgotten, so
- * that the buttons go on working. Otherwise the message with the command says what
- * was tapped, and the command is forgotten before claude is started. So it runs
- * once at most, whenever this hive is killed: the next one takes the tap again
- * while the command is still kept, and after that says that the reply was cut off.
+ * Has Claude go on after the user's tap on `asked`, and sends the reply. When
+ * readyFor says that Claude can't be started, the thread is told why and the tap
+ * is forgotten, so that the buttons go on working. Otherwise the message with the
+ * command says what was tapped, and the command is forgotten before claude is
+ * started. So it runs once at most, whenever this hive is killed: the next one
+ * takes the tap again while the command is still kept, and after that says that
+ * the reply was cut off. When claude itself can't be started then, as when it
+ * isn't on the PATH, the thread is told that, the command isn't run, and its
+ * buttons are gone. When the user has answered otherwise by the time that the
+ * command would be forgotten, this does nothing more, and their last answer counts.
  */
-async function takeTap(talk: Talk, asked: Asked, { approved }: Tapped): Promise<void> {
+async function takeTap(talk: Talk, asked: Asked, answer: "approved" | "denied"): Promise<void> {
   const { id, chat } = talk;
   let ready: Ready;
   try {
@@ -168,12 +196,14 @@ async function takeTap(talk: Talk, asked: Asked, { approved }: Tapped): Promise<
     return dropTap(id);
   }
   checkPaired(chat);
-  await sayOutcome(talk, asked, approved ? OUTCOMES.approved : OUTCOMES.denied);
+  if (answerTo(id, asked) !== answer) return; // That took a while.
+  await sayOutcome(talk, asked, OUTCOMES[answer]);
+  if (![answer, UNREAD, null].includes(answerTo(id, asked))) return; // So did this, when the service couldn't be reached. With no tap to read any more, the one that the message tells of counts.
   const update = turnOf(id)?.update ?? null;
   await whileTyping(talk, async () => {
     saveTurn(id, { update, ended: false });
     dropAsked(id);
-    await sendReply(talk, await askClaude(talk, ready, null, { call: asked.call, approved }));
+    await sendReply(talk, await askClaude(talk, ready, null, { call: asked.call, approved: answer === "approved" }));
     saveTurn(id, { update, ended: true });
   });
 }
@@ -299,15 +329,18 @@ function partsOf(text: string, longest: number): string[] {
  * Sends the reply to the thread. The command that it asks for comes after what
  * Claude said, whole, with a visible sign in place of each character that a
  * phone wouldn't show or that would turn the text around, and with the buttons
- * under its last part. It is kept before that part is sent, so that a fast tap finds it, and
- * again with the id of the message. When the service refuses a part, no button comes.
+ * under its last part. That goes for each carriage return too, which plain() takes
+ * for a part of a line break, since a shell doesn't: a `\` before it no longer has
+ * the next line go on from this one. The command is kept before that part is sent,
+ * so that a fast tap finds it, and again with the id of the message. When the
+ * service refuses a part, no button comes.
  */
 async function sendReply(talk: Talk, { said, asks }: Reply): Promise<void> {
   const { id, thread, service } = talk;
   const parts = partsOf(said, service.longest);
   if (asks === null) return void (await give(talk, parts, "The rest of the reply isn't sent."));
   const lost = "The command that Claude asks for isn't sent in full, so it can't be approved.";
-  const command = partsOf(plain(asks.command).replace(UNSEEN, "�"), service.longest - ROOM);
+  const command = partsOf(plain(asks.command.replaceAll("\r", "␍")).replace(UNSEEN, "�"), service.longest - ROOM);
   const text = command.pop()!; // There is one, since runChat gives no blank command.
   if ((await give(talk, [...parts, ...command], lost)) === null) return;
   const asked: Asked = { key: randomBytes(4).toString("hex"), call: asks.call, message: null, text, waited: waitingIn(id) };
