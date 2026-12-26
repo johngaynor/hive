@@ -42,6 +42,8 @@ export interface Queue {
   add: (agent: string, checkout?: string, areas?: string[], shard?: string, first?: boolean, pinned?: string, without?: string[], split?: string) => number;
   /** Whether a run with that `split` that isn't pinned was added before, also one that has ended. */
   hasSplit: (split: string) => boolean;
+  /** When the last run that is pinned to each machine was added, also one that has ended, in milliseconds since 1970, by the machine's name as `add` was given it. */
+  pinnedLast: () => Map<string, number>;
   /** Gives `worker` a run that is pinned while one waits, the oldest of those that are first or else of them all. Otherwise it gives one that is first while one waits, or else any, and of those the oldest run of the queue whose turn it is. It gives the run's id, or null when none waits but for those in `except`. It is running from then on. `process`, `take` and `tools` are as in Left. */
   next: (worker: string, except?: number[], process?: string, take?: string, tools?: string) => number | null;
   /** The runs that wait, by their ids, in the order in which `next` would give them out if none came or went. */
@@ -155,6 +157,7 @@ export function openQueue(file: string): Queue {
   return {
     add: (agent, checkout = "", areas = [], shard = "", first = false, pinned = "", without = [], split = "") => Number(insert.run(agent, checkout, areas.join(" "), shard, first ? "yes" : "", pinned, without.join(" "), split, Date.now()).lastInsertRowid),
     hasSplit: (split) => ofSplit.get(split) !== undefined,
+    pinnedLast: () => new Map((table.prepare(`SELECT pinned, max(created_at) AS last FROM runs WHERE ${IS_PINNED} GROUP BY pinned`).all() as { pinned: string; last: number }[]).map(({ pinned, last }) => [pinned, last])),
     next: (worker, except = [], process = "", take = "", tools = "") => {
       const found = find.get(JSON.stringify(except)) as { id: number } | undefined;
       if (found === undefined) return null;

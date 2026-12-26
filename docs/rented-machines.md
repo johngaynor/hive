@@ -1,6 +1,6 @@
 # Rented machines
 
-A Linux machine that you rent can take test runs from [the dispatcher](tests.md#taking-turns-with-the-tests), as [any other machine](tests.md#running-the-tests-on-other-machines) can. In a higher tier than your own machines, it gets only the runs that they have no room for.
+A Linux machine that you rent can take test runs from [the dispatcher](tests.md#taking-turns-with-the-tests), as [any other machine](tests.md#running-the-tests-on-other-machines) can. In a higher tier than your own machines, it gets only the runs that they have no room for, and those that would otherwise go to one that is [kept for pinned runs](tests.md#a-test-area-that-runs-on-one-machine).
 
 **It costs money for as long as it runs,** also when no tests run. So [give it back](#give-it-back) when you are done. A machine [from an image](#make-an-image) that you forget [ends itself](#when-a-machine-ends-itself) after 12 hours, or after 30 minutes without the dispatcher. One that you set up by hand runs until you give it back. [What rented machines cost](tests.md#what-rented-machines-cost) says how to give it its price in hive.
 
@@ -216,7 +216,7 @@ Do this before the worker starts, also on the dispatcher's computer:
 hive machine tier <user>@<name> 4
 ```
 
-Any [tier](tests.md#running-the-tests-on-other-machines) above those of your own machines does. The machine then takes only the runs that are left over.
+Any [tier](tests.md#running-the-tests-on-other-machines) above those of your own machines does. The machine then takes only the runs that are left over. Only one of your own that is [kept for pinned runs](tests.md#a-test-area-that-runs-on-one-machine) comes after it, whatever its tier: a run that isn't pinned goes there only when no other machine could take it.
 
 ## Start the worker
 
@@ -358,18 +358,18 @@ The sign-in, or the profile's user, needs these permissions, as a policy. The la
 | `low` | each waiting run | 10 minutes | 5 | 1 minute |
 | `off` | nothing | | 0 | none: it is given back at once |
 
-You can set four of these figures for each of `low`, `moderate` and `aggressive`: [how long a run waits](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it), [from how many waiting runs on none has to](#set-from-how-many-waiting-runs-on-none-has-to-wait), [the most machines](#set-how-many-machines-a-level-rents-at-most), and [how long a machine has no run](#set-how-long-a-machine-has-no-run-before-it-is-given-back), which is the idle time of the level. For `max`, you can set the most machines.
+You can set five of these figures for each of `low`, `moderate` and `aggressive`: [how long a run waits](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it), [from how many waiting runs on none has to](#set-from-how-many-waiting-runs-on-none-has-to-wait), [how many spares there are](#set-how-many-spare-machines-a-level-keeps), [the most machines](#set-how-many-machines-a-level-rents-at-most), and [how long a machine has no run](#set-how-long-a-machine-has-no-run-before-it-is-given-back), which is the idle time of the level. For `max`, you can set the most machines.
 
 At every level, a machine stays while a run waits that it could take, as the rules further down say.
 
 **To judge a level,** see what its idle machines cost, which [`hive rent usage`](#see-how-much-of-their-time-had-a-run) says for each level that machines were rented at in the last 30 days.
 
-**The spare of `aggressive` is one rented machine with no run, beyond those for the waiting runs,** so that the next run starts at once:
+**A spare is a rented machine with no run, beyond those for the waiting runs,** so that the next run starts at once. By default, `aggressive` has 1 and `low` and `moderate` have none, and you can [set another number](#set-how-many-spare-machines-a-level-keeps) for each of the three:
 
-- **It is there while a run waits or a rented machine has one,** and isn't given back for being idle meanwhile. When it takes a run, the dispatcher rents another one.
-- **It is given back once the idle time of `aggressive` has passed since the last of those runs ended,** if no other run has come by then. That is 1 minute until you set another.
-- **The cap counts it.** With as many machines as the level rents at most, which is 32 by default, there is no spare when all of them have a run.
-- **It doesn't count as a free machine when a run is split into [shards](tests.md#taking-turns-with-the-tests).**
+- **The spares are there while a run waits or a rented machine has one,** and aren't given back for being idle meanwhile. When one takes a run, the dispatcher rents another.
+- **They are given back once no run has waited and no rented machine has had one for the level's idle time.** That is 1 minute until you set another. A run that one of your own machines still has doesn't keep them.
+- **The cap counts them.** With as many machines as the level rents at most, which is 32 at `aggressive` by default, there is no spare when all of them have a run.
+- **They don't count as free machines when a run is split into [shards](tests.md#taking-turns-with-the-tests).**
 
 **`max` rents many machines at once and holds them for a while,** whether runs wait or not. By default, that is 32 machines, and you can [set another number](#set-how-many-machines-a-level-rents-at-most):
 
@@ -408,17 +408,17 @@ The dispatcher looks every 15 seconds which runs wait and which machines AWS lis
 
 **A run counts as waiting** when no machine has it and its `hive test` is still there, but for these:
 
-- **A run that one of your own machines is free to take** doesn't count. A machine is your own when it has no price.
+- **A run that one of your own machines is free to take** doesn't count. A machine is your own when it has no price. A run that waits for another machine, since the free one is [kept for pinned runs](tests.md#a-test-area-that-runs-on-one-machine), does count.
 - **A run that is [pinned to one machine](tests.md#a-test-area-that-runs-on-one-machine)** doesn't count, since no other machine could take it.
 - **A run in [shards](tests.md#taking-turns-with-the-tests) counts as one,** and only while no machine has any of its shards.
-- **A run for which a rented machine is free or on its way** has no other one rented. A machine is on its way from its launch until its worker has connected. A machine isn't free for a run that couldn't be started there, or that [went back from there](tests.md#running-the-tests-on-other-machines) and is to go to another machine.
+- **A run for which a rented machine is free or on its way** has no other one rented. A machine is on its way from its launch until its worker has connected. A machine isn't free for a run that couldn't be started there, or that [went back from there](tests.md#running-the-tests-on-other-machines) and is to go to another machine. Nor is one that is [kept for pinned runs](tests.md#a-test-area-that-runs-on-one-machine) free for a run that waits for another machine.
 
 **At `low`, a machine is rented for a run only once the run has waited 10 minutes, and at `moderate` 5 minutes,** since one of the busy machines is often free before that. These are the defaults, and you can [set another time](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it), also at `aggressive`. As the dispatcher looks every 15 seconds, the machine is rented up to 15 seconds after that:
 
 - **The time is each run's own.** It counts from when the run last started to wait, by the rules above. A run in shards has one time, from when it started to wait as a whole. A run that a machine took and that then went back in its queue starts anew.
-- **Until then, the run still goes to any machine that asks for one,** your own or rented. When one takes it, nothing is rented for it.
+- **Until then, the run still goes to any machine that asks for one,** your own or rented, but for one that is [kept for pinned runs](tests.md#a-test-area-that-runs-on-one-machine) while another could take the run. When one takes it, nothing is rented for it.
 - **At `moderate`, 5 or more runs that wait at once don't have to wait that long,** however long each has waited, since more work is then coming. Runs for which a rented machine is free or on its way count towards the 5 too. With 4 or fewer, each goes by its own time again. `low` and `aggressive` have no such rule by default, and you can [set the number](#set-from-how-many-waiting-runs-on-none-has-to-wait) at all three.
-- **A run that no busy machine could take doesn't wait,** since it would gain nothing by it, so a machine is rented for it at the next look. A busy machine could take it when it is your own or rented, has a run, is switched on, isn't held and can run tests, and the run isn't one that couldn't be started there, or that [went back from there](tests.md#running-the-tests-on-other-machines) and is to go to another machine. A machine that has just ended a run still counts as busy until it asks for the next one, for a minute at most, since it looks at its tools first.
+- **A run that no busy machine could take doesn't wait,** since it would gain nothing by it, so a machine is rented for it at the next look. A busy machine could take it when it is your own or rented, has a run, is switched on, isn't held and can run tests, and the run isn't one that couldn't be started there, or that [went back from there](tests.md#running-the-tests-on-other-machines) and is to go to another machine. One that is [kept for pinned runs](tests.md#a-test-area-that-runs-on-one-machine) could take a run that isn't pinned only when no machine that isn't kept could. A machine that has just ended a run still counts as busy until it asks for the next one, for a minute at most, since it looks at its tools first.
 - **The time only holds back renting.** In all else, a run that hasn't waited that long counts as waiting. So no machine that could take it is given back meanwhile, as said below.
 - **When the level changes or you set another time,** each run is judged by the new time and by how long it has waited already. So after a change from `low` to `aggressive` with its default, machines are rented for all the waiting runs at the next look, up to the cap.
 - **A dispatcher that has just started** counts from when it first saw the run wait.
@@ -427,8 +427,8 @@ The cap counts every machine with the tag `hive-rent=yes` that is pending or run
 
 **These rules hold for machines that you rented by hand too,** but only for those with the tag `hive-rent=yes`:
 
-- **A machine is given back once it has been connected with no run for the level's time.** At `low`, `moderate` and `aggressive`, that is [the idle time](#set-how-long-a-machine-has-no-run-before-it-is-given-back) of the level, which is 1 minute until you set another. At `max`, that is never. At `off`, that is as soon as it has no run. One that is still starting is waited for, and one that has connected or ended a run has a minute to ask for the next. The spare of `aggressive` stays for longer, as said above.
-- **No machine is given back while a run waits that it could take,** at any level. A machine could take a run when it is connected, switched on, not held and can run tests, and the run isn't one that couldn't be started there, or that [went back from there](tests.md#running-the-tests-on-other-machines) and is to go to another machine. The time with no run then starts anew. So at `low`, the machine is given back no sooner than the idle time of `low` after the last such run was taken, also when another machine took it.
+- **A machine is given back once it has been connected with no run for the level's time.** At `low`, `moderate` and `aggressive`, that is [the idle time](#set-how-long-a-machine-has-no-run-before-it-is-given-back) of the level, which is 1 minute until you set another. At `max`, that is never. At `off`, that is as soon as it has no run. One that is still starting is waited for, and one that has connected or ended a run has a minute to ask for the next. A spare stays for longer, as said above.
+- **No machine is given back while a run waits that it could take,** at any level. A machine could take a run when it is connected, switched on, not held and can run tests, and the run isn't one that couldn't be started there, or that [went back from there](tests.md#running-the-tests-on-other-machines) and is to go to another machine. The time with no run then starts anew. So at `low`, the machine is given back no sooner than the idle time of `low` after the last such run was taken, also when another machine took it. A machine that is [kept for pinned runs](tests.md#a-test-area-that-runs-on-one-machine) could take a run that isn't pinned only when no machine that isn't kept could. So it can be given back while a run waits for another machine.
 - **A machine that says it can't run tests has a minute to put that right while a run waits,** also at `off`, since its worker looks again every few seconds. After that, or with no run waiting, it is given back by the level's time. One that is switched off or held doesn't get that minute.
 - **A machine with no worker connected for 10 minutes is terminated,** counted from its launch, from when the dispatcher started, from when its computer last woke up or from when the machine's worker was last there, whichever is latest. The dispatcher then says `No worker on rent-48213 was connected for 10 minutes, so its machine was terminated.`
 
@@ -461,18 +461,18 @@ hive rent set low wait 3m
 
 It says what the level does now, in the words of `hive rent level`, also while another level holds: `At low, the dispatcher rents a machine for each run that has waited 3 minutes, 5 at most, and gives each back after 1 minute with no run. A run that no busy machine could take doesn't wait.`
 
-- **`low`, `moderate` and `aggressive` each have a time of their own.** `max` has none, and is refused with `hive rent set max takes the figure most, as in hive rent set max most 10.` Any other level is refused with `hive rent set takes the levels low, moderate, aggressive and max, as in hive rent set low wait 3m.`, and any figure but `wait`, [`idle`](#set-how-long-a-machine-has-no-run-before-it-is-given-back), [`burst`](#set-from-how-many-waiting-runs-on-none-has-to-wait) and [`most`](#set-how-many-machines-a-level-rents-at-most) with `hive rent set low takes the figures wait, idle, burst and most, as in hive rent set low wait 3m.`
+- **`low`, `moderate` and `aggressive` each have a time of their own.** `max` has none, and is refused with `hive rent set max takes the figure most, as in hive rent set max most 10.` Any other level is refused with `hive rent set takes the levels low, moderate, aggressive and max, as in hive rent set low wait 3m.`, and any figure but `wait`, [`idle`](#set-how-long-a-machine-has-no-run-before-it-is-given-back), [`burst`](#set-from-how-many-waiting-runs-on-none-has-to-wait), [`most`](#set-how-many-machines-a-level-rents-at-most) and [`spares`](#set-how-many-spare-machines-a-level-keeps) with `hive rent set low takes the figures wait, idle, burst, most and spares, as in hive rent set low wait 3m.`
 - **The time is a whole number of minutes from 0 to 60 with `m`.** Any other is refused with `hive rent set low wait takes a whole number of minutes from 0 to 60 with m, as in 3m.`, and the time stays as it was.
 - **With `0m`, no run has to wait,** so a machine is rented for each at the next look, as at `aggressive` by default.
-- **The other rules of the level stay.** Whatever the time, a run that no busy machine could take doesn't wait, and neither do as many runs that wait at once as [are set for the level](#set-from-how-many-waiting-runs-on-none-has-to-wait), which is 5 at `moderate` by default. The spare of `aggressive` doesn't go by the time either: it is rented at the next look once a run waits or a rented machine has one, and takes a run that waits.
+- **The other rules of the level stay.** Whatever the time, a run that no busy machine could take doesn't wait, and neither do as many runs that wait at once as [are set for the level](#set-from-how-many-waiting-runs-on-none-has-to-wait), which is 5 at `moderate` by default. A spare doesn't go by the time either: it is rented at the next look once a run waits or a rented machine has one, and takes a run that waits.
 - **It counts from the dispatcher's next look,** also for a run that waits already, by how long it has waited in all. That is up to 15 seconds later, or once the look that goes on is over, which takes longer while it launches machines. With no dispatcher running, it counts once one runs, and `hive rent set` says so.
-- **It is kept in `~/.hive/dispatcher/rent-figures.json`,** which has only what you set, by level and with the times in minutes, such as `{"low":{"wait":3}}`. So it holds when the dispatcher starts again. To go back to a default, [reset the time](#see-the-figures-that-you-set-and-put-them-back), or remove the file for the defaults of all levels, but for an idle time that [`rent-idle`](#set-how-long-a-machine-has-no-run-before-it-is-given-back) still has.
+- **It is kept in `~/.hive/dispatcher/rent-figures.json`,** which has only what you set, by level and with the times in minutes, such as `{"low":{"wait":3,"spares":2}}`. So it holds when the dispatcher starts again. To go back to a default, [reset the time](#see-the-figures-that-you-set-and-put-them-back), or remove the file for the defaults of all levels, for every figure, but for an idle time that [`rent-idle`](#set-how-long-a-machine-has-no-run-before-it-is-given-back) still has.
 
-**When that file can't be read or has anything in it that isn't allowed,** such as 61 minutes, 33 machines or a time at `max`:
+**When that file can't be read or has anything in it that isn't allowed,** such as 61 minutes, 33 machines, a time at `max` or [spares](#set-how-many-spare-machines-a-level-keeps) that aren't below the level's most:
 
 - **`hive rent set` and [`hive rent idle`](#set-how-long-a-machine-has-no-run-before-it-is-given-back), also alone, [`hive rent reset`](#see-the-figures-that-you-set-and-put-them-back) and [`hive rent spike`](#rent-a-spike) are refused.** They name the file, say why, end with 1 and change nothing.
 - **A dispatcher that runs** says why once, and keeps the figures that it had, also the idle times.
-- **A dispatcher that has just started** says why once, and rents nothing until the file is right, at any level or for a spike. It still gives machines back, at `low`, `moderate` and `aggressive` after 1 minute with no run, whatever idle time you set.
+- **A dispatcher that has just started** says why once, and rents nothing until the file is right, at any level or for a spike. It still gives machines back, at `low`, `moderate` and `aggressive` after 1 minute with no run, whatever idle time you set, and keeps no more of them as spares than the level has by default.
 - **`hive rent level`** says `What it does can't be told.` after the level, and why, but not at `off`, which has no figure that can be set. You can still set another level.
 
 Put the file right or remove it, and the dispatcher goes by it from its next look.
@@ -495,6 +495,24 @@ It says what the level does now, also while another level holds: `At low, the di
 - **It counts from the dispatcher's next look,** also for runs that wait already.
 - **It is kept in `~/.hive/dispatcher/rent-figures.json` too,** such as `{"low":{"burst":4},"moderate":{"burst":"never"}}`. What is said above of that file holds for it as well.
 
+## Set how many spare machines a level keeps
+
+`hive rent set low spares 2` has the dispatcher keep 2 [spares](#let-hive-rent-by-itself) at `low` while a run waits or a rented machine has one, in place of the default of none. So the next 2 runs start at once:
+
+```sh
+hive rent set low spares 2
+```
+
+It says what the level does now, in the words of `hive rent level`, also while another level holds: `At low, the dispatcher rents a machine for each run that has waited 10 minutes and 2 spares, 5 at most, and gives each back after 1 minute with no run. The spares stay while a run waits or a rented machine has one. A run that no busy machine could take doesn't wait.`
+
+- **`low`, `moderate` and `aggressive` each have a number of their own,** which is 1 at `aggressive` and 0 at the other two until you set another. Any other level is refused, in the words that [the time that a run waits](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it) has for it.
+- **It is a whole number from 0 to 8, and below [the most machines that the level rents](#set-how-many-machines-a-level-rents-at-most),** so that one is left for a run. By default, that is 0 to 4 at `low`, 0 to 7 at `moderate` and 0 to 8 at `aggressive`. Any other is refused with what is allowed, as in `hive rent set low spares takes a whole number from 0 to 4 while its most is 5, as in 2.`, and the number stays as it was.
+- **`hive rent reset` doesn't put back a most that isn't above the spares that you set.** With 8 spares and a most of 10 set at `low`, `hive rent reset low most` is refused, since the default most is 5: set fewer spares first, or put both back with `hive rent reset low`.
+- **Each spare costs as much as any other rented machine** for as long as it is there, though it has no run.
+- **A run that waits takes a spare that is free, however long it has waited,** but for a spare that is [kept for pinned runs](tests.md#a-test-area-that-runs-on-one-machine) while another machine could take the run. So with spares at `low` or `moderate`, a run often doesn't wait the level's time, and the dispatcher rents another spare in place of the one that it took.
+- **It counts from the dispatcher's next look,** as the time that a run waits does. With a lower number, the machines that are no longer spares go by the rules of any other: each is given back once it has had no run for the idle time.
+- **It is kept in `~/.hive/dispatcher/rent-figures.json`** too, such as `{"low":{"spares":2}}`, until you [reset it](#see-the-figures-that-you-set-and-put-them-back). What hive does when that file can't be used is [above](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it).
+
 ## Set how many machines a level rents at most
 
 `hive rent set low most 10` has the dispatcher rent up to 10 machines at `low`, in place of the default of 5. With a higher number, more of the runs that wait at the same time start soon, and an hour can cost more:
@@ -508,7 +526,7 @@ It says what the level does now, in the words of `hive rent level`, also while a
 - **`low`, `moderate`, `aggressive` and `max` each have a number of their own.** By default, it is 5 at `low`, 8 at `moderate`, and 32 at `aggressive` and at `max`. At `max`, it is how many machines are rented at once and held. `off` rents none, and takes no number.
 - **The most of `max` is also that of [a spike](#rent-a-spike),** whatever the level that holds.
 - **The number is a whole one from 1 to 32,** which is what hive rents at most in all. Any other is refused with `hive rent set low most takes a whole number from 1 to 32, as in 10.`, and the number stays as it was.
-- **It has to be more than the level's spares,** or there would be no room for them beside a machine that has a run. So at `aggressive`, it is from 2 to 32, and any other is refused with `hive rent set aggressive most takes a whole number from 2 to 32 while the level has 1 spare, as in 10.`
+- **It has to be more than [the level's spares](#set-how-many-spare-machines-a-level-keeps),** or there would be no room for them beside a machine that has a run. So at `aggressive`, with its 1 spare by default, it is from 2 to 32, and any other is refused with `hive rent set aggressive most takes a whole number from 2 to 32 while the level has 1 spare, as in 10.`
 - **It counts from the dispatcher's next look,** with no restart. That is up to 15 seconds later, or once the look that goes on is over. The launches that a look has begun go on up to the number that held then, also at `max` and for a spike. To stop those two, set the level to `off`. With no dispatcher running, the number counts once one runs, and `hive rent set` says so.
 - **With fewer than are rented already, no run ends and no machine is given back for it.** None is rented until fewer are, also at `max`, where none then takes the place of a machine that goes. The level still gives machines back by [its own rules](#let-hive-rent-by-itself).
 - **What hive and Herdr say of a level or a spike has the number that is set,** also while more machines than that are rented. So with 32 rented and 10 set for `max`, `Max holds 10 machines, at about $1.31 an hour` is less than what is there and what it costs, since `max` gives none of the 32 back for being idle. `hive rent` lists those that are rented.
@@ -519,22 +537,25 @@ It says what the level does now, in the words of `hive rent level`, also while a
 `hive rent set` alone lists every figure that it can set, level by level, with hive's default beside each one that you set:
 
 ```
-low          wait    3m      you set it, and the default is 10m
-low          idle    5m      you set it, and the default is 1m
-low          burst   never
-low          most    5
-moderate     wait    5m
-moderate     idle    1m
-moderate     burst   5
-moderate     most    8
-aggressive   wait    0m
-aggressive   idle    1m
-aggressive   burst   never
-aggressive   most    32
-max          most    10      you set it, and the default is 32
+low          wait     3m      you set it, and the default is 10m
+low          idle     5m      you set it, and the default is 1m
+low          burst    never
+low          most     5
+low          spares   0
+moderate     wait     5m
+moderate     idle     1m
+moderate     burst    5
+moderate     most     8
+moderate     spares   0
+aggressive   wait     0m
+aggressive   idle     1m
+aggressive   burst    never
+aggressive   most     32
+aggressive   spares   1
+max          most     10      you set it, and the default is 32
 ```
 
-- **`wait` is [how long a run waits](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it),** `idle` [how long a machine has no run](#set-how-long-a-machine-has-no-run-before-it-is-given-back), `burst` [from how many waiting runs on none has to](#set-from-how-many-waiting-runs-on-none-has-to-wait), and `most` [how many machines are rented at most](#set-how-many-machines-a-level-rents-at-most).
+- **`wait` is [how long a run waits](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it),** `idle` [how long a machine has no run](#set-how-long-a-machine-has-no-run-before-it-is-given-back), `burst` [from how many waiting runs on none has to](#set-from-how-many-waiting-runs-on-none-has-to-wait), `most` [how many machines are rented at most](#set-how-many-machines-a-level-rents-at-most), and `spares` [how many spare machines the level keeps](#set-how-many-spare-machines-a-level-keeps).
 - **`off` isn't listed,** since it has no figure that can be set, and `max` has only its most.
 - **A figure that you set to its default is marked too,** since it stays as it is when a later hive has another default.
 - **An idle time from [`rent-idle`](#set-how-long-a-machine-has-no-run-before-it-is-given-back) is marked too,** at each level that goes by it.
@@ -551,7 +572,8 @@ Each takes what it puts back out of `~/.hive/dispatcher/rent-figures.json`, so t
 
 - **Every other figure stays as it was.** With none left that you set, the file stays, as `{}`.
 - **When you set none of what it is to put back,** it changes nothing, and still says what the level does.
-- **Any level but `low`, `moderate`, `aggressive` and `max` is refused** with `hive rent reset takes the levels low, moderate, aggressive and max, as in hive rent reset low wait.`, and any figure but `wait`, `idle`, `burst` and `most` with `hive rent reset low takes the figures wait, idle, burst and most, as in hive rent reset low wait.` At `max`, `wait`, `idle` and `burst` are refused too, since that has only `most`. Nothing is changed then.
+- **Any level but `low`, `moderate`, `aggressive` and `max` is refused** with `hive rent reset takes the levels low, moderate, aggressive and max, as in hive rent reset low wait.`, and any figure but `wait`, `idle`, `burst`, `most` and `spares` with `hive rent reset low takes the figures wait, idle, burst, most and spares, as in hive rent reset low wait.` At `max`, `wait`, `idle`, `burst` and `spares` are refused too, since that has only `most`. Nothing is changed then.
+- **It is refused too where the spares that would be left aren't below the most,** as [the spares](#set-how-many-spare-machines-a-level-keeps) say.
 
 ## Set how long a machine has no run before it is given back
 
@@ -562,13 +584,13 @@ hive rent set low idle 5m
 hive rent idle 5m
 ```
 
-The first says what the level does now, as [`hive rent set low wait 3m`](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it) does. The second says `A rented machine is given back after 5 minutes with no run, at the levels low, moderate and aggressive.`
+The first says what the level does now, as [`hive rent set low wait 3m`](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it) does. The second says `A rented machine is given back after 5 minutes with no run, at the levels low, moderate and aggressive. A spare stays while a run waits or a rented machine has one, and for that long after.`
 
-`hive rent idle` alone says the time that holds. When it isn't the same at all three levels, it says that of each, as in `A rented machine is given back after 5 minutes with no run at low, after 1 minute at moderate and after 1 minute at aggressive.`
+`hive rent idle` alone says the time that holds. When it isn't the same at all three levels, it says that of each, as in `A rented machine is given back after 5 minutes with no run at low, after 1 minute at moderate and after 1 minute at aggressive. A spare stays while a run waits or a rented machine has one, and for its level's time after.`
 
 Herdr's settings set it too, at all three levels at once: the view **Settings** of V3 has it under **Rented machines**, as a choice of 1, 3, 5 or 10 minutes, as [Your cards in Herdr](your-cards-in-herdr.md#the-issues-the-settings-and-the-chat) tells.
 
-- **A machine goes by the time of the level that holds.** So after a change from `low` to `moderate`, it goes by that of `moderate`. The spare of `aggressive` is given back that long after the last run ended. `max` still gives none back for being idle, and `off` gives each back as soon as it has no run, so neither has a time that can be set.
+- **A machine goes by the time of the level that holds.** So after a change from `low` to `moderate`, it goes by that of `moderate`. The [spares](#let-hive-rent-by-itself) of a level stay while a run waits or a rented machine has one, and for that long after. `max` still gives none back for being idle, and `off` gives each back as soon as it has no run, so neither has a time that can be set.
 - **The time is a whole number of minutes from 1 to 60 with `m`.** Any other is refused with `hive rent set low idle takes a whole number of minutes from 1 to 60 with m, as in 5m.`, or with the same words after `hive rent idle`, and every time stays as it was.
 - **It counts from the dispatcher's next look,** also for machines that have no run by then. That is up to 15 seconds later, or once the look that goes on is over, which takes longer while it launches machines. With no dispatcher running, it counts once one runs, and both commands say so.
 - **It is kept in `~/.hive/dispatcher/rent-figures.json`,** beside [how long a run waits](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it), in minutes, such as `{"low":{"idle":5}}`. So it holds when the dispatcher starts again. That section also says what happens when the file can't be used.
@@ -590,7 +612,7 @@ Herdr's settings set it too, at all three levels at once: the view **Settings** 
 hive rent spike
 ```
 
-By default, it says `Asked the dispatcher to rent up to 32 machines. The level stays low, which gives each back after 1 minute with no run.`, with the most of `max`, the level that holds and [its idle time](#set-how-long-a-machine-has-no-run-before-it-is-given-back).
+By default, it says `Asked the dispatcher to rent up to 32 machines. The level stays low, which gives each back after 1 minute with no run.`, with the most of `max`, the level that holds and [its idle time](#set-how-long-a-machine-has-no-run-before-it-is-given-back). At a level with [spares](#set-how-many-spare-machines-a-level-keeps), it goes on with how many stay for longer, as in `, but for 1 spare while a run waits or a rented machine has one`.
 
 In [Herdr](your-cards-in-herdr.md#your-cards-in-herdr), the button **Spike** of hive-v3's Test balance, under the dropdown with the level, does the same with a click.
 
@@ -603,7 +625,7 @@ In [Herdr](your-cards-in-herdr.md#your-cards-in-herdr), the button **Spike** of 
 - **Why AWS refused a machine of a spike** is in what the dispatcher prints, once for each reason, and in [`scaler.jsonl`](#see-what-the-dispatcher-rented-and-gave-back-and-why), for each machine. `hive rent level` doesn't say it, since it has only what keeps the level from renting.
 - **When you set the level to `off` while the machines are being launched,** no more are.
 
-**The level gives the machines back by [its own rules](#let-hive-rent-by-itself),** as any other rented machine. At `low`, `moderate` and `aggressive`, each goes once it has been connected with no run for the level's idle time, which is 1 minute until you set another, and none goes while a run waits that it could take. None is given back for being over the level's most, and the level itself rents no more until fewer than that are rented. After a change of the level, each goes by the new one.
+**The level gives the machines back by [its own rules](#let-hive-rent-by-itself),** as any other rented machine. At `low`, `moderate` and `aggressive`, each goes once it has been connected with no run for the level's idle time, which is 1 minute until you set another, and none goes while a run waits that it could take. As many as the level has [spares](#set-how-many-spare-machines-a-level-keeps) stay while a run waits or a rented machine has one, and for that long after. None is given back for being over the level's most, and the level itself rents no more until fewer than that are rented. After a change of the level, each goes by the new one.
 
 **It is refused, ends with 1 and asks for nothing** in these cases:
 
@@ -630,14 +652,15 @@ The file `~/.hive/dispatcher/scaler.jsonl` has which machines the dispatcher [re
 ```
 {"time":"2026-12-22T14:21:02.000Z","did":"rented","machines":["rent-48213","rent-90412"],"why":"2 runs waited, with 6 of 8 rented"}
 {"time":"2026-12-22T15:02:17.000Z","did":"rented","machines":["rent-31877"],"why":"a spare, with 9 of 32 rented"}
+{"time":"2026-12-22T15:31:47.000Z","did":"rented","machines":["rent-64093","rent-22751","rent-81346"],"why":"3 spares, with 2 of 32 rented"}
 {"time":"2026-12-22T16:40:32.000Z","did":"rented","machines":["rent-77120","rent-15038"],"why":"the level max holds 32"}
 ```
 
 - **`time`** is when the last machine of the line was launched, in UTC.
 - **`machines`** has every machine that the look rented for that reason.
-- **`why`** says what the level rented them for: runs that waited, the spare of `aggressive`, or `max`, which holds its machines whether runs wait or not. For the first two, it also says how many machines were rented before that look, and the most that the level rents. For `max`, it says how many that holds. Both are [the number that was set by then](#set-how-many-machines-a-level-rents-at-most), or the default, as in the lines above. The runs are those that the look was to rent a machine for, by [the rules of the level](#let-hive-rent-by-itself): no machine was free or on its way for them, and a run that still had to wait for the level's time isn't one of them. There can be more of them than machines in the line, as when the cap lets no more be rented or AWS refuses one.
+- **`why`** says what the level rented them for: runs that waited, spares, or `max`, which holds its machines whether runs wait or not. For the first two, it also says how many machines were rented before that look, and the most that the level rents. For `max`, it says how many that holds. Both are [the number that was set by then](#set-how-many-machines-a-level-rents-at-most), or the default, as in the lines above. The runs are those that the look was to rent a machine for, by [the rules of the level](#let-hive-rent-by-itself): no machine was free or on its way for them, and a run that still had to wait for the level's time isn't one of them. There can be more of them than machines in the line, as when the cap lets no more be rented or AWS refuses one. The spares are only those that the look rented, so `a spare` can also stand for the one that was missing of 3.
 
-A look at `aggressive` that rents for runs and for the spare adds a line for each. The first machines that it launched count for the runs.
+A look that rents for runs and for spares adds a line for each of the two. The first machines that it launched count for the runs.
 
 [A spike](#rent-a-spike) has one line for all of its machines. Its `why` says how many were rented before, of the most of `max` that it rents up to, which is 32 by default:
 
