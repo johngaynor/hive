@@ -9,7 +9,7 @@
 import { CHECKED } from "./checked.js";
 import { samples as askSamples } from "./ask-dialog.js";
 import { samples as autoscalerTileSamples } from "./autoscaler-tile.js";
-import { samples as balanceSamples, moreSamples as balanceMoreSamples, spikeSamples as balanceSpikeSamples } from "./balance.js";
+import { samples as balanceSamples, moreSamples as balanceMoreSamples, shardsSamples as balanceShardsSamples, spikeSamples as balanceSpikeSamples } from "./balance.js";
 import { samples as barSamples } from "./bar.js";
 import { samples as cardTimelineTileSamples } from "./card-timeline-tile.js";
 import { samples as chatSamples } from "./chat.js";
@@ -73,6 +73,7 @@ export const GROUPS = {
   balance: balanceSamples,
   "balance-more": balanceMoreSamples,
   "balance-spike": balanceSpikeSamples,
+  "balance-shards": balanceShardsSamples,
   "mac-tile": macTileSamples,
   pipeline: pipelineTileSamples,
   "card-timeline": cardTimelineTileSamples,

@@ -4,8 +4,9 @@
 // a group that is far too big there. It doesn't show that a group fits, since some
 // calls take longer than others: only test/herdr/mod-check.test.ts does, on a Mac.
 // It also checks that the samples of the hive scene, which are in many small groups
-// for that reason, still have all of each scene, and that those of the table of the
-// rent levels' figures have a refusal and each Reset, which the check then draws.
+// for that reason, still have all of each scene, that those of the table of the rent
+// levels' figures have a refusal and each Reset, and that those of the tile Test
+// balance have each state of hive rent shards, which the check then draws.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { cloudsOf, combsOf } from "../../herdr/mods/hive/combs.js";
@@ -65,6 +66,26 @@ test("the samples' group rent-table draws a Reset beside each figure that is set
   assert.deepEqual(set.map((ids) => ids.length), [0, 5, 5, 5]);
   assert.deepEqual(tables.map((ids) => [...ids.keys()].filter((id) => /-reset$/.test(id))), set.map((ids) => ids.map((id) => `${id}-reset`)));
   assert.deepEqual(tables.map((ids) => ids.get("settings-rent-low-wait-reset")?.alpha), [undefined, 1, 0.5, 1]);
+});
+
+test("the samples' group balance-shards draws the tile Test balance with hive rent shards off, at a number, at one for a while and with why it can't be read, and in a narrow tile", () => {
+  newWorld();
+  const [, draw] = groups.find(([name]) => name === "balance-shards")!;
+  const drawn = draw(THEME, {}).map((sample) => {
+    const { ids } = read(sample);
+    const [number, caption, side] = ["shards-number", "shards-caption", "side"].map((end) => ids.get(`${sample.elementId}-tile-${end}`));
+    const [said] = caption === undefined ? [] : read(caption).texts;
+    return [sample.wide, side === undefined ? "beside" : "under", number.kids[0], said === undefined ? null : [said.text.replace(/\d\d:\d\d$/, "<HH:MM>").replace(/ from .*$/, ""), said.color]];
+  });
+  const [forAWhile, unread] = [["until <HH:MM>", "dim"], ["What hive rent shards is set to can't be read", "ansi1"]];
+  assert.deepEqual(drawn, [
+    [480, "beside", "Off", null],
+    [480, "beside", "12", null],
+    [480, "beside", "12", forAWhile],
+    [480, "beside", "–", unread],
+    [400, "under", "12", forAWhile],
+    [400, "under", "–", unread],
+  ]);
 });
 
 const STATUSES = ["Asking", "Stuck", "See PR", "No PR", "Working", "On PR", "Finished"];
