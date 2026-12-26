@@ -79,6 +79,9 @@ const ALONE = 30_000;
 /** How long no run is given out after a start while the hive test of one that waits isn't back, in milliseconds. Each looks every second. So the queues keep their turns, and no run starts whose hive test is gone. */
 const BACK = 5000;
 
+/** How long a machine is kept for pinned runs after the last run that is pinned to it was handed in, in milliseconds. */
+const KEPT = 24 * 60 * 60_000;
+
 /** How long until another worker starts when one has died, in milliseconds. */
 const START_AGAIN = 1000;
 
@@ -669,8 +672,14 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   const isOneWorker = (one: string, other: string) => workerKey(one) === workerKey(other);
   /** Whether the worker has said that it couldn't start the run, or sent a line of it that isn't valid. */
   const couldNotStart = ({ notBy }: Run, worker: string) => [...notBy.keys()].some((name) => isOneWorker(name, worker));
-  /** Whether the run may go to that machine, by the dispatcher's name for its worker, or another one for it: a pinned run only to the one that it is pinned to, where this computer's name counts as it is now, as in hive machine off. */
-  const mayGoTo = ({ pinned }: Run, name: string) => pinned === "" || isOf(pinned === OWN || isOwnName(pinned) ? OWN : pinned, name);
+  /** Whether what a run is pinned to is that machine, by the dispatcher's name for its worker, or another one for it, where this computer's name counts as it is now, as in hive machine off. */
+  const isPinOf = (pinned: string, name: string) => isOf(pinned === OWN || isOwnName(pinned) ? OWN : pinned, name);
+  /** Whether the run may go to that machine: a pinned run only to the one that it is pinned to. */
+  const mayGoTo = ({ pinned }: Run, name: string) => pinned === "" || isPinOf(pinned, name);
+  /** When the last run that is pinned to each machine was handed in, by the name that it was pinned to, also to an earlier dispatcher. */
+  const pinnedLast = queue.pinnedLast();
+  /** Whether the machine is kept for pinned runs, so that any other run goes there only when no other machine could take it. */
+  const isKept = (worker: string) => [...pinnedLast].some(([pinned, last]) => Date.now() - last < KEPT && isPinOf(pinned, worker));
   /** Whether a machine that could take the run may only not be back yet: any soon after a start, and the dispatcher's own worker for a lease after it has gone, since it starts again when it has died. One that dies at each start, or hangs, isn't waited for longer. A pinned run waits after each start, since the others can't take it meanwhile. */
   const mayComeBack = (run: Run) => {
     if (Date.now() < (run.pinned === "" ? patientUntil : began + lease)) return true;
@@ -679,12 +688,15 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     const goneSince = own === undefined ? began : own.isGone ? own.since : null;
     return goneSince !== null && Date.now() - goneSince < lease && !isOff(OWN) && !isHeld(OWN) && !couldNotStart(run, OWN);
   };
-  /** Whether a machine other than `worker` is there that could take the run, also one that is busy now. One that has gone has a `why` too. */
-  const couldGoElsewhere = (run: Run, worker: string) => [...workers].some(([name, { why }]) => !isOneWorker(name, worker) && mayGoTo(run, name) && whyOf(name, why) === null && !isOff(name) && !couldNotStart(run, name));
+  /** The machines other than `worker` that are there and could take the run, also those that are busy now. One that has gone has a `why` too. */
+  const othersFor = (run: Run, worker: string) => [...workers].flatMap(([name, { why }]) => (!isOneWorker(name, worker) && mayGoTo(run, name) && whyOf(name, why) === null && !isOff(name) && !couldNotStart(run, name) ? [name] : []));
+  const couldGoElsewhere = (run: Run, worker: string) => othersFor(run, worker).length > 0;
+  /** Whether the run is to leave the worker free for pinned runs, since a machine that isn't kept could take it. The one that it went back from doesn't count, or neither of the two would get the run. */
+  const leavesFree = (run: Run, worker: string) => run.pinned === "" && isKept(worker) && othersFor(run, worker).some((name) => !isKept(name) && (run.backFrom === null || !isOneWorker(run.backFrom, name)));
   /** Whether the worker isn't to get the run now. */
-  const isRuledOut = (run: Run, worker: string) => !mayGoTo(run, worker) || couldNotStart(run, worker) || (run.backFrom !== null && isOneWorker(run.backFrom, worker) && (mayComeBack(run) || couldGoElsewhere(run, worker)));
+  const isRuledOut = (run: Run, worker: string) => !mayGoTo(run, worker) || couldNotStart(run, worker) || (run.backFrom !== null && isOneWorker(run.backFrom, worker) && (mayComeBack(run) || couldGoElsewhere(run, worker))) || leavesFree(run, worker);
 
-  /** Gives out runs for as long as one waits that a free worker can have, to those of the lowest tier first, and within a tier to the one that asked first. One whose hive test isn't connected keeps its place. A worker that is switched off or held gets none. */
+  /** Gives out runs for as long as one waits that a free worker can have, to those of the lowest tier first, and within a tier to the one that asked first. One whose hive test isn't connected keeps its place. A worker that is switched off or held gets none, and one that is kept for pinned runs gets any other only when no other machine could take it. */
   const giveOut = () => {
     if (missing.size > 0) return;
     for (const { worker, to, done } of inTierOrder(free, tierOf)) {
@@ -1091,6 +1103,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       if (split !== null && pinned !== "") queued = `Queued ${areas.join(" ")} for ${shownName(pinned)}, where hive.yaml pins it`;
       else if (split !== null && wanted !== null && !queue.hasSplit(split)) queued = queuedAs(shards, Number(wanted), why); // Asked before the run is there itself.
       const id = queue.add(agent, checkout, areas, shard, query.get("first") === "yes", pinned, without, split ?? ""); // A hive test of an older hive marks none.
+      if (pinned !== "") pinnedLast.set(pinned, Date.now());
       let kept: Kept;
       try {
         kept = keep(id, files);
