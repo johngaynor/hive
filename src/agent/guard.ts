@@ -3886,10 +3886,57 @@ function begin(command: string, what: Sought): void {
   budget = budgetFor(command.length);
 }
 
-/** Whether the command runs `hive notifier`, itself or by a program that it runs, or could, as far as the guard can tell. For the hook of a chat in Telegram, which has the human tap for every other command. One that names too many commands within others to read in time counts as one that could. */
+/** Whether the command runs `hive notifier`, itself or by a program that it runs, or could, as far as the guard can tell. For the hook of a chat in Telegram, which has the human tap for every other command but those that chat-looks.ts knows. One that names too many commands within others to read in time counts as one that could. */
 export function couldRunNotifier(command: string): boolean {
   begin(command, NOTIFIER);
   return isGuarded(command) || budget < 0;
+}
+
+/** A command with nothing in it that the shell changes. */
+export interface PlainCommand {
+  /** The words' texts, without their quotes. */
+  words: string[];
+  /** Whether each of the words has a quote or an escape in it. */
+  quoted: boolean[];
+  /** Whether its output goes to /dev/null, by a `>` after all of its words. */
+  silent: boolean;
+}
+
+/** The commands that `&&` joins in `command`, or null when anything else is in it, such as another operator or redirection or a word that the shell changes, or when a shell can't read it or reads it otherwise than the others. A variable that is set before one of them is its first word. */
+export function plainCommands(command: string): PlainCommand[] | null {
+  if (command.includes("\0")) return null;
+  let readings: (Token[] | null)[];
+  try {
+    readings = readingsOf(command);
+  } catch (error) {
+    if (error instanceof BrokenLine) return null;
+    throw error;
+  }
+  const [tokens] = readings;
+  if (readings.length !== 1 || !tokens) return null;
+  const parts: PlainCommand[] = [{ words: [], quoted: [], silent: false }];
+  for (const token of tokens) {
+    const part = parts.at(-1)!;
+    if (token.kind === "op") {
+      if (token.text !== "&&") return null;
+      parts.push({ words: [], quoted: [], silent: false });
+    } else if (part.silent) return null; // Only an operator may come after its redirection.
+    else if (token.kind === "redir") {
+      if (token.text !== ">" || token.fd !== undefined || token.target?.raw !== "/dev/null") return null;
+      part.silent = true;
+    } else {
+      if (token.expands || token.inner.length > 0 || token.cut || token.closes) return null;
+      part.words.push(token.text);
+      part.quoted.push(token.quoted);
+    }
+  }
+  return parts.every(({ words }) => words.length > 0) ? parts : null;
+}
+
+/** Whether the words after `gh` are `pr view` or `pr checks`, with only the flags, number or branch that an agent may give them. */
+export function isGhPullLook(words: string[]): boolean {
+  const sub = words.slice(0, 2).join(" ");
+  return (sub === "pr view" || sub === "pr checks") && typeof ghArgs(sub, words.slice(2), null) !== "string";
 }
 
 /** What `judge()` says of the command as one shell reads it. `couldSet` is whether it could set a variable that steers git. */

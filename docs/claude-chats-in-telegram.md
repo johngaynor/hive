@@ -42,7 +42,7 @@ It runs on the account that [a chat in Herdr](your-cards-in-herdr.md#the-issues-
 
 ## What Claude can do there
 
-Claude works in the space's folder, `~/.hive/spaces/<name>`, and is told of the space and its repos as a chat in Herdr is. By itself it can only read. For more, such as starting a card, it [asks you for the command](#commands-that-ask-you-first):
+Claude works in the space's folder, `~/.hive/spaces/<name>`, and is told of the space and its repos as a chat in Herdr is. By itself it can only read, and [look at cards and pull requests](#commands-that-need-no-tap). For more, such as starting a card, it [asks you for the command](#commands-that-ask-you-first):
 
 - **It reads the files in the main folders of the space's repos,** as they are on disk, and runs commands that only read, such as `git log`.
 - **It can't read what hive hides from [a card's agents](what-an-agent-can-do.md#what-an-agent-can-do),** such as your keys and sign-ins and the rest of `~/.hive`. When the chat runs on an account in `~/.hive/accounts`, the Read tool can read that account's folder there, but not the sign-in in it, as with a card's agents.
@@ -50,16 +50,39 @@ Claude works in the space's folder, `~/.hive/spaces/<name>`, and is told of the 
 - **It can read a repo's git folder,** since `git log` needs it. So a key file that was ever committed can be read there, as with `git show HEAD:.env` or `git log -p`, also when a later commit took it out, and the reply can bring it to Telegram. The same goes for `.git/config`, with a token in it if you put one there.
 - **A chat isn't started when a repo that the space links to is in the space's own folder,** since hive couldn't hide its files from a command then. hive looks only at what `repos` links to. Of a clone that is elsewhere in the space's folder, with no link to it, a command can read the `.env` and the like, so keep none there.
 - **A command may still read your other files,** those that hive doesn't hide.
-- **It changes nothing by itself.** It has no tools that edit files, and its commands can't write in the space or its repos. For a change to a repo, it is told to propose a card.
-- **It reaches no host** with such a command, and has no web search.
-- **It runs no `hive` by itself,** so it starts no card and answers none without your tap.
+- **It changes nothing by itself,** but for what `git fetch origin` brings into a repo's git folder. It has no tools that edit files, and its commands in the sandbox can't write in the space or its repos. For a change to a repo, it is told to propose a card.
+- **It reaches no host** with a command in the sandbox, and has no web search. Of the commands that need no tap, `git fetch origin`, `gh pr view` and `gh pr checks` reach the repo's own remote, with your sign-in.
+- **It runs no `hive` by itself but `hive log`, `hive watching` and `hive factories`,** so it starts no card and answers none without your tap.
 - **It loads none of your own Claude settings, skills or connectors,** and no `CLAUDE.md`, though it can read a repo's.
 
 None of these limits hold for a command that you approve.
 
+## Commands that need no tap
+
+A few commands that only look at cards and pull requests have to leave Claude Code's sandbox, and run without asking you. So you can ask how a card or a pull request stands, and get the answer with no buttons. Each has to be the whole command, in one of these forms:
+
+- **On its own, or as `cd "<main folder>" && <command>`,** with the main folder of a repo of the space:
+  - `hive log` and `hive log --repo <name>`
+  - `hive watching`
+  - `hive factories` and `hive factories --json`
+  - `git fetch origin`, which goes by the repo's own git settings and hooks, as when you type it
+  - `gh pr view` and `gh pr checks`, with or without the number or the branch of a pull request, and with the flags that [a card's agents](what-an-agent-can-do.md#what-an-agent-can-do) may give them, such as `--json` or `--comments`, but not `--web` or `--repo`
+- **In the worktree of a card, as `cd "<worktree>" && hive log > /dev/null && <command>`:**
+  - `gh pr view` and `gh pr checks`, as above
+  - `git branch --show-current`
+  - `git rev-parse --path-format=absolute` with `--git-path hive-run.json`, `--git-path hive-pull.json` or `--git-common-dir`
+
+**Any other form asks you,** such as one with a pipe, a redirection, a variable or another command beside it. So does one in another folder:
+
+- The folder after `cd` has to be written in full, as git gives it, with no `~` and no link on the way. A worktree is any that git lists for a repo of the space.
+- On its own, a command runs without asking only while Claude is in the space's folder or right in a repo's main folder, and not in a folder below that.
+- In a repo's main folder whose git folder has a `commondir`, and in a worktree that leads to another git folder than its own, where [hive runs no git of its own](what-an-agent-can-do.md#what-an-agent-can-do) either, each asks.
+
+hive looks at the folder right before Claude Code runs the command. In a worktree that hive made, the `hive log` in the command looks once more. In any other folder, what changes there in the moment between isn't seen.
+
 ## Commands that ask you first
 
-When Claude needs a command that does more than read, such as `hive run`, `hive answer` or a call to Linear, the thread gets what Claude says of it, and then the whole command, with **Approve** and **Deny** under it. A command longer than a message comes in as many as it takes, with the buttons under the last. A character that a phone would show nothing of, such as a control character or a space of no width, or that turns the text around, shows as a sign, mostly `�`. So does one that only looks like a space or a line break, such as a space that doesn't break. A plain space, a line break and a tab show as they are. Some emoji have one in them, and so show it too.
+When Claude needs a command that has to leave the sandbox, such as `hive run`, `hive answer` or a call to Linear, and it isn't one of [those that need no tap](#commands-that-need-no-tap), the thread gets what Claude says of it, and then the whole command, with **Approve** and **Deny** under it. A command longer than a message comes in as many as it takes, with the buttons under the last. A character that a phone would show nothing of, such as a control character or a space of no width, or that turns the text around, shows as a sign, mostly `�`. So does one that only looks like a space or a line break, such as a space that doesn't break. A plain space, a line break and a tab show as they are. Some emoji have one in them, and so show it too.
 
 - **Approve runs that command once,** on the computer, outside Claude Code's sandbox and with your full rights, as if you had typed it. So read all of it first. **Deny** runs nothing. The message then says `Approved` or `Denied`, its buttons go, and Claude goes on in the thread with what came of it.
 - **Nothing runs until you tap, however long you take.** No Claude waits meanwhile, and the buttons still work after the notifier or the computer has started again. This needs Claude Code v2.1.295 or later: hive's hook has the command wait, and when that hook fails or takes too long, an older one runs the command with no tap. hive doesn't check which version you have.
