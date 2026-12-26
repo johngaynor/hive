@@ -42,15 +42,7 @@ export function logSummary(checkout: string): string {
  * says how many were.
  */
 export function summary(text: string): string {
-  const entries: Entry[] = [];
-  let skipped = 0;
-  for (const line of text.split("\n")) {
-    if (line.trim() === "") continue;
-    const entry = entryIn(line);
-    if (entry === null) skipped++;
-    else entries.push(entry);
-  }
-  const note = skipped === 0 ? [] : ["", `${skipped} ${skipped === 1 ? "line" : "lines"} of the log couldn't be read, and ${skipped === 1 ? "was" : "were"} skipped.`];
+  const { entries, note } = entriesOf(text);
   if (entries.length === 0) return [NOTHING_LOGGED, ...note].join("\n");
   const asked = asksIn(entries);
   const failedTests = entries.filter(({ step, event }) => step.endsWith("/tests") && event === "failed");
@@ -65,6 +57,20 @@ export function summary(text: string): string {
     flakyLine(flaky(entries)),
     ...note,
   ].join("\n");
+}
+
+/** The entries of a log whose text is `text`, in its order, and the lines of the note that ends what hive says of them: how many lines are no such entry and were left out, after an empty line, or nothing when there are none. */
+export function entriesOf(text: string): { entries: Entry[]; note: string[] } {
+  const entries: Entry[] = [];
+  let skipped = 0;
+  for (const line of text.split("\n")) {
+    if (line.trim() === "") continue;
+    const entry = entryIn(line);
+    if (entry === null) skipped++;
+    else entries.push(entry);
+  }
+  const note = skipped === 0 ? [] : ["", `${skipped} ${skipped === 1 ? "line" : "lines"} of the log couldn't be read, and ${skipped === 1 ? "was" : "were"} skipped.`];
+  return { entries, note };
 }
 
 /** The lines of `entries` with which a step stopped to ask the human, in the log's order. */
@@ -295,7 +301,7 @@ function waiting(ran: Entry[]): string {
 }
 
 /** Which of two texts sorts first, as a sort wants it. */
-function order(a: string, b: string): number {
+export function order(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
@@ -304,7 +310,7 @@ function times(n: number): string {
 }
 
 /** How many cards `entries` are of. A line with no card, as a routine's, is of none. */
-function cards(entries: Entry[]): string {
+export function cards(entries: Entry[]): string {
   const n = new Set(entries.flatMap(({ card, run }) => (typeof card === "string" ? [`${card}\n${run}`] : []))).size;
   return `${n} ${n === 1 ? "card" : "cards"}`;
 }
