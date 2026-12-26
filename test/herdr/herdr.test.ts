@@ -35,7 +35,7 @@ import { underWayThrough } from "../../src/space/edit.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { sharedDefault, sharedRoutine, strict } from "../factory/imports-shared.ts";
 import { BY_LABEL, nested } from "../factory/nested-shared.ts";
-import { PLAN_GATE, all, clonedRepo, commands, copyOfFactory, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, setEnv, spoilRecords, whyRefused } from "../fake-claude.ts";
+import { PLAN_GATE, TAKE_OVERS, all, clockOf, clonedRepo, commands, copyOfFactory, fakeGh, fakeLinear, ghLink, ghPull, gotAnHourAgo, inSpace, leaveSpace, setEnv, spoilRecords, whyRefused } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { BROKEN, CAN, DO, HUNDRED, cardAt, closed, ends, handoff, holding, printed, record, routineAt, worker } from "./herdr-shared.ts";
 
@@ -372,6 +372,20 @@ for (const [what, handoffs, lines, text, more] of JUDGES) {
     const line = (await pass(newWatch(checkout)))[0]!.text;
     if (text === AT_END) assert.equal(line, AT_END);
     else assert.equal(line.replace(/\d\d:\d\d$/, "<time>"), `${text} is ${more === "waits" ? `waiting for ${until}` : "running"}, since <time>`);
+  });
+}
+
+for (const [what, taken, isTheirs] of TAKE_OVERS) {
+  test(`the panel shows a running card whose step the human has taken over as ${isTheirs ? "theirs, since they took it" : "any other that runs, since its last step"}, when the take-over ${what}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { folder, run } = cardAt(checkout, "A card", [handoff("plan", "build")]);
+    saveRun({ ...run, taken });
+    gotAnHourAgo(t, folder);
+    const { from } = taken.at(-1)!;
+    const planned = new Date(Date.now() - 2 * 3600_000).toISOString();
+    for (const line of [{ time: planned, step: "plan", event: "done" }, { time: from, step: "build/taken", event: "started" }]) appendLine(path.join(checkout, ".git/hive-log.jsonl"), { card: "a-card", run: run.started, ...line });
+    const [card] = cardsOf([folder]).cards;
+    assert.deepEqual([card!.status, card!.text, card!.tests, card!.since], ["Working", isTheirs ? `you have build, since ${clockOf(from)}` : "build", null, Date.parse(isTheirs ? from : planned)]);
   });
 }
 

@@ -82,6 +82,7 @@ export const USAGE = `Usage:
                               It refuses at a step that would start a new session, such as a review
   hive stop                   In a card's worktree, stop its run, whichever terminal it is in, or only this card when hive watch runs it.
                               No watch runs it again until resume or answer goes on with it.
+                              It refuses while you have a step of the card with hive take, unless something else has changed its run.
                               One that waits on its pull request is held too: no watch sends it back, and GitHub doesn't merge it by itself
   hive follow                 In a card's worktree, print what the hive that runs its card has printed, and what it goes on to print,
                               until none runs it, and then how the card stands. Ctrl-C ends only this, and the card goes on

@@ -31,6 +31,8 @@ export interface Run {
   handoffs: Handoff[];
   /** What the human said to do differently each time it was stuck. It isn't kept with a hand-off, since a step that crashed has none. */
   told?: Told[];
+  /** Each time that the human took a step over with hive take and its session opened, in turn. Not there until then. */
+  taken?: Taken[];
   /** The last time that a watch had GitHub bring the branch of its pull request up to date. */
   updated?: Updated;
   /** Whether hive has said that the team of its issue has no status called Needs Human, which it says only once. */
@@ -79,6 +81,19 @@ export interface Updated {
 export interface Told {
   text: string;
   /** How many hand-offs there were then. The next one is of the step that it was said to. */
+  after: number;
+}
+
+/** A step that the human took over with hive take. */
+export interface Taken {
+  step: string;
+  /** The Claude Code session that they had open. */
+  session: string;
+  /** When that session opened, in UTC. */
+  from: string;
+  /** When it ended, in UTC. Not there while it is open, nor when hive take couldn't save it, as when it was killed with no chance to, or something else had changed the run. */
+  to?: string;
+  /** How many hand-offs there were then. */
   after: number;
 }
 

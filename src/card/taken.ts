@@ -1,10 +1,13 @@
-// Which session a card's next step carries on, and so which one hive take opens.
-// It only reads the run, and imports none of what runs the steps, so that what
-// asks whether a step can be taken over needs none of run.ts or step.ts.
+// Which session a card's next step carries on, and so which one hive take opens,
+// whether the human has a step now that they took over so, with the words for
+// that, and since when a step runs that they may have had. It only reads the run
+// and who has it, and imports none of what runs the steps, so that what asks any
+// of these needs none of run.ts or step.ts.
 
 import { END, sharedWithin } from "../factory/factory.ts";
 import type { Factory, Step } from "../factory/factory.ts";
 import { position, stayIn } from "./position.ts";
+import { lockedAt, runnerOf, savedAt } from "./run-file.ts";
 import type { Handoff, Run } from "./run-types.ts";
 
 /** Whether the session of `step` can read what a web page or an MCP server says. */
@@ -36,4 +39,35 @@ export function sessionToTake(factory: Factory, run: Run): string | null {
   const { next, gate, slices } = position(factory, run);
   if (run.trial !== undefined || gate !== undefined || slices !== undefined || next === END) return null;
   return carriedOn(factory, run, factory.steps[next]!)?.session ?? null;
+}
+
+/** A step that the human has, and since when. */
+interface Theirs {
+  step: string;
+  since: Date;
+}
+
+/** The step of `run` that the human has now, in the session that hive take has open, or null when they have none. A take-over with no end that began before the hive that has the card got it is of a hive take that was killed. */
+export function haveIt({ folder, taken = [] }: Pick<Run, "folder" | "taken">): Theirs | null {
+  const last = taken.at(-1);
+  if (last === undefined || last.to !== undefined || runnerOf(folder) === null) return null;
+  const [since, locked] = [new Date(last.from), lockedAt(folder)];
+  return locked === null || since < locked ? null : { step: last.step, since };
+}
+
+/** Since when the watch says that the step of `run` runs, for a run that a hive has while the human hasn't that step. It is when the run was last saved, as it is when a step hands off and when the human goes on with the card, but a take-over leaves that time as it was. So when they took the step over after that, it is when that ended, or when it began if it has no end: a hive take that was killed can have left their session at work. */
+export function runsSince({ folder, taken = [] }: Pick<Run, "folder" | "taken">): Date {
+  const [saved, last] = [savedAt(folder), taken.at(-1)];
+  const theirs = last === undefined ? saved : new Date(last.to ?? last.from);
+  return theirs > saved ? theirs : saved;
+}
+
+/** How the watch and Herdr list a card whose step the human has. */
+export function haveItText({ step, since }: Theirs): string {
+  return `you have ${step}, since ${timeOf(since)}`;
+}
+
+/** The time of day, as 14:02. */
+export function timeOf(date: Date): string {
+  return date.toTimeString().slice(0, 5);
 }
