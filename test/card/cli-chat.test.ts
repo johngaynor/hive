@@ -170,23 +170,33 @@ for (const [where, marks, left] of BROKEN_IN) {
   });
 }
 
-/** Each row is when a link takes the place of the file that the hive that a chat starts prints to, and why hive doesn't go on then. */
-const LINKED: [when: string, call: "rmSync" | "openSync", why: string][] = [
-  ["before hive has made it", "rmSync", "EEXIST"],
-  ["once hive has made it", "openSync", "ELOOP"],
+/** Each row is when a link takes the place of the file that the hive that a chat starts prints to, what hive run prints then, and what the card hands off, or null when it isn't started. */
+const LINKED: [when: string, call: "rmSync" | "openSync", prints: RegExp, handsOff: string[] | null][] = [
+  [
+    "before hive has made it, and starts no card",
+    "rmSync",
+    /^Something else put a file or a link at \S+\/hive-output-\d+\.txt just as hive was making its own there for what it prints, so hive left it alone\.\nended with 1\n$/,
+    null,
+  ],
+  ["once hive has made it, and runs the card on", "openSync", /^The card runs in [^\n]*\nRunning plan, with foreman\.[^]*\nended with 0\n$/, ["Text or a number?"]],
 ];
-for (const [when, call, why] of LINKED) {
-  test(`hive run in a chat starts no card, and neither writes nor prints another file, when a link to that takes the place of what the card's hive prints to ${when}`, async (t) => {
+for (const [when, call, prints, handsOff] of LINKED) {
+  test(`hive run in a chat neither writes nor prints another file when a link to that takes the place of what the card's hive prints to ${when}`, async (t) => {
     const claude = fakeClaude(t, [asks]);
     const { checkout } = clonedRepo(t);
+    const folder = path.join(`${checkout}-worktrees`, "a-card");
     const other = path.join(path.dirname(checkout), "other.txt");
     writeFileSync(other, "Another file.\n");
     linkAfter(t, checkout, call, "hive-output-<pid>.txt", other);
     const { printed } = await fromChat(checkout, "run", FACTORY, "A card");
-    assert.match(printed, new RegExp(`\\b${why}: [^]*\\nended with 1\\n$`));
+    assert.match(printed, prints);
     assert.ok(!printed.includes("Another file."), printed);
+    if (handsOff === null) assert.deepEqual([existsSync(folder), claude.calls()], [false, []]);
+    else {
+      await until("the run has stopped", () => !isLocked(folder));
+      assert.deepEqual(readRun(folder)!.handoffs.map(({ text }) => text), handsOff);
+    }
     assert.equal(readFileSync(other, "utf8"), "Another file.\n");
-    assert.deepEqual([existsSync(path.join(`${checkout}-worktrees`, "a-card")), claude.calls()], [false, []]);
   });
 }
 

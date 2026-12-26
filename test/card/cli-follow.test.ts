@@ -246,7 +246,7 @@ const NOT_KEPT: [why: string, put: (t: TestContext, checkout: string, folder: st
       writeFileSync(other, "Another file.\n");
       linkAfter(t, checkout, "rmSync", "hive-output.txt", other);
     },
-    /EEXIST: .*/,
+    /Something else put a file or a link at \S+\/hive-output\.txt just as hive was making its own there for what it prints, so hive left it alone\./,
     (output) => assert.equal(readFileSync(readlinkSync(output), "utf8"), "Another file.\n"),
   ],
 ];
@@ -475,7 +475,8 @@ test("a watch starts no hive for a card, and writes to no other file, when a lin
   });
   syncBuiltinESMExports(); // Or what imports it by its name keeps the real one.
   try {
-    await assert.rejects(startCarrying(folder).then(({ drop }) => drop()), { code: "EEXIST" });
+    const why = `Something else put a file or a link at ${output} just as hive was making its own there for what it prints, so hive left it alone.`;
+    await assert.rejects(startCarrying(folder).then(({ drop }) => drop()), (error) => (assert.ok(error instanceof HiveError, String(error)), assert.equal(error.message, why), true));
   } finally {
     mocked.mock.restore();
     syncBuiltinESMExports();
@@ -748,19 +749,18 @@ for (const [what, put, rest] of NOTHING_HERE) {
     const { checkout, folder } = newCard(t, [handoff("plan", "build")]);
     const own = standIn(folder);
     put(folder);
-    const following = follows(folder);
-    // The hive seems to have had the card for 5 seconds all the while, however long this takes.
-    for (const end = Date.now() + 3500; Date.now() < end; await setTimeout(50)) hadFor(folder, 5);
-    assert.equal(following.out(), "");
-    hadFor(folder, 10);
-    await following.has(nothingYet(own.pid));
+    const { said, over, pass, ends } = followsHere(t, checkout, folder);
+    pass(5);
+    await setTimeout(2500); // It looks every second.
+    assert.deepEqual([said(), over], ["", []]);
+    pass(5);
+    await until("it says that nothing is here yet", () => said() !== "", 30);
     await setTimeout(2500);
-    assert.equal(following.out(), nothingYet(own.pid));
+    assert.deepEqual([said(), over], [nothingYet(own.pid), []]);
 
     own.end();
-    const { how, out, err } = await following.ended();
-    assert.deepEqual([how, err], [[0, null], ""]);
-    assert.equal(out, nothingYet(own.pid) + rest + lastLine(checkout, "Stuck: stopped before build was done"));
+    await ends();
+    assert.deepEqual([said(), over], [nothingYet(own.pid) + rest, [lastLine(checkout, "Stuck: stopped before build was done").trimEnd()]]);
   });
 }
 

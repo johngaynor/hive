@@ -6,16 +6,22 @@
 // open, so that the file can go with the card's worktree before that line.
 
 import { rmSync, writeFileSync } from "node:fs";
+import { HiveError } from "../error.ts";
 import { openOwn } from "../files.ts";
 import { plain } from "../plain.ts";
 
 /** The open file that has the copy, null once one couldn't be written, and undefined when none was begun. */
 let to: number | null | undefined;
 
-/** Opens a new file in place of what is at `file`, for only the user to read, since a hive follow may still be reading the last lines of the one before. Of a link there, only the link goes. An agent's command may put one there right after that, so this throws when anything is there again by the time that it makes the file. */
+/** Opens a new file in place of what is at `file`, to write and to read, for only the user, since a hive follow may still be reading the last lines of the one before. Of a link there, only the link goes. An agent's command may put one there right after that, so this throws a HiveError when anything is there again by the time that it makes the file. */
 export function openNew(file: string): number {
   rmSync(file, { force: true });
-  return openOwn(file, "wx");
+  try {
+    return openOwn(file, "wx+");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    throw new HiveError(`Something else put a file or a link at ${file} just as hive was making its own there for what it prints, so hive left it alone.`);
+  }
 }
 
 /** Begins the copy in a new file in place of what is at `file`, with `said` as its first line. This process has one at most, so from the second call on, this does nothing, also when the first one failed. */

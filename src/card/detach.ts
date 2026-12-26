@@ -29,7 +29,7 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { closeSync, constants, openSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { closeSync, fstatSync, readSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { HiveError } from "../error.ts";
@@ -85,10 +85,8 @@ export function hiveApart(args: string[], to: number, cwd: string, more: NodeJS.
 export async function startApart(folder: string, args: string[], cwd = folder): Promise<Apart> {
   // A file, since a pipe would break once this hive has ended. The card may have no worktree yet to keep it with.
   const file = sharedFile(folder, `hive-output-${process.pid}.txt`);
-  const to = openNew(file);
-  const from = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW); // It is moved meanwhile, and goes with the worktree. An agent's command may have put a link in its place.
+  const to = openNew(file); // It is read by this too, and not by its path: it is moved meanwhile, and goes with the worktree, and an agent's command may put something else there.
   const hive = hiveApart([process.argv[1]!, ...args], to, cwd, { [OUTPUT]: file });
-  closeSync(to);
   let kept: Kept | undefined;
   hive.on("message", (told) => (kept = told as Kept));
   const ended = once(hive, "exit") as Promise<[number | null]>;
@@ -97,14 +95,20 @@ export async function startApart(folder: string, args: string[], cwd = folder): 
     await once(hive, "disconnect"); // It may exit before its message is read, and this comes after both.
     if (kept !== undefined) {
       hive.unref();
-      return { said: readFileSync(from, "utf8"), kept };
+      return { said: allOf(to), kept };
     }
     const code = (await ended)[0] ?? 1; // It has none when a signal ended it.
-    return { said: readFileSync(from, "utf8"), code };
+    return { said: allOf(to), code };
   } finally {
-    closeSync(from);
+    closeSync(to);
     rmSync(file, { force: true });
   }
+}
+
+/** All that is in the open file `file` by now. It leaves where the file is written next as it is, since a hive that prints to it shares that. */
+function allOf(file: number): string {
+  const text = Buffer.alloc(fstatSync(file).size);
+  return text.toString("utf8", 0, readSync(file, text, 0, text.length, 0));
 }
 
 /**
