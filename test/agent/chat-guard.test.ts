@@ -2,18 +2,19 @@
 // file, run as Claude Code runs it, from the settings that runChat gives.
 // Starts hive: none
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { availableParallelism, homedir, tmpdir } from "node:os";
 import path from "node:path";
+import { text as textOf } from "node:stream/consumers";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { Tap } from "../../src/agent/chat-guard.ts";
 import { runChat } from "../../src/agent/chat.ts";
-import { git } from "../../src/git/git.ts";
+import { makeWorktree } from "../../src/git/worktree.ts";
 import { settingsIn } from "../card/step-shared.ts";
-import { clonedRepo, fakeClaude } from "../fake-claude.ts";
+import { clonedRepo, fakeClaude, ownSpaceFolder } from "../fake-claude.ts";
 
 /** The id of the call that each command is of. */
 const CALL = "toolu_1";
@@ -26,12 +27,11 @@ const TAPS = {
   other: { call: "toolu_0", approved: true },
 };
 
-/** The hooks that run before a tool in the session of a chat that is started with `tap`, in the space in `space`, whose repos have their main folders in `repos`. */
-async function hooksWith(t: TestContext, tap: Tap | undefined, { space, repos = [] }: { space?: string; repos?: string[] } = {}): Promise<{ matcher: string; hooks: { type: string; command: string; onFailure: string }[] }[]> {
-  const { folder: own, calls } = fakeClaude(t, [JSON.stringify({ type: "result", session_id: "s1", result: "Done." })]);
-  const folder = space ?? own;
+/** The hooks that run before a tool in the session of a chat that is started with `tap`, in the folder `space` of a space whose repos have their main folders in `repos`. */
+async function hooksWith(t: TestContext, tap: Tap | undefined, space?: string, repos: string[] = []): Promise<{ matcher: string; hooks: { type: string; command: string; onFailure: string }[] }[]> {
+  const { folder, calls } = fakeClaude(t, [JSON.stringify({ type: "result", session_id: "s1", result: "Done." })]);
   const message = tap === undefined ? "What is it?" : null;
-  await runChat({ folder, repos, prompt: "You are in a chat.", message, ...(tap !== undefined && { tap, resume: "s1" }), account: null, session: () => {} });
+  await runChat({ folder: space ?? folder, repos, prompt: "You are in a chat.", message, ...(tap !== undefined && { tap, resume: "s1" }), account: null, session: () => {} });
   const [call] = calls();
   assert.equal(call!.message, message ?? "");
   return settingsIn(call!.args).hooks.PreToolUse;
@@ -54,6 +54,7 @@ const CALLS: [input: Record<string, unknown>, tap: keyof typeof TAPS, decides: "
   [{ command: "ls", ...OUTSIDE }, "other", "defer"],
   [{ command: "ls", ...OUTSIDE }, "approved", "allow"],
   [{ command: "ls", ...OUTSIDE }, "denied", "deny", "The user tapped Deny, so this command wasn't run."],
+  [{ command: "hive log", ...OUTSIDE }, "denied", "deny", "The user tapped Deny, so this command wasn't run."],
   [{ command: "ls", dangerouslyDisableSandbox: "yes" }, "none", "defer"],
   [{ command: 'hive run "Say what hive notifier does"', ...OUTSIDE }, "none", "defer"],
   [{ command: "hive test runner", ...OUTSIDE }, "none", "defer"],
@@ -113,7 +114,7 @@ function places(t: TestContext): At {
   symlinkSync(path.join(beside, "gone"), path.join(repo, "assets"));
   symlinkSync("round", path.join(repo, "round"));
   execFileSync("mkfifo", [path.join(repo, "pipe")]);
-  git(repo, "init", "--quiet", "--bare", "sub/kept");
+  gitIn(repo, "init", "--quiet", "--bare", "sub/kept");
   writeFileSync(path.join(repo, "latin1.txt"), Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]));
   writeFileSync(path.join(repo, "nul.txt"), "a\0b\n");
   writeFileSync(path.join(repo, "mixed.md"), MIXED);
@@ -213,6 +214,281 @@ const FILES: [what: string, file: (at: At) => unknown, input: Record<string, unk
   ["a Write that changes nothing", readme, { content: README }, "deny", "This change changes nothing."],
 ];
 
+/** The commands that only look at cards and pull requests, and so need no tap on their own or in a repo's main folder. */
+const LOOKS = [
+  "hive log",
+  "hive log --repo api",
+  "hive log --repo 'my api'",
+  "hive watching",
+  "hive factories",
+  "hive factories --json",
+  "git fetch origin",
+  "gh pr view",
+  "gh pr view 12 --comments",
+  "gh pr view '#12'",
+  "gh pr view card/x --json state --jq '.state'",
+  "gh pr checks",
+  "gh pr checks card/x",
+  "gh pr checks 12 --required",
+];
+
+/** Those that need none in the worktree of a card, after its `hive log`. */
+const LOOKS_AT_CARD = [
+  "gh pr view",
+  "gh pr view 12",
+  "gh pr view card/x",
+  "gh pr view --comments",
+  "gh pr view --json createdAt,state,mergeable,mergeStateStatus,reviewDecision",
+  "gh pr checks",
+  "gh pr checks 12",
+  "gh pr checks card/x --json name,state",
+  "git branch --show-current",
+  "git rev-parse --path-format=absolute --git-path hive-run.json",
+  "git rev-parse --path-format=absolute --git-path hive-pull.json",
+  "git rev-parse --path-format=absolute --git-common-dir",
+];
+
+/** Commands that ask, though each is much like one of those above. */
+const ASKS = [
+  "gh pr merge 1",
+  "gh pr merge",
+  "hive show",
+  "gh run view 1",
+  "hive log web",
+  "hive log --repo",
+  "hive log --repo ''",
+  "hive log --repo --json",
+  "hive log --repo api web",
+  "hive log --repo $X",
+  "hive factories --json x",
+  "hive 'log'",
+  "/tmp/hive log",
+  "hive log && ls",
+  "hive log && hive watching",
+  "hive log &&",
+  "hive log | cat",
+  "hive log; ls",
+  "hive log &",
+  "hive log\nls",
+  "hive log # and more",
+  "(hive log)",
+  "hive log > /dev/null",
+  "hive log > out.txt",
+  "hive log 2> /dev/null",
+  "hive log < /dev/null",
+  "HOME=/tmp hive log",
+  "GIT_DIR=/tmp git fetch origin",
+  "git fetch",
+  "git fetch other",
+  "git fetch --upload-pack=x origin",
+  "git fetch origin --upload-pack=x",
+  "git -C /tmp fetch origin",
+  "git branch --show-current",
+  "git rev-parse --path-format=absolute --git-common-dir",
+  "gh pr view --web",
+  "gh pr view -w",
+  "gh pr view 1 2",
+  "gh pr view $X",
+  "gh pr view $(id)",
+  "gh pr view `id`",
+  'gh pr view "$(id)"',
+  "gh pr view 1*",
+  "gh pr view\u0000",
+  "gh pr view https://github.com/other/repo/pull/1",
+  "gh pr view other:branch",
+  "gh pr view 1 --repo other/repo",
+  "gh pr view 1 -R other/repo",
+  "gh pr checks --web",
+  "gh 'pr' view",
+  // gh's jq gives the environment, which can have a key in it.
+  "gh pr view --json number --jq env",
+  "gh pr view 1 --json number --jq '.number, $ENV.GH_TOKEN'",
+  "gh pr checks --json name -q '\"\\(env)\"'",
+  "gh pr checks --json=name --jq=env",
+];
+
+/** Runs git in `folder`, for a repo that a test has made. */
+const gitIn = (folder: string, ...args: string[]) => execFileSync("git", args, { cwd: folder, stdio: "pipe" });
+
+/** A command, the folder that the shell is in, or null when the hook isn't told, and what the hook decides. */
+type Row = [command: string, cwd: string | null, decides: "allow" | "defer"];
+
+/** The rows of which the hook of a chat in the folder `space`, whose repos have their main folders in `repos`, decides something else, each with what it decides. `env` is added to the hook's environment. */
+async function wrongAmong(t: TestContext, rows: Row[], space: string, repos: string[], env: NodeJS.ProcessEnv = {}): Promise<string> {
+  const [entry] = await hooksWith(t, undefined, space, repos);
+  const wrong: string[] = [];
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: 2 * availableParallelism() }, async () => {
+      while (next < rows.length) {
+        const [command, cwd, decides] = rows[next++]!;
+        const child = spawn("sh", ["-c", entry!.hooks[0]!.command], { stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, ...env } });
+        child.stdin.end(JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command, ...OUTSIDE }, tool_use_id: CALL, ...(cwd !== null && { cwd }) }));
+        const said = await textOf(child.stdout);
+        const decided = said === "" ? "nothing" : (JSON.parse(said) as { hookSpecificOutput: { permissionDecision: string } }).hookSpecificOutput.permissionDecision;
+        if (decided !== decides) wrong.push(`${JSON.stringify(command)} in ${cwd} is ${decided}, not ${decides}`);
+      }
+    }),
+  );
+  return wrong.join("\n");
+}
+
+/** A command in the worktree `folder` of a card, as the chat's prompt has it. */
+const at = (folder: string, command: string) => `cd "${folder}" && hive log > /dev/null && ${command}`;
+
+test("git and gh ask in a chat where they would go by a repo that isn't of the space, and hive doesn't", async (t) => {
+  const { checkout: around } = clonedRepo(t);
+  const [space, gone, headless, empty] = ["space", "gone", "headless", "empty"].map((name) => path.join(around, name)) as [string, string, string, string];
+  for (const folder of [space, gone, headless, path.join(empty, ".git")]) mkdirSync(folder, { recursive: true });
+  for (const folder of [gone, headless]) gitIn(folder, "init", "--quiet");
+  rmSync(path.join(gone, ".git"), { recursive: true });
+  rmSync(path.join(headless, ".git/HEAD"));
+  const looks = ["git fetch origin", "gh pr view", "gh pr checks 12"];
+  const rows: Row[] = [
+    ["hive log", space, "allow"],
+    ["hive factories", space, "allow"],
+    ...looks.map((command): Row => [command, space, "defer"]),
+    ...[gone, headless, empty].flatMap((main) => looks.flatMap((command): Row[] => [[command, main, "defer"], [`cd "${main}" && ${command}`, space, "defer"]])),
+    ...looks.map((command): Row => [`cd "${around}" && ${command}`, space, "allow"]),
+  ];
+  assert.equal(await wrongAmong(t, rows, space, [around, gone, headless, empty]), "");
+
+  const apart = ownSpaceFolder(around); // No repo is around this one.
+  const worktree = makeWorktree(around, "A card").folder;
+  for (const name of ["GH_REPO", "GIT_DIR", "GIT_COMMON_DIR"]) {
+    const steered: Row[] = [
+      ...[around, apart].flatMap((cwd): Row[] => [["hive log", cwd, "allow"], ...looks.map((command): Row => [command, cwd, "defer"])]),
+      ...["gh pr view", "gh pr checks 12", "git branch --show-current"].map((command): Row => [at(worktree, command), apart, "defer"]),
+    ];
+    assert.equal(await wrongAmong(t, steered, apart, [around], { [name]: "github.com/other/repo" }), "", `with ${name} set`);
+  }
+});
+
+test("a chat's git fetch asks where git would take its hooks from a place that a card's agent can write, and nothing else does", async (t) => {
+  const { checkout: main } = clonedRepo(t);
+  const space = ownSpaceFolder(main);
+  const worktree = makeWorktree(main, "A card").folder;
+  const above = path.dirname(main);
+  const [inWorktree, outside, unlisted] = [path.join(worktree, ".husky"), path.join(above, "hooks of the user"), path.join(above, "hooks unlisted")];
+  for (const folder of [inWorktree, outside, unlisted]) mkdirSync(folder);
+  gitIn(main, "config", "core.hooksPath", inWorktree);
+  /** Another repo of the space, with core.hooksPath set to `hooksPath`, if that isn't null, once `put` has made what it needs there. */
+  const repo = (name: string, hooksPath: string | null, put: (folder: string) => void = () => {}) => {
+    const folder = path.join(above, name);
+    mkdirSync(folder);
+    gitIn(folder, "init", "--quiet");
+    mkdirSync(path.join(folder, ".git/hooks"), { recursive: true }); // git makes none from an empty template.
+    if (hooksPath !== null) gitIn(folder, "config", "core.hooksPath", hooksPath);
+    put(folder);
+    return folder;
+  };
+  const link = (to: string, from: string) => (folder: string) => {
+    rmSync(path.join(folder, from), { recursive: true, force: true });
+    mkdirSync(path.dirname(path.join(folder, from)), { recursive: true });
+    symlinkSync(to, path.join(folder, from));
+  };
+  const open = [
+    main,
+    repo("in the git folder", ".git/husky"),
+    repo("optional in the git folder", ":(optional).git/husky"),
+    repo("in the worktree of another repo", inWorktree),
+    repo("the git folder of another repo", path.join(main, ".git/husky")),
+    repo("a link to the git folder", ".husky", link("../a link to the git folder/.git/husky", ".husky")),
+    repo("hooks a link", null, link("husky", ".git/hooks")),
+    repo("a hook a link", null, link(path.join(inWorktree, "reference-transaction"), ".git/hooks/reference-transaction")),
+    repo("a hook of husky's a link", ".husky", link("../.git/husky/reference-transaction", ".husky/reference-transaction")),
+    repo("links in a circle", "round", link("round", "round")),
+    ...(process.getuid?.() === 0 ? [] : [repo("a folder that hive can't list", unlisted)]), // git still finds each hook in it by its name. Root can list every folder.
+    repo("settings that git can't read", null, (folder) => writeFileSync(path.join(folder, ".git/config"), "[core\n")),
+  ];
+  const closed = [
+    repo("no setting", null),
+    repo("no folder", ""),
+    repo("husky", ".husky", (folder) => mkdirSync(path.join(folder, ".husky"))),
+    repo("husky not there yet", ".husky/_"),
+    repo("husky in full", path.join(above, "husky in full/.husky")),
+    repo("the hooks of the git folder", ".git/hooks"),
+    repo("outside", outside),
+    repo("hooks a link outside", null, link(outside, ".git/hooks")),
+    repo("no folder but dev null", "/dev/null"),
+    repo("hooks a link to dev null", null, link("/dev/null", ".git/hooks")),
+    repo("a file in place of the folder", ".husky", (folder) => writeFileSync(path.join(folder, ".husky"), "")),
+  ];
+  const rows = (folders: string[], decides: Row[2]) => folders.flatMap((folder): Row[] => [["git fetch origin", folder, decides], [`cd "${folder}" && git fetch origin`, space, decides]]);
+  const others = ["hive log", "gh pr view"].map((command): Row => [command, main, "allow"]);
+  chmodSync(unlisted, 0o300);
+  try {
+    assert.equal(await wrongAmong(t, [...rows(open, "defer"), ...rows(closed, "allow"), ...others], space, [...open, ...closed]), "");
+  } finally {
+    chmodSync(unlisted, 0o700); // So that the test's folder can be removed.
+  }
+});
+
+test("a command that only looks at cards and pull requests needs no tap, on its own, in a repo of the space or in the worktree of a card, and any other form of it does", async (t) => {
+  const { checkout: main } = clonedRepo(t);
+  const { checkout: broken } = clonedRepo(t);
+  const { checkout: elsewhere } = clonedRepo(t);
+  const space = ownSpaceFolder(main);
+  const worktree = makeWorktree(main, "A card").folder;
+  const others = makeWorktree(elsewhere, "Another card").folder;
+  const replaced = makeWorktree(main, "A replaced card").folder;
+  const [byHand, replacedByHand] = ["by-hand", "replaced by hand"].map((name) => path.join(path.dirname(main), name)) as [string, string];
+  for (const folder of [byHand, replacedByHand]) gitIn(main, "worktree", "add", "--quiet", "--detach", folder); // hive has no note of these.
+  for (const folder of [replaced, replacedByHand]) writeFileSync(path.join(folder, ".git"), `gitdir: ${path.join(elsewhere, ".git")}\n`);
+  writeFileSync(path.join(broken, ".git/commondir"), `${path.join(elsewhere, ".git")}\n`);
+  const [below, link] = [path.join(main, "below"), path.join(path.dirname(main), "link")];
+  mkdirSync(below);
+  symlinkSync(main, link);
+  const rows: Row[] = [
+    ...[space, main].flatMap((cwd) => LOOKS.map((command): [string, string, "allow"] => [command, cwd, "allow"])),
+    ...LOOKS.map((command): [string, string, "allow"] => [`cd "${main}" && ${command}`, space, "allow"]),
+    [`cd ${main} && hive log`, space, "allow"],
+    [`cd '${main}' && hive log`, elsewhere, "allow"],
+    ...LOOKS_AT_CARD.map((command): [string, string, "allow"] => [at(worktree, command), space, "allow"]),
+    [at(byHand, "gh pr view"), space, "allow"],
+
+    ...ASKS.map((command): [string, string, "defer"] => [command, main, "defer"]),
+    ...ASKS.map((command): [string, string, "defer"] => [`cd "${main}" && ${command}`, space, "defer"]),
+    ...ASKS.filter((command) => !LOOKS_AT_CARD.includes(command)).map((command): [string, string, "defer"] => [at(worktree, command), space, "defer"]),
+    ...[elsewhere, below, worktree, path.dirname(main), null].map((cwd): [string, string | null, "defer"] => ["git fetch origin", cwd, "defer"]),
+    ...["~", "repos/repo", ".", "-", "$HOME", elsewhere, below, link, `${main}/`, `${main}/../repo`, worktree, space, broken].map((folder): [string, string, "defer"] => [`cd ${folder} && git fetch origin`, space, "defer"]),
+    ...["git fetch origin", "hive log"].map((command): Row => [command, broken, "defer"]),
+    [`cd "${main}"`, space, "defer"],
+    [`cd "${main}"; hive log`, space, "defer"],
+    [`cd "${main}" > /dev/null && hive log`, space, "defer"],
+    [`cd -P "${main}" && hive log`, space, "defer"],
+    [`"cd" "${main}" && hive log`, space, "defer"],
+    [`hive log && cd "${main}"`, space, "defer"],
+    [`cd "${main}" && hive log && gh pr view`, space, "defer"],
+    [at(main, "gh pr view"), space, "defer"],
+    [at(main, "git branch --show-current"), space, "defer"],
+    ...[others, replaced, replacedByHand, elsewhere, path.join(worktree, ".."), `${worktree}/`, "$X"].map((folder): [string, string, "defer"] => [at(folder, "gh pr view"), space, "defer"]),
+    [at(worktree, "git fetch origin"), space, "defer"],
+    [at(worktree, "hive watching"), space, "defer"],
+    [at(worktree, "git rev-parse --path-format=absolute --git-path config"), space, "defer"],
+    [at(worktree, "git rev-parse --git-path hive-run.json"), space, "defer"],
+    [at(worktree, "git branch --show-current x"), space, "defer"],
+    [at(worktree, "gh pr view > /dev/null"), space, "defer"],
+    [at(worktree, "gh pr view && gh pr checks"), space, "defer"],
+    [`cd "${worktree}" && gh pr view`, space, "defer"],
+    [`cd "${worktree}" && hive log`, space, "defer"],
+    [`cd "${worktree}" && hive log && gh pr view`, space, "defer"],
+    [`cd "${worktree}" && hive log 2> /dev/null && gh pr view`, space, "defer"],
+    [`cd "${worktree}" && hive log > out.txt && gh pr view`, space, "defer"],
+    [`cd "${worktree}" && hive log >> /dev/null && gh pr view`, space, "defer"],
+    [`cd "${worktree}" && hive log > /dev/null 2>&1 && gh pr view`, space, "defer"],
+    [`cd "${worktree}" && hive log > /dev/null; gh pr view`, space, "defer"],
+    [`cd "${worktree}" && hive log > /dev/null || gh pr view`, space, "defer"],
+    [`cd "${worktree}" && hive watching > /dev/null && gh pr view`, space, "defer"],
+  ];
+  assert.equal(await wrongAmong(t, rows, space, [main, broken]), "");
+
+  const linked = path.join(path.dirname(main), "a link to the space");
+  symlinkSync(space, linked);
+  const inLinked = [space, linked].flatMap((cwd) => ["hive log", "git fetch origin", "gh pr view"].map((command): Row => [command, cwd, "allow"]));
+  assert.equal(await wrongAmong(t, inLinked, linked, [main]), "", "in a space whose folder is a link"); // The hook is told the real folder.
+});
+
 test("the hook of a chat has each change to a file of the space's repos wait for a tap, and refuses any other, and one whose file isn't as it was shown", async (t) => {
   const at = places(t);
   const hooks = new Map<string, string>();
@@ -220,8 +496,8 @@ test("the hook of a chat has each change to a file of the space's repos wait for
     const start = `${tap} ${seen}`;
     if (!hooks.has(start)) {
       const answer = TAPS[tap];
-      const [entry] = await hooksWith(t, answer && { ...answer, seen: SEEN[seen] }, { space: at.space, repos: [at.repo, at.home] });
-      hooks.set(start,entry!.hooks[0]!.command);
+      const [entry] = await hooksWith(t, answer && { ...answer, seen: SEEN[seen] }, at.space, [at.repo, at.home]);
+      hooks.set(start, entry!.hooks[0]!.command);
     }
     const file = fileOf(at);
     const input = JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "content" in rest ? "Write" : "Edit", tool_input: { file_path: file, ...rest }, tool_use_id: CALL });

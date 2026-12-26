@@ -1,8 +1,9 @@
 // Runs the Claude Code session of a chat in Telegram for one message, from the
 // folder of a hive space, where it can only read by itself. For a command that
-// needs more, and for a change to a file, the session ends with that call left
-// open, and it is started again with no message once the user has tapped Approve
-// or Deny, as chat-guard.ts has it. The chat's next message goes on with that session. A card's agent has a
+// has to leave the sandbox, but for a few in chat-looks.ts, and for a change to a
+// file, the session ends with that call left open, and it is started again with no
+// message once the user has tapped Approve or Deny, as chat-guard.ts has it. The
+// chat's next message goes on with that session. A card's agent has a
 // worktree, a guard and an answer of a set shape, as claude.ts has it. A chat has
 // none of these, and shares with it what keeps a session from keys, from the web
 // and from changing anything by itself.
@@ -168,7 +169,8 @@ function chatEnv(account: string | null): NodeJS.ProcessEnv {
  * space's folder is opened to them again, with the KEY_FILES of whatever else is
  * in it. It can be a link to somewhere else, so both paths count. None of this
  * holds for a command that Claude asks to run outside the sandbox, which the
- * hook has wait for the user's tap, as it does any other change to a file.
+ * hook has wait for the user's tap, but for the few that chat-looks.ts knows to
+ * only look at cards and pull requests. Any other change to a file waits for one too.
  */
 function chatSettings({ folder, repos, tap }: ChatSpec): object {
   const space = [...new Set([folder, realpathSync.native(folder)])];
@@ -183,7 +185,7 @@ function chatSettings({ folder, repos, tap }: ChatSpec): object {
       excludedCommands: [],
       filesystem: { denyRead: [...hidden(), ...repos.flatMap(keysIn)], allowRead: space, denyWrite: [...space, ...repos] },
     },
-    hooks: { PreToolUse: [chatGuard(tap, { space, repos })] },
+    hooks: { PreToolUse: [chatGuard({ space, repos }, tap)] },
   };
 }
 
@@ -210,7 +212,7 @@ function chatArgs(spec: ChatSpec): string[] {
     "--setting-sources=", // None of the user's own settings, nor of the space's, could then allow it more.
     `--settings=${JSON.stringify(chatSettings(spec))}`,
     "--strict-mcp-config",
-    // Commands that only read run, and one outside the sandbox or a change that the user approved. All else is refused, since there is no one to ask.
+    // Commands that only read run, and one outside the sandbox that the user approved or that the hook allows, and a change that the user approved. All else is refused, since there is no one to ask.
     "--permission-prompts=none",
     "--permission-mode=manual",
     `--disallowedTools=${[...EDIT_TOOLS.filter((tool) => !CHANGE_TOOLS.includes(tool)), "ScheduleWakeup", ...SEARCH_TOOLS, ...SUBAGENT_TOOLS, ...WEB_TOOLS].join(",")}`,
