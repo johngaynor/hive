@@ -7,12 +7,14 @@
 // Whether a secret is there is asked without reading its value.
 
 import type { SessionServer } from "../agent/claude.ts";
-import { howToKeep, inKeychainOnly, isInEnvironment, isSecretName, secretVariable } from "../agent/secrets.ts";
+import { howToKeep, inKeychainOnly, isInEnvironment, isSecretName, needsOtherName, secretVariable } from "../agent/secrets.ts";
 import { HiveError } from "../error.ts";
+import { isExpanded } from "../factory/expand.ts";
 import type { Agent, Step } from "../factory/factory.ts";
 import { listed } from "../factory/imports.ts";
 import { allowed, entryOf, hashOf } from "../factory/mcp-allowed.ts";
 import { asWord, inAscii, inOneLine } from "../plain.ts";
+import type { Run } from "./run-types.ts";
 
 /** Why a server in a session wouldn't get a secret on this computer: it is nowhere, it is only in its variable, which no session has, there is no keychain, or the keychain can't tell. */
 type Lack = "nowhere" | "in its variable" | "no keychain" | { problem: string };
@@ -55,23 +57,30 @@ async function lackedOf(secrets: string[], lacks: Lacks): Promise<{ secret: stri
   return lacked;
 }
 
+/** What goes last when a line asks for a change of the factory, and the card goes on through the folder that hive expanded it into, which no change of it reaches. */
+const KEEPS = "The card keeps the factory as it is now, so once you have changed that, start the card again.";
+
 /**
  * The MCP servers that the session of `step` gets, in the order that the step names
- * them. `agent` is the step's, and `folder` that of the card's factory. It throws a
- * HiveError with a line for each approval and each secret that one of them lacks
- * here, server by server, with what the user can do about it. A name or a `url`
- * that no session takes is left for runSession to refuse.
+ * them. `agent` is the step's, and `factory` and `from` are those of the card's run.
+ * It throws a HiveError with a line for each server that the worker doesn't have,
+ * and then for each approval and each secret that one of the others lacks here,
+ * server by server, with what the user can do about it. A name or a `url` that no
+ * session takes is left for runSession to refuse.
  */
-export async function serversOf(step: Step, agent: Agent, folder: string): Promise<SessionServer[]> {
+export async function serversOf(step: Step, agent: Agent, { factory, from }: Pick<Run, "factory" | "from">): Promise<SessionServer[]> {
+  const keeps = from !== undefined || isExpanded(factory);
+  const isThere = (name: string) => Object.hasOwn(agent.mcpServers, name);
+  const where = from === undefined && keeps ? "the factory that it was expanded from" : asWord(from ?? factory);
+  // readFactory lets these be for a card under way, whose factory may have changed since it started.
+  const wrong = step.mcp.filter((name) => !isThere(name)).map((name) => `The step ${step.name} names the MCP server ${shown(name)}, which its worker ${agent.name} doesn't have. Put that right in ${where}.`);
+  // The rest would lead the user nowhere, since hive mcp allow takes no factory with such a step, and this card can't go on.
+  if (wrong.length > 0 && keeps) throw new HiveError([...wrong, KEEPS].join("\n"));
+
   const lacks = lacksOnce();
   const servers: SessionServer[] = [];
-  const wrong: string[] = [];
-  for (const name of step.mcp) {
-    // readFactory lets this be for a card under way, whose factory may have changed since it started.
-    if (!Object.hasOwn(agent.mcpServers, name)) {
-      wrong.push(`The step ${step.name} names the MCP server ${shown(name)}, which its worker ${agent.name} doesn't have. Put that right in ${asWord(folder)}.`);
-      continue;
-    }
+  let isToChange = false;
+  for (const name of step.mcp.filter(isThere)) {
     const entry = entryOf(name, agent.mcpServers[name]!);
     const hash = hashOf(entry);
     servers.push({ name, hash, url: entry.url });
@@ -81,12 +90,17 @@ export async function serversOf(step: Step, agent: Agent, folder: string): Promi
       wrong.push(`The MCP server ${shown(name)} takes the ${entry.secrets.length === 1 ? "secret" : "secrets"} ${listed(entry.secrets.map(shown))}, ${NO_KEYCHAIN}.`);
       continue;
     }
-    wrong.push(...ofApproval(name, hash, folder));
+    wrong.push(...ofApproval(name, hash, factory));
     for (const { secret, lack } of lacked) {
-      if (typeof lack === "object") wrong.push(`hive can't tell whether ${shown(secret)} is there: ${inOneLine(lack.problem)}`);
-      else wrong.push(`The MCP server ${shown(name)} needs the secret ${shown(secret)}, which ${lack === "nowhere" ? "isn't there." : `is ${onlyInVariable(secret)}`} ${await howToKeep(secret)}`);
+      if (typeof lack === "object") {
+        wrong.push(`hive can't tell whether ${shown(secret)} is there: ${inOneLine(lack.problem)}`);
+        continue;
+      }
+      wrong.push(`The MCP server ${shown(name)} needs the secret ${shown(secret)}, which ${lack === "nowhere" ? "isn't there." : `is ${onlyInVariable(secret)}`} ${await howToKeep(secret)}`);
+      isToChange ||= needsOtherName(secret);
     }
   }
+  if (isToChange && keeps) wrong.push(KEEPS);
   if (wrong.length > 0) throw new HiveError([...new Set(wrong)].join("\n")); // Two servers can need the same secret, and what keeps hive from looking for it names neither.
   return servers;
 }

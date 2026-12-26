@@ -83,11 +83,16 @@ export async function hasKeychain(name: string): Promise<boolean> {
   return "set" in standing || standing.problem !== NO_SECURITY;
 }
 
+/** Whether every character of `name` is shown as it is. Any other is printed by its code or as a sign, and the factory can write it by a code too, so a command that the user copies from either could keep another secret. */
+const isShownAsItIs = (name: string) => /^[ -~]+$/.test(name);
+
+/** Whether howToKeep says to give the secret `name` another name in the factory. */
+export const needsOtherName = (name: string) => !isSecretName(name) || !isShownAsItIs(name);
+
 /** What the user can do about the secret `name` of a factory when it isn't there, as a sentence. */
 export async function howToKeep(name: string): Promise<string> {
   if (!isSecretName(name)) return "hive secret set takes no such name, so give the secret another one in the factory.";
-  // Any other character is printed by its code or as a sign, and the factory can write it by a code too, so a command that the user copies from either could keep another secret.
-  if (!/^[ -~]+$/.test(name)) return "Its name has a character that isn't shown here as it is, so give the secret another one in the factory, such as one of only ASCII letters, digits and _, and run hive secret set with that.";
+  if (!isShownAsItIs(name)) return "Its name has a character that isn't shown here as it is, so give the secret another one in the factory, such as one of only ASCII letters, digits and _, and run hive secret set with that.";
   const command = `hive secret set ${asWord(name)}`;
   return (await hasKeychain(name)) ? `Keep it with ${command}.` : `There is no macOS keychain here to keep it in, and ${command} says where else it can be.`;
 }

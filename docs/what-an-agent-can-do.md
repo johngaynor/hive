@@ -17,7 +17,7 @@ That is at a step with [`x-may: change`](step-keys.md#what-a-steps-agent-may-do)
 
 Where the main agent may change files, at a step with `x-may: change` or `edit`, or with no `x-may`, it can also run `mkdir`, `touch`, `rm`, `rmdir`, `mv`, `cp` and `sed` in its working folder, the card's worktree. hive doesn't name these: Claude Code allows them itself in `acceptEdits`, the mode that hive starts the agent in at such a step.
 
-Any other agent can only read, since its step can only have `x-may: read`. It changes no file, and runs no command that changes anything, but at a step with `x-mcp` a tool of [an MCP server](#what-an-agent-with-an-mcp-server-can-do) may change something elsewhere. It gets a fresh session each time, but for the worker of a step with steps inside it, which [carries its session on](the-factory-spec.md#which-session-a-step-inside-a-step-has) among its own steps there.
+Any other agent can only read, since its step can only have `x-may: read`. It changes no file itself, and runs no command that changes anything, but for those that the repo's `hive.yaml` names, which may change files. At a step with `x-mcp`, a tool of [an MCP server](#what-an-agent-with-an-mcp-server-can-do) may change something elsewhere too. It gets a fresh session each time, but for the worker of a step with steps inside it, which [carries its session on](the-factory-spec.md#which-session-a-step-inside-a-step-has) among its own steps there.
 Both can also run commands that only read, as Claude Code judges them, and those that [the repo's `hive.yaml` names](more-commands-for-the-agents.md#more-commands-for-the-agents).
 Any command that changes something and is none of the above is refused, such as `git config`, a git alias, `gh pr merge` or `gh api`, unless `hive.yaml` names it.
 Only an agent at a step with [`x-web: true`](step-keys.md#letting-a-step-use-the-web) can search the web and read pages with Claude Code's tools `WebSearch` and `WebFetch`. Any other, a routine's too, is refused these two. At a step with `x-mcp`, [an MCP server](#what-an-agent-with-an-mcp-server-can-do) may have a tool of its own that does the same.
@@ -154,7 +154,7 @@ What this doc says of the sandbox and the guard is about the agent's commands, a
 - **A server with a `command` runs outside the sandbox, with all your rights.** It can read and change your files and reach any host, and hive sees nothing of that.
 - **The agent can send what it reads to a server's host.** A server with a `url` is on one, and one with a `command` can pass on what it gets.
 - **A server may have a tool that searches the web or reads pages,** also at a step without `x-web: true`.
-- **A tool may change something elsewhere, also for an agent that can only read.** Such an agent still changes no file itself and runs no command that changes anything. But hive can't tell a tool that writes from one that reads, so look at what a server offers before you approve it.
+- **A tool may change something elsewhere, also for an agent that can only read.** Such an agent still changes no file itself, and runs no command that changes anything but those that [the repo's `hive.yaml` names](more-commands-for-the-agents.md#more-commands-for-the-agents). But hive can't tell a tool that writes from one that reads, so look at what a server offers before you approve it.
 
 ## What a trial's agents get
 

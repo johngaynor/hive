@@ -906,15 +906,22 @@ for (const [what, damage] of DAMAGED) {
   });
 }
 
-/** The record of the factory in `folder`, beside the expanded `plain`, as an older hive named it: by what its records went by and the factory's own files. */
+/** The record of the factory in `folder`, which cards go through and which has no skill of its own, beside the expanded `plain`: by the factory's own files and `records`, what the records of an older hive went by. It is named as this hive names one, or hive would never look at it, whatever its own records go by. */
 function olderRecord(folder: string, records: string, plain: string): string {
   const files = createHash("sha256");
   for (const name of filesIn(folder)) {
     const bytes = readFileSync(path.join(folder, name));
     files.update(`${name}\0${bytes.length}\0`).update(bytes);
   }
-  return path.join(path.dirname(plain), `${createHash("sha256").update(`${records}\0${files.digest("hex")}`).digest("hex")}.json`);
+  return path.join(path.dirname(plain), `${createHash("sha256").update(`${records} with servers\0${files.digest("hex")}`).digest("hex")}.json`);
 }
+
+test("the record of an older hive that these tests write is named as hive names its own, by another number", (t) => {
+  const { folder } = strictOf(t);
+  const plain = expanded(folder);
+  const numbered = Array.from({ length: 1000 }, (_, records) => path.basename(olderRecord(folder, `${records}`, plain)));
+  assert.deepEqual(readdirSync(path.dirname(plain)).filter((name) => name.endsWith(".json") && !numbered.includes(name)), []);
+});
 
 /** Gives the harness of an import's workerDefaults another end. */
 const harnessEnd = (end: string) => (factory: string) => swap(factory, "factory.yaml", 'model: "" }', end);
@@ -2855,6 +2862,18 @@ for (const [owner, make, at, , agents] of EXTENDERS) {
       assert.deepEqual(kept(), []);
     });
   }
+}
+
+for (const [key, value] of [["mcpServers", '{ docs: { url: "https://example.com" } }'], ["secrets", "[NPM_TOKEN]"]] as const) {
+  test(`a factory that an older hive expanded, which extends a settings block with ${key} at its top, is refused all the same`, (t) => {
+    const { folder, sha, commit } = strictOf(t, block(HIGH_BLOCK));
+    topped(folder, FROM_BLOCK);
+    selecting(folder);
+    const plain = expanded(folder); // What is at the top of the block doesn't go into it, so the older hive made the same one of a block with it.
+    swap(folder, BASE, sha, commit((work) => block(`${key}: ${value}\n${HIGH_BLOCK}`)(path.join(work, IN))));
+    writeFileSync(olderRecord(folder, "41", plain), JSON.stringify(path.basename(plain)));
+    assert.deepEqual(problemsIn(() => expanded(folder)), [`${BLOCK}: ${notGiven(key)}`]);
+  });
 }
 
 /** Each row is what is closed in the fetched folder of an import that selects the settings strict and loose, by its path from there, the mode that it then has, and the problems, by that folder, the commit and the import's folder in the repo. */

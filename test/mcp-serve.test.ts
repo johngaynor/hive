@@ -3,7 +3,7 @@
 // secrets. The tests of the other hive mcp commands are in cli.test.ts.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -19,7 +19,13 @@ import { remember } from "./leftovers.ts";
 /** The values of the secrets ONE and TWO. Each has the other in it as a server uses one, and ONE has what a replacement could take for the text that it replaces. */
 const [ONE, TWO] = ["$& of {{TWO}}", "$1 of {{ONE}}"];
 
-/** The folders of a test: `work`, which hive is run in and which stands for a card's worktree, `tmp`, which is hive's TMPDIR, and `bin`, which is first on the PATH and has the program docs-mcp, which does `does`. The test gets a home of its own, for the approvals. It comes after `holding`, which puts a folder in TMPDIR too. */
+/** The folder of `home` that the program of each server gets an empty folder of its own in. */
+const startsIn = (home: string) => path.join(home, ".hive/mcp-serve");
+
+/** What is left of the folders of the programs, in `startsIn(home)` and in the TMPDIR of a test. */
+const leftIn = ({ home, tmp }: { home: string; tmp: string }) => [startsIn(home), tmp].flatMap((folder) => (existsSync(folder) ? readdirSync(folder) : []));
+
+/** The folders of a test: `work`, which hive is run in and which stands for a card's worktree, `tmp`, which is hive's TMPDIR, and `bin`, which is first on the PATH and has the program docs-mcp, which does `does`. The test gets a home of its own, for the approvals and the folders of the programs. It comes after `holding`, which puts a folder in TMPDIR too. */
 function places(t: TestContext, does: string) {
   const folder = tempFolder(t);
   const [home, work, tmp, bin] = ["home", "work", "tmp", "bin"].map((name) => path.join(folder, name)) as [string, string, string, string];
@@ -59,7 +65,8 @@ function toldIn(file: string): { args: string[]; env: Record<string, string>; cw
   return told;
 }
 
-test("hive mcp serve starts the program of an approved server with its args, five of hive's variables and its env with each secret filled in, and nothing else, in an empty folder that is gone afterwards", (t) => {
+// The tests of a repo can write TMPDIR, and a program such as npx runs what a folder above its own has.
+test("hive mcp serve starts the program of an approved server with its args, five of hive's variables and its env with each secret filled in, and nothing else, in an empty folder of ~/.hive, not of TMPDIR, that is gone afterwards", (t) => {
   holding(t, [["hive-secret/TWO", ME, TWO]]);
   const { folder, home, work, tmp } = places(t, TELLS);
   for (const [name, value] of Object.entries({ USER: "someone", LANG: "en_US.UTF-8", GH_TOKEN: "a-token", LINEAR_API_KEY: "a-key", HIVE_SECRET_ONE: ONE, HIVE_SECRET_THREE: "of no server" })) setEnv(t, name, value);
@@ -70,8 +77,8 @@ test("hive mcp serve starts the program of an approved server with its args, fiv
   const { args, env, cwd, holds } = toldIn(file);
   assert.deepEqual(args, ["--root", "my docs", ""]);
   assert.deepEqual(env, { PATH: process.env.PATH, HOME: home, USER: "someone", LANG: "en_US.UTF-8", TMPDIR: tmp, TOKEN: ONE, BOTH: `${ONE}, ${TWO} and ${ONE}`, LEVEL: "info", EMPTY: "{{}}" });
-  assert.deepEqual([path.dirname(cwd), holds], [tmp, []]);
-  assert.deepEqual(readdirSync(tmp), []);
+  assert.deepEqual([path.dirname(cwd), holds], [startsIn(home), []]);
+  assert.deepEqual(leftIn({ home, tmp }), []);
 });
 
 test("a variable of the server's own env goes before hive's, also the PATH that its program is looked up on, and one that hive doesn't have isn't there", (t) => {
@@ -95,10 +102,10 @@ const ENDS: [how: string, ends: string, code: number][] = [
 ];
 for (const [how, ends, code] of ENDS) {
   test(`a program that ends ${how} has hive mcp serve end with ${code}, and has its stdin, stdout and stderr`, (t) => {
-    const { work, tmp } = places(t, `${LEAVES}\nconst fs = require("node:fs");\nfs.writeSync(1, \`answers \${fs.readFileSync(0, "utf8")}\`);\nfs.writeSync(2, "a line for the log\\n");\n${ends}`);
+    const { work, ...its } = places(t, `${LEAVES}\nconst fs = require("node:fs");\nfs.writeSync(1, \`answers \${fs.readFileSync(0, "utf8")}\`);\nfs.writeSync(2, "a line for the log\\n");\n${ends}`);
     const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, "mcp", "serve", approve({ command: "docs-mcp" })], { cwd: work, encoding: "utf8", input: "a request\u001b\n" });
     assert.deepEqual([status, stdout, stderr], [code, "answers a request\u001b\n", "a line for the log\n"]);
-    assert.deepEqual(readdirSync(tmp), []);
+    assert.deepEqual(leftIn(its), []);
   });
 }
 
@@ -110,7 +117,7 @@ const { writeSync } = require("node:fs");
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => (writeSync(1, signal), setTimeout(() => (writeSync(1, " and ends"), process.exit(7)), 300)));
 setInterval(() => {}, 1000);
 writeSync(1, "hears ");`;
-    const { work, tmp } = places(t, hears);
+    const { work, ...its } = places(t, hears);
     const serving = spawn(process.execPath, [CLI, "mcp", "serve", approve({ command: "docs-mcp" })], { cwd: work, stdio: ["pipe", "pipe", "inherit"] });
     let said = "";
     serving.stdout.setEncoding("utf8").on("data", (text: string) => (said += text));
@@ -119,7 +126,7 @@ writeSync(1, "hears ");`;
     serving.kill(signal);
     await until("hive has ended", () => serving.exitCode !== null || serving.signalCode !== null, 30);
     assert.deepEqual([serving.exitCode, serving.signalCode], [7, null]);
-    assert.deepEqual(readdirSync(tmp), []);
+    assert.deepEqual(leftIn(its), []);
     await until("all that the program wrote is read", () => said === `hears ${signal} and ends`);
   });
 }
@@ -194,27 +201,28 @@ for (const [why, texts, before, says, keychain] of REFUSED) {
       const { status, stdout, stderr } = hive(work, "mcp", command, given);
       assert.deepEqual([status, stdout, stderr], [1, "", says(given, file)]);
       assert.equal(existsSync(started), false, "the program isn't started");
-      assert.deepEqual(readdirSync(tmp), [], "no folder is left");
+      assert.deepEqual(leftIn({ home, tmp }), [], "no folder is left");
     });
   }
 }
 
-/** Each row is an approved server that a command can't do its work with, and what hive says. The secret ONE is there. With `noTemp`, hive's TMPDIR isn't. */
-const CANT: [why: string, command: string, server: McpServer, says: (tmp: string) => string, noTemp?: true][] = [
+/** Each row is an approved server that a command can't do its work with, and what hive says, given the folder that the folders of the programs are in. The secret ONE is there. With `isFile`, a file is in the place of that folder. */
+const CANT: [why: string, command: string, server: McpServer, says: (folder: string) => string, isFile?: true][] = [
   ["a server with a url", "serve", { url: "https://mcp.example.com/mcp", headers: USES_ONE }, () => "The MCP server docs has a url, so there is no program to start. hive mcp headers prints its headers.\n"],
   ["a server with a command", "headers", { command: "docs-mcp", env: USES_ONE }, () => "The MCP server docs has a command, so it has no headers. hive mcp serve starts it.\n"],
-  ["a temp folder that isn't there", "serve", { command: "docs-mcp", env: USES_ONE }, (tmp) => `hive can't make a folder for the MCP server docs to start in: ENOENT: no such file or directory, mkdtemp '${tmp}/hive-mcp-XXXXXX'\n`, true],
+  ["a server with a command while a file is in the place of the folder that its own is made in", "serve", { command: "docs-mcp", env: USES_ONE }, (folder) => `hive can't make a folder for the MCP server docs to start in: EEXIST: file already exists, mkdir '${folder}'\n`, true],
   ["a program that isn't there", "serve", { command: "no such-mcp", env: USES_ONE }, () => "hive can't start 'no such-mcp', the program of the MCP server docs: ENOENT\n"],
   ["a value that no variable can have, with a secret in it", "serve", { command: "docs-mcp", env: { TOKEN: "{{ONE}}\0" } }, () => "hive can't start docs-mcp, the program of the MCP server docs: ERR_INVALID_ARG_VALUE\n"],
 ];
-for (const [why, command, server, says, noTemp] of CANT) {
+for (const [why, command, server, says, isFile = false] of CANT) {
   test(`hive mcp ${command} says why it can't take ${why}, and prints no value`, (t) => {
-    const { work, tmp } = places(t, "");
+    const { work, home, tmp } = places(t, "");
     setEnv(t, "HIVE_SECRET_ONE", ONE);
-    const temp = noTemp ? path.join(tmp, "gone") : tmp;
-    setEnv(t, "TMPDIR", temp);
-    const { status, stdout, stderr } = hive(work, "mcp", command, approve(server));
-    assert.deepEqual([status, stdout, stderr], [1, "", says(temp)]);
-    assert.deepEqual(readdirSync(tmp), [], "no folder is left");
+    const hash = approve(server);
+    if (isFile) writeFileSync(startsIn(home), "");
+    const { status, stdout, stderr } = hive(work, "mcp", command, hash);
+    assert.deepEqual([status, stdout, stderr], [1, "", says(startsIn(home))]);
+    if (isFile) rmSync(startsIn(home));
+    assert.deepEqual(leftIn({ home, tmp }), [], "no folder is left");
   });
 }

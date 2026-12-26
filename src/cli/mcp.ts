@@ -8,7 +8,7 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
-import { constants, tmpdir } from "node:os";
+import { constants } from "node:os";
 import path from "node:path";
 import { howToKeep, readSecret } from "../agent/secrets.ts";
 import { HiveError, saidBy } from "../error.ts";
@@ -18,6 +18,7 @@ import { listed } from "../factory/imports.ts";
 import { allow, allowed, entryOf, forget, hashOf, isAllowed } from "../factory/mcp-allowed.ts";
 import type { McpEntry } from "../factory/mcp-allowed.ts";
 import { filled, hostOf } from "../factory/servers.ts";
+import { hiveFolder } from "../files.ts";
 import { asWord, inAscii, inOneLine } from "../plain.ts";
 
 /** The entry of each MCP server that the factory in `folder` gives a worker, with that worker's name. It throws a FactoryError where hive show does. Like hive show, it reads the folder of a routine as a factory's, so it passes over what is wrong only in one of the two. */
@@ -126,10 +127,10 @@ async function valueOf(secret: string): Promise<string | null> {
   }
 }
 
-/** Makes an empty folder for the program of a server to start in, which `its` names. */
+/** Makes an empty folder for the program of a server to start in, which `its` names. It is in ~/.hive, since a program can run what a folder above its own has, as npx does with a `node_modules`, and the tests' sandbox lets them write in the temporary folders. */
 function folderFor(its: string): string {
   try {
-    return mkdtempSync(path.join(tmpdir(), "hive-mcp-"));
+    return mkdtempSync(path.join(hiveFolder("mcp-serve"), "server-"));
   } catch (error) {
     throw new HiveError(asLine(`hive can't make a folder for ${its} to start in: ${saidBy(error)}`));
   }

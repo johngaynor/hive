@@ -113,6 +113,8 @@ export interface Handoff {
   session?: string;
   /** What that session had cost by then, in US dollars, with the steps it ran before. */
   sessionCost?: number;
+  /** The name of the step that has had the web or an MCP server in that session, which only that step carries on, also once the factory no longer gives it either. It may be the step after this one, when that crashed or is still running. Not there when none has, or for a hand-off saved before hive kept it, and then the factory as it is now says whether this step has either. */
+  heard?: string;
   /** The newest commit in the worktree as the step began, when its agent isn't the factory's main one. The watch takes that as what was reviewed. A hand-off saved before hive kept this has none. */
   commit?: string;
   /** What the human said to what it asked, or at each of the step's gates, in turn. */

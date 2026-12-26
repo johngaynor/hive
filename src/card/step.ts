@@ -29,8 +29,8 @@ export function isSeenTo({ put }: CaseCard): boolean {
   return put !== undefined && !("how" in put && put.how === "made" && put.start === undefined);
 }
 
-/** Runs `step` next in `run`, tells `doing` what its agent does, and `waiting` when its session starts to wait for a usage limit. The main agent carries on the session of its last step, unless that was another step and had the web or an MCP server. So does the worker of a step with steps inside it, at its own steps right there, from when the card came into that step. Any other agent starts a fresh one. */
-export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing, waiting }: Pick<SessionSpec, "doing" | "waiting"> = {}): Promise<Handoff> {
+/** Runs `step` next in `run`, tells `doing` what its agent does, and `waiting` when its session starts to wait for a usage limit. The main agent carries on the session of its last step, unless another step had the web or an MCP server in it. So does the worker of a step with steps inside it, at its own steps right there, from when the card came into that step. Any other agent starts a fresh one. `save` is called when an earlier hand-off of `run` was changed, to say which step is to have either in the session that it carries on. */
+export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing, waiting, save }: Pick<SessionSpec, "doing" | "waiting"> & { save?: () => void } = {}): Promise<Handoff> {
   // Only the gates that ask in this run count, for what the agent is told and whether its brief is kept, and only the ways that its card's labels leave it.
   const step: Step = { ...inSpec, gates: gatesOf(inSpec, run), next: nextOf(inSpec, run) };
   const { card, issue, folder, handoffs, told, trial } = run;
@@ -52,9 +52,10 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
     : outer === undefined
       ? undefined
       : stayIn(factory, run, outer).findLast((handoff) => !handoff.skipped && sharedWithin(factory.steps[handoff.step]!) === outer);
-  // What a web page or an MCP server said stays in the session that read it, and out of the one that writes and pushes code.
-  const hearsOthers = ({ web, mcp }: Step) => web || mcp.length > 0;
-  const before = last !== undefined && last.step !== step.name && hearsOthers(factory.steps[last.step]!) ? undefined : last;
+  // What a web page or an MCP server said stays in the session that read it, and out of the one that writes and pushes code. The factory as it is now needn't have what the step had then.
+  const hears = ({ web, mcp }: Step) => web || mcp.length > 0;
+  const heardBy = ({ heard, step: name }: Handoff) => heard ?? (hears(factory.steps[name]!) ? name : undefined);
+  const before = last === undefined || ![undefined, step.name].includes(heardBy(last)) ? undefined : last;
   // A session that is carried on keeps the model it had, so going back to Claude Code's own choice has to be asked for.
   const hadModel = before !== undefined && factory.steps[before.step]!.model !== "";
   const links = designLinks(card);
@@ -85,7 +86,12 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
   const inside = ["this folder", ...(others.length === 0 ? [] : ["the repos named below"]), ...(skills === undefined ? [] : ["the folder of your skills"])];
   const reads = rights.replace(readOutside(["this folder"]), readOutside(inside));
   const otherRepos = otherReposPrompt(others);
-  const servers = await serversOf(step, agent, run.factory);
+  const servers = await serversOf(step, agent, run);
+  const heard = hears(step) ? step.name : before && heardBy(before);
+  if (before !== undefined && heard !== undefined && before.heard !== heard) {
+    before.heard = heard; // Before the session goes on, since a step that crashes hands off nothing that could say so.
+    save?.();
+  }
   const { id, cost, answer } = await runSession({
     folder,
     resume: before?.session,
@@ -115,7 +121,7 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
   const asks = status === "needs-human" || (status === "done" && step.gates.length > 0);
   const short = asks && brief !== undefined ? briefOf(brief) : "";
   const yes = status === "needs-human" && recommends === true ? { recommends: true as const } : {};
-  const ended: Handoff = { step: step.name, text: handoff.trim(), ...(short !== "" && { brief: short }), ...yes, next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, ...commit, ...(found.length > 0 && { findings: found }), answers: [] };
+  const ended: Handoff = { step: step.name, text: handoff.trim(), ...(short !== "" && { brief: short }), ...yes, next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, ...(heard !== undefined && { heard }), ...commit, ...(found.length > 0 && { findings: found }), answers: [] };
   if (status === "needs-human" && cards.length > 0) {
     const tidied = cards.map((card) => ({ title: card.title.trim(), text: card.text.trim(), case: card.case.trim() }));
     return { ...ended, text: `${handoff.trim()}${cardsShown(tidied, step.card)}`, cards: tidied };

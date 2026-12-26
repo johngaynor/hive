@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { HiveError } from "../../src/error.ts";
 import { END, readFactory } from "../../src/factory/factory.ts";
 import type { Step } from "../../src/factory/factory.ts";
@@ -186,19 +187,49 @@ const SESSIONS: [what: string, went: Went[], step: string, resumed: string | und
   ["of the scope's own worker after one that hive skipped",[["first", "second"], ["second", "third", { skipped: true }]], "third", "s1"],
   ["of the scope's own worker after a skipped one that has the web", [["second", "read"], ["read", "third", { skipped: true }]], "third", "s1"],
 ];
+/** A copy of the test factory with SCOPES, whose workers auditor and lead have the MCP server docs, which is approved until the test ends. */
+function withScopes(t: TestContext): string {
+  const folder = nested(copyOfFactory(t), SCOPES);
+  const docs = { command: "docs-mcp" };
+  for (const worker of ["lead", "auditor"]) swap(folder, `workers/${worker}/worker.md`, "---\n", `---\nmcpServers: ${JSON.stringify({ docs })}\n`);
+  allow(entryOf("docs", docs));
+  t.after(() => forget(hashOf(entryOf("docs", docs))));
+  return folder;
+}
+/** What claude prints in a session of that id that has docs, and that ends so. */
+const withDocs = (session: string, answer: Parameters<typeof answered>[1]) => `${JSON.stringify({ type: "system", subtype: "init", session_id: session, mcp_servers: [{ name: "docs", status: "connected" }] })}\n${answered(session, answer)}`;
+/** The session that claude was told to carry on, if any. */
+const resumedIn = ({ args }: { args: string[] }) => args.find((arg) => arg.startsWith("--resume="))?.slice("--resume=".length);
+
 for (const [what, went, step, resumed] of SESSIONS) {
   test(`a step ${what} ${resumed === undefined ? "gets a fresh session" : "carries on a session"}`, async (t) => {
-    const folder = nested(copyOfFactory(t), SCOPES);
-    const docs = { command: "docs-mcp" };
-    for (const worker of ["lead", "auditor"]) swap(folder, `workers/${worker}/worker.md`, "---\n", `---\nmcpServers: ${JSON.stringify({ docs })}\n`);
-    allow(entryOf("docs", docs));
-    t.after(() => forget(hashOf(entryOf("docs", docs))));
-    const its = readFactory(folder);
-    const init = JSON.stringify({ type: "system", subtype: "init", session_id: "new", mcp_servers: [{ name: "docs", status: "connected" }] });
-    const claude = fakeClaude(t, [`${init}\n${answered("new", { status: "done", handoff: "Done.", next: its.steps[step]!.next[0]!.step })}`]);
+    const its = readFactory(withScopes(t));
+    const claude = fakeClaude(t, [withDocs("new", { status: "done", handoff: "Done.", next: its.steps[step]!.next[0]!.step })]);
     const handoffs = went.map(([step, next, more], i): Handoff => ({ step, text: "Did it.", next, needsHuman: false, ...(more?.skipped ? {} : { session: `s${i + 1}` }), answers: [], ...more }));
     await runStep(its, its.steps[step]!, { ...newRun("A card", claude.folder), handoffs });
-    assert.equal(claude.calls()[0]!.args.find((arg) => arg.startsWith("--resume=")), resumed === undefined ? undefined : `--resume=${resumed}`);
+    assert.equal(resumedIn(claude.calls()[0]!), resumed);
+  });
+}
+
+/** Each row is what the first step of a card had, in the words of its stage, and what these are once the factory has lost it, which is while the card is under way and right after that step. Then the steps that run, whether each asks the human, who then answers, and the session that it carries on, if any. The nth of them is s<n>. */
+const LOST: [what: string, had: string, has: string, ran: [step: string, asks: boolean, resumed?: string][]][] = [
+  ["an MCP server", "x-mcp: [docs], prompt: Find it.", "prompt: Find it.", [["seek", false], ["third", false]]],
+  ["an MCP server, as a step of the main agent", "x-mcp: [docs], prompt: Ask for it.", "prompt: Ask for it.", [["ask", false], ["fix", false]]],
+  ["the web", "x-web: true, prompt: Look it up.", "prompt: Look it up.", [["read", false], ["third", false]]],
+  ["an MCP server, and that then ran again in its own session without it", "x-mcp: [docs], prompt: Find it.", "prompt: Find it.", [["seek", true], ["seek", false, "s1"], ["third", false]]],
+];
+for (const [what, had, has, ran] of LOST) {
+  test(`a step gets a fresh session after another of its worker that had ${what}, also when the factory has lost that since`, async (t) => {
+    const folder = withScopes(t);
+    const claude = fakeClaude(t, ran.map(([, asks, resumed], i) => withDocs(resumed ?? `s${i + 1}`, { status: asks ? "needs-human" : "done", handoff: "Did it.", next: "third" })));
+    let run = newRun("A card", claude.folder);
+    for (const [i, [step, asks]] of ran.entries()) {
+      if (i === 1) swap(folder, "factory.yaml", had, has);
+      const its = readFactory(folder, { anyForeman: true }); // As that of a card under way is read.
+      run.handoffs.push({ ...(await runStep(its, its.steps[step]!, run)), ...(asks && { answers: ["yes"] }) });
+      run = JSON.parse(JSON.stringify(run)); // As the next hive reads it.
+    }
+    assert.deepEqual(claude.calls().map(resumedIn), ran.map(([, , resumed]) => resumed));
   });
 }
 

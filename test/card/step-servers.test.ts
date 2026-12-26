@@ -464,17 +464,23 @@ test("the session of each step gets just the MCP servers that its x-mcp names an
 const reaching = (...names: string[]): McpServer => ({ url: DOCS.url, ...(names.length === 0 ? {} : { headers: Object.fromEntries(names.map((name, at) => [`Token-${at}`, `{{${name}}}`])) }) });
 const running = (...names: string[]): McpServer => ({ command: "files-mcp", ...(names.length === 0 ? {} : { env: Object.fromEntries(names.map((name, at) => [`TOKEN_${at}`, `{{${name}}}`])) }) });
 
-/** What a computer has for the servers of a step: those of them whose entry isn't approved, the secrets that the keychain has, those whose variable is set, and what spoils that, given the hash of the entry of docs. */
+/** What a computer has for the servers of a step: those of them whose entry isn't approved, the secrets that the keychain has, whether that is locked, the secrets whose variable is set, and what spoils that, given the hash of the entry of docs. With `keptFrom`, the card's factory is a folder that hive expanded one into: the one in that folder, or with null, one that the run doesn't name. */
 interface Here {
   unapproved?: string[];
   items?: string[];
+  isLocked?: true;
   variables?: string[];
   spoil?: (t: TestContext, docs: string) => void;
+  keptFrom?: string | null;
 }
 const isntApproved = (folder: string, name: string) => `The MCP server ${name} isn't approved. Approve its entry with hive mcp allow ${folder} ${name}, which prints it.`;
 const isntThere = (server: string, secret: string, how = `Keep it with hive secret set ${secret}.`) => `The MCP server ${server} needs the secret ${secret}, which isn't there. ${how}`;
-const onlyVariable = (secret: string, variable: string) => `The MCP server docs needs the secret ${secret}, which is only in the variable ${variable}, and a server in a session gets none from there. Keep it with hive secret set ${secret}.`;
+const onlyVariable = (secret: string, variable: string, how = `Keep it with hive secret set ${secret}.`) => `The MCP server docs needs the secret ${secret}, which is only in the variable ${variable}, and a server in a session gets none from there. ${how}`;
 const CHANGED_BY_HAND = "isn't what was approved, since its text doesn't have the hash that it is named by. Approve the server again with hive mcp allow <factory> <server>.";
+const TAKES_NONE = "hive secret set takes no such name, so give the secret another one in the factory.";
+const CANT_SHOW = "Its name has a character that isn't shown here as it is, so give the secret another one in the factory, such as one of only ASCII letters, digits and _, and run hive secret set with that.";
+const isGone = (name: string, where: string) => `The step plan names the MCP server ${name}, which its worker foreman doesn't have. Put that right in ${where}.`;
+const KEEPS = "The card keeps the factory as it is now, so once you have changed that, start the card again.";
 
 /** Each row is a step that can't start: what is wrong with its worker's MCP servers, those, the ones that its `x-mcp` names, what the computer has, and what hive says, given the factory's folder and the file of the approval of docs. */
 const STOPPED: [what: string, servers: Record<string, McpServer>, names: string[], here: Here, says: (folder: string, approval: string) => string[]][] = [
@@ -497,19 +503,19 @@ const STOPPED: [what: string, servers: Record<string, McpServer>, names: string[
   ["one with a secret that is nowhere", { docs: running("ONE") }, ["docs"], {}, () => [isntThere("docs", "ONE")]],
   ["one with a secret that is only in its variable", { docs: reaching("ONE") }, ["docs"], { variables: ["ONE"] }, () => [onlyVariable("ONE", "HIVE_SECRET_ONE")]],
   ["one with a secret of two words that is only in its variable", { docs: reaching("my token") }, ["docs"], { variables: ["my token"] }, () => [onlyVariable("'my token'", "'HIVE_SECRET_my token'")]],
-  ["one with a secret whose name hive doesn't take", { docs: reaching("ONE=1") }, ["docs"], {}, () => [isntThere("docs", "ONE=1", "hive secret set takes no such name, so give the secret another one in the factory.")]],
+  ["one with a secret whose name hive doesn't take", { docs: reaching("ONE=1") }, ["docs"], {}, () => [isntThere("docs", "ONE=1", TAKES_NONE)]],
   [
     "one with a secret whose name has another letter than it seems",
     { docs: reaching("Tоken") }, // The o is Cyrillic.
     ["docs"],
     {},
-    () => [isntThere("docs", "'T\\u043eken'", "Its name has a character that isn't shown here as it is, so give the secret another one in the factory, such as one of only ASCII letters, digits and _, and run hive secret set with that.")],
+    () => [isntThere("docs", "'T\\u043eken'", CANT_SHOW)],
   ],
   [
     "one with two secrets while the keychain is locked, though the variable of one is set",
     { docs: reaching("TWO", "ONE") },
     ["docs"],
-    { variables: ["ONE"], spoil: (t) => void holding(t, [], LOCKED) },
+    { variables: ["ONE"], isLocked: true },
     () => ["ONE", "TWO"].map((name) => `hive can't tell whether ${name} is there: security: User interaction is not allowed.`),
   ],
   [
@@ -524,20 +530,31 @@ const STOPPED: [what: string, servers: Record<string, McpServer>, names: string[
     { docs: reaching() },
     ["files", "a\nb", "docs"],
     { unapproved: ["docs"] },
-    (folder) => [...["files", "'a␊b'"].map((name) => `The step plan names the MCP server ${name}, which its worker foreman doesn't have. Put that right in ${folder}.`), isntApproved(folder, "docs")],
+    (folder) => [...["files", "'a␊b'"].map((name) => isGone(name, folder)), isntApproved(folder, "docs")],
   ],
+  // hive mcp allow takes no factory with such a step, and nobody can put this one right, so nothing is said of docs.
+  ["two that its worker no longer has, in a factory that the card keeps, beside one that isn't approved", { docs: reaching() }, ["files", "docs", "more"], { unapproved: ["docs"], keptFrom: "/their/my factory" }, () => [...["files", "more"].map((name) => isGone(name, "'/their/my factory'")), KEEPS]],
+  ["one that its worker no longer has, in a factory that the card keeps from one that it doesn't name", { docs: reaching() }, ["files", "docs"], { keptFrom: null }, () => [isGone("files", "the factory that it was expanded from"), KEEPS]],
+  ["one with a secret whose name hive doesn't take, in a factory that the card keeps, beside one that isn't approved", { docs: reaching("ONE=1"), files: running() }, ["docs", "files"], { unapproved: ["files"], keptFrom: "/their/factory" }, (folder) => [isntThere("docs", "ONE=1", TAKES_NONE), isntApproved(folder, "files"), KEEPS]],
+  ["one with a secret that is only in its variable, whose name has a letter that isn't in ASCII, in a factory that the card keeps", { docs: reaching("clé") }, ["docs"], { variables: ["clé"], keptFrom: "/their/factory" }, () => [onlyVariable("'cl\\u00e9'", "'HIVE_SECRET_cl\\u00e9'", CANT_SHOW), KEEPS]],
+  ["one that lacks its approval and a secret, in a factory that the card keeps", { docs: reaching("ONE") }, ["docs"], { unapproved: ["docs"], keptFrom: "/their/factory" }, (folder) => [isntApproved(folder, "docs"), isntThere("docs", "ONE")]],
 ];
-for (const [what, servers, names, { unapproved = [], items = [], variables = [], spoil }, says] of STOPPED) {
+for (const [what, servers, names, { unapproved = [], items = [], isLocked = false, variables = [], spoil, keptFrom }, says] of STOPPED) {
   test(`a step that names ${what} stops before its session starts, and says all that puts it right, with no value read`, async (t) => {
-    const folder = serving(copyOfFactory(t), servers, { plan: names });
+    const own = serving(copyOfFactory(t), servers, { plan: names });
+    const folder = keptFrom === undefined ? own : path.join(process.env.HOME!, ".hive/expanded", "0f".repeat(32));
+    if (keptFrom !== undefined) {
+      cpSync(own, folder, { recursive: true });
+      t.after(() => rmSync(folder, { recursive: true }));
+    }
     for (const [name, server] of Object.entries(servers)) if (!unapproved.includes(name)) approved(t, name, server);
     for (const name of variables) setEnv(t, `HIVE_SECRET_${name}`, "of-the-shell");
-    const keychain = holding(t, items.map((name) => [`hive-secret/${name}`, ME, "of-the-keychain"]));
+    const keychain = holding(t, items.map((name) => [`hive-secret/${name}`, ME, "of-the-keychain"]), isLocked ? LOCKED : "");
     const docs = hashOf(entryOf("docs", servers.docs!));
     spoil?.(t, docs);
     const claude = fakeClaude(t, [ANSWER]);
     const factory = readFactory(folder, { anyForeman: true }); // As that of a card under way is read.
-    await assert.rejects(runStep(factory, factory.steps.plan!, { ...newRun("A card", claude.folder), factory: folder }), (error) => {
+    await assert.rejects(runStep(factory, factory.steps.plan!, { ...newRun("A card", claude.folder), factory: folder, ...(typeof keptFrom === "string" && { from: keptFrom }) }), (error) => {
       assert.ok(error instanceof HiveError, String(error));
       assert.equal(error.message, says(folder, approvalOf(docs)).join("\n"));
       return true;
@@ -605,6 +622,32 @@ test("a card whose step's MCP server isn't approved and lacks its secret stops w
   const resumed = hive(folder, "resume");
   assert.deepEqual(claude.calls().map(({ args }) => args.filter((arg) => /^--(allowedTools=|resume)/.test(arg)).map((arg) => arg.match(/mcp__\w+/)?.[0])), [["mcp__docs"]], resumed.stderr);
   assert.equal(readRun(folder)!.handoffs.at(-1)!.text, "Text or a number?");
+});
+
+test("a step that crashed with an MCP server in the session of the step before it, and that runs again without one, still has the next step of its worker start a fresh session", (t) => {
+  const { checkout } = clonedRepo(t);
+  const docs = reaching();
+  approved(t, "docs", docs);
+  const factory = serving(copyOfFactory(t), { docs }, { build: ["docs"] });
+  const claude = fakeClaude(t, [
+    answered("main", { status: "done", handoff: "The plan." }),
+    new Error("The server is gone."),
+    answered("main", { status: "done", handoff: "Built without it." }),
+    answered("critic", { status: "done", handoff: "It holds.", next: "qa" }),
+    answered("fresh", { status: "needs-human", handoff: "Which app?" }),
+  ]);
+  const crashed = hive(checkout, "run", factory, "A card");
+  assert.match(crashed.stderr, /The server is gone\./);
+  const file = path.join(factory, "factory.yaml");
+  const spec = parse(readFileSync(file, "utf8"));
+  delete spec.blueprint.stages.build["x-hive"].mcp;
+  writeFileSync(file, stringify(spec));
+
+  const folder = `${checkout}-worktrees/a-card`;
+  const { stderr } = hive(folder, "resume");
+  assert.deepEqual(readRun(folder)!.handoffs.map(({ step }) => step), ["plan", "build", "review", "qa"], stderr);
+  const resumed = claude.calls().map(({ args }) => args.find((arg) => arg.startsWith("--resume="))?.slice("--resume=".length));
+  assert.deepEqual(resumed, [undefined, "main", "main", undefined, undefined]);
 });
 
 test("a card whose step has an MCP server leaves the value of its secret in no file of hive's, no event and no comment on its issue, both when the session fails with it and when it asks with it", async (t) => {
