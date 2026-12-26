@@ -32,7 +32,7 @@ interface Change {
 }
 
 const NOT_TEXT = "hive can't show a change to this file, since it isn't plain text, so the user isn't asked.";
-/** What Claude is told of a folder, a link that leads nowhere, and a file that hive may not read, also after a tap. */
+/** What Claude is told of a folder, a named pipe, and a file that hive may not read, also after a tap. */
 export const NOT_READ = "hive can't read this as a file, so it can't show the change, and it isn't made.";
 const MIXED = "Some lines of this file end in CRLF and others don't. An Edit could change more of them than hive can show, so the user isn't asked.";
 const UNSAID = "This call doesn't say what to change.";
@@ -45,9 +45,9 @@ const TOO_OFTEN = "old_string is in the file more than once. Give more of the te
 /** Why no chat may change the file `file_path` of a call, wherever the user taps, or null when one may. The file is taken by its real path alone, so that no link leads elsewhere than what the user reads. */
 export function whyKept(file: unknown, { space, repos }: Folders): string | null {
   if (typeof file !== "string" || !path.isAbsolute(file)) return "This call has no full path of a file.";
-  const lost = lostIn(file);
-  if (lost !== null) return `hive can't tell where ${lost} leads, so it can't show which file would change, and the change isn't made.`;
   const { real, folder } = placeOf(file);
+  const lost = lostIn(real); // Not of `file`, which can have a `..` or a slash at its end that hides the link.
+  if (lost !== null) return `hive can't tell where ${lost} leads, so it can't show which file would change, and the change isn't made.`;
   if (real !== file) return `Name the file by its real path, which is ${real}.`;
   const hives = path.join(homedir(), ".hive");
   if ([...space, hives, placeOf(hives).real].some((one) => isIn(file, one))) return "No chat may change a file of the space's own folder or of hive's, so the user isn't asked.";
