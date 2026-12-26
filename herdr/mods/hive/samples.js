@@ -25,6 +25,7 @@ import { samples as levelMenuSamples } from "./level-menu.js";
 import { samples as macTileSamples } from "./mac-tile.js";
 import { samples as needsSamples } from "./needs.js";
 import { samples as pipelineTileSamples } from "./pipeline-tile.js";
+import { samples as rentTableSamples } from "./rent-table.js";
 import { acrossSamples as routinesAcrossSamples, samples as routinesSamples } from "./routineview.js";
 import { samples as runsTileSamples } from "./runs-tile.js";
 import { daySamples as scalingDaySamples, monthSamples as scalingMonthSamples, samples as scalingTileSamples } from "./scaling-tile.js";
@@ -86,6 +87,7 @@ export const GROUPS = {
   "level-menu": levelMenuSamples,
   bar: barSamples,
   settings: (t, { settings }) => settings.samples(t),
+  "rent-table": rentTableSamples,
   "settings-space": settingsSpaceTileSamples,
   "factory-tile": factoryTileSamples,
 };
