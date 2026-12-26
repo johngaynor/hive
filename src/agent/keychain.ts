@@ -48,10 +48,10 @@ export function problemOf(error: unknown): string {
 /** Whether there is an item `item`, under any account. It asks for no value. */
 export const standingOf = (item: string): Promise<Standing> => ask("find-generic-password", item, PATIENCE);
 
-/** The value of the item `item`, or null when there is no such item. */
-export async function readValue(item: string): Promise<{ value: string | null } | { problem: string }> {
+/** The value of the item `item`, or null when there is no such item. `stop` ends the wait for it, which is a problem then. */
+export async function readValue(item: string, stop?: AbortSignal): Promise<{ value: string | null } | { problem: string }> {
   try {
-    const { stdout } = await promisify(execFile)("security", ["find-generic-password", "-s", item, "-w"], { timeout: PATIENCE });
+    const { stdout } = await promisify(execFile)("security", ["find-generic-password", "-s", item, "-w"], { timeout: PATIENCE, signal: stop });
     return { value: stdout.trim() };
   } catch (error) {
     if ((error as { code?: unknown }).code === NO_ITEM) return { value: null };
