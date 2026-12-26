@@ -82,20 +82,28 @@ const paired = (chat: number) => `Paired with chat ${chat}.`;
 const ignored = (chat: number) => `Ignored an update from chat ${chat}, which isn't paired.`;
 const anonymous = (chat: number) => `Ignored the code from chat ${chat}, since it was sent as a chat, as an anonymous admin's is, and not by one person. Send it as yourself.`;
 
-/** Each row is what is done, the chat that is paired then and the user who paired it, the messages that the bot sent, and the notifier's lines about chats. */
-const PAIRINGS: [what: string, steps: Step[], chat: number | null, user: number | null, sent: [number, string][], lines: string[]][] = [
-  ["the right code pairs its chat", [["pair"], ["send", A, last]], A, A, [[A, PAIRED]], [paired(A)]],
-  ["/start with the code pairs its chat", [["pair"], ["send", A, (codes) => `/start ${last(codes)}`]], A, A, [[A, PAIRED]], [paired(A)]],
-  ["a wrong code pairs nothing and gets no answer", [["pair"], ["send", A, () => "WRONGCOD"]], null, null, [], [ignored(A)]],
-  ["a second chat that sends the same code after pairing gets no answer", [["pair"], ["send", A, last], ["send", B, last]], A, A, [[A, PAIRED]], [paired(A), ignored(B)]],
-  ["a stranger after pairing gets no answer, and only its chat is noted", [["pair"], ["send", A, last], ["send", B, () => "my secret words"]], A, A, [[A, PAIRED]], [paired(A), ignored(B)]],
-  ["unpair forgets the chat, the old code is spent, and a new code pairs another", [["pair"], ["send", A, last], ["unpair"], ["pair"], ["send", A, (codes) => codes[0]!], ["send", B, last]], B, B, [[A, PAIRED], [B, PAIRED]], [paired(A), ignored(A), paired(B)]],
-  ["pair refuses while a chat is paired", [["pair"], ["send", A, last], ["pair refused"], ["send", B, last]], A, A, [[A, PAIRED]], [paired(A), ignored(B)]],
-  ["a member who sends the code in a group pairs it, and is kept as who paired it", [["pair"], ["send", GROUP, last, A]], GROUP, A, [[GROUP, PAIRED]], [paired(GROUP)]],
-  ["the code sent as a group, as an anonymous admin sends it, pairs nothing, and a member can still pair with it", [["pair"], ["send", GROUP, last, "anonymous"], ["send", GROUP, last, A]], GROUP, A, [[GROUP, PAIRED]], [anonymous(GROUP), paired(GROUP)]],
+/** What Telegram is asked for the bot's menu: that `chat` alone has it, and that it has it no more. */
+type Menu = [method: string, body: object];
+const scope = (chat: number) => ({ type: "chat", chat_id: chat });
+const menuIn = (chat: number): Menu => ["setMyCommands", { commands: [{ command: "new", description: "Start a chat with Claude" }, { command: "end", description: "End this chat" }, { command: "brief", description: "How your cards stand" }], scope: scope(chat) }];
+const noMenuIn = (chat: number): Menu => ["deleteMyCommands", { scope: scope(chat) }];
+const menusOf = (telegram: FakeTelegram): Menu[] => telegram.asked().filter(({ method }) => method.endsWith("MyCommands")).map(({ method, body }) => [method, body]);
+
+/** Each row is what is done, the chat that is paired then and the user who paired it, the messages that the bot sent, the notifier's lines about chats, and what Telegram was asked for the bot's menu. */
+const PAIRINGS: [what: string, steps: Step[], chat: number | null, user: number | null, sent: [number, string][], lines: string[], menus: Menu[]][] = [
+  ["the right code pairs its chat", [["pair"], ["send", A, last]], A, A, [[A, PAIRED]], [paired(A)], [menuIn(A)]],
+  ["/start with the code pairs its chat", [["pair"], ["send", A, (codes) => `/start ${last(codes)}`]], A, A, [[A, PAIRED]], [paired(A)], [menuIn(A)]],
+  ["a wrong code pairs nothing and gets no answer", [["pair"], ["send", A, () => "WRONGCOD"]], null, null, [], [ignored(A)], []],
+  ["a second chat that sends the same code after pairing gets no answer", [["pair"], ["send", A, last], ["send", B, last]], A, A, [[A, PAIRED]], [paired(A), ignored(B)], [menuIn(A)]],
+  ["a stranger after pairing gets no answer, and only its chat is noted", [["pair"], ["send", A, last], ["send", B, () => "my secret words"]], A, A, [[A, PAIRED]], [paired(A), ignored(B)], [menuIn(A)]],
+  ["unpair forgets the chat, the old code is spent, and a new code pairs another", [["pair"], ["send", A, last], ["unpair"], ["pair"], ["send", A, (codes) => codes[0]!], ["send", B, last]], B, B, [[A, PAIRED], [B, PAIRED]], [paired(A), ignored(A), paired(B)], [menuIn(A), noMenuIn(A), menuIn(B)]],
+  ["pair refuses while a chat is paired", [["pair"], ["send", A, last], ["pair refused"], ["send", B, last]], A, A, [[A, PAIRED]], [paired(A), ignored(B)], [menuIn(A)]],
+  ["a member who sends the code in a group pairs it, and is kept as who paired it", [["pair"], ["send", GROUP, last, A]], GROUP, A, [[GROUP, PAIRED]], [paired(GROUP)], []],
+  ["the code sent as a group, as an anonymous admin sends it, pairs nothing, and a member can still pair with it", [["pair"], ["send", GROUP, last, "anonymous"], ["send", GROUP, last, A]], GROUP, A, [[GROUP, PAIRED]], [anonymous(GROUP), paired(GROUP)], []],
+  ["unpair forgets a group, which never had the bot's menu", [["pair"], ["send", GROUP, last, A], ["unpair"]], null, null, [[GROUP, PAIRED]], [paired(GROUP)], []],
 ];
 
-for (const [what, steps, chat, user, sent, lines] of PAIRINGS) {
+for (const [what, steps, chat, user, sent, lines, menus] of PAIRINGS) {
   test(`pairing: ${what}`, async (t) => {
     const mac = computer(t);
     const notifier = await startNotifier(t, mac);
@@ -119,7 +127,7 @@ for (const [what, steps, chat, user, sent, lines] of PAIRINGS) {
       } else if (step[0] === "unpair") {
         const { status, stdout, stderr } = mac.hive("notifier", "unpair");
         assert.deepEqual([status, stderr], [0, ""]);
-        assert.ok(stdout.startsWith("The chat "), stdout);
+        assert.match(stdout, /^The chat -?\d+ is no longer paired\. To pair one again:\n {2}\S.* notifier pair\n$/);
         assert.equal(mac.saved("chat"), null);
         assert.equal(mac.saved("user"), null);
       } else {
@@ -133,11 +141,75 @@ for (const [what, steps, chat, user, sent, lines] of PAIRINGS) {
     assert.equal(mac.saved("chat"), chat === null ? null : String(chat));
     assert.equal(mac.saved("user"), user === null ? null : String(user));
     assert.deepEqual(mac.telegram.asked().filter(({ method }) => method === "sendMessage").map(({ body }) => [body.chat_id, body.text]), sent);
+    assert.deepEqual(menusOf(mac.telegram), menus);
     assert.equal(await notifier.stop(), 130); // Before its lines are read, since the last one can arrive here after the offset is saved. Once it has stopped, all of them have.
     assert.deepEqual(notifier.said().split("\n").filter((line) => /^(Paired|Ignored)/.test(line)), lines);
     for (const text of texts) assert.ok(!notifier.said().includes(text), `${text} is not in what the notifier said`);
   });
 }
+
+/** Has `chat` be the one that is paired on `mac`. */
+function pairWith(mac: ReturnType<typeof computer>, chat: number): void {
+  mkdirSync(path.dirname(mac.file("chat")), { recursive: true });
+  writeFileSync(mac.file("chat"), `${chat}\n`);
+}
+
+for (const [what, chat, menus] of [["a private chat paired sets the bot's menu there", A, [menuIn(A)]], ["a group paired sets no menu", GROUP, []], ["no chat paired sets no menu", null, []]] as const) {
+  test(`a notifier that starts with ${what}`, async (t) => {
+    const mac = computer(t);
+    if (chat !== null) pairWith(mac, chat);
+    const notifier = await startNotifier(t, mac);
+    assert.equal(await notifier.stop(), 130);
+    assert.deepEqual(menusOf(mac.telegram), menus);
+  });
+}
+
+test("a chat that is unpaired while the notifier sets the bot's menu there doesn't keep it", async (t) => {
+  const mac = computer(t);
+  const notifier = await startNotifier(t, mac);
+  mac.hive("notifier", "pair");
+  mac.telegram.hold("setMyCommands");
+  mac.telegram.send(A, mac.saved("code")!);
+  await until("Telegram is asked to set the menu", () => menusOf(mac.telegram).length === 1);
+  assert.equal(mac.hive("notifier", "unpair").status, 0);
+  assert.deepEqual(menusOf(mac.telegram), [menuIn(A), noMenuIn(A)]);
+  mac.telegram.hold(null);
+  await until("the notifier has taken the update", () => mac.saved("offset") === "101");
+  assert.deepEqual(menusOf(mac.telegram), [menuIn(A), noMenuIn(A), noMenuIn(A)]);
+  assert.equal(await notifier.stop(), 130);
+});
+
+/** Each row is how Telegram fails to take the bot's menu away, and what hive notifier unpair says of why. */
+const LEFT: [fails: "throws" | "rejects", why: string][] = [
+  ["throws", "Telegram couldn't be reached for deleteMyCommands. Check that this computer is online."],
+  ["rejects", "Telegram couldn't do deleteMyCommands: Bad Request: chat not found."],
+];
+for (const [fails, why] of LEFT) {
+  test(`hive notifier unpair still unpairs when Telegram ${fails === "throws" ? "can't be reached" : "refuses"} for the bot's menu, and says that it may still be there`, async (t) => {
+    const mac = computer(t);
+    pairWith(mac, A);
+    writeFileSync(mac.file("user"), `${A}\n`);
+    mac.telegram.fail(fails, "deleteMyCommands");
+    const { status, stdout, stderr } = mac.hive("notifier", "unpair");
+    assert.deepEqual([status, stderr], [0, ""]);
+    const [first, second, ...more] = stdout.split("\n");
+    assert.equal(first, `The chat ${A} is no longer paired. To pair one again:`);
+    assert.match(second!, /^ {2}\S.* notifier pair$/);
+    assert.deepEqual(more, [`Its menu may still list the bot's commands, since hive couldn't take that away: ${why} To try again, pair the chat and unpair it again.`, ""]);
+    assert.deepEqual([mac.saved("chat"), mac.saved("user")], [null, null]);
+  });
+}
+
+test("a notifier that can't set the bot's menu says so, and goes on", async (t) => {
+  const mac = computer(t);
+  pairWith(mac, A);
+  mac.telegram.fail("rejects", "setMyCommands");
+  const notifier = await startNotifier(t, mac);
+  mac.telegram.send(A, "/end");
+  await until("the notifier answers", () => mac.telegram.asked().some(({ method }) => method === "sendMessage"));
+  assert.equal(await notifier.stop(), 130);
+  assert.ok(notifier.said().startsWith(`The bot's menu couldn't be set in the chat ${A}: Telegram couldn't do setMyCommands: Bad Request: chat not found. The notifier tries again the next time that it starts.\n`), notifier.said());
+});
 
 /** Each row is whether a chat is paired, how hive notifier test ends, what it says, and the messages that the bot sent. */
 const TESTS: [what: string, chat: string | null, status: number, says: (output: { stdout: string; stderr: string }) => boolean, sent: [number, string][]][] = [

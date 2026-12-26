@@ -311,7 +311,7 @@ test("a reply to the message that the dispatcher can't rent does nothing: the me
   telegram.reply(PAIRED, 1, "yes");
   await until("the reply is seen to", () => saved("offset") !== null);
   await wait(500);
-  assert.deepEqual(telegram.asked().map(({ method }) => method).filter((method) => method !== "getMe"), ["sendMessage"]);
+  assert.deepEqual(telegram.asked().map(({ method }) => method).filter((method) => method !== "getMe" && method !== "setMyCommands"), ["sendMessage"]);
   assert.equal(await notifier.stop(), 130);
 });
 
