@@ -58,8 +58,18 @@ const BASE: Record<string, string> = {
   "CLAUDE.md": "one\n",
   "test/card/guides.test.ts": 'const guide = "CLAUDE.md";\n',
   "test/card/lists.test.ts": 'const list = path.join("test", "changed.yaml");\n',
+  "factories/default/build.md": "one\n",
+  "test/factory/factory.test.ts": "one\n",
+  "test/card/by-path.test.ts": 'const folder = "factories/default";\n',
+  "test/card/by-name.test.ts": "const through = \"hive's factory default\";\n",
   "package.json": "{}\n",
 };
+
+/** What a change to a file of factories/default runs beside the area factory: the test files that name it by its folder, and as hive calls it. */
+const NAME_DEFAULT = [
+  "card/by-name, for test/card/by-name.test.ts, which names factories/default",
+  "card/by-path, for test/card/by-path.test.ts, which names factories/default",
+];
 
 /** What a change to src/git/a.ts runs, through each form of import: export … from, import "…", import("…"), import … from and import type … from. */
 const REACH_A = [
@@ -157,7 +167,10 @@ const PICKED: [what: string, change: (checkout: string) => void, areas: string, 
   ["test/changed.yaml, which a test file names without its folder", listChanged, "card/lists", runs("card/lists, for test/card/lists.test.ts, which names test/changed.yaml")],
   ["test/changed.yaml when no test file names it", (c) => (git(c, "rm", "--quiet", "test/card/lists.test.ts"), commit(c), listChanged(c)), "", all("no changed file is in a test area.")],
   ["test/changed.yaml when no test file names it, beside a source file", (c) => (git(c, "rm", "--quiet", "test/card/lists.test.ts"), commit(c), listChanged(c), write(c, "src/watch/watch-main.ts")), "watch", runs("watch, for src/watch/watch-main.ts")],
-  ["a file under factories/", (c) => write(c, "factories/default/build.md"), "", all("factories/default/build.md can't be placed by its path.")],
+  ["a file of a factory under factories/, which test files name", (c) => write(c, "factories/default/build.md"), "card/by-name card/by-path factory", runs(...NAME_DEFAULT, "factory, for factories/default/build.md")],
+  ["a deleted file of a factory", (c) => rmSync(path.join(c, "factories/default/build.md")), "card/by-name card/by-path factory", runs(...NAME_DEFAULT, "factory, for factories/default/build.md")],
+  ["two files of a factory", (c) => (write(c, "factories/default/build.md"), write(c, "factories/default/factory.yaml")), "card/by-name card/by-path factory", runs(...NAME_DEFAULT, "factory, for factories/default/build.md, factories/default/factory.yaml")],
+  ["a file of a factory in a repo with no test/factory/", (c) => (git(c, "rm", "--quiet", "test/factory/factory.test.ts"), commit(c), write(c, "factories/default/build.md")), "", all("factories/default/build.md can't be placed by its path.")],
   ["a test file whose area isn't a plain name", (c) => write(c, "test/card/a b.test.ts"), "", all("test/card/a b.test.ts can't be placed by its path.")],
   ["a file in the all: list", (c) => (write(c, "src/git/worktree.ts"), write(c, "src/watch/watch-main.ts")), "", all("test/changed.yaml says that src/git/worktree.ts needs them all.")],
   ["a file in a folder of the all: list", (c) => write(c, "src/kept/kept.ts"), "", all("test/changed.yaml says that src/kept/kept.ts needs them all.")],
@@ -274,6 +287,8 @@ const HIVES_OWN: [file: string, areas: string[]][] = [
   ["test/fake-telegram.ts", ["card/trial", "herdr/settings", "install", "notify/notifier", "notify/notifier-acts", "notify/notifier-brief", "notify/notifier-chats", "notify/notifier-events", "notify/notifier-merges"]],
   ["test/notify/notifier-shared.ts", ["card/trial", "notify/notifier-acts", "notify/notifier-brief", "notify/notifier-chats", "notify/notifier-events", "notify/notifier-merges"]],
   ["test/changed.yaml", ["git/git-hardened", "repo/commands", "runner/changed"]],
+  ["factories/default/imports/base.yaml", ["card/cli-chat", "card/cli-watch", "cli", "factory", "fixture", "herdr/factory-tile", "herdr/space-tab", "routine/routine-start", "routine/routine-stop", "runner/changed", "space/space", "space/space-commands", "watch/watch-factory", "watch/watch-fixes", "watch/watch-protected", "watch/watch-todo", "watch/watching-space"]],
+  ["factories/docs/factory.yaml", ["cli", "factory", "fixture", "herdr/factory-tile", "space/space", "watch/watch-automerge"]],
 ];
 
 /** Whether an area runs among those picked, by its own name or by a folder area that holds it, as herdr holds herdr/chats. */
@@ -290,6 +305,25 @@ for (const [file, areas] of HIVES_OWN) {
     assert.deepEqual(areas.filter((area) => !runsAmong(picked, area)), [], says);
   });
 }
+
+/** Each row is a file of a factory that hive ships, and the areas that a change to it must not pick, since their test files name only the other factory. It is the pick before it is narrowed, since narrowing one that is too wide would leave them out. */
+const NOT_PICKED: [file: string, areas: string[]][] = [
+  ["factories/docs/factory.yaml", ["card/cli-chat", "watch/watch-todo"]],
+  ["factories/default/imports/base.yaml", ["watch/watch-automerge"]],
+];
+
+for (const [file, areas] of NOT_PICKED) {
+  test(`hive test --changed doesn't pick the tests that name only the other factory for hive's own ${file}`, () => {
+    const { areas: picked, says } = pickedFor(HIVE, [{ file, deleted: false }], hivesList(), { narrows: false });
+    assert.ok(picked.includes("factory"), says); // A run of all the tests has no areas.
+    assert.deepEqual(areas.filter((area) => runsAmong(picked, area)), [], says);
+  });
+}
+
+test("a change to a file right in hive's own factories/, in no factory's folder, runs all the tests", () => {
+  const picked = pickedFor(HIVE, [{ file: "factories/made.md", deleted: false }], hivesList());
+  assert.deepEqual(picked, { areas: [], says: all("factories/made.md can't be placed by its path.") });
+});
 
 /** How much of hive's own suite, in %, the areas that a change to `files` picks are before they are narrowed, by its test/times.txt. */
 function hivesShare(files: string[]): number {

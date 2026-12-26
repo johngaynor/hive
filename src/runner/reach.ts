@@ -327,7 +327,7 @@ export interface RentingState {
   rented: number | null;
   /** Why AWS couldn't say, or why a machine couldn't be rented, or null when nothing failed. */
   why: string | null;
-  /** How many of the machines that are idle now are spare, and so not free for the shards of a run. It is left out when none is, and by a dispatcher of an older hive. */
+  /** How many of the machines that are idle now are spare, and so not free for the shards of a run. One whose worker has `isKept` isn't counted, since that says so already. It is left out when none is, and by a dispatcher of an older hive. */
   spare?: number | undefined;
   /** How many of the rented machines are starting. Such a one isn't being given back, and no worker on it has connected since this dispatcher started. It is left out when none is, when `rented` is null, and by a dispatcher of an older hive. */
   starting?: number | undefined;
@@ -365,6 +365,8 @@ export interface WorkerState {
   tier?: number | undefined;
   /** Whether its worker is there, also when it is switched off or can't do runs, which `state` doesn't tell from one that has gone. A dispatcher of an older hive leaves it out. */
   isConnected?: boolean | undefined;
+  /** Whether it is kept for pinned runs while another machine that is connected and isn't kept could take runs, also a busy one, so that a run that isn't pinned leaves it free. It is left out otherwise, and by a dispatcher of an older hive. */
+  isKept?: true | undefined;
   /** What it costs for an hour in dollars, since when it is up in milliseconds since 1970, and what it has cost since then. It is there for a rented machine that is connected, and a dispatcher of an older hive leaves it out. */
   rented?: { price: number; since: number; cost: number } | undefined;
   /** Since when it stands so, in milliseconds since 1970. */

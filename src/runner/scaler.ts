@@ -243,8 +243,8 @@ interface Scaler {
   noteWaits: () => void;
   /** This computer slept, so when each worker was last connected isn't known any more. */
   slept: () => void;
-  /** How it rents, for whoever asks the dispatcher. `hasConnected` says whether a worker on the machine of that name has connected since the dispatcher started, by which a machine is starting or not. */
-  state: (hasConnected: (name: string) => boolean) => RentingState;
+  /** How it rents, for whoever asks the dispatcher. `hasConnected` says whether a worker on the machine of that name has connected since the dispatcher started, by which a machine is starting or not. `isLeftFree` says whether one there has `isKept` in its WorkerState, and a spare that has isn't counted, since hive test leaves it out already. */
+  state: (hasConnected: (name: string) => boolean, isLeftFree: (name: string) => boolean) => RentingState;
   /** Why it rents no machine for a run that waits, whatever the level, or null when nothing but the level keeps it from that. */
   cantRent: () => string | null;
   /** Ends all that goes on, and waits until it has. A machine that is being given back and still has its instance is kept. */
@@ -720,10 +720,10 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       if (now !== null) noteWaits(now);
     },
     slept: () => void (began = Date.now()),
-    state: (hasConnected) => {
+    state: (hasConnected, isLeftFree) => {
       const now = facts();
       const names = known(now);
-      const spare = now !== null && isInUse(now, names) ? sparesOf(figuresAt(levelAt(levels, Date.now())), now.workers, names.filter((name) => !leaving.has(name))).length : 0;
+      const spare = now !== null && isInUse(now, names) ? sparesOf(figuresAt(levelAt(levels, Date.now())), now.workers, names.filter((name) => !leaving.has(name))).filter((name) => !isLeftFree(name)).length : 0;
       const starting = isListed ? rented.filter((name) => !leaving.has(name) && !hasConnected(name)).length : 0;
       const givenBack = isListed ? leaving.size : 0;
       return { rented: isListed ? rented.length : null, why: whyNot(), ...(spare === 0 ? {} : { spare }), ...(starting === 0 ? {} : { starting }), ...(givenBack === 0 ? {} : { leaving: givenBack }) };

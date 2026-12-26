@@ -12,7 +12,7 @@
 23.1 test/card/cli-breakdown.test.ts
 43.5 test/card/cli-chat.test.ts
 18.0 test/card/cli-cut-short.test.ts
-116.5 test/card/cli-follow.test.ts
+170.6 test/card/cli-follow.test.ts
 14.2 test/card/cli-goes-round.test.ts
 10.0 test/card/cli-killed.test.ts
 12.8 test/card/cli-locks.test.ts
@@ -36,6 +36,7 @@
 11.8 test/card/step-guard.test.ts
 17.0 test/card/step-handoff.test.ts
 14.3 test/card/step-repo-design.test.ts
+4.9 test/card/step-servers.test.ts
 3.7 test/card/step-skills.test.ts
 13.8 test/card/step-told.test.ts
 7.4 test/card/trial.test.ts

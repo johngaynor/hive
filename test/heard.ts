@@ -12,12 +12,13 @@ import { setTimeout } from "node:timers/promises";
  * it, such as `hive follow`. Call it right after the spawn, or it can miss what
  * came before.
  *
- * `out` and `err` are what it has printed so far to stdout and to stderr, and
- * `printed` is a sentence for a message that has both. `how` is its exit code and
- * the signal that ended it, one of them null, or null alone until it has ended and
- * its output has closed, with all that was printed read. That goes by its `close`:
- * its exitCode is set before then, and stays null when a signal ends it. A child
- * of it that still has its output can print more, and holds that `close` back.
+ * `out` and `err` are what it has printed so far to stdout and to stderr, `said` is
+ * both as one text, in the order that it came, and `printed` is a sentence for a
+ * message that has both. `how` is its exit code and the signal that ended it, one
+ * of them null, or null alone until it has ended and its output has closed, with
+ * all that was printed read. That goes by its `close`: its exitCode is set before
+ * then, and stays null when a signal ends it. A child of it that still has its
+ * output can print more, and holds that `close` back.
  *
  * `has` waits until it has printed `text` to either. It fails as soon as there is
  * a `how` without that, or once it has looked for `seconds`, 20 times a second. So
@@ -26,9 +27,9 @@ import { setTimeout } from "node:timers/promises";
  * its own.
  */
 export function heard(what: string, running: ChildProcess & { stdout: Readable; stderr: Readable }) {
-  let [out, err] = ["", ""];
-  running.stdout.setEncoding("utf8").on("data", (text: string) => (out += text));
-  running.stderr.setEncoding("utf8").on("data", (text: string) => (err += text));
+  let [out, err, said] = ["", "", ""];
+  running.stdout.setEncoding("utf8").on("data", (text: string) => ((out += text), (said += text)));
+  running.stderr.setEncoding("utf8").on("data", (text: string) => ((err += text), (said += text)));
   let how: [code: number | null, signal: NodeJS.Signals | null] | null = null;
   running.on("close", (...ended) => (how = ended));
   const printed = () => `It printed ${JSON.stringify(out)}, and as errors ${JSON.stringify(err)}.`;
@@ -40,5 +41,5 @@ export function heard(what: string, running: ChildProcess & { stdout: Readable; 
       await setTimeout(50);
     }
   };
-  return { out: () => out, err: () => err, how: () => how, printed, has };
+  return { out: () => out, err: () => err, said: () => said, how: () => how, printed, has };
 }

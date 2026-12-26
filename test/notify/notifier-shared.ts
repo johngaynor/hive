@@ -11,6 +11,7 @@ import type { EventName } from "../../src/card/events.ts";
 import { CLI, until } from "../dispatching.ts"; // Which gives the tests a home folder of their own, before NOTIFY below is in it.
 import { fakeTelegram } from "../fake-telegram.ts";
 import type { Asked, FakeTelegram } from "../fake-telegram.ts";
+import { heard } from "../heard.ts";
 import { remember } from "../leftovers.ts";
 
 /**
@@ -78,14 +79,13 @@ export function fresh(t: TestContext, { paired = true, notify = ALL.map((name) =
 export async function startNotifier(t: TestContext, telegram: FakeTelegram) {
   const env = { ...process.env, HIVE_TELEGRAM_TOKEN: undefined, NODE_OPTIONS: undefined, ...telegram.env };
   const running = spawn(process.execPath, [CLI, "notifier"], { cwd: homedir(), env, stdio: ["ignore", "pipe", "pipe"] });
-  let said = "";
-  for (const output of [running.stdout, running.stderr]) output.on("data", (chunk: Buffer) => (said += chunk));
+  const { said, has } = heard("hive notifier", running);
   const ended = once(running, "close").then(([code]) => code as number | null);
   t.after(() => void running.kill("SIGKILL"));
-  await until("the notifier reads the updates", () => said.includes("Ctrl-C") || running.exitCode !== null);
-  assert.equal(running.exitCode, null, said);
+  await has("Ctrl-C", 30);
+  assert.equal(running.exitCode, null, said());
   const state = () => (running.exitCode === null && running.signalCode === null ? "it still runs" : `it has ended, with exit code ${running.exitCode} and signal ${running.signalCode}`);
-  return { said: () => said, state, stop: async () => (remember(), running.kill("SIGTERM"), await ended) }; // The hives of its chats outlive it.
+  return { said, state, stop: async () => (remember(), running.kill("SIGTERM"), await ended) }; // The hives of its chats outlive it.
 }
 
 export type Notifier = Awaited<ReturnType<typeof startNotifier>>;

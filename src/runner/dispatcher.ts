@@ -690,8 +690,12 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     const goneSince = own === undefined ? began : own.isGone ? own.since : null;
     return goneSince !== null && Date.now() - goneSince < lease && !isOff(OWN) && !isHeld(OWN) && !couldNotStart(run, OWN);
   };
-  /** The machines other than `worker` that are there and could take the run, also those that are busy now. One that has gone has a `why` too. */
-  const othersFor = (run: Run, worker: string) => [...workers].flatMap(([name, { why }]) => (!isOneWorker(name, worker) && mayGoTo(run, name) && whyOf(name, why) === null && !isOff(name) && !couldNotStart(run, name) ? [name] : []));
+  /** The machines other than `worker` that are there and can take runs, also those that are busy now. One that has gone has a `why` too. */
+  const othersThere = (worker: string) => [...workers].flatMap(([name, { why }]) => (!isOneWorker(name, worker) && whyOf(name, why) === null && !isOff(name) ? [name] : []));
+  /** Those of them that could take the run. */
+  const othersFor = (run: Run, worker: string) => othersThere(worker).filter((name) => mayGoTo(run, name) && !couldNotStart(run, name));
+  /** Whether the worker is left free for pinned runs, as far as can be told with no run to go by: it is kept, and a machine that isn't could take runs. */
+  const isLeftFree = (worker: string) => isKept(worker) && othersThere(worker).some((name) => !isKept(name));
   const couldGoElsewhere = (run: Run, worker: string) => othersFor(run, worker).length > 0;
   /** Whether the run is to leave the worker free for pinned runs, since a machine that isn't kept could take it. The one that it went back from doesn't count, or neither of the two would get the run. */
   const leavesFree = (run: Run, worker: string) => run.pinned === "" && isKept(worker) && othersFor(run, worker).some((name) => !isKept(name) && (run.backFrom === null || !isOneWorker(run.backFrom, name)));
@@ -975,10 +979,10 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   }, BACK);
 
   /** How the worker stands, but for its run and whether it can take one. */
-  const placeOf = (name: string, standing: Standing): Pick<WorkerState, "tier" | "isConnected" | "rented"> => {
+  const placeOf = (name: string, standing: Standing): Pick<WorkerState, "tier" | "isConnected" | "isKept" | "rented"> => {
     const [isConnected, time] = [isThere(standing), times.of(name)];
     const isRented = isConnected && time !== undefined && time.price !== null;
-    return { tier: tierOf(name), isConnected, ...(isRented ? { rented: { price: time.price!, since: time.since, cost: costOf(time) } } : {}) };
+    return { tier: tierOf(name), isConnected, ...(isLeftFree(name) ? { isKept: true } : {}), ...(isRented ? { rented: { price: time.price!, since: time.since, cost: costOf(time) } } : {}) };
   };
   const stateOf = (name: string, standing: Standing): WorkerState => {
     const { isGone, why, since } = standing;
@@ -1083,6 +1087,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     failedSince.clear();
   };
   const hasConnected = (machine: string) => [...heardFrom].some((worker) => isOf(machine, worker));
+  const hasLeftFree = (machine: string) => [...workers.keys()].some((worker) => isOf(machine, worker) && isLeftFree(worker));
   const scaler = openScaler(rentFacts, says, dropGivenBack, keepScaled, (leaving, rented) => {
     endFailures();
     const isConnected = (worker: string) => workers.has(worker) && isThere(workers.get(worker)!);
@@ -1278,7 +1283,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       lookPrices(); // So that it has a price or a level that was just set.
       const waiting = queue.order().flatMap((id) => runs.get(id) ?? []);
       const pinnedTo = waiting.flatMap(({ pinned }) => (pinned === "" ? [] : [pinned]));
-      const state: State = { workers: [...workers].map(([name, standing]) => stateOf(name, standing)), waiting: waiting.map(({ checkout }) => checkout), ...(pinnedTo.length === 0 ? {} : { pinned: pinnedTo.length, pinnedTo }), rentedCost: times.cost(Date.now()), renting: scaler.state(hasConnected), cantRent: scaler.cantRent(), level: levelAt(levels, Date.now()) };
+      const state: State = { workers: [...workers].map(([name, standing]) => stateOf(name, standing)), waiting: waiting.map(({ checkout }) => checkout), ...(pinnedTo.length === 0 ? {} : { pinned: pinnedTo.length, pinnedTo }), rentedCost: times.cost(Date.now()), renting: scaler.state(hasConnected, hasLeftFree), cantRent: scaler.cantRent(), level: levelAt(levels, Date.now()) };
       to.writeHead(200, { "content-type": "application/json", connection: "close" }).end(JSON.stringify(state));
     },
     purge: (to, query) => {

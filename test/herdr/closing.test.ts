@@ -16,12 +16,16 @@ const TWIN = "/code/web-worktrees/export";
 
 /** A `hive: export` tab with one pane in the folder, whose foreground process is `pid`. */
 const tab = (id: string, more: object = {}) => ({ id, name: tabName("export"), folders: [GONE], pids: [100], ...more });
+/** The same of a tab that Follow opened. */
+const follow = (id: string, more: object = {}) => tab(id, { name: "hive follow: export", ...more });
+/** The main folder of the repo that the panel shows, whose worktree GONE is. */
+const MAIN = "/code/api";
 /** A card as cards.ts gives it. */
 const card = (more: object = {}) => ({ name: "export", folder: HERE, status: "Asking", pid: null, asks: { key: "q2" }, ...more });
 const ANSWER = { folder: HERE, key: "q1" };
 
-/** Each row is the tabs, the pids of the idle shells, the folders that are gone, the card as read, and the tabs that answered, and which tabs close. */
-const CLOSES: [what: string, tabs: object[], idle: number[], gone: string[], cards: object[], answers: object, closes: string[]][] = [
+/** Each row is the tabs, the pids of the idle shells, the folders that are gone, the card as read, and the tabs that answered, which tabs close, and the main folders of the repos that the panel shows when not only MAIN. */
+const CLOSES: [what: string, tabs: object[], idle: number[], gone: string[], cards: object[], answers: object, closes: string[], mains?: string[]][] = [
   ["a tab in a folder that is gone, where nothing runs", [tab("t1")], [100], [GONE], [], {}, ["t1"]],
   ["a tab in a folder that is still there", [tab("t1")], [100], [], [], {}, []],
   ["a tab in a folder that is gone, where something runs", [tab("t1")], [], [GONE], [], {}, []],
@@ -43,10 +47,24 @@ const CLOSES: [what: string, tabs: object[], idle: number[], gone: string[], car
   ["an answer's tab, once its card is no card of the repo", [tab("t1", { folders: [HERE] })], [100], [], [], { t1: ANSWER }, []],
   ["a tab that no answer opened, once its card has ended", [tab("t1", { folders: [HERE] })], [100], [], [card({ status: "On PR", asks: null })], {}, []],
   ["two tabs of the card, of which one is idle", [tab("t1"), tab("t2", { pids: [101] })], [100], [GONE], [], {}, ["t1"]],
+  ["a follow tab in a folder that is gone, where a shell is idle", [follow("t1")], [100], [GONE], [], {}, ["t1"]],
+  ["a follow tab in a folder that is gone, whose process isn't known", [follow("t1", { pids: [null] })], [], [GONE], [], {}, ["t1"]],
+  ["a follow tab in a folder that is gone, where something runs", [follow("t1")], [], [GONE], [], {}, []],
+  ["a follow tab in a folder that is gone, where something runs beside an idle shell and a process that isn't known", [follow("t1", { folders: [GONE, GONE, GONE], pids: [100, null, 101] })], [100], [GONE], [], {}, []],
+  ["a follow tab with no pane", [follow("t1", { folders: [], pids: [] })], [100], [GONE], [], {}, []],
+  ["a follow tab with a pane whose folder isn't known", [follow("t1", { folders: [undefined] })], [100], [GONE], [], {}, []],
+  ["a follow tab in the card's folder, once the card has ended", [follow("t1")], [100], [], [card({ folder: GONE, status: "On PR", asks: null })], {}, []],
+  ["a follow tab in the repo's main folder, once the card's own is gone", [follow("t1", { folders: [MAIN] })], [100], [GONE], [], {}, ["t1"]],
+  ["a follow tab in the repo's main folder, while the card's own is there", [follow("t1", { folders: [MAIN] })], [100], [], [], {}, []],
+  ["a follow tab in the repo's main folder, while the card is in the folder that its worktree was moved to", [follow("t1", { folders: [MAIN] })], [100], [GONE], [card({ folder: "/code/moved/export" })], {}, []],
+  ["a follow tab in the repo's main folder, once the card's own is gone, while another card is in the folder that its worktree was moved to", [follow("t1", { folders: [MAIN] })], [100], [GONE], [card({ name: "sort", folder: "/code/moved/sort" })], {}, ["t1"]],
+  ["a follow tab in the repo's main folder, once the card's own is gone, while another repo that the panel shows has a card of the same name", [follow("t1", { folders: [MAIN] })], [100], [GONE], [card({ folder: TWIN })], {}, ["t1"], [MAIN, "/code/web"]],
+  ["a follow tab in the main folder of a repo that the panel doesn't show", [follow("t1", { folders: ["/code/web"] })], [100], [GONE, TWIN], [], {}, []],
+  ["an answer's tab in the repo's main folder, once the card's own is gone", [tab("t1", { folders: [MAIN] })], [100], [GONE], [], {}, []],
 ];
-for (const [what, tabs, idle, gone, cards, answers, closes] of CLOSES) {
+for (const [what, tabs, idle, gone, cards, answers, closes, mains = [MAIN]] of CLOSES) {
   test(`${closes.length > 0 ? "closes" : "keeps"} ${what}`, () => {
-    assert.deepEqual(toClose({ tabs, cards, idle: new Set(idle), gone: new Set(gone), answers }), closes);
+    assert.deepEqual(toClose({ tabs, cards, idle: new Set(idle), gone: new Set(gone), answers, mains }), closes);
   });
 }
 
@@ -59,6 +77,7 @@ const REPLACED: [what: string, tabs: object[], idle: number[], replaces: string[
   ["an idle tab that a cd took to another folder", [tab("t1", { folders: [GONE] })], [100], ["t1"]],
   ["an idle tab in the worktree of the same name of another repo", [tab("t1", { folders: [TWIN] })], [100], []],
   ["an idle tab that a cd took to a folder in that worktree", [tab("t1", { folders: [`${TWIN}/src`] })], [100], []],
+  ["the card's idle follow tab", [follow("t1", { folders: [HERE] })], [100], []],
 ];
 for (const [what, tabs, idle, replaces] of REPLACED) {
   test(`a new answer ${replaces.length > 0 ? "replaces" : "leaves"} ${what}`, () => {
@@ -86,19 +105,21 @@ for (const [what, one, answers, isIts] of TWINS) {
   });
 }
 
-test("the tabs of a space are those whose names start with hive:, with the folder and the process of each pane", () => {
-  const space = { tabs: [{ id: "t1", name: "hive: export" }, { id: "t2", name: "hive watch" }, { id: "t3", name: "zsh" }, { id: "t4", name: "hive: sort" }, { id: "t5" }] };
+test("the tabs of a space are those whose names start with hive: or hive follow:, with the folder and the process of each pane", () => {
+  const space = { tabs: [{ id: "t1", name: "hive: export" }, { id: "t2", name: "hive watch" }, { id: "t3", name: "zsh" }, { id: "t4", name: "hive: sort" }, { id: "t5" }, { id: "t6", name: "hive follow: sort" }, { id: "t7", name: "hive follow" }] };
   const panes = [
     { tab: "t1", terminal: "a", cwd: "/x" },
     { tab: "t1", terminal: "b", cwd: "/y" },
     { tab: "t2", terminal: "c", cwd: "/x" },
     { tab: "t4", terminal: "mini/d", cwd: "/z" },
     { tab: "t4", terminal: "e", cwd: "/z" },
+    { tab: "t6", terminal: "a", cwd: "/z" },
   ];
   const terminals = [{ address: "a", foreground: { pid: 5 } }, { address: "b" }, { address: "mini/d", foreground: { pid: 6 } }, { address: "d", foreground: { pid: 8 } }];
   assert.deepEqual(hiveTabs(space, panes, terminals), [
     { id: "t1", name: "hive: export", folders: ["/x", "/y"], pids: [5, null] },
     { id: "t4", name: "hive: sort", folders: ["/z", "/z"], pids: [null, null] },
+    { id: "t6", name: "hive follow: sort", folders: ["/z"], pids: [5] },
   ]);
 });
 

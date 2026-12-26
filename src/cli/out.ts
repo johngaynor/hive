@@ -2,6 +2,7 @@
 // how it fails, and the checkout or the space that it is run in.
 
 import path from "node:path";
+import { copy } from "../card/copy.ts";
 import { HiveError } from "../error.ts";
 import { checkoutOf } from "../git/git.ts";
 import { plain, quoted } from "../plain.ts";
@@ -11,14 +12,16 @@ import type { LabelledIssue, PickedFor, SpaceOfRepos } from "../space/space.ts";
 /** How to call this hive, for commands the person can copy. */
 export const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${process.argv[1]}`;
 
-/** Prints it on stdout. All that hive says goes through this or complain, since it may hold what others wrote, which must not act on the terminal. */
+/** Prints it on stdout, and in the copy for hive follow when this hive keeps one. Use this or complain for what hive says, since it may hold what others wrote, which must not act on the terminal. */
 export function say(text: string): void {
   console.log(plain(text));
+  copy(text);
 }
 
 /** Prints it on stderr, as say does on stdout. */
 export function complain(text: string): void {
   console.error(plain(text));
+  copy(text);
 }
 
 export function fail(message: string, code = 1): void {
