@@ -41,7 +41,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { parse } from "yaml";
 import { saidBy } from "../error.ts";
-import { git } from "../git/git.ts";
+import { git, gitRaw } from "../git/git.ts";
 import { hasOrigin, latestOf } from "../git/origin.ts";
 import { routineIn } from "../routine/routine-note.ts";
 import { TOLD_FIRST } from "./failed.ts";
@@ -103,7 +103,7 @@ interface Picked {
 }
 
 /** A changed file, by its path from the repo's root, and whether it is gone. */
-interface Change {
+export interface Change {
   file: string;
   deleted: boolean;
 }
@@ -175,7 +175,7 @@ export function pickedFor(checkout: string, changes: Change[], listed: Listed, {
   const needAll = changes.filter(({ file }) => listed.all.some((entry) => file === entry || (entry.endsWith("/") && file.startsWith(entry))));
   if (needAll.length > 0) {
     const canNarrow = narrows && changes.every((change) => {
-      const area = ownArea(checkout, change);
+      const area = ownArea(onDisk(checkout), change);
       return area !== undefined && (area !== null || !needAll.includes(change));
     });
     const narrow = canNarrow ? narrowed(checkout, changes, listed.always, null) : null;
@@ -194,7 +194,7 @@ export function pickedFor(checkout: string, changes: Change[], listed: Listed, {
       cli = true; // It brings the tests that start it, below.
       continue;
     }
-    const area = isCli ? undefined : placed(checkout, change);
+    const area = isCli ? undefined : placed(onDisk(checkout), change);
     if (area === undefined) unplaced.push(change.file);
     else if (area !== null) bring(area, change.file);
   }
@@ -212,7 +212,7 @@ export function pickedFor(checkout: string, changes: Change[], listed: Listed, {
       for (const importer of reaching(importers, file)) if (!changed.has(importer)) reaches.set(importer, [...(reaches.get(importer) ?? []), file]);
     }
     for (const [importer, reached] of reaches) {
-      const area = placed(checkout, { file: importer, deleted: false });
+      const area = placed(onDisk(checkout), { file: importer, deleted: false });
       if (typeof area === "string") bring(area, `${importer}, whose imports reach ${listing(reached)}`);
     }
   }
@@ -223,21 +223,21 @@ export function pickedFor(checkout: string, changes: Change[], listed: Listed, {
   const sought = [...docs, ...new Set(factories)];
   if (sought.length > 0) {
     for (const [test, named] of namersOf(checkout, sought, changed, walked().files)) {
-      const area = placed(checkout, { file: test, deleted: false });
+      const area = placed(onDisk(checkout), { file: test, deleted: false });
       if (typeof area === "string") bring(area, `${test}, which names ${listing(named)}`);
     }
   }
   // The tests that start the CLI, which their imports don't show, run too for what the commands they start reach.
   if (headers && (cli || sources.length > 0)) {
     for (const [test, why] of startersOf(checkout, sources, changed, listed, walked(), cli)) {
-      const area = placed(checkout, { file: test, deleted: false });
+      const area = placed(onDisk(checkout), { file: test, deleted: false });
       if (typeof area === "string") bring(area, why);
     }
   }
   // So do those that start a changed file by its path, or one whose imports reach it.
   if (headers && sources.length > 0) {
     for (const [test, why] of fileStartersOf(checkout, sources, changed, walked())) {
-      const area = placed(checkout, { file: test, deleted: false });
+      const area = placed(onDisk(checkout), { file: test, deleted: false });
       if (typeof area === "string") bring(area, why);
     }
   }
@@ -284,7 +284,7 @@ function narrowed(checkout: string, changes: Change[], always: string[], picked:
   if (share === null || share <= 0.5) return null;
   const brought = new Map<string, string[]>();
   for (const change of changes) {
-    const area = ownArea(checkout, change);
+    const area = ownArea(onDisk(checkout), change);
     if (typeof area === "string") brought.set(area, [...(brought.get(area) ?? []), change.file]);
   }
   if ([...brought.keys()].every((area) => always.some((one) => area === one || area.startsWith(`${one}/`)))) return null;
@@ -480,16 +480,33 @@ function isHelper(file: string): boolean {
 
 /** The files changed since HEAD left origin's default branch, committed or not, and the files that git doesn't follow yet but doesn't ignore. */
 function changesIn(checkout: string): Change[] {
-  const base = git(checkout, "merge-base", "HEAD", latestOf(checkout).commit);
-  const status = git(checkout, "diff", "--name-status", "--no-renames", "--no-relative", "--ignore-submodules=dirty", "-z", base).split("\0").filter((part) => part !== "");
-  const changes: Change[] = [];
-  for (let at = 0; at + 1 < status.length; at += 2) changes.push({ file: status[at + 1]!, deleted: status[at] === "D" });
+  const changes = changesFrom(checkout, git(checkout, "merge-base", "HEAD", latestOf(checkout).commit));
   const untracked = git(checkout, "ls-files", "--others", "--exclude-standard", "--full-name", "-z").split("\0").filter((file) => file !== "");
   return [...changes, ...untracked.map((file) => ({ file, deleted: false }))];
 }
 
+/** The files that differ between the commit `base` and `tree`, or, with no `tree`, the files that git follows in `checkout`, as they are on disk. With a `tree`, the list may be of any length. Without one, git fails on a list that is more than Node takes by itself, and hive test --changed then runs all the tests. */
+export function changesFrom(checkout: string, base: string, tree?: string): Change[] {
+  const [limit, against] = tree === undefined ? [{}, []] : [{ maxBuffer: Infinity }, [tree]];
+  const status = gitRaw(checkout, limit, "diff", "--name-status", "--no-renames", "--no-relative", "--ignore-submodules=dirty", "-z", base, ...against).split("\0").filter((part) => part !== "");
+  const changes: Change[] = [];
+  for (let at = 0; at + 1 < status.length; at += 2) changes.push({ file: status[at + 1]!, deleted: status[at] === "D" });
+  return changes;
+}
+
+/** How placed and ownArea ask whether a folder or a file of the repo is there, by its path from the repo's root. */
+export interface Paths {
+  isFolder: (folder: string) => boolean;
+  isFile: (file: string) => boolean;
+}
+
+/** Those that are in `checkout` on disk. */
+function onDisk(checkout: string): Paths {
+  return { isFolder: (folder) => isFolder(path.join(checkout, folder)), isFile: (file) => isFile(path.join(checkout, file)) };
+}
+
 /** The area that runs the tests of a change, null when it has none of its own, as a helper in test/, a file under src/cli/ and a deleted test file have none, or undefined when it can't be placed. */
-function placed(checkout: string, { file, deleted }: Change): string | null | undefined {
+function placed(paths: Paths, { file, deleted }: Change): string | null | undefined {
   const parts = file.split("/");
   if (parts[0] === "test" && parts.length > 1 && file.endsWith(".test.ts")) {
     if (deleted) return null;
@@ -498,19 +515,19 @@ function placed(checkout: string, { file, deleted }: Change): string | null | un
   }
   if (isHelper(file)) return null; // Its tests are those whose imports reach it, which pickedFor brings, and a deleted one has none.
   if (file.startsWith(CLI_FOLDER)) return null; // Its tests are those that start the commands it handles, which startersOf brings, and never test/cli/.
-  if (parts[0] === "src" && parts.length > 2) return isFolder(path.join(checkout, "test", parts[1]!)) && AREA.test(parts[1]!) ? parts[1]! : undefined;
+  if (parts[0] === "src" && parts.length > 2) return paths.isFolder(`test/${parts[1]!}`) && AREA.test(parts[1]!) ? parts[1]! : undefined;
   if (parts[0] === "herdr" && parts.length > 1) return "herdr";
-  if (isDoc(file)) return isFile(path.join(checkout, DOCS_TEST)) ? "docs" : undefined;
-  if (factoryOf(file) !== undefined) return isFolder(path.join(checkout, "test/factory")) ? "factory" : undefined;
-  if (file === TIMES) return isFile(path.join(checkout, SHARDS_TEST)) ? "shards" : undefined;
+  if (isDoc(file)) return paths.isFile(DOCS_TEST) ? "docs" : undefined;
+  if (factoryOf(file) !== undefined) return paths.isFolder("test/factory") ? "factory" : undefined;
+  if (file === TIMES) return paths.isFile(SHARDS_TEST) ? "shards" : undefined;
   if (file === CHANGED_FILE) return null; // Its tests are those that name it, which namersOf brings.
   return undefined;
 }
 
 /** The area of a changed file itself, which is all that it brings to a narrowed pick: cli for src/cli.ts and any file under src/cli/, when CLI_TEST is there, or else none, and for any other file what placed gives. */
-function ownArea(checkout: string, change: Change): string | null | undefined {
-  if (change.file === CLI || change.file.startsWith(CLI_FOLDER)) return isFile(path.join(checkout, CLI_TEST)) ? "cli" : null;
-  return placed(checkout, change);
+export function ownArea(paths: Paths, change: Change): string | null | undefined {
+  if (change.file === CLI || change.file.startsWith(CLI_FOLDER)) return paths.isFile(CLI_TEST) ? "cli" : null;
+  return placed(paths, change);
 }
 
 /** The relative specifiers of import … from, export … from, import "…" and import("…"). */

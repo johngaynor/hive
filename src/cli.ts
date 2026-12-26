@@ -12,7 +12,7 @@ import { pair, sendTest, unpair } from "./notify/run.ts";
 import { listSpaces } from "./space/space.ts";
 import { wrongWith } from "./git/worktree.ts";
 import { benchAdd, benchRun, benchShow } from "./cli/bench.ts";
-import { answer, carryOn, doNamed, follow, log, outliving, resume, run, start, stop, take, watch, watching } from "./cli/cards.ts";
+import { answer, carryOn, doNamed, follow, log, missed, outliving, resume, run, start, stop, take, watch, watching } from "./cli/cards.ts";
 import { design, designCard, designSaved } from "./cli/design.ts";
 import { expandedText, factoriesText, fetchImports, show } from "./cli/factories.ts";
 import { mcpAllow, mcpForget, mcpHeaders, mcpServe, mcpText } from "./cli/mcp.ts";
@@ -105,6 +105,7 @@ try {
   else if (command === "do" && args.length <= 1) await doNamed(args[0]);
   else if (command === "compute" && args.length === 0) say(compute());
   else if (command === "log" && args[0] === "--repo") args.length === 2 ? say(await log(args[1]!)) : fail(USAGE, 2);
+  else if (command === "log" && args[0] === "--missed") args.length === 1 ? say(missed()) : fail(USAGE, 2);
   else if (command === "log" && args.length === 0) say(await log());
   else if (command === "watch" && args.length === 0) await watch();
   else if (command === "watching" && args.length === 0) say(watching());

@@ -115,6 +115,49 @@ To list the tests that failed in runs of all the tests whose `tree` also passed 
 jq -rs 'map(select(.tree and (.areas | not) and (.event == "failed" or .event == "passed"))) | group_by(.tree)[] | select(any(.event == "passed")) | .[] | select(.event == "failed") | .failedTests[]? | "\(.file // "?") \(.name)"' "$(git rev-parse --git-common-dir)/hive-log.jsonl" | sort | uniq -c | sort -rn
 ```
 
+## The runs that a narrow run would have missed
+
+`hive log --missed` counts how often a card's run of some areas of the tests failed only in tests that a run of the changed files' own tests would have missed. So it helps you decide whether a card's last run can be narrower. Run it from any checkout of the repo, or in the folder of a [space](spaces.md#spaces) with one repo. In the folder of a space with several, it refuses and says why. It goes over the whole log:
+
+```
+Runs of some areas of the tests, by cards: 812
+  Failed: 407, on 96 cards
+  Failed only outside the changed files' own tests: 23, on 17 cards
+  Can't be judged: 31, on 12 cards
+
+Failed only outside the changed files' own tests:
+  lab-12-a-card, 1895e61: test/docs.test.ts, test/watch/close.test.ts
+
+Can't be judged:
+  lab-9-another, 9c1e3f0: its tree is gone from git
+```
+
+Each list has a line for each run, in the log's order, with the card, the first 7 characters of the commit, or `no commit`, and then the test files that failed, or why it can't be judged. A list with no run isn't there. As in `hive log`, two runs of a card count as two cards, and a note at the end says how many lines of the log couldn't be read.
+
+- **Which runs count.** Those that have `areas`, that a card's step made, and that ended as `passed` or `failed`. A routine's runs, runs of all the tests and runs that were stopped don't. The log doesn't say whether `hive test --changed` picked the areas or the agent named them, so both count.
+- **What a run had changed.** The files that differ between its `tree` and the commit where its `commit` left origin's default branch. So changes that weren't committed count too, as they do for `hive test --changed`.
+- **A changed file's own tests.** The area that the file has [when a pick is narrowed](tests.md#when-the-pick-is-more-than-half-of-the-suite): `test/<folder>/` for a file in `src/<folder>/`, the file itself for a test file, `test/cli.test.ts` for `src/cli.ts` and the files in `src/cli/`, and so on. hive takes that area as there, whether or not today's checkout has it. A file with no area of its own, such as one at the root of `src/`, adds none.
+- **When a run is missed.** When each test that failed has a file, and none of these is in the own tests of a changed file. One failed file in those is enough for the run not to be, since a narrow run would have failed too.
+- **The areas that always run aren't own ones.** `hive test --changed` runs those of the `always:` list of `test/changed.yaml` beside the own ones when it narrows a pick. The count leaves them out. So a listed run with a failed file in one of them, such as `test/docs.test.ts`, would have failed in a narrowed `hive test --changed` too.
+
+A failed run that can't be judged is in none of the missed ones. The first of these that holds is why:
+
+| Why | When |
+|---|---|
+| `its line has no tree` | The line is from before hive kept the `tree`, or git couldn't make it |
+| `its line names no failed test` | It has no `failedTests` |
+| `its commit is gone from git` | The repo no longer has the commit, or the line has none |
+| `its tree is gone from git` | The repo no longer has the tree |
+| `its commit was merged as it is into the default branch` | A merge commit took it in, so git no longer shows where it left the default branch. A squash or a rebase makes new commits, so it doesn't cause this |
+| `git can't compare its tree: …` | git failed at it, such as on a commit or a tree that is there but damaged, and what follows is what git said. Or git finds no commit that the run's commit and the default branch have in common, as when the default branch's history was replaced, and hive says that instead |
+| `a test that failed has no file in the log` | None of the files that the line has is in the own tests of a changed file, and the test with no file may be |
+
+When a run had changes that weren't committed, a commit holds its tree only if just that content was committed later. In time, git clears away a tree that no commit holds. That leaves old runs that can't be judged, so run the command again now and then rather than once late.
+
+Later runs show fewer misses than a wide pick would. Since LAB-1955, on `main` from 26 December 2026, 03:24 UTC, `hive test --changed` narrows a pick of more than half of the suite already, so such a run leaves out the tests that it could have failed in outside the own ones.
+
+When a failed run gets as far as its changed files, hive asks origin for its default branch, once. With no origin, or when it can't be asked, the command says so and exits with 1. It does so too when the log is there and can't be read.
+
 ## The score of a step
 
 When [a scorer of the factory](the-factory-spec.md#scorers) names a step in its `stages`, or the step's worker in its `workers`, a judge grades the step each time that it ends `done`. For one with `scopeMode: task`, a judge grades the whole card each time that it reaches its end. The judge has two lines, whose step is the step's name with `/score` after it, such as `plan/score`. For a whole card, that is the step that led to the end, such as `pr/score`:
