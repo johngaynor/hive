@@ -65,8 +65,10 @@ const KEEPS = "The card keeps the factory as it is now, so once you have changed
  * them. `agent` is the step's, and `factory` and `from` are those of the card's run.
  * It throws a HiveError with a line for each server that the worker doesn't have,
  * and then for each approval and each secret that one of the others lacks here,
- * server by server, with what the user can do about it. A name or a `url` that no
- * session takes is left for runSession to refuse.
+ * server by server, with what the user can do about it. When there are lines of the
+ * first kind and the card keeps its factory, it throws only those, with KEEPS last,
+ * and says nothing of the others. A name or a `url` that no session takes is left
+ * for runSession to refuse.
  */
 export async function serversOf(step: Step, agent: Agent, { factory, from }: Pick<Run, "factory" | "from">): Promise<SessionServer[]> {
   const keeps = from !== undefined || isExpanded(factory);

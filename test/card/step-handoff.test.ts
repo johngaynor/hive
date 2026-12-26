@@ -163,7 +163,7 @@ const SCOPES = `blueprint:
 type Went = [step: string, next: string | null, more?: Partial<Handoff>];
 const NOTE = { problem: "conflict", commit: "abc", text: "It conflicts with main." };
 
-/** Each row is the hand-offs so far, the step that runs now, and the session that it carries on, if any. */
+/** Each row is the hand-offs so far, the step that runs now, and the session that it carries on, if any. A hand-off with no `heard` is one that an older hive saved. */
 const SESSIONS: [what: string, went: Went[], step: string, resumed: string | undefined][] = [
   ["of the scope's own worker after its last step there", [["triage", "first"], ["first", "second"]], "second", "s2"],
   ["that runs again once the human answered it", [["first", null, { needsHuman: true, answers: ["yes"] }]], "first", "s1"],
@@ -186,6 +186,12 @@ const SESSIONS: [what: string, went: Went[], step: string, resumed: string | und
   ["that has an MCP server and runs again", [["second", "seek"], ["seek", null, { needsHuman: true, answers: ["yes"] }]], "seek", "s2"],
   ["of the scope's own worker after one that hive skipped",[["first", "second"], ["second", "third", { skipped: true }]], "third", "s1"],
   ["of the scope's own worker after a skipped one that has the web", [["second", "read"], ["read", "third", { skipped: true }]], "third", "s1"],
+  ["that has an MCP server and led to one with the web in the same session of an older hive", [["seek", "read", { session: "s1" }], ["read", "seek", { session: "s1" }]], "seek", undefined],
+  ["after two in one session of an older hive, the first of which has the web", [["read", "second", { session: "s1" }], ["second", "third", { session: "s1" }]], "third", undefined],
+  ["after two in one session that say that nothing was heard, though the first has the web by now", [["read", "second", { session: "s1", heard: null }], ["second", "third", { session: "s1", heard: null }]], "third", "s1"],
+  ["after one that says that nothing was heard, in the session of an older hive's that has the web by now", [["read", "second", { session: "s1" }], ["second", "third", { session: "s1", heard: null }]], "third", "s1"],
+  ["after one of an older hive that has the web, in the session of one that says that nothing was heard", [["second", "read", { session: "s1", heard: null }], ["read", "third", { session: "s1" }]], "third", undefined],
+  ["after one that says that nothing was heard, in a session that an earlier one says a crashed step had the web in", [["first", "second", { session: "s1", heard: "read" }], ["second", "third", { session: "s1", heard: null }]], "third", undefined],
 ];
 /** A copy of the test factory with SCOPES, whose workers auditor and lead have the MCP server docs, which is approved until the test ends. */
 function withScopes(t: TestContext): string {
@@ -213,24 +219,31 @@ for (const [what, went, step, resumed] of SESSIONS) {
 
 /** Takes what a step has at the start of its keys, before its prompt, out of the factory in `folder`. */
 const losing = (had: string, prompt: string) => (folder: string) => swap(folder, "factory.yaml", `${had}, prompt: ${prompt}`, `prompt: ${prompt}`);
+/** Puts it there. */
+const gaining = (has: string, prompt: string) => (folder: string) => swap(folder, "factory.yaml", `prompt: ${prompt}`, `${has}, prompt: ${prompt}`);
 /** Gives the steps second and seek of SCOPES to the worker checker, and seek no MCP server. */
 const givingAway = (folder: string) => {
   swap(folder, "factory.yaml", "worker: auditor\n          prompt: Audit it again.", "worker: checker\n          prompt: Audit it again.");
   swap(folder, "factory.yaml", "seek: { worker: auditor, x-mcp: [docs]", "seek: { worker: checker");
 };
 
-/** Each row is what a step before the last one had, and how the factory changes while the card is under way, right before the step `at`, counted from 0. Then the steps that run, whether each asks the human, who then answers, and the session that it carries on, if any. The nth of them is s<n>. */
-const CHANGED: [what: string, change: (folder: string) => void, ran: [step: string, asks: boolean, resumed?: string][], at?: number][] = [
+/** Each row is what a step before the last one had, and how the factory changes while the card is under way, right before the step `at`, counted from 0. Then the steps that run, whether each asks the human, who then answers, the session that it carries on, if any, and whether Claude Code no longer has that one, so that a new one takes its place. The new session of the nth of them is s<n>. */
+const CHANGED: [what: string, change: (folder: string) => void, ran: [step: string, asks: boolean, resumed?: string, isGone?: boolean][], at?: number][] = [
   ["an MCP server, also when the factory has lost that since", losing("x-mcp: [docs]", "Find it."), [["seek", false], ["third", false]]],
   ["an MCP server as the main agent's, also when the factory has lost that since", losing("x-mcp: [docs]", "Ask for it."), [["ask", false], ["fix", false]]],
   ["the web, also when the factory has lost that since", losing("x-web: true", "Look it up."), [["read", false], ["third", false]]],
   ["an MCP server, also when that ran again in its own session once the factory had lost it", losing("x-mcp: [docs]", "Find it."), [["seek", true], ["seek", false, "s1"], ["third", false]]],
   ["an MCP server, also when only the first step of that session is still its worker's", givingAway, [["first", false], ["second", false, "s1"], ["seek", false, "s1"], ["third", false]], 3],
+  ["neither, also when the factory has given it the web since", gaining("x-web: true", "Audit it."), [["first", false], ["second", true, "s1"], ["second", false, "s1"], ["third", false, "s1"]], 2],
+  ["an MCP server only in a session that Claude Code no longer had, and that a new one took the place of once the factory had lost that server", losing("x-mcp: [docs]", "Find it."), [["seek", true], ["seek", false, "s1", true], ["third", false, "s2"]]],
 ];
 for (const [what, change, ran, at = 1] of CHANGED) {
-  test(`a step gets a fresh session after another of its worker that had ${what}`, async (t) => {
+  test(`a step ${ran.at(-1)![2] === undefined ? "gets a fresh session" : "carries on a session"} after another of its worker that had ${what}`, async (t) => {
     const folder = withScopes(t);
-    const claude = fakeClaude(t, ran.map(([, asks, resumed], i) => withDocs(resumed ?? `s${i + 1}`, { status: asks ? "needs-human" : "done", handoff: "Did it.", next: "third" })));
+    const claude = fakeClaude(t, ran.flatMap(([, asks, resumed, isGone], i) => {
+      const ended = withDocs(isGone || resumed === undefined ? `s${i + 1}` : resumed, { status: asks ? "needs-human" : "done", handoff: "Did it.", next: "third" });
+      return isGone ? [new Error(`No conversation found with session ID: ${resumed}`), ended] : [ended];
+    }));
     let run = newRun("A card", claude.folder);
     for (const [i, [step, asks]] of ran.entries()) {
       if (i === at) change(folder);
@@ -238,7 +251,7 @@ for (const [what, change, ran, at = 1] of CHANGED) {
       run.handoffs.push({ ...(await runStep(its, its.steps[step]!, run)), ...(asks && { answers: ["yes"] }) });
       run = JSON.parse(JSON.stringify(run)); // As the next hive reads it.
     }
-    assert.deepEqual(claude.calls().map(resumedIn), ran.map(([, , resumed]) => resumed));
+    assert.deepEqual(claude.calls().map(resumedIn), ran.flatMap(([, , resumed, isGone]) => (isGone ? [resumed, undefined] : [resumed])));
   });
 }
 

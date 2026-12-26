@@ -52,13 +52,18 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
     : outer === undefined
       ? undefined
       : stayIn(factory, run, outer).findLast((handoff) => !handoff.skipped && sharedWithin(factory.steps[handoff.step]!) === outer);
-  // What a web page or an MCP server said stays in the session that read it, and out of the one that writes and pushes code. The factory as it is now needn't give a step what it had then, nor the worker that it had, so the hand-offs of that session say which step heard either.
+  // What a web page or an MCP server said stays in the session that read it, and out of the one that writes and pushes code. The factory as it is now needn't give a step what it had then, nor the worker that it had, so the hand-offs of that session say which steps heard either.
   const hears = ({ web, mcp }: Step) => web || mcp.length > 0;
-  const heardIn = ({ session }: Handoff) => {
+  const heardIn = ({ session }: Handoff): string[] => {
     const its = handoffs.filter((handoff) => handoff.session === session);
-    return its.find(({ heard }) => heard !== undefined)?.heard ?? its.find(({ step: name }) => hears(factory.steps[name]!))?.step;
+    const named = its.flatMap(({ heard }) => heard ?? []);
+    if (named.length > 0) return named;
+    // An older hive's hand-offs don't say, and only those after the last one that says that nothing was heard are still open.
+    const open = its.slice(its.findLastIndex(({ heard }) => heard === null) + 1);
+    return open.map(({ step: name }) => name).filter((name) => hears(factory.steps[name]!));
   };
-  const before = last === undefined || ![undefined, step.name].includes(heardIn(last)) ? undefined : last;
+  const before = last === undefined || heardIn(last).some((name) => name !== step.name) ? undefined : last;
+  const hadHeard = before !== undefined && heardIn(before).length > 0;
   // A session that is carried on keeps the model it had, so going back to Claude Code's own choice has to be asked for.
   const hadModel = before !== undefined && factory.steps[before.step]!.model !== "";
   const links = designLinks(card);
@@ -90,12 +95,11 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
   const reads = rights.replace(readOutside(["this folder"]), readOutside(inside));
   const otherRepos = otherReposPrompt(others);
   const servers = await serversOf(step, agent, run);
-  const heard = hears(step) ? step.name : before && heardIn(before);
-  if (before !== undefined && heard !== undefined && before.heard !== heard) {
-    before.heard = heard; // Before the session goes on, since a step that crashes hands off nothing that could say so.
+  if (before !== undefined && (hears(step) || hadHeard) && before.heard !== step.name) {
+    before.heard = step.name; // Before the session goes on, since a step that crashes hands off nothing that could say so.
     save?.();
   }
-  const { id, cost, answer } = await runSession({
+  const { id, cost, answer, resumed } = await runSession({
     folder,
     resume: before?.session,
     model: step.model === "" && hadModel ? "default" : step.model,
@@ -124,7 +128,7 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
   const asks = status === "needs-human" || (status === "done" && step.gates.length > 0);
   const short = asks && brief !== undefined ? briefOf(brief) : "";
   const yes = status === "needs-human" && recommends === true ? { recommends: true as const } : {};
-  const ended: Handoff = { step: step.name, text: handoff.trim(), ...(short !== "" && { brief: short }), ...yes, next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, ...(heard !== undefined && { heard }), ...commit, ...(found.length > 0 && { findings: found }), answers: [] };
+  const ended: Handoff = { step: step.name, text: handoff.trim(), ...(short !== "" && { brief: short }), ...yes, next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, heard: hears(step) || (resumed && hadHeard) ? step.name : null, ...commit, ...(found.length > 0 && { findings: found }), answers: [] };
   if (status === "needs-human" && cards.length > 0) {
     const tidied = cards.map((card) => ({ title: card.title.trim(), text: card.text.trim(), case: card.case.trim() }));
     return { ...ended, text: `${handoff.trim()}${cardsShown(tidied, step.card)}`, cards: tidied };

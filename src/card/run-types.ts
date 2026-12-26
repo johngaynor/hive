@@ -113,8 +113,8 @@ export interface Handoff {
   session?: string;
   /** What that session had cost by then, in US dollars, with the steps it ran before. */
   sessionCost?: number;
-  /** The name of the step that has had the web or an MCP server in that session, which only that step carries on, also once the factory no longer gives it either. It may be the step after this one, when that crashed or is still running. A hand-off from before that step can lack it, so all those of the session count. When none of them has it, as in a run saved before hive kept it, the factory as it is now says whether one of their steps has either. */
-  heard?: string;
+  /** The name of the step that has had the web or an MCP server in that session, which only that step carries on, also once the factory no longer gives it either. Null when none had by the end of this step, also once the factory gives one of them either. A later step that is to have either in the session puts its name here as it starts, over what was here, and that stays. So a name in any hand-off of the session counts, whatever the others say. Not there in one that an older hive saved, whose step counts by the factory as it is now, unless a later hand-off of the session has a name or null. */
+  heard?: string | null;
   /** The newest commit in the worktree as the step began, when its agent isn't the factory's main one. The watch takes that as what was reviewed. A hand-off saved before hive kept this has none. */
   commit?: string;
   /** What the human said to what it asked, or at each of the step's gates, in turn. */
