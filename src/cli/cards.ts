@@ -1,5 +1,5 @@
 // The commands that work on cards, routines and automations: hive run, answer, resume,
-// stop, carry-on, do, watch, watching and log. Each reads what it is given,
+// stop, follow, carry-on, do, watch, watching and log. Each reads what it is given,
 // has src/card/, src/routine/ or src/watch/ do the work, and prints what they
 // give back.
 
@@ -11,13 +11,14 @@ import { headOf, readCard, readLabelled, settleQuestion } from "../card/card.ts"
 import type { Card } from "../card/card.ts";
 import { isInChat, startApart, takeHanded } from "../card/detach.ts";
 import type { Apart } from "../card/detach.ts";
+import { followCard } from "../card/follow.ts";
 import { STUCK, TO_ANSWER, afterwards, goOn, repliesTo, runSteps, runsOn, trialEnded } from "../card/go-on.ts";
 import type { Tell } from "../card/go-on.ts";
 import { stopCard } from "../card/hold.ts";
 import { begin } from "../card/issue-start.ts";
 import { logSummary } from "../card/log-summary.ts";
 import { position } from "../card/position.ts";
-import { ChangedRun, carriedIn, holdOf, readRun, saveEnding, saveRun } from "../card/run-file.ts";
+import { ChangedRun, carriedIn, holdOf, isTrialByRecord, readRun, saveEnding, saveRun } from "../card/run-file.ts";
 import { moveRun } from "../card/run-factory.ts";
 import type { Handoff, Run } from "../card/run-types.ts";
 import { answerGate, resumeRun } from "../card/run.ts";
@@ -153,6 +154,20 @@ export async function stop(): Promise<void> {
   else if (onlyResumes) say(`The card has stopped. To go on with it:\n${commands(folder, "resume")}`);
   else say(`The card has stopped. No hive watch runs it again until you go on with it, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
   if (mayMerge !== null) fail(`GitHub may still merge its pull request by itself, since ${mayMerge}\nOnce that is put right, run this again:\n${commands(folder, "stop")}`);
+}
+
+/** Prints what the hive that runs the card here prints, until none runs it, and then how the card stands. */
+export async function follow(): Promise<void> {
+  const folder = cardCheckout();
+  if (isTrialByRecord(folder)) throw new HiveError("This is a benchmark's trial, and hive keeps nothing of what its steps are doing.");
+  try {
+    runHere();
+  } catch (error) {
+    if (!(error instanceof ChangedRun)) throw error; // What runs such a card goes on all the same.
+  }
+  const { repo } = worktreesOf(folder);
+  process.chdir(repo); // The card's worktree may go meanwhile.
+  say(await followCard(folder, repo, say));
 }
 
 /** What the repo is picked for whose factory's automations hive do lists, or starts one of. */

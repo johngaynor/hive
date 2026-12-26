@@ -115,13 +115,14 @@ export function besides(repo: string): string {
   return `${repo}-worktrees`;
 }
 
-function hasBranch(checkout: string, branch: string): boolean {
-  return works(checkout, "show-ref", "--verify", `refs/heads/${branch}`);
+/** Whether the repo has the branch, asked by `ask`, which is works, or worksOnceStarted for what can ask again later. */
+function hasBranch(checkout: string, branch: string, ask = works): boolean {
+  return ask(checkout, "show-ref", "--verify", `refs/heads/${branch}`);
 }
 
-/** What to say of a card whose worktree, in `folder`, is on no branch. git is asked in `checkout`, which is another one of the repo when hive runs no git in the worktree. */
-export function offBranch(folder: string, checkout = folder): string {
-  return `its worktree is on no branch, and needs to go back to ${hasOwnBranch(folder, checkout) ? ownBranch(folder) : "its own"}`;
+/** What to say of a card whose worktree, in `folder`, is on no branch. git is asked in `checkout`, which is another one of the repo when hive runs no git in the worktree, and by `ask`, as hasBranch has it. */
+export function offBranch(folder: string, checkout = folder, ask = works): string {
+  return `its worktree is on no branch, and needs to go back to ${hasBranch(checkout, ownBranch(folder), ask) ? ownBranch(folder) : "its own"}`;
 }
 
 /** The branch that hive made for the card whose worktree is in `folder`, which may be on another one now. */
@@ -140,16 +141,16 @@ interface CutOff {
   clear: string[];
 }
 
-/** That of the card in a worktree with no run, or null when hive didn't make the worktree, or the card is being started right now. */
-export function cutOffStart(repo: string, worktree: Worktree | OffBranch): CutOff | null {
+/** That of the card in a worktree with no run, or null when hive didn't make the worktree, or the card is being started right now. Whether the repo has its branch is asked by `ask`, as hasBranch has it. */
+export function cutOffStart(repo: string, worktree: Worktree | OffBranch, ask = works): CutOff | null {
   // This comes before cutOff looks for the run, since a hive saves that before it lets go of the start.
-  return isStarting(repo, path.basename(worktree.folder)) ? null : cutOff(repo, worktree);
+  return isStarting(repo, path.basename(worktree.folder)) ? null : cutOff(repo, worktree, ask);
 }
 
 /** As cutOffStart, also when the card is being started. */
-function cutOff(repo: string, { folder, branch }: Worktree | OffBranch): CutOff | null {
+function cutOff(repo: string, { folder, branch }: Worktree | OffBranch, ask = works): CutOff | null {
   const own = CARD_BRANCH + path.basename(folder);
-  const isOurs = path.dirname(folder) === besides(repo) && (branch === own || (branch === null && hasBranch(repo, own)));
+  const isOurs = path.dirname(folder) === besides(repo) && (branch === own || (branch === null && hasBranch(repo, own, ask)));
   if (!isOurs || readRun(folder) !== null) return null;
   const loses = workIn(folder, own);
   return {

@@ -145,7 +145,9 @@ interface Carrying {
 
 /** Starts a hive for the card in `folder`, whose run this process has locked. It begins once it is handed that. What it prints is kept with the worktree, in place of what an earlier hive printed. */
 export async function startCarrying(folder: string): Promise<Carrying> {
-  const to = openOwn(outputOf(folder), "w");
+  const output = outputOf(folder);
+  rmSync(output, { force: true }); // A new file, since a hive follow may still be reading the last lines of the one before.
+  const to = openOwn(output, "w");
   const hive = hiveApart([path.join(import.meta.dirname, "../cli.ts"), CARRY_ON], to, folder);
   closeSync(to);
   const over = new AbortController();
