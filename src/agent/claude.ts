@@ -155,7 +155,7 @@ export interface Result extends Event {
   api_error_status?: number | null;
 }
 
-/** Runs a session until it ends. `billing` is the key or the account that it is billed to, and `values` what valuesOf gives for its MCP servers. Both are read as it starts. In all that it gives back, throws or tells `spec` of what Claude Code prints, that key and those values are taken out, but for the session's id and a word of the answer that hive gave to choose from. A session that is carried on can also say a value that a secret had before, or that of a server that it no longer has. Neither is in `values`, so it stays in. */
+/** Runs a session until it ends. `billing` is the key or the account that it is billed to, and `values` what valuesOf gives for its MCP servers. Both are read as it starts. In all that it gives back, throws or tells `spec` of what Claude Code prints, that key and those values are taken out, but for the session's id and a word of the answer that hive gave to choose from. A session that is carried on can also say a value that isn't in `values` any more, such as one that a secret had before, and that stays in. */
 export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop), values?: Promise<TakenOut>): Promise<Session & { answer: unknown }> {
   values ??= billing.then(() => valuesOf(spec.servers, spec.stop)); // After the key, since macOS can ask the user about each, and not at all when none can pay.
   await Promise.allSettled([billing, values]); // What is wrong with them is said only below, since an interrupt ends the keychain's command too.

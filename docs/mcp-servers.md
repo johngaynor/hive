@@ -144,7 +144,7 @@ The tests show this with a stand-in for Claude Code. `node test/real-claude.ts` 
 
 A server can hand its own secret back, in a tool's result or in an error, and the agent can repeat it. So hive takes the values that the secrets of a session's servers have as it starts out of what Claude Code prints, before it shows, saves or passes on any of it. `<the secret DOCS_TOKEN>` takes the place of the value of `DOCS_TOKEN`, as `<the key>` does of the Anthropic API key in a session that is billed to one. This is a backstop, since hive never gives the agent a value itself.
 
-- **So none of them is in what hive makes of the session,** but for those that are out of its reach, as listed below. That is the step's hand-off, the card's `hive-run.json` and `hive-output.txt`, [the log](the-log.md#the-log), [the events file](the-events-file.md#the-events-file), what [the notifier](telegram-notifications.md#telegram-notifications) sends, and what hive writes to the card's issue, such as a question.
+- **So none of them is in what hive makes of the session,** but for what the two lists below name. That is the step's hand-off, the card's `hive-run.json` and `hive-output.txt`, [the log](the-log.md#the-log), [the events file](the-events-file.md#the-events-file), what [the notifier](telegram-notifications.md#telegram-notifications) sends, and what hive writes to the card's issue, such as a question.
 - **It goes by the approved entry of each server,** which has the names of its secrets. For a session with no server, hive reads no approval and no secret.
 - **hive reads each secret once, before the session starts,** and holds it only in memory. It asks both the variable `HIVE_SECRET_<name>` and the keychain, and takes out both values when they differ. The variable goes before the keychain, but not for a server in a session, which gets [only the one in the keychain](#how-a-server-gets-its-secrets). When two secrets have the same value, the name of the first goes in its place.
 - **A value of fewer than 8 characters stays in,** since taking it out would cut up ordinary text. `hive secret set` keeps such a value, and doesn't say so.
@@ -157,12 +157,12 @@ Some places, some forms of a value and some values are out of its reach:
 - **What the agent writes itself,** into a file, a commit or a pull request, from a value that a tool returned.
 - **A part of a value, or one in another form,** such as in base64. hive finds a value only whole, as it is or as JSON has it in a text, such as with a `\` before each `"` or with `\u0026` for a `&`. In JSON that is a text in other JSON, it finds only a value that JSON writes as it is.
 - **A value that a server gets only later,** since you set the secret, or approved the server, after hive had read them. A server that starts or connects while the session runs can get it.
-- **A value from before, in a session that is carried on.** An agent that got a value at one step still has it at the next, and can say it again there. hive doesn't know it any more once you have given the secret another value or taken it out, once you have taken back the approval of its server, and once the factory no longer gives the worker that server. So when you change a secret, make the old value invalid where you got it.
+- **A value from before, in a session that is carried on.** An agent that got a value at one step still has it at the next, and can say it again there. hive knows only the values that it read as this step's session started. So it no longer knows an old one once you have given the secret another value or taken it out, nor any once no approved server of the session uses the secret: you took back the approval, the factory no longer gives the worker the server, or the server's entry has another secret now. So when you change a secret, make the old value invalid where you got it.
 
-A value that is an ordinary word is taken out wherever that word stands in what the agent writes itself. So with `Critical` as a value, a finding of that grade is logged without it. Two kinds of words stay as they are, since hive goes by them, though a value can be the same:
+A value that is an ordinary word is taken out wherever that word stands in what the agent says. So with `Critical` as a value, a finding of that grade is logged without it. But hive still goes by two kinds of words as they are, though a value can be the same:
 
-- **What Claude Code says itself of the session,** such as which servers are connected.
-- **What hive gave the agent to choose from in its answer:** whether the step is done, and the name of the next step. With `security` as a value, a card still goes on to a step of that name.
+- **What Claude Code says itself of the session,** such as which servers are connected. What hive shows of that is without the value too, but for the session's id.
+- **What hive gave the agent to choose from in its answer:** whether the step is done, and the name of the next step. These stay as they are where hive keeps and shows them. So with `security` as a value, a card still goes on to a step of that name.
 
 ## Why you approve each entry
 
