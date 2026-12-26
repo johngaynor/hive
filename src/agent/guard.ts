@@ -1715,7 +1715,7 @@ function opened(words: Word[], piece: boolean): Word[] {
   if (first === undefined || ungrouped(first) === first) return words;
   const operator = rest[0]?.raw ?? "";
   if (piece && /^(\*\*|[-+*/%^])?=$/.test(operator) && VARIABLES_OF_AWK.has(nameOf(ungrouped(first)))) {
-    const guarded = ({ text, raw, globs }: Word) => mentions(text.toLowerCase(), GUARDED) || (globs && couldBe(raw, GUARDED));
+    const guarded = ({ text, raw, globs }: Word) => mentions(text.toLowerCase(), sought.programs) || (globs && couldBe(raw, sought.programs));
     if (!operator.startsWith("*") || !rest.some(guarded)) return words;
   }
   return [...allUngrouped([first]), ...rest];
@@ -1724,11 +1724,27 @@ function opened(words: Word[], piece: boolean): Word[] {
 /** The commands of hive's that only the human runs: the first word of each. */
 const ONLY_HUMANS = ["mcp", "secret"];
 
-/** Whether what the shell makes of the words after a hive could start with one of ONLY_HUMANS. */
+/** What a command is searched for: the programs, and the first words after hive that only the human may give it. */
+interface Sought {
+  programs: string[];
+  onlyHumans: string[];
+}
+
+/** What `judge()` searches the command of a card's agent for. */
+const FOR_AGENTS: Sought = { programs: GUARDED, onlyHumans: ONLY_HUMANS };
+
+/** What `couldRunNotifier()` searches the command of a chat for. */
+const NOTIFIER: Sought = { programs: ["hive"], onlyHumans: ["notifier"] };
+
+/** What the command that is read now is searched for, which `begin()` sets. */
+let sought = FOR_AGENTS;
+
+/** Whether what the shell makes of the words after a hive could start with one that only the human may give it, as `sought` has them. */
 function couldBeOnlyHumans(rest: Word[], piece: boolean): boolean {
+  const { onlyHumans } = sought;
   for (const word of rest) {
-    if (ONLY_HUMANS.includes(word.text) || (word.expands && couldBe(word.raw, ONLY_HUMANS, false))) return true;
-    if (word.text.includes("{}") && couldBe(word.text, ONLY_HUMANS, false)) return true; // The mark of `find`, which fills it in also where it is quoted, as in `find mcp -exec sh -c 'hive "{}" f' \;`.
+    if (onlyHumans.includes(word.text) || (word.expands && couldBe(word.raw, onlyHumans, false))) return true;
+    if (word.text.includes("{}") && couldBe(word.text, onlyHumans, false)) return true; // The mark of `find`, which fills it in also where it is quoted, as in `find mcp -exec sh -c 'hive "{}" f' \;`.
     // Two kinds of glob that the guard doesn't read: one that a `(` follows, as `m(c)p` or `zz*(N)`, and one by the signs that zsh has after `setopt extendedglob`, as `m*~zz`, `mc#p` or `^x`. In a piece, a word with only such a sign can be another program's.
     if (word.cut || ((word.expands || !piece) && /.~|[#^]/.test(word.raw))) return true;
     if (!word.globs) return false;
@@ -1824,14 +1840,14 @@ function kindOf(part: Token[], from: "own" | Within): Kind | null {
   if (from === "own" && /^\{[A-Za-z_]\w*(\[\w*\])?\}$/.test(program.raw)) return null;
   const name = nameOf(program);
   if (program.expands && (!hasEquals(program) || /[$`]/.test(program.text))) {
-    if (couldBe(program.raw, GUARDED)) return "hidden";
+    if (couldBe(program.raw, sought.programs)) return "hidden";
     // A glob that matches no file can leave no word, as after `shopt -s nullglob`, and then the next one is the program. The `[` of a test is no glob.
-    const next = words.findIndex((word, at) => at >= first && (!word.globs || /^\[\[?$/.test(word.raw) || couldBe(word.raw, GUARDED)));
+    const next = words.findIndex((word, at) => at >= first && (!word.globs || /^\[\[?$/.test(word.raw) || couldBe(word.raw, sought.programs)));
     return next > first && kindOf(words.slice(next), from) !== null ? "hidden" : null;
   }
   if (piece && program.text.endsWith("/")) return null; // A folder, which is no program, as a pattern of awk's looks in `/hive/ {n++}`.
   // One such as `=GIT`, which a Mac's disk usually takes for git. `=git` itself, or `=env`, is judged below by its name.
-  if (!GUARDED.includes(name) && couldRunByEquals(program, GUARDED)) return "hidden";
+  if (!sought.programs.includes(name) && couldRunByEquals(program, sought.programs)) return "hidden";
   if (RUNS_ANOTHER.has(name)) {
     if (hereStrings(part).some(({ text }) => isGuarded(text, !piece && runsStdin(words) ? "command" : "piece"))) return "hidden";
     for (const run of bothWays(words.slice(first)).map(withSplit)) {
@@ -1871,11 +1887,12 @@ function kindOf(part: Token[], from: "own" | Within): Kind | null {
     budget -= rest.length; // So that many loops in one another cost no more than the budget.
     return budget < 0 || kindOf(rest.slice(rest[body]!.raw === "do" ? body + 1 : body), from) !== null ? "hidden" : null;
   }
+  if (!isHive(name) && !sought.programs.includes(name)) return null;
   if (name === "security") return "security";
   if (name === "gh") return "gh";
   if (isHive(name)) {
-    if (name === "hive" && rest[0]?.text === "test") return "test";
-    if (rest[0] !== undefined && ONLY_HUMANS.includes(rest[0].text)) return "only humans";
+    if (sought === FOR_AGENTS && name === "hive" && rest[0]?.text === "test") return "test";
+    if (rest[0] !== undefined && sought.onlyHumans.includes(rest[0].text)) return "only humans";
     if (from === "arguments") return null; // As in `time grep hive m*`.
     // A `(` right after it can be a glob that matches a file called `mcp`, as in `hive (mcp)`.
     return program.cut || couldBeOnlyHumans(rest, piece) ? "hidden" : null;
@@ -3672,7 +3689,7 @@ function guards(command: string, as: Within): boolean {
   const piece = as !== "command";
   try {
     return readingsOf(command, piece).some((tokens) => {
-      if (tokens === null) return (piece ? mentions : couldRun)(command, GUARDED);
+      if (tokens === null) return (piece ? mentions : couldRun)(command, sought.programs);
       if ([...innerOf(tokens), ...onStdin(tokens).map(({ text }) => text)].some((inner) => isGuarded(inner, piece ? "piece" : "command"))) return true;
       return commandsIn(tokens).some((part) => kindOf(part, as) !== null);
     });
@@ -3840,6 +3857,22 @@ function judge(input: { command?: unknown; dangerouslyDisableSandbox?: unknown }
   if (input.dangerouslyDisableSandbox === true) return { deny: "Every command runs in the sandbox. Run it without dangerouslyDisableSandbox." };
   const { command } = input;
   if (typeof command !== "string") return null;
+  begin(command, FOR_AGENTS);
+  let verdicts: Verdict[];
+  try {
+    // The text of one that a shell can't read can hide the name of a program that another would still run.
+    const couldSet = mentionsSteering(command);
+    verdicts = readingsOf(command).map((tokens) => (tokens === null ? { deny: CANT_READ } : judgeReading(tokens, place, cwd, couldSet)));
+  } catch (error) {
+    if (error instanceof BrokenLine) return { deny: NO_BROKEN_LINE };
+    throw error;
+  }
+  return verdicts.find((verdict) => verdict !== null && "deny" in verdict) ?? verdicts[0]!;
+}
+
+/** Has the guard read `command` next, to search it for `what`: forgets what was said of the parts of the one before, and sets what goes by the whole command. */
+function begin(command: string, what: Sought): void {
+  sought = what;
   judged.clear();
   readsSaid.clear();
   stdinSaid.clear();
@@ -3851,16 +3884,12 @@ function judge(input: { command?: unknown; dangerouslyDisableSandbox?: unknown }
   fillsMarks = /find|xargs|parallel/i.test(bare(command));
   namesCcl = /braceccl/i.test(bare(command).replaceAll("_", ""));
   budget = budgetFor(command.length);
-  let verdicts: Verdict[];
-  try {
-    // The text of one that a shell can't read can hide the name of a program that another would still run.
-    const couldSet = mentionsSteering(command);
-    verdicts = readingsOf(command).map((tokens) => (tokens === null ? { deny: CANT_READ } : judgeReading(tokens, place, cwd, couldSet)));
-  } catch (error) {
-    if (error instanceof BrokenLine) return { deny: NO_BROKEN_LINE };
-    throw error;
-  }
-  return verdicts.find((verdict) => verdict !== null && "deny" in verdict) ?? verdicts[0]!;
+}
+
+/** Whether the command runs `hive notifier`, itself or by a program that it runs, or could, as far as the guard can tell. For the hook of a chat in Telegram, which has the human tap for every other command. One that names too many commands within others to read in time counts as one that could. */
+export function couldRunNotifier(command: string): boolean {
+  begin(command, NOTIFIER);
+  return isGuarded(command) || budget < 0;
 }
 
 /** What `judge()` says of the command as one shell reads it. `couldSet` is whether it could set a variable that steers git. */
@@ -3922,16 +3951,16 @@ function placeFrom(args: string[]): Place {
   return { folder: given("folder") ?? "", gitDir: given("git-dir") ?? "", commonDir: given("common-dir") ?? "", push: given("push"), noPulls: args.includes("--no-pull-requests") };
 }
 
-/** Whether this file is what node was asked to run, as by Claude Code, and not one that is imported. */
-function isRun(): boolean {
+/** Whether `file` is what node was asked to run, as by Claude Code, and not one that is imported. */
+export function isRun(file: string): boolean {
   try {
-    return realpathSync(process.argv[1]!) === realpathSync(import.meta.filename);
+    return realpathSync(process.argv[1]!) === realpathSync(file);
   } catch {
     return false;
   }
 }
 
-if (isRun()) {
+if (isRun(import.meta.filename)) {
   const { tool_input: input = {}, cwd = "" } = JSON.parse(readFileSync(0, "utf8")) as { tool_input?: Record<string, unknown>; cwd?: string };
   const verdict = judge(input, placeFrom(process.argv.slice(2)), cwd);
   if (verdict !== null) {
