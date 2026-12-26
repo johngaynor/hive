@@ -1,6 +1,8 @@
 // Rents machines at AWS while runs wait, for each run once it has waited as long as
 // the level says, by hive's own figures or those that the user set, or at once when
-// no busy machine could take it or when as many wait as the level says. It gives
+// no busy machine could take it or when as many wait as the level says. A run in
+// shards is one run, unless hive rent shards split it: then it rents for each of its
+// shards, at once. It gives
 // each machine back once it is idle, but none while a run waits that it could take.
 // At max, it rents them whether runs wait or not, and gives none back for being
 // idle. For a spike that the user asked for, it rents once, up to the most of max.
@@ -47,8 +49,10 @@ export const ASKS = 60_000;
 
 /** A run that the dispatcher has and that hasn't ended. */
 export interface RunFact {
-  /** What the shards of one run have in common, and no other run has. */
+  /** What the shards of one run have in common, and no other run has. A shard that came of hive rent shards has one of its own, so that it counts as a run by itself. */
   of: string;
+  /** Whether a machine is rented for it however short it has waited, as for such a shard. It is left out for any other run. */
+  skipsWait?: true;
   /** Whether a machine has it. */
   isTaken: boolean;
   /** Whether its hive test is connected. */
@@ -95,7 +99,7 @@ export interface Decision {
   silent: string[];
 }
 
-/** The runs that wait for a machine, each as its shards that do, or as itself alone. One in shards waits only while no machine has any of them. */
+/** The runs that wait for a machine, each as its shards that do, or as itself alone. One in shards waits only while no machine has any of them, but each shard that came of hive rent shards is a run by itself here. */
 function waitingIn(runs: RunFact[]): RunFact[][] {
   const taken = new Set(runs.filter(({ isTaken }) => isTaken).map((run) => run.of));
   return [...Map.groupBy(runs.filter((run) => run.isWanted && !run.hasFree && !taken.has(run.of)), (run) => run.of).values()];
@@ -152,8 +156,8 @@ export function decide(level: Level, facts: Facts, machines: Machine[], now: num
   const figures = all[level];
   const { most, spares, idle, wait, burst, holds } = figures;
   const waiting = waitingIn(runs);
-  /** The runs that a machine may be rented for: those that have waited for the level's time, and those that no busy machine could take, since they gain nothing by it. Once as many wait as the level's `burst`, it is all of them. Those that a rented machine is there for count towards that too, or renting would stop short once some are launched. */
-  const counting = waiting.filter((shards) => waiting.length >= burst || now - (waitsSince.get(shards[0]!.of) ?? now) >= wait || !shards.some(({ hasBusy }) => hasBusy));
+  /** The runs that a machine may be rented for: those that have waited for the level's time, those that have to wait for none, and those that no busy machine could take, since they gain nothing by it. Once as many wait as the level's `burst`, it is all of them. Those that a rented machine is there for count towards that too, or renting would stop short once some are launched. */
+  const counting = waiting.filter((shards) => waiting.length >= burst || shards.some(({ skipsWait }) => skipsWait) || now - (waitsSince.get(shards[0]!.of) ?? now) >= wait || !shards.some(({ hasBusy }) => hasBusy));
   const wanted = awaited(facts);
   const isKept = (name: string) => wanted.some((one) => isOf(one.name, name)) || now - (awaitedAt.get(bare(name)) ?? 0) < idle;
   const inUse = isInUse(facts, machines.map(({ name }) => name));
@@ -241,6 +245,8 @@ interface Scaler {
   slept: () => void;
   /** How it rents, for whoever asks the dispatcher. `hasConnected` says whether a worker on the machine of that name has connected since the dispatcher started, by which a machine is starting or not. `isLeftFree` says whether one there has `isKept` in its WorkerState, and a spare that has isn't counted, since hive test leaves it out already. */
   state: (hasConnected: (name: string) => boolean, isLeftFree: (name: string) => boolean) => RentingState;
+  /** Why it rents no machine for a run that waits, whatever the level, or null when nothing but the level keeps it from that. */
+  cantRent: () => string | null;
   /** Ends all that goes on, and waits until it has. A machine that is being given back and still has its instance is kept. */
   stop: () => Promise<void>;
 }
@@ -260,10 +266,12 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   }
   /** What each level does, as it last read it, or null when it never could. Then it rents nothing, since the figures that the user set aren't known, and goes by the defaults for all else. It is read apart from the levels, so that one file that can't be read doesn't keep the other from counting. An idle time that can't be told is the one that it last had, and at first the default. */
   let figures: LevelFigures | null = null;
+  /** Why it couldn't read them as it last tried to. It counts only while `figures` is null. */
+  let noFigures: string | null = null;
   try {
     figures = readFigures().figures;
-  } catch {
-    // The first look says why.
+  } catch (error) {
+    noFigures = textOf(error); // The first look says it.
   }
   const figuresAt = (level: Level): Figures => (figures ?? LEVELS)[level];
   let last = began;
@@ -308,6 +316,8 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     if (!isSaid) says(why);
   };
   const isPaused = (what: string) => Date.now() < (failed.get(what)?.until ?? 0);
+  /** Why AWS couldn't say which machines are rented, or why one couldn't be rented, or null when nothing failed. */
+  const whyNot = () => (failed.get("list") ?? failed.get("rent") ?? failed.get("hold"))?.why ?? [...again.values()].flatMap((one) => one.refused ?? [])[0] ?? null;
 
   /** The profile with which a look last asked AWS for the machines, as profileMark has it. Once another holds, a look doesn't wait for AGAIN after that failed. */
   let askedWith: string | null = null;
@@ -339,6 +349,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       if (why === undefined) failed.delete("idle");
       else fails("idle", why);
     } catch (error) {
+      noFigures = textOf(error);
       fails("figures", error); // The figures stay as they were.
     }
   };
@@ -715,9 +726,9 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       const spare = now !== null && isInUse(now, names) ? sparesOf(figuresAt(levelAt(levels, Date.now())), now.workers, names.filter((name) => !leaving.has(name))).filter((name) => !isLeftFree(name)).length : 0;
       const starting = isListed ? rented.filter((name) => !leaving.has(name) && !hasConnected(name)).length : 0;
       const givenBack = isListed ? leaving.size : 0;
-      const refused = [...again.values()].flatMap((one) => one.refused ?? [])[0];
-      return { rented: isListed ? rented.length : null, why: (failed.get("list") ?? failed.get("rent") ?? failed.get("hold"))?.why ?? refused ?? null, ...(spare === 0 ? {} : { spare }), ...(starting === 0 ? {} : { starting }), ...(givenBack === 0 ? {} : { leaving: givenBack }) };
+      return { rented: isListed ? rented.length : null, why: whyNot(), ...(spare === 0 ? {} : { spare }), ...(starting === 0 ? {} : { starting }), ...(givenBack === 0 ? {} : { leaving: givenBack }) };
     },
+    cantRent: () => (figures === null ? noFigures : whyNot()),
     stop: async () => {
       stopping.abort();
       await Promise.allSettled([looking, ...leaving.values()]);

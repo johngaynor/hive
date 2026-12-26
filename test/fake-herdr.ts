@@ -22,7 +22,7 @@ function counted(method: (...args: any[]) => any): (...args: any[]) => any {
   };
 }
 
-/** An element that takes every method of the kit's, and keeps its text, colour, the size of its text as `textSize`, whether it is bold, whether `font_medium` makes it a little so as `medium`, font, background, border colour as `edge`, how wide `border_1` makes the border as `edgeWide`, and how wide `border_t` makes the one at its top as `edgeTop` and `border_l` the one at its left as `edgeLeft`, whether `border_dashed` dashes it as `edgeDashed`, width, height, both as `side` when `size` gives them, whether it is as big as what it is in as `whole`, whether it is placed apart from what is beside it as `apartFromFlow`, whether what is in it and so placed goes by its corner as `holds`, the gap between what is in it as `apart`, or as `apartAcross` when `gap_x` gives it and `apartDown` when `gap_y` does, how round its corners are as `corner`, whether `rounded_full` makes it a circle as `round`, place as `atLeft`, `atRight` and `atTop`, padding at the left that `pl` gives as `padLeft`, at the right that `pr` gives as `padRight`, at the top that `pt` gives as `padTop` and at the bottom that `pb` gives as `padBottom`, which way `flex_col` and `flex_col_reverse` stack what is in it, "down" or "up", as `stacked`, whether `justify_center` centres that as `centred`, whether `items_center` centres it the other way as `middled`, whether `items_start` has it begin at the start that way, such as the top of a row, as `fromStart`, whether `items_stretch` has it be as big that way as what it is in, such as as high as a row, as `stretched`, whether what is in it wraps as `wraps`, least width as `leastWide`, least height as `leastHigh`, most height as `mostHigh`, whether it neither grows nor shrinks as `fixed`, whether `flex_1` has it take the room that is left as `grows`, whether `w_full` makes it as wide as what it is in as `spans`, cuts off what is outside it as `clips`, cuts its text on one line as `cut`, scrolls sideways as `scrollsX` and up and down as `scrollsY`, whether its text can be selected, to copy it, as `selects`, id, opacity, tooltip, what a click does, what a press of the mouse on it does, as `press`, and of which button, as `pressButton`, what a key pressed in it does, as `keyDown`, what the pointer coming onto it or leaving it does, as `hover`, what changes its look under the pointer, as `hovered`, whether the pointer is a hand over it as `pointer`, and for a path the points that `move_to` and `line_to` give, as `through`, the points of each `add_polygon`, as `polygons`, and its dashes, as `dashes`. */
+/** An element that takes every method of the kit's, and keeps its text, colour, the size of its text as `textSize`, whether it is bold, whether `font_medium` makes it a little so as `medium`, font, background, border colour as `edge`, how wide `border_1` makes the border as `edgeWide`, and how wide `border_t` makes the one at its top as `edgeTop` and `border_l` the one at its left as `edgeLeft`, whether `border_dashed` dashes it as `edgeDashed`, width, height, both as `side` when `size` gives them, whether it is as big as what it is in as `whole`, whether it is placed apart from what is beside it as `apartFromFlow`, whether what is in it and so placed goes by its corner as `holds`, the gap between what is in it as `apart`, or as `apartAcross` when `gap_x` gives it and `apartDown` when `gap_y` does, how round its corners are as `corner`, whether `rounded_full` makes it a circle as `round`, place as `atLeft`, `atRight` and `atTop`, padding at the left that `pl` gives as `padLeft`, at the right that `pr` gives as `padRight`, at the top that `pt` gives as `padTop`, at the bottom that `pb` gives as `padBottom` and at each side that `px` gives as `padAcross`, which way `flex_col` and `flex_col_reverse` stack what is in it, "down" or "up", as `stacked`, whether `justify_center` centres that as `centred`, whether `items_center` centres it the other way as `middled`, whether `items_start` has it begin at the start that way, such as the top of a row, as `fromStart`, whether `items_stretch` has it be as big that way as what it is in, such as as high as a row, as `stretched`, whether what is in it wraps as `wraps`, least width as `leastWide`, least height as `leastHigh`, most height as `mostHigh`, whether it neither grows nor shrinks as `fixed`, whether `flex_1` has it take the room that is left as `grows`, whether `w_full` makes it as wide as what it is in as `spans`, cuts off what is outside it as `clips`, cuts its text on one line as `cut`, scrolls sideways as `scrollsX` and up and down as `scrollsY`, whether its text can be selected, to copy it, as `selects`, id, opacity, tooltip, what a click does, what a press of the mouse on it does, as `press`, and of which button, as `pressButton`, what a key pressed in it does, as `keyDown`, what the pointer coming onto it or leaving it does, as `hover`, what changes its look under the pointer, as `hovered`, whether the pointer is a hand over it as `pointer`, and for a path the points that `move_to` and `line_to` give, as `through`, the points of each `add_polygon`, as `polygons`, and its dashes, as `dashes`. */
 function element(): any {
   world.elements = (world.elements ?? 0) + 1;
   world.calls = (world.calls ?? 0) + 1;
@@ -82,6 +82,7 @@ function element(): any {
     if (name === "max_h") return (height: number) => ((target.mostHigh = height), proxy);
     if (name === "pl") return (left: number) => ((target.padLeft = left), proxy);
     if (name === "pr") return (right: number) => ((target.padRight = right), proxy);
+    if (name === "px") return (across: number) => ((target.padAcross = across), proxy);
     if (name === "flex_wrap") return () => ((target.wraps = true), proxy);
     if (name === "truncate") return () => ((target.cut = true), proxy);
     if (name === "tooltip") return (text: string) => ((target.tip = text), proxy);
@@ -125,6 +126,13 @@ function stroke(thick: number): any {
   return drawn;
 }
 
+/** A box to type in, which also keeps the InputState that has its text, as `box`. */
+function input(box: object): any {
+  const drawn = element();
+  drawn.box = box;
+  return drawn;
+}
+
 /** Every piece of text of the tree, with the colour of the element it is in, every element by its id, and the backgrounds in the order they are drawn. */
 export function read(tree: any, color?: string, found: { texts: { text: string; color?: string }[]; ids: Map<string, any>; fills: string[] } = { texts: [], ids: new Map(), fills: [] }) {
   if (typeof tree === "string") found.texts.push({ text: tree, color });
@@ -145,7 +153,7 @@ const kit = () => ({
   v_flex: () => laidOut("down"),
   PathBuilder: { fill: element, stroke },
   TextView: { new: element, markdown: (id: string, text: string) => element().id(id).child(text) },
-  Input: { new: element },
+  Input: { new: input },
   InputState: class {
     text = "";
     static new() {
