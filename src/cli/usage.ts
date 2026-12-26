@@ -2,7 +2,7 @@
 // takes. A new command adds its own here, beside those of its group.
 
 export const USAGE = `Usage:
-  hive show <factory>         Check a factory and print its steps
+  hive show <factory>         Check a factory and print its steps, with each secret of their MCP servers that is missing here
   hive show <factory> --mermaid
                               Print its steps, ways in and edges as a Mermaid flowchart, for a README, a pull request or an issue
   hive factories [--json]     List each space in ~/.hive/spaces with the factory that it uses, each repo that has another,
@@ -11,7 +11,7 @@ export const USAGE = `Usage:
   hive imports <factory>      Fetch all that a factory or a routine imports, at any depth, and print where each import is
   hive expand <factory>       Print the plain factory that one that imports, or has skills, expands to, or the same for a routine
   hive mcp <factory>          List each MCP server that a factory gives a worker, with what it runs or reaches, the secrets that it gets,
-                              and whether you have approved it. hive gives no session one yet
+                              and whether you have approved it. The session of a step gets those that the step's x-mcp names
   hive mcp allow <factory> <server>
                               Approve each MCP server of that name in the factory exactly as it is written there now, and print it whole.
                               Once anything in it changes, it is no longer approved
@@ -22,7 +22,8 @@ export const USAGE = `Usage:
   hive mcp headers <hash>     Print the headers of the approved MCP server with that hash as JSON, with the values of its secrets in them,
                               for Claude Code
   hive secret <name>          Say whether the secret of that name for agents is there, in the macOS keychain or in the variable
-                              HIVE_SECRET_<name>, which goes before that, and never what it is. hive gives no agent one yet
+                              HIVE_SECRET_<name>, which goes before that, and never what it is. An MCP server in a session
+                              gets only the one in the keychain
   hive secret set <name>      Ask for the secret's value without showing it, or read it from stdin when that is no terminal,
                               and keep it in the keychain, in place of one that is there
   hive secret rm <name>       Take the secret out of the keychain

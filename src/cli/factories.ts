@@ -1,11 +1,13 @@
 // The hive show, hive factories, hive imports and hive expand commands. The first
-// two say what a factory, or each space with its factories, holds, for a person.
+// two say what a factory, or each space with its factories, holds, for a person,
+// and hive show also which secrets of its steps' MCP servers this computer lacks.
 // The third fetches what a factory imports, at any depth, and says where it is,
 // and the last gives the factory that comes of that, or of one with skills.
 
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { lacksOnce, serversShown } from "../card/step-servers.ts";
 import { expanded, filesIn } from "../factory/expand.ts";
 import { SPEC, allOf, readFactory, sharedWithin } from "../factory/factory.ts";
 import type { Factory } from "../factory/factory.ts";
@@ -36,7 +38,9 @@ export function expandedText(folder: string): string {
   return [`${folder} expands to ${plain}, with these files:`, ...files, "", readFileSync(path.join(plain, SPEC), "utf8").trimEnd()].join("\n");
 }
 
-export function show(factory: Factory): string {
+/** What hive show says of `factory`: where a card starts, and each step with how its agent runs, the MCP servers that it has and what this computer lacks for these, what it may do and where the card goes next. */
+export async function show(factory: Factory): Promise<string> {
+  const lacks = lacksOnce(); // For all of the steps, since many can have the same server.
   const lines = [`${factory.name}, for ${factory.repos.join(", ") || "any repo"}`, `Starts at ${factory.first}`];
   const forLabels = (labels: string[]) => `, for a card with the ${labels.length === 1 ? "label" : "labels"} ${allOf(labels)}`;
   for (const { labels, step } of factory.labelled) lines.push(`Starts at ${step}${forLabels(labels)}`);
@@ -45,9 +49,10 @@ export function show(factory: Factory): string {
     const own = step.agent === factory.mainAgent ? "the main agent" : outer === undefined ? "a fresh session" : `carries on its session within ${outer}`;
     lines.push("", `${step.name} (${step.agent}, ${own})`);
     if (step.model !== "") lines.push(`  runs on ${step.model}`);
-    const { effort } = factory.agents[step.agent]!;
-    if (effort !== "") lines.push(`  works at ${effort} effort`);
+    const agent = factory.agents[step.agent]!;
+    if (agent.effort !== "") lines.push(`  works at ${agent.effort} effort`);
     if (step.web) lines.push("  can search the web and read pages");
+    lines.push(...(await serversShown(step, agent, lacks)).map((line) => `  ${line}`));
     if (step.may === "edit") lines.push("  may change files, but not commit, push or open a pull request");
     if (step.may === "read") lines.push("  may only read");
     for (const gate of step.gates) lines.push(`  asks you: ${gate.prompt}${gate.when === undefined ? "" : ` When: ${gate.when}`}${gate.label === undefined ? "" : ` Only for a card with the label ${gate.label}`}`);

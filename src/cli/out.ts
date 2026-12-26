@@ -5,7 +5,7 @@ import path from "node:path";
 import { copy } from "../card/copy.ts";
 import { HiveError } from "../error.ts";
 import { checkoutOf } from "../git/git.ts";
-import { plain, quoted } from "../plain.ts";
+import { plain } from "../plain.ts";
 import { linkedRepos, pickRepo, repoOfSpace, spaceOfRepos } from "../space/space.ts";
 import type { LabelledIssue, PickedFor, SpaceOfRepos } from "../space/space.ts";
 
@@ -28,9 +28,6 @@ export function fail(message: string, code = 1): void {
   complain(message);
   process.exitCode = code;
 }
-
-/** A name, or a word of a command, in quotes when a shell would take it for more or for less than the one word that it is. */
-export const asWord = (word: string) => (/^[\w@%+=:,./-]+$/.test(word) ? word : quoted(word));
 
 let toWatch:(why: string) => void = () => {};
 
