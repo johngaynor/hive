@@ -20,7 +20,8 @@ Run `hive test --changed` while you work. It picks the areas of what changed aga
 - A change to `test/times.txt` runs `shards`, which is `test/shards.test.ts`.
 - A change to `test/changed.yaml` runs each test file whose text has `changed.yaml`, such as `test/runner/changed.test.ts`.
 - A changed source file also runs the areas of the files whose imports reach it, directly or through other files.
-- A changed source file also runs each test that starts `src/cli.ts` for a command that reaches it, as the next part says.
+- A changed source file also runs each test that starts `src/cli.ts` for a command that reaches it, as said below.
+- A changed source file also runs each test file with a `// Starts file:` line that names it, or that names a file whose imports reach it, as said below. So a change to only `src/agent/guard.ts` runs `agent`, `card/step-guard` and `notify/notifier-asks`.
 - A changed helper in `test/`, which is a `.ts` or `.js` file there that isn't a test file, has no area of its own. It runs the test files whose imports reach it, directly or through other files, each as its own area. One that no file imports, such as `test/real-claude.ts`, or that is deleted, adds none.
 - When no changed file brings an area, all the tests run, and it says so.
 - A file that it can't place, such as one in the list below, runs all the tests, and it says so.
@@ -42,6 +43,8 @@ Many tests start `src/cli.ts` as a process of its own, so what a test imports do
 - A test file that you add, and that starts the CLI, names its commands, or none.
 - A command that you add to `src/cli.ts` gets its modules in `commands:`. `test/runner/changed.test.ts` fails when one is missing, or when a module there isn't.
 - A helper in `test/` that starts the CLI goes in the `starts-cli:` list of `test/changed.yaml`.
+
+Claude Code starts the two hooks that judge a command, `src/agent/guard.ts` and `src/agent/chat-guard.ts`, by their paths, so no import shows which tests run them. Each test file that starts one of them, itself or through a stand-in for claude, names it by its path from the repo's root in a line among the comments at its top, as in `// Starts file: src/agent/guard.ts`, with commas between several. A test that only reads the hook's entry in the settings needs no such line. A test that starts another file by its path may have the line too, and without it isn't picked for that file. One that starts `src/cli.ts` names its commands in the `// Starts hive:` line instead. `test/imports.test.ts` fails when a file of `src/` or `herdr/` other than `src/agent/chat-guard.ts` and `src/agent/chat-looks.ts` imports the guard, when one other than `chat-guard.ts` imports `chat-looks.ts`, or when one imports `chat-guard.ts`.
 
 `src/cli.ts` only parses the command and dispatches it. A command that you add goes in four places:
 

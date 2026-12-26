@@ -12,7 +12,7 @@ import { inAccount, shownAccount, signIn, whoPays } from "./billing.ts";
 import type { Payer } from "./billing.ts";
 import type { Settings } from "../repo/commands.ts";
 import { HiveError, saidBy } from "../error.ts";
-import { GH_COMMANDS } from "./guard.ts";
+import { GH_COMMANDS } from "./gh-commands.ts";
 import { hidden, movedIn } from "./hidden.ts";
 import { hooksFor, withHooksEntry, withoutHooksEntry } from "./hooks.ts";
 import { ANTHROPIC_KEY, keylessEnv } from "./keys.ts";

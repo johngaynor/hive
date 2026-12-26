@@ -29,6 +29,14 @@ test("no import cycle is left between the files of src/", () => {
   assert.deepEqual(cycles, [], `Each file of src/ imports only what doesn't import it back, directly or through other files, but:\n${cycles.join("\n")}`);
 });
 
+test("only the hook of the chats and chat-looks.ts, which only that hook imports, import the agents' guard, and nothing of hive imports that hook, since Claude Code starts both hooks by their paths", () => {
+  const { importers } = importersIn(path.join(import.meta.dirname, ".."));
+  const by = (file: string) => [...(importers.get(file) ?? [])].filter((importer) => !importer.startsWith("test/")).sort();
+  assert.deepEqual(by("src/agent/guard.ts"), ["src/agent/chat-guard.ts", "src/agent/chat-looks.ts"]);
+  assert.deepEqual(by("src/agent/chat-looks.ts"), ["src/agent/chat-guard.ts"]);
+  assert.deepEqual(by("src/agent/chat-guard.ts"), []);
+});
+
 /** The comment on a line, when it is one of its own or comes after code. A line of a comment over several starts with a *. */
 const COMMENT = /^\s*(?:\/\/|\/\*|\*).*|\s\/\/\s.*/;
 
