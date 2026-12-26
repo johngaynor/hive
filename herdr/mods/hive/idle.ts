@@ -1,11 +1,16 @@
 // Prints, as JSON, which of the given processes are shells with nothing running
-// under them, and which of the given folders don't exist. The panel runs this
-// before it closes a tab. It is given `{ "pids": [...], "folders": [...] }` as
-// its one argument, and changes nothing.
+// under them, which of those are bare, and which of the given folders don't
+// exist. The panel runs this before it closes a tab, and before it ends a chat
+// that came back as a bare shell. It is given `{ "pids": [...], "folders": [...] }`
+// as its one argument, and changes nothing.
 //
 // Anything that can't be told counts as running, so the tab stays. That includes
 // a shell that was given a script, `-c`, or any option that isn't `-l` or `-i`:
 // one that waits at a `read`, or loops, has no child process, but it isn't idle.
+//
+// A shell is bare when nothing else runs in its terminal either. One that was
+// started from the editor of your message in a chat isn't, since the chat goes on,
+// and nor is one beside a program that was put in the background there.
 
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -23,20 +28,34 @@ function atPrompt(command: string): boolean {
   return SHELLS.has(path.basename(file).replace(/^-/, "")) && args.every((arg) => AT_PROMPT.has(arg));
 }
 
-/** Which of `pids` are shells at their prompt that no process has as its parent, and which of `folders` are gone. */
-export function idleOf(pids: number[], folders: string[]): { idle: number[]; gone: string[] } {
-  // One process alone can have a command line of nearly the 1 MB that Node allows by default.
-  const table = execFileSync("ps", ["-A", "-o", "pid=,ppid=,command="], { encoding: "utf8", maxBuffer: Infinity });
+/** Whether the command line is that of `login`, which a terminal can start its shell by way of, and which waits for that to end. */
+const isLogin = (command: string): boolean => path.basename(command.trim().split(/\s+/)[0]!) === "login";
+
+/** Every process on this computer, each on a line of its own: its pid, its parent's, its terminal and its command line. */
+export function processes(): string {
+  // One process alone can have a command line of nearly the 1 MB that Node allows by default. With -ww, ps cuts none short.
+  return execFileSync("ps", ["-A", "-ww", "-o", "pid=,ppid=,tty=,command="], { encoding: "utf8", maxBuffer: Infinity });
+}
+
+/** Which of `pids` are shells at their prompt that no process has as its parent, which of those have nothing in their terminal but shells at their prompt and `login`, and which of `folders` are gone. */
+export function idleOf(pids: number[], folders: string[], table = processes()): { idle: number[]; bare: number[]; gone: string[] } {
+  const terminalOf = new Map<number, string>();
   const commands = new Map<number, string>();
   const parents = new Set<number>();
+  /** The terminals in which something runs, with the `?` or `??` that ps gives a process that has none. */
+  const busy = new Set(["?", "??"]);
   for (const line of table.split("\n")) {
-    const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
-    if (match === null) continue;
-    commands.set(Number(match[1]), match[3]!);
-    parents.add(Number(match[2]));
+    const [, pid, parent, terminal, command] = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/.exec(line) ?? [];
+    if (terminal === undefined || command === undefined) continue;
+    terminalOf.set(Number(pid), terminal);
+    commands.set(Number(pid), command);
+    parents.add(Number(parent));
+    if (!atPrompt(command) && !isLogin(command)) busy.add(terminal);
   }
+  const idle = pids.filter((pid) => Number.isInteger(pid) && atPrompt(commands.get(pid) ?? "") && !parents.has(pid));
   return {
-    idle: pids.filter((pid) => Number.isInteger(pid) && atPrompt(commands.get(pid) ?? "") && !parents.has(pid)),
+    idle,
+    bare: idle.filter((pid) => !busy.has(terminalOf.get(pid)!)),
     gone: folders.filter((folder) => path.isAbsolute(folder) && !existsSync(folder)),
   };
 }

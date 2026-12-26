@@ -144,6 +144,7 @@ const PROCESSES: [what: string, file: string, args: string[], idle: boolean, typ
   ["an interactive shell", "sh", ["-i"], true],
   ["a shell at which a command was typed, which runs under it", "sh", [], false, "sleep 5\n"],
   ["a shell that was given a command, which waits at a read", "sh", ["-c", "read answer"], false],
+  ["an interactive shell that was given a command, which waits at a read, as the shell of a chat that hive starts,", "sh", ["-ic", "read answer"], false],
   ["a shell that runs a script, which waits at a read", "sh", [SCRIPT], false],
   ["a command that is no shell", "sleep", ["30"], false],
 ];
@@ -156,6 +157,38 @@ for (const [what, file, args, idle, typed] of PROCESSES) {
   });
 }
 
+/** The first line of what the sh of a chat runs, and what it was in two older versions of hive, since a chat goes on when the panel is updated: before a chat told Herdr how to bring it back, and when hive first had chats. */
+const CHAT = 'if [ -n "$OSC7577_TOKEN" ]; then (';
+const OLDER_CHAT = 'HIVE_CHAT_PROMPT="$1" HIVE_CHAT_ABOUT="$2" HIVE_CHAT_FIRST="$3" HIVE_CHAT_ACCOUNT="$4" "${SHELL:-/bin/zsh}" -lic "exec /bin/sh -c \'';
+const FIRST_CHAT = '"${SHELL:-/bin/zsh}" -lic "exec claude --permission-mode=auto"';
+/** Each row is the processes that there are, as ps lists them, of which 9 is a shell at its prompt, and whether that shell is bare: whether it has a terminal, in which nothing runs but such shells and the login that started one. */
+const BARE: [what: string, processes: string[], bare: boolean][] = [
+  ["that Herdr opened on a Mac", ["    1     0 ??       /sbin/launchd", "    5     1 ??       /Applications/Herdr.app/herdr-core", "    9     5 ttys003  -zsh"], true],
+  ["that Herdr opened on Linux", ["    1     0 ?        /sbin/init", "    5     1 ?        herdr-core", "    9     5 pts/3    /bin/bash -l"], true],
+  ["that login started", ["5 1 ?? herdr-core", "7 5 ttys003 /usr/bin/login -fp jo", "9 7 ttys003 -zsh"], true],
+  ["in another at its prompt", ["5 1 ?? herdr-core", "7 5 ttys003 -zsh", "8 7 ttys003 bash", "9 8 ttys003 sh"], true],
+  ["while something runs in another terminal", ["5 1 ?? herdr-core", "8 5 ttys004 vim notes.md", "9 5 ttys003 -zsh"], true],
+  ["in another at which something runs in the background", ["5 1 ?? herdr-core", "7 5 ttys003 -zsh", "8 7 ttys003 npm run dev", "9 7 ttys003 bash"], false],
+  ["beside what a subshell that has ended put in the background", ["1 0 ?? /sbin/launchd", "5 1 ?? herdr-core", "8 1 ttys003 npm run dev", "9 5 ttys003 -zsh"], false],
+  ["in another that runs a command", ["5 1 ?? herdr-core", "7 5 ttys003 zsh -lic make; zsh", "9 7 ttys003 zsh"], false],
+  ["in an editor that was started at another", ["5 1 ?? herdr-core", "6 5 ttys003 -zsh", "7 6 ttys003 vim notes.md", "9 7 ttys003 /bin/zsh"], false],
+  ...[["", CHAT], [" that an older hive started", OLDER_CHAT], [" that the first hive with chats started", FIRST_CHAT]].map(([whose, starts]): [string, string[], boolean] => [
+    `in the editor of your message in a chat${whose}`, ["5 1 ?? herdr-core", `6 5 ttys003 /bin/sh -ic ${starts}`, "7 6 ttys003 claude --permission-mode=auto", "8 7 ttys003 vim /tmp/prompt.md", "9 8 ttys003 /bin/zsh"], false,
+  ]),
+  ["in a terminal of its own that a chat's Claude Code opened", ["5 1 ?? herdr-core", `6 5 ttys003 /bin/sh -ic ${CHAT}`, "7 6 ttys003 claude --permission-mode=auto", "9 7 ttys004 /bin/zsh"], true],
+  ["with no terminal on a Mac", ["7 1 ttys003 node server.js", "9 7 ?? sh"], false],
+  ["with no terminal on Linux", ["7 1 pts/3 node server.js", "9 7 ? sh"], false],
+];
+for (const [what, processes, bare] of BARE) {
+  test(`an idle shell ${what} is ${bare ? "" : "not "}bare`, () => {
+    assert.deepEqual(idleOf([9], [], processes.join("\n")), { idle: [9], bare: bare ? [9] : [], gone: [] });
+  });
+}
+
+test("a shell with something under it is neither idle nor bare", () => {
+  assert.deepEqual(idleOf([9], [], "5 1 ?? herdr-core\n9 5 ttys003 -zsh\n10 9 ttys003 make"), { idle: [], bare: [], gone: [] });
+});
+
 test("a process that has ended is not an idle shell, and nor is anything that is no pid", async () => {
   const ended = spawn("true");
   await once(ended, "close");
@@ -165,7 +198,7 @@ test("a process that has ended is not an idle shell, and nor is anything that is
 test("a shell at its prompt is idle also when the list of all processes is longer than the 1 MB that Node allows by default", (t) => {
   const bin = mkdtempSync(path.join(tmpdir(), "hive-"));
   t.after(() => rmSync(bin, { recursive: true }));
-  writeFileSync(path.join(bin, "list"), `  7     1 node ${"x".repeat(2_000_000)}\n  8     1 -zsh\n`);
+  writeFileSync(path.join(bin, "list"), `  7     1 ??       node ${"x".repeat(2_000_000)}\n  8     1 ttys003  -zsh\n`);
   writeFileSync(path.join(bin, "ps"), `#!/bin/sh\nexec cat '${path.join(bin, "list")}'\n`, { mode: 0o755 });
   const before = process.env.PATH;
   t.after(() => void (process.env.PATH = before));
@@ -178,5 +211,5 @@ test("the folders that don't exist are the ones that idle.ts says are gone, as i
   t.after(() => rmSync(here, { recursive: true }));
   const folders = [here, path.join(here, "removed"), "relative"];
   const out = execFileSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/idle.ts"), JSON.stringify({ pids: [], folders })], { encoding: "utf8" });
-  assert.deepEqual(JSON.parse(out), { idle: [], gone: [path.join(here, "removed")] });
+  assert.deepEqual(JSON.parse(out), { idle: [], bare: [], gone: [path.join(here, "removed")] });
 });

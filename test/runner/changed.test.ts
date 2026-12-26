@@ -233,13 +233,14 @@ for (const [file, areas] of HIVES_OWN) {
 
 /**
  * Each row is a file of hive's own that needs all the tests, by the all: list of its test/changed.yaml: one in src/ that
- * nearly all of hive uses, though its path would place it in one area, or one in test/ that runs the tests, that each
- * test file's process loads, or that is in the test factory.
+ * nearly all of hive uses, or that what runs the tests imports, though its path would place it in one area, or one in
+ * test/ that runs the tests, that each test file's process loads, or that is in the test factory.
  */
 const HIVES_ALL = [
   "src/git/git.ts",
   "src/git/place.ts",
   "src/git/worktree.ts",
+  "src/runner/times.ts",
   "test/count.ts",
   "test/ends.ts",
   "test/fixture/factory/factory.yaml",

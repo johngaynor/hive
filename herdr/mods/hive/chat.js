@@ -11,10 +11,16 @@
 // A chat is a terminal with a label of ours and none of Herdr's, so that it is
 // in no tab. Herdr would show the tab of one that is, beside it, in place of what
 // you have there. So the label is also all that says which chats there are.
+//
+// Herdr keeps a chat's terminal when it is lost, as by a restart of the computer, and
+// runs in it what the chat told it, which goes on with the chat, as chats.js says.
+// When it can't, it opens a shell there, with the chat's label. main.js has endShells
+// end those, since a shell is no chat.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, exec, focused, hc, home, layout, run, setShared, shared, spaces, terminals } from "herdr";
-import { LABEL, besideOf, chatsOf, claudeWith, nameOf } from "./chats.js";
+import { LABEL, besideOf, canResume, chatsOf, claudeWith, inFront, nameOf, newSession } from "./chats.js";
+import { probe } from "./tabs.js";
 
 const PICKED = "hive-chats"; // The address of the chat that each folder shows.
 const LOOK_MS = 1000;
@@ -24,6 +30,8 @@ const ASK_MS = 200;
 const AWAY_MS = 150;
 /** How long Herdr has to end a chat that you closed, before it is in the row again. */
 const CLOSE_MS = 3000;
+/** How long a chat's terminal has to have the same idle shell before that is ended, so that one that Herdr is still bringing back isn't. It is less than the 5 seconds from one look of main.js to the next, and the looks as you go from space to space can be closer. */
+const SHELL_MS = 4000;
 /** How long each read before a chat may take: that of what it is told, that of the account it runs on, and that of the folder it starts in, which space-read.js does for the chats about a run. So a stuck one can't keep Start a chat waiting for ever. */
 export const READ_MS = 10_000;
 export const ELSEWHERE = "Chats run only on this computer, and this space is on another one.";
@@ -85,21 +93,71 @@ async function accountFolder() {
  */
 const promptFile = () => `${appHome()}/mods/hive/../../../src/agent/chat-prompt.md`;
 
+/** Whether Herdr can bring a chat back. When that can't be told, it is taken not to, and the chat starts all the same. */
+async function resumes() {
+  try {
+    const { code, stdout } = await hc(["-V"]);
+    return code === 0 && canResume(stdout);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Starts a chat in `folder`, told of the hive space whose folder that is, and
  * picks it in the Chat section of the Herdr space whose folder is `labelFolder`.
  * It is labelled with that one, since a chat shows only in the Chat section of
  * the folder of its label. `first`, if any, is its first message, just as it
  * is given. It runs on the account that is chosen for hive's agents by then, and
- * stays on it. Throws when it can't start one.
+ * stays on it. Herdr is asked to keep it only when it can bring the chat back,
+ * since it would open a shell in its place otherwise. Throws when it can't start
+ * one.
  */
 export async function startChat(labelFolder, folder, first) {
-  const [about, account] = await Promise.all([aboutFolder(folder), accountFolder()]);
-  const claude = claudeWith(promptFile(), about, first, account);
-  const { code, stdout, stderr } = await hc(["run", "--bg", "--json", "--no-parent", "--cwd", folder, "--label", `${LABEL}=${labelFolder}`, "--", ...claude]);
+  const [about, account, keep] = await Promise.all([aboutFolder(folder), accountFolder(), resumes()]);
+  const claude = claudeWith(promptFile(), about, first, account, { id: newSession(), folder, againFile: `${appHome()}/mods/hive/chat-again.ts`, resumes: false });
+  const { code, stdout, stderr } = await hc(["run", "--bg", "--json", "--no-parent", "--cwd", folder, "--label", `${LABEL}=${labelFolder}`, ...(keep ? ["--keep"] : []), "--", ...claude]);
   if (code !== 0) throw new Error(stderr.trim() || `hc ended with ${code}`);
   const chat = JSON.parse(stdout);
   pick(labelFolder, chat);
+}
+
+/** The chats' terminals that had a bare shell when last looked at: the pid of the shell, and when it was first found, by the terminal's address. */
+let shells = new Map();
+/** Whether the chats' terminals are being looked at. */
+let looking = false;
+
+/**
+ * Ends each chat that came back as a bare shell, in every space on this computer.
+ * That is one whose terminal has a shell at its prompt in front, and nothing else
+ * that runs, as idle.ts tells. So a chat that goes on is never one, whichever hive
+ * started it, also with a shell in front that Claude Code runs, as from the editor
+ * of your message: the chat's own shell was given a command, and is in the
+ * terminal too. A shell is ended once a look finds it bare SHELL_MS or more after
+ * the first that did, with none between that didn't. Right before that, it still
+ * has to be what the terminal has in front, as a program that was started in it
+ * since then would be.
+ */
+export async function endShells() {
+  if (looking) return;
+  looking = true;
+  try {
+    const asked = inFront(terminals());
+    const { bare } = asked.length === 0 ? { bare: new Set() } : await probe([{ pids: asked.map(({ pid }) => pid), folders: [] }]);
+    const now = Date.now();
+    /** Whether the terminal still has that shell in front, as Herdr has it by now. */
+    const still = (address, pid) => inFront(terminals()).some((each) => each.address === address && each.pid === pid);
+    const before = shells;
+    shells = new Map(asked.filter(({ address, pid }) => bare.has(pid) && still(address, pid)).map(({ address, pid }) => [address, before.get(address)?.pid === pid ? before.get(address) : { pid, since: now }]));
+    for (const [address, { pid, since }] of shells) {
+      if (now - since < SHELL_MS || !still(address, pid)) continue; // Something may have been started in it while another was being ended.
+      try {
+        await run("terminal.kill", { terminal: address });
+      } catch {} // It may have ended already. If not, the next look tries again.
+    }
+  } finally {
+    looking = false;
+  }
 }
 
 /** Starts chats, for the + in the head and the button on the page. */
