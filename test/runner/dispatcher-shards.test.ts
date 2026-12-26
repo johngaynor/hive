@@ -14,7 +14,7 @@ import { standsHere } from "../../src/runner/stands.ts";
 import { setEnv, until } from "../fake-claude.ts";
 import { NONE_FOR_LONG, clock } from "../fake-machines.ts";
 import { remember } from "../leftovers.ts";
-import { MINUTE, ofRoutine, startAll, test } from "./dispatcher-shared.ts";
+import { MINUTE, ofRoutine, startAll, test, untilAsked } from "./dispatcher-shared.ts";
 
 /** Each row is a run that goes as one, as it did before shards: whether its repo's hive.yaml on origin splits the tests, the areas that it runs, whether it is a routine's, and whether a dispatcher runs. The last two are in a repo that pins an area too, which does nothing to them. */
 const AS_ONE: [what: string, shards: number | undefined, areas: string[], routine: boolean, dispatcher: boolean][] = [
@@ -210,7 +210,13 @@ for (const [what, kept, others, shards, on, says] of WITH_KEPT) {
     countedBefore(600);
     const run = startTest(t, folder);
     await until("hive test says how the tests run", () => run.said().includes("The tests run as "));
-    if (busy !== null) await finish(busy, homes.studio!);
+    if (busy !== null) {
+      const waits = [...kept.map(() => "passed"), "running", "waiting"];
+      await until("the run waits", () => statuses(home).join() === waits.join());
+      await untilAsked(); // A kept machine would have it by then, if it got it.
+      assert.deepEqual([statuses(home), kept.flatMap((name) => shardsIn(homes[name]!))], [waits, []], "it waits for the busy machine, though the kept ones are free");
+      await finish(busy, homes.studio!);
+    }
     await until("each shard runs", () => on.every((name) => shardsIn(homes[name]!).length === 1));
     for (const one of Object.values(homes)) writeFileSync(path.join(one, "go"), "");
     assert.equal(await run.ended, 0, run.said());
