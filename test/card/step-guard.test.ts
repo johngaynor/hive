@@ -309,11 +309,11 @@ for (const [what, make] of WORKTREES) {
   });
 }
 
-/** Each row is a session, and what starts it and has `change` done in the last wait of hive's before that start. */
+/** Each row is a session, and what starts it and has `change` done while hive waits to hear an interrupt, which is its last wait of any length before that start. */
 const STARTS: [what: string, start: (spec: SessionSpec, change: () => void) => Promise<unknown>][] = [
-  ["a session that runs by itself, as hive tells which one begins", (spec, change) => runSession({ ...spec, begins: change })],
+  ["runs by itself", (spec, change) => runSession({ ...spec, begins: () => void setImmediate(change) })], // hive goes on to that wait at once.
   [
-    "a session that the human opens, as hive waits to hear an interrupt",
+    "the human opens",
     async (spec, change) => {
       const ended = openSession(spec, await readyToOpen(spec));
       change(); // openSession has got to that wait by now, since it does all before it at once.
@@ -322,18 +322,22 @@ const STARTS: [what: string, start: (spec: SessionSpec, change: () => void) => P
   ],
 ];
 for (const [what, start] of STARTS) {
-  test(`the git folder of a worktree that is made right before the start of ${what}, is kept from its commands by its full name`, async (t) => {
+  test(`a worktree that is made and a core.hooksPath that is set right before the start of a session that ${what} count for it`, async (t) => {
     const { checkout } = clonedRepo(t);
     const beside = path.dirname(checkout);
     const folder = path.join(beside, "card");
     git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
-    const settings = path.join(beside, "settings.json");
-    commands(t, { claude: `for arg; do case "$arg" in --settings=*) printf %s "\${arg#--settings=}" > "${settings}" ;; esac; done\n[ "$1" != --print ] || echo '${answered("s1", { status: "done", handoff: "Done." })}'` });
+    const [settings, hooks] = [path.join(beside, "settings.json"), path.join(beside, "hooks-path")];
+    commands(t, { claude: `for arg; do case "$arg" in --settings=*) printf %s "\${arg#--settings=}" > "${settings}" ;; esac; done\ngit config core.hooksPath > "${hooks}"\n[ "$1" != --print ] || echo '${answered("s1", { status: "done", handoff: "Done." })}'` });
     const spec: SessionSpec = { folder, model: "", effort: "", prompt: "", message: "Do it.", answer: {}, may: "change", web: false, subagents: false, commands: [], settings: {} };
-    await start(spec, () => void git(checkout, "worktree", "add", "--quiet", "--detach", path.join(beside, "later")));
+    await start(spec, () => {
+      git(checkout, "worktree", "add", "--quiet", "--detach", path.join(beside, "later"));
+      git(checkout, "config", "core.hooksPath", ".husky");
+    });
     const { denyWrite } = JSON.parse(readFileSync(settings, "utf8")).sandbox.filesystem as { denyWrite: string[] };
     const later = path.join(checkout, ".git/worktrees/later");
-    assert.deepEqual([later, ...pointersIn(later)].filter((file) => !denyWrite.includes(file)), []);
+    const open = [later, ...pointersIn(later)].filter((file) => !denyWrite.includes(file));
+    assert.deepEqual({ open, hooks: readFileSync(hooks, "utf8") }, { open: [], hooks: `${path.join(checkout, ".git/hooks")}\n` }, "the worktree's git folder is kept from its commands by its full name, and its git takes its hooks from the shared git folder");
   });
 }
 
@@ -583,16 +587,6 @@ END`,
     assert.deepEqual(Object.fromEntries(left), "HIVE_HOOKS_ENTRY" in env ? {} : env, "what hive set can be taken out again, and leaves what was there before it");
   });
 }
-
-test("an agent's git takes its hooks from the shared git folder, also when core.hooksPath comes to name a folder of the worktree only as hive tells which session begins", async (t) => {
-  const { checkout } = clonedRepo(t);
-  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
-  const hooks = path.join(claude.folder, "hooks-path");
-  commands(t, { claude: `git config core.hooksPath > "${hooks}"\nexec "${claude.folder}/claude" "$@"` });
-  const begins = () => void git(checkout, "config", "core.hooksPath", ".husky");
-  await runSession({ folder: checkout, model: "", effort: "", prompt: "", message: "Do it.", answer: {}, may: "change", web: false, subagents: false, commands: [], settings: {}, begins });
-  assert.equal(readFileSync(hooks, "utf8"), `${path.join(checkout, ".git/hooks")}\n`);
-});
 
 test("a session doesn't start, and says why, when git can't say what core.hooksPath is", async (t) => {
   const { checkout } = clonedRepo(t);

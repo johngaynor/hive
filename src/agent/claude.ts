@@ -19,7 +19,7 @@ import { hooksFor, withHooksEntry, withoutHooksEntry } from "./hooks.ts";
 import { ANTHROPIC_KEY, keylessEnv } from "./keys.ts";
 import { everyValue } from "./secrets.ts";
 import { allowed } from "../factory/mcp-allowed.ts";
-import { hearInterrupt, whenKilled } from "../card/stop.ts";
+import { hearInterrupt, hearNow, whenKilled } from "../card/stop.ts";
 import { git } from "../git/git.ts";
 import { gitFoldersOf } from "../git/place.ts";
 import { inOneLine, quoted } from "../plain.ts";
@@ -196,6 +196,8 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
     if (stop?.aborted) throw notBegun();
   }
   const { env, args } = startWith(); // Not before that wait, or a worktree that is made meanwhile wouldn't be kept from the agent's commands.
+  await hearNow(); // One that came as hive found that out.
+  if (stop?.aborted) throw notBegun();
   const running = promisify(execFile)("claude", args, { cwd: spec.folder, env, maxBuffer: Infinity });
   // Claude Code prints its result when it fails too, so a failure is read the same way.
   const ended = running.then(
@@ -289,22 +291,28 @@ const notNoted = (error: unknown) => new SessionError(`the session was stopped b
 
 /** What readyToOpen has found out for openSession. */
 interface Ready {
+  payer: Payer;
   folders: GitFolders;
-  env: NodeJS.ProcessEnv;
 }
 
-/** Finds out what openSession needs, and starts nothing, so that what would keep the session from starting is known before anything is changed for it: a claude to run, who pays for it, git's folders, its environment, and whether a session takes the name and the url of each of its MCP servers. The environment is the one that runSession gives a session, but without Claude Code's retry watchdog, since the human sees a usage limit themselves. Throws a SessionError in the words of runSession. */
+/** The environment of a session in `folder` that the human opens, by what git's settings hold now. It is the one that runSession gives a session, but without Claude Code's retry watchdog, since the human sees a usage limit themselves. */
+function envByHand(folder: string, { payer, folders }: Ready): NodeJS.ProcessEnv {
+  const { CLAUDE_CODE_RETRY_WATCHDOG: _, ...env } = sessionEnv(payer, gitEnv(folder, folders));
+  return env;
+}
+
+/** Finds out what openSession needs, and starts nothing, so that what would keep the session from starting is known before anything is changed for it: a claude to run, who pays for it, git's folders, whether git says where it takes its hooks from, and whether a session takes the name and the url of each of its MCP servers. Throws a SessionError in the words of runSession. */
 export async function readyToOpen({ folder, servers = [] }: SessionSpec): Promise<Ready> {
   const payer = await whoPays().catch((error: Error) => {
     throw new SessionError(error.message);
   });
-  const folders = gitFolders(folder);
-  const { CLAUDE_CODE_RETRY_WATCHDOG: _, ...env } = sessionEnv(payer, gitEnv(folder, folders));
+  const ready = { payer, folders: gitFolders(folder) };
+  // Only to refuse here what openSession would, since it works the environment and the arguments out itself, once the card is held.
+  const env = envByHand(folder, ready);
   if (!claudesOn(folder, env).some(isProgram)) throw notStarted("ENOENT", folder, env);
-  // Only to refuse here what sessionArgs would, since openSession works the arguments out once the card is held.
   servers.forEach(serverRule);
   serverConfig(servers);
-  return { folders, env };
+  return ready;
 }
 
 /** Where a claude may be that is started in `folder` with `env`, in the order that the system looks. A part of the PATH that isn't an absolute path is taken from `folder`. */
@@ -335,19 +343,22 @@ function isProgram(file: string): boolean {
  * When the session can't begin for anything else, it throws a SessionError in the
  * words of runSession, or what `started` threw.
  */
-export async function openSession(spec: SessionSpec, { folders, env }: Ready): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
+export async function openSession(spec: SessionSpec, ready: Ready): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
   let interrupted = false;
   const hear = () => void (interrupted = true);
   process.on("SIGINT", hear);
-  const stopWhenInterrupted = async () => {
-    await hearInterrupt();
+  const stopWhenInterrupted = async (heard = hearInterrupt()) => {
+    await heard;
     if (interrupted) throw notBegun();
   };
-  const why = (error: unknown) => notStarted((error as NodeJS.ErrnoException).code, spec.folder, env);
   const run = async () => {
     const note = agentNote(spec.folder);
     await stopWhenInterrupted();
-    const args = sessionArgs(spec, folders, { byHand: true }); // Not before that wait, as in runSession.
+    // Not before that wait, as in runSession.
+    const env = envByHand(spec.folder, ready);
+    const args = sessionArgs(spec, ready.folders, { byHand: true });
+    await stopWhenInterrupted(hearNow());
+    const why = (error: unknown) => notStarted((error as NodeJS.ErrnoException).code, spec.folder, env);
     let child: ReturnType<typeof spawn>;
     try {
       child = spawn("claude", args, { cwd: spec.folder, env, stdio: "inherit" });

@@ -700,8 +700,10 @@ const really = (name: string) => `PATH="${process.env.PATH}" exec ${name} "$@"`;
 /** A ps that can't say what the session's process is. */
 const noPs = (on: string) => ({ ps: `if ${on}; then echo "ps: no more processes" >&2; exit 1; fi\n${really("ps")}` });
 const NOT_NOTED = "the session was stopped before it began, since hive couldn't note its process: ps failed: ps: no more processes\n";
-/** The last git that hive runs before it starts Claude Code, which does `first` once. */
-const lastGit = (on: string, first: string) => ({ git: `case "$*" in *hive-agent.lock*) if ${on}; then ${first}; fi ;; esac\n${really("git")}` });
+/** Has the git with which hive finds where to note the session's process, before it waits to hear an interrupt, do `first` before that. */
+const noteGit = (on: string, first: string) => ({ git: `case "$*" in *hive-agent.lock*) if ${on}; then ${first}; fi ;; esac\n${really("git")}` });
+/** Has the git that hive asks for core.hooksPath after that wait, right before it starts Claude Code, do `first` before it answers. */
+const hooksGit = (on: string, first: string) => ({ git: `case "$*" in *"--get core.hooksPath") if ${on}; then ${first}; fi ;; esac\n${really("git")}` });
 /** The git with which hive finds the log, which does `first` before that. */
 const logGit = (on: string, first: string) => ({ git: `case "$*" in *--git-common-dir*) if ${on}; then ${first}; fi ;; esac\n${really("git")}` });
 const RECORDS = path.join(homedir(), ".hive/saved-runs");
@@ -725,8 +727,10 @@ const NOT_BEGUN: [what: string, notBegun: NotBegun][] = [
   ],
   ["the claude on the PATH is a script whose interpreter is gone", { set: (t) => writeFileSync(loseClaude(t), "#!/gone/sh\n", { mode: 0o755 }), says: /^\/\S+\/claude can't be started, since what runs it isn't there, such as the program that its first line names\n$/ }],
   ["the repo's CLAUDE.md is too long for the arguments of a command", { before: "Linear", set: (_, folder) => writeFileSync(path.join(folder, "CLAUDE.md"), "x".repeat(2 * 1024 * 1024)), says: "claude can't be started, since what hive gives it is too long, such as the repo's CLAUDE.md (E2BIG)\n" }],
-  ["Ctrl-C or hive stop comes before Claude Code is there, and ends the git that hive waits for", { scripts: (on, interrupt) => lastGit(on, interrupt("0")), says: STAYS, stays: true }],
-  ["Ctrl-C or hive stop comes before Claude Code is there, and hive hears it only once its git has answered", { scripts: (on, interrupt) => lastGit(on, interrupt("$PPID")), says: STAYS, stays: true }],
+  ["Ctrl-C or hive stop comes before Claude Code is there, and ends the git that hive waits for", { scripts: (on, interrupt) => noteGit(on, interrupt("0")), says: STAYS, stays: true }],
+  ["Ctrl-C or hive stop comes before Claude Code is there, and hive hears it only once its git has answered", { scripts: (on, interrupt) => noteGit(on, interrupt("$PPID")), says: STAYS, stays: true }],
+  ["Ctrl-C or hive stop comes right before Claude Code is started, and ends the git that hive asks for core.hooksPath", { scripts: (on, interrupt) => hooksGit(on, interrupt("0")), says: STAYS, stays: true }],
+  ["Ctrl-C or hive stop comes right before Claude Code is started, and hive hears it only once the git that it asks for core.hooksPath has answered", { scripts: (on, interrupt) => hooksGit(on, interrupt("$PPID")), says: STAYS, stays: true }],
   // The run says by then that the human has the step.
   ["Ctrl-C or hive stop comes as Claude Code starts, and ends the git with which hive finds the log", { scripts: (on, interrupt) => logGit(on, interrupt("0")), says: STAYS, stays: true }],
   [

@@ -378,10 +378,19 @@ for (const [what, held, asked] of HELD) {
   });
 }
 
-/** Each row is what keeps a session from starting as hive tells which one begins, the url of its MCP server, what is done with its id, how often that is told, and why it doesn't start. */
-const NOT_BEGUN: [what: string, url: string, tell: (stopping: AbortController) => void, times: number, says: RegExp][] = [
+/** Has the next git that hive waits for send it a signal, once, and then answer. The session is stopped as soon as hive hears that signal. */
+function stopInGit(stopping: AbortController, t: TestContext): void {
+  const stop = () => stopping.abort("SIGTERM");
+  process.on("SIGWINCH", stop); // Not one that stops hive, since leftovers.ts has those end this file's process, nor SIGUSR2, for which Node can write a report with the environment in it.
+  t.after(() => process.off("SIGWINCH", stop));
+  commands(t, { git: `mkdir "$0-told" 2>/dev/null && kill -WINCH $PPID\nPATH="${process.env.PATH}" exec git "$@"` });
+}
+
+/** Each row is what keeps a session from starting as hive tells which one begins or right after, the url of its MCP server, what is done with its id, how often that is told, and why it doesn't start. */
+const NOT_BEGUN: [what: string, url: string, tell: (stopping: AbortController, t: TestContext) => void, times: number, says: RegExp][] = [
   ["its id can't be saved", DOCS.url, () => { throw new HiveError("The disk is full."); }, 1, /^The disk is full\.$/],
   ["it is stopped just then", DOCS.url,(stopping) => stopping.abort("SIGTERM"), 1, /^the session was stopped before it began$/],
+  ["it is stopped right after that, and hive hears it only once its git has answered", DOCS.url, stopInGit, 1, /^the session was stopped before it began$/],
   ["it can't be given its MCP server, so none begins", "https://docs.example/${KEY}", () => {}, 0, /^the session can't start, since the url of its MCP server docs has a \$\{ in it/],
 ];
 for (const [what, url, tell, times, says] of NOT_BEGUN) {
@@ -391,7 +400,7 @@ for (const [what, url, tell, times, says] of NOT_BEGUN) {
     commands(t, { claude: `echo started >> "${starts}"\nexec "${claude.folder}/claude" "$@"` }); // The stand-in itself notes a call only once it has its message, which a claude that hive left alone never gets.
     const stopping = new AbortController();
     const told: string[] = [];
-    const begins = (session: string) => (told.push(session), tell(stopping));
+    const begins = (session: string) => (told.push(session), tell(stopping, t));
     await assert.rejects(runSession({ ...specOf(claude.folder, [approved(t, "docs", { url })]), begins, stop: stopping.signal }), { message: says });
     assert.equal(told.length, times);
     await runSession(specOf(claude.folder, undefined)); // One that was started before it has said so by the time that this one has ended.
