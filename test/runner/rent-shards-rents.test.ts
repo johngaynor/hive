@@ -5,9 +5,11 @@
 // rent-level-shared.ts has the dispatcher that these run.
 
 import assert from "node:assert/strict";
+import type { ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import path from "node:path";
+import type { Readable } from "node:stream";
 import type { TestContext } from "node:test";
 import { hiveFolder } from "../../src/files.ts";
 import { fileOf } from "../../src/git/git.ts";
@@ -21,15 +23,17 @@ import { standsHere } from "../../src/runner/stands.ts";
 import { AGAIN, PINNED_AREA, countedBefore, didFor, ownHome, repoWithFile, startTest, tableIn, test, until } from "../dispatching.ts";
 import type { Started } from "../dispatching.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
+import { heard } from "../heard.ts";
 import { MINUTE } from "./dispatcher-shared.ts";
 import { busyMini, drawn, sceneOf, sorted } from "./rent-level-shared.ts";
 import type { Scene } from "./rent-level-shared.ts";
 
-/** Starts hive test, which is ended with the test, since it would wait for a dispatcher for good once a test has failed. */
-function starts(t: TestContext, checkout: string, ...areas: string[]): Started {
+/** Starts hive test, which is ended with the test, since it would wait for a dispatcher for good once a test has failed. `has` waits until it has printed a text, as heard() has it. */
+function starts(t: TestContext, checkout: string, ...areas: string[]) {
   const run = startTest(t, checkout, ...areas);
   t.after(() => run.process.kill("SIGKILL"));
-  return run;
+  const { has } = heard("hive test", run.process as ChildProcess & { stdout: Readable; stderr: Readable }); // Both are pipes there.
+  return { ...run, has };
 }
 
 /** All that hive test has said of how the tests go. */
@@ -85,7 +89,7 @@ for (const [set, testShards, seconds, idle, isPinned, shards, why, queued] of SP
     countedBefore(seconds, [], isPinned ? [PINNED_AREA] : []);
     const { checkout } = repoWithFile(t, testShards, isPinned ? "mini" : undefined);
     const run = starts(t, checkout);
-    await until("hive test says how the tests run", () => goesIn(run).length > 0);
+    await run.has("The tests run as ");
     for (const machine of machines) machine.passAll();
     assert.equal(await run.ended, 0, run.said());
     assert.deepEqual(goesIn(run), [goesAs(shards, why)]);
