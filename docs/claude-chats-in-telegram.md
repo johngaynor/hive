@@ -32,7 +32,7 @@ It runs on the account that [a chat in Herdr](your-cards-in-herdr.md#the-issues-
 ## Going on with a chat, and ending it
 
 - **Write in the thread to go on.** The same session of Claude answers there, and knows what was said before, also after the notifier or the computer has started again. A reply to a message there counts as any other text. Only a `/new` opens another thread, and a `/brief` is answered in the main one. A message with no text, such as a photo, gets no answer.
-- **What you send while Claude answers waits.** Each message is then answered by itself, in the order that you sent them. When Claude asks for [a command](#commands-that-ask-you-first) meanwhile, they wait for your tap too. One chat never waits for another.
+- **What you send while Claude answers waits.** Each message is then answered by itself, in the order that you sent them. When Claude asks for [a command](#commands-that-ask-you-first) or [a change to a file](#changes-that-ask-you-first) meanwhile, they wait for your tap too. One chat never waits for another.
 - **A reply that was cut off is told of once,** as when the computer started again meanwhile: `This reply was cut off. The next message goes on from there.` The messages that waited are answered after that, and otherwise the next one that you send. When the chat's process was killed before the message had reached Claude's session, the message is asked again instead, and the thread is told nothing of it. When only `claude` was killed by then, as when the computer ran out of memory, the thread says `Claude gave no reply`, with why, and the message isn't asked again.
 - **Send `/end` in the thread to end the chat.** It may have the bot's name after it, as `/end@<bot name>`. A reply that is being written stops, and the messages that wait are dropped, and so is a command that waits for your tap: its message then says `Not run: the chat has ended.` What a command that you approved before has done by then isn't undone. The thread's name gets `Ended: ` before it, and the thread says `This chat has ended.` What was on its way to Telegram by then may still come. The thread itself stays, and so does Claude's session. When Telegram doesn't take the new name, only the notifier's output says so.
 - **A chat that has ended takes no more messages.** Each one, and another `/end`, gets `This chat has ended. Start another with /new <message>.`, and no Claude starts.
@@ -42,7 +42,7 @@ It runs on the account that [a chat in Herdr](your-cards-in-herdr.md#the-issues-
 
 ## What Claude can do there
 
-Claude works in the space's folder, `~/.hive/spaces/<name>`, and is told of the space and its repos as a chat in Herdr is. By itself it can only read. For more, such as starting a card, it [asks you for the command](#commands-that-ask-you-first):
+Claude works in the space's folder, `~/.hive/spaces/<name>`, and is told of the space and its repos as a chat in Herdr is. By itself it can only read. For more, such as starting a card, it [asks you for the command](#commands-that-ask-you-first), and for a file, [for the change](#changes-that-ask-you-first):
 
 - **It reads the files in the main folders of the space's repos,** as they are on disk, and runs commands that only read, such as `git log`.
 - **It can't read what hive hides from [a card's agents](what-an-agent-can-do.md#what-an-agent-can-do),** such as your keys and sign-ins and the rest of `~/.hive`. When the chat runs on an account in `~/.hive/accounts`, the Read tool can read that account's folder there, but not the sign-in in it, as with a card's agents.
@@ -50,7 +50,7 @@ Claude works in the space's folder, `~/.hive/spaces/<name>`, and is told of the 
 - **It can read a repo's git folder,** since `git log` needs it. So a key file that was ever committed can be read there, as with `git show HEAD:.env` or `git log -p`, also when a later commit took it out, and the reply can bring it to Telegram. The same goes for `.git/config`, with a token in it if you put one there.
 - **A chat isn't started when a repo that the space links to is in the space's own folder,** since hive couldn't hide its files from a command then. hive looks only at what `repos` links to. Of a clone that is elsewhere in the space's folder, with no link to it, a command can read the `.env` and the like, so keep none there.
 - **A command may still read your other files,** those that hive doesn't hide.
-- **It changes nothing by itself.** It has no tools that edit files, and its commands can't write in the space or its repos. For a change to a repo, it is told to propose a card.
+- **It changes nothing by itself.** Its Edit and Write tools wait for your tap, it has none for notebooks, and its commands can't write in the space or its repos. For a change to a repo, it is told to propose a card, and to make the change in the checkout only once you have said yes to that.
 - **It reaches no host** with such a command, and has no web search.
 - **It runs no `hive` by itself,** so it starts no card and answers none without your tap.
 - **It loads none of your own Claude settings, skills or connectors,** and no `CLAUDE.md`, though it can read a repo's.
@@ -71,15 +71,46 @@ When Claude needs a command that does more than read, such as `hive run`, `hive 
 - **A command that is cut off isn't run again,** as when the computer goes down while it runs. The thread says that the reply was cut off, and the command may have done some of its work by then.
 - **For Linear, Claude is told to have the command read hive's key from the keychain** and give it to `curl` without showing it. It is the one that you saved in the item `hive-linear` [for hive itself](../README.md#hive).
 
+## Changes that ask you first
+
+When Claude wants to change a file in the main folder of one of the space's repos, the thread gets what Claude says of it, and then the whole change, with **Approve** and **Deny** under it:
+
+```
+/Users/you/projects/app/README.md
+
+Line 12:
+-Teh app
++The app
+```
+
+First comes the file's path, with `(new file)` after it for one that isn't there yet. Then comes each place that changes, with the lines that go after a `-` and those that come after a `+`, and no others. A change longer than a message comes in as many as it takes, with the buttons under the last, and has the same signs for what a phone wouldn't show as [a command](#commands-that-ask-you-first).
+
+- **Approve makes that change and no other,** on the computer, in the checkout as it is on disk. Nothing is committed: a commit and a push are commands, and ask you as those do. **Deny** leaves the file as it was.
+- **All else goes as for a command:** nothing is changed until you tap, however long you take, a message in place of a tap or an `/end` takes the buttons away, and a tap counts once. The notes are the same too, such as `Not run: you wrote instead.` What a cut-off or a file of hive's that can't be read does to a command, it does to a change.
+- **A file that has changed since you were shown the change stays as it is,** also when you tap Approve. Claude is told so, and can ask for the change again.
+- **Claude still asks first whether to make the change in the checkout,** in place of a card, and you answer that by typing. The buttons come after it.
+
+Claude is told why, and you aren't asked, when a change is to one of these:
+
+- **A file outside the main folders of the space's repos,** such as one in a card's worktree, or one that a link in a repo leads to out there.
+- **A file in the space's own folder,** or anywhere else in `~/.hive`.
+- **A file in a git folder,** whatever that is called.
+- **A file that can have keys in it,** in any folder of a repo, in capitals or not: `.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `.npmrc` and `.claude/settings.local.json`. So a `.env.example` can't be changed here either.
+- **A file that isn't plain UTF-8 text,** since hive can't show you all of the change.
+
+Claude is also told to put the call right, with no buttons, when it names the file by another path than its real one, when the text that it wants to replace isn't in the file or is there more than once, when it takes out only the end of a line, since Claude Code could take the line break too, and when nothing would change.
+
+**Claude Code may still refuse a change that you approved,** for a file that it protects by itself, such as one in `.claude`. The message says `Approved` then, the file is as it was, and Claude says so in the thread.
+
 ## What is kept
 
-The notifier starts a process of its own for a chat with a message to answer, or with a tap on a command, and that process ends once no message waits, or once a command waits for your tap. So the replies also come when the notifier has stopped or started again meanwhile. While Telegram can't be reached, that process tries to send the reply again every 5 seconds. When Telegram refuses a part of the reply, as in a thread that you deleted, it gives up on the rest of that reply and goes on with the next message. When Telegram refuses the bot's token, and once you have unpaired the chat, it ends, and the chat gets nothing more but what was on its way. The chat's `output`, as told below, says so.
+The notifier starts a process of its own for a chat with a message to answer, or with a tap on a command, and that process ends once no message waits, or once a command waits for your tap. What is said of a command here goes for a change to a file too. So the replies also come when the notifier has stopped or started again meanwhile. While Telegram can't be reached, that process tries to send the reply again every 5 seconds. When Telegram refuses a part of the reply, as in a thread that you deleted, it gives up on the rest of that reply and goes on with the next message. When Telegram refuses the bot's token, and once you have unpaired the chat, it ends, and the chat gets nothing more but what was on its way. The chat's `output`, as told below, says so.
 
 - **Each chat has a folder `~/.hive/notifier/chats/<chat>-<thread>`,** which only you can open:
   - `chat.json` has the thread's name, the space, the account and the id of Claude's session.
   - `waiting` has a file for each message until Claude's session has it, named by the number that Telegram gave it.
   - `turn` has the number of the last message that Claude was given, and whether its reply is done with.
-  - `asked` is there while a command waits for your tap. It has the id of Claude's call, the text and the id of the message with the buttons, a key that those buttons hold, and the numbers of the messages that waited before they came.
+  - `asked` is there while a command waits for your tap. It has the id of Claude's call, the text and the id of the message with the buttons, a key that those buttons hold, and the numbers of the messages that waited before they came. For a change, it also has a hash of the file as it was when you were shown the change.
   - `tap` has that key and what you tapped, until the chat's process has taken it.
   - `lock` and `claude` say which process answers the chat, and which `claude` it runs.
   - `ended` is there once you have ended the chat, with the number of that `/end`.

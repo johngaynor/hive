@@ -821,10 +821,18 @@ for (const [who, sender, chat, pairing, says] of STRANGERS) {
 /** What hive hides from a chat in each repo of its space, at any depth. */
 const KEY_FILES = [".env", ".env.*", "*.pem", "*.key", "*.p12", ".npmrc", ".claude/settings.local.json"];
 
-/** The settings of the session of a chat in a space whose folder is each of `space`, which are two when it is a link, and whose repos have their main folders in `mains`. */
-const settingsFor = (space: string[], mains: string[]) => ({
+/** The settings of the session of a chat in a space whose folder is each of `space`, which are two when it is a link, and whose repos have their main folders in `mains`. `gitDirs` has the git folders of those that aren't called .git, by the repo's main folder. */
+const settingsFor = (space: string[], mains: string[], gitDirs: Record<string, string> = {}) => ({
   permissions: {
-    deny: [...SECRETS, ...[...space, ...mains].flatMap((folder) => [`Edit(/${folder}/**)`, ...KEY_FILES.map((file) => `Read(/${folder}/**/${file})`)])],
+    deny: [
+      ...SECRETS,
+      ...space.flatMap((folder) => [`Edit(/${folder}/**)`, ...KEY_FILES.map((file) => `Read(/${folder}/**/${file})`)]),
+      ...mains.flatMap((folder) => [
+        ...[...KEY_FILES, ".git/**", ".git"].map((file) => `Edit(/${folder}/**/${file})`),
+        ...(gitDirs[folder] === undefined ? [] : [`Edit(/${gitDirs[folder]}/**)`]),
+        ...KEY_FILES.map((file) => `Read(/${folder}/**/${file})`),
+      ]),
+    ],
     additionalDirectories: mains,
   },
   sandbox: {
@@ -835,14 +843,27 @@ const settingsFor = (space: string[], mains: string[]) => ({
     excludedCommands: [],
     filesystem: { denyRead: [...hidden({}), ...mains.flatMap((folder) => KEY_FILES.map((file) => `${folder}/**/${file}`))], allowRead: space, denyWrite: [...space, ...mains] },
   },
-  hooks: { PreToolUse: [{ matcher: "Bash|Monitor", hooks: [{ type: "command", command: `'${process.execPath}' '${path.join(import.meta.dirname, "../../src/agent/chat-guard.ts")}'`, onFailure: "block" }] }] },
+  hooks: {
+    PreToolUse: [
+      {
+        matcher: "Bash|Monitor|Edit|Write",
+        hooks: [
+          {
+            type: "command",
+            command: [process.execPath, path.join(import.meta.dirname, "../../src/agent/chat-guard.ts"), ...space.map((folder) => `--space=${folder}`), ...mains.map((folder) => `--repo=${folder}`)].map((arg) => `'${arg}'`).join(" "),
+            onFailure: "block",
+          },
+        ],
+      },
+    ],
+  },
 });
 
 const ON_A_PHONE =
-  "This chat is in Telegram, and the user reads it on a phone, so keep your replies short. You can read files and run commands that only read. You have no tool that changes a file, so propose a card for a change to a repo. A command that needs more, such as `hive run`, `hive answer` or a call to Linear, has to leave the sandbox: run it with Bash and `dangerouslyDisableSandbox` set to true. The user then gets the whole command with the buttons Approve and Deny, and it runs only once they have tapped Approve. Right before each such command, say in a line or two what it does and why, such as which card it starts and what that asks for. That tap is the yes that the rules above ask for, so don't ask for a typed one too. Run one such command at a time, and write it plainly. When the user taps Deny, don't run it in another form, and ask what they want instead. For Linear, call https://api.linear.app/graphql with curl in such a command, which reads the key itself and gives it to curl on stdin, since any program can read a command's arguments, as in `printf 'Authorization: %s\\n' \"$(security find-generic-password -s hive-linear -w)\" | curl -sS -H @- -H 'Content-Type: application/json' --data '{\"query\":\"{ viewer { name } }\"}' https://api.linear.app/graphql`. Never print the key. A command that has to do with the bot's token or its pairing, or that runs `hive notifier`, is refused, and the user isn't asked.";
+  "This chat is in Telegram, and the user reads it on a phone, so keep your replies short. You can read files and run commands that only read. A change to a repo goes through a card, so propose one. Only once the user has said yes to a change in the checkout, by the rules above, make it with Edit or Write, in the repo's main folder and by its full path there. The user then gets the whole change with the buttons Approve and Deny, and it is made only once they have tapped Approve. That tap comes after their typed yes, and doesn't replace it. Make one change at a time. When the user taps Deny, don't make it in another form, and ask what they want instead. A command that needs more, such as `hive run`, `hive answer` or a call to Linear, has to leave the sandbox: run it with Bash and `dangerouslyDisableSandbox` set to true. The user then gets the whole command with the buttons Approve and Deny, and it runs only once they have tapped Approve. Right before each such command, say in a line or two what it does and why, such as which card it starts and what that asks for. That tap is the yes that the rules above ask for, so don't ask for a typed one too. Run one such command at a time, and write it plainly. When the user taps Deny, don't run it in another form, and ask what they want instead. For Linear, call https://api.linear.app/graphql with curl in such a command, which reads the key itself and gives it to curl on stdin, since any program can read a command's arguments, as in `printf 'Authorization: %s\\n' \"$(security find-generic-password -s hive-linear -w)\" | curl -sS -H @- -H 'Content-Type: application/json' --data '{\"query\":\"{ viewer { name } }\"}' https://api.linear.app/graphql`. Never print the key. A command that has to do with the bot's token or its pairing, or that runs `hive notifier`, is refused, and the user isn't asked.";
 
-/** Each row is the account that agents run on, or null in API mode, how the space gets its repos, which gives their main folders and what a chat in Herdr is told of them, and the tokens of the user's own that claude still has. */
-const SESSIONS: [what: string, account: string | null, repos: (t: TestContext) => { mains: string[]; about: Parameters<typeof aboutSpace>[0] }, tokens: string[]][] = [
+/** Each row is the account that agents run on, or null in API mode, how the space gets its repos, which gives their main folders, their git folders as settingsFor takes them, and what a chat in Herdr is told of them, and the tokens of the user's own that claude still has. */
+const SESSIONS: [what: string, account: string | null, repos: (t: TestContext) => { mains: string[]; gitDirs?: Record<string, string>; about: Parameters<typeof aboutSpace>[0] }, tokens: string[]][] = [
   [
     "one repo, on an account",
     "work",
@@ -869,6 +890,18 @@ const SESSIONS: [what: string, account: string | null, repos: (t: TestContext) =
     ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"],
   ],
   [
+    "one repo, whose git folder isn't called .git",
+    "work",
+    (t) => {
+      const { checkout } = clonedRepo(t, { space: false });
+      const gitDir = path.join(path.dirname(checkout), "kept"); // As git init --separate-git-dir makes it.
+      renameSync(path.join(checkout, ".git"), gitDir);
+      writeFileSync(path.join(checkout, ".git"), `gitdir: ${gitDir}\n`);
+      return { mains: [checkout], gitDirs: { [checkout]: gitDir }, about: { space: inSpace(t, checkout), repo: checkout } };
+    },
+    [],
+  ],
+  [
     "one repo, whose folder is a link to somewhere else",
     "work",
     (t) => {
@@ -883,13 +916,13 @@ const SESSIONS: [what: string, account: string | null, repos: (t: TestContext) =
   ],
 ];
 for (const [what, account, repos, tokens] of SESSIONS) {
-  test(`the claude of a chat in a space with ${what}, can read the repos there but for their keys, change nothing and reach no host, and is billed to no API key`, async (t) => {
+  test(`the claude of a chat in a space with ${what}, can read the repos there but for their keys, change nothing by itself and reach no host, and is billed to no API key`, async (t) => {
     const { telegram } = fresh(t);
     const accounts = setAccount(t, account, ...(account === null ? [] : [account]));
     setBilling(t, account === null ? "api\n" : null);
     for (const name of ["LINEAR_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_CODE_RETRY_WATCHDOG", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "HIVE_SECRET_MADE_UP"]) setEnv(t, name, "1");
     const claude = fakeClaude(t, [replies(REPLY)]);
-    const { mains, about } = repos(t);
+    const { mains, gitDirs, about } = repos(t);
     const notifier = await startNotifier(t, telegram);
     telegram.send(PAIRED, "/new What is it?");
     await answered(notifier);
@@ -909,9 +942,9 @@ for (const [what, account, repos, tokens] of SESSIONS) {
       "--strict-mcp-config",
       "--permission-prompts=none",
       "--permission-mode=manual",
-      "--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,Grep,Glob,Agent,Workflow,Skill,WebSearch,WebFetch",
+      "--disallowedTools=NotebookEdit,ScheduleWakeup,Grep,Glob,Agent,Workflow,Skill,WebSearch,WebFetch",
     ]);
-    assert.deepEqual(settingsIn(args), settingsFor([...new Set([about.space!, space])], mains));
+    assert.deepEqual(settingsIn(args), settingsFor([...new Set([about.space!, space])], mains, gitDirs));
     assert.deepEqual(marks, {
       hadKey: false,
       billedTo: null,

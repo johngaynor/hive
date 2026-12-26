@@ -1,8 +1,9 @@
 // The hive of one chat with Claude in Telegram, which the notifier starts for a
 // message or a tap there and doesn't wait for. It has Claude answer each message
 // that waits, one after the other, shows meanwhile that it is typing, and sends
-// each reply to the chat's thread itself. When Claude asks for a command, it sends
-// that with two buttons. Then it ends, so that nothing runs while nobody writes,
+// each reply to the chat's thread itself. When Claude asks for a command, or for a
+// change to a file, it sends that with two buttons. What is said of a command here
+// goes for a change too. Then it ends, so that nothing runs while nobody writes,
 // also while a tap is awaited, however long that takes. Only this hive decides
 // what becomes of such a command, but for the /end of the chat, which the notifier
 // sees to.
@@ -42,7 +43,7 @@ const UNSEEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]|(?! )\p{Z}/gu;
 
 /** What the chat is told of where it is, after what a chat in Herdr is told. */
 const ON_A_PHONE = [
-  "This chat is in Telegram, and the user reads it on a phone, so keep your replies short. You can read files and run commands that only read. You have no tool that changes a file, so propose a card for a change to a repo.",
+  "This chat is in Telegram, and the user reads it on a phone, so keep your replies short. You can read files and run commands that only read. A change to a repo goes through a card, so propose one. Only once the user has said yes to a change in the checkout, by the rules above, make it with Edit or Write, in the repo's main folder and by its full path there. The user then gets the whole change with the buttons Approve and Deny, and it is made only once they have tapped Approve. That tap comes after their typed yes, and doesn't replace it. Make one change at a time. When the user taps Deny, don't make it in another form, and ask what they want instead.",
   "A command that needs more, such as `hive run`, `hive answer` or a call to Linear, has to leave the sandbox: run it with Bash and `dangerouslyDisableSandbox` set to true. The user then gets the whole command with the buttons Approve and Deny, and it runs only once they have tapped Approve.",
   "Right before each such command, say in a line or two what it does and why, such as which card it starts and what that asks for. That tap is the yes that the rules above ask for, so don't ask for a typed one too. Run one such command at a time, and write it plainly. When the user taps Deny, don't run it in another form, and ask what they want instead.",
   "For Linear, call https://api.linear.app/graphql with curl in such a command, which reads the key itself and gives it to curl on stdin, since any program can read a command's arguments, as in `printf 'Authorization: %s\\n' \"$(security find-generic-password -s hive-linear -w)\" | curl -sS -H @- -H 'Content-Type: application/json' --data '{\"query\":\"{ viewer { name } }\"}' https://api.linear.app/graphql`. Never print the key.",
@@ -206,7 +207,7 @@ async function takeTap(talk: Talk, asked: Asked, answer: "approved" | "denied"):
   await whileTyping(talk, async () => {
     saveTurn(id, { update, ended: false });
     dropAsked(id);
-    await sendReply(talk, await askClaude(talk, ready, null, { call: asked.call, approved: answer === "approved" }));
+    await sendReply(talk, await askClaude(talk, ready, null, { call: asked.call, approved: answer === "approved", seen: asked.seen }));
     saveTurn(id, { update, ended: true });
   });
 }
@@ -336,17 +337,18 @@ function partsOf(text: string, longest: number): string[] {
  * for a part of a line break, since a shell doesn't: a `\` before it no longer has
  * the next line go on from this one. The command is kept before that part is sent,
  * so that a fast tap finds it, and again with the id of the message. When the
- * service refuses a part, no button comes.
+ * service refuses a part, no button comes. All of this goes for a change too.
  */
 async function sendReply(talk: Talk, { said, asks }: Reply): Promise<void> {
   const { id, thread, service } = talk;
   const parts = partsOf(said, service.longest);
   if (asks === null) return void (await give(talk, parts, "The rest of the reply isn't sent."));
-  const lost = "The command that Claude asks for isn't sent in full, so it can't be approved.";
-  const command = partsOf(plain(asks.command.replaceAll("\r", "␍")).replace(UNSEEN, "�"), service.longest - ROOM);
-  const text = command.pop()!; // There is one, since runChat gives no blank command.
-  if ((await give(talk, [...parts, ...command], lost)) === null) return;
-  const asked: Asked = { key: randomBytes(4).toString("hex"), call: asks.call, message: null, text, waited: waitingIn(id) };
+  const [what, whole, seen] = "change" in asks ? ["change", asks.change, asks.seen] : ["command", asks.command];
+  const lost = `The ${what} that Claude asks for isn't sent in full, so it can't be approved.`;
+  const shown = partsOf(plain(whole.replaceAll("\r", "␍")).replace(UNSEEN, "�"), service.longest - ROOM);
+  const text = shown.pop()!; // There is one, since runChat gives no blank command, and a change has its file's path.
+  if ((await give(talk, [...parts, ...shown], lost)) === null) return;
+  const asked: Asked = { key: randomBytes(4).toString("hex"), call: asks.call, message: null, text, waited: waitingIn(id), seen };
   saveAsked(id, asked);
   const message = await give(talk, [text], lost, chatButtons(thread, asked.key));
   if (message === null) dropAsked(id);
