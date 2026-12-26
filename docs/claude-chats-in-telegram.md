@@ -66,7 +66,7 @@ A few commands that only look at cards and pull requests have to leave Claude Co
   - `hive watching`
   - `hive factories` and `hive factories --json`
   - `git fetch origin`, which goes by the repo's own git settings and hooks, as when you type it
-  - `gh pr view` and `gh pr checks`, with or without the number or the branch of a pull request, and with the flags that [a card's agents](what-an-agent-can-do.md#what-an-agent-can-do) may give them, such as `--json` or `--comments`, but not `--web` or `--repo`
+  - `gh pr view` and `gh pr checks`, with or without the number or the branch of a pull request, and with the flags that [a card's agents](what-an-agent-can-do.md#what-an-agent-can-do) may give them, such as `--json` or `--comments`, but not `--web` or `--repo`. One with `env` in its `--jq`, in capitals or not, asks, since that can print the environment, with any key in it
 - **In the worktree of a card, as `cd "<worktree>" && hive log > /dev/null && <command>`:**
   - `gh pr view` and `gh pr checks`, as above
   - `git branch --show-current`
@@ -77,6 +77,7 @@ A few commands that only look at cards and pull requests have to leave Claude Co
 - The folder after `cd` has to be written in full, as git gives it, with no `~` and no link on the way. A worktree is any that git lists for a repo of the space.
 - On its own, a command runs without asking only while Claude is in the space's folder or right in a repo's main folder, and not in a folder below that.
 - In a repo's main folder whose git folder has a `commondir`, and in a worktree that leads to another git folder than its own, where [hive runs no git of its own](what-an-agent-can-do.md#what-an-agent-can-do) either, each asks.
+- Those of `git` and `gh` also ask where they would go by another repo than the space's: in the space's folder when a repo is around that, in a main folder whose own git folder git can't use, and anywhere while `GH_REPO`, `GIT_DIR` or `GIT_COMMON_DIR` is set for the notifier. In a space's folder with no repo around it, they only fail.
 
 hive looks at the folder right before Claude Code runs the command. In a worktree that hive made, the `hive log` in the command looks once more. In any other folder, what changes there in the moment between isn't seen.
 

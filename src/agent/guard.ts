@@ -3933,10 +3933,12 @@ export function plainCommands(command: string): PlainCommand[] | null {
   return parts.every(({ words }) => words.length > 0) ? parts : null;
 }
 
-/** Whether the words after `gh` are `pr view` or `pr checks`, with only the flags, number or branch that an agent may give them. */
+/** Whether the words after `gh` are `pr view` or `pr checks`, with only the flags, number or branch that an agent may give them, and with no `env` in a `--jq`: gh's jq has the whole environment in `env` and `$ENV`, and with it any key there. */
 export function isGhPullLook(words: string[]): boolean {
   const sub = words.slice(0, 2).join(" ");
-  return (sub === "pr view" || sub === "pr checks") && typeof ghArgs(sub, words.slice(2), null) !== "string";
+  if (sub !== "pr view" && sub !== "pr checks") return false;
+  const args = ghArgs(sub, words.slice(2), null);
+  return typeof args !== "string" && !args.out.some((arg, at) => args.out[at - 1] === "--jq" && /env/i.test(arg));
 }
 
 /** What `judge()` says of the command as one shell reads it. `couldSet` is whether it could set a variable that steers git. */

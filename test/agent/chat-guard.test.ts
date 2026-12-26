@@ -3,7 +3,7 @@
 // Starts hive: none
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import path from "node:path";
 import { text as textOf } from "node:stream/consumers";
@@ -171,10 +171,60 @@ const ASKS = [
   "gh pr view 1 -R other/repo",
   "gh pr checks --web",
   "gh 'pr' view",
+  // gh's jq gives the environment, which can have a key in it.
+  "gh pr view --json number --jq env",
+  "gh pr view 1 --json number --jq '.number, $ENV.GH_TOKEN'",
+  "gh pr checks --json name -q '\"\\(env)\"'",
+  "gh pr checks --json=name --jq=env",
 ];
 
 /** Runs git in `folder`, for a repo that a test has made. */
 const gitIn = (folder: string, ...args: string[]) => execFileSync("git", args, { cwd: folder, stdio: "pipe" });
+
+/** A command, the folder that the shell is in, or null when the hook isn't told, and what the hook decides. */
+type Row = [command: string, cwd: string | null, decides: "allow" | "defer"];
+
+/** The rows of which the hook of a chat in the folder `space`, whose repos have their main folders in `repos`, decides something else, each with what it decides. `env` is added to the hook's environment. */
+async function wrongAmong(t: TestContext, rows: Row[], space: string, repos: string[], env: NodeJS.ProcessEnv = {}): Promise<string> {
+  const [entry] = await hooksWith(t, undefined, space, repos);
+  const wrong: string[] = [];
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: 2 * availableParallelism() }, async () => {
+      while (next < rows.length) {
+        const [command, cwd, decides] = rows[next++]!;
+        const child = spawn("sh", ["-c", entry!.hooks[0]!.command], { stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, ...env } });
+        child.stdin.end(JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command, ...OUTSIDE }, tool_use_id: CALL, ...(cwd !== null && { cwd }) }));
+        const said = await textOf(child.stdout);
+        const decided = said === "" ? "nothing" : (JSON.parse(said) as { hookSpecificOutput: { permissionDecision: string } }).hookSpecificOutput.permissionDecision;
+        if (decided !== decides) wrong.push(`${JSON.stringify(command)} in ${cwd} is ${decided}, not ${decides}`);
+      }
+    }),
+  );
+  return wrong.join("\n");
+}
+
+test("git and gh ask in a chat where they would go by a repo that isn't of the space, and hive doesn't", async (t) => {
+  const { checkout: around } = clonedRepo(t);
+  const [space, gone, headless] = ["space", "gone", "headless"].map((name) => path.join(around, name)) as [string, string, string];
+  for (const folder of [space, gone, headless]) mkdirSync(folder);
+  for (const folder of [gone, headless]) gitIn(folder, "init", "--quiet");
+  rmSync(path.join(gone, ".git"), { recursive: true });
+  rmSync(path.join(headless, ".git/HEAD"));
+  const looks = ["git fetch origin", "gh pr view", "gh pr checks 12"];
+  const rows: Row[] = [
+    ["hive log", space, "allow"],
+    ["hive factories", space, "allow"],
+    ...looks.map((command): Row => [command, space, "defer"]),
+    ...[gone, headless].flatMap((main) => looks.flatMap((command): Row[] => [[command, main, "defer"], [`cd "${main}" && ${command}`, space, "defer"]])),
+    ...looks.map((command): Row => [`cd "${around}" && ${command}`, space, "allow"]),
+  ];
+  assert.equal(await wrongAmong(t, rows, space, [around, gone, headless]), "");
+  for (const name of ["GH_REPO", "GIT_DIR", "GIT_COMMON_DIR"]) {
+    const steered: Row[] = [["hive log", around, "allow"], ...looks.map((command): Row => [command, around, "defer"])];
+    assert.equal(await wrongAmong(t, steered, space, [around], { [name]: "github.com/other/repo" }), "", `with ${name} set`);
+  }
+});
 
 test("a command that only looks at cards and pull requests needs no tap, on its own, in a repo of the space or in the worktree of a card, and any other form of it does", async (t) => {
   const { checkout: main } = clonedRepo(t);
@@ -193,8 +243,7 @@ test("a command that only looks at cards and pull requests needs no tap, on its 
   symlinkSync(main, link);
 
   const at = (folder: string, command: string) => `cd "${folder}" && hive log > /dev/null && ${command}`;
-  /** Each row is a command, the folder that the shell is in, or null when the hook isn't told, and what the hook decides. */
-  const rows: [command: string, cwd: string | null, decides: "allow" | "defer"][] = [
+  const rows: Row[] = [
     ...[space, main].flatMap((cwd) => LOOKS.map((command): [string, string, "allow"] => [command, cwd, "allow"])),
     ...LOOKS.map((command): [string, string, "allow"] => [`cd "${main}" && ${command}`, space, "allow"]),
     [`cd ${main} && hive log`, space, "allow"],
@@ -236,22 +285,7 @@ test("a command that only looks at cards and pull requests needs no tap, on its 
     [`cd "${worktree}" && hive log > /dev/null || gh pr view`, space, "defer"],
     [`cd "${worktree}" && hive watching > /dev/null && gh pr view`, space, "defer"],
   ];
-  const [entry] = await hooksWith(t, undefined, space, [main, broken]);
-  const wrong: string[] = [];
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: 2 * availableParallelism() }, async () => {
-      while (next < rows.length) {
-        const [command, cwd, decides] = rows[next++]!;
-        const child = spawn("sh", ["-c", entry!.hooks[0]!.command], { stdio: ["pipe", "pipe", "inherit"] });
-        child.stdin.end(JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command, ...OUTSIDE }, tool_use_id: CALL, ...(cwd !== null && { cwd }) }));
-        const said = await textOf(child.stdout);
-        const decided = said === "" ? "nothing" : (JSON.parse(said) as { hookSpecificOutput: { permissionDecision: string } }).hookSpecificOutput.permissionDecision;
-        if (decided !== decides) wrong.push(`${JSON.stringify(command)} in ${cwd} is ${decided}, not ${decides}`);
-      }
-    }),
-  );
-  assert.equal(wrong.join("\n"), "");
+  assert.equal(await wrongAmong(t, rows, space, [main, broken]), "");
 });
 
 /** Each row is what is wrong with the result of a claude that stopped for a command. */

@@ -4,7 +4,8 @@
 // one that it should be, since git and gh obey the settings there. Whatever isn't
 // surely one of these waits for the user's tap, as chat-guard.ts has it.
 
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
+import path from "node:path";
 import { checkPlace, gitFoldersOf, leadsAstray, wentPast, worktreesIn } from "../git/place.ts";
 import { isGhPullLook, plainCommands } from "./guard.ts";
 import type { PlainCommand } from "./guard.ts";
@@ -33,12 +34,18 @@ export function onlyLooks(command: string, cwd: unknown, place: ChatPlace): bool
     if (commands === null) return false;
     const [first, second, third, ...more] = commands as [PlainCommand, ...PlainCommand[]];
     if (more.length > 0) return false;
-    if (second === undefined) return typeof cwd === "string" && [place.space, ...place.repos].some((folder) => isSame(folder, cwd)) && isSound(cwd) && looksInMain(first);
+    if (second === undefined) {
+      if (typeof cwd !== "string") return false;
+      const main = place.repos.find((folder) => isSame(folder, cwd));
+      if (main !== undefined) return looksInMain(first, main);
+      // Where no repo is around the space's folder, git and gh only fail there.
+      return isSame(place.space, cwd) && isSound(cwd) && looks(first) && (isHive(first) || (!isSteered() && gitFoldersOf(cwd).length === 0));
+    }
     const folder = folderOf(first);
     if (folder === null) return false;
-    if (third === undefined) return place.repos.includes(folder) && isSound(folder) && looksInMain(second);
+    if (third === undefined) return place.repos.includes(folder) && looksInMain(second, folder);
     // hive log looks once more, right before the third runs, whether a worktree that hive has a note of still leads to its git folder.
-    return is(second, ["hive log"], true) && (is(third, IN_WORKTREE) || looksAtPull(third)) && place.repos.some((main) => isWorktreeOf(main, folder)) && isSound(folder);
+    return is(second, ["hive log"], true) && (is(third, IN_WORKTREE) || looksAtPull(third)) && !isSteered() && place.repos.some((main) => isWorktreeOf(main, folder)) && isSound(folder);
   } catch {
     return false; // It can't be told, so the user is asked.
   }
@@ -50,8 +57,19 @@ const is = (command: PlainCommand, lines: string[], silent = false) => command.s
 /** Whether it is `gh pr view` or `gh pr checks`, with only what the guard takes for them. */
 const looksAtPull = ({ words, quoted, silent }: PlainCommand) => !silent && words[0] === "gh" && !quoted.slice(0, 3).includes(true) && isGhPullLook(words.slice(1));
 
-/** Whether it needs no tap on its own and in a repo's main folder. hive refuses a `--repo` with a name that it doesn't know. */
-function looksInMain(command: PlainCommand): boolean {
+/** Whether it needs no tap in the main folder `main`. git and gh are to go by that repo there, and hive sees to that itself. */
+const looksInMain = (command: PlainCommand, main: string) => looks(command) && isSound(main) && (isHive(command) || (!isSteered() && gitFolderOf(main) !== null));
+
+const isHive = ({ words }: PlainCommand) => words[0] === "hive";
+
+/** The variables that have git or gh go by another repo than that of the folder, whatever the command is. */
+const STEERS = ["GH_REPO", "GIT_DIR", "GIT_COMMON_DIR"];
+
+/** Whether one of them is set for the hook, and so for the chat's commands, which get the same environment from claude. */
+const isSteered = () => STEERS.some((name) => (process.env[name] ?? "") !== "");
+
+/** Whether it is one of the commands that need no tap on their own and in a repo's main folder. hive refuses a `--repo` with a name that it doesn't know. */
+function looks(command: PlainCommand): boolean {
   if (is(command, IN_MAIN) || looksAtPull(command)) return true;
   const { words, quoted, silent } = command;
   const name = words[3];
@@ -76,9 +94,15 @@ function isSame(one: string, other: string): boolean {
   }
 }
 
+/** The git folder that git goes by in a repo's main folder, or null when that isn't the repo's own, since git can't use it and may go by that of a repo further up. */
+function gitFolderOf(main: string): string | null {
+  const [found, ...others] = gitFoldersOf(main);
+  if (found === undefined || others.length > 0 || wentPast(main, found)) return null;
+  return existsSync(path.join(main, ".git")) || isSame(found, main) ? found : null;
+}
+
 /** Whether git lists `folder`, written just so, as a worktree of the repo with its main folder in `main`, and it leads to that repo's git folder, also when hive has no note of it. */
 function isWorktreeOf(main: string, folder: string): boolean {
-  const [shared, ...others] = gitFoldersOf(main);
-  if (shared === undefined || others.length > 0 || wentPast(main, shared)) return false;
-  return worktreesIn(shared).some((worktree) => worktree.folder === folder && leadsAstray({ folder, gitDir: worktree.gitDir, commonDir: shared }) === null);
+  const shared = gitFolderOf(main);
+  return shared !== null && worktreesIn(shared).some((worktree) => worktree.folder === folder && leadsAstray({ folder, gitDir: worktree.gitDir, commonDir: shared }) === null);
 }
