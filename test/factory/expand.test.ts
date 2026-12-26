@@ -16,7 +16,7 @@ import { skillsOf } from "../../src/factory/skills.ts";
 import { readOwnRoutine } from "../../src/routine/routine.ts";
 import { copyOfFactory, flatten, setEnv, swap } from "../fake-claude.ts";
 import { FACTORY, hive } from "../fake-cli.ts";
-import { DEAD_CODE, extending, importing, sharedDefault, sharedRepo, sharedRoutine, strict, tempFolder, withImports, writeWorker } from "./imports-shared.ts";
+import { DEAD_CODE, DESCRIBED, extending, importing, sharedDefault, sharedRepo, sharedRoutine, skillFile, skillWith, skillsWith, strict, tempFolder, withImports, withManifest, withSkills, writeWorker } from "./imports-shared.ts";
 import { DEEP, NESTED, nested } from "./nested-shared.ts";
 
 /** The folders in ~/.hive/expanded, those that a factory is being written into too. */
@@ -90,19 +90,6 @@ test("a factory can take its blueprint and its workers from two imports", (t) =>
   assert.deepEqual([agents.foreman, agents.reviewer!.prompt], [theirs.agents.foreman, "Another."]);
 });
 
-/** Writes `text` as the SKILL.md in the folder `at` of a factory or a routine. */
-const skillFile = (at: string, text: string) => (folder: string) => {
-  mkdirSync(path.join(folder, at), { recursive: true });
-  writeFileSync(path.join(folder, at, "SKILL.md"), text);
-};
-/** Puts a skill in the folder `at` of a factory or a routine, with `lines` as its frontmatter. */
-const skillWith = (at: string, ...lines: string[]) => skillFile(at, ["---", ...lines, "---", "Tidy it.", ""].join("\n"));
-const DESCRIBED = "description: Tidies.";
-/** Puts a skill with nothing wrong in it in each of the folders `at` of a factory or a routine, with the name of its folder and the lines `more` in its frontmatter. */
-const skillsWith = (at: string[], ...more: string[]) => (folder: string) => {
-  for (const each of at) skillWith(each, `name: ${path.basename(each)}`, DESCRIBED, ...more)(folder);
-};
-const withSkills = (...at: string[]) => skillsWith(at);
 /** The text of the skill tidy as withSkills writes it, less the line break at its end. */
 const TIDY = `---\nname: tidy\n${DESCRIBED}\n---\nTidy it.`;
 
@@ -573,6 +560,14 @@ const scorer = (slug: string, name: string, more = "scopeMode: task") => withSet
 /** Has imports/base.yaml of a factory select scorers too, as `selector` says. */
 const scoredBy = (selector: string) => (folder: string) => appendFileSync(path.join(folder, AT_BASE), `scorers: ${selector}\n`);
 const TONE = scoredBy("{ include: [Tone] }");
+/** Has imports/base.yaml of a factory select skills too, as `selector` says. */
+const skilledBy = (selector: string) => (folder: string) => appendFileSync(path.join(folder, AT_BASE), `skills: ${selector}\n`);
+const TAKES_TIDY = skilledBy("{ include: [tidy] }");
+/** Has imports/base.yaml of a factory select the bundle all, which is to be of ALL_TIDY. */
+const TAKES_ALL = (folder: string) => appendFileSync(path.join(folder, AT_BASE), "bundles: [all]\n");
+/** Gives a shared factory a manifest whose bundle all has the skill tidy alone. */
+const ALL_TIDY = (factory: string) => withManifest(factory, "{ all: { skills: [tidy] } }");
+const NO_TIDY = `${AT_BASE}: it selects the skill tidy, and factories/default has no folder of that name with a SKILL.md in its skills/`;
 const inTurn = (...changes: ((folder: string, sha: string) => void)[]) => (folder: string, sha = "") => { for (const change of changes) change(folder, sha); };
 /** Makes a copy of the test factory in factories/other of the shared repo, as `change` changes it. */
 const besideIt = (change: (factory: string) => void) => (factory: string) => { const other = path.join(factory, "../other"); cpSync(FACTORY, other, { recursive: true }); change(other); };
@@ -666,19 +661,29 @@ test("a factory takes a scorer that its import takes from another, and its impor
   assert.deepEqual(problemsIn(outer(wrong, "{ include: [Tone] }")), [`${AT_BASE}: acme/parts at ${wrong}: scorers/mine: ${AT_BASE} selects a scorer of its name, Tone, too`]);
 });
 
-test("a factory can't use an import whose own import file selects a scorer that isn't there, and is told of it once", (t) => {
-  const { folder, first, second } = chainOf(t, TONE);
-  assert.notEqual(first, second);
-  TONE(folder);
-  assert.deepEqual(problemsIn(() => readForCards(folder)), [`${AT_BASE}: acme/parts at ${second}: ${AT_BASE}: it selects the scorer Tone, and factories/default has no scorer of that name`]);
-});
+/** Each row is what an import's own import file selects that isn't there, how it does so, how the factory selects the same from that import, the problem, and what the innermost factory has for it. */
+const TOLD_ONCE: [what: string, inner: (folder: string) => void, outer: (folder: string) => void, problem: string, innermost?: (factory: string) => void][] = [
+  ["a scorer", TONE, TONE, `${AT_BASE}: it selects the scorer Tone, and factories/default has no scorer of that name`],
+  ["a skill", TAKES_TIDY, TAKES_TIDY, NO_TIDY],
+  ["a bundle with a skill", TAKES_ALL, TAKES_TIDY, NO_TIDY, ALL_TIDY],
+];
+for (const [what, inner, outer, problem, innermost] of TOLD_ONCE) {
+  test(`a factory can't use an import whose own import file selects ${what} that isn't there, and is told of it once`, (t) => {
+    const { folder, first, second } = chainOf(t, inner, undefined, innermost);
+    assert.notEqual(first, second);
+    outer(folder);
+    assert.deepEqual(problemsIn(() => readForCards(folder)), [`${AT_BASE}: acme/parts at ${second}: ${problem}`]);
+  });
+}
 
-test("hive expand prints the folder that has the scorer that an import file selects, and the problem once it names one that the import doesn't have", (t) => {
-  const { folder } = strictOf(t, inTurn(scorer("tone", "Tone of voice"), scorer("a\nb\tc", "Tests")));
+test("hive expand prints the folder that has the scorer and the skill that an import file selects, and the problem once it names a scorer that the import doesn't have", (t) => {
+  const { folder } = strictOf(t, inTurn(scorer("tone", "Tone of voice"), scorer("a\nb\tc", "Tests"), withSkills("skills/code/tidy")));
   const alone = readFileSync(path.join(folder, AT_BASE), "utf8");
   scoredBy("{ include: [Tone of voice, Tests] }")(folder);
+  TAKES_TIDY(folder);
   const { status, stdout, stderr } = hive(folder, "expand", folder);
   assert.deepEqual([status, stderr], [0, ""]);
+  assert.match(stdout, /^  skills\/tidy\/SKILL\.md$/m);
   assert.match(stdout, /^  scorers\/tone\/scorer\.md$/m);
   assert.match(stdout, /^  scorers\/a␊b␉c\/scorer\.md$/m, "a line break in a shared name starts no line of its own");
   writeFileSync(path.join(folder, AT_BASE), alone);
@@ -1784,6 +1789,11 @@ function linked(folder: string, file: string): void {
 }
 
 const write = (file: string, text: string) => (folder: string) => writeFileSync(path.join(folder, file), text);
+/** Has the SKILL.md in the folder `at` of a factory be a link to its folder `to`. */
+const skillLinkedTo = (at: string, to: string) => (folder: string): void => {
+  mkdirSync(path.join(folder, at), { recursive: true });
+  symlinkSync(path.relative(at, to), path.join(folder, at, "SKILL.md"));
+};
 const blueprint = (from: string, more = "") => write("factory.yaml", extending(from).replace(/ }\n$/, `${more} }\n`));
 /** Has the factory extend the shared blueprint with `gives` as its staffing. */
 const staffing = (gives: string) => blueprint("base/default", `, staffing: { ${gives} }`);
@@ -1819,11 +1829,11 @@ const workersIsFile = (folder: string) => {
 const NOT_A_FOLDER = "workers: it can't be read: ENOTDIR: not a directory, scandir";
 const UNREAD = "workers/reviewer/worker.md: it can't be read:";
 /** The folder that the import of `sha` is fetched into. */
-const importedAt = (sha: string) => path.join(homedir(), ".hive/sources/exact/github.com/acme/parts", sha, IN);
-/** Fetches what the factory imports, and then closes `file` of the shared factory there, as far as `mode` says. */
-const closedOnceFetched = (file: string, mode = 0o000) => (folder: string, sha: string) => {
+const importedAt = (sha: string, at = IN) => path.join(homedir(), ".hive/sources/exact/github.com/acme/parts", sha, at);
+/** Fetches what the factory imports, and then closes `file` of the shared factory there, which is in the folder `at` of the repo, as far as `mode` says. */
+const closedOnceFetched = (file: string, mode = 0o000, at = IN) => (folder: string, sha: string) => {
   fetchImport(readImports(folder).imports[0]!);
-  const shut = path.join(importedAt(sha), file);
+  const shut = path.join(importedAt(sha, at), file);
   chmodSync(shut, mode);
   return shut;
 };
@@ -1919,21 +1929,80 @@ const WRONG: [what: string, wrong: Wrong][] = [
       problems: (sha) => inner(sha, `imports/more.yaml: it can't be read: EACCES: permission denied, open '${importedAt(sha)}/imports/more.yaml'`),
     },
   ],
-  ...([["scorer", TONE], ["automation", taking("{ include: [nightly] }")]] as const).map(([kind, select]): [string, Wrong] => [
+  ...([["a scorer", TONE], ["an automation", taking("{ include: [nightly] }")], ["a skill", TAKES_TIDY]] as const).map(([what, select]): [string, Wrong] => [
     // What more.yaml selects can't be told, so neither can whether the import has it.
-    `selects ${kind === "scorer" ? "a scorer" : "an automation"} of an import that has none, and that has an import file with a problem`,
+    `selects ${what} of an import that has none, and that has an import file with a problem`,
     {
-      shared: (factory) => { withImports(factory, { "more.yaml": `source: acme/parts@main\nscorers: { include: [Tone] }\nautomations: { include: [nightly] }\n` }); overriding("scorers/bad/scorer.md")(factory); },
+      shared: (factory) => { withImports(factory, { "more.yaml": `source: acme/parts@main\nscorers: { include: [Tone] }\nautomations: { include: [nightly] }\nskills: { include: [tidy] }\n` }); overriding("scorers/bad/scorer.md")(factory); },
       local: select,
       problems: (sha) => inner(sha, 'imports/more.yaml: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>'),
     },
   ]),
-  ...([["scorer", TONE, "scorer of that name"], ["automation", taking("{ include: [nightly] }"), "automations/nightly/automation.md"]] as const).map(([kind, select, missing]): [string, Wrong] => [
-    `selects ${kind === "scorer" ? "a scorer" : "an automation"} of an import that has none, and that can't be used for something else than its import files`,
+  ...([
+    ["a scorer", TONE, "scorer Tone", "scorer of that name"],
+    ["an automation", taking("{ include: [nightly] }"), "automation nightly", "automations/nightly/automation.md"],
+    ["a skill", TAKES_TIDY, "skill tidy", "folder of that name with a SKILL.md in its skills/"],
+  ] as const).map(([what, select, called, missing]): [string, Wrong] => [
+    `selects ${what} of an import that has none, and that can't be used for something else than its import files`,
     {
       shared: swapped("name: Default\n", "name: Default\nextends: more/settings\n"),
       local: select,
-      problems: (sha) => [...inner(sha, "factory.yaml: it extends more/settings, and there is no imports/more.yaml"), `${BASE}: it selects the ${kind} ${kind === "scorer" ? "Tone" : "nightly"}, and ${IN} has no ${missing}`],
+      problems: (sha) => [...inner(sha, "factory.yaml: it extends more/settings, and there is no imports/more.yaml"), `${BASE}: it selects the ${called}, and ${IN} has no ${missing}`],
+    },
+  ]),
+  // Where hive can't see whether the import has the skill, it says why.
+  ...([
+    ["whose skills is closed once it is fetched", withSkills("skills/tidy"), "skills", 0o000, "skills"],
+    ["whose skills can only be listed once it is fetched", withSkills("skills/tidy"), "skills", 0o400, "skills/tidy"],
+    ["that has it in a folder that is closed once it is fetched", withSkills("skills/code/tidy"), "skills/code", 0o000, "skills/code"],
+  ] as const).map(([what, shared, file, mode, at]): [string, Wrong] => [
+    `selects a skill of an import ${what}`,
+    {
+      shared,
+      local: (folder, sha) => { TAKES_TIDY(folder); return closedOnceFetched(file, mode)(folder, sha); },
+      problems: (sha) => [NO_TIDY, `${BASE}: ${at}: it can't be read: EACCES: permission denied, scandir '${importedAt(sha)}/${at}'`],
+    },
+  ]),
+  ["selects a skill of an import with a file in the place of its skills", { shared: write("skills", ""), local: TAKES_TIDY, problems: (sha) => [NO_TIDY, `${BASE}: skills: it can't be read: ENOTDIR: not a directory, scandir '${importedAt(sha)}/skills'`] }],
+  ...([["whose skills is a link", "skills"], ["that has it in a folder that is a link", "skills/code"], ["in which its folder is a link", "skills/code/tidy"]] as const).map(([what, link]): [string, Wrong] => [
+    `selects a skill of an import ${what}`,
+    { shared: (factory) => { withSkills("skills/code/tidy")(factory); linked(factory, link); }, local: TAKES_TIDY, problems: () => [NO_TIDY, `${BASE}: ${link}: it is a link`] },
+  ]),
+  [
+    "selects two skills that its import doesn't have, which has a link to a file and one to nothing beside a skill with a link in it",
+    {
+      shared: (factory) => { withSkills("skills/ask")(factory); for (const [to, at] of [["ask/SKILL.md", "README.md"], ["nowhere", "gone"], ["SKILL.md", "ask/same.md"]] as const) symlinkSync(to, path.join(factory, "skills", at)); },
+      local: skilledBy("{ include: [tidy, look] }"),
+      problems: () => [NO_TIDY, NO_TIDY.replace("tidy", "look"), ...["README.md", "gone"].map((at) => `${BASE}: skills/${at}: it is a link`)],
+    },
+  ],
+  ["selects a skill that its import has in other capitals", { shared: withSkills("skills/Tidy"), local: TAKES_TIDY, problems: () => [NO_TIDY] }],
+  ["selects a skill that only a worker of its import has", { shared: withSkills("workers/foreman/skills/tidy"), local: TAKES_TIDY, problems: () => [NO_TIDY] }],
+  ["selects a skill that its import has in a folder of another name", { shared: skillWith("skills/code", "name: tidy", DESCRIBED), local: TAKES_TIDY, problems: () => [NO_TIDY] }],
+  ["selects a skill by a name that leads out of its import's skills to a SKILL.md", { shared: withSkills("."), local: skilledBy("{ include: [..] }"), problems: () => [NO_TIDY.replace("tidy", "..")] }],
+  [
+    "selects a skill of the name of one that it has itself, in a folder whose SKILL.md is a link to a folder, which makes it no skill",
+    { shared: withSkills("skills/tidy"), local: inTurn(TAKES_TIDY, withSkills("skills/web/tidy"), skillLinkedTo("skills/web", "imports")), problems: () => [`skills/web/tidy: ${BASE} selects a skill of that name too`] },
+  ],
+  // What is wrong with a skill that it finds.
+  ...([
+    ["with hooks", skillsWith(["skills/tidy"], "hooks: {}"), () => [`skills/tidy/SKILL.md: ${RUNS_HOOKS}`]],
+    ["whose SKILL.md is a link", (factory) => { withSkills("skills/tidy")(factory); linked(factory, "skills/tidy/SKILL.md"); }, () => ["skills/tidy/SKILL.md: it is a link"]],
+    ["whose SKILL.md is a link to a folder", skillLinkedTo("skills/tidy", "stages"), () => ["skills/tidy/SKILL.md: it is a link"]],
+    ["with a link in its folder", (factory) => { withSkills("skills/tidy")(factory); write("skills/tidy/notes.md", "Tidy with care.\n")(factory); linked(factory, "skills/tidy/notes.md"); }, () => ["skills/tidy/notes.md: it is a link"]],
+    ["with another inside it", withSkills("skills/tidy", "skills/tidy/more/look"), () => ["skills/tidy/more/look/SKILL.md: it is inside the skill skills/tidy"]],
+    ["of which there are two", withSkills("skills/a/tidy", "skills/b/tidy"), () => ["skills/a/tidy and skills/b/tidy: two skills have the name tidy"]],
+    ["that is only inside another", withSkills("skills/web", "skills/web/more/tidy"), () => ["skills/web/more/tidy/SKILL.md: it is inside the skill skills/web"]],
+  ] as [string, (factory: string) => void, () => string[]][]).map(([what, shared, problems]): [string, Wrong] => [
+    `selects a skill of its import ${what}`,
+    { shared, local: TAKES_TIDY, problems: () => problems().map((problem) => `${BASE}: ${problem}`) },
+  ]),
+  ...([["SKILL.md", "open"], ["refs/notes.md", "open"], ["refs", "scandir"]] as const).map(([file, call]): [string, Wrong] => [
+    `selects a skill of its import whose ${file} is closed once it is fetched`,
+    {
+      shared: (factory) => { withSkills("skills/tidy")(factory); mkdirSync(path.join(factory, "skills/tidy/refs")); write("skills/tidy/refs/notes.md", "Tidy with care.\n")(factory); },
+      local: (folder, sha) => { TAKES_TIDY(folder); return closedOnceFetched(`skills/tidy/${file}`)(folder, sha); },
+      problems: (sha) => [`${BASE}: skills/tidy/${file}: it can't be read: EACCES: permission denied, ${call} '${importedAt(sha)}/skills/tidy/${file}'`],
     },
   ]),
   ...([["is closed", "scorers", 0o000, "scandir", "scorers"], ["can only be listed", "scorers", 0o400, "lstat", "scorers/tone"]] as const).map(([what, file, mode, call, at]): [string, Wrong] => [
@@ -2401,6 +2470,10 @@ const WRONG: [what: string, wrong: Wrong][] = [
     `has a prompt of its own that isn't there, ${file}, and a skill tidy that is in another folder`,
     { local: ownBlueprint((folder) => { withSkills("skills/code/tidy")(folder); planIs(file)(folder); }), problems: () => [`factory.yaml plan: its prompt ${file} doesn't exist`] },
   ]),
+  [
+    "has a prompt of its own that isn't there, where the skill that it selects goes",
+    { shared: withSkills("skills/tidy"), local: ownBlueprint((folder) => { TAKES_TIDY(folder); planIs("skills/tidy/SKILL.md")(folder); }), problems: () => ["factory.yaml plan: its prompt skills/tidy/SKILL.md doesn't exist"] },
+  ],
   [
     "has a prompt of its own that isn't there, where the SKILL.md that is another step's prompt would go",
     { local: ownBlueprint((folder) => { planIn("skills/tidy/SKILL.md", TIDY)(folder); swapped("stages/qa.md", "extended/skills/tidy/SKILL.md")(folder); }), problems: () => ["factory.yaml qa: its prompt extended/skills/tidy/SKILL.md doesn't exist"] },
@@ -3197,6 +3270,249 @@ test("a worker's own skill stands in place of the factory-wide one of its name f
   for (const worker of ["reviewer", "imported"]) assert.deepEqual(has(worker), [["look", "skills/code/look"], ["tidy", "skills/tidy"]], worker);
 });
 
+/** A factory of strictOf, whose import `shared` changes, once `local` has changed it too. */
+const selectingFrom = (shared: (factory: string) => void, local: (folder: string, sha: string) => void = TAKES_TIDY) => (t: TestContext): string => {
+  const { folder, sha } = strictOf(t, shared);
+  local(folder, sha);
+  return folder;
+};
+/** The same for a factory of chainOf: `innermost` changes the test factory, and `change` the one that the factory extends. */
+const selectingOver = (innermost: (factory: string) => void, change: (factory: string) => void, local: (folder: string) => void = TAKES_TIDY) => (t: TestContext): string => {
+  const { folder } = chainOf(t, change, undefined, innermost);
+  local(folder);
+  return folder;
+};
+/** The text of the skill tidy with a key more, to tell it from another by. */
+const LICENSED = TIDY.replace("\n---\nTidy", "\nlicense: MIT\n---\nTidy");
+/** Each row is a factory that selects the skill tidy, the files of the skills that it comes to, and what then closes a file or a folder of its import, given the commit, and gives that back. */
+const SELECTED_SKILLS: [what: string, make: (t: TestContext) => string, files: Record<string, string>, closing?: (folder: string, sha: string) => string][] = [
+  [
+    "with a hidden file and one some folders down",
+    selectingFrom((factory) => {
+      withSkills("skills/tidy")(factory);
+      mkdirSync(path.join(factory, "skills/tidy/references/deep"), { recursive: true });
+      write("skills/tidy/references/deep/notes.md", "Tidy with care.\n")(factory);
+      writeFileSync(path.join(factory, "skills/tidy/.shown"), Buffer.from([0xff, 0x00, 0x0a])); // No text in UTF-8.
+    }),
+    { "skills/tidy/.shown": "\u{ff}\0\n", "skills/tidy/SKILL.md": `${TIDY}\n`, "skills/tidy/references/deep/notes.md": "Tidy with care.\n" },
+  ],
+  ["that its import has some folders down", selectingFrom((factory) => { withSkills("skills/code/tidy")(factory); write("skills/code/README.md", "In no skill.\n")(factory); }), { "skills/tidy/SKILL.md": `${TIDY}\n` }],
+  ["beside one of its own", selectingFrom(withSkills("skills/tidy"), inTurn(TAKES_TIDY, withSkills("skills/look"))), { "skills/look/SKILL.md": `${TIDY.replace("name: tidy", "name: look")}\n`, "skills/tidy/SKILL.md": `${TIDY}\n` }],
+  [
+    "of an import of which it takes only that and settings",
+    selectingFrom(besideIt(inTurn(withSkills("skills/tidy"), withSettings("settings/house.yaml", "workerDefaults: { model: opus }"))), fromOther("settings: { include: [house] }\nskills: { include: [tidy] }")),
+    { "skills/tidy/SKILL.md": `${TIDY}\n` },
+  ],
+  ["beside one that isn't selected and that hive would refuse", selectingFrom(inTurn(withSkills("skills/tidy"), skillsWith(["skills/look"], "hooks: {}"))), { "skills/tidy/SKILL.md": `${TIDY}\n` }],
+  ["beside a SKILL.md right in its import's skills", selectingFrom(withSkills("skills", "skills/tidy")), { "skills/tidy/SKILL.md": `${TIDY}\n` }],
+  ["beside a link in no skill's folder", selectingFrom((factory) => { withSkills("skills/tidy")(factory); symlinkSync("tidy/SKILL.md", path.join(factory, "skills/README.md")); }), { "skills/tidy/SKILL.md": `${TIDY}\n` }],
+  ["beside a folder that is closed", selectingFrom(withSkills("skills/tidy", "skills/shut/look")), { "skills/tidy/SKILL.md": `${TIDY}\n` }, closedOnceFetched("skills/shut")],
+  ["beside a folder of its own of that name whose SKILL.md is a link to a folder", selectingFrom(withSkills("skills/tidy"), inTurn(TAKES_TIDY, skillLinkedTo("skills/tidy", "imports"))), { "skills/tidy/SKILL.md": `${TIDY}\n` }],
+  ["beside one of that name inside another that isn't selected", selectingFrom(inTurn(withSkills("skills/a", "skills/a/more/tidy"), skillsWith(["skills/tidy"], "license: MIT"))), { "skills/tidy/SKILL.md": `${LICENSED}\n` }],
+  ["of the own folder of an import that imports something itself", selectingOver(() => {}, withSkills("skills/tidy")), { "skills/tidy/SKILL.md": `${TIDY}\n` }],
+  [
+    "that its import selects from another, beside one of the import's own",
+    selectingOver(withSkills("skills/tidy"), inTurn(TAKES_TIDY, withSkills("skills/look")), skilledBy("{ include: [tidy, look] }")),
+    { "skills/look/SKILL.md": `${TIDY.replace("name: tidy", "name: look")}\n`, "skills/tidy/SKILL.md": `${TIDY}\n` },
+  ],
+  ["that a bundle brings its import", selectingOver(inTurn(withSkills("skills/tidy"), ALL_TIDY), TAKES_ALL), { "skills/tidy/SKILL.md": `${TIDY}\n` }],
+  [
+    "that its import selects from another, where the import has one of that name inside another",
+    selectingOver(skillsWith(["skills/tidy"], "license: MIT"), inTurn(TAKES_TIDY, withSkills("skills/web", "skills/web/more/tidy"))),
+    { "skills/tidy/SKILL.md": `${LICENSED}\n` },
+  ],
+  // Such a skills counts as one with no skill, so the name isn't there twice.
+  [
+    "that its import selects from another, where the import's own skills is a link",
+    selectingOver(skillsWith(["skills/tidy"], "license: MIT"), inTurn(TAKES_TIDY, withSkills("skills/tidy"), (factory) => linked(factory, "skills"))),
+    { "skills/tidy/SKILL.md": `${LICENSED}\n` },
+  ],
+  [
+    "that its import selects from another, where the import's own skills is closed",
+    selectingOver(skillsWith(["skills/tidy"], "license: MIT"), inTurn(TAKES_TIDY, withSkills("skills/look"))),
+    { "skills/tidy/SKILL.md": `${LICENSED}\n` },
+    closedOnceFetched("skills", 0o000, "factories/strict"),
+  ],
+];
+for (const [what, make, files, closing] of SELECTED_SKILLS) {
+  test(`a factory that selects a skill ${what} is expanded with every file of it, and each worker has it`, (t) => {
+    const folder = make(t);
+    const names = [...new Set(Object.keys(files).map((file) => file.split("/")[1]!))];
+    const shut = closing?.(folder, readImports(folder).imports[0]!.commit);
+    try {
+      // Twice, so that what is on record by then is read too.
+      for (const time of ["first", "second"]) {
+        const plain = expanded(folder);
+        assert.deepEqual(skillsIn(plain), files, time);
+        for (const worker of ["foreman", "reviewer"]) assert.deepEqual(skillsOf(plain, worker), { skills: names.map((name) => ({ name, at: `skills/${name}` })), problems: [] }, `${worker}, ${time}`);
+      }
+    } finally {
+      if (shut !== undefined) chmodSync(shut, 0o700); // So that it can be cleared away.
+    }
+  });
+}
+
+/** Has the factory strict of a chain extend settings of an import that it doesn't have, so that it can't be used, and why. */
+const NO_MORE = swapped("name: Strict\n", "name: Strict\nextends: more/settings\n");
+const HAS_NO_MORE = "factory.yaml: it extends more/settings, and there is no imports/more.yaml";
+/** Gives a factory the skill tidy only inside another. */
+const INNER_TIDY = withSkills("skills/web", "skills/web/more/tidy");
+/** Gives a factory a link in its skills that is in no skill's folder. */
+const STRAY_LINK = (factory: string) => { withSkills("skills/web")(factory); symlinkSync("web/SKILL.md", path.join(factory, "skills/README.md")); };
+const notInStrict = (name: string) => `${BASE}: it selects the skill ${name}, and factories/strict has no folder of that name with a SKILL.md in its skills/`;
+/** Each row is an import that imports something itself, what it changes in its own folder, the skill that the factory selects of it, and the factory's problems, given the commit of the import and that of the one that it imports, which has the skills tidy and look, and a bundle all with tidy. */
+const SELECTED_OVER: [what: string, change: (factory: string) => void, name: string, problems: (sha: string, first: string) => string[]][] = [
+  ["neither it nor what it imports has", () => {}, "ask", () => [notInStrict("ask")]],
+  ["neither it nor what it imports has, while it selects another", TAKES_TIDY, "ask", () => [notInStrict("ask")]],
+  ["neither it nor what it imports has, while it selects a bundle", TAKES_ALL, "ask", () => [notInStrict("ask")]],
+  ["neither it nor what it imports has, while it has a link in no skill's folder", inTurn(TAKES_TIDY, STRAY_LINK), "ask", () => [notInStrict("ask"), `${BASE}: skills/README.md: it is a link`]],
+  ["it selects itself, while it has a link in no skill's folder and can't be used", inTurn(TAKES_TIDY, STRAY_LINK, NO_MORE), "tidy", (sha) => inner(sha, HAS_NO_MORE)],
+  ["it doesn't have, while it selects another and can't be used", inTurn(TAKES_TIDY, NO_MORE), "ask", (sha) => [...inner(sha, HAS_NO_MORE), notInStrict("ask")]],
+  ["it doesn't have, while it selects a bundle with another and can't be used", inTurn(TAKES_ALL, NO_MORE), "ask", (sha) => [...inner(sha, HAS_NO_MORE), notInStrict("ask")]],
+  // The one inside another isn't the one that is selected then, or may not be, so what is wrong with it isn't told.
+  ["it has only inside another, while it selects that name and can't be used", inTurn(TAKES_TIDY, INNER_TIDY, NO_MORE), "tidy", (sha) => inner(sha, HAS_NO_MORE)],
+  ["it has only inside another, while it selects a bundle with that name and can't be used", inTurn(TAKES_ALL, INNER_TIDY, NO_MORE), "tidy", (sha) => inner(sha, HAS_NO_MORE)],
+  [
+    "it has only inside another, while it selects a bundle that isn't there",
+    inTurn(INNER_TIDY, (factory) => appendFileSync(path.join(factory, AT_BASE), "bundles: [none]\n")), "tidy",
+    (sha, first) => inner(sha, `${BASE}: the manifest of acme/parts at ${first} has no bundle none`),
+  ],
+  [
+    "it has only inside another, while an import file of it has a problem",
+    inTurn(INNER_TIDY, (factory) => void withImports(factory, { "more.yaml": importing("main") })), "tidy",
+    (sha) => inner(sha, 'imports/more.yaml: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>'),
+  ],
+  [
+    "it has only inside another, while it selects another and can't be used",
+    inTurn(skilledBy("{ include: [look] }"), INNER_TIDY, NO_MORE), "tidy",
+    (sha) => [...inner(sha, HAS_NO_MORE), `${BASE}: skills/web/more/tidy/SKILL.md: it is inside the skill skills/web`],
+  ],
+];
+for (const [what, change, name, problems] of SELECTED_OVER) {
+  test(`a factory that selects a skill of an import that imports something, which ${what}, can't be used, and is told only what is so`, (t) => {
+    const { folder, second, first } = chainOf(t, change, undefined, inTurn(withSkills("skills/tidy", "skills/look"), ALL_TIDY));
+    skilledBy(`{ include: [${name}] }`)(folder);
+    assert.deepEqual(problemsIn(() => expanded(folder)), problems(second, first));
+  });
+}
+
+const TAKES_BOTH = skilledBy("{ include: [tidy, look] }");
+const HAS_ASK = withSkills("skills/ask");
+/** An import that was expanded: the folder of that, the commit of the import, and that of the one that it imports itself. */
+type Before = { plain: string; second: string; first: string };
+/** What happens to an import once it is expanded, and how, which gives back what it closed. */
+type Since = [what: string, change: (before: Before) => string[]];
+const closes = (at: string) => { chmodSync(at, 0o000); return [at]; };
+const shut = (at: string): Since => [`${at} is closed there`, ({ plain }) => closes(path.join(plain, at))];
+const nowLink = (at: string): Since => [`${at} is a link there`, ({ plain }) => { linked(plain, at); return []; }];
+/** Then what the bundles of the import bring can't be told. */
+const unfetched = ({ first }: Before) => rmSync(importedAt(first, ""), { recursive: true });
+const NOW_UNFETCHED: Since = ["what the import imports is fetched no more", (before) => { unfetched(before); return []; }];
+const SHUT_UNFETCHED: Since = [`skills is closed there and ${NOW_UNFETCHED[0]}`, (before) => { unfetched(before); return closes(path.join(before.plain, "skills")); }];
+const closedAt = (folder: string, at: string, how = "scandir") => `${at}: it can't be read: EACCES: permission denied, ${how} '${folder}/${at}'`;
+const shutIn = (...where: Parameters<typeof closedAt>) => [`${BASE}: ${where[0]}: ${closedAt(...where)}`];
+/** Each row is an import that imports something itself, what it changes in its own folder, what happens once it is expanded, the skills that the factory then selects of it, and the factory's problems. With none, the factory has these skills. The one that it imports has the skills tidy and look, and a bundle all with tidy. */
+const CHANGED_OVER: [what: string, change: (factory: string) => void, since: Since, names: string[], problems: (before: Before) => string[]][] = [
+  ["selects itself", TAKES_TIDY, shut("skills"), ["tidy"], ({ plain }) => shutIn(plain, "skills")],
+  ["selects itself, beside one of that name inside another of its own", inTurn(TAKES_TIDY, INNER_TIDY), shut("skills"), ["tidy"], ({ plain }) => shutIn(plain, "skills")],
+  ["selects itself, beside another", TAKES_BOTH, shut("skills/look"), ["tidy"], () => []],
+  ["selects itself, with one that it doesn't have", TAKES_TIDY, shut("skills"), ["tidy", "ask"], ({ plain }) => [notInStrict("ask"), ...shutIn(plain, "skills")]],
+  ["selects itself", TAKES_TIDY, shut("skills/tidy/SKILL.md"), ["tidy"], ({ plain }) => shutIn(plain, "skills/tidy/SKILL.md", "open")],
+  ["selects itself", TAKES_TIDY, nowLink("skills"), ["tidy"], ({ plain }) => [`${BASE}: ${plain}: skills: it is a link`]],
+  ["doesn't have, and selects another", TAKES_TIDY, shut("skills"), ["ask"], () => [notInStrict("ask")]],
+  ...[shut("skills"), shut("skills/tidy"), SHUT_UNFETCHED].map((since): (typeof CHANGED_OVER)[number] => [
+    "gets by a bundle, beside one of that name inside another of its own", inTurn(TAKES_ALL, INNER_TIDY), since, ["tidy"], ({ plain }) => shutIn(plain, since[0].startsWith("skills/tidy") ? "skills/tidy" : "skills"),
+  ]),
+  ["gets by a bundle, beside one of that name inside another of its own", inTurn(TAKES_ALL, INNER_TIDY), nowLink("skills/tidy"), ["tidy"], ({ plain }) => [`${BASE}: ${plain}: skills/tidy: it is a link`]],
+  [
+    "gets by a bundle, beside one of that name inside another of its own", inTurn(TAKES_ALL, INNER_TIDY),
+    ["skills/tidy is gone there", ({ plain }) => { rmSync(path.join(plain, "skills/tidy"), { recursive: true }); return []; }], ["tidy"],
+    ({ plain }) => [`${BASE}: ${plain}: skills/tidy/SKILL.md: it isn't there`],
+  ],
+  ...[shut("skills"), shut("skills/tidy")].flatMap((since): (typeof CHANGED_OVER)[number][] => [
+    ["doesn't have, and selects a bundle", TAKES_ALL, since, ["ask"], () => [notInStrict("ask")]],
+    ["has only inside another of its own, and selects a bundle", inTurn(TAKES_ALL, withSkills("skills/web", "skills/web/more/ask")), since, ["ask"], () => [`${BASE}: skills/web/more/ask/SKILL.md: it is inside the skill skills/web`]],
+  ]),
+  ...[shut("skills"), shut("skills/tidy"), SHUT_UNFETCHED].map((since): (typeof CHANGED_OVER)[number] => ["has itself, and selects a bundle", inTurn(TAKES_ALL, HAS_ASK), since, ["ask"], () => []]),
+  ["gets by a bundle, with one that it has itself", inTurn(TAKES_ALL, HAS_ASK), NOW_UNFETCHED, ["ask", "tidy"], () => []],
+  [
+    "has in a folder of its own, and selects a bundle", inTurn(TAKES_ALL, withSkills("skills/more/ask")),
+    ["skills is closed there and so is that folder", ({ plain, second }) => [path.join(plain, "skills"), path.join(importedAt(second, "factories/strict"), "skills/more")].flatMap(closes)], ["ask"],
+    ({ second }) => [notInStrict("ask"), `${BASE}: ${closedAt(importedAt(second, "factories/strict"), "skills/more")}`],
+  ],
+];
+for (const [what, change, [since, changed], names, problems] of CHANGED_OVER) {
+  const isTold = problems({ plain: "", second: "", first: "" }).length > 0;
+  test(`a factory that selects ${names.join(" and ")}, a skill that its import ${what}, ${isTold ? "is told only what is so" : "is expanded with it"} when that import was expanded and ${since}`, (t) => {
+    const { folder, first, second } = chainOf(t, change, undefined, inTurn(withSkills("skills/tidy", "skills/look"), ALL_TIDY));
+    expanded(folder); // So that its import is expanded.
+    const plain = kept().map((each) => path.join(homedir(), ".hive/expanded", each)).find((each) => existsSync(path.join(each, "skills")))!;
+    skilledBy(`{ include: [${names.join(", ")}] }`)(folder);
+    const closed = changed({ plain, second, first });
+    try {
+      assert.deepEqual(problemsIn(() => expanded(folder)), problems({ plain, second, first }));
+      if (!isTold) assert.deepEqual(skillsIn(expanded(folder)), Object.fromEntries(names.map((name) => [`skills/${name}/SKILL.md`, `${TIDY.replace("name: tidy", `name: ${name}`)}\n`])));
+    } finally {
+      for (const at of closed) chmodSync(at, 0o700); // So that it can be cleared away.
+    }
+  });
+}
+
+test("a worker's own skill stands in place of a selected one of its name, for that worker alone", (t) => {
+  const folder = selectingFrom(withSkills("skills/tidy"))(t);
+  skillsWith(["workers/foreman/skills/tidy"], "license: MIT")(folder);
+  const plain = expanded(folder);
+  assert.deepEqual(skillsIn(plain), { "skills/tidy/SKILL.md": `${TIDY}\n`, "workers/foreman/skills/tidy/SKILL.md": `${LICENSED}\n` });
+  const [foreman, reviewer] = ["foreman", "reviewer"].map((worker) => skillsOf(plain, worker).skills);
+  assert.deepEqual([foreman, reviewer], [[{ name: "tidy", at: "workers/foreman/skills/tidy" }], [{ name: "tidy", at: "skills/tidy" }]]);
+});
+
+test("an import with a skill of its own that has the name of one that a bundle brings it can't be used, also when it was expanded without that skill before", (t) => {
+  const { folder, second, commit } = chainOf(t, TAKES_ALL, undefined, inTurn(withSkills("skills/tidy"), ALL_TIDY));
+  expanded(folder); // So that a record of the import is there, which goes by the import's files.
+  const wrong = commit((work) => withSkills("skills/code/tidy")(path.join(work, "factories/strict")));
+  over(folder, wrong, "strict");
+  const refused = [`${BASE}: acme/parts at ${wrong}: skills/code/tidy: ${BASE} selects a skill of that name too`];
+  assert.deepEqual(problemsIn(() => expanded(folder)), refused);
+  over(folder, second, "strict");
+  assert.deepEqual(problemsIn(() => expanded(folder)), [], "without it, it still can");
+});
+
+test("a routine that a bundle of its import brings a skill can't be used, also once its folder was expanded as a factory's", (t) => {
+  const { folder, sha } = sharedRoutine(t, inTurn(withSkills("skills/tidy"), ALL_TIDY));
+  assert.equal(readOwnRoutine(folder).name, "my-dead-code");
+  withImports(folder, { "base.yaml": `${importing(sha, "dead-code", "finder", "routines/dead-code")}bundles: [all]\n` });
+  const refused = [`${BASE}: its bundle all has skills, and hive gives no agent a skill yet in a routine`];
+  assert.deepEqual(problemsIn(() => readOwnRoutine(folder)), refused);
+  assert.deepEqual(Object.keys(skillsIn(expanded(folder))), ["skills/tidy/SKILL.md"], "as hive expand has it");
+  assert.deepEqual(problemsIn(() => readOwnRoutine(folder)), refused, "with a record of it");
+});
+
+test("a routine whose expanded folder is closed is told of that as a factory is", (t) => {
+  const { folder } = sharedRoutine(t);
+  readOwnRoutine(folder);
+  const plain = expanded(folder);
+  chmodSync(plain, 0o000);
+  try {
+    const problems = problemsIn(() => readOwnRoutine(folder));
+    assert.equal(problems[0], `factory.yaml: it can't be read: EACCES: permission denied, open '${plain}/factory.yaml'`);
+    assert.deepEqual(problems, problemsIn(() => expanded(folder)));
+  } finally {
+    chmodSync(plain, 0o700); // So that it can be cleared away.
+  }
+});
+
+test("a factory with a prompt in the SKILL.md of its own skill keeps that skill, also once another that imports the same files was expanded", (t) => {
+  const { sha, commit } = sharedDefault(t);
+  const make = (folder: string) => ownBlueprint((own) => { withSkills("skills/tidy")(own); planIs("skills/tidy/SKILL.md")(own); })(folder, sha);
+  const second = commit((work) => make(path.join(work, "factories/strict")));
+  const outer = expanded(over(path.join(tempFolder(t), "outer"), second, "strict"));
+  assert.deepEqual(Object.keys(skillsIn(outer)), [], "it doesn't come with the import");
+  const own = path.join(tempFolder(t), "strict");
+  make(own);
+  assert.deepEqual(Object.keys(skillsIn(expanded(own))), ["skills/tidy/SKILL.md"]);
+});
+
 test("a worker's set has no skill that has no right name, is a link or behind one, is inside another or is the second of its name", (t) => {
   const folder = copyOfFactory(t);
   withSkills("skills/a/tidy", "skills/b/tidy", "skills/a/tidy/inner", "skills/Upper", "skills/linked", "more/elsewhere", "far/web/behind", "skills")(folder);
@@ -3287,6 +3603,11 @@ const AMONG_SKILLS: [what: string, make: (t: TestContext) => string, step: strin
     "takes a prompt from an import that is where a skill of its own is",
     (t) => { const { folder } = strictOf(t, planIn("skills/tidy/SKILL.md")); withSkills("skills/tidy")(folder); return folder; },
     "plan", "Plan it.", "extended/skills/tidy/SKILL.md", ["skills/tidy/SKILL.md"],
+  ],
+  [
+    "takes a prompt and a skill from one SKILL.md of an import",
+    (t) => { const { folder } = strictOf(t, (factory) => { withSkills("skills/tidy")(factory); planIs("skills/tidy/SKILL.md")(factory); }); TAKES_TIDY(folder); return folder; },
+    "plan", TIDY, "extended/skills/tidy/SKILL.md", ["skills/tidy/SKILL.md"],
   ],
   ["takes a prompt from a file called skills of an import", (t) => { const { folder } = strictOf(t, planIn("skills")); withSkills("skills/tidy")(folder); return folder; }, "plan", "Plan it.", "extended/skills", ["skills/tidy/SKILL.md"]],
   [
