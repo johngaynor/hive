@@ -1,12 +1,13 @@
-// Into how many shards a long run of all the tests goes, each of which rents a
-// machine when none is there for it, and which run is long, as the user sets both with
-// hive rent shards. It is off until they do. rent-shards-text.ts has what that command
-// says of it, and level.ts names these shards in what a level does.
+// Into how many shards a long run of all the tests goes, or one that hive has counted
+// no passing run of, each of which rents a machine when none is there for it, and which
+// run is long, as the user sets both with hive rent shards. It is off until they do.
+// rent-shards-text.ts has what that command says of it, and level.ts names these shards
+// in what a level does.
 //
 // ~/.hive/dispatcher/rent-shards has it on its last line, as `8` or `off`. Above that
 // is a line for each number that was set for a while, the newest at the top, with the
-// moment at which it ends, as in `16 until 2026-12-22T16:02:00.000Z`. A number for
-// runs that took longer than another time than 5 minutes has that right after it, as
+// moment at which it ends, as in `16 until 2026-12-22T16:02:00.000Z`. When a run is
+// long only over another time than 5 minutes, the number has that right after it, as
 // in `8 over 10m` or `16 over 10m until 2026-12-22T16:02:00.000Z`. Whoever reads the
 // file works out from the clock which line holds, so nothing has to run at the moment
 // itself.
@@ -20,7 +21,7 @@ import { hiveFolder, read, save } from "../files.ts";
 import { MOST } from "./instances.ts";
 import { dispatcherFile } from "./reach.ts";
 
-/** How many seconds the tests of a run have to have taken before, and more, for it to go by this, as long as no other time is set. docs/rented-machines.md and docs/tests.md name it too. */
+/** How many seconds the tests of a run have to have taken before, and more, for it to go by this, as long as no other time is set. One that hive has counted no passing run of goes by it whatever time is set. docs/rented-machines.md and docs/tests.md name it too. */
 const OVER = 5 * 60;
 
 /** The most minutes that can be set in its place. The fewest are 1. */
@@ -31,9 +32,9 @@ const FEWEST = 2;
 
 /** What is set when it isn't off. */
 export interface Setting {
-  /** Into how many shards a long run goes. */
+  /** Into how many shards a long run goes, or one that hive has counted no passing run of. */
   shards: number;
-  /** A run is long when its tests took more than so many seconds before. */
+  /** A run is long when its tests took more than so many seconds before. One that hive has counted no passing run of goes as `shards` whatever this is. */
   over: number;
 }
 
@@ -119,10 +120,10 @@ export function shardsAt({ forAWhile, last }: RentShards, at: number): { set: Se
   return forAWhile.find(({ ends }) => ends > at) ?? { set: last, ends: null };
 }
 
-/** Into how many shards a long run of all the tests is to go now, and which run is long, or null when that is off. It throws a HiveError as readAllShards does. */
+/** Into how many shards a long run of all the tests, or one that hive has counted no passing run of, is to go now, and which run is long, or null when that is off. It throws a HiveError as readAllShards does. */
 export const readRentShards = (): Setting | null => shardsAt(readAllShards(), Date.now()).set;
 
-/** Whether a number is set, so that long runs come as shards for which a machine is rented however short they have waited. It is false when that can't be told, since hive test then goes as if it were off. */
+/** Whether a number is set, so that long runs, and those that hive has counted no passing run of, come as shards for which a machine is rented however short they have waited. It is false when that can't be told, since hive test then goes as if it were off. */
 export function hasRentShards(): boolean {
   try {
     return readRentShards() !== null;
