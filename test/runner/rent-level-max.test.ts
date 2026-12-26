@@ -1,11 +1,11 @@
 // Starts hive: none
-// The level max, at which the dispatcher rents 32 machines at once and holds them.
-// rent-level-shared.ts has the dispatcher that these run.
+// The level max, at which the dispatcher rents 32 machines at once, or as many as are
+// set, and holds them. rent-level-shared.ts has the dispatcher that these run.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { TestContext } from "node:test";
-import { levelNow, setLevel } from "../../src/runner/level.ts";
+import { levelNow, setFigure, setLevel } from "../../src/runner/level.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
 import { test, until } from "../dispatching.ts";
@@ -59,6 +59,32 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       assert.deepEqual(sorted(cloud.terminated()), there);
     },
   ],
+  [
+    "at max, as many machines are held as are set by the next look, and once fewer are set than are rented, none is given back for it, and none is rented until fewer are",
+    "off",
+    async ({ cloud, look, works }) => {
+      await setFigure("max", "most", "3");
+      await setLevel("max", "2h");
+      await look();
+      assert.deepEqual(sorted(cloud.launched()), drawn(3));
+      await setFigure("max", "most", "4");
+      await look();
+      assert.deepEqual(sorted(cloud.launched()), drawn(4));
+      const machines = new Map<string, Working>();
+      for (const name of drawn(4)) machines.set(name, await works(`ubuntu@${name}`));
+      await setFigure("max", "most", "2");
+      for (const ms of [LOOK, 60 * MINUTE]) assert.deepEqual(await look(ms), []);
+      assert.deepEqual([cloud.launched().length, cloud.terminated()], [4, []]);
+      for (const [gone, rented, launched] of [[drawn(2), 2, []], [drawn(1, 2), 2, ["rent-10005"]]] as const) {
+        for (const name of gone) {
+          cloud.takesBack(name);
+          await machines.get(name)!.leave();
+        }
+        for (const ms of [LOOK, MINUTE]) await look(ms); // The first one notices it, and another is rented a minute later.
+        assert.deepEqual([cloud.launched().slice(4), (await standsHere())!.renting], [launched, { rented, why: null }]);
+      }
+    },
+  ],
   ...TEMPLATES_AT_MAX.map(([what, arm, x86, rents, skips]): (typeof SCENES)[number] => [
     `at max, when AWS ${what}`,
     "off",
@@ -98,7 +124,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       }
       await look(MINUTE);
       assert.deepEqual(sorted(cloud.launched()), drawn(36).filter((name) => ![...first, ...second].includes(name)));
-      assert.deepEqual((await standsHere())!.renting, { rented: 32, why: null });
+      assert.deepEqual((await standsHere())!.renting, { rented: 32, why: null, starting: 32 });
     },
   ],
   [
@@ -113,7 +139,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       for (const ms of [LOOK, MINUTE]) { // Before the minute of the refused ones is over, and after it.
         await look(ms);
         assert.deepEqual(sorted(cloud.launched()), ALL.filter((name) => !refused.includes(name)));
-        assert.deepEqual((await standsHere())!.renting, { rented: 32, why: null });
+        assert.deepEqual((await standsHere())!.renting, { rented: 32, why: null, starting: 32 });
       }
     },
   ],

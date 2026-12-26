@@ -12,8 +12,8 @@ import { agentIn, agentLeftIn, holdOf, readRun, runnerOf } from "./run-file.ts";
 import type { StoppedBy } from "./run-file.ts";
 import { watchOf } from "../watch/file.ts";
 
-/** How long a hive and its agent get to end. Herdr's panel gives the watches of a space with several repos as long. */
-const MOST_SECONDS = 20;
+/** How long a hive and its agent get to end. Herdr's panel gives the watches of a space with several repos as long, and hive follow an agent that is left. */
+export const MOST_SECONDS = 20;
 
 /**
  * Sends SIGINT to the process group of `pid`, the hive that runs the card in

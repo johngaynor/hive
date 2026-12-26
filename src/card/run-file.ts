@@ -13,7 +13,7 @@ import path from "node:path";
 import { HiveError } from "../error.ts";
 import { hiveFolder, read, save, writeOwn } from "../files.ts";
 import { fileOf, sharedFile } from "../git/git.ts";
-import { asked, heldBy, holder, isHeld, lock } from "../lock.ts";
+import { asked, heldBy, holder, isGoing, isHeld, lock } from "../lock.ts";
 import type { Run } from "./run-types.ts";
 
 /** That the run of a card can't be told to be as hive saved it, since something else changed or removed it, or it or its record can't be read. */
@@ -226,8 +226,48 @@ export function runnerOf(checkout: string): number | null {
 
 /** When the hive that last had the run in `checkout` got it, or null when none has it noted. */
 export function lockedAt(checkout: string): Date | null {
-  const stat = statSync(fileOf(checkout, RUN_LOCK), { throwIfNoEntry: false });
+  return gotAt(fileOf(checkout, RUN_LOCK));
+}
+
+/** When the hive that `runLock` names got the run, or null when there is no such file. */
+function gotAt(runLock: string): Date | null {
+  const stat = statSync(runLock, { throwIfNoEntry: false });
   return stat === undefined ? null : new Date(Math.floor(stat.mtimeMs)); // Rounded down, as the times in the log are, so that the two compare.
+}
+
+/** A hive that has a run. */
+export interface Runner {
+  pid: number;
+  /** That process as the run's lock names it, for isGoing. */
+  by: string;
+  /** When it got the run. */
+  since: Date;
+}
+
+/** Who runs the card in `checkout`, and where that hive's output is kept. Only getting this runs git, so it can be asked every second, and after the worktree has gone too. `hive` and `agentLeft` throw a HiveError when ps can't say. */
+export function runnerIn(checkout: string) {
+  const run = fileOf(checkout);
+  const [runLock, agentLock, output] = [RUN_LOCK, AGENT_LOCK, OUTPUT].map((name) => besideIt(run, name)) as [string, string, string];
+  return {
+    /** As outputOf has it. */
+    output,
+    /** What the run's lock says, whether that process is still going or not, or null when there is none. */
+    lock: () => read(runLock),
+    /** The hive that has the run, or null when none has. */
+    hive: (): Runner | null => {
+      const [by, since] = [read(runLock), gotAt(runLock)];
+      return by !== null && since !== null && isGoing(by) ? { pid: parseInt(by), by, since } : null;
+    },
+    /** As agentLeftIn has it. */
+    agentLeft: () => leftOf(agentLock, runLock),
+    /** Whether git still has its own folder for the worktree. Git removes that last when it removes the worktree, and keeps it when the worktree is moved, or is deleted without git. */
+    isKept: () => statSync(path.dirname(run), { throwIfNoEntry: false }) !== undefined,
+  };
+}
+
+/** The file called `name` in the same folder as `file`. */
+function besideIt(file: string, name: string): string {
+  return path.join(path.dirname(file), name);
 }
 
 /** Hands the run in `checkout`, which this process has locked, to the process `pid`, so that nobody else can take it in between. When that one has ended already, the run is free. */
@@ -300,8 +340,14 @@ export function agentIn(checkout: string): number | null {
 
 /** The process of an agent that is still at work in `checkout` though its hive is gone, or null when there is none. */
 export function agentLeftIn(checkout: string): number | null {
-  const agent = agentIn(checkout);
-  return agent !== null && !isHeld(fileOf(checkout, RUN_LOCK), RUNNING) ? agent : null;
+  const agentLock = fileOf(checkout, AGENT_LOCK);
+  return leftOf(agentLock, besideIt(agentLock, RUN_LOCK));
+}
+
+/** The process that `agentLock` names, when it is still going and the one that `runLock` names isn't. */
+function leftOf(agentLock: string, runLock: string): number | null {
+  const agent = heldBy(agentLock, RUNNING);
+  return agent !== null && !isHeld(runLock, RUNNING) ? agent : null;
 }
 
 /** Where the stop of a card came from: the human here, with hive stop or in Herdr, or a move of its issue to Canceled in Linear. */
@@ -360,7 +406,7 @@ export function cancellationOf(checkout: string): { isSeen: () => boolean; see: 
 
 /** The file that has what the hive that startApart or startCarrying started last prints as it runs the card in `checkout`. */
 export function outputOf(checkout: string): string {
-  return fileOf(checkout, OUTPUT);
+  return besideIt(fileOf(checkout), OUTPUT); // Not by its own name, since git would give what a link there leads to, and a new hive's file takes the place of the link itself.
 }
 
 /**

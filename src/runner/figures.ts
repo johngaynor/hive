@@ -2,13 +2,16 @@
 // which are the defaults, and over them those that the user set with hive rent set.
 //
 // ~/.hive/dispatcher/rent-figures.json has only what was set, by level and figure,
-// as in `{"low":{"wait":3}}`, so that a default that changes later counts for all
-// who didn't set that figure. hive rent reset takes a figure out again. level.ts has
-// which level holds, and scaler.ts goes by its figures.
+// as in `{"low":{"wait":3,"most":10}}`, so that a default that changes later counts
+// for all who didn't set that figure. hive rent reset takes a figure out again.
+// level.ts has which level holds, and scaler.ts goes by its figures. A spike goes by
+// the most of max.
 
 import { HiveError } from "../error.ts";
 import { hiveFolder, read, save } from "../files.ts";
+import { MOST } from "./instances.ts";
 import { dispatcherFile } from "./reach.ts";
+import { count } from "./runs.ts";
 
 const MINUTE = 60_000;
 
@@ -47,14 +50,14 @@ type SavedFigure = number | "never";
 interface Settable {
   /** The levels at which it can be. */
   levels: Level[];
-  /** Which values it takes, in words. */
-  takes: string;
+  /** Which values it takes at that level, in words. */
+  takes: (level: Level) => string;
   /** How the command has one, in words that go right after those, or "" when it has them as they are, and one as an example. */
   typed: string;
   example: string;
-  /** What the file has for a value as the command has it, or null when the text is none. isAllowed says whether it can be set. */
+  /** What the file has for a value as the command has it, or null when the text is none. isAllowed says whether it can be set at that level. */
   savedOf: (value: string) => SavedFigure | null;
-  isAllowed: (saved: unknown) => boolean;
+  isAllowed: (saved: unknown, level: Level) => boolean;
   /** What Figures has for that. */
   figureOf: (saved: SavedFigure) => number;
   /** How the command has what Figures has, such as 3m. */
@@ -67,7 +70,7 @@ const isWhole = (saved: unknown, least: number, most: number) => Number.isIntege
 const SETTABLE: Partial<Record<keyof Figures, Settable>> = {
   wait: {
     levels: ["low", "moderate", "aggressive"],
-    takes: "a whole number of minutes from 0 to 60",
+    takes: () => "a whole number of minutes from 0 to 60",
     typed: " with m",
     example: "3m",
     savedOf: (value) => (/^(0|[1-9][0-9]*)m$/.test(value) ? Number(value.slice(0, -1)) : null),
@@ -77,7 +80,7 @@ const SETTABLE: Partial<Record<keyof Figures, Settable>> = {
   },
   burst: {
     levels: ["low", "moderate", "aggressive"],
-    takes: "a whole number from 2 to 32 or never",
+    takes: () => "a whole number from 2 to 32 or never",
     typed: "",
     example: "4",
     savedOf: (value) => (value === "never" ? value : /^[1-9][0-9]*$/.test(value) ? Number(value) : null),
@@ -85,10 +88,27 @@ const SETTABLE: Partial<Record<keyof Figures, Settable>> = {
     figureOf: (saved) => (saved === "never" ? Infinity : saved),
     written: (figure) => (figure === Infinity ? "never" : String(figure)),
   },
+  most: {
+    levels: ["low", "moderate", "aggressive", "max"],
+    // More than the level's spares, or there would be no room for all of them beside a machine that has a run.
+    takes: (level) => {
+      const { spares } = LEVELS[level];
+      return `a whole number from ${spares + 1} to ${MOST}${spares === 0 ? "" : ` while the level has ${count(spares, "spare")}`}`;
+    },
+    typed: "",
+    example: "10",
+    savedOf: (value) => (/^[1-9][0-9]*$/.test(value) ? Number(value) : null),
+    isAllowed: (saved, level) => isWhole(saved, LEVELS[level].spares + 1, MOST),
+    figureOf: Number,
+    written: String,
+  },
 };
 
 /** How each figure that can be set at that level is, by its name, with none for a level that has no such figure or that hive doesn't know. */
 const settableAt = (level: string): Map<string, Settable> => new Map(Object.entries(SETTABLE).filter(([, { levels }]) => (levels as string[]).includes(level)));
+
+/** The first of those, for a level that has one, which stands for them in an example. */
+const firstAt = (level: string) => [...settableAt(level)][0]!;
 
 /** The levels that have a figure that can be set. */
 const SET_AT = (Object.keys(LEVELS) as Level[]).filter((level) => settableAt(level).size > 0);
@@ -106,11 +126,14 @@ function wrongIn(saved: unknown): string | null {
   for (const [level, its] of Object.entries(saved)) {
     const settable = settableAt(level);
     if (settable.size === 0) return `it has ${level}, and only ${listed(SET_AT)} have figures that can be set`;
-    if (!isObject(its)) return `${level} in it isn't an object of figures, as in {"wait":3}`;
+    if (!isObject(its)) {
+      const [figure, how] = firstAt(level);
+      return `${level} in it isn't an object of figures, as in ${JSON.stringify({ [figure]: how.savedOf(how.example) })}`;
+    }
     for (const [figure, value] of Object.entries(its)) {
       const how = settable.get(figure);
       if (how === undefined) return `it has ${figure} at ${level}, where only ${listed(settable.keys())} can be set`;
-      if (!how.isAllowed(value)) return `it has ${JSON.stringify(value)} as ${figure} at ${level}, which takes ${how.takes}`;
+      if (!how.isAllowed(value, level as Level)) return `it has ${JSON.stringify(value)} as ${figure} at ${level}, which takes ${how.takes(level as Level)}`;
     }
   }
   return null;
@@ -185,7 +208,7 @@ export function listFigures(): ListedFigure[] {
 export function saveFigure(level: string, figure: string, value: string): LevelFigures {
   const how = howFor("set", level, figure);
   const set = how.savedOf(value);
-  if (set === null || !how.isAllowed(set)) throw new HiveError(`hive rent set ${level} ${figure} takes ${how.takes}${how.typed}, as in ${how.example}.`);
+  if (set === null || !how.isAllowed(set, level as Level)) throw new HiveError(`hive rent set ${level} ${figure} takes ${how.takes(level as Level)}${how.typed}, as in ${how.example}.`);
   const before = readSaved();
   return saveAll({ ...before, [level]: { ...before[level], [figure]: set } });
 }
@@ -235,6 +258,6 @@ function howFor(command: Changes, level: string, figure: string): Settable {
 
 /** That command with a figure of that level, as an example. */
 function exampleOf(command: Changes, level: string): string {
-  const [[figure, { example }]] = [...settableAt(level)] as [[string, Settable]];
+  const [figure, { example }] = firstAt(level);
   return `hive rent ${command} ${level} ${figure}${command === "set" ? ` ${example}` : ""}`;
 }

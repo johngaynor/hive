@@ -78,6 +78,8 @@ export interface Cloud {
   hides: () => void;
   /** Has each list of the machines but the next one wait until what this gives back is called. */
   holdsLists: () => () => void;
+  /** How many lists of the machines have got to that wait. What `fails` says from then on doesn't reach them any more. */
+  heldLists: () => number;
   /** How many calls there were in all, or that did `what`. */
   calls: (what?: string) => number;
   /** The profile that the environment of each call names, in order, empty when it names none. */
@@ -108,7 +110,9 @@ for (const file of ["fails", "fails-" + what]) {
 if (what === "describe-instances") {
   if (!args.includes("Name=tag:hive-rent,Values=yes") || !args.includes("Name=instance-state-name,Values=pending,running")) throw new Error("it lists more than what hive rented");
   const nth = readFileSync(of("calls"), "utf8").split("\\n").filter((call) => call === what).length;
-  while (existsSync(of("holds")) && nth > Number(readFileSync(of("holds"), "utf8"))) await new Promise((resolve) => setTimeout(resolve, 20));
+  const isHeld = () => existsSync(of("holds")) && nth > Number(readFileSync(of("holds"), "utf8"));
+  if (isHeld()) appendFileSync(of("held"), nth + "\\n");
+  while (isHeld()) await new Promise((resolve) => setTimeout(resolve, 20));
   const all = existsSync(of("hides")) ? [] : readdirSync(of("machines")).flatMap((id) => {
     try {
       return [JSON.parse(readFileSync(of("machines/" + id), "utf8"))];
@@ -181,6 +185,7 @@ export function cloudAws(t: TestContext, now: number): Cloud {
       writeFileSync(of("holds"), String(calls("describe-instances") + 1));
       return () => writeFileSync(of("holds"), "Infinity"); // An aws may be reading it just then.
     },
+    heldLists: () => linesOf("held").length,
     calls,
     profiles: () => linesOf("profiles"),
     answeredLaunches: () => linesOf("calls").filter((call, i, all) => call === "run-instances" && (all[i + 1] ?? call) !== call).length,
