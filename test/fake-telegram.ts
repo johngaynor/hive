@@ -104,6 +104,8 @@ globalThis.fetch = async (url, { body, signal }) => {
       editMessageText: () => true,
       answerCallbackQuery: () => true,
       sendChatAction: () => true,
+      setMyCommands: () => true,
+      deleteMyCommands: () => true,
     };
     appendFileSync(log, JSON.stringify({ token, method, body: asked }) + "\\n");
     if (results[method] === undefined) return refusal(404, "Not Found");

@@ -150,6 +150,8 @@ interface Run {
   without: string[];
   /** The only machine that it is to go to, as the repo's hive.yaml names it, or "" when it may go to any. */
   pinned: string;
+  /** The id that the shards of its hive test share, by which they are summed up. Any other run has none, and neither has one that an earlier dispatcher left. */
+  split?: string;
   kept: Kept;
   /** The hive test that waits for it, or null while none is connected. */
   to: ServerResponse | null;
@@ -165,6 +167,16 @@ interface Run {
   backFrom: string | null;
   /** How many runs go out before it, as its hive test was last told, or null while it runs or none was told. */
   place: number | null;
+}
+
+/** What the shards of one hive test did so far, from the hand-in of the first of them. */
+interface Shards {
+  /** How many there are, also those that are still to be handed in. */
+  count: number;
+  /** When a worker first got one of them, also one that went back in the queue later, in milliseconds since 1970, or null before that. */
+  began: number | null;
+  /** Those that have ended, by their number: whether each passed, and for how many milliseconds the worker that it ended on had it, or null when none had it. */
+  ended: Map<number, { hasPassed: boolean; took: number | null }>;
 }
 
 /** A run that a worker has. Each time that one is given out, it is another one of these, so that what comes late from an earlier time isn't taken for this one's. */
@@ -430,6 +442,22 @@ function queuedAs(shards: number, wanted: number, why: string | null): string {
   return `Queued as ${shards === 1 ? "one run" : `${shards} shards`} of ${wanted} wanted${why === null ? "" : `: ${why}`}`;
 }
 
+/** How the shards of a run went that have all ended by `now`, for those notes, or null when no worker had any of them as it ended. The slowest is the lowest of those that took as long. */
+function summedUp({ count, began, ended }: Shards, now: number): string | null {
+  const [slowest] = [...ended].flatMap(([shard, { took }]) => (took === null ? [] : [{ shard, took }])).sort((a, b) => b.took - a.took || a.shard - b.shard);
+  if (slowest === undefined || began === null) return null;
+  const how = [...ended.values()].every(({ hasPassed }) => hasPassed) ? "passed" : "failed";
+  return `${count} shards ${how} in ${lasted(now - began)}, slowest: shard ${slowest.shard} at ${lasted(slowest.took)}`;
+}
+
+/** So many milliseconds, such as 0m 35s, 7m 05s or 1h 05m, as ranFor in herdr/mods/hive/runs-tile.js gives how long a run has run. */
+function lasted(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000)); // The clock may have been set back.
+  const two = (figure: number) => String(figure).padStart(2, "0");
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? `${minutes}m ${two(seconds % 60)}s` : `${Math.floor(minutes / 60)}h ${two(minutes % 60)}m`;
+}
+
 /** How a run ended, for those notes. `worker` is the one that had it, if any, and `last` the last line that its hive test is told. */
 function howEnded(how: End, worker?: string, last?: Line): string {
   if (how === "cancelled") {
@@ -448,6 +476,8 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   /** The runs that wait since before this dispatcher, whose hive test is still to come back. */
   const missing = new Set<number>();
   const takes = new Map<string, Take>();
+  /** The shards of each hive test that are still to be summed up, by its split. Those of which one was cancelled or couldn't be kept have gone, and those that were first handed in to an earlier dispatcher were never there. */
+  const splits = new Map<string, Shards>();
   const workers = new Map<string, Standing>();
   /** The workers that this dispatcher has heard from, also those that have gone or are listed no more. One goes once it isn't connected and the scaler knows of no rented machine that it is on, since a later machine may have the same name. */
   const heardFrom = new Set<string>();
@@ -608,6 +638,18 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
 
   const newRun = (agent: string, checkout: string, areas: string[], shard: string, without: string[], pinned: string, kept: Kept, backFrom: string | null = null): Run => ({ agent, checkout, areas, shard, without, pinned, kept, to: null, sent: 0, alone: Date.now(), news: new EventEmitter(), notBy: new Map(), backFrom, place: null });
 
+  /** Notes how the shards of the run's hive test went, once this one is the last of them to end. `took` is as in Shards. */
+  const sumUp = (run: Run, how: End, took: number | null) => {
+    const shards = run.split === undefined ? undefined : splits.get(run.split);
+    if (shards === undefined) return;
+    if (how !== "cancelled") {
+      shards.ended.set(Number(run.shard.split("/")[0]), { hasPassed: how === "passed", took });
+      if (shards.ended.size < shards.count) return;
+      const line = summedUp(shards, Date.now());
+      if (line !== null) recordRun(run, line);
+    }
+    splits.delete(run.split!);
+  };
   /** Ends the run. Its hive test is told the last line, when there is one, and is gone otherwise. */
   const end = (id: number, how: End, last?: Line) => {
     const run = runs.get(id)!;
@@ -622,6 +664,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     }
     queue.end(id, how); // After the log has it, from which another dispatcher would know.
     recordRun(run, howEnded(how, take?.worker, last));
+    sumUp(run, how, take === undefined ? null : Date.now() - take.since);
     if (last === undefined) run.to?.destroy();
     run.news.emit("change");
   };
@@ -723,6 +766,8 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       }
       lookPrices(); // So that the run counts at the price of now.
       takes.set(number, { run: id, worker, since: Date.now(), output: null, isBack: true, isOver: false, stop: () => to.destroy() });
+      const shards = run.split === undefined ? undefined : splits.get(run.split);
+      if (shards !== undefined) shards.began ??= Date.now();
       times.given(worker, Date.now());
       done();
       to.on("close", () => {
@@ -1106,7 +1151,10 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       const areas = areasIn(query.get("areas"));
       let queued: string | null = null;
       if (split !== null && pinned !== "") queued = `Queued ${areas.join(" ")} for ${shownName(pinned)}, where hive.yaml pins it`;
-      else if (split !== null && wanted !== null && !queue.hasSplit(split)) queued = queuedAs(shards, Number(wanted), why); // Asked before the run is there itself.
+      else if (split !== null && wanted !== null && !queue.hasSplit(split)) { // Asked before the run is there itself.
+        queued = queuedAs(shards, Number(wanted), why);
+        if (shards > 1) splits.set(split, { count: shards, began: null, ended: new Map() });
+      }
       const id = queue.add(agent, checkout, areas, shard, query.get("first") === "yes", pinned, without, split ?? ""); // A hive test of an older hive marks none.
       if (pinned !== "") pinnedLast.set(pinned, Date.now());
       let kept: Kept;
@@ -1115,10 +1163,12 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       } catch (error) {
         const failed = `The checkout couldn't be kept: ${(error as Error).message}`;
         queue.end(id, "failed");
+        if (split !== null && pinned === "") splits.delete(split);
         record(nameOf(checkout), howEnded("failed", undefined, { failed }), true);
         return refuse(to, 507, failed);
       }
       const run = newRun(agent, checkout, areas, shard, without, pinned, kept);
+      if (split !== null && pinned === "" && shard !== "") run.split = split;
       runs.set(id, run);
       to.writeHead(200, { "x-run": id, [AREAS]: "yes", [SHARDS]: "yes", [PINNED]: "yes", [WITHOUT]: "yes" });
       startFollowing(id, run, to, 0);

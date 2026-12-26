@@ -33,6 +33,16 @@ export interface Notifier {
   switchThreadsOn?(token: string): Promise<void>;
   /** Shows for a few seconds, in the thread `thread` of `chat`, that the bot is typing. Throws as send does. */
   showTyping?(token: string, chat: string, thread: number): Promise<void>;
+  /** Has the bot's menu in `chat`, and in no other chat, list `commands`, in their order. Throws as send does. A service that has no such menu leaves it out. */
+  showCommands?(token: string, chat: string, commands: Command[]): Promise<void>;
+  /** Takes away the menu that showCommands gave `chat`, also when it has none. Throws as send does. A service that has no such menu leaves it out. */
+  hideCommands?(token: string, chat: string): Promise<void>;
+}
+
+/** A command that the bot takes, without the slash before it, and what it does. */
+export interface Command {
+  command: string;
+  description: string;
 }
 
 /** How a message is sent: with no sound, with buttons under it, in rows, and in a thread of the chat, or in its main view with none. */
@@ -74,6 +84,9 @@ export function cutTo(text: string, longest: number): string {
   if (text.length <= longest) return text;
   return text.slice(0, /[\uD800-\uDBFF]/.test(text[longest - 1]!) ? longest - 1 : longest); // Such a character has two halves, and this is a first one.
 }
+
+/** `text` with a full stop at its end, for another sentence to come after it. */
+export const sentence = (text: string): string => text.replace(/\.?$/, ".");
 
 /** How long the keychain has to answer, in milliseconds. */
 const PATIENCE = 30_000;

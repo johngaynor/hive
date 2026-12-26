@@ -59,16 +59,29 @@ export function newIn(text: string): string | null {
  * then is left to lookAtChats, which goes on with it when its message still waits.
  * Once `chat` isn't paired any more, it gets no thread, but for one that was asked
  * for by then, and is told nothing. Only `says` is told why no chat was started.
+ * With several spaces and none named, it starts none and tells the chat nothing.
+ * It gives back the spaces' names then, for the human to pick one. `update` is the
+ * tap that picked `picked` when there is that, and `asked` then names no space. It
+ * gives back whether the chat has started, also when that was by the same update
+ * before.
  */
-export async function newChat(service: Notifier, token: string, chat: string, update: Update, asked: string, says: (line: string) => void): Promise<void> {
+export async function newChat(service: Notifier, token: string, chat: string, update: Update, asked: string, says: (line: string) => void, picked?: string): Promise<boolean | string[]> {
   let thread: number | null = null;
   try {
     const last = readNew();
     let noted = last?.update === update.id && last.chat === chat ? last : null;
-    if (noted?.thread === null) return await tell(service, token, chat, null, "This /new may not have started a chat. If no thread came, send it again.", says);
+    if (noted?.thread === null) {
+      await tell(service, token, chat, null, picked === undefined ? "This /new may not have started a chat. If no thread came, send it again." : "This tap may not have started a chat. If no thread came, tap again.", says);
+      return false;
+    }
     thread = noted?.thread ?? null;
-    if (thread !== null && isChats(chat, thread)) return void readChat(`${chat}-${thread}`); // One that can't be read is told of below, since no hive goes on with it.
-    const { space, message, account } = whatIs(service, chat, asked);
+    if (thread !== null && isChats(chat, thread)) {
+      readChat(`${chat}-${thread}`); // One that can't be read is told of below, since no hive goes on with it.
+      return true;
+    }
+    const what = whatIs(service, chat, asked, picked);
+    if (Array.isArray(what)) return what;
+    const { space, message, account } = what;
     await findToken(service); // The chat's hive looks for it too, and with none it couldn't say in the thread why no reply comes. This one can, with the token that it started with.
     checkPaired(chat); // Again, since the keychain can keep it waiting for up to 30 seconds.
     if (noted === null) {
@@ -86,11 +99,13 @@ export async function newChat(service: Notifier, token: string, chat: string, up
     saveChat(id, { name: noted.name ?? space.name, space: space.folder, session: null, account });
     const pid = await startFor(id, update);
     says(`Started a chat in thread ${thread} for the space ${inOneLine(path.basename(space.folder))}, as process ${pid}.`);
+    return true;
   } catch (error) {
     // Any error, as one of a file that can't be written: the notifier goes on with the next update.
     const why = saidBy(error);
     says(`Started no chat: ${why.split("\n")[0]}`);
     await tellPaired(service, token, chat, thread, `${thread === null ? "No chat was started." : "Claude couldn't be started:"} ${why}`, says);
+    return false;
   }
 }
 
@@ -276,16 +291,18 @@ function saveNew(noted: New): void {
   save(notifierFile("new"), `${JSON.stringify(noted)}\n`);
 }
 
-/** The space, the message and the account of the chat that `asked` in `chat` is to start. Throws a HiveError that says why when none can. */
-function whatIs(service: Notifier, chat: string, asked: string): { space: SpaceListing; message: string; account: string | null } {
+/** The space, the message and the account of the chat that `asked` in `chat` is to start, in the space `picked` when there is that, or the names of the spaces when the human has to pick one first. Throws a HiveError that says why when none can start. */
+function whatIs(service: Notifier, chat: string, asked: string, picked?: string): { space: SpaceListing; message: string; account: string | null } | string[] {
   if (service.openThread === undefined) throw new HiveError(`${service.name} has no threads.`);
   if (!/^\d+$/.test(chat)) throw new HiveError("/new works only in your private chat with the bot, and a group is paired. To pair that chat instead, run hive notifier unpair and then hive notifier pair on the computer.");
   const spaces = orUnread(listSpaces);
   const [first] = spaces;
+  const there = spaces.find(({ name }) => name === picked);
+  if (picked !== undefined && there === undefined) throw new HiveError(`The space ${inOneLine(picked)} is no longer there.`);
   if (first === undefined) throw new HiveError("There is no space on this computer. Make one with hive space new.");
-  const { space, message } = spaces.length === 1 ? { space: first, message: asked } : spaceIn(asked, spaces);
-  if (space === undefined) throw new HiveError(`Say which space it is for after /new, as in /new ${first.name} <message>. The spaces are:\n${spaces.map(({ name }) => name).join("\n")}`);
-  if (message === "") throw new HiveError(`Say what to ask after ${spaces.length === 1 ? "/new, as in /new" : `the space's name, as in /new ${space.name}`} What does this repo do?`);
+  const { space, message } = there !== undefined ? { space: there, message: asked } : spaces.length === 1 ? { space: first, message: asked } : spaceIn(asked, spaces);
+  if (message === "") throw new HiveError(`Say what to ask after ${space === undefined || spaces.length === 1 ? "/new, as in /new" : `the space's name, as in /new ${space.name}`} What does this repo do?`);
+  if (space === undefined) return spaces.map(({ name }) => name);
   reposIn(space.folder);
   return { space, message, account: chatFolder() };
 }
