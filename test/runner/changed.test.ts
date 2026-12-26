@@ -236,7 +236,7 @@ for (const [file, areas] of HIVES_OWN) {
   });
 }
 
-test("a change to hive's own CLAUDE.md picks docs and the tests that name it, and no area whose tests don't", () => {
+test("a change to hive's own CLAUDE.md picks docs and card/step-told, which names it, but neither cli nor watch/watch-main, which don't", () => {
   const { areas: picked, says } = pickedFor(HIVE, [{ file: "CLAUDE.md", deleted: false }], hivesList());
   const lines = says.split("\n");
   assert.ok(lines.includes("  card/step-told, for test/card/step-told.test.ts, which names CLAUDE.md"), says);
