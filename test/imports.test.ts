@@ -29,7 +29,7 @@ test("no import cycle is left between the files of src/", () => {
   assert.deepEqual(cycles, [], `Each file of src/ imports only what doesn't import it back, directly or through other files, but:\n${cycles.join("\n")}`);
 });
 
-test("only the hook of the chats imports the agents' guard, and nothing of hive imports that hook, since Claude Code starts both by their paths", () => {
+test("only the hook of the chats and chat-looks.ts, which only that hook imports, import the agents' guard, and nothing of hive imports that hook, since Claude Code starts both hooks by their paths", () => {
   const { importers } = importersIn(path.join(import.meta.dirname, ".."));
   const by = (file: string) => [...(importers.get(file) ?? [])].filter((importer) => !importer.startsWith("test/")).sort();
   assert.deepEqual(by("src/agent/guard.ts"), ["src/agent/chat-guard.ts", "src/agent/chat-looks.ts"]);
