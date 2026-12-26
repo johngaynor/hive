@@ -99,7 +99,8 @@ for (const [what, sets, holds] of IN_TURN) {
 }
 
 const NOW = 1_000 * MINUTE;
-const run = (more: Partial<RunFact> = {}): RunFact => ({ of: "a", isTaken: false, isWanted: true, hasFree: false, hasBusy: false, isRuledOut: () => false, ...more });
+/** A run that waits, which counts as one by itself unless `more` says otherwise. */
+const run = (more: Partial<RunFact> = {}): RunFact => ({ of: "a", countsAs: more.of ?? "a", isTaken: false, isWanted: true, hasFree: false, hasBusy: false, isRuledOut: () => false, ...more });
 /** That the run may not go to rent-1. */
 const NOT_THERE = { isRuledOut: (name: string) => name === "ubuntu@rent-1" };
 const worker = (stands: WorkerFact["stands"], minutes: number): WorkerFact => ({ name: "ubuntu@rent-1", stands, since: NOW - minutes * MINUTE });
@@ -190,7 +191,10 @@ for (const [what, level, idle, used, isGivenBack, set] of IDLES) {
 /** That a busy machine could take the run. */
 const BUSY = { hasBusy: true };
 
-/** Each row is the runs that wait, for how many seconds each has, how the worker of the one machine that is rented stands, or null when none is, the level, and how many machines are rented. None is given back. The row ends with for how many minutes a run waits at the level, when that is set. */
+/** So many shards of one run, which was handed in that many seconds ago. */
+const shards = (count: number, seconds: number, more: Partial<RunFact> = {}) => Array.from({ length: count }, (_, i) => run({ of: `shard ${i + 1}`, countsAs: "split", handedIn: NOW - seconds * 1000, ...more }));
+
+/** Each row is the runs that wait, for how many seconds each has, which doesn't count for a shard, how the worker of the one machine that is rented stands, or null when none is, the level, and how many machines are rented. None is given back. The row ends with for how many minutes a run waits at the level, when that is set. */
 const WAITS: [what: string, runs: RunFact[], seconds: number, worker: WorkerFact | null, level: "low" | "moderate" | "aggressive", rent: number, set?: number][] = [
   ["rents none for a run that has waited 9 minutes 59 seconds and that a busy machine could take", [run(BUSY)], 599, null, "low", 0],
   ["rents for a run that has waited 10 minutes and that a busy machine could take", [run(BUSY)], 600, null, "low", 1],
@@ -200,11 +204,13 @@ const WAITS: [what: string, runs: RunFact[], seconds: number, worker: WorkerFact
   ["rents none for a run that has waited 4 minutes 59 seconds and that a busy machine could take", [run(BUSY)], 299, null, "moderate", 0],
   ["rents for a run that has waited 5 minutes and that a busy machine could take", [run(BUSY)], 300, null, "moderate", 1],
   ["rents at once for 5 runs that a busy machine could take", ["a", "b", "c", "d", "e"].map((of) => run({ of, ...BUSY })), 0, null, "moderate", 5],
-  ["rents none for 4 runs, one of them in 2 shards, that have just begun to wait and that a busy machine could take", ["a", "a", "b", "c", "d"].map((of) => run({ of, ...BUSY })), 0, null, "moderate", 0],
+  ["rents none for 8 shards of a run that was handed in 4 minutes 59 seconds ago and that a busy machine could take", shards(8, 299, BUSY), 0, null, "moderate", 0],
+  ["rents for each of 8 shards of a run that was handed in 5 minutes ago and that a busy machine could take", shards(8, 300, BUSY), 0, null, "moderate", 8],
+  ["rents at once for 5 runs, one of them in 2 shards, that a busy machine could take", [...shards(2, 0, BUSY), ...["a", "b", "c", "d"].map((of) => run({ of, ...BUSY }))], 0, null, "moderate", 6],
   ["rents at once for the other 4 of 5 runs that a busy machine could take, beside a free one", ["a", "b", "c", "d", "e"].map((of) => run({ of, ...BUSY })), 0, worker("free", 0.5), "moderate", 4],
   ["rents at once for a run while no machine is connected", [run()], 0, null, "moderate", 1],
   ["rents at once for a run that may not go to the busy machine", [run(NOT_THERE)], 0, worker("busy", 1), "moderate", 1],
-  ["rents none for a run in 2 shards that has just begun to wait while a busy machine could take one of them", [run(BUSY), run()], 0, null, "low", 0],
+  ["rents at once for the one of a run's 2 shards that no busy machine could take, and not for the other", [...shards(1, 0, BUSY), ...shards(1, 0, { of: "shard 2" })], 0, null, "low", 1],
   ["keeps a machine that is free for a minute, and rents no other, for a run that has just begun to wait and that it could take", [run(BUSY)], 0, worker("free", 1), "low", 0],
   ["rents at once for a run that a busy machine could take, beside a free one that is the spare", [run({ ...NOT_THERE, ...BUSY })], 0, worker("free", 1), "aggressive", 1],
   ...(["low", "moderate"] as const).flatMap((level): typeof WAITS => [

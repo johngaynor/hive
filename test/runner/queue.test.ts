@@ -87,15 +87,18 @@ test("a table from before a run outlasted its dispatcher can be opened, and then
   older.close();
   const queue = openQueue(file);
   t.after(queue.close);
+  t.mock.timers.enable({ apis: ["Date"], now: 5000 });
   const added = queue.add("B", "/b", ["tests", "step"], "", true);
   assert.deepEqual(queue.order(), [added, 2], "the run that waited is not first");
+  t.mock.timers.setTime(6000);
   assert.equal(queue.next("mini", [], "a process", "a take"), added);
+  t.mock.timers.setTime(7000);
   const shard = queue.add("C", "/c", [], "2/4", false, "", ["herdr/mod-check", "watch"]);
   assert.deepEqual(queue.left(), [
-    { id: 1, agent: "A", checkout: null, areas: [], shard: "", without: [], pinned: "", backFrom: null, by: { worker: "this Mac", process: "", take: "", tools: "" } },
-    { id: 2, agent: "D", checkout: null, areas: [], shard: "", without: [], pinned: "", backFrom: null, by: null },
-    { id: added, agent: "B", checkout: "/b", areas: ["tests", "step"], shard: "", without: [], pinned: "", backFrom: null, by: { worker: "mini", process: "a process", take: "a take", tools: "" } },
-    { id: shard, agent: "C", checkout: "/c", areas: [], shard: "2/4", without: ["herdr/mod-check", "watch"], pinned: "", backFrom: null, by: null },
+    { id: 1, agent: "A", checkout: null, areas: [], shard: "", without: [], pinned: "", handedIn: 1, backFrom: null, by: { worker: "this Mac", process: "", take: "", tools: "" } },
+    { id: 2, agent: "D", checkout: null, areas: [], shard: "", without: [], pinned: "", handedIn: 1, backFrom: null, by: null },
+    { id: added, agent: "B", checkout: "/b", areas: ["tests", "step"], shard: "", without: [], pinned: "", handedIn: 5000, backFrom: null, by: { worker: "mini", process: "a process", take: "a take", tools: "" } },
+    { id: shard, agent: "C", checkout: "/c", areas: [], shard: "2/4", without: ["herdr/mod-check", "watch"], pinned: "", handedIn: 7000, backFrom: null, by: null },
   ]);
   assert.equal(queue.next("mini"), 2, "it goes out before C, whose queue came later");
 });

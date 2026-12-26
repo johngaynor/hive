@@ -1,17 +1,17 @@
 // Rents machines at AWS while runs wait, for each run once it has waited as long as
 // the level says, by hive's own figures or those that the user set, or at once when
-// no busy machine could take it or when as many wait as the level says. A run in
-// shards is one run, unless hive rent shards split it: then it rents for each of its
-// shards, at once. It gives
-// each machine back once it is idle, but none while a run waits that it could take.
-// At max, it rents them whether runs wait or not, and gives none back for being
-// idle. For a spike that the user asked for, it rents once, up to the most of max.
-// It rents nothing until it could read the figures. The dispatcher has it look every
-// second, and says which runs wait and how the workers stand. It goes by the
-// machines that AWS lists, so that a dispatcher that starts again knows those of the
-// one before. It tells the dispatcher which those are, which then lists the others
-// no more. What hive keeps for the name of a machine that has gone, such as its
-// price, goes too.
+// no busy machine could take it or when as many wait as the level says. Each shard
+// is a run here, but the shards of one run are one towards that number, and wait
+// from when they were handed in. Those of hive rent shards count one by one and
+// have a machine at once. It gives each machine back once it is idle, but none
+// while a run waits that it could take. At max, it rents them whether runs wait or
+// not, and gives none back for being idle. For a spike that the user asked for, it
+// rents once, up to the most of max. It rents nothing until it could read the
+// figures. The dispatcher has it look every second, and says which runs wait and how
+// the workers stand. It goes by the machines that AWS lists, so that a dispatcher
+// that starts again knows those of the one before. It tells the dispatcher which
+// those are, which then lists the others no more. What hive keeps for the name of a
+// machine that has gone, such as its price, goes too.
 //
 // Nothing here holds up the dispatcher or ends it: what fails is said once, and
 // tried again later. Neither is so for a launch at max that fails once the level
@@ -49,9 +49,13 @@ export const ASKS = 60_000;
 
 /** A run that the dispatcher has and that hasn't ended. */
 export interface RunFact {
-  /** What the shards of one run have in common, and no other run has. A shard that came of hive rent shards has one of its own, so that it counts as a run by itself. */
+  /** What tells it from every other run. Each shard is a run of its own. */
   of: string;
-  /** Whether a machine is rented for it however short it has waited, as for such a shard. It is left out for any other run. */
+  /** What it counts as towards the level's `burst`, where all that have the same are one. The shards of one run have it in common, and no other run has it. A shard that came of hive rent shards has one of its own, as a run that is no shard has. */
+  countsAs: string;
+  /** When it was handed in, in milliseconds since 1970, for a shard. The time that it waits counts from then, also once it has gone back in the queue. It is left out for a run that is no shard, whose time counts from when it last began to wait. */
+  handedIn?: number;
+  /** Whether a machine is rented for it however short it has waited, as for a shard that came of hive rent shards. It is left out for any other run. */
   skipsWait?: true;
   /** Whether a machine has it. */
   isTaken: boolean;
@@ -99,27 +103,22 @@ export interface Decision {
   silent: string[];
 }
 
-/** The runs that wait for a machine, each as its shards that do, or as itself alone. One in shards waits only while no machine has any of them, but each shard that came of hive rent shards is a run by itself here. */
-function waitingIn(runs: RunFact[]): RunFact[][] {
-  const taken = new Set(runs.filter(({ isTaken }) => isTaken).map((run) => run.of));
-  return [...Map.groupBy(runs.filter((run) => run.isWanted && !run.hasFree && !taken.has(run.of)), (run) => run.of).values()];
-}
-
-const mayGoTo = (shards: RunFact[], worker: string) => shards.some((run) => !run.isRuledOut(worker));
+/** The runs that wait for a machine. Each shard is one, also while a machine has another shard of its run. */
+const waitingIn = (runs: RunFact[]) => runs.filter((run) => run.isWanted && !run.hasFree && !run.isTaken);
 
 /** The workers that could take one of the runs that wait: those that ask for a run or are still to ask, and may get that one. */
 function awaited({ runs, workers }: Facts): WorkerFact[] {
   const waiting = waitingIn(runs);
-  return workers.filter(({ name, stands }) => (stands === "free" || stands === "starting") && waiting.some((run) => mayGoTo(run, name)));
+  return workers.filter(({ name, stands }) => (stands === "free" || stands === "starting") && waiting.some((run) => !run.isRuledOut(name)));
 }
 
 /** How many of the runs are left once each worker has one that may go to it, for as many of them as can. */
-function leftOver(waiting: RunFact[][], workers: string[]): number {
-  const has = new Map<number, RunFact[]>();
+function leftOver(waiting: RunFact[], workers: string[]): number {
+  const has = new Map<number, RunFact>();
   /** Finds a worker for the run, where one that has another run counts too when that finds a worker beside those that were `tried`. */
-  const finds = (run: RunFact[], tried: Set<number>): boolean =>
+  const finds = (run: RunFact, tried: Set<number>): boolean =>
     workers.some((worker, i) => {
-      if (tried.has(i) || !mayGoTo(run, worker)) return false;
+      if (tried.has(i) || run.isRuledOut(worker)) return false;
       tried.add(i);
       const other = has.get(i);
       if (other !== undefined && !finds(other, tried)) return false;
@@ -150,14 +149,15 @@ function sparesOf({ spares }: Figures, workers: WorkerFact[], names: string[]): 
     .map(({ name }) => name);
 }
 
-/** What to do at `now` by the level, where `used` is when the rented machines were last in use before that, as isInUse says. The idle time of a spare counts from then. `awaitedAt` has when a run last waited that a worker on each machine could take, by the machine's name as bare() has it. No machine is given back while one does, and its idle time counts anew from then. `waitsSince` has since when each run waits, by its `of`. One that isn't there has just begun to. `all` has the figures of every level. */
+/** What to do at `now` by the level, where `used` is when the rented machines were last in use before that, as isInUse says. The idle time of a spare counts from then. `awaitedAt` has when a run last waited that a worker on each machine could take, by the machine's name as bare() has it. No machine is given back while one does, and its idle time counts anew from then. `waitsSince` has since when each run waits, by its `of`. One that isn't there has just begun to. A shard goes by when it was handed in instead. `all` has the figures of every level. */
 export function decide(level: Level, facts: Facts, machines: Machine[], now: number, used = 0, awaitedAt: ReadonlyMap<string, number> = new Map(), waitsSince: ReadonlyMap<string, number> = new Map(), all = LEVELS): Decision {
   const { runs, workers, getsNone } = facts;
   const figures = all[level];
   const { most, spares, idle, wait, burst, holds } = figures;
   const waiting = waitingIn(runs);
-  /** The runs that a machine may be rented for: those that have waited for the level's time, those that have to wait for none, and those that no busy machine could take, since they gain nothing by it. Once as many wait as the level's `burst`, it is all of them. Those that a rented machine is there for count towards that too, or renting would stop short once some are launched. */
-  const counting = waiting.filter((shards) => waiting.length >= burst || shards.some(({ skipsWait }) => skipsWait) || now - (waitsSince.get(shards[0]!.of) ?? now) >= wait || !shards.some(({ hasBusy }) => hasBusy));
+  /** The runs that a machine may be rented for: those that have waited for the level's time, those that have to wait for none, and those that no busy machine could take, since they gain nothing by it. Once as many wait as the level's `burst`, where the shards of one run are one as `countsAs` says, it is all of them, each shard too. Those that a rented machine is there for count towards that too, or renting would stop short once some are launched. */
+  const isBurst = new Set(waiting.map(({ countsAs }) => countsAs)).size >= burst;
+  const counting = waiting.filter(({ of, handedIn, skipsWait, hasBusy }) => isBurst || skipsWait || now - (handedIn ?? waitsSince.get(of) ?? now) >= wait || !hasBusy);
   const wanted = awaited(facts);
   const isKept = (name: string) => wanted.some((one) => isOf(one.name, name)) || now - (awaitedAt.get(bare(name)) ?? 0) < idle;
   const inUse = isInUse(facts, machines.map(({ name }) => name));
@@ -417,7 +417,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     for (const { name } of awaited(now)) awaitedAt.set(bare(name), Date.now());
   };
   const noteWaits = ({ runs }: Facts) => {
-    const waiting = new Set(waitingIn(runs).map((shards) => shards[0]!.of));
+    const waiting = new Set(waitingIn(runs).map(({ of }) => of));
     for (const of of [...waitsSince.keys()]) if (!waiting.has(of)) waitsSince.delete(of); // One that waits again begins anew.
     for (const of of waiting) if (!waitsSince.has(of)) waitsSince.set(of, Date.now());
   };

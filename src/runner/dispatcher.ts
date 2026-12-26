@@ -150,8 +150,10 @@ interface Run {
   without: string[];
   /** The only machine that it is to go to, as the repo's hive.yaml names it, or "" when it may go to any. */
   pinned: string;
-  /** Whether it is a shard that came of hive rent shards, and that a machine is rented for by itself. */
+  /** Whether it is a shard that came of hive rent shards, for which a machine is rented however short it has waited. */
   rents: boolean;
+  /** When it was handed in, in milliseconds since 1970, also once it has gone back in the queue. */
+  handedIn: number;
   /** The id that the shards of its hive test share, by which they are summed up. Any other run has none, and neither has one that an earlier dispatcher left. */
   split?: string;
   kept: Kept;
@@ -638,7 +640,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     noteShown(shown, worker, workers.get(worker)!.tools, says);
   };
 
-  const newRun = (agent: string, checkout: string, areas: string[], shard: string, without: string[], pinned: string, rents: boolean, kept: Kept, backFrom: string | null = null): Run => ({ agent, checkout, areas, shard, without, pinned, rents, kept, to: null, sent: 0, alone: Date.now(), news: new EventEmitter(), notBy: new Map(), backFrom, place: null });
+  const newRun = (agent: string, checkout: string, areas: string[], shard: string, without: string[], pinned: string, rents: boolean, handedIn: number, kept: Kept, backFrom: string | null = null): Run => ({ agent, checkout, areas, shard, without, pinned, rents, handedIn, kept, to: null, sent: 0, alone: Date.now(), news: new EventEmitter(), notBy: new Map(), backFrom, place: null });
 
   /** Notes how the shards of the run's hive test went, once this one is the last of them to end. `took` is as in Shards. */
   const sumUp = (run: Run, how: End, took: number | null) => {
@@ -979,14 +981,14 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
 
   // What an earlier dispatcher left.
   const isOther = queue.protocol() !== PROTOCOL;
-  for (const { id, agent, checkout, areas, shard, without, pinned, rents = false, backFrom, by } of queue.left()) {
+  for (const { id, agent, checkout, areas, shard, without, pinned, rents = false, handedIn, backFrom, by } of queue.left()) {
     const { kept, why = howEnded("cancelled") } = keptOrDropped(id, checkout);
     if (kept === null || checkout === null) {
       queue.end(id, "cancelled");
       if (checkout !== null) record(nameOf(checkout), why, true);
       continue;
     }
-    const run = newRun(agent, checkout, areas, shard, without, pinned, rents, kept, backFrom);
+    const run = newRun(agent, checkout, areas, shard, without, pinned, rents, handedIn, kept, backFrom);
     runs.set(id, run);
     const last = kept.ended();
     if (last !== null) { // It was killed before it could note that in the queue.
@@ -1014,7 +1016,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     if (runs.has(id) || over.has(id)) continue;
     const { kept } = keptOrDropped(id, null);
     if (kept === null || kept.ended() === null) forget(id);
-    else over.set(id, newRun("", "", [], "", [], "", false, kept));
+    else over.set(id, newRun("", "", [], "", [], "", false, 0, kept)); // It has ended, so nothing goes by when it was handed in.
   }
   /** Until then, a worker that could do the runs may only not be back. */
   const patientUntil = runs.size > 0 ? Date.now() + lease : 0;
@@ -1081,8 +1083,10 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     };
     return {
       runs: [...runs].filter(([id, run]) => run.pinned === "" || taken.has(id)).map(([id, run]) => ({ // One that waits for the machine that it is pinned to could go to no other that is rented.
-        of: run.rents ? String(id) : wholeOf(id, run), // By which the scaler rents for each of those shards, also while a machine has another one.
+        of: String(id),
+        countsAs: run.rents ? String(id) : wholeOf(id, run),
         ...(run.rents ? { skipsWait: true as const } : {}),
+        ...(run.shard === "" ? {} : { handedIn: run.handedIn }),
         isTaken: taken.has(id),
         isWanted: run.to !== null,
         hasFree: own.some((worker) => !isRuledOut(run, worker)),
@@ -1171,7 +1175,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
         record(nameOf(checkout), howEnded("failed", undefined, { failed }), true);
         return refuse(to, 507, failed);
       }
-      const run = newRun(agent, checkout, areas, shard, without, pinned, rents, kept);
+      const run = newRun(agent, checkout, areas, shard, without, pinned, rents, Date.now(), kept);
       if (split !== null && pinned === "" && shard !== "") run.split = split;
       runs.set(id, run);
       to.writeHead(200, { "x-run": id, [AREAS]: "yes", [SHARDS]: "yes", [PINNED]: "yes", [WITHOUT]: "yes" });

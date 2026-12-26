@@ -56,6 +56,8 @@ interface Connected {
 export interface HandedIn {
   /** Whether the dispatcher has said that it ended. */
   hasEnded: () => boolean;
+  /** Has its hive test come back for it, as it does once the dispatcher has started again. Until then, no machine is rented while a run waits whose hive test may still come, and the dispatcher cancels a run that none came for within 30 seconds. */
+  goesOn: () => Promise<void>;
 }
 
 /** The dispatcher with an AWS and a clock. */
@@ -155,7 +157,14 @@ export async function sceneOf(t: TestContext, level: string | null, just = "exit
     const answer = await answered("POST", "own-token", "/runs", { queue: name, checkout: `/${name}`, ...(shard === undefined ? {} : { shard }), ...(pinned === undefined ? {} : { pinned }), ...told });
     let hasEnded = false;
     answer.resume().on("end", () => (hasEnded = true));
-    return { hasEnded: () => hasEnded };
+    return {
+      hasEnded: () => hasEnded,
+      goesOn: async () => {
+        const again = await answered("GET", "own-token", `/runs/${answer.headers["x-run"] as string}`, { from: "0" });
+        assert.equal(again.statusCode, 200);
+        again.resume();
+      },
+    };
   };
   return {
     cloud,

@@ -20,6 +20,9 @@ import type { HandedIn, Scene, Working } from "./rent-level-shared.ts";
 /** What the tests of a run do in a scene that keeps the dispatcher's own worker busy: they say in the home folder that they began, and go on until a file there lets them end. */
 const HOLDS = 'touch "$HOME/began"; until [ -e "$HOME/go" ]; do sleep 0.05; done';
 
+/** The shards of a run that goes as so many, such as 1/2 and 2/2. */
+const shardsOf = (count: number) => Array.from({ length: count }, (_, i) => `${i + 1}/${count}`);
+
 /** Each row is how things stand, the level, or null when none was set, what happens then, and what the tests of a run do on the dispatcher's own worker, if a scene uses it. */
 const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestContext) => Promise<void>, just?: string][] = [
   [
@@ -72,20 +75,77 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     },
   ],
   [
-    "one machine is rented for a run in 3 shards, and none once a machine has one of them",
+    "a machine is rented for each shard of a run that has waited 10 minutes while a machine has another one, up to the 5 of low, and none more while each of those has a shard and 2 wait",
+    "low",
+    async ({ cloud, look, works, handsIn }) => {
+      const mini = await works("mini");
+      for (const shard of shardsOf(8)) await handsIn("split", shard);
+      await until("mini has a shard", () => mini.has() === "/split");
+      await look(10 * MINUTE - LOOK);
+      assert.deepEqual(cloud.launched(), []);
+      await look();
+      assert.deepEqual(cloud.launched(), drawn(5));
+      const rented: Working[] = [];
+      for (const name of drawn(5)) rented.push(await works(`ubuntu@${name}`));
+      await until("each has a shard", () => rented.every(({ has }) => has() === "/split"));
+      assert.equal((await standsHere())!.waiting, 2);
+      for (const ms of [LOOK, 10 * MINUTE]) await look(ms);
+      assert.deepEqual(cloud.launched(), drawn(5));
+    },
+  ],
+  ...([
+    ["a machine had one of them for 6 minutes and it went back", async (scene) => {
+      await busyMini(scene);
+      const studio = await scene.works("studio");
+      for (const shard of shardsOf(2)) await scene.handsIn("split", shard);
+      await until("studio has a shard", () => studio.has() === "/split");
+      await scene.look(6 * MINUTE);
+      await studio.leave();
+    }],
+    ["the dispatcher started again after 6 minutes", async (scene) => {
+      const mini = await scene.works("mini");
+      const runs = [await scene.handsIn("first")];
+      await until("mini has a run", () => mini.has() === "/first");
+      for (const shard of shardsOf(2)) runs.push(await scene.handsIn("split", shard));
+      await scene.look(6 * MINUTE);
+      await scene.again();
+      for (const { goesOn } of runs) await goesOn();
+    }],
+  ] as [string, (scene: Scene) => Promise<void>][]).map(([what, happens]): (typeof SCENES)[number] => [
+    `a machine is rented for each of 2 shards 10 minutes after they were handed in, also when ${what}`,
     "low",
     async (scene) => {
-      const { cloud, look, works, handsIn } = scene;
+      await happens(scene);
+      await scene.look(4 * MINUTE - LOOK);
+      assert.deepEqual(scene.cloud.launched(), []);
+      await scene.look();
+      assert.deepEqual(scene.cloud.launched(), drawn(2));
+    },
+  ]),
+  [
+    "8 shards of one run count as one towards the 5 runs from which on none has to wait, and once 4 other runs wait too, as many machines are rented as moderate does at most",
+    "moderate",
+    async (scene) => {
+      const { cloud, look, handsIn } = scene;
       await busyMini(scene);
-      for (const shard of ["1/3", "2/3", "3/3"]) await handsIn("split", shard);
-      await look(10 * MINUTE);
-      assert.deepEqual(cloud.launched(), ["rent-10001"]);
-      const rented = await works("ubuntu@rent-10001");
-      await until("it has a shard", () => rented.has() !== null);
+      for (const shard of shardsOf(8)) await handsIn("split", shard);
       await look();
+      assert.deepEqual(cloud.launched(), []);
+      for (const name of ["a", "b", "c", "d"]) await handsIn(name);
       await look();
-      await look(10 * MINUTE);
-      assert.deepEqual(cloud.launched(), ["rent-10001"]);
+      assert.deepEqual(cloud.launched(), drawn(8));
+    },
+  ],
+  [
+    "4 shards of hive rent shards count as 4 towards the 5 runs from which on none has to wait, so a run beside them has a machine at once too",
+    "moderate",
+    async (scene) => {
+      const { cloud, look, handsIn } = scene;
+      await busyMini(scene);
+      for (const shard of shardsOf(4)) await handsIn("split", shard, undefined, { rents: "yes" });
+      await handsIn("a");
+      await look();
+      assert.deepEqual(cloud.launched(), drawn(5));
     },
   ],
   [
