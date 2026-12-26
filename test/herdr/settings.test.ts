@@ -73,7 +73,7 @@ const LEVEL_DEFAULTS = {
 };
 /** Figures that were set, by level and figure. */
 type SetFigures = Record<string, Record<string, string>>;
-/** What rent-figures.ts answers when those figures were set, and the others are hive's defaults, with why the one that it was given wasn't saved, if it wasn't. */
+/** What rent-figures.ts answers when those figures were set, and the others are hive's defaults, with why the one that it was given wasn't saved or put back, if it wasn't. */
 const LEVELS_AT = (set: SetFigures = {}, problem: string | null = null) => ({
   code: 0,
   stdout: `${JSON.stringify({
@@ -932,11 +932,14 @@ for (const [what, first, red, click, given, answer, lit, after] of SWITCHES) {
   });
 }
 
-/** A figure of the table of the levels' figures, from its cell: its id without what all of them start with, its text, the colour of that, its tooltip, and the box that it is typed in, as it is drawn and with the InputState that has its text, or null for one that is plain text. */
+/** A figure of the table of the levels' figures, from its cell: its id without what all of them start with, its text, the colour of that, its tooltip, the box that it is typed in, as it is drawn and with the InputState that has its text, or null for one that is plain text, and the Reset beside it, or null for none. */
 function figureOf(cell: any) {
-  const [kid] = cell.kids;
+  const [kid, reset = null, ...more] = cell.kids;
   const input = typeof kid === "string" ? null : kid.kids[0];
+  assert.deepEqual(more, [], "nothing else is in the cell");
+  if (reset !== null) assert.deepEqual([reset.elementId, read(reset).texts], [`${cell.elementId}-reset`, [{ text: "Reset", color: "muted" }]]);
   return {
+    reset,
     id: cell.elementId.replace("settings-rent-", ""),
     text: (input === null ? kid : input.box.value()) as string,
     color: input === null ? cell.color : input.color,
@@ -946,7 +949,7 @@ function figureOf(cell: any) {
   };
 }
 
-/** All that is under the title of the Rented machines section: the rows of the table of the levels' figures, with its heads first, the colour of each head, the figures that are plain text and in no box, those that aren't just in the usual colour, each with its colour and its tooltip, whether each box is dimmed, and what is said under the table, with its colour. With no table, `rows` is null, and `said` has what is there in its place. */
+/** All that is under the title of the Rented machines section: the rows of the table of the levels' figures, with its heads first, the colour of each head, the figures that are plain text and in no box, those that aren't just in the usual colour, each with its colour and its tooltip, whether each box is dimmed, those that have a Reset, each with whether that is dimmed, and what is said under the table, with its colour. With no table, `rows` is null, and `said` has what is there in its place. */
 function levelTable(settings: any) {
   const { ids } = tile(settings, "rented");
   const [title, ...bodies] = ids.get("settings-rented-tile").kids;
@@ -965,6 +968,7 @@ function levelTable(settings: any) {
     plain: figures.filter(({ box }) => box === null).map(({ id }) => id).sort(),
     marked: Object.fromEntries(figures.filter(({ color, tip }) => color !== "foreground" || tip !== null).map(({ id, color, tip }) => [id, [color, tip]])),
     dimmed: figures.flatMap(({ drawn }) => (drawn === null ? [] : [drawn.alpha === 0.5])),
+    resets: Object.fromEntries(figures.flatMap(({ id, reset }) => (reset === null ? [] : [[id, reset.alpha === 0.5]]))),
     said: under.flatMap((line: any) => read(line).texts.map(({ text, color }) => [text, color])),
   };
 }
@@ -988,11 +992,18 @@ function enterIn(settings: any, id: string) {
   cx.open = false; // The call has returned, as it does before the script answers.
   return cx;
 }
+/** Clicks the Reset beside that figure. */
+function clickReset(settings: any, id: string) {
+  const cx = context();
+  levelTable(settings).figures.find((figure) => figure.id === id)!.reset.click({}, cx);
+  cx.open = false; // As above.
+  return cx;
+}
 
 const HEADS = ["Level", "Most machines", "Idle for (min)", "Wait (min)", "Rent at once from (runs)", "Spares"];
 /** Figures that are set at every level, in the form of rent-figures.ts. That of aggressive's wait is its default. */
 const SOME_SET: SetFigures = { low: { wait: "3", idle: "5", burst: "4" }, moderate: { most: "10", burst: "never" }, aggressive: { wait: "0", spares: "2" }, max: { most: "20" } };
-/** Each row is the figures that are set, the rows of the table under its heads, and the cells in the accent colour, each with its tooltip. */
+/** Each row is the figures that are set, the rows of the table under its heads, and the cells in the accent colour, each with its tooltip, which are also those with a Reset. */
 const TABLES: [what: string, set: SetFigures, rows: string[][], marked: Record<string, string>][] = [
   ["no figure is set", {}, [
     ["Low", "5", "1", "10", "never", "0"],
@@ -1015,7 +1026,7 @@ const TABLES: [what: string, set: SetFigures, rows: string[][], marked: Record<s
 /** The figures that can't be set, which are plain text. */
 const PLAIN = ["max-burst", "max-idle", "max-spares", "max-wait"];
 for (const [what, set, rows, marked] of TABLES) {
-  test(`when ${what}, the section Rented machines has only the table of every figure of each level, each that can be set in a box, with those that are set, and no others, in the accent colour with hive's default in a tooltip`, async () => {
+  test(`when ${what}, the section Rented machines has only the table of every figure of each level, each that can be set in a box, with those that are set, and no others, in the accent colour with hive's default in a tooltip and a Reset beside them`, async () => {
     const { settings } = await open({}, KEYS(), ON(null), PAYS("default"), SWITCHED(DEFAULT_ON), LEVELS_AT(set));
     await setImmediate();
     const { figures, ...table } = levelTable(settings);
@@ -1025,6 +1036,7 @@ for (const [what, set, rows, marked] of TABLES) {
       plain: PLAIN,
       marked: Object.fromEntries(Object.entries(marked).map(([cell, tip]) => [cell, ["accent", tip]])),
       dimmed: Array(16).fill(false),
+      resets: Object.fromEntries(Object.keys(marked).map((cell) => [cell, false])),
       said: [],
     });
   });
@@ -1210,6 +1222,104 @@ test("when a figure is saved but the older rent-idle can't be removed, that is s
   assert.equal(boxOf(settings, "low-idle").value(), "5m", "the box still has the text that it is said of");
 });
 
+/** The figures that are set as a Reset is clicked. That of aggressive's wait is its default. */
+const CHANGED: SetFigures = { low: { wait: "3", idle: "5" }, aggressive: { wait: "0", spares: "2" } };
+/** Each row is the figure whose Reset is clicked, what rent-figures.ts answers, and the figures that are then set, with what the box has, when that isn't the figure that holds, and what is said in red under the table, or what is said in place of the table. By the time of each answer, 9 is set in a terminal as moderate's most too. `typed` is typed in the box before the click, and `meanwhile` while the script runs. */
+const RESETS: [what: string, id: string, answer: object, then: { set: SetFigures; text?: string; why?: string } | { said: string[][] }, typing?: { typed?: string; meanwhile?: string }][] = (() => {
+  const others = { moderate: { most: "9" } };
+  const noWait = { ...CHANGED, low: { idle: "5" }, ...others };
+  const noDefault = { ...CHANGED, aggressive: { spares: "2" }, ...others };
+  const oldIdle = { low: { wait: "3", idle: "7" }, moderate: { most: "9", idle: "7" }, aggressive: { wait: "0", spares: "2", idle: "7" } };
+  return [
+    ["low's wait", "low-wait", LEVELS_AT(noWait), { set: noWait }],
+    ["low's wait, with 7 typed over it", "low-wait", LEVELS_AT(noWait), { set: noWait }, { typed: "7" }],
+    ["aggressive's wait, which is set to its default", "aggressive-wait", LEVELS_AT(noDefault), { set: noDefault }],
+    ["low's wait, and 8 is typed there while that runs", "low-wait", LEVELS_AT(noWait), { set: noWait, text: "8" }, { meanwhile: "8" }],
+    ["low's wait, and the older rent-idle can't be removed", "low-wait", LEVELS_AT(noWait, IDLE_STAYS), { set: noWait, why: IDLE_STAYS }, { typed: "7" }],
+    ["low's idle, and the older rent-idle can't be removed, whose time then holds there", "low-idle", LEVELS_AT(oldIdle, IDLE_STAYS), { set: oldIdle, why: IDLE_STAYS }],
+    ["low's wait, and the figures can't be read by then", "low-wait", FAILED(FIGURES_UNREAD), { said: RED as string[][] }],
+  ];
+})();
+for (const [what, id, answer, then, { typed, meanwhile } = {}] of RESETS) {
+  test(`a click on the Reset beside ${what} has rent-figures.ts put that figure back alone, with nothing else saved meanwhile, and the section shows what that answers, but for what is typed in another box`, async () => {
+    const settings = await withFigures(CHANGED);
+    typeIn(settings, "aggressive-idle", "6");
+    if (typed !== undefined) typeIn(settings, id, typed);
+    const cx = clickReset(settings, id);
+    assert.equal(cx.notified, 1);
+    enterIn(settings, "aggressive-idle");
+    clickReset(settings, id);
+    clickReset(settings, "aggressive-spares");
+    const run = ["node", [FIGURES_SCRIPT, "--reset", ...id.split("-")]];
+    assert.deepEqual(world.asked, [run], "nothing else runs beside it");
+    const during = levelTable(settings);
+    assert.deepEqual([during.dimmed, during.resets], [Array(16).fill(true), { "low-wait": true, "low-idle": true, "aggressive-wait": true, "aggressive-spares": true }]);
+    if (meanwhile !== undefined) typeIn(settings, id, meanwhile);
+
+    world.reads.shift()(answer);
+    await Promise.all(cx.spawned);
+    assert.deepEqual([world.asked, cx.later.notified], [[run], 1], "nothing is read again");
+    const now = levelTable(settings);
+    if ("said" in then) return assert.deepEqual([now.rows, now.said], [null, then.said]);
+    const holds: SetFigures = Object.fromEntries(Object.entries(LEVEL_DEFAULTS).map(([level, its]) => [level, { ...its, ...then.set[level] }]));
+    const [level, figure] = id.split("-") as [string, string];
+    assert.deepEqual(cellTexts(settings), {
+      ...Object.fromEntries(Object.entries(holds).flatMap(([level, its]) => Object.entries(its).map(([figure, value]) => [`${level}-${figure}`, value]))),
+      "max-idle": "never", "max-wait": "–", "max-burst": "–", "max-spares": "–",
+      "aggressive-idle": "6",
+      [id]: then.text ?? holds[level]![figure]!,
+    });
+    const set = Object.entries(then.set).flatMap(([level, its]) => Object.keys(its).map((figure) => `${level}-${figure}`)).sort();
+    assert.deepEqual([Object.keys(now.marked!).sort(), now.resets, now.dimmed], [set, Object.fromEntries(set.map((one) => [one, false])), Array(16).fill(false)]);
+    assert.deepEqual(now.said, then.why === undefined ? [] : [[then.why, "ansi1"]]);
+  });
+}
+
+test("while a figure that you typed is saved, a click on the Reset beside another does nothing", async () => {
+  const settings = await withFigures({ low: { wait: "3" } });
+  typeIn(settings, "moderate-wait", "7");
+  const { spawned } = enterIn(settings, "moderate-wait");
+  const click = clickReset(settings, "low-wait");
+  assert.deepEqual([world.asked, click.notified, click.spawned, levelTable(settings).resets], [[["node", [FIGURES_SCRIPT, "moderate", "wait", "7"]]], 0, [], { "low-wait": true }]);
+  world.reads.shift()(LEVELS_AT({ low: { wait: "3" }, moderate: { wait: "7" } }));
+  await Promise.all(spawned);
+  assert.deepEqual([levelTable(settings).resets, world.reads], [{ "low-wait": false, "moderate-wait": false }, []]);
+});
+
+test("a Reset that hive refuses leaves every figure, its mark and its Reset as they were, and why is said in red under the table, until that box has another text or a Reset is clicked", async () => {
+  const set = { low: { wait: "3", most: "10", spares: "8" } };
+  const why = "/Users/you/.hive/dispatcher/rent-figures.json can't be saved so, since it has 8 as spares at low, which takes a whole number from 0 to 4 while its most is 5. Nothing was changed.";
+  const settings = await withFigures(set);
+  const shows = () => {
+    const { rows, marked, resets, dimmed, said } = levelTable(settings);
+    return { rows, marked, resets, dimmed, said };
+  };
+  /** Clicks the Reset beside the figure `id`, checks that nothing is said while the script runs, types `meanwhile` in low's most, if that is given, and has the script answer. */
+  const reset = async (id: string, answer: object, meanwhile?: string) => {
+    const { spawned } = clickReset(settings, id);
+    assert.equal(world.reads.length, 1, "the script runs");
+    assert.deepEqual(shows().said, [], "what was said before is gone");
+    if (meanwhile !== undefined) typeIn(settings, "low-most", meanwhile);
+    world.reads.shift()(answer);
+    await Promise.all(spawned);
+  };
+  const before = shows();
+  assert.deepEqual([before.rows![1], before.resets], [["Low", "10", "1", "3", "never", "8"], { "low-most": false, "low-wait": false, "low-spares": false }]);
+  /** What shows with that text in the box of low's most, once that was refused. */
+  const refused = (text: string) => ({ ...before, rows: [HEADS, ["Low", text, "1", "3", "never", "8"], ...before.rows!.slice(2)], said: [[why, "ansi1"]] });
+
+  await reset("low-most", LEVELS_AT(set, why));
+  assert.deepEqual(shows(), refused("10"));
+  typeIn(settings, "low-most", "12");
+  assert.deepEqual(shows().said, [], "the box has another text");
+  await reset("low-most", LEVELS_AT(set, why));
+  assert.deepEqual(shows(), refused("12"), "what was typed there stays");
+  await reset("low-most", LEVELS_AT(set, why), "11");
+  assert.deepEqual(shows(), refused("11"), "it is said of what the box has by then");
+  await reset("low-wait", LEVELS_AT({ low: { most: "10", spares: "8" } }));
+  assert.deepEqual([shows().said, cellTexts(settings)["low-wait"], cellTexts(settings)["low-most"]], [[], "10", "11"]);
+});
+
 const SINCE = Date.now() - 1000;
 /** Each row is what the panel shares of the notifier, the colour of the dot of its line, and what the line says, each with its colour. */
 const NOTIFIERS: [what: string, seen: object, dot: string, said: string[][]][] = [
@@ -1349,28 +1459,43 @@ test("in a narrow column, a new API key's name has its own line, the Billing and
 /** The most that a character of a figure is wide, at the size of its text: a little more than one of a monospaced font. */
 const CHARACTER = 0.625;
 
-test("in a narrow column, the table of the levels' figures squeezes none of its columns or boxes, each of which has room for its figure, and the figures scroll sideways beside the levels' names, which stay", async () => {
-  const { settings } = await open();
-  await setImmediate();
-  const [whole] = tile(settings, "rented").ids.get("settings-rented-body").kids;
-  assert.deepEqual([whole.stacked, whole.spans, whole.fixed], ["down", true, true]);
-  const [table] = whole.kids;
-  const [names, box, ...more] = table.kids;
-  assert.deepEqual([table.stacked, table.spans, table.apart, more], ["across", true, 8, []]);
-  assert.deepEqual([names.stacked, names.wide, names.fixed], ["down", 70, true]);
-  assert.deepEqual([box.elementId, box.stacked, box.scrollsX, box.grows, box.leastWide, box.apart], ["settings-rent-figures", "across", true, true, 0, 8]);
-  // The columns are what is right in the box, since it scrolls as far as those reach. A row there would only be as wide as the box.
-  assert.deepEqual(box.kids.map((column: any) => [column.stacked, column.wide, column.fixed]), Array(5).fill(["down", 60, true]));
-  for (const column of [names, ...box.kids]) assert.deepEqual(column.kids.map(({ high, fixed }: any) => [high, fixed]), [40, 28, 28, 28, 28].map((high) => [high, true]), "each row is as high in every column, so that the figures are beside their level's name");
-  const drawn = levelTable(settings).figures.flatMap(({ drawn }) => (drawn === null ? [] : [drawn]));
-  assert.equal(drawn.length, 16);
-  for (const field of drawn) {
-    const [input] = field.kids;
-    assert.deepEqual([field.wide, field.high, field.fixed, input.grows], [60, 24, true, true]);
-    const room = field.wide - 2 * field.edgeWide - 2 * input.padAcross;
-    assert.ok(room >= "never".length * CHARACTER * input.textSize, `${room} pixels have room for never, the longest figure`);
-  }
-});
+/** Each row is the figures that are set, and how wide the columns of the figures then are: one with a Reset in it is wider. */
+const COLUMNS: [what: string, set: SetFigures, wide: number[]][] = [
+  ["no figure is set", {}, [60, 60, 60, 60, 60]],
+  ["only low's wait is set", { low: { wait: "3" } }, [60, 60, 100, 60, 60]],
+];
+for (const [what, set, wide] of COLUMNS) {
+  test(`in a narrow column, when ${what}, the table of the levels' figures squeezes none of its columns or boxes, each of which has room for its figure, nor a Reset, whose column is wider for it, and the figures scroll sideways beside the levels' names, which stay`, async () => {
+    const { settings } = await open({}, KEYS(), ON(null), PAYS("default"), SWITCHED(DEFAULT_ON), LEVELS_AT(set));
+    await setImmediate();
+    const [whole] = tile(settings, "rented").ids.get("settings-rented-body").kids;
+    assert.deepEqual([whole.stacked, whole.spans, whole.fixed], ["down", true, true]);
+    const [table] = whole.kids;
+    const [names, box, ...more] = table.kids;
+    assert.deepEqual([table.stacked, table.spans, table.apart, more], ["across", true, 8, []]);
+    assert.deepEqual([names.stacked, names.wide, names.fixed], ["down", 70, true]);
+    assert.deepEqual([box.elementId, box.stacked, box.scrollsX, box.grows, box.leastWide, box.apart], ["settings-rent-figures", "across", true, true, 0, 8]);
+    // The columns are what is right in the box, since it scrolls as far as those reach. A row there would only be as wide as the box.
+    assert.deepEqual(box.kids.map((column: any) => [column.stacked, column.wide, column.fixed]), wide.map((one) => ["down", one, true]));
+    for (const column of [names, ...box.kids]) assert.deepEqual(column.kids.map(({ high, fixed }: any) => [high, fixed]), [40, 28, 28, 28, 28].map((high) => [high, true]), "each row is as high in every column, so that the figures are beside their level's name");
+    const drawn = levelTable(settings).figures.flatMap(({ drawn }) => (drawn === null ? [] : [drawn]));
+    assert.equal(drawn.length, 16);
+    for (const field of drawn) {
+      const [input] = field.kids;
+      assert.deepEqual([field.wide, field.high, field.fixed, input.grows], [60, 24, true, true]);
+      const room = field.wide - 2 * field.edgeWide - 2 * input.padAcross;
+      assert.ok(room >= "never".length * CHARACTER * input.textSize, `${room} pixels have room for never, the longest figure`);
+    }
+    for (const column of box.kids) {
+      for (const cell of column.kids.slice(1)) {
+        const { drawn: field, reset } = figureOf(cell);
+        if (reset === null) continue;
+        assert.deepEqual([reset.fixed, field!.wide + cell.apart + reset.wide], [true, column.wide], "the box and its Reset fill the column");
+        assert.ok(reset.wide >= "Reset".length * CHARACTER * reset.textSize, `${reset.wide} pixels have room for Reset`);
+      }
+    }
+  });
+}
 
 /** What the dialog has kept of the bar's size. */
 const sizeSets = () => world.sets.filter(([key]: [string]) => key === "hive-bar-size");
@@ -2486,7 +2611,7 @@ const IDLE_UNKNOWN = FAILED(`${IDLE_FILE} has no idle time that hive knows. Set 
 const FIGURES_FILE = path.join(HIVE, "dispatcher", "rent-figures.json");
 /** What rent-figures.json and rent-idle in ~/.hive/dispatcher have, or null for one that isn't there, or "a folder" in its place. */
 type RentFiles = [figures: string | null, idle: string | null];
-/** Each row is what the two files have, what the panel's script for the levels' figures answers, and when it is given a figure to save, that and what the files then have. */
+/** Each row is what the two files have, what the panel's script for the levels' figures answers, and when it is given a figure to save or to put back, that and what the files then have. */
 const FIGURE_RUNS: [what: string, files: RentFiles, answer: object, args?: string[], after?: RentFiles][] = [
   ["gives hive's defaults when none was set", [null, null], LEVELS_AT()],
   ["marks each figure that was set, also one that was to its default", ['{"low":{"wait":3,"idle":5,"burst":4},"moderate":{"most":10,"burst":"never"},"aggressive":{"wait":0,"spares":2},"max":{"most":20}}', null], LEVELS_AT(SOME_SET)],
@@ -2506,6 +2631,11 @@ const FIGURE_RUNS: [what: string, files: RentFiles, answer: object, args?: strin
   ] as const).map(([what, args, why]): (typeof FIGURE_RUNS)[number] => [`refuses ${what}, and says why beside the figures that hold`, ['{"moderate":{"most":10}}', "7\n"], LEVELS_AT({ low: { idle: "7" }, moderate: { idle: "7", most: "10" }, aggressive: { idle: "7" } }, why), [...args]]),
   ["saves no figure while rent-figures.json isn't JSON, and says so", ["{", null], FAILED(`${FIGURES_FILE} can't be used, since it isn't JSON. Put it right, or remove it for hive's own figures.`), ["low", "wait", "3"]],
   ["saves no figure while rent-idle can't be understood, and says so", [null, "soon\n"], IDLE_UNKNOWN, ["low", "idle", "5"]],
+  ["puts no figure back while rent-figures.json isn't JSON, and says so", ["{", null], FAILED(`${FIGURES_FILE} can't be used, since it isn't JSON. Put it right, or remove it for hive's own figures.`), ["--reset", "low", "wait"]],
+  ["puts no figure back while rent-idle can't be understood, and says so", ['{"low":{"wait":3}}', "soon\n"], IDLE_UNKNOWN, ["--reset", "low", "wait"]],
+  ["puts low's wait back alone", ['{"low":{"wait":3,"idle":5},"moderate":{"wait":7}}', null], LEVELS_AT({ low: { idle: "5" }, moderate: { wait: "7" } }), ["--reset", "low", "wait"], ['{"low":{"idle":5},"moderate":{"wait":7}}\n', null]],
+  ["puts low's idle back, and leaves moderate and aggressive the time of rent-idle", [null, "7\n"], LEVELS_AT({ moderate: { idle: "7" }, aggressive: { idle: "7" } }), ["--reset", "low", "idle"], ['{"moderate":{"idle":7},"aggressive":{"idle":7}}\n', null]],
+  ["refuses to put back a most that has no room for the spares that are set, and says why beside the figures that hold", ['{"low":{"most":10,"spares":8}}', null], LEVELS_AT({ low: { most: "10", spares: "8" } }, `${FIGURES_FILE} can't be saved so, since it has 8 as spares at low, which takes a whole number from 0 to 4 while its most is 5. Nothing was changed.`), ["--reset", "low", "most"]],
 ];
 /** Has rent-figures.json and rent-idle be so until the test has ended, and gives back what says how they are. */
 function putFigures(t: TestContext, files: RentFiles): () => (string | null)[] {
