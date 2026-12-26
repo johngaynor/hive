@@ -45,6 +45,9 @@ export const figureKey = (level, figure) => `${level} ${figure}`;
 /** A box for each figure of each level, by its key, also for those that can't be set, whose box is never drawn. They can't be made while drawing. */
 export const figureBoxes = () => Object.fromEntries(LEVELS.flatMap(([level]) => FIGURES.map(([figure]) => [figureKey(level, figure), InputState.new({ placeholder: "" })])));
 
+/** What is typed for that figure, as the table would show it: with no spaces around it, and for a time with no `m` after it, which hive rent set takes and rent-figures.ts leaves out. */
+export const asShown = (figure, typed) => (TIMES.includes(figure) ? typed.trim().replace(/m$/, "") : typed.trim());
+
 /** The table, or what is said in its place. `list` and `say` are as in UNREAD_FIGURES, `busy` is whether a figure is being saved, which dims the boxes, `refusal` is what went wrong with the last one, or null, and `boxes` is what figureBoxes() gave. */
 export function rentTable(t, { list, say, busy = false, refusal = null }, boxes) {
   if (list === null) return div().text_color(say.bad ? t.ansi1 : t.muted).child(say.text);

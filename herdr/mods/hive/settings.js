@@ -101,7 +101,7 @@ import { Input, InputState, h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, spaces, writeTextFile } from "herdr";
 import { SIZES, WIDGETS, barOn, barSize, setBar, setBarSize, setWidget, widgetsOff } from "./bar.js";
 import { READ_MS, setTeam, teamFor } from "./issues.js";
-import { UNREAD_FIGURES, figureBoxes, figureKey, rentTable } from "./rent-table.js";
+import { UNREAD_FIGURES, asShown, figureBoxes, figureKey, rentTable } from "./rent-table.js";
 import { presses, seen } from "./seen.js";
 import { keyOf } from "./teams.js";
 import { frame, looseFrame } from "./tile.js";
@@ -570,7 +570,7 @@ export class Settings {
   saveFigure(key, cx) {
     if (this.running.has("figures")) return; // Enter does nothing while another is saved.
     const shown = this.figures.list?.find(({ level, figure }) => figureKey(level, figure) === key);
-    if (shown === undefined || this.figureBoxes[key].value().trim() === shown.value) return;
+    if (shown === undefined || asShown(shown.figure, this.figureBoxes[key].value()) === shown.value) return;
     this.savingFigure = key;
     this.figureRefusal = null;
     cx.notify();

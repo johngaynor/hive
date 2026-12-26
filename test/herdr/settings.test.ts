@@ -1145,18 +1145,20 @@ for (const [what, id, typed, given, answer, then, meanwhile] of TYPED) {
   });
 }
 
-/** Each row is a figure that is set or not, and what its box has as Enter is pressed there. */
-const UNTOUCHED: [what: string, set: SetFigures, text: string][] = [
-  ["still has hive's default", {}, "10"],
-  ["still has the figure that you set", { low: { wait: "3" } }, "3"],
-  ["has the figure of the table again, after a space", {}, " 10"],
+/** Each row is the figure whose box it is, the figures that are set, and what the box has as Enter is pressed there. */
+const UNTOUCHED: [what: string, id: string, set: SetFigures, text: string][] = [
+  ["still has hive's default", "low-wait", {}, "10"],
+  ["still has the figure that you set", "low-wait", { low: { wait: "3" } }, "3"],
+  ["has the figure of the table again, after a space", "low-wait", {}, " 10"],
+  ["has hive's default as hive rent set takes it, with an m", "low-wait", {}, "10m"],
+  ["has the time that you set, with an m and between spaces", "aggressive-idle", { aggressive: { idle: "7" } }, " 7m "],
 ];
-for (const [what, set, text] of UNTOUCHED) {
+for (const [what, id, set, text] of UNTOUCHED) {
   test(`Enter in a box that ${what} saves nothing`, async () => {
     const settings = await withFigures(set);
-    if (text !== cellTexts(settings)["low-wait"]) typeIn(settings, "low-wait", text);
-    assert.equal(boxOf(settings, "low-wait").value(), text);
-    const { spawned } = enterIn(settings, "low-wait");
+    if (text !== cellTexts(settings)[id]) typeIn(settings, id, text);
+    assert.equal(boxOf(settings, id).value(), text);
+    const { spawned } = enterIn(settings, id);
     assert.deepEqual([world.asked, spawned, levelTable(settings).dimmed], [[], [], Array(16).fill(false)]);
   });
 }
@@ -1182,12 +1184,12 @@ test("a figure that hive refuses stays in its box, and why is said in red under 
 
   await save("low-wait", "61", LEVELS_AT({}, WAIT_REFUSED));
   assert.deepEqual([said(), cellTexts(settings), levelTable(settings).marked], [refused(WAIT_REFUSED), { ...before, "low-wait": "61" }, {}]);
-  typeIn(settings, "low-spares", "5");
+  typeIn(settings, "low-spares", "0m"); // The table has 0 there, but only a time is the same with an m, so hive is to say why not.
   enterIn(settings, "moderate-wait"); // It has the figure of the table, so nothing is saved.
   assert.deepEqual([said(), world.reads], [refused(WAIT_REFUSED), []], "another box changes nothing of it");
 
-  await save("low-spares", "5", LEVELS_AT({}, SPARES_REFUSED));
-  assert.deepEqual([said(), cellTexts(settings)], [refused(SPARES_REFUSED), { ...before, "low-wait": "61", "low-spares": "5" }], "only the last refusal is said");
+  await save("low-spares", "0m", LEVELS_AT({}, SPARES_REFUSED));
+  assert.deepEqual([said(), cellTexts(settings)], [refused(SPARES_REFUSED), { ...before, "low-wait": "61", "low-spares": "0m" }], "only the last refusal is said");
   typeIn(settings, "low-spares", "4");
   assert.deepEqual(said(), [], "the box has another text");
 
