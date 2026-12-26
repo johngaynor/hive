@@ -404,7 +404,7 @@ async function shardsNow(wanted: number, testShards: number, hasPins: boolean): 
   return { split: { n, why: "one for each machine that could take them" }, fewer: `only ${n} machines could take them` };
 }
 
-/** Whether a run that isn't pinned could go to the machine, now or once it has ended the run that it has. One that is kept for pinned runs has `isKept` only while a machine that isn't kept could take runs, and a spare is as any other. What a dispatcher of an older hive leaves out keeps no machine from counting. */
+/** Whether the machine counts as one that could take a run that isn't pinned, now or once it has ended the run that it has, by what the dispatcher says of it. That doesn't say of a busy machine that it is held, so one that is counts until its run has ended, though it gets no other. One that is kept for pinned runs has `isKept` only while a machine that isn't kept could take runs, and a spare is as any other. What a dispatcher of an older hive leaves out keeps no machine from counting. */
 const couldTake = ({ state, isOff, isConnected, isKept }: Stand) => (state === "idle" || state === "busy") && isOff !== true && isConnected !== false && isKept !== true;
 
 /** What a run that wanted more shards goes as when test-shards in the repo's hive.yaml is what made it `n`. */
