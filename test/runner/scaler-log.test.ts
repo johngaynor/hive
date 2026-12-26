@@ -10,7 +10,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync
 import path from "node:path";
 import { test as plainTest } from "node:test";
 import type { TestContext } from "node:test";
-import { keepEnds, levelNow, setLevel } from "../../src/runner/level.ts";
+import { keepEnds, levelNow, setFigure, setLevel } from "../../src/runner/level.ts";
 import { switchMachine } from "../../src/runner/off.ts";
 import { setProfile } from "../../src/runner/profile.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
@@ -351,6 +351,18 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
     },
   ],
   [
+    "a look at low that rents by the most that is set has that in its line",
+    "low",
+    async (scene) => {
+      const { look, handsIn } = scene;
+      await setFigure("low", "most", "2");
+      await busyMini(scene);
+      for (const name of ["a", "b", "c"]) await handsIn(name);
+      await look(10 * MINUTE);
+      assert.deepEqual(kept(), [rented(Date.now(), drawn(2), "3 runs waited, with 0 of 2 rented")]);
+    },
+  ],
+  [
     "a look that rents while 2 machines are on their way counts only the run that neither is there for",
     "aggressive",
     async (scene) => {
@@ -377,16 +389,17 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
       assert.deepEqual(kept(), [rented(Date.now(), ["rent-10001"], "1 run waited, with 0 of 5 rented")]);
     },
   ],
-  [
-    "a look at max keeps one line, with only the machines that it rented",
+  ...([32, 10] as const).map((most): (typeof SCENES)[number] => [
+    `a look at max keeps one line, with only the machines that it rented, up to ${most}`,
     "off",
     async ({ cloud, look }) => {
-      for (const name of names(30)) cloud.add(name);
+      for (const name of names(most - 2)) cloud.add(name);
+      if (most !== 32) await setFigure("max", "most", String(most));
       await setLevel("max", "2h");
       await look();
-      assert.deepEqual(kept(), [rented(Date.now(), drawn(2), "the level max holds 32")]);
+      assert.deepEqual(kept(), [rented(Date.now(), drawn(2), `the level max holds ${most}`)]);
     },
-  ],
+  ]),
   ...([
     ["is refused", (cloud) => cloud.refuses("rent-10002", NOT_ALLOWED), notAllowed("rent-10002")],
     ["may not have worked", (cloud) => cloud.garbles("rent-10002"), "hive can't read what aws answered, since it isn't JSON. So hive can't tell whether rent-10002 was launched from hive-rent-arm64. See whether hive rent lists it before you rent again."],

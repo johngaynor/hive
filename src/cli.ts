@@ -12,7 +12,7 @@ import { pair, sendTest, unpair } from "./notify/run.ts";
 import { listSpaces } from "./space/space.ts";
 import { wrongWith } from "./git/worktree.ts";
 import { benchAdd, benchRun, benchShow } from "./cli/bench.ts";
-import { answer, carryOn, doNamed, log, outliving, resume, run, start, stop, watch, watching } from "./cli/cards.ts";
+import { answer, carryOn, doNamed, follow, log, outliving, resume, run, start, stop, watch, watching } from "./cli/cards.ts";
 import { design, designCard, designSaved } from "./cli/design.ts";
 import { expandedText, factoriesText, fetchImports, show } from "./cli/factories.ts";
 import { mcpAllow, mcpForget, mcpHeaders, mcpServe, mcpText } from "./cli/mcp.ts";
@@ -63,6 +63,7 @@ try {
   else if (command === "answer" && args.length > 0) await outliving(() => answer(args.join(" ")), cardCheckout);
   else if (command === "resume" && args.length === 0) await outliving(resume, cardCheckout);
   else if (command === "stop" && args.length === 0) await stop();
+  else if (command === "follow" && args.length === 0) await follow();
   else if (command === "test" && args.includes("--changed") && args.length > 1) fail("hive test --changed picks the areas itself, so it takes nothing else. Run hive test --changed, or hive test with the names of areas.", 2);
   else if (command === "test" && args[0] === "--changed") process.exitCode = await testChanged(checkout());
   else if (command === "test") process.exitCode = await runTests(checkout(), [...new Set(args)]);

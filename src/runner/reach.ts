@@ -327,6 +327,10 @@ export interface RentingState {
   why: string | null;
   /** How many of the machines that are idle now are spare, and so not free for the shards of a run. It is left out when none is, and by a dispatcher of an older hive. */
   spare?: number | undefined;
+  /** How many of the rented machines are starting. Such a one isn't being given back, and no worker on it has connected since this dispatcher started. It is left out when none is, when `rented` is null, and by a dispatcher of an older hive. */
+  starting?: number | undefined;
+  /** How many machines it is giving back now. It is left out as `starting` is. */
+  leaving?: number | undefined;
 }
 
 /** What all rented machines cost, in dollars, with the time that isn't ended yet. A day begins at the local midnight. */

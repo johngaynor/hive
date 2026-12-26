@@ -11,7 +11,7 @@ import { holdOf, lockStart, readRun, saveRun } from "../../src/card/run-file.ts"
 import type { StoppedBy } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { cardName, makeWorktree, worktreesOf } from "../../src/git/worktree.ts";
-import { FACTORY, ME, SOMEONE, all, clonedRepo, closing, commands, fakeClaude, fakeGh, fakeLinear, inSpace, leaveSpace, newRun, statusAnswer, swap } from "../fake-claude.ts";
+import { FACTORY, ME, SOMEONE, all, clonedRepo, closing, commands, fakeClaude, fakeGh, fakeLinear, inSpace, leaveSpace, loseGit, newRun, statusAnswer, swap } from "../fake-claude.ts";
 import type { Edit, Told } from "../fake-claude.ts";
 import { NEXT, asks, chain, didFor, folderOf, handoff, idle } from "../fake-watch.ts";
 
@@ -264,6 +264,19 @@ test("an issue in Todo is started once over two passes",async (t) => {
   assert.deepEqual(said, [STARTED(checkout), "LAB-5 is now In Progress."]);
   assert.deepEqual(changes(), [{ issue: "id-5", state: "progress" }]);
   assert.equal(worktreesOf(checkout).worktrees.filter(({ folder }) => folder.includes("lab-5")).length, 1);
+});
+
+test("when no git can be started any more as a pass updates the default branch, the pass starts nothing and doesn't fail, and the next one starts the issue in Todo once git can", async (t) => {
+  const { checkout, watch, said } = todoRepo(t);
+  fakeTodo(t, [{ told: FREE }]);
+  const { isGone, bringBack } = loseGit(t, "ls-remote --symref origin HEAD");
+  const stands = await pass(watch);
+  assert.ok(isGone());
+  assert.deepEqual([stands.map(({ folder, needsYou }) => [folder, needsYou]), said], [[[checkout, true]], []], "it says only that the default branch isn't up to date");
+  bringBack();
+  await pass(watch);
+  await idle(watch);
+  assert.deepEqual(said, [STARTED(checkout), "LAB-5 is now In Progress."]);
 });
 
 test("a pass starts an issue in Todo in the factory of the space's own that the space names", async (t) => {

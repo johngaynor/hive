@@ -1,8 +1,9 @@
 // The tile Test runs of the layout hive-v3: how many machines run tests, how many
-// runs wait and how many machines are idle, then a row for each machine that runs
-// tests, with how far its run is, and under those how many wait, and for which
-// machine when hive.yaml pins them to one. A machine that
-// can't be reached, or that is switched off and has no run, is in none of it.
+// runs wait, how many machines are idle, and how many rented ones are starting and
+// leaving, when any is, then a row for each machine that runs tests, with how far its
+// run is, and under those how many wait, and for which machine when hive.yaml pins
+// them to one. A machine that can't be reached, or that is switched off and has no
+// run, is in no row and in none of the figures before those of the rented ones.
 //
 // A row whose run the dispatcher gives a number ends in an X, which cancels that run
 // through cancel-run.ts, as hive dispatcher cancel does. When it can't be cancelled,
@@ -158,7 +159,8 @@ function tile(t, at, width, now, marks, on) {
       .child(title)
       .child(figure(t, FIGURE, "running / machines", [runs.length, t.accent], [`/${runs.length + idle}`, t.dim]))
       .child(figure(t, FIGURE, "in the queue", [at.waiting, t.blocked]))
-      .child(figure(t, FIGURE, "idle", [idle, t.foreground])))
+      .child(figure(t, FIGURE, "idle", [idle, t.foreground]))
+      .children(["starting", "leaving"].flatMap((what) => (at[what] > 0 ? [figure(t, FIGURE, what, [at[what], t.foreground])] : [])))) // Left out when there is none.
     .child(runs.length === 0
       ? div().flex_1().min_h(0).child("No tests are running.")
       : v_flex().id("runs-list").flex_1().min_h(0).pr(8).overflow_y_scrollbar().children(runs.map((run, i) => row(t, partsOf(t, run, i, nameWidth, now, marks, on), i, hasMarks))))
@@ -239,7 +241,7 @@ function twoLines(t, { text, shard, name, bar, failed, count, time, icon, cross 
     .child(line().children(present(bar, name, count)));
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: nothing read, a problem, no run, every kind of run, wide and narrow, with a chat icon, a dimmed one, one whose chat couldn't start and none, with an X, a dimmed one, one that couldn't be cancelled and none, and runs that wait for a machine that they are pinned to, beside runs with no number. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: nothing read, a problem, no run, every kind of run, wide and narrow, with a chat icon, a dimmed one, one whose chat couldn't start and none, with an X, a dimmed one, one that couldn't be cancelled and none, runs that wait for a machine that they are pinned to, beside runs with no number, and rented machines that are starting and leaving. */
 const NOW = 1_000_000_000;
 const busy = (name, text, more = {}) => ({ name, state: "busy", text, since: NOW - 35_000, tests: { ended: 11, failed: 0, all: 93 }, ...more });
 const RUNS = {
@@ -261,7 +263,7 @@ const SAMPLES = [
   [null, 640],
   [{ problem: "The dispatcher gave no answer in 5 seconds." }, 640],
   [{ waiting: 0, rows: RUNS.rows.slice(4) }, 640],
-  [RUNS, 640, { cancels: CANCELS, unstarted: UNSTARTED }],
+  [{ ...RUNS, starting: 3, leaving: 1 }, 640, { cancels: CANCELS, unstarted: UNSTARTED }],
   [RUNS, 200, { cancels: CANCELS, chat: { folder: null, away: false } }],
   [{ waiting: 4, waitingFor: [{ name: "this Mac", runs: 1 }, { name: "you@mini-1", runs: 2 }], rows: RUNS.rows.slice(3) }, 640],
 ];
