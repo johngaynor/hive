@@ -1840,10 +1840,13 @@ for (const [what, breaks, mends] of BROKEN_APPROVALS) {
     const { folder, approvals } = withServers(t, { reviewer: { mcpServers: { docs: { command: "docs-mcp" } } } });
     printed(hive(folder, "mcp", "allow", folder, "docs"));
     const file = path.join(approvals, kept(approvals)[0]!);
+    const hash = path.basename(file, ".json");
     breaks(approvals, file);
     try {
       for (const [args, says] of [
         [[folder], `hive can't tell whether an MCP server is approved, since it can't read ${file}: `],
+        [["serve", hash], `hive can't tell whether an MCP server is approved, since it can't read ${file}: `],
+        [["headers", hash], `hive can't tell whether an MCP server is approved, since it can't read ${file}: `],
         [["allow", folder, "docs"], `hive can't approve an MCP server, since it can't write ${file}: `],
         [["forget", folder, "docs"], `hive can't take back the approval of an MCP server, since it can't remove ${file}: `],
       ] as const) {
@@ -1912,11 +1915,11 @@ test("hive mcp lists the servers that workers have from an import and its settin
   assert.deepEqual([status, stdout, stderr], [1, "", `${folder} can't be used:\n- workers/foreman: its MCP server files is at the top of factory.yaml too, and nothing says which of the two counts\n`]);
 });
 
-for (const args of [[], ["allow"], ["allow", FACTORY], ["allow", FACTORY, "docs", "more"], ["forget"], ["forget", FACTORY], ["forget", FACTORY, "docs", "more"], [FACTORY, "docs"]]) {
+for (const args of [[], ["allow"], ["allow", FACTORY], ["allow", FACTORY, "docs", "more"], ["forget"], ["forget", FACTORY], ["forget", FACTORY, "docs", "more"], ["serve"], ["serve", "a-hash", "more"], ["headers"], ["headers", "a-hash", "more"], [FACTORY, "docs"]]) {
   test(`hive mcp ${args.map((arg) => (arg === FACTORY ? "<factory>" : arg)).join(" ")} prints the usage, with exit 2`, () => {
     const { status, stdout, stderr } = hive(import.meta.dirname, "mcp", ...args);
     assert.deepEqual([status, stdout], [2, ""]);
-    for (const form of [/^Usage:\n/, /\n  hive mcp <factory> +\S/, /\n  hive mcp allow <factory> <server>\s+\S/, /\n  hive mcp forget <factory> <server>\s+\S/]) assert.match(stderr, form);
+    for (const form of [/^Usage:\n/, /\n  hive mcp <factory> +\S/, /\n  hive mcp allow <factory> <server>\s+\S/, /\n  hive mcp forget <factory> <server>\s+\S/, /\n  hive mcp serve <hash> +\S/, /\n  hive mcp headers <hash> +\S/]) assert.match(stderr, form);
   });
 }
 
