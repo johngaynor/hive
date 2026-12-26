@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import fs, { appendFileSync, chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import fs, { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { test } from "node:test";
@@ -63,24 +63,25 @@ const [DIM, UNDIM] = ["\u001b[2m", "\u001b[22m"];
 /**
  * Runs hive in `cwd` as in a terminal: with colours, and in a process group of its
  * own, which Ctrl-C reaches there. `printed` is what that terminal has by now, and
- * `fromStep` the part of it from the plan step's start on, with no colours. `ended`
- * waits until hive has ended, and gives its exit code.
+ * `fromStep` the part of it from the plan step's start on, with no colours. `has`
+ * waits until it has a text, as heard does. `ended` waits until hive has ended and
+ * all that it printed is there, and gives its exit code.
  */
-function inTerminal(t: TestContext, checkout: string, cwd: string, ...args: string[]) {
+function inTerminal(t: TestContext, cwd: string, ...args: string[]) {
   setEnv(t, "FORCE_COLOR", "1"); // Its output isn't a terminal here.
   for (const name of ["NO_COLOR", "NODE_DISABLE_COLORS"]) setEnv(t, name, undefined); // With these, node warns that it leaves them out.
-  const terminal = path.join(path.dirname(checkout), "terminal.txt");
-  const to = openSync(terminal, "w"); // One file for both, so that all of it stays in order.
-  const running = spawn(process.execPath, [CLI, ...args], { cwd, stdio: ["ignore", to, to], detached: true });
-  closeSync(to);
-  const exit = once(running, "exit") as Promise<[number | null]>;
-  const printed = () => readFileSync(terminal, "utf8");
+  const running = spawn("sh", ["-c", 'exec "$@" 2>&1', "sh", process.execPath, CLI, ...args], { cwd, stdio: ["ignore", "pipe", "pipe"], detached: true }); // One pipe for both, so that all of it stays in order.
+  const { out: printed, how, has } = heard(`hive ${args[0]}`, running);
   const fromStep = () => {
     const all = printed();
     assert.ok(all.includes(BEGINS), JSON.stringify(all));
     return all.slice(all.indexOf(BEGINS)).replaceAll(DIM, "").replaceAll(UNDIM, "");
   };
-  return { pid: running.pid!, printed, fromStep, ended: async () => (await exit)[0] };
+  const ended = async () => {
+    await until("hive has ended in the terminal", () => how() !== null, 30);
+    return how()![0];
+  };
+  return { pid: running.pid!, printed, fromStep, has: (text: string) => has(text, 30), ended };
 }
 
 /** Has each session of the claude that is first on the PATH say what `says` gives it, whenever that is called, and answer only once `finish` is, each time for one session. */
@@ -189,8 +190,8 @@ for (const [args, handoffs, put] of IN_TERMINAL) {
     fakeClaude(t, [PLANNED, asks]);
     const { says, finish } = talkingClaude(t);
     says("Reading.");
-    const terminal = inTerminal(t, checkout, handoffs === null ? checkout : folder, ...args);
-    await until("its session has said something", () => terminal.printed().includes("  Reading."), 30);
+    const terminal = inTerminal(t, handoffs === null ? checkout : folder, ...args);
+    await terminal.has("  Reading.");
 
     const following = follows(folder);
     await following.has("  Reading.\n");
@@ -282,7 +283,7 @@ const ENDS: [how: string, start: (t: TestContext) => Promise<{ checkout: string;
       const { started } = workingClaude(t);
       const { checkout } = clonedRepo(t);
       const folder = path.join(`${checkout}-worktrees`, "a-card");
-      const { pid } = inTerminal(t, checkout, checkout, "run", FACTORY, "A card");
+      const { pid } = inTerminal(t, checkout, "run", FACTORY, "A card");
       await until("the agent is at work", () => existsSync(started) && agentIn(folder) !== null, 30);
       remember();
       return { checkout, folder, end: () => void process.kill(-pid, "SIGINT") };
@@ -304,17 +305,26 @@ for (const [how, start, stands] of ENDS) {
   });
 }
 
-/** Each row is where a card is started that its first step breaks down. `start` starts it with `args`, and gives back what gives all that its hive has printed from that step on. */
-const BROKEN_DOWN: [where: string, start: (t: TestContext, checkout: string, folder: string, ...args: string[]) => Promise<() => string>][] = [
+/** Each row is where a card is started that its first step breaks down. `start` starts it with `args`, and gives back what gives all that its hive has printed from that step on, once that has ended. */
+const BROKEN_DOWN: [where: string, start: (t: TestContext, checkout: string, folder: string, ...args: string[]) => Promise<() => Promise<string>>][] = [
   [
     "a chat",
     async (_, checkout, folder, ...args) => {
       const { printed } = await fromChat(checkout, ...args);
       remember(runnerOf(folder) ?? assert.fail(`no hive runs the card: ${printed}`));
-      return () => readFileSync(path.join(checkout, ".git/hive-output-12-export-orders.txt"), "utf8");
+      return async () => readFileSync(path.join(checkout, ".git/hive-output-12-export-orders.txt"), "utf8");
     },
   ],
-  ["a terminal", async (t, checkout, _, ...args) => inTerminal(t, checkout, checkout, ...args).fromStep], // Its file goes with the worktree, before the last line is printed.
+  [
+    "a terminal", // Its file goes with the worktree, before the last line is printed.
+    async (t, checkout, _, ...args) => {
+      const { fromStep, ended } = inTerminal(t, checkout, ...args);
+      return async () => {
+        assert.equal(await ended(), 0);
+        return fromStep();
+      };
+    },
+  ],
 ];
 for (const [where, start] of BROKEN_DOWN) {
   test(`hive follow of a card that was started in ${where} prints all of its breakdown, and then that the card is gone`, async (t) => {
@@ -329,9 +339,10 @@ for (const [where, start] of BROKEN_DOWN) {
     finish();
     const { how, out, err } = await following.ended();
     assert.deepEqual([how, err], [[0, null], ""]);
-    assert.match(kept(), /\nThis card's own worktree and branch are gone\.\n/);
-    assert.doesNotMatch(kept(), /hive couldn't keep/);
-    assert.equal(out, kept() + GONE);
+    const printed = await kept();
+    assert.match(printed, /\nThis card's own worktree and branch are gone\.\n/);
+    assert.doesNotMatch(printed, /hive couldn't keep/);
+    assert.equal(out, printed + GONE);
     await stops(folderOf("13-download-a-csv"));
   });
 }
@@ -757,8 +768,8 @@ test("hive follow of a card in a terminal says after 10 seconds that nothing is 
   const { says, finish } = talkingClaude(t);
   says("Reading.");
   fillDisk(t, checkout, BEGINS.trimEnd());
-  const terminal = inTerminal(t, checkout, folder, "resume");
-  await until("its session has said something", () => terminal.printed().includes("  Reading."), 30);
+  const terminal = inTerminal(t, folder, "resume");
+  await terminal.has("  Reading.");
   hadFor(folder, 10);
   const following = follows(folder);
   await following.has(nothingYet(terminal.pid));
