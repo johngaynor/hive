@@ -88,8 +88,7 @@ try {
   else if (command === "rent" && args[0] === "reset" && (args.length === 2 || args.length === 3)) await rentReset(args[1]!, args[2]);
   else if (command === "rent" && args[0] === "idle" && args.length <= 2) await rentIdle(args[1]);
   else if (command === "rent" && args[0] === "spike") await (args.length === 1 ? rentSpike() : fail(USAGE));
-  else if (command === "rent" && args[0] === "shards" && args.length <= 2 && args[1] !== "--for") await rentShards(args[1]);
-  else if (command === "rent" && args[0] === "shards" && args.length === 4 && args[2] === "--for" && args[1] !== "off") await rentShards(args[1], args[3]);
+  else if (command === "rent" && args[0] === "shards") await rentShards(args.slice(1));
   else if (command === "rent" && args[0] === "profile" && (args.includes("--make") || args.includes("--yes"))) await (["--make", "--make --yes"].includes(args.slice(1).sort().join(" ")) ? rentProfileMake(args.includes("--yes")) : fail(USAGE, 2)); // Before the next one, which would take either for a profile's name.
   else if (command === "rent" && args[0] === "profile" && args.length <= 2) await rentProfile(args[1]);
   else if (command === "rent" && args[0] === "usage" && args.length === 1) rentUsage();

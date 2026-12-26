@@ -1,31 +1,42 @@
-// What hive rent shards says of the number that is set, and of what keeps it from
-// counting now. rent-shards.ts has the number itself.
+// What hive rent shards says of the number that is set, of which runs it is for, and
+// of what keeps it from counting now. rent-shards.ts has the setting itself.
 
 import { HiveError } from "../error.ts";
 import { endOf, levelNow } from "./level.ts";
 import { momentOf } from "./prices.ts";
-import { OVER, readAllShards, saveRentShards, shardsAt, shardsGiven } from "./rent-shards.ts";
-import type { RentShards } from "./rent-shards.ts";
+import { overGiven, readAllShards, saveRentShards, shardsAt, shardsGiven } from "./rent-shards.ts";
+import type { RentShards, Setting } from "./rent-shards.ts";
 import { count } from "./runs.ts";
 import { asked } from "./stands.ts";
 
-/** Sets the number of shards to the one that the user gave, for that `time` or from now on, or to off, which takes no time, and says what holds now. It throws a HiveError as shardsGiven, endOf and saveRentShards do, in that order. */
-export async function setRentShards(word: string, time?: string): Promise<string> {
+/** Sets the number of shards to the one that the user gave, for that `time` or from now on, and for runs that took longer than `over`, such as 10m, or than the default, or sets it to off, which takes neither, and says what holds now. It throws a HiveError as shardsGiven, overGiven, endOf and saveRentShards do, in that order. */
+export async function setRentShards(word: string, time?: string, over?: string): Promise<string> {
   const shards = shardsGiven(word);
+  const seconds = overGiven(over);
   const now = Date.now();
-  return described(saveRentShards(shards, time === undefined ? undefined : endOf(time, now, "hive rent shards")), now);
+  const ends = time === undefined ? undefined : endOf(time, now, "hive rent shards");
+  return described(saveRentShards(shards === null ? null : { shards, over: seconds }, ends), now);
 }
 
 /** What hive rent shards alone says of what holds. It throws a HiveError as readAllShards does. */
 export const rentShardsText = async (): Promise<string> => described(readAllShards(), Date.now());
 
+/** Which runs it is for, in words that go after those runs. */
+const tookLonger = ({ over }: Setting) => `took longer than ${count(over / 60, "minute")}`;
+
+/** What holds once the time of `set` is over, which is for other runs than those of `set` only when it says so. */
+function nextShown(next: Setting | null, set: Setting): string {
+  if (next === null) return "off again";
+  return `${next.shards} again${next.over === set.over ? "" : `, for runs that ${tookLonger(next)}`}`;
+}
+
 /** What a run does with the number that holds at that moment, or with off, with until when it holds and what does then, if it was set for a while, what keeps that number from counting now, and what there is to say of the dispatcher. */
 async function described(all: RentShards, at: number): Promise<string> {
-  const { shards, ends } = shardsAt(all, at);
+  const { set, ends } = shardsAt(all, at);
   const { note, cantRent, forShards } = await asked();
-  if (shards === null) return ["hive rent shards is off, so a run goes as shards by how long its tests took and how many machines are free.", ...note].join("\n");
-  const until = ends === null ? "" : ` This holds until ${momentOf(ends)}, and then it is ${shardsAt(all, ends).shards ?? "off"} again.`;
-  const says = [`A run of all the tests goes as ${shards} shards when it took longer than ${count(OVER / 60, "minute")} before, and the dispatcher rents a machine for each shard that has none, up to the level's most.${until}`];
+  if (set === null) return ["hive rent shards is off, so a run goes as shards by how long its tests took and how many machines are free.", ...note].join("\n");
+  const until = ends === null ? "" : ` This holds until ${momentOf(ends)}, and then it is ${nextShown(shardsAt(all, ends).set, set)}.`;
+  const says = [`A run of all the tests goes as ${set.shards} shards when it ${tookLonger(set)} before, and the dispatcher rents a machine for each shard that has none, up to the level's most.${until}`];
   let isOff = false;
   try {
     isOff = levelNow() === "off";
