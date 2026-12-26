@@ -1,8 +1,10 @@
 // What is kept of each chat with Claude in Telegram, in a folder of its own. The
 // notifier and the chat's own hive are at work there side by side, so each file
-// is written by one of them alone: the messages that wait and the end of the chat
-// by the notifier, and how far its turns are by the chat's hive, which holds the
-// lock meanwhile. Only chat.json has both, the notifier before that hive is there.
+// is written by one of them alone: the messages that wait, the user's tap and the
+// end of the chat by the notifier, and how far its turns are and the command that
+// waits for a tap by the chat's hive, which holds the lock meanwhile. Only
+// chat.json has both, the notifier before that hive is there. The chat's hive
+// takes away what it has seen to, and the notifier what is left as the chat ends.
 
 import { existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
@@ -29,10 +31,32 @@ export interface Turn {
   ended: boolean;
 }
 
-/** The files in a chat's folder: what is kept of it, the folder of the messages that wait, each by the number of its update, how far its last turn is, the update that ended it, the hive that has its turn, that hive's claude, and what its hives print. */
+/** A command that Claude asks for, which waits for the user's tap. */
+export interface Asked {
+  /** What its buttons hold, so that a tap on those of an earlier one counts for none. */
+  key: string;
+  /** The id of Claude's call. */
+  call: string;
+  /** The id of the message that the buttons are under, or null until the service has given it. */
+  message: number | null;
+  /** What that message says. */
+  text: string;
+  /** The messages that waited right before it was sent, by the numbers of their updates. They wait for the tap too. Any other was typed in the tap's place. */
+  waited: number[];
+}
+
+/** The user's tap on one of the buttons with `key`. */
+export interface Tapped {
+  key: string;
+  approved: boolean;
+}
+
+/** The files in a chat's folder: what is kept of it, the folder of the messages that wait, each by the number of its update, how far its last turn is, the command that waits for a tap, that tap, the update that ended it, the hive that has its turn, that hive's claude, and what its hives print. */
 const CHAT = "chat.json";
 const WAITING = "waiting";
 const TURN = "turn";
+export const ASKED = "asked";
+const TAP = "tap";
 const ENDED = "ended";
 const LOCK = "lock";
 const CLAUDE = "claude";
@@ -136,6 +160,59 @@ export function saveTurn(id: string, turn: Turn): void {
   save(fileOf(id, TURN), `${JSON.stringify(turn)}\n`);
 }
 
+/** In place of what a file holds: the file is there, but can't be read, as after a power cut. */
+export const UNREAD = "unread";
+
+/** The JSON object in the file, or null when the file isn't there. One with other JSON in it is an empty one. */
+function jsonIn(file: string): Record<string, unknown> | null | typeof UNREAD {
+  try {
+    const text = read(file);
+    return text === null ? null : Object(JSON.parse(text));
+  } catch {
+    return UNREAD;
+  }
+}
+
+/** The command that waits for a tap in the chat, or null when none does. */
+export function askedIn(id: string): Asked | null | typeof UNREAD {
+  const kept = jsonIn(fileOf(id, ASKED));
+  if (kept === null || kept === UNREAD) return kept;
+  const { key, call, message, text, waited } = kept;
+  if (typeof key !== "string" || typeof call !== "string" || typeof text !== "string" || !Array.isArray(waited)) return UNREAD;
+  return { key, call, message: typeof message === "number" ? message : null, text, waited: waited as number[] };
+}
+
+export function saveAsked(id: string, asked: Asked): void {
+  save(fileOf(id, ASKED), `${JSON.stringify(asked)}\n`);
+}
+
+/** Has the command that waits for a tap wait no more, and forgets the tap on it. */
+export function dropAsked(id: string): void {
+  rmSync(fileOf(id, ASKED), { recursive: true, force: true }); // First, since a tap on what isn't there counts for nothing.
+  dropTap(id);
+}
+
+/** The tap on the buttons of `asked`, or null when there was none. One on those of another command is none. */
+export function tapOn(id: string, asked: Asked): Tapped | null | typeof UNREAD {
+  const kept = jsonIn(fileOf(id, TAP));
+  if (kept === null || kept === UNREAD) return kept;
+  const { key, approved } = kept;
+  if (typeof key !== "string" || typeof approved !== "boolean") return UNREAD;
+  return key === asked.key ? { key, approved } : null;
+}
+
+export function saveTap(id: string, tap: Tapped): void {
+  save(fileOf(id, TAP), `${JSON.stringify(tap)}\n`);
+}
+
+/** Forgets the tap, so that another one counts. */
+export function dropTap(id: string): void {
+  rmSync(fileOf(id, TAP), { recursive: true, force: true });
+}
+
+/** Whether a message waits that came once the buttons of `asked` were there, and so in the place of a tap. `waiting` are those that wait. */
+export const isWrittenInstead = (asked: Asked, waiting: number[]): boolean => waiting.some((update) => !asked.waited.includes(update));
+
 /** Whether the chat has ended, by /end. */
 export const hasEnded = (id: string): boolean => existsSync(fileOf(id, ENDED));
 
@@ -153,13 +230,21 @@ export function endBy(id: string, update: number): void {
   save(fileOf(id, ENDED), `${update}\n`);
 }
 
-/** Whether there is something for the chat's hive to do: a message that waits, or a turn that hasn't ended. */
+/** Whether there is something for the chat's hive to do: a turn that hasn't ended, or a message that waits. While a command waits for a tap, that is the tap, or a message that was typed in its place. When what was kept of the command or of the tap can't be read, it is to tell the thread so. */
 export function isDue(id: string): boolean {
-  return !hasEnded(id) && (turnOf(id)?.ended === false || waitingIn(id).length > 0);
+  if (hasEnded(id)) return false;
+  if (turnOf(id)?.ended === false) return true;
+  const waiting = waitingIn(id);
+  const asked = askedIn(id);
+  if (asked === UNREAD) return true;
+  return asked === null ? waiting.length > 0 : tapOn(id, asked) !== null || isWrittenInstead(asked, waiting);
 }
 
 /** How the chat stands, to tell whether that has changed. */
-export const standOf = (id: string): string => JSON.stringify([turnOf(id), waitingIn(id)]);
+export function standOf(id: string): string {
+  const asked = askedIn(id);
+  return JSON.stringify([turnOf(id), waitingIn(id), ...(asked === null || asked === UNREAD ? [asked] : [asked.key, tapOn(id, asked)])]);
+}
 
 /** Has this process answer the chat, until the function that it gives back is called, or gives null when another one does. Throws as lock does. */
 export const lockChat = (id: string): (() => void) | null => lock(fileOf(id, LOCK), ANSWERING);
