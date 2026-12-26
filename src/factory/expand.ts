@@ -1002,28 +1002,35 @@ function selectedScorers(one: Import, root: string, from: string, its: ReturnTyp
  * with finding them and with the skills, each as the end of a problem of `one`. `root`,
  * `from` and `its` are as for selectedScorers. One that the import's own import files
  * select is only in `from`, right in its `skills`, which has none of the import's own.
- * So what `from` lacks is looked for in `root`. But one that these import files select,
- * or may, by a bundle or since one has a problem itself, isn't in two states, where
- * another of its name in `root`, such as one inside another skill, would be taken for it:
- * - The import couldn't be expanded, so that `from` is `root`. Why is told with the import.
- * - `skills` in `from`, or the skill's own folder there, can't be read, which is told
- *   here. It is looked for all the same when `root` has a skill of its name that is
- *   inside no other, since an import that is given another of that name isn't expanded.
- * When `root` lacks one, each thing there that can have hidden it is a problem too.
+ * So one that `from` lacks is looked for in `root`, but not when these import files
+ * select it, since another of its name in `root`, such as one inside another skill, would
+ * be taken for it. `from` lacks such a one in two states. Either the import couldn't be
+ * expanded, so that `from` is `root`, and why is told with the import. Or `from` isn't as
+ * hive made it any more, which is told here. When what the bundles of these import files
+ * bring can't be told by now, one that they may select isn't looked for in `root` either
+ * in the first state, nor when something in `from` can hide it and `root` has none of its
+ * name that is inside no other. An import that has such a one and is given another of its
+ * name can't be expanded. When `root` lacks one, each thing there that can have hidden it
+ * is a problem too.
  */
 function selectedSkills(one: Import, root: string, from: string, its: ReturnType<typeof readImports>): { skills: Files; problems: string[] } {
   if (one.skills.length === 0) return { skills: new Map(), problems: [] };
-  const mayBeGiven = (name: string) => its.problems.length > 0 || its.imports.some((other) => other.skills.includes(name) || isBundled(other));
+  const { imports: givers, problems: untaken } = withBundles(its, false); // Nothing more is fetched, since the import was expanded without that, or couldn't be.
   const given = from === root ? null : sharedSkills(from, one.skills);
   /** What can hide the skill called `name` in `from`. */
   const hiding = (name: string) => (given?.unseen ?? []).filter(({ at }) => at === "skills" || at === `skills/${name}`);
   const ofRoot = foldersOfSkills(root, true).map((at) => path.basename(at));
   const lacking = given?.missing ?? one.skills;
-  const untold = lacking.filter((name) => mayBeGiven(name) && (given === null || (hiding(name).length > 0 && !ofRoot.includes(name))));
-  const own = sharedSkills(root, lacking.filter((name) => !untold.includes(name)));
+  const ofGivers = lacking.filter((name) => {
+    if (givers.some((other) => other.skills.includes(name))) return true;
+    return untaken.length > 0 && (given === null || (hiding(name).length > 0 && !ofRoot.includes(name)));
+  });
+  const own = sharedSkills(root, lacking.filter((name) => !ofGivers.includes(name)));
   const missing = own.missing.map((name) => `it selects the skill ${name}, and ${whereOf(one)} has no folder of that name with a SKILL.md in its skills/`);
-  const unseen = [...untold.flatMap(hiding), ...(missing.length === 0 ? [] : own.unseen)].map(({ problem }) => problem);
-  return { skills: new Map([...(given?.files ?? []), ...own.files]), problems: [...new Set([...missing, ...unseen, ...(given?.problems ?? []), ...own.problems])] };
+  const unseen = missing.length === 0 ? [] : own.unseen.map(({ problem }) => problem);
+  // The import was expanded with nothing wrong in these skills, so whatever is wrong in `from` came later, and only there.
+  const changed = given === null ? [] : [...ofGivers.flatMap((name) => (hiding(name).length === 0 ? [`skills/${name}/SKILL.md: it isn't there`] : hiding(name).map(({ problem }) => problem))), ...given.problems];
+  return { skills: new Map([...(given?.files ?? []), ...own.files]), problems: [...new Set([...missing, ...unseen, ...own.problems, ...changed.map((problem) => `${from}: ${problem}`)])] };
 }
 
 /** Whether `folder` is a folder that has `name` in it, in those very capitals, since a Mac finds a file by its name in others too. */
