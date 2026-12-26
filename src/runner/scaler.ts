@@ -699,8 +699,8 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     keepAll([...(by === null ? [] : rentedLines(by, launches)), ...refusals.map((line): Kept => [line])]); // Those on what was rented too when a later launch failed.
   };
 
-  /** How many of the rented machines are starting, as `starting` of RentingState has it, or 0 while AWS can't say which there are. */
-  const startingNow = (hasConnected: (name: string) => boolean) => (isListed ? rented.filter((name) => !leaving.has(name) && !hasConnected(name)).length : 0);
+  /** The names of the rented machines that are starting, as `starting` of RentingState counts them, or none while AWS can't say which there are. */
+  const startingNow = (hasConnected: (name: string) => boolean) => (isListed ? rented.filter((name) => !leaving.has(name) && !hasConnected(name)) : []);
   const cantRent = () => (figures === null ? noFigures : whyNot());
 
   return {
@@ -730,12 +730,16 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       const now = facts();
       const names = known(now);
       const spare = now !== null && isInUse(now, names) ? sparesOf(figuresAt(levelAt(levels, Date.now())), now.workers, names.filter((name) => !leaving.has(name))).filter((name) => !isLeftFree(name)).length : 0;
-      const starting = startingNow(hasConnected);
+      const starting = startingNow(hasConnected).length;
       const givenBack = isListed ? leaving.size : 0;
       return { rented: isListed ? rented.length : null, why: whyNot(), ...(spare === 0 ? {} : { spare }), ...(starting === 0 ? {} : { starting }), ...(givenBack === 0 ? {} : { leaving: givenBack }) };
     },
     cantRent,
-    mayCome: (level, hasConnected) => (level === "off" || cantRent() !== null ? 0 : startingNow(hasConnected) + Math.max(0, figuresAt(level).most - known(facts()).length)),
+    mayCome: (level, hasConnected) => {
+      if (level === "off" || cantRent() !== null) return 0;
+      const now = facts();
+      return startingNow(hasConnected).filter((name) => now?.getsNone(name) !== true).length + Math.max(0, figuresAt(level).most - known(now).length);
+    },
     stop: async () => {
       stopping.abort();
       await Promise.allSettled([looking, ...leaving.values()]);

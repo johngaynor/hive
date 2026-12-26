@@ -4,9 +4,11 @@
 // dispatcher that these run.
 
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import type { TestContext } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import { setLevel } from "../../src/runner/level.ts";
+import { dispatcherFile } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
 import { test, until } from "../dispatching.ts";
 import { MINUTE } from "./dispatcher-shared.ts";
@@ -150,8 +152,28 @@ const SCENES: [what: string, level: string, play: (scene: Scene, t: TestContext)
       assert.deepEqual(await renting(), { rented: 1, why: null });
     },
   ],
+  [
+    "before the first look, as many machines may come as the level's most leaves beyond those that have a price",
+    "low",
+    async () => {
+      writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-1\n0.16 ubuntu@rent-2\n");
+      assert.deepEqual([(await renting())!.rented, await mayCome()], [null, 3]);
+    },
+  ],
+  ...([["switched off", "off", "this Mac\nubuntu@rent-1\n"], ["held", "held", "ubuntu@rent-1\n"]] as const).map(([what, file, text]): (typeof SCENES)[number] => [
+    `a machine that is starting and is ${what} isn't one that may come, and still takes up room`,
+    "low",
+    async ({ cloud, look }) => {
+      cloud.add("rent-1");
+      cloud.add("rent-2");
+      writeFileSync(dispatcherFile(file), text);
+      await look();
+      assert.deepEqual(await renting(), { rented: 2, why: null, starting: 2 });
+      await until("only rent-2 and 3 more may come", async () => (await mayCome()) === 4); // The dispatcher reads such a file each second.
+    },
+  ]),
   ...([
-    ["and no more once it has gone", async ({ cloud }, goesOn) => {
+    ["and no more once it has gone",async ({ cloud }, goesOn) => {
       goesOn();
       await untilRenting({ rented: 1, why: null, starting: 1 });
       assert.equal(await mayCome(), 5, "the one that is starting, and 4 more up to the 5 of low");
