@@ -22,7 +22,7 @@ import { SECRETS, settingsIn } from "../card/step-shared.ts";
 import { CLI, isGoing, test, until } from "../dispatching.ts";
 import { clonedRepo, commands, fakeClaude, inSpace, linkSecondRepo, newRun, setAccount, setBilling, setEnv } from "../fake-claude.ts";
 import { FACTORY, QUESTION, workingClaude } from "../fake-cli.ts";
-import { FIRST_THREAD } from "../fake-telegram.ts";
+import { FIRST_THREAD, REPLIES, RETRY_AFTER } from "../fake-telegram.ts";
 import type { Asked, Fails, FakeTelegram } from "../fake-telegram.ts";
 import { remember } from "../leftovers.ts";
 import { FIRST_UPDATE, PAIRED, buttonsOf, chatFile, emptySpace, fresh, keepChatIn, kept, messagesOf, notifierFile, sentOf, spaceFolder, startNotifier, taken, textOf } from "./notifier-shared.ts";
@@ -131,7 +131,7 @@ for (const [what, spaces, text, name, message, space, send = (telegram: FakeTele
   });
 }
 
-test("a chat's thread shows typing until the whole reply is there, in parts that Telegram takes, also when the notifier has stopped and Telegram can't be reached at first", async (t) => {
+test("a chat's thread shows typing until the whole reply is there, in parts that Telegram takes as plain text when it refuses the Markdown, also when the notifier has stopped and Telegram can't be reached at first", async (t) => {
   const { telegram } = fresh(t);
   // Its parts end at a line break, at a space since the last line break is in the first half, before an emoji that the cut would split, and at the end of what is only line breaks from there on, which is no part.
   const parts = [`${"a".repeat(2999)}\n`, `${"b".repeat(1500)}\n${"b".repeat(1500)} `, "c".repeat(4095), `😀${"\n".repeat(4094)}`, "\n".repeat(4096), `${"\n".repeat(100)}The end.`];
@@ -145,14 +145,52 @@ test("a chat's thread shows typing until the whole reply is there, in parts that
   assert.deepEqual(sentOf(telegram), []);
   await until("claude is at work", () => existsSync(claude.started));
   assert.equal(await notifier.stop(), 130);
-  telegram.fail("throws", "sendMessage");
+  telegram.fail("throws", ...REPLIES);
   claude.finish();
   const failed = () => telegram.tried().findIndex((asked) => asked.failed === true);
-  await until("the first part can't be sent", () => failed() >= 0);
+  await until("the reply can't be sent", () => failed() >= 0);
   await until("typing is still shown", () => typingIn(telegram.tried().slice(failed())).length > 0);
-  telegram.fail(null);
+  telegram.fail("rejects", "sendRichMessage");
   await until("the chat's process has ended", () => !isGoing(pid));
   assert.deepEqual(messagesOf(telegram), parts.filter((part) => part.trim() !== "").map((part) => [PAIRED, FIRST_THREAD, part]));
+  assert.ok(sentOf(telegram).every(({ method }) => method === "sendMessage"));
+  const output = readFileSync(chatFile(FIRST_THREAD, "output"), "utf8");
+  assert.ok(output.endsWith("\nTelegram couldn't do sendRichMessage: Bad Request: chat not found\nIt is sent as plain text instead.\n"), output);
+});
+
+test("only the message whose Markdown Telegram refuses comes as plain text, as Claude wrote it, and when Telegram says to wait, each comes once after that", async (t) => {
+  const { telegram } = fresh(t);
+  const [first, second] = [`Costs $5.\n${"a".repeat(20000)}\n\n`, `See ![it](https://b.test).\n${"b".repeat(20000)}`];
+  const claude = workingClaude(t, [replies(first + second), replies(first + second)]);
+  emptySpace(t, "acme");
+  const notifier = await startNotifier(t, telegram);
+  telegram.send(PAIRED, "/new What is it?");
+  const pid = await started(notifier);
+  await until("claude is at work", () => existsSync(claude.started));
+  telegram.fail("waits", "sendRichMessage");
+  claude.finish();
+  const refused = () => telegram.tried().filter(({ method, failed }) => method === "sendRichMessage" && failed === true).length;
+  await until("Telegram has said to wait", () => refused() === 1);
+  telegram.fail(null);
+  await until("the first message is sent", () => sentOf(telegram).length > 0, 30);
+  const [said, sent] = telegram.tried().flatMap(({ method }, nth) => (method === "sendRichMessage" ? [telegram.times()[nth]!] : []));
+  assert.ok(sent! - said! >= RETRY_AFTER * 1000 - 100, `it came after ${sent! - said!} ms`); // A timer can end a little early.
+  await until("the chat's process has ended", () => !isGoing(pid));
+  assert.deepEqual(sentOf(telegram).map((asked) => [asked.method, textOf(asked)]), [["sendRichMessage", first.replace("$", "\\$").trimEnd()], ["sendRichMessage", second.replace("!", "")]]);
+  assert.equal(readFileSync(chatFile(FIRST_THREAD, "output"), "utf8"), `Telegram couldn't do sendRichMessage: Too Many Requests: retry after ${RETRY_AFTER}\nIt tries again in ${RETRY_AFTER} seconds.\n`);
+
+  telegram.fail("rejects", "sendRichMessage");
+  telegram.hold("sendMessage");
+  telegram.sendIn(PAIRED, FIRST_THREAD, "Again?"); // Claude answers it at once, with the same.
+  await until("the first message comes as plain text", () => sentOf(telegram).some(({ method }) => method === "sendMessage"));
+  telegram.fail(null);
+  telegram.hold(null);
+  await answered(notifier, 2);
+  const [last, ...plain] = sentOf(telegram).slice(2).reverse();
+  assert.deepEqual([last!.method, textOf(last!)], ["sendRichMessage", second.replace("!", "")]);
+  assert.ok(plain.every(({ method }) => method === "sendMessage"));
+  assert.equal(plain.reverse().map(textOf).join(""), first);
+  assert.equal(await notifier.stop(), 130);
 });
 
 test("a second /new opens a thread of its own, and Claude answers each in its own", async (t) => {
@@ -717,9 +755,9 @@ test("once the chat is unpaired while Claude works, typing is shown there no mor
 const GIVEN_UP: [what: string, meanwhile: (telegram: FakeTelegram) => void, then: (() => void) | null, says: string][] = [
   ["the chat is unpaired while Claude answers", unpaired, null, NOT_PAIRED],
   ["another chat is paired while Claude answers", anotherPaired, null, NOT_PAIRED],
-  ["the chat is unpaired while Telegram can't be reached", (telegram) => telegram.fail("throws", "sendMessage"), unpaired, NOT_PAIRED],
-  ["Telegram refuses the reply", (telegram) => telegram.fail("rejects", "sendMessage"), null, "Telegram couldn't do sendMessage: Bad Request: chat not found\nThe rest of the reply isn't sent.\n"],
-  ["Telegram no longer takes the bot's token", (telegram) => telegram.fail("refuses", "sendMessage"), null, "Make a new one with @BotFather, and save it in place of the old one.\nThe rest of the reply isn't sent.\n"],
+  ["the chat is unpaired while Telegram can't be reached", (telegram) => telegram.fail("throws", ...REPLIES), unpaired, NOT_PAIRED],
+  ["Telegram refuses the reply", (telegram) => telegram.fail("rejects", ...REPLIES), null, "Telegram couldn't do sendMessage: Bad Request: chat not found\nThe rest of the reply isn't sent.\n"],
+  ["Telegram no longer takes the bot's token", (telegram) => telegram.fail("refuses", ...REPLIES), null, "Make a new one with @BotFather, and save it in place of the old one.\nThe rest of the reply isn't sent.\n"],
 ];
 for (const [what, meanwhile, then, says] of GIVEN_UP) {
   test(`when ${what}, the reply isn't sent, and the chat's process ends`, async (t) => {
@@ -793,7 +831,7 @@ for (const [what, change, sentWith] of TOKENS) {
     change(token);
     claude.finish();
     await until("the chat's process has ended", () => !isGoing(pid));
-    assert.deepEqual(sentOf(telegram).map(({ token, body }) => [token, body.text]), [[sentWith, REPLY]]);
+    assert.deepEqual(sentOf(telegram).map((asked) => [asked.token, textOf(asked)]), [[sentWith, REPLY]]);
     assert.equal(await notifier.stop(), 130);
   });
 }
@@ -839,7 +877,7 @@ const settingsFor = (space: string[], mains: string[]) => ({
 });
 
 const ON_A_PHONE =
-  "This chat is in Telegram, and the user reads it on a phone, so keep your replies short. You can read files and run commands that only read. You have no tool that changes a file, so propose a card for a change to a repo. A command that needs more, such as `hive run`, `hive answer` or a call to Linear, has to leave the sandbox: run it with Bash and `dangerouslyDisableSandbox` set to true. The user then gets the whole command with the buttons Approve and Deny, and it runs only once they have tapped Approve. Right before each such command, say in a line or two what it does and why, such as which card it starts and what that asks for. That tap is the yes that the rules above ask for, so don't ask for a typed one too. Run one such command at a time, and write it plainly. When the user taps Deny, don't run it in another form, and ask what they want instead. For Linear, call https://api.linear.app/graphql with curl in such a command, which reads the key itself and gives it to curl on stdin, since any program can read a command's arguments, as in `printf 'Authorization: %s\\n' \"$(security find-generic-password -s hive-linear -w)\" | curl -sS -H @- -H 'Content-Type: application/json' --data '{\"query\":\"{ viewer { name } }\"}' https://api.linear.app/graphql`. Never print the key. A command that has to do with the bot's token or its pairing, or that runs `hive notifier`, is refused, and the user isn't asked.";
+  "This chat is in Telegram, and the user reads it on a phone, so keep your replies short. Your Markdown is shown there, with its headings, lists, tables and code blocks, but no images and no HTML. You can read files and run commands that only read. You have no tool that changes a file, so propose a card for a change to a repo. A command that needs more, such as `hive run`, `hive answer` or a call to Linear, has to leave the sandbox: run it with Bash and `dangerouslyDisableSandbox` set to true. The user then gets the whole command with the buttons Approve and Deny, and it runs only once they have tapped Approve. Right before each such command, say in a line or two what it does and why, such as which card it starts and what that asks for. That tap is the yes that the rules above ask for, so don't ask for a typed one too. Run one such command at a time, and write it plainly. When the user taps Deny, don't run it in another form, and ask what they want instead. For Linear, call https://api.linear.app/graphql with curl in such a command, which reads the key itself and gives it to curl on stdin, since any program can read a command's arguments, as in `printf 'Authorization: %s\\n' \"$(security find-generic-password -s hive-linear -w)\" | curl -sS -H @- -H 'Content-Type: application/json' --data '{\"query\":\"{ viewer { name } }\"}' https://api.linear.app/graphql`. Never print the key. A command that has to do with the bot's token or its pairing, or that runs `hive notifier`, is refused, and the user isn't asked.";
 
 /** Each row is the account that agents run on, or null in API mode, how the space gets its repos, which gives their main folders and what a chat in Herdr is told of them, and the tokens of the user's own that claude still has. */
 const SESSIONS: [what: string, account: string | null, repos: (t: TestContext) => { mains: string[]; about: Parameters<typeof aboutSpace>[0] }, tokens: string[]][] = [
@@ -904,6 +942,7 @@ for (const [what, account, repos, tokens] of SESSIONS) {
       "--print",
       "--output-format=stream-json",
       "--verbose",
+      "--include-partial-messages",
       `--append-system-prompt=${prompt}`,
       "--setting-sources=",
       "--strict-mcp-config",
