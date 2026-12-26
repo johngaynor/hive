@@ -182,8 +182,10 @@ export const USAGE = `Usage:
                               from 2 to 32, or as test-shards of the repo's hive.yaml when that is smaller, and have the dispatcher
                               rent a machine for each shard that has none, up to the level's most.
                               At the level off, it changes nothing until you set another
+  hive rent shards <n> --for <time>
+                              The same for a while, such as 30m or 2h, after which what held before holds again
   hive rent shards off        Have runs go as shards by how long their tests took and how many machines are free, as it is until you set a number
-  hive rent shards            Say which of the two holds
+  hive rent shards            Say which of the two holds, and until when if it was set for a while
   hive rent profile <name>    Have hive ask AWS with that profile of the aws command from now on, also the dispatcher that runs,
                               once AWS has answered with it. With one whose key doesn't expire, hive still rents when your sign-in ends
   hive rent profile --make    Say what the next command would make at AWS, with which sign-in and in which region, and make nothing.

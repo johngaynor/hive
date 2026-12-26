@@ -660,7 +660,20 @@ It is off until you set a number, and then holds for every repo until you set an
 
 - **The number is a whole number from 2 to 32.** Any other word but `off` is refused with `hive rent shards takes a whole number from 2 to 32, or off, as in hive rent shards 8.`, and what you had set stays.
 - **The run goes as exactly that many shards,** also while other runs wait and with fewer machines free. Only the repo's `test-shards` in its `hive.yaml` can make it fewer, when that is a smaller number. `hive test` says which of the two decided: `The tests run as 8 shards, as hive rent shards says`, or `The tests run as 4 shards, as the repo's hive.yaml says`. A [pinned area](tests.md#a-test-area-that-runs-on-one-machine) goes in beside the shards and rents nothing.
-- **It counts from the next `hive test`,** with no restart of the dispatcher. Shards that were handed in already go on as they were, and still rent, when you set another number or `off`, and when the dispatcher starts again.
+- **It counts from the next `hive test`,** with no restart of the dispatcher. Shards that were handed in already go on as they were, and still rent, when you set another number or `off`, when the time of a number is over, and when the dispatcher starts again.
+
+**`--for` sets a number for a while,** after which what held before holds again, so you can't leave it on by mistake and go on paying for the machines:
+
+```sh
+hive rent shards 16 --for 2h
+```
+
+It then says until when that is and what holds then, as in `This holds until 22 Dec 16:02, and then it is 8 again.`, or `and then it is off again.`, after its first sentence. So does `hive rent shards` alone until the time is over. The time is as for [`hive rent level`](#let-hive-rent-by-itself): a whole number from 1 up with `m` for minutes or `h` for hours. Any other time is refused, as in `hive rent shards can't be set for 30. Give a whole number from 1 up with m or h, as in 30m or 2h.`, and what you had set stays.
+
+- **It goes by the clock,** so what held before holds again from the next `hive test` after the time is over, also when no dispatcher ran meanwhile.
+- **A number or `off` that you set without `--for`** holds from then on, whatever was set for a while. `off` can't be set for a while.
+- **A number that you set for a while over another one for a while** goes back to that one when its time isn't over yet, and otherwise to the one before it.
+- **When the file with the number can't be read or understood,** `--for` is refused with why, since what to go back to isn't known. Set a number or `off` without `--for` first.
 
 **What it costs:** a rented machine is about 13 cents an hour on spot, so 8 of them are about $1.05 an hour while they are up. Each also costs while it starts, and until it has had no run for [the level's idle time](#set-how-long-a-machine-has-no-run-before-it-is-given-back), which is 1 minute by default. So a run in 8 shards costs more than the same run on one machine, since its tests take as long in all, and each machine has that time of its own beside them. [`hive rent usage`](#see-how-much-of-their-time-had-a-run) says what the machines cost.
 
@@ -686,7 +699,7 @@ When the dispatcher can't say how it stands, a long run of all the tests goes as
 **How it fits with [the level](#let-hive-rent-by-itself):** each of these shards that waits counts as a run of its own, also while a machine has another shard of the run:
 
 - **None of them waits for [the level's time](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it),** so at `low` and `moderate` too, a machine is rented for each at the dispatcher's next look, up to 15 seconds later. A shard for which a machine is free or on its way has no other one rented.
-- **What a level does names them while a number is set,** where any other run has to wait. `hive rent level`, `hive rent set` and `hive rent reset` then say `A run that no busy machine could take doesn't wait, and neither does a shard that comes of hive rent shards.`, and so does the tile [Autoscaler](your-cards-in-herdr.md#your-cards-in-herdr) in Herdr, in fewer words. Once you turn it off, or while the file with the number can't be used, they leave the shards out, also while some that were handed in before still wait and rent. They leave them out too with a dispatcher that still runs an older hive, which rents for none of them by itself.
+- **What a level does names them while a number is set,** where any other run has to wait. `hive rent level`, `hive rent set` and `hive rent reset` then say `A run that no busy machine could take doesn't wait, and neither does a shard that comes of hive rent shards.`, and so does the tile [Autoscaler](your-cards-in-herdr.md#your-cards-in-herdr) in Herdr, in fewer words. Once it is off, also since the time of a number is over, or while the file with the number can't be used, they leave the shards out, also while some that were handed in before still wait and rent. They leave them out too with a dispatcher that still runs an older hive, which rents for none of them by itself.
 - **[The most of the level](#set-how-many-machines-a-level-rents-at-most) holds,** which is 5 at `low` and 8 at `moderate` by default. The shards beyond that wait until a machine is free, so the run then takes longer than with a machine for each.
 - **They count towards [the number of runs from which on none has to wait](#set-from-how-many-waiting-runs-on-none-has-to-wait),** which is 5 at `moderate` by default. So while 5 of them wait, a machine is rented at once for every other run that waits too.
 - **[The spares](#set-how-many-spare-machines-a-level-keeps) come on top,** up to the level's most, and a shard takes one that is free as any run does.
@@ -695,9 +708,9 @@ When the dispatcher can't say how it stands, a long run of all the tests goes as
 
 **[A spike](#rent-a-spike) is something else:** it rents up to the most of `max` once, whatever runs wait, and changes nothing of how a run is split. This rents only for such a run, each time that there is one, and no more machines than it has shards that wait. The machines of a spike take these shards as any other run, and none is rented for a shard that one of them is free for.
 
-The number is kept in `~/.hive/dispatcher/rent-shards`, which `hive test` reads each time that it could split a run of all the tests:
+The number is kept in `~/.hive/dispatcher/rent-shards`, where one that was set for a while has a line of its own above the last one, with the moment at which it ends, such as `16 until 2026-12-22T16:02:00.000Z`. `hive test` reads the file each time that it could split a run of all the tests:
 
-- **When that file can't be read or has no such number in it,** `hive rent shards` alone says why and ends with 1. `hive test` says `The tests go as if hive rent shards were off, since hive can't tell what it is set to:` with why, and goes on. Set a number or `off` to put a new file in its place.
+- **When that file can't be read, or isn't as `hive rent shards` saves it,** `hive rent shards` alone says why and ends with 1. `hive test` says `The tests go as if hive rent shards were off, since hive can't tell what it is set to:` with why, and goes on. Set a number or `off` to put a new file in its place.
 - **When the number can't be saved,** such as with a folder in place of the file, the command says why and ends with 1.
 
 ## See what the dispatcher rented and gave back, and why

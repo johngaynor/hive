@@ -31,8 +31,20 @@ export const FIRST_THREAD = 7000;
 /** The settings that the fake's bot starts with, which are all that it can be given: threads are off, and once they are on, its users can open them too. */
 const NEW_BOT = { has_topics_enabled: false, allows_users_to_create_topics: true };
 
-/** How each ask fails: fetch throws an error that quotes the URL, Telegram refuses the token with a description that quotes it, or it rejects what it was asked. */
-export type Fails = "throws" | "refuses" | "rejects" | null;
+/** How each ask fails: fetch throws an error that quotes the URL, Telegram refuses the token with a description that quotes it, it rejects what it was asked, or it says to wait RETRY_AFTER seconds. */
+export type Fails = "throws" | "refuses" | "rejects" | "waits" | null;
+
+/** How long the fake says to wait when an ask "waits", in seconds. It is longer than what hive waits by itself. */
+export const RETRY_AFTER = 7;
+
+/** The methods that send a reply: with its Markdown, and as plain text. */
+export const REPLIES = ["sendRichMessage", "sendMessage"];
+
+/** What the methods for rich messages take, by the names on Telegram's page of its Bot API. The fake refuses anything else. */
+const RICH = {
+  sendRichMessage: ["chat_id", "message_thread_id", "rich_message"],
+  sendRichMessageDraft: ["chat_id", "message_thread_id", "draft_id", "rich_message", "can_stop", "keep_on_stop"],
+};
 
 export interface FakeTelegram {
   /** What a hive is to have in its environment to ask the fake. It has the token too, unless the fake was given none. */
@@ -45,14 +57,18 @@ export interface FakeTelegram {
   sendIn: (chat: number, thread: number, text: string | null, to?: number) => void;
   /** Has a user in a chat press the button with `data` under the message `message`, as the next update: `sender`, which is the chat's own id by default. */
   press: (chat: number, message: number, data: string, sender?: number) => void;
+  /** Has the user of a chat tap Stop under the draft `draft` in its thread `thread`, as the next update. As with Telegram, a hive gets it only when it asks for such updates. */
+  stop: (chat: number, thread: number, draft: number) => void;
   /** All that the fake was asked so far, but for getUpdates, and for what failed since `fail` had it so. What the fake refuses since it doesn't know it is there too: a method, with a 404, as Telegram does, and a setting, with a 400. What Telegram does with a setting that it doesn't know hasn't been checked. */
   asked: () => Asked[];
   /** The same, with each ask that failed since `fail` named its method. */
   tried: () => Asked[];
+  /** When each ask that `tried` gives came, in milliseconds since 1970, in the same order. */
+  times: () => number[];
   /** How many updates there are. */
   count: () => number;
-  /** Has each ask from now on fail so, or only those for `method`, or none with null. */
-  fail: (fails: Fails, method?: string) => void;
+  /** Has each ask from now on fail so, or only those for `methods` when any is given, or none with null. */
+  fail: (fails: Fails, ...methods: string[]) => void;
   /** Has each message that it is asked to send from now on wait `ms` milliseconds before the fake answers, once it is in what the fake was asked. */
   slow: (ms: number) => void;
   /** Has each ask for `method` from now on wait before the fake answers, or fails when `fail` named that method, once it is in what the fake was asked, until this is called with another one, or with null for none. */
@@ -79,26 +95,31 @@ import { setTimeout } from "node:timers/promises";
 const [log, updates, failing, slowness, held, settings, pinned] = ${JSON.stringify([log, updates, failing, slowness, held, settings, pinned])};
 const read = () => readFileSync(updates, "utf8").split("\\n").filter(Boolean).map((line) => JSON.parse(line));
 const json = (file) => JSON.parse(readFileSync(file, "utf8"));
-const refusal = (status, description) => new Response(JSON.stringify({ ok: false, error_code: status, description }), { status });
+const refusal = (status, description, more = {}) => new Response(JSON.stringify({ ok: false, error_code: status, description, ...more }), { status });
+const rich = ${JSON.stringify(RICH)};
+const isRich = ({ rich_message: one, draft_id }, method) => Object.keys(one ?? {}).join() === "markdown" && typeof one.markdown === "string" && one.markdown !== "" && (method === "sendRichMessage" || (Number.isInteger(draft_id) && draft_id !== 0));
 const done = (method) => (existsSync(log) ? readFileSync(log, "utf8").split("\\n").filter((line) => line.includes('"method":"' + method + '"') && !line.endsWith('"failed":true}')).length : 0);
 globalThis.fetch = async (url, { body, signal }) => {
   const [, token, method] = /^https:\\/\\/api\\.telegram\\.org\\/bot([^/]+)\\/(\\w+)$/.exec(String(url));
   const asked = JSON.parse(body);
-  const [how, only] = readFileSync(failing, "utf8").split(" ");
-  const fails = only === undefined || only === method ? how : "";
+  const [how, ...only] = readFileSync(failing, "utf8").split(" ");
+  const fails = only.length === 0 || only.includes(method) ? how : "";
   const answers = async () => { while (readFileSync(held, "utf8") === method) await setTimeout(20); };
-  if (only === method) {
-    appendFileSync(log, JSON.stringify({ token, method, body: asked, failed: true }) + "\\n");
+  if (only.includes(method)) {
+    appendFileSync(log, JSON.stringify({ at: Date.now(), token, method, body: asked, failed: true }) + "\\n");
     await answers();
   }
   if (fails === "throws") throw new TypeError("fetch failed for " + url, { cause: new Error("getaddrinfo ENOTFOUND " + url) });
   if (fails === "refuses") return refusal(401, "Unauthorized: " + url);
   if (fails === "rejects" && method !== "getUpdates") return refusal(400, "Bad Request: chat not found");
+  if (fails === "waits" && method !== "getUpdates") return refusal(429, "Too Many Requests: retry after ${RETRY_AFTER}", { parameters: { retry_after: ${RETRY_AFTER} } });
   if (method !== "getUpdates") {
     const results = {
       getMe: () => ({ id: 1, is_bot: true, username: "hive_test_bot", ...Object.fromEntries(Object.entries({ ...json(settings), ...json(pinned) }).filter(([, value]) => value !== null)) }),
       setMySettings: () => (writeFileSync(settings, JSON.stringify({ ...json(settings), ...asked })), true),
-      sendMessage: () => ({ message_id: done("sendMessage") }),
+      sendMessage: () => ({ message_id: done("sendMessage") + done("sendRichMessage") }),
+      sendRichMessage: () => ({ message_id: done("sendMessage") + done("sendRichMessage") }),
+      sendRichMessageDraft: () => true,
       createForumTopic: () => ({ message_thread_id: ${FIRST_THREAD} - 1 + done("createForumTopic"), name: asked.name }),
       editForumTopic: () => true,
       editMessageText: () => true,
@@ -107,10 +128,11 @@ globalThis.fetch = async (url, { body, signal }) => {
       setMyCommands: () => true,
       deleteMyCommands: () => true,
     };
-    appendFileSync(log, JSON.stringify({ token, method, body: asked }) + "\\n");
+    appendFileSync(log, JSON.stringify({ at: Date.now(), token, method, body: asked }) + "\\n");
     if (results[method] === undefined) return refusal(404, "Not Found");
     const unknown = method === "setMySettings" ? Object.keys(asked).find((name) => !(name in json(settings))) : undefined;
     if (unknown !== undefined) return refusal(400, "Bad Request: there is no setting " + unknown);
+    if (method in rich && (Object.keys(asked).some((name) => !rich[method].includes(name)) || !isRich(asked, method))) return refusal(400, "Bad Request: that is no rich message");
     await answers();
     const result = results[method]();
     if (method === "sendMessage") await setTimeout(Number(readFileSync(slowness, "utf8")));
@@ -119,7 +141,8 @@ globalThis.fetch = async (url, { body, signal }) => {
   for (let tries = 0; tries < 40; tries++) {
     if (signal?.aborted) throw new DOMException("This operation was aborted", "AbortError");
     const waiting = read().filter(({ update_id }) => update_id >= asked.offset);
-    if (waiting.length > 0) return Response.json({ ok: true, result: waiting });
+    const wanted = waiting.filter((update) => !("stopped_message_generation" in update) || asked.allowed_updates.includes("stopped_message_generation"));
+    if (wanted.length > 0) return Response.json({ ok: true, result: wanted });
     await setTimeout(50);
   }
   return Response.json({ ok: true, result: [] });
@@ -132,7 +155,8 @@ globalThis.fetch = async (url, { body, signal }) => {
   const message = (chat: number, more: object = {}) => ({ message_id: 1000 + next, chat: chatOf(chat), ...more });
   /** Who a message is from: a user, or, for an anonymous admin, Telegram's GroupAnonymousBot, with the chat as its sender. */
   const fromOf = (chat: number, sender: Sender = chat) => (sender === "anonymous" ? { from: { id: ANONYMOUS, is_bot: true }, sender_chat: chatOf(chat) } : { from: { id: sender } });
-  const tried = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Asked) : []);
+  const logged = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Asked & { at: number }) : []);
+  const tried = () => logged().map(({ at: _, ...asked }): Asked => asked);
   return {
     env: { NODE_OPTIONS: `--import=${pathToFileURL(module)}`, ...(token === null ? {} : { HIVE_TELEGRAM_TOKEN: token }) },
     send: (chat, text, sender) => add({ message: message(chat, { text, ...fromOf(chat, sender) }) }),
@@ -143,10 +167,12 @@ globalThis.fetch = async (url, { body, signal }) => {
       add({ message: message(chat, { ...(text === null ? { photo: [] } : { text }), ...fromOf(chat), ...inThread, reply_to_message: message(chat, { ...inThread, ...(to === undefined ? start : { message_id: to }) }) }) });
     },
     press: (chat, to, data, sender = chat) => add({ callback_query: { id: `press-${next}`, from: { id: sender }, message: message(chat, { message_id: to }), data } }),
+    stop: (chat, thread, draft) => add({ stopped_message_generation: { chat: chatOf(chat), message_thread_id: thread, draft_id: draft } }),
     asked: () => tried().filter(({ failed }) => failed !== true),
     tried,
+    times: () => logged().map(({ at }) => at),
     count: () => next - 100,
-    fail: (fails, method) => writeFileSync(failing, fails === null ? "" : method === undefined ? fails : `${fails} ${method}`),
+    fail: (fails, ...methods) => writeFileSync(failing, fails === null ? "" : [fails, ...methods].join(" ")),
     slow: (ms) => writeFileSync(slowness, String(ms)),
     hold: (method) => writeFileSync(held, method ?? ""),
     pin: (settings) => writeFileSync(pinned, JSON.stringify(settings)),

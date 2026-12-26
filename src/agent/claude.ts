@@ -157,7 +157,7 @@ export interface Result extends Event {
   /** Why it stopped, which is `tool_deferred` when a hook answered `defer` to a call of a tool. */
   stop_reason?: string | null;
   /** The call that it stopped for then. */
-  deferred_tool_use?: { id?: unknown; input?: { command?: unknown } } | null;
+  deferred_tool_use?: { id?: unknown; name?: unknown; input?: Record<string, unknown> } | null;
 }
 
 /** Runs a session until it ends. `billing` is the key or the account that it is billed to, and `values` what valuesOf gives for its MCP servers. Both are read as it starts. In all that it gives back, throws or tells `spec` of what Claude Code prints, that key and those values are taken out, but for the session's id and a word of the answer that hive gave to choose from. A session that is carried on can also say a value that isn't in `values` any more, such as one that a secret had before, and that stays in. */
@@ -608,8 +608,8 @@ const SECRETS = [
 /** The files in a repo, at any depth, where its keys and sign-ins may be. */
 export const KEY_FILES = [".env", ".env.*", "*.pem", "*.key", "*.p12", ".npmrc", ".claude/settings.local.json"];
 
-/** What no agent may read in another repo of the card's space, at any depth: its KEY_FILES, and a git folder, whose settings can hold a token in a remote's URL. */
-const SHIELDED = [...KEY_FILES, ".git/**"];
+/** What no agent may read in another repo of the card's space, and no chat in Telegram may change in one of its space, at any depth: its KEY_FILES, and a git folder, whose settings can hold a token in a remote's URL. */
+export const SHIELDED = [...KEY_FILES, ".git/**"];
 
 /** The folder that a session works in, and its git folders. */
 type Place = GitFolders & { folder: string };
