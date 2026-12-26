@@ -319,6 +319,7 @@ const NARROWED: [file: string, lines: string[]][] = [
   ["src/agent/claude.ts", ["agent, for src/agent/claude.ts", `docs, ${ALWAYS}`, `imports, ${ALWAYS}`, `runner/changed, ${ALWAYS}`, `shards, ${ALWAYS}`]],
   ["src/runner/reach.ts", [`docs, ${ALWAYS}`, `imports, ${ALWAYS}`, "runner, for src/runner/reach.ts", `shards, ${ALWAYS}`]],
   ["src/card/log.ts", ["card, for src/card/log.ts", `docs, ${ALWAYS}`, `imports, ${ALWAYS}`, `runner/changed, ${ALWAYS}`, `shards, ${ALWAYS}`]],
+  ["src/git/code.ts", gitFor("src/git/code.ts")],
   ["src/git/git.ts", gitFor("src/git/git.ts")],
   ["src/git/place.ts", gitFor("src/git/place.ts")],
   ["src/git/worktree.ts", gitFor("src/git/worktree.ts")],
