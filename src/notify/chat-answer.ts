@@ -15,7 +15,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { aboutSpace } from "../agent/chat-prompt.ts";
 import { CutOff, SessionGone, runChat } from "../agent/chat.ts";
 import type { Reply } from "../agent/chat.ts";
-import type { Tap } from "../agent/chat-guard.ts";
+import type { Tap } from "../agent/chat-hook.ts";
 import { hearInterrupt } from "../card/stop.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { plain } from "../plain.ts";

@@ -1,6 +1,7 @@
 // What the hook of a chat in Telegram says of each command and of each change to a
 // file, run as Claude Code runs it, from the settings that runChat gives.
 // Starts hive: none
+// Starts file: src/agent/chat-guard.ts
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -10,7 +11,7 @@ import path from "node:path";
 import { text as textOf } from "node:stream/consumers";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import type { Tap } from "../../src/agent/chat-guard.ts";
+import type { Tap } from "../../src/agent/chat-hook.ts";
 import { runChat } from "../../src/agent/chat.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { settingsIn } from "../card/step-shared.ts";
