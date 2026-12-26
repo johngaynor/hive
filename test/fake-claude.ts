@@ -1106,6 +1106,32 @@ syncBuiltinESMExports();
   setEnv(t, "NODE_OPTIONS", `${process.env.NODE_OPTIONS ?? ""} --import=${pathToFileURL(module)}`.trim());
 }
 
+/** Has a link to `to` take the place of the file called `name` right after a hive that the test starts has first removed or opened it, as `call` says. In `name`, `<pid>` stands for that hive's own process. */
+export function linkAfter(t: TestContext, checkout: string, call: "rmSync" | "openSync", name: string, to: string): void {
+  const module = path.join(path.dirname(checkout), "link.mjs");
+  writeFileSync(
+    module,
+    `import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import path from "node:path";
+const { ${call}: real, rmSync } = fs;
+const name = ${JSON.stringify(name)}.replace("<pid>", process.pid);
+let isLinked = false;
+fs.${call} = (file, ...how) => {
+  const gives = real(file, ...how);
+  if (!isLinked && path.basename(String(file)) === name) {
+    isLinked = true;
+    rmSync(file, { force: true });
+    fs.symlinkSync(${JSON.stringify(to)}, file);
+  }
+  return gives;
+};
+syncBuiltinESMExports();
+`,
+  );
+  setEnv(t, "NODE_OPTIONS", `${process.env.NODE_OPTIONS ?? ""} --import=${pathToFileURL(module)}`.trim());
+}
+
 /** Who can read, write and open a file or folder, such as 0o600. */
 export const modeOf = (file: string) => statSync(file).mode & 0o777;
 

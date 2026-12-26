@@ -13,7 +13,7 @@ import { git } from "../../src/git/git.ts";
 import { isLocked, lockRun, outputOf, readRun, runnerOf, saveRun } from "../../src/card/run-file.ts";
 import type { Run } from "../../src/card/run-types.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { IN_CHAT, clonedRepo, fakeClaude, fromChat, fromShell, ghIssue, linearIssue, linkSecondRepo, modeOf, newRun, ownSpaceFolder, setEnv, standInForLinear, until } from "../fake-claude.ts";
+import { IN_CHAT, clonedRepo, fakeClaude, fromChat, fromShell, ghIssue, linearIssue, linkAfter, linkSecondRepo, modeOf, newRun, ownSpaceFolder, setEnv, standInForLinear, until } from "../fake-claude.ts";
 import { FACTORY, asks, hive, twoSlices, workingClaude } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
 
@@ -167,6 +167,26 @@ for (const [where, marks, left] of BROKEN_IN) {
     await until("the run has stopped", () => !isLocked(own));
     assert.match(readFileSync(outputOf(own), "utf8"), /\n## plan\n\nText or a number\?\n[^]*answer yes\n/);
     assert.deepEqual(leftOutputs(checkout), left);
+  });
+}
+
+/** Each row is when a link takes the place of the file that the hive that a chat starts prints to, and why hive doesn't go on then. */
+const LINKED: [when: string, call: "rmSync" | "openSync", why: string][] = [
+  ["before hive has made it", "rmSync", "EEXIST"],
+  ["once hive has made it", "openSync", "ELOOP"],
+];
+for (const [when, call, why] of LINKED) {
+  test(`hive run in a chat starts no card, and neither writes nor prints another file, when a link to that takes the place of what the card's hive prints to ${when}`, async (t) => {
+    const claude = fakeClaude(t, [asks]);
+    const { checkout } = clonedRepo(t);
+    const other = path.join(path.dirname(checkout), "other.txt");
+    writeFileSync(other, "Another file.\n");
+    linkAfter(t, checkout, call, "hive-output-<pid>.txt", other);
+    const { printed } = await fromChat(checkout, "run", FACTORY, "A card");
+    assert.match(printed, new RegExp(`\\b${why}: [^]*\\nended with 1\\n$`));
+    assert.ok(!printed.includes("Another file."), printed);
+    assert.equal(readFileSync(other, "utf8"), "Another file.\n");
+    assert.deepEqual([existsSync(path.join(`${checkout}-worktrees`, "a-card")), claude.calls()], [false, []]);
   });
 }
 

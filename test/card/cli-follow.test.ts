@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import fs, { appendFileSync, chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -17,12 +18,14 @@ import { fileOf, git } from "../../src/git/git.ts";
 import { dropWorktree, makeWorktree } from "../../src/git/worktree.ts";
 import { isGoing } from "../../src/lock.ts";
 import { lockWatch } from "../../src/watch/file.ts";
-import { answered, breakPs, clonedRepo, commands, event, fakeClaude, fillDisk, fromChat, ghIssue, loseGit, modeOf, newRun, setEnv, until } from "../fake-claude.ts";
+import { answered, breakPs, clonedRepo, commands, event, fakeClaude, fillDisk, fromChat, ghIssue, linkAfter, loseGit, modeOf, newRun, setEnv, until } from "../fake-claude.ts";
 import { CLI, FACTORY, asks, hive, stops, twoSlices, workingClaude } from "../fake-cli.ts";
 import { handoff, watched } from "../fake-watch.ts";
 import { remember } from "../leftovers.ts";
 
 const BEGINS = "Running plan, with foreman. This can take a few minutes.\n";
+/** What there is of that line when the disk is full halfway through it. */
+const HALF = BEGINS.slice(0, BEGINS.length / 2);
 const GONE = "This card is gone, since its worktree has been cleared away.\n";
 const PLANNED = answered("main", { status: "done", handoff: "The plan.", next: "build" });
 
@@ -229,7 +232,23 @@ const NOT_KEPT: [why: string, put: (t: TestContext, checkout: string, folder: st
     /ENOSPC: no space left on device, write/,
     (output) => assert.equal(readFileSync(output, "utf8"), `${BEGINS}  One.\n  T`),
   ],
+  [
+    "the disk is full halfway through the first line and has room again after that",
+    (t, checkout) => fillDisk(t, checkout, BEGINS.trimEnd()),
+    /ENOSPC: no space left on device, write/,
+    (output) => assert.equal(readFileSync(output, "utf8"), HALF),
+  ],
   ["a folder is in the place of the file", (_t, _checkout, folder) => mkdirSync(outputOf(folder)), /.*\bEISDIR\b.*/, (output) => assert.deepEqual(readdirSync(output), [])],
+  [
+    "a link to another file takes the place of the file before hive has made it",
+    (t, checkout) => {
+      const other = path.join(path.dirname(checkout), "other.txt");
+      writeFileSync(other, "Another file.\n");
+      linkAfter(t, checkout, "rmSync", "hive-output.txt", other);
+    },
+    /EEXIST: .*/,
+    (output) => assert.equal(readFileSync(readlinkSync(output), "utf8"), "Another file.\n"),
+  ],
 ];
 for (const [why, put, error, left] of NOT_KEPT) {
   test(`when ${why}, the terminal that a card runs in says once that hive follow doesn't show the rest, and the card runs on through its next step`, (t) => {
@@ -442,6 +461,26 @@ test("a hive that a watch starts for a card prints to a new file, and a link in 
   drop();
   await until("that hive has ended", () => ended.aborted);
   assert.equal(readFileSync(other, "utf8"), "Another file.\n");
+});
+
+test("a watch starts no hive for a card, and writes to no other file, when a link to that takes the place of what the hive prints to before it is made", async (t) => {
+  const { folder } = newCard(t);
+  const [output, other] = [outputOf(folder), path.join(path.dirname(folder), "other.txt")];
+  writeFileSync(other, "Another file.\n");
+  chmodSync(other, 0o644);
+  const remove = fs.rmSync;
+  const mocked = t.mock.method(fs, "rmSync", (...args: Parameters<typeof remove>) => {
+    remove(...args);
+    if (args[0] === output) symlinkSync(other, output);
+  });
+  syncBuiltinESMExports(); // Or what imports it by its name keeps the real one.
+  try {
+    await assert.rejects(startCarrying(folder).then(({ drop }) => drop()), { code: "EEXIST" });
+  } finally {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual([readFileSync(other, "utf8"), modeOf(other)], ["Another file.\n", 0o644]);
 });
 
 // Its own limit fails it if it ever takes the 20 seconds that it is about.
@@ -698,23 +737,62 @@ for (const [how, signal] of LEFT) {
 
 const nothingYet = (pid: number) => `There is nothing here yet from the hive that runs this card, process ${pid}.\n`;
 
-test("hive follow of a card whose hive has printed nothing here says so once, after 10 seconds, and then how the card stands", async (t) => {
-  const { checkout, folder } = newCard(t, [handoff("plan", "build")]);
-  leaveOutput(folder);
-  const own = standIn(folder);
-  const following = follows(folder);
-  // The hive seems to have had the card for 5 seconds all the while, however long this takes.
-  for (const end = Date.now() + 3500; Date.now() < end; await setTimeout(50)) hadFor(folder, 5);
-  assert.equal(following.out(), "");
-  hadFor(folder, 10);
-  await following.has(nothingYet(own.pid));
-  await setTimeout(2500);
-  assert.equal(following.out(), nothingYet(own.pid));
+/** Each row is what is in the place of the file that a card's hive prints to while none of its lines is there, and what hive follow prints of that once the hive has ended. */
+const NOTHING_HERE: [what: string, put: (folder: string) => void, rest: string][] = [
+  ["the file of an earlier hive", leaveOutput, ""],
+  ["an empty file of its own", (folder) => writeFileSync(outputOf(folder), ""), ""],
+  ["a file of its own with half of its first line", (folder) => writeFileSync(outputOf(folder), HALF), `${HALF}\n`],
+];
+for (const [what, put, rest] of NOTHING_HERE) {
+  test(`hive follow of a card whose hive has printed nothing here, with ${what} there, says so once, after 10 seconds, and then how the card stands`, async (t) => {
+    const { checkout, folder } = newCard(t, [handoff("plan", "build")]);
+    const own = standIn(folder);
+    put(folder);
+    const following = follows(folder);
+    // The hive seems to have had the card for 5 seconds all the while, however long this takes.
+    for (const end = Date.now() + 3500; Date.now() < end; await setTimeout(50)) hadFor(folder, 5);
+    assert.equal(following.out(), "");
+    hadFor(folder, 10);
+    await following.has(nothingYet(own.pid));
+    await setTimeout(2500);
+    assert.equal(following.out(), nothingYet(own.pid));
 
-  own.end();
+    own.end();
+    const { how, out, err } = await following.ended();
+    assert.deepEqual([how, err], [[0, null], ""]);
+    assert.equal(out, nothingYet(own.pid) + rest + lastLine(checkout, "Stuck: stopped before build was done"));
+  });
+}
+
+test("hive follow of a card in a terminal says after 10 seconds that nothing is here yet when the disk was full at the first line, and then how the card stands", async (t) => {
+  const { checkout, folder } = newCard(t);
+  fakeClaude(t, [asks]);
+  const { says, finish } = talkingClaude(t);
+  says("Reading.");
+  fillDisk(t, checkout, BEGINS.trimEnd());
+  const terminal = inTerminal(t, checkout, folder, "resume");
+  await until("its session has said something", () => terminal.printed().includes("  Reading."), 30);
+  hadFor(folder, 10);
+  const following = follows(folder);
+  await following.has(nothingYet(terminal.pid));
+  finish();
   const { how, out, err } = await following.ended();
-  assert.deepEqual([how, err], [[0, null], ""]);
-  assert.equal(out, nothingYet(own.pid) + lastLine(checkout, "Stuck: stopped before build was done"));
+  assert.deepEqual([how, err, await terminal.ended()], [[0, null], "", 0]);
+  assert.equal(out, `${nothingYet(terminal.pid)}${HALF}\n${lastLine(checkout, "Asking: plan asks: Text or a number?")}`);
+});
+
+test("hive follow says nothing of a hive that has let go of the card and printed nothing here, however long that hive goes on", async (t) => {
+  const { checkout, folder } = newCard(t, [handoff("plan", "build")]);
+  const own = standIn(folder);
+  writeFileSync(outputOf(folder), "");
+  const { said, over, pass, ends } = followsHere(t, checkout, folder);
+  rmSync(fileOf(folder, "hive-run.lock"));
+  pass(3600);
+  await setTimeout(2500); // It looks every second.
+  assert.deepEqual([said(), over], ["", []]);
+  own.end();
+  await ends();
+  assert.deepEqual([said(), over], ["", [lastLine(checkout, "Stuck: stopped before build was done").trimEnd()]]);
 });
 
 test("hive follow prints what a card's hive prints for the first time after 10 seconds, and all that it prints until its process has ended, also once it has let go of the card", async (t) => {

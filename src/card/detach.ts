@@ -23,16 +23,16 @@
 //
 // What a card's hive prints is kept with the card's worktree, for hive follow. One
 // that was started in one of the first four ways prints to a file, which is kept
-// there. Any other prints to its terminal, and keeps a copy there, as copy.ts has it.
+// there. Any other prints to its terminal, and from its first step on keeps a copy
+// there, as copy.ts has it, but for a benchmark's trial.
 
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { closeSync, openSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { closeSync, constants, openSync, readFileSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { HiveError } from "../error.ts";
-import { openOwn } from "../files.ts";
 import { sharedFile } from "../git/git.ts";
 import { openNew, startCopy } from "./copy.ts";
 import { outputOf, runHanded } from "./run-file.ts";
@@ -85,8 +85,8 @@ export function hiveApart(args: string[], to: number, cwd: string, more: NodeJS.
 export async function startApart(folder: string, args: string[], cwd = folder): Promise<Apart> {
   // A file, since a pipe would break once this hive has ended. The card may have no worktree yet to keep it with.
   const file = sharedFile(folder, `hive-output-${process.pid}.txt`);
-  const to = openOwn(file, "w");
-  const from = openSync(file, "r"); // It is moved meanwhile, and goes with the worktree.
+  const to = openNew(file);
+  const from = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW); // It is moved meanwhile, and goes with the worktree. An agent's command may have put a link in its place.
   const hive = hiveApart([process.argv[1]!, ...args], to, cwd, { [OUTPUT]: file });
   closeSync(to);
   let kept: Kept | undefined;

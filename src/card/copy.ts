@@ -12,10 +12,10 @@ import { plain } from "../plain.ts";
 /** The open file that has the copy, null once one couldn't be written, and undefined when none was begun. */
 let to: number | null | undefined;
 
-/** Opens a new file in place of what is at `file`, for only the user to read, since a hive follow may still be reading the last lines of the one before. Of a link there, only the link goes. */
+/** Opens a new file in place of what is at `file`, for only the user to read, since a hive follow may still be reading the last lines of the one before. Of a link there, only the link goes. An agent's command may put one there right after that, so this throws when anything is there again by the time that it makes the file. */
 export function openNew(file: string): number {
   rmSync(file, { force: true });
-  return openOwn(file, "w");
+  return openOwn(file, "wx");
 }
 
 /** Begins the copy in a new file in place of what is at `file`, with `said` as its first line. This process has one at most, so from the second call on, this does nothing, also when the first one failed. */
