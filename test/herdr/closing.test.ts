@@ -66,6 +66,8 @@ const CLOSES: [what: string, tabs: object[], idle: number[], gone: string[], car
   ["a tab of Take over in a folder that is gone, where a shell is idle", [take("t1")], [100], [GONE], [], {}, ["t1"]],
   ["a tab of Take over in a folder that is gone, whose process isn't known", [take("t1", { pids: [null] })], [], [GONE], [], {}, []],
   ["a tab of Take over in a folder that is gone, where something runs", [take("t1")], [], [GONE], [], {}, []],
+  ["a tab of Take over in a folder that is gone, where a shell is idle beside a process that isn't known", [take("t1", { folders: [GONE, GONE], pids: [100, null] })], [100], [GONE], [], {}, []],
+  ["a tab of Take over with no pane", [take("t1", { folders: [], pids: [] })], [100], [GONE], [], {}, []],
   ["a tab of Take over in the card's folder, where a shell is idle, while the card is stuck", [take("t1")], [100], [], [card({ folder: GONE, status: "Stuck", asks: null })], {}, []],
   ["a tab of Take over in the repo's main folder, once the card's own is gone", [take("t1", { folders: [MAIN] })], [100], [GONE], [], {}, ["t1"]],
   ["a tab of Take over in the repo's main folder, while the card is in the folder that its worktree was moved to", [take("t1", { folders: [MAIN] })], [100], [GONE], [card({ folder: "/code/moved/export" })], {}, []],

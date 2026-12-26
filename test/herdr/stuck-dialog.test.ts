@@ -311,8 +311,13 @@ for (const [what, isThere, refuses, says] of NOT_TAKEN) {
     reads([stuck({ since: Date.now() + MINUTE })]);
     assert.ok(has("stuck-take") && !has("stuck-take-failure"), "it ran since, and is stuck anew");
     reads([stuck()]);
-    world.answer = null;
+    let does = () => {};
+    world.answer = (asked: string) => (asked === refuses[0] ? new Promise<void>((resolve) => (does = resolve)) : undefined);
     await presses();
+    assert.deepEqual([world.runs, world.closed], [[refuses, refuses], []], "Herdr is still at it");
+    assert.ok(!has("stuck-take-failure") && !("click" in inDialog().ids.get("stuck-take")), "the press before this one says nothing any more");
+    does();
+    await goesOn();
     assert.deepEqual([world.runs, world.closed], [[refuses, refuses, SHOWS_TERMINAL], ["o1"]]);
     assert.ok(!has("stuck-take-failure"));
   });

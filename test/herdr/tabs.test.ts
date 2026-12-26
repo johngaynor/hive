@@ -146,6 +146,7 @@ const TAKES: [what: string, tabs: Record<string, There>, idle: Idle | undefined,
   ["with no tab there", {}, undefined, [takes]],
   ["with one where something runs", { t1: { name: TAKE } }, [], [goesTo("t1")]],
   ["with one whose process Herdr doesn't know, which may be your session", { t1: { name: TAKE, pid: null } }, [], [goesTo("t1")]],
+  ["with one that Herdr has no pane of yet, as just after the click that opened it", { t1: { name: TAKE, pane: null } }, [], [goesTo("t1")]],
   ["with one where a shell is idle", { t1: { name: TAKE } }, [100], [closes("t1"), takes]],
   ["with only the card's tabs of Follow and of an answer", { t1: {}, t2: { name: "hive: export", pid: 101 } }, undefined, [takes]],
 ];
