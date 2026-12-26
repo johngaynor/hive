@@ -115,7 +115,7 @@ export const USAGE = `Usage:
   hive machine on <name>      Have the dispatcher give that machine runs again, also when it holds the machine
                               since 2 runs failed on it before any test started
   hive machine tier <name> <n>
-                              Have the dispatcher give that machine a run only when no machine of a lower tier is free.
+                              Have the dispatcher give that machine a run only when no machine of a lower tier is free for it.
                               Every machine is in tier 1 until it is set, also one that isn't connected yet
   hive machine price <name> <dollars>
                               Mark that machine as rented, at that price for each hour that it is connected, such as 0.357.
