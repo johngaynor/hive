@@ -1002,20 +1002,23 @@ function selectedScorers(one: Import, root: string, from: string, its: ReturnTyp
  * with finding them and with the skills, each as the end of a problem of `one`. `root`,
  * `from` and `its` are as for selectedScorers. One that the import's own import files
  * select is only in `from`, which has none of the import's own, so what `from` lacks is
- * looked for in `root`. When the import `isUnusable`, `from` can lack what these select,
- * so a skill that one of them selects is passed over then, and so is each that one may
- * select, by a bundle or since it has a problem itself. Otherwise what `root` has of that
- * name, such as one inside another skill, would be taken for it. When a skill isn't
- * there, each thing that can have hidden it is a problem too.
+ * looked for in `root`. But when the import `isUnusable`, or something in the skills of
+ * `from` can't be read, `from` can lack one that these select. So one that they select,
+ * or may, by a bundle or since an import file has a problem itself, isn't looked for in
+ * `root` then, where another of that name, such as one inside another skill, would be
+ * taken for it. Why it is lacking is told: with the import, or here, as what can't be
+ * read. When `root` lacks one, each thing there that can have hidden it is a problem too.
  */
 function selectedSkills(one: Import, root: string, from: string, its: ReturnType<typeof readImports>, isUnusable: boolean): { skills: Files; problems: string[] } {
+  if (one.skills.length === 0) return { skills: new Map(), problems: [] };
   const mayBeGiven = (name: string) => its.problems.length > 0 || its.imports.some((other) => other.skills.includes(name) || isBundled(other));
-  const names = isUnusable ? one.skills.filter((name) => !mayBeGiven(name)) : one.skills;
-  if (names.length === 0) return { skills: new Map(), problems: [] };
-  const given = from === root ? null : sharedSkills(from, names);
-  const own = sharedSkills(root, given?.missing ?? names);
+  const given = from === root ? null : sharedSkills(from, one.skills);
+  const lacking = given?.missing ?? one.skills;
+  const ofFrom = given?.unseen ?? [];
+  const untold = isUnusable || ofFrom.length > 0 ? lacking.filter(mayBeGiven) : [];
+  const own = sharedSkills(root, lacking.filter((name) => !untold.includes(name)));
   const missing = own.missing.map((name) => `it selects the skill ${name}, and ${whereOf(one)} has no folder of that name with a SKILL.md in its skills/`);
-  const unseen = missing.length === 0 ? [] : [...(given?.unseen ?? []), ...own.unseen];
+  const unseen = [...(untold.length === 0 ? [] : ofFrom), ...(missing.length === 0 ? [] : own.unseen)];
   return { skills: new Map([...(given?.files ?? []), ...own.files]), problems: [...new Set([...missing, ...unseen, ...(given?.problems ?? []), ...own.problems])] };
 }
 

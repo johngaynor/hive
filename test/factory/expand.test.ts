@@ -1786,7 +1786,7 @@ const skillLinkedTo = (at: string, to: string) => (folder: string): void => {
   mkdirSync(path.join(folder, at), { recursive: true });
   symlinkSync(path.relative(at, to), path.join(folder, at, "SKILL.md"));
 };
-const blueprint =(from: string, more = "") => write("factory.yaml", extending(from).replace(/ }\n$/, `${more} }\n`));
+const blueprint = (from: string, more = "") => write("factory.yaml", extending(from).replace(/ }\n$/, `${more} }\n`));
 /** Has the factory extend the shared blueprint with `gives` as its staffing. */
 const staffing = (gives: string) => blueprint("base/default", `, staffing: { ${gives} }`);
 /** Has the factory extend the shared blueprint with `replaces` as its workers, and `more` beside that. */
@@ -3291,19 +3291,28 @@ for (const [what, change, name, problems] of SELECTED_OVER) {
   });
 }
 
-test("a factory that selects a skill that its import selects from another is told when the skills of what that import expanded to is closed", (t) => {
-  const { folder } = chainOf(t, TAKES_TIDY, undefined, withSkills("skills/tidy"));
-  expanded(folder); // So that its import is expanded.
-  const all = path.join(homedir(), ".hive/expanded");
-  const shut = kept().map((name) => path.join(all, name, "skills")).find((skills) => existsSync(skills))!;
-  TAKES_TIDY(folder);
-  chmodSync(shut, 0o000);
-  try {
-    assert.deepEqual(problemsIn(() => expanded(folder)), [notInStrict("tidy"), `${BASE}: skills: it can't be read: EACCES: permission denied, scandir '${shut}'`]);
-  } finally {
-    chmodSync(shut, 0o700); // So that it can be cleared away.
-  }
-});
+/** Each row is an import that imports something itself, what it changes in its own folder, the skill that the factory selects of it, and the factory's problems once the skills of what that import expanded to is closed, given the one that says so. The one that it imports has the skill tidy, and a bundle all with that. */
+const CLOSED_OVER: [what: string, change: (factory: string) => void, name: string, problems: (closed: string) => string[]][] = [
+  ["selects itself", TAKES_TIDY, "tidy", (closed) => [closed]],
+  ["selects itself, beside one of that name inside another of its own", inTurn(TAKES_TIDY, INNER_TIDY), "tidy", (closed) => [closed]],
+  ["gets by a bundle, beside one of that name inside another of its own", inTurn(TAKES_ALL, INNER_TIDY), "tidy", (closed) => [closed]],
+  ["doesn't have, and selects another", TAKES_TIDY, "ask", () => [notInStrict("ask")]],
+];
+for (const [what, change, name, problems] of CLOSED_OVER) {
+  test(`a factory that selects a skill that its import ${what}, is told only what is so while the skills of what that import expanded to is closed`, (t) => {
+    const { folder } = chainOf(t, change, undefined, inTurn(withSkills("skills/tidy"), ALL_TIDY));
+    expanded(folder); // So that its import is expanded.
+    const all = path.join(homedir(), ".hive/expanded");
+    const shut = kept().map((each) => path.join(all, each, "skills")).find((skills) => existsSync(skills))!;
+    skilledBy(`{ include: [${name}] }`)(folder);
+    chmodSync(shut, 0o000);
+    try {
+      assert.deepEqual(problemsIn(() => expanded(folder)), problems(`${BASE}: skills: it can't be read: EACCES: permission denied, scandir '${shut}'`));
+    } finally {
+      chmodSync(shut, 0o700); // So that it can be cleared away.
+    }
+  });
+}
 
 test("a worker's own skill stands in place of a selected one of its name, for that worker alone", (t) => {
   const folder = selectingFrom(withSkills("skills/tidy"))(t);
