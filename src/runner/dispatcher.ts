@@ -445,6 +445,8 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   const missing = new Set<number>();
   const takes = new Map<string, Take>();
   const workers = new Map<string, Standing>();
+  /** The workers that this dispatcher has heard from, also those that have gone or are listed no more. One goes once it isn't connected and the scaler knows of no rented machine that it is on, since a later machine may have the same name. */
+  const heardFrom = new Set<string>();
   /** The requests for work that are held open, the oldest first. */
   let free: { worker: string; to: ServerResponse; done: () => void }[] = [];
   /** Why each name was refused last, so that it is said once and not each time that it tries again. */
@@ -538,6 +540,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     const standing = workers.get(worker)!;
     const wasThere = isThere(standing);
     Object.assign(standing, { heard: Date.now(), isHeard: true, isGone: false });
+    heardFrom.add(worker);
     if (!wasThere) lookPrices();
   };
   /** When this dispatcher started, in milliseconds since 1970. */
@@ -860,6 +863,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     const isSame = before !== undefined && !before.isGone && before.why === why;
     const ranAt = before === undefined || before.isGone ? null : before.ranAt;
     workers.set(name, { id, heard: now, isHeard: true, isGone: false, why, since: isSame ? before.since : now, ranAt, tools });
+    heardFrom.add(name);
     lookPrices();
     if (isSame) return;
     refusals.delete(name);
@@ -1038,7 +1042,12 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     const { count, reason } = noted;
     record("Scaler", did === "gave-back" ? `Gave back ${machines[0]}, ${count} still rented: ${reason}` : `Rented ${machines.length} ${machines.length === 1 ? "machine" : "machines"}, with ${count} already rented: ${reason}`);
   };
-  const scaler = openScaler(rentFacts, says, dropGivenBack, keepScaled, on.looked);
+  const hasConnected = (machine: string) => [...heardFrom].some((worker) => isOf(machine, worker));
+  const scaler = openScaler(rentFacts, says, dropGivenBack, keepScaled, (leaving, rented) => {
+    const isConnected = (worker: string) => workers.has(worker) && isThere(workers.get(worker)!);
+    if (rented !== null) for (const worker of [...heardFrom]) if (!isConnected(worker) && !rented.some((name) => isOf(name, worker))) heardFrom.delete(worker);
+    on.looked?.(leaving);
+  });
   let rentsNoMore = Promise.resolve();
 
   return {
@@ -1226,7 +1235,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       lookPrices(); // So that it has a price or a level that was just set.
       const waiting = queue.order().flatMap((id) => runs.get(id) ?? []);
       const pinnedTo = waiting.flatMap(({ pinned }) => (pinned === "" ? [] : [pinned]));
-      const state: State = { workers: [...workers].map(([name, standing]) => stateOf(name, standing)), waiting: waiting.map(({ checkout }) => checkout), ...(pinnedTo.length === 0 ? {} : { pinned: pinnedTo.length, pinnedTo }), rentedCost: times.cost(Date.now()), renting: scaler.state(), level: levelAt(levels, Date.now()) };
+      const state: State = { workers: [...workers].map(([name, standing]) => stateOf(name, standing)), waiting: waiting.map(({ checkout }) => checkout), ...(pinnedTo.length === 0 ? {} : { pinned: pinnedTo.length, pinnedTo }), rentedCost: times.cost(Date.now()), renting: scaler.state(hasConnected), level: levelAt(levels, Date.now()) };
       to.writeHead(200, { "content-type": "application/json", connection: "close" }).end(JSON.stringify(state));
     },
     purge: (to, query) => {

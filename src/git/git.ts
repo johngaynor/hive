@@ -254,13 +254,39 @@ function gitWith(folder: string, env: Record<string, string>, args: string[], ti
   return gitRaw(folder, { env, timeout }, ...args).trim();
 }
 
-/** Whether a git command succeeds. One that a signal ended, as by Ctrl-C, or that hive didn't start, as where the worktree's .git was replaced, gave no answer, so that is an error and not a no. */
+/** Whether `error`, which a git of hive's threw, is that git couldn't be started, as while the computer can start no more processes. Node says the same when the folder that git is to start in can't be entered, for which there is whyShut. A git that failed, or that was stopped, had started. */
+export function neverStarted(error: unknown): boolean {
+  const { syscall, pid } = error as { syscall?: string; pid?: number };
+  return syscall === "spawnSync git" && pid === 0;
+}
+
+/** Why `folder` can't be entered, such as that it is gone, or null when it can. */
+export function whyShut(folder: string): string | null {
+  try {
+    accessSync(folder, constants.X_OK);
+    return null;
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
+/** Whether a git command succeeds. One that a signal ended, as by Ctrl-C, or that hive didn't start, as where the worktree's .git was replaced, gave no answer, so that is an error and not a no. One that couldn't be started counts as a no, since what asks goes on at that, such as a pass of the watch. */
 export function works(folder: string, ...args: string[]): boolean {
+  try {
+    return worksOnceStarted(folder, ...args);
+  } catch (error) {
+    if (neverStarted(error)) return false;
+    throw error;
+  }
+}
+
+/** As works, but one that couldn't be started is an error too, which neverStarted tells, for what can ask again later. */
+export function worksOnceStarted(folder: string, ...args: string[]): boolean {
   try {
     git(folder, ...args);
     return true;
   } catch (error) {
-    if (error instanceof HiveError || (error as { signal?: string | null }).signal) throw error;
+    if (error instanceof HiveError || (error as { signal?: string | null }).signal || neverStarted(error)) throw error;
     return false;
   }
 }

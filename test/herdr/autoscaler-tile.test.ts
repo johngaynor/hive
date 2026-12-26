@@ -112,7 +112,7 @@ const KINDS_SAID = [
   { time: "2026-12-22T14:05:41.000Z", did: "level", what: "low → moderate", why: "you set it, from now on" },
 ];
 
-/** Each row is the file with the level, or null for none, what the dispatcher answers, or 500 for an error, or null when none runs, and what autoscaler.ts prints beside what each level does, with ~ for the test's home folder. `scaler` is what scaler.jsonl has, or null for a folder in its place. With none there is no such file, and no line. `idle` is what the file of the idle time has, and `figures` that of the figures that are set, and what each level does is in what is printed then. */
+/** Each row is the file with the level, or null for none, what the dispatcher answers, or 500 for an error, or null when none runs, and what autoscaler.ts prints beside what each level does, with ~ for the test's home folder. `scaler` is what scaler.jsonl has, or null for a folder in its place. With none there is no such file, and no line. `idle` is what the file of the idle time has, and `figures` that of the figures that are set, or a folder in its place, and what each level does is in what is printed then. */
 const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | null, prints: object, scaler?: string | null, idle?: string, figures?: string][] = [
   ["a level with no end, and the sum of the prices", "moderate\n", having(0.5, 0.25), { level: { level: "moderate", until: null }, dispatcher: running(0.75, { idle: 2 }) }],
   ["how many runs wait, and how many of the rented machines alone have a run and are idle", "low\n", MIXED, { level: { level: "low", until: null }, dispatcher: running(2.5, { waiting: 3, busy: 2, idle: 1 }) }],
@@ -140,7 +140,11 @@ const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | nul
     ["no burst at aggressive when 4 runs are set there and no run has to wait", "aggressive", { burst: 4 }, "each waiting run, plus 1 spare"],
     ["the 4 runs and the 3 minutes that are set at aggressive, beside its spare", "aggressive", { burst: 4, wait: 3 }, "each run that waits 3 min, or at once when 4 wait, plus 1 spare"],
   ] as const).map(([what, level, figures, rents]): (typeof PRINTS)[number] => [what, "low\n", null, { levels: rowsWith({ rents }, [level]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, JSON.stringify({ [level]: figures })]),
-  ["a dash for what a machine is rented for and for the idle time when the figures that are set can't be told, whatever rent-idle has", "low\n", null, { levels: rowsWith({ rents: "–", idle: "–" }), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "5\n", '{"low":{"wait":61}}\n'],
+  ["the 10 machines that are set at most at low and at max", "low\n", null, { levels: rowsWith({ most: "10" }, ["low", "max"]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"most":10},"max":{"most":10}}\n'],
+  ...([
+    ["a figure that is set isn't allowed", '{"low":{"wait":61}}\n'],
+    ["the file of the figures can't be read", "a folder"],
+  ] as const).map(([why, figures]): (typeof PRINTS)[number] => [`a dash for what a machine is rented for, for how many are at most, also at max, and for the idle time when ${why}, whatever rent-idle has`, "low\n", null, { levels: rowsWith({ rents: "–", idle: "–", most: "–" }).map((row) => (row.level === "max" ? { ...row, most: "–" } : row)), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "5\n", figures]),
 ];
 for (const [what, file, dispatcher, prints, scaler, idle, figures] of PRINTS) {
   test(`autoscaler.ts prints ${what}, and doesn't call aws`, async (t) => {
@@ -150,7 +154,8 @@ for (const [what, file, dispatcher, prints, scaler, idle, figures] of PRINTS) {
     if (scaler === null) mkdirSync(dispatcherFile("scaler.jsonl"));
     else if (scaler !== undefined) writeFileSync(dispatcherFile("scaler.jsonl"), scaler);
     if (idle !== undefined) writeFileSync(dispatcherFile("rent-idle"), idle);
-    if (figures !== undefined) writeFileSync(dispatcherFile("rent-figures.json"), figures);
+    if (figures === "a folder") mkdirSync(dispatcherFile("rent-figures.json"));
+    else if (figures !== undefined) writeFileSync(dispatcherFile("rent-figures.json"), figures);
     setEnv(t, "TZ", "Asia/Kolkata");
     const called = fakeAws(t, "never");
     const stdout = await printed();
@@ -164,8 +169,8 @@ const DOES: Record<string, string> = {
   low: ": the dispatcher rents a machine for each run that has waited 10 minutes, 5 at most, and gives each back after 1 minute with no run. A run that no busy machine could take doesn't wait.",
   max: ": the dispatcher rents 32 machines at once, on spot only, and gives none back for being idle.",
 };
-/** Each row is what level.ts is given while moderate holds, and for how long that level then holds, with null for no end, or why it is refused. */
-const SETS: [args: string[], gives: number | null | string][] = [
+/** Each row is what level.ts is given while moderate holds, and for how long that level then holds, with null for no end, or why it is refused. `figures` is what the file of the figures that are set has, or a folder in its place. */
+const SETS: [args: string[], gives: number | null | string, figures?: string][] = [
   [["low"], null],
   [["low", "30m"], 30 * MINUTE],
   [["low", "1h"], 60 * MINUTE],
@@ -177,15 +182,20 @@ const SETS: [args: string[], gives: number | null | string][] = [
   [["fast"], "There is no level called fast. The levels are low, moderate, aggressive, max and off."],
   [["\u001b[31mfast"], "There is no level called ␛[31mfast. The levels are low, moderate, aggressive, max and off."],
   [["max"], "Max holds 32 machines, at about $4.20 an hour, so it needs a time."],
+  [["max"], "Max holds 10 machines, at about $1.31 an hour, so it needs a time.", '{"low":{"most":9},"max":{"most":10}}'],
+  [["max"], "Max needs a time.", '{"low":{"wait":61}}'],
+  [["max"], "Max needs a time.", "a folder"],
   [[], "Give a level, and a time or none, as in low 2h."],
   [["low", "2h", "more"], "Give a level, and a time or none, as in low 2h."],
 ];
-for (const [args, gives] of SETS) {
-  test(`level.ts ${typeof gives === "string" ? "refuses" : "sets"} ${JSON.stringify(args)}, and says ${typeof gives === "string" ? "why" : "what the level does"}`, async (t) => {
+for (const [args, gives, figures] of SETS) {
+  test(`level.ts ${typeof gives === "string" ? "refuses" : "sets"} ${JSON.stringify(args)}${figures === undefined ? "" : ` while the file of the figures ${figures === "a folder" ? "can't be read" : `has ${figures}`}`}, and says ${typeof gives === "string" ? "why" : "what the level does"}`, async (t) => {
     homeAlone(t);
     const called = fakeAws(t, "never");
     const file = dispatcherFile("rent-level");
     writeFileSync(file, "moderate\n");
+    if (figures === "a folder") mkdirSync(dispatcherFile("rent-figures.json"));
+    else if (figures !== undefined) writeFileSync(dispatcherFile("rent-figures.json"), figures);
     const before = Date.now();
     const { code = 0, stdout, stderr } = await promisify(execFile)(process.execPath, [path.join(ROOT, "herdr/mods/hive/level.ts"), ...args], { timeout: 60_000, killSignal: "SIGKILL" }).catch((error) => error);
     const after = Date.now();

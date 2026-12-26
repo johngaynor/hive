@@ -3,7 +3,7 @@
 // no busy machine could take it or when as many wait as the level says. It gives
 // each machine back once it is idle, but none while a run waits that it could take.
 // At max, it rents them whether runs wait or not, and gives none back for being
-// idle. For a spike that the user asked for, it rents once, past the level's most.
+// idle. For a spike that the user asked for, it rents once, up to the most of max.
 // It rents nothing until it could read the figures. The dispatcher has it look every
 // second, and says which runs wait and how the workers stand. It goes by the
 // machines that AWS lists, so that a dispatcher that starts again knows those of the
@@ -27,7 +27,7 @@ import { momentOf } from "./prices.ts";
 import { bare } from "./reach.ts";
 import type { RentingState } from "./reach.ts";
 import type { GaveBack, Refused, Rented } from "./scaler-log.ts";
-import { SPIKE, isTooOld, removeSpike, spikeAskedAt } from "./spike.ts";
+import { isTooOld, removeSpike, spikeAskedAt } from "./spike.ts";
 import { isOf } from "./tiers.ts";
 
 /** How often it looks, in milliseconds. docs/rented-machines.md names this time and the next three too. */
@@ -239,14 +239,14 @@ interface Scaler {
   noteWaits: () => void;
   /** This computer slept, so when each worker was last connected isn't known any more. */
   slept: () => void;
-  /** How it rents, for whoever asks the dispatcher. */
-  state: () => RentingState;
+  /** How it rents, for whoever asks the dispatcher. `hasConnected` says whether a worker on the machine of that name has connected since the dispatcher started, by which a machine is starting or not. */
+  state: (hasConnected: (name: string) => boolean) => RentingState;
   /** Ends all that goes on, and waits until it has. A machine that is being given back and still has its instance is kept. */
   stop: () => Promise<void>;
 }
 
-/** Rents and gives back by what `facts` says, which is null while the dispatcher can't tell yet which runs wait. `listed` is told at each look that AWS answers, and at no other, with the names of the machines that AWS lists, and gives back the names of those that the dispatcher lists no more since then. `keep` is told what a look rented and why, and each try to rent that failed, in the order of their times, once its renting has ended, and of each machine that was given back and why, once it has gone. For a line on what was rented or given back, it is told what is `noted` beside it too. `looked` is told once each look is done, with the names of the machines that are being given back by then. */
-export function openScaler(facts: () => Facts | null, says: (text: string) => void, listed: (names: string[]) => string[], keep: (line: Rented | Refused | GaveBack, noted?: Noted) => void, looked: (leaving: string[]) => void = () => {}): Scaler {
+/** Rents and gives back by what `facts` says, which is null while the dispatcher can't tell yet which runs wait. `listed` is told at each look that AWS answers, and at no other, with the names of the machines that AWS lists, and gives back the names of those that the dispatcher lists no more since then. `keep` is told what a look rented and why, and each try to rent that failed, in the order of their times, once its renting has ended, and of each machine that was given back and why, once it has gone. For a line on what was rented or given back, it is told what is `noted` beside it too. `looked` is told once each look is done, with the names of the machines that are being given back by then, and of all that are rented, also one that was launched and that AWS doesn't list yet, or null when AWS couldn't say. */
+export function openScaler(facts: () => Facts | null, says: (text: string) => void, listed: (names: string[]) => string[], keep: (line: Rented | Refused | GaveBack, noted?: Noted) => void, looked: (leaving: string[], rented: string[] | null) => void): Scaler {
   /** Since when it has noted which workers are connected, with no sleep between. */
   let began = Date.now();
   const stopping = new AbortController();
@@ -540,10 +540,10 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   };
   const takesSpikes = () => levelAt(levels, Date.now()) !== "off" && !holdsNow();
 
-  /** Rents for the spike that was asked for, on spot only, until SPIKE machines are rented. Each that can't be launched has its line and isn't tried again, and the level doesn't wait after it. While another hive rents, the spike is left for the next look. */
+  /** Rents for the spike that was asked for, on spot only, until as many machines are rented as max holds, by its figure as the spike is taken. Each that can't be launched has its line and isn't tried again, and the level doesn't wait after it. While another hive rents, the spike is left for the next look. */
   const rentSpiked = async () => {
-    /** How many machines were rented before, once the spike is taken. */
-    let before: number | null = null;
+    /** How many machines were rented before, and how many are to be in all, once the spike is taken. */
+    let by = null as { before: number; most: number } | null;
     let isDropped = false;
     let hasBegun = false;
     const launches: Launch[] = [];
@@ -558,8 +558,8 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       isDropped = dropSpike(); // Before the first launch, so that a dispatcher that starts again doesn't rent for it too.
       readAgain();
       if (!isDropped || !takesSpikes()) return 0;
-      before = machinesIn(there).length;
-      return Math.max(0, SPIKE - before);
+      by = { before: machinesIn(there).length, most: figuresAt("max").most };
+      return Math.max(0, by.most - by.before);
     };
     const holds = {
       goesOn: () => {
@@ -587,7 +587,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       }
     }
     const reason = "you spiked";
-    keepAll([...rentedLine(launches, `${reason}, with ${before} of ${SPIKE} rented`, { count: before ?? 0, reason }), ...refusals.map((line): Kept => [line])]);
+    keepAll([...(by === null ? [] : rentedLine(launches, `${reason}, with ${by.before} of ${by.most} rented`, { count: by.before, reason })), ...refusals.map((line): Kept => [line])]);
   };
 
   const lookNow = async () => {
@@ -701,7 +701,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
         .then(() => void failed.delete("look"), (error: unknown) => fails("look", error))
         .finally(() => {
           looking = null;
-          looked([...leaving.keys()]);
+          looked([...leaving.keys()], isListed ? rented : null);
         });
     },
     noteWaits: () => {
@@ -709,12 +709,14 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       if (now !== null) noteWaits(now);
     },
     slept: () => void (began = Date.now()),
-    state: () => {
+    state: (hasConnected) => {
       const now = facts();
       const names = known(now);
       const spare = now !== null && isInUse(now, names) ? sparesOf(figuresAt(levelAt(levels, Date.now())), now.workers, names.filter((name) => !leaving.has(name))).length : 0;
+      const starting = isListed ? rented.filter((name) => !leaving.has(name) && !hasConnected(name)).length : 0;
+      const givenBack = isListed ? leaving.size : 0;
       const refused = [...again.values()].flatMap((one) => one.refused ?? [])[0];
-      return { rented: isListed ? rented.length : null, why: (failed.get("list") ?? failed.get("rent") ?? failed.get("hold"))?.why ?? refused ?? null, ...(spare === 0 ? {} : { spare }) };
+      return { rented: isListed ? rented.length : null, why: (failed.get("list") ?? failed.get("rent") ?? failed.get("hold"))?.why ?? refused ?? null, ...(spare === 0 ? {} : { spare }), ...(starting === 0 ? {} : { starting }), ...(givenBack === 0 ? {} : { leaving: givenBack }) };
     },
     stop: async () => {
       stopping.abort();

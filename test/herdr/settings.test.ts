@@ -2208,7 +2208,7 @@ const IDLE_RUNS: [what: string, files: IdleFiles, args: string[], answer: object
   ["says why rent-idle can't be read", [null, "a folder"], [], FAILED(`The idle time can't be read from ${IDLE_FILE}: EISDIR: illegal operation on a directory, read`), [null, "a folder"]],
   ...([
     ["", "{", "it isn't JSON"],
-    [", with a sign for each control character", '{"\\u001b[2Jlow":{"idle":5}}', "it has ␛[2Jlow, and only low, moderate and aggressive have figures that can be set"],
+    [", with a sign for each control character", '{"\\u001b[2Jlow":{"idle":5}}', "it has ␛[2Jlow, and only low, moderate, aggressive and max have figures that can be set"],
   ] as const).flatMap(([how, figures, why]) => [[], ["5m"]].map((args): (typeof IDLE_RUNS)[number] => [`says why the figures of the levels can't be used${how}, given ${args[0] ?? "nothing"}`, [figures, "5\n"], args, FAILED(`${FIGURES_FILE} can't be used, since ${why}. Put it right, or remove it for hive's own figures.`), [figures, "5\n"]])),
   ["refuses what is no time", allAt(5), ["61m"], FAILED("hive rent idle takes a whole number of minutes from 1 to 60 with m, as in 5m."), allAt(5)],
 ];

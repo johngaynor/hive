@@ -8,7 +8,7 @@ import fs, { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import type { TestContext } from "node:test";
 import { lock } from "../../src/lock.ts";
-import { setLevel } from "../../src/runner/level.ts";
+import { setFigure, setLevel } from "../../src/runner/level.ts";
 import { momentOf } from "../../src/runner/prices.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
 import { readScaled } from "../../src/runner/scaler-log.ts";
@@ -35,16 +35,19 @@ const SCENES: [what: string, play: (scene: Scene, t: TestContext) => Promise<voi
     [0, 32],
     [3, 29],
     [32, 0],
-  ] as const).map(([before, rents]): (typeof SCENES)[number] => [
-    `a spike with ${before} machines rented rents ${rents} at the next look, and once`,
+    [3, 7, 10],
+    [12, 0, 10],
+  ] as [before: number, rents: number, set?: number][]).map(([before, rents, set]): (typeof SCENES)[number] => [
+    `a spike with ${before} machines rented rents ${rents} at the next look${set === undefined ? "" : `, while ${set} are set for max and 20 for low`}, and once`,
     async ({ cloud, look }) => {
       for (const name of names(before)) cloud.add(name);
+      if (set !== undefined) for (const [level, most] of [["max", set], ["low", 20]] as const) await setFigure(level, "most", String(most));
       await askForSpike();
       for (let looks = 0; looks < 2; looks++) {
         await look();
         assert.deepEqual(sorted(cloud.launched()), drawn(rents));
       }
-      assert.deepEqual(lines("rented"), rents === 0 ? [] : [[drawn(rents), `you spiked, with ${before} of 32 rented`]]);
+      assert.deepEqual(lines("rented"), rents === 0 ? [] : [[drawn(rents), `you spiked, with ${before} of ${set ?? 32} rented`]]);
       assert.deepEqual([lines("refused"), isAsked()], [[], false]);
     },
   ]),

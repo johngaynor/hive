@@ -2,9 +2,10 @@
 // which are the defaults, and over them those that the user set with hive rent set.
 //
 // ~/.hive/dispatcher/rent-figures.json has only what was set, by level and figure,
-// as in `{"low":{"wait":3}}`, so that a default that changes later counts for all
-// who didn't set that figure. hive rent reset takes a figure out again. level.ts has
-// which level holds, and scaler.ts goes by its figures.
+// as in `{"low":{"wait":3,"most":10}}`, so that a default that changes later counts
+// for all who didn't set that figure. hive rent reset takes a figure out again.
+// level.ts has which level holds, and scaler.ts goes by its figures. A spike goes by
+// the most of max.
 //
 // ~/.hive/dispatcher/rent-idle is from before each level had an idle time of its own.
 // It has one for low, moderate and aggressive, as a whole number of minutes, such as
@@ -14,7 +15,9 @@
 import { rmSync } from "node:fs";
 import { HiveError } from "../error.ts";
 import { hiveFolder, read, save } from "../files.ts";
+import { MOST } from "./instances.ts";
 import { dispatcherFile } from "./reach.ts";
+import { count } from "./runs.ts";
 
 const MINUTE = 60_000;
 
@@ -53,14 +56,14 @@ type SavedFigure = number | "never";
 interface Settable {
   /** The levels at which it can be. */
   levels: Level[];
-  /** Which values it takes, in words. */
-  takes: string;
+  /** Which values it takes at that level, in words. */
+  takes: (level: Level) => string;
   /** How the command has one, in words that go right after those, or "" when it has them as they are, and one as an example. */
   typed: string;
   example: string;
-  /** What the file has for a value as the command has it, or null when the text is none. isAllowed says whether it can be set. */
+  /** What the file has for a value as the command has it, or null when the text is none. isAllowed says whether it can be set at that level. */
   savedOf: (value: string) => SavedFigure | null;
-  isAllowed: (saved: unknown) => boolean;
+  isAllowed: (saved: unknown, level: Level) => boolean;
   /** What Figures has for that. */
   figureOf: (saved: SavedFigure) => number;
   /** How the command has what Figures has, such as 3m. */
@@ -72,7 +75,7 @@ const isWhole = (saved: unknown, least: number, most: number) => Number.isIntege
 /** How a time from `least` to 60 minutes can be set at the levels that rent for the runs that wait. */
 const minutesFrom = (least: number, example: string): Settable => ({
   levels: ["low", "moderate", "aggressive"],
-  takes: `a whole number of minutes from ${least} to 60`,
+  takes: () => `a whole number of minutes from ${least} to 60`,
   typed: " with m",
   example,
   savedOf: (value) => (/^(0|[1-9][0-9]*)m$/.test(value) ? Number(value.slice(0, -1)) : null),
@@ -89,7 +92,7 @@ const SETTABLE: Partial<Record<keyof Figures, Settable>> = {
   idle: IDLE,
   burst: {
     levels: ["low", "moderate", "aggressive"],
-    takes: "a whole number from 2 to 32 or never",
+    takes: () => "a whole number from 2 to 32 or never",
     typed: "",
     example: "4",
     savedOf: (value) => (value === "never" ? value : /^[1-9][0-9]*$/.test(value) ? Number(value) : null),
@@ -97,10 +100,27 @@ const SETTABLE: Partial<Record<keyof Figures, Settable>> = {
     figureOf: (saved) => (saved === "never" ? Infinity : saved),
     written: (figure) => (figure === Infinity ? "never" : String(figure)),
   },
+  most: {
+    levels: ["low", "moderate", "aggressive", "max"],
+    // More than the level's spares, or there would be no room for all of them beside a machine that has a run.
+    takes: (level) => {
+      const { spares } = LEVELS[level];
+      return `a whole number from ${spares + 1} to ${MOST}${spares === 0 ? "" : ` while the level has ${count(spares, "spare")}`}`;
+    },
+    typed: "",
+    example: "10",
+    savedOf: (value) => (/^[1-9][0-9]*$/.test(value) ? Number(value) : null),
+    isAllowed: (saved, level) => isWhole(saved, LEVELS[level].spares + 1, MOST),
+    figureOf: Number,
+    written: String,
+  },
 };
 
 /** How each figure that can be set at that level is, by its name, with none for a level that has no such figure or that hive doesn't know. */
 const settableAt = (level: string): Map<string, Settable> => new Map(Object.entries(SETTABLE).filter(([, { levels }]) => (levels as string[]).includes(level)));
+
+/** The first of those, for a level that has one, which stands for them in an example. */
+const firstAt = (level: string) => [...settableAt(level)][0]!;
 
 /** The levels that have a figure that can be set. */
 const SET_AT = (Object.keys(LEVELS) as Level[]).filter((level) => settableAt(level).size > 0);
@@ -121,11 +141,14 @@ function wrongIn(saved: unknown): string | null {
   for (const [level, its] of Object.entries(saved)) {
     const settable = settableAt(level);
     if (settable.size === 0) return `it has ${level}, and only ${listed(SET_AT)} have figures that can be set`;
-    if (!isObject(its)) return `${level} in it isn't an object of figures, as in {"wait":3}`;
+    if (!isObject(its)) {
+      const [figure, how] = firstAt(level);
+      return `${level} in it isn't an object of figures, as in ${JSON.stringify({ [figure]: how.savedOf(how.example) })}`;
+    }
     for (const [figure, value] of Object.entries(its)) {
       const how = settable.get(figure);
       if (how === undefined) return `it has ${figure} at ${level}, where only ${listed(settable.keys())} can be set`;
-      if (!how.isAllowed(value)) return `it has ${JSON.stringify(value)} as ${figure} at ${level}, which takes ${how.takes}`;
+      if (!how.isAllowed(value, level as Level)) return `it has ${JSON.stringify(value)} as ${figure} at ${level}, which takes ${how.takes(level as Level)}`;
     }
   }
   return null;
@@ -142,7 +165,7 @@ function readOldIdle(): SavedFigure | null {
   }
   if (text === null) return null;
   const minutes = IDLE.savedOf(`${text.trim()}m`);
-  if (minutes === null || !IDLE.isAllowed(minutes)) throw new HiveError(`${file} has no idle time that hive knows. Set one with hive rent idle <time>, as in hive rent idle 1m.`);
+  if (minutes === null || !IDLE_AT.every((level) => IDLE.isAllowed(minutes, level))) throw new HiveError(`${file} has no idle time that hive knows. Set one with hive rent idle <time>, as in hive rent idle 1m.`);
   return minutes;
 }
 
@@ -248,23 +271,23 @@ export function listFigures(): ListedFigure[] {
   );
 }
 
-/** What the file has for a value as the command has it. It throws a HiveError that says what `command` takes when the value isn't allowed. */
-function savedFor(command: string, { savedOf, isAllowed, takes, typed, example }: Settable, value: string): SavedFigure {
+/** What the file has for a value as the command has it, which is for each of those levels. It throws a HiveError that says what `command` takes, in the words for the first of them, when the value isn't allowed. */
+function savedFor(command: string, { savedOf, isAllowed, takes, typed, example }: Settable, levels: readonly Level[], value: string): SavedFigure {
   const saved = savedOf(value);
-  if (saved === null || !isAllowed(saved)) throw new HiveError(`${command} takes ${takes}${typed}, as in ${example}.`);
+  if (saved === null || !levels.every((level) => isAllowed(saved, level))) throw new HiveError(`${command} takes ${takes(levels[0]!)}${typed}, as in ${example}.`);
   return saved;
 }
 
 /** Sets that figure of that level to a value as the command has it, such as 3m or never, and gives back the figures of every level. It throws a HiveError, having saved nothing, when one of the three isn't allowed, or when a file can't be used. It also does as saveAll does. */
 export function saveFigure(level: string, figure: string, value: string): LevelFigures {
-  const set = savedFor(`hive rent set ${level} ${figure}`, howFor("set", level, figure), value);
+  const set = savedFor(`hive rent set ${level} ${figure}`, howFor("set", level, figure), [level as Level], value);
   const before = readAll();
   return saveAll({ ...before, [level]: { ...before[level], [figure]: set } });
 }
 
 /** Sets the idle time of low, moderate and aggressive at once to a value as the command has it, such as 5m, and gives back the figures of every level. What rent-idle has doesn't matter then, also when it can't be used. It throws a HiveError, having saved nothing, when the value isn't allowed, or when rent-figures.json can't be used. It also does as saveAll does. */
 export function saveIdle(value: string): LevelFigures {
-  const minutes = savedFor("hive rent idle", IDLE, value);
+  const minutes = savedFor("hive rent idle", IDLE, IDLE_AT, value);
   return saveAll(idleAt(readSaved(), IDLE_AT, minutes));
 }
 
@@ -319,6 +342,6 @@ function howFor(command: Changes, level: string, figure: string): Settable {
 
 /** That command with a figure of that level, as an example. */
 function exampleOf(command: Changes, level: string): string {
-  const [[figure, { example }]] = [...settableAt(level)] as [[string, Settable]];
+  const [figure, { example }] = firstAt(level);
   return `hive rent ${command} ${level} ${figure}${command === "set" ? ` ${example}` : ""}`;
 }

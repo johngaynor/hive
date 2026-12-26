@@ -77,6 +77,25 @@ test("the Test runs tile has the figures of the machines that can run tests, a r
   assert.deepEqual([found.ids.get("tile").edge, found.ids.get("tile").corner], ["border", 8], "the frame of the other tiles");
 });
 
+/** Each row is what tests.ts says of the rented machines that are starting and leaving, and the figures that the head row then ends in. */
+const STARTING: [what: string, line: object, figures: string[]][] = [
+  ["3 starting and 1 leaving", { starting: 3, leaving: 1 }, ["3:foreground", "starting:muted", "1:foreground", "leaving:muted"]],
+  ["2 starting alone", { starting: 2 }, ["2:foreground", "starting:muted"]],
+  ["1 leaving alone", { leaving: 1 }, ["1:foreground", "leaving:muted"]],
+  ["0 of both", { starting: 0, leaving: 0 }, []],
+  ["neither said, as with no dispatcher or one of an older hive,", {}, []],
+];
+for (const [what, line, figures] of STARTING) {
+  test(`with ${what}, the head row of the Test runs tile ${figures.length === 0 ? "ends in how many are idle" : "says so after how many are idle, in the same size"}, and its other figures stay as they are`, async (t) => {
+    const { draw } = await tile(t, says({ waiting: 4, rows: [busy("this Mac", "a-card · build"), row("mini-1", "idle")], ...line }));
+    for (const width of [WIDE, NARROW]) {
+      const head = draw(width).ids.get("runs-head");
+      assert.deepEqual(said(drawn(head)), [...HEAD(1, 2, 4, 1), ...figures], `at ${width}`);
+      assert.deepEqual(head.kids.flatMap(({ kids: [figure] }: any) => figure?.textSize ?? []), Array(3 + figures.length / 2).fill(18));
+    }
+  });
+}
+
 const LONG = "a-card-with-a-name-that-is-much-too-long-for-the-column · build";
 /** Each row is what differs in the run, and then its shard, how many failed, its count, its time, and its bar: its width, or stripes. */
 const RUNS: [what: string, more: object, shard: string | null, failed: string | null, count: string, time: string, bar: string][] = [

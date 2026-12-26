@@ -15,7 +15,7 @@ import { startTest, test, until } from "../dispatching.ts";
 import { fakeRandom } from "../fake-random.ts";
 import { MINUTE } from "./dispatcher-shared.ts";
 import { LOOK, SECOND, busyMini, drawn, isFree, sceneOf, sorted } from "./rent-level-shared.ts";
-import type { Scene } from "./rent-level-shared.ts";
+import type { HandedIn, Scene, Working } from "./rent-level-shared.ts";
 
 /** What the tests of a run do in a scene that keeps the dispatcher's own worker busy: they say in the home folder that they began, and go on until a file there lets them end. */
 const HOLDS = 'touch "$HOME/began"; until [ -e "$HOME/go" ]; do sleep 0.05; done';
@@ -268,6 +268,42 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     },
   ],
   [
+    "up to as many machines are rented as are set by the next look, with no restart, and once fewer are set than are rented, no run ends, none is given back for it, and none is rented until fewer are",
+    "low",
+    async (scene) => {
+      const { cloud, look, works, handsIn } = scene;
+      await busyMini(scene);
+      const runs: HandedIn[] = [];
+      for (const name of ["a", "b", "c", "d", "e"]) runs.push(await handsIn(name));
+      await look(9 * MINUTE);
+      await setFigure("low", "most", "2");
+      for (const ms of [MINUTE, LOOK]) {
+        await look(ms);
+        assert.deepEqual(cloud.launched(), drawn(2));
+      }
+      await setFigure("low", "most", "3");
+      await look();
+      assert.deepEqual(cloud.launched(), drawn(3));
+      const machines: Working[] = [];
+      for (const name of drawn(3)) {
+        const machine = await works(`ubuntu@${name}`);
+        await until(`${name} has a run`, () => machine.has() !== null);
+        machines.push(machine);
+      }
+      await setFigure("low", "most", "2");
+      for (const ms of [LOOK, 10 * MINUTE]) assert.deepEqual(await look(ms), []);
+      assert.deepEqual([cloud.launched().length, cloud.terminated(), runs.filter(({ hasEnded }) => hasEnded()).length], [3, [], 0]);
+      assert.ok(machines.every(({ has }) => has() !== null), "each has its run");
+      for (const [i, launched] of [[0, []], [1, ["rent-10004"]]] as const) { // First 2 are left, and then 1.
+        await machines[i]!.rests();
+        await machines[i]!.leave();
+        cloud.takesBack(drawn(3)[i]!);
+        await look();
+        assert.deepEqual(cloud.launched().slice(3), launched);
+      }
+    },
+  ],
+  [
     "4 runs that have just begun to wait have no machine when 5 are set as the burst, and one each at the next look once 4 are, with no restart",
     "low",
     async (scene) => {
@@ -368,7 +404,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       for (let i = 0; i < 3; i++) {
         await look();
         assert.deepEqual(cloud.launched(), drawn(32));
-        assert.deepEqual((await standsHere())!.renting, { rented: 32, why: null });
+        assert.deepEqual((await standsHere())!.renting, { rented: 32, why: null, starting: 32 });
       }
     },
   ],

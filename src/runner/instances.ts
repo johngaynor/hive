@@ -370,8 +370,8 @@ const TEMPLATES: Template[] = [
 /** The tier of a rented machine, behind the user's own. */
 const TIER = "4";
 
-/** How many machines are rented at the same time at most. docs/rented-machines.md names it too. */
-const MOST = 32;
+/** How many machines are rented at the same time at most, by hand and at any level. docs/rented-machines.md names it too. */
+export const MOST = 32;
 
 /** The name of the worker on a rented machine, by the machine's name. */
 export const workerOn = (name: string) => `ubuntu@${name}`;
