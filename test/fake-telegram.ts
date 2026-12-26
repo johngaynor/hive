@@ -117,8 +117,8 @@ globalThis.fetch = async (url, { body, signal }) => {
     const results = {
       getMe: () => ({ id: 1, is_bot: true, username: "hive_test_bot", ...Object.fromEntries(Object.entries({ ...json(settings), ...json(pinned) }).filter(([, value]) => value !== null)) }),
       setMySettings: () => (writeFileSync(settings, JSON.stringify({ ...json(settings), ...asked })), true),
-      sendMessage: () => ({ message_id: done("sendMessage") }),
-      sendRichMessage: () => ({ message_id: done("sendRichMessage") }),
+      sendMessage: () => ({ message_id: done("sendMessage") + done("sendRichMessage") }),
+      sendRichMessage: () => ({ message_id: done("sendMessage") + done("sendRichMessage") }),
       sendRichMessageDraft: () => true,
       createForumTopic: () => ({ message_thread_id: ${FIRST_THREAD} - 1 + done("createForumTopic"), name: asked.name }),
       editForumTopic: () => true,

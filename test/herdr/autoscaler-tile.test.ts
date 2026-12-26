@@ -40,6 +40,7 @@ const RENT_REFUSED = "No machine was rented as rent-5. AWS said:\n  hive-rent-ar
 const running = (hour: number | null, more: object = {}) => ({ state: "running", hour, waiting: 0, busy: 0, idle: 0, why: null, ...more });
 const NO_LEVEL = "~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive, max and off. Set one with hive rent level <level>.";
 const ANSWERED_500 = "The dispatcher didn't say how its machines stand. It answered with 500.";
+const ANSWERED_404 = "The dispatcher is of an older hive, so it can't say which machines run the tests. Stop it, then start it again.";
 const FOLDER = "EISDIR: illegal operation on a directory, read";
 
 const MINUTE = 60_000;
@@ -56,6 +57,8 @@ const TABLE: Row[] = [
 const ROWS = TABLE.map(([level, rents, most, idle]) => ({ level, rents, most, idle, needsTime: level === "max" }));
 /** The same with other words of the table at those levels, which are the three that go by the idle time and by how long a run waits unless others are given. */
 const rowsWith = (words: Partial<(typeof ROWS)[number]>, levels = ["low", "moderate", "aggressive"]) => ROWS.map((row) => (levels.includes(row.level) ? { ...row, ...words } : row));
+/** The same while hive rent shards has a number, at the two levels at which a run has to wait. */
+const WITH_SHARDS = ROWS.map((row) => ({ ...row, rents: row.rents.replace(/ 10 min$/, "$&, or at once for a shard of hive rent shards").replace(/ 5 wait$/, "$& or for a shard of hive rent shards") }));
 /** The same for a hive with other figures. */
 const CHANGED: Row[] = [
   ["off", "nothing", "0", "2 min"],
@@ -112,8 +115,8 @@ const KINDS_SAID = [
   { time: "2026-12-22T14:05:41.000Z", did: "level", what: "low → moderate", why: "you set it, from now on" },
 ];
 
-/** Each row is the file with the level, or null for none, what the dispatcher answers, or 500 for an error, or null when none runs, and what autoscaler.ts prints beside what each level does, with ~ for the test's home folder. `scaler` is what scaler.jsonl has, or null for a folder in its place. With none there is no such file, and no line. `idle` is what the file of the idle time has, and `figures` that of the figures that are set, or a folder in its place, and what each level does is in what is printed then. */
-const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | null, prints: object, scaler?: string | null, idle?: string, figures?: string][] = [
+/** Each row is the file with the level, or null for none, what the dispatcher answers, or 500 for an error, or 404 for one of a hive so old that it can't say how its machines stand, or null when none runs, and what autoscaler.ts prints beside what each level does, with ~ for the test's home folder. `scaler` is what scaler.jsonl has, or null for a folder in its place. With none there is no such file, and no line. `idle` is what the file of the idle time has, `figures` that of the figures that are set, or a folder in its place, and `shards` that of what hive rent shards is set to, in the same way, and what each level does is in what is printed then. */
+const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | 404 | null, prints: object, scaler?: string | null, idle?: string, figures?: string, shards?: string][] = [
   ["a level with no end, and the sum of the prices", "moderate\n", having(0.5, 0.25), { level: { level: "moderate", until: null }, dispatcher: running(0.75, { idle: 2 }) }],
   ["how many runs wait, and how many of the rented machines alone have a run and are idle", "low\n", MIXED, { level: { level: "low", until: null }, dispatcher: running(2.5, { waiting: 3, busy: 2, idle: 1 }) }],
   ["why a rent was refused", "low\n", { ...having(0.5), renting: { rented: 1, why: RENT_REFUSED } }, { level: { level: "low", until: null }, dispatcher: running(0.5, { idle: 1, why: RENT_REFUSED }) }],
@@ -146,10 +149,24 @@ const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | nul
     ["a figure that is set isn't allowed", '{"low":{"wait":61}}\n'],
     ["the file of the figures can't be read", "a folder"],
   ] as const).map(([why, figures]): (typeof PRINTS)[number] => [`a dash for what a machine is rented for, for how many are at most, also at max, and for the idle time when ${why}, whatever rent-idle has`, "low\n", null, { levels: rowsWith({ rents: "–", idle: "–", most: "–" }).map((row) => (row.level === "max" ? { ...row, most: "–" } : row)), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "5\n", figures]),
+  ...([
+    ["that a shard of hive rent shards waits at no level while that has a number", WITH_SHARDS, "8\n"],
+    ["that a shard of hive rent shards waits at no level, beside a spare that is set at moderate and a time at aggressive, while that has a number", WITH_SHARDS.map((row) => ({ ...row, rents: row.rents.replace(/ 5 wait .*$/, "$&, plus 1 spare").replace("each waiting run", "each run that waits 3 min, or at once for a shard of hive rent shards") })), "8\n", '{"moderate":{"spares":1},"aggressive":{"wait":3}}\n'],
+    ["nothing of the shards while hive rent shards is off", ROWS, "off\n"],
+    ["nothing of the shards while the file of hive rent shards can't be understood, since no run goes by it then", ROWS, "soon\n"],
+    ["nothing of the shards while the file of hive rent shards can't be read, since no run goes by it then", ROWS, "a folder"],
+  ] as [string, typeof ROWS, string, string?][]).map(([what, levels, shards, figures]): (typeof PRINTS)[number] => [what, "low\n", null, { levels, level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, figures, shards]),
+  ...([
+    ["that a shard of hive rent shards waits at no level with a dispatcher that rents for each of them", { ...having(), cantRent: null }, WITH_SHARDS, running(0)],
+    ["that a shard of hive rent shards waits at no level with a dispatcher that can't answer", 500, WITH_SHARDS, { state: "unknown", problem: ANSWERED_500 }],
+    ["that a shard of hive rent shards waits at no level with a dispatcher that can't rent now", { ...having(), renting: { rented: 0, why: RENT_REFUSED }, cantRent: RENT_REFUSED }, WITH_SHARDS, running(0, { why: RENT_REFUSED })],
+    ["nothing of the shards with a dispatcher of an older hive, which rents for none of them by itself", having(), ROWS, running(0)],
+    ["nothing of the shards with a dispatcher of a hive so old that it can't say how its machines stand", 404, ROWS, { state: "unknown", problem: ANSWERED_404 }],
+  ] as [string, object | 500 | 404, typeof ROWS, object][]).map(([what, answers, levels, dispatcher]): (typeof PRINTS)[number] => [what, "low\n", answers, { levels, level: { level: "low", until: null }, dispatcher }, undefined, undefined, undefined, "8\n"]),
 ];
-for (const [what, file, dispatcher, prints, scaler, idle, figures] of PRINTS) {
+for (const [what, file, dispatcher, prints, scaler, idle, figures, shards] of PRINTS) {
   test(`autoscaler.ts prints ${what}, and doesn't call aws`, async (t) => {
-    if (dispatcher !== null) await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify(dispatcher === 500 ? {} : dispatcher)));
+    if (dispatcher !== null) await fakeDispatcher(t, (to) => to.writeHead(typeof dispatcher === "number" ? dispatcher : 200).end(JSON.stringify(typeof dispatcher === "number" ? {} : dispatcher)));
     else homeAlone(t);
     if (file !== null) writeFileSync(dispatcherFile("rent-level"), file);
     if (scaler === null) mkdirSync(dispatcherFile("scaler.jsonl"));
@@ -157,6 +174,8 @@ for (const [what, file, dispatcher, prints, scaler, idle, figures] of PRINTS) {
     if (idle !== undefined) writeFileSync(dispatcherFile("rent-idle"), idle);
     if (figures === "a folder") mkdirSync(dispatcherFile("rent-figures.json"));
     else if (figures !== undefined) writeFileSync(dispatcherFile("rent-figures.json"), figures);
+    if (shards === "a folder") mkdirSync(dispatcherFile("rent-shards"));
+    else if (shards !== undefined) writeFileSync(dispatcherFile("rent-shards"), shards);
     setEnv(t, "TZ", "Asia/Kolkata");
     const called = fakeAws(t, "never");
     const stdout = await printed();

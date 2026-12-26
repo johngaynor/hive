@@ -83,8 +83,8 @@ export interface Update {
   thread: number | null;
   /** The id of the message that it replies to, or null when it is no reply. */
   replyTo: number | null;
-  /** The button that was pressed, or null when it is no press: the press's own id, and what the button holds. */
-  press: { id: string; data: string } | null;
+  /** The button that was pressed, or null when it is no press: the press's own id, what the button holds, and the id of the message that it is under, or null when the service doesn't say. */
+  press: { id: string; data: string; message: number | null } | null;
   /** The number of the draft whose Stop was tapped, or null when none was. */
   stopped: number | null;
 }

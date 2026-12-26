@@ -60,7 +60,7 @@ export const telegram: Notifier = {
     return (result as Told[]).map(({ update_id, message, callback_query, stopped_message_generation: stop }) => {
       if (callback_query !== undefined) {
         const { id, data, from, message: under } = callback_query;
-        return { id: update_id, chat: idOf(under?.chat?.id), from: idOf(from?.id), text: "", thread: null, replyTo: null, press: { id: String(id), data: data ?? "" }, stopped: null };
+        return { id: update_id, chat: idOf(under?.chat?.id), from: idOf(from?.id), text: "", thread: null, replyTo: null, press: { id: String(id), data: data ?? "", message: under?.message_id ?? null }, stopped: null };
       }
       if (stop !== undefined) {
         // It names no user. A private chat has only one, whose id is the chat's own.

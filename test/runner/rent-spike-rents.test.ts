@@ -14,6 +14,7 @@ import { dispatcherFile } from "../../src/runner/reach.ts";
 import { readScaled } from "../../src/runner/scaler-log.ts";
 import type { Refused, Rented } from "../../src/runner/scaler-log.ts";
 import { askForSpike } from "../../src/runner/spike.ts";
+import { standsHere } from "../../src/runner/stands.ts";
 import { test, until } from "../dispatching.ts";
 import { MINUTE } from "./dispatcher-shared.ts";
 import { LOOK, SECOND, allEnded, busyMini, cantReach, drawn, names, sceneOf, sorted, spiked } from "./rent-level-shared.ts";
@@ -154,7 +155,7 @@ const SCENES: [what: string, play: (scene: Scene, t: TestContext) => Promise<voi
     },
   ],
   [
-    "each launch of a spike that AWS refuses has a line and isn't tried again, why is said once, and the level rents at the next look",
+    "each launch of a spike that AWS refuses has a line and isn't tried again, why is said once, the dispatcher doesn't pass for one that can't rent, and the level rents at the next look",
     async (scene) => {
       const { cloud, here, look, handsIn } = scene;
       await busyMini(scene);
@@ -169,6 +170,7 @@ const SCENES: [what: string, play: (scene: Scene, t: TestContext) => Promise<voi
       assert.equal(here.said().split(NOT_ALLOWED).length - 1, 1);
       await askForSpike();
       await look();
+      assert.equal((await standsHere())!.cantRent, null);
       cloud.refuses(ARM, null);
       await look();
       assert.deepEqual(cloud.launched(), drawn(1, 64));

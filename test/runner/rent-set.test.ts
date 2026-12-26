@@ -19,6 +19,8 @@ const MODERATE = "At moderate, the dispatcher rents a machine for each run that 
 const AGGRESSIVE = "At aggressive, the dispatcher rents a machine for each run that has waited 3 minutes and 1 spare, 32 at most, and gives each back after 1 minute with no run. The spare stays while a run waits or a rented machine has one. A run that no busy machine could take doesn't wait.\n";
 /** What the command says of a level with those spares, such as ` and 2 spares`, from what it says of it with none. */
 const withSpares = (said: string, beside: string) => said.replace(/(?=, \d+ at most)/, beside).replace("with no run.", `with no run. The ${beside.endsWith("spares") ? "spares stay" : "spare stays"} while a run waits or a rented machine has one.`);
+/** What the command says of a level at which a run has to wait while hive rent shards has a number, from what it says of it with none. */
+const withShards = (said: string) => said.replace("could take doesn't wait.", "could take doesn't wait, and neither does a shard that comes of hive rent shards.");
 const LOW_BY_DEFAULT = low("has waited 10 minutes");
 const AGGRESSIVE_WITH_8 = "At aggressive, the dispatcher rents a machine for each run that waits and 8 spares, 32 at most, and gives each back after 1 minute with no run. The spares stay while a run waits or a rented machine has one.\n";
 /** The same with so many machines at most, and with the time that a run waits by default. */
@@ -56,11 +58,11 @@ const MANY_LISTED = "low          wait     3m      you set it, and the default i
 const NO_IDLE = "~/.hive/dispatcher/rent-idle has no idle time that hive knows. Set one with hive rent idle <time>, as in hive rent idle 1m.\n";
 const IDLE_UNREAD = "The idle time can't be read from ~/.hive/dispatcher/rent-idle: EISDIR: illegal operation on a directory, read\n";
 
-/** Whether a dispatcher runs, or 500 for one that can't answer, or "older" for one of an older hive. */
-type Dispatcher = boolean | 500 | "older";
+/** Whether a dispatcher runs, or 500 for one that can't answer, or "can't rent" for one that can't rent now, or "older" for one of an older hive, or "before" for one of a hive that goes by the level and rents for no shard of hive rent shards by itself, or 404 for one of a hive so old that it can't say how its machines stand. */
+type Dispatcher = boolean | 500 | 404 | "can't rent" | "older" | "before";
 
-/** The file of the figures, or null for none, or "a folder" in its place, whether a dispatcher runs, what is given after set or reset, how the command ends, what it says, on stdout when it ends with 0 and else on stderr, and the file then. The test's home folder is ~ in what it says. The level moderate holds. The row can end with what rent-idle has before and after, as the file of the figures. Without, it isn't there. */
-type Row = [what: string, file: string | null, dispatcher: Dispatcher, given: string[], status: number, says: string, then: string | null, idle?: [before: string, after: string | null]];
+/** The file of the figures, or null for none, or "a folder" in its place, whether a dispatcher runs, what is given after set or reset, how the command ends, what it says, on stdout when it ends with 0 and else on stderr, and the file then. The test's home folder is ~ in what it says. The level moderate holds. The row can end with what rent-idle has before and after, as the file of the figures, and with what hive rent shards is set to. Without, neither is there. */
+type Row = [what: string, file: string | null, dispatcher: Dispatcher, given: string[], status: number, says: string, then: string | null, idle?: [before: string, after: string | null], shards?: string];
 
 /** The rows of a command that is refused with those arguments, called `what`, while the file can't be used, one for each way in which it can't. */
 const unusable = (what: string, given: string[]): Row[] => [
@@ -175,6 +177,14 @@ const SAYS: Row[] = [
     ['{"\\u001b[31m":{}}', "it has ␛[31m, and only low, moderate, aggressive and max have figures that can be set"],
   ] as [string, string][]).map(([file, why]): Row => [`low wait 3m is refused while the file has ${JSON.stringify(file)}`, file, true, ["low", "wait", "3m"], 1, `${FILE} can't be used, since ${why}. Put it right, or remove it for hive's own figures.\n`, file]),
   ["low wait 3m is refused while the file can't be read", "a folder", true, ["low", "wait", "3m"], 1, `The figures of the rent levels can't be read from ${FILE}: EISDIR: illegal operation on a directory, read\n`, "a folder"],
+  ...([
+    ["names the shards that don't wait", "", true, ""],
+    ["names the shards that don't wait", ", also with a dispatcher that can't answer", 500, "The dispatcher didn't say how its machines stand. It answered with 500.\n"],
+    ["names the shards that don't wait", ", also with a dispatcher that can't rent now", "can't rent", ""],
+    ["names no shards", " and the dispatcher is of an older hive, which rents for none by itself", "before", ""],
+    ["names no shards", " and the dispatcher is of a hive so old that it can't say how its machines stand", 404, "The dispatcher is of an older hive, so it can't say which machines run the tests. Stop it, then start it again.\n"],
+  ] as [string, string, Dispatcher, string][]).map(([what, when, dispatcher, note]): Row => [`low wait 3m ${what} while hive rent shards has a number${when}`, null, dispatcher, ["low", "wait", "3m"], 0, (what === "names no shards" ? low("has waited 3 minutes") : withShards(low("has waited 3 minutes"))) + note, '{"low":{"wait":3}}\n', undefined, "8\n"]),
+  ["low wait 3m names no shards while hive rent shards is off", null, true, ["low", "wait", "3m"], 0, low("has waited 3 minutes"), '{"low":{"wait":3}}\n', undefined, "off\n"],
 ];
 
 /** What hive rent reset does. */
@@ -210,6 +220,7 @@ const RESETS: Row[] = [
   ...[[], ["low", "wait", "3m"]].map((given): Row => [`prints the usage for ${given.length} arguments`, BOTH, true, given, 2, `${USAGE}\n`, BOTH]),
   ...unusable("low wait", ["low", "wait"]),
   ...unusable("low", ["low"]),
+  ["low wait puts it back, and names the shards that don't wait while hive rent shards has a number", BOTH, true, ["low", "wait"], 0, withShards(LOW_BY_DEFAULT), SET, undefined, "8\n"],
 ];
 
 /** How that command of hive rent, which is set or reset, ends with those arguments, with ~ for the test's home folder. */
@@ -221,13 +232,14 @@ const rent = (command: string, given: string[]) =>
     });
   });
 
-for (const [command, [what, file, dispatcher, given, status, says, then, idle]] of [...SAYS.map((row) => ["set", row] as const), ...RESETS.map((row) => ["reset", row] as const)]) {
+for (const [command, [what, file, dispatcher, given, status, says, then, idle, shards]] of [...SAYS.map((row) => ["set", row] as const), ...RESETS.map((row) => ["reset", row] as const)]) {
   test(`hive rent ${command} ${what}`, async (t) => {
     if (dispatcher === false) ownHome(t, "exit 0");
-    else await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify({ workers: [], waiting: [], ...(dispatcher === "older" ? {} : { renting: { rented: 0, why: null } }) })));
+    else await fakeDispatcher(t, (to) => to.writeHead(typeof dispatcher === "number" ? dispatcher : 200).end(JSON.stringify({ workers: [], waiting: [], ...(dispatcher === "older" ? {} : { renting: { rented: 0, why: null } }), ...(dispatcher === true ? { cantRent: null } : dispatcher === "can't rent" ? { cantRent: "Unable to locate credentials" } : {}) })));
     const [at, idleAt, level] = [dispatcherFile("rent-figures.json"), dispatcherFile("rent-idle"), dispatcherFile("rent-level")];
     mkdirSync(path.dirname(at), { recursive: true });
     writeFileSync(level, "moderate\n");
+    if (shards !== undefined) writeFileSync(dispatcherFile("rent-shards"), shards);
     const [idleBefore, idleAfter] = idle ?? [null, null];
     for (const [one, before] of [[at, file], [idleAt, idleBefore]] as const) {
       if (before === "a folder") mkdirSync(one);
