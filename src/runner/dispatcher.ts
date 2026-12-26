@@ -1031,20 +1031,21 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       const name = rentedNameOf(worker);
       return isGone && name !== null && !there.includes(name) ? [worker] : [];
     }));
-  /** Each reason for which a rent failed in the scaler's look that goes on now, as reasonOf has it. */
-  const failedNow = new Set<string>();
-  /** Those of them since that look's last line on what was rented, which the next look goes by. */
+  /** Each reason for which a rent that failed was noted in the scaler's look that goes on now, as reasonOf has it. */
+  const notedNow = new Set<string>();
+  /** Each reason for which one failed in that look, noted or not, since its last line on what was rented. The next look goes by them. */
   const failedSince = new Set<string>();
   /** The reasons that the last look with a failure left in failedSince, or none once a rent has worked. */
   let failedBefore = new Set<string>();
-  /** Keeps a line of the scaler, and notes for Herdr how many machines were rented, which one was given back or why one couldn't be rented, also when the line can't be kept. A rent that fails isn't noted when one failed for the same reason before in the same look, or in the last look in which any did with none that worked since. */
+  /** Keeps a line of the scaler, and notes for Herdr how many machines were rented, which one was given back or why one couldn't be rented, also when the line can't be kept. A rent that fails isn't noted when the same reason was noted before in the same look, or when one failed for it in the last look in which any did and none has worked since. */
   const keepScaled = (line: Rented | Refused | GaveBack, noted?: Noted) => {
     scalerLog.keep(line);
     if (line.did === "refused") {
       const reason = reasonOf(line.why);
-      if (!failedNow.has(reason) && !failedBefore.has(reason)) record("Scaler", `Couldn't rent a machine: ${line.why.trim().replace(/\s*\n\s*/g, " ")}`);
-      failedNow.add(reason);
       failedSince.add(reason);
+      if (notedNow.has(reason) || failedBefore.has(reason)) return;
+      notedNow.add(reason);
+      record("Scaler", `Couldn't rent a machine: ${line.why.trim().replace(/\s*\n\s*/g, " ")}`);
       return;
     }
     if (line.did === "rented") {
@@ -1058,8 +1059,8 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   };
   /** Ends a look of the scaler, so that the next one goes by why rents failed in it. One with no failure leaves that as it was. */
   const endLook = (leaving: string[]) => {
-    if (failedNow.size > 0) failedBefore = new Set(failedSince);
-    failedNow.clear();
+    if (failedSince.size > 0) failedBefore = new Set(failedSince);
+    notedNow.clear();
     failedSince.clear();
     on.looked?.(leaving);
   };

@@ -27,6 +27,9 @@ const TEMPLATE = "hive-rent-arm64";
 const NOT_ALLOWED = "An error occurred (UnauthorizedOperation) when calling the RunInstances operation: You are not authorized";
 /** The line on a launch of that machine to which AWS said that. */
 const notAllowed = (name: string, says = NOT_ALLOWED) => `Couldn't rent a machine: No machine was rented as ${name}. AWS said: ${TEMPLATE}: ${says}`;
+/** The same for a machine of any name, once its name is put as rent-N. */
+const REFUSED = notAllowed("rent-N");
+const rentedAtMax = (count: number) => `Rented ${count} machines, with 0 already rented: the level max holds 32`;
 const NO_SIGN_IN = "Unable to locate credentials";
 const UNREACHED = `Couldn't rent a machine: ${cantReach(NO_SIGN_IN).trimEnd()}`;
 
@@ -117,6 +120,7 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
       await busyMini(scene);
       await handsIn("a");
       await look(10 * MINUTE);
+      await look(); // It tries nothing, as most looks between two tries.
       await look(5 * MINUTE);
       assert.deepEqual([did(), refusals()], [[UNREACHED], 2]);
       await again();
@@ -149,6 +153,7 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
       for (const name of ["rent-10005", "rent-10007", "rent-10033", "rent-10034"]) cloud.refuses(name, encoded(name));
       await setLevel("max", "2h");
       await look();
+      await look(); // It tries nothing.
       assert.equal(refusals(), 2);
       await look(MINUTE);
       assert.equal(refusals(), 4);
@@ -165,6 +170,7 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
       for (const [i, name] of [...drawn(8), ...drawn(8, 32)].entries()) cloud.refuses(name, reasons[i % 2]!); // The second 8 are tried in place of the first.
       await setLevel("max", "2h");
       await look();
+      await look(); // It tries nothing.
       assert.equal(refusals(), 8);
       await look(MINUTE);
       assert.equal(refusals(), 16);
@@ -174,22 +180,33 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
     },
   ],
   ...([
-    ["and after it too have one line, and none in the next look", ["rent-10005", "rent-10020"], [notAllowed("rent-10005"), "Rented 30 machines, with 0 already rented: the level max holds 32"]],
-    ["alone have one line, and another in the next look", ["rent-10005"], [notAllowed("rent-10005"), "Rented 31 machines, with 0 already rented: the level max holds 32", notAllowed("rent-10033")]],
-  ] as [string, string[], string[]][]).map(([what, refused, lines]): (typeof SCENES)[number] => [
-    `machines that AWS refuses before the last one of a look is rented ${what}`,
+    ["before the last one of a look is rented and after it too have one line, and none in the next look", false, [5, 20], [REFUSED, rentedAtMax(30)]],
+    ["before the last one of a look is rented alone have one line, and another in the next look", false, [5], [REFUSED, rentedAtMax(31), REFUSED]],
+    ["as in the look before, both before the last one is rented and after it, have a line after it, and none in the next look", true, [5, 20], [REFUSED, rentedAtMax(30), REFUSED]],
+    ["as in the look before, only after the last one is rented, have a line after it, and none in the next look", true, [20], [REFUSED, rentedAtMax(31), REFUSED]],
+  ] as [what: string, hasFailed: boolean, refused: number[], lines: string[]][]).map(([what, hasFailed, refused, lines]): (typeof SCENES)[number] => [
+    `machines that AWS refuses ${what}`,
     "off",
     async ({ cloud, look, pass }) => {
-      for (const name of [...refused, ...drawn(refused.length, 32)]) cloud.refuses(name, NOT_ALLOWED);
-      const goesOn = cloud.holdsLaunches();
+      const before = hasFailed ? 32 : 0; // How many a look before was refused, which is all of them.
       await setLevel("max", "2h");
-      const looked = look();
-      await until("8 are being launched, one of them in place of the refused one", () => cloud.launched().length >= 8);
+      if (hasFailed) {
+        cloud.refuses(TEMPLATE, NOT_ALLOWED);
+        await look();
+        await look(); // It tries nothing.
+        cloud.refuses(TEMPLATE, null);
+      }
+      for (const nth of refused) cloud.refuses(drawn(1, before + nth - 1)[0]!, NOT_ALLOWED);
+      for (const name of drawn(refused.length, before + 32)) cloud.refuses(name, NOT_ALLOWED);
+      const goesOn = cloud.holdsLaunches();
+      const looked = look(MINUTE);
+      await until("8 are being launched, so each of the first 8 that is refused was", () => cloud.launched().length >= 8);
       pass(SECOND);
       goesOn();
       await looked;
+      await look(); // It tries nothing.
       await look(MINUTE);
-      assert.deepEqual([did(), refusals()], [lines, 2 * refused.length]);
+      assert.deepEqual([did().map((line) => line.replace(/\brent-\d+/, "rent-N")), refusals()], [lines, before + 2 * refused.length]);
     },
   ]),
   [
@@ -227,6 +244,7 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
       await look(10 * MINUTE);
       const lines = [notAllowed("rent-10001"), "Gave back rent-1, 0 still rented: no worker was connected for 10 min"];
       await until("rent-1 has its line", () => did().length >= lines.length);
+      await look(); // It tries nothing.
       await look(5 * MINUTE);
       assert.deepEqual([did(), refusals()], [lines, 3]);
     },
