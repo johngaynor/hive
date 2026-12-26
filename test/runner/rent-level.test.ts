@@ -154,7 +154,7 @@ for (const [what, one, its, stands, getsNone, does, level = "low"] of DECIDES) {
   });
 }
 
-/** Each row is the level, for how many seconds the one machine that is rented has had no run, how many seconds ago the rented machines were last in use, and whether it is given back, while no run waits. The row ends with the idle time in minutes that is set, or with nothing when none is. */
+/** Each row is the level, for how many seconds the one machine that is rented has had no run, how many seconds ago the rented machines were last in use, and whether it is given back, while no run waits. The row ends with the idle time in minutes that is set at the level, or with nothing when none is. */
 const IDLES: [what: string, level: "low" | "moderate" | "aggressive" | "max" | "off", idle: number, used: number, isGivenBack: boolean, set?: number][] = [
   ["keeps a machine that has had no run for 59 seconds", "moderate", 59, 59, false],
   ["gives back a machine that has had no run for a minute", "moderate", 60, 60, true],
@@ -168,14 +168,15 @@ const IDLES: [what: string, level: "low" | "moderate" | "aggressive" | "max" | "
   ]),
   ["keeps the spare, idle for an hour, 4 minutes 59 seconds after the rented machines were last in use", "aggressive", 3600, 299, false, 5],
   ["gives back the spare, idle for an hour, 5 minutes after the rented machines were last in use", "aggressive", 3600, 300, true, 5],
-  ["keeps a machine that has had no run for an hour", "max", 3600, 3600, false, 5],
-  ["gives back a machine that has just had its run end", "off", 0, 0, true, 5],
+  ["keeps a machine that has had no run for an hour", "max", 3600, 3600, false],
+  ["gives back a machine that has just had its run end", "off", 0, 0, true],
 ];
 
 for (const [what, level, idle, used, isGivenBack, set] of IDLES) {
   test(`the level ${level} ${what}${set === undefined ? "" : `, with ${set} minutes set`}`, async () => {
     const facts = { runs: [], workers: [{ ...worker("free", 0), since: NOW - idle * 1000 }], getsNone: () => false };
-    const given = decided(level, facts, [machine(120)], NOW, NOW - used * 1000, new Map(), new Map(), set === undefined ? undefined : set * MINUTE);
+    const figures = set === undefined ? undefined : { ...LEVELS, [level]: { ...LEVELS[level], idle: set * MINUTE } };
+    const given = decided(level, facts, [machine(120)], NOW, NOW - used * 1000, new Map(), new Map(), figures);
     assert.deepEqual(given, { rent: level === "max" ? 31 : 0, idle: isGivenBack ? ["rent-1"] : [], silent: [] });
   });
 }
@@ -214,7 +215,7 @@ for (const [what, runs, seconds, stands, level, rent, set] of WAITS) {
     const facts = { runs, workers: stands === null ? [] : [stands], getsNone: () => false };
     const waitsSince = new Map(runs.map(({ of }) => [of, NOW - seconds * 1000]));
     const figures = set === undefined ? undefined : { ...LEVELS, [level]: { ...LEVELS[level], wait: set * MINUTE } };
-    assert.deepEqual(decided(level, facts, stands === null ? [] : [machine(60)], NOW, 0, new Map(), waitsSince, undefined, figures), { rent, idle: [], silent: [] });
+    assert.deepEqual(decided(level, facts, stands === null ? [] : [machine(60)], NOW, 0, new Map(), waitsSince, figures), { rent, idle: [], silent: [] });
   });
 }
 
@@ -341,7 +342,15 @@ const SAYS: [what: string, around: Around, given: string | string[] | null, ends
   ["says why it can't reach AWS itself", { file: "low\n", aws: { says: NO_SIGN_IN } }, null, { status: 0, stdout: LOW + UNKNOWN + cantReach(NO_SIGN_IN) + NO_DISPATCHER, stderr: "" }, "low\n", 1],
   ["says so when the file can't be read", { file: "a folder" }, null, { status: 1, stdout: "", stderr: "The level at which the dispatcher rents can't be read from ~/.hive/dispatcher/rent-level: EISDIR: illegal operation on a directory, read\n" }, "a folder", 0],
   ["says so when the level can't be saved", { file: "a folder" }, "low", { status: 1, stdout: "", stderr: "The level can't be saved to ~/.hive/dispatcher/rent-level: EISDIR: illegal operation on a directory, rename '~/.hive/dispatcher/rent-level.new' -> '~/.hive/dispatcher/rent-level'\n" }, "a folder", 0],
-  ...([["low", LOW], ["moderate", MODERATE], ["aggressive", AGGRESSIVE]] as const).map(([level, says]): (typeof SAYS)[number] => [`says the idle time that is set at ${level}`, { file: `${level}\n`, idle: "5\n", dispatcher: NONE_RENTED }, null, { status: 0, stdout: `${says.replace("after 1 minute with", "after 5 minutes with")}No machine is rented.\n`, stderr: "" }, `${level}\n`, 0]),
+  ...([["low", LOW], ["moderate", MODERATE], ["aggressive", AGGRESSIVE]] as const).flatMap(([level, says]): typeof SAYS => {
+    const [five, one] = [says.replace("after 1 minute with", "after 5 minutes with"), says].map((said): Ended => ({ status: 0, stdout: `${said}No machine is rented.\n`, stderr: "" })) as [Ended, Ended];
+    const others = ["low", "moderate", "aggressive"].filter((other) => other !== level);
+    return [
+      [`says the time of rent-idle at ${level}`, { file: `${level}\n`, idle: "5\n", dispatcher: NONE_RENTED }, null, five, `${level}\n`, 0],
+      [`says the idle time that is set at ${level} alone, whatever rent-idle has`, { file: `${level}\n`, idle: "61\n", figures: JSON.stringify({ [level]: { idle: 5 } }), dispatcher: NONE_RENTED }, null, five, `${level}\n`, 0],
+      [`says 1 minute at ${level} when 5 are set at the others`, { file: `${level}\n`, figures: JSON.stringify(Object.fromEntries(others.map((other) => [other, { idle: 5 }]))), dispatcher: NONE_RENTED }, null, one, `${level}\n`, 0],
+    ];
+  }),
   ["says why the idle time can't be told when its file can't be understood", { file: "low\n", idle: "61\n", dispatcher: NONE_RENTED }, null, { status: 0, stdout: `${untold(LOW, NO_IDLE)}No machine is rented.\n`, stderr: "" }, "low\n", 0],
   ["says why the idle time can't be told when its file can't be read", { file: "aggressive\n", idle: "a folder", dispatcher: NONE_RENTED }, null, { status: 0, stdout: `${untold(AGGRESSIVE, IDLE_UNREAD)}No machine is rented.\n`, stderr: "" }, "aggressive\n", 0],
   ["sets low while the idle time can't be told, and says why", { idle: "soon\n" }, "low", { status: 0, stdout: untold(LOW, NO_IDLE) + NO_DISPATCHER, stderr: "" }, "low\n", 0],
