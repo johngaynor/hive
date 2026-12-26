@@ -191,6 +191,8 @@ const SESSIONS: [what: string, went: Went[], step: string, resumed: string | und
   ["after two in one session that say that nothing was heard, though the first has the web by now", [["read", "second", { session: "s1", heard: null }], ["second", "third", { session: "s1", heard: null }]], "third", "s1"],
   ["after one that says that nothing was heard, in the session of an older hive's that has the web by now", [["read", "second", { session: "s1" }], ["second", "third", { session: "s1", heard: null }]], "third", "s1"],
   ["after one of an older hive that has the web, in the session of one that says that nothing was heard", [["second", "read", { session: "s1", heard: null }], ["read", "third", { session: "s1" }]], "third", undefined],
+  ["that has an MCP server and says so, and led to one of an older hive with the web in the same session", [["seek", "read", { session: "s1", heard: "seek" }], ["read", "seek", { session: "s1" }]], "seek", undefined],
+  ["that has an MCP server, says so and runs again, in the session of an older hive's that has the web by now", [["read", "seek", { session: "s1" }], ["seek", null, { session: "s1", heard: "seek", needsHuman: true, answers: ["yes"] }]], "seek", "s1"],
   ["after one that says that nothing was heard, in a session that an earlier one says a crashed step had the web in", [["first", "second", { session: "s1", heard: "read" }], ["second", "third", { session: "s1", heard: null }]], "third", undefined],
 ];
 /** A copy of the test factory with SCOPES, whose workers auditor and lead have the MCP server docs, which is approved until the test ends. */

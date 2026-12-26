@@ -56,11 +56,9 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
   const hears = ({ web, mcp }: Step) => web || mcp.length > 0;
   const heardIn = ({ session }: Handoff): string[] => {
     const its = handoffs.filter((handoff) => handoff.session === session);
-    const named = its.flatMap(({ heard }) => heard ?? []);
-    if (named.length > 0) return named;
-    // An older hive's hand-offs don't say, and only those after the last one that says that nothing was heard are still open.
-    const open = its.slice(its.findLastIndex(({ heard }) => heard === null) + 1);
-    return open.map(({ step: name }) => name).filter((name) => hears(factory.steps[name]!));
+    // An older hive's hand-offs don't say. Those before the last one that does were settled as the step of that began.
+    const said = its.findLastIndex(({ heard }) => heard !== undefined);
+    return its.flatMap(({ step: name, heard }, i) => heard ?? (i > said && hears(factory.steps[name]!) ? name : []));
   };
   const before = last === undefined || heardIn(last).some((name) => name !== step.name) ? undefined : last;
   const hadHeard = before !== undefined && heardIn(before).length > 0;
