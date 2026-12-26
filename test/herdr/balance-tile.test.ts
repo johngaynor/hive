@@ -524,10 +524,20 @@ for (const [what, set, word, lines] of SHARDS_MENUS) {
   });
 }
 
-for (const level of ["off", "low", "moderate", "aggressive", "max", null]) {
-  test(`the dropdown under Shards says the number, takes a click and ${level === "off" ? "says in its tooltip that nothing is rented" : "has no tooltip"} while ${level ?? "no known level"} holds, also while a pick is saved`, async () => {
-    const it = await setting(level, level === "max" ? SOON : null, forGood(8));
-    const tip = level === "off" ? "The level is off, so nothing is rented until you set another." : null;
+/** Each row is the level that holds, or null for none that can be read, when it ends, and the tooltip of the dropdown under Shards then. The level before an Off that ends holds again by itself, so its tooltip can't say that nothing is rented until you set another. */
+const SHARDS_TIPS: [level: string | null, ends: number | null, tip: string | null][] = [
+  ["off", null, "The level is off, so nothing is rented until you set another."],
+  ["off", SOON, "The level is off until 22 Dec 16:02, so nothing is rented before that, unless you set another."],
+  ["low", null, null],
+  ["low", SOON, null],
+  ["moderate", null, null],
+  ["aggressive", null, null],
+  ["max", SOON, null],
+  [null, null, null],
+];
+for (const [level, ends, tip] of SHARDS_TIPS) {
+  test(`the dropdown under Shards says the number, takes a click and ${tip === null ? "has no tooltip" : "says in its tooltip that nothing is rented"} while ${level ?? "no known level"} holds${ends === null ? "" : " for a while"}, also while a pick is saved`, async () => {
+    const it = await setting(level, ends, forGood(8));
     assert.deepEqual([it.shardsShown(), isLit(it.shardsDropdown()), ...its(it.shardsDropdown(), "tip")], ["8", true, tip]);
     it.pickShards("16");
     assert.deepEqual([it.runs().length, isLit(it.shardsDropdown()), ...its(it.shardsDropdown(), "tip")], [1, false, tip]);

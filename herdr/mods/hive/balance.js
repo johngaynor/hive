@@ -101,8 +101,10 @@ const USELESS = {
   off: () => "Off gives each machine back at once. Set a level first.",
   max: ({ most }) => `Max holds ${most ?? "–"} ${most === 1 ? "machine" : "machines"} already.`,
 };
-/** What the dropdown under Shards says in its tooltip at the level off. */
-const LEVEL_OFF = "The level is off, so nothing is rented until you set another.";
+/** What the dropdown under Shards says in its tooltip at the level off, by when that ends, or null for one with no end. The level before one that ends holds again by itself then. */
+const levelOff = (ends) => (ends === null
+  ? "The level is off, so nothing is rented until you set another."
+  : `The level is off until ${momentOf(ends)}, so nothing is rented before that, unless you set another.`);
 
 /** The view that shows, by its name in VIEWS. */
 let chosen = "2h";
@@ -449,7 +451,7 @@ function shardsSet(t, id, { level: holds, shards }, stands, on, isBeside) {
   const why = stands.shards.why ?? shards.problem;
   const word = div().text_size(11).text_color(t.muted).child("Shards");
   const shown = dropdown(t, `${id}-number`, nameOf(wordOf(shards)), isAtWork(stands), on.openShards).w(SHARDS_WIDE)
-    .when(holds?.level === "off", (el) => el.tooltip(LEVEL_OFF));
+    .when(holds?.level === "off", (el) => el.tooltip(levelOff(holds.ends)));
   return v_flex().id(id).flex_none().w(isBeside ? SHARDS_WIDE : SCALER).gap(LINES_GAP)
     .children(isBeside ? [word, shown] : [h_flex().flex_none().w_full().h(CONTROL).items_center().child(word.flex_1().min_w(0)).child(shown)])
     .when(why !== undefined, (el) => el.child(low(isBeside, whyNot(t, id, why))))
