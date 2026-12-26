@@ -210,6 +210,7 @@ Each subject has a doc of its own in `docs/`:
 
 - [Breaking a card down](docs/breaking-a-card-down.md): how the first step breaks a card into parts that are each a card of their own.
 - [Watching the cards](docs/watching-the-cards.md): `hive watch`, and what it starts, sends back, archives and stops.
+- [Taking over a step](docs/taking-over-a-step.md): `hive take`, which opens the session of the step that a card is stuck at for you.
 - [Merging without you](docs/merging-without-you.md): having GitHub merge a card's pull request by itself.
 - [Your cards in Herdr](docs/your-cards-in-herdr.md): hive's layout in Herdr, with your cards, the chats and the settings.
 - [Telegram notifications](docs/telegram-notifications.md): what hive tells you in a Telegram chat, and its buttons.
@@ -230,7 +231,7 @@ Each subject has a doc of its own in `docs/`:
 - [Benchmarks](docs/benchmarks.md): a factory's benchmark suites and tasks, how to run them, what hive refuses, and a trial's repo and card.
 - [The default factory](docs/the-default-factory.md): the steps that hive's own factory takes a card through, and the labels that change them.
 - [The docs factory](docs/the-docs-factory.md): hive's factory for a card that changes only docs, its steps and how to use it.
-- [A step's keys](docs/step-keys.md): the keys of a step or a gate: `x-model`, `x-web`, `x-subagents`, `x-may`, `x-findings` and `x-label`. Also a worker's effort, and the keys that are retired.
+- [A step's keys](docs/step-keys.md): the keys of a step or a gate: `x-model`, `x-web`, `x-subagents`, `x-may`, `x-mcp`, `x-findings` and `x-label`. Also a worker's effort, and the retired keys.
 - [The code](docs/the-code.md): how hive's own code is laid out.
 
 ## The default factory

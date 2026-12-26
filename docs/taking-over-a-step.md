@@ -1,0 +1,60 @@
+# Taking over a step
+
+When a card is stuck at a step, such as one that failed or that you stopped, you can go on with the step yourself, in the session that did the work. In the card's worktree:
+
+```sh
+hive take
+```
+
+It opens Claude Code in your terminal, in the session that the step would carry on, and with [the limits of the step's agent](what-an-agent-can-do.md#what-an-agent-can-do). Leave it with `/exit`, and hand the card back with one of these two:
+
+```sh
+hive resume
+hive answer "<what to change>"
+```
+
+The step then runs once more in that session, so it has seen all that you did there. Its agent hands off, not you: what is said in your session is no hand-off.
+
+**The card is held from when you take it until you hand it back.** No hive runs it meanwhile, no watch starts a step of it or merges its pull request, and auto-merge is off on that. This holds too once the session has ended, its terminal was closed or hive was killed. While the session is open, the watch shows the card as running. `hive stop` in another terminal then interrupts your session as it does an agent, and the card stays held.
+
+The card is held as one that you stopped, also when it was [stopped from Linear](watching-the-cards.md#stopping-a-card-from-linear) before. So a move of its issue to Todo has it go on no more, and while its issue is canceled, the watch can start what that blocks, also as you work on it. To have that wait for the card, move the issue to In Progress before you take the card.
+
+After `hive resume` or `hive answer`, the watch turns auto-merge on again [where the repo asks for that](merging-without-you.md#merging-without-you). It doesn't where only you had turned it on.
+
+## Which steps can be taken over
+
+One that would carry an earlier session on. In [the default factory](the-default-factory.md#the-default-factory) that is build, qa and pr, and a research, plan or fast step that has handed off before. A hand-off that says that the step failed counts too. A step that would start a new session has none to open, such as every run of review, and a research, plan or fast step that has never handed off. That is so too when its session ended without a hand-off, as when Claude Code crashed, though the log has that session.
+
+`hive take` also refuses, says why, exits with 1 and leaves the card as it was:
+
+- while the card runs, or waits for your answer
+- once it has been through all its steps, waits for the issues of its failed checks, or was broken down
+- for a benchmark's trial
+- when GitHub can't say whether auto-merge is off, or can't turn it off
+- when Claude Code can't be started, as when `claude` isn't on your PATH
+- when the step has [MCP servers](step-keys.md#giving-a-step-mcp-servers) and [one isn't approved or lacks a secret](mcp-servers.md#what-hive-checks-before-a-session), or has [a name or a `url` that no session takes](mcp-servers.md#how-a-server-reaches-a-session)
+- in a chat with Claude
+
+When something goes wrong only as Claude Code starts, hive says what, and the card is held only if it was before. But auto-merge stays off where hive had just turned it off. After Ctrl-C or a `hive stop` in that moment, the card stays held, and hive says so.
+
+## What the limits leave to you
+
+The session has the step's sandbox, guard, rules, permission mode, model, effort, skills, MCP servers and account, and the repo's settings from origin's default branch, as `hive resume` would give them. It differs in this:
+
+- **A line that you start with `!` runs as you,** outside the sandbox and the guard. The limits are on what the agent runs, not on what you type.
+- **You are asked about much of what the step's agent is refused.** With no one at the keyboard, Claude Code refuses what it would have to ask about, and here that is yours to approve:
+  - a command that the step's rules don't allow
+  - a file outside the folders that the session works in, which the Read, Edit or Write tool wants. That can be the `.env` of another project, or the `config` of the repo's git folder, which can have git run a program. The sandbox doesn't stop these tools, since it holds only for commands.
+  - a host on the network that a command in the sandbox wants to reach
+  - what an `ask` rule of the repo's settings names, such as a tool of an MCP server
+
+  What the guard refuses stays refused, and so does what hive's rules keep from every agent, such as reading `~/.ssh` or changing the other repos of the card's space. The session may have read text that you don't trust, such as an issue or a web page, so read what it asks for before you approve it.
+- **The repo's hooks run here too,** outside the sandbox, [as at any step](what-an-agent-can-do.md#what-an-agent-can-do). One for `PermissionRequest`, which Claude Code runs only with someone at the keyboard, can answer such a question before you do. The status line of the repo's settings isn't shown, and their `fileSuggestion` isn't used, since each is a program that would run as you.
+- **hive doesn't watch the step's MCP servers.** The session goes on when one didn't connect, so look with `/mcp`. And hive takes [no value of a secret](mcp-servers.md#what-hive-takes-out-of-a-session) out of what you see.
+- **Shift+Tab changes the permission mode,** as in any session of Claude Code.
+- **A usage limit isn't waited out.** Claude Code tells you of it.
+- **What your turns cost is in the cost of the step's next run,** since that is the session's.
+
+Claude Code may first ask whether you trust the folder. In API mode it may also ask whether to use the key that hive gives it. With a no, your turns are billed to Claude Code's own sign-in, if it has one.
+
+When Claude Code says that it has no such session, it has cleared that away, or the session is one of another account than hive's agents are on now. The card is held then too, and `hive resume` goes on in a new session.

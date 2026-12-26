@@ -1,8 +1,10 @@
 // Runs one Claude Code session from start to finish, with no one at the
-// keyboard, says what its agent does on the way, and gives back its answer.
+// keyboard, says what its agent does on the way, and gives back its answer. Or
+// opens one in this terminal for the human, with the same limits, and waits
+// until it has ended.
 
-import { execFile } from "node:child_process";
-import { readdirSync, realpathSync, statSync } from "node:fs";
+import { execFile, spawn } from "node:child_process";
+import { accessSync, constants, existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
@@ -105,6 +107,9 @@ export class SessionError extends HiveError {
   }
 }
 
+/** That a session was interrupted before it began. For one that the human opens, that is by Ctrl-C or by hive stop in another terminal, which can't be told apart. */
+export class NotBegun extends SessionError {}
+
 /** What hive reads of the lines that Claude Code prints, each an event in JSON. */
 export interface Event {
   type: string;
@@ -160,14 +165,14 @@ export interface Result extends Event {
   deferred_tool_use?: { id?: unknown; name?: unknown; input?: Record<string, unknown> } | null;
 }
 
-/** Runs a session until it ends. `billing` is the key or the account that it is billed to, and `values` what valuesOf gives for its MCP servers. Both are read as it starts. In all that it gives back, throws or tells `spec` of what Claude Code prints, that key and those values are taken out, but for the session's id and a word of the answer that hive gave to choose from. A session that is carried on can also say a value that isn't in `values` any more, such as one that a secret had before, and that stays in. */
-export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop), values?: Promise<TakenOut>): Promise<Session & { answer: unknown }> {
+/** Runs a session until it ends. `billing` is the key or the account that it is billed to, and `values` what valuesOf gives for its MCP servers. Both are read as it starts. In all that it gives back, throws or tells `spec` of what Claude Code prints, that key and those values are taken out, but for the session's id and a word of the answer that hive gave to choose from. A session that is carried on can also say a value that isn't in `values` any more, such as one that a secret had before, and that stays in. `resumed` says whether it carried on the one of `spec.resume`, and is false when Claude Code no longer had that and a new one took its place. */
+export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop), values?: Promise<TakenOut>): Promise<Session & { answer: unknown; resumed: boolean }> {
   values ??= billing.then(() => valuesOf(spec.servers, spec.stop)); // After the key, since macOS can ask the user about each, and not at all when none can pay.
   await Promise.allSettled([billing, values]); // What is wrong with them is said only below, since an interrupt ends the keychain's command too.
   const note = agentNote(spec.folder);
   await hearInterrupt(); // An agent that starts after it would go on alone, and maybe without the repo's settings, when the git that looked for them was interrupted.
   const { doing, stop, servers = [] } = spec;
-  if (stop?.aborted) throw new SessionError("the session was stopped before it began");
+  if (stop?.aborted) throw notBegun();
   const payer = await billing.catch((error: Error) => {
     throw new SessionError(error.message);
   });
@@ -178,7 +183,8 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   // The key comes last, so that it counts where a secret has the same value.
   const clean = cleaner(new Map([...takenOut, ...(key === null ? [] : [[key, "<the key>"] as const])]));
   const folders = gitFolders(spec.folder);
-  const running = promisify(execFile)("claude", sessionArgs(spec, folders), { cwd: spec.folder, env: sessionEnv(payer, gitEnv(spec.folder, folders)), maxBuffer: Infinity });
+  const env = sessionEnv(payer, gitEnv(spec.folder, folders));
+  const running = promisify(execFile)("claude", sessionArgs(spec, folders), { cwd: spec.folder, env, maxBuffer: Infinity });
   // Claude Code prints its result when it fails too, so a failure is read the same way.
   const ended = running.then(
     (output) => ({ ...output, code: 0 }),
@@ -197,7 +203,7 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
     // If hive were killed, no one would know of this agent. It has no message yet, so it has done nothing.
     running.child.kill("SIGKILL");
     await ended;
-    throw new SessionError(`the session was stopped before it began, since hive couldn't note its process: ${(error as Error).message}`);
+    throw notNoted(error);
   }
   // Ctrl-C reaches the agent by itself, and a second SIGINT could cut short how it ends.
   const pass = () => stop?.reason !== "SIGINT" && running.child.kill("SIGTERM");
@@ -227,7 +233,7 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   opened.ended();
   const stderr = clean?.(complaint) ?? complaint;
   stop?.removeEventListener("abort", pass);
-  if (code === "ENOENT") throw new SessionError("claude isn't installed, or isn't on your PATH");
+  if (typeof code === "string") throw notStarted(code, spec.folder, env); // The code of a session that did start is a number, or null once a signal ended it.
   // Claude Code clears old sessions away. The message holds all that the steps before handed off, so a new one can go on from there, billed as the step began.
   if (spec.resume !== undefined && isGone(code, complaint)) return runSession({ ...spec, resume: undefined }, billing, values);
 
@@ -244,7 +250,124 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   const answered = events.findLast((event) => event?.type === "result" && (event as Result).structured_output !== undefined) as Result | undefined;
   if (code !== 0 || answered === undefined) throw new SessionError(noAnswer(result.result || "claude gave no reason", account, limit), session, limit);
   if (servers.length > 0 && init === undefined) throw new SessionError(`the session's answer doesn't count, since Claude Code didn't say whether the MCP servers of the step are connected: ${servers.map(({ name }) => name).join(", ")}`, session);
-  return { ...session, answer: answered.structured_output };
+  return { ...session, answer: answered.structured_output, resumed: spec.resume !== undefined };
+}
+
+// Why a session hasn't begun, in the same words for one that runs by itself and one that the human opens.
+
+/** Why no claude was started in `folder` with `env`, when the system gave `code` for that, such as ENOENT, which it also gives for a script whose interpreter is gone. */
+function notStarted(code: string | undefined, folder: string, env: NodeJS.ProcessEnv): SessionError {
+  const there = claudesOn(folder, env);
+  const program = there.find(isProgram);
+  if (program === undefined) {
+    const other = there.find((file) => existsSync(file));
+    return new SessionError(other === undefined ? "claude isn't installed, or isn't on your PATH" : `${inOneLine(other)} isn't a program that you may run, and there is no other claude on your PATH`);
+  }
+  if (code === "ENOENT") return new SessionError(`${inOneLine(program)} can't be started, since what runs it isn't there, such as the program that its first line names`);
+  if (code === "E2BIG") return new SessionError("claude can't be started, since what hive gives it is too long, such as the repo's CLAUDE.md (E2BIG)");
+  return new SessionError(`claude can't be started: ${code}`);
+}
+
+const notBegun = () => new NotBegun("the session was stopped before it began");
+const notNoted = (error: unknown) => new SessionError(`the session was stopped before it began, since hive couldn't note its process: ${(error as Error).message}`);
+
+/** What readyToOpen has found out for openSession. */
+interface Ready {
+  folders: GitFolders;
+  env: NodeJS.ProcessEnv;
+}
+
+/** Finds out what openSession needs, and starts nothing, so that what would keep the session from starting is known before anything is changed for it: a claude to run, who pays for it, git's folders, its environment, and whether a session takes the name and the url of each of its MCP servers. The environment is the one that runSession gives a session, but without Claude Code's retry watchdog, since the human sees a usage limit themselves. Throws a SessionError in the words of runSession. */
+export async function readyToOpen({ folder, servers = [] }: SessionSpec): Promise<Ready> {
+  const payer = await whoPays().catch((error: Error) => {
+    throw new SessionError(error.message);
+  });
+  const folders = gitFolders(folder);
+  const { CLAUDE_CODE_RETRY_WATCHDOG: _, ...env } = sessionEnv(payer, gitEnv(folder, folders));
+  if (!claudesOn(folder, env).some(isProgram)) throw notStarted("ENOENT", folder, env);
+  // Only to refuse here what sessionArgs would, since openSession works the arguments out once the card is held.
+  servers.forEach(serverRule);
+  serverConfig(servers);
+  return { folders, env };
+}
+
+/** Where a claude may be that is started in `folder` with `env`, in the order that the system looks. A part of the PATH that isn't an absolute path is taken from `folder`. */
+function claudesOn(folder: string, { PATH = "" }: NodeJS.ProcessEnv): string[] {
+  return PATH.split(path.delimiter).map((part) => path.resolve(folder, part, "claude"));
+}
+
+/** Whether there is a file at `file` that this user may run. */
+function isProgram(file: string): boolean {
+  try {
+    accessSync(file, constants.X_OK);
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Opens a session in this terminal, for the human to go on with, and waits until
+ * it has ended. It has the limits and all else that runSession gives a session
+ * of this `spec`, whose `message` and `answer` aren't used. What Claude Code prints
+ * goes to the terminal as it is, so hive takes no secret out of it and doesn't see
+ * whether each of the `servers` is connected. `ready` is what readyToOpen gave. Of
+ * the functions in `spec`, only `started` is called. Gives
+ * back the exit code of Claude Code, or the signal that ended it. Ctrl-C is
+ * Claude Code's to hear while it is there, and hive goes on. One that comes
+ * before that keeps the session from starting, and this then throws a NotBegun.
+ * When the session can't begin for anything else, it throws a SessionError in the
+ * words of runSession, or what `started` threw.
+ */
+export async function openSession(spec: SessionSpec, { folders, env }: Ready): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
+  let interrupted = false;
+  const hear = () => void (interrupted = true);
+  process.on("SIGINT", hear);
+  const stopWhenInterrupted = async () => {
+    await hearInterrupt();
+    if (interrupted) throw notBegun();
+  };
+  const why = (error: unknown) => notStarted((error as NodeJS.ErrnoException).code, spec.folder, env);
+  const run = async () => {
+    const note = agentNote(spec.folder);
+    const args = sessionArgs(spec, folders, true);
+    await stopWhenInterrupted();
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn("claude", args, { cwd: spec.folder, env, stdio: "inherit" });
+    } catch (error) {
+      throw why(error); // Such as when its arguments are too long.
+    }
+    const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+      child.on("exit", (code, signal) => resolve({ code, signal }));
+      child.on("error", (error) => reject(why(error)));
+    });
+    // Otherwise it would go on alone once hive is killed.
+    const over = whenKilled((signal) => child.kill(signal));
+    void ended.then(over, over);
+    if (child.pid === undefined) await ended; // It throws why.
+    try {
+      try {
+        note(child.pid!);
+      } catch (error) {
+        throw notNoted(error);
+      }
+      spec.started?.();
+    } catch (error) {
+      child.kill("SIGKILL"); // If hive were killed, no one would know of this agent.
+      await ended;
+      throw error;
+    }
+    return ended;
+  };
+  try {
+    return await run();
+  } catch (error) {
+    await stopWhenInterrupted(); // It may be why this failed.
+    throw error;
+  } finally {
+    process.off("SIGINT", hear);
+  }
 }
 
 /** Whether the event says what the session has as it begins, such as its MCP servers. Others of type `system` can come before it. */
@@ -658,13 +781,14 @@ const pathsIn = (list: unknown) => (Array.isArray(list) ? list.filter((entry): e
 /**
  * Claude Code's sandbox, which each of the agent's commands runs in: it can
  * write only to the folder and git's, but for what `denyWrite` has of those,
- * can't read where keys are, and can reach no host. Nor can it reach a socket,
- * which could let it start what it likes outside the sandbox. Only the commands
- * that need a sign-in run outside it, and only in the forms that the guard takes.
- * The repo's own settings can only add paths that may not be read or written. The
- * other repos of the card's space can't be written, and what shieldedIn has in
- * them can't be read. The session's folder of skills can't be written either. In
- * a trial, the folders that are hidden from it can't be read.
+ * can't read where keys are, and can reach no host, unless the human who has the
+ * session lets it. Nor can it reach a socket, which could let it start what it
+ * likes outside the sandbox. Only the commands that need a sign-in run outside
+ * it, and only in the forms that the guard takes. The repo's own settings can
+ * only add paths that may not be read or written. The other repos of the card's
+ * space can't be written, and what shieldedIn has in them can't be read. The
+ * session's folder of skills can't be written either. In a trial, the folders
+ * that are hidden from it can't be read.
  */
 function sandboxOf(repo: unknown, { folder, may, push, trial, others = [], skills }: SessionSpec, { own, shared }: GitFolders): Settings {
   const { denyRead, denyWrite } = Object((Object(repo) as Settings).filesystem) as Settings;
@@ -826,15 +950,18 @@ function rulesFor({ exact, withAny }: typeof ALLOWED): string[] {
  * leave out hooks or rules of hive's, and `disableAllHooks`, which as true would
  * turn off hive's own hooks too, the guard among them. The repo's hooks are left
  * out in its place then, since they would run outside the sandbox though the
- * repo has turned them off. The Read tool may never read what SECRETS names. The
- * other repos of the card's space are folders that the agent may read, but for
- * what shieldedIn has, and change nothing in. So is the session's folder of
- * skills, all of which it may read. No command in the text of a skill there runs
- * as the skill loads, whatever the repo says, since Claude Code would run it
- * before the agent has read the skill.
+ * repo has turned them off. `statusLine`, `subagentStatusLine` and
+ * `fileSuggestion` are left out too: each names a program that Claude Code runs
+ * for whoever is at the keyboard, outside the sandbox and with no guard, and the
+ * agent may have changed that program. The Read tool may never read what SECRETS
+ * names. The other repos of the card's space are folders that the agent may
+ * read, but for what shieldedIn has, and change nothing in. So is the session's
+ * folder of skills, all of which it may read. No command in the text of a skill
+ * there runs as the skill loads, whatever the repo says, since Claude Code would
+ * run it before the agent has read the skill.
  */
 function sessionSettings(repo: Settings, spec: SessionSpec, folders: GitFolders): Settings {
-  const { permissions, sandbox, disableAllHooks, allowManagedHooksOnly, allowManagedPermissionRulesOnly, ...settings } = repo;
+  const { permissions, sandbox, disableAllHooks, allowManagedHooksOnly, allowManagedPermissionRulesOnly, statusLine, subagentStatusLine, fileSuggestion, ...settings } = repo;
   const { deny, ask } = Object(permissions) as Settings;
   const { others = [], skills } = spec;
   const mayRead = [...others, ...(skills === undefined ? [] : [skills])];
@@ -903,7 +1030,8 @@ function serverConfig(servers: SessionServer[]): object {
   return { mcpServers: Object.fromEntries(servers.map((server) => [server.name, entryFor(server)])) };
 }
 
-function sessionArgs(spec: SessionSpec, folders: GitFolders): string[] {
+/** What claude is started with for a session. One `byHand`, which the human opens in a terminal, has all but what only a session that prints its events and its answer takes, and is told nothing to do. */
+function sessionArgs(spec: SessionSpec, folders: GitFolders, byHand = false): string[] {
   const { resume, model, effort, prompt, answer, may, trial, web, subagents, commands, settings: repo, skills, servers = [] } = spec;
   const settings = sessionSettings(repo, spec, folders);
   const always = may === "change" || may === "edit" ? rulesFor(allowedAt(may, trial !== undefined)) : may === "test" ? [TESTS] : [];
@@ -912,12 +1040,11 @@ function sessionArgs(spec: SessionSpec, folders: GitFolders): string[] {
   // No agent may schedule a wakeup: its session would stay open after it hands off, and a later turn would come after its answer.
   // The web tools are refused by name too, since Claude Code lets WebFetch read some documentation sites that nobody allowed.
   const disallowed = [...(mayEdit ? [] : EDIT_TOOLS), "ScheduleWakeup", ...SEARCH_TOOLS, ...(subagents ? [] : SUBAGENT_TOOLS), ...(web ? [] : WEB_TOOLS)];
+  const whenPrinting = (...flags: string[]) => (byHand ? [] : flags);
   return [
-    "--print",
+    ...whenPrinting("--print"),
     ...(resume === undefined ? [] : [`--resume=${resume}`]),
-    "--output-format=stream-json",
-    "--verbose", // Claude Code gives its events only with this.
-    `--json-schema=${JSON.stringify(answer)}`,
+    ...whenPrinting("--output-format=stream-json", "--verbose", `--json-schema=${JSON.stringify(answer)}`), // Claude Code gives its events only with --verbose.
     `--append-system-prompt=${prompt}`,
     ...(model === "" ? [] : [`--model=${model}`]),
     ...(effort === "" ? [] : [`--effort=${effort}`]),
@@ -928,8 +1055,8 @@ function sessionArgs(spec: SessionSpec, folders: GitFolders): string[] {
     `--settings=${JSON.stringify(settings)}`,
     ...(servers.length === 0 ? [] : [`--mcp-config=${JSON.stringify(serverConfig(servers))}`]), // Also for a session that is carried on, since Claude Code keeps none of them.
     "--strict-mcp-config", // So that it has no other, such as one of whoever runs hive.
-    // Commands that only read always run. Whatever else isn't allowed here is refused, since there is no one to ask.
-    "--permission-prompts=none",
+    // Commands that only read always run. Whatever else isn't allowed here is refused, since there is no one to ask. A human at the keyboard is asked.
+    ...whenPrinting("--permission-prompts=none"),
     ...(allowed.length === 0 ? [] : [`--allowedTools=${allowed.join(",")}`]),
     `--permission-mode=${mayEdit ? "acceptEdits" : "manual"}`,
     `--disallowedTools=${disallowed.join(",")}`,

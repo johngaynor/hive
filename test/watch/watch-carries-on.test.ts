@@ -10,7 +10,7 @@ import { read } from "../../src/files.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { holder } from "../../src/lock.ts";
 import { END } from "../../src/factory/factory.ts";
-import { carriedIn, lockRun, outputOf, readRun, saveRun } from "../../src/card/run-file.ts";
+import { agentNote, carriedIn, lockRun, outputOf, readRun, saveRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { event, ghPull, leaveSpace, linearWith, until } from "../fake-claude.ts";
 import { BRANCH, CONFLICT, DONE, NEXT, REVIEWED, asks, chain, didFor, fixed, folderOf, handoff, idle, sliced, slicing, waitingClaude, watched } from "../fake-watch.ts";
@@ -207,7 +207,7 @@ test("a watch prints how to look at the session of each hand-off that no watch h
   assert.ok(printed.includes("\n## a-card: qa\n\nhive skipped qa.\n\nqa is done.\n\n## a-card: pr\n"), JSON.stringify(printed));
 });
 
-test("a card that a merge started says why its session ended, until another hive has run it",async (t) => {
+test("a card that a merge started says why its session ended, until another hive has run it", async (t) => {
   const { checkout, watch, calls, go } = chain(t, [NEXT], { claude: [""], code: 1 });
   await go();
   await pass(watch);
@@ -217,8 +217,22 @@ test("a card that a merge started says why its session ended, until another hive
   assert.ok(crashed!.needsYou && crashed!.resume);
   await idle(watch);
   assert.equal(calls().length, 1, "it isn't tried again by itself");
-  const free = lockRun(folderOf(checkout, "lab-13-next-card"))!;
+  const folder = folderOf(checkout, "lab-13-next-card");
+  // One that has only the card's run, as a hive take that is refused, runs no step of it.
+  let free = lockRun(folder)!;
   await pass(watch);
+  free();
+  const [stays] = await pass(watch);
+  await idle(watch);
+  assert.deepEqual([stays!.text, calls().length], [crashed!.text, 1]);
+
+  free = lockRun(folder)!;
+  const agent = spawn("sleep", ["60"]);
+  t.after(() => agent.kill("SIGKILL"));
+  agentNote(folder)(agent.pid!);
+  await pass(watch);
+  agent.kill("SIGKILL");
+  await once(agent, "exit");
   free();
   const [status] = await pass(watch);
   await idle(watch);

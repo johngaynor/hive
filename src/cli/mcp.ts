@@ -2,15 +2,15 @@
 // user's approval of each server's exact entry. And the two that Claude Code is to
 // run in place of an approved server's own entry, which has no value of a secret
 // in it: serve starts the program of one with a command, and headers prints the
-// headers of one with a url, each with the secrets filled in. hive gives no
-// session a server yet.
+// headers of one with a url, each with the secrets filled in. A session gets the
+// servers that the x-mcp of its step names, as src/card/step-servers.ts has them.
 
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
-import { constants, tmpdir } from "node:os";
+import { constants } from "node:os";
 import path from "node:path";
-import { hasKeychain, isSecretName, readSecret } from "../agent/secrets.ts";
+import { howToKeep, readSecret } from "../agent/secrets.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { expanded } from "../factory/expand.ts";
 import { readFactory } from "../factory/factory.ts";
@@ -18,12 +18,12 @@ import { listed } from "../factory/imports.ts";
 import { allow, allowed, entryOf, forget, hashOf, isAllowed } from "../factory/mcp-allowed.ts";
 import type { McpEntry } from "../factory/mcp-allowed.ts";
 import { filled, hostOf } from "../factory/servers.ts";
-import { inOneLine } from "../plain.ts";
-import { asWord } from "./out.ts";
+import { hiveFolder } from "../files.ts";
+import { asWord, inAscii, inOneLine } from "../plain.ts";
 
-/** The entry of each MCP server that the factory in `folder` gives a worker, with that worker's name. It throws a FactoryError when hive show would tell of anything else that is wrong than that the factory has `mcpServers` or `secrets`. Like hive show, it takes a routine's folder too, so it passes over what is wrong only in a factory that cards go through. */
+/** The entry of each MCP server that the factory in `folder` gives a worker, with that worker's name. It throws a FactoryError where hive show does. Like hive show, it reads the folder of a routine as a factory's, so it passes over what is wrong only in one of the two. */
 function given(folder: string): { worker: string; entry: McpEntry }[] {
-  const { agents } = readFactory(expanded(folder, { withServers: true }), { withServers: true });
+  const { agents } = readFactory(expanded(folder));
   return Object.values(agents).flatMap(({ name: worker, mcpServers }) => Object.entries(mcpServers).map(([name, server]) => ({ worker, entry: entryOf(name, server) })));
 }
 
@@ -127,19 +127,10 @@ async function valueOf(secret: string): Promise<string | null> {
   }
 }
 
-/** What the user can do about a secret that isn't there. */
-async function howToKeep(secret: string): Promise<string> {
-  if (!isSecretName(secret)) return "hive secret set takes no such name, so give the secret another one in the factory.";
-  // Any other character is printed by its code or as a sign, and the factory can write it by a code too, so a command that the user copies from either could keep another secret.
-  if (!/^[ -~]+$/.test(secret)) return "Its name has a character that isn't shown here as it is, so give the secret another one in the factory, such as one of only ASCII letters, digits and _, and run hive secret set with that.";
-  const command = `hive secret set ${asWord(secret)}`;
-  return (await hasKeychain(secret)) ? `Keep it with ${command}.` : `There is no macOS keychain here to keep it in, and ${command} says where else it can be.`;
-}
-
-/** Makes an empty folder for the program of a server to start in, which `its` names. */
+/** Makes an empty folder for the program of a server to start in, which `its` names. It is in ~/.hive, since a program can run what a folder above its own has, as npx does with a `node_modules`, and the tests' sandbox lets them write in the temporary folders. */
 function folderFor(its: string): string {
   try {
-    return mkdtempSync(path.join(tmpdir(), "hive-mcp-"));
+    return mkdtempSync(path.join(hiveFolder("mcp-serve"), "server-"));
   } catch (error) {
     throw new HiveError(asLine(`hive can't make a folder for ${its} to start in: ${saidBy(error)}`));
   }
@@ -184,9 +175,6 @@ function entriesCalled(folder: string, name: string): { hash: string; entry: Mcp
   const names = [...new Set(all.map(({ entry }) => entry.name))];
   throw new HiveError(`${folder} gives no worker ${asLine(`an MCP server called ${asWord(name)}. It gives them ${names.length === 0 ? "none" : words(names)}.`)}`);
 }
-
-/** The text with each character that isn't in ASCII, and delete, by its code, as JSON can write it. Some of these don't show, turn the text after them around or look like another letter, so an entry could look like one that it isn't. Other control characters are left for `plain`. */
-const inAscii = (text: string) => text.replace(/[^\0-~]/g, (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
 /** One line with names and words from a factory in it. */
 const asLine = (text: string) => inOneLine(inAscii(text));

@@ -128,7 +128,7 @@ function placeOf(checkout: string): (ReturnType<typeof position> & { isTrial: bo
 }
 
 /** Finds the pull request of the card in `checkout`, opened since what `since` gives, and keeps it unmerged. Gives back why GitHub may still merge it, or null. The repo's main folder holds no card and so has no pull request of one, whatever something may have put there. Nor has a benchmark's trial, by hive's record, since whatever changed a run may have it say that it is one. Any other folder that git doesn't list may be that of a card, whose branch isn't known then. */
-async function findAndKeep(checkout: string, since?: () => string | undefined): Promise<string | null> {
+export async function findAndKeep(checkout: string, since?: () => string | undefined): Promise<string | null> {
   const { repo, worktrees } = worktreesOf(checkout);
   if (checkout === repo || isTrialByRecord(checkout)) return null;
   const card = worktrees.find(({ folder }) => folder === checkout);

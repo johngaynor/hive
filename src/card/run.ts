@@ -16,7 +16,7 @@ import { commitIn, scoreStep, scoreTask, scorersOf, taskScorersOf } from "./scor
 import { cardsShown, isSeenTo, runStep } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
 import { MOST_ANSWERS, MOST_TIMES, QUESTION, endsTrial, isFinished, isUnscored, position, ranTooOften, waitsFor } from "./position.ts";
-import { holdOf, saveRun } from "./run-file.ts";
+import { holdOf, resaveRun, saveRun } from "./run-file.ts";
 import type { CardPut, CardStart, CaseCard, Handoff, Run, Trial } from "./run-types.ts";
 import type { IssueName } from "../trackers/tracker.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
@@ -111,7 +111,7 @@ export async function runCard(
       handoff = await logStep(run, next, async () => {
         try {
           if (scorers.length > 0) from = commitIn(run.folder);
-          return await runStep(factory, step, run, { doing: on.doing, waiting: waitingAs(next) });
+          return await runStep(factory, step, run, { doing: on.doing, waiting: waitingAs(next), save: () => resaveRun(run) });
         } catch (error) {
           await hearInterrupt(); // A step that was interrupted didn't crash, so the log isn't to say so.
           throw error;

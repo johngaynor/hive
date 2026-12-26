@@ -23,6 +23,7 @@
 17.8 test/card/cli-starts.test.ts
 25.1 test/card/cli-stop-holds.test.ts
 20.7 test/card/cli-stop.test.ts
+27.1 test/card/cli-take.test.ts
 11.2 test/card/cli-terminal.test.ts
 17.6 test/card/cli-watch.test.ts
 8.2 test/card/events.test.ts

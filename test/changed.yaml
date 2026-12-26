@@ -87,7 +87,7 @@ always:
 # above, and runs cli. Each command that src/cli.ts handles is here, and
 # test/runner/changed.test.ts fails when one isn't.
 commands:
-  show: [src/cli/factories.ts, src/factory/expand.ts, src/factory/factory.ts]
+  show: [src/cli/factories.ts, src/factory/expand.ts, src/factory/factory.ts, src/card/step-servers.ts, src/agent/secrets.ts]
   expand: [src/cli/factories.ts, src/factory/expand.ts]
   mcp: [src/cli/mcp.ts, src/factory/mcp-allowed.ts, src/factory/expand.ts, src/factory/factory.ts]
   mcp allow: [src/cli/mcp.ts, src/factory/mcp-allowed.ts, src/factory/expand.ts, src/factory/factory.ts]
@@ -108,6 +108,7 @@ commands:
   run: [src/cli/cards.ts, src/card/go-on.ts, src/card/issue-start.ts, src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/run-factory.ts, src/card/detach.ts, src/card/breakdown.ts, src/space/space.ts, src/factory/factory.ts]
   answer: [src/cli/cards.ts, src/card/go-on.ts, src/card/issue-start.ts, src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/run-factory.ts, src/card/detach.ts, src/card/breakdown.ts, src/repo/commands.ts, src/space/space.ts, src/factory/factory.ts]
   resume: [src/cli/cards.ts, src/card/go-on.ts, src/card/issue-start.ts, src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/run-factory.ts, src/card/detach.ts, src/card/breakdown.ts, src/repo/commands.ts, src/space/space.ts, src/factory/factory.ts]
+  take: [src/cli/cards.ts, src/card/take.ts, src/card/start.ts, src/card/run-file.ts, src/card/run-factory.ts, src/card/detach.ts, src/space/space.ts]
   stop: [src/cli/cards.ts, src/card/hold.ts, src/card/run-file.ts, src/card/go-on.ts, src/space/space.ts]
   follow: [src/cli/cards.ts, src/card/follow.ts, src/card/run-file.ts, src/space/space.ts]
   test: [src/cli/tests.ts, src/runner/tests.ts, src/runner/changed.ts]

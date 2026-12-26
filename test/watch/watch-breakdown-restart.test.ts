@@ -1,11 +1,15 @@
 // Starts hive: carry-on
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { holdOf } from "../../src/card/run-file.ts";
+import { resumeRun } from "../../src/card/run.ts";
+import { holdOf, lockRun, readRun } from "../../src/card/run-file.ts";
+import type { Slice } from "../../src/card/run-types.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { worktreesOf } from "../../src/git/worktree.ts";
+import { ghIssue } from "../fake-claude.ts";
+import { leftSliced } from "../fake-cli.ts";
 import { NEXT, asks, chain, didFor, folderOf, idle, madeOf, sliced, slicing, slicingApart } from "../fake-watch.ts";
 
 test("a watch that is stopped partway through the starts leaves the rest of a card's free sub-issues to the next one, and none is started twice", async (t) => {
@@ -62,5 +66,41 @@ for (const [what, stop, text, made] of STOPPED) {
     assert.deepEqual([status!.text, status!.needsYou], [text, !made]);
     assert.deepEqual([madeOf(changes()), existsSync(folder)], [made ? sliced(checkout) : [], !made]);
     assert.equal(calls().length, made ? 2 : 1, "the plan step, and that of the sub-issue that nothing blocks");
+  });
+}
+
+/** Each row is why a card stays at its breakdown, with how much of its slices is done, and what the watch says of it. */
+const LEFT_THERE: [what: string, done: Partial<Slice>[], text: string][] = [
+  ["whose sub-issues couldn't be made", [], "its breakdown into sub-issues isn't finished: gh couldn't make the sub-issue Download a CSV: No access.\nCheck that the account gh is signed in as can change the repo's issues: gh auth status"],
+  ["that is broken down, and whose worktree is kept", [{ linked: true, start: "left" }, { linked: true, start: "left" }], "broken down, but its worktree is still there, since it has changes that aren't committed"],
+];
+
+for (const [what, done, text] of LEFT_THERE) {
+  test(`a card ${what} says why, and isn't tried again, until another hive goes on with it`, async (t) => {
+    const { gh, checkout, folder, orders, noPull } = leftSliced(t, undefined, done);
+    const tried = [noPull, ...(done.length === 0 ? [ghIssue(orders), new Error("No access.")] : [])];
+    gh.answers = [...tried, noPull, noPull, ...tried, noPull];
+    writeFileSync(path.join(folder, "notes.txt"), "Mine.\n");
+    const watch = newWatch(checkout);
+    /** How the card stands at the watch's next look, and how often it has been tried to break it down once that look's work has ended. */
+    const look = async () => {
+      const [status] = await pass(watch);
+      await idle(watch);
+      return [status!.text, didFor(checkout, "#12").length];
+    };
+    assert.deepEqual(await look(), ["its sub-issues are being made", 1]);
+    assert.deepEqual(await look(), [text, 1]);
+
+    // One that has only the card's run, as a hive take that is refused, doesn't go on with it.
+    let free = lockRun(folder)!;
+    await look();
+    free();
+    assert.deepEqual(await look(), [text, 1]);
+
+    free = lockRun(folder)!;
+    resumeRun(readRun(folder)!); // As hive resume does first.
+    await look();
+    free();
+    assert.equal((await look())[1], 2);
   });
 }

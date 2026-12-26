@@ -12,7 +12,7 @@ import { pair, sendTest, unpair } from "./notify/run.ts";
 import { listSpaces } from "./space/space.ts";
 import { wrongWith } from "./git/worktree.ts";
 import { benchAdd, benchRun, benchShow } from "./cli/bench.ts";
-import { answer, carryOn, doNamed, follow, log, outliving, resume, run, start, stop, watch, watching } from "./cli/cards.ts";
+import { answer, carryOn, doNamed, follow, log, outliving, resume, run, start, stop, take, watch, watching } from "./cli/cards.ts";
 import { design, designCard, designSaved } from "./cli/design.ts";
 import { expandedText, factoriesText, fetchImports, show } from "./cli/factories.ts";
 import { mcpAllow, mcpForget, mcpHeaders, mcpServe, mcpText } from "./cli/mcp.ts";
@@ -36,7 +36,7 @@ process.on("uncaughtException", crash); // Such as one thrown in a callback, whi
 const [command, ...args] = process.argv.slice(2);
 try {
   if (command !== "space" && command !== "secret" && !(command === "rent" && (args[0] === "profile" || args[0] === "spike" || args[0] === "idle" || args[0] === "set" || args[0] === "reset" || (args[0] === "shards" && args.length <= 2))) && args.some((arg) => arg.trim() === "")) fail(USAGE, 2); // hive space, hive secret, hive rent profile, hive rent idle, hive rent set, hive rent reset and hive rent shards with one word say themselves what is wrong with an empty name, time or other word, and hive rent spike ends with 1 for any argument.
-  else if (command === "show" && args.length === 1) say(show(readFactory(expanded(args[0]!))));
+  else if (command === "show" && args.length === 1) say(await show(readFactory(expanded(args[0]!))));
   else if (command === "show" && args.length === 2 && args[1] === "--mermaid") say(mermaid(graphOf(readFactory(expanded(args[0]!)))));
   else if (command === "expand" && args.length === 1) say(expandedText(args[0]!));
   else if (command === "mcp" && args[0] === "allow") args.length === 3 ? say(mcpAllow(args[1]!, args[2]!)) : fail(USAGE, 2); // Before the last one of these, which would take allow for a factory, as it would forget, serve and headers.
@@ -62,6 +62,7 @@ try {
   else if (command === "run" && args[2] === "--from" && (args.length === 4 || (args.length === 6 && args[4] === "--imports"))) await outliving(() => start(args[0]!, args[1]!, undefined, args[3]!, null, args[5]));
   else if (command === "answer" && args.length > 0) await outliving(() => answer(args.join(" ")), cardCheckout);
   else if (command === "resume" && args.length === 0) await outliving(resume, cardCheckout);
+  else if (command === "take" && args.length === 0) await take();
   else if (command === "stop" && args.length === 0) await stop();
   else if (command === "follow" && args.length === 0) await follow();
   else if (command === "test" && args.includes("--changed") && args.length > 1) fail("hive test --changed picks the areas itself, so it takes nothing else. Run hive test --changed, or hive test with the names of areas.", 2);
