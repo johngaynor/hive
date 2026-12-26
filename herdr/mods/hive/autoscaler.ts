@@ -104,8 +104,10 @@ async function levelHere(): Promise<Holds> {
   return { level, until: ends === null ? null : momentOf(ends) };
 }
 
-function dispatcherIn(stands: Stands | null): Dispatcher {
+/** The dispatcher from what standsHere gives, or from why it can't answer. */
+function dispatcherIn(stands: Stands | HiveError | null): Autoscaler["dispatcher"] {
   if (stands === null) return { state: "off" };
+  if (stands instanceof HiveError) return { state: "unknown", problem: stands.message };
   const rented = stands.rentedCost === undefined ? null : stands.machines.filter((machine) => machine.rented !== undefined);
   const count = (state: "busy" | "idle") => rented?.filter((machine) => machine.state === state).length ?? null;
   return {
@@ -131,23 +133,23 @@ function didHere(): Autoscaler["did"] {
 }
 
 /** What `asked` gives, or what `orElse` makes of why hive can't say it. */
-async function unless<Said, Else>(asked: Promise<Said>, orElse: (problem: string) => Else): Promise<Said | Else> {
+async function unless<Said, Else>(asked: Promise<Said>, orElse: (error: HiveError) => Else): Promise<Said | Else> {
   try {
     return await asked;
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
-    return orElse(error.message);
+    return orElse(error);
   }
 }
 
 /** The level, the dispatcher and what the scaler did, each read by itself, so that one that can't be read doesn't hide the others. The levels name the shards of hive rent shards as hive rent level does: not with a dispatcher of an older hive, which rents for none of them by itself. */
 async function autoscaler(): Promise<Autoscaler> {
-  const [level, { dispatcher, forShards }] = await Promise.all([
-    unless(levelHere(), (problem) => ({ level: null, problem })),
-    unless(standsHere().then((stands) => ({ dispatcher: dispatcherIn(stands), forShards: stands === null || rentsForShards(stands) })), (problem) => ({ dispatcher: { state: "unknown" as const, problem }, forShards: true })),
+  const [level, stands] = await Promise.all([
+    unless(levelHere(), ({ message }) => ({ level: null, problem: message })),
+    unless(standsHere(), (error) => error),
   ]);
   const now = figuresNow();
-  return { levels: now.figures === null ? levelRows(null) : levelRows(now.figures, now.noIdle, forShards && hasRentShards()), level, dispatcher, did: didHere() };
+  return { levels: now.figures === null ? levelRows(null) : levelRows(now.figures, now.noIdle, rentsForShards(stands) && hasRentShards()), level, dispatcher: dispatcherIn(stands), did: didHere() };
 }
 
 // Each text shows control characters as signs, as all that hive prints in a terminal does.

@@ -15,7 +15,7 @@ export const rentShardsText = async (): Promise<string> => described(readRentSha
 
 /** What a run does with so many shards set, or null for off, with what keeps that number from counting now, and what there is to say of the dispatcher. */
 async function described(shards: number | null): Promise<string> {
-  const { note, renting, cantRent } = await asked();
+  const { note, cantRent, forShards } = await asked();
   if (shards === null) return ["hive rent shards is off, so a run goes as shards by how long its tests took and how many machines are free.", ...note].join("\n");
   const says = [`A run of all the tests goes as ${shards} shards when it took longer than ${count(OVER / 60, "minute")} before, and the dispatcher rents a machine for each shard that has none, up to the level's most.`];
   let isOff = false;
@@ -26,12 +26,8 @@ async function described(shards: number | null): Promise<string> {
     says.push(error.message);
   }
   if (isOff) says.push("The level is off, so nothing is rented and the tests go as if this were off, until you set another with hive rent level.");
-  else if (renting !== undefined) says.push(...ofDispatcher(cantRent)); // Else `note` says why it can't be told.
+  else if (typeof cantRent === "string") says.push(`The dispatcher can't rent now, so the tests go as if this were off until it can:\n${cantRent}`);
+  // In place of what `note` says of an older hive, which has nothing of the shards.
+  if (!forShards) return [...says, "The dispatcher is of an older hive, so it rents for no shard by itself, and the tests go as if this were off. Stop it, then start it again."].join("\n");
   return [...says, ...note].join("\n");
-}
-
-/** That the dispatcher rents for none of the shards, and why, by the `cantRent` that it says, or nothing when nothing keeps it from that. */
-function ofDispatcher(cantRent: string | null | undefined): string[] {
-  if (cantRent === undefined) return ["The dispatcher is of an older hive, so it rents for no shard by itself, and the tests go as if this were off. Stop it, then start it again."];
-  return cantRent === null ? [] : [`The dispatcher can't rent now, so the tests go as if this were off until it can:\n${cantRent}`];
 }

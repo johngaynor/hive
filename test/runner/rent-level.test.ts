@@ -264,6 +264,7 @@ const MAX = "The level is max: the dispatcher rents 32 machines at once, on spot
 const OFF = "The level is off: the dispatcher rents no machines, and gives each one that is rented back once it has no run and no run waits for it.\n";
 const NO_DISPATCHER = "No dispatcher is running, so this counts once one runs.\n";
 const OLDER = "The dispatcher is of an older hive, so it doesn't go by the level. Stop it, then start it again.\n";
+const OLDEST = "The dispatcher is of an older hive, so it can't say which machines run the tests. Stop it, then start it again.\n";
 const ANSWERED_500 = "The dispatcher didn't say how its machines stand. It answered with 500.\n";
 const UNKNOWN ="How many machines are rented can't be told.\n";
 const NO_SIGN_IN = "Unable to locate credentials";
@@ -274,13 +275,13 @@ const TWO: AwsAnswer = { prints: { Reservations: [{ Instances: names(2).map((nam
 /** An answer of aws with none. */
 const NONE: AwsAnswer = { prints: { Reservations: [] } };
 
-/** What stands in for the rest: the file with the level, or null for none, or "a folder" in its place, the files with the idle time, with the figures that are set and with what hive rent shards is set to in the same way, what the dispatcher says of how it rents, or 500 for an error, or nothing when none runs, whether a machine has a price, or "a folder" in place of the file with the prices, and what aws answers. */
+/** What stands in for the rest: the file with the level, or null for none, or "a folder" in its place, the files with the idle time, with the figures that are set and with what hive rent shards is set to in the same way, what the dispatcher says of how it rents, or 500 for an error, or 404 for one of a hive so old that it can't say how its machines stand, or nothing when none runs, whether a machine has a price, or "a folder" in place of the file with the prices, and what aws answers. */
 interface Around {
   file?: string | null;
   idle?: string | null;
   figures?: string | null;
   shards?: string | null;
-  dispatcher?: object | 500;
+  dispatcher?: object | 500 | 404;
   hasPrice?: boolean | "a folder";
   aws?: AwsAnswer;
 }
@@ -416,15 +417,19 @@ const SAYS: [what: string, around: Around, given: string | string[] | null, ends
   ...([
     ["names the shards that don't wait", "", { dispatcher: RENTS_SHARDS }, withShards(LOW)],
     ["names the shards that don't wait", ", also with no dispatcher", {}, withShards(LOW) + NO_DISPATCHER],
+    ["names the shards that don't wait", ", also with a dispatcher that can't answer", { dispatcher: 500 }, withShards(LOW) + ANSWERED_500],
+    ["names the shards that don't wait", ", also with a dispatcher that can't rent now", { dispatcher: { renting: { rented: null, why: NO_SIGN_IN }, cantRent: NO_SIGN_IN } }, withShards(LOW)],
     ["names no shards", " and the dispatcher is of an older hive, which rents for none by itself", { dispatcher: NONE_RENTED }, LOW],
     ["names no shards", " and the dispatcher is of an older hive still, which doesn't go by the level", { dispatcher: {} }, LOW + OLDER],
+    ["names no shards", " and the dispatcher is of a hive so old that it can't say how its machines stand", { dispatcher: 404 }, LOW + OLDEST],
   ] as [string, string, Around, string][]).map(([what, when, around, stdout]): (typeof SAYS)[number] => [`sets low, and ${what}, while hive rent shards has a number${when}`, { shards: "8\n", ...around }, "low", { status: 0, stdout, stderr: "" }, "low\n", 0]),
+  ["names no shards at low while hive rent shards has a number and the dispatcher is of a hive so old that it can't say how its machines stand, and asks aws itself", { file: "low\n", shards: "8\n", dispatcher: 404, aws: TWO }, null, { status: 0, stdout: `${LOW}2 machines are rented.\n${OLDEST}`, stderr: "" }, "low\n", 1],
 ];
 
 for (const [what, { file = null, idle = null, figures = null, shards = null, dispatcher, hasPrice = false, aws = "never" }, given, ends, after, calls] of SAYS) {
   test(`hive rent level ${what}`, async (t) => {
     if (dispatcher === undefined) ownHome(t, "exit 0");
-    else await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify({ workers: [], waiting: [], ...(dispatcher === 500 ? {} : dispatcher) })));
+    else await fakeDispatcher(t, (to) => to.writeHead(typeof dispatcher === "number" ? dispatcher : 200).end(JSON.stringify({ workers: [], waiting: [], ...(typeof dispatcher === "number" ? {} : dispatcher) })));
     const at = dispatcherFile("rent-level");
     mkdirSync(path.dirname(at), { recursive: true });
     if (file === "a folder") mkdirSync(at);

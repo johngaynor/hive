@@ -46,7 +46,10 @@ export interface Stands {
   level?: State["level"];
 }
 
-/** How the machines of this computer's dispatcher stand, or null when none runs. It throws a HiveError when the dispatcher can't say. */
+/** That the dispatcher is of a hive so old that it can't say how its machines stand. */
+export class OlderDispatcher extends HiveError {}
+
+/** How the machines of this computer's dispatcher stand, or null when none runs. It throws a HiveError when the dispatcher can't say, and an OlderDispatcher when that is since its hive is too old for it. */
 export async function standsHere(limit = LIMIT): Promise<Stands | null> {
   let dispatcher: Dispatcher | null;
   try {
@@ -70,25 +73,25 @@ export async function standsHere(limit = LIMIT): Promise<Stands | null> {
     if (dispatcherHere() === null) return null; // It has just ended.
     throw new HiveError(`The dispatcher can't be reached: ${(error as Error).message}`);
   }
-  if (status === 404) throw new HiveError("The dispatcher is of an older hive, so it can't say which machines run the tests. Stop it, then start it again.");
+  if (status === 404) throw new OlderDispatcher("The dispatcher is of an older hive, so it can't say which machines run the tests. Stop it, then start it again.");
   if (status !== 200) throw new HiveError(`The dispatcher didn't say how its machines stand. It answered with ${status}.`);
   return standsIn(JSON.parse(said) as State);
 }
 
-/** Whether the dispatcher rents for each shard of hive rent shards by itself. One of an older hive doesn't, and leaves `cantRent` out. */
-export const rentsForShards = ({ cantRent }: Stands): boolean => cantRent !== undefined;
+/** Whether the dispatcher rents for each shard of hive rent shards by itself, from what standsHere gives or throws. One of an older hive doesn't: it leaves `cantRent` out, or it is an OlderDispatcher. This is true when none runs, or when it can't be told, since this hive's own does. */
+export const rentsForShards = (stands: Stands | HiveError | null): boolean => (stands instanceof HiveError ? !(stands instanceof OlderDispatcher) : stands === null || stands.cantRent !== undefined);
 
-/** What the dispatcher says of how it rents and of why it can't, as Stands has both, and what the user is to know when none goes by the level and the idle time. `forShards` is as rentsForShards has it, and true when none runs or it can't answer, since this hive's own does. */
+/** What the dispatcher says of how it rents and of why it can't, as Stands has both, and what the user is to know when none goes by the level and the idle time. `forShards` is as rentsForShards has it. */
 export async function asked(): Promise<{ note: string[]; renting?: RentingState; cantRent?: State["cantRent"]; forShards: boolean }> {
   try {
     const stands = await standsHere();
-    if (stands === null) return { note: ["No dispatcher is running, so this counts once one runs."], forShards: true };
     const forShards = rentsForShards(stands);
+    if (stands === null) return { note: ["No dispatcher is running, so this counts once one runs."], forShards };
     if (stands.renting === undefined) return { note: ["The dispatcher is of an older hive, so it doesn't go by the level. Stop it, then start it again."], forShards };
     return { note: [], renting: stands.renting, cantRent: stands.cantRent, forShards };
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
-    return { note: [error.message], forShards: true };
+    return { note: [error.message], forShards: rentsForShards(error) };
   }
 }
 
