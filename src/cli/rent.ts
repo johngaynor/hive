@@ -59,7 +59,7 @@ export async function rentSpike(): Promise<void> {
   say(await askForSpike());
 }
 
-/** hive rent shards, with what follows `shards`: sets into how many shards a long run of all the tests goes, each of which rents a machine when none is there for it, for a while with --for, and from how long a run is long with --over, or turns that off for `off`, or with nothing says which of the two holds, and until when. A set of arguments that it can't take is the usage, with exit 2. */
+/** hive rent shards, with what follows `shards`: sets into how many shards a long run of all the tests goes, or one that hive has counted no passing run of, each of which rents a machine when none is there for it, for a while with --for, and from how long a run is long with --over, or turns that off for `off`, or with nothing says which of the two holds, and until when. A set of arguments that it can't take is the usage, with exit 2. */
 export async function rentShards([word, ...rest]: string[]): Promise<void> {
   const given = flagsIn(rest);
   if (given === null || isShardsFlag(word) || (word === "off" && rest.length > 0)) return fail(USAGE, 2);

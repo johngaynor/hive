@@ -1,13 +1,14 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { cardsOf } from "../../src/card/overview.ts";
 import { lineNow } from "../../herdr/mods/hive/tests.ts";
-import { noteInUse } from "../../src/runner/in-use.ts";
+import { noteInUse, useNow } from "../../src/runner/in-use.ts";
 import { logTests } from "../../src/card/log.ts";
 import { lock } from "../../src/lock.ts";
 import { lockRun, saveRun } from "../../src/card/run-file.ts";
@@ -122,6 +123,31 @@ test("this computer is idle since its last run ended, and busy with one that lef
   t.after(lock(path.join(folder, "machines/this one"), "a run has it")!);
   const { state: now, text, more, tests } = await rowHere();
   assert.deepEqual([now, text, more, tests], ["busy", "running tests", null, null]);
+});
+
+test("a look at any moment while a run takes the note has its checkout only with since when it runs, and never the checkout of the run before", (t) => {
+  ownNote(t);
+  noteInUse("/code/api")!();
+  const began = new Date(Date.now() - 60_000); // It ran beside the other one, which had the note until now.
+  const looks: ReturnType<typeof useNow>[] = [];
+  for (const name of ["utimesSync", "renameSync"] as const) {
+    const real = fs[name] as (...args: unknown[]) => void;
+    t.mock.method(fs, name, (...args: unknown[]) => {
+      looks.push(useNow());
+      real(...args);
+      looks.push(useNow());
+    });
+  }
+  syncBuiltinESMExports(); // So that in-use.ts, which imports them by name, has these too.
+  try {
+    t.after(noteInUse("/code/web", began)!);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.ok(looks.length > 0 && looks.every(({ taken }) => taken), "it has the note at each look");
+  for (const { checkout, since } of looks) if (checkout !== null) assert.deepEqual([checkout, since], ["/code/web", began]);
+  assert.deepEqual(useNow(), { taken: true, since: began, checkout: "/code/web" });
 });
 
 test("a computer whose hive was killed is idle, since no one knows when", async (t) => {
