@@ -306,7 +306,7 @@ for (const [file, areas] of HIVES_OWN) {
   });
 }
 
-/** Each row is a file of a factory that hive ships, and the areas that a change to it must not pick, since their test files name only the other factory. */
+/** Each row is a file of a factory that hive ships, and the areas that a change to it must not pick, since their test files name only the other factory. It is the pick before it is narrowed, since narrowing one that is too wide would leave them out. */
 const NOT_PICKED: [file: string, areas: string[]][] = [
   ["factories/docs/factory.yaml", ["card/cli-chat", "watch/watch-todo"]],
   ["factories/default/imports/base.yaml", ["watch/watch-automerge"]],
@@ -314,7 +314,7 @@ const NOT_PICKED: [file: string, areas: string[]][] = [
 
 for (const [file, areas] of NOT_PICKED) {
   test(`hive test --changed doesn't pick the tests that name only the other factory for hive's own ${file}`, () => {
-    const { areas: picked, says } = pickedFor(HIVE, [{ file, deleted: false }], hivesList());
+    const { areas: picked, says } = pickedFor(HIVE, [{ file, deleted: false }], hivesList(), { narrows: false });
     assert.ok(picked.includes("factory"), says); // A run of all the tests has no areas.
     assert.deepEqual(areas.filter((area) => runsAmong(picked, area)), [], says);
   });
