@@ -2051,27 +2051,27 @@ test("hive secret takes the variable of a secret before the keychain, but not a 
   const asked = keychain.asked().length;
   assert.deepEqual(secret([SECRET]), { status: 0, stdout: `${SECRET} is there, in the environment variable ${SECRET_VARIABLE}.\n`, stderr: "" });
   assert.equal(keychain.asked().length, asked, "the keychain isn't asked");
-  assert.deepEqual(secret(["set", SECRET], VALUE), { status: 0, stdout: `Kept ${SECRET} in the keychain item ${SECRET_ITEM}.\nThe environment variable ${SECRET_VARIABLE} is set too, and goes before it.\n`, stderr: "" });
+  assert.deepEqual(secret(["set", SECRET], VALUE), { status: 0, stdout: `Kept ${SECRET} in the keychain item ${SECRET_ITEM}.\nThe environment variable ${SECRET_VARIABLE} is set too, and goes before it, but not for an MCP server in a session.\n`, stderr: "" });
   assert.deepEqual(keychain.items(), [...OTHER_ITEMS, [SECRET_ITEM, ME, VALUE]]);
   for (const did of [`Took ${SECRET} out of the keychain.`, `${SECRET} wasn't in the keychain.`]) {
-    assert.deepEqual(secret(["rm", SECRET]), { status: 0, stdout: `${did}\nhive still has it from the environment variable ${SECRET_VARIABLE}.\n`, stderr: "" });
+    assert.deepEqual(secret(["rm", SECRET]), { status: 0, stdout: `${did}\nhive still has it from the environment variable ${SECRET_VARIABLE}, but no MCP server in a session gets that.\n`, stderr: "" });
   }
   assert.deepEqual(keychain.items(), OTHER_ITEMS);
 });
 
 const NO_KEYCHAIN = "There is no macOS keychain here, since hive finds no security command";
-const onlyPlace = (name: string, how: string) => `${NO_KEYCHAIN}, so the only place for it is the environment variable HIVE_SECRET_${name}${how}\n`;
-const TO_SET = `Set that in the terminal that you run hive in, and not in your shell's profile, which an agent's commands load too. In bash or zsh:\n  read -rs ${SECRET_VARIABLE} && export ${SECRET_VARIABLE}`;
+const onlyPlace = (name: string, how: string, isSet = false) => `${NO_KEYCHAIN}, so the only place for it is the environment variable HIVE_SECRET_${name}${isSet ? ", which is set now" : ""}. No MCP server in a session gets a secret from there yet. ${how}\n`;
+const TO_SET = `Set the variable in the terminal that you run hive in, and not in your shell's profile, which an agent's commands load too. In bash or zsh:\n  read -rs ${SECRET_VARIABLE} && export ${SECRET_VARIABLE}`;
 const NO_VARIABLE = "A shell can't set a variable of that name, so give the secret a name that has only letters, digits and _.";
 /** Each row is a hive secret on a computer with no `security`, as on one that isn't a Mac: what it is given, whether the variable of the secret is set, how it exits, and what it says, on stdout when it exits with 0, and else on stderr. */
 const ELSEWHERE: [args: string[], isSet: boolean, status: number, says: string][] = [
   [[SECRET], true, 0, `${SECRET} is there, in the environment variable ${SECRET_VARIABLE}.\n`],
-  [[SECRET], false, 0, `${SECRET} isn't there. ${onlyPlace(SECRET, `. ${TO_SET}`)}`],
-  [["my-token"], false, 0, `my-token isn't there. ${onlyPlace("my-token", `. ${NO_VARIABLE}`)}`],
-  [["set", SECRET], true, 1, `${SECRET} isn't kept. ${onlyPlace(SECRET, `, which is set now. ${TO_SET}`)}`],
-  [["set", SECRET], false, 1, `${SECRET} isn't kept. ${onlyPlace(SECRET, `. ${TO_SET}`)}`],
-  [["set", "my-token"], false, 1, `my-token isn't kept. ${onlyPlace("my-token", `. ${NO_VARIABLE}`)}`],
-  [["rm", SECRET], true, 1, `${NO_KEYCHAIN}, so there is none to take ${SECRET} out of.\nhive still has it from the environment variable ${SECRET_VARIABLE}.\n`],
+  [[SECRET], false, 0, `${SECRET} isn't there. ${onlyPlace(SECRET, TO_SET)}`],
+  [["my-token"], false, 0, `my-token isn't there. ${onlyPlace("my-token", NO_VARIABLE)}`],
+  [["set", SECRET], true, 1, `${SECRET} isn't kept. ${onlyPlace(SECRET, TO_SET, true)}`],
+  [["set", SECRET], false, 1, `${SECRET} isn't kept. ${onlyPlace(SECRET, TO_SET)}`],
+  [["set", "my-token"], false, 1, `my-token isn't kept. ${onlyPlace("my-token", NO_VARIABLE)}`],
+  [["rm", SECRET], true, 1, `${NO_KEYCHAIN}, so there is none to take ${SECRET} out of.\nhive still has it from the environment variable ${SECRET_VARIABLE}, but no MCP server in a session gets that.\n`],
   [["rm", SECRET], false, 1, `${NO_KEYCHAIN}, so there is none to take ${SECRET} out of.\n`],
 ];
 for (const [args, isSet, status, says] of ELSEWHERE) {

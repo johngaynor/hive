@@ -265,8 +265,8 @@ export function readFactory(folder: string, { ofRoutine = false, anyForeman = fa
   const steps: Record<string, Step> = {};
   /** Whether what the steps name of their workers' MCP servers is checked here. */
   const checksServers = !ofRoutine && !anyForeman;
-  /** The worker of each step whose `x-mcp` isn't a list of names, so that it can't be told which of its servers no step names. */
-  const misread = new Set<string>();
+  /** The names of each worker's MCP servers that no step read so far names, by the worker's name. One with a step whose `x-mcp` isn't a list of names has none left, since that step could have meant any. */
+  const unnamed = new Map(Object.values(agents).map(({ name, mcpServers }) => [name, new Set(Object.keys(mcpServers))]));
   /** The scope that each step is in, by the step's name. */
   const scopeOf = new Map<string, Scope>();
   const innerLabels = new Set<string>();
@@ -378,12 +378,13 @@ export function readFactory(folder: string, { ofRoutine = false, anyForeman = fa
     const areNames = Array.isArray(servers) && servers.every((name) => typeof name === "string");
     if (!areNames) {
       problems.push(`${where}: its ${asMcp} must be a list of names of MCP servers`);
-      misread.add(stage.worker);
+      unnamed.get(stage.worker)?.clear();
     }
     const mcp = areNames ? [...new Set<string>(servers)] : [];
+    for (const name of mcp) unnamed.get(stage.worker)?.delete(name);
     if (checksServers && Object.hasOwn(agents, stage.worker)) {
       const has = agents[stage.worker]!.mcpServers;
-      problems.push(...mcp.filter((name) => !Object.hasOwn(has, name)).map((name) => `${where}: ${lacksServer(asMcp, name, stage.worker)}`));
+      problems.push(...mcp.filter((name) => !Object.hasOwn(has, name)).map((name) => `${where}: its ${asMcp} names ${inAscii(asWord(name))}, and its worker ${stage.worker} has no MCP server of that name`));
     }
     return {
       name: stageName,
@@ -417,11 +418,7 @@ export function readFactory(folder: string, { ofRoutine = false, anyForeman = fa
   readScope(blueprint);
   // A tool that no session gets would look like one that its worker has.
   if (checksServers) {
-    for (const { name: worker, mcpServers } of Object.values(agents)) {
-      if (misread.has(worker)) continue;
-      const named = new Set(Object.values(steps).flatMap((step) => (step.agent === worker ? step.mcp : [])));
-      problems.push(...Object.keys(mcpServers).filter((name) => !named.has(name)).map((name) => `workers/${worker}: no step of it names its MCP server ${inAscii(asWord(name))} in ${MCP}`));
-    }
+    for (const [worker, names] of unnamed) problems.push(...[...names].map((name) => `workers/${worker}: no step of it names its MCP server ${inAscii(asWord(name))} in ${MCP}`));
   }
 
   for (const edge of startEdges(blueprint.start.to)) {
@@ -459,11 +456,6 @@ export function readFactory(folder: string, { ofRoutine = false, anyForeman = fa
     scorers: areScorersRight ? whole.map((one) => scorerOf(one, (spec.data as OfsFactory).scorerDefaults?.model)) : [],
     suites: areSuitesRight ? ownSuites.map(suiteOf) : [],
   };
-}
-
-/** What is wrong with a step whose key `as` names the MCP server `name`, which its worker doesn't have, to go after the step's name. */
-export function lacksServer(as: string, name: string, worker: string): string {
-  return `its ${as} names ${inAscii(asWord(name))}, and its worker ${worker} has no MCP server of that name`;
 }
 
 /** The suite that `file` has, once nothing is wrong with it. */
@@ -1209,7 +1201,7 @@ function isOuter(stage: OfsStage): stage is OuterStage {
 }
 
 /** hive's own key of a stage for the MCP servers that its session gets. */
-export const MCP = "x-mcp";
+const MCP = "x-mcp";
 
 /** hive's own keys of a stage, which all say something of the agent that does it. */
 const LEAF_KEYS = ["x-model","x-web", "x-subagents", "x-may", "x-card", "x-tests", "x-findings", MCP];

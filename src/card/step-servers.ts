@@ -9,7 +9,6 @@
 import type { SessionServer } from "../agent/claude.ts";
 import { howToKeep, inKeychainOnly, isInEnvironment, isSecretName, secretVariable } from "../agent/secrets.ts";
 import { HiveError } from "../error.ts";
-import { MCP, SPEC, lacksServer } from "../factory/factory.ts";
 import type { Agent, Step } from "../factory/factory.ts";
 import { listed } from "../factory/imports.ts";
 import { allowed, entryOf, hashOf } from "../factory/mcp-allowed.ts";
@@ -59,8 +58,9 @@ async function lackedOf(secrets: string[], lacks: Lacks): Promise<{ secret: stri
 /**
  * The MCP servers that the session of `step` gets, in the order that the step names
  * them. `agent` is the step's, and `folder` that of the card's factory. It throws a
- * HiveError with a line for each thing that keeps one of them from being started
- * here, server by server, with what the user can do about it.
+ * HiveError with a line for each approval and each secret that one of them lacks
+ * here, server by server, with what the user can do about it. A name or a `url`
+ * that no session takes is left for runSession to refuse.
  */
 export async function serversOf(step: Step, agent: Agent, folder: string): Promise<SessionServer[]> {
   const lacks = lacksOnce();
@@ -69,7 +69,7 @@ export async function serversOf(step: Step, agent: Agent, folder: string): Promi
   for (const name of step.mcp) {
     // readFactory lets this be for a card under way, whose factory may have changed since it started.
     if (!Object.hasOwn(agent.mcpServers, name)) {
-      wrong.push(`${SPEC} ${step.name}: ${lacksServer(MCP, name, agent.name)}`);
+      wrong.push(`The step ${step.name} names the MCP server ${shown(name)}, which its worker ${agent.name} doesn't have. Put that right in ${asWord(folder)}.`);
       continue;
     }
     const entry = entryOf(name, agent.mcpServers[name]!);

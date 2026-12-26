@@ -108,7 +108,7 @@ Each of these is a problem, which goes to stderr, with exit code 1. No value is 
 
 ## What hive checks before a session
 
-Right before the session of a step with [`x-mcp`](step-keys.md#giving-a-step-mcp-servers) starts, hive checks that you have approved each server that the step names, as the card's factory has it, and that the keychain has each of its secrets. When something is missing, the step stops with a line for each thing. No session is started or paid for. Do what the lines say, and `hive resume` then goes on:
+Right before the session of a step with [`x-mcp`](step-keys.md#giving-a-step-mcp-servers) starts, hive checks that you have approved each server that the step names, as the card's factory has it, and that the keychain has each of its secrets. When something is missing, the step stops with a line for each thing. No session is started or paid for. Once the approvals and the secrets are there, `hive resume` goes on:
 
 | When | Line |
 | -- | -- |
@@ -118,9 +118,11 @@ Right before the session of a step with [`x-mcp`](step-keys.md#giving-a-step-mcp
 | A secret is only in its variable, which [no session has](#how-a-server-gets-its-secrets) | `The MCP server docs needs the secret DOCS_TOKEN, which is only in the variable HIVE_SECRET_DOCS_TOKEN, and a server in a session gets none from there. Keep it with hive secret set DOCS_TOKEN.` |
 | The keychain can't tell, such as when it is locked | `hive can't tell whether DOCS_TOKEN is there: <why>` |
 | The computer has no macOS keychain, and the server takes a secret, with a `command` or a `url` | `The MCP server docs takes the secret DOCS_TOKEN, and hive doesn't start a server with a secret yet on a computer with no macOS keychain.` That is all that it says of this server, since nothing that you could do there would start it |
-| The worker no longer has the server, since the factory was changed while the card was under way | `factory.yaml plan: its x-mcp names docs, and its worker foreman has no MCP server of that name` |
+| The worker no longer has the server, since the factory was changed while the card was under way | `The step plan names the MCP server docs, which its worker foreman doesn't have. Put that right in <factory>.` |
 
 - **`<factory>` is the card's own.** For a factory that hive [expands](the-factory-spec.md#the-expanded-factory), it is the folder that it expanded to, whose servers the card keeps.
+- **Such a card can't go on when a line asks for a change of the factory,** such as another name for a secret, since the folder that it keeps never changes. Change the factory, and start the card again.
+- **A server's name or `url` can still keep the session from starting** once nothing here is missing, as [the next part](#how-a-server-reaches-a-session) says of both. That asks for a change of the factory too. Neither `hive show` nor `hive mcp allow` tells of it, so look at the two before you start a card.
 - **hive reads no value for this.** It only asks whether the keychain has the item, so a secret whose value is blank counts as there.
 - **`hive show <factory>` says some of it sooner.** Under each step with servers, it names these and each of their secrets that this computer lacks, as `lacks the secret DOCS_TOKEN, which docs needs. Keep it with hive secret set DOCS_TOKEN.` It doesn't say which servers are approved, as [`hive mcp <factory>`](#which-servers-there-are) does.
 - **An approval or a secret can still go after the check,** before Claude Code starts the server. `hive mcp serve` and `hive mcp headers` [look for both again](#how-a-server-gets-its-secrets) as Claude Code runs them, and hand on nothing when one is gone. What becomes of the session then is told [below](#how-a-server-reaches-a-session), where hive goes by the status.

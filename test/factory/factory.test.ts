@@ -1298,10 +1298,23 @@ for (const [what, { top = [], one = [], other = [] }, { look, tell }, ...problem
   });
 }
 
-test("a factory with a step whose x-mcp is no list isn't told too that no step names its worker's MCP server", (t) => {
-  const folder = oneStep(t, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end, x-mcp: docs")}`, "mcpServers: { docs: { command: docs-mcp } }\n");
-  refuses(readFactory, folder, "factory.yaml look: its x-mcp must be a list of names of MCP servers");
-});
+/** Each row is a blueprint whose worker one has the MCP server docs, and its only problem. */
+const NAMED_ALL_THE_SAME: [what: string, spec: string, problem: string][] = [
+  ["whose x-mcp is no list", blueprint("to: end, x-mcp: docs"), "factory.yaml look: its x-mcp must be a list of names of MCP servers"],
+  [
+    "that names it, and another step of the same name that doesn't",
+    "blueprint: { worker: one, start: { to: look }, stages: { look: { worker: one, prompt: Look., x-mcp: [docs], to: rest }, rest: { worker: other, start: { to: look }, stages: { look: { worker: one, prompt: Look., to: end } }, to: end } } }",
+    `factory.yaml look: ${TWICE}`,
+  ],
+];
+for (const [what, spec, problem] of NAMED_ALL_THE_SAME) {
+  test(`a factory with a step ${what} isn't told too that no step names its worker's MCP server`, (t) => {
+    const folder = oneStep(t, `${SPEC_HEAD}${DEFAULTS}${spec}`, "mcpServers: { docs: { command: docs-mcp } }\n");
+    mkdirSync(path.join(folder, "workers/other"));
+    writeFileSync(path.join(folder, "workers/other/worker.md"), "---\n{}\n---\nYou tell.");
+    refuses(readFactory, folder, problem);
+  });
+}
 
 /** What is wrong with a server that the schema refuses is the schema's alone to say, and what is right beside it is still checked. */
 test("a factory with MCP servers that the schema refuses is told of what is wrong in the others too", (t) => {

@@ -1,4 +1,4 @@
-// Starts hive: mcp, run, resume
+// Starts hive: mcp, run, resume, secret set
 // What a session that is given MCP servers hands to Claude Code, how it ends when
 // one of them isn't connected, and that the values of their secrets are in nothing
 // that hive keeps or passes on of what Claude Code prints.
@@ -520,11 +520,11 @@ const STOPPED: [what: string, servers: Record<string, McpServer>, names: string[
     (folder) => [isntApproved(folder, "files"), isntThere("files", "THREE"), isntThere("docs", "ONE")],
   ],
   [
-    "one that its worker no longer has, since the factory was changed while the card was under way, beside one that isn't approved",
+    "two that its worker no longer has, since the factory was changed while the card was under way, beside one that isn't approved",
     { docs: reaching() },
-    ["files", "docs"],
+    ["files", "a\nb", "docs"],
     { unapproved: ["docs"] },
-    (folder) => ["factory.yaml plan: its x-mcp names files, and its worker foreman has no MCP server of that name", isntApproved(folder, "docs")],
+    (folder) => [...["files", "'a␊b'"].map((name) => `The step plan names the MCP server ${name}, which its worker foreman doesn't have. Put that right in ${folder}.`), isntApproved(folder, "docs")],
   ],
 ];
 for (const [what, servers, names, { unapproved = [], items = [], variables = [], spoil }, says] of STOPPED) {

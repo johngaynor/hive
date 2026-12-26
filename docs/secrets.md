@@ -36,7 +36,7 @@ A value that is refused leaves the keychain as it was.
 
 The variable `HIVE_SECRET_<name>` in hive's own environment goes before the keychain, as `HIVE_SECRET_DOCS_TOKEN` does for `DOCS_TOKEN`. `hive secret DOCS_TOKEN` then says that the secret is there, in that variable, and doesn't ask the keychain. A blank one counts as not set. An MCP server in a session [gets only the value in the keychain](mcp-servers.md#how-a-server-gets-its-secrets), since [no session has the variable](#who-gets-none).
 
-`hive secret set` and `hive secret rm` change only the keychain. Once they have, they also say when the variable is set, since hive then goes by that. When a value is refused or the keychain fails, they say only why.
+`hive secret set` and `hive secret rm` change only the keychain. Once they have, they also say when the variable is set, since hive then goes by that, but for an MCP server in a session. When a value is refused or the keychain fails, they say only why.
 
 ## On a computer that isn't a Mac
 
