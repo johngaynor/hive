@@ -1,8 +1,9 @@
 // Starts hive: none
 // The Test balance tile of hive-v3: what balance.ts prints of the lines and the rent
-// level that the dispatcher keeps, what the tile draws of that in each of its views,
-// how its switch picks one, when it reads, how a pick from the dropdown in its
-// Scaler column sets the level, and how the button Spike under that runs spike.ts.
+// level that the dispatcher keeps, and of what hive rent shards is set to, what the
+// tile draws of that in each of its views and at each width, how its switch picks a
+// view, when it reads, how a pick from the dropdown in its Scaler column sets the
+// level, and how the button Spike under that runs spike.ts.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -12,7 +13,9 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { isDeepStrictEqual, promisify } from "node:util";
 import { balanceChart } from "../../herdr/mods/hive/balance-chart.js";
+import { plain } from "../../src/plain.ts";
 import { LEVELS } from "../../src/runner/figures.ts";
+import { momentOf } from "../../src/runner/prices.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
 import { setEnv } from "../fake-claude.ts";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
@@ -32,15 +35,15 @@ const EVERY = Object.keys(VIEWS) as View[];
 /** What `of` gives for each view, by its name. */
 const byView = <T>(of: (view: View) => T) => Object.fromEntries(EVERY.map((view) => [view, of(view)])) as Record<View, T>;
 
-/** What balance.ts prints, in a home folder of the test's own, in which `fill` has put what the dispatcher keeps. */
+/** What balance.ts prints, with ~ for the home folder that it runs in, which is the test's own, in which `fill` has put what the dispatcher keeps. The folder's name has a control character, so one that is printed as it is keeps its ~ away. */
 async function printed(t: TestContext, fill: (file: string) => void) {
-  const home = mkdtempSync(path.join(tmpdir(), "hive-home-"));
+  const home = mkdtempSync(path.join(tmpdir(), "hive-\u001bhome-"));
   t.after(() => rmSync(home, { recursive: true }));
   setEnv(t, "HOME", home);
   mkdirSync(path.dirname(dispatcherFile("load.jsonl")), { recursive: true });
   fill(dispatcherFile("load.jsonl"));
   const { stdout } = await promisify(execFile)(process.execPath, [path.join(ROOT, "herdr/mods/hive/balance.ts")], { timeout: 60_000, killSignal: "SIGKILL" });
-  return JSON.parse(stdout);
+  return JSON.parse(stdout.replaceAll(plain(home), "~"));
 }
 
 /** Lines from so many minutes before `now`, each with its figures, the last of which, how many runs were shards, an older line lacks. */
@@ -59,8 +62,8 @@ for (const [what, figures, means, inShards = byView(() => null)] of PRINTED) {
     const before = Date.now();
     const lines = linesAt(before, figures);
     const said = await printed(t, (file) => writeFileSync(file, `${textOfLines(lines)}{"time":"20`));
-    const levels = { level: { level: "off", most: 0, ends: null }, max: 32 }; // As for a hive that never had one set, nor a figure.
-    const either = [before, Date.now()].map((now) => ({ ...byView((view) => balanceChart(lines, now, view)), ...levels })); // Another minute may have begun meanwhile.
+    const settings = { level: { level: "off", most: 0, ends: null }, max: 32, shards: { number: null, ends: null } }; // As for a hive that never had a level set, nor a figure, nor the shards.
+    const either = [before, Date.now()].map((now) => ({ ...byView((view) => balanceChart(lines, now, view)), ...settings })); // Another minute may have begun meanwhile.
     assert.ok(either.some((one) => isDeepStrictEqual(one, said)), JSON.stringify(said));
     assert.deepEqual(byView((view) => said[view]?.mean ?? null), means);
     assert.deepEqual(byView((view) => said[view]?.inShards ?? null), inShards);
@@ -97,7 +100,7 @@ const barsOf = (before: number, tips: string[]) => [
   { shards: 0, others: 25, ownIdle: 50, rentedIdle: 25, waiting: 0, tip: tips[3] },
 ];
 const MARKS = ["+4", "+2", "0", "−2", "−4"];
-/** What balance.ts prints: the chart of each view, whose bars, times, mean, waiting time and share of shards differ, the level, and how many machines are rented at most at max. */
+/** What balance.ts prints: the chart of each view, whose bars, times, mean, waiting time and share of shards differ, the level, how many machines are rented at most at max, and what hive rent shards is set to. */
 const SAID = {
   "30m": { bars: barsOf(26, TIPS["30m"]), marks: MARKS, times: ["13:21", "13:31", "13:41", "now"], rented: 1, mean: "1.2", waited: 7, inShards: 100 as number | null },
   "1h": { bars: barsOf(56, TIPS["1h"]), marks: MARKS, times: ["12:51", "13:06", "13:21", "13:36", "now"], rented: 1, mean: "1.1", waited: 9, inShards: 0 },
@@ -105,11 +108,14 @@ const SAID = {
   "8h": { bars: barsOf(92, TIPS["8h"]), marks: MARKS, times: ["06:05", "08:05", "10:05", "12:05", "now"], rented: 1, mean: "0.6", waited: 135, inShards: 8 },
   level: { level: "moderate", most: 8, ends: null as number | null },
   max: 10,
+  shards: { number: 16, ends: null },
 };
 /** The switch's texts while that view shows, each with its colour. */
 const switchOf = (view: View): [text: string, color: string][] => EVERY.map((each) => [VIEWS[each].word, each === view ? "background" : "muted"]);
 /** The Scaler column's texts while SAID's level holds, each with its colour. */
 const SCALER: [text: string, color: string][] = [["Scaler", "muted"], ["Moderate", "foreground"], ["Spike", "foreground"], ["up to 8 rented", "dim"]];
+/** The texts beside it while hive rent shards is set as SAID has it, which has no end. */
+const SHARDS: [text: string, color: string][] = [["Shards", "muted"], ["16", "foreground"]];
 
 /** The tile as the layout hive-v3 has it, in a world of its own, in which Herdr has `kept` what was shared before. */
 async function tile(kept: object = {}) {
@@ -120,6 +126,11 @@ async function tile(kept: object = {}) {
   const view: any = new Hive();
   view.init({}, start);
   const see = () => drawn(view.render(context()));
+  /** What it draws once it is that wide. Until then it hasn't been told how wide it is. */
+  const seeAt = (width: number) => {
+    view.width = width;
+    return see();
+  };
   const answer = async (said: object) => {
     world.reads.shift()(said);
     await new Promise(setImmediate);
@@ -140,15 +151,15 @@ async function tile(kept: object = {}) {
     t.after(() => pick("2h"));
     pick(view);
   };
-  return { Hive, see, answer, endLast, side, show, start, timer: start.timers[0]! };
+  return { Hive, see, seeAt, answer, endLast, side, show, start, timer: start.timers[0]! };
 }
 
 /** The entries of the key under the chart, each with the colour of its square, which is that of its part of a bar. */
 const KEY: [words: string, color: string][] = [["shards", "#5fafff"], ["other runs", "accent"], ["yours, idle", "dim"], ["rented, idle", "#ffd787"]];
-/** The texts of a view's chart with those over it, the switch, the Scaler column and the key. */
+/** The texts of a view's chart with those over it, the switch, the Scaler column, the shards beside that and the key. */
 const chartTexts = (view: View, mean: string, waited: string, inShards: string): [text: string, color: string][] => [
   ["1", "foreground"], [mean, "dim"], [`rented · ${VIEWS[view].word} avg`, "muted"], [waited, "blocked"], ["runs spent waiting", "muted"], [inShards, "#5fafff"], ["in shards", "muted"],
-  ...switchOf(view), ...[...MARKS, ...SAID[view].times].map((text): [string, string] => [text, "dim"]), ...SCALER,
+  ...switchOf(view), ...[...MARKS, ...SAID[view].times].map((text): [string, string] => [text, "dim"]), ...SCALER, ...SHARDS,
   ...KEY.map(([words]): [string, string] => [words, "muted"]),
 ];
 const UNREADABLE = says({ problem: "EACCES: permission denied" });
@@ -264,8 +275,18 @@ function scaler(ids: Map<string, any>) {
   assert.deepEqual([spike.elementId, more], ["balance-scaler-spike", []]);
   return { word: textOf(word), level: textOf(dropdown), caption: textOf(caption) };
 }
+/** What the tile says of hive rent shards: the number under the word Shards, and the caption under that with its colour, whether it is cut, and its tooltip, or null when there is none. */
+function shards(ids: Map<string, any>) {
+  const { texts } = drawn(ids.get("balance-shards"));
+  const caption = ids.get("balance-shards-caption");
+  const [word, number, ...more] = texts.map(({ text }) => text);
+  assert.deepEqual([word, more], ["Shards", caption === undefined ? [] : [textOf(caption)]]);
+  return { number, caption: caption === undefined ? null : [textOf(caption), ...its(caption, "color", "cut", "tip")] };
+}
 const CHOICES = ["Off", "Low", "Moderate", "Aggressive", "Max"];
 const SOON = new Date(2026, 11, 22, 16, 2).getTime();
+/** The tooltip of a caption that says until when something holds, for SOON. It has the day, which can be another one than today. */
+const SOON_TIP = "until 22 Dec 16:02";
 
 /** Each row is a level that the test gives, or null for none that can be read, when it ends, the word on the dropdown's face, and the caption. */
 const FACES: [level: string | null, ends: number | null, word: string, caption: string][] = [
@@ -285,11 +306,12 @@ for (const [level, ends, shown, said] of FACES) {
 
     const column = ids.get("balance-scaler");
     const row = ids.get("balance-body");
-    assert.deepEqual(row.kids.map((kid: any) => kid.elementId), ["balance-chart", "balance-scaler"]);
+    assert.deepEqual(row.kids.map((kid: any) => kid.elementId), ["balance-chart", "balance-scaler", "balance-shards"]);
     assert.deepEqual([...its(row, "apart"), ...its(column, "wide", "fixed", "apart")], [12, 110, true, 4]);
     assert.deepEqual(its(ids.get("balance-chart"), "grows", "leastWide", "fixed"), [true, 0, null], "the chart takes the room that is left");
     const [word, dropdown, spike, caption] = column.kids;
     assert.deepEqual([word, dropdown, spike, caption].flatMap((el) => its(el, "textSize")), [11, 11, 11, 10]);
+    assert.deepEqual(its(caption, "tip"), [ends === null ? null : SOON_TIP]);
     assert.deepEqual(its(dropdown, "spans", "high", "corner", "edge", "fill"), [true, 24, 6, "input", "raised"], "it has the look of the space selector");
     const [face, ...beside] = dropdown.kids;
     const [value, chevron, ...more] = face.kids;
@@ -747,8 +769,14 @@ const [LATER, OVER] = [2, -1].map((hours) => new Date(Date.now() + hours * 60 * 
 const UNTIL = `until ${[LATER.getHours(), LATER.getMinutes()].map((part) => String(part).padStart(2, "0")).join(":")}`;
 const forever = (level: keyof typeof LEVELS) => ({ level, most: LEVELS[level].most, ends: null });
 const BAD_FIGURES = '{"low":{"wait":61}}';
-/** Each row is the text of the dispatcher's file rent-level, or null for none, or a folder in its place, what balance.ts prints of it, and the level that the dropdown then says, with its caption. The row can go on with the text of the file of the figures that are set, or a folder in its place, and how many machines balance.ts prints that are rented at most at max, or null when that can't be told. */
-const FILES: [what: string, text: string | null | "a folder", level: object | null, shown: string, caption: string, figures?: string, max?: number | null][] = [
+/** What hive rent shards says when its file can't be read, as with a folder in its place, and when it can't be understood. */
+const UNREAD = "What hive rent shards is set to can't be read from ~/.hive/dispatcher/rent-shards: EISDIR: illegal operation on a directory, read";
+const UNKNOWN = "~/.hive/dispatcher/rent-shards can't be understood, since it isn't as hive rent shards saves it. Set a number with hive rent shards 8, or turn it off with hive rent shards off.";
+/** The text of the dispatcher's file rent-shards, or null for none, or a folder in its place, what balance.ts prints of it, and what the tile then says of it, as `shards` gives that. */
+type SetShards = [text: string | null | "a folder", prints: object, number: string, caption: unknown[] | null];
+const NEVER_SET: SetShards = [null, { number: null, ends: null }, "Off", null];
+/** Each row is the text of the dispatcher's file rent-level, or null for none, or a folder in its place, what balance.ts prints of it, and the level that the dropdown then says, with its caption. The row can go on with the text of the file of the figures that are set, or a folder in its place, how many machines balance.ts prints that are rented at most at max, or null when that can't be told, and what hive rent shards is set to, which is nothing yet in a row that doesn't say. */
+const FILES: [what: string, text: string | null | "a folder", level: object | null, shown: string, caption: string, figures?: string, max?: number | null, set?: SetShards][] = [
   ["there is no file", null, forever("off"), "Off", `up to ${LEVELS.off.most} rented`],
   ...(["off", "low", "moderate", "aggressive"] as const).map((level, i): [string, string, object, string, string] => [`${level} has no end`, `${level}\n`, forever(level), CHOICES[i]!, `up to ${LEVELS[level].most} rented`]),
   ["low holds for a while", `low ${LATER.toISOString()}\nmoderate\n`, { level: "low", most: LEVELS.low.most, ends: LATER.getTime() }, "Low", UNTIL],
@@ -762,25 +790,92 @@ const FILES: [what: string, text: string | null | "a folder", level: object | nu
   ["low has no end and a figure that is set isn't allowed", "low\n", { level: "low", most: null, ends: null }, "Low", "up to – rented", BAD_FIGURES, null],
   ["low has no end and the file of the figures can't be read", "low\n", { level: "low", most: null, ends: null }, "Low", "up to – rented", "a folder", null],
   ["off has no end and a figure that is set isn't allowed", "off\n", forever("off"), "Off", "up to 0 rented", BAD_FIGURES, null],
+  ...([
+    ["hive rent shards is off", ["off\n", { number: null, ends: null }, "Off", null]],
+    ["hive rent shards is 8", ["8\n", { number: 8, ends: null }, "8", null]],
+    ["hive rent shards is 12 over 10 minutes", ["12 over 10m\n", { number: 12, ends: null }, "12", null]],
+    ["hive rent shards is 12 for a while, and then 8", [`12 until ${LATER.toISOString()}\n8\n`, { number: 12, ends: LATER.getTime() }, "12", [UNTIL, "dim", null, `until ${momentOf(LATER.getTime())}`]]],
+    ["the time of 12 for hive rent shards is over, and 8 holds again", [`12 until ${OVER.toISOString()}\n8\n`, { number: 8, ends: null }, "8", null]],
+    ["the file of hive rent shards can't be understood", ["soon\n", { problem: UNKNOWN }, "–", [UNKNOWN, "ansi1", true, UNKNOWN]]],
+    ["the file of hive rent shards can't be read", ["a folder", { problem: UNREAD }, "–", [UNREAD, "ansi1", true, UNREAD]]],
+  ] as [string, SetShards][]).map(([what, set]): (typeof FILES)[number] => [`low has no end and ${what}`, "low\n", forever("low"), "Low", `up to ${LEVELS.low.most} rented`, undefined, undefined, set]),
+  ["hive rent shards is 8 and the file has no level that hive knows", "fast\n", null, "–", "No level set", undefined, undefined, ["8\n", { number: 8, ends: null }, "8", null]],
 ];
-for (const [what, text, level, shown, caption, figures, max = 32] of FILES) {
-  test(`balance.ts prints the level with the chart, and the tile says "${caption.replace(UNTIL, "until <HH:MM>")}", when ${what}`, async (t) => {
+for (const [what, text, level, shown, caption, figures, max = 32, [setting, prints, number, under] = NEVER_SET] of FILES) {
+  test(`balance.ts prints the level and what hive rent shards is set to with the chart, and the tile says "${caption.replace(UNTIL, "until <HH:MM>")}" and "Shards ${number}", when ${what}`, async (t) => {
     const said = await printed(t, (file) => {
       writeFileSync(file, `${JSON.stringify({ time: new Date().toISOString(), own: 2, rented: 1, running: 3, waiting: 0 })}\n`);
       if (text === "a folder") mkdirSync(dispatcherFile("rent-level"));
       else if (text !== null) writeFileSync(dispatcherFile("rent-level"), text);
       if (figures === "a folder") mkdirSync(dispatcherFile("rent-figures.json"));
       else if (figures !== undefined) writeFileSync(dispatcherFile("rent-figures.json"), figures);
+      if (setting === "a folder") mkdirSync(dispatcherFile("rent-shards"));
+      else if (setting !== null) writeFileSync(dispatcherFile("rent-shards"), setting);
     });
-    assert.deepEqual([said.level, said.max], [level, max]);
+    assert.deepEqual([said.level, said.max, said.shards], [level, max, prints]);
     assert.deepEqual(byView((view) => said[view]?.bars.length), byView((view) => VIEWS[view].bars), "the charts are there");
 
     const { see, answer } = await tile();
     await answer(says(said));
     const { ids } = see();
     assert.deepEqual(scaler(ids), { word: "Scaler", level: shown, caption });
+    assert.deepEqual(shards(ids), { number, caption: under });
     assert.equal(ids.get("balance-places").kids.length, 120, "the chart is drawn");
   });
+}
+
+/** Each row is how wide the tile is, and whether Shards is then beside the Scaler column, or else under it. */
+const WIDTHS: [width: number, isBeside: boolean][] = [[480, true], [440, true], [439, false], [300, false]];
+/** Each row is what hive rent shards is set to, as balance.ts prints it, and what the tile says of it, as `shards` gives that. */
+const SETTINGS: [what: string, prints: object, number: string, caption: unknown[] | null][] = [
+  ["it is off", { number: null, ends: null }, "Off", null],
+  ["it is 12 for a while", { number: 12, ends: SOON }, "12", ["until 16:02", "dim", null, SOON_TIP]],
+  ["it can't be read", { problem: UNREAD }, "–", [UNREAD, "ansi1", true, UNREAD]],
+];
+for (const [width, isBeside] of WIDTHS) {
+  for (const [what, prints, number, caption] of SETTINGS) {
+    test(`the Test balance tile says what hive rent shards is set to ${isBeside ? "beside" : "under"} the Scaler column, with neither the level nor the number cut, when it is ${width} wide and ${what}`, async () => {
+      const it = await tile();
+      await it.answer(says({ ...SAID, level: { level: "aggressive", most: 32, ends: null }, shards: prints }));
+      const { ids } = it.seeAt(width);
+      assert.deepEqual([scaler(ids), shards(ids)], [{ word: "Scaler", level: "Aggressive", caption: "up to 32 rented" }, { number, caption }]);
+
+      const named = (el: any) => el.kids.map((kid: any) => kid.elementId);
+      const [row, side, column, block] = ["body", "side", "scaler", "shards"].map((end) => ids.get(`balance-${end}`));
+      assert.deepEqual(its(row, "stacked", "apart"), ["across", 12]);
+      assert.deepEqual(its(ids.get("balance-chart"), "grows", "leastWide", "fixed"), [true, 0, null], "the chart takes the room that is left");
+      assert.deepEqual(its(column, "stacked", "wide", "fixed", "apart"), ["down", 110, true, 4]);
+      assert.deepEqual(its(block, "stacked", "wide", "fixed", "apart"), ["down", isBeside ? 64 : 110, true, 4]);
+      const [over, dropdown, spike, under] = column.kids;
+      const highs = (...els: any[]) => els.flatMap((el) => its(el, "high"));
+      const shown = ids.get("balance-shards-number");
+      const last = caption === null ? [] : [ids.get("balance-shards-caption")];
+      if (isBeside) {
+        assert.deepEqual([named(row), side], [["balance-chart", "balance-scaler", "balance-shards"], undefined]);
+        const [word, line, ...more] = block.kids;
+        assert.deepEqual([textOf(word), line.kids.length, line.kids[0] === shown, more.length], ["Shards", 1, true, last.length]);
+        assert.deepEqual(its(line, "high", "middled"), [24, true], "the number is level with the dropdown's word");
+        assert.deepEqual(highs(over, dropdown, spike, under), [null, 24, 24, null]);
+      } else {
+        assert.deepEqual([named(row), named(side)], [["balance-chart", "balance-side"], ["balance-scaler", "balance-shards"]]);
+        assert.deepEqual(its(side, "stacked", "fixed", "apart"), ["down", true, 4]);
+        const [line, ...more] = block.kids;
+        const [word, end, ...others] = line.kids;
+        assert.deepEqual([textOf(word), end === shown, others.length, more.length], ["Shards", true, 0, last.length]);
+        assert.deepEqual([its(line, "stacked", "middled", "spans"), its(word, "grows")], [["across", true, true], [true]], "the number is at the right end");
+        const all = highs(over, dropdown, spike, under, line, ...last);
+        assert.deepEqual(all, [14, 24, 24, 14, 24, ...last.map(() => 14)]);
+        const [marks, times] = ["marks", "times"].map((end) => ids.get(`balance-${end}`).high);
+        const chart = ids.get("balance-chart").padTop + marks + 4 + times;
+        assert.ok(all.reduce((sum, high) => sum + high, 0) + 4 * (all.length - 1) <= chart, "it is no higher than the chart, so the key stays in the tile");
+      }
+
+      const level = dropdown.kids[0].kids[0];
+      assert.deepEqual([textOf(level), textOf(shown), ...its(level, "cut"), ...its(shown, "cut")], ["Aggressive", number, null, null]);
+      assert.deepEqual(its(shown, "textSize", "medium", "color", "fixed"), [11, true, "foreground", true]);
+      assert.deepEqual([isLit(dropdown), takesClick(block), takesClick(shown)], [true, false, false]);
+    });
+  }
 }
 
 /** Where the times of a chart with five of them stand, but for the first and the last: their middles are at 25%, 50% and 75%. */
