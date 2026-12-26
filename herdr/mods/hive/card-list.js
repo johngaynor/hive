@@ -96,7 +96,7 @@ export function stopCard(card, presses, cx) {
   });
 }
 
-/** Goes to the tab that follows the card, in the view Terminal, with a new one in the Herdr space with the id `space`, which the card was read in, unless `follows`, the presses of Follow that the section keeps, says that it is being opened already. When the tab can't be opened, the view stays. */
+/** Goes to the tab that follows the card, in the view Terminal, with a new one in the Herdr space with the id `space`, which the card was read in, unless `follows`, the presses of Follow that the section keeps, says that this is under way already. When Herdr can't, the view stays. */
 export function followCard(card, space, follows, cx) {
   if (!followOf(card, follows).can) return;
   const press = {};
@@ -108,7 +108,7 @@ export function followCard(card, space, follows, cx) {
       await openFollow(card, space);
       pickV3View("terminal");
     } catch (error) {
-      why = `Couldn't open a tab: ${error.message}`;
+      why = error.message; // It starts with what Herdr couldn't do.
     }
     Object.assign(press, { ended: Date.now(), why });
     cx.notify();

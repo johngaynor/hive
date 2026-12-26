@@ -130,6 +130,22 @@ test("when you are in another Herdr space than the one that the card was read in
   assert.deepEqual(await follow(() => thereAre({}, "s2")), [goesToSpace("s1"), opens]);
 });
 
+/** Each row is what Herdr refuses to do, the command for that, the tabs that are there, what idle.ts says when it is asked, and what Follow then says. */
+const REFUSED: [what: string, command: string, tabs: Record<string, There>, said: Said | undefined, says: string][] = [
+  ["open the tab", "tab.new", {}, undefined, "Couldn't open a tab: Herdr won't"],
+  ["go to the tab where something runs", "tab.select", { t1: {} }, {}, "Couldn't go to its tab: Herdr won't"],
+  ["go to the space where that tab is", "space.select", { t1: { space: "s2" } }, {}, "Couldn't go to its tab: Herdr won't"],
+];
+for (const [what, command, tabs, said, says] of REFUSED) {
+  test(`when Herdr can't ${what}, Follow says "${says}"`, async () => {
+    const there = () => {
+      thereAre(tabs);
+      world.answer = (asked: string) => (asked === command ? Promise.reject(new Error("Herdr won't")) : undefined);
+    };
+    await assert.rejects(follow(there, said), { message: says });
+  });
+}
+
 /** Each row is where the panel is, and what cards.ts then gives of its repos. */
 const SHOWN: [what: string, repos: object][] = [
   ["in one repo", { repo: "/code/api" }],

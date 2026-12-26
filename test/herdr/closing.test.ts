@@ -56,7 +56,9 @@ const CLOSES: [what: string, tabs: object[], idle: number[], gone: string[], car
   ["a follow tab in the card's folder, once the card has ended", [follow("t1")], [100], [], [card({ folder: GONE, status: "On PR", asks: null })], {}, []],
   ["a follow tab in the repo's main folder, once the card's own is gone", [follow("t1", { folders: [MAIN] })], [100], [GONE], [], {}, ["t1"]],
   ["a follow tab in the repo's main folder, while the card's own is there", [follow("t1", { folders: [MAIN] })], [100], [], [], {}, []],
-  ["a follow tab in the main folder of a repo that the panel doesn't show", [follow("t1", { folders: ["/code/web"] })], [100], [GONE, TWIN], [], {}, []],
+  ["a follow tab in the repo's main folder, while the card is in the folder that its worktree was moved to", [follow("t1", { folders: [MAIN] })], [100], [GONE], [card({ folder: "/code/moved/export" })], {}, []],
+  ["a follow tab in the repo's main folder, once the card's own is gone, while another card is there", [follow("t1", { folders: [MAIN] })], [100], [GONE], [card({ name: "sort" })], {}, ["t1"]],
+  ["a follow tab in the main folder of a repo that the panel doesn't show",[follow("t1", { folders: ["/code/web"] })], [100], [GONE, TWIN], [], {}, []],
   ["an answer's tab in the repo's main folder, once the card's own is gone", [tab("t1", { folders: [MAIN] })], [100], [GONE], [], {}, []],
 ];
 for (const [what, tabs, idle, gone, cards, answers, closes] of CLOSES) {

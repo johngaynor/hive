@@ -85,7 +85,8 @@ export async function openAnswer(card, argv, key, spaceId) {
  * Goes to the tab in which hive follow runs for the card, in whichever space of this
  * computer it is. With none, it closes those where it has ended, so that the card has
  * one at most, and opens one in front, in the space with the id `spaceId`, which is
- * the one that the card was read in. It throws what Herdr says when it can't.
+ * the one that the card was read in. When Herdr can't do one of these, it throws which,
+ * and what Herdr says.
  */
 export async function openFollow(card, spaceId) {
   const named = spaces().filter(({ machine }) => !machine).flatMap((space) => hiveTabs(space, panes(), terminals()).filter(({ name }) => name === followName(card.name)).map((tab) => ({ space: space.id, tab })));
@@ -96,15 +97,20 @@ export async function openFollow(card, spaceId) {
     const there = spaces().flatMap(({ tabs }) => tabs.map(({ id }) => id));
     // One that has changed since the look began may have something running in it by now.
     const following = named.find(({ space, tab }) => its.includes(tab) && there.includes(tab.id) && (isFollowing(tab, idle) || unchanged(space, [tab]).length === 0));
-    if (following !== undefined) {
-      await goToSpace(following.space);
-      await run("tab.select", { id: following.tab.id });
-      return;
-    }
+    if (following !== undefined) return inSpace(following.space, "Couldn't go to its tab", "tab.select", { id: following.tab.id });
     await close(its.map(({ id }) => id).filter((id) => there.includes(id)));
   }
-  await goToSpace(spaceId);
-  await run("tab.new", { name: followName(card.name), space: spaceId, folder: card.folder, argv: card.follow, focus: true });
+  await inSpace(spaceId, "Couldn't open a tab", "tab.new", { name: followName(card.name), space: spaceId, folder: card.folder, argv: card.follow, focus: true });
+}
+
+/** Goes to the space with the id and has Herdr do `command` there, or throws why it can't, after `couldnt`. */
+async function inSpace(id, couldnt, command, given) {
+  try {
+    await goToSpace(id);
+    await run(command, given);
+  } catch (error) {
+    throw new Error(`${couldnt}: ${error.message}`);
+  }
 }
 
 /** Goes to the space with the id, unless you are in it, so that the view Terminal shows its tabs. */

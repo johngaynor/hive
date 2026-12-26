@@ -92,6 +92,9 @@ function inOtherRepo(folder, { name, folder: own }) {
 /** The folder of the card called `name` of the repo whose main folder is `main`. */
 const cardIn = (main, name) => `${main}-worktrees/${name}`;
 
+/** Whether the card's worktree isn't where hive makes it in any of `mains`, the main folders of repos, such as after `git worktree move`. */
+const hasMoved = ({ name, folder }, mains) => !mains.some((main) => cardIn(main, name) === folder);
+
 /** The folders that `tab`, one of Follow's, is in, but with that of its card for each that is one of `mains`, the main folders of repos. */
 export function cardFolders({ name, folders }, mains) {
   return folders.map((folder) => (mains.includes(folder) ? cardIn(folder, name.slice(FOLLOW.length)) : folder));
@@ -143,13 +146,13 @@ export function claim(answers, { space, tabs, now, live, spaces, cards }) {
  * that the cards were read of.
  *
  * A tab closes when nothing runs in it and either:
- * - every folder it is in is gone, such as that of a card that has merged and been cleared away. A follow tab in a main folder goes by its card's folder there. Or
+ * - every folder it is in is gone, such as that of a card that has merged and been cleared away. A follow tab in a main folder goes by its card's folder there, and stays while its card is in one that its worktree was moved to. Or
  * - it answered a question, and the card no longer asks that one, no hive runs it, and it isn't stuck. A step that failed leaves the card stuck, or still asking, so that its tab says why.
  */
 export function toClose({ tabs, cards, idle, gone, answers, mains }) {
   const allGone = (folders) => folders.every((folder) => typeof folder === "string" && gone.has(folder));
   return tabs.filter((tab) => {
-    if (tab.name.startsWith(FOLLOW)) return !isFollowing(tab, idle) && allGone(cardFolders(tab, mains));
+    if (tab.name.startsWith(FOLLOW)) return !isFollowing(tab, idle) && allGone(cardFolders(tab, mains)) && !cards.some((card) => tab.name === followName(card.name) && hasMoved(card, mains));
     if (!tab.name.startsWith(PREFIX) || !isIdle(tab, idle)) return false;
     if (allGone(tab.folders)) return true;
     const answer = answers[tab.id];
