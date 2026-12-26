@@ -54,11 +54,11 @@ test("a card that was stopped at its end is sent back for a conflict once the st
   assert.equal(calls().length, 1);
 });
 
-/** When a step last began, which saves the run: before each of the take-overs of TAKE_OVERS, or after them. */
+/** When the run was last saved, as it is when a step hands off or the human goes on with the card: before each of the take-overs of TAKE_OVERS, or after them. */
 const SAVED: [when: string, minutes: number][] = [["before", 120], ["since", 5]];
 for (const [what, taken, isTheirs] of TAKE_OVERS) {
   for (const [when, minutes] of SAVED) {
-    test(`the watch lists a running card whose step the human has taken over as ${isTheirs ? "theirs" : "any other that runs"} when the take-over ${what}, and a step last began ${when}`, async (t) => {
+    test(`the watch lists a running card whose step the human has taken over as ${isTheirs ? "theirs" : "any other that runs"} when the take-over ${what}, and the run was last saved ${when}`, async (t) => {
       const { folder, watch } = watched(t, [handoff("plan", "build")]);
       saveRun({ ...readRun(folder)!, taken });
       const saved = minutesAgo(minutes);

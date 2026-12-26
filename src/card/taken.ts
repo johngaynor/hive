@@ -55,7 +55,7 @@ export function haveIt({ folder, taken = [] }: Pick<Run, "folder" | "taken">): T
   return locked === null || since < locked ? null : { step: last.step, since };
 }
 
-/** Since when the step that `run` is at runs, for a run that a hive has while the human hasn't that step. A step saves the run as it begins, and a take-over leaves savedAt as it was. So when the human took a step over since, it is when that ended, or when it began if it has no end: a hive take that was killed can have left their session at work. */
+/** Since when the watch says that the step of `run` runs, for a run that a hive has while the human hasn't that step. It is when the run was last saved, as it is when a step hands off and when the human goes on with the card, but a take-over leaves that time as it was. So when they took the step over after that, it is when that ended, or when it began if it has no end: a hive take that was killed can have left their session at work. */
 export function runsSince({ folder, taken = [] }: Pick<Run, "folder" | "taken">): Date {
   const [saved, last] = [savedAt(folder), taken.at(-1)];
   const theirs = last === undefined ? saved : new Date(last.to ?? last.from);

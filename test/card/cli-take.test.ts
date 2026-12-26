@@ -274,27 +274,31 @@ for (const [what, { end, how, says, isLeft = false, back = ["resume"] }] of ENDS
 /** Puts the run in `folder` with `more` in the place of the one there, straight in its file, as something other than hive does. */
 const edit = (folder: string, more: Partial<Run>) => writeFileSync(fileOf(folder), JSON.stringify({ ...readRun(folder)!, ...more }));
 const CHANGED = "The run in \\S+/hive-run\\.json was changed by something other than hive, so this card can't go on\\. .*\\n";
+const changes = (folder: string) => edit(folder, { card: "Another card" });
 
 /** What becomes of a card's run while the human has the session of its step open. */
 interface Meanwhile {
   change: (folder: string, t: TestContext) => void;
-  /** What hive take says of the run once the session has ended, or nothing. */
-  says?: RegExp;
-  /** What hive stop says, which ends the session. With none, it ends by itself. */
-  stop?: RegExp;
+  /** What is wrong with the run then, in the words of hive, as a regular expression, or nothing. */
+  wrong?: string;
+  /** What ends the session, when it doesn't end by itself: hive stop, or a kill of hive take, which says nothing then. */
+  by?: "hive stop" | "kill";
   /** Whether the run then says when the session ended. In any case it stays as it is otherwise. */
   saysWhen?: true;
 }
 const MEANWHILE: [what: string, meanwhile: Meanwhile][] = [
-  ["something else has changed", { change: (folder) => edit(folder, { card: "Another card" }), says: new RegExp(`^${CHANGED}$`) }],
-  ["something else has changed, when hive stop ends the session,", { change: (folder) => edit(folder, { card: "Another card" }), says: new RegExp(`^Claude Code ended with 1\\. .*\\n${CHANGED}$`), stop: new RegExp(`^The card has stopped\\. ${CHANGED}$`) }],
-  ["something else has removed", { change: (folder) => rmSync(fileOf(folder)), says: /^The run that hive saved in \S+\/hive-run\.json is gone, so this card can't go on\. .*\n$/ }],
-  ["hive can't save, since it can't write its records,", { change: (_, t) => closeRecords(t), says: /^hive can't keep a record of the run in \S+\/hive-run\.json, since it can't read or write \S+\. EACCES: .*\n$/ }],
-  ["the human has changed, and dropped hive's record of,", { change: (folder) => (edit(folder, { card: "Another card" }), recordOf(folder).drop()), saysWhen: true }],
+  ["something else has changed", { change: changes, wrong: CHANGED }],
+  ["something else has changed", { change: changes, wrong: CHANGED, by: "hive stop" }],
+  ["something else has changed", { change: changes, wrong: CHANGED, by: "kill" }],
+  ["something else has removed", { change: (folder) => rmSync(fileOf(folder)), wrong: "The run that hive saved in \\S+/hive-run\\.json is gone, so this card can't go on\\. .*\\n" }],
+  ["the human has removed, with hive's record of it,", { change: (folder) => (rmSync(fileOf(folder)), recordOf(folder).drop()), wrong: "It is gone, so this card can't go on\\. Look at what its worktree and branch hold, and start the card again once they are gone\\.\\n" }],
+  ["hive can't save, since it can't write its records,", { change: (_, t) => closeRecords(t), wrong: "hive can't keep a record of the run in \\S+/hive-run\\.json, since it can't read or write \\S+\\. EACCES: .*\\n" }],
+  ["the human has changed, and dropped hive's record of,", { change: (folder) => (changes(folder), recordOf(folder).drop()), saysWhen: true }],
   ["the human has put back as it was before, and dropped hive's record of,", { change: (folder) => (edit(folder, { taken: undefined }), recordOf(folder).drop()) }],
 ];
-for (const [what, { change, says, stop, saysWhen = false }] of MEANWHILE) {
-  test(`a run that ${what} while the human has a step stays as it is as their session ends${says === undefined ? "" : ", and hive take says what is wrong with it"}`, async (t) => {
+for (const [what, { change, wrong, by, saysWhen = false }] of MEANWHILE) {
+  const says = wrong === undefined || by === "kill" ? "" : `${by === "hive stop" ? "Claude Code ended with 1\\. .*\\n" : ""}You had build from <time> to <time>, and its session has ended\\. The card is held, and this is wrong with its run: ${wrong}`;
+  test(`a run that ${what} while the human has a step stays as it is once ${by === undefined ? "their session has ended" : `${by} has ended their session`}${says === "" ? "" : ", and hive take says what is wrong with it, and not to go on"}`, async (t) => {
     const { started, finish } = workingClaude(t);
     fakeGh(t).set({ "card/a-card": ghPull(AUTO_MERGE) });
     const { folder } = makeWorktree(clonedRepo(t).checkout, "A card");
@@ -308,18 +312,20 @@ for (const [what, { change, says, stop, saysWhen = false }] of MEANWHILE) {
     change(folder, t);
     const kept = () => (existsSync(fileOf(folder)) ? readFileSync(fileOf(folder), "utf8") : null);
     const before = kept();
-    if (stop === undefined) finish();
-    else assert.match(hive(folder, "stop").stdout, stop);
-    await until("hive take has ended", () => take.how() !== null, 30);
+    if (by === undefined) finish();
+    else if (by === "kill") process.kill(taking.pid!, "SIGTERM");
+    else assert.match(hive(folder, "stop").stdout, new RegExp(`^The card has stopped\\. ${wrong}$`));
+    await until("hive take and its session have ended", () => take.how() !== null && !isLocked(folder), 30);
     if (saysWhen) {
       const { taken: [own], ...run } = JSON.parse(before!) as Run & { taken: [Taken] };
       const { to } = readRun(folder)!.taken![0]!;
       assert.ok(to !== undefined && to >= own.from, `it ended at ${to}`);
       assert.deepEqual(JSON.parse(kept()!), { ...run, taken: [{ ...own, to }] });
     } else assert.equal(kept(), before);
-    assert.match(take.err(), says ?? /^$/);
-    assert.ok(take.out().replace(/\d\d:\d\d/g, "<time>").endsWith(HELD), take.out());
-    assert.deepEqual([take.how(), holdOf(folder).by()], [[says === undefined ? 0 : 1, null], "you"]);
+    const shown = (text: string) => text.replace(/ \d\d:\d\d\b/g, " <time>");
+    assert.match(shown(take.err()), new RegExp(`^${says}$`));
+    assert.equal(shown(take.out()), `${OPENING}${by === undefined ? asks : ""}${wrong === undefined ? HELD : ""}`);
+    assert.deepEqual([take.how(), holdOf(folder).by()], [by === "kill" ? [null, "SIGTERM"] : [wrong === undefined ? 0 : 1, null], "you"]);
   });
 }
 
@@ -462,7 +468,7 @@ const NOT_BEGUN: [what: string, notBegun: NotBegun][] = [
   ["Ctrl-C or hive stop comes as Claude Code starts, and ends the git with which hive finds the log", { scripts: (on, interrupt) => logGit(on, interrupt("0")), says: STAYS, stays: true }],
   [
     "Ctrl-C or hive stop comes as Claude Code starts, and ends the git with which hive finds the log, right after something else has changed the run",
-    { scripts: (on, interrupt, { run }) => logGit(on, `touch -r "${run}" "${run}.was"; printf Changed > "${run}"; touch -r "${run}.was" "${run}"; ${interrupt("0")}`), says: STAYS, stays: true, meanwhile: { run: "Changed" } },
+    { scripts: (on, interrupt, { run }) => logGit(on, `touch -r "${run}" "${run}.was"; printf Changed > "${run}"; touch -r "${run}.was" "${run}"; ${interrupt("0")}`), says: new RegExp(`^the session was stopped before it began\\. The card is held, and this is wrong with its run: ${CHANGED}$`), stays: true, meanwhile: { run: "Changed" } },
   ],
   ["Ctrl-C or hive stop comes as its process is noted", { before: "Linear", scripts: (on, interrupt) => ({ ps: `if ${on}; then ${interrupt("0")}; fi\n${really("ps")}` }), says: STAYS, stays: true }],
 ];
