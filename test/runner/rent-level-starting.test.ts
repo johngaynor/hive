@@ -79,7 +79,7 @@ const SCENES: [what: string, level: string, play: (scene: Scene, t: TestContext)
       await again();
       await look();
       assert.deepEqual(await renting(), { rented: 1, why: null, starting: 1 });
-      machine.passAll();
+      await machine.rests(); // It asks for no other run, by which the dispatcher would hear from it too.
       await untilRenting({ rented: 1, why: null });
     },
   ],
@@ -113,6 +113,20 @@ const SCENES: [what: string, level: string, play: (scene: Scene, t: TestContext)
       assert.equal(cloud.calls(), 0);
       await setLevel("low");
       await look();
+      assert.deepEqual(await renting(), { rented: 1, why: null });
+    },
+  ],
+  [
+    "a machine whose worker connected and left while AWS couldn't be reached isn't starting once AWS lists it again",
+    "low",
+    async ({ cloud, look, works }) => {
+      cloud.add("rent-1");
+      cloud.fails("Unable to locate credentials");
+      await (await works("ubuntu@rent-1")).leave();
+      await look();
+      assert.deepEqual(await renting(), { rented: null, why: cantReach("Unable to locate credentials").trimEnd() });
+      cloud.fails(null);
+      await look(5 * MINUTE); // For so long, a look doesn't ask AWS again.
       assert.deepEqual(await renting(), { rented: 1, why: null });
     },
   ],
@@ -156,6 +170,7 @@ const SCENES: [what: string, level: string, play: (scene: Scene, t: TestContext)
       cloud.add("rent-1");
       const goesOn = cloud.holdsLists();
       assert.deepEqual(await look(), ["rent-2"]);
+      await until("the give-back waits for its list of the machines", () => cloud.heldLists() > 0);
       assert.deepEqual(await renting(), { rented: 2, why: null, starting: 1, leaving: 1 });
       await then(scene, goesOn);
     },

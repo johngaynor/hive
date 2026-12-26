@@ -124,6 +124,8 @@ for (const [what, pins, name, waitingFor] of PINNED_TO) {
 /** Each row is what the dispatcher says of how it rents, and what the panel gets of the machines that are starting and leaving. */
 const RENTING: [what: string, says: Partial<State>, has: Pick<Line, "starting" | "leaving">][] = [
   ["both", { renting: { rented: 5, why: null, starting: 3, leaving: 1 } }, { starting: 3, leaving: 1 }],
+  ["only that some are starting", { renting: { rented: 5, why: null, starting: 2 } }, { starting: 2 }],
+  ["only that some are leaving", { renting: { rented: 5, why: null, leaving: 4 } }, { leaving: 4 }],
   ["neither", { renting: { rented: 5, why: null } }, {}],
   ["nothing of how it rents, as one of an older hive,", {}, {}],
 ];
