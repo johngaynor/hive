@@ -140,6 +140,13 @@ const ending = (rest: string) => (folder: string) => swap(folder, "factory.yaml"
 /** Puts `key` at the top of the factory.yaml of the routine in `folder`. */
 const topped = (key: string) => (folder: string) => swap(folder, "factory.yaml", "repositories: []", `repositories: []\n${key}`);
 
+/** Gives the worker called `name` of the factory or routine in `folder` the skill tidy, with the lines `more` in its frontmatter. */
+const skilled = (name: string, ...more: string[]) => (folder: string) => {
+  const at = path.join(folder, "workers", name, "skills/tidy");
+  mkdirSync(at, { recursive: true });
+  writeFileSync(path.join(at, "SKILL.md"), ["---", "name: tidy", "description: Tidies.", ...more, "---", "Tidy it.", ""].join("\n"));
+};
+
 /** Each row is what is wrong with a routine that extends an import, what makes it so in the import or in the routine's own folder, and the problem. */
 const FROM_IMPORT: [what: string, change: { shared?: (routine: string) => void; own?: (folder: string) => void }, problem: string][] = [
   ["two steps from its import", { shared: ending("to: tell\n    tell: { worker: finder, prompt: Tell., to: end }") }, "factory.yaml: it has 2 steps, and hive runs only one in a routine"],
@@ -158,6 +165,7 @@ const FROM_IMPORT: [what: string, change: { shared?: (routine: string) => void; 
   ["an x-pulls of its own with no value, over a good one from its import", { shared: topped("x-pulls: 3"), own: topped("x-pulls:") }, "factory.yaml: its x-pulls must be a whole number from 1 to 1000"],
   ["an x-pulls from its import that hive can't take", { shared: topped("x-pulls: 1001") }, "factory.yaml: its x-pulls must be a whole number from 1 to 1000"],
   ["an x-uses from its import that hive can't take", { shared: topped("x-uses: 366") }, "factory.yaml: its x-uses must be a whole number from 1 to 365"],
+  ["a skill with hooks of the worker from its import", { shared: skilled("finder", "hooks: {}") }, "imports/base.yaml: workers/finder/skills/tidy/SKILL.md: it has hooks, which would run commands outside the sandbox"],
   ["x-test-runs from its import", { shared: topped("x-test-runs: 2") }, "factory.yaml: x-test-runs is gone, and the prompt of its step says how many runs of the tests to make"],
 ];
 
@@ -180,6 +188,11 @@ test("a routine with a good x-pulls and x-uses of its own can be used, though th
   assert.deepEqual([pulls, uses], [5, 7]);
 });
 
+test("a routine can be used whose worker from its import has a skill with nothing wrong in it", (t) => {
+  const { folder } = sharedRoutine(t, skilled("finder"));
+  assert.equal(readOwnRoutine(folder).step.name, "find");
+});
+
 test("a factory is told nothing of a runner in its import's folder that breaks its schema", (t) => {
   const { sha } = sharedDefault(t, (factory) => {
     mkdirSync(path.join(factory, "runners"));
@@ -194,12 +207,13 @@ const bundling = (sha: string, selects = "bundles: [default]", at = "factories/d
 const DEFAULT_BUNDLE = "{ default: { blueprints: [default], workers: [foreman, reviewer] } }";
 
 test("a factory that imports by a bundle reads as the one that lists the bundle's parts, and once expanded needs neither the repo nor what was fetched", (t) => {
-  const { repo, sha, sources } = sharedDefault(t, (factory) => withManifest(factory, DEFAULT_BUNDLE));
+  const { repo, sha, sources } = sharedDefault(t, (factory) => { withManifest(factory, DEFAULT_BUNDLE); skilled("reviewer")(factory); });
   const listing = expanded(strict(path.join(tempFolder(t), "strict"), sha));
   const folder = withImports(strict(path.join(tempFolder(t), "strict"), sha), { "base.yaml": bundling(sha) });
   const plain = expanded(folder);
   assert.equal(plain, listing);
   assert.deepEqual(Object.keys(readFactory(plain).agents).sort(), ["foreman", "reviewer"]);
+  assert.equal(readFileSync(path.join(plain, "workers/reviewer/skills/tidy/SKILL.md"), "utf8"), "---\nname: tidy\ndescription: Tidies.\n---\nTidy it.\n");
   for (const gone of [repo, sources]) rmSync(gone, { recursive: true });
   assert.equal(expanded(folder, { fetch: false }), plain);
 });
