@@ -9,16 +9,23 @@
 // card in what main.js last read, and only takes a click: needs.js sends it, as
 // sending.js says, and shows why one wasn't sent too. What the two share is in
 // card-dialog.js, and what they share with that of a See PR card in dialog.js.
+//
+// Take over is the one that it does itself: it has `hive take` open the step's own
+// session in a tab, as openTake in tabs.js finds or opens it, then shows the view
+// Terminal and closes the dialog. It is dimmed for a step with no such session.
 import { div } from "gpui-kit";
 import { InputState, TextView, v_flex } from "gpui-base";
-import { checking, props } from "herdr";
+import { checking, closeOverlay, props } from "herdr";
+import { shownAs, takeOf } from "./answers.js";
 import { AGE_MS, money } from "./card-look.js";
 import { BOX_MS, Followed, SIZE, boxRow, close, factLines, failureLines, failuresOf, handOver, noteLine, openDialog, sendButton, sentLine } from "./card-dialog.js";
 import { button, buttonsRow, dialogOf, fact, issueButton, onStep } from "./dialog.js";
 import { modelName } from "./find.js";
 import { stoodFor } from "./needs.js";
-import { sent } from "./seen.js";
+import { seen, sent, takes, tellTakes } from "./seen.js";
 import { sharedFailures, takeOn } from "./sending.js";
+import { openTake } from "./tabs.js";
+import { pickV3View } from "./v3-view.js";
 
 export function openStuck({ folder }) {
   openDialog("stuck", folder);
@@ -26,6 +33,25 @@ export function openStuck({ folder }) {
 
 /** The key of this stop of the card, which its ways to go on share, or undefined when it has none. */
 const keyOf = (card) => (card.resume ?? card.answer)?.key;
+
+/** The card without its ways to go on once a resume or an answer to it is on its way, as shownAs has it, or undefined with no card. */
+const asShown = (card) => card && shownAs(card, new Map(Object.entries(sent())));
+
+/** Has the step of `card` taken over in a tab, in the Herdr space with the id `space`, which the card was read in, and then shows the view Terminal and closes the dialog in `overlay`. When Herdr can't, both stay, and the press says why. The dialog can be closed meanwhile, so nothing here goes by it. */
+async function takeOver(card, space, overlay) {
+  const at = Date.now();
+  const tellPress = (press) => tellTakes({ ...takes(), [card.folder]: press });
+  tellPress({ at });
+  try {
+    await openTake(card, space);
+  } catch (error) {
+    return tellPress({ at, ended: Date.now(), why: error.message });
+  }
+  const { [card.folder]: _worked, ...others } = takes();
+  tellTakes(others);
+  pickV3View("terminal");
+  closeOverlay(overlay);
+}
 
 export class StuckDialog {
   /** The card as it was last read, or null when it was gone before the dialog could read it. */
@@ -74,16 +100,25 @@ export class StuckDialog {
     cx.notify();
   }
 
+  /** Takes over the card's step, if the card is still at the stop with this key and no press of Take over is under way. */
+  takeOver(key) {
+    const card = asShown(this.card());
+    if (!card?.take || card.take.key !== key || !takeOf(card, takes()).can) return;
+    takeOver(card, seen().space, props().overlay).catch(() => {});
+  }
+
   draw(t) {
     const card = this.card();
     const key = card && keyOf(card);
+    const shown = asShown(card);
     return page(t, {
       card: this.last,
       note: card?.status === "Stuck" ? null : this.stopped(card),
       sent: key === undefined ? undefined : sent()[key],
+      take: shown?.take || shown?.noTake ? { ...takeOf(shown, takes()), noTake: shown.noTake } : null,
       box: card?.answer?.key === this.boxOf ? this.box : null,
       failures: failuresOf(this.folder),
-    }, { close, goOn: (text, cx) => this.goOn(key, text, cx) });
+    }, { close, goOn: (text, cx) => this.goOn(key, text, cx), takeOver: () => this.takeOver(key) });
   }
 
   /** Why the card can't be got going here, as `card` is now, which isn't stuck. */
@@ -101,37 +136,41 @@ export function samples(t) {
   };
   const bare = { ...card, model: "", cost: null, issue: null, said: null };
   const cutOff = { ...bare, id: null, title: "cut-off", name: "cut-off", text: "its start was cut off, and it has no run. Clear it away to start the card again", steps: [], at: 0, resume: null, answer: null, clear: ['cd "/code/api"', 'git worktree remove --force --force "/code/api-worktrees/cut-off"', "git branch -D card/cut-off"] };
-  const none = { card, note: null, sent: undefined, box: null, failures: [] };
+  const none = { card, note: null, sent: undefined, take: { can: true, why: null, noTake: null }, box: null, failures: [] };
   const failure = { title: card.title, text: "Sort by date", why: "hive hasn't taken the answer. Its tab, hive: sort-the-orders, says why." };
   return [
     none,
     { ...none, failures: [["r1", failure], ["r0", { ...failure, text: null }]] },
-    { ...none, sent: null },
-    { ...none, card: bare, sent: "Sort by date" },
-    { ...none, card: { ...bare, at: 0, text: "broken down, but its worktree is still there", resume: { key: "r1", step: null }, answer: null, issue: "https://github.com/acme/api/issues/12" } },
-    { ...none, card: cutOff },
-    { ...none, card: { ...card, status: "Working", text: "build" }, note: "The card is no longer stuck. It is Working: build" },
-    { ...none, card: null, note: "The card is gone." },
-  ].map((state, i) => div().id(`stuck-sample-${i}`).h(SIZE.height).flex_none().child(page(t, state, { close() {}, goOn() {} })));
+    { ...none, card: { ...card, at: 2, resume: { key: "r1", step: "review" } }, take: { can: false, why: null, noTake: "review would start a new session, so there is none to open" } },
+    { ...none, take: { can: true, why: "Couldn't open a tab: the space is gone", noTake: null } },
+    { ...none, sent: null, take: null },
+    { ...none, card: bare, sent: "Sort by date", take: null },
+    { ...none, card: { ...bare, at: 0, text: "broken down, but its worktree is still there", resume: { key: "r1", step: null }, answer: null, issue: "https://github.com/acme/api/issues/12" }, take: null },
+    { ...none, card: cutOff, take: null },
+    { ...none, card: { ...card, status: "Working", text: "build" }, note: "The card is no longer stuck. It is Working: build", take: null },
+    { ...none, card: null, note: "The card is gone.", take: null },
+  ].map((state, i) => div().id(`stuck-sample-${i}`).h(SIZE.height).flex_none().child(page(t, state, { close() {}, goOn() {}, takeOver() {} })));
 }
 
-/** `card` is the one to show, or null when it was gone before the dialog could read it, `note` why it can't be got going, or null while it is stuck, `sent` what is on its way, which is null for a resume and undefined for nothing, `box` the one to type in, and `failures` what hive didn't get. */
-function page(t, { card, note, sent, box, failures }, on) {
+/** `card` is the one to show, or null when it was gone before the dialog could read it, `note` why it can't be got going, or null while it is stuck, `sent` what is on its way, which is null for a resume and undefined for nothing, `take` whether its step can be taken over, as takeOf gives it, with `noTake` when it has no session to open, or null when nothing is said of that, `box` the one to type in, and `failures` what hive didn't get. */
+function page(t, { card, note, sent, take, box, failures }, on) {
   const stuck = note === null;
-  const takes = stuck && sent === undefined;
-  const ways = !takes ? [] : [
+  const canGoOn = stuck && sent === undefined;
+  const ways = !canGoOn ? [] : [
     ...(card.resume ? [resumeButton(t, card.resume, on)] : []),
+    ...(take ? [button(t, "stuck-take", "Take over", "Go on with the step yourself in its own session, as hive take does", take.can ? () => on.takeOver() : undefined)] : []),
     ...(card.answer ? [sendButton(t, "stuck", box, on.goOn)] : []),
   ];
   return dialogOf(t, "stuck", card, on.close)
     .children(stuck ? why(t, card) : [])
-    .children(stuck ? factLines("stuck", facts(t, card)) : [])
+    .children(stuck ? factLines("stuck", facts(t, card, take?.noTake)) : [])
     // The buttons stay at the bottom, also when nothing above them fills the dialog.
     .when(!stuck || !hasMore(card), (el) => el.child(div().flex_1().min_h(0)))
     .children(failureLines(t, "stuck", failures))
+    .children(take?.why ? [v_flex().id("stuck-take-failure").flex_none().w_full().max_h(90).overflow_y_scrollbar().child(div().w_full().text_color(t.ansi1).child(take.why))] : [])
     .when(note !== null, (el) => el.child(noteLine(t, "stuck", note)))
     .when(sent !== undefined, (el) => el.child(sentLine(t, "stuck", sent === null ? "hive resume is on its way" : `Your answer is on its way: ${sent}`)))
-    .children(takes && card.answer ? [boxRow(t, "stuck", box)] : [])
+    .children(canGoOn && card.answer ? [boxRow(t, "stuck", box)] : [])
     .children(buttonsRow(t, ways, issueButton(t, "stuck-issue", "Linear", card?.issue)));
 }
 
@@ -154,14 +193,15 @@ function why(t, card) {
   ];
 }
 
-/** The step that the card is on, the model of it, what all its steps cost so far, and its worktree, each when hive knows it. */
-function facts(t, card) {
+/** The step that the card is on, the model of it, what all its steps cost so far, and its worktree, each when hive knows it, and `noTake`, which is why its step can't be taken over, if there is one. */
+function facts(t, card, noTake) {
   const { model, cost, name, folder } = card;
   return [
     ...(card.at < card.steps.length ? [onStep(t, card)] : []),
     ...(model ? [fact(t, "Agent", modelName(model))] : []),
     ...(cost != null ? [fact(t, "Cost", `${money(cost)} so far, at API prices`)] : []),
     fact(t, "Worktree", div().id("stuck-worktree").w_full().truncate().tooltip(folder).child(name)),
+    ...(noTake ? [fact(t, "Take over", div().id("stuck-no-take").w_full().truncate().tooltip(noTake).child(noTake))] : []),
   ];
 }
 

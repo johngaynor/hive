@@ -92,13 +92,13 @@ function saysIdle(idle: Idle): object {
   const { pids, folders } = JSON.parse(given);
   return { code: 0, stdout: JSON.stringify({ idle: idle.filter((pid) => pids.includes(pid)), gone: folders.filter((folder: string) => folder.startsWith("/") && !EXIST.includes(folder)) }), stderr: "" };
 }
-/** Has Follow clicked on the card in HERE, read in s1 with `cards`, where there are the tabs that `there` gives. `meanwhile` is done before idle.ts answers. With no `idle`, it isn't asked. */
-async function follow(there: () => void, idle?: Idle, cards = CARDS, meanwhile = () => {}): Promise<unknown[]> {
+/** Has Follow, or what `open` names, clicked on the card in HERE, read in s1 with `cards`, where there are the tabs that `there` gives. `meanwhile` is done before idle.ts answers. With no `idle`, it isn't asked. */
+async function follow(there: () => void, idle?: Idle, cards = CARDS, meanwhile = () => {}, open: "openFollow" | "openTake" = "openFollow"): Promise<unknown[]> {
   newWorld({ kept: { "hive-seen": { repo: null, space: "s1", cards } } });
   fakeHerdr();
   there();
-  const { openFollow }: any = await import("../../herdr/mods/hive/tabs.js");
-  const doing = openFollow({ ...card(HERE), follow: ["hive", "follow"] }, "s1");
+  const tabs: any = await import("../../herdr/mods/hive/tabs.js");
+  const doing = tabs[open]({ ...card(HERE), follow: ["hive", "follow"], take: { key: "r1", command: ["hive", "take"] } }, "s1");
   assert.equal(world.reads.length, idle === undefined ? 0 : 1, "idle.ts is asked only where there is a tab to ask about");
   if (idle !== undefined) {
     meanwhile();
@@ -136,6 +136,22 @@ for (const [what, tabs, idle, runs, cards] of FOLLOWS) {
   const [does] = runs.at(-1) as [string];
   test(`${what}, Follow ${does === "tab.select" ? "goes to the tab where something runs" : `${runs.length > 1 ? "closes what is idle and " : ""}opens one`}`, async () => {
     assert.deepEqual(await follow(() => thereAre(tabs), idle, cards), runs);
+  });
+}
+
+const TAKE = "hive take: export";
+const takes = ["tab.new", { name: TAKE, space: "s1", folder: HERE, argv: ["hive", "take"], focus: true }];
+/** Each row is the tabs that are there as Take over is clicked, the idle shells when idle.ts is asked, and what Herdr is asked for. The card is the only one of its name. */
+const TAKES: [what: string, tabs: Record<string, There>, idle: Idle | undefined, runs: unknown[]][] = [
+  ["with no tab there", {}, undefined, [takes]],
+  ["with one where something runs", { t1: { name: TAKE } }, [], [goesTo("t1")]],
+  ["with one whose process Herdr doesn't know, which may be your session", { t1: { name: TAKE, pid: null } }, [], [goesTo("t1")]],
+  ["with one where a shell is idle", { t1: { name: TAKE } }, [100], [closes("t1"), takes]],
+  ["with only the card's tabs of Follow and of an answer", { t1: {}, t2: { name: "hive: export", pid: 101 } }, undefined, [takes]],
+];
+for (const [what, tabs, idle, runs] of TAKES) {
+  test(`${what}, Take over ${runs[0] === takes ? "opens one" : runs.length > 1 ? "closes that and opens one" : "goes to it"}`, async () => {
+    assert.deepEqual(await follow(() => thereAre(tabs), idle, [card(HERE)], undefined, "openTake"), runs);
   });
 }
 
