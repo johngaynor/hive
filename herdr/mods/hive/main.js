@@ -42,6 +42,7 @@
 // `settings`, the tiles Linear, Bottom bar, Claude and Notifications, which settings.js draws,
 // and under them `settings-factory`, the tile Factory, which factory-tile.js draws from what the tile Space read,
 // or the view Routines, with the part `routines`, which routineview.js draws as a tile.
+// The view Terminal has no part of hive's: its two blocks are Herdr's own.
 // The part `space-menu` isn't in the layout: Herdr shows it as a dialog too, the menu of
 // the space selector of the head row, which space-menu.js draws. So is `level-menu`, the
 // menu of the Scaler dropdown in the tile Test balance, which level-menu.js draws.
@@ -196,7 +197,7 @@ export default class Hive extends View {
       if (activeSpace()?.id !== space?.id) return this.look(cx); // You have gone to another space meanwhile.
       this.read = { ...read, hiveSpace: read.spaceUnsure ? null : (read.space ?? null), space: space?.id };
       // Only for cards that were read, since a failed read says nothing of what has ended.
-      if (!read.problem && space && !space.machine) closeIdle(space.id, read.cards).catch(() => {});
+      if (!read.problem && space && !space.machine) closeIdle(space.id, read.cards, read.repo ? [read.repo] : (read.repos ?? []).map(({ folder }) => folder)).catch(() => {});
       // A redraw draws the whole window again, so only when something here has changed.
       const now = JSON.stringify(this.read);
       if (now === this.told) return;
