@@ -232,15 +232,19 @@ export interface Account {
 export const MADE: Partial<Account> = { hasUser: true, policy: "{}", keys: [KEY.id], saved: { aws_access_key_id: KEY.id, aws_secret_access_key: KEY.secret, region: "eu-west-1" } };
 
 /** What the aws of accountAws does, in Node. */
-const ACCOUNT = `import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+const ACCOUNT = `import { appendFileSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 const [folder, ...args] = process.argv.slice(2);
 const profile = process.env.AWS_PROFILE ?? "";
 const key = process.env.AWS_ACCESS_KEY_ID;
 appendFileSync(folder + "/calls", JSON.stringify({ args, profile, key }) + "\\n");
 if (process.env.AWS_PAGER !== "") throw new Error("aws may page");
 const account = JSON.parse(readFileSync(folder + "/account", "utf8"));
+const save = () => {
+  writeFileSync(folder + "/account.new", JSON.stringify(account));
+  renameSync(folder + "/account.new", folder + "/account"); // hive may stop this aws at its limit just then, and the test reads the account after that.
+};
 const fail = (says, code = 255) => {
-  writeFileSync(folder + "/account", JSON.stringify(account));
+  save();
   if (says !== "") console.error(says);
   process.exit(code);
 };
@@ -274,13 +278,13 @@ else if (command === "ec2 describe-instances") {
     if (!account.keys.includes(id) || secret !== "${KEY.secret}") refuse("AuthFailure", "DescribeInstances operation: AWS was not able to validate the provided access credentials");
     if (account.policy === null || account.lag-- > 0) refuse("UnauthorizedOperation", "DescribeInstances operation: You are not authorized to perform this operation.");
     if (account.hangs) {
-      writeFileSync(folder + "/account", JSON.stringify(account));
+      save();
       await new Promise((resolve) => setTimeout(resolve, 60_000));
     }
   }
   print({ Reservations: [] });
 } else fail("unknown command", 2);
-writeFileSync(folder + "/account", JSON.stringify(account));
+save();
 `;
 
 /** Puts an aws first on the PATH that makes users, policies and access keys, and saves them in the profile hive-rent. It begins with an account that has none, but for what `has` says. `calls` gives each call so far, with the `key` of its environment when that has one, `now` how the account is, and `change` changes it. */
