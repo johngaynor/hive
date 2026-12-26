@@ -2,8 +2,9 @@
 // and its value is in the macOS keychain, in the item hive-secret/<name>, or in
 // the variable HIVE_SECRET_<name> of hive's own environment, which goes before
 // the item. Only hive mcp serve and hive mcp headers hand a value on, for an MCP
-// server that the user has approved. src/agent/keys.ts takes the variables out of
-// what an agent and the tests get.
+// server that the user has approved. src/agent/claude.ts reads the values of a
+// session's servers too, and takes them out of what Claude Code prints.
+// src/agent/keys.ts takes the variables out of what an agent and the tests get.
 //
 // No message holds a value.
 
@@ -37,11 +38,21 @@ export const isInEnvironment = (name: string) => inEnvironment(name) !== "";
 /** The value of the secret `name`, or null when it is in neither place, as one that hive takes no such name for. It throws a HiveError when the keychain can't tell, such as when it is locked. */
 export async function readSecret(name: string): Promise<string | null> {
   if (!isSecretName(name)) return null; // A factory can write any name, and the lookup of this one could find another secret.
-  const own = inEnvironment(name);
-  if (own !== "") return own;
-  const read = await readValue(secretItem(name));
-  if ("value" in read) return read.value || null;
-  if (read.problem === NO_SECURITY) return null;
+  return inEnvironment(name) || (await inKeychain(name)) || null;
+}
+
+/** Each value that the secret `name` has, that of its variable first and then that of the keychain, or only one when they are the same. An MCP server in a session gets that of the keychain, since the session has no such variable, and one that the user starts by hand that of the variable. There is none when it is in neither place, as for one that hive takes no such name for. It throws a HiveError when the keychain can't tell, also with the variable set, and when `stop` ends the wait for it. */
+export async function everyValue(name: string, stop?: AbortSignal): Promise<string[]> {
+  if (!isSecretName(name)) return [];
+  const values = [inEnvironment(name), await inKeychain(name, stop)];
+  return [...new Set(values)].filter((value) => value !== "");
+}
+
+/** What the keychain has as the secret `name`, or "" when it has none or a blank one, or there is no keychain. It throws a HiveError when the keychain can't tell, and when `stop` ends the wait for it. */
+async function inKeychain(name: string, stop?: AbortSignal): Promise<string> {
+  const read = await readValue(secretItem(name), stop);
+  if ("value" in read) return read.value ?? "";
+  if (read.problem === NO_SECURITY) return "";
   throw new HiveError(`hive can't read the secret ${name}: ${read.problem}`);
 }
 

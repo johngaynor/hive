@@ -87,7 +87,7 @@ export const GROUPS = {
   "level-menu": levelMenuSamples,
   bar: barSamples,
   settings: (t, { settings }) => settings.samples(t),
-  "rent-table": rentTableSamples,
+  "rent-table": (t, { settings }) => rentTableSamples(t, settings.figureBoxes),
   "settings-space": settingsSpaceTileSamples,
   "factory-tile": factoryTileSamples,
 };
