@@ -28,7 +28,7 @@ Run `hive test --changed` as your last run before a commit. The pull request's c
 
 A test file that you add gets a line in `test/times.txt` with its measured time, or `test/shards.test.ts` fails. [How hive's own tests are dealt out to shards](docs/tests.md#how-hives-own-tests-are-dealt-out-to-shards) says how to get the time. `hive test --changed` runs `shards` for a change to that list, beside the new file's own area.
 
-A test waits for what a process prints with `heard()` of `test/heard.ts`, which is given the process right after its `spawn`. Its `has()` fails as soon as the process has ended without printing the text, and says how it ended and what it printed. Use `until()` of `test/fake-claude.ts` only to wait for anything else.
+A test waits for what a process prints with `heard()` of `test/heard.ts`, which is given the process right after its `spawn`. Its `has()` fails as soon as the process has ended and its output has closed without the text, and says how it ended and what it printed. A child of the process that still has that output keeps it open, and the wait then goes on to its limit. Use `until()` of `test/fake-claude.ts` only to wait for anything else.
 
 Many tests start `src/cli.ts` as a process of its own, so what a test imports doesn't say all that it needs. So each test file that starts it names the hive commands that it starts, in a line among the comments at its top, as in `// Starts hive: run, resume, test`, or says `// Starts hive: none`. A one-word name stands for every command that starts with it, so `install` stands for `install worker`, `install notifier` and the rest. The `commands:` of `test/changed.yaml` gives the modules that `src/cli.ts` calls for each command that it handles. So:
 
