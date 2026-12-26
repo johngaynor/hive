@@ -16,7 +16,8 @@ import { momentOf } from "../../../src/runner/prices.ts";
 import { hasRentShards } from "../../../src/runner/rent-shards.ts";
 import { readScaled } from "../../../src/runner/scaler-log.ts";
 import type { GaveBack, LevelChange, Refused, Rented, ScalerLine } from "../../../src/runner/scaler-log.ts";
-import { standsHere } from "../../../src/runner/stands.ts";
+import { rentsForShards, standsHere } from "../../../src/runner/stands.ts";
+import type { Stands } from "../../../src/runner/stands.ts";
 
 /** How many lines of what the scaler did are given at most. */
 const MOST = 200;
@@ -71,7 +72,7 @@ export interface Autoscaler {
   did: { lines: Did[]; problem?: string };
 }
 
-/** What each level does, in words, with off first and the others in the order that they are given in. `levels` is null when the figures that the user set can't be told. Then the rows are those of the defaults, with a dash for what a machine is rented for and for the idle time at each level where one is for the runs that wait, and for how many are at most at each level that rents any. `noIdle` has each level whose idle time alone can't be told, which gets a dash for it. `hasShards` is whether hive rent shards has a number, whose shards have to wait at no level. */
+/** What each level does, in words, with off first and the others in the order that they are given in. `levels` is null when the figures that the user set can't be told. Then the rows are those of the defaults, with a dash for what a machine is rented for and for the idle time at each level where one is for the runs that wait, and for how many are at most at each level that rents any. `noIdle` has each level whose idle time alone can't be told, which gets a dash for it. `hasShards` is whether the words name the shards of hive rent shards, which have to wait at no level. */
 export function levelRows(levels: LevelFigures | null, noIdle: Partial<Record<Level, string>> = {}, hasShards = false): LevelRow[] {
   const { off, ...others } = levels ?? LEVELS;
   return Object.entries({ off, ...others }).map(([level, figures]) => {
@@ -103,8 +104,7 @@ async function levelHere(): Promise<Holds> {
   return { level, until: ends === null ? null : momentOf(ends) };
 }
 
-async function dispatcherHere(): Promise<Dispatcher> {
-  const stands = await standsHere();
+function dispatcherIn(stands: Stands | null): Dispatcher {
   if (stands === null) return { state: "off" };
   const rented = stands.rentedCost === undefined ? null : stands.machines.filter((machine) => machine.rented !== undefined);
   const count = (state: "busy" | "idle") => rented?.filter((machine) => machine.state === state).length ?? null;
@@ -140,14 +140,14 @@ async function unless<Said, Else>(asked: Promise<Said>, orElse: (problem: string
   }
 }
 
-/** The level, the dispatcher and what the scaler did, each read by itself, so that one that can't be read doesn't hide the others. */
+/** The level, the dispatcher and what the scaler did, each read by itself, so that one that can't be read doesn't hide the others. The levels name the shards of hive rent shards as hive rent level does: not with a dispatcher of an older hive, which rents for none of them by itself. */
 async function autoscaler(): Promise<Autoscaler> {
-  const [level, dispatcher] = await Promise.all([
+  const [level, { dispatcher, forShards }] = await Promise.all([
     unless(levelHere(), (problem) => ({ level: null, problem })),
-    unless(dispatcherHere(), (problem) => ({ state: "unknown" as const, problem })),
+    unless(standsHere().then((stands) => ({ dispatcher: dispatcherIn(stands), forShards: stands === null || rentsForShards(stands) })), (problem) => ({ dispatcher: { state: "unknown" as const, problem }, forShards: true })),
   ]);
   const now = figuresNow();
-  return { levels: now.figures === null ? levelRows(null) : levelRows(now.figures, now.noIdle, hasRentShards()), level, dispatcher, did: didHere() };
+  return { levels: now.figures === null ? levelRows(null) : levelRows(now.figures, now.noIdle, forShards && hasRentShards()), level, dispatcher, did: didHere() };
 }
 
 // Each text shows control characters as signs, as all that hive prints in a terminal does.

@@ -155,6 +155,11 @@ const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | nul
     ["nothing of the shards while the file of hive rent shards can't be understood, since no run goes by it then", ROWS, "soon\n"],
     ["nothing of the shards while the file of hive rent shards can't be read, since no run goes by it then", ROWS, "a folder"],
   ] as [string, typeof ROWS, string, string?][]).map(([what, levels, shards, figures]): (typeof PRINTS)[number] => [what, "low\n", null, { levels, level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, figures, shards]),
+  ...([
+    ["that a shard of hive rent shards waits at no level with a dispatcher that rents for each of them", { ...having(), cantRent: null }, WITH_SHARDS, running(0)],
+    ["that a shard of hive rent shards waits at no level with a dispatcher that can't answer", 500, WITH_SHARDS, { state: "unknown", problem: ANSWERED_500 }],
+    ["nothing of the shards with a dispatcher of an older hive, which rents for none of them by itself", having(), ROWS, running(0)],
+  ] as [string, object | 500, typeof ROWS, object][]).map(([what, answers, levels, dispatcher]): (typeof PRINTS)[number] => [what, "low\n", answers, { levels, level: { level: "low", until: null }, dispatcher }, undefined, undefined, undefined, "8\n"]),
 ];
 for (const [what, file, dispatcher, prints, scaler, idle, figures, shards] of PRINTS) {
   test(`autoscaler.ts prints ${what}, and doesn't call aws`, async (t) => {

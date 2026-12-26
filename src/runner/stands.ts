@@ -75,16 +75,20 @@ export async function standsHere(limit = LIMIT): Promise<Stands | null> {
   return standsIn(JSON.parse(said) as State);
 }
 
-/** What the dispatcher says of how it rents and of why it can't, as Stands has both, and what the user is to know when none goes by the level and the idle time. */
-export async function asked(): Promise<{ note: string[]; renting?: RentingState; cantRent?: State["cantRent"] }> {
+/** Whether the dispatcher rents for each shard of hive rent shards by itself. One of an older hive doesn't, and leaves `cantRent` out. */
+export const rentsForShards = ({ cantRent }: Stands): boolean => cantRent !== undefined;
+
+/** What the dispatcher says of how it rents and of why it can't, as Stands has both, and what the user is to know when none goes by the level and the idle time. `forShards` is as rentsForShards has it, and true when none runs or it can't answer, since this hive's own does. */
+export async function asked(): Promise<{ note: string[]; renting?: RentingState; cantRent?: State["cantRent"]; forShards: boolean }> {
   try {
     const stands = await standsHere();
-    if (stands === null) return { note: ["No dispatcher is running, so this counts once one runs."] };
-    if (stands.renting === undefined) return { note: ["The dispatcher is of an older hive, so it doesn't go by the level. Stop it, then start it again."] };
-    return { note: [], renting: stands.renting, cantRent: stands.cantRent };
+    if (stands === null) return { note: ["No dispatcher is running, so this counts once one runs."], forShards: true };
+    const forShards = rentsForShards(stands);
+    if (stands.renting === undefined) return { note: ["The dispatcher is of an older hive, so it doesn't go by the level. Stop it, then start it again."], forShards };
+    return { note: [], renting: stands.renting, cantRent: stands.cantRent, forShards };
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
-    return { note: [error.message] };
+    return { note: [error.message], forShards: true };
   }
 }
 

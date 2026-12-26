@@ -58,8 +58,8 @@ const MANY_LISTED = "low          wait     3m      you set it, and the default i
 const NO_IDLE = "~/.hive/dispatcher/rent-idle has no idle time that hive knows. Set one with hive rent idle <time>, as in hive rent idle 1m.\n";
 const IDLE_UNREAD = "The idle time can't be read from ~/.hive/dispatcher/rent-idle: EISDIR: illegal operation on a directory, read\n";
 
-/** Whether a dispatcher runs, or 500 for one that can't answer, or "older" for one of an older hive. */
-type Dispatcher = boolean | 500 | "older";
+/** Whether a dispatcher runs, or 500 for one that can't answer, or "older" for one of an older hive, or "before" for one of a hive that goes by the level and rents for no shard of hive rent shards by itself. */
+type Dispatcher = boolean | 500 | "older" | "before";
 
 /** The file of the figures, or null for none, or "a folder" in its place, whether a dispatcher runs, what is given after set or reset, how the command ends, what it says, on stdout when it ends with 0 and else on stderr, and the file then. The test's home folder is ~ in what it says. The level moderate holds. The row can end with what rent-idle has before and after, as the file of the figures, and with what hive rent shards is set to. Without, neither is there. */
 type Row = [what: string, file: string | null, dispatcher: Dispatcher, given: string[], status: number, says: string, then: string | null, idle?: [before: string, after: string | null], shards?: string];
@@ -178,6 +178,7 @@ const SAYS: Row[] = [
   ] as [string, string][]).map(([file, why]): Row => [`low wait 3m is refused while the file has ${JSON.stringify(file)}`, file, true, ["low", "wait", "3m"], 1, `${FILE} can't be used, since ${why}. Put it right, or remove it for hive's own figures.\n`, file]),
   ["low wait 3m is refused while the file can't be read", "a folder", true, ["low", "wait", "3m"], 1, `The figures of the rent levels can't be read from ${FILE}: EISDIR: illegal operation on a directory, read\n`, "a folder"],
   ["low wait 3m names the shards that don't wait while hive rent shards has a number", null, true, ["low", "wait", "3m"], 0, withShards(low("has waited 3 minutes")), '{"low":{"wait":3}}\n', undefined, "8\n"],
+  ["low wait 3m names no shards while hive rent shards has a number and the dispatcher is of an older hive, which rents for none by itself", null, "before", ["low", "wait", "3m"], 0, low("has waited 3 minutes"), '{"low":{"wait":3}}\n', undefined, "8\n"],
   ["low wait 3m names no shards while hive rent shards is off", null, true, ["low", "wait", "3m"], 0, low("has waited 3 minutes"), '{"low":{"wait":3}}\n', undefined, "off\n"],
 ];
 
@@ -229,7 +230,7 @@ const rent = (command: string, given: string[]) =>
 for (const [command, [what, file, dispatcher, given, status, says, then, idle, shards]] of [...SAYS.map((row) => ["set", row] as const), ...RESETS.map((row) => ["reset", row] as const)]) {
   test(`hive rent ${command} ${what}`, async (t) => {
     if (dispatcher === false) ownHome(t, "exit 0");
-    else await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify({ workers: [], waiting: [], ...(dispatcher === "older" ? {} : { renting: { rented: 0, why: null } }) })));
+    else await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify({ workers: [], waiting: [], ...(dispatcher === "older" ? {} : { renting: { rented: 0, why: null } }), ...(dispatcher === true ? { cantRent: null } : {}) })));
     const [at, idleAt, level] = [dispatcherFile("rent-figures.json"), dispatcherFile("rent-idle"), dispatcherFile("rent-level")];
     mkdirSync(path.dirname(at), { recursive: true });
     writeFileSync(level, "moderate\n");
