@@ -31,6 +31,7 @@ import { samples as runsTileSamples } from "./runs-tile.js";
 import { daySamples as scalingDaySamples, monthSamples as scalingMonthSamples, samples as scalingTileSamples } from "./scaling-tile.js";
 import { samples as servicesTileSamples } from "./services-tile.js";
 import { samples as settingsSpaceTileSamples } from "./settings-space-tile.js";
+import { samples as shardsMenuSamples } from "./shards-menu.js";
 import { samples as spaceMenuSamples } from "./space-menu.js";
 import { samples as standsSamples } from "./stands-dialog.js";
 import { samples as stuckSamples } from "./stuck-dialog.js";
@@ -86,6 +87,7 @@ export const GROUPS = {
   views: viewsSamples,
   "space-menu": spaceMenuSamples,
   "level-menu": levelMenuSamples,
+  "shards-menu": shardsMenuSamples,
   bar: barSamples,
   settings: (t, { settings }) => settings.samples(t),
   "rent-table": (t, { settings }) => rentTableSamples(t, settings.figureBoxes),

@@ -1,8 +1,8 @@
 // A button, as the design system's Button has it, and the pieces that it shares with
-// the space selector of space-menu.js and the Scaler dropdown of balance.js, which have
-// the look of the design's Dropdown. Also the menu that a click on either opens, with
-// the look of the design's Menu, but that a tick marks the line that holds, where that
-// has a square.
+// the space selector of space-menu.js and the two dropdowns of balance.js, under Scaler
+// and under Shards, which have the look of the design's Dropdown. Also the menu that a
+// click on any of them opens, with the look of the design's Menu, but that a tick marks
+// the line that holds, where that has a square.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 

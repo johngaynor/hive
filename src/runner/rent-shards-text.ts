@@ -1,5 +1,6 @@
 // What hive rent shards says of the number that is set, of which runs it is for, and
-// of what keeps it from counting now. rent-shards.ts has the setting itself.
+// of what keeps it from counting now, also for a pick in Herdr, which pickRentShards
+// saves. rent-shards.ts has the setting itself.
 
 import { HiveError } from "../error.ts";
 import { endOf, levelNow } from "./level.ts";
@@ -16,6 +17,24 @@ export async function setRentShards(word: string, time?: string, over?: string):
   const now = Date.now();
   const ends = time === undefined ? undefined : endOf(time, now, "hive rent shards");
   return described(saveRentShards(shards === null ? null : { shards, over: seconds }, ends), now);
+}
+
+/** Sets the number of shards from now on to the one that was picked in Herdr, for the runs that what holds now is for, or sets it to off, and says what holds then. It throws a HiveError as shardsGiven and saveRentShards do. */
+export async function pickRentShards(word: string): Promise<string> {
+  const shards = shardsGiven(word);
+  const now = Date.now();
+  return described(saveRentShards(shards === null ? null : { shards, over: overAt(now) }), now);
+}
+
+/** From how many seconds on a run is long by what holds at that moment, or by default at off, which has no such time, and when the setting can't be read or understood, since a new one then takes its place. */
+function overAt(at: number): number {
+  let set: Setting | null = null;
+  try {
+    set = shardsAt(readAllShards(), at).set;
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+  }
+  return set?.over ?? overGiven(undefined);
 }
 
 /** What hive rent shards alone says of what holds. It throws a HiveError as readAllShards does. */
