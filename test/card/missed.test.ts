@@ -229,7 +229,7 @@ test("hive log --missed counts the runs of some areas by cards, with the cards o
 });
 
 /** What hive log --missed prints of `runs` that passed, with none that failed. */
-const noneFailed = (runs: number) => `Runs of some areas of the tests, by cards: ${runs}\n  Failed: 0, on 0 cards\n  Failed only outside the changed files' own tests: 0, on 0 cards\n  Can't be judged: 0, on 0 cards\n`;
+const noneFailed = (runs: number, days = "") => `Runs of some areas of the tests, by cards${days}: ${runs}\n  Failed: 0, on 0 cards\n  Failed only outside the changed files' own tests: 0, on 0 cards\n  Can't be judged: 0, on 0 cards\n`;
 
 /** Each row is a log for which no run has to be judged, in a repo with no origin, and what hive says. */
 const NO_ORIGIN_NEEDED: [what: string, write: (checkout: string) => void, says: string][] = [
@@ -249,6 +249,35 @@ for (const [what, write, says] of NO_ORIGIN_NEEDED) {
   });
 }
 
+/** Each row is the days given to hive log --missed, how its first line names them, and how many runs it counts of the log in the test. */
+const SPANS: [days: string[], named: string, runs: number][] = [
+  [["2026-12-21"], ", since 2026-12-21", 3],
+  [["2026-12-21", "2026-12-25"], ", from 2026-12-21 to 2026-12-25", 2],
+  [["2026-12-26"], ", since 2026-12-26", 1],
+  [["2026-12-21", "2026-12-21"], ", from 2026-12-21 to 2026-12-21", 1],
+  [["2027-01-01"], ", since 2027-01-01", 0],
+];
+
+for (const [days, named, runs] of SPANS) {
+  test(`hive log --missed ${days.join(" ")} counts only the runs that ended on those days, and judges no other`, (t) => {
+    const { checkout } = clonedRepo(t);
+    git(checkout, "remote", "remove", "origin"); // So that hive stops with an error when it judges the run that failed.
+    const passed = (time: string | undefined) => ({ time, event: "passed" as const });
+    logged(
+      checkout,
+      { ...changing(checkout, "src/a/x.ts"), ...failing("test/b/x.test.ts"), time: "2026-12-20T12:00:00.000Z" },
+      passed("2026-12-20T23:59:59.999Z"),
+      passed("2026-12-21T00:00:00.000Z"),
+      passed("2026-12-25T23:59:59.999Z"),
+      passed("2026-12-26T00:00:00.000Z"),
+      passed(undefined),
+      passed("soon"),
+    );
+    const { status, stdout, stderr } = hive(checkout, "log", "--missed", ...days);
+    assert.deepEqual([status, stdout, stderr], [0, noneFailed(runs, named), ""]);
+  });
+}
+
 /** Logs a failed run that would be missed. */
 const logMissed = (checkout: string) => logged(checkout, { ...changing(checkout, "src/a/x.ts"), ...failing("test/b/x.test.ts") });
 
@@ -257,7 +286,17 @@ const REFUSED: [what: string, spoil: (checkout: string) => void, more: string[],
   ["the repo has no origin", (c) => git(c, "remote", "remove", "origin"), [], 1, /^This repo has no origin to tell what each run had changed against\.\n$/],
   ["origin can't be asked", (c) => git(c, "remote", "set-url", "origin", path.join(c, "gone.git")), [], 1, /^GitHub couldn't be asked for the repo's default branch: .*gone\.git/],
   ["the log can't be read", (c) => (rmSync(path.join(c, LOG)), mkdirSync(path.join(c, LOG))), [], 1, /^The log can't be read: EISDIR: .+\n$/],
-  ["another argument follows", () => {}, ["web"], 2, /^Usage:\n/],
+  ["the day is a word", () => {}, ["web"], 1, /^web is no day\. Write one as in 2026-12-21\.\n$/],
+  ["the day is a word and there is no log", (c) => rmSync(path.join(c, LOG)), ["web"], 1, /^web is no day\. Write one as in 2026-12-21\.\n$/],
+  ["the day is in no month", () => {}, ["2026-13-40"], 1, /^2026-13-40 is no day\. Write one as in 2026-12-21\.\n$/],
+  ["the day is past the end of its month", () => {}, ["2026-02-30"], 1, /^2026-02-30 is no day\. Write one as in 2026-12-21\.\n$/],
+  ["the day has a time", () => {}, ["2026-12-21T09:00"], 1, /^2026-12-21T09:00 is no day\. Write one as in 2026-12-21\.\n$/],
+  ["the day is empty", () => {}, [""], 1, /^ is no day\. Write one as in 2026-12-21\.\n$/],
+  ["the day has a line break and an escape in it", () => {}, ["2026-12-21\n\x1b"], 1, /^2026-12-21␊␛ is no day\. Write one as in 2026-12-21\.\n$/],
+  ["only the last day is none", () => {}, ["2026-12-21", "2026-12-32"], 1, /^2026-12-32 is no day\. Write one as in 2026-12-21\.\n$/],
+  ["neither day is one", () => {}, ["web", "2026-12-32"], 1, /^web is no day\. Write one as in 2026-12-21\.\n$/],
+  ["the last day is before the first", () => {}, ["2026-12-25", "2026-12-21"], 1, /^The last day, 2026-12-21, is before the first, 2026-12-25\. Give the first day first\.\n$/],
+  ["there are three days", () => {}, ["2026-12-21", "2026-12-22", "2026-12-23"], 2, /^Usage:\n/],
 ];
 
 for (const [what, spoil, more, code, says] of REFUSED) {
