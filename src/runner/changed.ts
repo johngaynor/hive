@@ -1,7 +1,7 @@
 // Works out which test areas cover what has changed in a checkout, for
 // hive test --changed. It goes by the paths of the files, by the relative
-// imports that the repo's files hold, by the hive commands that each test file
-// says it starts, and by test/changed.yaml. It only reads them, and never runs
+// imports that the repo's files hold, by the hive commands and the files that each
+// test file says it starts, and by test/changed.yaml. It only reads them, and never runs
 // any of the repo's code. Whatever it can't place by its path runs all the
 // tests, and it never refuses. A file under src/cli/, where the command
 // groups are, has no area of its own: one that test/changed.yaml names for a
@@ -17,7 +17,10 @@
 // file imports, or that is deleted, adds none. A file under factories/<name>/
 // runs the area factory, when test/factory/ is there, and each test file whose
 // text has factories/<name> or hive's factory <name>, also once the file is
-// deleted. A file right in factories/ can't be placed.
+// deleted. A file right in factories/ can't be placed. A changed file that isn't
+// deleted also runs each test file that says in a line at its top, as in
+// Starts file: src/agent/guard.ts, that it starts that file or one whose imports
+// reach it, since imports don't show what a test starts by its path.
 //
 // When the areas that it picks so are more than half of the suite, by the seconds
 // in test/times.txt, it narrows them: it runs only the own area of each changed
@@ -78,6 +81,9 @@ const FACTORIES = "factories/";
 
 /** What begins the line near the top of a test file that names the hive commands it starts, after which they come with commas between. */
 const HEADER = "// Starts hive:";
+
+/** What begins the line near the top of a test file that names the files it starts by their paths, as Claude Code does a hook, itself or through another program. They come after it by their paths from the repo's root, with commas between. */
+const FILES_HEADER = "// Starts file:";
 
 /** What test/changed.yaml says: the files that need all the tests, or are narrowed from them to their own area, the areas that always run beside a narrowed pick, the modules that handle each command, by its one or two words, and the helpers in test/ that start the CLI. */
 export interface Listed {
@@ -155,7 +161,7 @@ export function changedAreas(checkout: string, forAgent = false): Picked {
 /**
  * The areas that cover `changes` in `checkout`, where `listed` is what
  * test/changed.yaml says, or all of them, with why. With `headers` false, it
- * leaves out what the test files say of the commands they start, and then a
+ * leaves out what the test files say of the commands and files they start, and then a
  * change to src/cli.ts, or to a file under src/cli/ that no command names,
  * can't be placed. What it picks is narrowed as narrowed() says, and what it says
  * then starts with a line on that. A file in the all: list that has an own area
@@ -224,6 +230,13 @@ export function pickedFor(checkout: string, changes: Change[], listed: Listed, {
   // The tests that start the CLI, which their imports don't show, run too for what the commands they start reach.
   if (headers && (cli || sources.length > 0)) {
     for (const [test, why] of startersOf(checkout, sources, changed, listed, walked(), cli)) {
+      const area = placed(checkout, { file: test, deleted: false });
+      if (typeof area === "string") bring(area, why);
+    }
+  }
+  // So do those that start a changed file by its path, or one whose imports reach it.
+  if (headers && sources.length > 0) {
+    for (const [test, why] of fileStartersOf(checkout, sources, changed, walked())) {
       const area = placed(checkout, { file: test, deleted: false });
       if (typeof area === "string") bring(area, why);
     }
@@ -316,14 +329,14 @@ function isPaths(list: unknown): list is string[] {
   return Array.isArray(list) && list.every((entry) => typeof entry === "string");
 }
 
-/** The commands that the header of a test file's text names, with none for `// Starts hive: none`, or null when it has no header. The header is among the comment lines at its top. */
-function headerOf(text: string): string[] | null {
+/** What the line of a test file's text that begins with `header` names, which are commands for HEADER and paths for FILES_HEADER, with none for `none` alone, or null when it has no such line. The line is among the comment lines at its top. */
+function headerOf(text: string, header: string): string[] | null {
   for (const line of text.split("\n")) {
     const trimmed = line.trim();
     if (trimmed === "") continue;
     if (!trimmed.startsWith("//")) return null;
-    if (!trimmed.startsWith(HEADER)) continue;
-    const names = trimmed.slice(HEADER.length).split(",").map((name) => name.trim().replace(/\s+/g, " ")).filter((name) => name !== "");
+    if (!trimmed.startsWith(header)) continue;
+    const names = trimmed.slice(header.length).split(",").map((name) => name.trim().replace(/\s+/g, " ")).filter((name) => name !== "");
     return names.length === 1 && names[0] === "none" ? [] : names;
   }
   return null;
@@ -361,7 +374,7 @@ function startersOf(checkout: string, sources: Change[], changed: Set<string>, l
     } catch {
       continue;
     }
-    const names = headerOf(text);
+    const names = headerOf(text, HEADER);
     let starts: string[];
     let every: string | null = null; // Why it counts as starting every command.
     if (names === null) {
@@ -383,6 +396,33 @@ function startersOf(checkout: string, sources: Change[], changed: Set<string>, l
       for (const file of reached) told.add(file);
       const reach = `${test}, which ${every === null ? "starts" : "counts as starting"} hive ${key}, whose modules reach ${listing(reached)}`;
       found.push([test, every === null ? reach : `${reach}, since ${every}`]);
+    }
+  }
+  return found;
+}
+
+/**
+ * The test files whose FILES_HEADER line names a changed file, or one whose
+ * imports reach it, each with why, once for each such file that the line names.
+ * A changed test file runs already, and one that can't be read or has no such
+ * line starts none.
+ */
+function fileStartersOf(checkout: string, sources: Change[], changed: Set<string>, { files, importers }: Walk): [test: string, why: string][] {
+  const reachedBy = new Map<string, string[]>(); // For each file, the changed ones that its imports reach.
+  for (const { file } of sources) for (const importer of reaching(importers, file)) reachedBy.set(importer, [...(reachedBy.get(importer) ?? []), file]);
+  const found: [string, string][] = [];
+  for (const test of files.filter(isTest)) {
+    if (changed.has(test)) continue;
+    let text: string;
+    try {
+      text = readFileSync(path.join(checkout, test), "utf8");
+    } catch {
+      continue;
+    }
+    for (const started of headerOf(text, FILES_HEADER) ?? []) {
+      const reached = reachedBy.get(started);
+      if (sources.some(({ file }) => file === started)) found.push([test, `${test}, which starts ${started}`]);
+      else if (reached !== undefined) found.push([test, `${test}, which starts ${started}, whose imports reach ${listing(reached)}`]);
     }
   }
   return found;

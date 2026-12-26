@@ -28,6 +28,8 @@ import path from "node:path";
 import { hiveFolder } from "../files.ts";
 import { leadsAstray } from "../git/place.ts";
 import type { GitPlace } from "../git/place.ts";
+import { GH } from "./gh-commands.ts";
+import type { Flag } from "./gh-commands.ts";
 
 /** Where a session works, with its git folders as the session began, and what it may push. */
 interface Place extends GitPlace {
@@ -47,137 +49,6 @@ const GH_READS_FORM = "`pr view`, `pr list`, `pr checks`, `pr diff`, `run view`,
 const ghForm = (noPulls: boolean) => (noPulls ? `\`gh\` with ${GH_READS_FORM}` : `\`gh\` with \`pr create\`, \`pr edit\`, ${GH_READS_FORM}, with its body only as text or on stdin, as in \`--body-file - <<'EOF'\``);
 const ON_ITS_OWN = "on its own, by its plain name, with no variable set before it, no redirection and nothing else in the command";
 const FOR_HUMANS = "No agent may run hive mcp or hive secret, since only the human approves an MCP server and keeps a secret, and only Claude Code itself runs hive mcp serve and hive mcp headers. Ask the human to run any of the others.";
-
-/** A gh flag: its long name, its short one or "", and whether it takes a value. */
-type Flag = [long: string, short: string, value: boolean];
-
-/** The flags that each gh command that may run takes, and how many words it takes that aren't flags. None of the flags names a file, opens an editor or a browser, pushes or picks another repo, but for `--head` and `--search`, which could pick one by their value: `ghArgs` refuses a `--head` with a `:` in it and a `--search` with `repo:`, `org:`, `user:` or `owner:` in it, or with a `)` that closes no `(` of its own, or may close none. Nor does the word that isn't a flag, which `ghArgs` takes only as a number, or for a `pr` command a branch, and never as a URL. */
-const GH: Record<string, { flags: Flag[]; args: number }> = {
-  "pr create": {
-    args: 0,
-    flags: [
-      ["assignee", "a", true],
-      ["base", "B", true],
-      ["body", "b", true],
-      ["body-file", "F", true],
-      ["draft", "d", false],
-      ["fill", "f", false],
-      ["fill-first", "", false],
-      ["fill-verbose", "", false],
-      ["head", "H", true],
-      ["label", "l", true],
-      ["milestone", "m", true],
-      ["no-maintainer-edit", "", false],
-      ["project", "p", true],
-      ["reviewer", "r", true],
-      ["title", "t", true],
-    ],
-  },
-  "pr edit": {
-    args: 1,
-    flags: [
-      ["add-assignee", "", true],
-      ["add-label", "", true],
-      ["add-project", "", true],
-      ["add-reviewer", "", true],
-      ["base", "B", true],
-      ["body", "b", true],
-      ["body-file", "F", true],
-      ["milestone", "m", true],
-      ["remove-assignee", "", true],
-      ["remove-label", "", true],
-      ["remove-milestone", "", false],
-      ["remove-project", "", true],
-      ["remove-reviewer", "", true],
-      ["title", "t", true],
-    ],
-  },
-  "pr view": { args: 1, flags: [["comments", "c", false], ["jq", "q", true], ["json", "", true], ["template", "t", true]] },
-  "pr list": {
-    args: 0,
-    flags: [
-      ["app", "", true],
-      ["assignee", "a", true],
-      ["author", "A", true],
-      ["base", "B", true],
-      ["draft", "d", false],
-      ["head", "H", true],
-      ["jq", "q", true],
-      ["json", "", true],
-      ["label", "l", true],
-      ["limit", "L", true],
-      ["search", "S", true],
-      ["state", "s", true],
-      ["template", "t", true],
-    ],
-  },
-  "pr checks": {
-    args: 1,
-    flags: [
-      ["fail-fast", "", false],
-      ["interval", "i", true],
-      ["jq", "q", true],
-      ["json", "", true],
-      ["required", "", false],
-      ["template", "t", true],
-      ["watch", "", false],
-    ],
-  },
-  "pr diff": { args: 1, flags: [["color", "", true], ["exclude", "e", true], ["name-only", "", false], ["patch", "", false]] },
-  "run view": {
-    args: 1,
-    flags: [
-      ["attempt", "a", true],
-      ["exit-status", "", false],
-      ["job", "j", true],
-      ["jq", "q", true],
-      ["json", "", true],
-      ["log", "", false],
-      ["log-failed", "", false],
-      ["template", "t", true],
-      ["verbose", "v", false],
-    ],
-  },
-  "run list": {
-    args: 0,
-    flags: [
-      ["all", "a", false],
-      ["branch", "b", true],
-      ["commit", "c", true],
-      ["created", "", true],
-      ["event", "e", true],
-      ["jq", "q", true],
-      ["json", "", true],
-      ["limit", "L", true],
-      ["status", "s", true],
-      ["template", "t", true],
-      ["user", "u", true],
-      ["workflow", "w", true],
-    ],
-  },
-  "issue view": { args: 1, flags: [["comments", "c", false], ["jq", "q", true], ["json", "", true], ["template", "t", true]] },
-  "issue list": {
-    args: 0,
-    flags: [
-      ["app", "", true],
-      ["assignee", "a", true],
-      ["author", "A", true],
-      ["jq", "q", true],
-      ["json", "", true],
-      ["label", "l", true],
-      ["limit", "L", true],
-      ["mention", "", true],
-      ["milestone", "m", true],
-      ["search", "S", true],
-      ["state", "s", true],
-      ["template", "t", true],
-      ["type", "", true],
-    ],
-  },
-};
-
-/** The gh commands that an agent may run. claude.ts allows them, and they run outside the sandbox. */
-export const GH_COMMANDS = Object.keys(GH);
 
 /** A word of a command, as far as it can be told without running anything. */
 interface Word {

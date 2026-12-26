@@ -4,6 +4,7 @@
 // and goes by what that says. test/agent/chat-guard.test.ts has what the hook says
 // of which command and which change.
 // Starts hive: notifier
+// Starts file: src/agent/chat-guard.ts
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync,renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
