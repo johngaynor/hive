@@ -6,8 +6,8 @@
 // what the repo's watches did, for the Services tile of hive-v3 in Herdr, which
 // shows only the newest of that. A third, among the dispatcher's own files, has the
 // same of this computer's dispatcher, for that tile too. hive goes by the log to say
-// why a card has stopped, and by how its step's last run ended to tell which session
-// of the step hive take opens, if any. It leaves a card whose hive was killed to the
+// why a card has stopped, and by how the last step that the card ran ended to tell
+// which session hive take opens, if any. It leaves a card whose hive was killed to the
 // human. It decides nothing by the other two files.
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";

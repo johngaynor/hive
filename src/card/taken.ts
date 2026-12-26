@@ -66,14 +66,15 @@ export interface ToTake {
  * whether a hive runs the card. `lines` are those of the log on the steps of
  * `run`, as stepsIn gives them.
  *
- * It is that of the step's last run, when that crashed, or that of the human's
- * last take-over since the last hand-off, whichever is the newer. With neither,
- * it is the one that the step carries on by itself. A step that starts a new one
- * each time, such as a review, has that of its own last hand-off then, when no
- * step has handed off since, and no other had the web or an MCP server in it.
- * But once the step was stopped or killed after that hand-off, or after a crash,
- * neither of those two counts: it can have had another one, and hive doesn't know
- * which. A run that crashed with no session in the log is as if it hadn't been.
+ * It goes by the last run in `lines`, whichever step that is of, but passes over
+ * each that crashed with no session in the log. When that run is of this step and
+ * crashed, the session is the run's, or that of the human's last take-over of the
+ * step since the last hand-off, whichever is the newer. Otherwise it is that of
+ * such a take-over, or else the one that the step carries on by itself, or else
+ * that of the step's own last hand-off, as for a review, which starts a new one
+ * each time. A hand-off counts so only when it is the card's last, no other step
+ * had the web or an MCP server in its session, and the last run has an end in the
+ * log and wasn't killed, since hive doesn't know which session such a run had.
  */
 export function sessionToTake(factory: Factory, run: Run, lines: Entry[]): ToTake | null {
   const { next, gate, slices } = position(factory, run);
