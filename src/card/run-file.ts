@@ -404,7 +404,7 @@ export function cancellationOf(checkout: string): { isSeen: () => boolean; see: 
   return { isSeen: () => existsSync(file), see: () => writeOwn(file, ""), forget: () => rmSync(file, { force: true }) };
 }
 
-/** The file that has what the hive that startApart or startCarrying started last prints as it runs the card in `checkout`. */
+/** The file that has what the hive that last started a step of the card in `checkout` prints as it runs that card, or its copy of that when it runs in a terminal. */
 export function outputOf(checkout: string): string {
   return besideIt(fileOf(checkout), OUTPUT); // Not by its own name, since git would give what a link there leads to, and a new hive's file takes the place of the link itself.
 }

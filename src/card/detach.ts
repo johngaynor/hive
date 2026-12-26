@@ -20,6 +20,10 @@
 // hive while there are messages to answer in it, as src/notify/chats.ts has it, so
 // that it can go on with what else is sent to the bot, and start itself again. It
 // waits for nothing of that hive.
+//
+// What a card's hive prints is kept with the card's worktree, for hive follow. One
+// that was started in one of the first four ways prints to a file, which is kept
+// there. Any other prints to its terminal, and keeps a copy there of what it does.
 
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
@@ -30,6 +34,7 @@ import { setTimeout } from "node:timers/promises";
 import { HiveError } from "../error.ts";
 import { openOwn } from "../files.ts";
 import { sharedFile } from "../git/git.ts";
+import { openNew, startCopy } from "./copy.ts";
 import { outputOf, runHanded } from "./run-file.ts";
 import type { Run } from "./run-types.ts";
 
@@ -45,7 +50,7 @@ export const CARRY_ON = "carry-on";
 let output = process.env[OUTPUT];
 delete process.env[OUTPUT]; // Or the agents would have it, and the tests that they run.
 
-/** Whether this hive's output is kept with the worktree of its card. */
+/** Whether this hive's own output goes to the file that is kept with the worktree of its card, and so needs no copy there. */
 let isKept = false;
 
 /** Whether a chat started this hive. */
@@ -102,11 +107,19 @@ export async function startApart(folder: string, args: string[], cwd = folder): 
   }
 }
 
-/** Tells the hive that started this one, if one did, that the card of `run` is under way. What this one prints is kept with that worktree from then on. Call it only with the run locked, since it takes the place of what an earlier hive printed. */
-export function underWay({ folder, issue }: Run): void {
-  if (output === undefined) return;
-  keepIn({ file: outputOf(folder), ...(issue === undefined ? {} : { after: outputAfter(folder) }) });
-  isKept = true;
+/**
+ * Tells the hive that started this one, if one did, that the card of `run` is under
+ * way. What this one prints is kept with that worktree from then on, or a copy of
+ * it when it runs in a terminal, which begins with `said`, the line that it has just
+ * printed. A benchmark's trial gets no copy, since hive follow is refused there.
+ * Call it at each step's start, and only with the run locked, since it takes the
+ * place of what an earlier hive printed.
+ */
+export function underWay({ folder, issue, trial }: Run, said: string): void {
+  if (output !== undefined) {
+    keepIn({ file: outputOf(folder), ...(issue === undefined ? {} : { after: outputAfter(folder) }) });
+    isKept = true;
+  } else if (!isKept && trial === undefined) startCopy(outputOf(folder), said);
 }
 
 /** The same for the routine called `name`, which this hive does on the repo that `checkout` is of. What it prints is kept with what all of the repo's worktrees share, since the routine's own checkout goes. */
@@ -145,9 +158,7 @@ interface Carrying {
 
 /** Starts a hive for the card in `folder`, whose run this process has locked. It begins once it is handed that. What it prints is kept with the worktree, in place of what an earlier hive printed. */
 export async function startCarrying(folder: string): Promise<Carrying> {
-  const output = outputOf(folder);
-  rmSync(output, { force: true }); // A new file, since a hive follow may still be reading the last lines of the one before.
-  const to = openOwn(output, "w");
+  const to = openNew(outputOf(folder));
   const hive = hiveApart([path.join(import.meta.dirname, "../cli.ts"), CARRY_ON], to, folder);
   closeSync(to);
   const over = new AbortController();
@@ -160,8 +171,9 @@ export async function startCarrying(folder: string): Promise<Carrying> {
 /** How long a card's own hive waits to be handed the run. The watch does so at once, unless it was killed. */
 const HANDED_MS = 10_000;
 
-/** Waits until the watch that started this hive has handed it the run in `folder`, and gives back the function that lets go of that. */
+/** Waits until the watch that started this hive has handed it the run in `folder`, and gives back the function that lets go of that. Call it only in a hive of startCarrying, whose output goes to the card's own file. */
 export async function takeHanded(folder: string): Promise<() => void> {
+  isKept = true;
   for (const end = Date.now() + HANDED_MS; Date.now() < end; await setTimeout(50)) {
     const free = runHanded(folder);
     if (free !== null) return free;

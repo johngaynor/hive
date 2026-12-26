@@ -1,7 +1,7 @@
 // Prints what the hive that runs a card prints, for hive follow in the card's
-// worktree. That is what hive keeps in the card's hive-output.txt, when a watch or
-// a chat, or another hive, started that hive. It only reads, and takes no lock,
-// so the card goes on as if it weren't there.
+// worktree. That is what hive keeps in the card's hive-output.txt, wherever that
+// hive was started. It only reads, and takes no lock, so the card goes on as if it
+// weren't there.
 
 import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
@@ -81,7 +81,7 @@ function looker(checkout: string, repo: string, say: (text: string) => void): ()
       if (output.open(hive.since, () => [hive.by, null].includes(card.lock()))) by = hive.by;
       else if (told !== hive.by && Date.now() - hive.since.getTime() >= NOTHING_MS) {
         told = hive.by;
-        say(`There is nothing here yet from the hive that runs this card, process ${hive.pid}. One that was started in a terminal prints only there.`);
+        say(`There is nothing here yet from the hive that runs this card, process ${hive.pid}.`);
       }
       return null;
     }
@@ -145,7 +145,7 @@ function outputIn(path: string, say: (text: string) => void) {
       file = null;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-      throw new HiveError(`hive can't read ${path}, which has what this card's hive prints unless that was started in a terminal: ${(error as Error).message}`);
+      throw new HiveError(`hive can't read ${path}, which has what this card's hive prints: ${(error as Error).message}`);
     } finally {
       if (file !== null) closeSync(file);
     }

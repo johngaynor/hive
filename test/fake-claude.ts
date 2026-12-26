@@ -1087,6 +1087,25 @@ export function swap(folder: string, file: string, from: string, to: string): vo
   writeFileSync(path.join(folder, file), text.replace(from, to));
 }
 
+/** Has the disk be full in each hive that the test starts, once it has written half of a text that has `word`. The other texts are written all the same, also after that one. */
+export function fillDisk(t: TestContext, checkout: string, word: string): void {
+  const module = path.join(path.dirname(checkout), "full.mjs");
+  writeFileSync(
+    module,
+    `import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+const write = fs.writeFileSync;
+fs.writeFileSync = (file, text, ...how) => {
+  if (!String(text).includes(${JSON.stringify(word)})) return write(file, text, ...how);
+  write(file, String(text).slice(0, text.length / 2), ...how);
+  throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+};
+syncBuiltinESMExports();
+`,
+  );
+  setEnv(t, "NODE_OPTIONS", `${process.env.NODE_OPTIONS ?? ""} --import=${pathToFileURL(module)}`.trim());
+}
+
 /** Who can read, write and open a file or folder, such as 0o600. */
 export const modeOf = (file: string) => statSync(file).mode & 0o777;
 
