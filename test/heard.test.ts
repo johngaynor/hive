@@ -46,6 +46,15 @@ for (const [how, script] of LATE) {
   });
 }
 
+test("what a process prints to stdout and to stderr is also given as one text, in the order that it came", async () => {
+  const { running, said, has } = tries('read -r line; echo "$line"; read -r line; echo "$line" >&2; read -r line; echo "$line"');
+  for (const line of ["one", "two", "three"]) {
+    running.stdin.write(`${line}\n`);
+    await has(line); // So that it prints the next one only once this one has come.
+  }
+  assert.equal(said(), "one\ntwo\nthree\n");
+});
+
 test("a wait for a text goes on to the limit that it is given while the process runs, and then says all that this has printed by then", async () => {
   const { running, printed, has } = tries('echo one; while read -r line; do echo "$line"; echo "$line" >&2; done');
   await has("one");
