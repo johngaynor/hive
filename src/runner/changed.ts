@@ -8,7 +8,8 @@
 // command runs the tests that start that command, and any other counts as
 // src/cli.ts. README.md, or a doc in docs/, runs the area docs, which checks
 // their links, and each test file that names it by its path. Once it is
-// deleted, it runs only docs. test/times.txt, the list of how long each test
+// deleted, it runs only docs. CLAUDE.md at the repo's root is placed as
+// README.md is. test/times.txt, the list of how long each test
 // file takes, runs the area shards, which checks it. test/changed.yaml has no
 // area of its own, and runs each test file whose text has changed.yaml. A helper
 // in test/, which is a .ts or .js file there that isn't a test file, has no area
@@ -52,6 +53,9 @@ const DOCS = "docs/";
 
 /** The overview at the repo's root, which is placed as a doc in DOCS is. */
 const README = "README.md";
+
+/** What the repo's root tells the agents, which is placed as README is, since a doc can link to its headings. One in a folder goes by the rules of its folder. */
+const GUIDE = "CLAUDE.md";
 
 /** The test of the links of README and the docs, which is the area docs. */
 const DOCS_TEST = "test/docs.test.ts";
@@ -183,7 +187,7 @@ export function pickedFor(checkout: string, changes: Change[], listed: Listed, {
       if (typeof area === "string") bring(area, `${importer}, whose imports reach ${listing(reached)}`);
     }
   }
-  // A test file that names a changed doc by its path, such as docs/tests.md or README.md, or test/changed.yaml as changed.yaml, may read it, so it runs too, but not for a deleted one.
+  // A test file that names a changed doc by its path, such as docs/tests.md, README.md or CLAUDE.md, or test/changed.yaml as changed.yaml, may read it, so it runs too, but not for a deleted one.
   const sought = changes.filter(({ file, deleted }) => !deleted && (isDoc(file) || file === CHANGED_FILE)).map(({ file }) => file);
   if (sought.length > 0) {
     for (const [test, named] of namersOf(checkout, sought, changed, walked().files)) {
@@ -375,9 +379,9 @@ function namersOf(checkout: string, sought: string[], changed: Set<string>, file
   return found;
 }
 
-/** Whether a file is README.md at the repo's root, or under docs/. */
+/** Whether a file is README.md or CLAUDE.md at the repo's root, or under docs/. */
 function isDoc(file: string): boolean {
-  return file === README || file.startsWith(DOCS);
+  return file === README || file === GUIDE || file.startsWith(DOCS);
 }
 
 function isTest(file: string): boolean {

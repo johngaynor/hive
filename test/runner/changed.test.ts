@@ -55,6 +55,8 @@ const BASE: Record<string, string> = {
   "test/card/reads.test.ts": 'const doc = "docs/a.md";\n',
   "README.md": "one\n",
   "test/card/names.test.ts": 'const readme = "README.md";\n',
+  "CLAUDE.md": "one\n",
+  "test/card/guides.test.ts": 'const guide = "CLAUDE.md";\n',
   "test/card/lists.test.ts": 'const list = path.join("test", "changed.yaml");\n',
   "package.json": "{}\n",
 };
@@ -147,6 +149,8 @@ const PICKED: [what: string, change: (checkout: string) => void, areas: string, 
   ["README.md, which a test file names", (c) => write(c, "README.md"), "card/names docs", runs("card/names, for test/card/names.test.ts, which names README.md", "docs, for README.md")],
   ["a deleted README.md", (c) => rmSync(path.join(c, "README.md")), "docs", runs("docs, for README.md")],
   ["README.md in a repo with no test/docs.test.ts", (c) => (git(c, "rm", "--quiet", "test/docs.test.ts"), commit(c), write(c, "README.md")), "", all("README.md can't be placed by its path.")],
+  ["CLAUDE.md, which a test file names", (c) => write(c, "CLAUDE.md"), "card/guides docs", runs("card/guides, for test/card/guides.test.ts, which names CLAUDE.md", "docs, for CLAUDE.md")],
+  ["a deleted CLAUDE.md", (c) => rmSync(path.join(c, "CLAUDE.md")), "docs", runs("docs, for CLAUDE.md")],
   ["the list of the tests' times", (c) => write(c, "test/times.txt"), "shards", runs("shards, for test/times.txt")],
   ["the list of the tests' times beside a new test file", (c) => (write(c, "test/times.txt"), write(c, "test/runner/new.test.ts")), "runner/new shards", runs("runner/new, for test/runner/new.test.ts", "shards, for test/times.txt")],
   ["the list of the tests' times in a repo with no test/shards.test.ts", (c) => (git(c, "rm", "--quiet", "test/shards.test.ts"), commit(c), write(c, "test/times.txt")), "", all("test/times.txt can't be placed by its path.")],
@@ -266,6 +270,7 @@ const HIVES_OWN: [file: string, areas: string[]][] = [
   ["src/bench/run.ts", ["bench", "cli"]],
   ["src/bench/show.ts", ["bench", "cli"]],
   ["README.md", ["docs", "repo/commands", "watch/watch-main"]],
+  ["CLAUDE.md", ["card/score", "card/step-guard", "card/step-told", "docs", "herdr/mod-check", "herdr/space-tab", "repo/commands", "runner/changed", "space/space", "watch/watch-protected"]],
   ["test/fake-telegram.ts", ["card/trial", "herdr/settings", "install", "notify/notifier", "notify/notifier-acts", "notify/notifier-brief", "notify/notifier-chats", "notify/notifier-events", "notify/notifier-merges"]],
   ["test/notify/notifier-shared.ts", ["card/trial", "notify/notifier-acts", "notify/notifier-brief", "notify/notifier-chats", "notify/notifier-events", "notify/notifier-merges"]],
   ["test/changed.yaml", ["git/git-hardened", "repo/commands", "runner/changed"]],
@@ -322,6 +327,23 @@ test("each area that hive's own test/changed.yaml always runs has a test", () =>
   assert.ok(always.length > 0);
   assert.deepEqual(always.filter((area) => !existsSync(path.join(HIVE, `test/${area}.test.ts`)) && !existsSync(path.join(HIVE, "test", area))), []);
 });
+
+test("a change to hive's own CLAUDE.md picks docs and card/step-told, which names it, but neither cli nor watch/watch-main, which don't", () => {
+  const { areas: picked, says } = pickedFor(HIVE, [{ file: "CLAUDE.md", deleted: false }], hivesList());
+  const lines = says.split("\n");
+  assert.ok(lines.includes("  card/step-told, for test/card/step-told.test.ts, which names CLAUDE.md"), says);
+  assert.ok(lines.some((line) => line.startsWith("  docs, for CLAUDE.md")), says);
+  assert.ok(picked.length > 0, says); // None would be all the tests.
+  assert.deepEqual(["cli", "watch/watch-main"].filter((area) => runsAmong(picked, area)), [], says);
+});
+
+/** Files at the root of hive's own repo that neither a rule nor the all: list of its test/changed.yaml places. */
+for (const file of ["REVIEW.md", "hive.yaml", "justfile", "package.json"]) {
+  test(`a change to only hive's own ${file} runs all the tests, since it can't be placed`, () => {
+    const picked = pickedFor(HIVE, [{ file, deleted: false }], hivesList());
+    assert.deepEqual(picked, { areas: [], says: all(`${file} can't be placed by its path.`) });
+  });
+}
 
 /**
  * Each row is a file of hive's own that needs all the tests, by the all: list of its test/changed.yaml: one in src/ that

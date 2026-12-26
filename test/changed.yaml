@@ -3,8 +3,8 @@
 # area <folder> when test/<folder>/ is there, and a file under herdr/ as herdr.
 # A doc under docs/ is the area docs when test/docs.test.ts is there, and also
 # runs each test file that names the doc by its path, such as docs/tests.md.
-# README.md at the repo's root is placed as such a doc is. Once it is deleted,
-# either runs only docs. test/times.txt is the area shards when
+# README.md and CLAUDE.md at the repo's root are placed as such a doc is. Once it
+# is deleted, each of these runs only docs. test/times.txt is the area shards when
 # test/shards.test.ts is there. This list has no area of its own, and runs each
 # test file whose text has changed.yaml, or all the tests when there is none and
 # nothing else brings an area. A file under src/cli/ has no area of its own

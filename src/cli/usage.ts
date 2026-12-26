@@ -132,7 +132,7 @@ export const USAGE = `Usage:
                               The name is the one that hive rent lists. With Ctrl-C before that, the machine is kept
   hive rent down --all        The same for every rented machine
   hive rent level <level>     Have the dispatcher rent a machine at AWS for each run that waits, and give each back once it is idle.
-                              By default, until hive rent set and hive rent idle set others:
+                              By default, until hive rent set and hive rent idle set other figures:
                               low rents for a run that has waited 10 minutes, 5 at most,
                               moderate rents for a run that has waited 5 minutes, or at once when 5 or more wait, 8 at most,
                               both rent at once for a run that no busy machine could take,
@@ -148,7 +148,7 @@ export const USAGE = `Usage:
   hive rent set <level> wait <time>
                               Set how long a run waits at low, moderate or aggressive before a machine is rented for it, from 0m to 60m,
                               such as 3m, and say what the level does then. The dispatcher goes by it from its next look.
-                              By default, it is 10m at low, 5m at moderate and 0m at aggressive, whose spare is rented at once whatever the time
+                              By default, it is 10m at low, 5m at moderate and 0m at aggressive. A spare is rented at once whatever the time
   hive rent set <level> idle <time>
                               Set how long a rented machine has no run at low, moderate or aggressive before it is given back,
                               from 1m to 60m, such as 5m, and say what the level does then. The dispatcher goes by it from its next look.
@@ -158,18 +158,24 @@ export const USAGE = `Usage:
                               from 2 to 32, or never, and say what the level does then. The dispatcher goes by it from its next look.
                               By default, it is 5 at moderate and never at low and aggressive. Where wait is 0m, no run has to wait anyway
   hive rent set <level> most <n>
-                              Set how many machines are rented at most at low, moderate, aggressive or max, from 1 to 32, at aggressive from 2,
-                              such as 10, and say what the level does then. The dispatcher goes by it from its next look.
+                              Set how many machines are rented at most at low, moderate, aggressive or max, from 1 to 32 and more than the
+                              level's spares, such as 10, and say what the level does then. The dispatcher goes by it from its next look.
                               By default, it is 5 at low, 8 at moderate, and 32 at aggressive and at max, whose most a spike rents up to as well
+  hive rent set <level> spares <n>
+                              Set how many spare machines low, moderate or aggressive has while a run waits or a rented machine has one,
+                              from 0 to 8 and below the most that the level rents, such as 2, and say what the level does then.
+                              The dispatcher goes by it from its next look. By default, it is 1 at aggressive and 0 at low and moderate
   hive rent set               List every figure that hive rent set takes, level by level, with hive's default beside each one that you set
   hive rent reset <level> [<figure>]
                               Put that figure of the level, such as wait, back to hive's default, or with none given, all that you set there,
                               and say what the level does then. The dispatcher goes by it from its next look
   hive rent idle <time>       Set how long a rented machine has no run before it is given back at low, moderate and aggressive,
-                              all three at once, from 1m to 60m, such as 5m. The dispatcher goes by it from its next look
+                              all three at once, from 1m to 60m, such as 5m. A spare stays while a run waits or a rented
+                              machine has one, and for that long after. The dispatcher goes by it from its next look
   hive rent idle              Say how long that is, at each of the three when it isn't the same at all of them
   hive rent spike             Have the dispatcher rent machines once, on spot only, until as many are rented in all as max rents at most,
-                              which is 32 by default, whatever the level's own most. The level stays, and gives each back once it is idle.
+                              which is 32 by default, whatever the level's own most. The level stays, and gives each back once it is idle,
+                              but for its spares while a run waits or a rented machine has one.
                               At off and at max it is refused
   hive rent profile <name>    Have hive ask AWS with that profile of the aws command from now on, also the dispatcher that runs,
                               once AWS has answered with it. With one whose key doesn't expire, hive still rents when your sign-in ends
