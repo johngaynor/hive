@@ -560,7 +560,7 @@ Max has no figure for the last three, so there is a `–` for each.
 
 - **A figure that you set is in the theme's accent colour,** and its tooltip names hive's default, such as `The default is 10 min`. That is so for the same figures that [`hive rent set` alone](rented-machines.md#see-the-figures-that-you-set-and-put-them-back) marks, so also for one that you set to its default, and for an idle time from the older file `rent-idle`. Every other figure is in the usual colour and has no tooltip.
 - **The figures scroll sideways** where the section is too narrow for all of them. The names of the levels stay beside them.
-- **hive reads them each time the settings come to show,** and again after a click on a time under **Idle for**. So a figure that you change with `hive rent set` while the settings show is in the table once they come to show again.
+- **hive reads them each time the settings come to show,** and again after a click under **Idle for** on a time that isn't marked, whether that time could be set or not. A click on the marked time reads nothing. So a figure that you change with `hive rent set` while the settings show is in the table once they come to show again.
 - **When they can't be read, the section says why in red** in place of the table, such as when `rent-figures.json` or `rent-idle` can't be used.
 
 The table only shows the figures. To change one, use [`hive rent set`](rented-machines.md#set-how-long-a-run-waits-before-a-machine-is-rented-for-it).

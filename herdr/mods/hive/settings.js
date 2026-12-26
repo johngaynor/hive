@@ -89,8 +89,8 @@
 //
 // Rented machines' shows every figure of the rent levels in a table, which rent-table.js
 // draws. rent-figures.ts reads them with the code of `hive rent set`, each time the view
-// comes to show and again after a click below, whether its time was saved or not. When
-// they can't be read, it says why in red in place of the table.
+// comes to show and again after a click below on a time that isn't marked, whether that
+// was saved or not. When they can't be read, it says why in red in place of the table.
 //
 // Below that, it sets how long a rented machine has no run before the dispatcher
 // gives it back, one choice for this computer too, for the levels low, moderate and
