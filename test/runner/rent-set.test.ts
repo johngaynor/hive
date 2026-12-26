@@ -17,6 +17,10 @@ import { fakeDispatcher } from "../fake-dispatcher.ts";
 const low = (waits: string, most = 5) => `At low, the dispatcher rents a machine for each run that ${waits}, ${most} at most, and gives each back after 1 minute with no run.${waits === "waits" ? "" : " A run that no busy machine could take doesn't wait."}\n`;
 const MODERATE = "At moderate, the dispatcher rents a machine for each run that has waited 3 minutes, or at once when 5 or more runs wait, 8 at most, and gives each back after 1 minute with no run. A run that no busy machine could take doesn't wait.\n";
 const AGGRESSIVE = "At aggressive, the dispatcher rents a machine for each run that has waited 3 minutes and 1 spare, 32 at most, and gives each back after 1 minute with no run. The spare stays while a run waits or a rented machine has one. A run that no busy machine could take doesn't wait.\n";
+/** What the command says of a level with those spares, such as ` and 2 spares`, from what it says of it with none. */
+const withSpares = (said: string, beside: string) => said.replace(/(?=, \d+ at most)/, beside).replace("with no run.", `with no run. The ${beside.endsWith("spares") ? "spares stay" : "spare stays"} while a run waits or a rented machine has one.`);
+const LOW_BY_DEFAULT = low("has waited 10 minutes");
+const AGGRESSIVE_WITH_8 = "At aggressive, the dispatcher rents a machine for each run that waits and 8 spares, 32 at most, and gives each back after 1 minute with no run. The spares stay while a run waits or a rented machine has one.\n";
 /** The same with so many machines at most, and with the time that a run waits by default. */
 const aggressive = (most: number) => `At aggressive, the dispatcher rents a machine for each run that waits and 1 spare, ${most} at most, and gives each back after 1 minute with no run. The spare stays while a run waits or a rented machine has one.\n`;
 const max = (machines: string) => `At max, the dispatcher rents ${machines} at once, on spot only, and gives none back for being idle.\n`;
@@ -27,22 +31,28 @@ const AGGRESSIVE_NOW = aggressive(32);
 const idling = (said: string, minutes: string) => said.replace("back after 1 minute with", `back after ${minutes} with`);
 const FILE = "~/.hive/dispatcher/rent-figures.json";
 const LEVELS = "hive rent set takes the levels low, moderate, aggressive and max, as in hive rent set low wait 3m.\n";
-const FIGURES = "hive rent set low takes the figures wait, idle, burst and most, as in hive rent set low wait 3m.\n";
+const FIGURES = "hive rent set low takes the figures wait, idle, burst, most and spares, as in hive rent set low wait 3m.\n";
 const AT_MAX = "hive rent set max takes the figure most, as in hive rent set max most 10.\n";
 const VALUES = "hive rent set low wait takes a whole number of minutes from 0 to 60 with m, as in 3m.\n";
 const IDLE_VALUES = "hive rent set low idle takes a whole number of minutes from 1 to 60 with m, as in 5m.\n";
 const BURSTS = "hive rent set low burst takes a whole number from 2 to 32 or never, as in 4.\n";
 const MOSTS = "hive rent set low most takes a whole number from 1 to 32, as in 10.\n";
+/** Which spares each level takes, by its most. */
+const SPARES = {
+  low: "a whole number from 0 to 4 while its most is 5",
+  moderate: "a whole number from 0 to 7 while its most is 8",
+  aggressive: "a whole number from 0 to 8",
+};
 const SET = '{"moderate":{"wait":7}}\n';
 const BOTH = '{"moderate":{"wait":7},"low":{"wait":4}}\n';
 const EACH_IDLE = '{"low":{"idle":2},"moderate":{"idle":3},"aggressive":{"idle":4}}\n';
 /** What the list has when nothing is set. */
-const LISTED = "low          wait    10m\nlow          idle    1m\nlow          burst   never\nlow          most    5\nmoderate     wait    5m\nmoderate     idle    1m\nmoderate     burst   5\nmoderate     most    8\naggressive   wait    0m\naggressive   idle    1m\naggressive   burst   never\naggressive   most    32\nmax          most    32\n";
+const LISTED = "low          wait     10m\nlow          idle     1m\nlow          burst    never\nlow          most     5\nlow          spares   0\nmoderate     wait     5m\nmoderate     idle     1m\nmoderate     burst    5\nmoderate     most     8\nmoderate     spares   0\naggressive   wait     0m\naggressive   idle     1m\naggressive   burst    never\naggressive   most     32\naggressive   spares   1\nmax          most     32\n";
 const RESET_LEVELS = "hive rent reset takes the levels low, moderate, aggressive and max, as in hive rent reset low wait.\n";
-const RESET_FIGURES = "hive rent reset low takes the figures wait, idle, burst and most, as in hive rent reset low wait.\n";
+const RESET_FIGURES = "hive rent reset low takes the figures wait, idle, burst, most and spares, as in hive rent reset low wait.\n";
 /** A file with the time that a run waits at each level and some of the numbers of machines, and what the list has then. */
 const MANY = '{"low":{"wait":3,"most":10},"moderate":{"wait":7},"aggressive":{"wait":60},"max":{"most":20}}';
-const MANY_LISTED = "low          wait    3m      you set it, and the default is 10m\nlow          idle    1m\nlow          burst   never\nlow          most    10      you set it, and the default is 5\nmoderate     wait    7m      you set it, and the default is 5m\nmoderate     idle    1m\nmoderate     burst   5\nmoderate     most    8\naggressive   wait    60m     you set it, and the default is 0m\naggressive   idle    1m\naggressive   burst   never\naggressive   most    32\nmax          most    20      you set it, and the default is 32\n";
+const MANY_LISTED = "low          wait     3m      you set it, and the default is 10m\nlow          idle     1m\nlow          burst    never\nlow          most     10      you set it, and the default is 5\nlow          spares   0\nmoderate     wait     7m      you set it, and the default is 5m\nmoderate     idle     1m\nmoderate     burst    5\nmoderate     most     8\nmoderate     spares   0\naggressive   wait     60m     you set it, and the default is 0m\naggressive   idle     1m\naggressive   burst    never\naggressive   most     32\naggressive   spares   1\nmax          most     20      you set it, and the default is 32\n";
 const NO_IDLE = "~/.hive/dispatcher/rent-idle has no idle time that hive knows. Set one with hive rent idle <time>, as in hive rent idle 1m.\n";
 const IDLE_UNREAD = "The idle time can't be read from ~/.hive/dispatcher/rent-idle: EISDIR: illegal operation on a directory, read\n";
 
@@ -66,11 +76,12 @@ const SAYS: Row[] = [
   ["alone lists every figure and marks none when none is set", null, true, [], 0, LISTED, null],
   ["alone marks the figure that is set, with the default beside it", '{"low":{"wait":3}}', true, [], 0, LISTED.replace("10m", "3m      you set it, and the default is 10m"), '{"low":{"wait":3}}'],
   ["alone marks each figure that is set", MANY, true, [], 0, MANY_LISTED, MANY],
-  ["alone marks a burst that is set, as a number or never", '{"low":{"burst":4},"moderate":{"burst":"never"}}', true, [], 0, LISTED.replace("burst   never", "burst   4       you set it, and the default is never").replace("burst   5", "burst   never   you set it, and the default is 5"), '{"low":{"burst":4},"moderate":{"burst":"never"}}'],
+  ["alone marks a burst that is set, as a number or never", '{"low":{"burst":4},"moderate":{"burst":"never"}}', true, [], 0, LISTED.replace("burst    never", "burst    4       you set it, and the default is never").replace("burst    5", "burst    never   you set it, and the default is 5"), '{"low":{"burst":4},"moderate":{"burst":"never"}}'],
+  ["alone marks the spares that are set, with the default beside them", '{"low":{"spares":2},"aggressive":{"spares":8}}', true, [], 0, LISTED.replace("spares   0", "spares   2       you set it, and the default is 0").replace("spares   1", "spares   8       you set it, and the default is 1"), '{"low":{"spares":2},"aggressive":{"spares":8}}'],
   ["alone marks a figure that is set to its default", '{"low":{"wait":10}}', true, [], 0, LISTED.replace("10m", "10m     you set it, and the default is 10m"), '{"low":{"wait":10}}'],
   ["alone marks nothing of a level with nothing set", '{"low":{}}', true, [], 0, LISTED, '{"low":{}}'],
   ["alone lists the figures with no dispatcher, and says nothing of it", SET, false, [], 0, LISTED.replace("5m", "7m      you set it, and the default is 5m"), SET],
-  ["alone marks the time of rent-idle at each level that has none of its own, and leaves both files", '{"low":{"idle":2}}', true, [], 0, LISTED.replace("low          idle    1m", "low          idle    2m      you set it, and the default is 1m").replaceAll("idle    1m\n", "idle    5m      you set it, and the default is 1m\n"), '{"low":{"idle":2}}', ["5\n", "5\n"]],
+  ["alone marks the time of rent-idle at each level that has none of its own, and leaves both files", '{"low":{"idle":2}}', true, [], 0, LISTED.replace("low          idle     1m", "low          idle     2m      you set it, and the default is 1m").replaceAll("idle     1m\n", "idle     5m      you set it, and the default is 1m\n"), '{"low":{"idle":2}}', ["5\n", "5\n"]],
   ...unusable("alone", []),
   ["low wait 3m sets 3 minutes at low alone", null, true, ["low", "wait", "3m"], 0, low("has waited 3 minutes"), '{"low":{"wait":3}}\n'],
   ["moderate wait 3m sets 3 minutes at moderate", null, true, ["moderate", "wait", "3m"], 0, MODERATE, '{"moderate":{"wait":3}}\n'],
@@ -89,6 +100,21 @@ const SAYS: Row[] = [
   ["low wait 3m sets it with no dispatcher, and says so", null, false, ["low", "wait", "3m"], 0, `${low("has waited 3 minutes")}No dispatcher is running, so this counts once one runs.\n`, '{"low":{"wait":3}}\n'],
   ["low wait 3m sets it with a dispatcher that can't answer, and says so", null, 500, ["low", "wait", "3m"], 0, `${low("has waited 3 minutes")}The dispatcher didn't say how its machines stand. It answered with 500.\n`, '{"low":{"wait":3}}\n'],
   ["low wait 3m sets it with a dispatcher of an older hive, and says so", null, "older", ["low", "wait", "3m"], 0, `${low("has waited 3 minutes")}The dispatcher is of an older hive, so it doesn't go by the level. Stop it, then start it again.\n`, '{"low":{"wait":3}}\n'],
+  ["low spares 2 sets 2 spares at low alone", null, true, ["low", "spares", "2"], 0, withSpares(LOW_BY_DEFAULT, " and 2 spares"), '{"low":{"spares":2}}\n'],
+  ["low spares 0 saves the default too", null, true, ["low", "spares", "0"], 0, LOW_BY_DEFAULT, '{"low":{"spares":0}}\n'],
+  ["low spares 4 sets as many as its most of 5 allows", null, true, ["low", "spares", "4"], 0, withSpares(LOW_BY_DEFAULT, " and 4 spares"), '{"low":{"spares":4}}\n'],
+  ["low spares 2 keeps the time that is set there", '{"low":{"wait":3}}', true, ["low", "spares", "2"], 0, withSpares(low("has waited 3 minutes"), " and 2 spares"), '{"low":{"wait":3,"spares":2}}\n'],
+  ["moderate spares 1 sets a spare, which doesn't read as one of the runs that wait at once", null, true, ["moderate", "spares", "1"], 0, withSpares(MODERATE_NOW, ", and 1 spare"), '{"moderate":{"spares":1}}\n'],
+  ["moderate spares 2 sets 2 spares at moderate", null, true, ["moderate", "spares", "2"], 0, withSpares(MODERATE_NOW, ", and 2 spares"), '{"moderate":{"spares":2}}\n'],
+  ["aggressive spares 8 sets the most spares", null, true, ["aggressive", "spares", "8"], 0, AGGRESSIVE_WITH_8, '{"aggressive":{"spares":8}}\n'],
+  ["refuses spares at max, which has none to set", SET, true, ["max", "spares", "2"], 1, AT_MAX, SET],
+  ["refuses spares at off", SET, true, ["off", "spares", "2"], 1, LEVELS, SET],
+  ...([["low", "5"], ["moderate", "8"], ["aggressive", "9"], ...["-1", "1.5", "02", "2m", ""].map((value) => ["low", value])] as [keyof typeof SPARES, string][]).map(([level, value]): Row => [`refuses ${JSON.stringify(value)} spares at ${level}`, SET, true, [level, "spares", value], 1, `hive rent set ${level} spares takes ${SPARES[level]}, as in 2.\n`, SET]),
+  ["low spares 5 sets more than the default most allows, under a most of 10", '{"low":{"most":10}}', true, ["low", "spares", "5"], 0, withSpares(low("has waited 10 minutes", 10), " and 5 spares"), '{"low":{"most":10,"spares":5}}\n'],
+  ["refuses as many spares as a lower most that is set", '{"low":{"most":2}}', true, ["low", "spares", "2"], 1, "hive rent set low spares takes a whole number from 0 to 1 while its most is 2, as in 1.\n", '{"low":{"most":2}}'],
+  ["low most 5 sets 1 more than the spares that are set", '{"low":{"spares":4,"most":10}}', true, ["low", "most", "5"], 0, withSpares(LOW_BY_DEFAULT, " and 4 spares"), '{"low":{"spares":4,"most":5}}\n'],
+  ["refuses a most that is no more than the spares that are set", '{"low":{"spares":4}}', true, ["low", "most", "4"], 1, "hive rent set low most takes a whole number from 5 to 32 while the level has 4 spares, as in 10.\n", '{"low":{"spares":4}}'],
+  ["aggressive most 1 sets 1 once no spare is set there", '{"aggressive":{"spares":0}}', true, ["aggressive", "most", "1"], 0, "At aggressive, the dispatcher rents a machine for each run that waits, 1 at most, and gives each back after 1 minute with no run.\n", '{"aggressive":{"spares":0,"most":1}}\n'],
   ["low idle 5m sets 5 minutes at low alone", null, true, ["low", "idle", "5m"], 0, idling(low("has waited 10 minutes"), "5 minutes"), '{"low":{"idle":5}}\n'],
   ["moderate idle 5m sets 5 minutes at moderate", null, true, ["moderate", "idle", "5m"], 0, idling(MODERATE_NOW, "5 minutes"), '{"moderate":{"idle":5}}\n'],
   ["aggressive idle 5m sets 5 minutes at aggressive", null, true, ["aggressive", "idle", "5m"], 0, idling(AGGRESSIVE_NOW, "5 minutes"), '{"aggressive":{"idle":5}}\n'],
@@ -132,8 +158,14 @@ const SAYS: Row[] = [
     ['{"fast":{"wait":3}}', "it has fast, and only low, moderate, aggressive and max have figures that can be set"],
     ['{"constructor":{}}', "it has constructor, and only low, moderate, aggressive and max have figures that can be set"],
     ['{"max":{"wait":3}}', "it has wait at max, where only most can be set"],
-    ['{"low":{"wait":3,"holds":9}}', "it has holds at low, where only wait, idle, burst and most can be set"],
-    ['{"low":{"constructor":3}}', "it has constructor at low, where only wait, idle, burst and most can be set"],
+    ['{"max":{"spares":1}}', "it has spares at max, where only most can be set"],
+    ['{"low":{"wait":3,"holds":9}}', "it has holds at low, where only wait, idle, burst, most and spares can be set"],
+    ['{"low":{"constructor":3}}', "it has constructor at low, where only wait, idle, burst, most and spares can be set"],
+    ['{"low":{"spares":5}}', `it has 5 as spares at low, which takes ${SPARES.low}`],
+    ['{"aggressive":{"spares":9}}', `it has 9 as spares at aggressive, which takes ${SPARES.aggressive}`],
+    ['{"low":{"spares":"2"}}', `it has "2" as spares at low, which takes ${SPARES.low}`],
+    ['{"low":{"most":3,"spares":4}}', "it has 4 as spares at low, which takes a whole number from 0 to 2 while its most is 3"],
+    ['{"low":{"spares":4,"most":40}}', "it has 40 as most at low, which takes a whole number from 5 to 32 while the level has 4 spares"],
     ...["61", "-1", "1.5", '"3"', '"never"', "null"].map((value) => [`{"moderate":{"wait":${value}}}`, `it has ${value} as wait at moderate, which takes a whole number of minutes from 0 to 60`]),
     ...["0", "61", '"never"'].map((value) => [`{"low":{"idle":${value}}}`, `it has ${value} as idle at low, which takes a whole number of minutes from 1 to 60`]),
     ...["1", "33", "2.5", '"4"', "null"].map((value) => [`{"moderate":{"burst":${value}}}`, `it has ${value} as burst at moderate, which takes a whole number from 2 to 32 or never`]),
@@ -162,10 +194,16 @@ const RESETS: Row[] = [
     [`${given.join(" ")} leaves the file as it is when nothing is set there`, '{ "moderate": {"wait": 7} }', true, given, 0, low("has waited 10 minutes"), '{ "moderate": {"wait": 7} }'],
     [`${given.join(" ")} makes no file when there is none`, null, true, given, 0, low("has waited 10 minutes"), null],
   ]),
+  ["low spares puts them back, and keeps the time that is set there", '{"low":{"wait":3,"spares":2}}', true, ["low", "spares"], 0, low("has waited 3 minutes"), '{"low":{"wait":3}}\n'],
+  ["low wait puts it back, and keeps the spares that are set there", '{"low":{"wait":3,"spares":2}}', true, ["low", "wait"], 0, withSpares(LOW_BY_DEFAULT, " and 2 spares"), '{"low":{"spares":2}}\n'],
+  ["low puts the time and the spares back", '{"low":{"wait":3,"spares":2},"moderate":{"wait":7}}', true, ["low"], 0, LOW_BY_DEFAULT, SET],
+  ["aggressive spares puts them back to 1", '{"aggressive":{"wait":3,"spares":0}}', true, ["aggressive", "spares"], 0, AGGRESSIVE, '{"aggressive":{"wait":3}}\n'],
   ["low wait puts it back with no dispatcher, and says so", BOTH, false, ["low", "wait"], 0, `${low("has waited 10 minutes")}No dispatcher is running, so this counts once one runs.\n`, SET],
   ["low most puts it back, and keeps the time that is set there", '{"low":{"wait":3,"most":10}}', true, ["low", "most"], 0, low("has waited 3 minutes"), '{"low":{"wait":3}}\n'],
-  ["low puts all four of low's figures back", '{"moderate":{"wait":7},"low":{"wait":3,"idle":5,"burst":4,"most":10}}', true, ["low"], 0, low("has waited 10 minutes"), SET],
+  ["low puts all five of low's figures back", '{"moderate":{"wait":7},"low":{"wait":3,"idle":5,"burst":4,"most":10,"spares":8}}', true, ["low"], 0, low("has waited 10 minutes"), SET],
   ["max most puts it back at max", '{"low":{"most":10},"max":{"most":20}}', true, ["max", "most"], 0, max("32 machines"), '{"low":{"most":10}}\n'],
+  ["refuses to put back a most that would be no more than the spares that are set", '{"low":{"most":10,"spares":8}}', true, ["low", "most"], 1, `${FILE} can't be saved so, since it has 8 as spares at low, which takes a whole number from 0 to 4 while its most is 5. Nothing was changed.\n`, '{"low":{"most":10,"spares":8}}'],
+  ["refuses to put back a spare that the most that is set has no room for", '{"aggressive":{"spares":0,"most":1}}', true, ["aggressive", "spares"], 1, `${FILE} can't be saved so, since it has 1 as most at aggressive, which takes a whole number from 2 to 32 while the level has 1 spare. Nothing was changed.\n`, '{"aggressive":{"spares":0,"most":1}}'],
   ...["fast", "constructor", "off", ""].flatMap((level) => [[level, "wait"], [level]].map((given): Row => [`refuses the level ${JSON.stringify(level)}${given.length === 1 ? " alone" : ""}`, SET, true, given, 1, RESET_LEVELS, SET])),
   ...["holds", "constructor", ""].map((figure): Row => [`refuses the figure ${JSON.stringify(figure)}`, BOTH, true, ["low", figure], 1, RESET_FIGURES, BOTH]),
   ["refuses the time at max", SET, true, ["max", "wait"], 1, "hive rent reset max takes the figure most, as in hive rent reset max most.\n", SET],
