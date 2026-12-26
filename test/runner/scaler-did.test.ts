@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
-import { setLevel } from "../../src/runner/level.ts";
+import { setFigure, setLevel } from "../../src/runner/level.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
 import { readScaled } from "../../src/runner/scaler-log.ts";
 import { askForSpike } from "../../src/runner/spike.ts";
@@ -48,6 +48,19 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
       for (const name of ["a", "b"]) await handsIn(name);
       await look();
       assert.deepEqual(did(), ["Rented 2 machines, with 3 already rented: 2 runs waited", "Rented 1 machine, with 5 already rented: a spare"]);
+    },
+  ],
+  [
+    "a look that rents the 3 spares that are set has one line, which says how many",
+    "aggressive",
+    async ({ cloud, look, works, handsIn }) => {
+      await setFigure("aggressive", "spares", "3");
+      cloud.add("rent-1");
+      const machine = await works("ubuntu@rent-1");
+      await handsIn("a");
+      await until("rent-1 has a run", () => machine.has() !== null);
+      await look();
+      assert.deepEqual(did(), ["Rented 3 machines, with 1 already rented: 3 spares"]);
     },
   ],
   [

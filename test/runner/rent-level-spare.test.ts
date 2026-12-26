@@ -1,7 +1,8 @@
 // Starts hive: test
-// The spare machine that the dispatcher rents at the level aggressive, and in how
-// many shards a run of all the tests goes at each level. rent-level-shared.ts has
-// the dispatcher that these run.
+// The spare machines that the dispatcher rents, which are 1 at the level aggressive
+// by default and as many as are set at any level that takes them, and in how many
+// shards a run of all the tests goes at each level. rent-level-shared.ts has the
+// dispatcher that these run.
 
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -44,6 +45,35 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       assert.deepEqual(cloud.launched(), drawn(2));
     },
   ]),
+  [
+    "at low, the 2 spares that are set are rented at the next look, another one once one of them has the run, and all are given back a minute after that run ended",
+    "low",
+    async (scene) => {
+      const { cloud, look, works, handsIn } = scene;
+      await busyMini(scene);
+      const run = await handsIn("a");
+      await look();
+      assert.deepEqual(cloud.launched(), [], "the run hasn't waited 10 minutes, and low has no spare by default");
+      await setFigure("low", "spares", "2");
+      await look();
+      assert.deepEqual(cloud.launched(), drawn(2), "both at the first look");
+      await look();
+      assert.deepEqual(cloud.launched(), drawn(2), "and no more at the second");
+      const first = await works("ubuntu@rent-10001");
+      await until("rent-10001 has the run", () => first.has() !== null);
+      await look();
+      assert.deepEqual(cloud.launched(), drawn(3));
+      for (const name of drawn(2, 1)) await works(`ubuntu@${name}`);
+      for (const ms of [LOOK, 10 * MINUTE, LOOK]) assert.deepEqual(await look(ms), []);
+      assert.deepEqual((await standsHere())!.renting, { rented: 3, why: null, spare: 2 });
+      first.passAll();
+      await allEnded([run]);
+      await until("rent-10001 has no run", isFree("ubuntu@rent-10001"));
+      assert.deepEqual(await look(MINUTE - LOOK), []);
+      assert.deepEqual(sorted(await look()), drawn(3));
+      assert.deepEqual(cloud.launched(), drawn(3));
+    },
+  ],
   ...([
     ["one of 2 idle machines is the spare goes as one", [], "The tests run as one, since fewer than 2 machines are free."],
     ["one of 3 idle machines is the spare goes as 2 shards", ["studio"], "The tests run as 2 shards, one for each machine that is free, and what they print shows once all have ended."],

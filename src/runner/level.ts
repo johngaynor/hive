@@ -197,7 +197,7 @@ function described(levels: Levels, at: number): string {
 function does({ most, spares, idle, wait, burst, holds }: Figures, whyNoIdle?: string): string {
   if (holds) return `the dispatcher rents ${count(most, "machine")} at once, on spot only, and gives none back for being idle.`;
   const together = wait === 0 || burst === Infinity ? "" : `, or at once when ${burst} or more runs wait`;
-  const [beside, stays] = spares === 0 ? ["", ""] : [`${together === "" ? "" : ","} and ${spares} spare`, " The spare stays while a run waits or a rented machine has one."];
+  const [beside, stays] = spares === 0 ? ["", ""] : [`${together === "" ? "" : ","} and ${count(spares, "spare")}`, ` The ${spares === 1 ? "spare stays" : "spares stay"} while a run waits or a rented machine has one.`];
   const [waits, atOnce] = wait === 0 ? ["waits", ""] : [`has waited ${count(wait / MINUTE, "minute")}${together}`, " A run that no busy machine could take doesn't wait."];
   return `the dispatcher rents a machine for each run that ${waits}${beside}, ${most} at most, and gives each back ${afterIdle(whyNoIdle === undefined ? idle : null)}.${stays}${atOnce}${whyNoIdle === undefined ? "" : `\n${whyNoIdle}`}`;
 }
