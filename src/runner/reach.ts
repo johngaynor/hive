@@ -315,6 +315,8 @@ export interface State {
   rentedCost?: RentedCost | undefined;
   /** How it rents machines at AWS by itself. A dispatcher of an older hive leaves it out. */
   renting?: RentingState | undefined;
+  /** Why it rents no machine for a run that waits, at any level: the `why` of `renting`, or why the figures of the levels can't be read when it never could. It is null when nothing keeps it from that but the level itself. A dispatcher that rents for no shard by itself, which is one of an older hive, leaves it out. */
+  cantRent?: string | null | undefined;
   /** The level at which it rents them, such as max. A dispatcher of an older hive leaves it out. */
   level?: string | undefined;
 }

@@ -40,6 +40,8 @@ export interface Stands {
   rentedCost: State["rentedCost"];
   /** How the dispatcher rents machines by itself. It is left out when the dispatcher is of an older hive. */
   renting?: State["renting"];
+  /** Why it rents no machine for a run that waits, whatever the level, or null when it does. It is left out as `cantRent` is in State. */
+  cantRent?: State["cantRent"];
   /** The level at which it rents them. It is left out when the dispatcher is of an older hive. */
   level?: State["level"];
 }
@@ -73,13 +75,13 @@ export async function standsHere(limit = LIMIT): Promise<Stands | null> {
   return standsIn(JSON.parse(said) as State);
 }
 
-/** What the dispatcher says of how it rents, and what the user is to know when none goes by the level and the idle time. */
-export async function asked(): Promise<{ note: string[]; renting?: RentingState }> {
+/** What the dispatcher says of how it rents and of why it can't, as Stands has both, and what the user is to know when none goes by the level and the idle time. */
+export async function asked(): Promise<{ note: string[]; renting?: RentingState; cantRent?: State["cantRent"] }> {
   try {
     const stands = await standsHere();
     if (stands === null) return { note: ["No dispatcher is running, so this counts once one runs."] };
     if (stands.renting === undefined) return { note: ["The dispatcher is of an older hive, so it doesn't go by the level. Stop it, then start it again."] };
-    return { note: [], renting: stands.renting };
+    return { note: [], renting: stands.renting, cantRent: stands.cantRent };
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
     return { note: [error.message] };
@@ -87,7 +89,7 @@ export async function asked(): Promise<{ note: string[]; renting?: RentingState 
 }
 
 /** The machines of the dispatcher on the computer whose hostname is `host`, and which is shown as `name`. A worker that was started there too has that hostname, and is no other machine: it only counts when it alone has a run. */
-export function standsIn({ workers, waiting, pinned, pinnedTo, rentedCost, renting, level }: State, host = hostname(), name = ownNameOrOwn()): Stands {
+export function standsIn({ workers, waiting, pinned, pinnedTo, rentedCost, renting, cantRent, level }: State, host = hostname(), name = ownNameOrOwn()): Stands {
   const own: Stand = { state: "idle", why: null, isOff: false, tier: 1, since: null, checkout: null, ...workers.find((worker) => worker.name === OWN), name, isOwn: true };
   const isHere = ({ name }: WorkerState) => bare(name) === bare(host);
   const beside = workers.find((worker) => isHere(worker) && worker.state === "busy");
@@ -99,7 +101,7 @@ export function standsIn({ workers, waiting, pinned, pinnedTo, rentedCost, renti
   /** The name on the row of the machine that hive.yaml names so, which may leave out the user in front, or what hive.yaml has when it has no row. */
   const nameOn = (pin: string) => (pin === OWN || [name, host].some((own) => bare(own) === bare(pin)) ? name : (others.find((other) => bare(other.name) === bare(pin))?.name ?? pin));
   const waitingFor = pinnedTo === undefined ? {} : { waitingFor: countEach(pinnedTo.map(nameOn)) };
-  return { machines: [here, ...others], running: workers.flatMap(({ checkout }) => checkout ?? []), waiting: waiting.length, ...(pinned === undefined ? {} : { pinned }), ...waitingFor, rentedCost, ...(renting === undefined ? {} : { renting }), ...(level === undefined ? {} : { level }) };
+  return { machines: [here, ...others], running: workers.flatMap(({ checkout }) => checkout ?? []), waiting: waiting.length, ...(pinned === undefined ? {} : { pinned }), ...waitingFor, rentedCost, ...(renting === undefined ? {} : { renting }), ...(cantRent === undefined ? {} : { cantRent }), ...(level === undefined ? {} : { level }) };
 }
 
 /** How often each name is there, sorted by name. */

@@ -654,7 +654,7 @@ hive rent shards 8
 hive rent shards off
 ```
 
-It is off until you set a number, and then holds for every repo until you set another one or `off`. The first of these says `A run of all the tests goes as 8 shards when it took longer than 5 minutes before, and the dispatcher rents a machine for each shard that has none.` The second says `hive rent shards is off, so a run goes as shards by how long its tests took and how many machines are free.` `hive rent shards` alone says which of the two holds. With no dispatcher running, or one that can't answer, each of them says that too.
+It is off until you set a number, and then holds for every repo until you set another one or `off`. The first of these says `A run of all the tests goes as 8 shards when it took longer than 5 minutes before, and the dispatcher rents a machine for each shard that has none, up to the level's most.` The second says `hive rent shards is off, so a run goes as shards by how long its tests took and how many machines are free.` `hive rent shards` alone says which of the two holds. With no dispatcher running, or one that can't answer, each of them says that too.
 
 - **The number is a whole number from 2 to 32.** Any other word but `off` is refused with `hive rent shards takes a whole number from 2 to 32, or off, as in hive rent shards 8.`, and what you had set stays.
 - **The run goes as exactly that many shards,** also while other runs wait and with fewer machines free. Only the repo's `test-shards` in its `hive.yaml` can make it fewer, when that is a smaller number. `hive test` says which of the two decided: `The tests run as 8 shards, as hive rent shards says`, or `The tests run as 4 shards, as the repo's hive.yaml says`. A [pinned area](tests.md#a-test-area-that-runs-on-one-machine) goes in beside the shards and rents nothing.
@@ -667,7 +667,8 @@ It is off until you set a number, and then holds for every repo until you set an
 - A run of all the tests that took 5 minutes or less before, by the same history, or of which hive has counted no run that passed.
 - A run of some areas, and a run in a repo whose `test-shards` is `false` or missing. A [routine's](routines.md#routines) run and one with no dispatcher are never split.
 - Every run while the level is `off`. The number is saved then too, and `hive rent shards` says `The level is off, so nothing is rented and the tests go as if this were off, until you set another with hive rent level.` When the file with the level can't be read or has no level in it, it says why in place of that.
-- Every run while the dispatcher says why it can't rent, such as when AWS can't be reached. `hive rent level` says it too.
+- Every run while the dispatcher can't rent, as when AWS can't be reached or has just refused a launch, or when it started with [a file of the figures](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it) that it can't use. `hive rent shards` then says `The dispatcher can't rent now, so the tests go as if this were off until it can:` with why.
+- Every run while the dispatcher still runs an older hive, which rents for no shard by itself. `hive rent shards` then says to start it again.
 
 When the dispatcher can't say how it stands, a long run of all the tests goes as one, and `hive test` says why.
 

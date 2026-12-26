@@ -245,6 +245,8 @@ interface Scaler {
   slept: () => void;
   /** How it rents, for whoever asks the dispatcher. `hasConnected` says whether a worker on the machine of that name has connected since the dispatcher started, by which a machine is starting or not. */
   state: (hasConnected: (name: string) => boolean) => RentingState;
+  /** Why it rents no machine for a run that waits, whatever the level, or null when nothing but the level keeps it from that. */
+  cantRent: () => string | null;
   /** Ends all that goes on, and waits until it has. A machine that is being given back and still has its instance is kept. */
   stop: () => Promise<void>;
 }
@@ -264,10 +266,12 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   }
   /** What each level does, as it last read it, or null when it never could. Then it rents nothing, since the figures that the user set aren't known, and goes by the defaults for all else. It is read apart from the levels, so that one file that can't be read doesn't keep the other from counting. An idle time that can't be told is the one that it last had, and at first the default. */
   let figures: LevelFigures | null = null;
+  /** Why it couldn't read them as it last tried to. It counts only while `figures` is null. */
+  let noFigures: string | null = null;
   try {
     figures = readFigures().figures;
-  } catch {
-    // The first look says why.
+  } catch (error) {
+    noFigures = textOf(error); // The first look says it.
   }
   const figuresAt = (level: Level): Figures => (figures ?? LEVELS)[level];
   let last = began;
@@ -312,6 +316,8 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     if (!isSaid) says(why);
   };
   const isPaused = (what: string) => Date.now() < (failed.get(what)?.until ?? 0);
+  /** Why AWS couldn't say which machines are rented, or why one couldn't be rented, or null when nothing failed. */
+  const whyNot = () => (failed.get("list") ?? failed.get("rent") ?? failed.get("hold"))?.why ?? [...again.values()].flatMap((one) => one.refused ?? [])[0] ?? null;
 
   /** The profile with which a look last asked AWS for the machines, as profileMark has it. Once another holds, a look doesn't wait for AGAIN after that failed. */
   let askedWith: string | null = null;
@@ -343,6 +349,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       if (why === undefined) failed.delete("idle");
       else fails("idle", why);
     } catch (error) {
+      noFigures = textOf(error);
       fails("figures", error); // The figures stay as they were.
     }
   };
@@ -719,9 +726,9 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       const spare = now !== null && isInUse(now, names) ? sparesOf(figuresAt(levelAt(levels, Date.now())), now.workers, names.filter((name) => !leaving.has(name))).length : 0;
       const starting = isListed ? rented.filter((name) => !leaving.has(name) && !hasConnected(name)).length : 0;
       const givenBack = isListed ? leaving.size : 0;
-      const refused = [...again.values()].flatMap((one) => one.refused ?? [])[0];
-      return { rented: isListed ? rented.length : null, why: (failed.get("list") ?? failed.get("rent") ?? failed.get("hold"))?.why ?? refused ?? null, ...(spare === 0 ? {} : { spare }), ...(starting === 0 ? {} : { starting }), ...(givenBack === 0 ? {} : { leaving: givenBack }) };
+      return { rented: isListed ? rented.length : null, why: whyNot(), ...(spare === 0 ? {} : { spare }), ...(starting === 0 ? {} : { starting }), ...(givenBack === 0 ? {} : { leaving: givenBack }) };
     },
+    cantRent: () => (figures === null ? noFigures : whyNot()),
     stop: async () => {
       stopping.abort();
       await Promise.allSettled([looking, ...leaving.values()]);

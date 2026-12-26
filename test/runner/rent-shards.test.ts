@@ -11,16 +11,18 @@ import { dispatcherFile } from "../../src/runner/reach.ts";
 import { CLI, LIMIT, ownHome, test } from "../dispatching.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 
-const on = (n: number) => `A run of all the tests goes as ${n} shards when it took longer than 5 minutes before, and the dispatcher rents a machine for each shard that has none.\n`;
+const on = (n: number) => `A run of all the tests goes as ${n} shards when it took longer than 5 minutes before, and the dispatcher rents a machine for each shard that has none, up to the level's most.\n`;
 const OFF = "hive rent shards is off, so a run goes as shards by how long its tests took and how many machines are free.\n";
 const LEVEL_OFF = "The level is off, so nothing is rented and the tests go as if this were off, until you set another with hive rent level.\n";
 const NO_DISPATCHER = "No dispatcher is running, so this counts once one runs.\n";
+const NO_SIGN_IN = { cantRent: "hive can't reach AWS with this computer's sign-in: Unable to locate credentials." };
+const CANT_RENT = `The dispatcher can't rent now, so the tests go as if this were off until it can:\n${NO_SIGN_IN.cantRent}\n`;
 const REFUSED = "hive rent shards takes a whole number from 2 to 32, or off, as in hive rent shards 8.\n";
 const FILE = "~/.hive/dispatcher/rent-shards";
 const UNKNOWN = `${FILE} has no number of shards that hive knows. Set one with hive rent shards 8, or turn it off with hive rent shards off.\n`;
 
-/** Each row is the file of the setting, or null for none, or "a folder" in its place, the file of the level, as the first, whether a dispatcher runs, or 500 for one that can't answer, or "older" for one of an older hive, what is given after shards, how the command ends, what it says, on stdout when it ends with 0 and else on stderr, and the file of the setting then. The test's home folder is ~ in what it says. */
-const SAYS: [what: string, file: string | null, level: string | null, dispatcher: boolean | 500 | "older", given: string[], status: number, says: string, then: string | null][] = [
+/** Each row is the file of the setting, or null for none, or "a folder" in its place, the file of the level, as the first, whether a dispatcher runs, or 500 for one that can't answer, or "older" for one of an older hive that doesn't say how it rents, or "before" for one of a hive that doesn't say whether it can rent, or why it can't, what is given after shards, how the command ends, what it says, on stdout when it ends with 0 and else on stderr, and the file of the setting then. The test's home folder is ~ in what it says. */
+const SAYS: [what: string, file: string | null, level: string | null, dispatcher: boolean | 500 | "older" | "before" | typeof NO_SIGN_IN, given: string[], status: number, says: string, then: string | null][] = [
   ...[8, 2, 32].map((n): (typeof SAYS)[number] => [`${n} saves the number`, null, "low\n", true, [String(n)], 0, on(n), `${n}\n`]),
   ["8 takes the place of another number", "4\n", "low\n", true, ["8"], 0, on(8), "8\n"],
   ["off turns it off", "8\n", "low\n", true, ["off"], 0, OFF, "off\n"],
@@ -38,6 +40,11 @@ const SAYS: [what: string, file: string | null, level: string | null, dispatcher
   ["off says that no dispatcher runs", "8\n", "low\n", false, ["off"], 0, OFF + NO_DISPATCHER, "off\n"],
   ["8 saves the number with a dispatcher that can't answer, and says so", null, "low\n", 500, ["8"], 0, `${on(8)}The dispatcher didn't say how its machines stand. It answered with 500.\n`, "8\n"],
   ["8 saves the number with a dispatcher of an older hive, and says so", null, "low\n", "older", ["8"], 0, `${on(8)}The dispatcher is of an older hive, so it doesn't go by the level. Stop it, then start it again.\n`, "8\n"],
+  ["8 saves the number with a dispatcher of a hive that rents for no shard by itself, and says so", null, "low\n", "before", ["8"], 0, `${on(8)}The dispatcher is of an older hive, so it rents for no shard by itself, and the tests go as if this were off. Stop it, then start it again.\n`, "8\n"],
+  ["8 saves the number while the dispatcher can't rent, and says why", null, "low\n", NO_SIGN_IN, ["8"], 0, on(8) + CANT_RENT, "8\n"],
+  ["alone says that the dispatcher can't rent, and why", "8\n", "low\n", NO_SIGN_IN, [], 0, on(8) + CANT_RENT, "8\n"],
+  ["8 says at the level off only that, also while the dispatcher can't rent", null, "off\n", NO_SIGN_IN, ["8"], 0, on(8) + LEVEL_OFF, "8\n"],
+  ["off says nothing of a dispatcher that can't rent", "8\n", "low\n", NO_SIGN_IN, ["off"], 0, OFF, "off\n"],
   ...["1", "33", "08", "2.5", "-8", "eight", "OFF", ""].map((word): (typeof SAYS)[number] => [`refuses ${JSON.stringify(word)}`, "4\n", "low\n", true, [word], 1, REFUSED, "4\n"]),
   ...["soon\n", "1\n", "33\n", "08\n", ""].map((file): (typeof SAYS)[number] => [`alone says so when the file has ${JSON.stringify(file)}`, file, "low\n", true, [], 1, UNKNOWN, file]),
   ["alone says so when the file can't be read", "a folder", "low\n", true, [], 1, `What hive rent shards is set to can't be read from ${FILE}: EISDIR: illegal operation on a directory, read\n`, "a folder"],
@@ -49,7 +56,7 @@ const SAYS: [what: string, file: string | null, level: string | null, dispatcher
 for (const [what, file, level, dispatcher, given, status, says, then] of SAYS) {
   test(`hive rent shards ${what}`, async (t) => {
     if (dispatcher === false) ownHome(t, "exit 0");
-    else await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify({ workers: [], waiting: [], ...(dispatcher === "older" ? {} : { renting: { rented: 0, why: null } }) })));
+    else await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify({ workers: [], waiting: [], ...(dispatcher === "older" ? {} : { renting: { rented: 0, why: null } }), ...(dispatcher === true ? { cantRent: null } : typeof dispatcher === "object" ? dispatcher : {}) })));
     const setting = dispatcherFile("rent-shards");
     mkdirSync(path.dirname(setting), { recursive: true });
     for (const [at, has] of [[setting, file], [dispatcherFile("rent-level"), level]] as const) {

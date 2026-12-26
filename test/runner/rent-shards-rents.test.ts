@@ -101,10 +101,11 @@ const AS_OFF = "The tests go as if hive rent shards were off, since hive can't t
 const UNREAD = `${AS_OFF} What hive rent shards is set to can't be read from ~/.hive/dispatcher/rent-shards: EISDIR: illegal operation on a directory, read`;
 const UNKNOWN = `${AS_OFF} ~/.hive/dispatcher/rent-shards has no number of shards that hive knows. Set one with hive rent shards 8, or turn it off with hive rent shards off.`;
 
-/** What a row of GOES_AS_OFF has that isn't the usual: the setting's file, or "a folder" in its place, where it is 8 otherwise, the level, where it is low, the repo's test-shards, where that is true, or null for none, how long the tests took before, where that is 600 seconds, or null when no run was counted, or "a folder" in place of the history, the area that the run is of, and what else happens before the run. */
+/** What a row of GOES_AS_OFF has that isn't the usual: the setting's file, or "a folder" in its place, where it is 8 otherwise, the level, where it is low, the file of the figures with which the dispatcher starts, where there is none, the repo's test-shards, where that is true, or null for none, how long the tests took before, where that is 600 seconds, or null when no run was counted, or "a folder" in place of the history, the area that the run is of, and what else happens before the run. */
 interface Given {
   setting?: string;
   level?: string;
+  figures?: string;
   testShards?: boolean | null;
   before?: number | "a folder" | null;
   area?: string;
@@ -125,6 +126,7 @@ const GOES_AS_OFF: [why: string, given: Given, says?: string[], queued?: string]
       assert.notEqual((await standsHere())!.renting!.why, null);
     },
   }],
+  ["the dispatcher rents nothing, since it started with figures of the levels that it can't use", { figures: "{" }],
   ["test-shards is false", { testShards: false }, [], "Queued as one run"],
   ["there is no test-shards", { testShards: null }, [], "Queued as one run"],
   ["there is no test-shards, and the setting can't be read, of which nothing is said", { testShards: null, setting: "a folder" }, [], "Queued as one run"],
@@ -135,9 +137,13 @@ const GOES_AS_OFF: [why: string, given: Given, says?: string[], queued?: string]
   ["the history can't be read", { before: "a folder" }, ["The tests run as one, since hive can't read how long these tests took: EISDIR: illegal operation on a directory, read"], "Queued as one run"],
 ];
 
-for (const [why, { setting = "8\n", level = "low", testShards = true, before = 600, area, first }, says = [USUAL], queued = QUEUED] of GOES_AS_OFF) {
+for (const [why, { setting = "8\n", level = "low", figures, testShards = true, before = 600, area, first }, says = [USUAL], queued = QUEUED] of GOES_AS_OFF) {
   test(`a run goes as it does while hive rent shards is off, and rents by none of its shards, when ${why}`, async (t) => {
     const scene = await sceneOf(t, level);
+    if (figures !== undefined) {
+      writeFileSync(dispatcherFile("rent-figures.json"), figures);
+      await scene.again();
+    }
     if (setting === "a folder") mkdirSync(dispatcherFile("rent-shards"));
     else writeFileSync(dispatcherFile("rent-shards"), setting);
     for (const name of ["mini", "studio", "imac"]) (await scene.works(name)).passAll();
@@ -168,8 +174,8 @@ const CANT_TELL: [what: string, isPinned: boolean, state: (to: ServerResponse) =
     to.destroy(); // It still takes the run, so that the test sees what is sent with it.
   }, [], [[null, "8", CANT_SAY, null]]],
   ...([
-    ["the level", { renting: { rented: 0, why: null } }],
-    ["how it rents", { level: "low" }],
+    ["the level", { renting: { rented: 0, why: null }, cantRent: null }],
+    ["whether it can rent", { renting: { rented: 0, why: null }, level: "low" }],
   ] as [string, object][]).map(([what, says]): (typeof CANT_TELL)[number] => [`is of an older hive and doesn't say ${what}`, false, older(says), [USUAL], ["1/3", "2/3", "3/3"].map((shard) => [shard, "6", "3 machines are free", null])]),
 ];
 
