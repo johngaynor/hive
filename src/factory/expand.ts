@@ -268,7 +268,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
   const prompts = readPrompts(folder, extendsBlueprint ? {} : (blueprint ?? {}), { reader });
   const loops = loopsOf(ofFiles.imports, chain);
   // Before the bundles of an import are taken, since that needs what is fetched, and what is on record needs none of it. Only files with nothing wrong are ever put on record, so what is checked below can't be wrong for them either.
-  const record = recordOf(files, reading);
+  const record = recordOf(files, reading, skills.size > 0);
   const known = [ofSpec, ofWorkers, prompts.problems, ofFiles.problems, unused, twice, loops].some((each) => each.length > 0) ? null : folderIn(record);
   if (known !== null) return { plain: checked(known, folder, reading, ofFiles.imports), imports: ofFiles.imports };
 
@@ -567,18 +567,18 @@ function readOwnSkills(folder: string, ofWorkers: string[], how: { ofRoutine: bo
 /**
  * `given`, the skills that some workers have from an import, with `own`, those in the
  * own folder of the factory that takes these workers, over them: one of `own` takes the
- * place of the given one of its name for that worker, with every file of it. A worker's
- * folder in `own` can be there with no worker.md, which `workers`, the names of the
- * factory's own workers, tells. Then it is for the worker of `given` whose name is the
+ * place of the given one of its name for that worker, with every file of it. `workers`
+ * are the names of the factory's own workers. A worker's folder in `own` can be there
+ * with no worker.md. Then it is for the worker of `given` or `workers` whose name is the
  * same by `folded`, and its skills go where that one has them, so that the two aren't
  * one folder on a Mac and two elsewhere. `given` stays as it is.
  */
 function withOwnSkills(given: Skills, own: Skills, workers: string[]): Skills {
   const skills: Skills = new Map(given);
+  const known = [...given.keys(), ...workers.map(skillsAt)];
   const nameIn = (file: string) => file.split("/")[0]!;
   for (const [at, files] of own) {
-    const isFound = given.has(at) || workers.some((name) => skillsAt(name) === at);
-    const to = isFound ? at : ([...given.keys()].find((other) => folded(other) === folded(at)) ?? at);
+    const to = known.includes(at) ? at : (known.find((other) => folded(other) === folded(at)) ?? at);
     const names = new Set([...files.keys()].map(nameIn));
     skills.set(to, new Map([...[...(skills.get(to) ?? [])].filter(([file]) => !names.has(nameIn(file))), ...files]));
   }
@@ -1493,9 +1493,9 @@ export function hashOf(files: Files): string {
   return hash.digest("hex");
 }
 
-/** The name of the record of what a factory whose own files are `files` expands to. A read `withServers` has one of its own, since it takes what any other refuses, such as an import with an MCP server at the top, which the expanded factory shows nothing of. */
-function recordOf(files: Files, { withServers }: Reading): string {
-  return `${createHash("sha256").update(`${RECORDS}${withServers ? " with servers" : ""}\0${hashOf(files)}`).digest("hex")}.json`;
+/** The name of the record of what a factory whose own files are `files` expands to. A read `withServers` has one of its own, since it takes what any other refuses, such as an import with an MCP server at the top, which the expanded factory shows nothing of. So has one that `hasSkills`, which takes skills from the factory's own folder: an import is read without these, and its `files` are the same when each file of them is a step's prompt too. */
+function recordOf(files: Files, { withServers }: Reading, hasSkills: boolean): string {
+  return `${createHash("sha256").update(`${RECORDS}${withServers ? " with servers" : ""}${hasSkills ? " with skills" : ""}\0${hashOf(files)}`).digest("hex")}.json`;
 }
 
 /** The folder that the record called `record` names, or null when there is no such record or that folder is gone. */

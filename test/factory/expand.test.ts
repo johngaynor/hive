@@ -2410,14 +2410,25 @@ const WRONG: [what: string, wrong: Wrong][] = [
     "selects a worker with a skill with hooks, which one of its own takes the place of",
     { shared: skillsWith([`${ITS_SKILLS}/tidy`], "hooks: {}"), local: withSkills(`${ITS_SKILLS}/tidy`), problems: () => [`${BASE}: ${ITS_SKILLS}/tidy/SKILL.md: ${RUNS_HOOKS}`] },
   ],
-  ...([["file", "refs/notes.md", "open"], ["folder", "refs", "scandir"]] as const).map(([what, at, call]): [string, Wrong] => [
-    `selects a worker with a skill that has a ${what} that is closed once it is fetched`,
+  ...([["", "scandir"], ["/code/tidy/SKILL.md", "open"], ["/code/tidy/refs", "scandir"], ["/code/tidy/refs/notes.md", "open"]] as const).map(([at, call]): [string, Wrong] => [
+    `selects a worker whose skills${at} is closed once it is fetched`,
     {
       shared: withNotes,
-      local: closedOnceFetched(`${ITS_SKILLS}/code/tidy/${at}`),
-      problems: (sha) => [`${BASE}: ${ITS_SKILLS}/code/tidy/${at}: it can't be read: EACCES: permission denied, ${call} '${importedAt(sha)}/${ITS_SKILLS}/code/tidy/${at}'`],
+      local: closedOnceFetched(`${ITS_SKILLS}${at}`),
+      problems: (sha) => [`${BASE}: ${ITS_SKILLS}${at}: it can't be read: EACCES: permission denied, ${call} '${importedAt(sha)}/${ITS_SKILLS}${at}'`],
     },
   ]),
+  [
+    "selects a worker with a file in the place of its skills",
+    { shared: write(ITS_SKILLS, ""), problems: (sha) => [`${BASE}: ${ITS_SKILLS}: it can't be read: ENOTDIR: not a directory, scandir '${importedAt(sha)}/${ITS_SKILLS}'`] },
+  ],
+  [
+    "selects a worker with a link in a skill that is in a folder of its name in other capitals with no worker.md",
+    {
+      shared: (factory) => { withSkills("workers/Reviewer/skills/tidy")(factory); symlinkSync("nowhere", path.join(factory, "workers/Reviewer/skills/tidy/notes.md")); },
+      problems: () => isLink(`workers/${ANY_CASE ? "reviewer" : "Reviewer"}/skills/tidy/notes.md`),
+    },
+  ],
   ...["", "/code", "/code/tidy", "/code/tidy/SKILL.md", "/code/tidy/refs/notes.md", "/README.md"].map((at): [string, Wrong] => [
     `selects a worker whose skills${at} is a link`,
     { shared: (factory) => { withNotes(factory); linked(factory, `${ITS_SKILLS}${at}`); }, problems: () => isLink(`${ITS_SKILLS}${at}`) },
@@ -2795,6 +2806,7 @@ const leadingNowhere = (at: string) => (folder: string) => {
 const SKILLED: [what: string, change: (folder: string) => void, files: string[]][] = [
   ["a skill", withSkills("skills/tidy"), ["skills/tidy/SKILL.md"]],
   ["a skill of a worker", withSkills("workers/foreman/skills/tidy"), ["workers/foreman/skills/tidy/SKILL.md"]],
+  ["a skill of a worker in a folder of its name in other capitals", withSkills("workers/Reviewer/skills/tidy"), ["workers/reviewer/skills/tidy/SKILL.md"]],
   ["a skill some folders down", withSkills("skills/code/web/tidy"), ["skills/tidy/SKILL.md"]],
   ["two skills and one of a worker", withSkills("workers/foreman/skills/look", "skills/tidy", "skills/look"), ["skills/look/SKILL.md", "skills/tidy/SKILL.md", "workers/foreman/skills/look/SKILL.md"]],
   [
@@ -3461,6 +3473,12 @@ const IMPORTED_SKILLS: [what: string, make: (t: TestContext) => string, files: R
     { foreman: [], reviewer: [`${ITS_SKILLS}/tidy`] },
   ],
   [
+    "selects a worker that has a skill in a folder of its name in other capitals with no worker.md",
+    importingWith(skillOf("workers/Reviewer/skills", "tidy", "Theirs")),
+    { [`${ITS_SKILLS}/tidy/SKILL.md`]: textOf("tidy", "Theirs") },
+    { foreman: [], reviewer: [`${ITS_SKILLS}/tidy`] },
+  ],
+  [
     "selects a worker that its import takes from another, with skills of its own in both",
     (t) => chainOf(t, inTurn(skillOf(ITS_SKILLS, "tidy", "Middle"), skillOf(ITS_SKILLS, "ask", "Middle")), undefined, inTurn(skillOf(ITS_SKILLS, "tidy", "Innermost", "notes.md"), skillOf(ITS_SKILLS, "look", "Innermost", "notes.md"))).folder,
     {
@@ -3543,6 +3561,26 @@ for (const [what, make, files, sets, skip = false] of IMPORTED_SKILLS) {
     assert.deepEqual(skillsIn(plain), files);
     assert.deepEqual(Object.fromEntries(Object.keys(readFactory(plain).agents).map((name) => [name, skillsOf(plain, name).skills.map(({ at }) => at)])), sets);
     assert.equal(expanded(folder), plain, "by its record");
+  });
+}
+
+// Then its own files are the same with that skill as without it, as an import is read.
+for (const level of ["skills", ITS_SKILLS]) {
+  test(`a factory whose one skill, in ${level}, is a step's prompt too has it for its own cards, also when an import of it was expanded first`, (t) => {
+    const { folder, second } = chainOf(
+      t,
+      (factory) => {
+        for (const name of ["factory.yaml", "stages"]) cpSync(path.join(FACTORY, name), path.join(factory, name), { recursive: true });
+        planIn(`${level}/tidy/SKILL.md`, TIDY)(factory);
+      },
+      undefined,
+      skillOf(ITS_SKILLS, "tidy", "Innermost", "notes.md"),
+    );
+    expanded(folder);
+    const own = path.join(tempFolder(t), "own");
+    cpSync(path.join(importedAt(second), "../strict"), own, { recursive: true });
+    const theirs = { [`${ITS_SKILLS}/tidy/SKILL.md`]: textOf("tidy", "Innermost"), [`${ITS_SKILLS}/tidy/notes.md`]: "Innermost.\n" };
+    assert.deepEqual(skillsIn(expanded(own)), { ...(level === ITS_SKILLS ? {} : theirs), [`${level}/tidy/SKILL.md`]: TIDY });
   });
 }
 

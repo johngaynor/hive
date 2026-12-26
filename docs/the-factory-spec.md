@@ -367,7 +367,8 @@ workers/reviewer/skills/grade/references/scale.md
 - **A card keeps the skills that it started with.** A factory with a skill is [expanded](#the-expanded-factory), also when it imports nothing, and its skills are in what it expands to. So one that you change counts for the next card.
 - **A worker that [an import file selects](#imports) has the skills that it has there,** those under `workers/<name>/skills/` in the import's folder. They count as its own, so one takes the place of a factory-wide one of the same name, which is always the factory's own.
 - **A worker of the factory's own that [extends a shared one](#what-a-factory-can-extend) has that one's skills and its own,** whatever its name. One of its own takes the place of a shared one of the same name whole, with every file of it.
-- **You can give a selected worker more skills without a `worker.md` for it,** in `workers/<name>/skills/` of the factory's own folder. One there takes the place of an imported one in the same way. The folder can have the worker's name in other capitals, which is the same folder on a Mac. No key leaves out a skill of a selected worker.
+- **You can give a selected worker more skills without a `worker.md` for it,** in `workers/<name>/skills/` of the factory's own folder. One there takes the place of an imported one in the same way. No key leaves out a skill of a selected worker.
+- **A `workers/<name>/skills/` with no `worker.md` beside it is for the worker of that name in any capitals,** since a Mac takes the two folders for one. That goes for a worker of the factory's own and for one of an import, and in the import's folder too.
 - **A skill of a worker that the factory doesn't have reaches no one,** and hive doesn't say so.
 - **Only the steps of a card get skills,** and not the judge of [a scorer](#scorers) or the agent of a routine.
 
