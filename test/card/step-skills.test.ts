@@ -5,6 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import { moveRun } from "../../src/card/run-factory.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
@@ -16,7 +17,7 @@ import { expanded } from "../../src/factory/expand.ts";
 import { readFactory } from "../../src/factory/factory.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { answered, clonedRepo, copyOfFactory, fakeClaude, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
-import { tempFolder } from "../factory/imports-shared.ts";
+import { sharedDefault, strict, tempFolder } from "../factory/imports-shared.ts";
 import { toldAsAllowed } from "./step-shared.ts";
 
 /** Files by their paths, each with a character for each of its bytes, so that a file needs to be no text in UTF-8. */
@@ -70,8 +71,21 @@ function isToldOfSkills(args: string[], inside: string): void {
 const PLAN = answered("main", { status: "done", handoff: "The plan." });
 const REVIEW = answered("review", { status: "done", handoff: "Met.", next: "qa" });
 
-/** Each row is what is put in a factory, and the skills in the folder that the foreman is given at plan, and the reviewer at review, or null for no folder. The run goes through what the factory expands to, or with `isPlain`, through its own folder. */
-const GIVEN: [what: string, files: Files, plan: Files | null, review: Files | null, isPlain?: true][] = [
+/** A copy of the test factory with `files` in it. */
+function factoryWith(t: TestContext, files: Files): string {
+  const own = copyOfFactory(t);
+  put(own, files);
+  return own;
+}
+
+/** What a factory expands to that takes its blueprint and its workers from the test factory with `files` in it. */
+function importedWith(t: TestContext, files: Files): string {
+  const { sha } = sharedDefault(t, (factory) => put(factory, files), { ownHome: false });
+  return expanded(strict(path.join(tempFolder(t), "strict"), sha));
+}
+
+/** Each row is what is put in a factory, and the skills in the folder that the foreman is given at plan, and the reviewer at review, or null for no folder. The run goes through the folder that `make` gives for a factory with these files, which is what it expands to when the row has none. */
+const GIVEN: [what: string, files: Files, plan: Files | null, review: Files | null, make?: (t: TestContext, files: Files) => string][] = [
   [
     "two skills for all and one of the foreman's own in the place of one of them",
     { "skills/code/tidy/SKILL.md": skill("tidy"), "skills/look/SKILL.md": skill("look"), "skills/look/.shown": "\u{ff}\0", "skills/look/more/deep/notes.md": "Look.\n", "workers/foreman/skills/tidy/SKILL.md": skill("tidy", "Do it well.") },
@@ -86,14 +100,19 @@ const GIVEN: [what: string, files: Files, plan: Files | null, review: Files | nu
   ],
   ["only a skill for all", { "skills/tidy/SKILL.md": skill("tidy", "All.") }, { "skills/tidy/SKILL.md": skill("tidy", "All.") }, { "skills/tidy/SKILL.md": skill("tidy", "All.") }],
   ["a skill of the reviewer alone", { "workers/reviewer/skills/look/SKILL.md": skill("look") }, null, { "skills/look/SKILL.md": skill("look") }],
-  ["a skill that came into its own folder, which the run still goes through,", { "skills/tidy/SKILL.md": skill("tidy") }, null, null, true],
+  [
+    "a skill for all and one of the reviewer's own, which come from an import,",
+    { "skills/tidy/SKILL.md": skill("tidy"), "workers/reviewer/skills/code/look/SKILL.md": skill("look"), "workers/reviewer/skills/code/look/notes.md": "Look.\n" },
+    null,
+    { "skills/look/SKILL.md": skill("look"), "skills/look/notes.md": "Look.\n" },
+    importedWith,
+  ],
+  ["a skill that came into its own folder, which the run still goes through,", { "skills/tidy/SKILL.md": skill("tidy") }, null, null, factoryWith],
 ];
 
-for (const [what, files, plan, review, isPlain = false] of GIVEN) {
+for (const [what, files, plan, review, make = (t: TestContext, files: Files) => expanded(factoryWith(t, files))] of GIVEN) {
   test(`with ${what} in a factory, each step's session is given the skills of its worker and no others, and is told where it may read them`, async (t) => {
-    const own = copyOfFactory(t);
-    put(own, files);
-    const folder = isPlain ? own : expanded(own);
+    const folder = make(t, files);
     const factory = readFactory(folder);
     const claude = fakeClaude(t, [PLAN, REVIEW]);
     const run: Run = { ...newRun("A card", claude.folder), factory: folder };
