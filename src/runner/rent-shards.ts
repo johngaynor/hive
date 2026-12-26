@@ -73,7 +73,7 @@ export function readAllShards(): RentShards {
   }
   if (text === null) return { forAWhile: [], last: null };
   const all = allIn(text);
-  if (all === null) throw new HiveError(`${file} has no number of shards that hive knows. Set one with hive rent shards 8, or turn it off with hive rent shards off.`);
+  if (all === null) throw new HiveError(`${file} can't be understood, since it isn't as hive rent shards saves it. Set a number with hive rent shards 8, or turn it off with hive rent shards off.`);
   return all;
 }
 

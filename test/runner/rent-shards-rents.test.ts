@@ -103,7 +103,7 @@ const USUAL = goesAs(3, "one for each machine that is free");
 const QUEUED = "Queued as 3 shards of 6 wanted: 3 machines are free";
 const AS_OFF = "The tests go as if hive rent shards were off, since hive can't tell what it is set to:";
 const UNREAD = `${AS_OFF} What hive rent shards is set to can't be read from ~/.hive/dispatcher/rent-shards: EISDIR: illegal operation on a directory, read`;
-const UNKNOWN = `${AS_OFF} ~/.hive/dispatcher/rent-shards has no number of shards that hive knows. Set one with hive rent shards 8, or turn it off with hive rent shards off.`;
+const UNKNOWN = `${AS_OFF} ~/.hive/dispatcher/rent-shards can't be understood, since it isn't as hive rent shards saves it. Set a number with hive rent shards 8, or turn it off with hive rent shards off.`;
 
 /** What a row of GOES_AS_OFF has that isn't the usual: the setting's file, or "a folder" in its place, where it is 8 otherwise, the level, where it is low, the file of the figures with which the dispatcher starts, where there is none, the repo's test-shards, where that is true, or null for none, how long the tests took before, where that is 600 seconds, or null when no run was counted, or "a folder" in place of the history, the area that the run is of, and what else happens while only the first of the 3 machines is there. */
 interface Given {
