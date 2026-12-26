@@ -210,6 +210,7 @@ Each subject has a doc of its own in `docs/`:
 
 - [Breaking a card down](docs/breaking-a-card-down.md): how the first step breaks a card into parts that are each a card of their own.
 - [Watching the cards](docs/watching-the-cards.md): `hive watch`, and what it starts, sends back, archives and stops.
+- [Taking over a step](docs/taking-over-a-step.md): `hive take`, which opens the session of the step that a card is stuck at for you.
 - [Merging without you](docs/merging-without-you.md): having GitHub merge a card's pull request by itself.
 - [Your cards in Herdr](docs/your-cards-in-herdr.md): hive's layout in Herdr, with your cards, the chats and the settings.
 - [Telegram notifications](docs/telegram-notifications.md): what hive tells you in a Telegram chat, and its buttons.

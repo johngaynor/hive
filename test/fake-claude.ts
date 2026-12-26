@@ -523,6 +523,14 @@ export function commands(t: TestContext, scripts: Record<string, string>): strin
   return folder;
 }
 
+/** Has only git, ps, gh and security be on the PATH, each as it was, and so no claude, whatever whoever runs the tests has. Gives back the path that a claude there would have. */
+export function loseClaude(t: TestContext): string {
+  const { PATH } = process.env;
+  const folder = commands(t, Object.fromEntries(["git", "ps", "gh", "security"].map((name) => [name, `PATH="${PATH}" exec ${name} "$@"`])));
+  setEnv(t, "PATH", folder);
+  return path.join(folder, "claude");
+}
+
 /** Puts a git first on the PATH that, once it has made a worktree, makes the file `began` and then goes on until it is stopped, so that whoever makes one is held there. */
 export function holdWorktrees(t: TestContext, began: string): void {
   const real = `PATH="${process.env.PATH}"`;

@@ -1,6 +1,6 @@
 // The commands that work on cards, routines and automations: hive run, answer, resume,
-// stop, follow, carry-on, do, watch, watching and log. Each reads what it is given,
-// has src/card/, src/routine/ or src/watch/ do the work, and prints what they
+// take, stop, follow, carry-on, do, watch, watching and log. Each reads what it is
+// given, has src/card/, src/routine/ or src/watch/ do the work, and prints what they
 // give back.
 
 import path from "node:path";
@@ -25,6 +25,7 @@ import type { Handoff, Run } from "../card/run-types.ts";
 import { answerGate, resumeRun } from "../card/run.ts";
 import { holdRun, importsIn } from "../card/start.ts";
 import { hearInterrupt, trialOver } from "../card/stop.ts";
+import { takeStep } from "../card/take.ts";
 import { HiveError } from "../error.ts";
 import { startAgain } from "../git/code.ts";
 import { checkoutOf } from "../git/git.ts";
@@ -119,6 +120,17 @@ export async function resume(): Promise<void> {
 function takeUp({ folder }: Run): void {
   holdOf(folder).lift();
   carriedIn(folder).drop();
+}
+
+/** Opens the session of the step that the card here is stuck at, for the human to go on with in this terminal. A chat has none. */
+export async function take(): Promise<void> {
+  const folder = cardCheckout();
+  if (isInChat()) throw new HiveError(`hive take opens Claude Code in a terminal, and this is a chat. Run it in a terminal:\n${commands(folder, "take")}`);
+  await alone(folder, async () => {
+    const run = runHere();
+    const factory = moveRun(run, (move) => move()); // Not saved here, so that a card that can't be taken over stays as it was. takeStep saves it once the session is there.
+    await takeStep(factory, run, tell);
+  });
 }
 
 /** Runs a card's steps for the watch that started this hive, and says to it why they ended. The watch sees to all the rest, such as a breakdown. */

@@ -108,6 +108,7 @@ commands:
   run: [src/cli/cards.ts, src/card/go-on.ts, src/card/issue-start.ts, src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/run-factory.ts, src/card/detach.ts, src/card/breakdown.ts, src/space/space.ts, src/factory/factory.ts]
   answer: [src/cli/cards.ts, src/card/go-on.ts, src/card/issue-start.ts, src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/run-factory.ts, src/card/detach.ts, src/card/breakdown.ts, src/repo/commands.ts, src/space/space.ts, src/factory/factory.ts]
   resume: [src/cli/cards.ts, src/card/go-on.ts, src/card/issue-start.ts, src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/run-factory.ts, src/card/detach.ts, src/card/breakdown.ts, src/repo/commands.ts, src/space/space.ts, src/factory/factory.ts]
+  take: [src/cli/cards.ts, src/card/take.ts, src/card/start.ts, src/card/run-file.ts, src/card/run-factory.ts, src/card/detach.ts, src/space/space.ts]
   stop: [src/cli/cards.ts, src/card/hold.ts, src/card/run-file.ts, src/card/go-on.ts, src/space/space.ts]
   follow: [src/cli/cards.ts, src/card/follow.ts, src/card/run-file.ts, src/space/space.ts]
   test: [src/cli/tests.ts, src/runner/tests.ts, src/runner/changed.ts]

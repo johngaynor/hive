@@ -176,6 +176,7 @@ A server can hand its own secret back, in a tool's result or in an error, and th
 Some places, some forms of a value and some values are out of its reach:
 
 - **Claude Code's own transcript of the session.** Claude Code writes that itself, with every tool result.
+- **What you see in a session that you [take over](taking-over-a-step.md#taking-over-a-step).** Claude Code prints that to your terminal itself, so hive reads no secret's value to take out for that session. hive also doesn't stop it when a server isn't connected.
 - **What the agent writes itself,** into a file, a commit or a pull request, from a value that a tool returned.
 - **A part of a value, or one in another form,** such as in base64. hive finds a value only whole, as it is or as JSON has it in a text, such as with a `\` before each `"` or with `\u0026` for a `&`. In JSON that is a text in other JSON, it finds only a value that JSON writes as it is.
 - **A value that a server gets only later,** since you set the secret, or approved the server, after hive had read them. A server that starts or connects while the session runs can get it.

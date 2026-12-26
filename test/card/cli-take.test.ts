@@ -1,0 +1,412 @@
+// Starts hive: take, resume, answer
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { agentIn, carriedIn, holdOf, isLocked, lockRun, readRun, runnerOf, saveRun, savedAt } from "../../src/card/run-file.ts";
+import type { StoppedBy } from "../../src/card/run-file.ts";
+import type { Handoff, Run } from "../../src/card/run-types.ts";
+import { expanded } from "../../src/factory/expand.ts";
+import { END } from "../../src/factory/factory.ts";
+import { allow, entryOf, forget, hashOf } from "../../src/factory/mcp-allowed.ts";
+import type { McpServer } from "../../src/factory/servers.ts";
+import { fileOf, git } from "../../src/git/git.ts";
+import { makeWorktree } from "../../src/git/worktree.ts";
+import { newWatch, pass } from "../../src/watch/watch.ts";
+import { AUDITED, nested } from "../factory/nested-shared.ts";
+import { API_KEY, IN_CHAT, clonedRepo, commands, copyOfFactory, fakeClaude, fakeGh, fakeGhIssue, fakeKeychain, ghPull, loseClaude, newRun, setAccount, setBilling, setEnv, swap, until } from "../fake-claude.ts";
+import { CLI, asks, hive, workingClaude } from "../fake-cli.ts";
+import { heard } from "../heard.ts";
+import { remember } from "../leftovers.ts";
+
+/** What `step` handed on to `next` when it was done, in the session called `session`. */
+const done = (step: string, next: string, session = "main"): Handoff => ({ step, text: `What ${step} did.`, next, session, answers: [] });
+
+/** The hand-offs of a card that is stuck at build, which carries on the session of plan. */
+const AT_BUILD = [done("plan", "build")];
+
+/** What the agent of a step is told, and what takes its place in a session that the human has taken over. */
+const NO_ONE = "No one is at the keyboard while you work, so nothing can be asked or approved until the step ends.";
+const TAKEN_OVER =
+  "The human has taken this step over and is at the keyboard, so you can ask them, and they can approve a command that isn't allowed here. Don't end the step: hive takes no hand-off from this session, and runs the step once more after it.";
+
+/** The flags that only a session which prints its answer has. */
+const PRINTS = /^--(?:print$|output-format=|verbose$|json-schema=|permission-prompts=)/;
+
+/** What hive sets in a session's environment that the stand-in for claude doesn't tell of. */
+const SETS = ["HIVE_FOR_AGENT", "BASH_MAX_TIMEOUT_MS", "HIVE_HOOKS_ENTRY", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"];
+
+/** The arguments of a session with hive's own files in git's folders taken out of the paths that no command may write, and those files. Which of them are named goes by which are there as the session starts. */
+function withoutOwnFiles(args: string[]): { args: string[]; files: string[] } {
+  const files: string[] = [];
+  const flag = "--settings=";
+  const kept = args.map((arg) => {
+    if (!arg.startsWith(flag)) return arg;
+    const settings = JSON.parse(arg.slice(flag.length)) as { sandbox: { filesystem: { denyWrite: string[] } } };
+    const { filesystem } = settings.sandbox;
+    filesystem.denyWrite = filesystem.denyWrite.filter((file) => {
+      const isOwn = /\/hive-[^/*]+$/.test(file);
+      if (isOwn) files.push(file);
+      return !isOwn;
+    });
+    return `${flag}${JSON.stringify(settings)}`;
+  });
+  return { args: kept, files };
+}
+
+/** Gives the main worker of the factory in `folder` a skill, so that hive has the factory expanded, and gives back `folder`. */
+function withSkill(folder: string): string {
+  mkdirSync(path.join(folder, "workers/foreman/skills/tidy"), { recursive: true });
+  writeFileSync(path.join(folder, "workers/foreman/skills/tidy/SKILL.md"), "---\nname: tidy\ndescription: Tidies.\n---\nTidy it.\n");
+  return folder;
+}
+
+/** Gives the main worker of the copy of the test factory in `folder` the MCP server `name`, and its step build that server, and gives back `folder`. With `isApproved`, the server's entry is approved until the test ends. */
+function withServer(t: TestContext, folder: string, { name = "docs", server = { command: "docs-mcp" } as McpServer, isApproved = true } = {}): string {
+  swap(folder, "workers/foreman/worker.md", "workerRole: foreman\n", `workerRole: foreman\nmcpServers: ${JSON.stringify({ [name]: server })}\n`);
+  swap(folder, "factory.yaml", "prompt: { file: stages/build.md }", `x-mcp: [${name}]\n      prompt: { file: stages/build.md }`);
+  if (isApproved) {
+    const entry = entryOf(name, server);
+    allow(entry);
+    t.after(() => forget(hashOf(entry)));
+  }
+  return folder;
+}
+
+/** Each row is a card that is stuck at a step, how it is set up, which gives what its run has, what the step's session is to be given among its arguments, some of what its environment is to have, and what hive take notes on its hand-offs of what the session is to hear. */
+const TAKEN: [what: string, set: (t: TestContext, repo: ReturnType<typeof clonedRepo>) => Partial<Run>, args: RegExp[], env: object, noted?: string[]][] = [
+  [
+    "build on a chosen account, with an effort, a skill of its worker's, and the settings and a command of origin's default branch",
+    (t, { commitToOrigin }) => {
+      commitToOrigin("hive.yaml", "commands: [just lint]\n");
+      commitToOrigin(".claude/settings.json", JSON.stringify({ permissions: { deny: ["Read(./private/**)"] } }));
+      setAccount(t, "second", "second");
+      const from = withSkill(copyOfFactory(t));
+      swap(from, "factory.yaml", 'model: ""', 'model: "", reasoningLevel: high');
+      return { factory: expanded(from), from, handoffs: AT_BUILD };
+    },
+    [/^--resume=main$/, /^--model=opus$/, /^--effort=high$/, /^--plugin-dir=./, /^--permission-mode=acceptEdits$/, /^--allowedTools=.*Bash\(just lint\)/, /^--settings=.*Read\(\.\/private\/\*\*\)/],
+    { configDir: path.join(homedir(), ".hive/accounts/second"), billedTo: null },
+  ],
+  [
+    "build in API mode, which review sent the card back to",
+    (t) => {
+      setBilling(t, "api");
+      fakeKeychain(t, API_KEY);
+      return { handoffs: [...AT_BUILD, done("build", "review"), done("review", "build", "other")] };
+    },
+    [/^--resume=main$/, /^--permission-mode=acceptEdits$/],
+    { billedTo: API_KEY, scrub: "1" },
+  ],
+  ["plan, whose first run handed off as failed", () => ({ handoffs: [{ ...done("plan", "build"), next: null }] }), [/^--resume=main$/], { billedTo: null }],
+  ["build, which has an MCP server of its worker's", (t) => ({ factory: withServer(t, copyOfFactory(t)), handoffs: AT_BUILD }), [/^--resume=main$/, /^--mcp-config=.*"docs"/, /^--allowedTools=.*mcp__docs/], { billedTo: null }, ["build"]],
+  [
+    "a step inside a step whose worker isn't the main one and may only read, in a repo with no origin",
+    (t, { checkout }) => {
+      git(checkout, "remote", "remove", "origin");
+      fakeGhIssue(t, "", 1, "no git remotes found"); // So hive is to ask it nothing.
+      return { factory: nested(copyOfFactory(t), AUDITED), handoffs: [done("triage", "first"), done("first", "count", "auditor"), done("count", "second", "other")] };
+    },
+    [/^--resume=auditor$/, /^--permission-mode=manual$/, /^--disallowedTools=Edit,/],
+    { billedTo: null },
+  ],
+];
+for (const [what, set, args, env, heardBy = []] of TAKEN) {
+  test(`hive take opens the session of ${what}, in its own terminal, with all that hive resume gives the step but what only a session that prints has`, (t) => {
+    const claude = fakeClaude(t, ["What Claude Code shows.\n", asks]);
+    fakeGh(t);
+    const repo = clonedRepo(t);
+    const { checkout } = repo;
+    const { folder } = makeWorktree(checkout, "A card");
+    for (const name of [...SETS, "GIT_CONFIG_PARAMETERS"]) setEnv(t, name, undefined);
+    saveRun({ ...newRun("A card", folder), ...set(t, repo) });
+    git(checkout, "config", "core.hooksPath", ".husky"); // So that hive has git take its hooks from elsewhere.
+    const noted = path.join(claude.folder, "noted");
+    commands(t, { claude: `{ echo "\${PATH%%:*}"; for name in ${SETS.join(" ")}; do echo "$name=$(printenv "$name")"; done; } >> "${noted}"\nexec "${claude.folder}/claude" "$@"` });
+
+    const typed = "What the human types.\n";
+    const take = spawnSync(process.execPath, [CLI, "take"], { cwd: folder, encoding: "utf8", input: typed });
+    assert.deepEqual([take.status, take.stderr], [0, ""]);
+    assert.ok(take.stdout.includes("What Claude Code shows.\n"), take.stdout);
+    assert.deepEqual(readRun(folder)!.handoffs.flatMap(({ heard }) => heard ?? []), heardBy);
+    hive(folder, "resume");
+    const [taken, resumed, ...more] = claude.calls();
+    assert.ok(taken !== undefined && resumed !== undefined && more.length === 0, "each starts one session");
+
+    for (const arg of args) assert.ok(taken.args.some((given) => arg.test(given)), `it is given ${arg}, and not only ${taken.args.join("\n")}`);
+    const [open, printing] = [withoutOwnFiles(taken.args), withoutOwnFiles(resumed.args)];
+    assert.equal(printing.args.filter((arg) => PRINTS.test(arg)).length, 5);
+    assert.ok(printing.args.some((arg) => arg.includes(NO_ONE)));
+    assert.deepEqual(open.args, printing.args.filter((arg) => !PRINTS.test(arg)).map((arg) => arg.replace(NO_ONE, TAKEN_OVER)));
+    assert.ok(open.files.includes(fileOf(folder, "hive-stopped")), "no command of the session may lift the hold");
+
+    const { args: _, message, at, watchdog, ...given } = taken;
+    const { args: __, message: told, at: ___, watchdog: waits, ...alike } = resumed;
+    assert.deepEqual(given, alike);
+    for (const [name, value] of Object.entries(env)) assert.equal(given[name as keyof typeof given], value, name);
+    assert.deepEqual([watchdog, waits], [null, "1"], "only a session with no one at the keyboard waits out a usage limit");
+    assert.equal(message, typed);
+    const own = [path.join(import.meta.dirname, "../../bin"), "HIVE_FOR_AGENT=yes", "BASH_MAX_TIMEOUT_MS=2147483647", "HIVE_HOOKS_ENTRY=0", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.hooksPath", `GIT_CONFIG_VALUE_0=${checkout}/.git/hooks`];
+    assert.equal(readFileSync(noted, "utf8"), [...own, ...own, ""].join("\n"));
+  });
+}
+
+const AUTO_MERGE = { autoMergeRequest: { mergeMethod: "SQUASH" } };
+const TURN_OFF = "https://gh.test/1 --disable-auto";
+
+/** The commands of this hive to copy, as it prints them in the card's own worktree. */
+const ways = (...own: string[]) => own.map((command) => `  node ${CLI} ${command}\n`).join("");
+const STUCK = ["resume", 'answer "<what to change>"'];
+
+const OPENING = "Opening the session of build. The card is held, and the step's limits hold in it, but not for a line that you start with !. Leave it with /exit.\n";
+const HELD = `You had build from <time> to <time>, and its session has ended. The card is held, and no hive watch runs it until you hand it back. The step then runs once more, as it was or with what to do differently:\n${ways(...STUCK)}`;
+const RUNNING = "This card is running already, in another terminal or in hive watch. Wait until it stops.\n";
+
+/** How a session that was taken over ends. */
+interface Ends {
+  /** Ends it, given the process of hive, that of the session, and what has the session end by itself. */
+  end: (hive: number, session: number, finish: () => void) => void;
+  /** The exit code of hive take, and the signal that ended it, one of them null. */
+  how: [number | null, NodeJS.Signals | null];
+  /** What hive prints on stderr once the session has ended, when it lives on. */
+  says?: string;
+  /** Whether the session goes on alone. */
+  isLeft?: true;
+  /** What hands the card back. */
+  back?: string[];
+}
+const ENDS: [what: string, ends: Ends][] = [
+  ["it ends by itself", { end: (_, __, finish) => finish(), how: [0, null], says: "" }],
+  [
+    "a Ctrl-C ends it, which reaches hive too",
+    { end: (hive) => process.kill(-hive, "SIGINT"), how: [1, null], says: "Claude Code ended with 1. When it said that it has no such session, it has cleared that away, or it is one of another account than hive's agents are on now.\n", back: ["answer", "Do it differently"] },
+  ],
+  ["it is killed", { end: (_, session) => process.kill(session, "SIGKILL"), how: [1, null], says: "Claude Code was ended by SIGKILL.\n" }],
+  ["hive is ended by kill", { end: (hive) => process.kill(hive, "SIGTERM"), how: [null, "SIGTERM"] }],
+  ["its terminal is closed", { end: (hive) => process.kill(-hive, "SIGHUP"), how: [null, "SIGHUP"] }],
+  ["hive is killed with no chance to end it", { end: (hive) => process.kill(hive, "SIGKILL"), how: [null, "SIGKILL"], isLeft: true }],
+];
+for (const [what, { end, how, says, isLeft = false, back = ["resume"] }] of ENDS) {
+  test(`a card whose step the human has taken over is run by no other hive and by no watch, and isn't merged by itself, while the session is open and once ${what}, until hive ${back[0]}`, async (t) => {
+    const { started, finish } = workingClaude(t);
+    const gh = fakeGh(t);
+    gh.set({ "card/a-card": ghPull(AUTO_MERGE) });
+    const { checkout } = clonedRepo(t);
+    const { folder } = makeWorktree(checkout, "A card");
+    saveRun({ ...newRun("A card", folder), byWatch: true, handoffs: AT_BUILD });
+    const longAgo = new Date(Date.now() - 3 * 60 * 60 * 1000);
+    utimesSync(fileOf(folder), longAgo, longAgo); // When it was saved last, which was before the human took it.
+    carriedIn(folder).tell({ pid: 1, told: 1 });
+    // The stand-in notes a call only once it is told to end, so each session is noted here as it starts.
+    const real = path.dirname(started);
+    const sessions = path.join(real, "sessions");
+    commands(t, { claude: `session=new\nfor arg; do case "$arg" in --resume=*) session=$arg ;; esac; done\necho "$session" >> "${sessions}"\nexec "${real}/claude" "$@"` });
+    const begun = () => readFileSync(sessions, "utf8");
+    const asked = () => gh.merges().map(({ asked }) => asked);
+    const watched = async () => (await pass(newWatch(checkout))).map(({ text, needsYou }) => [text, needsYou]);
+
+    const from = new Date();
+    // It has a process group of its own, as in a terminal.
+    const taking = spawn(process.execPath, [CLI, "take"], { cwd: folder, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    const take = heard("hive take", taking);
+    await take.has(OPENING, 30);
+    await until("the session is at work", () => existsSync(started), 30);
+    remember();
+    assert.deepEqual([begun(), asked(), carriedIn(folder).note()], ["--resume=main\n", [TURN_OFF], null]);
+    assert.deepEqual([holdOf(folder).by(), hive(folder, "resume").stderr], ["you", RUNNING]);
+    const [[text, needsYou]] = (await watched()) as [[string, boolean]];
+    const since = [from, new Date()].map((time) => `build is running, since ${time.toTimeString().slice(0, 5)}`);
+    assert.ok(since.includes(text), `the watch says since when the human has it, and not: ${text}`);
+    assert.equal(needsYou, false);
+    assert.equal(begun(), "--resume=main\n");
+
+    const session = agentIn(folder)!;
+    end(taking.pid!, session, finish);
+    if (isLeft) {
+      await until("hive has ended", () => taking.signalCode !== null, 30);
+      assert.equal(hive(folder, "resume").stderr, `The hive that ran this card was stopped, but its agent is still at work. Wait until it ends, or stop it with:\n  kill ${session}\n`);
+      await watched();
+      assert.equal(begun(), "--resume=main\n");
+      process.kill(session, "SIGTERM");
+    }
+    await until("hive take and its session have ended", () => take.how() !== null && !isLocked(folder), 30);
+    assert.deepEqual(take.how(), how);
+    const shown = what === "it ends by itself" ? asks : "";
+    assert.equal(take.out().replace(/\d\d:\d\d/g, "<time>"), `${OPENING}${shown}${says === undefined ? "" : HELD}`);
+    assert.equal(take.err(), says ?? "");
+
+    assert.equal(holdOf(folder).by(), "you");
+    assert.deepEqual(await watched(), [["stopped by you before build was done, https://gh.test/1", true]]);
+    assert.deepEqual([begun(), asked()], ["--resume=main\n", [TURN_OFF]]);
+
+    finish();
+    assert.match(hive(folder, ...back).stdout, /^Running build, with foreman\./);
+    assert.deepEqual([holdOf(folder).by(), begun()], [null, "--resume=main\n--resume=main\n"]);
+  });
+}
+
+/** How a card is that hive take is refused for: what its run has, how else it is set up, what hive says, and what gh is asked to change, which is nothing when that is left out. */
+interface Refused {
+  run?: Partial<Run>;
+  set?: (t: TestContext, folder: string, gh: ReturnType<typeof fakeGh>) => void;
+  says: string | ((folder: string) => string);
+  asked?: string[];
+}
+
+const fresh = (step: string) => `${step} would start a new session on this card, so there is none to open. To run the step, as it was or with what to do differently:\n${ways(...STUCK)}`;
+const waits = (...replies: string[]) => `This card waits for your answer, so no step of it is stuck. To see what it asks, or to answer it:\n${ways("resume", ...replies)}`;
+const mayMerge = (why: string) => `GitHub may still merge its pull request by itself, since ${why}. Once that is put right, run this again:\n${ways("take")}`;
+
+const SLICE = { title: "Download a CSV", text: "A button.", needs: [] };
+const ISSUE = { id: "i21", name: "LAB-21", title: "Fix it", link: "https://linear.app/acme/issue/LAB-21" };
+
+/** All that says how the card in `folder` stands, which hive take leaves as it is when it refuses: its run, when that was saved, its hold, the watch's note, and who has it. */
+const stands = (folder: string) => ({ run: readFileSync(fileOf(folder), "utf8"), savedAt: savedAt(folder).getTime(), hold: holdOf(folder).by(), note: carriedIn(folder).note(), runner: runnerOf(folder), isLocked: isLocked(folder) });
+
+/** What hive says of the only claude on the PATH, after loseClaude, when that isn't a program. */
+const noProgram = () => `${path.join(process.env.PATH!, "claude")} isn't a program that you may run, and there is no other claude on your PATH\n`;
+
+/** Puts the card through a factory whose step build has an MCP server, as withServer gives it one. */
+const serving = (given: Parameters<typeof withServer>[2]) => (t: TestContext, folder: string) => saveRun({ ...readRun(folder)!, factory: withServer(t, copyOfFactory(t), given) });
+
+const REFUSED: [what: string, refused: Refused][] = [
+  ["is running", { set: (t, folder) => t.after(lockRun(folder)!), says: RUNNING }],
+  ["asks a step's question", { run: { handoffs: [...AT_BUILD, { step: "build", text: "Text or a number?", next: null, needsHuman: true, session: "main", answers: [] }] }, says: waits("answer yes", 'answer "<your answer>"') }],
+  ["waits at a gate", { run: { labels: ["Flow/approve-plan"] }, says: waits("answer approve", 'answer "<what to change>"') }],
+  ["has been through all its steps", { run: { handoffs: [...AT_BUILD, done("pr", END)] }, says: "This card has been through all its steps, so it has none left to take over.\n" }],
+  ["was broken down", { run: { handoffs: [{ ...done("plan", END), slices: [{ ...SLICE, linked: true }] }] }, says: "This card was broken down into sub-issues, so it has no step left to take over.\n" }],
+  [
+    "has a breakdown that isn't finished",
+    { run: { handoffs: [{ ...done("plan", END), slices: [{ ...SLICE, linked: true }, SLICE] }] }, says: `This card's breakdown into sub-issues isn't finished, so no step of it is stuck. To make the rest, or to say what plan is to do instead:\n${ways("resume", 'answer "<what to do instead>"')}` },
+  ],
+  [
+    "waits for the issue of its failed check",
+    { run: { handoffs: [...AT_BUILD, { ...done("pr", END), next: null, needsHuman: true, cards: [{ title: "Fix it", text: "It fails.", case: "test/a.test.ts: it adds", put: { issue: ISSUE, how: "added" } }] }] }, says: "This card waits for LAB-21 Fix it, https://linear.app/acme/issue/LAB-21, so no step of it is stuck.\n" },
+  ],
+  ["is a benchmark's trial", { run: { trial: { stopBefore: [], repo: "/repo" } }, says: "This is a benchmark's trial, and no one takes a step of it over.\n" }],
+  ["is at its first step", { run: { handoffs: [] }, says: fresh("plan") }],
+  ["is at review", { run: { handoffs: [...AT_BUILD, done("build", "review")] }, says: fresh("review") }],
+  // hive resume saves the run of such a card with what its factory expands to.
+  ["is at review, through a factory that has come to have a skill since", { set: (t, folder) => saveRun({ ...readRun(folder)!, factory: withSkill(copyOfFactory(t)), handoffs: [...AT_BUILD, done("build", "review")] }), says: fresh("review") }],
+  ["is at plan, right after research, which had the web", { run: { handoffs: [done("research", "plan")] }, says: fresh("plan") }],
+  ["has a pull request that GitHub can't be asked about", { set: (_, __, gh) => gh.set({ "card/a-card": "error connecting to api.github.com" }), says: mayMerge("GitHub couldn't be asked about its pull request: error connecting to api.github.com") }],
+  // Its error ends in a full stop of its own.
+  ["has auto-merge on that can't be turned off", { set: (_, __, gh) => gh.set({ "card/a-card": ghPull({ ...AUTO_MERGE, refuses: "It is down." }) }), says: mayMerge("auto-merge couldn't be turned off: It is down"), asked: [TURN_OFF] }],
+  ["is stuck at a step whose MCP server isn't approved", { set: serving({ isApproved: false }), says: (folder) => `The MCP server docs isn't approved. Approve its entry with hive mcp allow ${readRun(folder)!.factory} docs, which prints it.\n` }],
+  ["is stuck at a step with an MCP server whose name no session takes", { set: serving({ name: "a__b" }), says: "the session can't start, since its MCP server 'a__b' has a name that can't be in a rule for Claude Code's tools. Give it one with only the letters from A to Z, digits and -, and single _ between them\n" }],
+  ["is stuck at a step with an MCP server whose url no session takes", { set: serving({ server: { url: "https://mcp.example.com/${PATH}" } }), says: "the session can't start, since the url of its MCP server docs has a ${ in it, and Claude Code could put a variable of its own environment there, such as a key\n" }],
+  ["is stuck where claude isn't on the PATH", { set: (t) => void loseClaude(t), says: "claude isn't installed, or isn't on your PATH\n" }],
+  ["is stuck where the claude on the PATH can't be run", { set: (t) => writeFileSync(loseClaude(t), "#!/bin/sh\n", { mode: 0o644 }), says: noProgram }],
+  ["is stuck where the claude on the PATH is a folder", { set: (t) => mkdirSync(loseClaude(t)), says: noProgram }],
+  [
+    "is stuck where hive's agents are to run on an account with no folder",
+    { set: (t) => void setAccount(t, "gone"), says: `${homedir()}/.hive/account names an account that has no folder here, ~/.hive/accounts/gone. Name another one there, or sign in to it with:\n  CLAUDE_CONFIG_DIR=~/.hive/accounts/gone claude auth login\n` },
+  ],
+  [
+    "is stuck where git can't say what core.hooksPath is",
+    {
+      set: (t) => void commands(t, { git: `case "$*" in *"--get core.hooksPath") echo 'fatal: bad config line 3' >&2; exit 128 ;; esac\nPATH="${process.env.PATH}" exec git "$@"` }),
+      says: (folder) => `the session can't start, since hive can't tell where git takes the hooks of ${folder} from: fatal: bad config line 3\n`,
+    },
+  ],
+  ["is stuck, in a chat", { set: (t) => Object.entries(IN_CHAT).forEach(([name, value]) => setEnv(t, name, value)), says: `hive take opens Claude Code in a terminal, and this is a chat. Run it in a terminal:\n${ways("take")}` }],
+];
+for (const [what, { run = {}, set, says, asked = [] }] of REFUSED) {
+  test(`hive take is refused for a card that ${what}, and leaves it as it was`, (t) => {
+    const claude = fakeClaude(t, [asks]);
+    const gh = fakeGh(t);
+    gh.set({ "card/a-card": ghPull(AUTO_MERGE) });
+    const { checkout } = clonedRepo(t);
+    const { folder } = makeWorktree(checkout, "A card");
+    saveRun({ ...newRun("A card", folder), byWatch: true, handoffs: AT_BUILD, ...run });
+    holdOf(folder).put("Linear");
+    carriedIn(folder).tell({ pid: 1, told: 1 });
+    set?.(t, folder, gh);
+    const before = stands(folder);
+
+    const { status, stdout, stderr } = hive(folder, "take");
+    assert.deepEqual([status, stdout, stderr], [1, "", typeof says === "string" ? says : says(folder)]);
+    assert.deepEqual(stands(folder), before);
+    assert.deepEqual([claude.calls(), gh.merges().map(({ asked }) => asked)], [[], asked]);
+  });
+}
+
+const STAYS = `the session was stopped before it began. The card is held, and no hive watch runs it until you go on with it, as it was or with what to do differently:\n${ways(...STUCK)}`;
+
+/** What goes wrong once hive take holds the card, and before the session has begun. */
+interface NotBegun {
+  /** Who held the card before, when anyone did. */
+  before?: StoppedBy;
+  /** What else is set up, given the card's worktree. */
+  set?: (t: TestContext, folder: string) => void;
+  /** The commands that something happens at, as scripts, in which `on` is true from when hive take has the hold on and the watch's note dropped. `interrupt` interrupts a process, as Ctrl-C and hive stop do, and only once, since the test runs these commands too. `files` are those of the hold and of the watch's note. */
+  scripts?: (on: string, interrupt: (pid: string) => string, files: { hold: string; note: string }) => Record<string, string>;
+  says: string | RegExp;
+  /** Whether the human holds the card from then on. */
+  stays?: true;
+  /** What a watch has changed of how the card stands since hive take began. */
+  meanwhile?: Partial<ReturnType<typeof stands>>;
+}
+
+/** The rest of the script of a command that is run as it was. */
+const really = (name: string) => `PATH="${process.env.PATH}" exec ${name} "$@"`;
+/** A ps that can't say what the session's process is. */
+const noPs = (on: string) => ({ ps: `if ${on}; then echo "ps: no more processes" >&2; exit 1; fi\n${really("ps")}` });
+const NOT_NOTED = "the session was stopped before it began, since hive couldn't note its process: ps failed: ps: no more processes\n";
+/** The last git that hive runs before it starts Claude Code, which does `first` once. */
+const lastGit = (on: string, first: string) => ({ git: `case "$*" in *hive-agent.lock*) if ${on}; then ${first}; fi ;; esac\n${really("git")}` });
+const RECORDS = path.join(homedir(), ".hive/saved-runs");
+
+const NOT_BEGUN: [what: string, notBegun: NotBegun][] = [
+  ["its process can't be noted", { scripts: noPs, says: NOT_NOTED }],
+  ["its process can't be noted", { before: "Linear", scripts: noPs, says: NOT_NOTED }],
+  ["its process can't be noted", { before: "you", scripts: noPs, says: NOT_NOTED }],
+  [
+    "its process can't be noted, and a watch told of the last hand-offs and stopped the card from Linear while GitHub was asked",
+    { scripts: (on, _, { hold, note }) => ({ ...noPs(on), gh: `rm -f "${note}"\nprintf Linear > "${hold}"\n${really("gh")}` }), says: NOT_NOTED, meanwhile: { hold: "Linear", note: null } },
+  ],
+  // Its process is noted by then, and is to be ended.
+  [
+    "the run can't be saved",
+    {
+      set: (t) => t.after(() => chmodSync(RECORDS, 0o700)),
+      scripts: (on) => ({ ps: `if ${on}; then chmod 500 "${RECORDS}"; fi\n${really("ps")}` }),
+      says: /^hive can't keep a record of the run in \S+, since it can't read or write \S+\. EACCES: [^\n]*\n$/,
+    },
+  ],
+  ["the claude on the PATH is a script whose interpreter is gone", { set: (t) => writeFileSync(loseClaude(t), "#!/gone/sh\n", { mode: 0o755 }), says: /^\/\S+\/claude can't be started, since what runs it isn't there, such as the program that its first line names\n$/ }],
+  ["the repo's CLAUDE.md is too long for the arguments of a command", { before: "Linear", set: (_, folder) => writeFileSync(path.join(folder, "CLAUDE.md"), "x".repeat(2 * 1024 * 1024)), says: "claude can't be started, since what hive gives it is too long, such as the repo's CLAUDE.md (E2BIG)\n" }],
+  ["Ctrl-C or hive stop comes before Claude Code is there, and ends the git that hive waits for", { scripts: (on, interrupt) => lastGit(on, interrupt("0")), says: STAYS, stays: true }],
+  ["Ctrl-C or hive stop comes before Claude Code is there, and hive hears it only once its git has answered", { scripts: (on, interrupt) => lastGit(on, interrupt("$PPID")), says: STAYS, stays: true }],
+  ["Ctrl-C or hive stop comes as its process is noted", { before: "Linear", scripts: (on, interrupt) => ({ ps: `if ${on}; then ${interrupt("0")}; fi\n${really("ps")}` }), says: STAYS, stays: true }],
+];
+for (const [what, { before, set, scripts, says, stays = false, meanwhile }] of NOT_BEGUN) {
+  const was = before === undefined ? "wasn't held" : before === "you" ? "the human had stopped" : "was stopped from Linear";
+  test(`when ${what}, hive take says so, and ${stays ? "holds" : "leaves"} a card that ${was}${stays ? ", with auto-merge off" : " as it was, but for auto-merge, which stays off"}`, async (t) => {
+    const { started } = workingClaude(t);
+    const gh = fakeGh(t);
+    gh.set({ "card/a-card": ghPull(AUTO_MERGE) });
+    const { checkout } = clonedRepo(t);
+    const { folder } = makeWorktree(checkout, "A card");
+    saveRun({ ...newRun("A card", folder), byWatch: true, handoffs: AT_BUILD });
+    if (before !== undefined) holdOf(folder).put(before);
+    carriedIn(folder).tell({ pid: 1, told: 1 });
+    set?.(t, folder);
+    const [hold, note] = ["hive-stopped", "hive-carried.json"].map((name) => fileOf(folder, name)) as [string, string];
+    // The human's hold is empty, and one from Linear isn't. A folder can be made only once.
+    if (scripts !== undefined) commands(t, scripts(`[ -e "${hold}" ] && [ ! -s "${hold}" ] && [ ! -e "${note}" ]`, (pid) => `mkdir "${started}-interrupted" 2>/dev/null && kill -INT ${pid}`, { hold, note }));
+    const stood = stands(folder);
+
+    const taking = spawn(process.execPath, [CLI, "take"], { cwd: folder, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    const take = heard("hive take", taking);
+    await until("hive take has ended", () => take.how() !== null, 30);
+    assert.deepEqual([take.how(), take.out()], [[1, null], ""]);
+    if (typeof says === "string") assert.equal(take.err(), says);
+    else assert.match(take.err(), says);
+    assert.deepEqual(stands(folder), { ...stood, ...meanwhile, ...(stays && { hold: "you", note: null }) }); // With a session left at work, it would be locked.
+    assert.deepEqual(gh.merges().map(({ asked }) => asked), [TURN_OFF]);
+  });
+}

@@ -77,6 +77,9 @@ export const USAGE = `Usage:
   hive answer <text>          In a card's worktree, answer what its run asks you,
                               or tell a step that failed or stopped what to do differently
   hive resume                 In a card's worktree, pick up its run, such as at a step that failed
+  hive take                   In a card's worktree, open the session of the step that it is stuck at in this terminal, with the step's limits,
+                              to go on with it yourself. The card is held until resume or answer hands it back.
+                              It refuses at a step that would start a new session, such as a review
   hive stop                   In a card's worktree, stop its run, whichever terminal it is in, or only this card when hive watch runs it.
                               No watch runs it again until resume or answer goes on with it.
                               One that waits on its pull request is held too: no watch sends it back, and GitHub doesn't merge it by itself
