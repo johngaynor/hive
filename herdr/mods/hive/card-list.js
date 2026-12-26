@@ -5,7 +5,10 @@
 // a row opens nothing.
 //
 // A card that is running has Stop, which runs `hive stop` in its folder. What
-// that says when it fails is under the card's line.
+// that says when it fails is under the card's line. Beside it is Follow, which
+// goes to the view Terminal with a tab in front that runs `hive follow` in the
+// card's folder, as openFollow in tabs.js finds or opens it. Why that failed is
+// under the line too.
 //
 // The line of a working card starts with a small beating bee for each subagent
 // that its agent has open, up to 3.
@@ -19,13 +22,15 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { exec } from "herdr";
-import { stopOf } from "./answers.js";
+import { followOf, stopOf } from "./answers.js";
 import { beeIn } from "./bee.js";
 import { COLORS, money, stepBars, stepsTip } from "./card-look.js";
 import { found, lineOf } from "./find.js";
 import { MONO, numberWidth } from "./issues.js";
 import { small, tag } from "./switch.js";
+import { openFollow } from "./tabs.js";
 import { machineName, namesWidth, progressParts, shardTag } from "./tests.js";
+import { pickV3View } from "./v3-view.js";
 import { age } from "./watching.js";
 
 /** How long `hive stop` gets. It gives up by itself after about 20 seconds, and says why, so this is well over that. */
@@ -59,7 +64,7 @@ export const CARDS = [
   { id: null, title: "cut-off", name: "cut-off", status: "Stuck", text: "its start was cut off, and it has no run. Clear it away to start the card again", steps: [], at: 0, cost: null },
   { id: null, title: "Round the prices", name: "round-the-prices", status: "Working", text: "review, 1 of 3 subagents left: Read for tests", at: 2, cost: 2.5, subagents: 1, stop: stops("s4") },
   { id: null, title: "Compare the couriers", name: "compare-the-couriers", status: "Working", text: "plan, 5 subagents: Read the rates, Read the limits, Read the zones, Read the returns, Read the reviews", at: 0, cost: 1.8, subagents: 5, stop: stops("s5") },
-].map((card) => ({ steps: STEPS, folder: `/code/api-worktrees/${card.name}`, since: 0, pid: null, model: "", link: null, resume: null, stop: null, subagents: 0, tests: null, ...card }));
+].map((card) => ({ steps: STEPS, folder: `/code/api-worktrees/${card.name}`, since: 0, pid: null, model: "", link: null, resume: null, stop: null, follow: card.stop ? ["node", "cli.ts", "follow"] : null, subagents: 0, tests: null, ...card }));
 /** The machines that run the tests of LAB-136, as `machines` of tests.js has them. */
 export const MACHINES = [
   { name: "this Mac", shard: "2/3", tests: { ended: 71, failed: 1, all: 185 } },
@@ -68,6 +73,8 @@ export const MACHINES = [
 ].map((machine) => ({ state: "busy", checkout: "/code/api-worktrees/refund-the-orders", ...machine }));
 /** One of them is being stopped, and one couldn't be. */
 export const PRESSES = new Map([["s2", { pid: null }], ["s3", { pid: null, ended: 1, why: "The hive that ran this card was stopped, but its agent is still at work. Wait until it ends, or stop it with:\n  kill 41" }]]);
+/** The tab of one of them is being opened, and that of one, which couldn't be stopped either, couldn't be. */
+export const FOLLOWS = new Map([["count-the-orders", {}], ["merge-two-orders", { ended: 1, why: "Couldn't open a tab: the space is gone" }]].map(([name, press]) => [`/code/api-worktrees/${name}`, press]));
 
 /** Runs hive stop for the card, unless `presses`, those of Stop that the section keeps, says that it was pressed already, since a click can come before the button is drawn as dimmed. */
 export function stopCard(card, presses, cx) {
@@ -85,6 +92,25 @@ export function stopCard(card, presses, cx) {
       why = `Couldn't stop it: ${error.message}`;
     }
     Object.assign(press, { ended: Date.now(), why }); // Another hive may run the card by now, with a press of its own in the map.
+    cx.notify();
+  });
+}
+
+/** Goes to the tab that follows the card, in the view Terminal, with a new one in the Herdr space with the id `space`, which the card was read in, unless `follows`, the presses of Follow that the section keeps, says that this is under way already. When Herdr can't, the view stays. */
+export function followCard(card, space, follows, cx) {
+  if (!followOf(card, follows).can) return;
+  const press = {};
+  follows.set(card.folder, press);
+  cx.notify();
+  cx.spawn(async (cx) => {
+    let why = null;
+    try {
+      await openFollow(card, space);
+      pickV3View("terminal");
+    } catch (error) {
+      why = error.message; // It starts with what Herdr couldn't do.
+    }
+    Object.assign(press, { ended: Date.now(), why });
     cx.notify();
   });
 }
@@ -131,13 +157,15 @@ export function unreadNote({ repo, problem, noRepo }) {
   return null;
 }
 
-/** `idWidth` is how wide the column of the cards' numbers is, as numberWidth gives it, so that each number shows whole and the titles line up, which give up room to it. It is 0, with no column, when no card has a number. `withSteps` whether there is room for the steps. `presses` has those of Stop, and `stop` is what a click on it does. `machines` are those of tests.js, with the runs of any card. */
-function row(t, card, idWidth, withSteps, { presses, machines, stop }) {
+/** `idWidth` is how wide the column of the cards' numbers is, as numberWidth gives it, so that each number shows whole and the titles line up, which give up room to it. It is 0, with no column, when no card has a number. `withSteps` whether there is room for the steps. `presses` has those of Stop, and `stop` is what a click on it does, as `follows` and `follow` are for Follow. `machines` are those of tests.js, with the runs of any card. */
+function row(t, card, idWidth, withSteps, { presses, follows, machines, stop, follow }) {
   const { id, title, folder, status, since, steps, at, cost, repo, tests = null } = card; // Just after an update of the panel, a card can still have no tests.
   const text = lineOf(card);
   const line = tests === null ? text : lineOf({ ...card, text: tests.line });
   const color = t[COLORS[status]];
-  const { can, why } = stopOf(card, presses);
+  const toStop = stopOf(card, presses);
+  const toFollow = followOf(card, follows);
+  const whys = [toStop.why, toFollow.why].filter((why) => why !== null);
   const bees = status === "Working" ? Math.min(card.subagents ?? 0, MOST_BEES) : 0; // Just after an update of the panel, a card can still have no number.
   return h_flex().id(`card-${folder}`).flex_none().w_full().min_h(36).px(10).py(4).gap(10).items_center().rounded(8).text_size(12)
     .when(idWidth > 0, (el) => el.child(div().id(`id-${folder}`).flex_none().w(idWidth).font_family(MONO).text_color(t.dim).child(id ?? "")))
@@ -149,13 +177,14 @@ function row(t, card, idWidth, withSteps, { presses, machines, stop }) {
         .when(bees > 0, (el) => el.child(h_flex().flex_none().gap(2).children(Array.from({ length: bees }, () => beeIn("bee-beat.gif", BEE).relative().flex_none()))))
         .child(div().id(`text-${folder}`).flex_1().min_w(0).max_h(30).overflow_hidden().text_size(11).line_height(1.35).text_color(t.muted).tooltip(text).child(line)))
       .when(tests !== null, (el) => el.child(testsOf(t, folder, tests, machines)))
-      .when(why !== null, (el) => el.child(div().text_size(11).line_height(1.35).text_color(t.ansi1).child(why))))
+      .children(whys.map((why) => div().text_size(11).line_height(1.35).text_color(t.ansi1).child(why))))
     .when(withSteps && steps.length > 0, (el) => el.child(h_flex().id(`steps-${folder}`).flex_none().gap(3).items_center().tooltip(stepsTip(steps, at))
       .children(stepBars(t, steps, at, color))))
-    .child(v_flex().flex_none().w(58).gap(2).items_start()
+    .child(v_flex().flex_none().w(104).gap(2).items_start()
       .child(div().w_full().truncate().font_semibold().text_color(color).child(status))
-      .when(status === "Working", (el) => el.child(div().id(`stop-box-${folder}`).on_click((_event, cx) => cx.stop_propagation())
-        .child(small(t, `stop-${folder}`, "Stop", ...(can ? ["Stop it, as hive stop does", (_event, cx) => stop(card, cx)] : []))))))
+      .when(status === "Working", (el) => el.child(h_flex().id(`stop-box-${folder}`).gap(4).on_click((_event, cx) => cx.stop_propagation())
+        .child(small(t, `stop-${folder}`, "Stop", ...(toStop.can ? ["Stop it, as hive stop does", (_event, cx) => stop(card, cx)] : [])))
+        .child(small(t, `follow-${folder}`, "Follow", ...(toFollow.can ? ["Watch what it is doing, as hive follow does", (_event, cx) => follow(card, cx)] : []))))))
     .child(v_flex().flex_none().w(46).items_end().text_size(11).text_color(t.dim)
       .child(div().child(age(since)))
       .when(cost !== null, (el) => el.child(div().id(`cost-${folder}`).tooltip("What its steps have cost so far, as Claude Code works it out").child(money(cost)))));

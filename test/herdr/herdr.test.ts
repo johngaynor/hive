@@ -117,14 +117,17 @@ for (const [what, handoffs, of, more] of COMMANDS) {
   });
 }
 
-test("the panel has the command that stops a card only while the card runs, with the same key on its next step and once only its agent is left", async (t) => {
+test("the panel has the commands that stop and follow a card only while the card runs, that to stop it with the same key on its next step and once only its agent is left", async (t) => {
   const { checkout } = clonedRepo(t);
   const { folder, run } = cardAt(checkout, "A card", []);
   const stop = () => cardsOf([folder]).cards[0]!.stop;
-  assert.equal(stop(), null);
+  const follow = () => cardsOf([folder]).cards[0]!.follow;
+  assert.deepEqual([stop(), follow()], [null, null]);
   const free = lockRun(folder)!;
   const { key, command } = stop()!;
   assert.equal(key, folder);
+  const following = ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "follow"];
+  assert.deepEqual(follow(), following);
   await logStep(run, "plan", async () => handoff("plan", "build"));
   assert.equal(stop()!.key, key);
 
@@ -132,14 +135,14 @@ test("the panel has the command that stops a card only while the card runs, with
   t.after(() => agent.kill());
   agentNote(folder)(agent.pid!);
   free(); // As a hive that was interrupted or killed, which is gone before its agent.
-  assert.deepEqual([cardsOf([folder]).cards[0]!.pid, stop()], [null, { key, command }]);
+  assert.deepEqual([cardsOf([folder]).cards[0]!.pid, stop(), follow()], [null, { key, command }, following]);
   // It is run only from here on, since it would have interrupted these tests, which had the lock.
   const stopIt = () => spawnSync(command[0]!, command.slice(1), { cwd: folder, encoding: "utf8" });
   assert.ok(stopIt().stderr.endsWith(`or stop it with:\n  kill ${agent.pid}\n`));
 
   agent.kill();
   await once(agent, "exit");
-  assert.equal(stop(), null);
+  assert.deepEqual([stop(), follow()], [null, null]);
   const { status, stderr } = stopIt();
   assert.deepEqual([status, stderr], [1, "This card isn't running, so there is nothing to stop.\n"]);
 });
@@ -818,7 +821,7 @@ function holdStart(file: string, t: TestContext): void {
   t.after(lockStart(path.resolve(file, "../../../.."), path.basename(path.dirname(file)))!);
 }
 for (const [what, spoil, runs, says] of CHANGED_RUNS) {
-  test(`the panel has ${runs ? "Stop" : "no Stop"} on a card ${what}, and says what is wrong`, (t) => {
+  test(`the panel has ${runs ? "Stop and Follow" : "neither Stop nor Follow"} on a card ${what}, and says what is wrong`, (t) => {
     const { checkout } = clonedRepo(t);
     const { folder } = cardAt(checkout, "A card", []);
     writeFileSync(fileOf(folder, "hive-subagents.txt"), subagents(1, [DEFECTS]));
@@ -827,7 +830,7 @@ for (const [what, spoil, runs, says] of CHANGED_RUNS) {
     const [card] = cardsOf([checkout]).cards;
     assert.match(card!.text, says);
     assert.equal(card!.subagents, 1, "it has its open subagent all the same");
-    assert.deepEqual([card!.status, card!.stop?.key ?? null, card!.clear], [runs ? "Working" : "Stuck", runs ? folder : null, null]);
+    assert.deepEqual([card!.status, card!.stop?.key ?? null, card!.follow?.at(-1) ?? null, card!.clear], [runs ? "Working" : "Stuck", runs ? folder : null, runs ? "follow" : null, null]);
   });
 }
 

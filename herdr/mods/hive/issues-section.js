@@ -15,7 +15,7 @@ import { InputState, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
 import { shownAs } from "./answers.js";
 import { head, pill } from "./boxes.js";
-import { CARDS as AGENTS, MACHINES, PRESSES, cardsBody, stopCard } from "./card-list.js";
+import { CARDS as AGENTS, FOLLOWS, MACHINES, PRESSES, cardsBody, followCard, stopCard } from "./card-list.js";
 import { AGE_MS } from "./card-look.js";
 import { ACROSS_SAMPLES, Issues, SAMPLES, body as issuesBody, dependenciesBody, labelHere } from "./issues.js";
 import { seen, sent } from "./seen.js";
@@ -43,6 +43,8 @@ export class IssuesSection {
     this.lit = null;
     /** The presses of Stop on the cards, as stopOf in answers.js has them. */
     this.presses = new Map();
+    /** Those of Follow, as followOf there has them. */
+    this.follows = new Map();
     if (checking()) return;
     cx.timer.every(ISSUES_MS, (cx) => this.issues.open(cx));
     cx.timer.every(AGE_MS, (cx) => {
@@ -74,8 +76,10 @@ export class IssuesSection {
         },
       },
       presses: this.presses,
+      follows: this.follows,
       machines: machines(),
       stop: (card, cx) => stopCard(card, this.presses, cx),
+      follow: (card, cx) => followCard(card, at.space, this.follows, cx),
     });
   }
 
@@ -102,7 +106,7 @@ export class IssuesSection {
       [{ repo: "/code/api", cards: AGENTS, problem: "node ended with 1" }, "", 600],
       [{ repo: "/code/api", cards: AGENTS }, "orders", 399],
       [{ repo: "/code/api", cards: [] }, "", 600],
-    ].map(([at, search, width], i) => sample(`issues-agents-sample-${i}`, section(t, this.search, at, search, none, { shows: "agents", width, issues, pick: none, presses: PRESSES, machines: MACHINES, stop: none })));
+    ].map(([at, search, width], i) => sample(`issues-agents-sample-${i}`, section(t, this.search, at, search, none, { shows: "agents", width, issues, pick: none, presses: PRESSES, follows: FOLLOWS, machines: MACHINES, stop: none, follow: none })));
   }
 }
 
@@ -112,7 +116,7 @@ function sample(id, drawn) {
 }
 
 /** The head over the list that shows. `at` is what was read of the repo, as `seen` gives it, with all its cards whatever the search. Dependencies has no count, since it is of the issues that Issues counts. */
-function section(t, box, at, search, clear, { shows, width, issues, pick, lit, presses, machines, stop }) {
+function section(t, box, at, search, clear, { shows, width, issues, pick, lit, ...view }) {
   const answered = new Map(Object.entries(sent()));
   const cards = (at.cards ?? []).map((card) => shownAs(card, answered));
   const pills = [
@@ -122,5 +126,5 @@ function section(t, box, at, search, clear, { shows, width, issues, pick, lit, p
   ];
   return v_flex().size_full().bg(t.background)
     .child(head(t, "issues", pills, box, search, clear))
-    .children(shows === "agents" ? cardsBody(t, at, cards, search, width, { presses, machines, stop }) : [LISTS[shows](t, issues, search, cards, width, lit)]);
+    .children(shows === "agents" ? cardsBody(t, at, cards, search, width, view) : [LISTS[shows](t, issues, search, cards, width, lit)]);
 }
