@@ -86,27 +86,32 @@ const goesToSpace = (id: string) => ["space.select", { id }];
 const EXIST = [HERE, TWIN, "/code/api", "/code/web", "/home"];
 /** The processes that are idle shells, for idle.ts to say so of those that it is asked about, or null when it fails. */
 type Idle = number[] | null;
-/** What idle.ts says to what it was last asked, and of nothing else, as the real one does: which folders are gone goes by EXIST. */
-function saysIdle(idle: Idle): object {
+/** What idle.ts says to what it was last asked, and of nothing else, as the real one does: which folders are gone goes by EXIST, and `ended` are the processes that aren't there. */
+function saysIdle(idle: Idle, ended: number[] = []): object {
   if (idle === null) return { code: 1, stdout: "", stderr: "Couldn't tell: ps failed" };
   const [, [script, given]] = world.asked.at(-1);
   assert.ok(script.endsWith("/idle.ts"), script);
   const { pids, folders } = JSON.parse(given);
-  return { code: 0, stdout: JSON.stringify({ idle: idle.filter((pid) => pids.includes(pid)), gone: folders.filter((folder: string) => folder.startsWith("/") && !EXIST.includes(folder)) }), stderr: "" };
+  return { code: 0, stdout: JSON.stringify({ idle: idle.filter((pid) => pids.includes(pid)), gone: folders.filter((folder: string) => folder.startsWith("/") && !EXIST.includes(folder)), ended: ended.filter((pid) => pids.includes(pid)) }), stderr: "" };
 }
 /** The process of the hive take that has the card in HERE, when the human has it. */
 const TAKER = 4123;
-/** Has Follow, or what `open` names, clicked on the card in HERE, read in s1 with `cards`, where there are the tabs that `there` gives. `meanwhile` is done before idle.ts answers. With no `idle`, it isn't asked. */
-async function follow(there: () => void, idle?: Idle, cards = CARDS, meanwhile = () => {}, open: "openFollow" | "openTake" | "goToTake" = "openFollow"): Promise<unknown[]> {
+/** Has Follow, or what `open` names, clicked on the card in HERE, read in s1 with `cards`, where there are the tabs that `there` gives. `meanwhile` is done before idle.ts answers. With no `idle`, it isn't asked. With `last`, it is asked once more at the end, and says that. */
+async function follow(there: () => void, idle?: Idle, cards = CARDS, meanwhile = () => {}, open: "openFollow" | "openTake" | "goToTake" = "openFollow", last?: () => object): Promise<unknown[]> {
   newWorld({ kept: { "hive-seen": { repo: null, space: "s1", cards } } });
   fakeHerdr();
   there();
   const tabs: any = await import("../../herdr/mods/hive/tabs.js");
   const doing = tabs[open]({ ...card(HERE), pid: TAKER, follow: ["hive", "follow"], take: { key: "r1", command: ["hive", "take"] } }, "s1");
-  assert.equal(world.reads.length, idle === undefined ? 0 : 1, "idle.ts is asked only where there is a tab to ask about");
+  if (idle !== undefined || last === undefined) assert.equal(world.reads.length, idle === undefined ? 0 : 1, "idle.ts is asked only where there is a tab to ask about");
   if (idle !== undefined) {
     meanwhile();
     world.reads.shift()(saysIdle(idle));
+  }
+  if (last !== undefined) {
+    await Promise.race([setImmediate(), doing]); // It throws here when it doesn't ask.
+    assert.equal(world.reads.length, 1, "idle.ts is asked once more");
+    world.reads.shift()(last());
   }
   await doing;
   return world.runs;
@@ -160,26 +165,31 @@ for (const [what, tabs, idle, runs] of TAKES) {
   });
 }
 
-const IN_NO_TAB = "Your session is in no tab of this Herdr. It is in the terminal where hive take runs as process 4123.";
-/** Each row is the tabs that are there as Go to tab is clicked, the idle shells when idle.ts is asked, and what Herdr is asked for, or null when Go to tab says that the session is in no tab. */
-const GOES: [what: string, tabs: Record<string, There>, idle: Idle | undefined, runs: unknown[] | null][] = [
+const IN_NO_TAB = "Herdr finds no tab with your session. hive take runs as process 4123, in the terminal where you started it.";
+const HAS_ENDED = "hive take no longer runs as process 4123. The card says how it stands once it has been read again.";
+/** Each row is the tabs that are there as Go to tab is clicked, the idle shells when idle.ts is asked, and what Herdr is asked for, or what Go to tab says when it finds none. Before it says that, idle.ts is asked whether the hive take still runs, and can't tell in a row that ends with null. */
+const GOES: [what: string, tabs: Record<string, There>, idle: Idle | undefined, runs: unknown[] | string, cantTell?: null][] = [
   ["with hive take run by hand in a tab of another name", { t1: {}, t2: { name: "zsh", folder: "/home", pid: TAKER } }, undefined, [goesTo("t2")]],
   ["with it run in a tab of another Herdr space", { t1: { name: "zsh", space: "s2", pid: TAKER } }, undefined, [goesToSpace("s2"), goesTo("t1")]],
   ["with it run by hand beside the tab of Take over, where something else runs", { t1: { name: TAKE }, t2: { name: "zsh", pid: TAKER } }, undefined, [goesTo("t2")]],
   ["with the tab of Take over, whose process Herdr doesn't know", { t1: { name: TAKE, pid: null } }, [], [goesTo("t1")]],
   ["with the tab of Take over in another Herdr space, where Herdr gives another process", { t1: { name: TAKE, space: "s2" } }, [], [goesToSpace("s2"), goesTo("t1")]],
   ["with the tab of Take over, of which Herdr has no pane yet", { t1: { name: TAKE, pane: null, pid: null } }, [], [goesTo("t1")]],
-  ["with a process of the same id on another computer", { t1: { name: "zsh", space: "far", pid: TAKER } }, undefined, null],
-  ["with no tab there", {}, undefined, null],
-  ["with only a tab whose pane has no terminal", { t1: { name: "zsh", terminal: null } }, undefined, null],
-  ["with the tab of Take over, where a shell is idle", { t1: { name: TAKE } }, [100], null],
-  ["with only the tab of Take over of the card of the same name in another repo", { t1: { name: TAKE, folder: TWIN } }, [], null],
+  ["with a process of the same id on another computer", { t1: { name: "zsh", space: "far", pid: TAKER } }, undefined, IN_NO_TAB],
+  ["with no tab there", {}, undefined, IN_NO_TAB],
+  ["with no tab there, when idle.ts can't tell whether hive take runs", {}, undefined, IN_NO_TAB, null],
+  ["with only a tab whose pane has no terminal", { t1: { name: "zsh", terminal: null } }, undefined, IN_NO_TAB],
+  ["with only a tab of another name whose process Herdr doesn't know, which may be your session", { t1: { name: "zsh", pid: null } }, undefined, IN_NO_TAB],
+  ["with the tab of Take over, where a shell is idle", { t1: { name: TAKE } }, [100], IN_NO_TAB],
+  ["with only the tab of Take over of the card of the same name in another repo", { t1: { name: TAKE, folder: TWIN } }, [], IN_NO_TAB],
+  ["with the tab of Take over, where a shell is idle since you left your session", { t1: { name: TAKE } }, [100], HAS_ENDED],
+  ["with no tab there since your session ended with its own", {}, undefined, HAS_ENDED],
 ];
-for (const [what, tabs, idle, runs] of GOES) {
-  test(`${what}, Go to tab ${runs === null ? "says that the session is in no tab, with the process of hive take, and opens and closes none" : "goes to the tab of the session"}`, async () => {
-    const going = follow(() => thereAre(tabs), idle, CARDS.slice(0, 1), undefined, "goToTake");
-    if (runs !== null) return assert.deepEqual(await going, runs);
-    await assert.rejects(going, { message: IN_NO_TAB });
+for (const [what, tabs, idle, runs, cantTell] of GOES) {
+  test(`${what}, Go to tab ${typeof runs === "string" ? `says "${runs}", and opens and closes none` : "goes to the tab of the session"}`, async () => {
+    const goes = (last?: () => object) => follow(() => thereAre(tabs), idle, CARDS.slice(0, 1), undefined, "goToTake", last);
+    if (typeof runs !== "string") return assert.deepEqual(await goes(), runs);
+    await assert.rejects(goes(() => saysIdle(cantTell === null ? null : [], runs === HAS_ENDED ? [TAKER] : [])), { message: runs });
     assert.deepEqual(world.runs, []);
   });
 }

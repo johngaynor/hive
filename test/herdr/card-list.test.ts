@@ -235,10 +235,14 @@ test("a card whose step the human has gets Go to tab in place of Stop and Follow
   assert.deepEqual([world.runs, lit(), red()], [[SELECTS, TERMINAL], true, []]);
 });
 
-test("a card whose session is in no tab of this Herdr says so in red with the process of its hive take, and the view stays, until Go to tab is pressed again or the human takes the card over anew", async () => {
+test("a card whose session Herdr finds in no tab says so in red with the process of its hive take, and the view stays, until Go to tab is pressed again or the human takes the card over anew", async () => {
   const { press, lit, red } = await taken(yours(), false);
-  const says = "Your session is in no tab of this Herdr. It is in the terminal where hive take runs as process 4123.";
-  await press();
+  const says = "Herdr finds no tab with your session. hive take runs as process 4123, in the terminal where you started it.";
+  const pressed = press();
+  await new Promise(setImmediate);
+  assert.deepEqual([JSON.parse(world.asked.at(-1)[1][1]).pids, lit()], [[4123], false], "idle.ts is asked whether that process runs");
+  world.reads.at(-1)({ code: 0, stdout: JSON.stringify({ idle: [], bare: [], gone: [], ended: [] }), stderr: "" });
+  await pressed;
   assert.deepEqual([red(), lit(), world.runs], [[says], true, []]);
 
   const reads = (card: object) => void (world.kept["hive-seen"] = { repo: "/code/api", cards: [card] });
@@ -267,5 +271,5 @@ test("the samples that Herdr's check draws have a card with a reported total and
     ["1/3:muted", "mini-1:muted", "96/185:muted", "2/3:muted", "this Mac:muted", "1 failed:ansi1", "71/185:muted", "3/3:muted", "rent-51549:muted", "47/185:muted"],
   ]);
   const goTo = idsOf(ids, "go-to-").map((id) => said(ids.get(`card-${id.slice("go-to-".length)}`)).filter((text) => text.startsWith("Go to tab:") || text.endsWith(":ansi1")));
-  assert.deepEqual(goTo, [["Go to tab:foreground"], ["Your session is in no tab of this Herdr. It is in the terminal where hive take runs as process 4123.:ansi1", "Go to tab:foreground"]]);
+  assert.deepEqual(goTo, [["Go to tab:foreground"], ["Herdr finds no tab with your session. hive take runs as process 4123, in the terminal where you started it.:ansi1", "Go to tab:foreground"]]);
 });

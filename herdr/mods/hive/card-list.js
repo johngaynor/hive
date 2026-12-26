@@ -82,8 +82,8 @@ export const MACHINES = [
 export const PRESSES = new Map([["s2", { pid: null }], ["s3", { pid: null, ended: 1, why: "The hive that ran this card was stopped, but its agent is still at work. Wait until it ends, or stop it with:\n  kill 41" }]]);
 /** The tab of one of them is being opened, and that of one, which couldn't be stopped either, couldn't be. */
 export const FOLLOWS = new Map([["count-the-orders", {}], ["merge-two-orders", { ended: 1, why: "Couldn't open a tab: the space is gone" }]].map(([name, press]) => [`/code/api-worktrees/${name}`, press]));
-/** The session on one of them is in no tab. */
-export const GOES = new Map([["/code/api-worktrees/price-the-orders", { ended: 1, why: "Your session is in no tab of this Herdr. It is in the terminal where hive take runs as process 4123." }]]);
+/** Herdr finds the session on one of them in no tab. */
+export const GOES = new Map([["/code/api-worktrees/price-the-orders", { ended: 1, why: "Herdr finds no tab with your session. hive take runs as process 4123, in the terminal where you started it." }]]);
 
 /** Runs hive stop for the card, unless `presses`, those of Stop that the section keeps, says that it was pressed already, since a click can come before the button is drawn as dimmed. */
 export function stopCard(card, presses, cx) {
