@@ -1,6 +1,7 @@
 // Starts hive: test
 // For which runs that wait the dispatcher rents a machine by itself, and for which
-// it rents none. rent-level-shared.ts has the dispatcher that these run.
+// it rents none, and how the machines that it may still rent count when hive test
+// splits a run. rent-level-shared.ts has the dispatcher that these run.
 
 import assert from "node:assert/strict";
 import { existsSync, writeFileSync } from "node:fs";
@@ -11,7 +12,8 @@ import { setFigure, setLevel } from "../../src/runner/level.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
 import type { Line } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
-import { startTest, test, until } from "../dispatching.ts";
+import { countedBefore, didFor, repoWithFile, startTest, test, until } from "../dispatching.ts";
+import type { Started } from "../dispatching.ts";
 import { fakeRandom } from "../fake-random.ts";
 import { MINUTE } from "./dispatcher-shared.ts";
 import { LOOK, SECOND, busyMini, drawn, isFree, sceneOf, sorted } from "./rent-level-shared.ts";
@@ -22,6 +24,22 @@ const HOLDS = 'touch "$HOME/began"; until [ -e "$HOME/go" ]; do sleep 0.05; done
 
 /** The shards of a run that goes as so many, such as 1/2 and 2/2. */
 const shardsOf = (count: number) => Array.from({ length: count }, (_, i) => `${i + 1}/${count}`);
+
+/** Starts hive test in a repo with test-shards: true, for tests that took 800 seconds before, so that the run wants 8 shards. */
+function wantsEight(t: TestContext): Started {
+  countedBefore(800);
+  const run = startTest(t, repoWithFile(t, true).checkout);
+  t.after(() => run.process.kill("SIGKILL")); // Or it would wait for a dispatcher for good once the test has failed.
+  return run;
+}
+
+/** Waits until the hive test has passed, and checks what it said of how the tests run, and how the dispatcher noted that the run was queued. */
+async function wentAs(run: Started, says: string, queued: string): Promise<void> {
+  assert.equal(await run.ended, 0, run.said());
+  assert.deepEqual(run.said().match(/^The tests run as .*$/gm), [says]);
+  assert.deepEqual(didFor(process.env.HOME!, "repo").filter((line) => line.startsWith("repo: Queued as ")), [`repo: ${queued}`]);
+}
+const goesAs = (shards: number, why: string) => `The tests run as ${shards} shards, ${why}, and what they print shows once all have ended.`;
 
 /** Each row is how things stand, the level, or null when none was set, what happens then, and what the tests of a run do on the dispatcher's own worker, if a scene uses it. */
 const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestContext) => Promise<void>, just?: string][] = [
@@ -149,6 +167,60 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       assert.deepEqual(cloud.launched(), drawn(5));
     },
   ],
+  ...([
+    [6, 8, "by how long they took before", "Queued as 8 shards, as wanted"],
+    [5, 7, "one for each machine that could take them", "Queued as 7 shards of 8 wanted: only 7 machines could take them"],
+  ] as [room: number, shards: number, why: string, queued: string][]).map(([room, shards, why, queued]): (typeof SCENES)[number] => [
+    `a run that wants 8 shards, with 2 machines free and room to rent ${room}, goes as ${shards}, and each machine that is rented takes one that waits`,
+    "aggressive",
+    async ({ cloud, look, works }, t) => {
+      await setFigure("aggressive", "most", String(room));
+      await look();
+      const machines = [await works("mini"), await works("studio")];
+      const run = wantsEight(t);
+      await until(`2 shards run and ${room} wait`, async () => machines.every(({ has }) => has() === run.checkout) && (await standsHere())!.waiting === room);
+      await look();
+      assert.deepEqual(cloud.launched(), drawn(room));
+      for (const name of drawn(room)) machines.push(await works(`ubuntu@${name}`));
+      await until("each machine has a shard", () => machines.every(({ has }) => has() === run.checkout));
+      for (const machine of machines) machine.passAll();
+      await wentAs(run, goesAs(shards, why), queued);
+    },
+  ]),
+  [
+    "a run that wants 8 shards goes as 6 with 1 machine of the human's own, 5 to rent at most, and 2 of those rented, of which one is connected and one is starting",
+    "aggressive",
+    async (scene, t) => {
+      const { cloud, look, works, handsIn } = scene;
+      await setFigure("aggressive", "most", "5");
+      const mini = await busyMini(scene);
+      await handsIn("a");
+      await look();
+      assert.deepEqual(cloud.launched(), drawn(2));
+      const rented = await works("ubuntu@rent-10001");
+      await until("rent-10001 has the run", () => rented.has() === "/a");
+      const run = wantsEight(t);
+      await until("6 shards wait", async () => (await standsHere())!.waiting === 6);
+      for (const machine of [mini, rented]) machine.passAll();
+      await wentAs(run, goesAs(6, "one for each machine that could take them"), "Queued as 6 shards of 8 wanted: only 6 machines could take them");
+    },
+  ],
+  ...([
+    ["at off", "off", async () => {}],
+    ["while the dispatcher can't rent", "aggressive", async ({ cloud, look }) => {
+      cloud.fails("Unable to locate credentials");
+      await look();
+      assert.notEqual((await standsHere())!.cantRent, null);
+    }],
+  ] as [string, string, (scene: Scene) => Promise<void>][]).map(([what, level, arrange]): (typeof SCENES)[number] => [
+    `a run that wants 8 shards goes as one ${what} with 1 machine connected`,
+    level,
+    async (scene, t) => {
+      await arrange(scene);
+      (await scene.works("mini")).passAll();
+      await wentAs(wantsEight(t), "The tests run as one, since only 1 machine could take them.", "Queued as one run of 8 wanted: only 1 machine could take them");
+    },
+  ]),
   [
     "a machine that isn't connected yet takes one waiting run, and another one is rented only for a second run",
     "low",

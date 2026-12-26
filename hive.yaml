@@ -66,10 +66,10 @@ automerge: true
 issues: LAB
 
 # A run of the tests through the dispatcher goes as shards by how long they took
-# before, one for each 100 seconds, no more than the connected machines that could
-# take it, and no more than this. Each is a run of its own with TEST_SHARD=i/k. 32
-# is the most machines that the dispatcher rents, so it is no limit in practice.
-# See "Taking turns with the tests" in docs/tests.md.
+# before, one for each 100 seconds, no more than the machines that could take it,
+# connected or still to be rented, and no more than this. Each is a run of its own
+# with TEST_SHARD=i/k. 32 is the most machines that the dispatcher rents, so it is
+# no limit in practice. See "Taking turns with the tests" in docs/tests.md.
 test-shards: 32
 
 # A run of only this test area through the dispatcher goes only to this machine,

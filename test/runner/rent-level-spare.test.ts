@@ -75,13 +75,14 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     },
   ],
   ...([
-    ["one machine is busy and one of 2 idle ones is the spare goes as 3 shards, one for each", []],
-    ["one machine is busy and one of 3 idle ones is the spare and kept for pinned runs too goes as 3 shards, one for each of the others", ["studio"], true],
+    ["one machine is busy, one of 2 idle ones is the spare and one more can be rented goes as 4 shards, one for each", []],
+    ["one machine is busy, one of 3 idle ones is the spare and kept for pinned runs too and one more can be rented goes as 4 shards, one for each but the kept one", ["studio"], true],
   ] as [string, string[], boolean?][]).map(([what, others, isKept = false]): (typeof SCENES)[number] => [
     `a run of all the tests with test-shards: true while ${what}`,
     "aggressive",
     async (scene, t) => {
       const { cloud, look, works, handsIn } = scene;
+      await setFigure("aggressive", "most", "3");
       const mini = await busyMini(scene);
       await handsIn("a");
       await look();
@@ -100,7 +101,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       countedBefore(600);
       const split = startTest(t, repoWithFile(t, true).checkout);
       assert.equal(await split.ended, 0, split.said());
-      assert.deepEqual(split.said().match(/^The tests run as .*$/gm), ["The tests run as 3 shards, one for each machine that could take them, and what they print shows once all have ended."]);
+      assert.deepEqual(split.said().match(/^The tests run as .*$/gm), ["The tests run as 4 shards, one for each machine that could take them, and what they print shows once all have ended."]);
       first.passAll();
       await until("rent-10001 has no run", isFree("ubuntu@rent-10001"));
       assert.deepEqual((await standsHere())!.renting, { rented: 2, why: null }, "no machine is spare once none is in use");
@@ -108,10 +109,10 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
   ]),
   ...([
     ["with test-shards: 4 at max while 8 machines are idle goes as the 4 shards that hive.yaml says", 4, "max", 8, 4, "The tests run as 4 shards, as the repo's hive.yaml says, and what they print shows once all have ended."],
-    ["with test-shards: 4 at max while 3 machines are idle goes as 3 shards", 4, "max", 3, 3, "The tests run as 3 shards, one for each machine that could take them, and what they print shows once all have ended."],
+    ["with test-shards: 4 at max while 3 machines are idle and more can be rented goes as the 4 shards that hive.yaml says", 4, "max", 3, 4, "The tests run as 4 shards, as the repo's hive.yaml says, and what they print shows once all have ended."],
     ["with test-shards: 10 at max while 10 machines are idle goes as the 6 shards that 600 seconds give", 10, "max", 10, 6, "The tests run as 6 shards, by how long they took before, and what they print shows once all have ended."],
-    ["with test-shards: 4 at max while 1 machine is idle goes as one", 4, "max", 1, 0, "The tests run as one, since only 1 machine could take them."],
-    ["with test-shards: 4 at max while the only machine is busy and a run waits goes as one", 4, "max", 0, 0, "The tests run as one, since only 1 machine could take them."],
+    ["with test-shards: 4 at max while 1 machine is idle and more can be rented goes as the 4 shards that hive.yaml says", 4, "max", 1, 4, "The tests run as 4 shards, as the repo's hive.yaml says, and what they print shows once all have ended."],
+    ["with test-shards: 4 at max while the only machine is busy, a run waits and more can be rented goes as the 4 shards that hive.yaml says", 4, "max", 0, 4, "The tests run as 4 shards, as the repo's hive.yaml says, and what they print shows once all have ended."],
     ["with no test-shards at max while 8 machines are idle goes as one", undefined, "max", 8, 0, null],
     ["with test-shards: 4 at low while 8 machines are idle goes as the 4 shards that hive.yaml says", 4, "low", 8, 4, "The tests run as 4 shards, as the repo's hive.yaml says, and what they print shows once all have ended."],
   ] as [what: string, testShards: number | undefined, level: string, idle: number, shards: number, says: string | null][]).map(([what, testShards, level, idle, shards, says]): (typeof SCENES)[number] => [

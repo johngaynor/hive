@@ -1,6 +1,7 @@
 // Starts hive: none
-// How many rented machines the dispatcher's state has as starting, and how many as
-// leaving. rent-level-shared.ts has the dispatcher that these run.
+// How many rented machines the dispatcher's state has as starting, how many as
+// leaving, and how many more machines it says may come. rent-level-shared.ts has the
+// dispatcher that these run.
 
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
@@ -13,6 +14,7 @@ import { LOOK, busyMini, cantReach, drawn, sceneOf } from "./rent-level-shared.t
 import type { Scene, Working } from "./rent-level-shared.ts";
 
 const renting = async () => (await standsHere())!.renting;
+const mayCome = async () => (await standsHere())!.mayCome;
 /** Waits until the dispatcher's state has that of how it rents. */
 const untilRenting = (state: object) => until(`renting is ${JSON.stringify(state)}`, async () => isDeepStrictEqual(await renting(), state));
 
@@ -152,12 +154,14 @@ const SCENES: [what: string, level: string, play: (scene: Scene, t: TestContext)
     ["and no more once it has gone", async ({ cloud }, goesOn) => {
       goesOn();
       await untilRenting({ rented: 1, why: null, starting: 1 });
+      assert.equal(await mayCome(), 5, "the one that is starting, and 4 more up to the 5 of low");
       assert.deepEqual(cloud.terminated(), ["rent-2"]);
     }],
     ["and neither that nor starting is said while AWS can't be reached", async ({ cloud, look }, goesOn) => {
       cloud.fails("Unable to locate credentials");
       assert.deepEqual(await look(), ["rent-2"], "it is still being given back");
       assert.deepEqual(await renting(), { rented: null, why: cantReach("Unable to locate credentials").trimEnd() });
+      assert.equal(await mayCome(), undefined);
       goesOn();
     }],
   ] as [string, (scene: Scene, goesOn: () => void) => Promise<void>][]).map(([what, then]): (typeof SCENES)[number] => [
@@ -172,6 +176,7 @@ const SCENES: [what: string, level: string, play: (scene: Scene, t: TestContext)
       assert.deepEqual(await look(), ["rent-2"]);
       await until("the give-back waits for its list of the machines", () => cloud.heldLists() > 0);
       assert.deepEqual(await renting(), { rented: 2, why: null, starting: 1, leaving: 1 });
+      assert.equal(await mayCome(), 4, "the one that is starting, and 3 more up to the 5 of low, since the one that is leaving is still rented");
       await then(scene, goesOn);
     },
   ]),
