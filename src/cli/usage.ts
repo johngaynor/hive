@@ -232,6 +232,9 @@ export const USAGE = `Usage:
                               In the folder of a space with several repos, do so for each of them
   hive log --repo <name>      The same for the repo of that name, from the folder of a space with several repos.
                               The name is that of the repo's link in the space's repos
+  hive log --missed           Count the runs of some areas of the tests that cards of the repo you are in made, how many failed,
+                              and how many of those failed only outside the own tests of the files that the run had changed.
+                              List each of these last, and each that can't be judged, with why
   hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it.
                               In the folder of a space with several repos, watch each of them, with its name before each line
   hive watching               Say whether a watch runs for the repo you are in, and whether it starts the issues in Todo

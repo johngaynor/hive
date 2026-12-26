@@ -1,0 +1,230 @@
+// Starts hive: log
+import assert from "node:assert/strict";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { NOTHING_LOGGED } from "../../src/card/log-summary.ts";
+import type { Entry } from "../../src/card/log.ts";
+import { treeOf } from "../../src/card/log.ts";
+import { git, gitRaw } from "../../src/git/git.ts";
+import { clonedRepo, commitAll, cutOffGit, loseGit } from "../fake-claude.ts";
+import { hive } from "../fake-cli.ts";
+
+/** The hash of nothing that any repo here has. */
+const GONE = "a".repeat(40);
+
+const LOG = ".git/hive-log.jsonl";
+
+/** Writes the log of the repo in `checkout`, a line for each of `lines`, which is a card's failed run of some areas but for what it says. */
+function logged(checkout: string, ...lines: Partial<Entry>[]): void {
+  const whole = lines.map((line) => JSON.stringify({ time: "2026-12-26T09:00:00.000Z", card: "a-card", run: "1", step: "build/tests", event: "failed", areas: ["a"], ...line }));
+  writeFileSync(path.join(checkout, LOG), whole.map((line) => `${line}\n`).join(""));
+}
+
+function write(checkout: string, ...files: string[]): void {
+  for (const file of files) {
+    mkdirSync(path.dirname(path.join(checkout, file)), { recursive: true });
+    writeFileSync(path.join(checkout, file), "Mine\n");
+  }
+}
+
+/** What a line has of the code in `checkout` as it is now. */
+const codeOf = (checkout: string) => ({ commit: git(checkout, "rev-parse", "HEAD"), tree: treeOf(checkout) });
+
+/** The same, once `files` have changed and nothing is committed. */
+function changing(checkout: string, ...files: string[]) {
+  write(checkout, ...files);
+  return codeOf(checkout);
+}
+
+/** The same, once `files` have changed and are committed. */
+function committing(checkout: string, ...files: string[]) {
+  write(checkout, ...files);
+  commitAll(checkout);
+  return codeOf(checkout);
+}
+
+/** Tests that failed, one in each of `files`. */
+const failing = (...files: string[]) => ({ failedTests: files.map((file) => ({ name: `a test of ${file}`, file })) });
+
+/** What hive log --missed prints of one failed run, which is caught, missed with these files, or can't be judged for `why`. */
+function saysOfOne(commit: string, { missed, why }: { missed?: string; why?: string }): string {
+  return [
+    "Runs of some areas of the tests, by cards: 1",
+    "  Failed: 1, on 1 card",
+    `  Failed only outside the changed files' own tests: ${missed === undefined ? "0, on 0 cards" : "1, on 1 card"}`,
+    `  Can't be judged: ${why === undefined ? "0, on 0 cards" : "1, on 1 card"}`,
+    ...(missed === undefined ? [] : ["", "Failed only outside the changed files' own tests:", `  a-card, ${commit}: ${missed}`]),
+    ...(why === undefined ? [] : ["", "Can't be judged:", `  a-card, ${commit}: ${why}`]),
+    "",
+  ].join("\n");
+}
+
+/** Each row is a failed run, what its line has, and how it is judged: caught with neither, missed with the files listed, or why it can't be. */
+const JUDGED: [what: string, line: (checkout: string, commitToOrigin: (file: string) => string) => Partial<Entry>, judged: { missed?: string; why?: string }][] = [
+  ["in the own folder of a file that only the tree has changed", (c) => ({ ...changing(c, "src/a/x.ts"), uncommitted: true, ...failing("test/a/x.test.ts") }), {}],
+  ["outside the own folder of a file that only the tree has changed", (c) => ({ ...changing(c, "src/a/x.ts"), uncommitted: true, ...failing("test/b/x.test.ts") }), { missed: "test/b/x.test.ts" }],
+  ["in the own folder of a file that is committed", (c) => ({ ...committing(c, "src/a/x.ts"), ...failing("test/a/x.test.ts") }), {}],
+  ["in the own folder of a file that only origin has changed since", (c, commitToOrigin) => (commitToOrigin("src/b/x.ts"), { ...committing(c, "src/a/x.ts"), ...failing("test/b/x.test.ts") }), { missed: "test/b/x.test.ts" }],
+  ["both in an own folder and outside", (c) => ({ ...changing(c, "src/a/x.ts"), ...failing("test/b/x.test.ts", "test/a/x.test.ts") }), {}],
+  ["in an own folder, beside a test with no file", (c) => ({ ...changing(c, "src/a/x.ts"), failedTests: [{ name: "a test" }, ...failing("test/a/x.test.ts").failedTests] }), {}],
+  ["in test/cli.test.ts, for src/cli.ts, in a checkout without that test", (c) => ({ ...changing(c, "src/cli.ts"), ...failing("test/cli.test.ts") }), {}],
+  ["in test/docs.test.ts, for a doc, in a checkout without that test", (c) => ({ ...changing(c, "docs/x.md"), ...failing("test/docs.test.ts") }), {}],
+  ["in a changed test file", (c) => ({ ...changing(c, "test/b/x.test.ts"), ...failing("test/b/x.test.ts") }), {}],
+  ["beside a changed test file", (c) => ({ ...changing(c, "test/b/y.test.ts"), ...failing("test/b/x.test.ts") }), { missed: "test/b/x.test.ts" }],
+  ["with no changed file that has an own area", (c) => ({ ...changing(c, "src/lock.ts"), ...failing("test/a/x.test.ts") }), { missed: "test/a/x.test.ts" }],
+  ["only in an area that always runs", (c) => ({ ...changing(c, "src/a/x.ts"), ...failing("test/docs.test.ts") }), { missed: "test/docs.test.ts" }],
+  ["in several files outside, one of them twice and one with a line break and an escape", (c) => ({ ...changing(c, "src/a/x.ts"), ...failing("test/c.test.ts", "test/b/x.test.ts", "test/c.test.ts", "test/d\n\x1b.test.ts") }), { missed: "test/b/x.test.ts, test/c.test.ts, test/d␊␛.test.ts" }],
+  ["with no tree and no failed test", (c) => ({ commit: codeOf(c).commit }), { why: "its line has no tree" }],
+  ["with no tree", (c) => ({ commit: codeOf(c).commit, ...failing("test/b/x.test.ts") }), { why: "its line has no tree" }],
+  ["with no failed test, and a commit that is gone", (c) => ({ ...changing(c, "src/a/x.ts"), commit: GONE }), { why: "its line names no failed test" }],
+  ["with an empty list of failed tests", (c) => ({ ...changing(c, "src/a/x.ts"), failedTests: [] }), { why: "its line names no failed test" }],
+  ["with a commit and a tree that are gone", () => ({ commit: GONE, tree: GONE, ...failing("test/b/x.test.ts") }), { why: "its commit is gone from git" }],
+  ["with no commit", (c) => ({ tree: treeOf(c), ...failing("test/b/x.test.ts") }), { why: "its commit is gone from git" }],
+  ["with a commit that is no hash", (c) => ({ tree: treeOf(c), commit: "HEAD", ...failing("test/b/x.test.ts") }), { why: "its commit is gone from git" }],
+  ["with a tree that is gone", (c) => ({ commit: codeOf(c).commit, tree: GONE, ...failing("test/b/x.test.ts") }), { why: "its tree is gone from git" }],
+  [
+    "with a commit that a merge commit took into the default branch, and a test with no file",
+    (c) => {
+      git(c, "checkout", "--quiet", "-b", "work");
+      const code = committing(c, "src/a/x.ts");
+      git(c, "checkout", "--quiet", "main");
+      git(c, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "merge", "--quiet", "--no-ff", "--message=Merge", "work");
+      git(c, "push", "--quiet", "origin", "main");
+      return { ...code, failedTests: [{ name: "a test" }] };
+    },
+    { why: "its commit was merged as it is into the default branch" },
+  ],
+  [
+    "with a tree that git can't compare, and a test with no file",
+    (c) => ({ commit: codeOf(c).commit, tree: gitRaw(c, { input: `040000 tree ${GONE}\tsrc\n` }, "mktree", "--missing").trim(), failedTests: [{ name: "a test" }] }),
+    { why: "git can't compare its tree: <what git said>" },
+  ],
+  ["with a test with no file, beside one outside", (c) => ({ ...changing(c, "src/a/x.ts"), failedTests: [...failing("test/b/x.test.ts").failedTests, { name: "a test" }] }), { why: "a test that failed has no file in the log" }],
+];
+
+for (const [what, lineOf, judged] of JUDGED) {
+  const how = judged.missed !== undefined ? "is listed as missed" : judged.why !== undefined ? `can't be judged, since ${judged.why}` : "isn't missed";
+  test(`a run that failed ${what} ${how}`, (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    const line = lineOf(checkout, commitToOrigin);
+    logged(checkout, line);
+    const { status, stdout, stderr } = hive(checkout, "log", "--missed");
+    // Git's own words differ between its versions, but they are on this one line.
+    const said = stdout.replace(/(?<=git can't compare its tree: ).+/, "<what git said>");
+    assert.deepEqual([status, said, stderr], [0, saysOfOne(line.commit?.slice(0, 7) ?? "no commit", judged), ""]);
+  });
+}
+
+test("hive log --missed counts the runs of some areas by cards, with the cards of each count, and lists those missed and those that can't be judged in the log's order", (t) => {
+  const { checkout } = clonedRepo(t);
+  const code = changing(checkout, "src/a/x.ts");
+  const at = code.commit.slice(0, 7);
+  const inside = { ...code, ...failing("test/a/x.test.ts") };
+  const outside = { ...code, ...failing("test/b/x.test.ts") };
+  logged(
+    checkout,
+    { ...outside, card: "z-card" },
+    { ...outside, event: "started" },
+    { event: "passed" },
+    { ...code, event: "passed", card: "b-card" },
+    inside,
+    { ...outside, step: "review/tests", failedTests: failing("test/c.test.ts").failedTests },
+    { ...outside, run: "2" },
+    { ...outside, run: "2" },
+    { ...outside, card: "b\tcard", tree: undefined },
+    // None of these is a card's run of some areas that has ended.
+    { ...outside, card: undefined, run: undefined, step: "flaky-tests/tests" },
+    { ...outside, areas: undefined },
+    { ...outside, areas: [] },
+    { ...outside, step: "build" },
+  );
+  writeFileSync(path.join(checkout, LOG), '{"time":"2026-12-2', { flag: "a" });
+  const { status, stdout, stderr } = hive(checkout, "log", "--missed");
+  assert.deepEqual([status, stderr], [0, ""]);
+  assert.equal(
+    stdout,
+    [
+      "Runs of some areas of the tests, by cards: 8",
+      "  Failed: 6, on 4 cards",
+      "  Failed only outside the changed files' own tests: 4, on 3 cards",
+      "  Can't be judged: 1, on 1 card",
+      "",
+      "Failed only outside the changed files' own tests:",
+      `  z-card, ${at}: test/b/x.test.ts`,
+      `  a-card, ${at}: test/c.test.ts`,
+      `  a-card, ${at}: test/b/x.test.ts`,
+      `  a-card, ${at}: test/b/x.test.ts`,
+      "",
+      "Can't be judged:",
+      `  b␉card, ${at}: its line has no tree`,
+      "",
+      "1 line of the log couldn't be read, and was skipped.",
+      "",
+    ].join("\n"),
+  );
+});
+
+/** What hive log --missed prints of `runs` that passed, with none that failed. */
+const noneFailed = (runs: number) => `Runs of some areas of the tests, by cards: ${runs}\n  Failed: 0, on 0 cards\n  Failed only outside the changed files' own tests: 0, on 0 cards\n  Can't be judged: 0, on 0 cards\n`;
+
+/** Each row is a log for which no run has to be judged, in a repo with no origin, and what hive says. */
+const NO_ORIGIN_NEEDED: [what: string, write: (checkout: string) => void, says: string][] = [
+  ["no log", () => {}, `${NOTHING_LOGGED}\n`],
+  ["a log with only a line that was cut off", (c) => writeFileSync(path.join(c, LOG), '{"time"'), `${NOTHING_LOGGED}\n\n1 line of the log couldn't be read, and was skipped.\n`],
+  ["a log with no run of some areas", (c) => logged(c, { areas: undefined }), noneFailed(0)],
+  ["a log with only runs that passed", (c) => logged(c, { event: "passed" }, { event: "passed" }), noneFailed(2)],
+];
+
+for (const [what, write, says] of NO_ORIGIN_NEEDED) {
+  test(`hive log --missed needs no origin for ${what}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    git(checkout, "remote", "remove", "origin");
+    write(checkout);
+    const { status, stdout, stderr } = hive(checkout, "log", "--missed");
+    assert.deepEqual([status, stdout, stderr], [0, says, ""]);
+  });
+}
+
+/** Logs a failed run that would be missed. */
+const logMissed = (checkout: string) => logged(checkout, { ...changing(checkout, "src/a/x.ts"), ...failing("test/b/x.test.ts") });
+
+/** Each row is what hive log --missed can't go on with, what makes it so, the arguments after --missed, the exit code and what hive says. */
+const REFUSED: [what: string, spoil: (checkout: string) => void, more: string[], code: number, says: RegExp][] = [
+  ["the repo has no origin", (c) => git(c, "remote", "remove", "origin"), [], 1, /^This repo has no origin to tell what each run had changed against\.\n$/],
+  ["origin can't be asked", (c) => git(c, "remote", "set-url", "origin", path.join(c, "gone.git")), [], 1, /^GitHub couldn't be asked for the repo's default branch: .*gone\.git/],
+  ["the log can't be read", (c) => (rmSync(path.join(c, LOG)), mkdirSync(path.join(c, LOG))), [], 1, /^The log can't be read: EISDIR: .+\n$/],
+  ["another argument follows", () => {}, ["web"], 2, /^Usage:\n/],
+];
+
+for (const [what, spoil, more, code, says] of REFUSED) {
+  test(`hive log --missed says so and exits with ${code} when ${what}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    logMissed(checkout);
+    spoil(checkout);
+    const { status, stdout, stderr } = hive(checkout, "log", "--missed", ...more);
+    assert.deepEqual([status, stdout], [code, ""]);
+    assert.match(stderr, says);
+  });
+}
+
+/** Each row is a git that gives no answer, what makes it so, which may give back whether it has come to that, and what hive says. */
+const NO_ANSWER: [what: string, spoil: (t: TestContext) => (() => boolean) | void, says: RegExp][] = [
+  ["can't be started once the log was found", (t) => loseGit(t, "rev-parse --path-format=absolute --git-common-dir").isGone, /spawnSync git ENOENT/],
+  ["is ended by a signal as it looks for the commit", (t) => cutOffGit(t, "cat-file -e"), /SIGINT/],
+  ["is ended by a signal as it looks for the merge base", (t) => cutOffGit(t, "merge-base"), /SIGINT/],
+  ["is ended by a signal as it compares the tree", (t) => cutOffGit(t, "diff --name-status"), /SIGINT/],
+];
+
+for (const [what, spoil, says] of NO_ANSWER) {
+  test(`hive log --missed exits with 1 and judges no run when git ${what}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    logMissed(checkout);
+    const isSo = spoil(t);
+    const { status, stdout, stderr } = hive(checkout, "log", "--missed");
+    assert.ok(isSo?.() ?? true, "git is gone");
+    assert.deepEqual([status, stdout], [1, ""]);
+    assert.match(stderr, says);
+  });
+}
