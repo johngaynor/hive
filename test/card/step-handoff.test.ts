@@ -8,7 +8,7 @@ import { HiveError } from "../../src/error.ts";
 import { END, readFactory } from "../../src/factory/factory.ts";
 import type { Step } from "../../src/factory/factory.ts";
 import { allow, entryOf, forget, hashOf } from "../../src/factory/mcp-allowed.ts";
-import type { Handoff } from "../../src/card/run-types.ts";
+import type { Began, Handoff } from "../../src/card/run-types.ts";
 import { runStep } from "../../src/card/step.ts";
 import { git } from "../../src/git/git.ts";
 import { answered, clonedRepo, commitAll, copyOfFactory, fakeClaude, fickleOrigin, newRun, swap } from "../fake-claude.ts";
@@ -208,16 +208,33 @@ function withScopes(t: TestContext): string {
 }
 /** What claude prints in a session of that id that has docs, and that ends so. */
 const withDocs = (session: string, answer: Parameters<typeof answered>[1]) => `${JSON.stringify({ type: "system", subtype: "init", session_id: session, mcp_servers: [{ name: "docs", status: "connected" }] })}\n${answered(session, answer)}`;
+/** What claude was given with `flag`, if anything. It is given it once at most. */
+function givenIn({ args }: { args: string[] }, flag: string): string | undefined {
+  const given = args.filter((arg) => arg.startsWith(flag));
+  assert.ok(given.length <= 1, given.join("\n"));
+  return given[0]?.slice(flag.length);
+}
 /** The session that claude was told to carry on, if any. */
-const resumedIn = ({ args }: { args: string[] }) => args.find((arg) => arg.startsWith("--resume="))?.slice("--resume=".length);
+const resumedIn = (call: { args: string[] }) => givenIn(call, "--resume=");
+/** The id that claude was told to give a new session, if any. */
+const newIn = (call: { args: string[] }) => givenIn(call, "--session-id=");
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 for (const [what, went, step, resumed] of SESSIONS) {
-  test(`a step ${what} ${resumed === undefined ? "gets a fresh session" : "carries on a session"}`, async (t) => {
+  test(`a step ${what} ${resumed === undefined ? "gets a fresh session, by the id that hive says it begins" : "carries on a session, which hive says it begins"}`, async (t) => {
     const its = readFactory(withScopes(t));
     const claude = fakeClaude(t, [withDocs("new", { status: "done", handoff: "Done.", next: its.steps[step]!.next[0]!.step })]);
     const handoffs = went.map(([step, next, more], i): Handoff => ({ step, text: "Did it.", next, needsHuman: false, ...(more?.skipped ? {} : { session: `s${i + 1}` }), answers: [], ...more }));
-    await runStep(its, its.steps[step]!, { ...newRun("A card", claude.folder), handoffs });
-    assert.equal(resumedIn(claude.calls()[0]!), resumed);
+    const told: Began[] = [];
+    const from = new Date().toISOString();
+    const { heard } = await runStep(its, its.steps[step]!, { ...newRun("A card", claude.folder), handoffs }, { begins: (began) => told.push(began) });
+    const call = claude.calls()[0]!;
+    assert.equal(resumedIn(call), resumed);
+    if (resumed === undefined) assert.match(newIn(call) ?? "no id", UUID);
+    else assert.equal(newIn(call), undefined);
+    const at = told[0]?.at ?? "never";
+    assert.ok(from <= at && at <= new Date().toISOString(), `it began at ${at}`);
+    assert.deepEqual(told, [{ step, session: resumed ?? newIn(call), at, after: handoffs.length, ...(heard === null ? {} : { heard: true }) }]);
   });
 }
 
@@ -249,13 +266,19 @@ for (const [what, change, ran, at = 1] of CHANGED) {
       return isGone ? [new Error(`No conversation found with session ID: ${resumed}`), ended] : [ended];
     }));
     let run = newRun("A card", claude.folder);
-    for (const [i, [step, asks]] of ran.entries()) {
+    const told: Began[] = [];
+    const heard: boolean[] = [];
+    for (const [i, [step, asks, , isGone]] of ran.entries()) {
       if (i === at) change(folder);
       const its = readFactory(folder, { anyForeman: true }); // As that of a card under way is read.
-      run.handoffs.push({ ...(await runStep(its, its.steps[step]!, run)), ...(asks && { answers: ["yes"] }) });
+      const handoff = await runStep(its, its.steps[step]!, run, { begins: (began) => told.push(began) });
+      heard.push(...(isGone ? [true] : []), handoff.heard !== null); // The one that is gone here had an MCP server, and the new one in its place has none.
+      run.handoffs.push({ ...handoff, ...(asks && { answers: ["yes"] }) });
       run = JSON.parse(JSON.stringify(run)); // As the next hive reads it.
     }
-    assert.deepEqual(claude.calls().map(resumedIn), ran.flatMap(([, , resumed, isGone]) => (isGone ? [resumed, undefined] : [resumed])));
+    const calls = claude.calls();
+    assert.deepEqual(calls.map(resumedIn), ran.flatMap(([, , resumed, isGone]) => (isGone ? [resumed, undefined] : [resumed])));
+    assert.deepEqual(told.map((began) => [began.session, began.heard ?? false]), calls.map((call, i) => [resumedIn(call) ?? newIn(call), heard[i]]));
   });
 }
 

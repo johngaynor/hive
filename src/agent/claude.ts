@@ -4,6 +4,7 @@
 // until it has ended.
 
 import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { accessSync, constants, existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -75,6 +76,8 @@ export interface SessionSpec {
   skills?: string | undefined;
   /** The MCP servers that it has, whose tools it may use, but for one that a `deny` or `ask` rule of `settings` names. It is stopped when the `init` event that it begins with doesn't have each as connected, since the agent would work, and be paid for, without a tool that it was promised. With no such event, it goes on to its end, and only then its answer doesn't count. Whoever gives them sees to it that the entry of each is approved, since nothing here checks that: hive finds it out only as Claude Code runs it, and Claude Code may go on with one with a `url` whose headers it didn't get. The value that each secret of an approved entry has as the session starts is taken out of what Claude Code prints, as docs/mcp-servers.md says, with what stays in. The session doesn't start when an approval or such a secret can't be read. One that is missing stops nothing here. */
   servers?: SessionServer[] | undefined;
+  /** Told the id of the session right before claude is started for it, whether that is a new one or `resume`, and again when a new one takes the place of `resume`. With it, hive gives a new session its id, and without it, Claude Code does. When it throws, no claude is started. */
+  begins?: ((session: string) => void) | undefined;
   /** Told once the agent's process is there, which it never is when claude can't be started. */
   started?: (() => void) | undefined;
   /** Told what the agent does while it does it, a short line at a time. */
@@ -171,7 +174,7 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   await Promise.allSettled([billing, values]); // What is wrong with them is said only below, since an interrupt ends the keychain's command too.
   const note = agentNote(spec.folder);
   await hearInterrupt(); // An agent that starts after it would go on alone, and maybe without the repo's settings, when the git that looked for them was interrupted.
-  const { doing, stop, servers = [] } = spec;
+  const { begins, doing, stop, servers = [] } = spec;
   if (stop?.aborted) throw notBegun();
   const payer = await billing.catch((error: Error) => {
     throw new SessionError(error.message);
@@ -184,7 +187,14 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   const clean = cleaner(new Map([...takenOut, ...(key === null ? [] : [[key, "<the key>"] as const])]));
   const folders = gitFolders(spec.folder);
   const env = sessionEnv(payer, gitEnv(spec.folder, folders));
-  const running = promisify(execFile)("claude", sessionArgs(spec, folders), { cwd: spec.folder, env, maxBuffer: Infinity });
+  const newId = begins === undefined || spec.resume !== undefined ? undefined : randomUUID();
+  const args = sessionArgs(spec, folders, { newId }); // First, since it can throw, and no session begins then.
+  if (begins !== undefined) {
+    begins((spec.resume ?? newId)!);
+    await hearInterrupt(); // As above, since it may run git too.
+    if (stop?.aborted) throw notBegun();
+  }
+  const running = promisify(execFile)("claude", args, { cwd: spec.folder, env, maxBuffer: Infinity });
   // Claude Code prints its result when it fails too, so a failure is read the same way.
   const ended = running.then(
     (output) => ({ ...output, code: 0 }),
@@ -334,7 +344,7 @@ export async function openSession(spec: SessionSpec, { folders, env }: Ready): P
   const why = (error: unknown) => notStarted((error as NodeJS.ErrnoException).code, spec.folder, env);
   const run = async () => {
     const note = agentNote(spec.folder);
-    const args = sessionArgs(spec, folders, true);
+    const args = sessionArgs(spec, folders, { byHand: true });
     await stopWhenInterrupted();
     let child: ReturnType<typeof spawn>;
     try {
@@ -1034,8 +1044,8 @@ function serverConfig(servers: SessionServer[]): object {
   return { mcpServers: Object.fromEntries(servers.map((server) => [server.name, entryFor(server)])) };
 }
 
-/** What claude is started with for a session. One `byHand`, which the human opens in a terminal, has all but what only a session that prints its events and its answer takes, and is told nothing to do. */
-function sessionArgs(spec: SessionSpec, folders: GitFolders, byHand = false): string[] {
+/** What claude is started with for a session. One `byHand`, which the human opens in a terminal, has all but what only a session that prints its events and its answer takes, and is told nothing to do. `newId` is the id that a new one is to have, or undefined for one that is carried on or that Claude Code gives its id. */
+function sessionArgs(spec: SessionSpec, folders: GitFolders, { byHand = false, newId }: { byHand?: boolean; newId?: string | undefined } = {}): string[] {
   const { resume, model, effort, prompt, answer, may, trial, web, subagents, commands, settings: repo, skills, servers = [] } = spec;
   const settings = sessionSettings(repo, spec, folders);
   const always = may === "change" || may === "edit" ? rulesFor(allowedAt(may, trial !== undefined)) : may === "test" ? [TESTS] : [];
@@ -1048,6 +1058,7 @@ function sessionArgs(spec: SessionSpec, folders: GitFolders, byHand = false): st
   return [
     ...whenPrinting("--print"),
     ...(resume === undefined ? [] : [`--resume=${resume}`]),
+    ...(newId === undefined ? [] : [`--session-id=${newId}`]),
     ...whenPrinting("--output-format=stream-json", "--verbose", `--json-schema=${JSON.stringify(answer)}`), // Claude Code gives its events only with --verbose.
     `--append-system-prompt=${prompt}`,
     ...(model === "" ? [] : [`--model=${model}`]),
