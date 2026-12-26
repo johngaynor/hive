@@ -167,10 +167,10 @@ test("only the message whose Markdown Telegram refuses comes as plain text, as C
   claude.finish();
   const refused = () => telegram.tried().filter(({ method, failed }) => method === "sendRichMessage" && failed === true).length;
   await until("Telegram has said to wait", () => refused() === 1);
-  const since = Date.now();
   telegram.fail(null);
   await until("the first message is sent", () => sentOf(telegram).length > 0, 30);
-  assert.ok(Date.now() - since > (RETRY_AFTER - 1) * 1000, `it came after ${Date.now() - since} ms`); // A second less, since the test may see the refusal late.
+  const [said, sent] = telegram.tried().flatMap(({ method }, nth) => (method === "sendRichMessage" ? [telegram.times()[nth]!] : []));
+  assert.ok(sent! - said! >= RETRY_AFTER * 1000 - 100, `it came after ${sent! - said!} ms`); // A timer can end a little early.
   await until("the chat's process has ended", () => !isGoing(pid));
   assert.deepEqual(sentOf(telegram).map((asked) => [asked.method, textOf(asked)]), [["sendRichMessage", first.replace("$", "\\$").trimEnd()], ["sendRichMessage", second.replace("!", "")]]);
   assert.equal(readFileSync(chatFile(FIRST_THREAD, "output"), "utf8"), `Telegram couldn't do sendRichMessage: Too Many Requests: retry after ${RETRY_AFTER}\nIt tries again in ${RETRY_AFTER} seconds.\n`);

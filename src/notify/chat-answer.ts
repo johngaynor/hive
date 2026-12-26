@@ -221,6 +221,7 @@ async function promptFor(folder: string): Promise<string> {
 async function showWriting({ id, chat, thread, service, token }: Talk, update: number, live: Live, sent: AbortSignal): Promise<void> {
   const { rich } = service;
   let [tried, isShown, draftAt, typingAt] = ["", false, 0, 0];
+  let isAfterTyping = false; // Whether it showed typing last. With many chats typing is due each time, and a draft would never get its turn.
   let beat = 1;
   while (!sent.aborted) {
     let pause = 0;
@@ -236,14 +237,14 @@ async function showWriting({ id, chat, thread, service, token }: Talk, update: n
       if (isOver && isShown) [isShown, typingAt] = [false, now]; // The draft still stands, and the reply most likely comes next.
       const isTypingDue = !isShown && now - typingAt >= TYPING - 100; // A timer can end a little early.
       const isDraftDue = !isOver && (written !== tried || (isShown && now - draftAt >= DRAFT));
-      const text = isDraftDue && !isTypingDue && rich !== undefined ? richMessages(written, rich).at(-1)?.markdown : undefined;
+      const text = isDraftDue && (!isTypingDue || isAfterTyping) && rich !== undefined ? richMessages(written, rich).at(-1)?.markdown : undefined;
       if (hasEnded(id)) {
         // Nothing more is shown there.
-      } else if (isTypingDue) {
-        typingAt = now;
+      } else if (text === undefined && isTypingDue) {
+        [typingAt, isAfterTyping] = [now, true];
         await service.showTyping?.(token, chat, thread);
       } else if (text !== undefined) {
-        [tried, isShown, draftAt] = [written, false, now];
+        [tried, isShown, draftAt, isAfterTyping] = [written, false, now, false];
         const draft = rich!.draft(token, chat, thread, update, text);
         live.drafting = draft.catch(() => {});
         await draft;

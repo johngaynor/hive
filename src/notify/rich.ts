@@ -236,14 +236,21 @@ function blocksIn(line: string): number {
 /**
  * `line` with no image, no HTML and no formula left but in code. Code counts only
  * between backticks of this line, and in a table only within one cell. Every other
- * backtick is escaped, so that Telegram pairs none with one that hive didn't.
+ * backtick is escaped, so that Telegram pairs none with one that hive didn't, and
+ * so are three tildes or more, which would begin or end a code block when the line
+ * is cut right before them, or is in a quote.
  */
 function escaped(line: string, mayBeInTable: boolean): string {
   let made = "";
   for (let at = 0; at < line.length; ) {
     const rest = line.slice(at, at + 2);
     const image = /^\\?!+(?=\[)/.exec(line[at] === "!" || rest === "\\!" ? line.slice(at) : "")?.[0];
-    if (image !== undefined) {
+    const tildes = /^~{3,}/.exec(line[at] === "~" ? line.slice(at) : "")?.[0];
+    if (tildes !== undefined) {
+      made += "\\~".repeat(tildes.length);
+      at += tildes.length;
+    } else if (image !== undefined) {
+      made = made.replace(/(?:\\?!)+$/, ""); // Else one that is right before it would make an image of the link, as in `!\![`.
       at += image.length;
       if (line.startsWith("[]", at)) {
         made += "[image]";

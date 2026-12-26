@@ -143,6 +143,11 @@ export function noteStop(id: string, update: number): void {
   save(fileOf(id, STOPPED), `${update}\n`);
 }
 
+/** Takes that note back, when the Stop ended nothing. */
+export function forgetStop(id: string): void {
+  rmSync(fileOf(id, STOPPED), { force: true });
+}
+
 /** Whether a Stop was noted for the turn that answers the message of `update`. When that can't be read, it counts as none. */
 export function isStopped(id: string, update: number | null): boolean {
   try {

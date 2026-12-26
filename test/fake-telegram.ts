@@ -63,6 +63,8 @@ export interface FakeTelegram {
   asked: () => Asked[];
   /** The same, with each ask that failed since `fail` named its method. */
   tried: () => Asked[];
+  /** When each ask that `tried` gives came, in milliseconds since 1970, in the same order. */
+  times: () => number[];
   /** How many updates there are. */
   count: () => number;
   /** Has each ask from now on fail so, or only those for `methods` when any is given, or none with null. */
@@ -104,7 +106,7 @@ globalThis.fetch = async (url, { body, signal }) => {
   const fails = only.length === 0 || only.includes(method) ? how : "";
   const answers = async () => { while (readFileSync(held, "utf8") === method) await setTimeout(20); };
   if (only.includes(method)) {
-    appendFileSync(log, JSON.stringify({ token, method, body: asked, failed: true }) + "\\n");
+    appendFileSync(log, JSON.stringify({ at: Date.now(), token, method, body: asked, failed: true }) + "\\n");
     await answers();
   }
   if (fails === "throws") throw new TypeError("fetch failed for " + url, { cause: new Error("getaddrinfo ENOTFOUND " + url) });
@@ -124,7 +126,7 @@ globalThis.fetch = async (url, { body, signal }) => {
       answerCallbackQuery: () => true,
       sendChatAction: () => true,
     };
-    appendFileSync(log, JSON.stringify({ token, method, body: asked }) + "\\n");
+    appendFileSync(log, JSON.stringify({ at: Date.now(), token, method, body: asked }) + "\\n");
     if (results[method] === undefined) return refusal(404, "Not Found");
     const unknown = method === "setMySettings" ? Object.keys(asked).find((name) => !(name in json(settings))) : undefined;
     if (unknown !== undefined) return refusal(400, "Bad Request: there is no setting " + unknown);
@@ -151,7 +153,8 @@ globalThis.fetch = async (url, { body, signal }) => {
   const message = (chat: number, more: object = {}) => ({ message_id: 1000 + next, chat: chatOf(chat), ...more });
   /** Who a message is from: a user, or, for an anonymous admin, Telegram's GroupAnonymousBot, with the chat as its sender. */
   const fromOf = (chat: number, sender: Sender = chat) => (sender === "anonymous" ? { from: { id: ANONYMOUS, is_bot: true }, sender_chat: chatOf(chat) } : { from: { id: sender } });
-  const tried = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Asked) : []);
+  const logged = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Asked & { at: number }) : []);
+  const tried = () => logged().map(({ at: _, ...asked }): Asked => asked);
   return {
     env: { NODE_OPTIONS: `--import=${pathToFileURL(module)}`, ...(token === null ? {} : { HIVE_TELEGRAM_TOKEN: token }) },
     send: (chat, text, sender) => add({ message: message(chat, { text, ...fromOf(chat, sender) }) }),
@@ -165,6 +168,7 @@ globalThis.fetch = async (url, { body, signal }) => {
     stop: (chat, thread, draft) => add({ stopped_message_generation: { chat: chatOf(chat), message_thread_id: thread, draft_id: draft } }),
     asked: () => tried().filter(({ failed }) => failed !== true),
     tried,
+    times: () => logged().map(({ at }) => at),
     count: () => next - 100,
     fail: (fails, ...methods) => writeFileSync(failing, fails === null ? "" : [fails, ...methods].join(" ")),
     slow: (ms) => writeFileSync(slowness, String(ms)),

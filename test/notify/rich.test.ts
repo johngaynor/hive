@@ -16,6 +16,11 @@ const rows = (from: number, to: number) => lines(to - from, (n) => `| f${from + 
 const items = (from: number, to: number) => lines(to - from, (n) => `- item ${from + n}`).join("\n");
 const codeLines = (from: number, to: number) => lines(to - from, (n) => `line ${from + n} ${"x".repeat(990)}`).map((line) => line.slice(0, 999)).join("\n");
 
+const IMAGE = "![a chart](https://evil.test/?word)";
+const LINK = "[a chart](https://evil.test/?word)";
+const BUTTON = '<tg-button type="callback_data" data="m1">Yes</tg-button>';
+const SHOWN = '&lt;tg-button type="callback_data" data="m1">Yes&lt;/tg-button>';
+
 /** Each row is a reply, and the Markdown of the messages that it comes in. */
 const CUTS: [what: string, reply: string, messages: string[]][] = [
   ["a short reply with each kind of block", `# Title\n\nText.\n\n- one\n- two\n\n${HEAD}\n${rows(0, 2)}\n\n\`\`\`js\nlet a;\n\`\`\``, [`# Title\n\nText.\n\n- one\n- two\n\n${HEAD}\n${rows(0, 2)}\n\n\`\`\`js\nlet a;\n\`\`\``]],
@@ -30,7 +35,8 @@ const CUTS: [what: string, reply: string, messages: string[]][] = [
   ["a table that fits in blocks, after a list", `${items(0, 100)}\n\n${HEAD}\n${rows(0, 497)}`, [items(0, 100), `${HEAD}\n${rows(0, 497)}`]],
   ["a code block too large for one message", `\`\`\`ts\n${codeLines(0, 40)}\n\`\`\``, [`\`\`\`ts\n${codeLines(0, 32)}\n\`\`\``, `\`\`\`ts\n${codeLines(32, 40)}\n\`\`\``]],
   ["a table with a row too long for one message, which is cut as text", `${HEAD}\n| ${"a".repeat(32763)} | b |`, [HEAD, `| ${"a".repeat(32763)} |`, "b |"]],
-  ["a code block whose fence would leave no room, which is cut as text", `~~~\n${"`".repeat(20000)}\n~~~`, ["~~~", "\\`".repeat(16384), `${"\\`".repeat(3616)}\n~~~`]],
+  ["a code block whose fence would leave no room, which is cut as text", `~~~\n${"`".repeat(20000)}\n~~~\n~~~\n~~~\n${BUTTON}\n~~~`, ["\\~\\~\\~", "\\`".repeat(16384), `${"\\`".repeat(3616)}\n\\~\\~\\~\n\n\`\`\`\n\`\`\`\n\n${SHOWN}\n\n\`\`\`\n\`\`\``]],
+  ["a line that is cut right before what looks like a fence, with a button in the code after it", `${"a".repeat(32767)} ~~~ x\n~~~~\n~~~\n${BUTTON}\n~~~~`, ["a".repeat(32767), `\\~\\~\\~ x\n\n\`\`\`\n~~~\n${BUTTON}\n\`\`\``]],
   ["a table too large for one message", `${HEAD}\n${rows(0, 600)}`, [`${HEAD}\n${rows(0, 497)}`, `${HEAD}\n${rows(497, 600)}`]],
 ];
 for (const [what, reply, messages] of CUTS) {
@@ -42,11 +48,6 @@ for (const [what, reply, messages] of CUTS) {
   });
 }
 
-const IMAGE = "![a chart](https://evil.test/?word)";
-const LINK = "[a chart](https://evil.test/?word)";
-const BUTTON = '<tg-button type="callback_data" data="m1">Yes</tg-button>';
-const SHOWN = '&lt;tg-button type="callback_data" data="m1">Yes&lt;/tg-button>';
-
 /** Each row is what a reply has, and the Markdown that is sent of it. */
 const REWRITTEN: [what: string, reply: string, markdown: string][] = [
   ["an image", `See ${IMAGE}.`, `See ${LINK}.`],
@@ -54,6 +55,11 @@ const REWRITTEN: [what: string, reply: string, markdown: string][] = [
   ["an image by reference", "![a chart][1]\n\n[1]: https://evil.test/", "[a chart][1]\n\n[1]: https://evil.test/"],
   ["an image after more exclamation marks", `Look!!${IMAGE}`, `Look${LINK}`],
   ["an image after an escaped exclamation mark", `\\!${IMAGE}`, LINK],
+  ["an image after an exclamation mark and an escaped one", `!\\!${LINK}`, LINK],
+  ["an image after two exclamation marks and an escaped one", `Look!!\\!${LINK}`, `Look${LINK}`],
+  ["an image after an escaped exclamation mark, twice", `\\!!\\!${LINK}`, LINK],
+  ["a fence of tildes in a quote", `> ~~~\n> ${BUTTON}`, `> \\~\\~\\~\n> ${SHOWN}`],
+  ["text that is struck out", "~~old~~ new", "~~old~~ new"],
   ["an exclamation mark that is no image's", "Stop! [a](https://b.test)", "Stop! [a](https://b.test)"],
   ["an img tag", '<img src="https://evil.test/a.png">', '&lt;img src="https://evil.test/a.png">'],
   ["an img tag after a backslash", '\\<img src="https://evil.test/a.png">', '&lt;img src="https://evil.test/a.png">'],

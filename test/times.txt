@@ -139,7 +139,7 @@
 93.1 test/notify/notifier-chats.test.ts
 48.6 test/notify/notifier-events.test.ts
 30.2 test/notify/notifier-merges.test.ts
-189.6 test/notify/notifier-talks.test.ts
+201.4 test/notify/notifier-talks.test.ts
 11.3 test/notify/notifier.test.ts
 0.2 test/notify/rich.test.ts
 0.1 test/plain.test.ts

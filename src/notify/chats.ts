@@ -19,7 +19,7 @@ import { inOneLine } from "../plain.ts";
 import { notifierFile } from "../runner/reach.ts";
 import { SpacesUnread, eachLink, listSpaces } from "../space/space.ts";
 import type { SpaceListing } from "../space/space.ts";
-import { OUTPUT, chatsIn, dropMessage, dropMessages, endBy, fileOf, forgetChat, hasEnded, isAnswered, isChats, isDue, isEndedBy, keepMessage, noteStop, readChat, saveChat, signalTo, standOf, turnOf } from "./chat-files.ts";
+import { OUTPUT, chatsIn, dropMessage, dropMessages, endBy, fileOf, forgetChat, forgetStop, hasEnded, isAnswered, isChats, isDue, isEndedBy, isStopped, keepMessage, noteStop, readChat, saveChat, signalTo, standOf, turnOf } from "./chat-files.ts";
 import { cutTo, findToken } from "./notifier.ts";
 import type { Notifier, Update } from "./notifier.ts";
 
@@ -156,8 +156,10 @@ export async function endChat(service: Notifier, token: string, chat: string, th
  * `draft`, by a Stop under it: it notes that, and then ends only its claude, so
  * that the chat's hive sends what was written and goes on with the next message.
  * It does nothing in a thread that is no chat's, or for a turn that has ended, as
- * with a second tap, and once Claude has given the whole reply, that is sent. A
- * Stop is never told of in the thread by this: `says` is told what came of it.
+ * with a second tap, and once Claude has given the whole reply, that is sent. When
+ * it ends no claude, it takes the note back, so that nothing that goes wrong with
+ * the reply later on is put down to the Stop, but for a note that was there before:
+ * another tap ended the claude then. Only `says` is told what came of it.
  */
 export function stopReply(chat: string, thread: number, draft: number, says: (line: string) => void): void {
   const id = `${chat}-${thread}`;
@@ -167,10 +169,16 @@ export function stopReply(chat: string, thread: number, draft: number, says: (li
     return turn?.update === draft && !turn.ended;
   };
   if (!isItsTurn()) return;
+  const wasNoted = isStopped(id, draft);
   try {
     noteStop(id, draft);
-    if (!isItsTurn()) return; // The next turn may have begun by now, and its claude is to go on.
-    if (signalTo(id, "claude", "SIGTERM") !== null) says(`Stopped the reply in thread ${thread}.`);
+    let hasEndedIt = false;
+    try {
+      hasEndedIt = isItsTurn() && signalTo(id, "claude", "SIGTERM") !== null; // The next turn may have begun by now, and its claude is to go on.
+    } finally {
+      if (!hasEndedIt && !wasNoted) forgetStop(id);
+    }
+    if (hasEndedIt) says(`Stopped the reply in thread ${thread}.`);
   } catch (error) {
     says(`Couldn't stop the reply in thread ${thread}: ${saidBy(error).split("\n")[0]}`);
   }
