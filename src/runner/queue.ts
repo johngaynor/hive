@@ -31,16 +31,18 @@ export interface Left {
   without: string[];
   /** The only machine that it is to go to, as the repo's hive.yaml names it, or "" when it may go to any. */
   pinned: string;
+  /** When it was handed in, in milliseconds since 1970, also once it has gone back in the queue. */
+  handedIn: number;
   /** The worker that it went back from since it failed there before any test, or null when it never did. */
   backFrom: string | null;
-  /** Whether it is a shard that a machine is rented for by itself, as `add` was given it. It is left out for any other run. */
+  /** Whether it is a shard that came of hive rent shards, as `add` was given it. It is left out for any other run. */
   rents?: true;
   /** The worker that has it, or null while it waits: its name, which of its processes that is, the id of this time that the run was given out, and what the worker runs the tests with. */
   by: { worker: string; process: string; take: string; tools: string } | null;
 }
 
 export interface Queue {
-  /** Puts a run at the end of the agent's queue, of all the tests or only of `areas`, or of the `shard` of either, and gives back its id. Each shard is a run of its own. A run that is `first` goes out before every run that waits and isn't, also once it has gone back in the queue. `pinned` is as in Left. Such a run goes out before every one that isn't pinned, but `next` doesn't look at which machine it is pinned to: its `except` is to have the run when another machine asks. `without` is as in Left too. `split` is the id that all the runs of one hive test share, or "" for a run of an older one, which gave none. A run that `rents` is a shard that came of hive rent shards, which the scaler counts as a run of its own. */
+  /** Puts a run at the end of the agent's queue, of all the tests or only of `areas`, or of the `shard` of either, and gives back its id. Each shard is a run of its own. A run that is `first` goes out before every run that waits and isn't, also once it has gone back in the queue. `pinned` is as in Left. Such a run goes out before every one that isn't pinned, but `next` doesn't look at which machine it is pinned to: its `except` is to have the run when another machine asks. `without` is as in Left too. `split` is the id that all the runs of one hive test share, or "" for a run of an older one, which gave none. A run that `rents` is a shard that came of hive rent shards, for which the scaler rents however short it has waited. */
   add: (agent: string, checkout?: string, areas?: string[], shard?: string, first?: boolean, pinned?: string, without?: string[], split?: string, rents?: boolean) => number;
   /** Whether a run with that `split` that isn't pinned was added before, also one that has ended. */
   hasSplit: (split: string) => boolean;
@@ -81,7 +83,7 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE INDEX IF NOT EXISTS runs_by_agent ON runs (agent_id, started_at);
 CREATE INDEX IF NOT EXISTS runs_by_status ON runs (status);`;
 
-/** The columns that a table of an older hive may not have. `areas` has their names with a space between them, and is empty for all the tests. `shard` is empty for a run that is no shard. `first` is `yes` for a run that goes out before the others, and empty or null for any other, as each run of an older hive is. `tools` is what the worker that has the run runs the tests with. `back_from` is the worker that the run went back from since it failed there before any test, and null when it never did. `pinned` is the only machine that the run is to go to, and empty or null when it may go to any. `left_out` has the areas that its tests are to leave out, as `areas` has its own, and is empty or null for none. `split` is the id that all the runs of one hive test share, and empty or null for a run of an older one. `rents` is `yes` for a shard that a machine is rented for by itself, and empty or null for any other run. */
+/** The columns that a table of an older hive may not have. `areas` has their names with a space between them, and is empty for all the tests. `shard` is empty for a run that is no shard. `first` is `yes` for a run that goes out before the others, and empty or null for any other, as each run of an older hive is. `tools` is what the worker that has the run runs the tests with. `back_from` is the worker that the run went back from since it failed there before any test, and null when it never did. `pinned` is the only machine that the run is to go to, and empty or null when it may go to any. `left_out` has the areas that its tests are to leave out, as `areas` has its own, and is empty or null for none. `split` is the id that all the runs of one hive test share, and empty or null for a run of an older one. `rents` is `yes` for a shard that came of hive rent shards, and empty or null for any other run. */
 const ADDED = ["checkout", "worker_process", "take_id", "areas", "shard", "first", "tools", "back_from", "pinned", "left_out", "split", "rents"];
 
 /** Whether a run is pinned to a machine. */
@@ -150,7 +152,7 @@ export function openQueue(file: string): Queue {
   const find = table.prepare(NEXT);
   const start = table.prepare(START);
   const waiting = table.prepare(WAITING);
-  const left = table.prepare("SELECT id, agent_id, checkout, areas, shard, status, worker_id, worker_process, take_id, tools, back_from, pinned, left_out, rents FROM runs WHERE status IN ('waiting', 'running') ORDER BY id");
+  const left = table.prepare("SELECT id, agent_id, checkout, areas, shard, status, worker_id, worker_process, take_id, tools, back_from, pinned, left_out, rents, created_at FROM runs WHERE status IN ('waiting', 'running') ORDER BY id");
   const since = table.prepare("SELECT id FROM runs WHERE status = 'running' AND started_at <= ?");
   const renew = table.prepare("UPDATE runs SET lease_expires_at = ? WHERE id = ?");
   const lapsed = table.prepare("SELECT id FROM runs WHERE status = 'running' AND lease_expires_at < ?");
@@ -168,8 +170,8 @@ export function openQueue(file: string): Queue {
     },
     order: () => inTurn(waiting.all() as unknown as Waiting[]),
     left: () =>
-      (left.all() as { id: number; agent_id: string; checkout: string | null; areas: string | null; shard: string | null; status: string; worker_id: string | null; worker_process: string | null; take_id: string | null; tools: string | null; back_from: string | null; pinned: string | null; left_out: string | null; rents: string | null }[]).map(
-        ({ id, agent_id: agent, checkout, areas, shard, status, worker_id: worker, worker_process: process, take_id: take, tools, back_from: backFrom, pinned, left_out: without, rents }) => ({
+      (left.all() as { id: number; agent_id: string; checkout: string | null; areas: string | null; shard: string | null; status: string; worker_id: string | null; worker_process: string | null; take_id: string | null; tools: string | null; back_from: string | null; pinned: string | null; left_out: string | null; rents: string | null; created_at: number }[]).map(
+        ({ id, agent_id: agent, checkout, areas, shard, status, worker_id: worker, worker_process: process, take_id: take, tools, back_from: backFrom, pinned, left_out: without, rents, created_at: handedIn }) => ({
           id,
           agent,
           checkout,
@@ -177,6 +179,7 @@ export function openQueue(file: string): Queue {
           shard: shard ?? "",
           without: areasIn(without),
           pinned: pinned ?? "",
+          handedIn,
           backFrom,
           ...(rents === "yes" ? { rents: true as const } : {}),
           by: status === "waiting" ? null : { worker: worker ?? "", process: process ?? "", take: take ?? "", tools: tools ?? "" },

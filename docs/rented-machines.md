@@ -348,14 +348,14 @@ The sign-in, or the profile's user, needs these permissions, as a policy. The la
 
 ## Let hive rent by itself
 
-`hive rent level low` has the dispatcher rent a machine for each run that has waited 10 minutes, as `hive rent up` does, and give each one back once it is idle, as `hive rent down` does. Each level has its own figures, and these are the defaults:
+`hive rent level low` has the dispatcher rent a machine for each run or shard that has waited 10 minutes, as `hive rent up` does, and give each one back once it is idle, as `hive rent down` does. Each level has its own figures, and these are the defaults:
 
 | Level | A machine is rented for | A run waits before a machine is rented | Most machines | No run before it is given back |
 |---|---|---|---|---|
 | `max` | nothing: all are rented at once | | 32 | never, while the level holds |
-| `aggressive` | each waiting run, plus 1 spare | no time | 32 | 1 minute |
-| `moderate` | each waiting run | 5 minutes, or none when 5 or more runs wait | 8 | 1 minute |
-| `low` | each waiting run | 10 minutes | 5 | 1 minute |
+| `aggressive` | each waiting run or shard, plus 1 spare | no time | 32 | 1 minute |
+| `moderate` | each waiting run or shard | 5 minutes, or none when 5 or more runs wait | 8 | 1 minute |
+| `low` | each waiting run or shard | 10 minutes | 5 | 1 minute |
 | `off` | nothing | | 0 | none: it is given back at once |
 
 You can set five of these figures for each of `low`, `moderate` and `aggressive`: [how long a run waits](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it), [from how many waiting runs on none has to](#set-from-how-many-waiting-runs-on-none-has-to-wait), [how many spares there are](#set-how-many-spare-machines-a-level-keeps), [the most machines](#set-how-many-machines-a-level-rents-at-most), and [how long a machine has no run](#set-how-long-a-machine-has-no-run-before-it-is-given-back), which is the idle time of the level. For `max`, you can set the most machines.
@@ -410,18 +410,20 @@ The dispatcher looks every 15 seconds which runs wait and which machines AWS lis
 
 - **A run that one of your own machines is free to take** doesn't count. A machine is your own when it has no price. A run that waits for another machine, since the free one is [kept for pinned runs](tests.md#a-test-area-that-runs-on-one-machine), does count.
 - **A run that is [pinned to one machine](tests.md#a-test-area-that-runs-on-one-machine)** doesn't count, since no other machine could take it.
-- **A run in [shards](tests.md#taking-turns-with-the-tests) counts as one,** and only while no machine has any of its shards. When [`hive rent shards`](#have-a-long-run-rent-a-machine-for-each-shard) split it, each of its shards that waits counts as a run of its own, also while a machine has another one.
 - **A run for which a rented machine is free or on its way** has no other one rented. A machine is on its way from its launch until its worker has connected. A machine isn't free for a run that couldn't be started there, or that [went back from there](tests.md#running-the-tests-on-other-machines) and is to go to another machine. Nor is one that is [kept for pinned runs](tests.md#a-test-area-that-runs-on-one-machine) free for a run that waits for another machine.
+
+**Each [shard](tests.md#taking-turns-with-the-tests) of a run that waits counts as a run of its own here,** also while a machine has another shard of that run. So one that is left waiting, such as one whose machine has gone, gets a machine of its own by the same rules, up to the most that the level rents. Two things differ for shards, as told below: from when their time counts, and how they count towards the 5 runs of `moderate`.
 
 **At `low`, a machine is rented for a run only once the run has waited 10 minutes, and at `moderate` 5 minutes,** since one of the busy machines is often free before that. These are the defaults, and you can [set another time](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it), also at `aggressive`. As the dispatcher looks every 15 seconds, the machine is rented up to 15 seconds after that:
 
-- **The time is each run's own.** It counts from when the run last started to wait, by the rules above. A run in shards has one time, from when it started to wait as a whole, unless [`hive rent shards`](#have-a-long-run-rent-a-machine-for-each-shard) split it. Its shards then have to wait for no time at all. A run that a machine took and that then went back in its queue starts anew.
+- **The time is each run's own.** It counts from when the run last started to wait, by the rules above. A run that a machine took and that then went back in its queue starts anew.
+- **The time of a shard counts from when its run was handed in,** also when the shard went back in its queue or the dispatcher started again since. So a shard that goes back after that time has a machine rented for it at the next look. A shard that came of [`hive rent shards`](#have-a-long-run-rent-a-machine-for-each-shard) has to wait for no time at all.
 - **Until then, the run still goes to any machine that asks for one,** your own or rented, but for one that is [kept for pinned runs](tests.md#a-test-area-that-runs-on-one-machine) while another could take the run. When one takes it, nothing is rented for it.
-- **At `moderate`, 5 or more runs that wait at once don't have to wait that long,** however long each has waited, since more work is then coming. Runs for which a rented machine is free or on its way count towards the 5 too, and so does each shard that came of [`hive rent shards`](#have-a-long-run-rent-a-machine-for-each-shard). With 4 or fewer, each goes by its own time again. `low` and `aggressive` have no such rule by default, and you can [set the number](#set-from-how-many-waiting-runs-on-none-has-to-wait) at all three.
-- **A run that no busy machine could take doesn't wait,** since it would gain nothing by it, so a machine is rented for it at the next look. A busy machine could take it when it is your own or rented, has a run, is switched on, isn't held and can run tests, and the run isn't one that couldn't be started there, or that [went back from there](tests.md#running-the-tests-on-other-machines) and is to go to another machine. One that is [kept for pinned runs](tests.md#a-test-area-that-runs-on-one-machine) could take a run that isn't pinned only when no machine that isn't kept could. A machine that has just ended a run still counts as busy until it asks for the next one, for a minute at most, since it looks at its tools first.
+- **At `moderate`, 5 or more runs that wait at once don't have to wait that long,** however long each has waited, since more work is then coming. Runs for which a rented machine is free or on its way count towards the 5 too. All the shards of one run that wait count as one there, so 8 shards of one run wait the 5 minutes. With 4 other runs beside them, none of the 12 has to. Only a shard that came of [`hive rent shards`](#have-a-long-run-rent-a-machine-for-each-shard) counts as one by itself. With 4 or fewer, each goes by its own time again. `low` and `aggressive` have no such rule by default, and you can [set the number](#set-from-how-many-waiting-runs-on-none-has-to-wait) at all three.
+- **A run or shard that no busy machine could take doesn't wait,** since it would gain nothing by it, so a machine is rented for it at the next look. A busy machine could take it when it is your own or rented, has a run, is switched on, isn't held and can run tests, and the run isn't one that couldn't be started there, or that [went back from there](tests.md#running-the-tests-on-other-machines) and is to go to another machine. One that is [kept for pinned runs](tests.md#a-test-area-that-runs-on-one-machine) could take a run that isn't pinned only when no machine that isn't kept could. A machine that has just ended a run still counts as busy until it asks for the next one, for a minute at most, since it looks at its tools first.
 - **The time only holds back renting.** In all else, a run that hasn't waited that long counts as waiting. So no machine that could take it is given back meanwhile, as said below.
 - **When the level changes or you set another time,** each run is judged by the new time and by how long it has waited already. So after a change from `low` to `aggressive` with its default, machines are rented for all the waiting runs at the next look, up to the cap.
-- **A dispatcher that has just started** counts from when it first saw the run wait.
+- **A dispatcher that has just started** counts from when it first saw the run wait, but for a shard, whose time goes on.
 
 The cap counts every machine with the tag `hive-rent=yes` that is pending or running, also one that is still starting, is switched off, is [held](tests.md#running-the-tests-on-other-machines) or can't run tests. Those last three take no waiting run. A machine without that tag isn't counted.
 
@@ -443,7 +445,7 @@ The cap counts every machine with the tag `hive-rent=yes` that is pending or run
 
 - **Once another profile holds than the one that failed,** since you set, changed or removed it, the dispatcher doesn't wait for the 5 minutes to end: it asks AWS with what holds now at its next look, up to 15 seconds later. When AWS answers, that look rents for the runs that wait, as the level says, unless the dispatcher still waits after a launch that AWS refused. When AWS can't be reached with that either, the 5 minutes start anew, and the dispatcher says why, unless it has just said the same, as when there is no `aws` command.
 - **The same name set again doesn't end the 5 minutes,** and neither does a new sign-in for the same profile. The dispatcher then asks AWS again once they are over.
-- **It also writes the event `cant-rent`** to [the events file](the-events-file.md#the-events-file), which [the notifier](telegram-notifications.md#telegram-notifications) sends to your phone. It does so at the first look at which a run waits and the level isn't `off`, and then no more until AWS has answered a look and can't be reached again, also when a new profile fails too. The event counts the runs that wait by the list above, also those for which a rented machine is free or on its way, and those that haven't waited as long as the level says yet.
+- **It also writes the event `cant-rent`** to [the events file](the-events-file.md#the-events-file), which [the notifier](telegram-notifications.md#telegram-notifications) sends to your phone. It does so at the first look at which a run waits and the level isn't `off`, and then no more until AWS has answered a look and can't be reached again, also when a new profile fails too. The event counts the runs that wait by the list above, where each shard is one, also those for which a rented machine is free or on its way, and those that haven't waited as long as the level says yet.
 - **The event can come after you have signed in again.** Between two times that it asks AWS, which are 5 minutes apart while the profile stays the same, the dispatcher goes by how the last one ended. So when no event was written yet, you sign in, and a run then starts to wait before AWS is asked again, the event still says that AWS can't be reached.
 - **When AWS refuses a launch,** such as when no template has room, the dispatcher says why once too, and tries to rent again after 5 minutes, or at `max` after one. It goes on giving machines back meanwhile.
 - **When AWS refuses to terminate a machine,** the dispatcher says so, and tries that machine again after 5 minutes.
@@ -453,13 +455,13 @@ The cap counts every machine with the tag `hive-rent=yes` that is pending or run
 
 ## Set how long a run waits before a machine is rented for it
 
-`hive rent set low wait 3m` has the dispatcher rent a machine at `low` for each run that has waited 3 minutes, in place of the default of 10. With a shorter time, runs start sooner and more machines are rented:
+`hive rent set low wait 3m` has the dispatcher rent a machine at `low` for each run or shard that has waited 3 minutes, in place of the default of 10. With a shorter time, runs start sooner and more machines are rented:
 
 ```sh
 hive rent set low wait 3m
 ```
 
-It says what the level does now, in the words of `hive rent level`, also while another level holds: `At low, the dispatcher rents a machine for each run that has waited 3 minutes, 5 at most, and gives each back after 1 minute with no run. A run that no busy machine could take doesn't wait.`
+It says what the level does now, in the words of `hive rent level`, also while another level holds: `At low, the dispatcher rents a machine for each run or shard that has waited 3 minutes, 5 at most, and gives each back after 1 minute with no run. A run or shard that no busy machine could take doesn't wait.`
 
 - **`low`, `moderate` and `aggressive` each have a time of their own.** `max` has none, and is refused with `hive rent set max takes the figure most, as in hive rent set max most 10.` Any other level is refused with `hive rent set takes the levels low, moderate, aggressive and max, as in hive rent set low wait 3m.`, and any figure but `wait`, [`idle`](#set-how-long-a-machine-has-no-run-before-it-is-given-back), [`burst`](#set-from-how-many-waiting-runs-on-none-has-to-wait), [`most`](#set-how-many-machines-a-level-rents-at-most) and [`spares`](#set-how-many-spare-machines-a-level-keeps) with `hive rent set low takes the figures wait, idle, burst, most and spares, as in hive rent set low wait 3m.`
 - **The time is a whole number of minutes from 0 to 60 with `m`.** Any other is refused with `hive rent set low wait takes a whole number of minutes from 0 to 60 with m, as in 3m.`, and the time stays as it was.
@@ -485,11 +487,12 @@ Put the file right or remove it, and the dispatcher goes by it from its next loo
 hive rent set low burst 4
 ```
 
-It says what the level does now, also while another level holds: `At low, the dispatcher rents a machine for each run that has waited 10 minutes, or at once when 4 or more runs wait, 5 at most, and gives each back after 1 minute with no run. A run that no busy machine could take doesn't wait.`
+It says what the level does now, also while another level holds: `At low, the dispatcher rents a machine for each run or shard that has waited 10 minutes, or at once when 4 or more runs wait, 5 at most, and gives each back after 1 minute with no run. A run or shard that no busy machine could take doesn't wait.`
 
 - **`low`, `moderate` and `aggressive` each have a number of their own.** By default, it is 5 at `moderate`, and `never` at `low` and `aggressive`. Any other level is refused, as for `wait`.
 - **It is a whole number from 2 to 32, or `never`.** Any other value is refused with `hive rent set low burst takes a whole number from 2 to 32 or never, as in 4.`, and the number stays as it was.
-- **With fewer runs that wait, or with `never`,** each run waits for [the level's time](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it), but for one that no busy machine could take and a shard that came of [`hive rent shards`](#have-a-long-run-rent-a-machine-for-each-shard), which never have to wait. Each such shard counts as one of the runs that wait.
+- **With fewer runs that wait, or with `never`,** each run waits for [the level's time](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it), but for one that no busy machine could take and a shard that came of [`hive rent shards`](#have-a-long-run-rent-a-machine-for-each-shard), which never have to wait.
+- **All the shards of one run that wait count as one of these runs,** so that one big run doesn't skip the time by itself. Each shard that came of `hive rent shards` counts as one by itself. Once the number is reached, a machine is rented for each shard as for each run.
 - **Where that time is `0m`,** as at `aggressive` by default, no run has to wait anyway. The number is saved then too, and counts once you set a longer time. Until then, what the level does, as setting the number and `hive rent level` say it, leaves it out, while [`hive rent set` alone](#see-the-figures-that-you-set-and-put-them-back) lists it.
 - **It rents no more than [the level's most](#set-how-many-machines-a-level-rents-at-most),** as ever.
 - **It counts from the dispatcher's next look,** also for runs that wait already.
@@ -503,7 +506,7 @@ It says what the level does now, also while another level holds: `At low, the di
 hive rent set low spares 2
 ```
 
-It says what the level does now, in the words of `hive rent level`, also while another level holds: `At low, the dispatcher rents a machine for each run that has waited 10 minutes and 2 spares, 5 at most, and gives each back after 1 minute with no run. The spares stay while a run waits or a rented machine has one. A run that no busy machine could take doesn't wait.`
+It says what the level does now, in the words of `hive rent level`, also while another level holds: `At low, the dispatcher rents a machine for each run or shard that has waited 10 minutes and 2 spares, 5 at most, and gives each back after 1 minute with no run. The spares stay while a run waits or a rented machine has one. A run or shard that no busy machine could take doesn't wait.`
 
 - **`low`, `moderate` and `aggressive` each have a number of their own,** which is 1 at `aggressive` and 0 at the other two until you set another. Any other level is refused, in the words that [the time that a run waits](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it) has for it.
 - **It is a whole number from 0 to 8, and below [the most machines that the level rents](#set-how-many-machines-a-level-rents-at-most),** so that one is left for a run. By default, that is 0 to 4 at `low`, 0 to 7 at `moderate` and 0 to 8 at `aggressive`. Any other is refused with what is allowed, as in `hive rent set low spares takes a whole number from 0 to 4 while its most is 5, as in 2.`, and the number stays as it was.
@@ -521,7 +524,7 @@ It says what the level does now, in the words of `hive rent level`, also while a
 hive rent set low most 10
 ```
 
-It says what the level does now, in the words of `hive rent level`, also while another level holds: `At low, the dispatcher rents a machine for each run that has waited 10 minutes, 10 at most, and gives each back after 1 minute with no run. A run that no busy machine could take doesn't wait.`
+It says what the level does now, in the words of `hive rent level`, also while another level holds: `At low, the dispatcher rents a machine for each run or shard that has waited 10 minutes, 10 at most, and gives each back after 1 minute with no run. A run or shard that no busy machine could take doesn't wait.`
 
 - **`low`, `moderate`, `aggressive` and `max` each have a number of their own.** By default, it is 5 at `low`, 8 at `moderate`, and 32 at `aggressive` and at `max`. At `max`, it is how many machines are rented at once and held. `off` rents none, and takes no number.
 - **The most of `max` is also that of [a spike](#rent-a-spike),** whatever the level that holds.
@@ -711,12 +714,12 @@ A run of all the tests then goes as 8 shards when it took longer than 10 minutes
 
 When the dispatcher can't say how it stands, a long run of all the tests goes as one, and `hive test` says why.
 
-**How it fits with [the level](#let-hive-rent-by-itself):** each of these shards that waits counts as a run of its own, also while a machine has another shard of the run:
+**How it fits with [the level](#let-hive-rent-by-itself):** a machine is rented for each of these shards that waits, also while a machine has another shard of the run, as for the shards of any other run. The first and the fourth point are what sets them apart from those:
 
 - **None of them waits for [the level's time](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it),** so at `low` and `moderate` too, a machine is rented for each at the dispatcher's next look, up to 15 seconds later. A shard for which a machine is free or on its way has no other one rented.
-- **What a level does names them while a number is set,** where any other run has to wait. `hive rent level`, `hive rent set` and `hive rent reset` then say `A run that no busy machine could take doesn't wait, and neither does a shard that comes of hive rent shards.`, and so does the tile [Autoscaler](your-cards-in-herdr.md#your-cards-in-herdr) in Herdr, in fewer words. Once it is off, also since the time of a number is over, or while the file with the number can't be used, they leave the shards out, also while some that were handed in before still wait and rent. They leave them out too with a dispatcher that still runs an older hive, which rents for none of them by itself.
+- **What a level does names them while a number is set,** where any other run has to wait. `hive rent level`, `hive rent set` and `hive rent reset` then say `A run or shard that no busy machine could take doesn't wait, and neither does a shard that comes of hive rent shards.`, and so does the tile [Autoscaler](your-cards-in-herdr.md#your-cards-in-herdr) in Herdr, in fewer words. Once it is off, also since the time of a number is over, or while the file with the number can't be used, they leave the shards out, also while some that were handed in before still wait and rent. They leave them out too with a dispatcher that still runs an older hive, which rents for no shard by itself, and then say `each run` in place of `each run or shard`. With one of an older hive that rents by itself only for the shards of `hive rent shards`, they say `each run` too, and still name those shards.
 - **[The most of the level](#set-how-many-machines-a-level-rents-at-most) holds,** which is 5 at `low` and 8 at `moderate` by default. The shards beyond that wait until a machine is free, so the run then takes longer than with a machine for each.
-- **They count towards [the number of runs from which on none has to wait](#set-from-how-many-waiting-runs-on-none-has-to-wait),** which is 5 at `moderate` by default. So while 5 of them wait, a machine is rented at once for every other run that waits too.
+- **They count one by one towards [the number of runs from which on none has to wait](#set-from-how-many-waiting-runs-on-none-has-to-wait),** where the shards of any other run count as one together. The number is 5 at `moderate` by default. So while 5 of them wait, a machine is rented at once for every other run that waits too.
 - **[The spares](#set-how-many-spare-machines-a-level-keeps) come on top,** up to the level's most, and a shard takes one that is free as any run does.
 - **At `max`, the machines are there already,** so the shards rent no more than that level holds.
 - **After a change to `off`,** no more is rented for shards that wait already. They go to the machines that are there.
@@ -741,7 +744,7 @@ The file `~/.hive/dispatcher/scaler.jsonl` has which machines the dispatcher [re
 
 - **`time`** is when the last machine of the line was launched, in UTC.
 - **`machines`** has every machine that the look rented for that reason.
-- **`why`** says what the level rented them for: runs that waited, spares, or `max`, which holds its machines whether runs wait or not. For the first two, it also says how many machines were rented before that look, and the most that the level rents. For `max`, it says how many that holds. Both are [the number that was set by then](#set-how-many-machines-a-level-rents-at-most), or the default, as in the lines above. The runs are those that the look was to rent a machine for, by [the rules of the level](#let-hive-rent-by-itself): no machine was free or on its way for them, and a run that still had to wait for the level's time isn't one of them. There can be more of them than machines in the line, as when the cap lets no more be rented or AWS refuses one. The spares are only those that the look rented, so `a spare` can also stand for the one that was missing of 3.
+- **`why`** says what the level rented them for: runs that waited, spares, or `max`, which holds its machines whether runs wait or not. For the first two, it also says how many machines were rented before that look, and the most that the level rents. For `max`, it says how many that holds. Both are [the number that was set by then](#set-how-many-machines-a-level-rents-at-most), or the default, as in the lines above. The runs are those that the look was to rent a machine for, by [the rules of the level](#let-hive-rent-by-itself): no machine was free or on its way for them, and a run that still had to wait for the level's time isn't one of them. Each shard is one of them by itself, so `2 runs waited` can be 2 shards of one run. There can be more of them than machines in the line, as when the cap lets no more be rented or AWS refuses one. The spares are only those that the look rented, so `a spare` can also stand for the one that was missing of 3.
 
 A look that rents for runs and for spares adds a line for each of the two. The first machines that it launched count for the runs.
 

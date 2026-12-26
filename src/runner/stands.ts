@@ -42,6 +42,8 @@ export interface Stands {
   renting?: State["renting"];
   /** Why it rents no machine for a run that waits, whatever the level, or null when nothing but the level keeps it from that, as at off. It is left out as `cantRent` is in State. */
   cantRent?: State["cantRent"];
+  /** That it rents for each shard that waits. It is left out as `rentsEachShard` is in State. */
+  rentsEachShard?: State["rentsEachShard"];
   /** The level at which it rents them. It is left out when the dispatcher is of an older hive. */
   level?: State["level"];
 }
@@ -78,11 +80,21 @@ export async function standsHere(limit = LIMIT): Promise<Stands | null> {
   return standsIn(JSON.parse(said) as State);
 }
 
-/** Whether the dispatcher rents for each shard of hive rent shards by itself, from what standsHere gives or throws. One of an older hive doesn't: it leaves `cantRent` out, or it is an OlderDispatcher. This is true when none runs, or when it can't be told, since this hive's own does. */
-export const rentsForShards = (stands: Stands | HiveError | null): boolean => (stands instanceof HiveError ? !(stands instanceof OlderDispatcher) : stands === null || stands.cantRent !== undefined);
+/** For which shards that wait the dispatcher rents by itself, also while a machine has another shard of the run: `each` is whether it does for those of any run, and `set` whether it does for those of hive rent shards. */
+export interface ForShards {
+  each: boolean;
+  set: boolean;
+}
+
+/** For which shards the dispatcher rents, from what standsHere gives or throws. One of an older hive leaves `rentsEachShard` out, and one that is older still `cantRent` too, or it is an OlderDispatcher. Both are true when none runs, or when it can't be told, since this hive's own does both. */
+export function rentsForShards(stands: Stands | HiveError | null): ForShards {
+  if (stands instanceof OlderDispatcher) return { each: false, set: false };
+  if (stands === null || stands instanceof HiveError) return { each: true, set: true };
+  return { each: stands.rentsEachShard === true, set: stands.cantRent !== undefined };
+}
 
 /** What the dispatcher says of how it rents and of why it can't, as Stands has both, and what the user is to know when none goes by the level and the idle time. `forShards` is as rentsForShards has it. */
-export async function asked(): Promise<{ note: string[]; renting?: RentingState; cantRent?: State["cantRent"]; forShards: boolean }> {
+export async function asked(): Promise<{ note: string[]; renting?: RentingState; cantRent?: State["cantRent"]; forShards: ForShards }> {
   try {
     const stands = await standsHere();
     const forShards = rentsForShards(stands);
@@ -96,7 +108,7 @@ export async function asked(): Promise<{ note: string[]; renting?: RentingState;
 }
 
 /** The machines of the dispatcher on the computer whose hostname is `host`, and which is shown as `name`. A worker that was started there too has that hostname, and is no other machine: it only counts when it alone has a run. */
-export function standsIn({ workers, waiting, pinned, pinnedTo, rentedCost, renting, cantRent, level }: State, host = hostname(), name = ownNameOrOwn()): Stands {
+export function standsIn({ workers, waiting, pinned, pinnedTo, rentedCost, renting, cantRent, rentsEachShard, level }: State, host = hostname(), name = ownNameOrOwn()): Stands {
   const own: Stand = { state: "idle", why: null, isOff: false, tier: 1, since: null, checkout: null, ...workers.find((worker) => worker.name === OWN), name, isOwn: true };
   const isHere = ({ name }: WorkerState) => bare(name) === bare(host);
   const beside = workers.find((worker) => isHere(worker) && worker.state === "busy");
@@ -108,7 +120,7 @@ export function standsIn({ workers, waiting, pinned, pinnedTo, rentedCost, renti
   /** The name on the row of the machine that hive.yaml names so, which may leave out the user in front, or what hive.yaml has when it has no row. */
   const nameOn = (pin: string) => (pin === OWN || [name, host].some((own) => bare(own) === bare(pin)) ? name : (others.find((other) => bare(other.name) === bare(pin))?.name ?? pin));
   const waitingFor = pinnedTo === undefined ? {} : { waitingFor: countEach(pinnedTo.map(nameOn)) };
-  return { machines: [here, ...others], running: workers.flatMap(({ checkout }) => checkout ?? []), waiting: waiting.length, ...(pinned === undefined ? {} : { pinned }), ...waitingFor, rentedCost, ...(renting === undefined ? {} : { renting }), ...(cantRent === undefined ? {} : { cantRent }), ...(level === undefined ? {} : { level }) };
+  return { machines: [here, ...others], running: workers.flatMap(({ checkout }) => checkout ?? []), waiting: waiting.length, ...(pinned === undefined ? {} : { pinned }), ...waitingFor, rentedCost, ...(renting === undefined ? {} : { renting }), ...(cantRent === undefined ? {} : { cantRent }), ...(rentsEachShard === undefined ? {} : { rentsEachShard }), ...(level === undefined ? {} : { level }) };
 }
 
 /** How often each name is there, sorted by name. */

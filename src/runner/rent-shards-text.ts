@@ -66,6 +66,6 @@ async function described(all: RentShards, at: number): Promise<string> {
   if (isOff) says.push("The level is off, so nothing is rented and the tests go as if this were off, until you set another with hive rent level.");
   else if (typeof cantRent === "string") says.push(`The dispatcher can't rent now, so the tests go as if this were off until it can:\n${cantRent}`);
   // In place of what `note` says of an older hive, which has nothing of the shards.
-  if (!forShards) return [...says, "The dispatcher is of an older hive, so it rents for no shard by itself, and the tests go as if this were off. Stop it, then start it again."].join("\n");
+  if (!forShards.set) return [...says, "The dispatcher is of an older hive, so it rents for no shard by itself, and the tests go as if this were off. Stop it, then start it again."].join("\n");
   return [...says, ...note].join("\n");
 }

@@ -30,8 +30,8 @@ const ROOT = path.join(import.meta.dirname, "../..");
 
 const worker = (name: string, price?: number): WorkerState => ({ name, state: "idle", why: null, since: 5, checkout: null, isConnected: true, ...(price === undefined ? {} : { rented: { price, since: 3, cost: 0.77 } }) });
 /** What a dispatcher answers that has a machine of its own, one with no price, and one with each of `prices`. */
-const having = (...prices: number[]) => ({ workers: [worker(OWN), worker("mini-1"), ...prices.map((price, i) => worker(`rent-${i + 1}`, price))], waiting: [], rentedCost: { today: 4.2, week: 11.05 } });
-const { rentedCost: _, ...OLDER } = having(0.5);
+const having = (...prices: number[]) => ({ workers: [worker(OWN), worker("mini-1"), ...prices.map((price, i) => worker(`rent-${i + 1}`, price))], waiting: [], rentedCost: { today: 4.2, week: 11.05 }, cantRent: null, rentsEachShard: true });
+const { rentedCost: _, cantRent: __, rentsEachShard: ___, ...OLDER } = having(0.5);
 /** Of the five rented machines, two are busy, one of them switched off meanwhile, one is idle, one can't be reached and one is switched off. The other busy one isn't rented. */
 const MIXED = {
   ...having(),
@@ -51,23 +51,26 @@ type Row = [level: string, rents: string, most: string, idle: string];
 /** What each level does, as the table is to say it. */
 const TABLE: Row[] = [
   ["off", "nothing", "0", "at once"],
-  ["low", "each run that waits 10 min", "5", "1 min"],
-  ["moderate", "each run that waits 5 min, or at once when 5 wait", "8", "1 min"],
-  ["aggressive", "each waiting run, plus 1 spare", "32", "1 min"],
+  ["low", "each run or shard that waits 10 min", "5", "1 min"],
+  ["moderate", "each run or shard that waits 5 min, or at once when 5 runs wait", "8", "1 min"],
+  ["aggressive", "each waiting run or shard, plus 1 spare", "32", "1 min"],
   ["max", "nothing: all at once, for a set time", "32", "never"],
 ];
 /** The same as autoscaler.ts prints it. */
 const ROWS = TABLE.map(([level, rents, most, idle]) => ({ level, rents, most, idle, needsTime: level === "max" }));
 /** The same with other words of the table at those levels, which are the three that go by the idle time and by how long a run waits unless others are given. */
 const rowsWith = (words: Partial<(typeof ROWS)[number]>, levels = ["low", "moderate", "aggressive"]) => ROWS.map((row) => (levels.includes(row.level) ? { ...row, ...words } : row));
+/** Those rows with a dispatcher of an older hive, which doesn't rent for each shard. */
+const runsAlone = (rows: typeof ROWS) => rows.map((row) => ({ ...row, rents: row.rents.replace("run or shard", "run") }));
+const RUNS_ALONE = runsAlone(ROWS);
 /** The same while hive rent shards has a number, at the two levels at which a run has to wait. */
-const WITH_SHARDS = ROWS.map((row) => ({ ...row, rents: row.rents.replace(/ 10 min$/, "$&, or at once for a shard of hive rent shards").replace(/ 5 wait$/, "$& or for a shard of hive rent shards") }));
+const WITH_SHARDS = ROWS.map((row) => ({ ...row, rents: row.rents.replace(/ 10 min$/, "$&, or at once for a shard of hive rent shards").replace(/ 5 runs wait$/, "$& or for a shard of hive rent shards") }));
 /** The same for a hive with other figures. */
 const CHANGED: Row[] = [
   ["off", "nothing", "0", "2 min"],
-  ["low", "each waiting run", "6", "at once"],
-  ["moderate", "each run that waits 4 min, or at once when 7 wait, plus 1 spare", "9", "never"],
-  ["aggressive", "each run that waits 1 min, plus 2 spares", "40", "15 min"],
+  ["low", "each waiting run or shard", "6", "at once"],
+  ["moderate", "each run or shard that waits 4 min, or at once when 7 runs wait, plus 1 spare", "9", "never"],
+  ["aggressive", "each run or shard that waits 1 min, plus 2 spares", "40", "15 min"],
   ["max", "nothing: all at once, for a set time", "50", "20 min"],
 ];
 const OTHER: typeof LEVELS = {
@@ -129,7 +132,7 @@ const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | 404
   ["the level while no dispatcher runs", "low\n", null, { level: { level: "low", until: null }, dispatcher: { state: "off" } }],
   ["why the level can't be read, beside the dispatcher", "fast\n", having(0.5), { level: { level: null, problem: NO_LEVEL }, dispatcher: running(0.5, { idle: 1 }) }],
   ["why the dispatcher can't answer, beside the level", "low\n", 500, { level: { level: "low", until: null }, dispatcher: { state: "unknown", problem: ANSWERED_500 } }],
-  ["only how many runs wait from a dispatcher of an older hive, which doesn't say which machines are rented", "low\n", { ...OLDER, waiting: ["/code/export"] }, { level: { level: "low", until: null }, dispatcher: running(null, { waiting: 1, busy: null, idle: null }) }],
+  ["only how many runs wait from a dispatcher of an older hive, which doesn't say which machines are rented", "low\n", { ...OLDER, waiting: ["/code/export"] }, { levels: RUNS_ALONE, level: { level: "low", until: null }, dispatcher: running(null, { waiting: 1, busy: null, idle: null }) }],
   ["a sign for each control character", "fast\n", null, { level: { level: null, problem: NO_LEVEL }, dispatcher: { state: "off" } }],
   ["what the scaler did of the four kinds, the newest first, while no dispatcher runs", "low\n", null, { level: { level: "low", until: null }, dispatcher: { state: "off" }, did: { lines: KINDS_SAID } }, KINDS],
   ["why what the scaler did can't be read, beside the level and the dispatcher", "low\n", having(0.5), { level: { level: "low", until: null }, dispatcher: running(0.5, { idle: 1 }), did: { lines: [], problem: FOLDER } }, null],
@@ -137,15 +140,15 @@ const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | 404
   ["the idle time that is set at low, at low alone", "moderate\n", null, { levels: rowsWith({ idle: "5 min" }, ["low"]), level: { level: "moderate", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"idle":5}}\n'],
   ["a dash for an idle time that can't be told, beside the level", "low\n", null, { levels: rowsWith({ idle: "–" }), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "61\n"],
   ["a dash for an idle time that can't be told, beside the one that is set at low", "low\n", null, { levels: rowsWith({ idle: "–" }).map((row) => (row.level === "low" ? { ...row, idle: "5 min" } : row)), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "61\n", '{"low":{"idle":5}}\n'],
-  ["the 3 minutes that are set for a run to wait at low, while another level holds", "moderate\n", null, { levels: rowsWith({ rents: "each run that waits 3 min" }, ["low"]), level: { level: "moderate", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":3}}\n'],
-  ["the 1 minute that is set for a run to wait at low", "low\n", null, { levels: rowsWith({ rents: "each run that waits 1 min" }, ["low"]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":1}}\n'],
-  ["each waiting run at low when 0 minutes are set there", "low\n", null, { levels: rowsWith({ rents: "each waiting run" }, ["low"]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":0}}\n'],
+  ["the 3 minutes that are set for a run to wait at low, while another level holds", "moderate\n", null, { levels: rowsWith({ rents: "each run or shard that waits 3 min" }, ["low"]), level: { level: "moderate", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":3}}\n'],
+  ["the 1 minute that is set for a run to wait at low", "low\n", null, { levels: rowsWith({ rents: "each run or shard that waits 1 min" }, ["low"]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":1}}\n'],
+  ["each waiting run or shard at low when 0 minutes are set there", "low\n", null, { levels: rowsWith({ rents: "each waiting run or shard" }, ["low"]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":0}}\n'],
   ...([
-    ["the 4 runs that are set as the burst at low", "low", { burst: 4 }, "each run that waits 10 min, or at once when 4 wait"],
-    ["no burst at moderate when never is set there", "moderate", { burst: "never" }, "each run that waits 5 min"],
-    ["no burst at aggressive when 4 runs are set there and no run has to wait", "aggressive", { burst: 4 }, "each waiting run, plus 1 spare"],
-    ["the 4 runs and the 3 minutes that are set at aggressive, beside its spare", "aggressive", { burst: 4, wait: 3 }, "each run that waits 3 min, or at once when 4 wait, plus 1 spare"],
-    ["the 2 spares that are set at low", "low", { spares: 2 }, "each run that waits 10 min, plus 2 spares"],
+    ["the 4 runs that are set as the burst at low", "low", { burst: 4 }, "each run or shard that waits 10 min, or at once when 4 runs wait"],
+    ["no burst at moderate when never is set there", "moderate", { burst: "never" }, "each run or shard that waits 5 min"],
+    ["no burst at aggressive when 4 runs are set there and no run has to wait", "aggressive", { burst: 4 }, "each waiting run or shard, plus 1 spare"],
+    ["the 4 runs and the 3 minutes that are set at aggressive, beside its spare", "aggressive", { burst: 4, wait: 3 }, "each run or shard that waits 3 min, or at once when 4 runs wait, plus 1 spare"],
+    ["the 2 spares that are set at low", "low", { spares: 2 }, "each run or shard that waits 10 min, plus 2 spares"],
   ] as const).map(([what, level, figures, rents]): (typeof PRINTS)[number] => [what, "low\n", null, { levels: rowsWith({ rents }, [level]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, JSON.stringify({ [level]: figures })]),
   ["the 10 machines that are set at most at low and at max", "low\n", null, { levels: rowsWith({ most: "10" }, ["low", "max"]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"most":10},"max":{"most":10}}\n'],
   ...([
@@ -154,17 +157,18 @@ const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | 404
   ] as const).map(([why, figures]): (typeof PRINTS)[number] => [`a dash for what a machine is rented for, for how many are at most, also at max, and for the idle time when ${why}, whatever rent-idle has`, "low\n", null, { levels: rowsWith({ rents: "–", idle: "–", most: "–" }).map((row) => (row.level === "max" ? { ...row, most: "–" } : row)), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "5\n", figures]),
   ...([
     ["that a shard of hive rent shards waits at no level while that has a number", WITH_SHARDS, "8\n"],
-    ["that a shard of hive rent shards waits at no level, beside a spare that is set at moderate and a time at aggressive, while that has a number", WITH_SHARDS.map((row) => ({ ...row, rents: row.rents.replace(/ 5 wait .*$/, "$&, plus 1 spare").replace("each waiting run", "each run that waits 3 min, or at once for a shard of hive rent shards") })), "8\n", '{"moderate":{"spares":1},"aggressive":{"wait":3}}\n'],
+    ["that a shard of hive rent shards waits at no level, beside a spare that is set at moderate and a time at aggressive, while that has a number", WITH_SHARDS.map((row) => ({ ...row, rents: row.rents.replace(/ 5 runs wait .*$/, "$&, plus 1 spare").replace("each waiting run or shard", "each run or shard that waits 3 min, or at once for a shard of hive rent shards") })), "8\n", '{"moderate":{"spares":1},"aggressive":{"wait":3}}\n'],
     ["nothing of the shards while hive rent shards is off", ROWS, "off\n"],
     ["nothing of the shards while the file of hive rent shards can't be understood, since no run goes by it then", ROWS, "soon\n"],
     ["nothing of the shards while the file of hive rent shards can't be read, since no run goes by it then", ROWS, "a folder"],
   ] as [string, typeof ROWS, string, string?][]).map(([what, levels, shards, figures]): (typeof PRINTS)[number] => [what, "low\n", null, { levels, level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, figures, shards]),
   ...([
-    ["that a shard of hive rent shards waits at no level with a dispatcher that rents for each of them", { ...having(), cantRent: null }, WITH_SHARDS, running(0)],
+    ["that a shard of hive rent shards waits at no level with a dispatcher that rents for each of them", having(), WITH_SHARDS, running(0)],
     ["that a shard of hive rent shards waits at no level with a dispatcher that can't answer", 500, WITH_SHARDS, { state: "unknown", problem: ANSWERED_500 }],
     ["that a shard of hive rent shards waits at no level with a dispatcher that can't rent now", { ...having(), renting: { rented: 0, why: RENT_REFUSED }, cantRent: RENT_REFUSED }, WITH_SHARDS, running(0, { why: RENT_REFUSED })],
-    ["nothing of the shards with a dispatcher of an older hive, which rents for none of them by itself", having(), ROWS, running(0)],
-    ["nothing of the shards with a dispatcher of a hive so old that it can't say how its machines stand", 404, ROWS, { state: "unknown", problem: ANSWERED_404 }],
+    ["nothing of the shards with a dispatcher of an older hive, which rents for none of them by itself", { ...having(), cantRent: undefined, rentsEachShard: undefined }, RUNS_ALONE, running(0)],
+    ["only the shards of hive rent shards with a dispatcher of an older hive, which rents for no other shard by itself", { ...having(), rentsEachShard: undefined }, runsAlone(WITH_SHARDS), running(0)],
+    ["nothing of the shards with a dispatcher of a hive so old that it can't say how its machines stand", 404, RUNS_ALONE, { state: "unknown", problem: ANSWERED_404 }],
   ] as [string, object | 500 | 404, typeof ROWS, object][]).map(([what, answers, levels, dispatcher]): (typeof PRINTS)[number] => [what, "low\n", answers, { levels, level: { level: "low", until: null }, dispatcher }, undefined, undefined, undefined, "8\n"]),
 ];
 for (const [what, file, dispatcher, prints, scaler, idle, figures, shards] of PRINTS) {
@@ -189,7 +193,7 @@ for (const [what, file, dispatcher, prints, scaler, idle, figures, shards] of PR
 
 /** What hive says that a level does, by its name. */
 const DOES: Record<string, string> = {
-  low: ": the dispatcher rents a machine for each run that has waited 10 minutes, 5 at most, and gives each back after 1 minute with no run. A run that no busy machine could take doesn't wait.",
+  low: ": the dispatcher rents a machine for each run or shard that has waited 10 minutes, 5 at most, and gives each back after 1 minute with no run. A run or shard that no busy machine could take doesn't wait.",
   max: ": the dispatcher rents 32 machines at once, on spot only, and gives none back for being idle.",
 };
 /** Each row is what level.ts is given while moderate holds, and for how long that level then holds, with null for no end, or why it is refused. `figures` is what the file of the figures that are set has, or a folder in its place. */
