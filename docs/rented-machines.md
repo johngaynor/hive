@@ -561,6 +561,8 @@ max          most     10      you set it, and the default is 32
 - **An idle time from [`rent-idle`](#set-how-long-a-machine-has-no-run-before-it-is-given-back) is marked too,** at each level that goes by it.
 - **It asks no dispatcher,** so it says the same with none running.
 
+Herdr's settings have the same figures in a table, where you can set each of them too: the view **Settings** of V3 has it under **Rented machines**, as [Your cards in Herdr](your-cards-in-herdr.md#the-issues-the-settings-and-the-chat) tells.
+
 `hive rent reset` puts figures back to hive's defaults. The first of these does so for one figure of the level, and the second for all that you set there:
 
 ```sh
@@ -588,7 +590,7 @@ The first says what the level does now, as [`hive rent set low wait 3m`](#set-ho
 
 `hive rent idle` alone says the time that holds. When it isn't the same at all three levels, it says that of each, as in `A rented machine is given back after 5 minutes with no run at low, after 1 minute at moderate and after 1 minute at aggressive. A spare stays while a run waits or a rented machine has one, and for its level's time after.`
 
-Herdr's settings set it too, at all three levels at once: the view **Settings** of V3 has it under **Rented machines**, as a choice of 1, 3, 5 or 10 minutes, as [Your cards in Herdr](your-cards-in-herdr.md#the-issues-the-settings-and-the-chat) tells.
+Herdr's settings set it too, at one level at a time, [as they do every figure](#see-the-figures-that-you-set-and-put-them-back).
 
 - **A machine goes by the time of the level that holds.** So after a change from `low` to `moderate`, it goes by that of `moderate`. The [spares](#let-hive-rent-by-itself) of a level stay while a run waits or a rented machine has one, and for that long after. `max` still gives none back for being idle, and `off` gives each back as soon as it has no run, so neither has a time that can be set.
 - **The time is a whole number of minutes from 1 to 60 with `m`.** Any other is refused with `hive rent set low idle takes a whole number of minutes from 1 to 60 with m, as in 5m.`, or with the same words after `hive rent idle`, and every time stays as it was.
@@ -598,11 +600,11 @@ Herdr's settings set it too, at all three levels at once: the view **Settings** 
 
 **A time from before each level had its own is in `~/.hive/dispatcher/rent-idle`,** as the number of minutes, such as `5`. It holds at `low`, `moderate` and `aggressive`, but for a level that has an idle time in `rent-figures.json`:
 
-- **The next command that writes `rent-figures.json` takes it over,** whichever figure that command changes. It saves the time there for each level that went by `rent-idle`, together with its own change, and removes `rent-idle`. So `hive rent reset low idle` leaves `low` with 1 minute, and `moderate` and `aggressive` with the time from `rent-idle`.
+- **The next command that writes `rent-figures.json` takes it over,** or the next figure that you set in Herdr's settings, whichever figure that changes. It saves the time there for each level that went by `rent-idle`, together with its own change, and removes `rent-idle`. So `hive rent reset low idle` leaves `low` with 1 minute, and `moderate` and `aggressive` with the time from `rent-idle`.
 - **When `rent-idle` can't be read or has no such number in it,** `hive rent set`, also alone, and `hive rent reset` say why, end with 1 and change nothing, also when each level has an idle time in `rent-figures.json`. To put it right, remove what is there, or, unless that is a folder, run `hive rent idle 5m` with the time that you want, which doesn't need what the file has.
 - **While a level goes by such a file,** the dispatcher says why once, and that level keeps the time that it had, which is 1 minute when the dispatcher has just started. `hive rent idle` alone says why, and ends with 1. `hive rent level` and [`hive rent spike`](#rent-a-spike) still work, but at that level they say `after the idle time with no run` and why. Once each level has an idle time in `rent-figures.json`, none of these says anything of `rent-idle`.
 - **When `rent-idle` can't be removed once the figures are saved,** the command ends with 1 and says `The figures were saved to`, with the path of each of the two files and why. What it changed holds then, but a level with no idle time in `rent-figures.json` still goes by `rent-idle`. Remove that by hand.
-- **With a folder in place of `rent-idle`,** `hive rent set` and `hive rent reset` save nothing until you remove the folder, since it can't be read. `hive rent idle 5m`, and a click on a time in Herdr's settings, save the time at all three levels, and then say that the folder can't be removed.
+- **With a folder in place of `rent-idle`,** `hive rent set` and `hive rent reset` save nothing until you remove the folder, since it can't be read. `hive rent idle 5m` saves the time at all three levels, and then says that the folder can't be removed.
 
 ## Rent a spike
 

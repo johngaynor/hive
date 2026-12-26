@@ -1,8 +1,8 @@
 // What the tests of the rent-level*.test.ts files, scaler-log.test.ts,
-// scaler-did.test.ts, rent-spike-rents.test.ts and rent-shards-rents.test.ts
-// share: the dispatcher in this process, by a clock that the test moves, with
-// workers and hive tests that are requests to it. It calls no test() itself:
-// test/count.ts loads it once for all of them.
+// scaler-did.test.ts, rent-spike-rents.test.ts, rent-shards-rents.test.ts and
+// dispatcher-shards-ended.test.ts share: the dispatcher in this process, by a clock
+// that the test moves, with workers and hive tests that are requests to it. It calls
+// no test() itself: test/count.ts loads it once for all of them.
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -70,8 +70,8 @@ export interface Scene {
   works: (name: string) => Promise<Working>;
   /** Has a worker of that name connect without asking for a run, as one does first. With `unable`, it says that it can't run the tests, and why. */
   connects: (name: string, unable?: string) => Promise<Connected>;
-  /** Hands in a run, or a shard of one, and has it go only to the machine `pinned` when that is given. */
-  handsIn: (name: string, shard?: string, pinned?: string) => Promise<HandedIn>;
+  /** Hands in a run, or a shard of one, and has it go only to the machine `pinned` when that is given. `told` is what else its hive test tells, such as how it split the run. */
+  handsIn: (name: string, shard?: string, pinned?: string, told?: Record<string, string>) => Promise<HandedIn>;
   /** Starts the dispatcher again. */
   again: () => Promise<void>;
 }
@@ -151,8 +151,8 @@ export async function sceneOf(t: TestContext, level: string | null, just = "exit
       },
     };
   };
-  const handsIn = async (name: string, shard?: string, pinned?: string): Promise<HandedIn> => {
-    const answer = await answered("POST", "own-token", "/runs", { queue: name, checkout: `/${name}`, ...(shard === undefined ? {} : { shard }), ...(pinned === undefined ? {} : { pinned }) });
+  const handsIn = async (name: string, shard?: string, pinned?: string, told: Record<string, string> = {}): Promise<HandedIn> => {
+    const answer = await answered("POST", "own-token", "/runs", { queue: name, checkout: `/${name}`, ...(shard === undefined ? {} : { shard }), ...(pinned === undefined ? {} : { pinned }), ...told });
     let hasEnded = false;
     answer.resume().on("end", () => (hasEnded = true));
     return { hasEnded: () => hasEnded };
