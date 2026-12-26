@@ -428,7 +428,7 @@ for (const [what, isNoted] of [["once the question was noted as answered", true]
   });
 }
 
-/** Two spaces with a tab in their names, which the bot shows as a sign. */
+/** Two spaces with a tab in their names. What the bot says of a space, that its chat has started or that it is gone, has a sign in place of the tab. A button and a thread have the name as it is. */
 const [ACME, BETA] = ["acme\tweb", "beta\tweb"];
 
 /** Each row is a tap on BETA that starts no chat: how things are by then, what the bot says, in which thread, and how things are put right after it. */
