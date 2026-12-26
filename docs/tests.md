@@ -84,7 +84,12 @@ hive test --changed runs these areas:
 
 An agent is told 1,000 characters of that at most, since [Claude Code shows it only some of a long output](#the-tests). Of a longer list, it gets the first areas, with each line cut at 300 characters, and then how many more there are, as in `And 185 more areas.` Of a longer reason why all the tests run, which can name many files, it gets the start and the end. The same tests run either way, and a run of yours prints all of it.
 
-It never refuses. It runs all the tests instead, and says why, when a file can't be placed, such as `package.json` or a file at the root of `src/` other than `src/cli.ts`, when a file is in the `all:` list of `test/changed.yaml`, when no changed file is in a test area, such as for a change to only `test/real-claude.ts`, when nothing has changed, when git can't tell what has, and in a repo with no `test/changed.yaml` or one that hive can't use, such as with an `always:` that isn't a list of areas, a repo whose `just test` takes no areas, or a routine's checkout. The `all:` list has the files that need all the tests though the rules above would pick fewer for most of them, such as `src/git/git.ts` and `src/git/worktree.ts`, which nearly all of hive uses, and `src/runner/times.ts`, which reads `test/times.txt` for what runs the tests. Of the files under `test/`, it has `test/run.sh`, `test/run.ts`, `test/count.ts`, `test/report.ts` and `test/shards.ts`, which run the tests, `test/ends.ts`, which `test/run.ts` loads in the process of each test file, and [`test/fixture/`](#the-factory-that-hives-own-tests-use). An entry that ends in `/` stands for a folder. A changed file that its path can't place runs all the tests, whatever imports it.
+It never refuses. It runs all the tests instead, and says why, when a file can't be placed, such as `package.json` or a file at the root of `src/` other than `src/cli.ts`, when a file that has no own area is in the `all:` list of `test/changed.yaml`, when no changed file is in a test area, such as for a change to only `test/real-claude.ts`, when nothing has changed, when git can't tell what has, and in a repo with no `test/changed.yaml` or one that hive can't use, such as with an `always:` that isn't a list of areas, a repo whose `just test` takes no areas, or a routine's checkout. A changed file that its path can't place runs all the tests, whatever imports it.
+
+The `all:` list has the files that need all the tests though the rules above would pick fewer for most of them. An entry that ends in `/` stands for a folder. What a change to one runs goes by whether it has an own area:
+
+- **Those under `test/` have none, so all the tests run.** They are `test/run.sh`, `test/run.ts`, `test/count.ts`, `test/report.ts` and `test/shards.ts`, which run the tests, `test/ends.ts`, which `test/run.ts` loads in the process of each test file, and [`test/fixture/`](#the-factory-that-hives-own-tests-use).
+- **Those in `src/` have one, so that area runs, with those that always run,** as [a pick of 100%](#when-the-pick-is-more-than-half-of-the-suite). They are `src/git/git.ts`, `src/git/place.ts`, `src/git/worktree.ts` and `src/git/code.ts`, which run `git`, `src/card/log.ts`, which runs `card`, and `src/runner/times.ts`, which reads `test/times.txt` for what runs the tests, and runs `runner`. Nearly all of hive uses the first five.
 
 When several cards test at once, [have them take turns](#taking-turns-with-the-tests). With no dispatcher running for that, `hive test` says so, and runs the tests in the checkout itself, at once.
 
@@ -95,6 +100,8 @@ When several cards test at once, [have them take turns](#taking-turns-with-the-t
 - the area of each changed test file, and of each other changed file by its path, as above, such as `agent` for `src/agent/claude.ts` and `docs` for a doc, but none for what only imports, names or starts it;
 - `cli` for `src/cli.ts` and each file under `src/cli/`, also one that `commands:` names or that is deleted, when `test/cli.test.ts` is there;
 - each area in the `always:` list of `test/changed.yaml`, for tests that check the whole repo. hive's own has `docs`, `imports`, `runner/changed` and `shards`. Without the key, there are none. hive doesn't look whether each has a test, so one that has none fails the run, as [any such area](#test-areas) does.
+
+A changed file in the `all:` list that has an own area, such as `src/card/log.ts`, counts as a pick of 100%, but for the cases below in which all the tests run. So a change to only that file runs `card` and the `always:` areas.
 
 It says so first, with the share rounded to a whole number. For a change to only `src/cli/usage.ts`:
 
@@ -116,7 +123,9 @@ The pick runs as it is, with no such line and none of the `always:` areas beside
 - **The changed files have no own area but those of the `always:` list, or inside one of them.** So a change to only `test/fake-claude.ts`, which most tests import, runs all that it picks, also beside a doc.
 - **There is no `test/times.txt`, it can't be read or has a bad line, or it adds up to 0 seconds.** hive says nothing of that.
 
-Where all the tests run, as for a file in the `all:` list or one that can't be placed, nothing is narrowed.
+In the last two cases, a changed file in the `all:` list runs all the tests, and hive says that the list has it.
+
+Where all the tests run, nothing is narrowed: for a file in the `all:` list that has no own area, or for one that can't be placed, also beside a file that has an own area.
 
 ## How far the tests are
 

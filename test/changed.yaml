@@ -21,14 +21,23 @@
 # as the area cli, when test/cli.test.ts is there. The pick runs as it is when no
 # changed file has an own area but those of always:, as for a helper in test/, and
 # with no test/times.txt or one that can't be used. Where the rules run all the
-# tests, they all run.
+# tests, they all run, but for a file in all: that has an own area.
 #
-# all: lists the files that run all the tests when they change, though the rules
-# above would pick fewer for most of them. Nearly all of hive uses those in src/,
-# but for src/runner/times.ts, which what runs the tests imports. Those in test/ are what runs the tests, test/ends.ts, which test/run.ts loads in
-# the process of each test file, and the folder of the test factory: imports don't
-# show each test that depends on them. An entry that ends in / is a folder, and
-# stands for every file under it.
+# all: lists the files that need all the tests, though the rules above would pick
+# fewer for most of them. An entry that ends in / is a folder, and stands for every
+# file under it.
+#
+# Those in src/ have an own area, so a change to one counts as a pick of 100%, and
+# is narrowed: it runs that area, as card for src/card/log.ts, with those of
+# always:. Nearly all of hive uses them, but for src/runner/times.ts, which what
+# runs the tests imports. They still run all the tests beside a changed file of all:
+# that has no own area or one that can't be placed, with no test/times.txt or one
+# that can't be used, and when no changed file has an own area but those of always:.
+#
+# Those in test/ have no own area, so a change to one runs all the tests. They are
+# what runs the tests, test/ends.ts, which test/run.ts loads in the process of each
+# test file, and the folder of the test factory: imports don't show each test that
+# depends on them.
 all:
   - src/card/log.ts
   - src/git/code.ts

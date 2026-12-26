@@ -214,6 +214,9 @@ const timesOf = (reads: number, picked: number) => `${reads} test/card/reads.tes
 const AT_51 = timesOf(49, 51);
 const NARROW_A = ["docs, " + ALWAYS, "git, for src/git/a.ts", "shards, " + ALWAYS];
 
+/** What hive says when src/git/worktree.ts, which the made-up all: list has, isn't narrowed to its own area. */
+const NEEDS_ALL = all("test/changed.yaml says that src/git/worktree.ts needs them all.");
+
 /** Each row is the files that change in the made-up repo, where one that isn't there is deleted, its test/times.txt, or null for none, what hive says, and what else is changed in the checkout first. */
 const WIDE: [what: string, files: string[], times: string | null, says: string, change?: (checkout: string) => void][] = [
   ["as today for a pick of exactly 50%", ["src/git/a.ts"], timesOf(50, 50), runs(...REACH_A)],
@@ -231,6 +234,9 @@ const WIDE: [what: string, files: string[], times: string | null, says: string, 
     write(c, "test/cli.test.ts", "// Starts hive: none\n");
     write(c, "test/changed.yaml", WITH_ALWAYS.replace("run: [", "run: [src/cli/r.ts, "));
   }],
+  ["narrowed at 100% for a file in the all: list that has an own area, beside a source file and a helper that has none", ["src/git/worktree.ts", "src/watch/watch-main.ts", "test/fake.ts"], AT_51, `${wasWide(100)}\n${runs(`docs, ${ALWAYS}`, "git, for src/git/worktree.ts", `shards, ${ALWAYS}`, "watch, for src/watch/watch-main.ts")}`],
+  ["all the tests for a file in the all: list with a bad line in the list of times", ["src/git/worktree.ts"], `${AT_51}soon test/watch/z.test.ts\n`, NEEDS_ALL],
+  ["all the tests for a file in the all: list whose own area always runs", ["src/git/worktree.ts"], AT_51, NEEDS_ALL, (c) => write(c, "test/changed.yaml", WITH_ALWAYS.replace("[docs, shards]", "[docs, git]"))],
 ];
 
 for (const [what, files, times, says, change] of WIDE) {
@@ -291,19 +297,32 @@ for (const [file, areas] of HIVES_OWN) {
   });
 }
 
-/** How much of hive's own suite, in %, the areas that a change to `files` picks are before they are narrowed, by its test/times.txt. */
+/** How much of hive's own suite, in %, the areas that a change to `files` picks are before they are narrowed, by its test/times.txt. No areas are all the tests. */
 function hivesShare(files: string[]): number {
   const { areas } = pickedFor(HIVE, files.map((file) => ({ file, deleted: false })), hivesList(), { narrows: false });
+  if (areas.length === 0) return 100;
   const times = [...readTimes(path.join(HIVE, "test/times.txt"))];
   const sum = (some: typeof times) => some.reduce((sum, [, seconds]) => sum + seconds, 0);
   return (100 * sum(times.filter(([test]) => areas.some((area) => inArea(test, area))))) / sum(times);
 }
 
-/** Each row is a file of hive's own whose pick is more than half of the suite, and exactly the areas that a change to it runs, each with why. */
+/** What hive says of a change that runs git and the areas that always run. */
+const gitFor = (file: string) => [`docs, ${ALWAYS}`, `git, for ${file}`, `imports, ${ALWAYS}`, `runner/changed, ${ALWAYS}`, `shards, ${ALWAYS}`];
+
+/**
+ * Each row is a file of hive's own whose pick is more than half of the suite, and exactly the areas that a change to it
+ * runs, each with why. From src/card/log.ts on, they are files in the all: list of its test/changed.yaml that have an
+ * own area, which count as 100%.
+ */
 const NARROWED: [file: string, lines: string[]][] = [
   ["src/cli/usage.ts", ["cli, for src/cli/usage.ts", `docs, ${ALWAYS}`, `imports, ${ALWAYS}`, `runner/changed, ${ALWAYS}`, `shards, ${ALWAYS}`]],
   ["src/agent/claude.ts", ["agent, for src/agent/claude.ts", `docs, ${ALWAYS}`, `imports, ${ALWAYS}`, `runner/changed, ${ALWAYS}`, `shards, ${ALWAYS}`]],
   ["src/runner/reach.ts", [`docs, ${ALWAYS}`, `imports, ${ALWAYS}`, "runner, for src/runner/reach.ts", `shards, ${ALWAYS}`]],
+  ["src/card/log.ts", ["card, for src/card/log.ts", `docs, ${ALWAYS}`, `imports, ${ALWAYS}`, `runner/changed, ${ALWAYS}`, `shards, ${ALWAYS}`]],
+  ["src/git/git.ts", gitFor("src/git/git.ts")],
+  ["src/git/place.ts", gitFor("src/git/place.ts")],
+  ["src/git/worktree.ts", gitFor("src/git/worktree.ts")],
+  ["src/runner/times.ts", [`docs, ${ALWAYS}`, `imports, ${ALWAYS}`, "runner, for src/runner/times.ts", `shards, ${ALWAYS}`]],
 ];
 
 for (const [file, lines] of NARROWED) {
@@ -337,8 +356,8 @@ test("a change to hive's own CLAUDE.md picks docs and card/step-told, which name
   assert.deepEqual(["cli", "watch/watch-main"].filter((area) => runsAmong(picked, area)), [], says);
 });
 
-/** Files at the root of hive's own repo that neither a rule nor the all: list of its test/changed.yaml places. */
-for (const file of ["REVIEW.md", "hive.yaml", "justfile", "package.json"]) {
+/** Files at the root of hive's own repo, and one at the root of its src/, that neither a rule nor the all: list of its test/changed.yaml places. */
+for (const file of ["REVIEW.md", "hive.yaml", "justfile", "package.json", "src/lock.ts"]) {
   test(`a change to only hive's own ${file} runs all the tests, since it can't be placed`, () => {
     const picked = pickedFor(HIVE, [{ file, deleted: false }], hivesList());
     assert.deepEqual(picked, { areas: [], says: all(`${file} can't be placed by its path.`) });
@@ -346,15 +365,11 @@ for (const file of ["REVIEW.md", "hive.yaml", "justfile", "package.json"]) {
 }
 
 /**
- * Each row is a file of hive's own that needs all the tests, by the all: list of its test/changed.yaml: one in src/ that
- * nearly all of hive uses, or that what runs the tests imports, though its path would place it in one area, or one in
- * test/ that runs the tests, that each test file's process loads, or that is in the test factory.
+ * Each row is a file of hive's own that needs all the tests, since the all: list of its test/changed.yaml has it and it
+ * has no own area: one in test/ that runs the tests, that each test file's process loads, or that is in the test factory.
+ * The files of that list that have an own area are rows of NARROWED.
  */
 const HIVES_ALL = [
-  "src/git/git.ts",
-  "src/git/place.ts",
-  "src/git/worktree.ts",
-  "src/runner/times.ts",
   "test/count.ts",
   "test/ends.ts",
   "test/fixture/factory/factory.yaml",
@@ -368,6 +383,14 @@ for (const file of HIVES_ALL) {
   test(`a change to hive's own ${file} runs all the tests, as its test/changed.yaml says`, () => {
     const picked = pickedFor(HIVE, [{ file, deleted: false }], hivesList());
     assert.deepEqual(picked, { areas: [], says: all(`test/changed.yaml says that ${file} needs them all.`) });
+  });
+}
+
+for (const file of [...HIVES_ALL, "package.json", "src/lock.ts"]) {
+  test(`a change to hive's own ${file} beside src/card/log.ts, which has an own area, runs all the tests`, () => {
+    const picked = pickedFor(HIVE, ["src/card/log.ts", file].map((one) => ({ file: one, deleted: false })), hivesList());
+    const needing = HIVES_ALL.includes(file) ? `src/card/log.ts and ${file} need` : "src/card/log.ts needs";
+    assert.deepEqual(picked, { areas: [], says: all(`test/changed.yaml says that ${needing} them all.`) });
   });
 }
 

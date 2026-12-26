@@ -22,7 +22,14 @@
 // whole repo. src/cli.ts and each file under src/cli/ then count as the area cli,
 // when test/cli.test.ts is there. The pick runs as it is when no changed file has
 // an own area but those of always:, and with no test/times.txt or one that can't
-// be used. What runs all the tests is never narrowed.
+// be used.
+//
+// The all: of test/changed.yaml lists the files that need all the tests. One that
+// has an own area, as those in src/ do, counts as a pick of 100%, and is narrowed
+// so. One with none, as those under test/, runs all the tests. So does the first
+// kind beside one with none or a file that can't be placed, with no test/times.txt
+// or one that can't be used, or when no changed file has an own area but those of
+// always:. Nothing else that runs all the tests is narrowed.
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -36,7 +43,7 @@ import { AREA } from "./reach.ts";
 import { takesAreas } from "./tests.ts";
 import { TIMES, inArea, readTimes } from "./times.ts";
 
-/** The file that lists what needs all the tests, the areas that always run beside a narrowed pick, the modules of each hive command and the helpers that start the CLI, by its path from the repo's root. A change to it runs the test files whose text has its name, changed.yaml. */
+/** The file that lists what needs all the tests, or is narrowed from them to its own area, the areas that always run beside a narrowed pick, the modules of each hive command and the helpers that start the CLI, by its path from the repo's root. A change to it runs the test files whose text has its name, changed.yaml. */
 const CHANGED_FILE = "test/changed.yaml";
 
 /** The command line, which tests start as a process of its own. A change to it picks every test that starts it. */
@@ -66,7 +73,7 @@ const SHARDS_TEST = "test/shards.test.ts";
 /** What begins the line near the top of a test file that names the hive commands it starts, after which they come with commas between. */
 const HEADER = "// Starts hive:";
 
-/** What test/changed.yaml says: the files that need all the tests, the areas that always run beside a narrowed pick, the modules that handle each command, by its one or two words, and the helpers in test/ that start the CLI. */
+/** What test/changed.yaml says: the files that need all the tests, or are narrowed from them to their own area, the areas that always run beside a narrowed pick, the modules that handle each command, by its one or two words, and the helpers in test/ that start the CLI. */
 export interface Listed {
   all: string[];
   always: string[];
@@ -145,14 +152,24 @@ export function changedAreas(checkout: string, forAgent = false): Picked {
  * leaves out what the test files say of the commands they start, and then a
  * change to src/cli.ts, or to a file under src/cli/ that no command names,
  * can't be placed. What it picks is narrowed as narrowed() says, and what it says
- * then starts with a line on that. With `narrows` false, it is left as it is.
+ * then starts with a line on that. A file in the all: list that has an own area
+ * counts as all the tests there, unless another changed file has to run them all.
+ * With `narrows` false, the pick is left as it is.
  * With `forAgent`, what it says is TOLD_FIRST characters at most, since Claude
  * Code shows an agent only some of a long output.
  */
 export function pickedFor(checkout: string, changes: Change[], listed: Listed, { headers = true, narrows = true, forAgent = false }: { headers?: boolean; narrows?: boolean; forAgent?: boolean } = {}): Picked {
   const all = (why: string) => allTests(why, forAgent);
   const needAll = changes.filter(({ file }) => listed.all.some((entry) => file === entry || (entry.endsWith("/") && file.startsWith(entry))));
-  if (needAll.length > 0) return all(`${CHANGED_FILE} says that ${listing(needAll.map(({ file }) => file))} ${needAll.length === 1 ? "needs" : "need"} them all.`);
+  if (needAll.length > 0) {
+    const canNarrow = narrows && changes.every((change) => {
+      const area = ownArea(checkout, change);
+      return area !== undefined && (area !== null || !needAll.includes(change));
+    });
+    const narrow = canNarrow ? narrowed(checkout, changes, listed.always, null) : null;
+    if (narrow !== null) return ranNarrowed(narrow, forAgent);
+    return all(`${CHANGED_FILE} says that ${listing(needAll.map(({ file }) => file))} ${needAll.length === 1 ? "needs" : "need"} them all.`);
+  }
   const brought = new Map<string, string[]>();
   const bring = (area: string, why: string) => brought.set(area, [...(brought.get(area) ?? []), why]);
   const unplaced: string[] = [];
@@ -205,8 +222,12 @@ export function pickedFor(checkout: string, changes: Change[], listed: Listed, {
   if (brought.size === 0) return all("no changed file is in a test area.");
   const picked = folded(brought);
   const narrow = narrows ? narrowed(checkout, changes, listed.always, [...picked.keys()]) : null;
-  if (narrow === null) return ran(picked, forAgent);
-  return ran(narrow.brought, forAgent, `hive test --changed picked ${Math.round(100 * narrow.share)}% of the tests by ${TIMES}, so it runs only the changed files' own areas. The pull request's checks run the rest.`);
+  return narrow === null ? ran(picked, forAgent) : ranNarrowed(narrow, forAgent);
+}
+
+/** What narrowed() gives, and what hive says of it, which starts with how much of the suite the pick was. */
+function ranNarrowed({ brought, share }: { brought: Map<string, string[]>; share: number }, forAgent: boolean): Picked {
+  return ran(brought, forAgent, `hive test --changed picked ${Math.round(100 * share)}% of the tests by ${TIMES}, so it runs only the changed files' own areas. The pull request's checks run the rest.`);
 }
 
 /** The areas in `brought`, and what hive says of them, after `first`, when that is given. One that nothing brought is there since always: has it. */
@@ -229,14 +250,14 @@ function folded(brought: Map<string, string[]>): Map<string, string[]> {
 }
 
 /**
- * What runs in place of `picked`, the areas that cover `changes`, when they are
- * more than half of the suite, and the share of it that they are: the own area
- * of each changed file, and those in `always`, with nothing as what brought one
- * that no changed file did. It is null when `picked` runs as it is: when it is
- * half of the suite or less, when shareOf can't tell, or when each own area is
- * one of `always` or inside one, or there is none.
+ * What runs in place of `picked`, the areas that cover `changes`, or null for all
+ * the tests, when they are more than half of the suite, and the share of it that
+ * they are: the own area of each changed file, and those in `always`, with nothing
+ * as what brought one that no changed file did. It is null when `picked` runs as
+ * it is: when it is half of the suite or less, when shareOf can't tell, or when
+ * each own area is one of `always` or inside one, or there is none.
  */
-function narrowed(checkout: string, changes: Change[], always: string[], picked: string[]): { brought: Map<string, string[]>; share: number } | null {
+function narrowed(checkout: string, changes: Change[], always: string[], picked: string[] | null): { brought: Map<string, string[]>; share: number } | null {
   const share = shareOf(checkout, picked);
   if (share === null || share <= 0.5) return null;
   const brought = new Map<string, string[]>();
@@ -249,8 +270,8 @@ function narrowed(checkout: string, changes: Change[], always: string[], picked:
   return { brought: folded(brought), share };
 }
 
-/** How much of the seconds that test/times.txt lists are those of the test files in `areas`, from 0 to 1, or null when there is no such list, when it can't be used, and when it adds up to 0 seconds. */
-function shareOf(checkout: string, areas: string[]): number | null {
+/** How much of the seconds that test/times.txt lists are those of the test files in `areas`, from 0 to 1, which is 1 when `areas` is null, for all the tests. It is null when there is no such list, when it can't be used, and when it adds up to 0 seconds. */
+function shareOf(checkout: string, areas: string[] | null): number | null {
   let times: [file: string, seconds: number][];
   try {
     times = [...readTimes(path.join(checkout, TIMES))];
@@ -259,7 +280,8 @@ function shareOf(checkout: string, areas: string[]): number | null {
   }
   const sum = (some: typeof times) => some.reduce((sum, [, seconds]) => sum + seconds, 0);
   const suite = sum(times);
-  return suite === 0 ? null : sum(times.filter(([file]) => areas.some((area) => inArea(file, area)))) / suite;
+  if (suite === 0) return null;
+  return areas === null ? 1 : sum(times.filter(([file]) => areas.some((area) => inArea(file, area)))) / suite;
 }
 
 /** What test/changed.yaml says, or why it can't say. An entry of all: that ends in / is a folder. */
