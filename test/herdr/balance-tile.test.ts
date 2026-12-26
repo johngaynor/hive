@@ -15,6 +15,7 @@ import { isDeepStrictEqual, promisify } from "node:util";
 import { balanceChart } from "../../herdr/mods/hive/balance-chart.js";
 import { plain } from "../../src/plain.ts";
 import { LEVELS } from "../../src/runner/figures.ts";
+import { momentOf } from "../../src/runner/prices.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
 import { setEnv } from "../fake-claude.ts";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
@@ -284,6 +285,8 @@ function shards(ids: Map<string, any>) {
 }
 const CHOICES = ["Off", "Low", "Moderate", "Aggressive", "Max"];
 const SOON = new Date(2026, 11, 22, 16, 2).getTime();
+/** The tooltip of a caption that says until when something holds, for SOON. It has the day, which can be another one than today. */
+const SOON_TIP = "until 22 Dec 16:02";
 
 /** Each row is a level that the test gives, or null for none that can be read, when it ends, the word on the dropdown's face, and the caption. */
 const FACES: [level: string | null, ends: number | null, word: string, caption: string][] = [
@@ -308,6 +311,7 @@ for (const [level, ends, shown, said] of FACES) {
     assert.deepEqual(its(ids.get("balance-chart"), "grows", "leastWide", "fixed"), [true, 0, null], "the chart takes the room that is left");
     const [word, dropdown, spike, caption] = column.kids;
     assert.deepEqual([word, dropdown, spike, caption].flatMap((el) => its(el, "textSize")), [11, 11, 11, 10]);
+    assert.deepEqual(its(caption, "tip"), [ends === null ? null : SOON_TIP]);
     assert.deepEqual(its(dropdown, "spans", "high", "corner", "edge", "fill"), [true, 24, 6, "input", "raised"], "it has the look of the space selector");
     const [face, ...beside] = dropdown.kids;
     const [value, chevron, ...more] = face.kids;
@@ -790,7 +794,7 @@ const FILES: [what: string, text: string | null | "a folder", level: object | nu
     ["hive rent shards is off", ["off\n", { number: null, ends: null }, "Off", null]],
     ["hive rent shards is 8", ["8\n", { number: 8, ends: null }, "8", null]],
     ["hive rent shards is 12 over 10 minutes", ["12 over 10m\n", { number: 12, ends: null }, "12", null]],
-    ["hive rent shards is 12 for a while, and then 8", [`12 until ${LATER.toISOString()}\n8\n`, { number: 12, ends: LATER.getTime() }, "12", [UNTIL, "dim", null, null]]],
+    ["hive rent shards is 12 for a while, and then 8", [`12 until ${LATER.toISOString()}\n8\n`, { number: 12, ends: LATER.getTime() }, "12", [UNTIL, "dim", null, `until ${momentOf(LATER.getTime())}`]]],
     ["the time of 12 for hive rent shards is over, and 8 holds again", [`12 until ${OVER.toISOString()}\n8\n`, { number: 8, ends: null }, "8", null]],
     ["the file of hive rent shards can't be understood", ["soon\n", { problem: UNKNOWN }, "–", [UNKNOWN, "ansi1", true, UNKNOWN]]],
     ["the file of hive rent shards can't be read", ["a folder", { problem: UNREAD }, "–", [UNREAD, "ansi1", true, UNREAD]]],
@@ -825,7 +829,7 @@ const WIDTHS: [width: number, isBeside: boolean][] = [[480, true], [440, true], 
 /** Each row is what hive rent shards is set to, as balance.ts prints it, and what the tile says of it, as `shards` gives that. */
 const SETTINGS: [what: string, prints: object, number: string, caption: unknown[] | null][] = [
   ["it is off", { number: null, ends: null }, "Off", null],
-  ["it is 12 for a while", { number: 12, ends: SOON }, "12", ["until 16:02", "dim", null, null]],
+  ["it is 12 for a while", { number: 12, ends: SOON }, "12", ["until 16:02", "dim", null, SOON_TIP]],
   ["it can't be read", { problem: UNREAD }, "–", [UNREAD, "ansi1", true, UNREAD]],
 ];
 for (const [width, isBeside] of WIDTHS) {

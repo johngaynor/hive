@@ -48,7 +48,7 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, window } from "herdr";
 import { VIEWS, balanceChart } from "./balance-chart.js";
-import { timeOf } from "./chart.js";
+import { momentOf, timeOf } from "./chart.js";
 import { BLINK_MS, WAITING, button, control, face } from "./dropdown.js";
 import { CHOICES, openLevelMenu } from "./level-menu.js";
 import { pickedLevel, tellPickedLevel } from "./seen.js";
@@ -384,7 +384,7 @@ function scaler(t, id, { level: holds, max }, { set, spike }, on, isBeside) {
     .child(low(isBeside, div().text_size(11).text_color(t.muted).child("Scaler")))
     .child(dropdown)
     .child(rents)
-    .child(low(isBeside, why === null ? caption(t, id, spike.worked ? `Spiked to ${max ?? "–"}` : captionOf(holds)) : whyNot(t, id, why)));
+    .child(low(isBeside, why !== null ? whyNot(t, id, why) : spike.worked ? caption(t, id, `Spiked to ${max ?? "–"}`) : captionOf(t, id, holds)));
 }
 
 /** Shards: into how many shards hive rent shards has a long run of all the tests go, or Off, over until when that holds, if it ends. When that can't be told, it is a dash over why. `shards` is that as balance.ts has it. With `isBeside`, it is a column beside the Scaler column, and else it is under that, with the word and the number in one line. */
@@ -395,20 +395,21 @@ function shardsSet(t, id, { number, ends, problem }, isBeside) {
   return v_flex().id(id).flex_none().w(isBeside ? SHARDS_WIDE : SCALER).gap(LINES_GAP)
     .children(isBeside ? [word, line.child(shown)] : [line.child(word.flex_1().min_w(0)).child(shown)])
     .when(problem !== undefined, (el) => el.child(low(isBeside, whyNot(t, id, problem))))
-    .when(typeof ends === "number", (el) => el.child(low(isBeside, caption(t, id, `until ${timeOf(ends)}`))));
+    .when(typeof ends === "number", (el) => el.child(low(isBeside, until(t, id, ends))));
 }
 
-/** What is at the bottom of a column, and why something there failed or can't be told, cut to one line, with all of it in the tooltip. */
+/** What is at the bottom of a column. Until when something holds is only the time, with the day too in the tooltip, since that can be another one. Why something there failed or can't be told is cut to one line, with all of it in the tooltip. */
 const caption = (t, id, text) => div().id(`${id}-caption`).text_size(10).text_color(t.dim).child(text);
+const until = (t, id, ends) => caption(t, id, `until ${timeOf(ends)}`).tooltip(`until ${momentOf(ends)}`);
 const whyNot = (t, id, why) => caption(t, id, why).w_full().truncate().text_color(t.ansi1).tooltip(why);
 
 /** A line of text of the two columns. Where they are over each other, it is only as high as TEXT, so that both together are no higher than the chart. */
 const low = (isBeside, line) => (isBeside ? line : line.flex_none().h(TEXT).line_height(LOW));
 
 /** What is under Spike, but for how a set or a spike ended. */
-function captionOf(holds) {
-  if (holds === null) return "No level set";
-  return holds.ends === null ? `up to ${holds.most ?? "–"} rented` : `until ${timeOf(holds.ends)}`;
+function captionOf(t, id, holds) {
+  if (holds === null) return caption(t, id, "No level set");
+  return holds.ends === null ? caption(t, id, `up to ${holds.most ?? "–"} rented`) : until(t, id, holds.ends);
 }
 
 /**
