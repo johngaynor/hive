@@ -80,8 +80,14 @@ test("a run of the folder that holds a pinned area goes as two, the pinned one o
 const IN_2 = "The tests run as 2 shards, by how long they took before, and what they print shows once all have ended.";
 const NONE_COUNTED = "The other tests run as one, since hive has counted no run of these tests that passed, so it can't tell how long they take.";
 
-/** Each row is the areas that hive test is given, and those of them that the rest has. Then the earlier run of the rest's areas that hive has counted, which passed as one: how many seconds it took, and the areas that it left out. Then the TEST_SHARD of each run that the rest goes as, and what hive test says of that. Then the text of test/times.txt in the checkout, when there is one. */
-const REST: [what: string, asked: string[], rest: string[], seconds: number, without: string[] | undefined, shards: string[], says: string[], times?: string][] = [
+/** What hive test says before IN_2 when it estimated the seconds. */
+const estimates = (seconds: number) => `hive has counted no run of these tests that passed, so it estimates ${seconds} seconds, by test/times.txt.`;
+
+/** A test/times.txt that gives the pinned area three times the seconds of all the other files, which are 100. */
+const LIST = `5.0 test/card/b.test.ts\n5.0 test/herdr/d.test.ts\n300.0 test/${PINNED_AREA}.test.ts\n15.0 test/runner/a.test.ts\n75.0 test/watch/c.test.ts\n`;
+
+/** Each row is the areas that hive test is given, and those of them that the rest has. Then the earlier run of the rest's areas that hive has counted, which passed as one: how many seconds it took, and the areas that it left out. Then the TEST_SHARD of each run that the rest goes as, and what hive test says of that. Then the text of test/times.txt in the checkout, and how many seconds a run of all the tests but the pinned area took that is in the history too, when there is either. */
+const REST: [what: string, asked: string[], rest: string[], seconds: number, without: string[] | undefined, shards: string[], says: string[], times?: string, all?: number][] = [
   ["took 149 seconds without the pinned area", ["herdr", "runner", "card"], ["herdr", "runner", "card"], 149, [PINNED_AREA], ["none"], []],
   ["took 150 seconds without the pinned area", ["herdr", "runner", "card"], ["herdr", "runner", "card"], 150, [PINNED_AREA], ["1/2", "2/2"], [IN_2]],
   ["took 150 seconds with the pinned area", ["herdr", "runner", "card"], ["herdr", "runner", "card"], 150, undefined, ["none"], [NONE_COUNTED]],
@@ -89,14 +95,17 @@ const REST: [what: string, asked: string[], rest: string[], seconds: number, wit
   ["took 150 seconds beside the pinned area, which it wasn't told to leave out", [PINNED_AREA, "runner", "card"], ["runner", "card"], 150, undefined, ["none"], [NONE_COUNTED]],
   ["took 600 seconds without the pinned area, with one listed file beside that one's", ["herdr", "runner"], ["herdr", "runner"], 600, [PINNED_AREA], ["none"], [], `1.0 test/${PINNED_AREA}.test.ts\n300.0 test/runner/a.test.ts\n`],
   ["took 600 seconds without the pinned area, with no listed file but that one's", ["herdr"], ["herdr"], 600, [PINNED_AREA], ["none"], [], `1.0 test/${PINNED_AREA}.test.ts\n`],
+  ["took 100 seconds with the pinned area, and are estimated at 150.5 without it", ["herdr", "runner", "card"], ["herdr", "runner", "card"], 100, undefined, ["1/2", "2/2"], [estimates(151), IN_2], LIST, 602],
 ];
 
-for (const [what, asked, rest, seconds, without, shards, says, times] of REST) {
+for (const [what, asked, rest, seconds, without, shards, says, times, all] of REST) {
   test(`with test-shards: 2 and 2 idle machines, a run of areas that hold a pinned one, and that ${what}, hands that in once, only to its machine, and the rest as ${shards.length === 1 ? "one" : "2 shards"}, which leaves it out`, async (t) => {
     const dispatcher = await dispatcherWith(t, `${SAYS_SHARD}\n${SAYS_WITHOUT}`);
     const { home } = dispatcher;
     const mini = await joins(t, dispatcher, "mini");
     countedBefore(seconds, rest, without);
+    if (all !== undefined) countedBefore(all, [], [PINNED_AREA], undefined, { adds: true });
+    const earlier = uses().length;
     const { checkout } = repoWithFile(t, 2, "mini");
     if (times !== undefined) {
       mkdirSync(path.join(checkout, "test"));
@@ -106,16 +115,40 @@ for (const [what, asked, rest, seconds, without, shards, says, times] of REST) {
     const { status, stdout, stderr } = hiveTest(checkout, ...asked);
     assert.equal(status, 0, stdout + stderr);
     assert.ok(stderr.startsWith(pinsTo("mini")), stderr);
-    assert.deepEqual(stderr.match(/^The (other )?tests run as .*$/gm) ?? [], says);
+    assert.deepEqual(stderr.match(/^(The (other )?tests run as|hive has counted) .*$/gm) ?? [], says);
     const pinned = `${PINNED_AREA}: none`;
     assert.ok(withoutIn(mini.home).includes(pinned), "the pinned one ran on mini");
     assert.deepEqual([home, mini.home].flatMap(withoutIn).sort(), [pinned, ...shards.map(() => `${rest.join(" ")}: ${PINNED_AREA}`)].sort());
     assert.deepEqual([home, mini.home].flatMap(shardsIn).sort(), ["none", ...shards].sort(), "the pinned one is no shard");
     assert.deepEqual(statuses(home), ["passed", ...shards.map(() => "passed")]);
-    const counted = uses().slice(1).filter((use) => use.areas?.join() !== PINNED_AREA);
+    const counted = uses().slice(earlier).filter((use) => use.areas?.join() !== PINNED_AREA);
     assert.deepEqual(counted.map(({ areas, without, shard = "none" }) => [areas, without, shard]).sort((a, b) => String(a[2]).localeCompare(String(b[2]))), shards.map((shard) => [rest, [PINNED_AREA], shard]), "the history has the rest as the next run looks it up");
     const heading = `${PINNED_AREA} on mini:\n`;
     assert.ok(stdout.startsWith(heading) && stdout.split(heading).length === 2, `it is printed once, before the rest: ${stdout}`);
+  });
+}
+
+/** Each row is the areas of a new run that holds no pinned area, in a repo that has one, the TEST_SHARD of each run that it goes as, and what hive test says of that. */
+const NOT_HELD: [what: string, areas: string[], shards: string[], says: string[]][] = [
+  ["areas beside the pinned one, which are estimated without it at 160 seconds,", ["runner", "card"], ["1/2", "2/2"], [estimates(160), IN_2]],
+  ["an area inside the pinned one, whose files count for no estimate,", [`${PINNED_AREA}/deep`], ["none"], [NONE_COUNTED.replace("other ", "")]],
+];
+
+for (const [what, areas, shards, says] of NOT_HELD) {
+  test(`with test-shards: 2 and 2 idle machines, a new run of ${what} goes as ${shards.length === 1 ? "one" : "2 shards"}, and leaves no area out`, async (t) => {
+    const dispatcher = await dispatcherWith(t, `${SAYS_SHARD}\n${SAYS_WITHOUT}`);
+    const { home } = dispatcher;
+    const mini = await joins(t, dispatcher, "mini");
+    countedBefore(800, [], [PINNED_AREA]);
+    const { checkout } = repoWithFile(t, 2, "mini");
+    mkdirSync(path.join(checkout, "test"));
+    writeFileSync(path.join(checkout, "test/times.txt"), `${LIST}50.0 test/${PINNED_AREA}/deep.test.ts\n`);
+    await until("both machines are idle", bothIdle);
+    const { status, stdout, stderr } = hiveTest(checkout, ...areas);
+    assert.equal(status, 0, stdout + stderr);
+    assert.deepEqual(stderr.match(/^(The (other )?tests run as|hive has counted) .*$/gm) ?? [], says);
+    assert.deepEqual([home, mini.home].flatMap(shardsIn).sort(), shards);
+    assert.deepEqual([home, mini.home].flatMap(withoutIn), shards.map(() => `${areas.join(" ")}: none`));
   });
 }
 

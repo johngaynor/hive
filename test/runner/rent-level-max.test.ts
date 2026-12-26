@@ -81,7 +81,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
           await machines.get(name)!.leave();
         }
         for (const ms of [LOOK, MINUTE]) await look(ms); // The first one notices it, and another is rented a minute later.
-        assert.deepEqual([cloud.launched().slice(4), (await standsHere())!.renting], [launched, { rented, why: null }]);
+        assert.deepEqual([cloud.launched().slice(4), (await standsHere())!.renting], [launched, { rented, why: null, ...(launched.length === 0 ? {} : { starting: launched.length }) }]); // No worker is on the new one yet.
       }
     },
   ],
