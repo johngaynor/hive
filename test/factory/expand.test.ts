@@ -1965,6 +1965,14 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ["imports a factory with a worker that extends one that isn't there", { shared: reviewer("extends: more/reviewer"), problems: (sha) => inner(sha, "workers/reviewer: it extends more/reviewer, and there is no imports/more.yaml") }],
   ["selects a blueprint of another name", { local: imports("default, strict"), problems: () => [`${BASE}: it selects the blueprint strict, and ${IN} gives only default`] }],
   ["selects a worker that isn't there", { local: imports("default", "foreman, reviewer, auditor"), problems: () => [`${BASE}: it selects the worker auditor, and ${IN} has no workers/auditor/worker.md`] }],
+  [
+    "selects a worker whose folder, which has a skill too, has its name in other capitals",
+    {
+      shared: (factory) => { writeWorker(factory, "Auditor", "description: Theirs.", "Theirs."); withSkills("workers/Auditor/skills/tidy")(factory); },
+      local: imports("default", "foreman, reviewer, auditor"),
+      problems: () => [`${BASE}: it selects the worker auditor, and ${IN} has no workers/auditor/worker.md`],
+    },
+  ],
   ...["factory.yaml", "stages/plan.md", "stages", "workers/reviewer/worker.md", "workers/reviewer", "workers"].map((file): [string, Wrong] => [`imports a factory whose ${file} is a link`, { shared: (factory) => linked(factory, file), problems: () => isLink(file) }]),
   ["imports a factory with a link in a worker that it doesn't select", { shared: (factory) => { writeWorker(factory, "other", "description: Theirs.", "Theirs."); linked(factory, "workers/other/worker.md"); }, problems: () => isLink("workers/other/worker.md") }],
   ["selects a worker that is a link to nothing", { shared: (factory) => symlinkSync("nowhere", path.join(factory, "workers/auditor")), local: imports("default", "foreman, reviewer, auditor"), problems: () => isLink("workers/auditor") }],
@@ -2963,10 +2971,11 @@ const BESIDE: [what: string, change: (folder: string) => string | void, problems
     ],
   ],
   [
-    "a skill with hooks and three skills of one name of a worker, two of them in folders of its name in other capitals with no worker.md",
-    (folder) => { skillsWith(["skills/look"], "hooks: {}")(folder); withSkills(`${ITS_SKILLS}/code/tidy`, "workers/Reviewer/skills/tidy", "workers/REVIEWER/skills/tidy")(folder); },
+    "a skill with hooks and four skills of one name of a worker, two of them in folders of its name in other capitals with no worker.md",
+    (folder) => { skillsWith(["skills/look"], "hooks: {}")(folder); withSkills(`${ITS_SKILLS}/code/tidy`, `${ITS_SKILLS}/more/tidy`, "workers/Reviewer/skills/tidy", "workers/REVIEWER/skills/tidy")(folder); },
     () => [
       `skills/look/SKILL.md: ${RUNS_HOOKS}`,
+      `${ITS_SKILLS}/code/tidy and ${ITS_SKILLS}/more/tidy: two skills have the name tidy`,
       "workers/REVIEWER/skills/tidy and workers/Reviewer/skills/tidy: two skills have the name tidy",
       `workers/REVIEWER/skills/tidy and ${ITS_SKILLS}/code/tidy: two skills have the name tidy`,
     ],
@@ -3498,6 +3507,20 @@ const IMPORTED_SKILLS: [what: string, make: (t: TestContext) => string, files: R
     importingWith(skillOf("workers/Reviewer/skills", "tidy", "Theirs")),
     { [`${ITS_SKILLS}/tidy/SKILL.md`]: textOf("tidy", "Theirs") },
     { foreman: [], reviewer: [`${ITS_SKILLS}/tidy`] },
+  ],
+  [
+    "selects a worker with skills in two folders, one of them called as it is in other capitals with no worker.md, in its import and in its own folder,",
+    importingWith(
+      inTurn(skillOf("workers/Reviewer/skills", "look", "Theirs"), skillOf(ITS_SKILLS, "tidy", "Theirs")),
+      inTurn(skillOf("workers/Reviewer/skills", "ask", "Ours"), skillOf(ITS_SKILLS, "plan", "Ours")),
+    ),
+    {
+      [`${ITS_SKILLS}/ask/SKILL.md`]: textOf("ask", "Ours"),
+      [`${ITS_SKILLS}/look/SKILL.md`]: textOf("look", "Theirs"),
+      [`${ITS_SKILLS}/plan/SKILL.md`]: textOf("plan", "Ours"),
+      [`${ITS_SKILLS}/tidy/SKILL.md`]: textOf("tidy", "Theirs"),
+    },
+    { foreman: [], reviewer: ["ask", "look", "plan", "tidy"].map((name) => `${ITS_SKILLS}/${name}`) },
   ],
   [
     "selects a worker, and not the other one that its import has of that name in other capitals, each with a skill",
