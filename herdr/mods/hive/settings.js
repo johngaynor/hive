@@ -287,7 +287,7 @@ export class Settings {
   figures = UNREAD_FIGURES;
   /** The key of the figure that is being saved, such as `low wait`, or null. Only one is at a time, since each save writes the file of the figures whole. */
   savingFigure = null;
-  /** Why the last figure that hive refused wasn't saved, with the key of its box and the text that it was said of, or null once Enter has saved another. Once that box has another text, it is no longer true. */
+  /** What rent-figures.ts said went wrong with the last figure that it was to save, such as why hive refused it, with the key of its box and the text that it was said of, or null once Enter saves another. Once that box has another text, it is no longer said. */
   figureRefusal = null;
   /** The names of the API keys that were saved or removed since api-key.ts last answered. The name of the picked one is the same then, but the spend is another key's. */
   changedKeys = new Set();
@@ -585,7 +585,7 @@ export class Settings {
       try {
         const { figures, problem } = await runFigures(key === null ? [] : [...key.split(" "), sent.trim()]);
         if (problem !== null) this.figureRefusal = { key, of: sent, text: problem };
-        else if (key !== null && this.figureBoxes[key].value() === sent) this.figureFilled[key] = sent; // So that it shows the figure as it holds, but not over what was typed meanwhile.
+        if (key !== null) this.figureFilled[key] = problem === null && this.figureBoxes[key].value() === sent ? sent : null; // With null, which no box has, its text stays, also when the figure from before was typed again meanwhile.
         this.tookFigures(figures);
       } catch (error) {
         this.figures = { list: null, say: { text: error.message, bad: true } };
@@ -966,7 +966,7 @@ async function runBilling(mode) {
   return stdout.trim();
 }
 
-/** What rent-figures.ts says of the figures of the rent levels, as `{ figures, problem }`, once it has saved one as `change` says, such as `["low", "wait", "3"]`, when that isn't empty. `figures` are those that hold, each as listFigures in src/runner/figures.ts has it, but with no `m` after a time, and `problem` is why the one in `change` wasn't saved, or null. It throws an Error that says why when the figures can't be read. */
+/** What rent-figures.ts says of the figures of the rent levels, as `{ figures, problem }`, once it has saved one as `change` says, such as `["low", "wait", "3"]`, when that isn't empty. `figures` are those that hold, each as listFigures in src/runner/figures.ts has it, but with no `m` after a time, and `problem` is why the one in `change` wasn't saved, or that it was but the older rent-idle can't be removed, or null. It throws an Error that says why when the figures can't be read. */
 async function runFigures(change) {
   const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/rent-figures.ts`, ...change]);
   if (code !== 0) throw new Error(stderr.trim() || `node ended with ${code}`);

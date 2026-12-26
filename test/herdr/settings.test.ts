@@ -1112,6 +1112,7 @@ const TYPED: [what: string, id: string, typed: string, given: string, answer: ob
   ["20 between spaces in max's most", "max-most", " 20 ", "20", LEVELS_AT({ max: { most: "20" }, moderate: { most: "9" } }), { text: "20", marked: { "max-most": "The default is 32" } }],
   ["5m in low's idle", "low-idle", "5m", "5m", LEVELS_AT({ low: { idle: "5" }, moderate: { most: "9" } }), { text: "5", marked: { "low-idle": "The default is 1 min" } }],
   ["3 in low's wait, and 4 while that is saved", "low-wait", "3", "3", LEVELS_AT({ low: { wait: "3" }, moderate: { most: "9" } }), { text: "4", marked: { "low-wait": "The default is 10 min" } }, "4"],
+  ["3 in low's wait, and 10 again while that is saved", "low-wait", "3", "3", LEVELS_AT({ low: { wait: "3" }, moderate: { most: "9" } }), { text: "10", marked: { "low-wait": "The default is 10 min" } }, "10"],
   ["3 in low's wait, and the figures can't be read by then", "low-wait", "3", "3", FAILED(FIGURES_UNREAD), { said: RED as string[][] }],
   ["3 in low's wait, and the script ends without a word", "low-wait", "3", "3", WORDLESS, { said: [[NO_WORD, "ansi1"]] }],
 ];
@@ -1162,6 +1163,7 @@ for (const [what, set, text] of UNTOUCHED) {
 
 const WAIT_REFUSED = "hive rent set low wait takes a whole number of minutes from 0 to 60 with m, as in 3m.";
 const SPARES_REFUSED = "hive rent set low spares takes a whole number from 0 to 4 while its most is 5, as in 2.";
+const IDLE_STAYS = "The figures were saved to /Users/you/.hive/dispatcher/rent-figures.json, but /Users/you/.hive/dispatcher/rent-idle can't be removed, and a level with no idle time of its own still goes by it: EPERM: operation not permitted, unlink '/Users/you/.hive/dispatcher/rent-idle'";
 
 test("a figure that hive refuses stays in its box, and why is said in red under the table, in one line for the last refusal, until that box has another text or Enter saves another figure", async () => {
   const settings = await withFigures();
@@ -1193,6 +1195,17 @@ test("a figure that hive refuses stays in its box, and why is said in red under 
   assert.deepEqual(said(), refused(WAIT_REFUSED));
   await save("moderate-wait", "3", LEVELS_AT({ moderate: { wait: "3" } }));
   assert.deepEqual([said(), cellTexts(settings)], [[], { ...before, "low-wait": "61", "low-spares": "4", "moderate-wait": "3" }], "another figure was saved");
+});
+
+test("when a figure is saved but the older rent-idle can't be removed, that is said in red under the table, which marks the figure as set", async () => {
+  const settings = await withFigures();
+  typeIn(settings, "low-idle", "5m");
+  const { spawned } = enterIn(settings, "low-idle");
+  world.reads.shift()(LEVELS_AT({ low: { idle: "5" } }, IDLE_STAYS));
+  await Promise.all(spawned);
+  const { said, marked } = levelTable(settings);
+  assert.deepEqual([said, marked], [[[IDLE_STAYS, "ansi1"]], { "low-idle": ["accent", "The default is 1 min"] }]);
+  assert.equal(boxOf(settings, "low-idle").value(), "5m", "the box still has the text that it is said of");
 });
 
 const SINCE = Date.now() - 1000;
