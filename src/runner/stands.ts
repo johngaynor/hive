@@ -78,7 +78,7 @@ export async function standsHere(limit = LIMIT): Promise<Stands | null> {
   return standsIn(JSON.parse(said) as State);
 }
 
-/** Whether the dispatcher rents for each shard of hive rent shards by itself, from what standsHere gives or throws. One of an older hive doesn't: it leaves `cantRent` out, or it is an OlderDispatcher. This is true when none runs, or when it can't be told, since this hive's own does. */
+/** Whether the dispatcher rents for each shard by itself, from what standsHere gives or throws. One of an older hive doesn't: it leaves `cantRent` out, or it is an OlderDispatcher. One that did so only for the shards of hive rent shards can't be told from this hive's own. This is true when none runs, or when it can't be told, since this hive's own does. */
 export const rentsForShards = (stands: Stands | HiveError | null): boolean => (stands instanceof HiveError ? !(stands instanceof OlderDispatcher) : stands === null || stands.cantRent !== undefined);
 
 /** What the dispatcher says of how it rents and of why it can't, as Stands has both, and what the user is to know when none goes by the level and the idle time. `forShards` is as rentsForShards has it. */
