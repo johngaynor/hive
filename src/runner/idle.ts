@@ -22,10 +22,13 @@ function oneOf(figures: LevelFigures): number | null {
   return others.length === 0 ? one! : null;
 }
 
+/** When a spare is given back, which is that long after the rented machines were last in use. */
+const spareStays = (howLong: string) => `A spare stays while a run waits or a rented machine has one, and for ${howLong} after.`;
+
 function described(figures: LevelFigures): string {
   const one = oneOf(figures);
-  if (one !== null) return `A rented machine is given back ${afterIdle(one)}, at the levels ${listed(IDLE_AT)}.`;
-  return `A rented machine is given back ${listed(IDLE_AT.map((level, i) => `${i === 0 ? afterIdle(figures[level].idle) : after(figures[level].idle)} at ${level}`))}.`;
+  if (one !== null) return `A rented machine is given back ${afterIdle(one)}, at the levels ${listed(IDLE_AT)}. ${spareStays("that long")}`;
+  return `A rented machine is given back ${listed(IDLE_AT.map((level, i) => `${i === 0 ? afterIdle(figures[level].idle) : after(figures[level].idle)} at ${level}`))}. ${spareStays("its level's time")}`;
 }
 
 /** The figures of the levels as they hold now. It throws a HiveError when the idle time of one of the three can't be told. */

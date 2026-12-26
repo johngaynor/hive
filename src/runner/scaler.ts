@@ -210,7 +210,7 @@ type Kept = [line: Rented, noted: Noted] | [line: Refused];
 /** The line on the machines that were launched, in that order, or none when there are none. */
 const rentedLine = (its: Launch[], why: string, noted: Noted): Kept[] => (its.length === 0 ? [] : [[{ time: new Date(its.at(-1)!.at).toISOString(), did: "rented", machines: its.map(({ name }) => name), why }, noted]]);
 
-/** The lines on the machines that a look launched by the level, in that order: one for each reason to rent. The first ones count for the runs that waited. */
+/** The lines on the machines that a look launched by the level, in that order: one for each reason to rent. The first ones count for the runs that waited, and the others are the spares. */
 function rentedLines({ level, figures: { most, holds }, left, before }: RentedBy, launches: Launch[]): Kept[] {
   if (holds) {
     const reason = `the level ${level} holds ${most}`;
@@ -218,7 +218,7 @@ function rentedLines({ level, figures: { most, holds }, left, before }: RentedBy
   }
   const [forRuns, spares] = [launches.slice(0, left), launches.slice(left)];
   const lineOf = (its: Launch[], count: number, reason: string) => rentedLine(its, `${reason}, with ${before} of ${most} rented`, { count, reason });
-  return [...lineOf(forRuns, before, `${left} ${left === 1 ? "run" : "runs"} waited`), ...lineOf(spares, before + forRuns.length, "a spare")];
+  return [...lineOf(forRuns, before, `${left} ${left === 1 ? "run" : "runs"} waited`), ...lineOf(spares, before + forRuns.length, spares.length === 1 ? "a spare" : `${spares.length} spares`)];
 }
 
 /** Why a machine that is idle is given back at the level, with the idle time that holds there. That of off is 0, so there the reason is the level itself. */
@@ -254,11 +254,11 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   /** The levels as it last read them. A level that was set for a while ends by the clock, also when the file can't be read by then. */
   let levels = NEVER_SET;
   try {
-    levels = readLevels(); // The spare is asked for before the first look too.
+    levels = readLevels(); // Which machines are spare is asked for before the first look too.
   } catch {
     // The first look says why.
   }
-  /** What each level does, as it last read it, or null when it never could. Then it rents nothing, since the time that the user set for a run to wait isn't known, and goes by the defaults for all else. It is read apart from the levels, so that one file that can't be read doesn't keep the other from counting. An idle time that can't be told is the one that it last had, and at first the default. */
+  /** What each level does, as it last read it, or null when it never could. Then it rents nothing, since the figures that the user set aren't known, and goes by the defaults for all else. It is read apart from the levels, so that one file that can't be read doesn't keep the other from counting. An idle time that can't be told is the one that it last had, and at first the default. */
   let figures: LevelFigures | null = null;
   try {
     figures = readFigures().figures;
