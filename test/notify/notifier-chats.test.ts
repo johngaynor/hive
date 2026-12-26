@@ -428,9 +428,12 @@ for (const [what, isNoted] of [["once the question was noted as answered", true]
   });
 }
 
-/** Each row is a tap on beta that starts no chat: how things are by then, what the bot says, in which thread, and how things are put right after it. */
+/** Two spaces with a tab in their names, which the bot shows as a sign. */
+const [ACME, BETA] = ["acme\tweb", "beta\tweb"];
+
+/** Each row is a tap on BETA that starts no chat: how things are by then, what the bot says, in which thread, and how things are put right after it. */
 const TAPS: [what: string, before: (telegram: FakeTelegram) => void, thread: number | undefined, says: string | (() => string), after?: (telegram: FakeTelegram) => void][] = [
-  ["a space that is no longer there", () => rmSync(spaceFolder("beta"), { recursive: true }), undefined, "No chat was started. The space beta is no longer there."],
+  ["a space that is no longer there", () => rmSync(spaceFolder(BETA), { recursive: true }), undefined, "No chat was started. The space beta␉web is no longer there."],
   [
     "a space whose thread Telegram refuses",
     (telegram) => telegram.fail("rejects", "createForumTopic"),
@@ -456,24 +459,24 @@ for (const [what, before, thread, says, after = () => {}] of TAPS) {
   test(`a tap on ${what} says why and starts no claude, and a tap on another space then starts the chat`, async (t) => {
     const { telegram, saved } = fresh(t);
     const claude = fakeClaude(t, [replies(REPLY)]);
-    for (const name of ["acme", "beta"]) emptySpace(t, name);
+    for (const name of [ACME, BETA]) emptySpace(t, name);
     const notifier = await startNotifier(t, telegram);
     telegram.send(PAIRED, `/new ${CHANGED}`);
     await taken({ telegram, saved });
     before(telegram);
     const why = typeof says === "string" ? says : says();
-    pick(telegram, "beta");
+    pick(telegram, BETA);
     await taken({ telegram, saved });
     assert.deepEqual(messagesOf(telegram), [[PAIRED, undefined, WHICH], [PAIRED, thread, why]]);
     assert.deepEqual([editsOf(telegram), claude.calls()], [[], []]);
     after(telegram);
-    pick(telegram, "acme");
+    pick(telegram, ACME);
     await answered(notifier);
     await taken({ telegram, saved });
     assert.equal(await notifier.stop(), 130);
-    assert.equal(threadsOf(telegram).at(-1)!.name, `acme: ${CHANGED}`);
-    assert.deepEqual(claude.calls().map(({ message, cwd }) => [message, cwd]), [[CHANGED, spaceFolder("acme")]]);
-    assert.deepEqual(editsOf(telegram), [[1, "Started in acme.", []]]);
+    assert.equal(threadsOf(telegram).at(-1)!.name, `${ACME}: ${CHANGED}`);
+    assert.deepEqual(claude.calls().map(({ message, cwd }) => [message, cwd]), [[CHANGED, spaceFolder(ACME)]]);
+    assert.deepEqual(editsOf(telegram), [[1, "Started in acme␉web.", []]]);
     assert.ok(!notifier.said().includes(CHANGED), notifier.said());
   });
 }
@@ -976,7 +979,7 @@ const IN_THREADS: [what: string, send: (telegram: FakeTelegram) => void, asks: [
   ["/end in a thread that is no chat's is told in the main thread where to send it", (telegram) => telegram.sendIn(PAIRED, THREAD + 1, "/end@hive_test_bot"), [["sendMessage", undefined, WHERE_TO_END]]],
   ["/end as a reply to a card's message is told where to send it, and doesn't act on the card", (telegram) => telegram.reply(PAIRED, CARDS, "/end"), [["sendMessage", undefined, WHERE_TO_END]]],
   ["a reply to the question which space a /new is for is passed over", (telegram) => (keepSent(PAIRED, { question: ASKED }), telegram.reply(PAIRED, CARDS, "beta")), []],
-  ["a press under that question of a button that it doesn't have is passed over", (telegram) => (keepSent(PAIRED, { question: ASKED }), telegram.press(PAIRED, CARDS, "1:s"), telegram.press(PAIRED, CARDS, "1:p2")), []],
+  ["a press under that question of a button that it doesn't have is passed over", (telegram) => (keepSent(PAIRED, { question: ASKED }), [..."yarsmgxhd", "c0", "p2"].forEach((button) => telegram.press(PAIRED, CARDS, `1:${button}`))), []],
   ["a message with no text in a chat's thread is passed over", (telegram) => telegram.sendIn(PAIRED, THREAD, null), []],
   ["a reply to a card's message in a group with no threads acts on the card", (telegram) => telegram.reply(GROUP, CARDS, "yes", PAIRED), [["editMessageText", undefined, OF_NO_CARD]], { chat: GROUP, user: PAIRED }],
 ];

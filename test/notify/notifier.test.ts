@@ -191,6 +191,12 @@ for (const [what, fails, says] of UNPAIRED_MEANWHILE) {
   });
 }
 
+test("hive notifier unpair with no chat paired says so, and asks Telegram for nothing", async (t) => {
+  const mac = computer(t);
+  const { status, stdout, stderr } = mac.hive("notifier", "unpair");
+  assert.deepEqual([status, stdout, stderr, mac.telegram.tried()], [0, "No chat is paired, so none was forgotten.\n", "", []]);
+});
+
 /** Each row is how Telegram fails to take the bot's menu away, and what hive notifier unpair says of why. */
 const LEFT: [fails: "throws" | "rejects", why: string][] = [
   ["throws", "Telegram couldn't be reached for deleteMyCommands. Check that this computer is online."],
