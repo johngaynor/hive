@@ -112,7 +112,7 @@ function halfSamples(id, combs, half) {
   return [sample(`${id}-${half}`, half === 1 ? combs.slice(0, middle) : combs.slice(middle))];
 }
 
-/** What `herdr-app check` draws, so that a mistake in the scene fails it: the scene with no card, with cards of every state, with as many as there are cells, and with more. Each is a check of its own, since building and painting its paths takes long. */
+/** What `herdr-app check` draws, so that a mistake in the scene fails it: the scene with no card, with cards of every state, with as many as there are cells, and with more. Each is a check of its own, since building and painting its paths takes long, but the last, which is drawn in two halves, each a check of its own. */
 export const noneSamples = () => [sample(0, risen(cards(0, all)))];
 export const fewSamples = () => [sample(1, risen(cards(7, all)))];
 export const fullSamples = () => [sample(2, risen(cards(48, () => "Working")))];
@@ -129,7 +129,7 @@ export function movingSamples() {
 /** This many rented machines on their clouds, of which every other one runs tests. */
 const sampleClouds = (count) => cloudsOf(Array.from({ length: count }, (_, i) => ({ name: `rent-${i + 1}`, state: i % 2 ? "idle" : "busy", isRented: true }))).combs;
 
-/** The same with rented machines: as many cards and machines as there is room for, and more of both. A check has no time for all of either, so each part is a check of its own: the combs on the floor, and those on clouds. */
+/** The same with rented machines: as many cards and machines as there is room for, and more of both. A check has no time for all of either, so the combs on the floor and those on clouds are drawn apart. The floor of the first is one check, and its clouds, and the floor and the clouds of the second, are each drawn in two halves, each a check of its own. */
 export const cloudCardsSamples = () => [sample("clouds-24-cards", risen(sampleCards(48)))];
 export const cloudMachinesSamples = (half) => halfSamples("clouds-24-machines", risen(sampleClouds(24), CLOUDS), half);
 export const moreCloudCardsSamples = (half) => halfSamples("clouds-30-cards", risen(sampleCards(60)), half);
