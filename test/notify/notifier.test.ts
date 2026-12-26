@@ -11,6 +11,7 @@ import { CLI, LIMIT, otherComputer, test, until } from "../dispatching.ts";
 import { allIn, fakeKeychain } from "../fake-claude.ts";
 import { TOKEN, fakeTelegram } from "../fake-telegram.ts";
 import type { Fails, FakeTelegram, Sender } from "../fake-telegram.ts";
+import { heard } from "../heard.ts";
 
 /** A computer of its own, with no token but what the fake gives, and the fake. */
 function computer(t: TestContext, options: Parameters<typeof fakeTelegram>[1] = {}) {
@@ -26,13 +27,12 @@ function computer(t: TestContext, options: Parameters<typeof fakeTelegram>[1] = 
 /** Starts hive notifier, and waits until it reads the updates. */
 async function startNotifier(t: TestContext, { home, env }: { home: string; env: NodeJS.ProcessEnv }) {
   const running = spawn(process.execPath, [CLI, "notifier"], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"] });
-  let said = "";
-  for (const output of [running.stdout, running.stderr]) output.on("data", (chunk: Buffer) => (said += chunk));
+  const { said, has } = heard("hive notifier", running);
   const ended = once(running, "close").then(([code]) => code as number | null);
   t.after(() => void running.kill("SIGKILL"));
-  await until("the notifier reads the updates", () => said.includes("Ctrl-C") || running.exitCode !== null);
-  assert.equal(running.exitCode, null, said);
-  return { running, said: () => said, stop: async () => (running.kill("SIGTERM"), await ended) };
+  await has("Ctrl-C", 30);
+  assert.equal(running.exitCode, null, said());
+  return { running, said, stop: async () => (running.kill("SIGTERM"), await ended) };
 }
 
 test("a second hive notifier on the same computer refuses, and the first goes on until it is stopped", async (t) => {

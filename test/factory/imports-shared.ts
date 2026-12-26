@@ -103,6 +103,20 @@ export function sharedRoutine(t: TestContext, change: (routine: string) => void 
   return { ...shared, sha, folder };
 }
 
+/** Writes `text` as the SKILL.md in the folder `at` of a factory or a routine. */
+export const skillFile = (at: string, text: string) => (folder: string): void => {
+  mkdirSync(path.join(folder, at), { recursive: true });
+  writeFileSync(path.join(folder, at, "SKILL.md"), text);
+};
+/** Puts a skill in the folder `at` of a factory or a routine, with `lines` as its frontmatter. */
+export const skillWith = (at: string, ...lines: string[]) => skillFile(at, ["---", ...lines, "---", "Tidy it.", ""].join("\n"));
+export const DESCRIBED = "description: Tidies.";
+/** Puts a skill with nothing wrong in it in each of the folders `at` of a factory or a routine, with the name of its folder and the lines `more` in its frontmatter. */
+export const skillsWith = (at: string[], ...more: string[]) => (folder: string): void => {
+  for (const each of at) skillWith(each, `name: ${path.basename(each)}`, DESCRIBED, ...more)(folder);
+};
+export const withSkills = (...at: string[]) => skillsWith(at);
+
 /** Writes the worker called `name` of the factory in `folder`, with `settings` at its top. */
 export function writeWorker(folder: string, name: string, settings: string, prompt: string): void {
   mkdirSync(path.join(folder, "workers", name), { recursive: true });
