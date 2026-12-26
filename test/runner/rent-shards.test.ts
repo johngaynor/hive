@@ -42,8 +42,8 @@ const UNKNOWN = `${FILE} can't be understood, since it isn't as hive rent shards
 const UNREAD = `What hive rent shards is set to can't be read from ${FILE}: EISDIR: illegal operation on a directory, read\n`;
 const AT_1602 = "2099-12-22T10:32:00.000Z"; // By the clock of Kolkata.
 const OVER_BY_NOW = "2020-12-22T10:32:00.000Z";
-/** What hive says of a number that holds until that moment, from what it says of one with no end. `over` is from how long a run is split after that, where hive says so. */
-const until = (moment: string, said: string, next: string, over?: string) => said.replace("\n", ` This holds until ${moment}, and then it is ${next} again${over === undefined ? "" : `, for runs that took longer than ${over}`}.\n`);
+/** What hive says of a number that holds until that moment, from what it says of one with no end. `over` is from how long a run is split after that, where hive says so, and then it also names the runs that are split whatever that time is. */
+const until = (moment: string, said: string, next: string, over?: string) => said.replace("\n", ` This holds until ${moment}, and then it is ${next} again${over === undefined ? "" : `, for runs that took longer than ${over} or that hive has counted no passing run of`}.\n`);
 
 /** Each row is the file of the setting, or null for none, or "a folder" in its place, the file of the level, as the first, whether a dispatcher runs, or 500 for one that can't answer, or 404 for one of a hive so old that it can't say how its machines stand, or "older" for one of an older hive that doesn't say how it rents, or "before" for one of a hive that doesn't say whether it can rent, or why it can't, what is given after shards, how the command ends, what it says, on stdout when it ends with 0 and else on stderr, and the file of the setting then. The test's home folder is ~ in what it says. */
 const SAYS: [what: string, file: string | null, level: string | null, dispatcher: boolean | 500 | 404 | "older" | "before" | typeof NO_SIGN_IN, given: string[], status: number, says: string, then: string | null][] = [
@@ -189,5 +189,5 @@ for (const [what, sets, holds] of IN_TURN) {
 }
 
 test("the usage has each form of hive rent shards, with what it does", async () => {
-  for (const form of [/\n  hive rent shards <n> {2,}\S.*(\n {30}.*)*counted no passing run of/, /\n  hive rent shards <n> --for <time>\n +\S.* what held before holds again\n/, /\n  hive rent shards <n> --over <time>\n +\S.*from 1m to 60m.*\n +\S.* --for, in either order\n/, /\n  hive rent shards off {8}\S/, /\n  hive rent shards {12}\S.* until when/]) assert.match(USAGE, form);
+  for (const form of [/\n  hive rent shards <n> {2,}\S.*(\n {30}.*)*counted no passing run of/, /\n  hive rent shards <n> --for <time>\n +\S.* what held before holds again\n/, /\n  hive rent shards <n> --over <time>\n +\S.*from 1m to 60m.*\n +\S.*counted no passing run of .* --for, in either order\n/, /\n  hive rent shards off {8}\S/, /\n  hive rent shards {12}\S.* until when/]) assert.match(USAGE, form);
 });

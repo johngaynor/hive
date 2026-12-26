@@ -6,8 +6,8 @@
 //
 // ~/.hive/dispatcher/rent-shards has it on its last line, as `8` or `off`. Above that
 // is a line for each number that was set for a while, the newest at the top, with the
-// moment at which it ends, as in `16 until 2026-12-22T16:02:00.000Z`. A number for
-// runs that took longer than another time than 5 minutes has that right after it, as
+// moment at which it ends, as in `16 until 2026-12-22T16:02:00.000Z`. When a run is
+// long only over another time than 5 minutes, the number has that right after it, as
 // in `8 over 10m` or `16 over 10m until 2026-12-22T16:02:00.000Z`. Whoever reads the
 // file works out from the clock which line holds, so nothing has to run at the moment
 // itself.
@@ -32,9 +32,9 @@ const FEWEST = 2;
 
 /** What is set when it isn't off. */
 export interface Setting {
-  /** Into how many shards a long run goes. */
+  /** Into how many shards a long run goes, or one that hive has counted no passing run of. */
   shards: number;
-  /** A run is long when its tests took more than so many seconds before. */
+  /** A run is long when its tests took more than so many seconds before. One that hive has counted no passing run of goes as `shards` whatever this is. */
   over: number;
 }
 
