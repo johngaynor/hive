@@ -73,6 +73,8 @@ const HOOKS: [step: string, own: (string | undefined)[], more?: { effortLevel?: 
   ["build", ["Bash(hive test:*)", undefined], { disableAllHooks: true }, false],
   ["build", ["Bash(hive test:*)", undefined], { disableAllHooks: false }],
   ["build", ["Bash(hive test:*)", undefined], { allowManagedHooksOnly: true, allowManagedPermissionRulesOnly: true, effortLevel: "high" }],
+  // Claude Code runs these only for someone at the keyboard, as in a session that hive take opened.
+  ["build", ["Bash(hive test:*)", undefined], { statusLine: { type: "command", command: "./status.sh" }, subagentStatusLine: { type: "command", command: "./status.sh" }, fileSuggestion: { type: "command", command: "./files.sh" }, effortLevel: "high" }],
 ];
 
 for (const [step, own, more = {}, theirs = true] of HOOKS) {
@@ -91,7 +93,7 @@ for (const [step, own, more = {}, theirs = true] of HOOKS) {
     assert.deepEqual(args.filter((arg) => arg.startsWith("--setting-sources")), ["--setting-sources="], "Claude Code reads none itself");
     assert.ok(args.includes("--strict-mcp-config"), "it loads none of the MCP servers of whoever runs it");
     const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
-    assert.deepEqual(Object.keys(settings).sort(), ["disableSkillShellExecution", ...("effortLevel" in more ? ["effortLevel"] : []), "hooks", "permissions", "sandbox"], "no key that could turn off a hook or a rule of hive's");
+    assert.deepEqual(Object.keys(settings).sort(), ["disableSkillShellExecution", ...("effortLevel" in more ? ["effortLevel"] : []), "hooks", "permissions", "sandbox"], "no key that could turn off a hook or a rule of hive's, or that runs a program for the human");
     assert.equal(settings.effortLevel, more.effortLevel);
     const { PreToolUse, ...others } = settings.hooks;
     const before = theirs ? real.hooks.PreToolUse : [];

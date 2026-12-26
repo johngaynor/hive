@@ -30,10 +30,10 @@ export async function takeStep(factory: Factory, run: Run, tell: Pick<Tell, "say
   const step = stepToTake(factory, run, tell);
   const { spec } = sessionFor(factory, factory.steps[step]!, run, true);
   const ready = await readyToOpen(spec);
-  const [hold, carried] = [holdOf(folder), carriedIn(folder)];
-  const [heldBy, note] = [hold.by(), carried.note()];
   const mayMerge = hasOrigin(folder) ? await findAndKeep(folder, () => run.started) : null;
   if (mayMerge !== null) throw new HiveError(`GitHub may still merge its pull request by itself, since ${mayMerge.replace(/\.$/, "")}. Once that is put right, run this again:\n${tell.commands(folder, "take")}`);
+  const [hold, carried] = [holdOf(folder), carriedIn(folder)];
+  const [heldBy, note] = [hold.by(), carried.note()]; // Only now, since a watch may have told of the last hand-offs, or stopped the card from Linear, while GitHub was asked.
 
   let from = new Date();
   const started = () => {

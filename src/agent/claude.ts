@@ -755,13 +755,14 @@ const pathsIn = (list: unknown) => (Array.isArray(list) ? list.filter((entry): e
 /**
  * Claude Code's sandbox, which each of the agent's commands runs in: it can
  * write only to the folder and git's, but for what `denyWrite` has of those,
- * can't read where keys are, and can reach no host. Nor can it reach a socket,
- * which could let it start what it likes outside the sandbox. Only the commands
- * that need a sign-in run outside it, and only in the forms that the guard takes.
- * The repo's own settings can only add paths that may not be read or written. The
- * other repos of the card's space can't be written, and what shieldedIn has in
- * them can't be read. The session's folder of skills can't be written either. In
- * a trial, the folders that are hidden from it can't be read.
+ * can't read where keys are, and can reach no host, unless the human who has the
+ * session lets it. Nor can it reach a socket, which could let it start what it
+ * likes outside the sandbox. Only the commands that need a sign-in run outside
+ * it, and only in the forms that the guard takes. The repo's own settings can
+ * only add paths that may not be read or written. The other repos of the card's
+ * space can't be written, and what shieldedIn has in them can't be read. The
+ * session's folder of skills can't be written either. In a trial, the folders
+ * that are hidden from it can't be read.
  */
 function sandboxOf(repo: unknown, { folder, may, push, trial, others = [], skills }: SessionSpec, { own, shared }: GitFolders): Settings {
   const { denyRead, denyWrite } = Object((Object(repo) as Settings).filesystem) as Settings;
@@ -923,15 +924,18 @@ function rulesFor({ exact, withAny }: typeof ALLOWED): string[] {
  * leave out hooks or rules of hive's, and `disableAllHooks`, which as true would
  * turn off hive's own hooks too, the guard among them. The repo's hooks are left
  * out in its place then, since they would run outside the sandbox though the
- * repo has turned them off. The Read tool may never read what SECRETS names. The
- * other repos of the card's space are folders that the agent may read, but for
- * what shieldedIn has, and change nothing in. So is the session's folder of
- * skills, all of which it may read. No command in the text of a skill there runs
- * as the skill loads, whatever the repo says, since Claude Code would run it
- * before the agent has read the skill.
+ * repo has turned them off. `statusLine`, `subagentStatusLine` and
+ * `fileSuggestion` are left out too: each names a program that Claude Code runs
+ * for whoever is at the keyboard, outside the sandbox and with no guard, and the
+ * agent may have changed that program. The Read tool may never read what SECRETS
+ * names. The other repos of the card's space are folders that the agent may
+ * read, but for what shieldedIn has, and change nothing in. So is the session's
+ * folder of skills, all of which it may read. No command in the text of a skill
+ * there runs as the skill loads, whatever the repo says, since Claude Code would
+ * run it before the agent has read the skill.
  */
 function sessionSettings(repo: Settings, spec: SessionSpec, folders: GitFolders): Settings {
-  const { permissions, sandbox, disableAllHooks, allowManagedHooksOnly, allowManagedPermissionRulesOnly, ...settings } = repo;
+  const { permissions, sandbox, disableAllHooks, allowManagedHooksOnly, allowManagedPermissionRulesOnly, statusLine, subagentStatusLine, fileSuggestion, ...settings } = repo;
   const { deny, ask } = Object(permissions) as Settings;
   const { others = [], skills } = spec;
   const mayRead = [...others, ...(skills === undefined ? [] : [skills])];

@@ -1,12 +1,13 @@
 // Starts hive: take, resume, answer
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { agentIn, carriedIn, holdOf, isLocked, lockRun, runnerOf, saveRun } from "../../src/card/run-file.ts";
+import { agentIn, carriedIn, holdOf, isLocked, lockRun, readRun, runnerOf, saveRun, savedAt } from "../../src/card/run-file.ts";
+import type { StoppedBy } from "../../src/card/run-file.ts";
 import type { Handoff, Run } from "../../src/card/run-types.ts";
 import { expanded } from "../../src/factory/expand.ts";
 import { END } from "../../src/factory/factory.ts";
@@ -54,6 +55,13 @@ function withoutOwnFiles(args: string[]): { args: string[]; files: string[] } {
   return { args: kept, files };
 }
 
+/** Gives the main worker of the factory in `folder` a skill, so that hive has the factory expanded, and gives back `folder`. */
+function withSkill(folder: string): string {
+  mkdirSync(path.join(folder, "workers/foreman/skills/tidy"), { recursive: true });
+  writeFileSync(path.join(folder, "workers/foreman/skills/tidy/SKILL.md"), "---\nname: tidy\ndescription: Tidies.\n---\nTidy it.\n");
+  return folder;
+}
+
 /** Each row is a card that is stuck at a step, how it is set up, which gives what its run has, what the step's session is to be given among its arguments, and some of what its environment is to have. */
 const TAKEN: [what: string, set: (t: TestContext, repo: ReturnType<typeof clonedRepo>) => Partial<Run>, args: RegExp[], env: object][] = [
   [
@@ -62,10 +70,8 @@ const TAKEN: [what: string, set: (t: TestContext, repo: ReturnType<typeof cloned
       commitToOrigin("hive.yaml", "commands: [just lint]\n");
       commitToOrigin(".claude/settings.json", JSON.stringify({ permissions: { deny: ["Read(./private/**)"] } }));
       setAccount(t, "second", "second");
-      const from = copyOfFactory(t);
+      const from = withSkill(copyOfFactory(t));
       swap(from, "factory.yaml", 'model: ""', 'model: "", reasoningLevel: high');
-      mkdirSync(path.join(from, "workers/foreman/skills/tidy"), { recursive: true });
-      writeFileSync(path.join(from, "workers/foreman/skills/tidy/SKILL.md"), "---\nname: tidy\ndescription: Tidies.\n---\nTidy it.\n");
       return { factory: expanded(from), from, handoffs: AT_BUILD };
     },
     [/^--resume=main$/, /^--model=opus$/, /^--effort=high$/, /^--plugin-dir=./, /^--permission-mode=acceptEdits$/, /^--allowedTools=.*Bash\(just lint\)/, /^--settings=.*Read\(\.\/private\/\*\*\)/],
@@ -81,6 +87,7 @@ const TAKEN: [what: string, set: (t: TestContext, repo: ReturnType<typeof cloned
     [/^--resume=main$/, /^--permission-mode=acceptEdits$/],
     { billedTo: API_KEY, scrub: "1" },
   ],
+  ["plan, whose first run handed off as failed", () => ({ handoffs: [{ ...done("plan", "build"), next: null }] }), [/^--resume=main$/], { billedTo: null }],
   [
     "a step inside a step whose worker isn't the main one and may only read, in a repo with no origin",
     (t, { checkout }) => {
@@ -240,11 +247,18 @@ const mayMerge = (why: string) => `GitHub may still merge its pull request by it
 const SLICE = { title: "Download a CSV", text: "A button.", needs: [] };
 const ISSUE = { id: "i21", name: "LAB-21", title: "Fix it", link: "https://linear.app/acme/issue/LAB-21" };
 
-/** Has only git, ps, gh and security be on the PATH, each as it was, and so no claude, whatever whoever runs the tests has. */
-function loseClaude(t: TestContext): void {
+/** Has only git, ps, gh and security be on the PATH, each as it was, and so no claude, whatever whoever runs the tests has. Gives back the path that a claude there would have. */
+function loseClaude(t: TestContext): string {
   const { PATH } = process.env;
-  setEnv(t, "PATH", commands(t, Object.fromEntries(["git", "ps", "gh", "security"].map((name) => [name, `PATH="${PATH}" exec ${name} "$@"`]))));
+  const folder = commands(t, Object.fromEntries(["git", "ps", "gh", "security"].map((name) => [name, `PATH="${PATH}" exec ${name} "$@"`])));
+  setEnv(t, "PATH", folder);
+  return path.join(folder, "claude");
 }
+
+/** All that says how the card in `folder` stands, which hive take leaves as it is when it refuses: its run, when that was saved, its hold, the watch's note, and who has it. */
+const stands = (folder: string) => ({ run: readFileSync(fileOf(folder), "utf8"), savedAt: savedAt(folder).getTime(), hold: holdOf(folder).by(), note: carriedIn(folder).note(), runner: runnerOf(folder), isLocked: isLocked(folder) });
+
+const NO_CLAUDE = "claude isn't installed, or isn't on your PATH\n";
 
 const REFUSED: [what: string, refused: Refused][] = [
   ["is running", { set: (t, folder) => t.after(lockRun(folder)!), says: RUNNING }],
@@ -263,11 +277,15 @@ const REFUSED: [what: string, refused: Refused][] = [
   ["is a benchmark's trial", { run: { trial: { stopBefore: [], repo: "/repo" } }, says: "This is a benchmark's trial, and no one takes a step of it over.\n" }],
   ["is at its first step", { run: { handoffs: [] }, says: fresh("plan") }],
   ["is at review", { run: { handoffs: [...AT_BUILD, done("build", "review")] }, says: fresh("review") }],
+  // hive resume saves the run of such a card with what its factory expands to.
+  ["is at review, through a factory that has come to have a skill since", { set: (t, folder) => saveRun({ ...readRun(folder)!, factory: withSkill(copyOfFactory(t)), handoffs: [...AT_BUILD, done("build", "review")] }), says: fresh("review") }],
   ["is at plan, right after research, which had the web", { run: { handoffs: [done("research", "plan")] }, says: fresh("plan") }],
   ["has a pull request that GitHub can't be asked about", { set: (_, __, gh) => gh.set({ "card/a-card": "error connecting to api.github.com" }), says: mayMerge("GitHub couldn't be asked about its pull request: error connecting to api.github.com") }],
   // Its error ends in a full stop of its own.
   ["has auto-merge on that can't be turned off", { set: (_, __, gh) => gh.set({ "card/a-card": ghPull({ ...AUTO_MERGE, refuses: "It is down." }) }), says: mayMerge("auto-merge couldn't be turned off: It is down"), asked: [TURN_OFF] }],
-  ["is stuck where claude isn't on the PATH", { set: loseClaude, says: "claude isn't installed, or isn't on your PATH\n" }],
+  ["is stuck where claude isn't on the PATH", { set: (t) => void loseClaude(t), says: NO_CLAUDE }],
+  ["is stuck where the claude on the PATH can't be run", { set: (t) => writeFileSync(loseClaude(t), "#!/bin/sh\n", { mode: 0o644 }), says: NO_CLAUDE }],
+  ["is stuck where the claude on the PATH is a folder", { set: (t) => mkdirSync(loseClaude(t)), says: NO_CLAUDE }],
   [
     "is stuck where hive's agents are to run on an account with no folder",
     { set: (t) => void setAccount(t, "gone"), says: `${homedir()}/.hive/account names an account that has no folder here, ~/.hive/accounts/gone. Name another one there, or sign in to it with:\n  CLAUDE_CONFIG_DIR=~/.hive/accounts/gone claude auth login\n` },
@@ -292,61 +310,85 @@ for (const [what, { run = {}, set, says, asked = [] }] of REFUSED) {
     holdOf(folder).put("Linear");
     carriedIn(folder).tell({ pid: 1, told: 1 });
     set?.(t, folder, gh);
-    const stands = () => ({ run: readFileSync(fileOf(folder), "utf8"), hold: holdOf(folder).by(), note: carriedIn(folder).note(), runner: runnerOf(folder), isLocked: isLocked(folder) });
-    const before = stands();
+    const before = stands(folder);
 
     const { status, stdout, stderr } = hive(folder, "take");
     assert.deepEqual([status, stdout, stderr], [1, "", typeof says === "string" ? says : says(folder)]);
-    assert.deepEqual(stands(), before);
+    assert.deepEqual(stands(folder), before);
     assert.deepEqual([claude.calls(), gh.merges().map(({ asked }) => asked)], [[], asked]);
   });
 }
 
 const STAYS = `the session was stopped before it began. The card is held, and no hive watch runs it until you go on with it, as it was or with what to do differently:\n${ways(...STUCK)}`;
 
-/** Each row is what goes wrong once hive take holds the card, and before the session has begun, who held the card before, if anyone, the command that it goes wrong at, as a script that does so while `on` is true, and what hive says. Last comes whether the card stays held by the human. `interrupt` does what Ctrl-C and hive stop do, to the script's own process group, which is hive's, and only once, since the test runs these commands too. */
-const NOT_BEGUN: [what: string, before: "Linear" | null, scripts: (on: string, interrupt: string) => Record<string, string>, says: string, stays?: true][] = [
-  ...([null, "Linear"] as const).map((before): (typeof NOT_BEGUN)[number] => [
-    "its process can't be noted",
-    before,
-    (on) => ({ ps: `if ${on}; then echo "ps: no more processes" >&2; exit 1; fi\nPATH="${process.env.PATH}" exec ps "$@"` }),
-    "the session was stopped before it began, since hive couldn't note its process: ps failed: ps: no more processes\n",
-  ]),
+/** What goes wrong once hive take holds the card, and before the session has begun. */
+interface NotBegun {
+  /** Who held the card before, when anyone did. */
+  before?: StoppedBy;
+  /** What else is set up, given the card's worktree. */
+  set?: (t: TestContext, folder: string) => void;
+  /** The commands that something happens at, as scripts, in which `on` is true from when hive take has the hold on and the watch's note dropped. `interrupt` interrupts a process, as Ctrl-C and hive stop do, and only once, since the test runs these commands too. `note` is the file of the watch's note. */
+  scripts?: (on: string, interrupt: (pid: string) => string, note: string) => Record<string, string>;
+  says: string | RegExp;
+  /** Whether the human holds the card from then on. */
+  stays?: true;
+  /** Whether a watch has told of the hand-offs, and dropped its note, since hive take began. */
+  isTold?: true;
+}
+
+/** The rest of the script of a command that is run as it was. */
+const really = (name: string) => `PATH="${process.env.PATH}" exec ${name} "$@"`;
+/** A ps that can't say what the session's process is. */
+const noPs = (on: string) => ({ ps: `if ${on}; then echo "ps: no more processes" >&2; exit 1; fi\n${really("ps")}` });
+const NOT_NOTED = "the session was stopped before it began, since hive couldn't note its process: ps failed: ps: no more processes\n";
+/** The last git that hive runs before it starts Claude Code, which does `first` once. */
+const lastGit = (on: string, first: string) => ({ git: `case "$*" in *hive-agent.lock*) if ${on}; then ${first}; fi ;; esac\n${really("git")}` });
+const RECORDS = path.join(homedir(), ".hive/saved-runs");
+
+const NOT_BEGUN: [what: string, notBegun: NotBegun][] = [
+  ["its process can't be noted", { scripts: noPs, says: NOT_NOTED }],
+  ["its process can't be noted", { before: "Linear", scripts: noPs, says: NOT_NOTED }],
+  ["its process can't be noted", { before: "you", scripts: noPs, says: NOT_NOTED }],
+  ["its process can't be noted, and a watch told of the last hand-offs while GitHub was asked", { scripts: (on, _, note) => ({ ...noPs(on), gh: `rm -f "${note}"\n${really("gh")}` }), says: NOT_NOTED, isTold: true }],
+  // Its process is noted by then, and is to be ended.
   [
-    "Ctrl-C or hive stop comes before Claude Code is there",
-    null,
-    (on, interrupt) => ({ git: `case "$*" in *hive-agent.lock*) if ${on}; then ${interrupt}; fi ;; esac\nPATH="${process.env.PATH}" exec git "$@"` }),
-    STAYS,
-    true,
+    "the run can't be saved",
+    {
+      set: (t) => t.after(() => chmodSync(RECORDS, 0o700)),
+      scripts: (on) => ({ ps: `if ${on}; then chmod 500 "${RECORDS}"; fi\n${really("ps")}` }),
+      says: /^hive can't keep a record of the run in \S+, since it can't read or write \S+\. EACCES: [^\n]*\n$/,
+    },
   ],
-  [
-    "Ctrl-C or hive stop comes as its process is noted",
-    "Linear",
-    (on, interrupt) => ({ ps: `if ${on}; then ${interrupt}; fi\nPATH="${process.env.PATH}" exec ps "$@"` }),
-    STAYS,
-    true,
-  ],
+  ["the claude on the PATH is a script whose interpreter is gone", { set: (t) => writeFileSync(loseClaude(t), "#!/gone/sh\n", { mode: 0o755 }), says: NO_CLAUDE }],
+  ["the repo's CLAUDE.md is too long for the arguments of a command", { before: "Linear", set: (_, folder) => writeFileSync(path.join(folder, "CLAUDE.md"), "x".repeat(2 * 1024 * 1024)), says: "the session ended with no answer: claude exited with E2BIG\n" }],
+  ["Ctrl-C or hive stop comes before Claude Code is there, and ends the git that hive waits for", { scripts: (on, interrupt) => lastGit(on, interrupt("0")), says: STAYS, stays: true }],
+  ["Ctrl-C or hive stop comes before Claude Code is there, and hive hears it only once its git has answered", { scripts: (on, interrupt) => lastGit(on, interrupt("$PPID")), says: STAYS, stays: true }],
+  ["Ctrl-C or hive stop comes as its process is noted", { before: "Linear", scripts: (on, interrupt) => ({ ps: `if ${on}; then ${interrupt("0")}; fi\n${really("ps")}` }), says: STAYS, stays: true }],
 ];
-for (const [what, before, scripts, says, stays = false] of NOT_BEGUN) {
-  test(`when ${what}, hive take says so, and ${stays ? "holds" : "leaves"} a card that ${before === null ? "wasn't held" : "was stopped from Linear"}${stays ? ", with auto-merge off" : " as it was, but for auto-merge, which stays off"}`, async (t) => {
+for (const [what, { before, set, scripts, says, stays = false, isTold = false }] of NOT_BEGUN) {
+  const was = before === undefined ? "wasn't held" : before === "you" ? "the human had stopped" : "was stopped from Linear";
+  test(`when ${what}, hive take says so, and ${stays ? "holds" : "leaves"} a card that ${was}${stays ? ", with auto-merge off" : " as it was, but for auto-merge, which stays off"}`, async (t) => {
     const { started } = workingClaude(t);
     const gh = fakeGh(t);
     gh.set({ "card/a-card": ghPull(AUTO_MERGE) });
     const { checkout } = clonedRepo(t);
     const { folder } = makeWorktree(checkout, "A card");
     saveRun({ ...newRun("A card", folder), byWatch: true, handoffs: AT_BUILD });
-    if (before !== null) holdOf(folder).put(before);
-    const note = { pid: 1, told: 1 };
-    carriedIn(folder).tell(note);
-    const hold = fileOf(folder, "hive-stopped");
+    if (before !== undefined) holdOf(folder).put(before);
+    carriedIn(folder).tell({ pid: 1, told: 1 });
+    set?.(t, folder);
+    const [hold, note] = ["hive-stopped", "hive-carried.json"].map((name) => fileOf(folder, name)) as [string, string];
     // The human's hold is empty, and one from Linear isn't. A folder can be made only once.
-    commands(t, scripts(`[ -e "${hold}" ] && [ ! -s "${hold}" ]`, `mkdir "${started}-interrupted" 2>/dev/null && kill -INT 0`));
+    if (scripts !== undefined) commands(t, scripts(`[ -e "${hold}" ] && [ ! -s "${hold}" ] && [ ! -e "${note}" ]`, (pid) => `mkdir "${started}-interrupted" 2>/dev/null && kill -INT ${pid}`, note));
+    const stood = stands(folder);
 
     const taking = spawn(process.execPath, [CLI, "take"], { cwd: folder, stdio: ["ignore", "pipe", "pipe"], detached: true });
     const take = heard("hive take", taking);
     await until("hive take has ended", () => take.how() !== null, 30);
-    assert.deepEqual([take.how(), take.out(), take.err()], [[1, null], "", says]);
-    assert.deepEqual([holdOf(folder).by(), carriedIn(folder).note(), isLocked(folder)], [...(stays ? ["you", null] : [before, note]), false]);
+    assert.deepEqual([take.how(), take.out()], [[1, null], ""]);
+    if (typeof says === "string") assert.equal(take.err(), says);
+    else assert.match(take.err(), says);
+    assert.deepEqual(stands(folder), { ...stood, ...(stays && { hold: "you" }), ...((stays || isTold) && { note: null }) }); // With a session left at work, it would be locked.
     assert.deepEqual(gh.merges().map(({ asked }) => asked), [TURN_OFF]);
   });
 }

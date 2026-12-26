@@ -23,7 +23,7 @@ After `hive resume` or `hive answer`, the watch turns auto-merge on again [where
 
 ## Which steps can be taken over
 
-One that would carry an earlier session on. In [the default factory](the-default-factory.md#the-default-factory) that is build, qa and pr, and a research, plan or fast step that has handed off before. A step that would start a new session has none to open, such as every run of review, and the first run of a research, plan or fast step. That is so too when it failed in a session that the log has.
+One that would carry an earlier session on. In [the default factory](the-default-factory.md#the-default-factory) that is build, qa and pr, and a research, plan or fast step that has handed off before. A hand-off that says that the step failed counts too. A step that would start a new session has none to open, such as every run of review, and a research, plan or fast step that has never handed off. That is so too when its session ended without a hand-off, as when Claude Code crashed, though the log has that session.
 
 `hive take` also refuses, says why, exits with 1 and leaves the card as it was:
 
@@ -41,7 +41,13 @@ When something goes wrong only as Claude Code starts, hive says what, and the ca
 The session has the step's sandbox, guard, rules, permission mode, model, effort, skills and account, and the repo's settings from origin's default branch, as `hive resume` would give them. It differs in this:
 
 - **A line that you start with `!` runs as you,** outside the sandbox and the guard. The limits are on what the agent runs, not on what you type.
-- **You are asked about a command that the step's rules don't allow.** With no one at the keyboard it is refused, and here it is yours to approve. What the guard refuses stays refused. The session may have read text that you don't trust, such as an issue or a web page, so read a command before you approve it.
+- **You are asked about much of what the step's agent is refused.** With no one at the keyboard, Claude Code refuses what it would have to ask about, and here that is yours to approve:
+  - a command that the step's rules don't allow
+  - a file outside the folders that the session works in, which the Read, Edit or Write tool wants. That can be the `.env` of another project, or the `config` of the repo's git folder, which can have git run a program. The sandbox doesn't stop these tools, since it holds only for commands.
+  - a host on the network that a command in the sandbox wants to reach
+
+  What the guard refuses stays refused, and so does what hive's rules keep from every agent, such as reading `~/.ssh` or changing the other repos of the card's space. The session may have read text that you don't trust, such as an issue or a web page, so read what it asks for before you approve it.
+- **The repo's hooks run here too,** outside the sandbox, [as at any step](what-an-agent-can-do.md#what-an-agent-can-do). One for `PermissionRequest`, which Claude Code runs only with someone at the keyboard, can answer such a question before you do. The status line of the repo's settings isn't shown, and their `fileSuggestion` isn't used, since each is a program that would run as you.
 - **Shift+Tab changes the permission mode,** as in any session of Claude Code.
 - **A usage limit isn't waited out.** Claude Code tells you of it.
 - **What your turns cost is in the cost of the step's next run,** since that is the session's.
