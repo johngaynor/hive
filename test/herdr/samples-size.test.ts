@@ -4,7 +4,8 @@
 // a group that is far too big there. It doesn't show that a group fits, since some
 // calls take longer than others: only test/herdr/mod-check.test.ts does, on a Mac.
 // It also checks that the samples of the hive scene, which are in many small groups
-// for that reason, still have all of each scene.
+// for that reason, still have all of each scene, and that those of the table of the
+// rent levels' figures have a refusal, which the check then draws.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { cloudsOf, combsOf } from "../../herdr/mods/hive/combs.js";
@@ -46,6 +47,14 @@ for (const [name, draw] of groups) {
     assert.ok(calls > 0, `${name} draws nothing`);
   });
 }
+
+test("the samples' group rent-table draws the table of the levels' figures with one that hive refuses, said in red", () => {
+  newWorld();
+  const [, draw] = groups.find(([name]) => name === "rent-table")!;
+  const drawn = draw(THEME, { settings: new Settings(context()) }).map((sample) => read(sample));
+  const refused = drawn.filter(({ ids, texts }) => ids.has("settings-rent-figures") && texts.some(({ text, color }) => color === "ansi1" && text.startsWith("hive rent set ")));
+  assert.equal(refused.length, 1);
+});
 
 const STATUSES = ["Asking", "Stuck", "See PR", "No PR", "Working", "On PR", "Finished"];
 /** The combs of this many cards, which have every status in turn, or all the one that is given. */
