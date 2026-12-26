@@ -276,16 +276,15 @@ test("a pinned run that fails before any test starts, on a machine that hasn't s
   assert.deepEqual([status, stderr.includes(BACK), ranOn(mini.home), existsSync(path.join(home, "began"))], [7, false, ["pinned"], false], stderr);
 });
 
-/** Each row is what a run is that isn't pinned, and how it is handed in, whose tests are called y. The shards are 2, of which mini takes one, and in every other row mini has another run. In the last row, the dispatcher starts again while y waits. */
-const HELD_BACK: [what: string, start: (t: TestContext) => Started, isShard?: boolean, startsAgain?: boolean][] = [
+/** Each row is what a run is that isn't pinned, and how it is handed in, whose tests are called y. In the last row, the dispatcher starts again while y waits. */
+const HELD_BACK: [what: string, start: (t: TestContext) => Started, startsAgain?: boolean][] = [
   ["of all the tests", (t) => startNamed(t, "y")],
   ["of one area", (t) => startNamed(t, "y", "runner")],
   ["of the fast step, which is first,", (t) => startTest(t, cardAt(t, "y", undefined, undefined, "fast").folder)],
-  ["that is a shard", (t) => (countedBefore(600), startTest(t, cardAt(t, "y", 2).folder)), true],
-  ["of all the tests, with a dispatcher that has started again since,", (t) => startNamed(t, "y"), false, true],
+  ["of all the tests, with a dispatcher that has started again since,", (t) => startNamed(t, "y"), true],
 ];
 
-for (const [what, start, isShard = false, startsAgain = false] of HELD_BACK) {
+for (const [what, start, startsAgain = false] of HELD_BACK) {
   test(`a run ${what} waits for the busy machine of a higher tier while this Mac, which a run was pinned to, is free, and a pinned run that comes later starts there at once`, async (t) => {
     const dispatcher = await dispatcherWith(t, NAMED, { tiers: "2 mini\n" });
     const { home, said } = dispatcher;
@@ -297,18 +296,17 @@ for (const [what, start, isShard = false, startsAgain = false] of HELD_BACK) {
     assert.equal(await p.ended, 0, p.said());
     await until("both machines are idle", bothIdle);
 
-    const b = isShard ? null : startNamed(t, "b");
-    if (b !== null) await until("b runs on mini", () => hasBegun(mini.home, "b"));
+    const b = startNamed(t, "b");
+    await until("b runs on mini", () => hasBegun(mini.home, "b"));
     const y = start(t);
-    if (isShard) await until("a shard runs on mini", () => hasBegun(mini.home, "y"));
     const waits = ["passed", "running", "waiting"];
     await until("y waits", () => statuses(home).join() === waits.join());
     if (startsAgain) {
       const port = portOf(home);
       await stop(dispatcher);
-      await until("both wait for the dispatcher", () => [b!, y].every(({ said }) => said().endsWith(LOST)));
+      await until("both wait for the dispatcher", () => [b, y].every(({ said }) => said().endsWith(LOST)));
       const again = await dispatcherIn(home, port);
-      await until("both are back, and this Mac is free", () => [b!, y].every(({ said }) => said().includes(AGAIN)) && again.said().includes("this Mac: takes runs.\n"));
+      await until("both are back, and this Mac is free", () => [b, y].every(({ said }) => said().includes(AGAIN)) && again.said().includes("this Mac: takes runs.\n"));
     }
     await untilAsked();
     assert.deepEqual([hasBegun(home, "y"), statuses(home)], [false, waits]);
@@ -317,7 +315,7 @@ for (const [what, start, isShard = false, startsAgain = false] of HELD_BACK) {
     const q = startPinned(t, "this Mac", "q");
     await until("q runs on this Mac", () => hasBegun(home, "q"));
     assert.deepEqual(statuses(home), [...waits, "running"]);
-    if (b !== null) await finish(b, mini.home);
+    await finish(b, mini.home);
     letEnd(mini.home, "y");
     assert.equal(await y.ended, 0, y.said());
     assert.deepEqual([hasBegun(mini.home, "y"), hasBegun(home, "y")], [true, false]);
@@ -400,6 +398,22 @@ for (const [how, goes, gets] of GOES) {
     }
   });
 }
+
+test("a shard waits for the busy machine while the one that a run was pinned to is free, and a pinned run that comes later starts there at once", async (t) => {
+  const scene = await sceneOf(t, null);
+  const mini = await scene.works(KEPT);
+  await passesPinned(scene, mini, "p");
+  const other = await scene.works("other");
+  await scene.handsIn("first");
+  await until("the other one has a run", () => other.has() === "/first");
+  await scene.handsIn("a", "1/2");
+  await untilAsked();
+  assert.equal(mini.has(), null);
+  await scene.handsIn("q", undefined, "mini");
+  await until("mini has the pinned run", () => mini.has() === "/q");
+  other.ends({ code: 0 });
+  await until("the other one has the shard", () => other.has() === "/a");
+});
 
 for (const startsAgain of [false, true]) {
   test(`a machine takes other runs again once 24 hours have passed since the last run that was pinned to it came${startsAgain ? ", also when the dispatcher has started again since" : ""}`, async (t) => {

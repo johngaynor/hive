@@ -4,10 +4,9 @@ import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync,
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { pathToFileURL } from "node:url";
 import { readFactory } from "../../src/factory/factory.ts";
 import { git } from "../../src/git/git.ts";
-import { clonedRepo, copyOfFactory, linearInTurn, linearIssue, modeOf, setEnv, standInForLinear } from "../fake-claude.ts";
+import { clonedRepo, copyOfFactory, fillDisk, linearInTurn, linearIssue, modeOf, setEnv, standInForLinear } from "../fake-claude.ts";
 import type { Told } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 import "../leftovers.ts";
@@ -44,25 +43,6 @@ interface Given {
 }
 
 const logIn = (checkout: string) => path.join(checkout, ".git/hive-log.jsonl");
-
-/** Has the disk be full in each hive that the test starts, once it has written half of a text that has `word`. */
-function fillDisk(t: TestContext, checkout: string, word: string): void {
-  const module = path.join(path.dirname(checkout), "full.mjs");
-  writeFileSync(
-    module,
-    `import fs from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
-const write = fs.writeFileSync;
-fs.writeFileSync = (file, text, ...how) => {
-  if (!String(text).includes(${JSON.stringify(word)})) return write(file, text, ...how);
-  write(file, String(text).slice(0, text.length / 2), ...how);
-  throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
-};
-syncBuiltinESMExports();
-`,
-  );
-  setEnv(t, "NODE_OPTIONS", `${process.env.NODE_OPTIONS} --import=${pathToFileURL(module)}`);
-}
 
 /** Runs hive bench add for LAB-123, or for `named`, in a repo whose history has the card merged, and gives back what it said and what there is then. */
 function adding(t: TestContext, { issue = {}, log = CLEAN, subject = "feat: export orders (LAB-123) (#2)", lines = [3, 2], binary, suite = SUITE, files = {}, last }: Given = {}, named = "LAB-123") {

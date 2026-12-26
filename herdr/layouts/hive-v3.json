@@ -901,6 +901,81 @@
                               "children": []
                             }
                           ]
+                        },
+                        {
+                          "id": "v3-terminal",
+                          "type": "row",
+                          "resizable": false,
+                          "children": [
+                            {
+                              "id": "v3-terminal-box",
+                              "type": "column",
+                              "size": {
+                                "weight": 1
+                              },
+                              "resizable": false,
+                              "background": "background",
+                              "corners": {
+                                "radii": [
+                                  8,
+                                  8,
+                                  8,
+                                  8
+                                ],
+                                "outside": "chrome"
+                              },
+                              "children": [
+                                {
+                                  "id": "tabs",
+                                  "type": "block",
+                                  "size": {
+                                    "px": 46
+                                  },
+                                  "content": {
+                                    "mod": "sheet-tabs"
+                                  }
+                                },
+                                {
+                                  "id": "main",
+                                  "type": "block",
+                                  "background": "border",
+                                  "content": {
+                                    "tab": "active",
+                                    "pane": {
+                                      "gap": 1,
+                                      "background": "background",
+                                      "border": {
+                                        "width": 1,
+                                        "color": "background"
+                                      },
+                                      "focus": {
+                                        "width": 1,
+                                        "color": "accent"
+                                      },
+                                      "focus_lone": false,
+                                      "veil": 0.15,
+                                      "lone": true,
+                                      "header": {
+                                        "content": {
+                                          "mod": "sheet-pane"
+                                        },
+                                        "program_background": true,
+                                        "height": 32
+                                      }
+                                    }
+                                  }
+                                }
+                              ]
+                            },
+                            {
+                              "id": "v3-terminal-right",
+                              "type": "row",
+                              "size": {
+                                "px": 6
+                              },
+                              "children": []
+                            }
+                          ]
                         }
                       ]
                     }

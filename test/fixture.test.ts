@@ -27,7 +27,7 @@ const NAMES_SHIPPED: Record<string, string> = {
   "herdr/space-tab.test.ts": "what the Space tile says of a made-up space that uses hive's factory",
   "routine/routine-start.test.ts": "a routine's card, which goes through the factory that its space names",
   "routine/routine-stop.test.ts": "a path that names no routine",
-  "runner/changed.test.ts": "a path that is only an example",
+  "runner/changed.test.ts": "which tests hive test --changed picks for a file of a shipped factory",
   "space/space-commands.test.ts": "spaces that name hive's factory, and hive with a broken one",
   "space/space.test.ts": "which factory a space's hive.yaml leads to, and the list of those that hive ships",
   "watch/watch-automerge.test.ts": "a card that went through the docs factory, whose reviewer has another name",

@@ -14,7 +14,10 @@
 // area of its own, and runs each test file whose text has changed.yaml. A helper
 // in test/, which is a .ts or .js file there that isn't a test file, has no area
 // of its own either: it runs the test files whose imports reach it. One that no
-// file imports, or that is deleted, adds none.
+// file imports, or that is deleted, adds none. A file under factories/<name>/
+// runs the area factory, when test/factory/ is there, and each test file whose
+// text has factories/<name> or hive's factory <name>, also once the file is
+// deleted. A file right in factories/ can't be placed.
 //
 // When the areas that it picks so are more than half of the suite, by the seconds
 // in test/times.txt, it narrows them: it runs only the own area of each changed
@@ -69,6 +72,9 @@ const DOCS_TEST = "test/docs.test.ts";
 
 /** The test of the list TIMES and of how the test files are dealt out by it, which is the area shards. A change to that list, also when it is deleted, runs it. */
 const SHARDS_TEST = "test/shards.test.ts";
+
+/** The folder of the factories that hive ships, each in a folder of its own. A change to a file of one, also when it is deleted, runs the area factory and the test files that name that factory. */
+const FACTORIES = "factories/";
 
 /** What begins the line near the top of a test file that names the hive commands it starts, after which they come with commas between. */
 const HEADER = "// Starts hive:";
@@ -205,7 +211,10 @@ export function pickedFor(checkout: string, changes: Change[], listed: Listed, {
     }
   }
   // A test file that names a changed doc by its path, such as docs/tests.md, README.md or CLAUDE.md, or test/changed.yaml as changed.yaml, may read it, so it runs too, but not for a deleted one.
-  const sought = changes.filter(({ file, deleted }) => !deleted && (isDoc(file) || file === CHANGED_FILE)).map(({ file }) => file);
+  // One that names a factory runs for a change to any file of that, also for a deleted one, since the factory may still be there.
+  const docs = changes.filter(({ file, deleted }) => !deleted && (isDoc(file) || file === CHANGED_FILE)).map(({ file }) => file);
+  const factories = changes.map(({ file }) => factoryOf(file)).filter((factory) => factory !== undefined);
+  const sought = [...docs, ...new Set(factories)];
   if (sought.length > 0) {
     for (const [test, named] of namersOf(checkout, sought, changed, walked().files)) {
       const area = placed(checkout, { file: test, deleted: false });
@@ -382,8 +391,9 @@ function startersOf(checkout: string, sources: Change[], changed: Set<string>, l
 /**
  * The test files of `files` that name any of `sought` in their text, each with
  * the paths of those it names. A doc is named by its path, and test/changed.yaml
- * by changed.yaml alone, since a test can build its path from parts. A changed
- * test file runs already, and one that can't be read names none.
+ * by changed.yaml alone, since a test can build its path from parts. A factory,
+ * which `sought` has by its folder, is named by that or as hive calls it in what
+ * it prints. A changed test file runs already, and one that can't be read names none.
  */
 function namersOf(checkout: string, sought: string[], changed: Set<string>, files: string[]): [test: string, named: string[]][] {
   const found: [string, string[]][] = [];
@@ -395,10 +405,23 @@ function namersOf(checkout: string, sought: string[], changed: Set<string>, file
     } catch {
       continue;
     }
-    const named = sought.filter((file) => text.includes(file === CHANGED_FILE ? path.posix.basename(file) : file));
+    const named = sought.filter((one) => namesOf(one).some((name) => text.includes(name)));
     if (named.length > 0) found.push([test, named]);
   }
   return found;
+}
+
+/** What a test file's text can have to name `sought`, which is a doc, test/changed.yaml or the folder of a factory. */
+function namesOf(sought: string): string[] {
+  if (sought === CHANGED_FILE) return [path.posix.basename(sought)];
+  if (sought.startsWith(FACTORIES)) return [sought, `hive's factory ${sought.slice(FACTORIES.length)}`];
+  return [sought];
+}
+
+/** The folder of the factory that a file is in, as factories/<name>, or undefined for a file right in factories/ or anywhere else. */
+function factoryOf(file: string): string | undefined {
+  const parts = file.split("/");
+  return file.startsWith(FACTORIES) && parts.length > 2 ? `${FACTORIES}${parts[1]!}` : undefined;
 }
 
 /** Whether a file is README.md or CLAUDE.md at the repo's root, or under docs/. */
@@ -438,6 +461,7 @@ function placed(checkout: string, { file, deleted }: Change): string | null | un
   if (parts[0] === "src" && parts.length > 2) return isFolder(path.join(checkout, "test", parts[1]!)) && AREA.test(parts[1]!) ? parts[1]! : undefined;
   if (parts[0] === "herdr" && parts.length > 1) return "herdr";
   if (isDoc(file)) return isFile(path.join(checkout, DOCS_TEST)) ? "docs" : undefined;
+  if (factoryOf(file) !== undefined) return isFolder(path.join(checkout, "test/factory")) ? "factory" : undefined;
   if (file === TIMES) return isFile(path.join(checkout, SHARDS_TEST)) ? "shards" : undefined;
   if (file === CHANGED_FILE) return null; // Its tests are those that name it, which namersOf brings.
   return undefined;
