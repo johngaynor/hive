@@ -6,9 +6,12 @@
 
 import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { IS_STEERED } from "./steered.ts"; // Before ./hooks.ts, as it says.
 import { checkPlace, gitFoldersOf, leadsAstray, wentPast, worktreesIn } from "../git/place.ts";
 import { isGhPullLook, plainCommands } from "./guard.ts";
 import type { PlainCommand } from "./guard.ts";
+import { hasOpenHooks } from "./hooks.ts";
+import type { Writable } from "./hooks.ts";
 
 /** Where a chat works: the folder of its space, and the main folders of the space's repos. */
 export interface ChatPlace {
@@ -37,15 +40,15 @@ export function onlyLooks(command: string, cwd: unknown, place: ChatPlace): bool
     if (second === undefined) {
       if (typeof cwd !== "string") return false;
       const main = place.repos.find((folder) => isSame(folder, cwd));
-      if (main !== undefined) return looksInMain(first, main);
+      if (main !== undefined) return looksInMain(first, main, place.repos);
       // Where no repo is around the space's folder, git and gh only fail there.
-      return isSame(place.space, cwd) && isSound(cwd) && looks(first) && (isHive(first) || (!isSteered() && gitFoldersOf(cwd).length === 0));
+      return isSame(place.space, cwd) && isSound(cwd) && looks(first) && (isHive(first) || (!IS_STEERED && gitFoldersOf(cwd).length === 0));
     }
     const folder = folderOf(first);
     if (folder === null) return false;
-    if (third === undefined) return place.repos.includes(folder) && looksInMain(second, folder);
+    if (third === undefined) return place.repos.includes(folder) && looksInMain(second, folder, place.repos);
     // hive log looks once more, right before the third runs, whether a worktree that hive has a note of still leads to its git folder.
-    return is(second, ["hive log"], true) && (is(third, IN_WORKTREE) || looksAtPull(third)) && !isSteered() && place.repos.some((main) => isWorktreeOf(main, folder)) && isSound(folder);
+    return is(second, ["hive log"], true) && (is(third, IN_WORKTREE) || looksAtPull(third)) && !IS_STEERED && place.repos.some((main) => isWorktreeOf(main, folder)) && isSound(folder);
   } catch {
     return false; // It can't be told, so the user is asked.
   }
@@ -57,16 +60,24 @@ const is = (command: PlainCommand, lines: string[], silent = false) => command.s
 /** Whether it is `gh pr view` or `gh pr checks`, with only what the guard takes for them. */
 const looksAtPull = ({ words, quoted, silent }: PlainCommand) => !silent && words[0] === "gh" && !quoted.slice(0, 3).includes(true) && isGhPullLook(words.slice(1));
 
-/** Whether it needs no tap in the main folder `main`. git and gh are to go by that repo there, and hive sees to that itself. */
-const looksInMain = (command: PlainCommand, main: string) => looks(command) && isSound(main) && (isHive(command) || (!isSteered() && gitFolderOf(main) !== null));
+/** Whether it needs no tap in the main folder `main`, of a space whose repos have theirs in `repos`. git and gh are to go by that repo there, as they do unless the chat's commands, which get the same environment from claude as this hook, are steered. hive sees to that itself. */
+function looksInMain(command: PlainCommand, main: string, repos: string[]): boolean {
+  if (!looks(command) || !isSound(main)) return false;
+  if (isHive(command)) return true;
+  const shared = gitFolderOf(main);
+  return !IS_STEERED && shared !== null && (!isFetch(command) || !hasOpenHooks(main, shared, process.env, writableIn(repos)));
+}
 
 const isHive = ({ words }: PlainCommand) => words[0] === "hive";
 
-/** The variables that have git or gh go by another repo than that of the folder, whatever the command is. */
-const STEERS = ["GH_REPO", "GIT_DIR", "GIT_COMMON_DIR"];
+/** Whether it is the one command here that runs the repo's hooks. */
+const isFetch = ({ words }: PlainCommand) => words[1] === "fetch";
 
-/** Whether one of them is set for the hook, and so for the chat's commands, which get the same environment from claude. */
-const isSteered = () => STEERS.some((name) => (process.env[name] ?? "") !== "");
+/** Where the agents of the cards in these repos can write. */
+function writableIn(repos: string[]): Writable {
+  const shared = repos.flatMap((main) => gitFolderOf(main) ?? []);
+  return { shared, worktrees: shared.flatMap(worktreesIn).map(({ folder }) => folder) };
+}
 
 /** Whether it is one of the commands that need no tap on their own and in a repo's main folder. hive refuses a `--repo` with a name that it doesn't know. */
 function looks(command: PlainCommand): boolean {

@@ -50,8 +50,8 @@ Claude works in the space's folder, `~/.hive/spaces/<name>`, and is told of the 
 - **It can read a repo's git folder,** since `git log` needs it. So a key file that was ever committed can be read there, as with `git show HEAD:.env` or `git log -p`, also when a later commit took it out, and the reply can bring it to Telegram. The same goes for `.git/config`, with a token in it if you put one there.
 - **A chat isn't started when a repo that the space links to is in the space's own folder,** since hive couldn't hide its files from a command then. hive looks only at what `repos` links to. Of a clone that is elsewhere in the space's folder, with no link to it, a command can read the `.env` and the like, so keep none there.
 - **A command may still read your other files,** those that hive doesn't hide.
-- **It changes nothing by itself,** but for what `git fetch origin` brings into a repo's git folder. It has no tools that edit files, and its commands in the sandbox can't write in the space or its repos. For a change to a repo, it is told to propose a card.
-- **It reaches no host** with a command in the sandbox, and has no web search. Of the commands that need no tap, `git fetch origin`, `gh pr view` and `gh pr checks` reach the repo's own remote, with your sign-in.
+- **It changes nothing by itself,** but for what `git fetch origin` brings into a repo's git folder, and what `hive factories` and `hive watching` keep in `~/.hive`: [what a factory imports](the-factory-spec.md#fetching-them) and [the expanded factories](the-factory-spec.md#the-expanded-factory). It has no tools that edit files, and its commands in the sandbox can't write in the space or its repos. For a change to a repo, it is told to propose a card.
+- **It reaches no host** with a command in the sandbox, and has no web search. Of the commands that need no tap, `git fetch origin`, `gh pr view` and `gh pr checks` reach the repo's own remote, with your sign-in. `hive factories` fetches from GitHub each import of a factory that isn't fetched yet, which is mostly of another repo, and `hive watching` does so for the factory of a repo that a watch runs for and whose `issues` names a Linear team. While GitHub gives no answer, each such import can take about a minute and a half.
 - **It runs no `hive` by itself but `hive log`, `hive watching` and `hive factories`,** so it starts no card and answers none without your tap.
 - **It loads none of your own Claude settings, skills or connectors,** and no `CLAUDE.md`, though it can read a repo's.
 
@@ -65,7 +65,7 @@ A few commands that only look at cards and pull requests have to leave Claude Co
   - `hive log` and `hive log --repo <name>`
   - `hive watching`
   - `hive factories` and `hive factories --json`
-  - `git fetch origin`, which goes by the repo's own git settings and hooks, as when you type it
+  - `git fetch origin`, which goes by the repo's own git settings and hooks, as when you type it, but asks where a card's agent could write one of those hooks, as said below
   - `gh pr view` and `gh pr checks`, with or without the number or the branch of a pull request, and with the flags that [a card's agents](what-an-agent-can-do.md#what-an-agent-can-do) may give them, such as `--json` or `--comments`, but not `--web` or `--repo`. One with `env` in its `--jq`, in capitals or not, asks, since that can print the environment, with any key in it
 - **In the worktree of a card, as `cd "<worktree>" && hive log > /dev/null && <command>`:**
   - `gh pr view` and `gh pr checks`, as above
@@ -78,6 +78,7 @@ A few commands that only look at cards and pull requests have to leave Claude Co
 - On its own, a command runs without asking only while Claude is in the space's folder or right in a repo's main folder, and not in a folder below that.
 - In a repo's main folder whose git folder has a `commondir`, and in a worktree that leads to another git folder than its own, where [hive runs no git of its own](what-an-agent-can-do.md#what-an-agent-can-do) either, each asks.
 - Those of `git` and `gh` also ask where they would go by another repo than the space's: in the space's folder when a repo is around that, in a main folder whose own git folder git can't use, and anywhere while `GH_REPO`, `GIT_DIR` or `GIT_COMMON_DIR` is set for the notifier. In a space's folder with no repo around it, they only fail.
+- `git fetch origin` also asks where git would take its hooks from a place that a card's agent can write, since they would run with your full rights. Those places are the git folder of each repo of the space, but for its `hooks`, and every worktree of these repos. That is so when `core.hooksPath` names a folder there, such as `.git/husky`, when it or `.git/hooks` leads there through a link, and when a file in the folder of the hooks is a link to there. A `.husky` in the main folder itself doesn't count, since no card's agent can write in it. hive doesn't look at what the hooks run themselves, at a hook set in git's config as `hook.<name>.command`, or at the temporary folders that an agent can write.
 
 hive looks at the folder right before Claude Code runs the command. In a worktree that hive made, the `hive log` in the command looks once more. In any other folder, what changes there in the moment between isn't seen.
 
