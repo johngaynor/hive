@@ -71,8 +71,9 @@ export async function closeIdle(id, cards, mains) {
 /**
  * Runs `argv` in a new tab for the card's answer, in the space with the id
  * `spaceId`, which is the one that the card was read in, however long the
- * looks since have taken. Idle tabs of the card are closed first, so that it has
- * one at most, unless Herdr can't close one: the answer goes out all the same.
+ * looks since have taken. The idle tabs there that are the card's by `replaced` in
+ * closing.js are closed first, so that they don't pile up. When Herdr can't close
+ * one, the answer goes out all the same.
  */
 export async function openAnswer(card, argv, key, spaceId) {
   const space = spaces().find((space) => space.id === spaceId);
@@ -95,9 +96,9 @@ export async function openAnswer(card, argv, key, spaceId) {
  * Goes to the tab in which hive follow runs for the card, in whichever space of this
  * computer it is. With none, it closes those where it has ended, and opens one in
  * front, in the space with the id `spaceId`, which is the one that the card was read
- * in. When Herdr can't do one of these, it does no more, and throws which, and what
- * Herdr says. So it opens none beside one that it knows to be the card's. One that may
- * be that of a card of the same name in another repo, as followTabs has it, is left as it is.
+ * in. When Herdr can't do one of these, it throws which, and what Herdr says of the
+ * first. With one that can't be closed, it still closes the others, and opens none.
+ * Those that aren't the card's by followTabs are left as they are, also one that may be.
  */
 export async function openFollow(card, spaceId) {
   const named = spaces().filter(({ machine }) => !machine).flatMap((space) => hiveTabs(space, panes(), terminals()).filter(({ name }) => name === followName(card.name)).map((tab) => ({ space: space.id, tab })));

@@ -166,20 +166,20 @@ test("when you are in another Herdr space than the one that the card was read in
   assert.deepEqual(await follow(() => thereAre({}, "s2")), [goesToSpace("s1"), opens]);
 });
 
-/** Each row is what Herdr refuses to do, the tabs that are there, the space that you are in, the idle shells when idle.ts is asked, what Herdr is asked for, of which it refuses the last, and what Follow then says. */
+/** Each row is what Herdr refuses to do, the tabs that are there, the space that you are in, the idle shells when idle.ts is asked, all that Herdr is asked for, of which it refuses only the first, and what Follow then says. */
 const REFUSED: [what: string, tabs: Record<string, There>, active: string, idle: Idle | undefined, runs: unknown[][], says: string][] = [
   ["open the tab", {}, "s1", undefined, [opens], "Couldn't open a tab: Herdr won't"],
   ["go to the space that the card was read in", {}, "s2", undefined, [goesToSpace("s1")], "Couldn't open a tab: Herdr won't"],
   ["close the tab where a shell is idle", { t1: {} }, "s1", [100], [closes("t1")], "Couldn't open a tab: the old one couldn't be closed: Herdr won't"],
-  ["go to the tab where something runs", { t1: {} }, "s1", [], [goesTo("t1")], "Couldn't go to its tab: Herdr won't"],
+  ["close one of two tabs where a shell is idle", { t1: {}, t2: { pid: 101 } }, "s1", [100, 101], [closes("t1"), closes("t2")], "Couldn't open a tab: the old one couldn't be closed: Herdr won't"],
+  ["go to the tab where something runs", { t1: {} }, "s1", [], [goesTo("t1")],"Couldn't go to its tab: Herdr won't"],
   ["go to the space where that tab is", { t1: { space: "s2" } }, "s1", [], [goesToSpace("s2")], "Couldn't go to its tab: Herdr won't"],
 ];
 for (const [what, tabs, active, idle, runs, says] of REFUSED) {
-  test(`when Herdr can't ${what}, Follow says "${says}", and does nothing more`, async () => {
-    const [refused] = runs.at(-1)!;
+  test(`when Herdr can't ${what}, Follow says "${says}", and opens none`, async () => {
     const there = () => {
       thereAre(tabs, active);
-      world.answer = (asked: string) => (asked === refused ? Promise.reject(new Error("Herdr won't")) : undefined);
+      world.answer = () => (world.runs.length === 1 ? Promise.reject(new Error("Herdr won't")) : undefined); // What is asked is in `runs` by then.
     };
     await assert.rejects(follow(there, idle), { message: says });
     assert.deepEqual(world.runs, runs);
