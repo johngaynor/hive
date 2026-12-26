@@ -122,6 +122,7 @@ commands:
   rent reset: [src/cli/rent.ts, src/runner/level.ts, src/runner/figures.ts, src/runner/idle.ts, src/runner/stands.ts]
   rent idle: [src/cli/rent.ts, src/runner/idle.ts, src/runner/figures.ts, src/runner/stands.ts]
   rent spike: [src/cli/rent.ts, src/runner/spike.ts, src/runner/level.ts, src/runner/figures.ts, src/runner/idle.ts, src/runner/stands.ts]
+  rent shards: [src/cli/rent.ts, src/runner/rent-shards.ts, src/runner/level.ts, src/runner/stands.ts]
   rent profile: [src/cli/rent.ts, src/runner/profile.ts, src/runner/make-profile.ts, src/runner/instances.ts, src/runner/aws.ts]
   rent usage: [src/cli/rent.ts, src/runner/rent-usage.ts, src/runner/rented.ts]
   notifier: [src/cli/install.ts, src/notify/run.ts, src/runner/reach.ts, src/launchd.ts]

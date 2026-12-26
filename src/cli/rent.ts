@@ -5,6 +5,7 @@ import { giveBack, rentMachines, rentedText } from "../runner/instances.ts";
 import { figuresText, levelText, rentedByHand, resetFigure, setFigure, setLevel } from "../runner/level.ts";
 import { makeProfile } from "../runner/make-profile.ts";
 import { profileText, removeProfile, setProfile } from "../runner/profile.ts";
+import { rentShardsText, setRentShards } from "../runner/rent-shards.ts";
 import { usageText } from "../runner/rent-usage.ts";
 import { askForSpike } from "../runner/spike.ts";
 import { say } from "./out.ts";
@@ -55,6 +56,11 @@ export async function rentIdle(time?: string): Promise<void> {
 /** hive rent spike: asks the dispatcher to rent machines once, until as many are rented as max holds, and leaves the level as it is. */
 export async function rentSpike(): Promise<void> {
   say(await askForSpike());
+}
+
+/** hive rent shards: sets into how many shards a long run of all the tests goes, each of which rents a machine when none is there for it, or turns that off for `off`, or with no `word` says which of the two holds. */
+export async function rentShards(word?: string): Promise<void> {
+  say(word === undefined ? await rentShardsText() : await setRentShards(word));
 }
 
 /** hive rent profile: has hive ask AWS with the profile called `name` from now on, once AWS has answered with it, or with this computer's own sign-in for --none. With no `name` it says with which of them hive asks. */

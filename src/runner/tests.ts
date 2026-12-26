@@ -36,6 +36,7 @@ import { nth, plain, quoted } from "../plain.ts";
 import { AREA, AREAS, NOT_RUN, PINNED, SHARDS, WITHOUT, ask as askDispatcher, dispatcherHere, linesFrom, ownName, ownNameOrOwn } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
 import { position } from "../card/position.ts";
+import { OVER, readRentShards } from "./rent-shards.ts";
 import { RUNS_FOLDER, howEnded, keepRun, outputOf, whenFree } from "./runs.ts";
 import { openOwn } from "../files.ts";
 import { fileOf, git, gitRaw } from "../git/git.ts";
@@ -85,7 +86,8 @@ exit $code`;
  * that failed, the tests that did come last. While a dispatcher runs on this
  * computer, they go through that, and as shards, as testInParts says, when the
  * test-shards in the repo's hive.yaml on origin's default branch is true or a
- * number, they took long enough before, or are estimated to, as shardsWanted says, and the dispatcher's machines are free
+ * number, and either hive rent shards has set how many, as shardsSet says, or
+ * they took long enough before, or are estimated to, as shardsWanted says, and the dispatcher's machines are free
  * for them, as shardsNow says. Each area of the
  * run that test-on there pins goes as a run of its own, only to the machine that it is pinned to, and the rest leaves it out, as
  * partsOf says. Otherwise they run here at once, on a Mac in
@@ -131,11 +133,12 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
         const { shards, pins, pinned } = rulesFor(checkout, areas);
         for (const { area, machine } of pins) console.error(plain(`${area} runs on ${machine}, where the repo's hive.yaml pins it.`));
         const rest = restOf(areas, pins);
-        const { wanted, estimate } = shards === null || rest === null ? AS_ONE : shardsWanted(checkout, rest, pinned);
-        const { split, fewer } = shards === null || wanted === 1 ? { split: null } : await shardsNow(wanted, shards, pins.length > 0);
+        const set = shards === null || rest === null ? null : await shardsSet(checkout, rest, shards);
+        const { wanted, estimate } = set !== null ? { wanted: set.wanted, estimate: null } : shards === null || rest === null ? AS_ONE : shardsWanted(checkout, rest, pinned);
+        const { split, fewer } = set ?? (shards === null || wanted === 1 ? { split: null } : await shardsNow(wanted, shards, pins.length > 0));
         if (split !== null && estimate !== null) console.error(`hive has counted no run of these tests that passed, so it estimates ${Math.round(estimate)} seconds, by ${TIMES}.`);
         const parts = partsOf(rest, pins, split);
-        const queued: Queued = { split: randomUUID(), wanted, why: fewer };
+        const queued: Queued = { split: randomUUID(), wanted, why: fewer, rents: set !== null && split !== null };
         if (parts.length > 1) {
           const joined = await testInParts(dispatcher, checkout, queue, parts, split, { areas, first, card, queued });
           if (joined !== null) return joined; // Each part was counted by itself.
@@ -356,10 +359,12 @@ interface Split {
 interface Queued {
   /** The id that all the runs of this hive test share, and those of no other. */
   split: string;
-  /** Into how many shards the run was best split, as shardsWanted has it, or 1 when it can't be split. It isn't of the pinned areas. */
+  /** Into how many shards the run was best split, as shardsWanted has it, or 1 when it can't be split, or how many hive rent shards has set for it, as shardsSet has it. It isn't of the pinned areas. */
   wanted: number;
   /** Why it got fewer, or undefined when it didn't. */
   why?: string | undefined;
+  /** Whether hive rent shards split it, so that the dispatcher rents a machine for each of its shards that has none. It is left out for a run that can't be split. */
+  rents?: boolean;
 }
 
 /** What the dispatcher is told when it couldn't say how its machines stand, or had just ended. */
@@ -385,13 +390,7 @@ const CANT_SAY = "the dispatcher couldn't say which machines are free";
  */
 async function shardsNow(wanted: number, testShards: number, hasPins: boolean): Promise<{ split: Split | null; fewer?: string }> {
   const why = asOne(hasPins);
-  let stands: Stands | null;
-  try {
-    stands = await standsHere();
-  } catch (error) {
-    console.error(plain(`${why} the dispatcher can't say which machines are free: ${saidBy(error)}`));
-    return { split: null, fewer: CANT_SAY };
-  }
+  const stands = await standsOrWhy(hasPins);
   if (stands === null) return { split: null, fewer: CANT_SAY };
   const goesAsOne = (fewer: string) => {
     console.error(`${why} ${fewer}.`);
@@ -403,8 +402,60 @@ async function shardsNow(wanted: number, testShards: number, hasPins: boolean): 
   if (free < 2) return goesAsOne("fewer than 2 machines are free");
   const n = Math.min(wanted, testShards, free);
   if (n === wanted) return { split: { n, why: "by how long they took before" } };
-  if (n === testShards) return { split: { n, why: "as the repo's hive.yaml says" }, fewer: `test-shards in hive.yaml is ${n}` };
+  if (n === testShards) return byFile(n);
   return { split: { n, why: "one for each machine that is free" }, fewer: `${n} machines are free` };
+}
+
+/** What a run that wanted more shards goes as when test-shards in the repo's hive.yaml is what made it `n`. */
+const byFile = (n: number) => ({ split: { n, why: "as the repo's hive.yaml says" }, fewer: `test-shards in hive.yaml is ${n}` });
+
+/** How the dispatcher's machines stand, or null when it can't say, for which the run goes as one, and hive test says why. When the dispatcher has just ended, it is null too, and nothing is said, since handing the run in says that none runs. */
+async function standsOrWhy(hasPins: boolean): Promise<Stands | null> {
+  try {
+    return await standsHere();
+  } catch (error) {
+    console.error(plain(`${asOne(hasPins)} the dispatcher can't say which machines are free: ${saidBy(error)}`));
+    return null;
+  }
+}
+
+/**
+ * Into how many shards a rest goes by the number that hive rent shards has set, which
+ * is what it `wanted`, or null when it goes as if that were off, by shardsWanted and
+ * shardsNow. The number is only for a rest of all the tests that took more than OVER
+ * seconds before, and only while the dispatcher can rent: at a level that isn't off,
+ * and with nothing that keeps it from renting. One of an older hive that doesn't say
+ * these counts as one that can't. The rest then goes as that many shards, whatever
+ * runs wait and however few machines are idle, or as `testShards` when that is
+ * smaller, as shardsNow has it. The file is read only for a rest of all the tests, so
+ * that no other run says that it can't be. How long the tests took is asked before
+ * the dispatcher, and when that can't be told, shardsWanted says why. When the
+ * dispatcher can't say how it stands, the rest goes as one.
+ */
+async function shardsSet(checkout: string, { areas, without }: Rest, testShards: number): Promise<{ wanted: number; split: Split | null; fewer?: string } | null> {
+  if (areas.length > 0) return null;
+  let wanted: number | null;
+  try {
+    wanted = readRentShards();
+  } catch (error) {
+    console.error(plain(`The tests go as if hive rent shards were off, since hive can't tell what it is set to: ${saidBy(error)}`));
+    return null;
+  }
+  if (wanted === null || !tookLong(checkout, without)) return null;
+  const stands = await standsOrWhy(without.length > 0);
+  if (stands === null) return { wanted, split: null, fewer: CANT_SAY };
+  const { level = "off", renting } = stands;
+  if (level === "off" || renting === undefined || renting.why !== null) return null;
+  return { wanted, ...(testShards < wanted ? byFile(testShards) : { split: { n: wanted, why: "as hive rent shards says" } }) };
+}
+
+/** Whether all the tests but those in `without` took more than OVER seconds before, as secondsBefore says. It is false when no run counts and when the runs can't be read. */
+function tookLong(checkout: string, without: string[]): boolean {
+  try {
+    return (secondsBefore(checkout, [], without) ?? 0) > OVER;
+  } catch {
+    return false;
+  }
 }
 
 /** Says when one shard held up the last split run of what a shard is of, as unevenBefore finds it, so that whoever looks after the repo's tests can deal them out better. The run goes the same way whatever this finds, also when the history can't be read, and then it says nothing. */
@@ -697,7 +748,7 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
 async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { out, areas = [], shard, without = [], joint, first = false, pinned, load, filesRan, queued }: Own, output: Output): Promise<Ran | null> {
   const since = Date.now();
   /** Which an older dispatcher passes over. */
-  const told: Record<string, string> = queued === undefined ? {} : { split: queued.split, ...(pinned !== undefined ? {} : { wanted: String(queued.wanted), ...(queued.why === undefined ? {} : { why: queued.why }) }) };
+  const told: Record<string, string> = queued === undefined ? {} : { split: queued.split, ...(pinned !== undefined ? {} : { wanted: String(queued.wanted), ...(queued.why === undefined ? {} : { why: queued.why }), ...(queued.rents ? { rents: "yes" } : {}) }) };
   const files = joint?.files ?? packed(folder);
 
   const stop = new AbortController();

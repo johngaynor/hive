@@ -1,6 +1,8 @@
 // Rents machines at AWS while runs wait, for each run once it has waited as long as
 // the level says, by hive's own figures or those that the user set, or at once when
-// no busy machine could take it or when as many wait as the level says. It gives
+// no busy machine could take it or when as many wait as the level says. A run in
+// shards is one run, unless hive rent shards split it: then it rents for each of its
+// shards, at once. It gives
 // each machine back once it is idle, but none while a run waits that it could take.
 // At max, it rents them whether runs wait or not, and gives none back for being
 // idle. For a spike that the user asked for, it rents once, up to the most of max.
@@ -47,8 +49,10 @@ export const ASKS = 60_000;
 
 /** A run that the dispatcher has and that hasn't ended. */
 export interface RunFact {
-  /** What the shards of one run have in common, and no other run has. */
+  /** What the shards of one run have in common, and no other run has. A shard that came of hive rent shards has one of its own, so that it counts as a run by itself. */
   of: string;
+  /** Whether a machine is rented for it however short it has waited, as for such a shard. It is left out for any other run. */
+  skipsWait?: true;
   /** Whether a machine has it. */
   isTaken: boolean;
   /** Whether its hive test is connected. */
@@ -95,7 +99,7 @@ export interface Decision {
   silent: string[];
 }
 
-/** The runs that wait for a machine, each as its shards that do, or as itself alone. One in shards waits only while no machine has any of them. */
+/** The runs that wait for a machine, each as its shards that do, or as itself alone. One in shards waits only while no machine has any of them, but each shard that came of hive rent shards is a run by itself here. */
 function waitingIn(runs: RunFact[]): RunFact[][] {
   const taken = new Set(runs.filter(({ isTaken }) => isTaken).map((run) => run.of));
   return [...Map.groupBy(runs.filter((run) => run.isWanted && !run.hasFree && !taken.has(run.of)), (run) => run.of).values()];
@@ -152,8 +156,8 @@ export function decide(level: Level, facts: Facts, machines: Machine[], now: num
   const figures = all[level];
   const { most, spares, idle, wait, burst, holds } = figures;
   const waiting = waitingIn(runs);
-  /** The runs that a machine may be rented for: those that have waited for the level's time, and those that no busy machine could take, since they gain nothing by it. Once as many wait as the level's `burst`, it is all of them. Those that a rented machine is there for count towards that too, or renting would stop short once some are launched. */
-  const counting = waiting.filter((shards) => waiting.length >= burst || now - (waitsSince.get(shards[0]!.of) ?? now) >= wait || !shards.some(({ hasBusy }) => hasBusy));
+  /** The runs that a machine may be rented for: those that have waited for the level's time, those that have to wait for none, and those that no busy machine could take, since they gain nothing by it. Once as many wait as the level's `burst`, it is all of them. Those that a rented machine is there for count towards that too, or renting would stop short once some are launched. */
+  const counting = waiting.filter((shards) => waiting.length >= burst || shards.some(({ skipsWait }) => skipsWait) || now - (waitsSince.get(shards[0]!.of) ?? now) >= wait || !shards.some(({ hasBusy }) => hasBusy));
   const wanted = awaited(facts);
   const isKept = (name: string) => wanted.some((one) => isOf(one.name, name)) || now - (awaitedAt.get(bare(name)) ?? 0) < idle;
   const inUse = isInUse(facts, machines.map(({ name }) => name));

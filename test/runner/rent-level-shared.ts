@@ -1,8 +1,8 @@
 // What the tests of the rent-level*.test.ts files, scaler-log.test.ts,
-// scaler-did.test.ts and rent-spike-rents.test.ts share: the dispatcher in this
-// process, by a clock that the test moves, with workers and hive tests that are
-// requests to it. It calls no test() itself: test/count.ts loads it once for all
-// of them.
+// scaler-did.test.ts, rent-spike-rents.test.ts and rent-shards-rents.test.ts
+// share: the dispatcher in this process, by a clock that the test moves, with
+// workers and hive tests that are requests to it. It calls no test() itself:
+// test/count.ts loads it once for all of them.
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
