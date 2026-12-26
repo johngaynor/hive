@@ -241,14 +241,14 @@ interface Scaler {
   noteWaits: () => void;
   /** This computer slept, so when each worker was last connected isn't known any more. */
   slept: () => void;
-  /** How it rents, for whoever asks the dispatcher. */
-  state: () => RentingState;
+  /** How it rents, for whoever asks the dispatcher. `hasConnected` says whether a worker on the machine of that name has connected since the dispatcher started, by which a machine is starting or not. */
+  state: (hasConnected: (name: string) => boolean) => RentingState;
   /** Ends all that goes on, and waits until it has. A machine that is being given back and still has its instance is kept. */
   stop: () => Promise<void>;
 }
 
-/** Rents and gives back by what `facts` says, which is null while the dispatcher can't tell yet which runs wait. `listed` is told at each look that AWS answers, and at no other, with the names of the machines that AWS lists, and gives back the names of those that the dispatcher lists no more since then. `keep` is told what a look rented and why, and each try to rent that failed, in the order of their times, once its renting has ended, and of each machine that was given back and why, once it has gone. For a line on what was rented or given back, it is told what is `noted` beside it too. `looked` is told once each look is done, with the names of the machines that are being given back by then. */
-export function openScaler(facts: () => Facts | null, says: (text: string) => void, listed: (names: string[]) => string[], keep: (line: Rented | Refused | GaveBack, noted?: Noted) => void, looked: (leaving: string[]) => void = () => {}): Scaler {
+/** Rents and gives back by what `facts` says, which is null while the dispatcher can't tell yet which runs wait. `listed` is told at each look that AWS answers, and at no other, with the names of the machines that AWS lists, and gives back the names of those that the dispatcher lists no more since then. `keep` is told what a look rented and why, and each try to rent that failed, in the order of their times, once its renting has ended, and of each machine that was given back and why, once it has gone. For a line on what was rented or given back, it is told what is `noted` beside it too. `looked` is told once each look is done, with the names of the machines that are being given back by then, and of all that are rented, also one that was launched and that AWS doesn't list yet, or null when AWS couldn't say. */
+export function openScaler(facts: () => Facts | null, says: (text: string) => void, listed: (names: string[]) => string[], keep: (line: Rented | Refused | GaveBack, noted?: Noted) => void, looked: (leaving: string[], rented: string[] | null) => void): Scaler {
   /** Since when it has noted which workers are connected, with no sleep between. */
   let began = Date.now();
   const stopping = new AbortController();
@@ -711,7 +711,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
         .then(() => void failed.delete("look"), (error: unknown) => fails("look", error))
         .finally(() => {
           looking = null;
-          looked([...leaving.keys()]);
+          looked([...leaving.keys()], isListed ? rented : null);
         });
     },
     noteWaits: () => {
@@ -719,12 +719,14 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       if (now !== null) noteWaits(now);
     },
     slept: () => void (began = Date.now()),
-    state: () => {
+    state: (hasConnected) => {
       const now = facts();
       const names = known(now);
       const spare = now !== null && isInUse(now, names) ? sparesOf(figuresAt(levelAt(levels, Date.now())), now.workers, names.filter((name) => !leaving.has(name))).length : 0;
+      const starting = isListed ? rented.filter((name) => !leaving.has(name) && !hasConnected(name)).length : 0;
+      const givenBack = isListed ? leaving.size : 0;
       const refused = [...again.values()].flatMap((one) => one.refused ?? [])[0];
-      return { rented: isListed ? rented.length : null, why: (failed.get("list") ?? failed.get("rent") ?? failed.get("hold"))?.why ?? refused ?? null, ...(spare === 0 ? {} : { spare }) };
+      return { rented: isListed ? rented.length : null, why: (failed.get("list") ?? failed.get("rent") ?? failed.get("hold"))?.why ?? refused ?? null, ...(spare === 0 ? {} : { spare }), ...(starting === 0 ? {} : { starting }), ...(givenBack === 0 ? {} : { leaving: givenBack }) };
     },
     stop: async () => {
       stopping.abort();
