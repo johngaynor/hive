@@ -1,8 +1,9 @@
 // Keeps a copy of what this hive prints as it runs a card in a terminal, so that
 // hive follow can print it elsewhere. src/card/detach.ts says when it begins, and
-// what prints adds each line. It is written at once, so that the last line is
-// there when hive exits right after it, and to a file that stays open, so that
-// the file can go with the card's worktree before that line.
+// say, complain and showDoing in src/cli/ add what they print. The one line that
+// src/card/events.ts prints by itself isn't in it. It is written at once, so that
+// the last line is there when hive exits right after it, and to a file that stays
+// open, so that the file can go with the card's worktree before that line.
 
 import { rmSync, writeFileSync } from "node:fs";
 import { openOwn } from "../files.ts";

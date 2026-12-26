@@ -23,7 +23,7 @@
 //
 // What a card's hive prints is kept with the card's worktree, for hive follow. One
 // that was started in one of the first four ways prints to a file, which is kept
-// there. Any other prints to its terminal, and keeps a copy there of what it does.
+// there. Any other prints to its terminal, and keeps a copy there, as copy.ts has it.
 
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
@@ -109,9 +109,9 @@ export async function startApart(folder: string, args: string[], cwd = folder): 
 
 /**
  * Tells the hive that started this one, if one did, that the card of `run` is under
- * way. What this one prints is kept with that worktree from then on, or a copy of
- * it when it runs in a terminal, which begins with `said`, the line that it has just
- * printed. A benchmark's trial gets no copy, since hive follow is refused there.
+ * way. What this one prints is kept with that worktree from then on. When it runs in
+ * a terminal, that is the copy of copy.ts, which begins with `said`, the line that it
+ * has just printed. A benchmark's trial gets none, since hive follow is refused there.
  * Call it at each step's start, and only with the run locked, since it takes the
  * place of what an earlier hive printed.
  */

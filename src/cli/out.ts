@@ -12,7 +12,7 @@ import type { LabelledIssue, PickedFor, SpaceOfRepos } from "../space/space.ts";
 /** How to call this hive, for commands the person can copy. */
 export const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${process.argv[1]}`;
 
-/** Prints it on stdout, and in the copy for hive follow when this hive keeps one. All that hive says goes through this or complain, since it may hold what others wrote, which must not act on the terminal. */
+/** Prints it on stdout, and in the copy for hive follow when this hive keeps one. Use this or complain for what hive says, since it may hold what others wrote, which must not act on the terminal. */
 export function say(text: string): void {
   console.log(plain(text));
   copy(text);
