@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -11,10 +11,11 @@ import { setTimeout } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { readDid } from "../src/card/log.ts";
 import { PATIENCE } from "../src/git/origin.ts";
-import { git } from "../src/git/git.ts";
+import { fileOf, git } from "../src/git/git.ts";
 import { makeWorktree } from "../src/git/worktree.ts";
 import { HiveError } from "../src/error.ts";
-import type { CaseCard, Run, Slice } from "../src/card/run-types.ts";
+import { lockRun } from "../src/card/run-file.ts";
+import type { CaseCard, Run, Slice, Taken } from "../src/card/run-types.ts";
 import { fetchShipped } from "./factory/shipped-shared.ts";
 import "./leftovers.ts";
 
@@ -1153,3 +1154,24 @@ export const DOCS = path.join(import.meta.dirname, "../factories/docs");
 export function newRun(card: string, folder: string): Run {
   return { factory: FACTORY, card, folder, started: "2026-01-01T00:00:00.000Z", handoffs: [] };
 }
+
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+
+/** The human's take-over of build, which began this many minutes ago and hasn't ended. */
+export const takenOver = (minutes: number): Taken => ({ step: "build", session: "main", from: minutesAgo(minutes).toISOString(), after: 1 });
+
+/** Each row is the last take-over of build that the run of a card at build has, whose hive got it as gotAnHourAgo says, and whether the human has the step. */
+export const TAKE_OVERS: [what: string, taken: Taken, isTheirs: boolean][] = [
+  ["goes on", takenOver(30), true],
+  ["has ended", { ...takenOver(30), to: minutesAgo(20).toISOString() }, false],
+  ["a hive that was killed left with no end", takenOver(90), false],
+];
+
+/** Has these tests stand in for a hive that got the run in `folder` an hour ago, until the test ends. */
+export function gotAnHourAgo(t: TestContext, folder: string): void {
+  t.after(lockRun(folder)!);
+  utimesSync(fileOf(folder, "hive-run.lock"), minutesAgo(60), minutesAgo(60));
+}
+
+/** The time of day of `time`, as hive shows it. */
+export const clockOf = (time: string | number | Date) => new Date(time).toTimeString().slice(0, 5);

@@ -15,7 +15,11 @@ hive answer "<what to change>"
 
 The step then runs once more in that session, so it has seen all that you did there. Its agent hands off, not you: what is said in your session is no hand-off.
 
-**The card is held from when you take it until you hand it back.** No hive runs it meanwhile, no watch starts a step of it or merges its pull request, and auto-merge is off on that. This holds too once the session has ended, its terminal was closed or hive was killed. While the session is open, the watch shows the card as running. `hive stop` in another terminal then interrupts your session as it does an agent, and the card stays held.
+**The card is held from when you take it until you hand it back.** No hive runs it meanwhile, no watch starts a step of it or merges its pull request, and auto-merge is off on that. This holds too once the session has ended, its terminal was closed or hive was killed.
+
+**While the session is open, hive says that you have the step.** `hive watch` lists the card in hand as `you have build, since 14:02`. [In Herdr](your-cards-in-herdr.md#your-cards-in-herdr) the card has the same line and stays **Working**, with its age from when you took it, and its timeline shows no step as running. `hive stop` in another terminal refuses, interrupts nothing, and says how to end your session. Once it has ended, both list the card as stuck, like any that you stopped. When hive was killed with no chance to end the session, as by `kill -9`, the session goes on alone. Until it ends, both list the step as running, and `hive stop` says how to end it.
+
+[The log](the-log.md#the-log) has when you had each step, and `hive log` sums up for how long.
 
 The card is held as one that you stopped, also when it was [stopped from Linear](watching-the-cards.md#stopping-a-card-from-linear) before. So a move of its issue to Todo has it go on no more, and while its issue is canceled, the watch can start what that blocks, also as you work on it. To have that wait for the card, move the issue to In Progress before you take the card.
 

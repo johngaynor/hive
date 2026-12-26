@@ -8,9 +8,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { readTimeline } from "../../herdr/mods/hive/card-timeline-log.ts";
-import { chartOf, figuresOf } from "../../herdr/mods/hive/card-timeline.js";
-import { lockRun } from "../../src/card/run-file.ts";
-import { clonedRepo } from "../fake-claude.ts";
+import { chartOf, figuresOf, rowsOf } from "../../herdr/mods/hive/card-timeline.js";
+import { lockRun, saveRun } from "../../src/card/run-file.ts";
+import type { Taken } from "../../src/card/run-types.ts";
+import { fileOf } from "../../src/git/git.ts";
+import { TAKE_OVERS, clonedRepo, gotAnHourAgo, takenOver } from "../fake-claude.ts";
+import { cardAt, handoff } from "./herdr-shared.ts";
 
 const [OLD, NEW] = ["2026-12-22T09:00:00.000Z", "2026-12-23T09:00:00.000Z"];
 /** A line of the log, as hive writes it. */
@@ -80,6 +83,26 @@ test("the figures of a card with two runs are of the newest one alone, though th
   assert.deepEqual(figures(...older, ...newer), { inAll: "18m", waited: "3m", sentBack: "0", cost: "–", onNow: "build" });
   assert.deepEqual(figures(...older), { inAll: "1d", waited: "9m", sentBack: "1", cost: "–", onNow: "build" }, "with the older one alone");
 });
+
+/** The rows of TAKE_OVERS, each with whether something other than hive changed the run, which then says nothing of who has the step. */
+const TIMED: [what: string, taken: Taken, isTheirs: boolean, isChanged: boolean][] = [
+  ...TAKE_OVERS.map(([what, taken, isTheirs]): (typeof TIMED)[number] => [what, taken, isTheirs, false]),
+  ["goes on, in a run that something else changed", takenOver(30), false, true],
+];
+for (const [what, taken, isTheirs, isChanged] of TIMED) {
+  test(`the rows of Card timeline have a step that never said how it ended as ${isTheirs ? "stopped" : "running"} when the human's take-over of it ${what}, and no row for the take-over`, (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    const { folder, run } = cardAt(checkout, "A card", [handoff("plan", "build")]);
+    saveRun({ ...run, taken: [taken] });
+    if (isChanged) writeFileSync(fileOf(folder), JSON.stringify({ ...run, taken: [taken], card: "Another card" }));
+    gotAnHourAgo(t, folder);
+    writeFileSync(logIn(checkout), textOf(line("build", "started"), line("build/taken", "started", { time: taken.from })));
+    const read = readTimeline(checkout, "a", folder);
+    assert.ok("lines" in read);
+    assert.equal(read.pid, isTheirs ? null : process.pid);
+    assert.deepEqual(rowsOf(read, JSON.parse(JSON.stringify(read.lines)), Date.now()).map(({ step, ended }) => [step, ended]), [["build", isTheirs ? "stopped" : "running"]]);
+  });
+}
 
 test("card-timeline-log.ts prints the lines and which hive runs the card in its worktree, or why the log can't be read", (t) => {
   const { checkout } = clonedRepo(t, { space: false });

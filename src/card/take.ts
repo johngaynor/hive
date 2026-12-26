@@ -10,11 +10,13 @@ import { hasOrigin } from "../git/origin.ts";
 import { STUCK, TO_ANSWER, repliesTo } from "./go-on.ts";
 import type { Tell } from "./go-on.ts";
 import { findAndKeep } from "./hold.ts";
+import { logTaken } from "./log.ts";
 import { isFinished, issuesShown, position, waitsFor } from "./position.ts";
-import { carriedIn, holdOf, isTrialByRecord, saveRun } from "./run-file.ts";
-import type { Run } from "./run-types.ts";
+import { carriedIn, holdOf, isTrialByRecord, readRun, resaveRun } from "./run-file.ts";
+import type { Run, Taken } from "./run-types.ts";
 import { sessionFor } from "./step.ts";
-import { sessionToTake } from "./taken.ts";
+import { whenKilled } from "./stop.ts";
+import { sessionToTake, timeOf } from "./taken.ts";
 
 /**
  * Opens the session that the card's step carries on, and waits until it has
@@ -36,10 +38,18 @@ export async function takeStep(factory: Factory, run: Run, tell: Pick<Tell, "say
   const [heldBy, note] = [hold.by(), carried.note()]; // Only now, since a watch may have told of the last hand-offs, or stopped the card from Linear, while GitHub was asked.
 
   let from = new Date();
+  /** Notes that the session has ended, once it is there. */
+  let over = () => {};
   const started = () => {
     from = new Date();
-    noteHeard(); // As runStep does, so that what a web page or an MCP server says here stays out of the next step's session. Only now, so that a session that can't begin leaves the run as it was.
-    saveRun(run); // So that the watch says since when the card runs by this, as savedAt has it.
+    const before = readRun(folder)!;
+    try {
+      noteHeard(); // As runStep does, so that what a web page or an MCP server says here stays out of the next step's session. Only now, so that a session that can't begin leaves the run as it was.
+      over = noteTaken(run, { step, session: spec.resume!, from: from.toISOString(), after: run.handoffs.length });
+    } catch (error) {
+      putBack(before); // The session is ended before the human sees anything of it.
+      throw error;
+    }
     tell.say(`Opening the session of ${step}. The card is held, and the step's limits hold in it, but not for a line that you start with !. Leave it with /exit.`);
   };
   let ended: Awaited<ReturnType<typeof openSession>>;
@@ -56,10 +66,37 @@ export async function takeStep(factory: Factory, run: Run, tell: Pick<Tell, "say
     throw error;
   }
 
+  over();
   const { code, signal } = ended;
   if (signal !== null) tell.fail(`Claude Code was ended by ${signal}.`);
   else if (code !== 0) tell.fail(`Claude Code ended with ${code}. When it said that it has no such session, it has cleared that away, or it is one of another account than hive's agents are on now.`);
   tell.say(`You had ${step} from ${timeOf(from)} to ${timeOf(new Date())}, and its session has ended. The card is held, and no hive watch runs it until you hand it back. The step then runs once more, as it was or with what to do differently:\n${tell.commands(folder, ...STUCK)}`);
+}
+
+/** Saves in `run` that the human has a step, as `own` says, which haveIt goes by from then on, and logs it. Gives back what logs and saves that their session has ended, which is done too when this hive is killed by a signal that it hears. */
+function noteTaken(run: Run, own: Taken): () => void {
+  run.taken = [...(run.taken ?? []), own];
+  resaveRun(run); // The card hasn't got any further, so savedAt still says when its step began.
+  const log = logTaken(run, own.step, own.session);
+  const end = (write: () => void) => {
+    write(); // First, since it never fails.
+    own.to = new Date().toISOString();
+    try {
+      resaveRun(run);
+    } catch {} // No hive has the run from here on, so the take-over counts for nothing without its end too.
+  };
+  const over = whenKilled(() => end(log.killed));
+  return () => {
+    over();
+    end(log.ended);
+  };
+}
+
+/** Saves the run as it was `before`, when that can be done. When it can't, what the run has too much counts for nothing once no hive has it, and what failed first is what there is to say. */
+function putBack(before: Run): void {
+  try {
+    resaveRun(before);
+  } catch {}
 }
 
 /** The step that the card is stuck at, whose session can be opened. Throws a HiveError that says why when there is none. */
@@ -77,9 +114,4 @@ function stepToTake(factory: Factory, run: Run, { commands }: Pick<Tell, "comman
   if (next === END) throw new HiveError("This card has been through all its steps, so it has none left to take over.");
   if (sessionToTake(factory, run) === null) throw new HiveError(`${next} would start a new session on this card, so there is none to open. To run the step, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
   return next;
-}
-
-/** The time of day, as 14:02. */
-function timeOf(date: Date): string {
-  return date.toTimeString().slice(0, 5);
 }

@@ -1,7 +1,7 @@
 // Prints what the tile Card timeline of the layout hive-v3 goes by, as JSON: as `lines`,
 // those that the log has of the newest run of one card, and as `pid` the process of the
-// hive that runs it, or as `problem` why the log can't be read. card-timeline.js makes the
-// chart and the rows of the table from the two.
+// hive that runs a step of it, or as `problem` why the log can't be read. card-timeline.js
+// makes the chart and the rows of the table from the two.
 //
 // It is given the main folder of the card's repo, the card's name and the folder of its
 // worktree. It changes nothing.
@@ -10,7 +10,8 @@ import { saidBy } from "../../../src/error.ts";
 import { linesIn, logOf } from "../../../src/card/log.ts";
 import type { Entry } from "../../../src/card/log.ts";
 import { sendBacks } from "../../../src/card/log-summary.ts";
-import { runnerOf } from "../../../src/card/run-file.ts";
+import { readRun, runnerOf } from "../../../src/card/run-file.ts";
+import { haveIt } from "../../../src/card/taken.ts";
 import { read } from "../../../src/files.ts";
 
 /** What the tile needs of a line of the log, and whether that line sent the card back to an earlier step. */
@@ -45,16 +46,27 @@ export function readTimeline(folder: string, card: string, worktree: string): { 
   }
 }
 
-/** The process of the hive that has the run in `worktree`, or null when none has, or when that can't be read, as when the worktree is gone. */
+/** The process of the hive that runs a step in `worktree`, or null when none does, as while the human has the step, or when that can't be read, as when the worktree is gone. */
 function pidOf(worktree: string): number | null {
   try {
-    return runnerOf(worktree);
+    const pid = runnerOf(worktree);
+    return pid !== null && isTheirs(worktree) ? null : pid;
   } catch {
     return null;
   }
 }
 
-/** Whether `line` is one on a card's run with all that the rows and the chart go by. A routine's has no card. One on a judge that grades a step or a whole card, which has /score after the step's name, is in neither the rows nor the chart. */
+/** Whether the human has the step of the card in `worktree`. A run that can't be read, or that something other than hive changed, doesn't say so. */
+function isTheirs(worktree: string): boolean {
+  try {
+    const run = readRun(worktree);
+    return run !== null && haveIt(run) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether `line` is one on a card's run with all that the rows and the chart go by. A routine's has no card. One on a judge that grades a step or a whole card, which has /score after the step's name, and one on a step that the human took over, which has /taken, is in neither the rows nor the chart. */
 function isWhole(line: unknown): line is Entry & { card: string; run: string } {
   if (typeof line !== "object" || line === null) return false;
   const { time, card, run, step, event } = line as Partial<Entry>;

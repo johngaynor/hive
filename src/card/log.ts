@@ -1,6 +1,6 @@
 // Keeps a log of the steps that the repo's cards run, of each time a step or a
-// routine runs the tests, and of each judge that grades a step or a card for a scorer, with
-// a line as each one starts and as it ends.
+// routine runs the tests, of each judge that grades a step or a card for a scorer, and of
+// each time that the human takes a step over, with a line as each one starts and as it ends.
 // It is one file for the whole repo, inside git's own folder, so it stays when
 // a card's worktree or a routine's checkout goes. A second file beside it has
 // what the repo's watches did, for the Services tile of hive-v3 in Herdr, which
@@ -30,10 +30,10 @@ export interface Entry {
   card?: string;
   /** When the card's run began, which tells it from another card of the same name. */
   run?: string | undefined;
-  /** The step's name, with /tests after it when the line is about the tests it ran, and /score when it is about a judge that grades it, or the whole card once this step led to its end. No step has a / in its own name. Of a routine it is the routine's name, always with /tests. */
+  /** The step's name, with /tests after it when the line is about the tests it ran, /score when it is about a judge that grades it, or the whole card once this step led to its end, and /taken when it is about the human, who took it over with hive take. No step has a / in its own name. Of a routine it is the routine's name, always with /tests. */
   step: string;
-  /** A step crashed when its session gave no answer, and was killed when its hive was. One that only started was stopped, or is still running, or its hive ended with no chance to say so. Tests pass or fail. A judge scored the step or the card, crashed when it gave none of its scorer's labels, or was killed when its hive was or the human stopped it. */
-  event: "started" | "done" | "needs-human" | "failed" | "crashed" | "killed" | "passed" | "scored";
+  /** A step crashed when its session gave no answer, and was killed when its hive was. One that only started was stopped, or is still running, or its hive ended with no chance to say so. Tests pass or fail. A judge scored the step or the card, crashed when it gave none of its scorer's labels, or was killed when its hive was or the human stopped it. What the human took over started as its session opened, and ended as that did, whatever ended it, or was killed when its hive was. */
+  event: "started" | "done" | "needs-human" | "failed" | "crashed" | "killed" | "passed" | "scored" | "ended";
   /** Where the card goes next, when the step is done. */
   next?: string | undefined;
   /** How long it took. */
@@ -160,6 +160,15 @@ export async function logScore(run: Run, { step, scope, round }: Graded, { name,
     ended();
     process.off("exit", killed);
   }
+}
+
+/** Logs that the human has just taken over `step` of `run`, in `session`. Gives back what logs that their session has ended, and what logs that hive was killed and so ended it. */
+export function logTaken(run: Run, step: string, session: string): { ended: () => void; killed: () => void } {
+  const { write, seconds } = begin(run.folder, run, `${step}${TAKEN}`);
+  return {
+    ended: () => write({ event: "ended", seconds: seconds(), session }),
+    killed: () => write({ event: "killed", seconds: seconds() }),
+  };
 }
 
 /** What the line of a session that crashed with `error` has of why. */
@@ -289,13 +298,13 @@ export function readLog(file: string): Entry[] {
   return readLines<Entry>(file);
 }
 
-/** Those of `log` that are on steps, without those on the tests a step ran and on the judges that graded a step or a whole card. */
+/** Those of `log` that are on steps, without those on the tests a step ran, on the judges that graded a step or a whole card, and on the steps that the human took over. */
 export function stepsIn(log: Entry[]): Entry[] {
   return log.filter(({ step }) => !step.includes("/"));
 }
 
-/** What the log's lines on the judges have after the step's name. */
-const JUDGED = "/score";
+/** What the log's lines on the judges have after the step's name, and those on what the human took over. */
+const [JUDGED, TAKEN] = ["/score", "/taken"] as const;
 
 /**
  * The judge that is at work on `run`, whose lines of the log are `lines`, as

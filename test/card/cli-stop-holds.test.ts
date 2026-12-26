@@ -16,7 +16,8 @@ import { ChangedRun, handRun, holdOf, isLocked, lockRun, outputOf, readRun, reco
 import { lockWatch } from "../../src/watch/file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
-import { answered, clonedRepo, closeRecords, commands, copyOfFactory, fakeClaude, fakeGh, fromChat, ghPull, newRun, spoilRecords, until } from "../fake-claude.ts";
+import type { Run } from "../../src/card/run-types.ts";
+import { answered, clockOf, clonedRepo, closeRecords, commands, copyOfFactory, fakeClaude, fakeGh, fromChat, ghPull, newRun, spoilRecords, takenOver, until } from "../fake-claude.ts";
 import { CLI, FACTORY, STOP, asks, hive, workingClaude } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
 
@@ -119,21 +120,27 @@ for (const [how, status, handoff, says] of ENDS_MEANWHILE) {
   });
 }
 
-/** Gives a shell script that puts the run of a trial that has ended in the place of the one in `folder`, as its hive bench saves it. hive has no record of that run then, so it takes whatever is there. */
-function endsTrial(folder: string): string {
+/** Gives a shell script that puts the run in `folder` with `more` in the place of the one there, as the hive that has the card saves it. hive has no record of that run then, so it takes whatever is there. */
+function saves(folder: string, more: Partial<Run>): string {
   const file = fileOf(folder);
-  writeFileSync(`${file}.ended`, JSON.stringify({ ...readRun(folder)!, trial: { stopBefore: ["build"], repo: "/repo", ended: "done" } }));
+  writeFileSync(`${file}.next`, JSON.stringify({ ...readRun(folder)!, ...more }));
   recordOf(folder).drop();
-  return `cp "${file}.ended" "${file}"`;
+  return `cp "${file}.next" "${file}"`;
 }
 
-/** Each row is what the hive that ran a card has done with it, as a shell script given the card's folder and the file that says who runs it, once hive stop has found that hive and asks for its process group, and what hive stop then says. The hive goes on with others, as a hive bench does. */
-const LET_GO: [what: string, script: (folder: string, lock: string) => string, says: string][] = [
+/** Each row is what the hive that has a card has done with it, as a shell script given the card's folder and the file that says who runs it, once hive stop has found that hive and asks for its process group, what hive stop then says, given the folder and that hive's process, and whether the card is held then. The hive goes on with others, as a hive bench does, or with the session that the human has open. */
+const LET_GO: [what: string, script: (folder: string, lock: string) => string, says: string | ((folder: string, pid: number) => string), isHeld?: true][] = [
   ["let go of the card", (_, lock) => `rm -f "${lock}"`, "This card isn't running, so there is nothing to stop.\n"],
   ["let go of a benchmark's trial and moved its worktree away", (folder) => `mv "${folder}" "${folder}.removed"`, "This trial's worktree has gone meanwhile, since the trial has ended or its whole benchmark was stopped, so there is nothing left to stop.\n"],
-  ["ended a benchmark's trial, which it still has,", endsTrial, "This trial has ended, so there is nothing to stop.\n"],
+  ["ended a benchmark's trial, which it still has,", (folder) => saves(folder, { trial: { stopBefore: ["build"], repo: "/repo", ended: "done" } }), "This trial has ended, so there is nothing to stop.\n"],
+  [
+    "opened a step's session for the human",
+    (folder) => saves(folder, { taken: [takenOver(0)] }),
+    (folder, pid) => `You have build of this card since ${clockOf(readRun(folder)!.taken![0]!.from)}, so there is nothing to stop. Leave its session with /exit, or end it with:\n  kill ${pid}\n`,
+    true,
+  ],
 ];
-for (const [what, script, says] of LET_GO) {
+for (const [what, script, says, isHeld = false] of LET_GO) {
   test(`hive stop interrupts nothing when the hive that it found has ${what} by then`, async (t) => {
     const folder = path.join(homedir(), "hive-bench/20261224T041500Z-try-it/one-as-is-1/repo-worktrees/a-card");
     t.after(() => rmSync(path.join(homedir(), "hive-bench"), { recursive: true, force: true }));
@@ -145,8 +152,8 @@ for (const [what, script, says] of LET_GO) {
     handRun(folder, other.pid!);
     commands(t, { ps: `case "$*" in *pgid*) ${script(folder, fileOf(folder, "hive-run.lock"))} ;; esac\nPATH="${process.env.PATH}" exec ps "$@"` });
     const { status, stdout, stderr } = hive(folder, "stop");
-    assert.deepEqual([status, stdout, stderr], [1, "", says]);
-    if (existsSync(folder)) assert.equal(holdOf(folder).isOn(), false);
+    assert.deepEqual([status, stdout, stderr], [1, "", typeof says === "string" ? says : says(folder, other.pid!)]);
+    if (existsSync(folder)) assert.equal(holdOf(folder).isOn(), isHeld);
     other.kill("SIGTERM");
     assert.deepEqual(await over, [null, "SIGTERM"], "it had no interrupt before");
   });

@@ -19,6 +19,7 @@ import { factoryFor } from "../card/run-factory.ts";
 import { holdOf, lockRun, readRun, savedAt, saveRun } from "../card/run-file.ts";
 import type { StoppedBy } from "../card/run-file.ts";
 import type { Run } from "../card/run-types.ts";
+import { haveIt, haveItText } from "../card/taken.ts";
 import { limitWaitText, readLimitWait } from "../agent/limit-wait.ts";
 import { readSubagents, subagentsCount, subagentsRunning } from "../agent/subagents.ts";
 import { readTests } from "../runner/tests-report.ts";
@@ -122,9 +123,11 @@ function limitWaitIn(folder: string): { doing: string; since: Date } | null {
   return wait === null ? null : { doing: `waiting for ${limitWaitText(wait)}`, since: wait.since };
 }
 
-/** What the hive that has the card is at. While a judge grades the step that is done, or the card, the next step hasn't started, and at the card's end there is none. */
+/** What the hive that has the card is at, or that the human has its step. While a judge grades the step that is done, or the card, the next step hasn't started, and at the card's end there is none. */
 function running({ folder }: Worktree | OffBranch): string {
   const run = readRun(folder)!;
+  const theirs = haveIt(run);
+  if (theirs !== null) return haveItText(theirs);
   const { next, slices } = position(factoryFor(run), run);
   const judge = judgeAtWork(run, linesOf(run, readLog(logOf(folder))));
   if (judge !== null) {

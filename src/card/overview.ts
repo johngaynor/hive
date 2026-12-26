@@ -45,6 +45,7 @@ import { checkoutOf, git, neverStarted, works, worksOnceStarted } from "../git/g
 import { routineRunning } from "../routine/routine-note.ts";
 import { ChangedRun, isLocked, readRun, runnerOf, savedAt } from "./run-file.ts";
 import type { Run } from "./run-types.ts";
+import { haveIt, haveItText } from "./taken.ts";
 import { limitWaitText, readLimitWait } from "../agent/limit-wait.ts";
 import { readSubagents, subagentsCount, subagentsText } from "../agent/subagents.ts";
 import type { OpenSubagents } from "../agent/subagents.ts";
@@ -704,7 +705,8 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
     const lines = linesOf(run, log);
     const entries = stepsIn(lines);
     const entry = entries.at(-1);
-    card.since = entry === undefined ? savedAt(folder).getTime() : Date.parse(entry.time);
+    const theirs = running ? haveIt(run) : null;
+    card.since = theirs !== null ? theirs.since.getTime() : entry === undefined ? savedAt(folder).getTime() : Date.parse(entry.time);
     const costs = entries.flatMap(({ cost }) => cost ?? []);
     if (costs.length > 0) card.cost = costs.reduce((sum, cost) => sum + cost);
 
@@ -725,7 +727,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
     const merged = next === END || !running ? mergedStand(run, watch) : null;
     // One that has merged or was broken down stands on no step any more.
     if (merged === null && slices === undefined) card.model = factory.steps[on]?.model ?? "";
-    const stand: Stand = merged ?? (running ? { status: "Working", ...doing(run, lines, next, slices !== undefined, subagents), ...ways } : whyStopped(run, entry, { next, gate, slices }, watch, card.since));
+    const stand: Stand = merged ?? (running ? { status: "Working", ...doing(run, lines, next, slices !== undefined, subagents, theirs), ...ways } : whyStopped(run, entry, { next, gate, slices }, watch, card.since));
     return { ...card, ...(branch === null && stand.status !== "Working" ? leftOff(stand, folder, ask) : stand) };
   } catch (error) {
     const made = statSync(path.join(folder, ".git"), { throwIfNoEntry: false });
@@ -742,9 +744,10 @@ function leftOff(stand: Stand, folder: string, ask: typeof works): Stand {
   return ["No PR", "See PR", "On PR"].includes(stand.status) ? { status: "Stuck", text: note } : { ...stand, text: `${stand.text} (${note})` };
 }
 
-/** What the hive that has the card is at, whose lines of the log are `lines`, and how far its tests are, while hive runs them. `subagents` are those that its agent has open, or null when none is. */
-function doing(run: Run, lines: Entry[], step: string, slicing: boolean, subagents: OpenSubagents | null): { text: string; tests: TestsOf | null } {
+/** What the hive that has the card is at, whose lines of the log are `lines`, and how far its tests are, while hive runs them. `subagents` are those that its agent has open, or null when none is, and `theirs` is the step that the human has, as haveIt gives it. */
+function doing(run: Run, lines: Entry[], step: string, slicing: boolean, subagents: OpenSubagents | null, theirs: ReturnType<typeof haveIt>): { text: string; tests: TestsOf | null } {
   const only = (text: string) => ({ text, tests: null });
+  if (theirs !== null) return only(haveItText(theirs));
   // While a judge grades the step that is done, or the card, the next step hasn't started, and at the card's end there is none.
   const judge = judgeAtWork(run, lines);
   if (judge !== null) {
