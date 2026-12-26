@@ -2,7 +2,9 @@
 // mod once and stops that drawing after about 50 ms, with "interrupted" wherever it
 // then is, so all of them together don't fit. test/herdr/mod-check.test.ts checks a
 // copy of the mod for each group, with checked.js naming that group, and
-// test/herdr/samples-size.test.ts keeps each group under 20,000 builder calls.
+// test/herdr/samples-size.test.ts keeps each group under 20,000 builder calls. That
+// is no promise that a group fits, since some calls take longer than others, such as
+// those for the many paths of the hive scene. Split a group that is interrupted.
 // A new samples function goes in here, as a group of its own or in one with room.
 import { CHECKED } from "./checked.js";
 import { samples as askSamples } from "./ask-dialog.js";
@@ -14,7 +16,11 @@ import { samples as chatSamples } from "./chat.js";
 import { samples as factoryTileSamples } from "./factory-tile.js";
 import { samples as fleetTileSamples } from "./fleet-tile.js";
 import { samples as flowTileSamples } from "./flow-tile.js";
-import { cloudSamples as sceneCloudSamples, moreCloudSamples as sceneMoreCloudSamples, movingCloudSamples as sceneMovingCloudSamples, movingSamples as sceneMovingSamples, samples as sceneSamples } from "./hive-scene.js";
+import {
+  cloudCardsSamples as sceneCloudCardsSamples, cloudMachinesSamples as sceneCloudMachinesSamples, fewSamples as sceneFewSamples, fullSamples as sceneFullSamples,
+  moreCloudCardsSamples as sceneMoreCloudCardsSamples, moreCloudMachinesSamples as sceneMoreCloudMachinesSamples, movingCloudSamples as sceneMovingCloudSamples, movingSamples as sceneMovingSamples,
+  noneSamples as sceneNoneSamples, overSamples as sceneOverSamples,
+} from "./hive-scene.js";
 import { samples as levelMenuSamples } from "./level-menu.js";
 import { samples as macTileSamples } from "./mac-tile.js";
 import { samples as needsSamples } from "./needs.js";
@@ -39,10 +45,17 @@ export const GROUPS = {
   "issues-across": (t, { issues }) => issues.acrossSamples(t),
   "issues-agents": (t, { issues }) => issues.agentsSamples(t),
   chat: chatSamples,
-  "hive-scene": () => sceneSamples(),
+  "hive-scene-none": () => sceneNoneSamples(),
+  "hive-scene-few": () => sceneFewSamples(),
+  "hive-scene-full": () => sceneFullSamples(),
+  "hive-scene-over": () => sceneOverSamples(),
   "hive-scene-moving": () => sceneMovingSamples(),
-  "hive-scene-clouds": () => sceneCloudSamples(),
-  "hive-scene-clouds-more": () => sceneMoreCloudSamples(),
+  "hive-scene-clouds-cards": () => sceneCloudCardsSamples(),
+  "hive-scene-clouds-machines-1": () => sceneCloudMachinesSamples(1),
+  "hive-scene-clouds-machines-2": () => sceneCloudMachinesSamples(2),
+  "hive-scene-clouds-more-cards": () => sceneMoreCloudCardsSamples(),
+  "hive-scene-clouds-more-machines-1": () => sceneMoreCloudMachinesSamples(1),
+  "hive-scene-clouds-more-machines-2": () => sceneMoreCloudMachinesSamples(2),
   "hive-scene-clouds-moving": () => sceneMovingCloudSamples(),
   space: (t, { spaceView }) => spaceView.samples(t),
   "space-repos": (t, { spaceView }) => spaceView.repoSamples(t),

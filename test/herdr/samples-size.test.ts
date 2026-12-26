@@ -1,10 +1,15 @@
 // Starts hive: none
 // Counts what each of Herdr's checks of the mod draws, with the stand-in kit. Herdr
-// stops a render after 50 ms, and the workers can't run its check, so this is
-// what keeps the samples of one check small enough there.
+// stops a render after 50 ms, and the workers can't run its check, so this finds
+// a group that is far too big there. It doesn't show that a group fits, since some
+// calls take longer than others: only test/herdr/mod-check.test.ts does, on a Mac.
+// It also checks that the samples of the hive scene, which are in many small groups
+// for that reason, still have all of each scene.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { THEME, context, fakeHerdr, newWorld, world } from "../fake-herdr.ts";
+import { cloudsOf, combsOf } from "../../herdr/mods/hive/combs.js";
+import { CLOUDS, Moving, risen } from "../../herdr/mods/hive/moving.js";
+import { THEME, context, fakeHerdr, newWorld, read, world } from "../fake-herdr.ts";
 
 /** The most builder calls that one check may draw: about a third of what failed nearly every time. */
 const LIMIT = 20_000;
@@ -13,19 +18,23 @@ newWorld();
 fakeHerdr();
 // Herdr's own, which makes an element too, and is counted as one.
 (globalThis as any).window = {
-  paint_path: () => {
+  paint_path: (path: object, color: string) => {
     world.elements++;
     world.calls++;
-    return { size_full: () => (world.calls++, { kids: [] }) };
+    return { size_full: () => (world.calls++, { kids: [], painted: color, path }) };
   },
 };
 const { IssuesSection } = await import("../../herdr/mods/hive/issues-section.js");
 const { Settings } = await import("../../herdr/mods/hive/settings.js");
 const { SpaceView }: any = await import("../../herdr/mods/hive/space.js"); // TypeScript takes it for space.ts, which is beside it.
 const { GROUPS } = await import("../../herdr/mods/hive/samples.js");
+const { SAMPLED, paintScene }: any = await import("../../herdr/mods/hive/hive-scene.js");
+
+type Draw = (t: object, sections: object) => any[];
+const groups = Object.entries(GROUPS) as [string, Draw][];
 
 // Each group is a check of its own in test/herdr/mod-check.test.ts, so a group added to samples.js is counted here too.
-for (const [name, draw] of Object.entries(GROUPS) as [string, (t: object, sections: object) => unknown[]][]) {
+for (const [name, draw] of groups) {
   test(`the check of the samples' group ${name} draws at most ${LIMIT} builder calls`, (t) => {
     newWorld();
     const sections = { issues: new IssuesSection(context()), settings: new Settings(context()), spaceView: new SpaceView(context()) };
@@ -35,5 +44,55 @@ for (const [name, draw] of Object.entries(GROUPS) as [string, (t: object, sectio
     t.diagnostic(`${name}: ${calls} builder calls in ${elements} elements`);
     assert.ok(calls <= LIMIT, `${name} draws ${calls} builder calls in ${elements} elements, ${calls - LIMIT} over the ${LIMIT} that one check may draw`);
     assert.ok(calls > 0, `${name} draws nothing`);
+  });
+}
+
+const STATUSES = ["Asking", "Stuck", "See PR", "No PR", "Working", "On PR", "Finished"];
+/** The combs of this many cards, which have every status in turn, or all the one that is given. */
+const cards = (count: number, status?: string) => combsOf(Array.from({ length: count }, (_, i) => ({ folder: `/code/${i}`, status: status ?? STATUSES[i % STATUSES.length] })), {}).combs;
+/** The combs of this many rented machines, of which every other one runs tests. */
+const machines = (count: number) => cloudsOf(Array.from({ length: count }, (_, i) => ({ name: `rent-${i + 1}`, state: i % 2 ? "idle" : "busy", isRented: true }))).combs;
+
+/** What there is of combs at SAMPLED, once `before` was there at `first` and `after` from `then` on. */
+function moved(moving: Moving, before: object[], first: number, after: object[], then: number): object[] {
+  moving.look(before, first);
+  moving.look(after, then);
+  return moving.at(SAMPLED);
+}
+
+/** Each scene that the samples have to draw, by what the id of its sample ends in, with its combs. */
+const SCENES: [scene: string, combs: object[]][] = [
+  ["0", risen(cards(0))],
+  ["1", risen(cards(7))],
+  ["2", risen(cards(48, "Working"))],
+  ["3", risen(cards(60))],
+  ["rising", moved(new Moving(), cards(6), 0, cards(8), SAMPLED - 0.8)],
+  ["clouds-24", [...risen(cards(48)), ...risen(machines(24), CLOUDS)]],
+  ["clouds-30", [...risen(cards(60)), ...risen(machines(30), CLOUDS)]],
+  ["clouds-rising-0", moved(new Moving(CLOUDS), machines(1), SAMPLED - 5, machines(2), SAMPLED - 0.2)],
+  ["clouds-rising-1", moved(new Moving(CLOUDS), machines(1), SAMPLED - 5, machines(2), SAMPLED - 2)],
+];
+
+/** Each path that is painted in `el`, as the `box` that it is in, which is the closest element that isn't just as big as what it is in, its colour and its points. */
+function piecesIn(el: any, box = el): string[] {
+  return el.kids.flatMap((kid: any) => {
+    if ("painted" in kid) return [JSON.stringify([box.atLeft, box.atTop, box.wide, box.high, kid.painted, kid.path.polygons])];
+    return piecesIn(kid, "whole" in kid ? box : kid);
+  });
+}
+
+for (const [scene, combs] of SCENES) {
+  test(`the samples of the hive scene draw all of the scene ${scene}, whole or in parts`, () => {
+    newWorld();
+    const id = `scene-sample-${scene}`;
+    const samples = groups.filter(([name]) => name.startsWith("hive-scene")).flatMap(([, draw]) => draw(THEME, {}))
+      .filter(({ elementId }) => elementId === id || elementId.startsWith(`${id}-`));
+    assert.notEqual(samples.length, 0, "a group draws it");
+    const drawn = new Set(samples.flatMap(piecesIn));
+    const whole = new Set(piecesIn(paintScene(combs, SAMPLED, 1)));
+    // Counts, since a list of the paths would be far too long to read.
+    assert.equal([...whole].filter((piece) => !drawn.has(piece)).length, 0, "nothing of the scene is left out");
+    assert.equal([...drawn].filter((piece) => !whole.has(piece)).length, 0, "nothing else is drawn");
+    assert.ok(whole.size > 0, "the scene has something painted");
   });
 }
