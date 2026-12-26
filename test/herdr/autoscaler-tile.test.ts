@@ -3,7 +3,8 @@
 // does, what it prints of that, of the level that holds, of the dispatcher and of
 // what the scaler did, with no question to AWS, what level.ts sets and refuses, what
 // spike.ts says, which Test balance's Spike runs, what the tile draws of it all, when
-// it reads, and how it sets the level that is picked, through level.ts.
+// it reads, how it sets the level that is picked, through level.ts, and the chat that
+// its icon starts about a refused rent.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -22,6 +23,7 @@ import { fakeAws } from "../fake-aws.ts";
 import { setEnv } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
+import { API, endReads, lookOf } from "./chat-icon.ts";
 
 const ROOT = path.join(import.meta.dirname, "../..");
 
@@ -408,13 +410,15 @@ test("the Autoscaler tile lists the newest 200 of 250 lines, the newest first wh
   assert.ok(least >= 3 * rows[0].high, "in a low window the list keeps room for a few lines");
 });
 
-test("the samples of the Autoscaler tile are as wide as the layout has it", async () => {
+test("the samples of the Autoscaler tile are as wide as the layout has it, and have a refused rent with a dimmed chat icon and one whose chat couldn't start", async () => {
   const layout = v3("compute");
   await tile(layout); // main.js goes first, as in Herdr, since its files import each other.
   const { samples } = await import("../../herdr/mods/hive/autoscaler-tile.js");
   const all: any[] = samples(THEME);
   const { px } = nodeOf(layout, "v3-autoscaler").size;
   assert.deepEqual(all.map(({ wide }) => wide), all.map(() => px));
+  const refused = all.map((sample) => drawn(sample).ids).filter((ids) => ids.has("autoscaler-refused"));
+  assert.deepEqual(refused.map((ids) => [ids.get("autoscaler-refused-chat")?.color, ids.has("autoscaler-chat-why")]), [["ansi1", false], ["dim", false], ["ansi1", true]]);
 });
 
 test("the Autoscaler tile is drawn again after the first read, and then only when what it read has changed", async () => {
@@ -496,7 +500,97 @@ test("the Autoscaler tile says in red the whole reason why a rent was refused, o
   assert.equal(see().ids.has("autoscaler-refused"), false);
 });
 
-test("the Autoscaler tile reads as Compute comes on and then every 15 seconds, but not while Overview shows or the window is hidden", async () => {
+/** What the chat icon of a refused rent says when a click on it starts a chat. */
+const LOOK = "Look into this in a chat";
+
+/** The tile once it has read why a rent was refused, in the Herdr space `API`. Each read ends in its place in `world.reads`, and not taken out of it as `answer` does, since `endReads` counts them as `world.asked` does. */
+async function refusing() {
+  const { see, timers } = await tile(v3("compute"));
+  world.spaces = [API];
+  const el = (id: string) => see().ids.get(`autoscaler-${id}`);
+  /** Ends the read that was started last, which gives that reason, or null for none. */
+  const reads = async (why: string | null) => {
+    world.reads.at(-1)(says({ level: MODERATE, dispatcher: running(0.5, { idle: 1, why }) }));
+    await new Promise(setImmediate);
+  };
+  see();
+  await reads(RENT_REFUSED);
+  /** Clicks the icon, and gives the number of the first read of the chat that this starts, for endReads. */
+  const click = () => {
+    const from = world.asked.length;
+    el("refused-chat").click({}, context());
+    return from;
+  };
+  return { see, timers, el, reads, click };
+}
+
+/** Each row is whether level.ts runs meanwhile, when nothing else in the tile takes a click. */
+for (const isSetting of [false, true]) {
+  test(`a click on the red chat icon at the right end of the row Rent refused starts one chat in the folder of the Herdr space, whose first message has the whole reason on one line${isSetting ? ", also while level.ts runs" : ""}`, async () => {
+    const { see, el, click } = await refusing();
+    if (isSetting) {
+      for (const id of ["level-low", "set"]) el(id).click({}, context());
+      assert.deepEqual([...see().ids].filter(([, element]) => "click" in element).map(([id]) => id), ["autoscaler-refused-chat"]);
+    }
+    const end = el("refused").kids.at(-1);
+    assert.deepEqual([end.kids.map((kid: any) => kid.elementId), end.high, end.middled, end.fixed], [["autoscaler-refused-chat"], el("refused").kids[2].high, true, true], "beside the first line of the reason, as the diamond is");
+    assert.deepEqual(lookOf(el("refused-chat")), ["ansi1", "foreground", true, true, LOOK]);
+
+    const from = click();
+    click();
+    assert.deepEqual(world.asked.slice(from).map(([, [file]]: [string, string[]]) => path.basename(file!)), ["cards.ts", "chat-account.ts"], "the second click, while the chat starts, starts none");
+    await endReads(from);
+    assert.equal(world.hcs.length, 1);
+    const [args] = world.hcs[0];
+    assert.deepEqual(args.slice(4, 8), ["--cwd", "/code/api", "--label", "hive.chat=/code/api"]);
+    assert.deepEqual(args.slice(-2), ["Look into the refused rent: No machine was rented as rent-5. AWS said: hive-rent-arm64: You have requested more vCPU capacity than your current limit", ""], "its first message, and no account's folder");
+    assert.deepEqual(world.kept["hive-chats"], { "/code/api": "t1" }, "it is picked in the Chat section");
+  });
+}
+
+// Each row is why no chat can start, the Herdr spaces that there are then, and what the icon says.
+for (const [what, spaces, why] of [
+  ["with no Herdr space open", [{ ...API, active: false }], "Open a space to chat in it."],
+  ["in a Herdr space on another computer", [{ ...API, machine: "you@mini-1" }], "Chats run only on this computer, and this space is on another one."],
+] as [string, object[], string][]) {
+  test(`${what}, the chat icon of the row Rent refused is dimmed, says why when you point at it, and takes no click`, async () => {
+    const { el } = await refusing();
+    world.spaces = spaces;
+    assert.deepEqual(lookOf(el("refused-chat")), ["dim", null, false, false, why]);
+  });
+}
+
+test("when the chat about a refused rent can't start, the Autoscaler tile says why in red right over the row Rent refused, while that is there, until a chat starts", async () => {
+  const { timers, el, reads, click } = await refusing();
+  /** The ids of what is from the cells to the list, and the texts of the line, or null for none. */
+  const now = () => {
+    const ids = el("body").kids.map((kid: any) => ("elementId" in kid ? kid.elementId.replace("autoscaler-", "") : null));
+    return [ids.slice(ids.indexOf("cells") + 1, ids.indexOf("did")), el("chat-why") === undefined ? null : drawn(el("chat-why")).texts];
+  };
+  const usual = [["refused"], null];
+  assert.deepEqual(now(), usual);
+
+  world.hcEnds = { code: 1, stdout: "", stderr: "no room\n" };
+  await endReads(click());
+  const failed = [["chat-why", "refused"], [{ text: "Couldn't start a chat: no room", color: "ansi1" }]];
+  assert.deepEqual(now(), failed);
+
+  timers[0]!.tick(context());
+  await reads(null);
+  assert.deepEqual(now(), [[], null], "with no row, there is no icon that could start the next chat");
+  timers[0]!.tick(context());
+  await reads("hive can't reach AWS.");
+  assert.deepEqual(now(), failed, "it is back with the next reason");
+
+  world.hcEnds = null;
+  const from = click();
+  assert.deepEqual(now(), failed, "after a click whose chat hasn't started yet");
+  await endReads(from);
+  assert.equal(world.hcs.length, 2);
+  assert.deepEqual(now(), usual);
+});
+
+test("the Autoscaler tile reads as Compute comes on and then every 15 seconds,but not while Overview shows or the window is hidden", async () => {
   const { see, answer, timers } = await tile(v3("overview"));
   assert.deepEqual(timers.map(({ ms }: { ms: number }) => ms), [15_000, 440, 2000], "the second is for the square of Set and the third only draws it again, and neither reads");
   const tick = () => timers[0]!.tick(context());
