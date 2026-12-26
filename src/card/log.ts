@@ -301,6 +301,11 @@ export function readLog(file: string): Entry[] {
   return readLines<Entry>(file);
 }
 
+/** The same, but it throws when the file is there and can't be read, which readLog takes for one with no lines. */
+export function readLogOrThrow(file: string): Entry[] {
+  return linesIn<Entry>(read(file) ?? "");
+}
+
 /** Those of `log` that are on steps, without those on the tests a step ran, on the judges that graded a step or a whole card, and on the steps that the human took over. */
 export function stepsIn(log: Entry[]): Entry[] {
   return log.filter(({ step }) => !step.includes("/"));

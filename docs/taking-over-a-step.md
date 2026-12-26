@@ -35,7 +35,7 @@ After `hive resume` or `hive answer`, the watch turns auto-merge on again [where
 
 One that has a session to open. That is the first of these that there is:
 
-1. **The newest that the step has had since the last hand-off:** the one that you had when you last took it over, or that of its last run, when that crashed since. [The log](the-log.md#the-log) has the session of a run that crashed, when Claude Code said which it was.
+1. **The newest that the step has had since the last hand-off:** the one that you had when you last took it over, or that of its last run, when that crashed since. [The log](the-log.md#the-log) has the session of a run that crashed. It has none when Claude Code hadn't said yet which it was, as when `claude` isn't on your PATH, or when hive ended it as it began, since an MCP server wasn't connected, and Claude Code gave no result. Such a run doesn't count here.
 2. **The earlier one that it carries on by itself.** In [the default factory](the-default-factory.md#the-default-factory) that is so for build, qa and pr, and for a research, plan or fast step that has handed off before.
 3. **That of its own last hand-off,** also at a step that starts a new session each time, such as review. That is so when the card's last hand-off is the step's, as when it said that it failed or when it asked you something and you have answered.
 
@@ -43,8 +43,8 @@ The step then goes on in that session once you hand it back, also when it would 
 
 So `hive take` refuses a step that has none of them:
 
-- **It hasn't run yet, and would start a new session,** such as the first review of a card, or its first step.
-- **hive doesn't know the session that it had.** That is so when it was stopped or killed in a new one, or crashed there before Claude Code said which it was. Once review was stopped or killed, the session of its hand-off before that doesn't count any more either.
+- **It has had no session yet, and would start a new one,** such as the first review of a card, or its first step.
+- **hive doesn't know the session that it had,** since it was stopped or killed in a new one. Once review was stopped or killed, the session of its hand-off before that doesn't count any more either.
 - **Another step [had the web or an MCP server](step-keys.md#letting-a-step-use-the-web) in the only one that there is.**
 
 `hive take` also refuses, says why, exits with 1 and leaves the card as it was:
@@ -52,6 +52,7 @@ So `hive take` refuses a step that has none of them:
 - while the card runs, or waits for your answer
 - once it has been through all its steps, waits for the issues of its failed checks, or was broken down
 - for a benchmark's trial
+- while the log can't be read, since only that says in which session a step crashed
 - when GitHub can't say whether auto-merge is off, or can't turn it off
 - when Claude Code can't be started, as when `claude` isn't on your PATH
 - when the step has [MCP servers](step-keys.md#giving-a-step-mcp-servers) and [one isn't approved or lacks a secret](mcp-servers.md#what-hive-checks-before-a-session), or has [a name or a `url` that no session takes](mcp-servers.md#how-a-server-reaches-a-session)

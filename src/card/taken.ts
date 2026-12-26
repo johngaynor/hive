@@ -46,6 +46,12 @@ function othersHeard(factory: Factory, { handoffs }: Pick<Run, "handoffs">, { se
   return heardIn(factory, handoffs, session).some((name) => name !== step.name);
 }
 
+/** Those of `lines` that aren't of a run that crashed before it had a session, as when claude isn't on the PATH. Its two lines come one after the other. */
+function withoutEmpty(lines: Entry[]): Entry[] {
+  const isEmpty = (line?: Entry) => line?.event === "crashed" && line.session === undefined;
+  return lines.filter((line, i) => !isEmpty(line) && !(line.event === "started" && isEmpty(lines[i + 1])));
+}
+
 /** A session for the human to open. */
 export interface ToTake {
   session: string;
@@ -63,14 +69,15 @@ export interface ToTake {
  * It is the newest that the step has had since the last hand-off, by a take-over
  * or a crash, or else the one that it carries on by itself. A step that starts a
  * new one each time, such as a review, can also go on in that of its own last
- * hand-off, unless it began again since: then it had another one, and hive
- * doesn't know which.
+ * hand-off, unless it was stopped or killed since: then it had another one, and
+ * hive doesn't know which. A run that crashed before it had a session changes
+ * none of this.
  */
 export function sessionToTake(factory: Factory, run: Run, lines: Entry[]): ToTake | null {
   const { next, gate, slices } = position(factory, run);
   if (run.trial !== undefined || gate !== undefined || slices !== undefined || next === END) return null;
   const step = factory.steps[next]!;
-  const [theirs, line, last] = [takenSince(run, step).at(-1), lines.at(-1), run.handoffs.at(-1)];
+  const [theirs, line, last] = [takenSince(run, step).at(-1), withoutEmpty(lines).at(-1), run.handoffs.at(-1)];
   if (line?.event === "crashed" && line.step === next && line.session !== undefined && (theirs === undefined || line.time > theirs.from)) {
     return { session: line.session, crashedHearing: line.heard === true };
   }

@@ -747,6 +747,14 @@ test("the panel says why a step's session gave no answer, until the step has run
   assert.deepEqual(takeOf(cardsOf([checkout]).cards[0]!), TAKES);
 });
 
+test("the panel says that hive's log can't be read, and not that a step has no session to open, while that is why it can't be taken over", (t) => {
+  const { checkout } = clonedRepo(t);
+  cardAt(checkout, "A card", []);
+  mkdirSync(path.join(checkout, ".git/hive-log.jsonl"));
+  assert.deepEqual(only(checkout), [["Stuck", "stopped before plan was done"]]);
+  assert.deepEqual(takeOf(cardsOf([checkout]).cards[0]!), { command: null, why: "hive's log can't be read, so hive can't tell which session to open" });
+});
+
 /** Each row is the limit that a step's session stopped at, with the first line of why, and what the panel says. */
 const LIMITS: [limit: SessionError["limit"], line: string, text: string][] = [
   [{ kind: "usage", resets: new Date("2026-12-21T06:00:00Z"), name: "weekly" }, "the session stopped at the weekly limit, which resets Mon 6am", "plan stopped at the weekly limit, which resets Mon 6am"],

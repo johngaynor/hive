@@ -11,7 +11,8 @@ import { wrongWith } from "../git/worktree.ts";
 import { STUCK, TO_ANSWER, repliesTo } from "./go-on.ts";
 import type { Tell } from "./go-on.ts";
 import { findAndKeep } from "./hold.ts";
-import { linesOf, logOf, logTaken, readLog, stepsIn } from "./log.ts";
+import { linesOf, logOf, logTaken, readLogOrThrow, stepsIn } from "./log.ts";
+import type { Entry } from "./log.ts";
 import { isFinished, issuesShown, position, waitsFor } from "./position.ts";
 import { carriedIn, holdOf, isTrialByRecord, readRun, resaveRun } from "./run-file.ts";
 import type { Run, Taken } from "./run-types.ts";
@@ -150,7 +151,17 @@ function stepToTake(factory: Factory, run: Run, { commands }: Pick<Tell, "comman
   const issues = waitsFor(run);
   if (issues !== null) throw new HiveError(`This card waits for ${issuesShown(issues)}, so no step of it is stuck.`);
   if (next === END) throw new HiveError("This card has been through all its steps, so it has none left to take over.");
-  const toTake = sessionToTake(factory, run, stepsIn(linesOf(run, readLog(logOf(folder)))));
+  const toTake = sessionToTake(factory, run, stepsIn(linesOf(run, logToGoBy(folder, commands))));
   if (toTake === null) throw new HiveError(`${next} would start a new session on this card, so there is none to open. To run the step, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
   return { ...toTake, step: factory.steps[next]! };
+}
+
+/** The lines of the log of the repo that `folder` is of. Throws a HiveError when it can't be read, since taking it for one with no lines could open an older session than the step's last. */
+function logToGoBy(folder: string, commands: Tell["commands"]): Entry[] {
+  const file = logOf(folder);
+  try {
+    return readLogOrThrow(file);
+  } catch (error) {
+    throw new HiveError(`hive can't tell which session to open, since the log in ${file}, which says in which one a step crashed, can't be read: ${(error as Error).message}. Once that is put right, run this again:\n${commands(folder, "take")}`);
+  }
 }

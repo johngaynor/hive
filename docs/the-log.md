@@ -42,7 +42,7 @@ The `failed` line of a run has `failedTests` when the tests report which failed,
 
 When only [some areas](tests.md#the-tests) of the tests ran, both lines have their names as `areas`, such as `["runner","step"]`, and `tests` is how many those had. A run of all the tests has no `areas`.
 
-A line for a step that ended also has how many seconds it took, its Claude Code session, and what it cost in dollars.
+A line for a step that ended also has how many seconds it took, its Claude Code session, and what it cost in dollars. A `crashed` line has no cost when Claude Code ended with no result, as when it was killed, and no session either when it hadn't said yet which it was.
 The cost is Claude Code's own estimate, which isn't what you pay on a subscription. After a watch is stopped in the middle of a step, the next cost can come out too low.
 
 The `done` line of [a step that an older hive skipped](step-keys.md#the-keys-that-asked-for-services) has `skipped`, which is `true`, and no session and no cost, since no agent ran. hive writes no such line any more, and `hive log` still counts one as a run of the step, for no dollars.

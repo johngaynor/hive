@@ -41,6 +41,9 @@ const failed = (step: string, session?: string): Handoff => ({ ...done(step, "",
 const logs = (folder: string, step: string, event: Entry["event"], minutes: number, session?: string) =>
   appendLine(logOf(folder), { time: minutesAgo(minutes).toISOString(), card: "a-card", run: newRun("A card", folder).started, step, event, session });
 
+/** Logs that `step` of that card began this many minutes ago, and crashed before it had a session, as when claude isn't on the PATH. */
+const crashesAtOnce = (folder: string, step: string, minutes: number) => (["started", "crashed"] as const).forEach((event) => logs(folder, step, event, minutes));
+
 /** What the agent of a step is told, and what takes its place in a session that the human has taken over. */
 const NO_ONE = "No one is at the keyboard while you work, so nothing can be asked or approved until the step ends.";
 const TAKEN_OVER =
@@ -142,6 +145,32 @@ const TAKEN: [what: string, set: (t: TestContext, repo: ReturnType<typeof cloned
     "review, which crashed in a new one since the human had it",
     (_, { checkout }) => (logs(checkout, "review", "crashed", 10, "newer"), { handoffs: AT_REVIEW, taken: [{ ...takenOver(30, 20), step: "review", session: "critic", after: 2 }] }),
     [/^--resume=newer$/],
+    { billedTo: null },
+  ],
+  [
+    "review, which crashed in a new one since the human had it, and then crashed before it had any",
+    (_, { checkout }) => {
+      logs(checkout, "review", "crashed", 10, "newer");
+      crashesAtOnce(checkout, "review", 5);
+      return { handoffs: AT_REVIEW, taken: [{ ...takenOver(30, 20), step: "review", session: "critic", after: 2 }] };
+    },
+    [/^--resume=newer$/],
+    { billedTo: null },
+  ],
+  [
+    "plan, whose first run crashed, and whose next two crashed before they had any",
+    (_, { checkout }) => {
+      logs(checkout, "plan", "crashed", 30, "first");
+      for (const minutes of [20, 10]) crashesAtOnce(checkout, "plan", minutes);
+      return { handoffs: [] };
+    },
+    [/^--resume=first$/],
+    { billedTo: null },
+  ],
+  [
+    "review, which handed off as failed, and then crashed before it had a new one",
+    (_, { checkout }) => (crashesAtOnce(checkout, "review", 10), { handoffs: [...AT_REVIEW, failed("review", "critic")] }),
+    [/^--resume=critic$/],
     { billedTo: null },
   ],
   [
@@ -412,6 +441,17 @@ const REFUSED: [what: string, refused: Refused][] = [
   ["is at its first step, which crashed before it had a session", { run: { handoffs: [] }, set: (_, folder) => logs(folder, "plan", "crashed", 10), says: fresh("plan") }],
   ["is at review, which failed, and began again since with no word of how that ended", { run: { handoffs: [...AT_REVIEW, failed("review", "critic")] }, set: (_, folder) => logs(folder, "review", "started", 10), says: fresh("review") }],
   ["is at review, which failed, and was killed as it ran again", { run: { handoffs: [...AT_REVIEW, failed("review", "critic")] }, set: (_, folder) => logs(folder, "review", "killed", 10), says: fresh("review") }],
+  [
+    "is at review, which failed, was stopped as it ran again, and then crashed before it had a session",
+    { run: { handoffs: [...AT_REVIEW, failed("review", "critic")] }, set: (_, folder) => (logs(folder, "review", "started", 20), crashesAtOnce(folder, "review", 10)), says: fresh("review") },
+  ],
+  [
+    "is stuck where hive's log can't be read",
+    {
+      set: (_, folder) => mkdirSync(logOf(folder)),
+      says: (folder) => `hive can't tell which session to open, since the log in ${logOf(folder)}, which says in which one a step crashed, can't be read: EISDIR: illegal operation on a directory, read. Once that is put right, run this again:\n${ways("take")}`,
+    },
+  ],
   ["has a pull request that GitHub can't be asked about", { set: (_, __, gh) => gh.set({ "card/a-card": "error connecting to api.github.com" }), says: mayMerge("GitHub couldn't be asked about its pull request: error connecting to api.github.com") }],
   // Its error ends in a full stop of its own.
   ["has auto-merge on that can't be turned off", { set: (_, __, gh) => gh.set({ "card/a-card": ghPull({ ...AUTO_MERGE, refuses: "It is down." }) }), says: mayMerge("auto-merge couldn't be turned off: It is down"), asked: [TURN_OFF] }],
