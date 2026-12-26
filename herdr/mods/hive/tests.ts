@@ -59,6 +59,9 @@ export interface Line {
   waiting: number;
   /** How many of those wait for each machine that they are pinned to, by the name on its row, or the one in hive.yaml when it has none. Left out when none is pinned, and with a dispatcher of an older hive. */
   waitingFor?: WaitingFor[];
+  /** How many rented machines are starting and how many are being given back, which are left out as in RentingState. */
+  starting?: number;
+  leaving?: number;
   rows: Row[];
   /** Whether a dispatcher runs, so that the rows are its machines. */
   dispatcher: boolean;
@@ -74,7 +77,8 @@ export async function lineNow(): Promise<Line> {
     const rented = rentedOf(stand, priceOf);
     return { ...rowIn(stand), ...(rented === undefined ? {} : { rented }), ...(saysRented ? { isRented: stand.rented !== undefined } : {}) };
   });
-  return { waiting: stands.waiting, ...(stands.waitingFor === undefined ? {} : { waitingFor: stands.waitingFor }), rows, dispatcher: true };
+  const { starting, leaving } = stands.renting ?? {};
+  return { waiting: stands.waiting, ...(stands.waitingFor === undefined ? {} : { waitingFor: stands.waitingFor }), ...(starting === undefined ? {} : { starting }), ...(leaving === undefined ? {} : { leaving }), rows, dispatcher: true };
 }
 
 /** The price of each machine in hive's file, by its name, or null for one with none. While the file can't be read, none has one, so that the machines still show. */

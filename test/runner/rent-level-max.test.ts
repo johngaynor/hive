@@ -98,7 +98,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       }
       await look(MINUTE);
       assert.deepEqual(sorted(cloud.launched()), drawn(36).filter((name) => ![...first, ...second].includes(name)));
-      assert.deepEqual((await standsHere())!.renting, { rented: 32, why: null });
+      assert.deepEqual((await standsHere())!.renting, { rented: 32, why: null, starting: 32 });
     },
   ],
   [
@@ -113,7 +113,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       for (const ms of [LOOK, MINUTE]) { // Before the minute of the refused ones is over, and after it.
         await look(ms);
         assert.deepEqual(sorted(cloud.launched()), ALL.filter((name) => !refused.includes(name)));
-        assert.deepEqual((await standsHere())!.renting, { rented: 32, why: null });
+        assert.deepEqual((await standsHere())!.renting, { rented: 32, why: null, starting: 32 });
       }
     },
   ],
