@@ -256,7 +256,7 @@ function hasEnded(): boolean {
 
 /** Whether a dispatcher that couldn't be asked just now is there all the same: it holds its lock, or it did something so short ago that it may only have let go of that to start again. */
 function isAround(): boolean {
-  const did = statSync(dispatcherFile("did.jsonl"), { throwIfNoEntry: false })?.mtimeMs ?? 0; // That it stopped is the last that it writes.
+  const did = statSync(dispatcherFile("did.jsonl"), { throwIfNoEntry: false })?.mtimeMs ?? 0; // The last that it writes, with the lock still held, is that it stopped, or a machine that it rented or gave back as it stopped.
   return isHeld(dispatcherFile("lock"), DISPATCHING) || Date.now() - did < RESTART;
 }
 

@@ -198,19 +198,29 @@ interface Launch {
   at: number;
 }
 
-/** The line on the machines that were launched for that reason, in that order, or none when there are none. */
-const rentedLine = (its: Launch[], why: string): Rented[] => (its.length === 0 ? [] : [{ time: new Date(its.at(-1)!.at).toISOString(), did: "rented", machines: its.map(({ name }) => name), why }]);
+/** What is told beside a line on machines that were rented or given back, for what else says so, such as Herdr's Services tile. */
+export interface Noted {
+  /** How many other machines are rented: those that already were, or those that still are. */
+  count: number;
+  /** Why, without how many were rented. */
+  reason: string;
+}
+
+/** A line with what is noted beside it, which one on a try to rent that failed has none of. */
+type Kept = [line: Rented, noted: Noted] | [line: Refused];
+
+/** The line on the machines that were launched, in that order, or none when there are none. */
+const rentedLine = (its: Launch[], why: string, noted: Noted): Kept[] => (its.length === 0 ? [] : [[{ time: new Date(its.at(-1)!.at).toISOString(), did: "rented", machines: its.map(({ name }) => name), why }, noted]]);
 
 /** The lines on the machines that a look launched by the level, in that order: one for each reason to rent. The first ones count for the runs that waited. */
-function rentedLines({ level, figures: { most, holds }, left, before }: RentedBy, launches: Launch[]): Rented[] {
-  const rented = `with ${before} of ${most} rented`;
-  const reasons = holds
-    ? [{ its: launches, why: `the level ${level} holds ${most}` }]
-    : [
-        { its: launches.slice(0, left), why: `${left} ${left === 1 ? "run" : "runs"} waited, ${rented}` },
-        { its: launches.slice(left), why: `a spare, ${rented}` },
-      ];
-  return reasons.flatMap(({ its, why }) => rentedLine(its, why));
+function rentedLines({ level, figures: { most, holds }, left, before }: RentedBy, launches: Launch[]): Kept[] {
+  if (holds) {
+    const reason = `the level ${level} holds ${most}`;
+    return rentedLine(launches, reason, { count: before, reason });
+  }
+  const [forRuns, spares] = [launches.slice(0, left), launches.slice(left)];
+  const lineOf = (its: Launch[], count: number, reason: string) => rentedLine(its, `${reason}, with ${before} of ${most} rented`, { count, reason });
+  return [...lineOf(forRuns, before, `${left} ${left === 1 ? "run" : "runs"} waited`), ...lineOf(spares, before + forRuns.length, "a spare")];
 }
 
 /** Why a machine that is idle is given back at the level, with the idle time that holds there. That of off is 0, so there the reason is the level itself. */
@@ -237,8 +247,8 @@ interface Scaler {
   stop: () => Promise<void>;
 }
 
-/** Rents and gives back by what `facts` says, which is null while the dispatcher can't tell yet which runs wait. `listed` is told at each look that AWS answers, and at no other, with the names of the machines that AWS lists, and gives back the names of those that the dispatcher lists no more since then. `keep` is told what a look rented and why, and each try to rent that failed, in the order of their times, once its renting has ended, and of each machine that was given back and why, once it has gone. `looked` is told once each look is done, with the names of the machines that are being given back by then. */
-export function openScaler(facts: () => Facts | null, says: (text: string) => void, listed: (names: string[]) => string[], keep: (line: Rented | Refused | GaveBack) => void, looked: (leaving: string[]) => void = () => {}): Scaler {
+/** Rents and gives back by what `facts` says, which is null while the dispatcher can't tell yet which runs wait. `listed` is told at each look that AWS answers, and at no other, with the names of the machines that AWS lists, and gives back the names of those that the dispatcher lists no more since then. `keep` is told what a look rented and why, and each try to rent that failed, in the order of their times, once its renting has ended, and of each machine that was given back and why, once it has gone. For a line on what was rented or given back, it is told what is `noted` beside it too. `looked` is told once each look is done, with the names of the machines that are being given back by then. */
+export function openScaler(facts: () => Facts | null, says: (text: string) => void, listed: (names: string[]) => string[], keep: (line: Rented | Refused | GaveBack, noted?: Noted) => void, looked: (leaving: string[]) => void = () => {}): Scaler {
   /** Since when it has noted which workers are connected, with no sleep between. */
   let began = Date.now();
   const stopping = new AbortController();
@@ -463,13 +473,18 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   const startGivingBack = (name: string, why: string, isSilent: boolean) => {
     const what = `give back ${name}`;
     if (isPaused(what)) return;
-    const keepGone = () => keep({ time: new Date().toISOString(), did: "gave-back", machines: [name], why });
+    /** Notes that the machine has gone. One that is leaving still counts as rented, also when AWS lists it no more. */
+    const keepGone = () => {
+      rented = rented.filter((one) => one !== name);
+      const others = new Set([...rented, ...leaving.keys()]);
+      others.delete(name);
+      keep({ time: new Date().toISOString(), did: "gave-back", machines: [name], why }, { count: others.size, reason: why });
+    };
     const done = async () => {
       try {
         await giveBack(name, { say: says, stop: signal, breaks: signal });
         keepGone();
         failed.delete(what);
-        rented = rented.filter((one) => one !== name);
         if (isSilent) says(`No worker on ${name} was connected for ${CONNECTS / 60_000} minutes, so its machine was terminated.`);
       } catch (error) {
         if (error instanceof SwitchedOn) says(error.message); // The next look goes by how the machine stands then.
@@ -496,8 +511,8 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   };
 
   /** Keeps the lines of a look, in the order of their times. */
-  const keepAll = (lines: (Rented | Refused)[]) => {
-    for (const line of lines.sort((a, b) => Date.parse(a.time) - Date.parse(b.time))) keep(line);
+  const keepAll = (lines: Kept[]) => {
+    for (const [line, noted] of lines.sort(([a], [b]) => Date.parse(a.time) - Date.parse(b.time))) keep(line, noted);
   };
 
   /** Takes the spike that was asked for away, so that no look takes it again, and gives back whether that worked. Why it didn't is said once. */
@@ -581,7 +596,8 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
         sayOnce(textOf(error));
       }
     }
-    keepAll([...(by === null ? [] : rentedLine(launches, `you spiked, with ${by.before} of ${by.most} rented`)), ...refusals]);
+    const reason = "you spiked";
+    keepAll([...(by === null ? [] : rentedLine(launches, `${reason}, with ${by.before} of ${by.most} rented`, { count: by.before, reason })), ...refusals.map((line): Kept => [line])]);
   };
 
   const lookNow = async () => {
@@ -677,7 +693,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       if (!hasBegun && !signal.aborted) refusals.push(refusedLine(null, error));
       fails(what, error, holds ? HOLD_AGAIN : AGAIN);
     }
-    keepAll([...(by === null ? [] : rentedLines(by, launches)), ...refusals]); // Those on what was rented too when a later launch failed.
+    keepAll([...(by === null ? [] : rentedLines(by, launches)), ...refusals.map((line): Kept => [line])]); // Those on what was rented too when a later launch failed.
   };
 
   return {

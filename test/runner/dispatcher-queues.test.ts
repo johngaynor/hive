@@ -94,7 +94,7 @@ test("what the dispatcher did is kept for the panel, when it has started again t
   const ended = once(dispatcher, "exit");
   process.kill(-dispatcher.pid!, "SIGINT");
   assert.equal((await ended)[0], 130);
-  const did = ["this Mac: The dispatcher started", "this Mac: Takes runs", "LAB-7: Started on this Mac", "LAB-7: Passed on this Mac", "repo: Started on this Mac", "repo: Failed on this Mac", "this Mac: The dispatcher stopped"];
+  const did = ["this Mac: The dispatcher started", "this Mac: Takes runs", "LAB-7: Queued as one run", "LAB-7: Started on this Mac", "LAB-7: Passed on this Mac", "repo: Queued as one run", "repo: Started on this Mac", "repo: Failed on this Mac", "this Mac: The dispatcher stopped"];
   const kept = [...before.map(({ name, text }) => `${name}: ${text}`), ...did];
   assert.deepEqual(didIn(home), kept.slice(-300));
   assert.deepEqual(markedIn(home), did.slice(2, -1), "only those on a run have the mark of one");
