@@ -177,7 +177,7 @@ export class BalanceTile {
     cx.notify();
   }
 
-  /** Gives what was picked in the menus since it last looked, if anything was, to `apply` and `applyShards`. Each drops its pick when it finds a script running, or when that pick holds already. The level goes first, so a number that was picked too is dropped once level.ts has started, but not when the level holds already, which starts nothing. */
+  /** Gives what was picked in the menus since it last looked, if anything was, to `apply` and `applyShards`. Each drops its pick when it finds a script running, or when that pick is what the tile last read. The level goes first. When that starts level.ts, a number that was picked too is dropped. When it starts nothing, `applyShards` goes by the same two rules for the number. */
   takePick(cx) {
     const [picked, word] = [pickedLevel(), pickedShards()];
     if (picked !== null) {
