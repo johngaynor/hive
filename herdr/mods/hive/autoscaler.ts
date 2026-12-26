@@ -89,8 +89,8 @@ const minutes = (ms: number) => `${ms / 60_000} min`;
 function rentsFor({ most, spares, wait, burst, holds }: Figures, hasShards: boolean): string {
   if (most === 0) return "nothing";
   if (holds) return "nothing: all at once, for a set time";
-  const atOnce = [...(burst === Infinity ? [] : [`when ${burst} wait`]), ...(hasShards ? ["for a shard of hive rent shards"] : [])];
-  const runs = wait === 0 ? "each waiting run" : `each run that waits ${minutes(wait)}${atOnce.length === 0 ? "" : `, or at once ${atOnce.join(" or ")}`}`;
+  const atOnce = [...(burst === Infinity ? [] : [`when ${burst} runs wait`]), ...(hasShards ? ["for a shard of hive rent shards"] : [])];
+  const runs = wait === 0 ? "each waiting run or shard" : `each run or shard that waits ${minutes(wait)}${atOnce.length === 0 ? "" : `, or at once ${atOnce.join(" or ")}`}`;
   return spares === 0 ? runs : `${runs}, plus ${spares} ${spares === 1 ? "spare" : "spares"}`;
 }
 

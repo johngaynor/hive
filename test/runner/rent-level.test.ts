@@ -263,9 +263,9 @@ for (const isFirst of [true, false]) {
   });
 }
 
-const LOW = "The level is low: the dispatcher rents a machine for each run that has waited 10 minutes, 5 at most, and gives each back after 1 minute with no run. A run that no busy machine could take doesn't wait.\n";
-const MODERATE = "The level is moderate: the dispatcher rents a machine for each run that has waited 5 minutes, or at once when 5 or more runs wait, 8 at most, and gives each back after 1 minute with no run. A run that no busy machine could take doesn't wait.\n";
-const AGGRESSIVE = "The level is aggressive: the dispatcher rents a machine for each run that waits and 1 spare, 32 at most, and gives each back after 1 minute with no run. The spare stays while a run waits or a rented machine has one.\n";
+const LOW = "The level is low: the dispatcher rents a machine for each run or shard that has waited 10 minutes, 5 at most, and gives each back after 1 minute with no run. A run or shard that no busy machine could take doesn't wait.\n";
+const MODERATE = "The level is moderate: the dispatcher rents a machine for each run or shard that has waited 5 minutes, or at once when 5 or more runs wait, 8 at most, and gives each back after 1 minute with no run. A run or shard that no busy machine could take doesn't wait.\n";
+const AGGRESSIVE = "The level is aggressive: the dispatcher rents a machine for each run or shard that waits and 1 spare, 32 at most, and gives each back after 1 minute with no run. The spare stays while a run waits or a rented machine has one.\n";
 const MAX = "The level is max: the dispatcher rents 32 machines at once, on spot only, and gives none back for being idle.\n";
 const OFF = "The level is off: the dispatcher rents no machines, and gives each one that is rented back once it has no run and no run waits for it.\n";
 const NO_DISPATCHER = "No dispatcher is running, so this counts once one runs.\n";
@@ -328,7 +328,7 @@ const NONE_RENTED = { renting: { rented: 0, why: null } };
 const RENTS_SHARDS = { ...NONE_RENTED, cantRent: null };
 /** What hive says of a level at which a run has to wait while hive rent shards has a number, from what it says of it with none. */
 const withShards = (said: string) => said.replace("could take doesn't wait.", "could take doesn't wait, and neither does a shard that comes of hive rent shards.");
-const AGGRESSIVE_AFTER_3 = AGGRESSIVE.replace("run that waits", "run that has waited 3 minutes").replace("\n", " A run that no busy machine could take doesn't wait.\n");
+const AGGRESSIVE_AFTER_3 = AGGRESSIVE.replace("shard that waits", "shard that has waited 3 minutes").replace("\n", " A run or shard that no busy machine could take doesn't wait.\n");
 
 /** Each row is what is there, what the command is given, or null for nothing, how it ends, the file with the level then, and how often it calls aws. The test's home folder is ~ in what it says. */
 const SAYS: [what: string, around: Around, given: string | string[] | null, ends: Ended, file: string | null, calls: number][] = [
@@ -380,7 +380,7 @@ const SAYS: [what: string, around: Around, given: string | string[] | null, ends
   ["sets off while the idle time can't be told, and says nothing of it", { file: "low\n", idle: "soon\n" }, "off", { status: 0, stdout: OFF + NO_DISPATCHER, stderr: "" }, "off\n", 0],
   ...([
     ["low", 1, LOW.replace("10 minutes", "1 minute")],
-    ["low", 0, LOW.replace("has waited 10 minutes", "waits").replace(" A run that no busy machine could take doesn't wait.", "")],
+    ["low", 0, LOW.replace("has waited 10 minutes", "waits").replace(" A run or shard that no busy machine could take doesn't wait.", "")],
     ["moderate", 3, MODERATE.replace("5 minutes", "3 minutes")],
     ["aggressive", 3, AGGRESSIVE_AFTER_3],
   ] as const).map(([level, wait, says]): (typeof SAYS)[number] => [`says that a run waits ${count(wait, "minute")} at ${level} when that is set, whatever is set at another level`, { file: `${level}\n`, figures: JSON.stringify({ [level === "low" ? "moderate" : "low"]: { wait: 9 }, [level]: { wait } }), dispatcher: NONE_RENTED }, null, { status: 0, stdout: `${says}No machine is rented.\n`, stderr: "" }, `${level}\n`, 0]),
@@ -404,7 +404,7 @@ const SAYS: [what: string, around: Around, given: string | string[] | null, ends
     ["low", { burst: 4 }, LOW.replace("10 minutes", "10 minutes, or at once when 4 or more runs wait")],
     ["moderate", { burst: "never" }, MODERATE.replace(", or at once when 5 or more runs wait", "")],
     ["aggressive", { burst: 4 }, AGGRESSIVE],
-    ["aggressive", { burst: 4, wait: 3 }, AGGRESSIVE.replace("run that waits and", "run that has waited 3 minutes, or at once when 4 or more runs wait, and").replace("\n", " A run that no busy machine could take doesn't wait.\n")],
+    ["aggressive", { burst: 4, wait: 3 }, AGGRESSIVE.replace("shard that waits and", "shard that has waited 3 minutes, or at once when 4 or more runs wait, and").replace("\n", " A run or shard that no busy machine could take doesn't wait.\n")],
   ] as const).map(([level, figures, says]): (typeof SAYS)[number] => [`says from how many waiting runs on none has to wait at ${level}, where that counts, when ${JSON.stringify(figures)} is set`, { file: `${level}\n`, figures: JSON.stringify({ [level]: figures }), dispatcher: NONE_RENTED }, null, { status: 0, stdout: `${says}No machine is rented.\n`, stderr: "" }, `${level}\n`, 0]),
   ["says why what a level for a while does can't be told when the file of the figures has one that isn't allowed", { file: `low ${AT_1602}\noff\n`, figures: BAD_FIGURES, dispatcher: NONE_RENTED }, null, { status: 0, stdout: `The level is low until 22 Dec 16:02, and then off${NO_FIGURES}No machine is rented.\n`, stderr: "" }, `low ${AT_1602}\noff\n`, 0],
   ["says why what max does can't be told when the file of the figures can't be read", { file: `max ${AT_1602}\nlow\n`, figures: "a folder", dispatcher: NONE_RENTED }, null, { status: 0, stdout: `The level is max until 22 Dec 16:02, and then low${FIGURES_UNREAD}No machine is rented.\n`, stderr: "" }, `max ${AT_1602}\nlow\n`, 0],

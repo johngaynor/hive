@@ -14,17 +14,17 @@ import { CLI, LIMIT, ownHome, test } from "../dispatching.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 
 /** What the command says of low once a run waits that long there, such as `has waited 3 minutes`, and so many machines are rented at most. */
-const low = (waits: string, most = 5) => `At low, the dispatcher rents a machine for each run that ${waits}, ${most} at most, and gives each back after 1 minute with no run.${waits === "waits" ? "" : " A run that no busy machine could take doesn't wait."}\n`;
-const MODERATE = "At moderate, the dispatcher rents a machine for each run that has waited 3 minutes, or at once when 5 or more runs wait, 8 at most, and gives each back after 1 minute with no run. A run that no busy machine could take doesn't wait.\n";
-const AGGRESSIVE = "At aggressive, the dispatcher rents a machine for each run that has waited 3 minutes and 1 spare, 32 at most, and gives each back after 1 minute with no run. The spare stays while a run waits or a rented machine has one. A run that no busy machine could take doesn't wait.\n";
+const low = (waits: string, most = 5) => `At low, the dispatcher rents a machine for each run or shard that ${waits}, ${most} at most, and gives each back after 1 minute with no run.${waits === "waits" ? "" : " A run or shard that no busy machine could take doesn't wait."}\n`;
+const MODERATE = "At moderate, the dispatcher rents a machine for each run or shard that has waited 3 minutes, or at once when 5 or more runs wait, 8 at most, and gives each back after 1 minute with no run. A run or shard that no busy machine could take doesn't wait.\n";
+const AGGRESSIVE = "At aggressive, the dispatcher rents a machine for each run or shard that has waited 3 minutes and 1 spare, 32 at most, and gives each back after 1 minute with no run. The spare stays while a run waits or a rented machine has one. A run or shard that no busy machine could take doesn't wait.\n";
 /** What the command says of a level with those spares, such as ` and 2 spares`, from what it says of it with none. */
 const withSpares = (said: string, beside: string) => said.replace(/(?=, \d+ at most)/, beside).replace("with no run.", `with no run. The ${beside.endsWith("spares") ? "spares stay" : "spare stays"} while a run waits or a rented machine has one.`);
 /** What the command says of a level at which a run has to wait while hive rent shards has a number, from what it says of it with none. */
 const withShards = (said: string) => said.replace("could take doesn't wait.", "could take doesn't wait, and neither does a shard that comes of hive rent shards.");
 const LOW_BY_DEFAULT = low("has waited 10 minutes");
-const AGGRESSIVE_WITH_8 = "At aggressive, the dispatcher rents a machine for each run that waits and 8 spares, 32 at most, and gives each back after 1 minute with no run. The spares stay while a run waits or a rented machine has one.\n";
+const AGGRESSIVE_WITH_8 = "At aggressive, the dispatcher rents a machine for each run or shard that waits and 8 spares, 32 at most, and gives each back after 1 minute with no run. The spares stay while a run waits or a rented machine has one.\n";
 /** The same with so many machines at most, and with the time that a run waits by default. */
-const aggressive = (most: number) => `At aggressive, the dispatcher rents a machine for each run that waits and 1 spare, ${most} at most, and gives each back after 1 minute with no run. The spare stays while a run waits or a rented machine has one.\n`;
+const aggressive = (most: number) => `At aggressive, the dispatcher rents a machine for each run or shard that waits and 1 spare, ${most} at most, and gives each back after 1 minute with no run. The spare stays while a run waits or a rented machine has one.\n`;
 const max = (machines: string) => `At max, the dispatcher rents ${machines} at once, on spot only, and gives none back for being idle.\n`;
 /** What the command says of moderate and of aggressive when nothing is set there. */
 const MODERATE_NOW = MODERATE.replace("3 minutes", "5 minutes");
@@ -116,7 +116,7 @@ const SAYS: Row[] = [
   ["refuses as many spares as a lower most that is set", '{"low":{"most":2}}', true, ["low", "spares", "2"], 1, "hive rent set low spares takes a whole number from 0 to 1 while its most is 2, as in 1.\n", '{"low":{"most":2}}'],
   ["low most 5 sets 1 more than the spares that are set", '{"low":{"spares":4,"most":10}}', true, ["low", "most", "5"], 0, withSpares(LOW_BY_DEFAULT, " and 4 spares"), '{"low":{"spares":4,"most":5}}\n'],
   ["refuses a most that is no more than the spares that are set", '{"low":{"spares":4}}', true, ["low", "most", "4"], 1, "hive rent set low most takes a whole number from 5 to 32 while the level has 4 spares, as in 10.\n", '{"low":{"spares":4}}'],
-  ["aggressive most 1 sets 1 once no spare is set there", '{"aggressive":{"spares":0}}', true, ["aggressive", "most", "1"], 0, "At aggressive, the dispatcher rents a machine for each run that waits, 1 at most, and gives each back after 1 minute with no run.\n", '{"aggressive":{"spares":0,"most":1}}\n'],
+  ["aggressive most 1 sets 1 once no spare is set there", '{"aggressive":{"spares":0}}', true, ["aggressive", "most", "1"], 0, "At aggressive, the dispatcher rents a machine for each run or shard that waits, 1 at most, and gives each back after 1 minute with no run.\n", '{"aggressive":{"spares":0,"most":1}}\n'],
   ["low idle 5m sets 5 minutes at low alone", null, true, ["low", "idle", "5m"], 0, idling(low("has waited 10 minutes"), "5 minutes"), '{"low":{"idle":5}}\n'],
   ["moderate idle 5m sets 5 minutes at moderate", null, true, ["moderate", "idle", "5m"], 0, idling(MODERATE_NOW, "5 minutes"), '{"moderate":{"idle":5}}\n'],
   ["aggressive idle 5m sets 5 minutes at aggressive", null, true, ["aggressive", "idle", "5m"], 0, idling(AGGRESSIVE_NOW, "5 minutes"), '{"aggressive":{"idle":5}}\n'],
