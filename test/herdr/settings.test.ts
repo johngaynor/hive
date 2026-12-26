@@ -113,6 +113,9 @@ const OK = (key: string, name: string) => ({ code: 0, stdout: JSON.stringify({ t
 /** What billing.ts answers when hive's agents are billed so, and when it fails. */
 const BILLED = (mode: string) => ({ code: 0, stdout: `${mode}\n`, stderr: "" });
 const FAILED = (why: string) => ({ code: 1, stdout: "", stderr: `${why}\n` });
+/** How a script ends that says nothing, as when it is killed, and what is then said of it. */
+const WORDLESS = { code: 137, stdout: "", stderr: "" };
+const NO_WORD = "node ended with 137";
 const DONE = { code: 0, stdout: "", stderr: "" };
 
 /** Each row is what Linear answers to the first key, what is drawn then, the colour it is in, and whether the team is kept. */
@@ -960,6 +963,7 @@ const IDLE_UNSAVED = "The figures of the rent levels can't be saved to /home/.hi
 const IDLES: [what: string, first: object, choices: string[], on: string[], red: string[], click: string, given: string, answer: object, then: string[], after: string[], redAfter: string[]][] = [
   ["1 minute holds, and 10 min is clicked", IDLE(1), FOUR, ["1 min"], [], "10 min", "10m", IDLE(10), FOUR, ["10 min"], []],
   ["5 minutes hold, and the save of 1 min fails", IDLE(5), FOUR, ["5 min"], [], "1 min", "1m", FAILED(IDLE_UNSAVED), FOUR, [], [IDLE_UNSAVED]],
+  ["1 minute holds, and the save of 3 min ends without a word", IDLE(1), FOUR, ["1 min"], [], "3 min", "3m", WORDLESS, FOUR, [], [NO_WORD]],
   ["7 minutes hold, and 3 min is clicked", IDLE(7), ["1 min", "3 min", "5 min", "7 min", "10 min"], ["7 min"], [], "3 min", "3m", IDLE(3), FOUR, ["3 min"], []],
   ["the time can't be read, and 1 min is clicked", FAILED(NO_IDLE), FOUR, [], [NO_IDLE], "1 min", "1m", IDLE(1), FOUR, ["1 min"], []],
   ["the times of the levels differ, and 5 min is clicked", IDLE(null), FOUR, [], [], "5 min", "5m", IDLE(5), FOUR, ["5 min"], []],
@@ -1087,6 +1091,7 @@ const FIGURE_READS: [what: string, first: object, shown: unknown[], then: (setti
   ["a click on 3 min is saved", LEVELS_AT(), TIMES("1"), clicks(IDLE(3)), TIMES("1"), AT_IDLE("3"), TIMES("3")],
   ["the save of 3 min fails", LEVELS_AT(), TIMES("1"), clicks(FAILED(IDLE_UNSAVED)), TIMES("1"), AT_IDLE("5"), TIMES("5")],
   ["a click on 3 min is saved, after which they can't be read", LEVELS_AT(), TIMES("1"), clicks(IDLE(3)), TIMES("1"), FAILED(FIGURES_UNREAD), RED],
+  ["a click on 3 min is saved, after which their read ends without a word", LEVELS_AT(), TIMES("1"), clicks(IDLE(3)), TIMES("1"), WORDLESS, [[NO_WORD, "ansi1"]]],
   ["a click on 3 min is saved, before which they couldn't be read", FAILED(FIGURES_UNREAD), RED, clicks(IDLE(3)), RED, AT_IDLE("3"), TIMES("3")],
   ["the settings show again", LEVELS_AT(), TIMES("1"), showsAgain, FIGURES_READING, AT_IDLE("5"), TIMES("5")],
 ];
