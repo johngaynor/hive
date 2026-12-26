@@ -1,11 +1,12 @@
-// Reads the skills in the own folder of a factory or a routine, and says what is
-// wrong with each. In OFS a skill is a folder with a SKILL.md, at any depth in
-// skills/ for all workers, or in workers/<name>/skills/ for one. hive holds each to
-// the Agent Skills format and to what an agent of hive's may do, since Claude Code
-// skips or misnames a malformed skill without a word, and ignores a key that it
-// doesn't know. expand.ts puts the skills of a factory in what it expands to, and
-// plugin.ts gives them to its workers from there. hive gives the agent of a routine
-// none yet, so there each is a problem by itself too.
+// Reads the skills in the own folder of a factory or a routine, or those of a worker
+// in the folder of an import that selects it, and says what is wrong with each. In OFS
+// a skill is a folder with a SKILL.md, at any depth in skills/ for all workers, or in
+// workers/<name>/skills/ for one. hive holds each to the Agent Skills format and to
+// what an agent of hive's may do, since Claude Code skips or misnames a malformed
+// skill without a word, and ignores a key that it doesn't know. expand.ts puts the
+// skills of a factory, and those that its workers bring from an import, in what it
+// expands to, and plugin.ts gives them to its workers from there. hive gives the agent
+// of a routine none yet, so each in a routine's own folder is a problem by itself too.
 
 import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
@@ -79,13 +80,13 @@ export function skillsOf(folder: string, worker: string, reader: Reader = readFi
 
 /**
  * Every file of the skills that readSkills finds at `at`, at any depth, hidden ones
- * too, by its path in the spec's layout, as skills/tidy/notes.md for the one that is
- * in skills/code/tidy/, and what is wrong there, with a problem for each file in the
+ * too, by its path from there in the spec's layout, as tidy/notes.md for the one that
+ * is in code/tidy/, and what is wrong there, with a problem for each file in the
  * folder of a skill that can't be read, and for each link that has come on the way to
  * one of the files by the time that all are read. With any problem, `files` can lack
- * some.
+ * some. `skills` are those that readSkills finds.
  */
-export function filesOfSkills(folder: string, at: string, { ofRoutine, reader }: Pick<Source, "ofRoutine" | "reader">): { files: Map<string, Buffer>; problems: string[] } {
+export function filesOfSkills(folder: string, at: string, { ofRoutine, reader }: Pick<Source, "ofRoutine" | "reader">): { files: Map<string, Buffer>; skills: Skill[]; problems: string[] } {
   const { skills, beside, problems } = readSkills(folder, at, { ofRoutine, reader });
   const files = new Map<string, Buffer>();
   const all = [...skills.map((skill) => `${skill.at}/${SKILL}`), ...beside];
@@ -96,12 +97,15 @@ export function filesOfSkills(folder: string, at: string, { ofRoutine, reader }:
       continue;
     }
     const its = skills.find((skill) => file.startsWith(`${skill.at}/`));
-    if (its !== undefined) files.set(`${at}/${its.name}/${file.slice(its.at.length + 1)}`, bytes); // Otherwise something is wrong with the skill, which is told already.
+    if (its !== undefined) files.set(`${its.name}/${file.slice(its.at.length + 1)}`, bytes); // Otherwise something is wrong with the skill, which is told already.
   }
   // Once more now that all is read, since any of these can have become a link after readSkills looked at it, and the read followed that.
   const links = all.flatMap((file) => linksTo({ folder, level: at }, file)).map(linkProblem);
-  return { files, problems: [...new Set([...problems, ...links])] }; // One link can be on the way to several files.
+  return { files, skills, problems: [...new Set([...problems, ...links])] }; // One link can be on the way to several files.
 }
+
+/** The problem of `other`, which has the name of `first` and is for the same workers. */
+export const sameName = (first: Skill, other: Skill) => `${first.at} and ${other.at}: two skills have the name ${other.name}`;
 
 /** Each link on the way from the folder of the level to `file`, which is in it, those two too, by their paths, the outermost first. */
 function linksTo({ folder, level }: Pick<Source, "folder" | "level">, file: string): string[] {
@@ -132,7 +136,7 @@ function readSkills(folder: string, at: string, { ofRoutine = false, reader = re
   for (const skill of found.skills) {
     const first = skills.find(({ name }) => name === skill.name);
     if (first === undefined) skills.push(skill);
-    else problems.push(`${first.at} and ${skill.at}: two skills have the name ${skill.name}`);
+    else problems.push(sameName(first, skill));
   }
   return { skills, beside: found.beside, problems };
 }
