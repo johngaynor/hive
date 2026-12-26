@@ -19,12 +19,22 @@ While threads are off, Telegram refuses the thread of a `/new`, and the bot's an
 
 - **Send `/new <message>`,** as in `/new What does this repo do?`. It may have the bot's name after it, as `/new@<bot name>`, and can be sent from any thread, also as a reply. Only a reply to a message that the bot sent of a card or a routine opens no chat, whatever it starts with: it is taken as any other reply to that message. That holds for as long as hive keeps the message, which is 8 days, and then until hive next keeps another one.
 - **With several spaces, start with the space's name,** as in `/new acme What does this repo do?`, in capitals or not. When one space's name starts with another's, the longest name that fits counts. With one space, leave the name out: all that comes after `/new` is the message.
-- **The thread is called `<space>: <the message's first line>`,** cut to the 128 characters that Telegram takes. It shows that the bot is typing until the whole reply is there. The reply comes as plain text, in as many messages as it needs, since one holds 4096 characters.
+- **The thread is called `<space>: <the message's first line>`,** cut to the 128 characters that Telegram takes. [The reply is shown there as it is written](#how-a-reply-is-shown).
 - **When no chat can start, the bot says why in the main thread,** opens no thread and starts no Claude. That is so with no message, with no space, with several and none named, which it then lists, when Telegram refuses the thread, and when hive finds the bot's token no more, as once you have removed it. A chat that you unpair meanwhile is told nothing, and only the notifier's output says why no chat was started. A thread that Telegram was already asked for may still open there, and stays empty.
 - **When Claude gives no reply, the thread says why,** as at a usage limit or when Claude Code is signed out.
 - **Only the person who paired the chat can start one,** and only in a private chat with the bot. In a paired group, `/new` says how to pair a private chat instead.
 
 It runs on the account that [a chat in Herdr](your-cards-in-herdr.md#the-issues-the-settings-and-the-chat) runs on as you send the `/new`, and stays on that one. It never runs on your API key.
+
+## How a reply is shown
+
+- **The thread shows the reply so far while Claude writes it,** and that the bot is typing until the first words are there. When Claude writes something, runs a command and then writes on, the thread shows the newer piece in place of the older one. The last piece is the reply, which then comes as a message that stays. Of a reply that needs several messages, only the last one so far is shown meanwhile.
+- **It is brought up to date about once a second,** and all chats that are being answered share that: with three of them, each is brought up to date about every 3 seconds. When Telegram doesn't take what is so far, the thread shows that the bot is typing, and the reply comes all the same.
+- **Tap Stop under a reply that is being written to end it.** What was written of it stays, the thread then says `Stopped.`, and the messages that wait are answered. Your next message goes on with the same session. When the chat's process is killed right after the tap, what was written is lost, and the thread still says `Stopped.` A tap that comes once Claude has ended changes nothing: the whole reply comes. When the reply can't be stopped, only the notifier's output says why.
+- **The reply comes with its Markdown:** headings, lists, tables and code blocks. A message holds 32768 characters and 500 blocks, such as paragraphs, list items and rows of a table, so a longer reply comes in several. None is cut inside a code block or a table that fits in one message. A larger one goes on in the next message, with its fence or its header again, unless a row of the table or its header is too long for that: it is then cut as text.
+- **No image is loaded, and no HTML does anything.** An image comes as a link, so that Telegram loads nothing from an address that Claude wrote. A tag is shown as text, since one could be a button that acts as one of hive's own. `$` doesn't begin a formula. Code in a fence or between backticks comes as Claude wrote it. Code that is only indented counts as text, so a `<` or a `$` in it can show as `&lt;` or `\$`.
+- **When Telegram refuses the Markdown of a message, that message comes as plain text,** in parts of at most 4096 characters. The chat's `output` says why.
+- **When Telegram says to wait, hive waits for as long as it says** and then sends the same message again, so that each part comes once.
 
 ## Going on with a chat, and ending it
 
@@ -54,12 +64,13 @@ Claude works in the space's folder, `~/.hive/spaces/<name>`, and is told of the 
 
 ## What is kept
 
-The notifier starts a process of its own for a chat with a message to answer, and that process ends once no message waits. So the replies also come when the notifier has stopped or started again meanwhile. While Telegram can't be reached, that process tries to send the reply again every 5 seconds. When Telegram refuses a part of the reply, as in a thread that you deleted, it gives up on the rest of that reply and goes on with the next message. When Telegram refuses the bot's token, and once you have unpaired the chat, it ends, and the chat gets nothing more but what was on its way. The chat's `output`, as told below, says so.
+The notifier starts a process of its own for a chat with a message to answer, and that process ends once no message waits. So the replies also come when the notifier has stopped or started again meanwhile. While Telegram can't be reached, that process tries to send the reply again every 5 seconds. When Telegram refuses a part of the reply as plain text too, as in a thread that you deleted, it gives up on the rest of that reply and goes on with the next message. When Telegram refuses the bot's token, and once you have unpaired the chat, it ends, and the chat gets nothing more but what was on its way. The chat's `output`, as told below, says so.
 
 - **Each chat has a folder `~/.hive/notifier/chats/<chat>-<thread>`,** which only you can open:
   - `chat.json` has the thread's name, the space, the account and the id of Claude's session.
   - `waiting` has a file for each message until Claude's session has it, named by the number that Telegram gave it.
   - `turn` has the number of the last message that Claude was given, and whether its reply is done with.
+  - `stopped` has the number of the last message whose reply you ended with Stop.
   - `lock` and `claude` say which process answers the chat, and which `claude` it runs.
   - `ended` is there once you have ended the chat, with the number of that `/end`.
   - `output` has what went wrong, if anything did.

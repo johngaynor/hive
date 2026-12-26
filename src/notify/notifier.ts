@@ -33,6 +33,20 @@ export interface Notifier {
   switchThreadsOn?(token: string): Promise<void>;
   /** Shows for a few seconds, in the thread `thread` of `chat`, that the bot is typing. Throws as send does. */
   showTyping?(token: string, chat: string, thread: number): Promise<void>;
+  /** How it shows Markdown. A service that can't leaves it out. */
+  rich?: Rich;
+}
+
+/** How a service shows Markdown in the threads of a private chat. */
+export interface Rich {
+  /** The most characters that such a message can have, as a string's `length` counts them. */
+  longest: number;
+  /** The most blocks that it can have, such as paragraphs, list items and rows of a table. */
+  blocks: number;
+  /** Sends `markdown` to the thread `thread` of `chat`. Throws as `send` of the service does. */
+  send(token: string, chat: string, thread: number, markdown: string): Promise<void>;
+  /** Shows `markdown` in the thread for a while as what is being written, with a Stop, in place of what the last one with the same number `draft` showed. An update says when Stop is tapped, with that number. Throws as `send` of the service does. */
+  draft(token: string, chat: string, thread: number, draft: number, markdown: string): Promise<void>;
 }
 
 /** How a message is sent: with no sound, with buttons under it, in rows, and in a thread of the chat, or in its main view with none. */
@@ -61,6 +75,18 @@ export interface Update {
   replyTo: number | null;
   /** The button that was pressed, or null when it is no press: the press's own id, and what the button holds. */
   press: { id: string; data: string } | null;
+  /** The number of the draft whose Stop was tapped, or null when none was. */
+  stopped: number | null;
+}
+
+/** The service takes nothing more for `seconds` seconds. */
+export class MustWait extends HiveError {
+  readonly seconds: number;
+
+  constructor(message: string, seconds: number) {
+    super(message);
+    this.seconds = seconds;
+  }
 }
 
 /** A refusal that won't change when the same is asked again, such as of a message that the service can't take. */

@@ -1,8 +1,9 @@
 // What is kept of each chat with Claude in Telegram, in a folder of its own. The
 // notifier and the chat's own hive are at work there side by side, so each file
-// is written by one of them alone: the messages that wait and the end of the chat
-// by the notifier, and how far its turns are by the chat's hive, which holds the
-// lock meanwhile. Only chat.json has both, the notifier before that hive is there.
+// is written by one of them alone: the messages that wait, the turn that the human
+// stopped and the end of the chat by the notifier, and how far its turns are by the
+// chat's hive, which holds the lock meanwhile. Only chat.json has both, the
+// notifier before that hive is there.
 
 import { existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
@@ -29,10 +30,11 @@ export interface Turn {
   ended: boolean;
 }
 
-/** The files in a chat's folder: what is kept of it, the folder of the messages that wait, each by the number of its update, how far its last turn is, the update that ended it, the hive that has its turn, that hive's claude, and what its hives print. */
+/** The files in a chat's folder: what is kept of it, the folder of the messages that wait, each by the number of its update, how far its last turn is, the turn that a Stop ended last, the update that ended it, the hive that has its turn, that hive's claude, and what its hives print. */
 const CHAT = "chat.json";
 const WAITING = "waiting";
 const TURN = "turn";
+const STOPPED = "stopped";
 const ENDED = "ended";
 const LOCK = "lock";
 const CLAUDE = "claude";
@@ -134,6 +136,20 @@ export function turnOf(id: string): Turn | null {
 
 export function saveTurn(id: string, turn: Turn): void {
   save(fileOf(id, TURN), `${JSON.stringify(turn)}\n`);
+}
+
+/** Notes that a Stop is to end the turn that answers the message of `update`, before its claude is ended, so that the chat's hive knows why that ended. */
+export function noteStop(id: string, update: number): void {
+  save(fileOf(id, STOPPED), `${update}\n`);
+}
+
+/** Whether a Stop was noted for the turn that answers the message of `update`. When that can't be read, it counts as none. */
+export function isStopped(id: string, update: number | null): boolean {
+  try {
+    return update !== null && read(fileOf(id, STOPPED))?.trim() === String(update);
+  } catch {
+    return false;
+  }
 }
 
 /** Whether the chat has ended, by /end. */

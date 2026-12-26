@@ -32,6 +32,14 @@ export interface ChatSpec {
   started?: (pid: number) => void;
   /** Told the session's id, once, as soon as Claude Code says it. */
   session: (id: string) => void;
+  /** Told what Claude has written so far, each time that this grows. It is the piece that Claude writes now: after a command it begins another one, and only the last one is in the reply. */
+  wrote?: (text: string) => void;
+}
+
+/** An event that Claude Code prints while a message is being written, as far as hive reads it. */
+interface Streamed {
+  type?: string;
+  event?: { type?: string; content_block?: { type?: string }; delta?: { type?: string; text?: string } };
 }
 
 /** What Claude Code says when it has the session to go on with no more. */
@@ -65,11 +73,20 @@ export async function runChat(spec: ChatSpec): Promise<string> {
   }
   running.child.stdin?.end(message);
   let isTold = false;
+  let piece = "";
   createInterface({ input: running.child.stdout! }).on("line", (line) => {
-    const id = eventIn(line)?.session_id;
-    if (isTold || typeof id !== "string") return;
-    isTold = true;
-    spec.session(id);
+    const told = eventIn(line);
+    const id = told?.session_id;
+    if (!isTold && typeof id === "string") {
+      isTold = true;
+      spec.session(id);
+    }
+    const { type, event } = (told ?? {}) as Streamed;
+    if (type !== "stream_event") return;
+    if (event?.type === "content_block_start" && event.content_block?.type === "text") piece = "";
+    if (event?.type !== "content_block_delta" || event.delta?.type !== "text_delta" || !event.delta.text) return;
+    piece += event.delta.text;
+    spec.wrote?.(piece);
   });
   const { code, signal, stdout, stderr } = await ended;
   if (code === "ENOENT") throw new HiveError("claude isn't installed, or isn't on your PATH");
@@ -125,6 +142,7 @@ function chatArgs(spec: ChatSpec): string[] {
     "--print",
     "--output-format=stream-json",
     "--verbose", // Claude Code gives its events only with this.
+    "--include-partial-messages", // And what it writes, as it writes it, only with this.
     ...(typeof spec.resume === "string" ? [`--resume=${spec.resume}`] : []),
     `--append-system-prompt=${spec.prompt}`,
     "--setting-sources=", // None of the user's own settings, nor of the space's, could then allow it more.
