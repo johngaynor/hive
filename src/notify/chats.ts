@@ -140,7 +140,8 @@ export function chatPressOf(data: string): ChatPress | null {
  * command there, in the message `message`: it keeps the tap, and starts the
  * chat's hive, unless one is at work there, which sees to the tap by itself. Only
  * the first tap on the command that waits counts, and none once a message was
- * typed in its place. In a chat that has ended, the message is told so in place
+ * typed in its place. A later one only starts a hive for the first, when the one
+ * that was started for that has ended before it took it. In a chat that has ended, the message is told so in place
  * of that, as when it was still on its way at the /end. When the chat can't go
  * on, the tap isn't kept, so the buttons go on working, and the thread is told why.
  */
@@ -150,12 +151,12 @@ export async function pressInChat(service: Notifier, token: string, chat: string
     const asked = askedIn(id);
     if (asked?.key !== key) return;
     if (hasEnded(id)) return await sayNotRun(service, token, chat, id, message ?? asked.message);
-    if (tapOn(id, asked) !== null || isWrittenInstead(asked, waitingIn(id))) return;
+    if (isWrittenInstead(asked, waitingIn(id))) return;
     await findToken(service); // As for a /new.
     checkPaired(chat);
     readChat(id);
     const isAtWork = isAnswered(id);
-    saveTap(id, { key, approved });
+    if (tapOn(id, asked) === null) saveTap(id, { key, approved });
     if (isAtWork) return; // If that hive has let go of the chat by now, the next look goes on with it.
     const pid = await startHive(id).catch((error: unknown) => {
       dropTap(id);
@@ -266,6 +267,7 @@ async function goOn(service: Notifier, token: string, chat: string, id: string, 
   checkPaired(chat);
   if (!isLeft()) return; // Another message, whose hive is at work by now, or an /end may have come during that wait.
   if (none !== null) {
+    dropTap(id); // The thread is told, so a message there now takes the place of the tap, and another tap counts.
     stood.set(id, standOf(id));
     says(`Didn't go on with the chat in thread ${thread}: ${none.split("\n")[0]}`);
     return tell(service, token, chat, Number(thread), `Claude couldn't be started: ${none}`, says);

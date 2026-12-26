@@ -37,6 +37,9 @@ const ENDING = 10_000;
 /** The characters that the longest of OUTCOMES takes under a command. */
 const ROOM = Math.max(...Object.values(OUTCOMES).map((outcome) => withOutcome("", outcome).length));
 
+/** The characters that a phone shows nothing of, or that turn the text around, beside the control characters that plain() has signs for. Text for Claude could be hidden in them, which the user would approve without seeing it. A few emoji have one in them too, and show it. */
+const UNSEEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+
 /** What the chat is told of where it is, after what a chat in Herdr is told. */
 const ON_A_PHONE = [
   "This chat is in Telegram, and the user reads it on a phone, so keep your replies short. You can read files and run commands that only read. You have no tool that changes a file, so propose a card for a change to a repo.",
@@ -88,6 +91,7 @@ async function answerAll(talk: Talk): Promise<void> {
     await stopLeft(id);
   } catch (error) {
     await give(talk, [notStarted(error)], "So the thread isn't told why Claude couldn't be started.");
+    dropTap(id); // The buttons go on working, and a message that is typed now takes the place of the tap.
     throw error;
   }
   await endLeft(talk);
@@ -303,7 +307,7 @@ async function sendReply(talk: Talk, { said, asks }: Reply): Promise<void> {
   const parts = partsOf(said, service.longest);
   if (asks === null) return void (await give(talk, parts, "The rest of the reply isn't sent."));
   const lost = "The command that Claude asks for isn't sent in full, so it can't be approved.";
-  const command = partsOf(plain(asks.command).replace(/\p{Bidi_Control}/gu, "�"), service.longest - ROOM);
+  const command = partsOf(plain(asks.command).replace(UNSEEN, "�"), service.longest - ROOM);
   const text = command.pop()!; // There is one, since runChat gives no blank command.
   if ((await give(talk, [...parts, ...command], lost)) === null) return;
   const asked: Asked = { key: randomBytes(4).toString("hex"), call: asks.call, message: null, text, waited: waitingIn(id) };

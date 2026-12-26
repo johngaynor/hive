@@ -4,7 +4,7 @@
 // says. test/agent/chat-guard.test.ts has what the hook says of which command.
 // Starts hive: notifier
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -91,14 +91,16 @@ end({ result: "It said: " + spawnSync("sh", ["-c", call.input.command], { encodi
 /** What the first message of the chat is. */
 const FIRST = "Add a line.";
 
-/** Starts a notifier on a chat whose first message has Claude ask for `command`, or for the one that it makes of the file that it adds a line to, with `more` after it. */
-async function asking(t: TestContext, { command = (file: string) => `echo a line >> "${file}"; echo done`, asks = {} as Record<string, string>, says = SAYS } = {}) {
-  const { telegram, saved } = fresh(t);
+/** Starts a notifier on a chat whose first message has Claude ask for `command`, or for the one that it makes of the file that it adds a line to, and says `says` before it. With `keyless`, the notifier has the bot's token only from the keychain. */
+async function asking(t: TestContext, { command = (file: string) => `echo a line >> "${file}"; echo done`, says = SAYS, keyless = false } = {}) {
+  const { telegram: fake, saved } = fresh(t);
+  const { HIVE_TELEGRAM_TOKEN: _, ...env } = fake.env;
+  const telegram = keyless ? { ...fake, env } : fake;
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-asked-")));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const file = path.join(folder, "lines");
   const asked = command(file);
-  const calls = askingClaude(t, { [FIRST]: asked, ...asks }, says);
+  const calls = askingClaude(t, { [FIRST]: asked }, says);
   emptySpace(t, "acme");
   const at = {
     telegram,
@@ -189,9 +191,10 @@ for (const [button, what, command, parts, outcome, runs, reply] of TAPS) {
   });
 }
 
-test("a control character and one that turns the text around show in the command that the buttons are under", async (t) => {
-  const { telegram, ...at } = await asking(t, { command: () => "echo a\u202Eb\u001B[2K" });
-  assert.equal((await at.open()).text, "echo a�b␛[2K");
+test("each character that a phone wouldn't show, or that turns the text around, shows as a sign in the command that the buttons are under", async (t) => {
+  // A control character, a zero-width space, a soft hyphen, a letter among the tags, a variation selector and a filler.
+  const { telegram, ...at } = await asking(t, { command: () => "echo a\u202Eb\u001B[2K c\u200Bd\u00ADe\u{E0041}f\u{E0101}g\u3164h" });
+  assert.equal((await at.open()).text, "echo a�b␛[2K c�d�e�f�g�h");
   await at.stop();
 });
 
@@ -307,6 +310,63 @@ test("a tap that Claude can't be started for is told why, and the buttons go on 
   await says(telegram, `Claude couldn't be started: the space's folder ${space} isn't there any more.`);
   assert.deepEqual([at.runs(), editsOf(telegram)], [0, []]);
   renameSync(aside, space);
+  telegram.press(PAIRED, message, approve);
+  await says(telegram, "It said: done");
+  assert.equal(at.runs(), 1);
+  await at.stop();
+});
+
+/** Keeps a tap on Approve, as a notifier does that is killed before it has started the chat's process. */
+const keepTap = ({ approve }: Buttons) => writeFileSync(chatFile(FIRST_THREAD, "tap"), JSON.stringify({ key: approve.split(":")[2], approved: true }));
+
+/** Each row is what keeps a tap on Approve from being taken, how that comes to be, with the file that has the bot's token, why the thread is told, and how it is put right. */
+const UNTAKEN: [what: string, spoil: (telegram: FakeTelegram, buttons: Buttons, token: string) => void, why: RegExp, mend: (token: string) => void][] = [
+  [
+    "whether an earlier claude is still at work can't be told",
+    (telegram, { message, approve }) => (rmSync(chatFile(FIRST_THREAD, "claude"), { force: true }), mkdirSync(chatFile(FIRST_THREAD, "claude")), telegram.press(PAIRED, message, approve)),
+    /^Claude couldn't be started: EISDIR: /,
+    () => rmSync(chatFile(FIRST_THREAD, "claude"), { recursive: true }),
+  ],
+  [
+    "the bot's token is gone as the notifier looks for what is left to do",
+    (_telegram, buttons, token) => (rmSync(token), keepTap(buttons)),
+    /^Claude couldn't be started: HIVE_TELEGRAM_TOKEN isn't set, /,
+    (token) => writeFileSync(token, "987:old\n"),
+  ],
+];
+for (const [what, spoil, why, mend] of UNTAKEN) {
+  test(`a tap on Approve that isn't taken since ${what} is forgotten once the thread is told so, and a message typed after that has the command not run`, async (t) => {
+    const token = path.join(realpathSync(mkdtempSync(path.join(tmpdir(), "hive-token-"))), "token");
+    t.after(() => rmSync(path.dirname(token), { recursive: true }));
+    writeFileSync(token, "987:old\n");
+    commands(t, { security: `cat "${token}"` });
+    const { telegram, ...at } = await asking(t, { keyless: true });
+    const buttons = await at.open();
+    spoil(telegram, buttons, token);
+    await until("the thread is told, and the tap is forgotten", () => why.test(saidIn(telegram).at(-1)!) && !existsSync(chatFile(FIRST_THREAD, "tap")) && isFree());
+    mend(token);
+    telegram.sendIn(PAIRED, FIRST_THREAD, "Leave it.");
+    await says(telegram, "Re: Leave it.");
+    assert.equal(at.runs(), 0);
+    assert.deepEqual(editsOf(telegram), [[buttons.message, `${at.command}\n\n${WROTE}`, []]]);
+    await at.stop();
+  });
+}
+
+test("a tap whose process ended before it took it is taken after another tap", async (t) => {
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-broken-")));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const broken = path.join(folder, "broken");
+  const real = `PATH="${process.env.PATH}"`;
+  commands(t, { ps: `if [ -e "${broken}" ]; then case "$(${real} ps -ww -o args= -p $PPID)" in *"notifier chat "*) echo "ps: it is broken" >&2; exit 2 ;; esac; fi\n${real} exec ps "$@"` });
+  const { telegram, ...at } = await asking(t);
+  const { message, approve } = await at.open();
+  writeFileSync(broken, "");
+  telegram.press(PAIRED, message, approve);
+  await until("the process has ended", () => readFileSync(chatFile(FIRST_THREAD, "output"), "utf8").includes("ps: it is broken"));
+  rmSync(broken);
+  await wait(2500); // The notifier looks at the chats every 2 seconds.
+  assert.deepEqual([at.runs(), editsOf(telegram)], [0, []]);
   telegram.press(PAIRED, message, approve);
   await says(telegram, "It said: done");
   assert.equal(at.runs(), 1);
