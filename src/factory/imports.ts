@@ -42,19 +42,21 @@ export interface Import {
   automations: string[];
   /** The same for scorers, which no bundle brings either. Each is the `name` in a scorer's settings, and not that of its folder. */
   scorers: string[];
+  /** The same for factory-wide skills. Each is the name of a skill's folder, which hive has be the skill's own name too. */
+  skills: string[];
   /** The bundles that it selects by too, when it does. What these name is in the lists above only once withBundles has taken it from the source's manifest. */
   bundles?: Bundles;
 }
 
-/** The lists of an Import, which are also the kinds of part that hive takes from a bundle. */
-type Listed = "blueprints" | "workers" | "settings";
+/** The lists of an Import that a bundle can add to, which are the kinds of part that hive takes from one. */
+type Listed = "blueprints" | "workers" | "settings" | "skills";
 
 interface Bundles {
   names: string[];
   /** What each kind's own `exclude` takes out, also of what the bundles name. */
   exclude: Record<Listed, string[]>;
   /** What the bundles brought of these, less what is excluded, once it is taken. */
-  brought?: { blueprints: string[]; workers: string[] };
+  brought?: { blueprints: string[]; workers: string[]; skills: string[] };
 }
 
 const FOLDER = "imports";
@@ -72,12 +74,15 @@ const EXACT = "exact";
 const KEPT = ["warp", "team"];
 
 /** The kinds of part that a bundle can name, and that hive can't read from one yet. */
-const UNREAD = ["runners", "automations", "scorers", "routers", "skills"];
+const UNREAD = ["runners", "automations", "scorers", "routers"];
 
 /** Those of UNREAD that an import file of a factory can select by name all the same, and that of a routine can't. */
 const FOR_CARDS = ["automations", "scorers"];
 
-/** Reads the import files of the factory or routine in `folder`, by alias, each once, with `read`. `imports` has each with nothing wrong, and `problems` all that is wrong with the others. It fetches nothing, so what bundles name is still missing, as withBundles puts it there. With `ofRoutine`, one that selects automations or scorers is a problem, since a routine is started by its own name, and hive grades none. */
+/** UNREAD, with the skills for a routine, whose agent gets none, neither by name nor by a bundle. */
+const unreadIn = (ofRoutine: boolean) => (ofRoutine ? [...UNREAD, "skills"] : UNREAD);
+
+/** Reads the import files of the factory or routine in `folder`, by alias, each once, with `read`. `imports` has each with nothing wrong, and `problems` all that is wrong with the others. It fetches nothing, so what bundles name is still missing, as withBundles puts it there. With `ofRoutine`, one that selects automations, scorers or skills is a problem, since a routine is started by its own name, hive grades none, and its agent gets no skill. */
 export function readImports(folder: string, read: Reader = readFile, ofRoutine = false): { imports: Import[]; problems: string[] } {
   let names: string[];
   try {
@@ -107,9 +112,10 @@ export function readImports(folder: string, read: Reader = readFile, ofRoutine =
  * `read`, what readImports gives, with what the bundles of each import name in its
  * lists. It fetches each import that has some and isn't fetched yet, unless `fetch`
  * is false, and touches no other. One whose bundles can't be taken is left out of
- * `imports`, with why in `problems`.
+ * `imports`, with why in `problems`. With `ofRoutine`, one with a bundle that has
+ * skills is such a one.
  */
-export function withBundles(read: { imports: Import[]; problems: string[] }, fetch = true): { imports: Import[]; problems: string[] } {
+export function withBundles(read: { imports: Import[]; problems: string[] }, fetch = true, ofRoutine = false): { imports: Import[]; problems: string[] } {
   const imports: Import[] = [];
   const problems = [...read.problems];
   for (const one of read.imports) {
@@ -118,7 +124,7 @@ export function withBundles(read: { imports: Import[]; problems: string[] }, fet
       continue;
     }
     const fetched = fetchImport(one, fetch);
-    const taken = "problem" in fetched ? { problems: [fetched.problem] } : unbundled(one, fetched.folder);
+    const taken = "problem" in fetched ? { problems: [fetched.problem] } : unbundled(one, fetched.folder, ofRoutine);
     if ("problems" in taken) problems.push(...taken.problems);
     else imports.push(taken);
   }
@@ -130,8 +136,8 @@ export function isBundled(one: Import): boolean {
   return one.bundles !== undefined && one.bundles.brought === undefined;
 }
 
-/** `one` with what its bundles name in its lists, by the manifest in `folder`, that of its commit, or all that is wrong with these. It gives back `one` itself when it has no bundles. */
-function unbundled(one: Import, folder: string): Import | { problems: string[] } {
+/** `one` with what its bundles name in its lists, by the manifest in `folder`, that of its commit, or all that is wrong with these. It gives back `one` itself when it has no bundles. `ofRoutine` is whether it is an import of a routine. */
+function unbundled(one: Import, folder: string, ofRoutine: boolean): Import | { problems: string[] } {
   const { file, bundles } = one;
   if (bundles === undefined) return one;
   const repo = `${one.owner}/${one.repo} at ${one.commit}`;
@@ -159,28 +165,38 @@ function unbundled(one: Import, folder: string): Import | { problems: string[] }
       continue;
     }
     const bundle = all[name] as Record<string, string[]>;
-    problems.push(...UNREAD.filter((kind) => (bundle[kind] ?? []).length > 0).map((kind) => `${file}: its bundle ${name} has ${kind}, which hive can't read yet`));
+    problems.push(...unreadIn(ofRoutine).filter((kind) => (bundle[kind] ?? []).length > 0).map((kind) => `${file}: its bundle ${name} has ${kind}, which hive can't read yet`));
+    if (!ofRoutine) problems.push(...notByName(bundle.skills ?? []).map((skill) => `${file}: its bundle ${name} names the skill ${skill}`));
     named.push(bundle);
   }
   if (problems.length > 0) return { problems };
   const brought = (kind: Listed) => [...new Set(named.flatMap((bundle) => bundle[kind] ?? []))].filter((name) => !bundles.exclude[kind].includes(name));
-  const [blueprints, workers, settings] = [brought("blueprints"), brought("workers"), brought("settings")];
+  const [blueprints, workers, settings, skills] = [brought("blueprints"), brought("workers"), brought("settings"), brought("skills")];
   const both = (theirs: string[], own: string[]) => [...new Set([...theirs, ...own])];
   return {
     ...one,
     blueprints: both(blueprints, one.blueprints),
     workers: both(workers, one.workers),
     settings: both(settings, one.settings),
-    bundles: { ...bundles, brought: { blueprints, workers } },
+    skills: both(skills, one.skills),
+    bundles: { ...bundles, brought: { blueprints, workers, skills } },
   };
 }
 
-/** What the line of an import says of its bundles, once they are taken: their names, and the blueprints and workers that they brought. The settings that they brought are told with the import's others. */
+/** Each of `names`, the skills that an import file or a bundle names, that isn't a skill's name, once, as the end of a problem. OFS lets one be a path or a glob there too, and a skill's name has no character of either. */
+function notByName(names: string[]): string[] {
+  return [...new Set(names)].flatMap((name) => {
+    const what = /[*?[]/.test(name) ? "a glob" : name.includes("/") ? "a path" : null;
+    return what === null ? [] : [`${name}, ${what}, which hive can't read yet`];
+  });
+}
+
+/** What the line of an import says of its bundles, once they are taken: their names, and the blueprints, workers and skills that they brought. The settings that they brought are told with the import's others. */
 function saidOfBundles({ bundles }: Import): string {
   if (bundles?.brought === undefined) return "";
-  const { blueprints, workers } = bundles.brought;
-  const parts = [...(blueprints.length === 0 ? [] : [`the ${counted("blueprint", blueprints)}`]), ...(workers.length === 0 ? [] : [`the ${counted("worker", workers)}`])];
-  const brings = parts.length === 0 ? "" : `, which ${bundles.names.length === 1 ? "brings" : "bring"} ${parts.join(" and ")}`;
+  const { blueprints, workers, skills } = bundles.brought;
+  const parts = ([["blueprint", blueprints], ["worker", workers], ["skill", skills]] as const).flatMap(([what, names]) => (names.length === 0 ? [] : [`the ${counted(what, names)}`]));
+  const brings = parts.length === 0 ? "" : `, which ${bundles.names.length === 1 ? "brings" : "bring"} ${listed(parts)}`;
   return `, with the ${counted("bundle", bundles.names)}${brings}`;
 }
 
@@ -276,7 +292,7 @@ export function fetchAll(folder: string, chain: Import[] = []): { lines: string[
       problems.push(fetched.problem);
       continue;
     }
-    const one = unbundled(read, fetched.folder);
+    const one = unbundled(read, fetched.folder, false); // Also for a routine, as readImports above. What only a routine can't take, `expanded` tells.
     if ("problems" in one) {
       problems.push(...one.problems);
       continue;
@@ -303,9 +319,9 @@ export function fetchAll(folder: string, chain: Import[] = []): { lines: string[
   return { lines, problems: problems.map(inOneLine) };
 }
 
-/** Whether `one` selects settings and neither blueprints, workers, automations nor scorers, so that hive reads no factory in its folder. */
+/** Whether `one` selects settings and neither blueprints, workers, automations, scorers nor skills, so that hive reads no factory in its folder. */
 export function isOnlySettings(one: Import): boolean {
-  return one.settings.length > 0 && [one.blueprints, one.workers, one.automations, one.scorers].every((names) => names.length === 0);
+  return one.settings.length > 0 && [one.blueprints, one.workers, one.automations, one.scorers, one.skills].every((names) => names.length === 0);
 }
 
 /** The folder in the repo that `one` is about, in one form however it is written, and "." for the whole repo. */
@@ -343,12 +359,19 @@ function readImport(folder: string, file: string, alias: string, reader: Reader,
     if (ref === null) problems.push(`${file}: its source names no commit, ${only}`);
     else if (!/^[0-9a-f]{40}$/.test(ref)) problems.push(`${file}: its source names ${JSON.stringify(ref)}, ${only}`);
   }
-  for (const kind of UNREAD) if (Object.hasOwn(spec, kind) && (ofRoutine || !FOR_CARDS.includes(kind))) problems.push(`${file}: it selects ${kind}, which hive can't read yet`);
+  for (const kind of unreadIn(ofRoutine)) if (Object.hasOwn(spec, kind) && (ofRoutine || !FOR_CARDS.includes(kind))) problems.push(`${file}: it selects ${kind}, which hive can't read yet`);
+  if (read.problems.length === 0 && !ofRoutine) problems.push(...notByName([...included(spec.skills), ...excluded(spec.skills)]).map((skill) => `${file}: its skills names ${skill}`));
   if (source === null || problems.length > 0) return { problems };
   const { host, owner, repo, ref } = source;
-  const [blueprints, workers, settings] = [selected(spec.blueprints), selected(spec.workers), selected(spec.settings)];
-  const bundles = spec.bundles === undefined ? {} : { bundles: { names: spec.bundles as string[], exclude: { blueprints: excluded(spec.blueprints), workers: excluded(spec.workers), settings: excluded(spec.settings) } } };
-  return { found: { alias, file, host, owner, repo, commit: ref!, ...(spec.path === undefined ? {} : { path: spec.path as string }), blueprints, workers, settings, automations: selected(spec.automations), scorers: selected(spec.scorers), ...bundles }, problems };
+  const [blueprints, workers, settings, skills] = [selected(spec.blueprints), selected(spec.workers), selected(spec.settings), selected(spec.skills)];
+  const exclude = { blueprints: excluded(spec.blueprints), workers: excluded(spec.workers), settings: excluded(spec.settings), skills: excluded(spec.skills) };
+  const bundles = spec.bundles === undefined ? {} : { bundles: { names: spec.bundles as string[], exclude } };
+  return { found: { alias, file, host, owner, repo, commit: ref!, ...(spec.path === undefined ? {} : { path: spec.path as string }), blueprints, workers, settings, automations: selected(spec.automations), scorers: selected(spec.scorers), skills, ...bundles }, problems };
+}
+
+/** The names that one kind of part's selector, once its schema has passed it, includes, also those that it excludes. */
+function included(selector: unknown): string[] {
+  return (selector as { include?: string[] } | undefined)?.include ?? [];
 }
 
 /** The names that one kind of part's selector, once its schema has passed it, excludes. */
@@ -358,9 +381,8 @@ function excluded(selector: unknown): string[] {
 
 /** The names that one kind of part's selector, once its schema has passed it, includes and doesn't exclude, each once. */
 function selected(selector: unknown): string[] {
-  const { include = [] } = (selector ?? {}) as { include?: string[] };
   const exclude = excluded(selector);
-  return [...new Set(include)].filter((name) => !exclude.includes(name));
+  return [...new Set(included(selector))].filter((name) => !exclude.includes(name));
 }
 
 /** The source of an import file, once its schema has passed it. */

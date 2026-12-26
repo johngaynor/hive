@@ -1,13 +1,17 @@
-// Reads the skills in the own folder of a factory or a routine, and says what is
-// wrong with each. In OFS a skill is a folder with a SKILL.md, at any depth in
-// skills/ for all workers, or in workers/<name>/skills/ for one. hive holds each to
-// the Agent Skills format and to what an agent of hive's may do, since Claude Code
-// skips or misnames a malformed skill without a word, and ignores a key that it
-// doesn't know. expand.ts puts the skills of a factory in what it expands to, and
-// plugin.ts gives them to its workers from there. hive gives the agent of a routine
-// none yet, so there each is a problem by itself too.
+// Reads the skills in the own folder of a factory or a routine, and those that a
+// factory selects of a shared one, and says what is wrong with each. In OFS a skill
+// is a folder with a SKILL.md, at any depth in skills/ for all workers, or in
+// workers/<name>/skills/ for one. hive holds each to the Agent Skills format and to
+// what an agent of hive's may do, since Claude Code skips or misnames a malformed
+// skill without a word, and ignores a key that it doesn't know. expand.ts puts the
+// skills of a factory in what it expands to, and plugin.ts gives them to its workers
+// from there. hive gives the agent of a routine none yet, so there each is a problem
+// by itself too. Of a shared factory only a skill in skills/ can be selected, by the
+// name of its folder. Any other there is let be, and no link there is followed, not
+// even to see what it leads to, since that can be a file of the user's.
 
 import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import type { Dirent } from "node:fs";
 import path from "node:path";
 import { splitTop } from "./factory.ts";
 import { isMissing, readFile } from "./read.ts";
@@ -29,7 +33,19 @@ interface Source {
   level: string;
   /** Whether it is a routine, of which each skill is a problem by itself. */
   ofRoutine: boolean;
+  /** Whether it is a shared factory, in which no link is followed. */
+  isShared: boolean;
   reader: Reader;
+}
+
+/** A folder with a SKILL.md in the `skills` of a factory. */
+interface Place {
+  /** The name of the folder, which is what an import file selects it by. */
+  name: string;
+  /** Its path from the factory's folder. */
+  at: string;
+  /** The folder of the nearest skill that it is in, or null. */
+  outer: string | null;
 }
 
 /** What a folder and all below it has. */
@@ -54,6 +70,9 @@ interface Way {
 
 const SKILL = "SKILL.md";
 
+/** The level of the factory-wide skills. */
+const FACTORY_WIDE = "skills";
+
 /** The greatest number of characters in a skill's name, and in its description. */
 const NAME_MOST = 64;
 const DESCRIPTION_MOST = 1024;
@@ -72,7 +91,7 @@ const REFUSED = new Map([
 
 /** The skills that the worker called `worker` would see of those in the factory or routine in `folder`, by name: its own, and each factory-wide one that has none of its own in its place, but for those that readSkills leaves out. A worker with no folder there, such as one from an import, has the factory-wide ones. `problems` is what is wrong with both levels. */
 export function skillsOf(folder: string, worker: string, reader: Reader = readFile): { skills: Skill[]; problems: string[] } {
-  const levels = ["skills", `workers/${worker}/skills`].map((at) => readSkills(folder, at, { reader }));
+  const levels = [FACTORY_WIDE, `workers/${worker}/skills`].map((at) => readSkills(folder, at, { reader }));
   const set = new Map(levels.flatMap(({ skills }) => skills).map((skill) => [skill.name, skill])); // The worker's own come last, so they win.
   return { skills: [...set.values()].sort((one, other) => (one.name < other.name ? -1 : 1)), problems: levels.flatMap(({ problems }) => problems) };
 }
@@ -86,21 +105,82 @@ export function skillsOf(folder: string, worker: string, reader: Reader = readFi
  * some.
  */
 export function filesOfSkills(folder: string, at: string, { ofRoutine, reader }: Pick<Source, "ofRoutine" | "reader">): { files: Map<string, Buffer>; problems: string[] } {
-  const { skills, beside, problems } = readSkills(folder, at, { ofRoutine, reader });
+  return filesOf({ folder, level: at, reader }, readSkills(folder, at, { ofRoutine, reader }));
+}
+
+/** What filesOfSkills gives for the skills of `found`, which is of the level of `from`. */
+function filesOf({ folder, level, reader }: Pick<Source, "folder" | "level" | "reader">, { skills, beside, problems: ofFound }: Pick<Found, "skills" | "beside" | "problems">): { files: Map<string, Buffer>; problems: string[] } {
   const files = new Map<string, Buffer>();
+  const problems = [...ofFound];
   const all = [...skills.map((skill) => `${skill.at}/${SKILL}`), ...beside];
   for (const file of all) {
     const bytes = reader(path.join(folder, file));
     if (bytes === null || "why" in bytes) {
-      problems.push(unreadable({ folder, level: at }, file, bytes));
+      problems.push(unreadable({ folder, level }, file, bytes));
       continue;
     }
     const its = skills.find((skill) => file.startsWith(`${skill.at}/`));
-    if (its !== undefined) files.set(`${at}/${its.name}/${file.slice(its.at.length + 1)}`, bytes); // Otherwise something is wrong with the skill, which is told already.
+    if (its !== undefined) files.set(`${level}/${its.name}/${file.slice(its.at.length + 1)}`, bytes); // Otherwise something is wrong with the skill, which is told already.
   }
-  // Once more now that all is read, since any of these can have become a link after readSkills looked at it, and the read followed that.
-  const links = all.flatMap((file) => linksTo({ folder, level: at }, file)).map(linkProblem);
+  // Once more now that all is read, since any of these can have become a link after it was looked at, and the read followed that.
+  const links = all.flatMap((file) => linksTo({ folder, level }, file)).map(linkProblem);
   return { files, problems: [...new Set([...problems, ...links])] }; // One link can be on the way to several files.
+}
+
+/**
+ * Every file of the factory-wide skills called `names` of the shared factory in
+ * `folder`, as filesOfSkills has them, and what is wrong with these skills, in the
+ * same words. A name is that of a skill's folder, in those very capitals. A folder
+ * inside another skill's counts only when no other has the name, and is refused then
+ * as inside that one. Any other skill there is let be, whatever is wrong with it, but
+ * for one inside the folder of a skill of `names`. `missing` has each of `names` that
+ * no folder has, and `unseen` what can have hidden one: each link in no skill's
+ * folder, and each folder that can't be read.
+ */
+export function sharedSkills(folder: string, names: string[]): { files: Map<string, Buffer>; problems: string[]; missing: string[]; unseen: string[] } {
+  const from: Source = { folder, level: FACTORY_WIDE, ofRoutine: false, isShared: true, reader: readFile };
+  const { places, problems: unseen } = placesIn(folder);
+  const missing: string[] = [];
+  const found = names.flatMap((name): Found[] => {
+    const all = places.filter((place) => place.name === name);
+    if (all.length === 0) missing.push(name);
+    const tops = all.filter(({ outer }) => outer === null);
+    const above = [path.join(folder, FACTORY_WIDE)]; // Not empty, since none of these is the folder of the level.
+    return (tops.length > 0 ? tops : all).map(({ at, outer }) => walked(from, at, { above, outer, isBehindLink: false }));
+  });
+  const its = { skills: found.flatMap(({ skills }) => skills), beside: found.flatMap(({ beside }) => beside), problems: found.flatMap(({ problems }) => problems) };
+  return { ...filesOf(from, onePerName(its)), missing, unseen };
+}
+
+/** The folders of the factory-wide skills of the factory in `folder`, by their paths from there, but for a skill inside another. No link is followed, and a `skills` that can't be read has none. */
+export function foldersOfSkills(folder: string): string[] {
+  return placesIn(folder).places.filter(({ outer }) => outer === null).map(({ at }) => at);
+}
+
+/** Each folder with a SKILL.md, whatever that is but a folder, at any depth in the `skills` of the factory in `folder`, but for `skills` itself. It follows no link. `problems` has each link that is in no skill's folder, `skills` too, and each folder that can't be read. */
+function placesIn(folder: string): { places: Place[]; problems: string[] } {
+  const places: Place[] = [];
+  const problems: string[] = [];
+  const look = (at: string, outer: string | null): void => {
+    let inside: Dirent[];
+    try {
+      inside = readdirSync(path.join(folder, at), { withFileTypes: true }).sort((one, other) => (one.name < other.name ? -1 : 1));
+    } catch (error) {
+      problems.push(...unread(folder, at, error));
+      return;
+    }
+    const isSkill = at !== FACTORY_WIDE && inside.some((entry) => entry.name === SKILL && !entry.isDirectory());
+    if (isSkill) places.push({ name: path.basename(at), at, outer });
+    const nearest = isSkill ? at : outer;
+    for (const entry of inside) {
+      const below = `${at}/${entry.name}`;
+      if (entry.isDirectory()) look(below, nearest);
+      else if (entry.isSymbolicLink() && nearest === null) problems.push(linkProblem(below));
+    }
+  };
+  if (isLink(path.join(folder, FACTORY_WIDE))) problems.push(linkProblem(FACTORY_WIDE));
+  else look(FACTORY_WIDE, null);
+  return { places, problems };
 }
 
 /** Each link on the way from the folder of the level to `file`, which is in it, those two too, by their paths, the outermost first. */
@@ -124,17 +204,21 @@ function linksTo({ folder, level }: Pick<Source, "folder" | "level">, file: stri
  * `at` or below leads to, and one whose name another of `skills` before it has. Each
  * of these has a problem.
  */
-function readSkills(folder: string, at: string, { ofRoutine = false, reader = readFile }: Partial<Pick<Source, "ofRoutine" | "reader">> = {}): { skills: Skill[]; beside: string[]; problems: string[] } {
-  const from: Source = { folder, level: at, ofRoutine, reader };
-  const found = isLink(path.join(folder, at)) ? followed(from, at, []) : walked(from, at, { above: [], outer: null, isBehindLink: false });
+function readSkills(folder: string, at: string, { ofRoutine = false, reader = readFile }: Partial<Pick<Source, "ofRoutine" | "reader">> = {}): Pick<Found, "skills" | "beside" | "problems"> {
+  const from: Source = { folder, level: at, ofRoutine, isShared: false, reader };
+  return onePerName(isLink(path.join(folder, at)) ? followed(from, at, []) : walked(from, at, { above: [], outer: null, isBehindLink: false }));
+}
+
+/** `found` with only the first of its skills that have one name, and a problem for each other. */
+function onePerName({ skills: all, beside, problems: ofFound }: Pick<Found, "skills" | "beside" | "problems">): Pick<Found, "skills" | "beside" | "problems"> {
   const skills: Skill[] = [];
-  const problems = [...found.problems];
-  for (const skill of found.skills) {
+  const problems = [...ofFound];
+  for (const skill of all) {
     const first = skills.find(({ name }) => name === skill.name);
     if (first === undefined) skills.push(skill);
     else problems.push(`${first.at} and ${skill.at}: two skills have the name ${skill.name}`);
   }
-  return { skills, beside: found.beside, problems };
+  return { skills, beside, problems };
 }
 
 /** What is behind the link at `at`, which is in no skill's folder. The link is a problem only when it leads to a skill. */
@@ -143,7 +227,7 @@ function followed(from: Source, at: string, above: string[]): Found {
   return found.hasAny ? { ...found, problems: [linkProblem(at), ...found.problems] } : found;
 }
 
-/** What is in the folder at `at`. It follows a link that is in no skill's folder, but for one that leads back to a folder that it is in. */
+/** What is in the folder at `at`. It follows a link that is in no skill's folder, but for one that leads back to a folder that it is in. Of a shared factory it follows none, and each is a problem. */
 function walked(from: Source, at: string, { above, outer, isBehindLink }: Way): Found {
   const { folder } = from;
   const here = path.join(folder, at);
@@ -156,7 +240,8 @@ function walked(from: Source, at: string, { above, outer, isBehindLink }: Way): 
     return { skills: [], beside: [], problems: unread(folder, at, error), hasAny: false };
   }
   if (above.includes(real)) return { skills: [], beside: [], problems: [], hasAny: false };
-  const isSkill = names.includes(SKILL) && !isFolder(path.join(here, SKILL)); // Meant as one, also when it can't be read.
+  const isFollowed = !from.isShared || !isLink(path.join(here, SKILL));
+  const isSkill = names.includes(SKILL) && !(isFollowed && isFolder(path.join(here, SKILL))); // Meant as one, also when it can't be read.
   const own = isSkill ? ownOf(from, at, { above, outer, isBehindLink }) : { skills: [], problems: [] };
   const found: Found = { ...own, beside: [], hasAny: isSkill };
   const isSkillsOwn = isSkill && (above.length > 0 || isBehindLink); // The folder of the level is no skill's own, unless it is a link to one.
@@ -166,7 +251,7 @@ function walked(from: Source, at: string, { above, outer, isBehindLink }: Way): 
     const below = `${at}/${name}`;
     const file = path.join(folder, below);
     const isLinked = isLink(file);
-    if (isLinked && way.outer !== null) {
+    if (isLinked && (way.outer !== null || from.isShared)) {
       if (!isBehindLink) found.problems.push(linkProblem(below));
       continue;
     }
