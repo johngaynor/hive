@@ -17,8 +17,8 @@ export const secretItem = (name: string) => `hive-secret/${name}`;
 /** The variable that goes before that item. */
 export const secretVariable = (name: string) => `${SECRET_PREFIX}${name}`;
 
-/** Whether `name` can be that of a secret that hive keeps. `secretName` in schemas/ofs-0.2.0/common.schema.json takes any text that isn't blank. hive also refuses a `=`, which no variable's name can have, and a line break, which would end the command that adds the item. */
-export const isSecretName = (name: string) => /\S/.test(name) && !/[=\r\n]/.test(name);
+/** Whether `name` can be that of a secret that hive keeps. `secretName` in schemas/ofs-0.2.0/common.schema.json takes any text that isn't blank. hive also refuses a `=`, which no variable's name can have, and a line break, which would end the command that adds the item. And it refuses a NUL character and half of a surrogate pair, neither of which an argument can have: a variable is looked up by what comes before the first, and with another character in the place of the second, so it would be that of another secret. */
+export const isSecretName = (name: string) => /\S/.test(name) && !/[=\r\n\0\p{Surrogate}]/u.test(name);
 
 /** Throws a HiveError when `name` can't be that of a secret. */
 export function checkSecretName(name: string): void {
@@ -34,8 +34,9 @@ function inEnvironment(name: string): string {
 /** Whether the variable of the secret `name` is set, to more than spaces. */
 export const isInEnvironment = (name: string) => inEnvironment(name) !== "";
 
-/** The value of the secret `name`, or null when it is in neither place. It throws a HiveError when the keychain can't tell, such as when it is locked. */
+/** The value of the secret `name`, or null when it is in neither place, as one that hive takes no such name for. It throws a HiveError when the keychain can't tell, such as when it is locked. */
 export async function readSecret(name: string): Promise<string | null> {
+  if (!isSecretName(name)) return null; // A factory can write any name, and the lookup of this one could find another secret.
   const own = inEnvironment(name);
   if (own !== "") return own;
   const read = await readValue(secretItem(name));

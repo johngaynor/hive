@@ -130,8 +130,8 @@ async function valueOf(secret: string): Promise<string | null> {
 /** What the user can do about a secret that isn't there. */
 async function howToKeep(secret: string): Promise<string> {
   if (!isSecretName(secret)) return "hive secret set takes no such name, so give the secret another one in the factory.";
-  // A name that is shown by the codes of its characters would be another name in a command that the user copies.
-  const command = `hive secret set ${asLine(secret) === secret ? asWord(secret) : "and the name as the factory writes it"}`;
+  // Any other character is printed by its code or as a sign, so in a command that the user copies, the name would be another one.
+  const command = `hive secret set ${/^[ -~]+$/.test(secret) ? asWord(secret) : "and the name as the factory writes it"}`;
   return (await hasKeychain(secret)) ? `Keep it with ${command}.` : `There is no macOS keychain here to keep it in, and ${command} says where else it can be.`;
 }
 

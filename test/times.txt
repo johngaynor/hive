@@ -128,7 +128,7 @@
 11.9 test/leftovers.test.ts
 1.8 test/lock.test.ts
 7.8 test/log.test.ts
-8.3 test/mcp-serve.test.ts
+9.8 test/mcp-serve.test.ts
 0.1 test/node.test.ts
 0.1 test/notify/brief.test.ts
 45.6 test/notify/notifier-acts.test.ts

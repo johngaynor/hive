@@ -25,7 +25,7 @@ Kept DOCS_TOKEN in the keychain item hive-secret/DOCS_TOKEN.
 
 ## Names and values
 
-- **A name is any text that isn't blank,** as in the Open Factory Spec, but hive takes none with a `=` or a line break in it. Each of the three commands refuses such a name, with exit code 1, and says what a name may be. The name counts as you write it, with its spaces and capitals.
+- **A name is any text that isn't blank,** as in the Open Factory Spec, but hive takes none with a `=` or a line break in it. Each of the three commands refuses such a name, with exit code 1, and says what a name may be. A factory can also write a name with a NUL character or half of a surrogate pair in it, which no argument of a command can have. hive takes none of those either. The name counts as you write it, with its spaces and capitals.
 - **A secret called `set` or `rm` can't be looked up,** since `hive secret set` and `hive secret rm` with nothing after them print the usage. `hive secret set set` keeps one.
 - **A value is one line of ASCII letters, digits, signs and spaces.** hive leaves off the space around it. It refuses an empty one, and one with a second line or any other character in it, such as a tab or an `é`.
 - **It can have about 2,000 characters,** and fewer when the name is long, since `security` takes no longer line. hive refuses a longer one, and says how many fit.

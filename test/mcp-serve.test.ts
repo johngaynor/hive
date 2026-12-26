@@ -43,10 +43,14 @@ function approve(server: McpServer): string {
   return hashOf(entry);
 }
 
+/** What a program does to leave files in the folder that it is started in, so that a folder that is gone was removed with what is in it. */
+const LEAVES = 'require("node:fs").mkdirSync("logs"); require("node:fs").writeFileSync("logs/of-today", "a line");';
+
 /** A program that writes what it was started with to the file that is its first argument. */
 const TELLS = `const [, , file, ...args] = process.argv;
 const fs = require("node:fs");
-fs.writeFileSync(file, JSON.stringify({ args, env: process.env, cwd: process.cwd(), holds: fs.readdirSync(".") }));`;
+fs.writeFileSync(file, JSON.stringify({ args, env: process.env, cwd: process.cwd(), holds: fs.readdirSync(".") }));
+${LEAVES}`;
 
 /** What such a program was started with. A Mac puts a variable of its own in the environment of every Node, which is left out. */
 function toldIn(file: string): { args: string[]; env: Record<string, string>; cwd: string; holds: string[] } {
@@ -91,7 +95,7 @@ const ENDS: [how: string, ends: string, code: number][] = [
 ];
 for (const [how, ends, code] of ENDS) {
   test(`a program that ends ${how} has hive mcp serve end with ${code}, and has its stdin, stdout and stderr`, (t) => {
-    const { work, tmp } = places(t, `const fs = require("node:fs");\nfs.writeSync(1, \`answers \${fs.readFileSync(0, "utf8")}\`);\nfs.writeSync(2, "a line for the log\\n");\n${ends}`);
+    const { work, tmp } = places(t, `${LEAVES}\nconst fs = require("node:fs");\nfs.writeSync(1, \`answers \${fs.readFileSync(0, "utf8")}\`);\nfs.writeSync(2, "a line for the log\\n");\n${ends}`);
     const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, "mcp", "serve", approve({ command: "docs-mcp" })], { cwd: work, encoding: "utf8", input: "a request\u001b\n" });
     assert.deepEqual([status, stdout, stderr], [code, "answers a request\u001b\n", "a line for the log\n"]);
     assert.deepEqual(readdirSync(tmp), []);
@@ -101,7 +105,8 @@ for (const [how, ends, code] of ENDS) {
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   test(`hive mcp serve hands a ${signal} on to the program, and ends once that has ended, with its exit code`, async (t) => {
     // It takes a moment to end, so that a hive that doesn't wait for it ends before it.
-    const hears = `const { writeSync } = require("node:fs");
+    const hears = `${LEAVES}
+const { writeSync } = require("node:fs");
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => (writeSync(1, signal), setTimeout(() => (writeSync(1, " and ends"), process.exit(7)), 300)));
 setInterval(() => {}, 1000);
 writeSync(1, "hears ");`;
@@ -141,6 +146,7 @@ const COMMANDS: [command: string, server: (texts: Record<string, string>) => Mcp
 ];
 const notApproved = (hash: string) => `No MCP server with the hash ${hash} is approved. hive mcp allow <factory> <server> approves one as the factory has it now.\n`;
 const needs = (secret: string, how = `Keep it with hive secret set ${secret}.`) => `The MCP server docs needs the secret ${secret}, which isn't there. ${how}\n`;
+const TAKES_NONE = "hive secret set takes no such name, so give the secret another one in the factory.";
 const USES_ONE = { TOKEN: "{{ONE}}" };
 const approved = (entry: McpEntry) => (allow(entry), hashOf(entry));
 /** What `security` does when the keychain is locked. */
@@ -166,9 +172,18 @@ const REFUSED: [why: string, texts: Record<string, string>, before: (entry: McpE
   ["a server with two secrets that aren't there", { TOKEN: "{{TWO}}", KEY: "{{a key}}" }, approved, () => `${needs("TWO")}${needs("'a key'")}`],
   ["a server with a secret that isn't there, on a computer with no keychain", { TOKEN: "{{TWO}}" }, approved, () => needs("TWO", "There is no macOS keychain here to keep it in, and hive secret set TWO says where else it can be."), null],
   ["a server with a secret that isn't there and has a letter that isn't in ASCII in its name", { TOKEN: "{{clé}}" }, approved, () => needs("'cl\\u00e9'", "Keep it with hive secret set and the name as the factory writes it.")],
-  ["a server with a secret that isn't there and has a name that hive secret set doesn't take", { TOKEN: "{{A=B}}" }, approved, () => needs("A=B", "hive secret set takes no such name, so give the secret another one in the factory.")],
+  ["a server with a secret that isn't there and has a control character in its name", { TOKEN: "{{A\u001bB}}" }, approved, () => needs("'A␛B'", "Keep it with hive secret set and the name as the factory writes it.")],
+  [
+    "a server with a secret that isn't there and has a control character in its name, on a computer with no keychain",
+    { TOKEN: "{{A\u001bB}}" },
+    approved,
+    () => needs("'A␛B'", "There is no macOS keychain here to keep it in, and hive secret set and the name as the factory writes it says where else it can be."),
+    null,
+  ],
+  ["a server with a secret that isn't there and has a name that hive secret set doesn't take", { TOKEN: "{{A=B}}" }, approved, () => needs("A=B", TAKES_NONE)],
+  ["a server with a secret whose name is that of one that is there, a NUL character and more", { TOKEN: "{{ONE\0B}}" }, approved, () => needs("'ONE␀B'", TAKES_NONE)],
   ["a server with a secret in a keychain that is locked", { TOKEN: "{{ONE}} {{TWO}}" }, approved, () => "hive can't read the secret TWO: security: User interaction is not allowed.\n", LOCKED],
-  ["a server with a secret in a keychain that is locked and a line break in its name", { TOKEN: "{{A\nB\u202e}}" }, approved, () => "hive can't read the secret A␊B\\u202e: security: User interaction is not allowed.\n", LOCKED],
+  ["a server with a secret in a keychain that is locked and a tab in its name", { TOKEN: "{{A\tB\u202e}}" }, approved, () => "hive can't read the secret A␉B\\u202e: security: User interaction is not allowed.\n", LOCKED],
 ];
 for (const [why, texts, before, says, keychain] of REFUSED) {
   for (const [command, server] of COMMANDS) {
