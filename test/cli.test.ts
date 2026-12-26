@@ -992,7 +992,7 @@ test("hive with no command lists hive stop, hive follow, hive run with and witho
   assert.equal(status, 2);
   assert.ok(stderr.includes("\n  hive bench <suite folder> [--candidate <factory>] [--runs <n>] [--task <slug>]... [--at-once <n>]\n"), stderr);
   assert.match(stderr, /\n  hive bench show \[<id>\] \[--json\]\s+\S/);
-  for (const form of [/\n  hive stop +\S/, /\n  hive follow +\S/, /\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/, /\n  hive run --repo <name> <card>\s+\S/, /\n  hive do <routine> +\S/, /\n  hive do --repo <name> <routine>\s+\S/, /\n  hive log +[^\s-]/, /\n  hive log --repo <name>\s+\S/, /\n  hive log --missed +\S/,/\n  hive design +\S/, /\n  hive design saved <system\|prototypes>\s+\S/, /\n  hive design card <issue> +\S/, /\n  hive design card --repo <name> <issue>\s+\S/]) assert.match(stderr, form);
+  for (const form of [/\n  hive stop +\S/, /\n  hive follow +\S/, /\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/, /\n  hive run --repo <name> <card>\s+\S/, /\n  hive do <routine> +\S/, /\n  hive do --repo <name> <routine>\s+\S/, /\n  hive log +[^\s-]/, /\n  hive log --repo <name>\s+\S/, /\n  hive log --missed \[<first day> \[<last day>\]\]\s+\S/, /\n  hive design +\S/, /\n  hive design saved <system\|prototypes>\s+\S/, /\n  hive design card <issue> +\S/, /\n  hive design card --repo <name> <issue>\s+\S/]) assert.match(stderr, form);
   assert.doesNotMatch(stderr, /prints only there/, "hive follow works for a card in a terminal too");
 });
 

@@ -117,7 +117,7 @@ jq -rs 'map(select(.tree and (.areas | not) and (.event == "failed" or .event ==
 
 ## The runs that a narrow run would have missed
 
-`hive log --missed` counts how often a card's run of some areas of the tests failed only in tests that a run of the changed files' own tests would have missed. So it helps you decide whether a card's last run can be narrower. Run it from any checkout of the repo, or in the folder of a [space](spaces.md#spaces) with one repo. In the folder of a space with several, it refuses and says why. It goes over the whole log:
+`hive log --missed` counts how often a card's run of some areas of the tests failed only in tests that a run of the changed files' own tests would have missed. So it helps you decide whether a card's last run can be narrower. Run it from any checkout of the repo, or in the folder of a [space](spaces.md#spaces) with one repo. In the folder of a space with several, it refuses and says why. With [no days given](#only-the-runs-of-some-days), it goes over the whole log:
 
 ```
 Runs of some areas of the tests, by cards: 812
@@ -157,6 +157,26 @@ When a run had changes that weren't committed, a commit holds its tree only if j
 Later runs show fewer misses than a wide pick would. Since LAB-1955, on `main` from 26 December 2026, 03:24 UTC, `hive test --changed` narrows a pick of more than half of the suite already, so such a run leaves out the tests that it could have failed in outside the own ones.
 
 When a failed run gets as far as its changed files, hive asks origin for its default branch, once. With no origin, or when it can't be asked, the command says so and exits with 1. It does so too when the log is there and can't be read.
+
+### Only the runs of some days
+
+Give a first day, and maybe a last one, to count only the runs that ended on those days. So you can count the days before a change to what `hive test --changed` picks and those after it, and compare the two:
+
+```sh
+hive log --missed 2026-12-21              # that day and later
+hive log --missed 2026-12-21 2026-12-25   # from the first day to the last, both included
+```
+
+The first line then says which days:
+
+```
+Runs of some areas of the tests, by cards, since 2026-12-21: 812
+Runs of some areas of the tests, by cards, from 2026-12-21 to 2026-12-25: 640
+```
+
+The days are in UTC, as the log's times are, so a run late in your evening can be of another day than on your clock. A run is of the day in the `time` of its `passed` or `failed` line, which is when it ended. With days given, a run whose line has no such time doesn't count. The note on lines that couldn't be read is still of the whole log.
+
+A day that isn't a real date written like `2026-12-21`, or a last day before the first, is refused with exit 1, and nothing is counted.
 
 ## The score of a step
 

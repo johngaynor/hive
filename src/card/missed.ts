@@ -34,12 +34,15 @@ const EACH_THERE: Paths = { isFolder: () => true, isFile: () => true };
  * those failed only outside the own tests of the files that the run had
  * changed, and how many can't be judged. Then each of the last two kinds, a
  * line for each run, in the log's order. Origin is asked only when a failed run
- * needs it, and then once.
+ * needs it, and then once. With `first`, only the runs that ended on that day or
+ * later count, and with `last` too, only those up to that day, both included.
+ * Each is a day in UTC, such as 2026-12-21, and one that isn't is refused.
  */
-export function missedRuns(checkout: string): string {
+export function missedRuns(checkout: string, first?: string, last?: string): string {
+  checkDays(first, last);
   const { entries, note } = entriesOf(logText(checkout));
   if (entries.length === 0) return [NOTHING_LOGGED, ...note].join("\n");
-  const runs = entries.filter(({ card, step, areas, event }) => typeof card === "string" && step.endsWith("/tests") && Array.isArray(areas) && areas.length > 0 && (event === "passed" || event === "failed"));
+  const runs = entries.filter(({ time, card, step, areas, event }) => typeof card === "string" && step.endsWith("/tests") && Array.isArray(areas) && areas.length > 0 && (event === "passed" || event === "failed") && isWithin(time, first, last));
   const failed = runs.filter(({ event }) => event === "failed");
   let main: Main | undefined;
   const missed: [run: Entry, files: string[]][] = [];
@@ -53,8 +56,9 @@ export function missedRuns(checkout: string): string {
   const counted = (some: Entry[]) => `${some.length}, on ${cards(some)}`;
   const listed = (heading: string, lines: string[]) => (lines.length === 0 ? [] : ["", `${heading}:`, ...lines]);
   const [outside, unknown] = ["Failed only outside the changed files' own tests", "Can't be judged"];
+  const days = first === undefined ? "" : last === undefined ? `, since ${first}` : `, from ${first} to ${last}`;
   return [
-    `Runs of some areas of the tests, by cards: ${runs.length}`,
+    `Runs of some areas of the tests, by cards${days}: ${runs.length}`,
     `  Failed: ${counted(failed)}`,
     `  ${outside}: ${counted(missed.map(([run]) => run))}`,
     `  ${unknown}: ${counted(unjudged.map(([run]) => run))}`,
@@ -62,6 +66,27 @@ export function missedRuns(checkout: string): string {
     ...listed(unknown, unjudged.map(([run, why]) => `  ${named(run)}: ${why}`)),
     ...note,
   ].join("\n");
+}
+
+/** Refuses the first of the days given that isn't one, and a last day before the first. */
+function checkDays(first?: string, last?: string): void {
+  for (const day of [first, last]) if (day !== undefined && !isDay(day)) throw new HiveError(`${inOneLine(day)} is no day. Write one as in 2026-12-21.`);
+  if (first !== undefined && last !== undefined && last < first) throw new HiveError(`The last day, ${last}, is before the first, ${first}. Give the first day first.`);
+}
+
+/** Whether `text` is a real date written like 2026-12-21. JavaScript can take 2026-02-30 for a day in March, so the date has to come back as it was written. */
+function isDay(text: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
+  const date = new Date(`${text}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(text);
+}
+
+/** Whether the day that `time` starts with is from `first` to `last`, both included. With no `first`, every time is, and otherwise one that starts with no day isn't. */
+function isWithin(time: unknown, first?: string, last?: string): boolean {
+  if (first === undefined) return true;
+  if (typeof time !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(time)) return false; // As text, a word such as soon would come after every day.
+  const day = time.slice(0, 10);
+  return day >= first && (last === undefined || day <= last);
 }
 
 /** What the log holds, or nothing when there is none yet. */

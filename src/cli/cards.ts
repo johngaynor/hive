@@ -292,9 +292,9 @@ export async function log(repo?: string): Promise<string> {
   return several.repos.map(({ name, main, closed }) => `${name}:\n${closed === null ? logSummary(main) : `hive can't open this repo: ${closed}`}`).join("\n\n");
 }
 
-/** What hive log --missed says of the log of the repo that hive is run in. */
-export function missed(): string {
-  return missedRuns(checkout());
+/** What hive log --missed says of the log of the repo that hive is run in, or only of the days from `first` on, or to `last`, when they are given. */
+export function missed(first?: string, last?: string): string {
+  return missedRuns(checkout(), first, last);
 }
 
 /** Says how the watch stands of the repo of the checkout this is in, or, in the folder of a space with several repos, of each of them, as a paragraph each. There, a repo for which that fails has the reason as its paragraph, and hive exits with 1. */

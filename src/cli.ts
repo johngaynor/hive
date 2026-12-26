@@ -35,7 +35,7 @@ process.on("uncaughtException", crash); // Such as one thrown in a callback, whi
 
 const [command, ...args] = process.argv.slice(2);
 try {
-  if (command !== "space" && command !== "secret" && !(command === "rent" && (args[0] === "profile" || args[0] === "spike" || args[0] === "idle" || args[0] === "set" || args[0] === "reset" || (args[0] === "shards" && args.length <= 2))) && args.some((arg) => arg.trim() === "")) fail(USAGE, 2); // hive space, hive secret, hive rent profile, hive rent idle, hive rent set, hive rent reset and hive rent shards with one word say themselves what is wrong with an empty name, time or other word, and hive rent spike ends with 1 for any argument.
+  if (command !== "space" && command !== "secret" && !(command === "log" && args[0] === "--missed") && !(command === "rent" && (args[0] === "profile" || args[0] === "spike" || args[0] === "idle" || args[0] === "set" || args[0] === "reset" || (args[0] === "shards" && args.length <= 2))) && args.some((arg) => arg.trim() === "")) fail(USAGE, 2); // hive space, hive secret, hive log --missed, hive rent profile, hive rent idle, hive rent set, hive rent reset and hive rent shards with one word say themselves what is wrong with an empty name, day, time or other word, and hive rent spike ends with 1 for any argument.
   else if (command === "show" && args.length === 1) say(await show(readFactory(expanded(args[0]!))));
   else if (command === "show" && args.length === 2 && args[1] === "--mermaid") say(mermaid(graphOf(readFactory(expanded(args[0]!)))));
   else if (command === "expand" && args.length === 1) say(expandedText(args[0]!));
@@ -105,7 +105,7 @@ try {
   else if (command === "do" && args.length <= 1) await doNamed(args[0]);
   else if (command === "compute" && args.length === 0) say(compute());
   else if (command === "log" && args[0] === "--repo") args.length === 2 ? say(await log(args[1]!)) : fail(USAGE, 2);
-  else if (command === "log" && args[0] === "--missed") args.length === 1 ? say(missed()) : fail(USAGE, 2);
+  else if (command === "log" && args[0] === "--missed") args.length <= 3 ? say(missed(args[1], args[2])) : fail(USAGE, 2);
   else if (command === "log" && args.length === 0) say(await log());
   else if (command === "watch" && args.length === 0) await watch();
   else if (command === "watching" && args.length === 0) say(watching());
