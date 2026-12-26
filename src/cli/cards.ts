@@ -9,6 +9,7 @@ import { automationsOf, cardOfAutomation, startAutomation } from "../card/automa
 import type { WithAutomations } from "../card/automation.ts";
 import { headOf, readCard, readLabelled, settleQuestion } from "../card/card.ts";
 import type { Card } from "../card/card.ts";
+import { copy } from "../card/copy.ts";
 import { isInChat, startApart, takeHanded } from "../card/detach.ts";
 import type { Apart } from "../card/detach.ts";
 import { followCard } from "../card/follow.ts";
@@ -246,9 +247,11 @@ function listWith(here: WithAutomations | Untold | null): string {
   return [`${listed}\n`, `The automations of the factory ${here.name}, each started with ${HIVE} do <automation>:`, ...on.map(({ name, displayName }) => `  ${name.padEnd(width)}   ${displayName}`.trimEnd())].join("\n");
 }
 
-/** Prints what an agent does, dimmed. Not with say, which would take out this colour too. */
+/** Prints what an agent does, dimmed, and in the copy for hive follow, where nothing is. Not with say, which would take out this colour too. */
 function showDoing(text: string): void {
-  console.log(styleText("dim", `  ${plain(text)}`));
+  const line = `  ${plain(text)}`;
+  console.log(styleText("dim", line));
+  copy(line);
 }
 
 /** The routines in `folders`, each with what it does, and below them why each that can't be used can't, such as one whose import can't be fetched, so that it doesn't keep the others from being listed. */

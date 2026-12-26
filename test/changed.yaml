@@ -9,11 +9,23 @@
 # test file whose text has changed.yaml, or all the tests when there is none and
 # nothing else brings an area. A file under src/cli/ has no area of its own
 # either, as commands: below says. Nor has a helper in test/, which is a .ts or
-# .js file there that isn't a test file. Anything else runs all the tests. A
-# changed source file or helper also runs the areas of the files whose relative
-# imports reach it, placed by the same rules, and followed through any that they
-# give no area, such as another helper. A helper that no file imports, or that is
-# deleted, adds none. When no changed file brings an area, all the tests run.
+# .js file there that isn't a test file. A file under factories/<name>/ is the
+# area factory when test/factory/ is there, and also runs each test file whose
+# text has factories/<name> or hive's factory <name>, also once the file is
+# deleted. A file right in factories/ can't be placed. Anything else, like such a
+# file, runs all the tests. A changed source file or helper also runs the areas
+# of the files whose relative imports reach it, placed by the same rules, and
+# followed through any that they give no area, such as another helper. A helper
+# that no file imports, or that is deleted, adds none. When no changed file
+# brings an area, all the tests run.
+#
+# What these rules pick is narrowed when it is more than half of the suite, by the
+# seconds in test/times.txt. Then only the own area of each changed file runs, with
+# those that always: below lists. src/cli.ts and any file under src/cli/ then count
+# as the area cli, when test/cli.test.ts is there. The pick runs as it is when no
+# changed file has an own area but those of always:, as for a helper in test/, and
+# with no test/times.txt or one that can't be used. Where the rules run all the
+# tests, they all run.
 #
 # all: lists the files that run all the tests when they change, though the rules
 # above would pick fewer for most of them. Nearly all of hive uses those in src/,
@@ -36,6 +48,16 @@ all:
   - test/run.ts
   - test/shards.ts
 
+# always: lists the areas that run beside the own areas of the changed files when a
+# pick is narrowed, as above. They check the whole repo, so a change to nearly any
+# file can fail them. A pick that isn't narrowed has them only when a change brings
+# them.
+always:
+  - docs
+  - imports
+  - runner/changed
+  - shards
+
 # Many tests start src/cli.ts as a process of its own, so their imports don't
 # show what they run. Each such test file names the hive commands that it
 # starts in a line among the comments at its top, as in
@@ -49,10 +71,11 @@ all:
 # in src/cli/, such as src/cli/space.ts, has that file first. That file brings
 # the command's tests when it changes itself, not through what it imports,
 # since the modules after it say what the command reaches. A changed source
-# file runs each test that starts a command whose modules are that file or
+# file picks each test that starts a command whose modules are that file or
 # reach it through imports. A change to src/cli.ts, or to a file under src/cli/
-# that no command here names, such as src/cli/out.ts, runs every test that
-# starts a command. Each command that src/cli.ts handles is here, and
+# that no command here names, such as src/cli/out.ts, picks every test that
+# starts a command. That is more than half of the suite, so it is narrowed, as
+# above, and runs cli. Each command that src/cli.ts handles is here, and
 # test/runner/changed.test.ts fails when one isn't.
 commands:
   show: [src/cli/factories.ts, src/factory/expand.ts, src/factory/factory.ts]

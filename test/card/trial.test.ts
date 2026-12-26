@@ -14,7 +14,7 @@ import type { Tell } from "../../src/card/go-on.ts";
 import { flakyPairs } from "../../src/card/log-summary.ts";
 import { linesOf, logOf, logTests, readLog } from "../../src/card/log.ts";
 import { position } from "../../src/card/position.ts";
-import { readRun } from "../../src/card/run-file.ts";
+import { outputOf, readRun } from "../../src/card/run-file.ts";
 import type { CaseCard, Run, Trial } from "../../src/card/run-types.ts";
 import { runCard } from "../../src/card/run.ts";
 import { sourceOf } from "../../src/card/source.ts";
@@ -254,13 +254,15 @@ const PRINTED: [what: string, outputs: string[], says: string[], last: string, c
   ["hive doesn't answer", [asks()], ["plan asks something."], "This trial has ended as asked, so none of its steps runs again.", 1],
 ];
 for (const [what, outputs, says, last, code] of PRINTED) {
-  test(`at a question that ${what}, hive says of a trial's step that it asks something, and not that it needs you`, (t) => {
+  test(`at a question that ${what}, hive says of a trial's step that it asks something, and not that it needs you, and keeps nothing of what it prints`, (t) => {
     const { real, repo } = trialRepo(t);
     fakeClaude(t, outputs);
-    const { status, stdout, stderr } = hive(started({ repo, real, stopBefore: ["build"] }).folder, "resume");
+    const { folder } = started({ repo, real, stopBefore: ["build"] });
+    const { status, stdout, stderr } = hive(folder, "resume");
     assert.equal(status, code, stderr);
     assert.deepEqual(stdout.split("\n").filter((line) => line.startsWith("plan ")), says.map((one) => `${one} To see how it went: claude --resume main`));
     assert.equal(`${stdout}${stderr}`.trimEnd().split("\n").at(-1), last);
+    assert.equal(existsSync(outputOf(folder)), false);
   });
 }
 

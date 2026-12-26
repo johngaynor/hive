@@ -10,6 +10,7 @@ import { noteRoutine } from "../../src/routine/routine-note.ts";
 import { CARRY_ON } from "../../src/card/detach.ts";
 import { pickedFor, readChanged } from "../../src/runner/changed.ts";
 import type { Listed } from "../../src/runner/changed.ts";
+import { inArea, readTimes } from "../../src/runner/times.ts";
 import { RUNS_HERE, hiveTest } from "../dispatching.ts";
 import { clonedRepo, setEnv } from "../fake-claude.ts";
 
@@ -57,8 +58,18 @@ const BASE: Record<string, string> = {
   "CLAUDE.md": "one\n",
   "test/card/guides.test.ts": 'const guide = "CLAUDE.md";\n',
   "test/card/lists.test.ts": 'const list = path.join("test", "changed.yaml");\n',
+  "factories/default/build.md": "one\n",
+  "test/factory/factory.test.ts": "one\n",
+  "test/card/by-path.test.ts": 'const folder = "factories/default";\n',
+  "test/card/by-name.test.ts": "const through = \"hive's factory default\";\n",
   "package.json": "{}\n",
 };
+
+/** What a change to a file of factories/default runs beside the area factory: the test files that name it by its folder, and as hive calls it. */
+const NAME_DEFAULT = [
+  "card/by-name, for test/card/by-name.test.ts, which names factories/default",
+  "card/by-path, for test/card/by-path.test.ts, which names factories/default",
+];
 
 /** What a change to src/git/a.ts runs, through each form of import: export … from, import "…", import("…"), import … from and import type … from. */
 const REACH_A = [
@@ -156,11 +167,15 @@ const PICKED: [what: string, change: (checkout: string) => void, areas: string, 
   ["test/changed.yaml, which a test file names without its folder", listChanged, "card/lists", runs("card/lists, for test/card/lists.test.ts, which names test/changed.yaml")],
   ["test/changed.yaml when no test file names it", (c) => (git(c, "rm", "--quiet", "test/card/lists.test.ts"), commit(c), listChanged(c)), "", all("no changed file is in a test area.")],
   ["test/changed.yaml when no test file names it, beside a source file", (c) => (git(c, "rm", "--quiet", "test/card/lists.test.ts"), commit(c), listChanged(c), write(c, "src/watch/watch-main.ts")), "watch", runs("watch, for src/watch/watch-main.ts")],
-  ["a file under factories/", (c) => write(c, "factories/default/build.md"), "", all("factories/default/build.md can't be placed by its path.")],
+  ["a file of a factory under factories/, which test files name", (c) => write(c, "factories/default/build.md"), "card/by-name card/by-path factory", runs(...NAME_DEFAULT, "factory, for factories/default/build.md")],
+  ["a deleted file of a factory", (c) => rmSync(path.join(c, "factories/default/build.md")), "card/by-name card/by-path factory", runs(...NAME_DEFAULT, "factory, for factories/default/build.md")],
+  ["two files of a factory", (c) => (write(c, "factories/default/build.md"), write(c, "factories/default/factory.yaml")), "card/by-name card/by-path factory", runs(...NAME_DEFAULT, "factory, for factories/default/build.md, factories/default/factory.yaml")],
+  ["a file of a factory in a repo with no test/factory/", (c) => (git(c, "rm", "--quiet", "test/factory/factory.test.ts"), commit(c), write(c, "factories/default/build.md")), "", all("factories/default/build.md can't be placed by its path.")],
   ["a test file whose area isn't a plain name", (c) => write(c, "test/card/a b.test.ts"), "", all("test/card/a b.test.ts can't be placed by its path.")],
   ["a file in the all: list", (c) => (write(c, "src/git/worktree.ts"), write(c, "src/watch/watch-main.ts")), "", all("test/changed.yaml says that src/git/worktree.ts needs them all.")],
   ["a file in a folder of the all: list", (c) => write(c, "src/kept/kept.ts"), "", all("test/changed.yaml says that src/kept/kept.ts needs them all.")],
-  ["no change", () => {}, "", all("no file has changed against origin's default branch.")],
+  ...["always: docs", "always: [1]", 'always: ["a b"]'].map((always): (typeof PICKED)[number] => [`a list with ${always}`, (c) => write(c, "test/changed.yaml", `${BASE["test/changed.yaml"]}${always}\n`), "", all("the always: of test/changed.yaml isn't a list of areas.")]),
+  ["no change", () => {},"", all("no file has changed against origin's default branch.")],
   ["no test/changed.yaml", (c) => (rmSync(path.join(c, "test/changed.yaml")), write(c, "src/watch/watch-main.ts")), "", all("this repo has no test/changed.yaml.")],
   ["no origin", (c) => (git(c, "remote", "remove", "origin"), write(c, "src/watch/watch-main.ts")), "", all("this repo has no origin to tell what changed against.")],
   ["a just test that takes no areas", (c) => write(c, "justfile", "test:\n    @echo all\n"), "all", all("this repo's just test takes no areas.")],
@@ -202,8 +217,61 @@ for (const [file, areas, says] of CLI_FILES) {
   });
 }
 
+/** What hive says before the areas of a pick that was `percent`% of the suite, and so was narrowed. */
+const wasWide = (percent: number) => `hive test --changed picked ${percent}% of the tests by test/times.txt, so it runs only the changed files' own areas. The pull request's checks run the rest.`;
+const ALWAYS = "which test/changed.yaml always runs";
+
+/** The made-up list with areas that always run beside a narrowed pick, and one of times where the pick for src/git/a.ts is 51% of the suite. */
+const WITH_ALWAYS = `${BASE["test/changed.yaml"]}always: [docs, shards]\n`;
+const timesOf = (reads: number, picked: number) => `${reads} test/card/reads.test.ts\n${picked} test/watch/watch-main.test.ts\n`;
+const AT_51 = timesOf(49, 51);
+const NARROW_A = ["docs, " + ALWAYS, "git, for src/git/a.ts", "shards, " + ALWAYS];
+
+/** Each row is the files that change in the made-up repo, where one that isn't there is deleted, its test/times.txt, or null for none, what hive says, and what else is changed in the checkout first. */
+const WIDE: [what: string, files: string[], times: string | null, says: string, change?: (checkout: string) => void][] = [
+  ["as today for a pick of exactly 50%", ["src/git/a.ts"], timesOf(50, 50), runs(...REACH_A)],
+  ["narrowed for a pick of 50.4%, which it rounds only to say it", ["src/git/a.ts"], timesOf(49.6, 50.4), `${wasWide(50)}\n${runs(...NARROW_A)}`],
+  ["as today with no list of times", ["src/git/a.ts"], null, runs(...REACH_A)],
+  ["as today with an empty list of times", ["src/git/a.ts"], "", runs(...REACH_A)],
+  ["as today with a list of times that adds up to 0 seconds", ["src/git/a.ts"], timesOf(0, 0), runs(...REACH_A)],
+  ["as today with a bad line in the list of times", ["src/git/a.ts"], `${AT_51}soon test/watch/z.test.ts\n`, runs(...REACH_A)],
+  ["as today with a list of times that can't be read", ["src/git/a.ts"], null, runs(...REACH_A), (c) => mkdirSync(path.join(c, "test/times.txt"))],
+  ["narrowed to the own areas alone with no always:", ["src/git/a.ts"], AT_51, `${wasWide(51)}\n${runs("git, for src/git/a.ts")}`, (c) => write(c, "test/changed.yaml", BASE["test/changed.yaml"])],
+  ["narrowed for a doc beside a source file, with the doc as what brought docs", ["docs/b.md", "src/git/a.ts"], AT_51, `${wasWide(51)}\n${runs("docs, for docs/b.md", ...NARROW_A.slice(1))}`],
+  ["as today for a doc beside a helper, since docs always runs", ["docs/b.md", "test/helper.ts"], "40 test/card/reads.test.ts\n60 test/card/step.test.ts\n", runs("card/step, for test/card/step.test.ts, whose imports reach test/helper.ts", "docs, for docs/b.md")],
+  ["as today for src/cli.ts when there is no test/cli.test.ts", ["src/cli.ts"], "49 test/card/reads.test.ts\n51 test/cli/runs.test.ts\n", CLI_SAYS],
+  ["narrowed to cli too for a deleted file under src/cli/ that a command names", ["src/cli/r.ts", "src/git/a.ts"], AT_51, `${wasWide(51)}\n${runs("cli, for src/cli/r.ts", ...NARROW_A)}`, (c) => {
+    write(c, "test/cli.test.ts", "// Starts hive: none\n");
+    write(c, "test/changed.yaml", WITH_ALWAYS.replace("run: [", "run: [src/cli/r.ts, "));
+  }],
+];
+
+for (const [what, files, times, says, change] of WIDE) {
+  test(`what hive test --changed picks is ${what}`, (t) => {
+    const checkout = based(t);
+    write(checkout, "test/changed.yaml", WITH_ALWAYS);
+    if (times !== null) write(checkout, "test/times.txt", times);
+    change?.(checkout);
+    const changes = files.map((file) => ({ file, deleted: !existsSync(path.join(checkout, file)) }));
+    const areas = says.split("\n").filter((line) => line.startsWith("  ")).map((line) => line.trim().split(",")[0]);
+    assert.deepEqual(pickedFor(checkout, changes, readChanged(checkout) as Listed), { areas, says });
+  });
+}
+
+test("hive test --changed says that its pick is 51% of the suite, and runs only the own areas and those that always run", (t) => {
+  const checkout = based(t);
+  write(checkout, "test/changed.yaml", WITH_ALWAYS);
+  write(checkout, "test/times.txt", AT_51);
+  commit(checkout);
+  git(checkout, "push", "--quiet", "origin", "HEAD:main");
+  write(checkout, "src/git/a.ts", "export const a = 2;\n");
+  const { status, stdout, stderr } = hiveTest(checkout, "--changed");
+  assert.deepEqual([status, stdout, stderr], [0, "docs git shards\n", `${wasWide(51)}\n${runs(...NARROW_A)}\n${RUNS_HERE}`]);
+});
+
 /**
- * Each row is a file of hive's own, and the areas that a change to it must pick, among others. Only for
+ * Each row is a file of hive's own, and the areas that a change to it must pick, among others, before a pick of more
+ * than half of the suite is narrowed. Only for
  * src/card/events.ts and src/notify/run.ts are they the areas that CLAUDE.md once gave in a table,
  * which hive test --changed took the place of, so those two rows keep that check. The table also gave cli and
  * herdr/chats for src/notify/run.ts, though neither runs it: test/cli.test.ts starts no command of hive notifier, and
@@ -219,6 +287,8 @@ const HIVES_OWN: [file: string, areas: string[]][] = [
   ["test/fake-telegram.ts", ["card/trial", "herdr/settings", "install", "notify/notifier", "notify/notifier-acts", "notify/notifier-brief", "notify/notifier-chats", "notify/notifier-events", "notify/notifier-merges"]],
   ["test/notify/notifier-shared.ts", ["card/trial", "notify/notifier-acts", "notify/notifier-brief", "notify/notifier-chats", "notify/notifier-events", "notify/notifier-merges"]],
   ["test/changed.yaml", ["git/git-hardened", "repo/commands", "runner/changed"]],
+  ["factories/default/imports/base.yaml", ["card/cli-chat", "card/cli-watch", "cli", "factory", "fixture", "herdr/factory-tile", "herdr/space-tab", "routine/routine-start", "routine/routine-stop", "runner/changed", "space/space", "space/space-commands", "watch/watch-factory", "watch/watch-fixes", "watch/watch-protected", "watch/watch-todo", "watch/watching-space"]],
+  ["factories/docs/factory.yaml", ["cli", "factory", "fixture", "herdr/factory-tile", "space/space", "watch/watch-automerge"]],
 ];
 
 /** Whether an area runs among those picked, by its own name or by a folder area that holds it, as herdr holds herdr/chats. */
@@ -231,10 +301,66 @@ const hivesList = () => readChanged(HIVE) as Listed;
 
 for (const [file, areas] of HIVES_OWN) {
   test(`hive test --changed picks the areas that a change to hive's own ${file} must run`, () => {
-    const { areas: picked, says } = pickedFor(HIVE, [{ file, deleted: false }], hivesList());
+    const { areas: picked, says } = pickedFor(HIVE, [{ file, deleted: false }], hivesList(), { narrows: false });
     assert.deepEqual(areas.filter((area) => !runsAmong(picked, area)), [], says);
   });
 }
+
+/** Each row is a file of a factory that hive ships, and the areas that a change to it must not pick, since their test files name only the other factory. It is the pick before it is narrowed, since narrowing one that is too wide would leave them out. */
+const NOT_PICKED: [file: string, areas: string[]][] = [
+  ["factories/docs/factory.yaml", ["card/cli-chat", "watch/watch-todo"]],
+  ["factories/default/imports/base.yaml", ["watch/watch-automerge"]],
+];
+
+for (const [file, areas] of NOT_PICKED) {
+  test(`hive test --changed doesn't pick the tests that name only the other factory for hive's own ${file}`, () => {
+    const { areas: picked, says } = pickedFor(HIVE, [{ file, deleted: false }], hivesList(), { narrows: false });
+    assert.ok(picked.includes("factory"), says); // A run of all the tests has no areas.
+    assert.deepEqual(areas.filter((area) => runsAmong(picked, area)), [], says);
+  });
+}
+
+test("a change to a file right in hive's own factories/, in no factory's folder, runs all the tests", () => {
+  const picked = pickedFor(HIVE, [{ file: "factories/made.md", deleted: false }], hivesList());
+  assert.deepEqual(picked, { areas: [], says: all("factories/made.md can't be placed by its path.") });
+});
+
+/** How much of hive's own suite, in %, the areas that a change to `files` picks are before they are narrowed, by its test/times.txt. */
+function hivesShare(files: string[]): number {
+  const { areas } = pickedFor(HIVE, files.map((file) => ({ file, deleted: false })), hivesList(), { narrows: false });
+  const times = [...readTimes(path.join(HIVE, "test/times.txt"))];
+  const sum = (some: typeof times) => some.reduce((sum, [, seconds]) => sum + seconds, 0);
+  return (100 * sum(times.filter(([test]) => areas.some((area) => inArea(test, area))))) / sum(times);
+}
+
+/** Each row is a file of hive's own whose pick is more than half of the suite, and exactly the areas that a change to it runs, each with why. */
+const NARROWED: [file: string, lines: string[]][] = [
+  ["src/cli/usage.ts", ["cli, for src/cli/usage.ts", `docs, ${ALWAYS}`, `imports, ${ALWAYS}`, `runner/changed, ${ALWAYS}`, `shards, ${ALWAYS}`]],
+  ["src/agent/claude.ts", ["agent, for src/agent/claude.ts", `docs, ${ALWAYS}`, `imports, ${ALWAYS}`, `runner/changed, ${ALWAYS}`, `shards, ${ALWAYS}`]],
+  ["src/runner/reach.ts", [`docs, ${ALWAYS}`, `imports, ${ALWAYS}`, "runner, for src/runner/reach.ts", `shards, ${ALWAYS}`]],
+];
+
+for (const [file, lines] of NARROWED) {
+  test(`hive test --changed runs only the own area of hive's own ${file} and those that always run, since it picks more than half of the suite`, () => {
+    const share = hivesShare([file]);
+    assert.ok(share > 50, `${share}%`);
+    const picked = pickedFor(HIVE, [{ file, deleted: false }], hivesList());
+    assert.deepEqual(picked, { areas: lines.map((line) => line.split(",")[0]), says: `${wasWide(Math.round(share))}\n${runs(...lines)}` });
+  });
+}
+
+test("a change to hive's own test/fake-claude.ts, which has no area of its own, runs all that it picks, though that is more than half of the suite", () => {
+  const change = [{ file: "test/fake-claude.ts", deleted: false }];
+  const share = hivesShare(["test/fake-claude.ts"]);
+  assert.ok(share > 50, `${share}%`);
+  assert.deepEqual(pickedFor(HIVE, change, hivesList()), pickedFor(HIVE, change, hivesList(), { narrows: false }));
+});
+
+test("each area that hive's own test/changed.yaml always runs has a test", () => {
+  const { always } = hivesList();
+  assert.ok(always.length > 0);
+  assert.deepEqual(always.filter((area) => !existsSync(path.join(HIVE, `test/${area}.test.ts`)) && !existsSync(path.join(HIVE, "test", area))), []);
+});
 
 test("a change to hive's own CLAUDE.md picks docs and card/step-told, which names it, but neither cli nor watch/watch-main, which don't", () => {
   const { areas: picked, says } = pickedFor(HIVE, [{ file: "CLAUDE.md", deleted: false }], hivesList());
@@ -318,7 +444,8 @@ test("hive's own test/changed.yaml maps each command that src/cli.ts handles, to
 });
 
 test("each of hive's own test files that starts the CLI names commands that test/changed.yaml maps, or none", () => {
-  const { says } = pickedFor(HIVE, [{ file: "src/cli.ts", deleted: false }], hivesList());
+  const { says } = pickedFor(HIVE, [{ file: "src/cli.ts", deleted: false }], hivesList(), { narrows: false });
+  assert.match(says, / through src\/cli\.ts$/m); // It has the lines of the tests that start a command.
   assert.deepEqual(says.split("\n").filter((line) => line.includes("counts as starting every command")), []);
 });
 
@@ -347,7 +474,12 @@ const UNPLACED_SAYS = all(`${MANY_UNPLACED.slice(0, -1).join(", ")} and ${MANY_U
 const TOLD: [what: string, files: string[], says: string][] = [
   ["all of a list that is short enough", longNamed(4).map(testOf), runs(...longNamed(4).map(lineOf))],
   ["that one more area runs than the list has room for", longNamed(5).map(testOf), `${runs(...longNamed(4).map(lineOf))}\nAnd 1 more area.`],
-  ["the start of what brought an area that many files did", MANY_WATCH, runs(`${`watch, for ${MANY_WATCH.join(", ")}`.slice(0, 297)}…`)],
+  ["that its pick was narrowed, and then the first areas", ["src/cli/usage.ts", ...longNamed(3).map(testOf)], [
+    wasWide(Math.round(hivesShare(["src/cli/usage.ts", ...longNamed(3).map(testOf)]))),
+    runs("cli, for src/cli/usage.ts", `docs, ${ALWAYS}`, `imports, ${ALWAYS}`, ...longNamed(2).map(lineOf)),
+    "And 3 more areas.",
+  ].join("\n")],
+  ["the start of what brought an area that many files did",MANY_WATCH, runs(`${`watch, for ${MANY_WATCH.join(", ")}`.slice(0, 297)}…`)],
   ["the start and the end of why all the tests run, when many files can't be placed", MANY_UNPLACED, `${UNPLACED_SAYS.slice(0, 747)} … ${UNPLACED_SAYS.slice(-250)}`],
 ];
 

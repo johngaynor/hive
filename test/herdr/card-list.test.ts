@@ -9,7 +9,7 @@ import { THEME, context, fakeHerdr, newWorld, read, world } from "../fake-herdr.
 
 const FOLDER = "/code/api-worktrees/export";
 /** A card whose step runs on Opus, as cards.ts gives it but for its `tests`. */
-const working = (text: string, more: object = {}) => ({ id: "LAB-1", title: "Export orders", name: "export", folder: FOLDER, status: "Working", text, since: 1000, steps: ["plan", "build"], at: 1, model: "opus", cost: null, pid: 7, asks: null, link: null, resume: null, answer: null, said: null, clear: null, stop: { key: "s1", command: ["node", "cli.ts", "stop"] }, ...more });
+const working = (text: string, more: object = {}) => ({ id: "LAB-1", title: "Export orders", name: "export", folder: FOLDER, status: "Working", text, since: 1000, steps: ["plan", "build"], at: 1, model: "opus", cost: null, pid: 7, asks: null, link: null, resume: null, answer: null, said: null, clear: null, stop: { key: "s1", command: ["node", "cli.ts", "stop"] }, follow: ["node", "cli.ts", "follow"], ...more });
 
 /** The section with these cards read and its pill Agents picked, and what `draw` then draws of it. */
 async function agents(...cards: object[]) {

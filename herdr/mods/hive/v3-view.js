@@ -1,8 +1,10 @@
 // Which view the layout hive-v3 shows at the right, under its head row: Overview, with
 // the tiles Test runs, Test balance, This Mac and Services, and the issues, Cards, with the tiles Pipeline, Card timeline and Flow,
 // Compute, with the tiles Fleet, Autoscaler and Scaling trends, Settings, with the tile Space, those that settings.js draws and the tile Factory,
-// or Routines, one tile, which routineview.js draws. They are a stack in the layout, and
-// the switch in the head row, which views.js draws, picks one. The tile Needs you and
+// Routines, one tile, which routineview.js draws, or Terminal, with the tabs of the Herdr
+// space over the terminals of the active one, which Herdr draws itself. They are a stack in the layout, and
+// the switch in the head row, which views.js draws, picks one. A click on Follow, which
+// card-list.js draws, picks Terminal too. The tile Needs you and
 // Chat are at the left of every view, outside the stack, so a switch leaves them as they
 // are.
 //
@@ -14,7 +16,7 @@ import { layout, run } from "herdr";
 import { find } from "./chat.js";
 
 /** The views, and what the switch calls each. */
-export const V3_VIEWS = { overview: "Overview", cards: "Cards", compute: "Compute", settings: "Settings", routines: "Routines" };
+export const V3_VIEWS = { overview: "Overview", cards: "Cards", compute: "Compute", settings: "Settings", routines: "Routines", terminal: "Terminal" };
 const STACK = "v3-views";
 /** The part of the stack that has the view. */
 const partOf = (view) => `v3-${view}`;
