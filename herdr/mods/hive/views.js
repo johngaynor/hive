@@ -1,5 +1,5 @@
 // The head row over the whole window. The switch in it picks one of the views Overview,
-// Cards, Compute, Settings and Routines, as v3-view.js has them. They are at the right,
+// Cards, Compute, Settings, Routines and Terminal, as v3-view.js has them. They are at the right,
 // and the tile Needs you and Chat are at the left of every one, so the switch changes
 // only the right side.
 //
@@ -45,7 +45,7 @@ export function samples(t) {
   const cards = ["Asking", "Stuck", "Working"].map((status, i) => ({ name: `card-${i}`, folder: `/code/card-${i}`, status, since: 0, asks: null, resume: null }));
   const known = { at: { repo: "/code/api", cards }, answers: {}, rows: ["busy", "idle", "off"].map((state) => ({ state })), waits: 1, account: { limits: { weekly: { used: 56, resets: "Mon 6am", resetsAt: Infinity } } }, rented: { count: 3, hour: 0.68, today: 4.2 } };
   const unknown = { at: {}, answers: {}, rows: [], waits: 0, account: undefined, rented: null };
-  const rows = [["10.23.456789", "api", "overview", known, 1200], [null, "a-space-with-a-name-that-is-too-long-for-the-selector", "compute", known, 760], [null, null, "overview", unknown, 1200], [null, "api", "settings", known, 1200], [null, "api", "cards", known, 1200], [null, "api", "routines", known, 1200]];
+  const rows = [["10.23.456789", "api", "overview", known, 1200], [null, "a-space-with-a-name-that-is-too-long-for-the-selector", "compute", known, 760], [null, null, "overview", unknown, 1200], [null, "api", "settings", known, 1200], [null, "api", "cards", known, 1200], [null, "api", "routines", known, 1200], [null, "api", "terminal", known, 1200]];
   return rows.map(([version, space, view, read, width], i) => div().id(`views-sample-${i}`).w(width).h(40).flex_none().child(head(t, version, space, view, countsOf(t, read))));
 }
 
