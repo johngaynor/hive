@@ -324,7 +324,7 @@ hive says what is wrong with each skill in the own folder of a factory or a rout
 | A link at any depth in the skill's folder, or one that is that folder, is on the way to it in `skills/`, or is `skills` itself | `<path>: it is a link` |
 | A `SKILL.md` right in `skills/` | `skills/SKILL.md: a skill is a folder in skills/`, or the same with `workers/<name>/skills` |
 | A `SKILL.md` in the folder of another skill, at any depth | `<at>/SKILL.md: it is inside the skill skills/tidy`, with the nearest one around it |
-| Two skills of one name in `skills/`, or in those of one worker, such as in `skills/a/` and `skills/b/`, but for those that no worker sees, as told below | `skills/a/tidy and skills/b/tidy: two skills have the name tidy`. With more, each later one is told with the first |
+| Two skills of one name in `skills/`, or in those of one worker, such as in `skills/a/` and `skills/b/`, or in [two folders of that worker's](#how-a-factorys-skills-reach-its-workers), but for those that no worker sees, as told below | `skills/a/tidy and skills/b/tidy: two skills have the name tidy`. With more, each later one is told with the first |
 
 **Four keys are refused for what Claude Code would do with them,** whatever they hold:
 
@@ -368,7 +368,8 @@ workers/reviewer/skills/grade/references/scale.md
 - **A worker that [an import file selects](#imports) has the skills that it has there,** those under `workers/<name>/skills/` in the import's folder. They count as its own, so one takes the place of a factory-wide one of the same name, which is always the factory's own.
 - **A worker of the factory's own that [extends a shared one](#what-a-factory-can-extend) has that one's skills and its own,** whatever its name. One of its own takes the place of a shared one of the same name whole, with every file of it.
 - **You can give a selected worker more skills without a `worker.md` for it,** in `workers/<name>/skills/` of the factory's own folder. One there takes the place of an imported one in the same way. No key leaves out a skill of a selected worker.
-- **A `workers/<name>/skills/` with no `worker.md` beside it is for the worker of that name in any capitals,** since a Mac takes the two folders for one. That goes for a worker of the factory's own and for one of an import, and in the import's folder too.
+- **A `workers/<name>/skills/` with no `worker.md` beside it is for the worker of that name,** or when there is none, for one whose name differs only in its capitals. That goes for a worker of the factory's own and for one of an import, and in the import's folder too. A disk that tells capitals apart, as most do on Linux, can have both folders. The worker then has the skills of both, and one name in both is [a problem](#what-hive-asks-of-a-skill).
+- **On a Mac, two such folders are one, with the name of the one made first,** and hive takes that for the worker's name. So with `workers/Reviewer/skills/` made before `workers/reviewer/worker.md`, there is a worker `Reviewer` and none called `reviewer`. When the two are in the folder of an import, an import file that selects `reviewer` is refused: `imports/base.yaml: it selects the worker reviewer, and factories/default has no workers/reviewer/worker.md`. Give the two folders the same name, and the factory is the same on any computer.
 - **A skill of a worker that the factory doesn't have reaches no one,** and hive doesn't say so.
 - **Only the steps of a card get skills,** and not the judge of [a scorer](#scorers) or the agent of a routine.
 

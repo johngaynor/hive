@@ -1762,11 +1762,12 @@ for (const [what, records, shared, local, file, was] of OLDER) {
   });
 }
 
-/** What is wrong with a factory: `shared` changes the folder that it imports, and `local` its own, given the commit. `local` gives back a folder that it closed, for the test to open again. */
+/** What is wrong with a factory: `shared` changes the folder that it imports, and `local` its own, given the commit. `local` gives back a folder that it closed, for the test to open again. `skip` is as TWO_NAMES_ARE_ONE has it. */
 interface Wrong {
   shared?: (factory: string) => void;
   local?: (folder: string, sha: string) => string | void;
   problems: (sha: string, folder: string) => string[];
+  skip?: string | false;
 }
 
 const BASE = "imports/base.yaml";
@@ -1849,6 +1850,8 @@ const withNotes = (folder: string) => {
 
 /** Whether the disk takes a name in any case, as a Mac's does. */
 const ANY_CASE = existsSync(import.meta.filename.toUpperCase());
+/** Why a test is skipped whose factory needs two folders with names that differ only in their capitals, or false where it can have them. */
+const TWO_NAMES_ARE_ONE = ANY_CASE && "this disk takes the two names for one";
 /** Each row is a factory with a prompt file that has the name of the folder of another step's prompt, in other capitals, and the two steps with their prompts. */
 const PROMPTS_APART: [what: string, make: (t: TestContext) => string, prompts: Record<string, string>][] = [
   [
@@ -1869,7 +1872,7 @@ const PROMPTS_APART: [what: string, make: (t: TestContext) => string, prompts: R
   ],
 ];
 for (const [what, make, prompts] of PROMPTS_APART) {
-  test(`a factory ${what} has a prompt file called as another prompt's folder, in other capitals, can be used where a disk tells the two apart`, { skip: ANY_CASE && "this disk takes the two names for one" }, (t) => {
+  test(`a factory ${what} has a prompt file called as another prompt's folder, in other capitals, can be used where a disk tells the two apart`, { skip: TWO_NAMES_ARE_ONE }, (t) => {
     const { steps } = readFactory(expanded(make(t)));
     assert.deepEqual(Object.fromEntries(Object.keys(prompts).map((name) => [name, steps[name]!.prompt])), prompts);
   });
@@ -2407,6 +2410,14 @@ const WRONG: [what: string, wrong: Wrong][] = [
     ["two skills of one name", withSkills(`${ITS_SKILLS}/a/tidy`, `${ITS_SKILLS}/b/tidy`), `${ITS_SKILLS}/a/tidy and ${ITS_SKILLS}/b/tidy: two skills have the name tidy`],
   ] as [string, (factory: string) => void, string][]).map(([what, shared, problem]): [string, Wrong] => [`selects a worker with ${what}`, { shared, problems: () => [`${BASE}: ${problem}`] }]),
   [
+    "selects a worker with two skills of one name, one of them in a folder of its name in other capitals with no worker.md",
+    {
+      shared: withSkills(`${ITS_SKILLS}/code/tidy`, "workers/Reviewer/skills/tidy"),
+      problems: () => [`${BASE}: workers/Reviewer/skills/tidy and ${ITS_SKILLS}/code/tidy: two skills have the name tidy`],
+      skip: TWO_NAMES_ARE_ONE,
+    },
+  ],
+  [
     "selects a worker with a skill with hooks, which one of its own takes the place of",
     { shared: skillsWith([`${ITS_SKILLS}/tidy`], "hooks: {}"), local: withSkills(`${ITS_SKILLS}/tidy`), problems: () => [`${BASE}: ${ITS_SKILLS}/tidy/SKILL.md: ${RUNS_HOOKS}`] },
   ],
@@ -2495,8 +2506,8 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ["has hooks and selects a worker that isn't there", { local: (folder, sha) => { write("factory.yaml", `${extending()}hooks: []\n`)(folder); imports("default", "foreman, reviewer, auditor")(folder, sha); }, problems: () => ["factory.yaml: it has hooks, which hive can't run yet", `${BASE}: it selects the worker auditor, and ${IN} has no workers/auditor/worker.md`] }],
 ];
 
-for (const [what, { shared, local, problems }] of WRONG) {
-  test(`a factory that ${what} can't be used, and says so for its own folder`, (t) => {
+for (const [what, { shared, local, problems, skip = false }] of WRONG) {
+  test(`a factory that ${what} can't be used, and says so for its own folder`, { skip }, (t) => {
     const { folder, sha } = strictOf(t, shared);
     const shut = local?.(folder, sha);
     try {
@@ -2866,8 +2877,8 @@ for (const [which, make] of [["imports nothing", copyOfFactory], ["imports", (t:
   });
 }
 
-/** Each row is what is put in the folder of a factory beside the files that hive reads, and the problems that this gives, none when it can still be used as if that weren't there. `change` gives back a folder that it closed, for the test to open again. */
-const BESIDE: [what: string, change: (folder: string) => string | void, problems: (folder: string) => string[]][] = [
+/** Each row is what is put in the folder of a factory beside the files that hive reads, and the problems that this gives, none when it can still be used as if that weren't there. `change` gives back a folder that it closed, for the test to open again. `skip` is as TWO_NAMES_ARE_ONE has it. */
+const BESIDE: [what: string, change: (folder: string) => string | void, problems: (folder: string) => string[], skip?: string | false][] = [
   ["a skill and an automation that is on", (folder) => { withSkills("skills/tidy")(folder); automation("nightly", SCHEDULE)(folder); }, () => [isOn("nightly")]],
   // Each has its own SKILL.md, in skills/tidy, and what is told of that file.
   ...([
@@ -2950,6 +2961,16 @@ const BESIDE: [what: string, change: (folder: string) => string | void, problems
       "skills/a/tidy and skills/b/tidy: two skills have the name tidy",
       "skills/a/tidy and skills/look: two skills have the name tidy",
     ],
+  ],
+  [
+    "a skill with hooks and three skills of one name of a worker, two of them in folders of its name in other capitals with no worker.md",
+    (folder) => { skillsWith(["skills/look"], "hooks: {}")(folder); withSkills(`${ITS_SKILLS}/code/tidy`, "workers/Reviewer/skills/tidy", "workers/REVIEWER/skills/tidy")(folder); },
+    () => [
+      `skills/look/SKILL.md: ${RUNS_HOOKS}`,
+      "workers/REVIEWER/skills/tidy and workers/Reviewer/skills/tidy: two skills have the name tidy",
+      `workers/REVIEWER/skills/tidy and ${ITS_SKILLS}/code/tidy: two skills have the name tidy`,
+    ],
+    TWO_NAMES_ARE_ONE,
   ],
   [
     "two skills of one name that is no skill's name",
@@ -3077,9 +3098,9 @@ const BESIDE: [what: string, change: (folder: string) => string | void, problems
   ["a closed automations/@base", closingMade("automations/@base", 0o000), (folder) => [`automations/@base: it can't be read: EACCES: permission denied, scandir '${folder}/automations/@base'`]],
   ...["runners", "routers"].map((all): (typeof BESIDE)[number] => [`a file in the place of ${all}`, write(all, ""), (folder) => [`${all}: it can't be read: ENOTDIR: not a directory, scandir '${folder}/${all}'`]]),
 ];
-for (const [what, change, problems] of BESIDE) {
+for (const [what, change, problems, skip = false] of BESIDE) {
   for (const [which, make] of [["imports nothing", copyOfFactory], ["imports", (t: TestContext) => strictOf(t).folder]] as const) {
-    test(`a factory that ${which} and has ${what} ${problems("").length > 0 ? "can't be used" : "can be used"}`, (t) => {
+    test(`a factory that ${which} and has ${what} ${problems("").length > 0 ? "can't be used" : "can be used"}`, { skip }, (t) => {
       const folder = make(t);
       const plain = expanded(folder); // So that a record of it is there, which must not hide what is put in it after that.
       const shut = change(folder);
@@ -3479,6 +3500,19 @@ const IMPORTED_SKILLS: [what: string, make: (t: TestContext) => string, files: R
     { foreman: [], reviewer: [`${ITS_SKILLS}/tidy`] },
   ],
   [
+    "selects a worker, and not the other one that its import has of that name in other capitals, each with a skill",
+    importingWith(inTurn((factory) => writeWorker(factory, "Reviewer", "description: Other.", "Other."), skillOf(ITS_SKILLS, "tidy", "Theirs"), skillOf("workers/Reviewer/skills", "look", "Other"))),
+    { [`${ITS_SKILLS}/tidy/SKILL.md`]: textOf("tidy", "Theirs") },
+    { foreman: [], reviewer: [`${ITS_SKILLS}/tidy`] },
+    TWO_NAMES_ARE_ONE,
+  ],
+  [
+    "selects a worker that its import takes from another, where both of these have a skill for all, which reaches no worker of it,",
+    (t) => chainOf(t, skillOf("skills", "ask", "Middle"), undefined, inTurn(skillOf("skills", "look", "Innermost"), skillOf(ITS_SKILLS, "tidy", "Innermost"))).folder,
+    { [`${ITS_SKILLS}/tidy/SKILL.md`]: textOf("tidy", "Innermost") },
+    { foreman: [], reviewer: [`${ITS_SKILLS}/tidy`] },
+  ],
+  [
     "selects a worker that its import takes from another, with skills of its own in both",
     (t) => chainOf(t, inTurn(skillOf(ITS_SKILLS, "tidy", "Middle"), skillOf(ITS_SKILLS, "ask", "Middle")), undefined, inTurn(skillOf(ITS_SKILLS, "tidy", "Innermost", "notes.md"), skillOf(ITS_SKILLS, "look", "Innermost", "notes.md"))).folder,
     {
@@ -3551,7 +3585,7 @@ const IMPORTED_SKILLS: [what: string, make: (t: TestContext) => string, files: R
       [`${ITS_SKILLS}/tidy/SKILL.md`]: textOf("tidy", "Theirs"),
     },
     { foreman: [], reviewer: [`${ITS_SKILLS}/tidy`], Auditor: ["workers/Auditor/skills/tidy"], auditor: ["workers/auditor/skills/ask", "workers/auditor/skills/tidy"] },
-    ANY_CASE && "this disk takes the two names for one",
+    TWO_NAMES_ARE_ONE,
   ],
 ];
 for (const [what, make, files, sets, skip = false] of IMPORTED_SKILLS) {
@@ -3584,11 +3618,41 @@ for (const level of ["skills", ITS_SKILLS]) {
   });
 }
 
-test("a skill with something wrong in it of a worker that an import takes from another is a problem after the chain that leads to it, also when the factory doesn't select that worker", (t) => {
-  const { folder, second } = chainOf(t, undefined, "foreman", skillsWith([`${ITS_SKILLS}/tidy`], "hooks: {}"));
-  assert.deepEqual(problemsIn(() => expanded(folder)), inner(second, `${BASE}: ${ITS_SKILLS}/tidy/SKILL.md: ${RUNS_HOOKS}`));
-  assert.deepEqual(kept(), []);
-});
+/** Each row is where something is wrong with a skill of a worker that an import takes from another, or has more skills for, what makes a factory that takes workers of that import, with its problems, and how many expanded factories there are by then, none of them of that factory. */
+const WRONG_IN_CHAIN: [where: string, make: (t: TestContext) => { folder: string; problems: string[] }, folders: number][] = [
+  [
+    "in the one that the import takes it from, after the chain that leads there, also when the factory doesn't select that worker",
+    (t) => {
+      const { folder, second } = chainOf(t, undefined, "foreman", skillsWith([`${ITS_SKILLS}/tidy`], "hooks: {}"));
+      return { folder, problems: inner(second, `${BASE}: ${ITS_SKILLS}/tidy/SKILL.md: ${RUNS_HOOKS}`) };
+    },
+    0,
+  ],
+  [
+    "in the import's own folder",
+    (t) => ({ folder: chainOf(t, skillsWith([`${ITS_SKILLS}/tidy`], "hooks: {}")).folder, problems: [`${BASE}: ${ITS_SKILLS}/tidy/SKILL.md: ${RUNS_HOOKS}`] }),
+    1, // That of the import, whose own skills aren't read for that.
+  ],
+  [
+    "in what the import was expanded into, where a file of it is closed by the time that another factory takes that",
+    (t) => {
+      const { folder, second } = chainOf(t, undefined, undefined, skillOf(ITS_SKILLS, "tidy", "Innermost", "notes.md"));
+      const closed = path.join(expanded(folder), ITS_SKILLS, "tidy/notes.md"); // In the import's folder too, since the two come to the same files.
+      chmodSync(closed, 0o000);
+      const another = over(path.join(tempFolder(t), "another"), second, "strict");
+      swap(another, "factory.yaml", "name: Strict", "name: Another"); // So that it has no record itself, and its import is read from the one that it has.
+      return { folder: another, problems: [`${BASE}: ${ITS_SKILLS}/tidy/notes.md: it can't be read: EACCES: permission denied, open '${closed}'`] };
+    },
+    1,
+  ],
+];
+for (const [where, make, folders] of WRONG_IN_CHAIN) {
+  test(`something wrong with a skill of a worker of an import that itself imports is told when it is ${where}`, (t) => {
+    const { folder, problems } = make(t);
+    assert.deepEqual(problemsIn(() => expanded(folder)), problems);
+    assert.equal(kept().length, folders);
+  });
+}
 
 test("a factory with two foremen can be imported, also from its record, and is refused as a card's own, with the record of that import and without it", (t) => {
   const twoForemen = (factory: string) => { writeWorker(factory, "lead", "workerRole: foreman", "Lead."); replacing("foreman: lead")(factory); };

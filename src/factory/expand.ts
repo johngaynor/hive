@@ -48,7 +48,8 @@ import { isMissing, isThere, namesIn, readFile } from "./read.ts";
 import type { Reader } from "./read.ts";
 import { mapping, readYaml } from "./schema.ts";
 import { settledProblems } from "./servers.ts";
-import { filesOfSkills } from "./skills.ts";
+import { filesOfSkills, sameName } from "./skills.ts";
+import type { Skill } from "./skills.ts";
 
 /** The folder in ~/.hive that the expanded factories are in. */
 const EXPANDED = "expanded";
@@ -90,6 +91,9 @@ export type Files = Map<string, Buffer>;
 /** Skills, by the folder that they are in in what a factory expands to, `skills` or `workers/<name>/skills`, each with every file of them by its path from there, such as tidy/SKILL.md. */
 type Skills = Map<string, Files>;
 
+/** The skills as they are in the own folder of a factory or an import, by the folder there that they are in, with every file of them as Skills has it. */
+type ReadSkills = Map<string, { files: Files; skills: Skill[] }>;
+
 /** What readFactory is told of the factory that it reads. */
 interface Reading {
   ofRoutine: boolean;
@@ -107,7 +111,7 @@ interface Own {
   workers: Worker[];
   /** Each of its files that settles what it expands to, with the bytes that the rest here was made of. */
   files: Files;
-  /** The skills in its own folder. */
+  /** The skills in its own folder, as atWorkers has them. */
   skills: Skills;
 }
 
@@ -257,11 +261,14 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
   const { scorers, problems: ofScorers } = isOwn ? readScorers(folder, reader) : { scorers: [], problems: [] };
   const { suites, problems: ofSuites } = isOwn ? readSuites(folder, reader) : { suites: [], problems: [] };
   const { skills, problems: ofSkills } = isOwn ? readOwnSkills(folder, ofWorkers, { ofRoutine: reading.ofRoutine, reader }) : { skills: new Map(), problems: [] };
+  /** Its own skills as atWorkers has them, with those of the workers that `imports` select. */
+  const skillsFor = (imports: Import[]) => atWorkers(skills, [...workers.map(({ name }) => name), ...imports.flatMap((one) => one.workers)]);
   const unused = isOwn ? unusedProblems(folder, [...ofScorers, ...ofSuites], ofSkills) : [];
   // Before what is on record is taken, since that doesn't go by the factory's own automations.
   const twice = ownAndGiven(folder, ofFiles.imports);
   if (ofFiles.imports.length === 0 && ofFiles.problems.length === 0 && !extendsSettings && !extendsBlueprint && stepsThatExtend.length === 0 && !workers.some(extendsWorker)) {
-    if (unused.length > 0) throw new FactoryError(folder, [...new Set([...problemsOf(folder, reading), ...unused])]); // Both can tell what is wrong with a scorer.md or a suite's files.
+    const wrong = [...unused, ...skillsFor([]).problems];
+    if (wrong.length > 0) throw new FactoryError(folder, [...new Set([...problemsOf(folder, reading), ...wrong])]); // Both can tell what is wrong with a scorer.md or a suite's files.
     if (skills.size === 0) return { plain: folder, imports: [] };
   }
 
@@ -280,6 +287,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
   const steps = stepsThatExtend.map(({ name, at, stage }) => ({ name, at, extended: follow(stage.extends, "blueprint", read), ...changesOf(stage, name, `blueprint.${at}`) }));
   const extending = new Map(workers.filter(extendsWorker).map((worker) => [worker.name, follow((worker.settings as { extends?: unknown }).extends, "worker", read)]));
   const ofTwoPlaces = takenTwice(read.imports, workers, extending);
+  const placed = skillsFor(read.imports);
   const problems = [
     ...steps.reduce((left, { at, extended }) => without(left, `${SPEC} blueprint.${at}.extends`, extended), without(settings.reduce((left, extended) => without(left, `${SPEC} extends`, extended), ofSpec), `${SPEC} blueprint.extends`, taken)),
     ...[...extending].reduce((left, [name, extended]) => without(left, `workers/${name}/worker.md extends`, extended), ofWorkers),
@@ -300,10 +308,11 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
     ...twice,
     ...ownScorersGiven(scorers, read.imports),
     ...unused,
+    ...placed.problems,
   ];
   if (loops.length > 0) throw new FactoryError(folder, problems); // Before anything more is fetched for a chain that has no end.
 
-  const own: Own = { folder, spec, workers, files, skills };
+  const own: Own = { folder, spec, workers, files, skills: placed.skills };
   const shared = new Map<Import, Shared>();
   for (const one of read.imports) {
     const blocks = settings.flatMap((extended) => (extended !== null && "from" in extended && extended.from === one ? [extended.name] : []));
@@ -542,18 +551,18 @@ const skillsAt = (name: string) => `workers/${name}/skills`;
  * in the place of an override of a worker of that name, which readWorkers tells. One of
  * a worker that isn't there is read too, since an import can bring that worker.
  */
-function readOwnSkills(folder: string, ofWorkers: string[], how: { ofRoutine: boolean; reader: Reader }): { skills: Skills; problems: string[] } {
+function readOwnSkills(folder: string, ofWorkers: string[], how: { ofRoutine: boolean; reader: Reader }): { skills: ReadSkills; problems: string[] } {
   let workers: string[] = [];
   try {
     workers = readdirSync(path.join(folder, "workers")).filter((name) => !isAlias(name)).sort();
   } catch {
     // There are none, or readWorkers tells why they can't be read.
   }
-  const skills: Skills = new Map();
+  const skills: ReadSkills = new Map();
   /** Reads those in the folder `at`, and gives what is wrong with them. */
   const read = (at: string): string[] => {
-    const { files, problems } = filesOfSkills(folder, at, how);
-    if (files.size > 0) skills.set(at, files);
+    const { files, skills: its, problems } = filesOfSkills(folder, at, how);
+    if (files.size > 0) skills.set(at, { files, skills: its });
     return problems;
   };
   const problems = read("skills");
@@ -565,22 +574,43 @@ function readOwnSkills(folder: string, ofWorkers: string[], how: { ofRoutine: bo
 }
 
 /**
- * `given`, the skills that some workers have from an import, with `own`, those in the
- * own folder of the factory that takes these workers, over them: one of `own` takes the
- * place of the given one of its name for that worker, with every file of it. `workers`
- * are the names of the factory's own workers. A worker's folder in `own` can be there
- * with no worker.md. Then it is for the worker of `given` or `workers` whose name is the
- * same by `folded`, and its skills go where that one has them, so that the two aren't
- * one folder on a Mac and two elsewhere. `given` stays as it is.
+ * The skills of `read`, each folder's where the worker that it is for has its own, and a
+ * problem for each skill with the name of one before it that is for the same worker, as
+ * readSkills has for two in one folder. `workers` are the names of the workers that the
+ * factory has or takes. A worker's folder can be there with no worker.md, beside the
+ * worker's own on a disk that tells capitals apart. Then it is for the worker whose name
+ * is the same by `folded`. The folder of a worker that isn't there stays where it is.
  */
-function withOwnSkills(given: Skills, own: Skills, workers: string[]): Skills {
+function atWorkers(read: ReadSkills, workers: string[]): { skills: Skills; problems: string[] } {
+  const known = workers.map(skillsAt).sort(); // A disk can list them in any order.
+  const skills: Skills = new Map();
+  /** The first skill that goes to each place. */
+  const first = new Map<string, Skill>();
+  const problems: string[] = [];
+  for (const [from, { files, skills: its }] of read) {
+    const to = known.includes(from) ? from : (known.find((other) => folded(other) === folded(from)) ?? from);
+    for (const skill of its) {
+      const place = `${to}/${skill.name}`;
+      const before = first.get(place);
+      if (before === undefined) first.set(place, skill);
+      else problems.push(sameName(before, skill));
+    }
+    skills.set(to, new Map([...(skills.get(to) ?? []), ...files]));
+  }
+  return { skills, problems };
+}
+
+/**
+ * `given`, the skills that some workers have from an import, with `own`, those of the
+ * factory that takes these workers, over them: one of `own` takes the place of the given
+ * one of its name for that worker, with every file of it. `given` stays as it is.
+ */
+function withOwnSkills(given: Skills, own: Skills): Skills {
   const skills: Skills = new Map(given);
-  const known = [...given.keys(), ...workers.map(skillsAt)];
   const nameIn = (file: string) => file.split("/")[0]!;
   for (const [at, files] of own) {
-    const to = known.includes(at) ? at : (known.find((other) => folded(other) === folded(at)) ?? at);
     const names = new Set([...files.keys()].map(nameIn));
-    skills.set(to, new Map([...[...(skills.get(to) ?? [])].filter(([file]) => !names.has(nameIn(file))), ...files]));
+    skills.set(at, new Map([...[...(skills.get(at) ?? [])].filter(([file]) => !names.has(nameIn(file))), ...files]));
   }
   return skills;
 }
@@ -891,7 +921,7 @@ function readTheirs(one: Import, root: string, chain: Import[], fetch: boolean, 
   const itsBlueprint = mapping(written.blueprint) ?? {};
 
   const links = new Set(importLinks(root));
-  /** The folders in workers/ that can have skills of a worker that is selected: its own, and each with no worker.md that withOwnSkills takes for that. */
+  /** The folders in workers/ that can have skills of a worker that is selected: its own, and each with no worker.md that atWorkers takes for that. */
   let withSkills: string[] = [];
   const workersLink = linkTo(root, "workers");
   if (workersLink !== null) links.add(workersLink);
@@ -1036,14 +1066,14 @@ function selectedScorers(one: Import, root: string, from: string, its: ReturnTyp
  */
 function selectedSkills(workers: string[], folders: string[], root: string, from: string): { skills: Skills; problems: string[] } {
   const problems: string[] = [];
-  const read = (folder: string, name: string): [string, Files] => {
+  const read = (folder: string, name: string) => {
     const its = filesOfSkills(folder, skillsAt(name), { ofRoutine: false, reader: readFile });
     problems.push(...its.problems);
-    return [skillsAt(name), its.files];
+    return its;
   };
-  const given: Skills = new Map(workers.map((name) => (from === root ? [skillsAt(name), new Map()] : read(from, name))));
-  const own: Skills = new Map(folders.filter((folder) => workers.some((name) => folded(name) === folded(folder))).map((folder) => read(root, folder)));
-  return { skills: withOwnSkills(given, own, []), problems }; // No `workers`, since a folder of `folders` that isn't of one of them has no worker.md.
+  const given: Skills = new Map(workers.map((name) => [skillsAt(name), from === root ? new Map() : read(from, name).files]));
+  const own = atWorkers(new Map(folders.filter((folder) => workers.some((name) => folded(name) === folded(folder))).map((folder) => [skillsAt(folder), read(root, folder)])), workers);
+  return { skills: withOwnSkills(given, own.skills), problems: [...problems, ...own.problems] };
 }
 
 /** Whether `folder` is a folder that has `name` in it, in those very capitals, since a Mac finds a file by its name in others too. */
@@ -1449,7 +1479,7 @@ function result(own: Own, workerDefaults: unknown, changed: Prompted | null, key
   }
   // readFactory is to refuse a prompt that withPromptsApart left, so no skill goes where one is, or readFactory would take that for the prompt.
   const left = promptsOf(own.folder, mapping(blueprint) ?? {}).map(({ file }) => folded(file)).filter(isAmongSkills);
-  for (const [at, its] of withOwnSkills(given, own.skills, local)) {
+  for (const [at, its] of withOwnSkills(given, own.skills)) {
     for (const [file, bytes] of its) {
       const name = `${at}/${file}`;
       if (!left.some((prompt) => `${folded(name)}/`.startsWith(`${prompt}/`))) files.set(name, bytes);
