@@ -251,6 +251,16 @@ const TAKEN: [what: string, set: (t: TestContext, repo: ReturnType<typeof cloned
     { billedTo: null },
   ],
   [
+    "review, which handed off as failed, and was then stopped before hive had begun a new one",
+    (_, { checkout }) => {
+      ran(checkout, "review", "failed", 20, "critic");
+      logs(checkout, "review", "started", 10);
+      return { handoffs: FAILED_AT_REVIEW, began: began("review", "critic", 2, 20) };
+    },
+    [/^--resume=critic$/],
+    { billedTo: null },
+  ],
+  [
     "review, which crashed, which the human had since, and whose hive was then killed in a new one",
     (_, { checkout }) => {
       ran(checkout, "review", "crashed", 40, "critic");

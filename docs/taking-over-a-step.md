@@ -46,7 +46,7 @@ The step then goes on in that session once you hand it back, also when it would 
 So `hive take` refuses a step that has none of them:
 
 - **It has had no session yet, and would start a new one,** such as the first review of a card, or its first step.
-- **hive doesn't know the session that it had,** since it was stopped or killed in a new one under an older hive, which didn't keep the id. Once review was stopped or killed so, the session of its hand-off before that doesn't count any more either.
+- **hive can't tell which session it had last,** since it was stopped or killed and an older hive, which didn't keep the id, had run it by then. Once review was stopped or killed so, the session of its hand-off before that doesn't count any more either.
 - **Another step [had the web or an MCP server](step-keys.md#letting-a-step-use-the-web) in the only one that there is.**
 
 `hive take` also refuses, says why, exits with 1 and leaves the card as it was:

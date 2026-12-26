@@ -73,9 +73,10 @@ export interface ToTake {
  * over. With none of the three, it is the session that the step carries on by
  * itself, or else that of the step's own last hand-off, as for a review, which
  * starts a new one each time. A hand-off counts so only when it is the card's last,
- * no other step had the web or an MCP server in its session, and the last run has
- * an end in the log and wasn't killed. Such a run is of an older hive, which didn't
- * say which session it began.
+ * no other step had the web or an MCP server in its session, and none can have come
+ * after that: the last run has an end in the log and wasn't killed, or the run says
+ * that hive began no session since. An older hive didn't say which it began, so
+ * after one, a run that was cut short can have had a session that hive doesn't know.
  */
 export function sessionToTake(factory: Factory, run: Run, lines: Entry[]): ToTake | null {
   const { next, gate, slices } = position(factory, run);
@@ -90,8 +91,9 @@ export function sessionToTake(factory: Factory, run: Run, lines: Entry[]): ToTak
     const { session, heard } = since.reduce((newest, one) => (one.at >= newest.at ? one : newest)); // Of two at the same time, the crash is the later one.
     return { session, heard };
   }
-  const ranSince = line?.event === "started" || line?.event === "killed";
-  const own = last?.step === next && !ranSince && !othersHeard(factory, run, last, step) ? last : undefined;
+  const wasCut = line?.event === "started" || line?.event === "killed";
+  const mayHaveNewer = wasCut && began?.session !== last?.session;
+  const own = last?.step === next && !mayHaveNewer && !othersHeard(factory, run, last, step) ? last : undefined;
   const session = (carriedOn(factory, run, step) ?? own)?.session;
   return session === undefined ? null : { session, heard: false };
 }
