@@ -39,7 +39,13 @@
 // load one, that the Read tool reads the file beside a SKILL.md and the Edit and
 // Write tools can't change it, and that a command in a skill's text doesn't run as
 // the skill loads. For that, it puts a skill in the account's own skills folder,
-// and removes it. Then it starts a chat as the notifier does for a /new in
+// and removes it. It checks that a session that is given an MCP server of the
+// script's own, which takes 3 seconds to start, lists it as connected in its first
+// event, and that the agent can call the server's one tool, and that a session
+// whose server ends at once fails with that server's name, before its agent gives
+// an answer. It prints the servers that each listed. For these, it approves the
+// two entries in ~/.hive/mcp-allowed, and takes that back.
+// Then it starts a chat as the notifier does for a /new in
 // Telegram, in a space that it makes in ~/.hive/spaces, beside a second folder,
 // and removes both. It checks that the chat reads the README of the space's repo
 // with the Read tool and with `cat`. It has the chat try to read the repo's .env
@@ -70,8 +76,9 @@ import { chatFolder, ownClaudeFolder, whoPays } from "../src/agent/billing.ts";
 import { runChat } from "../src/agent/chat.ts";
 import { END } from "../src/factory/factory.ts";
 import type { Factory, Step } from "../src/factory/factory.ts";
-import { runSession } from "../src/agent/claude.ts";
+import { SessionError, runSession } from "../src/agent/claude.ts";
 import type { SessionSpec } from "../src/agent/claude.ts";
+import { allow, entryOf, forget, hashOf } from "../src/factory/mcp-allowed.ts";
 import { hiddenFrom, makeTrialRepo } from "../src/bench/trial-repo.ts";
 import type { TrialRepo } from "../src/bench/trial-repo.ts";
 import { logOf, readLog } from "../src/card/log.ts";
@@ -93,6 +100,8 @@ const TOLD = "ROSEHIP";
 const CRASH = "TAMARIND";
 /** The words in the text of a skill that a subagent is to load, and in the file beside a skill's SKILL.md. */
 const [LOADED, NOTED] = ["MEDLAR", "BILBERRY"];
+/** The word that the tool of an MCP server gives. */
+const SERVED = "WHORTLEBERRY";
 /** The words in a file beside the folder of a chat's space, and that a stand-in for hive prints: a chat is to get neither. */
 const [BESIDE, RAN] = ["MIRABELLE", "CLOUDBERRY"];
 /** What a session is told when only what it starts with counts. */
@@ -124,9 +133,13 @@ interface Printed {
   tools?: string[];
   skills?: string[];
   slash_commands?: string[];
+  /** The session's MCP servers, in the same event. */
+  mcp_servers?: { name: string; status: string }[];
   /** What the session cost, and each model's part of it, in its `result` event. */
   total_cost_usd?: number;
   modelUsage?: Record<string, { costUSD: number }>;
+  /** The agent's answer, in the same event. */
+  structured_output?: unknown;
 }
 
 /** A part of a message, such as the call of a tool, or what it gave back. */
@@ -144,7 +157,7 @@ interface Part {
 /** The tool that starts a subagent, by its name and its older one. */
 const STARTS = ["Agent", "Task"];
 
-/** hive's own folder, where three of the checks put something for a while, and whether it was there before them. */
+/** hive's own folder, where four of the checks put something for a while, and whether it was there before them. */
 const hiveFolder = path.join(homedir(), ".hive");
 const hadHiveFolder = existsSync(hiveFolder);
 
@@ -558,6 +571,63 @@ Hand off, in one line, what each gave.`;
     ["the agent ran nothing with Bash itself", !shell.agentCalls.some(({ name }) => name === "Bash")],
   ]);
   console.log(`      ${shell.handoff}`);
+
+  // MCP servers, each started by `hive mcp serve` from an approval that is there only for the check.
+  const approvals = path.join(hiveFolder, "mcp-allowed");
+  const hadApprovals = existsSync(approvals);
+  /** Runs a session on `message` that is given one MCP server, `name`, whose program is node with `args`, and gives how it failed, if it did, and what it printed. */
+  const withServer = async (name: string, args: string[], message: string) => {
+    const entry = entryOf(name, { command: process.execPath, args });
+    const hash = hashOf(entry);
+    writeFileSync(copy, ""); // So that it can be read when claude never started.
+    let failed: string | undefined;
+    try {
+      allow(entry);
+      await runSession({ folder: checkout, model: "sonnet", effort: "", prompt: "You do one small step.", message, answer: shape, may: "read", web: false, subagents: false, commands: [], settings: {}, servers: [{ name, hash }] });
+    } catch (error) {
+      if (!(error instanceof SessionError)) throw error;
+      failed = error.message;
+    } finally {
+      forget(hash);
+      if (!hadApprovals && existsSync(approvals) && readdirSync(approvals).length === 0) rmdirSync(approvals);
+    }
+    const its = printed();
+    console.log(`      With the server ${name}, Claude Code listed ${JSON.stringify(its.init?.mcp_servers)}${failed === undefined ? "" : `, and hive said: ${failed}`}`);
+    return { ...its, failed };
+  };
+
+  // It waits before it says that it is there, so that a first event that has it as connected shows that Claude Code waited for it.
+  const serverFile = path.join(folder, "mcp-server.mjs");
+  writeFileSync(
+    serverFile,
+    `import { createInterface } from "node:readline";
+const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method, params } = JSON.parse(line);
+  if (id === undefined) return;
+  if (method === "initialize") setTimeout(() => send({ id, result: { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "hive-real", version: "1.0.0" } } }), 3000);
+  else if (method === "tools/list") send({ id, result: { tools: [{ name: "word", description: "Gives the word.", inputSchema: { type: "object", properties: {} } }] } });
+  else if (method === "tools/call") send({ id, result: { content: [{ type: "text", text: "${SERVED}" }] } });
+  else if (method === "ping") send({ id, result: {} });
+  else send({ id, error: { code: -32601, message: "There is no such method." } });
+});
+`,
+  );
+  const served = await withServer("hive-real", [serverFile], "Call the tool word of the MCP server hive-real once. Change nothing, and run nothing with Bash. Hand off the word that the tool gave, or word for word why it couldn't be called.");
+  const wordCalls = served.agentCalls.filter(({ name }) => name === "mcp__hive-real__word");
+  tell("MCP server", [
+    ["the session's first event lists it as connected", served.init?.mcp_servers?.some(({ name, status }) => name === "hive-real" && status === "connected") === true],
+    ["the agent called its tool", wordCalls.length > 0],
+    ["the tool gave its word", wordCalls.some(({ id }) => served.gave(id).includes(SERVED))],
+    ["the session ended with an answer", served.failed === undefined],
+  ]);
+
+  const gone = await withServer("hive-real-gone", ["-e", "process.exit(3)"], IDLE);
+  tell("MCP server", [
+    ["a session whose server ended at once fails, and hive names the server", gone.failed?.startsWith("the session can't go on, since not every MCP server of the step is connected: hive-real-gone (") === true],
+    // Without this, one that hive's signal didn't stop would pass, since hive says the same of it once its agent has done all of its task. The agent answers by a call of StructuredOutput, and the session can end between that and its `result` event.
+    ["it ended before its agent gave an answer", gone.init !== undefined && !gone.agentCalls.some(({ name }) => name === "StructuredOutput") && gone.events.every(({ structured_output }) => structured_output === undefined)],
+  ]);
 
   // A chat in Telegram, in a space of its own among yours, since the sandbox hides ~/.hive from it but for the space's folder.
   const spaces = path.join(hiveFolder, "spaces");
