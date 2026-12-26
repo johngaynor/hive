@@ -12,7 +12,9 @@ import { dispatcherFile } from "../../src/runner/reach.ts";
 import { CLI, LIMIT, ownHome, test } from "../dispatching.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 
-const after = (minutes: string) => `A rented machine is given back after ${minutes} with no run, at the levels low, moderate and aggressive.\n`;
+const after = (minutes: string) => `A rented machine is given back after ${minutes} with no run, at the levels low, moderate and aggressive. A spare stays while a run waits or a rented machine has one, and for that long after.\n`;
+/** What it says when the levels have times that differ, from what it says of the machines. */
+const differ = (machines: string) => `${machines} A spare stays while a run waits or a rented machine has one, and for its level's time after.\n`;
 const NO_DISPATCHER = "No dispatcher is running, so this counts once one runs.\n";
 const REFUSED = "hive rent idle takes a whole number of minutes from 1 to 60 with m, as in 5m.\n";
 const NO_IDLE = "~/.hive/dispatcher/rent-idle has no idle time that hive knows. Set one with hive rent idle <time>, as in hive rent idle 1m.\n";
@@ -40,8 +42,8 @@ const SAYS: [what: string, files: Files, dispatcher: boolean | 500 | "older", gi
   ["alone says the time that is set, and nothing of the dispatcher", allAt(5), false, [], 0, after("5 minutes"), allAt(5)],
   ["alone says the time that rent-idle has", [null, "5\n"], false, [], 0, after("5 minutes"), [null, "5\n"]],
   ["alone says 1 minute when none was set", [null, null], false, [], 0, after("1 minute"), [null, null]],
-  ["alone says each level's time when only low has another", ['{"low":{"idle":5}}', null], true, [], 0, "A rented machine is given back after 5 minutes with no run at low, after 1 minute at moderate and after 1 minute at aggressive.\n", ['{"low":{"idle":5}}', null]],
-  ["alone says each level's own time before that of rent-idle", ['{"moderate":{"idle":1}}', "5\n"], true, [], 0, "A rented machine is given back after 5 minutes with no run at low, after 1 minute at moderate and after 5 minutes at aggressive.\n", ['{"moderate":{"idle":1}}', "5\n"]],
+  ["alone says each level's time when only low has another", ['{"low":{"idle":5}}', null], true, [], 0, differ("A rented machine is given back after 5 minutes with no run at low, after 1 minute at moderate and after 1 minute at aggressive."), ['{"low":{"idle":5}}', null]],
+  ["alone says each level's own time before that of rent-idle", ['{"moderate":{"idle":1}}', "5\n"], true, [], 0, differ("A rented machine is given back after 5 minutes with no run at low, after 1 minute at moderate and after 5 minutes at aggressive."), ['{"moderate":{"idle":1}}', "5\n"]],
   ["alone says the time that each level has of its own, whatever rent-idle has", [allAt(5)[0], "soon\n"], true, [], 0, after("5 minutes"), [allAt(5)[0], "soon\n"]],
   ...["0m", "61m", "5", "2h", "1.5m", "05m", "-5m", ""].map((time): (typeof SAYS)[number] => [`refuses ${JSON.stringify(time)}`, [null, "7\n"], true, [time], 1, REFUSED, [null, "7\n"]]),
   ["alone says so when rent-idle can't be understood", [null, "61\n"], true, [], 1, NO_IDLE, [null, "61\n"]],

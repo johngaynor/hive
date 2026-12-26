@@ -957,7 +957,7 @@ for (const [what, first, choices, on, red, click, given, answer, then, after, re
     const shown = rented(settings);
     assert.deepEqual([shown.choices, shown.on, shown.dimmed, shown.said], [choices, on, choices.map(() => false), red.map((text) => [text, "ansi1"])]);
     assert.deepEqual(shown.texts.slice(0, 2), [{ text: "Rented machines", color: "foreground" }, { text: "Idle for", color: "foreground" }]);
-    assert.deepEqual(shown.texts[2 + choices.length], { text: "A rented machine is given back after this long with no run, at the levels low, moderate and aggressive.", color: "muted" });
+    assert.deepEqual(shown.texts[2 + choices.length], { text: "A rented machine is given back after this long with no run, at the levels low, moderate and aggressive. A spare stays while a run waits or a rented machine has one, and for this long after.", color: "muted" });
     for (const marked of on) shown.click(marked);
     assert.equal(world.asked.length, 1, "a click on the one that is marked does nothing");
 
