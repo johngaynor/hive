@@ -31,7 +31,7 @@ const ROOT = {
   terminal_padding: [6, 18],
 };
 
-test("hive-v3 has its own colours, a head row, and under it Needs you over Chat at the left, and at the right a stack of Overview, Cards and Compute, each with its tiles, each at its size, and Settings, with the tile Space and the block of the other columns over the tile Factory, which is as wide as all of them", () => {
+test("hive-v3 has its own colours, a head row, and under it Needs you over Chat at the left, and at the right a stack of Overview, Cards and Compute, each with its tiles, each at its size, Settings, with the tile Space and the block of the other columns over the tile Factory, which is as wide as all of them, Routines, and Terminal, with the row of the tabs over the active one", () => {
   const v3 = loaded();
   const { children: [window, bar, ...more], ...root } = v3;
   assert.deepEqual(root, ROOT);
@@ -154,6 +154,34 @@ test("hive-v3 has its own colours, a head row, and under it Needs you over Chat 
                       { ...tile("v3-routines-box", { weight: 1 }, {}), children: [{ id: "v3-routines-tile", type: "block", content: { mod: "hive", props: { part: "routines" } } }] },
                       gap("v3-routines-right"),
                     ]),
+                    // Both blocks are Herdr's own.
+                    view("v3-terminal", [
+                      {
+                        ...tile("v3-terminal-box", { weight: 1 }, {}),
+                        children: [
+                          { id: "tabs", type: "block", size: { px: 46 }, content: { mod: "sheet-tabs" } },
+                          {
+                            id: "main",
+                            type: "block",
+                            background: "border",
+                            content: {
+                              tab: "active",
+                              pane: {
+                                gap: 1,
+                                background: "background",
+                                border: { width: 1, color: "background" },
+                                focus: { width: 1, color: "accent" },
+                                focus_lone: false,
+                                veil: 0.15,
+                                lone: true,
+                                header: { content: { mod: "sheet-pane" }, program_background: true, height: 32 },
+                              },
+                            },
+                          },
+                        ],
+                      },
+                      gap("v3-terminal-right"),
+                    ]),
                   ],
                 },
               ],
@@ -176,14 +204,14 @@ function start(more: object = {}) {
   };
 }
 
-const SWITCH = ["v3-view-overview", "v3-view-cards", "v3-view-compute", "v3-view-settings", "v3-view-routines"];
+const SWITCH = ["v3-view-overview", "v3-view-cards", "v3-view-compute", "v3-view-settings", "v3-view-routines", "v3-view-terminal"];
 
 test("in hive-v3, the head row has the logo, the space selector and the switch, with Overview lit, at the left, then the six counts, and nothing after them", async () => {
   start();
   const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
   const row = new ViewsHead().draw(THEME);
   const { texts, ids } = drawn(row);
-  assert.deepEqual(texts.map(({ text }) => text), ["Space", "api", "Overview", "Cards", "Compute", "Settings", "Routines", "–", "need you", "–", "working", "–", "rented", "–/h", "–", "tests", "–", "weekly", "–", "rented today"]);
+  assert.deepEqual(texts.map(({ text }) => text), ["Space", "api", "Overview", "Cards", "Compute", "Settings", "Routines", "Terminal", "–", "need you", "–", "working", "–", "rented", "–/h", "–", "tests", "–", "weekly", "–", "rented today"]);
   assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["v3-logo", "space-selector", "space-selector-face", "v3-switch", ...SWITCH, "v3-counts", "v3-count-needs", "v3-count-working", "v3-count-rented", "v3-count-tests", "v3-count-weekly", "v3-count-today"]);
   assert.deepEqual(SWITCH.filter((id) => ids.get(id).fill === "selected"), ["v3-view-overview"]);
   const [logo, selector, toggle, , counts] = row.kids;
@@ -284,6 +312,8 @@ const CLICKS: [from: string, to: string, runs: unknown[]][] = [
   ["cards", "cards", []],
   ...["overview", "cards", "compute", "settings"].flatMap((other): [string, string, unknown[]][] => [[other, "routines", [selects("routines")]], ["routines", other, [selects(other)]]]),
   ["routines", "routines", []],
+  ...["overview", "cards", "compute", "settings", "routines"].flatMap((other): [string, string, unknown[]][] => [[other, "terminal", [selects("terminal")]], ["terminal", other, [selects(other)]]]),
+  ["terminal", "terminal", []],
 ];
 for (const [from, to, runs] of CLICKS) {
   test(`in hive-v3, with ${from} showing, a click on ${to} ${runs.length === 0 ? "does nothing" : "shows that one, and lights its button"}`, async (t) => {
@@ -502,7 +532,7 @@ test("the Chat section asks Herdr to show and focus the chat whichever view show
     return world.runs;
   };
   const shown = [["layout.select", { stack: "chat-body", child: "chat-pane" }], ["agent.focus", { terminal: "t1" }]];
-  for (const view of ["overview", "cards", "settings", "routines", "compute"]) {
+  for (const view of ["overview", "cards", "settings", "routines", "terminal", "compute"]) {
     await goTo(view);
     byId(world.layout, "chat-body").active = "chat-none"; // As Herdr loads it, so that each view has the same to ask for.
     assert.equal(byId(world.layout, "v3-views").active, `v3-${view}`);

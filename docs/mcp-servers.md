@@ -11,7 +11,7 @@ Two more commands are for Claude Code to run, in place of an approved server's o
 - **`hive mcp serve <hash>`** runs the program of a server with a `command`.
 - **`hive mcp headers <hash>`** prints the headers of a server with a `url`.
 
-**hive gives no session an MCP server yet,** so nothing runs these two by itself. hive still [refuses a factory that has a server](the-factory-spec.md#what-hive-refuses-of-020) everywhere but in `hive mcp`, so no card goes through it.
+**hive gives no agent an MCP server yet,** so nothing runs these two by itself. Its code can [start a session with some](#how-a-server-reaches-a-session), but no step passes it any. hive still [refuses a factory that has a server](the-factory-spec.md#what-hive-refuses-of-020) everywhere but in `hive mcp`, so no card goes through it.
 
 ## Which servers there are
 
@@ -105,6 +105,40 @@ Each of these is a problem, which goes to stderr, with exit code 1. No value is 
 | The program can't be started, such as when it isn't there | `hive can't start docs-mcp, the program of the MCP server docs: ENOENT` |
 
 `hive mcp <factory>` looks only at whether the file of an approval is there. So it lists a server whose file was changed as approved, though neither command takes it. `hive mcp allow` writes the file anew.
+
+## How a server reaches a session
+
+`runSession` in `src/agent/claude.ts`, which starts the session of every step, can be given MCP servers: for each its name, the hash of its approved entry, and its `url` when it has one. No step gives it any yet. A session that is given some differs from any other in two arguments, and in how it can end.
+
+**It gets the servers with `--mcp-config`,** as JSON, in which hive itself takes the place of each server's own entry:
+
+- **One with a `command`** is hive with `mcp serve <hash>`.
+- **One with a `url`** has that `url`, and hive with `mcp headers <hash>` as its `headersHelper`, a command that Claude Code runs as it connects, to get the headers.
+- **It is the hive that starts the session,** by the full path of its node and of its `src/cli.ts`. So another `hive` or `node` on your `PATH` is never taken.
+- **It holds no secret that the factory names,** neither the value nor the `{{NAME}}`, since `env`, `headers`, `command` and `args` stay in the approval, and only the hash leads there. hive fills the secrets in once Claude Code runs it, as said [above](#how-a-server-gets-its-secrets). The `url` is there as the factory writes it. So a key that is written out in it is there too, and `ps` can show it while the session runs.
+- **It has no other server.** hive gives every session `--strict-mcp-config`, with which Claude Code passes over the servers that you have set up yourself, or that the repo has.
+
+**It may use the tools of these servers,** since `--allowedTools` has `mcp__<server>` for each. No one is there to ask, so Claude Code would refuse them otherwise. It still refuses a tool that a `deny` or `ask` rule of [the repo's own `.claude/settings.json`](what-an-agent-can-do.md#what-an-agent-can-do) names, as `mcp__docs` names all of those of `docs`, since such a rule goes before what is allowed. The server is `connected` all the same, so hive doesn't stop the session for it. hive's hook looks only at commands, so it sees none of these calls, and the sandbox doesn't hold what a server does.
+
+**A session that is carried on gets both arguments again,** since Claude Code keeps neither. So does the new one that hive starts when Claude Code no longer has the old one.
+
+**A server's name can have only the letters from A to Z, in capitals or not, digits and `-`, and single `_` between them.** A session with any other doesn't start, and hive says which name it was. In the list of what is allowed, a server called `x,Bash` would let the agent run every command, and with two `_` in a row its name can't be told from that of a tool.
+
+**Nor does a session start with a `url` that has a `${` in it.** By its docs, Claude Code fills in a `${NAME}` in the `url` of a server in a `.mcp.json` from its own environment, which in API mode has your Anthropic API key. So such a `url` could send the key to the server, or lead to another host than the one you approved. The message says `the session can't start, since the url of its MCP server docs has a ${ in it, and Claude Code could put a variable of its own environment there, such as a key`. `hive mcp allow` still approves such an entry.
+
+**When a server isn't connected, the step fails.** Claude Code waits for the servers before the agent's first turn, up to 30 seconds by default, but goes on without one that didn't connect. The agent would then work, and be paid for, without that tool. So hive reads the `init` event that Claude Code prints as the session begins, which lists each server with its status:
+
+- **Each server has to be there as `connected`.** When one has another status or isn't in the list, hive stops the session at once, and says which and how it stands: `the session can't go on, since not every MCP server of the step is connected: docs (failed), files (not in Claude Code's list)`. An answer that it still gives doesn't count.
+- **Without that event, no answer counts.** hive then says `the session's answer doesn't count, since Claude Code didn't say whether the MCP servers of the step are connected: docs, files`. A session that fails by itself before the event keeps its own reason.
+- **hive can't say why it isn't connected,** since what `hive mcp serve` or its program says goes to Claude Code. You can look for the cause yourself:
+  - Run `hive mcp <factory>` first. It lists a server as `not approved` when you never approved it, when you took that back and when its entry has changed since. `hive mcp allow` approves the entry as it is now.
+  - For one that is `approved` there, run `hive mcp serve <hash>`, in a terminal with no `HIVE_SECRET_<name>` set, since a session has none. It says what is wrong with the approval or a secret, or shows what the program prints. A program that starts well may print nothing and wait, until you end it with Ctrl-C. For a server with a `url`, run `hive mcp headers <hash>`, which prints the secrets when nothing is wrong.
+  - The hash is the name, without the `.json`, of [the approval's file](#what-an-approval-is-of) that holds the entry as the factory has it now. A file with an older entry of the server, which you approved before it changed, tells only of a session that was given that one. When no file holds the entry as it is now, though it is `approved`, the text of its file was changed, and `hive mcp allow` writes it anew.
+- **hive goes only by the status.** It doesn't check before the session that each server is approved or that its secrets are there. One with a `command` can't start then, so it isn't connected. For one with a `url`, `hive mcp headers` fails, and whether Claude Code connects without the headers is up to Claude Code and the server. When it does, the server is there as `connected`, and the session goes on.
+- **It can still cost a little.** The agent's first turn can have begun by the time that hive has read the event.
+- **hive looks only once.** A server that is lost later doesn't have hive stop the session.
+
+The tests show this with a stand-in for Claude Code. `node test/real-claude.ts` shows [with the real one](what-an-agent-can-do.md#what-an-agent-can-do) that a server with a `command` connects and that the agent can call its tool, and that a session with one that ends at once fails before its agent gives an answer.
 
 ## Why you approve each entry
 
