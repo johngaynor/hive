@@ -177,7 +177,7 @@ export class BalanceTile {
     cx.notify();
   }
 
-  /** Sets the level, or saves the number of shards, that was picked in a menu since it last looked, if one was. With one of each, the level is set and the other is dropped, as is any pick from while a script runs. */
+  /** Gives what was picked in the menus since it last looked, if anything was, to `apply` and `applyShards`. Each drops its pick when it finds a script running, or when that pick holds already. The level goes first, so a number that was picked too is dropped once level.ts has started, but not when the level holds already, which starts nothing. */
   takePick(cx) {
     const [picked, word] = [pickedLevel(), pickedShards()];
     if (picked !== null) {

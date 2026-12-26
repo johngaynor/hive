@@ -593,7 +593,7 @@ for (const [what, menu, word, part, kept] of [["a level", "open", "Low", "level-
   });
 }
 
-test("the Test balance tile sets the level, and drops the number of shards, when it finds a pick of both at once", async () => {
+test("the Test balance tile sets the level, and drops the number of shards, when it finds a pick of a level that doesn't hold yet and one of a number at once", async () => {
   const it = await setting();
   const [levels, numbers] = [it.open(), it.openShards()];
   it.clickLine(numbers, "8", "shards-menu");
