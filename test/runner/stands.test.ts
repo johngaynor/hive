@@ -121,6 +121,23 @@ for (const [what, pins, name, waitingFor] of PINNED_TO) {
   });
 }
 
+/** Each row is what the dispatcher says of how it rents, and what the panel gets of the machines that are starting and leaving. */
+const RENTING: [what: string, says: Partial<State>, has: Pick<Line, "starting" | "leaving">][] = [
+  ["both", { renting: { rented: 5, why: null, starting: 3, leaving: 1 } }, { starting: 3, leaving: 1 }],
+  ["only that some are starting", { renting: { rented: 5, why: null, starting: 2 } }, { starting: 2 }],
+  ["only that some are leaving", { renting: { rented: 5, why: null, leaving: 4 } }, { leaving: 4 }],
+  ["neither", { renting: { rented: 5, why: null } }, {}],
+  ["nothing of how it rents, as one of an older hive,", {}, {}],
+];
+
+for (const [what, says, has] of RENTING) {
+  test(`the panel gets how many rented machines are starting and leaving, each only when the dispatcher says it, from one that says ${what}`, async (t) => {
+    await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [idle(OWN)], waiting: [], ...says })));
+    const said = JSON.parse((await panelSays()).stdout) as Line;
+    assert.deepEqual(Object.fromEntries(Object.entries(said).filter(([key]) => ["starting", "leaving"].includes(key))), has);
+  });
+}
+
 const CONNECTED = { ...idle("mini"), isConnected: true, rented: { price: 0.17, since: 7, cost: 0.12345 } };
 const LEFT = { ...gone("you@mini"), isConnected: false };
 /** Each row is a machine as the dispatcher has it, the prices in hive's file, or null when that can't be read, what its row then says of what it costs, or undefined for a machine of your own, and whether it is rented and connected, or undefined when the dispatcher is of an older hive, which doesn't say what the rented ones cost. */
