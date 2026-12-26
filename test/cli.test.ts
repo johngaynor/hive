@@ -1,4 +1,4 @@
-// Starts hive: show, mcp, secret, run, answer, resume, stop, follow, design, bench
+// Starts hive: show, mcp, secret, run, answer, resume, take, stop, follow, design, bench
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -866,7 +866,7 @@ for (const [what, where, args, reads, says] of REPO_REFUSED) {
 }
 
 /** Each row is a command that works only in a card's own worktree. */
-for (const args of [["answer", "x"], ["resume"], ["stop"], ["follow"]]) {
+for (const args of [["answer", "x"], ["resume"], ["take"], ["stop"], ["follow"]]) {
   test(`hive ${args.join(" ")}, from the folder of a space with two repos, says to go to the card's own worktree`, (t) => {
     const { from } = acme(t, "the folder of a space with two repos");
     const { status, stdout, stderr } = hive(from, ...args);
