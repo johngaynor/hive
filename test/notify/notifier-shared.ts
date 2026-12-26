@@ -9,7 +9,7 @@ import path from "node:path";
 import type { TestContext } from "node:test";
 import type { EventName } from "../../src/card/events.ts";
 import { CLI, until } from "../dispatching.ts"; // Which gives the tests a home folder of their own, before NOTIFY below is in it.
-import { fakeTelegram } from "../fake-telegram.ts";
+import { REPLIES, fakeTelegram } from "../fake-telegram.ts";
 import type { Asked, FakeTelegram } from "../fake-telegram.ts";
 import { heard } from "../heard.ts";
 import { remember } from "../leftovers.ts";
@@ -121,10 +121,11 @@ export function keepChatIn(thread: number, waiting: Record<number, string>, more
   writeFileSync(chatFile(thread, "chat.json"), JSON.stringify({ name: "acme: What is it?", space: spaceFolder("acme"), session: null, account: null, ...more }));
 }
 
-/** Each message that the bot sent: its chat, its thread, which is undefined for the main one, and its text. */
-export const messagesOf = (telegram: FakeTelegram) => sentOf(telegram).map(({ body }) => [body.chat_id, body.message_thread_id, body.text]);
+/** Each message that the bot sent: its chat, its thread, which is undefined for the main one, and its text, or its Markdown. */
+export const messagesOf = (telegram: FakeTelegram) => sentOf(telegram).map((asked) => [asked.body.chat_id, asked.body.message_thread_id, textOf(asked)]);
 
-/** The messages that the fake was asked to send. */
-export const sentOf = (telegram: FakeTelegram) => telegram.asked().filter(({ method }) => method === "sendMessage");
-export const textOf = ({ body }: Asked) => body.text as string;
+/** The messages that the fake was asked to send, with Markdown or without. */
+export const sentOf = (telegram: FakeTelegram) => telegram.asked().filter(({ method }) => REPLIES.includes(method));
+/** What a message or a draft says, in Markdown when it has that. */
+export const textOf = ({ body }: Asked) => (body.rich_message === undefined ? body.text : (body.rich_message as { markdown: string }).markdown) as string;
 export const buttonsOf = ({ body }: Asked) => ((body.reply_markup as { inline_keyboard: Record<string, string>[][] } | undefined)?.inline_keyboard ?? []).flat();

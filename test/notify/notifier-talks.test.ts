@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -14,10 +14,10 @@ import { pathToFileURL } from "node:url";
 import { holder } from "../../src/lock.ts";
 import { isGoing, test, until } from "../dispatching.ts";
 import { commands, setAccount } from "../fake-claude.ts";
-import { FIRST_THREAD } from "../fake-telegram.ts";
-import type { FakeTelegram } from "../fake-telegram.ts";
+import { FIRST_THREAD, REPLIES, RETRY_AFTER } from "../fake-telegram.ts";
+import type { Fails, FakeTelegram } from "../fake-telegram.ts";
 import { remember } from "../leftovers.ts";
-import { FIRST_UPDATE, PAIRED, chatFile, emptySpace, fresh, keepChatIn, messagesOf, notifierFile, spaceFolder, startNotifier, taken } from "./notifier-shared.ts";
+import { FIRST_UPDATE, PAIRED, chatFile, emptySpace, fresh, keepChatIn, messagesOf, notifierFile, sentOf, spaceFolder, startNotifier, taken, textOf } from "./notifier-shared.ts";
 
 const CUT_OFF = "This reply was cut off. The next message goes on from there.";
 const GONE = "Claude Code no longer has this chat. Start another with /new <message>.";
@@ -49,17 +49,19 @@ interface Talking {
   forget: () => void;
   /** Has the call of the process `pid` end with no reply and the exit code 143, as one that hears a SIGTERM can. */
   hear: (pid: number) => void;
+  /** Has the call with this message write `text`: more of the piece that it writes, or a new one, which has no text yet with an empty `text`. */
+  write: (message: string, text: string, isNew?: boolean) => void;
 }
 
 /** Puts a claude first on the PATH that says its session at once, which is the one that it goes on with or else s1, s2 and so on, and is then at work until the test lets its message go. */
 function talkingClaude(t: TestContext): Talking {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-talking-")));
   t.after(() => rmSync(folder, { recursive: true }));
-  const [script, log, go, mute, forgot, heard] = ["claude.cjs", "log.jsonl", "go", "mute", "forgot", "heard"].map((name) => path.join(folder, name)) as [string, string, string, string, string, string];
+  const [script, log, go, mute, forgot, heard, writing] = ["claude.cjs", "log.jsonl", "go", "mute", "forgot", "heard", "writing"].map((name) => path.join(folder, name)) as [string, string, string, string, string, string, string];
   writeFileSync(
     script,
     `const fs = require("node:fs");
-const [folder, log, go, mute, forgot, heard] = ${JSON.stringify([folder, log, go, mute, forgot, heard])};
+const [folder, log, go, mute, forgot, heard, writing] = ${JSON.stringify([folder, log, go, mute, forgot, heard, writing])};
 const message = fs.readFileSync(0, "utf8");
 const resumed = process.argv.find((arg) => arg.startsWith("--resume="))?.slice("--resume=".length) ?? null;
 if (resumed !== null && fs.existsSync(forgot)) {
@@ -76,7 +78,17 @@ fs.appendFileSync(log, JSON.stringify(call) + "\\n");
 if (!isMute) print({ type: "system", subtype: "init" });
 const may = () => fs.existsSync(go) || fs.existsSync(go + "-" + encodeURIComponent(message));
 const mine = heard + "-" + process.pid;
-while (fs.existsSync(folder) && !may() && !fs.existsSync(mine)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+const writes = writing + "-" + encodeURIComponent(message);
+let written = 0;
+while (fs.existsSync(folder) && !may() && !fs.existsSync(mine)) {
+  const pieces = fs.existsSync(writes) ? fs.readFileSync(writes, "utf8").split("\\n").slice(0, -1).map((line) => JSON.parse(line)) : []; // The last is one that is being written, or empty.
+  for (const { text, isNew } of pieces.slice(written)) {
+    if (isNew) print({ type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }, parent_tool_use_id: null });
+    if (text !== "") print({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } }, parent_tool_use_id: null });
+  }
+  written = pieces.length;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+}
 if (!fs.existsSync(folder)) process.exit(1);
 if (fs.existsSync(mine)) process.exit(143);
 fs.appendFileSync(log, JSON.stringify({ ...call, ended: true }) + "\\n");
@@ -92,6 +104,7 @@ print({ type: "result", is_error: false, result: "Re: " + message });
     mute: (isMute) => (isMute ? writeFileSync(mute, "") : rmSync(mute)),
     forget: () => writeFileSync(forgot, ""),
     hear: (pid) => writeFileSync(`${heard}-${pid}`, ""),
+    write: (message, text, isNew = false) => appendFileSync(`${writing}-${encodeURIComponent(message)}`, `${JSON.stringify({ text, isNew })}\n`),
   };
 }
 
@@ -340,7 +353,7 @@ const CUTS: [what: string, cut: (at: Cut) => Promise<void>, isAlone?: true][] = 
   [
     "the chat's process is killed while Telegram can't be reached for the reply",
     async ({ telegram, claude, hive }) => {
-      telegram.fail("throws", "sendMessage");
+      telegram.fail("throws", ...REPLIES);
       claude.letGo("And why?");
       await until("the reply can't be sent", () => telegram.tried().some(({ failed }) => failed === true));
       await kill(hive);
@@ -476,14 +489,14 @@ test("a reply that Telegram refuses is given up on, and the message after it is 
   await atWork(claude, 2, FIRST_UPDATE + 1);
   telegram.sendIn(PAIRED, FIRST_THREAD, "Since when?");
   await at.taken();
-  telegram.fail("rejects", "sendMessage");
+  telegram.fail("rejects", ...REPLIES);
   claude.letGo("And why?");
   await atWork(claude, 3, FIRST_UPDATE + 2);
   telegram.fail(null);
   claude.letGo("Since when?");
   await settled(FIRST_UPDATE + 2);
   assert.deepEqual(saidIn(telegram), ["Re: What is it?", "Re: Since when?"]);
-  assert.match(readFileSync(chatFile(FIRST_THREAD, "output"), "utf8"), /^Telegram couldn't do sendMessage: .+\nThe rest of the reply isn't sent\.\n$/);
+  assert.match(readFileSync(chatFile(FIRST_THREAD, "output"), "utf8"), /^Telegram couldn't do sendRichMessage: .+\nIt is sent as plain text instead\.\nTelegram couldn't do sendMessage: .+\nThe rest of the reply isn't sent\.\n$/);
   await at.stop();
 });
 
@@ -510,7 +523,7 @@ test("a message that waits as the chat is unpaired while a reply is on its way i
   telegram.sendIn(PAIRED, FIRST_THREAD, "Since when?");
   await at.taken();
   const hive = hiveOf();
-  telegram.hold("sendMessage");
+  telegram.hold("sendRichMessage");
   claude.letGo();
   await until("the reply is on its way", () => saidIn(telegram).length === 2);
   rmSync(notifierFile("chat"));
@@ -569,7 +582,7 @@ test("a chat with a reply that Telegram refuses the token of gets one more proce
   const { telegram, claude, ...at } = await chatting(t);
   telegram.sendIn(PAIRED, FIRST_THREAD, "And why?");
   await atWork(claude, 2, FIRST_UPDATE + 1);
-  telegram.fail("refuses", "sendMessage");
+  telegram.fail("refuses", ...REPLIES);
   claude.letGo();
   await until("the second process has tried", () => readFileSync(chatFile(FIRST_THREAD, "output"), "utf8").includes("\nSo the thread isn't told that its reply was cut off.\n"));
   await wait(5000); // The notifier looks at the chats every 2 seconds.
@@ -577,6 +590,337 @@ test("a chat with a reply that Telegram refuses the token of gets one more proce
   assert.equal(goneOn(said()), 2, said());
   await at.stop();
 });
+
+const DRAFT = "sendRichMessageDraft";
+const TYPING = "sendChatAction";
+
+/** What the drafts in the chat's thread said, in that order. */
+const draftsIn = (telegram: FakeTelegram, thread = FIRST_THREAD) => telegram.asked().filter(({ method, body }) => method === DRAFT && body.message_thread_id === thread).map(textOf);
+
+/** Waits until the last draft in the chat's thread says `text`. */
+const shows = (telegram: FakeTelegram, text: string) => until(`the thread shows ${JSON.stringify(text)}`, () => draftsIn(telegram).at(-1) === text);
+
+/** Sends "And why?" in the chat that `chatting` gives, as the update after its first, and waits until claude is at work on it. */
+async function asksWhy({ telegram, claude }: { telegram: FakeTelegram; claude: Talking }): Promise<void> {
+  telegram.sendIn(PAIRED, FIRST_THREAD, "And why?");
+  await atWork(claude, 2, FIRST_UPDATE + 1);
+}
+
+test("a chat's thread shows typing until Claude's first words, then the piece that it writes, as far as it is, and in the end the whole reply", async (t) => {
+  const { telegram, claude, ...at } = await chatting(t);
+  const before = telegram.asked().length;
+  const since = () => telegram.asked().slice(before);
+  await asksWhy({ telegram, claude });
+  await until("typing is shown", () => since().some(({ method }) => method === TYPING));
+  claude.write("And why?", "# Let me look", true);
+  await shows(telegram, "# Let me look");
+  claude.write("And why?", " at **it**\n```sh\nls");
+  await shows(telegram, "# Let me look at **it**\n\n```sh\nls\n```");
+  claude.write("And why?", "", true); // The next piece has begun, and has no word yet.
+  claude.write("And why?", "| a |\n|---|\n| <b> |");
+  await shows(telegram, "| a |\n|---|\n| &lt;b> |");
+  await wait(6000); // Typing would be shown every 4 seconds if there were no draft.
+  const standing = since().length;
+  claude.letGo("And why?");
+  await settled(FIRST_UPDATE + 1);
+  await at.stop();
+  const methods = since().map(({ method }) => method);
+  const [from, to] = [methods.indexOf(DRAFT), methods.lastIndexOf(DRAFT)];
+  assert.ok(methods.slice(0, from).includes(TYPING), methods.join());
+  assert.ok(methods.slice(from, Math.max(standing, to)).every((method) => method === DRAFT), `typing came over a draft: ${methods.join()}`);
+  assert.equal(methods.filter((method) => REPLIES.includes(method)).join(), "sendRichMessage");
+  assert.ok(methods.indexOf("sendRichMessage") > to, methods.join());
+  for (const { method, body } of since()) if (method === DRAFT) assert.deepEqual({ ...body, rich_message: null }, { chat_id: PAIRED, message_thread_id: FIRST_THREAD, draft_id: FIRST_UPDATE + 1, rich_message: null, can_stop: true, keep_on_stop: true });
+  assert.deepEqual(saidIn(telegram), ["Re: What is it?", "Re: And why?"]);
+});
+
+/** Each row is how Telegram fails a draft, whether hive then tries nothing for a while, and whether it tries the same text again. */
+const NO_DRAFTS: [what: string, fails: Fails, isQuiet: boolean, isTriedAgain: boolean][] = [
+  ["Telegram refuses the drafts", "rejects", false, false],
+  ["Telegram can't be reached for the drafts", "throws", false, true],
+  ["Telegram says to wait with the drafts", "waits", true, true],
+];
+for (const [what, fails, isQuiet, isTriedAgain] of NO_DRAFTS) {
+  test(`when ${what}, ${isQuiet ? "hive shows nothing meanwhile" : "typing is shown again"}, a draft comes ${isTriedAgain ? "once Telegram takes it" : "only once Claude has written more"}, and the reply comes all the same`, async (t) => {
+    const { telegram, claude, ...at } = await chatting(t);
+    telegram.fail(fails, DRAFT);
+    await asksWhy({ telegram, claude });
+    claude.write("And why?", "It", true);
+    const failedAt = () => telegram.tried().findIndex(({ failed }) => failed === true);
+    const after = () => telegram.tried().slice(failedAt() + 1);
+    await until("a draft has failed", () => failedAt() >= 0);
+    if (isQuiet) await until("a draft is tried again", () => after().some(({ method }) => method === DRAFT), 30);
+    else await until("typing is shown again", () => after().some(({ method }) => method === TYPING));
+    if (isQuiet) {
+      const [said, next] = telegram.times().slice(failedAt());
+      assert.ok(next! - said! >= RETRY_AFTER * 1000 - 100, `it asked again after ${next! - said!} ms`); // A timer can end a little early.
+    }
+    if (isTriedAgain) {
+      telegram.fail(null);
+      await shows(telegram, "It");
+    } else {
+      await wait(3000); // So that a few beats go by.
+      assert.ok(after().every(({ method }) => method !== DRAFT), "the same text isn't tried again");
+      telegram.fail(null);
+      claude.write("And why?", " is so.");
+      await shows(telegram, "It is so.");
+    }
+    claude.letGo("And why?");
+    await settled(FIRST_UPDATE + 1);
+    assert.deepEqual(saidIn(telegram), ["Re: What is it?", "Re: And why?"]);
+    assert.equal(readFileSync(chatFile(FIRST_THREAD, "output"), "utf8"), "");
+    await at.stop();
+  });
+}
+
+test("a draft is shown again before Telegram takes it away, though Claude has written no more, also when that fails at first", async (t) => {
+  const { telegram, claude, ...at } = await chatting(t);
+  await asksWhy({ telegram, claude });
+  claude.write("And why?", "It", true);
+  await shows(telegram, "It");
+  telegram.fail("throws", DRAFT);
+  await until("the draft is sent again, and fails", () => telegram.tried().some(({ failed }) => failed === true), 60);
+  const drafts = telegram.tried().map(({ method }, nth) => ({ method, at: telegram.times()[nth]! })).filter(({ method }) => method === DRAFT);
+  assert.ok(drafts[1]!.at - drafts[0]!.at >= 19_000, `it came again after ${drafts[1]!.at - drafts[0]!.at} ms`);
+  telegram.fail(null);
+  await until("the draft is shown again", () => draftsIn(telegram).length === 2);
+  assert.deepEqual(draftsIn(telegram), ["It", "It"]);
+  claude.letGo("And why?");
+  await settled(FIRST_UPDATE + 1);
+  await at.stop();
+});
+
+test("two chats that write at once share one draft a second", async (t) => {
+  const { telegram, claude, ...at } = await chatting(t);
+  const second = FIRST_THREAD + 1;
+  telegram.send(PAIRED, "/new Who are you?");
+  await atWork(claude, 2, FIRST_UPDATE + 1, second);
+  telegram.sendIn(PAIRED, FIRST_THREAD, "And why?");
+  await atWork(claude, 3, FIRST_UPDATE + 2);
+  const messages = ["And why?", "Who are you?"];
+  for (const message of messages) claude.write(message, "Well", true);
+  const threads = [FIRST_THREAD, second];
+  await until("both have a draft", () => threads.every((thread) => draftsIn(telegram, thread).length > 0));
+  await wait(2000); // So that the beat of each goes by both.
+  const calls = () => telegram.asked().filter(({ method }) => method === DRAFT || method === TYPING).length;
+  const before = calls();
+  const drafts = threads.map((thread) => draftsIn(telegram, thread).length);
+  for (const end = Date.now() + 10_000; Date.now() < end; await wait(200)) for (const message of messages) claude.write(message, " and");
+  assert.ok(calls() - before <= 13, `${calls() - before} in 10 seconds`);
+  for (const [nth, thread] of threads.entries()) assert.ok(draftsIn(telegram, thread).length - drafts[nth]! >= 2, `${thread}: ${draftsIn(telegram, thread).length - drafts[nth]!}`);
+  claude.letGo();
+  await settled(FIRST_UPDATE + 1, second);
+  await settled(FIRST_UPDATE + 2);
+  await at.stop();
+});
+
+test("each of five chats that write at once gets a draft, though each may ask only every 5 seconds", async (t) => {
+  const { telegram, claude, ...at } = await chatting(t);
+  const others = [1, 2, 3, 4, 5];
+  for (const nth of others) {
+    telegram.send(PAIRED, `/new Question ${nth}?`);
+    await atWork(claude, nth + 1, FIRST_UPDATE + nth, FIRST_THREAD + nth);
+  }
+  for (const nth of others) claude.write(`Question ${nth}?`, "Well", true);
+  await until("each has a draft", () => others.every((nth) => draftsIn(telegram, FIRST_THREAD + nth).length > 0), 40);
+  claude.letGo();
+  for (const nth of others) await settled(FIRST_UPDATE + nth, FIRST_THREAD + nth);
+  await at.stop();
+});
+
+const STOPPED = "Stopped.";
+
+test("Stop ends the reply that is being written, what was written stays, and the same session answers what waits and what comes next", async (t) => {
+  const { telegram, claude, ...at } = await chatting(t);
+  await asksWhy({ telegram, claude });
+  telegram.sendIn(PAIRED, FIRST_THREAD, "Since when?");
+  await at.taken();
+  const [hive, agent] = [hiveOf(), claude.calls()[1]!.pid];
+  claude.write("And why?", "Half a *reply*", true);
+  await shows(telegram, "Half a *reply*");
+  telegram.stop(PAIRED, FIRST_THREAD, FIRST_UPDATE + 1);
+  await atWork(claude, 3, FIRST_UPDATE + 2);
+  assert.ok(!isGoing(agent), "its claude has ended");
+  assert.equal(hiveOf(), hive, "the chat's process goes on");
+  telegram.stop(PAIRED, FIRST_THREAD, FIRST_UPDATE + 1); // As when it is tapped twice.
+  await at.taken();
+  claude.letGo("Since when?", "The last one.");
+  await settled(FIRST_UPDATE + 2);
+  telegram.sendIn(PAIRED, FIRST_THREAD, "The last one.");
+  await settled(FIRST_UPDATE + 5);
+  assert.deepEqual(
+    sentOf(telegram).map((asked) => [asked.method, textOf(asked)]),
+    [["sendRichMessage", "Re: What is it?"], ["sendRichMessage", "Half a *reply*"], ["sendMessage", STOPPED], ["sendRichMessage", "Re: Since when?"], ["sendRichMessage", "Re: The last one."]],
+  );
+  assert.deepEqual(claude.calls().map(({ message, resumed }) => [message, resumed]), [["What is it?", null], ["And why?", "s1"], ["Since when?", "s1"], ["The last one.", "s1"]]);
+  await at.stop();
+  assert.equal(at.notifier.said().split(`\nStopped the reply in thread ${FIRST_THREAD}.\n`).length, 2, at.notifier.said());
+});
+
+test("when the chat's process is killed right after a Stop, the thread says that the reply was stopped, and not that it was cut off", async (t) => {
+  const { telegram, claude, ...at } = await chatting(t);
+  await asksWhy({ telegram, claude });
+  const [hive, agent] = [hiveOf(), claude.calls()[1]!.pid];
+  claude.write("And why?", "Half a reply", true);
+  await shows(telegram, "Half a reply");
+  process.kill(hive, "SIGSTOP"); // So that it sees nothing of the Stop before it is killed.
+  telegram.stop(PAIRED, FIRST_THREAD, FIRST_UPDATE + 1);
+  await at.taken();
+  assert.equal(readFileSync(chatFile(FIRST_THREAD, "stopped"), "utf8"), `${FIRST_UPDATE + 1}\n`);
+  await kill(hive, agent);
+  claude.letGo("Since when?");
+  telegram.sendIn(PAIRED, FIRST_THREAD, "Since when?");
+  await settled(FIRST_UPDATE + 3);
+  assert.deepEqual(saidIn(telegram), ["Re: What is it?", STOPPED, "Re: Since when?"]);
+  await at.stop();
+});
+
+test("a second Stop while the first one's reply is still on its way takes nothing back: once the chat's process is killed, the thread still says that the reply was stopped", async (t) => {
+  const { telegram, claude, ...at } = await chatting(t);
+  await asksWhy({ telegram, claude });
+  claude.write("And why?", "Half a reply", true);
+  await shows(telegram, "Half a reply");
+  telegram.fail("throws", ...REPLIES);
+  telegram.stop(PAIRED, FIRST_THREAD, FIRST_UPDATE + 1);
+  await until("what was written can't be sent", () => telegram.tried().some(({ failed }) => failed === true));
+  telegram.stop(PAIRED, FIRST_THREAD, FIRST_UPDATE + 1);
+  await at.taken();
+  await kill(hiveOf());
+  telegram.fail(null);
+  await settled(FIRST_UPDATE + 1);
+  assert.deepEqual(saidIn(telegram), ["Re: What is it?", STOPPED]);
+  await at.stop();
+});
+
+/** Each row is a Stop that ends nothing: what it is of, the chat, the thread and the draft that it names, and what the notifier's output says of it. */
+const NO_STOPS: [what: string, chat: number, thread: number, draft: number, says?: string][] = [
+  ["of an earlier reply", PAIRED, FIRST_THREAD, FIRST_UPDATE],
+  ["in a thread that is no chat's", PAIRED, FIRST_THREAD + 5, FIRST_UPDATE + 1],
+  ["in a chat that isn't paired", PAIRED + 1, FIRST_THREAD, FIRST_UPDATE + 1, `Ignored an update from chat ${PAIRED + 1}, which isn't paired.`],
+  ["in a group", -PAIRED, FIRST_THREAD, FIRST_UPDATE + 1, `Ignored an update from chat -${PAIRED}, which isn't paired.`],
+];
+for (const [what, chat, thread, draft, says] of NO_STOPS) {
+  test(`a Stop ${what} ends nothing, and the reply comes`, async (t) => {
+    const { telegram, claude, ...at } = await chatting(t);
+    await asksWhy({ telegram, claude });
+    claude.write("And why?", "Half a reply", true);
+    await shows(telegram, "Half a reply");
+    telegram.stop(chat, thread, draft);
+    await at.taken();
+    assert.ok(isGoing(claude.calls()[1]!.pid), "claude is still at work");
+    claude.letGo("And why?");
+    await settled(FIRST_UPDATE + 1);
+    assert.deepEqual(saidIn(telegram), ["Re: What is it?", "Re: And why?"]);
+    await at.stop();
+    const said = at.notifier.said();
+    assert.ok(!said.includes("the reply in thread"), said);
+    if (says !== undefined) assert.ok(said.includes(`\n${says}\n`), said);
+  });
+}
+
+test("a Stop that comes once the reply was whole changes nothing of it, and nothing is said of the Stop", async (t) => {
+  const { telegram, claude, ...at } = await chatting(t);
+  await asksWhy({ telegram, claude });
+  claude.write("And why?", "Half a reply", true);
+  await shows(telegram, "Half a reply");
+  telegram.hold("sendRichMessage");
+  claude.letGo("And why?");
+  await until("the reply is on its way", () => saidIn(telegram).length === 2);
+  telegram.stop(PAIRED, FIRST_THREAD, FIRST_UPDATE + 1);
+  await at.taken();
+  telegram.hold(null);
+  await settled(FIRST_UPDATE + 1);
+  assert.deepEqual(saidIn(telegram), ["Re: What is it?", "Re: And why?"]);
+  await at.stop();
+  assert.ok(!at.notifier.said().includes("the reply in thread"), at.notifier.said());
+});
+
+/** Has the note of the last Stop be one that can't be read. */
+const spoilStopped = () => void mkdirSync(chatFile(FIRST_THREAD, "stopped"));
+
+/** Each row is what keeps a Stop from ending the reply, how that is so until what it gives back is called, and why the notifier's output says that it couldn't. */
+const NOT_STOPPED: [what: string, spoil: (breakPs: (isBroken: boolean) => void) => () => void, why: string][] = [
+  ["ps fails", (breakPs) => (breakPs(true), () => breakPs(false)), PS_FAILS],
+  ["it can't be noted", () => (mkdirSync(chatFile(FIRST_THREAD, "stopped.new")), () => {}), `EISDIR: illegal operation on a directory, open '${chatFile(FIRST_THREAD, "stopped.new")}'`],
+  ["the note of the last one can't be read", () => (spoilStopped(), () => {}), `EISDIR: illegal operation on a directory, rename '${chatFile(FIRST_THREAD, "stopped.new")}' -> '${chatFile(FIRST_THREAD, "stopped")}'`],
+];
+for (const [what, spoil, why] of NOT_STOPPED) {
+  test(`when ${what}, a Stop ends nothing, the notifier says why, and the reply comes`, async (t) => {
+    const breakPs = breakablePs(t);
+    const { telegram, claude, ...at } = await chatting(t);
+    await asksWhy({ telegram, claude });
+    claude.write("And why?", "Half a reply", true);
+    await shows(telegram, "Half a reply");
+    const mend = spoil(breakPs);
+    telegram.stop(PAIRED, FIRST_THREAD, FIRST_UPDATE + 1);
+    await at.taken();
+    mend();
+    claude.letGo("And why?");
+    await settled(FIRST_UPDATE + 1);
+    assert.deepEqual(saidIn(telegram), ["Re: What is it?", "Re: And why?"]);
+    await at.stop();
+    assert.ok(at.notifier.said().includes(`\nCouldn't stop the reply in thread ${FIRST_THREAD}: ${why}\n`), at.notifier.said());
+  });
+}
+
+/** Each row is a Stop that ended nothing, and how the reply is cut off after it. */
+const NOT_BY_STOP: [what: string, cut: (at: { telegram: FakeTelegram; claude: Talking; breakPs: (isBroken: boolean) => void; stopIt: () => Promise<void> }) => Promise<void>, says: string[]][] = [
+  [
+    "couldn't end claude, which a signal ends later",
+    async ({ claude, breakPs, stopIt }) => {
+      breakPs(true);
+      await stopIt();
+      breakPs(false);
+      claude.hear(claude.calls()[1]!.pid);
+    },
+    [CUT_OFF],
+  ],
+  [
+    "came once the reply was whole, whose process is killed before that is there",
+    async ({ telegram, claude, stopIt }) => {
+      telegram.fail("throws", ...REPLIES);
+      claude.letGo("And why?");
+      await until("the reply can't be sent", () => telegram.tried().some(({ failed }) => failed === true));
+      await stopIt();
+      await kill(hiveOf());
+      telegram.fail(null);
+    },
+    [CUT_OFF],
+  ],
+  [
+    "couldn't be noted, with a note there that can't be read, when a signal ends claude later",
+    async ({ claude, stopIt }) => {
+      spoilStopped();
+      await stopIt();
+      claude.hear(claude.calls()[1]!.pid);
+    },
+    [CUT_OFF],
+  ],
+  [
+    "couldn't be noted, with a note there that can't be read, when the chat's process is killed later",
+    async ({ claude, stopIt }) => {
+      spoilStopped();
+      await stopIt();
+      const hive = hiveOf();
+      process.kill(hive, "SIGSTOP"); // So that it doesn't see claude end first.
+      await kill(claude.calls()[1]!.pid, hive);
+    },
+    [CUT_OFF],
+  ],
+];
+for (const [what, cut, says] of NOT_BY_STOP) {
+  test(`the thread says of a reply that it was cut off, and not that it was stopped, after a Stop that ${what}`, async (t) => {
+    const breakPs = breakablePs(t);
+    const { telegram, claude, ...at } = await chatting(t);
+    await asksWhy({ telegram, claude });
+    claude.write("And why?", "Half a reply", true);
+    await shows(telegram, "Half a reply");
+    await cut({ telegram, claude, breakPs, stopIt: async () => (telegram.stop(PAIRED, FIRST_THREAD, FIRST_UPDATE + 1), await at.taken()) });
+    await settled(FIRST_UPDATE + 1);
+    assert.deepEqual(saidIn(telegram), ["Re: What is it?", ...says]);
+    await at.stop();
+  });
+}
 
 /** Each row is what is wrong with the chat's folder as a message comes: a file there, which is `text`, or a folder with null, and why Claude can't be started for the message. */
 const SPOILED: [what: string, names: string[], text: string | null, why: (file: string) => string][] = [

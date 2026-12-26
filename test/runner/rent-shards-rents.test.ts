@@ -70,8 +70,8 @@ function waitingOf(checkout: string): number {
   }
 }
 
-/** Each row is the number that is set, the repo's test-shards, how many seconds the tests took before, or null when no run was counted, whether 3 machines are idle, or else mini is busy and another run waits, whether the repo pins PINNED_AREA to mini, and then how many shards the run goes as, what decided that, and how it was queued. */
-const SPLITS: [set: number, testShards: number | boolean, seconds: number | null, idle: boolean, isPinned: boolean, shards: number, why: string, queued: string][] = [
+/** Each row is the number that is set, the repo's test-shards, how many seconds the tests took before, or null when no run was counted, whether 3 machines are idle, or else mini is busy and another run waits, whether the repo pins PINNED_AREA to mini, then how many shards the run goes as, what decided that, and how it was queued, and last what is given with --over, if anything. */
+const SPLITS: [set: number, testShards: number | boolean, seconds: number | null, idle: boolean, isPinned: boolean, shards: number, why: string, queued: string, over?: string][] = [
   [8, true, 301, false, false, 8, BY_SETTING, "Queued as 8 shards, as wanted"],
   [8, 4, 301, false, false, 4, BY_FILE, "Queued as 4 shards of 8 wanted: test-shards in hive.yaml is 4"],
   [8, 8, 301, false, false, 8, BY_SETTING, "Queued as 8 shards, as wanted"],
@@ -80,14 +80,17 @@ const SPLITS: [set: number, testShards: number | boolean, seconds: number | null
   [8, true, null, false, false, 8, BY_SETTING, "Queued as 8 shards, as wanted"],
   [8, 4, null, false, false, 4, BY_FILE, "Queued as 4 shards of 8 wanted: test-shards in hive.yaml is 4"],
   [8, true, null, false, true, 8, BY_SETTING, "Queued as 8 shards, as wanted"],
+  [8, true, 601, false, false, 8, BY_SETTING, "Queued as 8 shards, as wanted", "10m"],
+  [8, true, 61, false, false, 8, BY_SETTING, "Queued as 8 shards, as wanted", "1m"], // While it is off, such a run is too short to be split.
+  [8, true, null, false, false, 8, BY_SETTING, "Queued as 8 shards, as wanted", "10m"],
 ];
 
-for (const [set, testShards, seconds, idle, isPinned, shards, why, queued] of SPLITS) {
+for (const [set, testShards, seconds, idle, isPinned, shards, why, queued, over] of SPLITS) {
   const before = seconds === null ? "of which no run was counted" : `that took ${seconds} seconds before`;
   const stands = idle ? "3 machines are idle" : "the only machine is busy and another run waits";
-  test(`with hive rent shards ${set} and test-shards: ${testShards}, a run of all the tests ${before} goes as ${shards} shards${isPinned ? " beside its pinned area" : ""}, ${why}, while ${stands}`, async (t) => {
+  test(`with hive rent shards ${set}${over === undefined ? "" : ` --over ${over}`} and test-shards: ${testShards}, a run of all the tests ${before} goes as ${shards} shards${isPinned ? " beside its pinned area" : ""}, ${why}, while ${stands}`, async (t) => {
     const scene = await sceneOf(t, "aggressive"); // Its clock stands still, so nothing is rented.
-    await setRentShards(String(set));
+    await setRentShards(String(set), undefined, over);
     const machines = idle ? await Promise.all(["mini", "studio", "imac"].map(scene.works)) : [await busyMini(scene)];
     if (!idle) await scene.handsIn("a");
     if (seconds !== null) countedBefore(seconds, [], isPinned ? [PINNED_AREA] : []);
@@ -135,6 +138,7 @@ const GOES_AS_OFF: [why: string, given: Given, says?: string[], queued?: string]
   ["it is off again, since the time of a number that was set for a while is over", { setting: "16 until 2020-12-22T10:32:00.000Z\noff\n" }],
   ["the tests took 300 seconds before", { before: 300 }, [goesAs(3, "by how long they took before")], "Queued as 3 shards, as wanted"],
   ["the tests beside a pinned area took 300 seconds before", { before: 300, isPinned: true }, [goesAs(3, "by how long they took before")], "Queued as 3 shards, as wanted"],
+  ["the tests took 600 seconds before, and it is for runs that took longer than 10 minutes", { setting: "8 over 10m\n" }],
   ["the run is of one area", { area: "runner" }],
   ["the run is of one area, and the setting can't be read, of which nothing is said", { area: "runner", setting: "a folder" }],
   ["the level is off", { level: "off" }],
@@ -198,8 +202,8 @@ const answers500 = "the dispatcher can't say which machines are free: The dispat
 /** A dispatcher that has 3 idle machines and says that much of how it rents. */
 const older = (says: object) => (to: ServerResponse) => void to.writeHead(200).end(JSON.stringify({ workers: [OWN, "mini", "studio"].map((name) => ({ name, state: "idle", why: null, since: 5, checkout: null })), waiting: [], ...says }));
 
-/** Each row is what the dispatcher is that hive test asks how it stands, whether the repo pins PINNED_AREA to mini, how many seconds the tests took before, or null when no run was counted, how it answers, what hive test says of how the tests go, and each run that it hands in but for the pinned one: its shard, how many were wanted, why it got fewer, and its mark. */
-const CANT_TELL: [what: string, isPinned: boolean, seconds: number | null, state: (to: ServerResponse) => void, says: string[], runs: (string | null)[][]][] = [
+/** Each row is what the dispatcher is that hive test asks how it stands, whether the repo pins PINNED_AREA to mini, how many seconds the tests took before, or null when no run was counted, how it answers, what hive test says of how the tests go, and each run that it hands in but for the pinned one: its shard, how many were wanted, why it got fewer, and its mark. Last is what is given with --over, if anything. */
+const CANT_TELL: [what: string, isPinned: boolean, seconds: number | null, state: (to: ServerResponse) => void, says: string[], runs: (string | null)[][], over?: string][] = [
   ...[600, null].flatMap((seconds): typeof CANT_TELL => [
     ["can't say how it stands", false, seconds, (to) => void to.writeHead(500).end(), [`The tests run as one, since ${answers500}`], [[null, "8", CANT_SAY, null]]],
     ["has just ended", false, seconds, (to) => {
@@ -207,6 +211,7 @@ const CANT_TELL: [what: string, isPinned: boolean, seconds: number | null, state
       to.destroy(); // It still takes the run, so that the test sees what is sent with it.
     }, [], [[null, "8", CANT_SAY, null]]],
   ]),
+  ["can't say how it stands", false, 100, (to) => void to.writeHead(500).end(), [`The tests run as one, since ${answers500}`], [[null, "8", CANT_SAY, null]], "1m"],
   ["can't say how it stands, beside a pinned area", true, 600, (to) => void to.writeHead(500).end(), [`The other tests run as one, since ${answers500}`, "The tests go as 2 runs, and what they print shows once all have ended."], [[null, "8", CANT_SAY, null]]],
   ...([
     ["the level", { renting: { rented: 0, why: null }, cantRent: null }],
@@ -217,8 +222,9 @@ const CANT_TELL: [what: string, isPinned: boolean, seconds: number | null, state
   ]),
 ];
 
-for (const [what, isPinned, seconds, state, says, runs] of CANT_TELL) {
-  test(`with hive rent shards 8, a ${seconds === null ? "run of all the tests of which no run was counted" : "long run of all the tests"} goes as ${runs.length === 1 ? "one" : `${runs.length} shards that rent nothing`} when the dispatcher ${what}`, async (t) => {
+for (const [what, isPinned, seconds, state, says, runs, over] of CANT_TELL) {
+  const long = over === undefined ? "a long run of all the tests" : `a run of all the tests that took ${seconds} seconds before`;
+  test(`with hive rent shards 8${over === undefined ? "" : ` --over ${over}`}, ${seconds === null ? "a run of all the tests of which no run was counted" : long} goes as ${runs.length === 1 ? "one" : `${runs.length} shards that rent nothing`} when the dispatcher ${what}`, async (t) => {
     ownHome(t, "exit 0"); // For its just. The stand-in has a home folder of its own.
     const handedIn: (string | null)[][] = [];
     let looks = 0;
@@ -234,7 +240,7 @@ for (const [what, isPinned, seconds, state, says, runs] of CANT_TELL) {
       if (!searchParams.has("pinned")) handedIn.push(["shard", "wanted", "why", "rents"].map((name) => searchParams.get(name)));
       to.writeHead(200, { "x-run": "7", [AREAS]: "yes", [SHARDS]: "yes", [PINNED]: "yes", [WITHOUT]: "yes" }).end(asText({ running: true }) + asText({ code: 0 }));
     });
-    writeFileSync(dispatcherFile("rent-shards"), "8\n");
+    writeFileSync(dispatcherFile("rent-shards"), over === undefined ? "8\n" : `8 over ${over}\n`);
     if (seconds !== null) countedBefore(seconds, [], isPinned ? [PINNED_AREA] : []);
     const run = starts(t, repoWithFile(t, true, isPinned ? "mini" : undefined).checkout);
     assert.equal(await run.ended, 0, run.said());
