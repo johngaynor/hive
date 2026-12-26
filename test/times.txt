@@ -187,7 +187,8 @@
 3.4 test/runner/rent-idle.test.ts
 48.1 test/runner/rent-level-cant-rent.test.ts
 38.0 test/runner/rent-level-for.test.ts
-112.5 test/runner/rent-level-gives-back.test.ts
+69.9 test/runner/rent-level-gives-back.test.ts
+62.6 test/runner/rent-level-idle.test.ts
 95.2 test/runner/rent-level-kept.test.ts
 35.6 test/runner/rent-level-listed.test.ts
 33.1 test/runner/rent-level-max.test.ts
@@ -205,7 +206,7 @@
 1.4 test/runner/rent-usage.test.ts
 63.3 test/runner/rented.test.ts
 0.9 test/runner/sandbox.test.ts
-23.9 test/runner/scaler-did.test.ts
+60.4 test/runner/scaler-did.test.ts
 97.6 test/runner/scaler-log.test.ts
 0.4 test/runner/shown.test.ts
 3.0 test/runner/stands.test.ts

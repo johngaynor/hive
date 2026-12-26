@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import type { TestContext } from "node:test";
-import { setLevel } from "../../src/runner/level.ts";
+import { setFigure, setLevel } from "../../src/runner/level.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
 import { countedBefore, repoWithFile, startTest, test, until } from "../dispatching.ts";
@@ -18,13 +18,13 @@ import type { Scene, Working } from "./rent-level-shared.ts";
 const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestContext) => Promise<void>][] = [
   ...([
     ["a minute", null, MINUTE],
-    ["5 minutes, when that is the idle time,", "5\n", 5 * MINUTE],
-  ] as [string, string | null, number][]).map(([what, file, idle]): (typeof SCENES)[number] => [
+    ["5 minutes, when that is set at aggressive alone,", "5m", 5 * MINUTE],
+  ] as [string, string | null, number][]).map(([what, set, idle]): (typeof SCENES)[number] => [
     `a spare is rented beside the machine for the one run that waits, stays while that one has the run, and is given back ${what} after the run ended, with the other one`,
     "aggressive",
     async (scene) => {
       const { cloud, look, works, handsIn } = scene;
-      if (file !== null) writeFileSync(dispatcherFile("rent-idle"), file);
+      if (set !== null) await setFigure("aggressive", "idle", set);
       await busyMini(scene);
       const run = await handsIn("a");
       for (let i = 0; i < 3; i++) await look(); // Neither is connected yet, and no more are rented for that.
