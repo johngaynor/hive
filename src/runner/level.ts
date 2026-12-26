@@ -13,7 +13,7 @@ import { HiveError } from "../error.ts";
 import { hiveFolder, read, save } from "../files.ts";
 import { LEVELS, figuresNow, listFigures, resetFigures, saveFigure } from "./figures.ts";
 import type { Figures, Level, LevelFigures } from "./figures.ts";
-import { afterIdle, idleNow } from "./idle.ts";
+import { afterIdle } from "./idle.ts";
 import { mayHaveRented, rentedInstances } from "./instances.ts";
 import { momentOf, table } from "./prices.ts";
 import { dispatcherFile } from "./reach.ts";
@@ -24,9 +24,6 @@ import { asked } from "./stands.ts";
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
-
-/** How long a machine has no run at a level with those figures before it is given back, where `set` is the idle time that the user set, or null when that can't be told. */
-export const idleOf = <Set extends number | null>({ idle }: Pick<Figures, "idle">, set: Set): number | Set => idle ?? set;
 
 export const isLevel = (word: string): word is Level => Object.hasOwn(LEVELS, word);
 
@@ -192,18 +189,17 @@ function described(levels: Levels, at: number): string {
   const { level, ends } = holdsAt(levels, at);
   const start = `The level is ${level}${ends === null ? "" : ` until ${momentOf(ends)}, and then ${levelAt(levels, ends)}`}`;
   if (level === "off") return `${start}: the dispatcher rents no machines, and gives each one that is rented back once it has no run and no run waits for it.`;
-  const { figures, why } = figuresNow();
-  return figures === null ? `${start}. What it does can't be told.\n${why}` : `${start}: ${does(figures[level])}`;
+  const now = figuresNow();
+  return now.figures === null ? `${start}. What it does can't be told.\n${now.why}` : `${start}: ${does(now.figures[level], now.noIdle[level])}`;
 }
 
-/** What a level with those figures does that isn't off, in words that go after its name. When it goes by the idle time and that can't be told, a line of its own says why. */
-function does({ most, spares, wait, burst, holds }: Figures): string {
+/** What a level with those figures does that isn't off, in words that go after its name. When its idle time can't be told, a line of its own says why, which is `whyNoIdle`. */
+function does({ most, spares, idle, wait, burst, holds }: Figures, whyNoIdle?: string): string {
   if (holds) return `the dispatcher rents ${count(most, "machine")} at once, on spot only, and gives none back for being idle.`;
   const together = wait === 0 || burst === Infinity ? "" : `, or at once when ${burst} or more runs wait`;
   const [beside, stays] = spares === 0 ? ["", ""] : [`${together === "" ? "" : ","} and ${count(spares, "spare")}`, ` The ${spares === 1 ? "spare stays" : "spares stay"} while a run waits or a rented machine has one.`];
   const [waits, atOnce] = wait === 0 ? ["waits", ""] : [`has waited ${count(wait / MINUTE, "minute")}${together}`, " A run that no busy machine could take doesn't wait."];
-  const { idle, why } = idleNow();
-  return `the dispatcher rents a machine for each run that ${waits}${beside}, ${most} at most, and gives each back ${afterIdle(idle)}.${stays}${atOnce}${why === null ? "" : `\n${why}`}`;
+  return `the dispatcher rents a machine for each run that ${waits}${beside}, ${most} at most, and gives each back ${afterIdle(whyNoIdle === undefined ? idle : null)}.${stays}${atOnce}${whyNoIdle === undefined ? "" : `\n${whyNoIdle}`}`;
 }
 
 /** How many machines are rented, by AWS itself. */

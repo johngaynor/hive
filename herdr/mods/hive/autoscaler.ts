@@ -3,15 +3,14 @@
 // machines cost together for an hour, how many runs wait, how many rented machines
 // have a run and are idle, and why a rent was refused, what each level does, and
 // what the scaler did, with why, as JSON. autoscaler-tile.js draws it. It goes by
-// the files of the level, the idle time and the figures of the levels, the
+// the files of the level and of what the user set of the levels' figures, the
 // dispatcher, scaler.jsonl and LEVELS alone, and never asks AWS.
 
 import { HiveError, saidBy } from "../../../src/error.ts";
 import { plain } from "../../../src/plain.ts";
 import { LEVELS, figuresNow } from "../../../src/runner/figures.ts";
 import type { Figures, Level, LevelFigures } from "../../../src/runner/figures.ts";
-import { idleNow } from "../../../src/runner/idle.ts";
-import { holdsAt, idleOf, readLevels } from "../../../src/runner/level.ts";
+import { holdsAt, readLevels } from "../../../src/runner/level.ts";
 import { momentOf } from "../../../src/runner/prices.ts";
 import { readScaled } from "../../../src/runner/scaler-log.ts";
 import type { GaveBack, LevelChange, Refused, Rented, ScalerLine } from "../../../src/runner/scaler-log.ts";
@@ -70,12 +69,16 @@ export interface Autoscaler {
   did: { lines: Did[]; problem?: string };
 }
 
-/** What each level does, in words, with off first and the others in the order that they are given in. `levels` is null when the figures that the user set can't be told. Then the rows are those of the defaults, with a dash for what a machine is rented for at each level where one is for the runs that wait, and for how many are at most at each level that rents any. `idleSet` is the idle time that the user set, or null when it can't be told. */
-export function levelRows(levels: LevelFigures | null, idleSet: number | null): LevelRow[] {
+/** What each level does, in words, with off first and the others in the order that they are given in. `levels` is null when the figures that the user set can't be told. Then the rows are those of the defaults, with a dash for what a machine is rented for and for the idle time at each level where one is for the runs that wait, and for how many are at most at each level that rents any. `noIdle` has each level whose idle time alone can't be told, which gets a dash for it. */
+export function levelRows(levels: LevelFigures | null, noIdle: Partial<Record<Level, string>> = {}): LevelRow[] {
   const { off, ...others } = levels ?? LEVELS;
-  return Object.entries({ off, ...others }).map(([level, figures]) => ({ level, rents: levels === null && rentsByRuns(figures) ? "–" : rentsFor(figures), most: levels === null && figures.most > 0 ? "–" : String(figures.most), idle: idleFor(idleOf(figures, idleSet)), needsTime: figures.holds }));
+  return Object.entries({ off, ...others }).map(([level, figures]) => {
+    const isUnknown = levels === null && rentsByRuns(figures);
+    return { level, rents: isUnknown ? "–" : rentsFor(figures), most: levels === null && figures.most > 0 ? "–" : String(figures.most), idle: isUnknown || level in noIdle ? "–" : idleFor(figures.idle), needsTime: figures.holds };
+  });
 }
 
+/** Whether machines are rented for the runs that wait at a level with those figures. These are the levels at which the time that a run waits and the idle time can be set. */
 const rentsByRuns = ({ most, holds }: Figures) => most > 0 && !holds;
 
 const minutes = (ms: number) => `${ms / 60_000} min`;
@@ -87,8 +90,7 @@ function rentsFor({ most, spares, wait, burst, holds }: Figures): string {
   return spares === 0 ? runs : `${runs}, plus ${spares} ${spares === 1 ? "spare" : "spares"}`;
 }
 
-function idleFor(idle: number | null): string {
-  if (idle === null) return "–";
+function idleFor(idle: number): string {
   if (idle === 0) return "at once";
   return idle === Infinity ? "never" : minutes(idle);
 }
@@ -141,7 +143,8 @@ async function autoscaler(): Promise<Autoscaler> {
     unless(levelHere(), (problem) => ({ level: null, problem })),
     unless(dispatcherHere(), (problem) => ({ state: "unknown" as const, problem })),
   ]);
-  return { levels: levelRows(figuresNow().figures, idleNow().idle), level, dispatcher, did: didHere() };
+  const now = figuresNow();
+  return { levels: now.figures === null ? levelRows(null) : levelRows(now.figures, now.noIdle), level, dispatcher, did: didHere() };
 }
 
 // Each text shows control characters as signs, as all that hive prints in a terminal does.

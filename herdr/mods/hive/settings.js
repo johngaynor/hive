@@ -88,10 +88,12 @@
 // says Stop once the watch and the dispatcher run.
 //
 // Rented machines' sets how long a rented machine has no run before the dispatcher
-// gives it back, one choice for this computer too. ~/.hive/dispatcher/rent-idle has
-// it, and rent-idle.ts reads and writes that with the code of `hive rent idle`. A
-// time that is none of the four choices is one more while it holds. When it can't
-// be read or set, none is marked, and the section says why in red.
+// gives it back, one choice for this computer too, for the levels low, moderate and
+// aggressive together. rent-idle.ts reads and sets it with the code of `hive rent
+// idle`. A time that is none of the four choices is one more while it holds. When
+// the three levels don't all have the same time, none is marked, and a click gives
+// them one. When it can't be read or set, none is marked, and the section says why
+// in red.
 import { div } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, spaces, writeTextFile } from "herdr";
@@ -228,7 +230,7 @@ const UNREAD_ACCOUNT = { on: null, busy: true, say: { text: "Reading which accou
 const UNREAD_API_KEY = { on: null, busy: true, say: { text: "Reading which API key hive's agents are billed to…", bad: false } };
 /** The same of the switches of the notifier's events. `on` has the names of those that are on. */
 const UNREAD_SWITCHES = { on: [], busy: true, say: { text: "Reading which events are sent…", bad: false } };
-/** The same of the idle time of the rented machines. `minutes` is the one that holds, or null while that isn't known. */
+/** The same of the idle time of the rented machines. `minutes` is the one that holds at the three levels, or null while that isn't known or when theirs differ. */
 const UNREAD_IDLE = { minutes: null, busy: true, say: { text: "Reading how long that is…", bad: false } };
 
 /** Accounts as usage.js shares them, for STATES. The folder of each is called as it is. */
@@ -283,7 +285,7 @@ export class Settings {
   apiKey = UNREAD_API_KEY;
   /** Which events the notifier sends, as notify.ts last said, whether notify.ts runs, and what is said of it. */
   switches = UNREAD_SWITCHES;
-  /** How many minutes a rented machine has no run before it is given back, as rent-idle.ts last said, or null when that isn't known, whether rent-idle.ts runs, and what is said of it. */
+  /** How many minutes a rented machine has no run before it is given back, as rent-idle.ts last said, or null when that isn't known or isn't the same at the three levels, whether rent-idle.ts runs, and what is said of it. */
   idle = UNREAD_IDLE;
   /** The names of the API keys that were saved or removed since api-key.ts last answered. The name of the picked one is the same then, but the spend is another key's. */
   changedKeys = new Set();
@@ -558,7 +560,7 @@ export class Settings {
     this.askIdle(cx, minutes);
   }
 
-  /** Has rent-idle.ts set the idle time to `minutes`, when there are any, and marks what it then says holds. When it fails, nothing is marked, with why in red. */
+  /** Has rent-idle.ts set the idle time of the three levels to `minutes`, when there are any, and marks what it then says holds, which is nothing when theirs differ. When it fails, nothing is marked, with why in red. */
   askIdle(cx, minutes) {
     this.running.add("idle");
     cx.spawn(async (cx) => {
@@ -931,11 +933,11 @@ async function runBilling(mode) {
   return stdout.trim();
 }
 
-/** The idle time that rent-idle.ts says holds, in minutes, once it has set it to `minutes`, when there are any. It throws an Error that says why when it couldn't. */
+/** The idle time that rent-idle.ts says holds, in minutes, or null when the levels don't all have the same, once it has set it to `minutes`, when there are any. It throws an Error that says why when it couldn't. */
 async function runIdle(minutes) {
   const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/rent-idle.ts`, ...(minutes === undefined ? [] : [`${minutes}m`])]);
   if (code !== 0) throw new Error(stderr.trim() || `node ended with ${code}`);
-  return Number(stdout);
+  return JSON.parse(stdout);
 }
 
 /** Which events notify.ts says the notifier sends, as `{ on, problem }`, once it has switched one as `change` says, such as `["on", "started"]`, when that isn't empty. It throws an Error that says why when it couldn't. */
@@ -1191,7 +1193,7 @@ function page(t, height, box, keyBoxes, keyName, creditBoxes, { space, say, busy
       .child(section(t, looseFrame(t, "settings-rented-tile").flex_none().w_full(), "Rented machines", rented)));
 }
 
-/** The idle times to choose from, in minutes: the four, and the one that holds when it is none of them. */
+/** The idle times to choose from, in minutes: the four, and the one that holds when it is none of them. `holds` is null when there is no one time to mark. */
 const idleChoices = (holds) => (holds === null || IDLE_MINUTES.includes(holds) ? IDLE_MINUTES : [...IDLE_MINUTES, holds].sort((a, b) => a - b));
 
 /** A section in its tile `box`: its name as the title, and under it `body`, which scrolls when what it holds is higher than it. */
