@@ -8,6 +8,9 @@ import { read, writeOwn } from "./files.ts";
 
 // Every function here that asks whether a lock is held throws a HiveError when ps can't say, so that a caller stops rather than goes on beside another hive.
 
+/** That HiveError, for a caller that asks again later. */
+export class PsFailed extends HiveError {}
+
 /**
  * Makes `file` name this process, until the function it gives back is called.
  * Gives null when it names another that is still going. `what` is what is so
@@ -67,7 +70,7 @@ export function asked(failure: string, pid: number): string {
   try {
     return holder(pid);
   } catch (error) {
-    throw new HiveError(`${failure}, since ${(error as Error).message}`);
+    throw new PsFailed(`${failure}, since ${(error as Error).message}`);
   }
 }
 
@@ -88,7 +91,7 @@ export function holder(pid: number): string {
     const said = stderr?.trim() ?? "";
     // For a process that has ended, ps exits with 1 and says nothing. It may also complain of an id that is too high.
     if ((status === 1 && said === "") || hasEnded(pid)) return "";
-    throw new HiveError(`ps failed: ${(said || message).split("\n")[0]}`);
+    throw new PsFailed(`ps failed: ${(said || message).split("\n")[0]}`);
   }
 }
 

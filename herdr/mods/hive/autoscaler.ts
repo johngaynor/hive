@@ -43,7 +43,7 @@ interface Running {
 /** Whether a dispatcher runs, and how things stand there. */
 type Dispatcher = { state: "off" } | Running;
 
-/** What a level does, in words: what a machine is rented for, how many are at most, and how long one has no run before it is given back, with a dash for the first or the last when it can't be told. One that `needsTime` can't be set from now on. */
+/** What a level does, in words: what a machine is rented for, how many are at most, and how long one has no run before it is given back, with a dash for each of the three when it can't be told. One that `needsTime` can't be set from now on. */
 interface LevelRow {
   level: string;
   rents: string;
@@ -70,10 +70,10 @@ export interface Autoscaler {
   did: { lines: Did[]; problem?: string };
 }
 
-/** What each level does, in words, with off first and the others in the order that they are given in. `levels` is null when the figures that the user set can't be told. Then the rows are those of the defaults, with a dash for what a machine is rented for at each level where one is for the runs that wait. `idleSet` is the idle time that the user set, or null when it can't be told. */
+/** What each level does, in words, with off first and the others in the order that they are given in. `levels` is null when the figures that the user set can't be told. Then the rows are those of the defaults, with a dash for what a machine is rented for at each level where one is for the runs that wait, and for how many are at most at each level that rents any. `idleSet` is the idle time that the user set, or null when it can't be told. */
 export function levelRows(levels: LevelFigures | null, idleSet: number | null): LevelRow[] {
   const { off, ...others } = levels ?? LEVELS;
-  return Object.entries({ off, ...others }).map(([level, figures]) => ({ level, rents: levels === null && rentsByRuns(figures) ? "–" : rentsFor(figures), most: String(figures.most), idle: idleFor(idleOf(figures, idleSet)), needsTime: figures.holds }));
+  return Object.entries({ off, ...others }).map(([level, figures]) => ({ level, rents: levels === null && rentsByRuns(figures) ? "–" : rentsFor(figures), most: levels === null && figures.most > 0 ? "–" : String(figures.most), idle: idleFor(idleOf(figures, idleSet)), needsTime: figures.holds }));
 }
 
 const rentsByRuns = ({ most, holds }: Figures) => most > 0 && !holds;

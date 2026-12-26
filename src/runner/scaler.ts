@@ -3,7 +3,7 @@
 // no busy machine could take it or when as many wait as the level says. It gives
 // each machine back once it is idle, but none while a run waits that it could take.
 // At max, it rents them whether runs wait or not, and gives none back for being
-// idle. For a spike that the user asked for, it rents once, past the level's most.
+// idle. For a spike that the user asked for, it rents once, up to the most of max.
 // It rents nothing until it could read the figures. The dispatcher has it look every
 // second, and says which runs wait and how the workers stand. It goes by the
 // machines that AWS lists, so that a dispatcher that starts again knows those of the
@@ -28,7 +28,7 @@ import { momentOf } from "./prices.ts";
 import { bare } from "./reach.ts";
 import type { RentingState } from "./reach.ts";
 import type { GaveBack, Refused, Rented } from "./scaler-log.ts";
-import { SPIKE, isTooOld, removeSpike, spikeAskedAt } from "./spike.ts";
+import { isTooOld, removeSpike, spikeAskedAt } from "./spike.ts";
 import { isOf } from "./tiers.ts";
 
 /** How often it looks, in milliseconds. docs/rented-machines.md names this time and the next three too. */
@@ -550,10 +550,10 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   };
   const takesSpikes = () => levelAt(levels, Date.now()) !== "off" && !holdsNow();
 
-  /** Rents for the spike that was asked for, on spot only, until SPIKE machines are rented. Each that can't be launched has its line and isn't tried again, and the level doesn't wait after it. While another hive rents, the spike is left for the next look. */
+  /** Rents for the spike that was asked for, on spot only, until as many machines are rented as max holds, by its figure as the spike is taken. Each that can't be launched has its line and isn't tried again, and the level doesn't wait after it. While another hive rents, the spike is left for the next look. */
   const rentSpiked = async () => {
-    /** How many machines were rented before, once the spike is taken. */
-    let before: number | null = null;
+    /** How many machines were rented before, and how many are to be in all, once the spike is taken. */
+    let by = null as { before: number; most: number } | null;
     let isDropped = false;
     let hasBegun = false;
     const launches: Launch[] = [];
@@ -568,8 +568,8 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       isDropped = dropSpike(); // Before the first launch, so that a dispatcher that starts again doesn't rent for it too.
       readAgain();
       if (!isDropped || !takesSpikes()) return 0;
-      before = machinesIn(there).length;
-      return Math.max(0, SPIKE - before);
+      by = { before: machinesIn(there).length, most: figuresAt("max").most };
+      return Math.max(0, by.most - by.before);
     };
     const holds = {
       goesOn: () => {
@@ -597,7 +597,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       }
     }
     const reason = "you spiked";
-    keepAll([...rentedLine(launches, `${reason}, with ${before} of ${SPIKE} rented`, { count: before ?? 0, reason }), ...refusals.map((line): Kept => [line])]);
+    keepAll([...(by === null ? [] : rentedLine(launches, `${reason}, with ${by.before} of ${by.most} rented`, { count: by.before, reason })), ...refusals.map((line): Kept => [line])]);
   };
 
   const lookNow = async () => {
