@@ -45,7 +45,8 @@
 // The view Terminal has no part of hive's: its two blocks are Herdr's own.
 // The part `space-menu` isn't in the layout: Herdr shows it as a dialog too, the menu of
 // the space selector of the head row, which space-menu.js draws. So is `level-menu`, the
-// menu of the Scaler dropdown in the tile Test balance, which level-menu.js draws.
+// menu of the Scaler dropdown in the tile Test balance, which level-menu.js draws, and
+// `shards-menu`, that of the dropdown under Shards there, which shards-menu.js draws.
 import { View, div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
@@ -72,6 +73,7 @@ import { tell } from "./seen.js";
 import { ServicesTile } from "./services-tile.js";
 import { Settings } from "./settings.js";
 import { SettingsSpaceTile } from "./settings-space-tile.js";
+import { ShardsMenu } from "./shards-menu.js";
 import { SpaceView } from "./space.js";
 import { SpaceMenu } from "./space-menu.js";
 import { StandsDialog } from "./stands-dialog.js";
@@ -110,6 +112,7 @@ const SECTIONS = {
   "scaling-trends": (cx) => new ScalingTile(cx),
   "space-menu": () => new SpaceMenu(),
   "level-menu": () => new LevelMenu(),
+  "shards-menu": () => new ShardsMenu(),
 };
 
 /** The folders for cards.ts: those of the space's terminals, the nearest first, and then always the space's own, or "" when it has none, since cards.ts takes the last one for that. So the space's own can be there twice. */

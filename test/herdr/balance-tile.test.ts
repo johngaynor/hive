@@ -3,10 +3,11 @@
 // level that the dispatcher keeps, and of what hive rent shards is set to, what the
 // tile draws of that in each of its views and at each width, how its switch picks a
 // view, when it reads, how a pick from the dropdown in its Scaler column sets the
-// level, and how the button Spike under that runs spike.ts.
+// level, how the button Spike under that runs spike.ts, how a pick from the dropdown
+// under Shards runs rent-shards.ts, and what that saves.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -35,15 +36,22 @@ const EVERY = Object.keys(VIEWS) as View[];
 /** What `of` gives for each view, by its name. */
 const byView = <T>(of: (view: View) => T) => Object.fromEntries(EVERY.map((view) => [view, of(view)])) as Record<View, T>;
 
-/** What balance.ts prints, with ~ for the home folder that it runs in, which is the test's own, in which `fill` has put what the dispatcher keeps. The folder's name has a control character, so one that is printed as it is keeps its ~ away. */
-async function printed(t: TestContext, fill: (file: string) => void) {
+/** How a script of the mod ends with those arguments, and what it prints, with ~ for the home folder that it runs in, which is the test's own, in which `fill` has put what the dispatcher keeps. The folder's name has a control character, so one that is printed as it is keeps its ~ away. */
+async function ran(t: TestContext, fill: () => void, script: string, ...args: string[]): Promise<{ code: unknown; stdout: string; stderr: string }> {
   const home = mkdtempSync(path.join(tmpdir(), "hive-\u001bhome-"));
   t.after(() => rmSync(home, { recursive: true }));
   setEnv(t, "HOME", home);
   mkdirSync(path.dirname(dispatcherFile("load.jsonl")), { recursive: true });
-  fill(dispatcherFile("load.jsonl"));
-  const { stdout } = await promisify(execFile)(process.execPath, [path.join(ROOT, "herdr/mods/hive/balance.ts")], { timeout: 60_000, killSignal: "SIGKILL" });
-  return JSON.parse(stdout.replaceAll(plain(home), "~"));
+  fill();
+  const { code = 0, stdout, stderr } = await promisify(execFile)(process.execPath, [path.join(ROOT, "herdr/mods/hive", script), ...args], { timeout: 60_000, killSignal: "SIGKILL" }).catch((error) => error);
+  return { code, stdout: stdout.replaceAll(plain(home), "~"), stderr: stderr.replaceAll(plain(home), "~") };
+}
+
+/** What balance.ts prints in such a home folder. `fill` is given the file of the dispatcher's lines. */
+async function printed(t: TestContext, fill: (file: string) => void) {
+  const { code, stdout, stderr } = await ran(t, () => fill(dispatcherFile("load.jsonl")), "balance.ts");
+  assert.equal(code, 0, stderr);
+  return JSON.parse(stdout);
 }
 
 /** Lines from so many minutes before `now`, each with its figures, the last of which, how many runs were shards, an older line lacks. */
@@ -356,13 +364,18 @@ function takesClick(el: any): boolean {
   return true;
 }
 
-/** What balance.ts prints with the chart while that level holds, or with none that can be read. `most` is how many machines are rented at most there, and `max` how many at max, each null when it can't be told. */
-const holding = (level: string | null, ends: number | null = null, { most = 7, max = SAID.max }: { most?: number | null; max?: number | null } = {}) => says({ ...SAID, level: level === null ? null : { level, most, ends }, max });
+/** What balance.ts prints of hive rent shards: the number, or null for off, and when it ends, or why that can't be told. */
+type Shards = { number: number | null; ends: number | null } | { problem: string };
+const OFF: Shards = { number: null, ends: null };
+const forGood = (number: number): Shards => ({ number, ends: null });
 
-/** The tile once it has read that this level holds, with its dropdown, the level on it, its caption, and a pick from its menu. */
-async function setting(level: string | null = "moderate", ends: number | null = null) {
+/** What balance.ts prints with the chart while that level holds, or with none that can be read. `most` is how many machines are rented at most there, and `max` how many at max, each null when it can't be told, and `shards` what hive rent shards is set to. */
+const holding = (level: string | null, ends: number | null = null, { most = 7, max = SAID.max, shards = SAID.shards }: { most?: number | null; max?: number | null; shards?: Shards } = {}) => says({ ...SAID, level: level === null ? null : { level, most, ends }, max, shards });
+
+/** The tile once it has read that this level holds, and that hive rent shards is set so, with each of its two dropdowns, what is on it, its caption, and a pick from its menu. */
+async function setting(level: string | null = "moderate", ends: number | null = null, set?: Shards) {
   const it = await tile();
-  await it.answer(holding(level, ends));
+  await it.answer(holding(level, ends, { shards: set }));
   const dropdown = () => it.see().ids.get("balance-scaler").kids[1];
   const shown = () => scaler(it.see().ids).level;
   /** The caption's text and its colour, whether it is cut, and its tooltip. */
@@ -370,19 +383,25 @@ async function setting(level: string | null = "moderate", ends: number | null = 
     const el = it.see().ids.get("balance-scaler-caption");
     return [drawn(el).texts.map(({ text }) => text).join(" "), ...its(el, "color", "cut", "tip")];
   };
-  /** Clicks the dropdown, and gives the menu as Herdr then draws it, which is the mod once more with the props that it was opened with. */
-  const open = () => {
+  const shardsDropdown = () => it.see().ids.get("balance-shards-number");
+  const shardsShown = () => shards(it.see().ids).number;
+  /** The same of the caption under Shards, or null when there is none. */
+  const shardsCaption = () => shards(it.see().ids).caption;
+  /** Clicks that dropdown, and gives the menu as Herdr then draws it, which is the mod once more with the props that it was opened with. */
+  const opened = (control: any) => {
     const { Hive } = it;
-    dropdown().click({}, context());
+    control.click({}, context());
     world.props = { ...world.overlays.at(-1).props, overlay: `o${world.overlays.length}` };
     const menu: any = new Hive();
     menu.init({}, context());
     return menu.render(context());
   };
-  /** Clicks the line of that menu with that word. It has to close the menu. */
-  const clickLine = (menu: any, word: string) => {
+  const open = () => opened(dropdown());
+  const openShards = () => opened(shardsDropdown());
+  /** Clicks the line of that menu, by its part, with that word. It has to close the menu. */
+  const clickLine = (menu: any, word: string, part = "level-menu") => {
     const closed = world.closed.length;
-    drawn(menu).ids.get(`level-menu-${word.toLowerCase()}`).click({}, context());
+    drawn(menu).ids.get(`${part}-${word.toLowerCase()}`).click({}, context());
     assert.equal(world.closed.length, closed + 1);
   };
   /** Has the tile look for a pick, as it does on its short timer. */
@@ -396,6 +415,12 @@ async function setting(level: string | null = "moderate", ends: number | null = 
     clickLine(open(), word);
     return look();
   };
+  const pickShards = (word: string) => {
+    clickLine(openShards(), word, "shards-menu");
+    return look();
+  };
+  /** What each script but balance.ts was run with, each time. */
+  const runs = () => world.asked.filter(([, [script]]: [string, string[]]) => !script!.endsWith("/balance.ts"));
   /** What level.ts was run with, each time. */
   const sets = () => world.asked.filter(([, [script]]: [string, string[]]) => script!.endsWith("/level.ts"));
   const spike = () => it.see().ids.get("balance-scaler-spike");
@@ -415,15 +440,28 @@ async function setting(level: string | null = "moderate", ends: number | null = 
     await it.endLast(said);
     return cx.later.notified;
   };
-  return { ...it, dropdown, shown, caption, open, clickLine, look, pick, sets, spike, clickSpike, spikes, reads };
+  return { ...it, dropdown, shown, caption, open, shardsDropdown, shardsShown, shardsCaption, openShards, clickLine, look, pick, pickShards, runs, sets, spike, clickSpike, spikes, reads };
 }
 type Tile = Awaited<ReturnType<typeof setting>>;
-/** What starts each script from the Scaler column. */
-const STARTS = { "level.ts": (it: Tile) => it.pick("Low"), "spike.ts": (it: Tile) => it.clickSpike() };
+/** What starts each script from the two columns. */
+const STARTS = { "level.ts": (it: Tile) => it.pick("Low"), "spike.ts": (it: Tile) => it.clickSpike(), "rent-shards.ts": (it: Tile) => it.pickShards("8") };
 const SCRIPTS = Object.keys(STARTS) as (keyof typeof STARTS)[];
+/** The caption that says why a script did nothing. */
+const captionOf = (it: Tile, script: keyof typeof STARTS) => (script === "rent-shards.ts" ? it.shardsCaption() : it.caption());
 const DONE = { code: 0, stdout: "The level is set.\n", stderr: "" };
 const WHY = "The level can't be saved to /Users/you/.hive/dispatcher/rent-level: EACCES: permission denied";
 const REFUSED = { code: 1, stdout: "", stderr: `${WHY}\n` };
+const WHY_SHARDS = "What hive rent shards is to be set to can't be saved to /Users/you/.hive/dispatcher/rent-shards: EACCES: permission denied";
+const SHARDS_REFUSED = { code: 1, stdout: "", stderr: `${WHY_SHARDS}\n` };
+const RED_SHARDS = [WHY_SHARDS, "ansi1", true, WHY_SHARDS];
+/** Why the setting of hive rent shards can't be read. */
+const PROBLEM = "What hive rent shards is set to can't be read from /Users/you/.hive/dispatcher/rent-shards: EACCES: permission denied";
+/** Why Spike is refused, as spike.ts says it. */
+const NO_SPIKE = "No dispatcher is running, so nothing was rented. Start it, then spike again.";
+const SPIKE_REFUSED = { code: 1, stdout: "", stderr: `${NO_SPIKE}\n` };
+const RED = [NO_SPIKE, "ansi1", true, NO_SPIKE];
+const SPIKED = ["Spiked to 10", "dim", null, null];
+const USUAL = ["up to 7 rented", "dim", null, null];
 
 /** Each row is the level that holds, or null for none that can be read, when it ends, the line of the menu that is clicked, and what level.ts is then given, or null when it isn't run. */
 const CLICKED: [holds: string | null, ends: number | null, word: string, args: string[] | null][] = [
@@ -462,54 +500,156 @@ for (const [holds, ends, word, args] of CLICKED) {
   });
 }
 
-test("a pick that Herdr kept from before the Test balance tile was made sets nothing", async () => {
+/** Each row is what hive rent shards is set to, as balance.ts has it, the word on the dropdown under Shards, and the lines of the menu that a click on it opens, with the tick. */
+const SHARDS_MENUS: [what: string, set: Shards, word: string, lines: string[]][] = [
+  ["it is off", OFF, "Off", ["✓", "Off", "4", "8", "16", "32"]],
+  ["it is 8", forGood(8), "8", ["Off", "4", "✓", "8", "16", "32"]],
+  ["it is 8 for a while", { number: 8, ends: SOON }, "8", ["Off", "4", "✓", "8", "16", "32"]],
+  ["it is 2", forGood(2), "2", ["Off", "✓", "2", "4", "8", "16", "32"]],
+  ["it is 12", forGood(12), "12", ["Off", "4", "8", "✓", "12", "16", "32"]],
+  ["it can't be read", { problem: PROBLEM }, "–", ["Off", "4", "8", "16", "32"]],
+];
+for (const [what, set, word, lines] of SHARDS_MENUS) {
+  test(`a click on the dropdown under Shards, which says ${word}, opens a menu with ${lines.join(" ")} when ${what}`, async () => {
+    const it = await setting("moderate", null, set);
+    assert.equal(it.shardsShown(), word);
+    const asked = world.asked.length;
+    const { texts, ids } = drawn(it.openShards());
+    const [{ props, ...dialog }, ...others] = world.overlays;
+    const words = lines.filter((line) => line !== "✓");
+    assert.deepEqual([dialog, props.part, others], [{ mod: "hive", kind: "dialog", width: 160, height: words.length === 5 ? 130 : 155 }, "shards-menu", []]);
+    assert.deepEqual(texts.map(({ text }) => text), lines);
+    assert.deepEqual(ids.get("shards-menu-lines").kids.map((line: any) => [line.elementId, takesClick(line)]), words.map((line) => [`shards-menu-${line.toLowerCase()}`, true]));
+    assert.deepEqual([world.asked.length, world.closed], [asked, []], "it reads nothing, and nothing is picked yet");
+  });
+}
+
+/** Each row is the level that holds, or null for none that can be read, when it ends, and the tooltip of the dropdown under Shards then. The level before an Off that ends holds again by itself, so its tooltip can't say that nothing is rented until you set another. */
+const SHARDS_TIPS: [level: string | null, ends: number | null, tip: string | null][] = [
+  ["off", null, "The level is off, so nothing is rented until you set another."],
+  ["off", SOON, "The level is off until 22 Dec 16:02, so nothing is rented before that, unless you set another."],
+  ["low", null, null],
+  ["low", SOON, null],
+  ["moderate", null, null],
+  ["aggressive", null, null],
+  ["max", SOON, null],
+  [null, null, null],
+];
+for (const [level, ends, tip] of SHARDS_TIPS) {
+  test(`the dropdown under Shards says the number, takes a click and ${tip === null ? "has no tooltip" : "says in its tooltip that nothing is rented"} while ${level ?? "no known level"} holds${ends === null ? "" : " for a while"}, also while a pick is saved`, async () => {
+    const it = await setting(level, ends, forGood(8));
+    assert.deepEqual([it.shardsShown(), isLit(it.shardsDropdown()), ...its(it.shardsDropdown(), "tip")], ["8", true, tip]);
+    it.pickShards("16");
+    assert.deepEqual([it.runs().length, isLit(it.shardsDropdown()), ...its(it.shardsDropdown(), "tip")], [1, false, tip]);
+  });
+}
+
+/** Each row is what hive rent shards is set to, as balance.ts has it, the line of the menu that is clicked, and what rent-shards.ts is then given, or null when it isn't run. */
+const PICKED: [what: string, set: Shards, word: string, args: string[] | null][] = [
+  ["it is off", OFF, "4", ["4"]],
+  ["it is 8", forGood(8), "16", ["16"]],
+  ["it is 8", forGood(8), "32", ["32"]],
+  ["it is 12 for a while", { number: 12, ends: SOON }, "8", ["8"]],
+  ["it is 8", forGood(8), "Off", ["off"]],
+  ["it can't be read", { problem: PROBLEM }, "Off", ["off"]],
+  ["it can't be read", { problem: PROBLEM }, "8", ["8"]],
+  ["it is off", OFF, "Off", null],
+  ["it is 8", forGood(8), "8", null],
+  ["it is 12", forGood(12), "12", null],
+  ["it is 8 for a while", { number: 8, ends: SOON }, "8", null],
+];
+for (const [what, set, word, args] of PICKED) {
+  test(`a click on ${word} in the menu of the dropdown under Shards closes it and runs ${args === null ? "nothing" : `rent-shards.ts with exactly ${args.join(" ")}`} when ${what}`, async () => {
+    const it = await setting("moderate", null, { problem: PROBLEM });
+    const before = it.openShards(); // As it was opened before the read that gives it its tick.
+    it.timer.tick(context());
+    await it.answer(holding("moderate", null, { shards: set }));
+    it.pickShards(word);
+    assert.deepEqual(world.closed, ["o2"]);
+    if (args === null) {
+      if (drawn(before).ids.has(`shards-menu-${word.toLowerCase()}`)) it.clickLine(before, word, "shards-menu"); // It has none for 12.
+      it.look();
+      assert.deepEqual(it.runs(), []);
+      return;
+    }
+    const runs = [["node", ["/home/herdr/mods/hive/rent-shards.ts", ...args]]];
+    assert.deepEqual(it.runs(), runs);
+    await it.endLast(DONE);
+    it.look();
+    assert.deepEqual(it.runs(), runs, "a pick is taken once");
+  });
+}
+
+for (const [what, menu, word, part, kept] of [["a level", "open", "Low", "level-menu", "low"], ["a number of shards", "openShards", "8", "shards-menu", "8"]] as const) {
+  test(`a pick of ${what} that Herdr kept from before the Test balance tile was made sets nothing`, async () => {
+    const it = await setting();
+    it.clickLine(it[menu](), word, part);
+    const shared = { ...world.kept };
+    assert.deepEqual(Object.values(shared), [kept]);
+    const { answer, start } = await tile(shared);
+    await answer(holding("moderate"));
+    start.timers[1]!.tick(context());
+    assert.deepEqual(world.asked, [["node", ["/home/herdr/mods/hive/balance.ts"]]]);
+  });
+}
+
+test("the Test balance tile sets the level, and drops the number of shards, when it finds a pick of another level than it last read and one of a number at once", async () => {
   const it = await setting();
-  it.clickLine(it.open(), "Low");
-  const kept = { ...world.kept };
-  assert.deepEqual(Object.values(kept), ["low"]);
-  const { answer, start } = await tile(kept);
-  await answer(holding("moderate"));
-  start.timers[1]!.tick(context());
-  assert.deepEqual(world.asked, [["node", ["/home/herdr/mods/hive/balance.ts"]]]);
+  const [levels, numbers] = [it.open(), it.openShards()];
+  it.clickLine(numbers, "8", "shards-menu");
+  it.clickLine(levels, "Low");
+  it.look();
+  const runs = [["node", ["/home/herdr/mods/hive/level.ts", "low"]]];
+  assert.deepEqual(it.runs(), runs);
+  await it.endLast(DONE);
+  it.look();
+  assert.deepEqual(it.runs(), runs);
 });
 
-/** Each row is how level.ts ended, and the caption once the level is read again. */
-const ENDED: [what: string, ended: object, caption: unknown[]][] = [
-  ["worked", DONE, ["up to 7 rented", "dim", null, null]],
-  ["failed", REFUSED, [WHY, "ansi1", true, WHY]],
+/** Each row is the script that a pick runs, how it ended, and what the two dropdowns and their captions say once the tile has read again, when it finds low and 8 set. */
+const ENDED: [script: "level.ts" | "rent-shards.ts", what: string, ended: object, caption: unknown[], shardsCaption: unknown[] | null][] = [
+  ["level.ts", "worked", DONE, ["up to 7 rented", "dim", null, null], null],
+  ["level.ts", "failed", REFUSED, [WHY, "ansi1", true, WHY], null],
+  ["rent-shards.ts", "worked", DONE, ["up to 7 rented", "dim", null, null], null],
+  ["rent-shards.ts", "failed", SHARDS_REFUSED, ["up to 7 rented", "dim", null, null], RED_SHARDS],
 ];
-for (const [what, ended, caption] of ENDED) {
-  test(`the dropdown of the Scaler column is dimmed and opens no menu while level.ts runs, and the tile reads the level at once when it has ${what}`, async () => {
+for (const [script, what, ended, caption, shardsCaption] of ENDED) {
+  test(`both dropdowns of the Test balance tile and Spike are dimmed and take no click while ${script} runs, and the tile reads at once when it has ${what}`, async () => {
     const it = await setting();
-    const [before, menu] = [it.dropdown(), it.open()]; // As they were drawn before the pick.
-    const set = it.pick("Low");
+    const [dropdowns, levels, numbers] = [[it.dropdown(), it.shardsDropdown()], it.open(), it.openShards()]; // As they were drawn before the pick.
+    const lit = () => [it.dropdown(), it.spike(), it.shardsDropdown()].map(isLit);
+    assert.deepEqual(lit(), [true, true, true]);
+    const set = STARTS[script](it);
     assert.equal(set.notified, 1);
-    assert.equal(isLit(it.dropdown()), false);
-    assert.equal(it.shown(), "Moderate", "until the new level is read");
+    assert.deepEqual(lit(), [false, false, false]);
+    assert.deepEqual([it.shown(), it.shardsShown()], ["Moderate", "16"], "until the new ones are read");
     const opened = world.overlays.length;
-    before.click({}, context());
+    for (const dropdown of dropdowns) dropdown.click({}, context());
     assert.equal(world.overlays.length, opened);
-    it.clickLine(menu, "Max");
+    it.clickLine(levels, "Max");
+    it.clickLine(numbers, "32", "shards-menu");
     it.look();
-    assert.equal(it.sets().length, 1);
+    assert.equal(it.runs().length, 1);
 
     const asked = world.asked.length;
     await it.endLast(ended);
     assert.deepEqual(world.asked.slice(asked), [["node", ["/home/herdr/mods/hive/balance.ts"]]], "with no tick of the timer");
     assert.equal(set.later.notified, 1, "it is drawn again, whatever the read then gives");
-    assert.equal(isLit(it.dropdown()), true);
+    assert.deepEqual(lit(), [true, true, true]);
     it.look();
-    assert.equal(it.sets().length, 1, "a pick from while it ran is gone");
-    await it.endLast(holding("low"));
-    assert.deepEqual([it.shown(), it.caption()], ["Low", caption]);
+    assert.equal(it.runs().length, 1, "a pick from while it ran is gone");
+    await it.endLast(holding("low", null, { shards: forGood(8) }));
+    assert.deepEqual([it.shown(), it.caption(), it.shardsShown(), it.shardsCaption()], ["Low", caption, "8", shardsCaption]);
   });
 }
 
 /** Each row is the script that runs, whether the old read began before the click that ran it, or else while it ran, and whether it ends before the new one. */
 const OLD_READS = SCRIPTS.flatMap((script) => [[true, true], [true, false], [false, true], [false, false]].map(([isBefore, isOldFirst]) => [script, isBefore!, isOldFirst!] as const));
 for (const [script, isBefore, isOldFirst] of OLD_READS) {
-  test(`the Scaler column never shows what a read gives that began ${isBefore ? "before the click that ran" : "during"} ${script}, when it ends ${isOldFirst ? "before" : "after"} the one that follows ${script}`, async () => {
+  test(`neither dropdown of the Test balance tile ever shows what a read gives that began ${isBefore ? "before the click that ran" : "during"} ${script}, when it ends ${isOldFirst ? "before" : "after"} the one that follows ${script}`, async () => {
     const it = await setting();
+    const shown = () => [it.shown(), it.shardsShown()];
+    const [old, now] = [holding("aggressive", null, { shards: forGood(32) }), holding("low", null, { shards: forGood(8) })];
     if (isBefore) it.timer.tick(context());
     STARTS[script](it);
     if (!isBefore) it.timer.tick(context());
@@ -518,14 +658,14 @@ for (const [script, isBefore, isOldFirst] of OLD_READS) {
     else await it.answer(DONE);
     assert.equal(world.reads.length, 2, "the new one doesn't wait for the old one");
     if (isOldFirst) {
-      await it.answer(holding("aggressive"));
-      assert.equal(it.shown(), "Moderate");
+      await it.answer(old);
+      assert.deepEqual(shown(), ["Moderate", "16"]);
       it.timer.tick(context());
       assert.equal(world.reads.length, 1, "the new one still goes on");
     }
-    await it.endLast(holding("low"));
-    if (!isOldFirst) await it.answer(holding("aggressive"));
-    assert.equal(it.shown(), "Low");
+    await it.endLast(now);
+    if (!isOldFirst) await it.answer(old);
+    assert.deepEqual(shown(), ["Low", "8"]);
     it.timer.tick(context());
     assert.equal(world.reads.length, 1, "it goes on reading");
   });
@@ -552,28 +692,88 @@ test("why the level wasn't set is the Scaler column's caption, in red and cut sh
   assert.deepEqual(it.caption(), ["No level set", "dim", null, null], "the next set takes it away");
 });
 
+/** Each row is what hive rent shards is set to, as balance.ts has it, the word on the dropdown, and the caption under it before a pick fails, and again once why that failed is gone. */
+const UNSAVED: [what: string, set: Shards, word: string, caption: unknown[] | null][] = [
+  ["it is 12", forGood(12), "12", null],
+  ["it is 12 for a while", { number: 12, ends: SOON }, "12", ["until 16:02", "dim", null, SOON_TIP]],
+  ["it is off", OFF, "Off", null],
+  ["it can't be read", { problem: PROBLEM }, "–", [PROBLEM, "ansi1", true, PROBLEM]],
+];
+for (const [what, set, word, caption] of UNSAVED) {
+  test(`why a pick wasn't saved is the one caption under Shards, in red and cut short, over what held before, when ${what}, until the next pick`, async () => {
+    const it = await setting("moderate", null, set);
+    const said = () => [it.shardsShown(), it.shardsCaption()];
+    assert.deepEqual(said(), [word, caption]);
+    it.pickShards("16");
+    assert.deepEqual(said(), [word, caption], "nothing has failed yet");
+    await it.endLast(SHARDS_REFUSED);
+    assert.deepEqual(said(), [word, RED_SHARDS]);
+    await it.endLast(holding("moderate", null, { shards: set }));
+    assert.deepEqual(said(), [word, RED_SHARDS], "the read that follows at once leaves it there");
+    assert.deepEqual(it.caption(), USUAL, "it isn't under Spike");
+    assert.deepEqual(its(it.seeAt(439).ids.get("balance-shards-caption"), "high", "cut"), [14, true], "it is as low as any line in a narrow tile");
+    it.pickShards("16");
+    assert.deepEqual(said(), [word, caption], "the next pick takes it away");
+  });
+}
+
+test("why a pick of a number of shards wasn't saved stays until the next read of that setting but the one that follows at once, whatever becomes of the level", async () => {
+  const it = await setting("moderate", null, forGood(12));
+  const fails = async () => {
+    it.pickShards("16");
+    await it.endLast(SHARDS_REFUSED);
+    await it.endLast(holding("moderate", null, { shards: forGood(12) }));
+    assert.deepEqual(it.shardsCaption(), RED_SHARDS);
+  };
+  await fails();
+  assert.equal(await it.reads(holding("moderate", null, { shards: forGood(12) })), 1, "it is drawn again, though the setting is the same");
+  assert.equal(it.shardsCaption(), null);
+
+  await fails();
+  const unread = holding("moderate", null, { shards: { problem: PROBLEM } });
+  for (const said of [unread, says(null), says({ problem: "EACCES: permission denied" }), unread]) await it.reads(said);
+  assert.deepEqual([it.shardsShown(), it.shardsCaption()], ["–", RED_SHARDS], "none of these read the setting");
+  await it.reads(holding(null, null, { shards: forGood(12) }));
+  assert.deepEqual([it.shardsCaption(), it.caption()], [null, ["No level set", "dim", null, null]], "a read with no level is one of the setting");
+});
+
+/** Each row is a script, how it ended, and the captions of the two columns that it then leaves, also once the tile has read again. */
+const LEFT: [script: keyof typeof STARTS, what: string, ended: object, left: unknown[]][] = [
+  ["level.ts", "failed", REFUSED, [[WHY, "ansi1", true, WHY], null]],
+  ["spike.ts", "failed", SPIKE_REFUSED, [RED, null]],
+  ["spike.ts", "worked", DONE, [SPIKED, null]],
+  ["rent-shards.ts", "failed", SHARDS_REFUSED, [USUAL, RED_SHARDS]],
+];
+for (const [script, what, ended, left] of LEFT) {
+  for (const next of SCRIPTS) {
+    test(`the start of ${next} takes away what the Test balance tile says under both dropdowns once ${script} has ${what}`, async () => {
+      const it = await setting();
+      const captions = () => [it.caption(), it.shardsCaption()];
+      STARTS[script](it);
+      await it.endLast(ended);
+      await it.endLast(holding("moderate"));
+      assert.deepEqual(captions(), left);
+      STARTS[next](it);
+      assert.deepEqual(captions(), [USUAL, null]);
+    });
+  }
+}
+
 /** Each row is a script, how it ended without a word of hive's, and why the tile then says that nothing was done. */
 const UNSAID = SCRIPTS.flatMap((script): [script: typeof script, what: string, ended: () => object, why: string][] => [
   [script, "is killed", () => ({ code: 137, stdout: "", stderr: "" }), "node ended with 137"],
   [script, "can't be started", () => Promise.reject(new Error("No such program: node")), "No such program: node"],
 ]);
 for (const [script, what, ended, why] of UNSAID) {
-  test(`the Scaler column says why nothing was done, and can run it again, when ${script} ${what}`, async () => {
+  test(`the Test balance tile says why nothing was done, and can run it again, when ${script} ${what}`, async () => {
     const it = await setting();
     STARTS[script](it);
     await it.endLast(ended());
-    assert.deepEqual(it.caption(), [why, "ansi1", true, why]);
+    assert.deepEqual(captionOf(it, script), [why, "ansi1", true, why]);
     STARTS[script](it);
-    assert.equal([...it.sets(), ...it.spikes()].length, 2);
+    assert.equal(it.runs().length, 2);
   });
 }
-
-/** Why Spike is refused, as spike.ts says it. */
-const NO_SPIKE = "No dispatcher is running, so nothing was rented. Start it, then spike again.";
-const SPIKE_REFUSED = { code: 1, stdout: "", stderr: `${NO_SPIKE}\n` };
-const RED = [NO_SPIKE, "ansi1", true, NO_SPIKE];
-const SPIKED = ["Spiked to 10", "dim", null, null];
-const USUAL = ["up to 7 rented", "dim", null, null];
 
 for (const level of ["low", "moderate", "aggressive"]) {
   test(`Spike under the Scaler dropdown is a button as wide as that while ${level} holds, and a click on it runs spike.ts with nothing more`, async () => {
@@ -595,46 +795,50 @@ for (const level of ["low", "moderate", "aggressive"]) {
 
 /** Each row is how spike.ts ended, and the caption then. */
 for (const [what, ended, caption] of [["worked", DONE, SPIKED], ["was refused", SPIKE_REFUSED, RED]] as const) {
-  test(`Spike is busy and neither it nor the dropdown takes a click while spike.ts runs, and the tile reads at once when it ${what}`, async () => {
+  test(`Spike is busy and neither it nor either dropdown takes a click while spike.ts runs, and the tile reads at once when it ${what}`, async () => {
     const it = await setting();
-    const [spike, dropdown, menu] = [it.spike(), it.dropdown(), it.open()]; // As they were drawn before the click.
+    const [spike, dropdowns, levels, numbers] = [it.spike(), [it.dropdown(), it.shardsDropdown()], it.open(), it.openShards()]; // As they were drawn before the click.
     const click = it.clickSpike();
     assert.equal(click.notified, 1);
     const busy = it.spike();
     const [square, label, ...more] = busy.kids[0].kids;
     assert.deepEqual([its(square, "side", "fill", "alpha"), label, more], [[6, "accent", 1], "Spiking…", []]);
     assert.deepEqual([its(busy, "click", "pointer", "alpha", "color", "tip", "spans", "textSize"), its(busy.kids[0], "hovered", "spans", "centred")], [[null, null, null, "muted", null, true, 11], [null, true, true]]);
-    assert.equal(isLit(it.dropdown()), false);
+    assert.deepEqual([it.dropdown(), it.shardsDropdown()].map(isLit), [false, false]);
     assert.deepEqual(it.caption(), USUAL);
 
     const opened = world.overlays.length;
-    dropdown.click({}, context());
+    for (const dropdown of dropdowns) dropdown.click({}, context());
     assert.equal(world.overlays.length, opened);
     assert.equal(it.clickSpike(spike).notified, 0);
-    it.clickLine(menu, "Low");
+    it.clickLine(levels, "Low");
     it.look();
-    assert.deepEqual([it.spikes().length, it.sets().length], [1, 0]);
+    it.clickLine(numbers, "8", "shards-menu");
+    it.look();
+    assert.deepEqual([it.spikes().length, it.runs().length], [1, 1]);
 
     const asked = world.asked.length;
     await it.endLast(ended);
     assert.deepEqual(world.asked.slice(asked), [["node", ["/home/herdr/mods/hive/balance.ts"]]], "with no tick of the timer");
     assert.equal(click.later.notified, 1, "it is drawn again, whatever the read then gives");
-    assert.deepEqual([isLit(it.spike()), isLit(it.dropdown()), it.caption()], [true, true, caption]);
+    assert.deepEqual([...[it.spike(), it.dropdown(), it.shardsDropdown()].map(isLit), it.caption()], [true, true, true, caption]);
     it.look();
-    assert.equal(it.sets().length, 0, "a pick from while it ran is gone");
+    assert.equal(it.runs().length, 1, "a pick from while it ran is gone");
   });
 }
 
-test("Spike is dimmed and takes no click while a level is being set, and says nothing of it", async () => {
-  const it = await setting();
-  const before = it.spike();
-  it.pick("Low");
-  assert.deepEqual([isLit(it.spike()), textOf(it.spike()), ...its(it.spike(), "tip")], [false, "Spike", null]);
-  assert.equal(it.clickSpike(before).notified, 0);
-  assert.deepEqual(it.spikes(), []);
-  await it.endLast(DONE);
-  assert.equal(isLit(it.spike()), true);
-});
+for (const script of ["level.ts", "rent-shards.ts"] as const) {
+  test(`Spike is dimmed and takes no click while ${script} runs, and says nothing of it`, async () => {
+    const it = await setting();
+    const before = it.spike();
+    STARTS[script](it);
+    assert.deepEqual([isLit(it.spike()), textOf(it.spike()), ...its(it.spike(), "tip")], [false, "Spike", null]);
+    assert.equal(it.clickSpike(before).notified, 0);
+    assert.deepEqual(it.spikes(), []);
+    await it.endLast(DONE);
+    assert.equal(isLit(it.spike()), true);
+  });
+}
 
 /** Each row is a level at which a spike is of no use, or null for none that can be read, when it ends, what the tooltip of Spike says, and how many machines are rented at most there, or null when that can't be told. */
 const USELESS: [level: string | null, ends: number | null, tip: string, most?: number | null][] = [
@@ -824,6 +1028,41 @@ for (const [what, text, level, shown, caption, figures, max = 32, [setting, prin
   });
 }
 
+/** What hive rent shards says of a number at the level low, and of off, with no dispatcher running. */
+const onNow = (number: number, over: string) => `A run of all the tests goes as ${number} shards when it took longer than ${over} before or hive has counted no run of it that passed, and the dispatcher rents a machine for each shard that has none, up to the level's most.\nNo dispatcher is running, so this counts once one runs.\n`;
+const SAID_OFF = "hive rent shards is off, so a run goes as shards by how long its tests took and how many machines are free.\nNo dispatcher is running, so this counts once one runs.\n";
+const UNSAVABLE = "What hive rent shards is to be set to can't be saved to ~/.hive/dispatcher/rent-shards: EISDIR: illegal operation on a directory, rename '~/.hive/dispatcher/rent-shards.new' -> '~/.hive/dispatcher/rent-shards'\n";
+const NOT_ALLOWED = "hive rent shards takes a whole number from 2 to 32, or off, as in hive rent shards 8.\n";
+const ONE_WORD = "Give a number of shards or off, as in 8.\n";
+/** Each row is the text of the dispatcher's file rent-shards, or null for none, or a folder in its place, what rent-shards.ts is given, that file then, and what it says: on stdout, or on stderr where it `fails`. */
+const SAVED: [what: string, before: string | null, args: string[], after: string, says: string, fails?: "fails"][] = [
+  ["with no file", null, ["8"], "8\n", onNow(8, "5 minutes")],
+  ["over a number for longer runs, whose time it keeps", "8 over 10m\n", ["16"], "16 over 10m\n", onNow(16, "10 minutes")],
+  ["over a number for a while, whose time it keeps, from now on", `12 over 2m until ${LATER.toISOString()}\n8 over 10m\n`, ["16"], "16 over 2m\n", onNow(16, "2 minutes")],
+  ["over a number for a while that is over, with the time of the one that holds", `12 over 2m until ${OVER.toISOString()}\n8 over 10m\n`, ["16"], "16 over 10m\n", onNow(16, "10 minutes")],
+  ["over a number for longer runs", "8 over 10m\n", ["off"], "off\n", SAID_OFF],
+  ["over a number for a while, from now on", `12 until ${LATER.toISOString()}\n8\n`, ["off"], "off\n", SAID_OFF],
+  ["over off, which has no time", "off\n", ["4"], "4\n", onNow(4, "5 minutes")],
+  ["over a file that can't be understood", "soon\n", ["32"], "32\n", onNow(32, "5 minutes")],
+  ["over a file that can't be understood", "soon\n", ["off"], "off\n", SAID_OFF],
+  ["when it can't be saved", "a folder", ["16"], "a folder", UNSAVABLE, "fails"],
+  ["that isn't allowed", "8 over 10m\n", ["33"], "8 over 10m\n", NOT_ALLOWED, "fails"],
+  ["with no word", "8\n", [], "8\n", ONE_WORD, "fails"],
+  ["with more than one word", "8\n", ["16", "10m"], "8\n", ONE_WORD, "fails"],
+];
+for (const [what, before, args, after, says, fails] of SAVED) {
+  test(`rent-shards.ts ${fails ? "refuses" : "saves"} ${JSON.stringify(args)} ${what}, and says ${fails ? "why" : "what holds then, as hive rent shards does"}`, async (t) => {
+    const ended = await ran(t, () => {
+      writeFileSync(dispatcherFile("rent-level"), "low\n");
+      if (before === "a folder") mkdirSync(dispatcherFile("rent-shards"));
+      else if (before !== null) writeFileSync(dispatcherFile("rent-shards"), before);
+    }, "rent-shards.ts", ...args);
+    assert.deepEqual(ended, fails ? { code: 1, stdout: "", stderr: says } : { code: 0, stdout: says, stderr: "" });
+    const file = dispatcherFile("rent-shards");
+    assert.equal(statSync(file).isDirectory() ? "a folder" : readFileSync(file, "utf8"), after);
+  });
+}
+
 /** Each row is how wide the tile is, and whether Shards is then beside the Scaler column, or else under it. */
 const WIDTHS: [width: number, isBeside: boolean][] = [[480, true], [440, true], [439, false], [300, false]];
 /** Each row is what hive rent shards is set to, as balance.ts prints it, and what the tile says of it, as `shards` gives that. */
@@ -834,7 +1073,7 @@ const SETTINGS: [what: string, prints: object, number: string, caption: unknown[
 ];
 for (const [width, isBeside] of WIDTHS) {
   for (const [what, prints, number, caption] of SETTINGS) {
-    test(`the Test balance tile says what hive rent shards is set to ${isBeside ? "beside" : "under"} the Scaler column, with neither the level nor the number cut, when it is ${width} wide and ${what}`, async () => {
+    test(`the Test balance tile says what hive rent shards is set to on a dropdown ${isBeside ? "beside" : "under"} the Scaler column, with neither the level nor the number cut, when it is ${width} wide and ${what}`, async () => {
       const it = await tile();
       await it.answer(says({ ...SAID, level: { level: "aggressive", most: 32, ends: null }, shards: prints }));
       const { ids } = it.seeAt(width);
@@ -852,9 +1091,8 @@ for (const [width, isBeside] of WIDTHS) {
       const last = caption === null ? [] : [ids.get("balance-shards-caption")];
       if (isBeside) {
         assert.deepEqual([named(row), side], [["balance-chart", "balance-scaler", "balance-shards"], undefined]);
-        const [word, line, ...more] = block.kids;
-        assert.deepEqual([textOf(word), line.kids.length, line.kids[0] === shown, more.length], ["Shards", 1, true, last.length]);
-        assert.deepEqual(its(line, "high", "middled"), [24, true], "the number is level with the dropdown's word");
+        const [word, end, ...more] = block.kids;
+        assert.deepEqual([textOf(word), end === shown, more.length], ["Shards", true, last.length], "it is level with the other dropdown");
         assert.deepEqual(highs(over, dropdown, spike, under), [null, 24, 24, null]);
       } else {
         assert.deepEqual([named(row), named(side)], [["balance-chart", "balance-side"], ["balance-scaler", "balance-shards"]]);
@@ -862,7 +1100,7 @@ for (const [width, isBeside] of WIDTHS) {
         const [line, ...more] = block.kids;
         const [word, end, ...others] = line.kids;
         assert.deepEqual([textOf(word), end === shown, others.length, more.length], ["Shards", true, 0, last.length]);
-        assert.deepEqual([its(line, "stacked", "middled", "spans"), its(word, "grows")], [["across", true, true], [true]], "the number is at the right end");
+        assert.deepEqual([its(line, "stacked", "middled", "spans"), its(word, "grows")], [["across", true, true], [true]], "the dropdown is at the right end");
         const all = highs(over, dropdown, spike, under, line, ...last);
         assert.deepEqual(all, [14, 24, 24, 14, 24, ...last.map(() => 14)]);
         const [marks, times] = ["marks", "times"].map((end) => ids.get(`balance-${end}`).high);
@@ -870,10 +1108,17 @@ for (const [width, isBeside] of WIDTHS) {
         assert.ok(all.reduce((sum, high) => sum + high, 0) + 4 * (all.length - 1) <= chart, "it is no higher than the chart, so the key stays in the tile");
       }
 
-      const level = dropdown.kids[0].kids[0];
-      assert.deepEqual([textOf(level), textOf(shown), ...its(level, "cut"), ...its(shown, "cut")], ["Aggressive", number, null, null]);
-      assert.deepEqual(its(shown, "textSize", "medium", "color", "fixed"), [11, true, "foreground", true]);
-      assert.deepEqual([isLit(dropdown), takesClick(block), takesClick(shown)], [true, false, false]);
+      const [level, set] = [dropdown, shown].map((control) => control.kids[0].kids[0]);
+      assert.deepEqual([level, set].flatMap((word) => [textOf(word), ...its(word, "cut")]), ["Aggressive", null, number, null]);
+      assert.deepEqual([isLit(dropdown), isLit(shown), takesClick(block)], [true, true, false]);
+      // It is the same in both places, and has 26 for the word: 64 less its edges, the room at both sides, the gap and the chevron.
+      assert.deepEqual(its(shown, "wide", "high", "fixed", "edgeWide", "textSize", "color"), [64, 24, true, 1, 11, "foreground"]);
+      const [face, ...beside] = shown.kids;
+      const [, chevron, ...more] = face.kids;
+      assert.deepEqual([beside, more], [[], []]);
+      assert.deepEqual([its(face, "spans", "padAcross", "apart"), its(set, "grows", "medium"), its(chevron, "file", "side", "fixed")], [[true, 10, 6], [true, true], ["mods/hive/chevron.svg", 10, true]]);
+      const looks = ["high", "corner", "edge", "fill", "textSize"];
+      assert.deepEqual(its(shown, ...looks), its(dropdown, ...looks), "it has the look of the other dropdown");
     });
   }
 }
