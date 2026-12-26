@@ -113,8 +113,12 @@ const noOverride = (name: string, alias = "base"): [string] => [`workers/@${alia
 
 /** Each row is something in the shared factory that hive doesn't read. */
 const UNUSED: [what: string, change: (factory: string) => void][] = [
-  ["a skill of the shared factory, or of a worker of it,", withSkills("skills/tidy", "workers/reviewer/skills/look")],
+  ["a skill of the shared factory", withSkills("skills/tidy")],
   ["a skill of the shared factory with a key that hive refuses", skillsWith(["skills/tidy"], "hooks: {}")],
+  [
+    "a skill with a key that hive refuses and a link, of a shared worker that isn't selected,",
+    (factory) => { writeWorker(factory, "other", "description: Theirs.", "Theirs."); skillsWith(["workers/other/skills/tidy"], "hooks: {}")(factory); symlinkSync("nowhere", path.join(factory, "workers/other/skills/tidy/notes.md")); },
+  ],
   ["an automation of the shared factory that is on", automation("nightly", SCHEDULE)],
   ["an automation of the shared factory with an unknown key", automation("nightly", `enabled: false\n${SCHEDULE}\nshift: night`)],
   ["an @more folder in the shared automations, runners, scorers and routers", overriding("automations/@more/nightly", "runners/@more/big", "scorers/@more/tidy", "routers/@more/cheap")],
@@ -1736,12 +1740,13 @@ for (const [what, shared, params, text, prompt] of WORKER_FILLED) {
   });
 }
 
-/** Each row is something that an older hive made otherwise of the same files: what its records went by, the shared factory, the change to the one that extends it, the file that differs, and what that hive had in it, given what it has now. */
-const OLDER: [what: string, records: string, shared: (factory: string) => void, local: (folder: string) => void, file: string, old: (now: string) => string][] = [
+/** Each row is something that an older hive made otherwise of the same files: what its records went by, the shared factory, the change to the one that extends it, the file that differs, and what that hive had in it, given what it has now, or null when it had no such file. */
+const OLDER: [what: string, records: string, shared: (factory: string) => void, local: (folder: string) => void, file: string, old: (now: string) => string | null][] = [
   ["the tags left in its prompts", "6", prompted({ plan: HOW }), () => {}, "stages/plan.md", () => HOW],
   ["a worker's own text after the shared one's", "7", reviewing(`One.\n\n${SLOT}\n\nTwo.`), (folder) => writeWorker(folder, "reviewer", "extends: base/reviewer", "Be strict."), "workers/reviewer/worker.md", () => `---\nworkerRole: review\n---\nOne.\n\n${SLOT}\n\nTwo.\n\nBe strict.\n`],
   ["no x-pulls of its import's", "8", withKeys("x-pulls: 3"), () => {}, "factory.yaml", (now) => now.replace("x-pulls: 3\n", "")],
   ["a prompt of its import's where a skill would be", "38", (factory) => planIn("skills/tidy/SKILL.md")(factory), () => {}, "factory.yaml", (now) => now.replace("extended/skills/tidy/SKILL.md", "skills/tidy/SKILL.md")],
+  ["no skill of a worker of its import's", "39", withSkills("workers/reviewer/skills/tidy"), () => {}, "workers/reviewer/skills/tidy/SKILL.md", () => null],
 ];
 for (const [what, records, shared, local, file, was] of OLDER) {
   test(`a factory that an older hive expanded with ${what} is expanded anew`, (t) => {
@@ -1751,8 +1756,10 @@ for (const [what, records, shared, local, file, was] of OLDER) {
     const old = path.join(path.dirname(plain), "0".repeat(64));
     cpSync(plain, old, { recursive: true });
     const now = readFileSync(path.join(plain, file), "utf8");
-    assert.notEqual(was(now), now);
-    writeFileSync(path.join(old, file), was(now));
+    const before = was(now);
+    assert.notEqual(before, now);
+    if (before === null) rmSync(path.join(old, file));
+    else writeFileSync(path.join(old, file), before);
     for (const name of readdirSync(path.dirname(plain))) if (name.endsWith(".json")) rmSync(path.join(path.dirname(plain), name));
     writeFileSync(olderRecord(folder, records, plain), JSON.stringify(path.basename(old)));
     assert.equal(expanded(folder), plain);
@@ -1760,11 +1767,12 @@ for (const [what, records, shared, local, file, was] of OLDER) {
   });
 }
 
-/** What is wrong with a factory: `shared` changes the folder that it imports, and `local` its own, given the commit. `local` gives back a folder that it closed, for the test to open again. */
+/** What is wrong with a factory: `shared` changes the folder that it imports, and `local` its own, given the commit. `local` gives back a folder that it closed, for the test to open again. `skip` is as TWO_NAMES_ARE_ONE has it. */
 interface Wrong {
   shared?: (factory: string) => void;
   local?: (folder: string, sha: string) => string | void;
   problems: (sha: string, folder: string) => string[];
+  skip?: string | false;
 }
 
 const BASE = "imports/base.yaml";
@@ -1840,8 +1848,20 @@ const wrapped = (more = "") => (folder: string) =>
 /** Gives the factory a blueprint of `worker` with `stages`, which starts at look. */
 const stepping = (stages: string, worker = "foreman") => write("factory.yaml", extending().replace(/^blueprint.*$/m, () => `blueprint: { worker: ${worker}, start: { to: look }, stages: { ${stages} } }`));
 
+/** The folder of the reviewer's skills in a factory. */
+const ITS_SKILLS = "workers/reviewer/skills";
+/** Gives the reviewer of a factory the skill tidy some folders down, with a file in a folder beside its SKILL.md, and has a file in no skill beside that. */
+const withNotes = (folder: string) => {
+  withSkills(`${ITS_SKILLS}/code/tidy`)(folder);
+  mkdirSync(path.join(folder, ITS_SKILLS, "code/tidy/refs"));
+  write(`${ITS_SKILLS}/code/tidy/refs/notes.md`, "Tidy with care.\n")(folder);
+  write(`${ITS_SKILLS}/README.md`, "In no skill.\n")(folder);
+};
+
 /** Whether the disk takes a name in any case, as a Mac's does. */
 const ANY_CASE = existsSync(import.meta.filename.toUpperCase());
+/** Why a test is skipped whose factory needs two folders with names that differ only in their capitals, or false where it can have them. */
+const TWO_NAMES_ARE_ONE = ANY_CASE && "this disk takes the two names for one";
 /** Each row is a factory with a prompt file that has the name of the folder of another step's prompt, in other capitals, and the two steps with their prompts. */
 const PROMPTS_APART: [what: string, make: (t: TestContext) => string, prompts: Record<string, string>][] = [
   [
@@ -1862,7 +1882,7 @@ const PROMPTS_APART: [what: string, make: (t: TestContext) => string, prompts: R
   ],
 ];
 for (const [what, make, prompts] of PROMPTS_APART) {
-  test(`a factory ${what} has a prompt file called as another prompt's folder, in other capitals, can be used where a disk tells the two apart`, { skip: ANY_CASE && "this disk takes the two names for one" }, (t) => {
+  test(`a factory ${what} has a prompt file called as another prompt's folder, in other capitals, can be used where a disk tells the two apart`, { skip: TWO_NAMES_ARE_ONE }, (t) => {
     const { steps } = readFactory(expanded(make(t)));
     assert.deepEqual(Object.fromEntries(Object.keys(prompts).map((name) => [name, steps[name]!.prompt])), prompts);
   });
@@ -2014,6 +2034,14 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ["imports a factory with a worker that extends one that isn't there", { shared: reviewer("extends: more/reviewer"), problems: (sha) => inner(sha, "workers/reviewer: it extends more/reviewer, and there is no imports/more.yaml") }],
   ["selects a blueprint of another name", { local: imports("default, strict"), problems: () => [`${BASE}: it selects the blueprint strict, and ${IN} gives only default`] }],
   ["selects a worker that isn't there", { local: imports("default", "foreman, reviewer, auditor"), problems: () => [`${BASE}: it selects the worker auditor, and ${IN} has no workers/auditor/worker.md`] }],
+  [
+    "selects a worker whose folder, which has a skill too, has its name in other capitals",
+    {
+      shared: (factory) => { writeWorker(factory, "Auditor", "description: Theirs.", "Theirs."); withSkills("workers/Auditor/skills/tidy")(factory); },
+      local: imports("default", "foreman, reviewer, auditor"),
+      problems: () => [`${BASE}: it selects the worker auditor, and ${IN} has no workers/auditor/worker.md`],
+    },
+  ],
   ...["factory.yaml", "stages/plan.md", "stages", "workers/reviewer/worker.md", "workers/reviewer", "workers"].map((file): [string, Wrong] => [`imports a factory whose ${file} is a link`, { shared: (factory) => linked(factory, file), problems: () => isLink(file) }]),
   ["imports a factory with a link in a worker that it doesn't select", { shared: (factory) => { writeWorker(factory, "other", "description: Theirs.", "Theirs."); linked(factory, "workers/other/worker.md"); }, problems: () => isLink("workers/other/worker.md") }],
   ["selects a worker that is a link to nothing", { shared: (factory) => symlinkSync("nowhere", path.join(factory, "workers/auditor")), local: imports("default", "foreman, reviewer, auditor"), problems: () => isLink("workers/auditor") }],
@@ -2457,6 +2485,61 @@ const WRONG: [what: string, wrong: Wrong][] = [
       problems: () => ["workers/foreman/skills/tidy/notes.md: its tag <slot/> has no name"],
     },
   ],
+  // The skills of a worker that it selects.
+  ...([
+    ["a skill some folders down with hooks", skillsWith([`${ITS_SKILLS}/code/tidy`], "hooks: {}"), `${ITS_SKILLS}/code/tidy/SKILL.md: it has hooks, which would run commands outside the sandbox`],
+    ["two skills of one name", withSkills(`${ITS_SKILLS}/a/tidy`, `${ITS_SKILLS}/b/tidy`), `${ITS_SKILLS}/a/tidy and ${ITS_SKILLS}/b/tidy: two skills have the name tidy`],
+  ] as [string, (factory: string) => void, string][]).map(([what, shared, problem]): [string, Wrong] => [`selects a worker with ${what}`, { shared, problems: () => [`${BASE}: ${problem}`] }]),
+  [
+    "selects a worker with two skills of one name, one of them in a folder of its name in other capitals with no worker.md",
+    {
+      shared: withSkills(`${ITS_SKILLS}/code/tidy`, "workers/Reviewer/skills/tidy"),
+      problems: () => [`${BASE}: workers/Reviewer/skills/tidy and ${ITS_SKILLS}/code/tidy: two skills have the name tidy`],
+      skip: TWO_NAMES_ARE_ONE,
+    },
+  ],
+  [
+    "selects a worker with a skill with hooks, which one of its own takes the place of",
+    { shared: skillsWith([`${ITS_SKILLS}/tidy`], "hooks: {}"), local: withSkills(`${ITS_SKILLS}/tidy`), problems: () => [`${BASE}: ${ITS_SKILLS}/tidy/SKILL.md: ${RUNS_HOOKS}`] },
+  ],
+  ...([["", "scandir"], ["/code/tidy/SKILL.md", "open"], ["/code/tidy/refs", "scandir"], ["/code/tidy/refs/notes.md", "open"]] as const).map(([at, call]): [string, Wrong] => [
+    `selects a worker whose skills${at} is closed once it is fetched`,
+    {
+      shared: withNotes,
+      local: closedOnceFetched(`${ITS_SKILLS}${at}`),
+      problems: (sha) => [`${BASE}: ${ITS_SKILLS}${at}: it can't be read: EACCES: permission denied, ${call} '${importedAt(sha)}/${ITS_SKILLS}${at}'`],
+    },
+  ]),
+  [
+    "selects a worker with a file in the place of its skills",
+    { shared: write(ITS_SKILLS, ""), problems: (sha) => [`${BASE}: ${ITS_SKILLS}: it can't be read: ENOTDIR: not a directory, scandir '${importedAt(sha)}/${ITS_SKILLS}'`] },
+  ],
+  [
+    "selects a worker with a link in a skill that is in a folder of its name in other capitals with no worker.md",
+    {
+      shared: (factory) => { withSkills("workers/Reviewer/skills/tidy")(factory); symlinkSync("nowhere", path.join(factory, "workers/Reviewer/skills/tidy/notes.md")); },
+      problems: () => isLink(`workers/${ANY_CASE ? "reviewer" : "Reviewer"}/skills/tidy/notes.md`),
+    },
+  ],
+  ...["", "/code", "/code/tidy", "/code/tidy/SKILL.md", "/code/tidy/refs/notes.md", "/README.md"].map((at): [string, Wrong] => [
+    `selects a worker whose skills${at} is a link`,
+    { shared: (factory) => { withNotes(factory); linked(factory, `${ITS_SKILLS}${at}`); }, problems: () => isLink(`${ITS_SKILLS}${at}`) },
+  ]),
+  [
+    "selects a worker with a link in its skills to a folder that has a link too, and one to nothing in a skill",
+    {
+      shared: (factory) => {
+        withNotes(factory);
+        for (const at of ["more/again", `${ITS_SKILLS}/code/tidy/gone`]) { mkdirSync(path.dirname(path.join(factory, at)), { recursive: true }); symlinkSync("nowhere", path.join(factory, at)); }
+        symlinkSync("../../../more", path.join(factory, ITS_SKILLS, "more"));
+      },
+      problems: () => [...isLink(`${ITS_SKILLS}/code/tidy/gone`), ...isLink(`${ITS_SKILLS}/more`)],
+    },
+  ],
+  [
+    "has a prompt of its own that isn't there and is called as the skill of a worker that it selects",
+    { shared: withSkills(`${ITS_SKILLS}/code/tidy`), local: ownBlueprint(planIs(`${ITS_SKILLS}/tidy/SKILL.md`)), problems: () => [`factory.yaml plan: its prompt ${ITS_SKILLS}/tidy/SKILL.md doesn't exist`] },
+  ],
   // Steps inside a step.
   ...([
     // To a folder, which would be a problem of its own if hive followed the link.
@@ -2504,8 +2587,8 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ["has hooks and selects a worker that isn't there", { local: (folder, sha) => { write("factory.yaml", `${extending()}hooks: []\n`)(folder); imports("default", "foreman, reviewer, auditor")(folder, sha); }, problems: () => ["factory.yaml: it has hooks, which hive can't run yet", `${BASE}: it selects the worker auditor, and ${IN} has no workers/auditor/worker.md`] }],
 ];
 
-for (const [what, { shared, local, problems }] of WRONG) {
-  test(`a factory that ${what} can't be used, and says so for its own folder`, (t) => {
+for (const [what, { shared, local, problems, skip = false }] of WRONG) {
+  test(`a factory that ${what} can't be used, and says so for its own folder`, { skip }, (t) => {
     const { folder, sha } = strictOf(t, shared);
     const shut = local?.(folder, sha);
     try {
@@ -2815,6 +2898,7 @@ const leadingNowhere = (at: string) => (folder: string) => {
 const SKILLED: [what: string, change: (folder: string) => void, files: string[]][] = [
   ["a skill", withSkills("skills/tidy"), ["skills/tidy/SKILL.md"]],
   ["a skill of a worker", withSkills("workers/foreman/skills/tidy"), ["workers/foreman/skills/tidy/SKILL.md"]],
+  ["a skill of a worker in a folder of its name in other capitals", withSkills("workers/Reviewer/skills/tidy"), ["workers/reviewer/skills/tidy/SKILL.md"]],
   ["a skill some folders down", withSkills("skills/code/web/tidy"), ["skills/tidy/SKILL.md"]],
   ["two skills and one of a worker", withSkills("workers/foreman/skills/look", "skills/tidy", "skills/look"), ["skills/look/SKILL.md", "skills/tidy/SKILL.md", "workers/foreman/skills/look/SKILL.md"]],
   [
@@ -2874,8 +2958,8 @@ for (const [which, make] of [["imports nothing", copyOfFactory], ["imports", (t:
   });
 }
 
-/** Each row is what is put in the folder of a factory beside the files that hive reads, and the problems that this gives, none when it can still be used as if that weren't there. `change` gives back a folder that it closed, for the test to open again. */
-const BESIDE: [what: string, change: (folder: string) => string | void, problems: (folder: string) => string[]][] = [
+/** Each row is what is put in the folder of a factory beside the files that hive reads, and the problems that this gives, none when it can still be used as if that weren't there. `change` gives back a folder that it closed, for the test to open again. `skip` is as TWO_NAMES_ARE_ONE has it. */
+const BESIDE: [what: string, change: (folder: string) => string | void, problems: (folder: string) => string[], skip?: string | false][] = [
   ["a skill and an automation that is on", (folder) => { withSkills("skills/tidy")(folder); automation("nightly", SCHEDULE)(folder); }, () => [isOn("nightly")]],
   // Each has its own SKILL.md, in skills/tidy, and what is told of that file.
   ...([
@@ -2958,6 +3042,17 @@ const BESIDE: [what: string, change: (folder: string) => string | void, problems
       "skills/a/tidy and skills/b/tidy: two skills have the name tidy",
       "skills/a/tidy and skills/look: two skills have the name tidy",
     ],
+  ],
+  [
+    "a skill with hooks and four skills of one name of a worker, two of them in folders of its name in other capitals with no worker.md",
+    (folder) => { skillsWith(["skills/look"], "hooks: {}")(folder); withSkills(`${ITS_SKILLS}/code/tidy`, `${ITS_SKILLS}/more/tidy`, "workers/Reviewer/skills/tidy", "workers/REVIEWER/skills/tidy")(folder); },
+    () => [
+      `skills/look/SKILL.md: ${RUNS_HOOKS}`,
+      `${ITS_SKILLS}/code/tidy and ${ITS_SKILLS}/more/tidy: two skills have the name tidy`,
+      "workers/REVIEWER/skills/tidy and workers/Reviewer/skills/tidy: two skills have the name tidy",
+      `workers/REVIEWER/skills/tidy and ${ITS_SKILLS}/code/tidy: two skills have the name tidy`,
+    ],
+    TWO_NAMES_ARE_ONE,
   ],
   [
     "two skills of one name that is no skill's name",
@@ -3085,9 +3180,9 @@ const BESIDE: [what: string, change: (folder: string) => string | void, problems
   ["a closed automations/@base", closingMade("automations/@base", 0o000), (folder) => [`automations/@base: it can't be read: EACCES: permission denied, scandir '${folder}/automations/@base'`]],
   ...["runners", "routers"].map((all): (typeof BESIDE)[number] => [`a file in the place of ${all}`, write(all, ""), (folder) => [`${all}: it can't be read: ENOTDIR: not a directory, scandir '${folder}/${all}'`]]),
 ];
-for (const [what, change, problems] of BESIDE) {
+for (const [what, change, problems, skip = false] of BESIDE) {
   for (const [which, make] of [["imports nothing", copyOfFactory], ["imports", (t: TestContext) => strictOf(t).folder]] as const) {
-    test(`a factory that ${which} and has ${what} ${problems("").length > 0 ? "can't be used" : "can be used"}`, (t) => {
+    test(`a factory that ${which} and has ${what} ${problems("").length > 0 ? "can't be used" : "can be used"}`, { skip }, (t) => {
       const folder = make(t);
       const plain = expanded(folder); // So that a record of it is there, which must not hide what is put in it after that.
       const shut = change(folder);
@@ -3515,7 +3610,11 @@ const AMONG_SKILLS: [what: string, make: (t: TestContext) => string, step: strin
     "plan", TIDY, "extended/skills/tidy/SKILL.md", ["skills/tidy/SKILL.md"],
   ],
   ["takes a prompt from a file called skills of an import", (t) => { const { folder } = strictOf(t, planIn("skills")); withSkills("skills/tidy")(folder); return folder; }, "plan", "Plan it.", "extended/skills", ["skills/tidy/SKILL.md"]],
-  ["takes a prompt from the skills of a worker of an import", (t) => strictOf(t, planIn("workers/foreman/skills/tidy/SKILL.md", TIDY)).folder, "plan", TIDY, "extended/workers/foreman/skills/tidy/SKILL.md", []],
+  [
+    "takes a prompt from the skills of a worker of an import, which that worker has as a skill too,",
+    (t) => strictOf(t, planIn("workers/foreman/skills/tidy/SKILL.md", TIDY)).folder,
+    "plan", TIDY, "extended/workers/foreman/skills/tidy/SKILL.md", ["workers/foreman/skills/tidy/SKILL.md"],
+  ],
   ["takes a prompt from the skills of an import in other capitals, which a Mac takes for the same", (t) => strictOf(t, planIn("Skills/tidy/SKILL.md", TIDY)).folder, "plan", TIDY, "extended/Skills/tidy/SKILL.md", []],
   [
     "takes a prompt from a file called as a skill of an import, whose folder only starts as skills does",
@@ -3699,6 +3798,203 @@ for (const [what, change, workers, differs, innermost] of CHAINS) {
     assert.deepEqual(readFactory(plain), theirs);
     assert.ok(filesIn(plain).every((file) => !file.startsWith("imports")));
     assert.doesNotMatch(readFileSync(path.join(plain, "factory.yaml"), "utf8"), /\b(extends|staffing|workers|gateOverrides|params):/);
+  });
+}
+
+/** Puts the skill `name` in `level`, that of a factory or of a worker of it, with `whose` in its frontmatter, and each of `beside` as a file beside its SKILL.md. */
+const skillOf = (level: string, name: string, whose: string, ...beside: string[]) => (folder: string) => {
+  skillsWith([`${level}/${name}`], `license: ${whose}`)(folder);
+  for (const file of beside) write(`${level}/${name}/${file}`, `${whose}.\n`)(folder);
+};
+/** The SKILL.md that skillOf writes. */
+const textOf = (name: string, whose: string) => `---\nname: ${name}\n${DESCRIBED}\nlicense: ${whose}\n---\nTidy it.\n`;
+/** A factory `strict` whose import is changed as `shared` says, and which is then changed itself as `own` says. */
+const importingWith = (shared: (factory: string) => void, own: (folder: string) => void = () => {}) => (t: TestContext) => {
+  const { folder } = strictOf(t, shared);
+  own(folder);
+  return folder;
+};
+
+/** Each row is a factory that takes a worker with skills from an import, every file of skills in what it expands to, by its path there, and where each skill is that a worker of it has. */
+const IMPORTED_SKILLS: [what: string, make: (t: TestContext) => string, files: Record<string, string>, sets: Record<string, string[]>, skip?: string | false][] = [
+  [
+    "selects a worker with a skill some folders down, which has files beside its SKILL.md, and with a file in no skill",
+    importingWith(inTurn(withNotes, (factory) => writeFileSync(path.join(factory, ITS_SKILLS, "code/tidy/.shown"), Buffer.from([0xff, 0x00, 0x0a])))), // No text in UTF-8.
+    { [`${ITS_SKILLS}/tidy/.shown`]: "\u{ff}\0\n", [`${ITS_SKILLS}/tidy/SKILL.md`]: `${TIDY}\n`, [`${ITS_SKILLS}/tidy/refs/notes.md`]: "Tidy with care.\n" },
+    { foreman: [], reviewer: [`${ITS_SKILLS}/tidy`] },
+  ],
+  [
+    "selects a worker that has a skill in a folder of its name in other capitals with no worker.md",
+    importingWith(skillOf("workers/Reviewer/skills", "tidy", "Theirs")),
+    { [`${ITS_SKILLS}/tidy/SKILL.md`]: textOf("tidy", "Theirs") },
+    { foreman: [], reviewer: [`${ITS_SKILLS}/tidy`] },
+  ],
+  [
+    "selects a worker with skills in two folders, one of them called as it is in other capitals with no worker.md, in its import and in its own folder,",
+    importingWith(
+      inTurn(skillOf("workers/Reviewer/skills", "look", "Theirs"), skillOf(ITS_SKILLS, "tidy", "Theirs")),
+      inTurn(skillOf("workers/Reviewer/skills", "ask", "Ours"), skillOf(ITS_SKILLS, "plan", "Ours")),
+    ),
+    {
+      [`${ITS_SKILLS}/ask/SKILL.md`]: textOf("ask", "Ours"),
+      [`${ITS_SKILLS}/look/SKILL.md`]: textOf("look", "Theirs"),
+      [`${ITS_SKILLS}/plan/SKILL.md`]: textOf("plan", "Ours"),
+      [`${ITS_SKILLS}/tidy/SKILL.md`]: textOf("tidy", "Theirs"),
+    },
+    { foreman: [], reviewer: ["ask", "look", "plan", "tidy"].map((name) => `${ITS_SKILLS}/${name}`) },
+  ],
+  [
+    "selects a worker, and not the other one that its import has of that name in other capitals, each with a skill",
+    importingWith(inTurn((factory) => writeWorker(factory, "Reviewer", "description: Other.", "Other."), skillOf(ITS_SKILLS, "tidy", "Theirs"), skillOf("workers/Reviewer/skills", "look", "Other"))),
+    { [`${ITS_SKILLS}/tidy/SKILL.md`]: textOf("tidy", "Theirs") },
+    { foreman: [], reviewer: [`${ITS_SKILLS}/tidy`] },
+    TWO_NAMES_ARE_ONE,
+  ],
+  [
+    "selects a worker that its import takes from another, where both of these have a skill for all, which reaches no worker of it,",
+    (t) => chainOf(t, skillOf("skills", "ask", "Middle"), undefined, inTurn(skillOf("skills", "look", "Innermost"), skillOf(ITS_SKILLS, "tidy", "Innermost"))).folder,
+    { [`${ITS_SKILLS}/tidy/SKILL.md`]: textOf("tidy", "Innermost") },
+    { foreman: [], reviewer: [`${ITS_SKILLS}/tidy`] },
+  ],
+  [
+    "selects a worker that its import takes from another, with skills of its own in both",
+    (t) => chainOf(t, inTurn(skillOf(ITS_SKILLS, "tidy", "Middle"), skillOf(ITS_SKILLS, "ask", "Middle")), undefined, inTurn(skillOf(ITS_SKILLS, "tidy", "Innermost", "notes.md"), skillOf(ITS_SKILLS, "look", "Innermost", "notes.md"))).folder,
+    {
+      [`${ITS_SKILLS}/ask/SKILL.md`]: textOf("ask", "Middle"),
+      [`${ITS_SKILLS}/look/SKILL.md`]: textOf("look", "Innermost"),
+      [`${ITS_SKILLS}/look/notes.md`]: "Innermost.\n",
+      [`${ITS_SKILLS}/tidy/SKILL.md`]: textOf("tidy", "Middle"),
+    },
+    { foreman: [], reviewer: ["ask", "look", "tidy"].map((name) => `${ITS_SKILLS}/${name}`) },
+  ],
+  [
+    "selects a worker that its import takes from another, where the import has a skill for it in a folder in other capitals",
+    (t) => chainOf(t, skillOf("workers/Reviewer/skills", "tidy", "Middle"), undefined, skillOf(ITS_SKILLS, "tidy", "Innermost", "notes.md")).folder,
+    { [`${ITS_SKILLS}/tidy/SKILL.md`]: textOf("tidy", "Middle") },
+    { foreman: [], reviewer: [`${ITS_SKILLS}/tidy`] },
+  ],
+  [
+    "has a worker that extends a shared one of its name, with a skill more and one in place of a shared one",
+    importingWith(
+      inTurn(skillOf(ITS_SKILLS, "tidy", "Theirs", "notes.md"), skillOf(ITS_SKILLS, "ask", "Theirs")),
+      inTurn((folder) => writeWorker(folder, "reviewer", "extends: base/reviewer", ""), skillOf(ITS_SKILLS, "look", "Ours"), skillOf(ITS_SKILLS, "tidy", "Ours")),
+    ),
+    { [`${ITS_SKILLS}/ask/SKILL.md`]: textOf("ask", "Theirs"), [`${ITS_SKILLS}/look/SKILL.md`]: textOf("look", "Ours"), [`${ITS_SKILLS}/tidy/SKILL.md`]: textOf("tidy", "Ours") },
+    { foreman: [], reviewer: ["ask", "look", "tidy"].map((name) => `${ITS_SKILLS}/${name}`) },
+  ],
+  [
+    "has a worker of another name that extends a shared one, with a skill in place of a shared one",
+    importingWith(
+      inTurn(skillOf(ITS_SKILLS, "tidy", "Theirs"), skillOf(ITS_SKILLS, "ask", "Theirs", "notes.md")),
+      inTurn((folder) => writeWorker(folder, "strict-reviewer", "extends: base/reviewer", ""), skillOf("workers/strict-reviewer/skills", "tidy", "Ours")),
+    ),
+    {
+      [`${ITS_SKILLS}/ask/SKILL.md`]: textOf("ask", "Theirs"),
+      [`${ITS_SKILLS}/ask/notes.md`]: "Theirs.\n",
+      [`${ITS_SKILLS}/tidy/SKILL.md`]: textOf("tidy", "Theirs"),
+      "workers/strict-reviewer/skills/ask/SKILL.md": textOf("ask", "Theirs"),
+      "workers/strict-reviewer/skills/ask/notes.md": "Theirs.\n",
+      "workers/strict-reviewer/skills/tidy/SKILL.md": textOf("tidy", "Ours"),
+    },
+    { foreman: [], reviewer: ["ask", "tidy"].map((name) => `${ITS_SKILLS}/${name}`), "strict-reviewer": ["ask", "tidy"].map((name) => `workers/strict-reviewer/skills/${name}`) },
+  ],
+  ...["reviewer", "Reviewer"].map((name): (typeof IMPORTED_SKILLS)[number] => [
+    `has a skill in the place of one of a worker that it selects, in a folder ${name} with no worker.md`,
+    importingWith(inTurn(skillOf(ITS_SKILLS, "tidy", "Theirs", "notes.md"), skillOf(ITS_SKILLS, "ask", "Theirs")), skillOf(`workers/${name}/skills`, "tidy", "Ours")),
+    { [`${ITS_SKILLS}/ask/SKILL.md`]: textOf("ask", "Theirs"), [`${ITS_SKILLS}/tidy/SKILL.md`]: textOf("tidy", "Ours") },
+    { foreman: [], reviewer: ["ask", "tidy"].map((skill) => `${ITS_SKILLS}/${skill}`) },
+  ]),
+  [
+    "has a skill for a worker that it selects and that has none, in a folder in other capitals",
+    importingWith(() => {}, skillOf("workers/Reviewer/skills", "tidy", "Ours")),
+    { [`${ITS_SKILLS}/tidy/SKILL.md`]: textOf("tidy", "Ours") },
+    { foreman: [], reviewer: [`${ITS_SKILLS}/tidy`] },
+  ],
+  [
+    "has a skill for all of the name of one of a worker that it selects",
+    importingWith(skillOf(ITS_SKILLS, "tidy", "Theirs"), skillOf("skills", "tidy", "Ours")),
+    { "skills/tidy/SKILL.md": textOf("tidy", "Ours"), [`${ITS_SKILLS}/tidy/SKILL.md`]: textOf("tidy", "Theirs") },
+    { foreman: ["skills/tidy"], reviewer: [`${ITS_SKILLS}/tidy`] },
+  ],
+  [
+    "has a worker that extends a shared one, and another of that name in other capitals, each with a skill",
+    importingWith(
+      skillOf(ITS_SKILLS, "tidy", "Theirs"),
+      inTurn((folder) => writeWorker(folder, "auditor", "extends: base/reviewer", ""), (folder) => writeWorker(folder, "Auditor", "description: Ours.", "Ours."), skillOf("workers/auditor/skills", "ask", "Ours"), skillOf("workers/Auditor/skills", "tidy", "Ours")),
+    ),
+    {
+      "workers/Auditor/skills/tidy/SKILL.md": textOf("tidy", "Ours"),
+      "workers/auditor/skills/ask/SKILL.md": textOf("ask", "Ours"),
+      "workers/auditor/skills/tidy/SKILL.md": textOf("tidy", "Theirs"),
+      [`${ITS_SKILLS}/tidy/SKILL.md`]: textOf("tidy", "Theirs"),
+    },
+    { foreman: [], reviewer: [`${ITS_SKILLS}/tidy`], Auditor: ["workers/Auditor/skills/tidy"], auditor: ["workers/auditor/skills/ask", "workers/auditor/skills/tidy"] },
+    TWO_NAMES_ARE_ONE,
+  ],
+];
+for (const [what, make, files, sets, skip = false] of IMPORTED_SKILLS) {
+  test(`a factory that ${what} is expanded with the skills that each of its workers is to have`, { skip }, (t) => {
+    const folder = make(t);
+    const plain = expanded(folder);
+    assert.deepEqual(skillsIn(plain), files);
+    assert.deepEqual(Object.fromEntries(Object.keys(readFactory(plain).agents).map((name) => [name, skillsOf(plain, name).skills.map(({ at }) => at)])), sets);
+    assert.equal(expanded(folder), plain, "by its record");
+  });
+}
+
+// Then its own files are the same with that skill as without it, as an import is read.
+for (const level of ["skills", ITS_SKILLS]) {
+  test(`a factory whose one skill, in ${level}, is a step's prompt too has it for its own cards, also when an import of it was expanded first`, (t) => {
+    const { folder, second } = chainOf(
+      t,
+      (factory) => {
+        for (const name of ["factory.yaml", "stages"]) cpSync(path.join(FACTORY, name), path.join(factory, name), { recursive: true });
+        planIn(`${level}/tidy/SKILL.md`, TIDY)(factory);
+      },
+      undefined,
+      skillOf(ITS_SKILLS, "tidy", "Innermost", "notes.md"),
+    );
+    expanded(folder);
+    const own = path.join(tempFolder(t), "own");
+    cpSync(path.join(importedAt(second), "../strict"), own, { recursive: true });
+    const theirs = { [`${ITS_SKILLS}/tidy/SKILL.md`]: textOf("tidy", "Innermost"), [`${ITS_SKILLS}/tidy/notes.md`]: "Innermost.\n" };
+    assert.deepEqual(skillsIn(expanded(own)), { ...(level === ITS_SKILLS ? {} : theirs), [`${level}/tidy/SKILL.md`]: TIDY });
+  });
+}
+
+/** Each row is where something is wrong with a skill of a worker that an import takes from another, or has more skills for, what makes a factory that takes workers of that import, with its problems, and how many expanded factories there are by then, none of them of that factory. */
+const WRONG_IN_CHAIN: [where: string, make: (t: TestContext) => { folder: string; problems: string[] }, folders: number][] = [
+  [
+    "in the one that the import takes it from, after the chain that leads there, also when the factory doesn't select that worker",
+    (t) => {
+      const { folder, second } = chainOf(t, undefined, "foreman", skillsWith([`${ITS_SKILLS}/tidy`], "hooks: {}"));
+      return { folder, problems: inner(second, `${BASE}: ${ITS_SKILLS}/tidy/SKILL.md: ${RUNS_HOOKS}`) };
+    },
+    0,
+  ],
+  [
+    "in the import's own folder",
+    (t) => ({ folder: chainOf(t, skillsWith([`${ITS_SKILLS}/tidy`], "hooks: {}")).folder, problems: [`${BASE}: ${ITS_SKILLS}/tidy/SKILL.md: ${RUNS_HOOKS}`] }),
+    1, // That of the import, whose own skills aren't read for that.
+  ],
+  [
+    "in what the import was expanded into, where a file of it is closed by the time that another factory takes that",
+    (t) => {
+      const { folder, second } = chainOf(t, undefined, undefined, skillOf(ITS_SKILLS, "tidy", "Innermost", "notes.md"));
+      const closed = path.join(expanded(folder), ITS_SKILLS, "tidy/notes.md"); // In the import's folder too, since the two come to the same files.
+      chmodSync(closed, 0o000);
+      const another = over(path.join(tempFolder(t), "another"), second, "strict");
+      swap(another, "factory.yaml", "name: Strict", "name: Another"); // So that it has no record itself, and its import is read from the one that it has.
+      return { folder: another, problems: [`${BASE}: ${ITS_SKILLS}/tidy/notes.md: it can't be read: EACCES: permission denied, open '${closed}'`] };
+    },
+    1,
+  ],
+];
+for (const [where, make, folders] of WRONG_IN_CHAIN) {
+  test(`something wrong with a skill of a worker of an import that itself imports is told when it is ${where}`, (t) => {
+    const { folder, problems } = make(t);
+    assert.deepEqual(problemsIn(() => expanded(folder)), problems);
+    assert.equal(kept().length, folders);
   });
 }
 

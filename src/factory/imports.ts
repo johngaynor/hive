@@ -9,6 +9,7 @@
 // what it selects then is known only once it is fetched. withBundles sees to that.
 
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import type { Dirent } from "node:fs";
 import path from "node:path";
 import { saidBy } from "../error.ts";
 import { hiveFolder } from "../files.ts";
@@ -237,6 +238,25 @@ export function linkTo(root: string, file: string): string | null {
     if (!found?.isDirectory()) return null;
   }
   return null;
+}
+
+/** The link on the way from `root` to the folder `at`, as linkTo has it, or else each at any depth in that folder, by its path from `root`, in order. It never looks behind one. A folder that can't be listed is passed over, so what reads its files has to tell why. */
+export function linksIn(root: string, at: string): string[] {
+  const link = linkTo(root, at);
+  if (link !== null) return [link];
+  const below = (folder: string): string[] => {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(path.join(root, folder), { withFileTypes: true });
+    } catch {
+      return [];
+    }
+    return entries.flatMap((entry) => {
+      const file = `${folder}/${entry.name}`;
+      return entry.isSymbolicLink() ? [file] : entry.isDirectory() ? below(file) : [];
+    });
+  };
+  return below(at).sort();
 }
 
 /** What each problem of the factory that `one` leads to starts with, as a problem of the factory that has `one`, when that inner factory imports or extends something itself. */
