@@ -66,7 +66,7 @@ function tellPanel(watch: Watch, needs: Need[]): void {
   } catch {}
 }
 
-/** Whether the hive that has the card in `folder` goes on with it, so that why the card stopped before no longer holds: its agent is at work, or it has saved the run since it got it, as hive resume and hive answer do first. Any other may only look whether it can go on, as a hive take or a hive answer that is refused does. */
+/** Whether the hive that has the card in `folder` goes on with it, so that why the card stopped before no longer holds: its agent is at work, or it has saved the run since it got it, as hive answer does first, and hive resume on a card that has a hand-off. Any other may only look whether it can go on, as a hive take or a hive answer that is refused does. */
 function isRunOn(folder: string): boolean {
   const since = lockedAt(folder);
   return agentIn(folder) !== null || (since !== null && savedAt(folder) >= since);

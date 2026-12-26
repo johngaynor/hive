@@ -4,7 +4,7 @@
 // until it has ended.
 
 import { execFile, spawn } from "node:child_process";
-import { accessSync, constants, readdirSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
@@ -178,7 +178,8 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   // The key comes last, so that it counts where a secret has the same value.
   const clean = cleaner(new Map([...takenOut, ...(key === null ? [] : [[key, "<the key>"] as const])]));
   const folders = gitFolders(spec.folder);
-  const running = promisify(execFile)("claude", sessionArgs(spec, folders), { cwd: spec.folder, env: sessionEnv(payer, gitEnv(spec.folder, folders)), maxBuffer: Infinity });
+  const env = sessionEnv(payer, gitEnv(spec.folder, folders));
+  const running = promisify(execFile)("claude", sessionArgs(spec, folders), { cwd: spec.folder, env, maxBuffer: Infinity });
   // Claude Code prints its result when it fails too, so a failure is read the same way.
   const ended = running.then(
     (output) => ({ ...output, code: 0 }),
@@ -227,7 +228,7 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   opened.ended();
   const stderr = clean?.(complaint) ?? complaint;
   stop?.removeEventListener("abort", pass);
-  if (code === "ENOENT") throw notInstalled();
+  if (typeof code === "string") throw notStarted(code, spec.folder, env); // The code of a session that did start is a number, or null once a signal ended it.
   // Claude Code clears old sessions away. The message holds all that the steps before handed off, so a new one can go on from there, billed as the step began.
   if (spec.resume !== undefined && isGone(code, complaint)) return runSession({ ...spec, resume: undefined }, billing, values);
 
@@ -247,8 +248,21 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   return { ...session, answer: answered.structured_output };
 }
 
-/** Why a session hasn't begun, in the same words for one that runs by itself and one that the human opens. */
-const notInstalled = () => new SessionError("claude isn't installed, or isn't on your PATH");
+// Why a session hasn't begun, in the same words for one that runs by itself and one that the human opens.
+
+/** Why no claude was started in `folder` with `env`, when the system gave `code` for that, such as ENOENT, which it also gives for a script whose interpreter is gone. */
+function notStarted(code: string | undefined, folder: string, env: NodeJS.ProcessEnv): SessionError {
+  const there = claudesOn(folder, env);
+  const program = there.find(isProgram);
+  if (program === undefined) {
+    const other = there.find((file) => existsSync(file));
+    return new SessionError(other === undefined ? "claude isn't installed, or isn't on your PATH" : `${inOneLine(other)} isn't a program that you may run, and there is no other claude on your PATH`);
+  }
+  if (code === "ENOENT") return new SessionError(`${inOneLine(program)} can't be started, since what runs it isn't there, such as the program that its first line names`);
+  if (code === "E2BIG") return new SessionError("claude can't be started, since what hive gives it is too long, such as the repo's CLAUDE.md (E2BIG)");
+  return new SessionError(`claude can't be started: ${code}`);
+}
+
 const notBegun = () => new NotBegun("the session was stopped before it began");
 const notNoted = (error: unknown) => new SessionError(`the session was stopped before it began, since hive couldn't note its process: ${(error as Error).message}`);
 
@@ -256,8 +270,6 @@ const notNoted = (error: unknown) => new SessionError(`the session was stopped b
 interface Ready {
   folders: GitFolders;
   env: NodeJS.ProcessEnv;
-  /** The folder of the account that the session is on, or null when it is on none that was chosen. */
-  account: string | null;
 }
 
 /** Finds out what openSession needs, and starts nothing, so that what would keep the session from starting is known before anything is changed for it: a claude to run, who pays for it, git's folders, and its environment. That is what runSession gives a session, but without Claude Code's retry watchdog, since the human sees a usage limit themselves. Throws a SessionError in the words of runSession. */
@@ -267,9 +279,13 @@ export async function readyToOpen({ folder }: SessionSpec): Promise<Ready> {
   });
   const folders = gitFolders(folder);
   const { CLAUDE_CODE_RETRY_WATCHDOG: _, ...env } = sessionEnv(payer, gitEnv(folder, folders));
-  // A part that isn't an absolute path is taken from the folder that claude is started in.
-  if (!env.PATH!.split(path.delimiter).some((part) => isProgram(path.resolve(folder, part, "claude")))) throw notInstalled();
-  return { folders, env, account: payer.folder };
+  if (!claudesOn(folder, env).some(isProgram)) throw notStarted("ENOENT", folder, env);
+  return { folders, env };
+}
+
+/** Where a claude may be that is started in `folder` with `env`, in the order that the system looks. A part of the PATH that isn't an absolute path is taken from `folder`. */
+function claudesOn(folder: string, { PATH = "" }: NodeJS.ProcessEnv): string[] {
+  return PATH.split(path.delimiter).map((part) => path.resolve(folder, part, "claude"));
 }
 
 /** Whether there is a file at `file` that this user may run. */
@@ -295,7 +311,7 @@ function isProgram(file: string): boolean {
  * When the session can't begin for anything else, it throws a SessionError in the
  * words of runSession, or what `started` threw.
  */
-export async function openSession(spec: SessionSpec, { folders, env, account }: Ready): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
+export async function openSession(spec: SessionSpec, { folders, env }: Ready): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
   let interrupted = false;
   const hear = () => void (interrupted = true);
   process.on("SIGINT", hear);
@@ -303,7 +319,7 @@ export async function openSession(spec: SessionSpec, { folders, env, account }: 
     await hearInterrupt();
     if (interrupted) throw notBegun();
   };
-  const notStarted = ({ code }: NodeJS.ErrnoException) => (code === "ENOENT" ? notInstalled() : new SessionError(noAnswer(`claude exited with ${code}`, account, undefined)));
+  const why = (error: unknown) => notStarted((error as NodeJS.ErrnoException).code, spec.folder, env);
   const run = async () => {
     const note = agentNote(spec.folder);
     const args = sessionArgs(spec, folders, true);
@@ -312,11 +328,11 @@ export async function openSession(spec: SessionSpec, { folders, env, account }: 
     try {
       child = spawn("claude", args, { cwd: spec.folder, env, stdio: "inherit" });
     } catch (error) {
-      throw notStarted(error as NodeJS.ErrnoException); // Such as when its arguments are too long.
+      throw why(error); // Such as when its arguments are too long.
     }
     const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
       child.on("exit", (code, signal) => resolve({ code, signal }));
-      child.on("error", (error) => reject(notStarted(error)));
+      child.on("error", (error) => reject(why(error)));
     });
     // Otherwise it would go on alone once hive is killed.
     const over = whenKilled((signal) => child.kill(signal));

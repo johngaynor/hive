@@ -11,7 +11,7 @@ import type { LimitWait } from "../../src/agent/limit-wait.ts";
 import { clock as resetClock } from "../../src/agent/resets.ts";
 import { readFactory } from "../../src/factory/factory.ts";
 import { runStep } from "../../src/card/step.ts";
-import { API_KEY, KEY, answered, breakPs, clonedRepo, commands, copyOfFactoryWithNoModels, event, fakeClaude, fakeKeychain, fakeLinear, linearIssue, newRun, setAccount, setApiKey, setBilling, setEnv, swap, until } from "../fake-claude.ts";
+import { API_KEY, KEY, answered, breakPs, clonedRepo, commands, copyOfFactoryWithNoModels, event, fakeClaude, fakeKeychain, fakeLinear, linearIssue, loseClaude, newRun, setAccount, setApiKey, setBilling, setEnv, swap, until } from "../fake-claude.ts";
 import { factory } from "./step-shared.ts";
 
 test("when Claude Code no longer has the main agent's session, a new one takes its place, and the steps after that carry it on", async (t) => {
@@ -434,6 +434,26 @@ for (const [what, output, code, reason, limit] of NO_ANSWER) {
       assert.ok(error instanceof SessionError);
       assert.match(error.message, reason);
       assert.deepEqual(error.limit, limit);
+      return true;
+    });
+  });
+}
+
+/** Each row is what the only claude on the PATH is, how it is made at a path, and what a step says of the one there. */
+const NOT_STARTED: [what: string, make: (file: string) => void, says: (file: string) => string][] = [
+  ["isn't there", () => {}, () => "claude isn't installed, or isn't on your PATH"],
+  ["may not be run", (file) => writeFileSync(file, "#!/bin/sh\n", { mode: 0o644 }), (file) => `${file} isn't a program that you may run, and there is no other claude on your PATH`],
+  ["is a script whose interpreter is gone", (file) => writeFileSync(file, "#!/gone/sh\n", { mode: 0o755 }), (file) => `${file} can't be started, since what runs it isn't there, such as the program that its first line names`],
+];
+
+for (const [what, make, says] of NOT_STARTED) {
+  test(`when the claude on the PATH ${what}, a step says so`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const file = loseClaude(t);
+    make(file);
+    await assert.rejects(runStep(factory, factory.steps.build!, newRun("A card", checkout)), (error) => {
+      assert.ok(error instanceof SessionError);
+      assert.equal(error.message, says(file));
       return true;
     });
   });
