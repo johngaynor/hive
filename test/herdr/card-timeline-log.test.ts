@@ -8,7 +8,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { readTimeline } from "../../herdr/mods/hive/card-timeline-log.ts";
-import { chartOf, figuresOf, rowsOf } from "../../herdr/mods/hive/card-timeline.js";
+import { chartOf, figuresOf, rowsOf, testsOf } from "../../herdr/mods/hive/card-timeline.js";
 import { lockRun, saveRun } from "../../src/card/run-file.ts";
 import type { Taken } from "../../src/card/run-types.ts";
 import { fileOf } from "../../src/git/git.ts";
@@ -90,17 +90,22 @@ const TIMED: [what: string, taken: Taken, isTheirs: boolean, isChanged: boolean]
   ["goes on, in a run that something else changed", takenOver(30), false, true],
 ];
 for (const [what, taken, isTheirs, isChanged] of TIMED) {
-  test(`the rows of Card timeline have a step that never said how it ended as ${isTheirs ? "stopped" : "running"} when the human's take-over of it ${what}, and no row for the take-over`, (t) => {
+  test(`the rows of Card timeline have a step that never said how it ended as ${isTheirs ? "stopped" : "running"} when the human's take-over of it ${what}, no row for the take-over, and the tests that run since as running`, (t) => {
     const { checkout } = clonedRepo(t, { space: false });
     const { folder, run } = cardAt(checkout, "A card", [handoff("plan", "build")]);
     saveRun({ ...run, taken: [taken] });
     if (isChanged) writeFileSync(fileOf(folder), JSON.stringify({ ...run, taken: [taken], card: "Another card" }));
     gotAnHourAgo(t, folder);
-    writeFileSync(logIn(checkout), textOf(line("build", "started"), line("build/taken", "started", { time: taken.from })));
-    const read = readTimeline(checkout, "a", folder);
-    assert.ok("lines" in read);
-    assert.equal(read.pid, isTheirs ? null : process.pid);
-    assert.deepEqual(rowsOf(read, JSON.parse(JSON.stringify(read.lines)), Date.now()).map(({ step, ended }) => [step, ended]), [["build", isTheirs ? "stopped" : "running"]]);
+    const lines = [line("build", "started"), line("build/tests", "started"), line("build/taken", "started", { time: taken.from })];
+    /** The process that the reader gives, how the steps ended by the rows, and how the runs of their tests went, with these lines in the log. */
+    const said = (...lines: object[]) => {
+      writeFileSync(logIn(checkout), textOf(...lines));
+      const read = JSON.parse(JSON.stringify(readTimeline(checkout, "a", folder))); // As the tile gets it.
+      return [read.pid, rowsOf(read, read.lines, Date.now()).map(({ step, ended }) => [step, ended]), testsOf(read, read.lines).map(({ went }) => went)];
+    };
+    const [pid, ended] = isTheirs ? [null, "stopped"] : [process.pid, "running"];
+    assert.deepEqual(said(...lines), [pid, [["build", ended]], [ended]]);
+    assert.deepEqual(said(...lines, line("build/tests", "started", { time: new Date().toISOString() })), [pid, [["build", ended]], ["stopped", "running"]], "with tests that run since");
   });
 }
 

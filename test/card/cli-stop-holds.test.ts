@@ -21,8 +21,8 @@ import { answered, clockOf, clonedRepo, closeRecords, commands, copyOfFactory, f
 import { CLI, FACTORY, STOP, asks, hive, workingClaude } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
 
-/** Changes the run of the card in `folder` as something other than hive would, straight in its file. */
-const change = (folder: string) => writeFileSync(fileOf(folder), JSON.stringify({ ...readRun(folder)!, card: "Another card" }));
+/** Changes the run of the card in `folder` to have `more`, as something other than hive would, straight in its file. */
+const change = (folder: string, more: Partial<Run> = { card: "Another card" }) => writeFileSync(fileOf(folder), JSON.stringify({ ...readRun(folder)!, ...more }));
 
 /** Has hive save the run in `folder` as that of a benchmark's trial that ends before build, and gives back `folder`. */
 function asTrial(folder: string): string {
@@ -55,6 +55,7 @@ const CHAT_STOPS: [how: string, stop: (folder: string, pid: number) => { status:
   ["hive stop", (folder) => hive(folder, "stop"), GOES_ON],
   ["the panel's script for Stop, given the card's process", (_, pid) => spawnSync(process.execPath, [STOP, String(pid)], { encoding: "utf8" }), ""],
   ["once something else has changed its run, hive stop", (folder) => hive(folder, "stop"), CHANGED_AS_IT_RAN, change],
+  ["once something else has put in its run that the human has the step, hive stop", (folder) => hive(folder, "stop"), CHANGED_AS_IT_RAN, (folder) => change(folder, { taken: [takenOver(0)] })],
   ["once something else has removed its run, hive stop", (folder) => hive(folder, "stop"), GONE_AS_IT_RAN, (folder) => rmSync(fileOf(folder))],
   ["once something else has put a folder in the place of its run, hive stop", (folder) => hive(folder, "stop"), UNREADABLE_AS_IT_RAN, (folder) => (rmSync(fileOf(folder)), mkdirSync(fileOf(folder)))],
   ["once something else has changed its run, and with auto-merge that can't be turned off, hive stop", (folder) => hive(folder, "stop"), CHANGED_AS_IT_RAN, change, true],

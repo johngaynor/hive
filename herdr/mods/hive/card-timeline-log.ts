@@ -1,7 +1,8 @@
 // Prints what the tile Card timeline of the layout hive-v3 goes by, as JSON: as `lines`,
-// those that the log has of the newest run of one card, and as `pid` the process of the
-// hive that runs a step of it, or as `problem` why the log can't be read. card-timeline.js
-// makes the chart and the rows of the table from the two.
+// those that the log has of the newest run of one card, as `pid` the process of the hive
+// that runs a step of it, and as `theirs` since when the human has its step, or as `problem`
+// why the log can't be read. card-timeline.js makes the chart and the rows of the table from
+// these.
 //
 // It is given the main folder of the card's repo, the card's name and the folder of its
 // worktree. It changes nothing.
@@ -23,19 +24,19 @@ const TESTS_EVENTS: unknown[] = ["started", "passed", "failed"] satisfies Entry[
 
 /**
  * The lines of the newest run of the card called `card`, in the log's order, without those
- * that can't be read, with the process of the hive that runs it in `worktree`, or null, or
- * why the log can't be read. With no log yet there are no lines.
+ * that can't be read, with who is at its step in `worktree`, or why the log can't be read.
+ * With no log yet there are no lines.
  */
-export function readTimeline(folder: string, card: string, worktree: string): { pid: number | null; lines: TimelineLine[] } | { problem: string } {
+export function readTimeline(folder: string, card: string, worktree: string): (AtWork & { lines: TimelineLine[] }) | { problem: string } {
   try {
-    const before = pidOf(worktree);
+    const before = atWorkIn(worktree);
     const its = linesIn<unknown>(read(logOf(folder)) ?? "").filter(isWhole).filter((line) => line.card === card);
-    const pid = pidOf(worktree) ?? before; // Asked on both sides of the log, so that a step which started or ended just then isn't taken for one that was stopped.
+    const atWork = atWorkIn(worktree) ?? before ?? { pid: null }; // Asked on both sides of the log, so that a step which started or ended just then isn't taken for one that was stopped.
     const newest = its.reduce((last, { run }) => (run > last ? run : last), ""); // They are times in UTC, so they sort as text.
     const lines = its.filter(({ run }) => run === newest);
     const back = new Set(sendBacks(lines).map(({ entry }) => entry));
     return {
-      pid,
+      ...atWork,
       lines: lines.map((line) => {
         const { time, step, event, seconds, cost, next, why } = line;
         return { time, step, event, seconds, cost, next: textIn(next), why: textIn(why), sentBack: back.has(line) || undefined };
@@ -46,23 +47,33 @@ export function readTimeline(folder: string, card: string, worktree: string): { 
   }
 }
 
-/** The process of the hive that runs a step in `worktree`, or null when none does, as while the human has the step, or when that can't be read, as when the worktree is gone. */
-function pidOf(worktree: string): number | null {
+/** Who is at the step of a card. */
+interface AtWork {
+  /** The process of the hive that runs it, or null when none does, as while the human has it. */
+  pid: number | null;
+  /** Since when the human has it, in UTC. Not there when they don't. */
+  theirs?: string;
+}
+
+/** Who is at the step of the card in `worktree`, or null when no one is, or when that can't be read, as when the worktree is gone. */
+function atWorkIn(worktree: string): AtWork | null {
   try {
     const pid = runnerOf(worktree);
-    return pid !== null && isTheirs(worktree) ? null : pid;
+    if (pid === null) return null;
+    const theirs = theirsIn(worktree);
+    return theirs === null ? { pid } : { pid: null, theirs: theirs.toISOString() };
   } catch {
     return null;
   }
 }
 
-/** Whether the human has the step of the card in `worktree`. A run that can't be read, or that something other than hive changed, doesn't say so. */
-function isTheirs(worktree: string): boolean {
+/** Since when the human has the step of the card in `worktree`, or null when they don't. A run that can't be read, or that something other than hive changed, doesn't say so. */
+function theirsIn(worktree: string): Date | null {
   try {
     const run = readRun(worktree);
-    return run !== null && haveIt(run) !== null;
+    return run === null ? null : haveIt(run)?.since ?? null;
   } catch {
-    return false;
+    return null;
   }
 }
 
