@@ -82,6 +82,9 @@ const FOR_CARDS = ["automations", "scorers"];
 /** UNREAD, with the skills for a routine, whose agent gets none, neither by name nor by a bundle. */
 const unreadIn = (ofRoutine: boolean) => (ofRoutine ? [...UNREAD, "skills"] : UNREAD);
 
+/** Why hive takes none of `kind`, one of those of unreadIn, as the end of a problem. Skills it can read, only not for a routine. */
+const whyNot = (kind: string) => (kind === "skills" ? "and hive gives no agent a skill yet in a routine" : "which hive can't read yet");
+
 /** Reads the import files of the factory or routine in `folder`, by alias, each once, with `read`. `imports` has each with nothing wrong, and `problems` all that is wrong with the others. It fetches nothing, so what bundles name is still missing, as withBundles puts it there. With `ofRoutine`, one that selects automations, scorers or skills is a problem, since a routine is started by its own name, hive grades none, and its agent gets no skill. */
 export function readImports(folder: string, read: Reader = readFile, ofRoutine = false): { imports: Import[]; problems: string[] } {
   let names: string[];
@@ -165,7 +168,7 @@ function unbundled(one: Import, folder: string, ofRoutine: boolean): Import | { 
       continue;
     }
     const bundle = all[name] as Record<string, string[]>;
-    problems.push(...unreadIn(ofRoutine).filter((kind) => (bundle[kind] ?? []).length > 0).map((kind) => `${file}: its bundle ${name} has ${kind}, which hive can't read yet`));
+    problems.push(...unreadIn(ofRoutine).filter((kind) => (bundle[kind] ?? []).length > 0).map((kind) => `${file}: its bundle ${name} has ${kind}, ${whyNot(kind)}`));
     if (!ofRoutine) problems.push(...notByName(bundle.skills ?? []).map((skill) => `${file}: its bundle ${name} names the skill ${skill}`));
     named.push(bundle);
   }
@@ -359,7 +362,7 @@ function readImport(folder: string, file: string, alias: string, reader: Reader,
     if (ref === null) problems.push(`${file}: its source names no commit, ${only}`);
     else if (!/^[0-9a-f]{40}$/.test(ref)) problems.push(`${file}: its source names ${JSON.stringify(ref)}, ${only}`);
   }
-  for (const kind of unreadIn(ofRoutine)) if (Object.hasOwn(spec, kind) && (ofRoutine || !FOR_CARDS.includes(kind))) problems.push(`${file}: it selects ${kind}, which hive can't read yet`);
+  for (const kind of unreadIn(ofRoutine)) if (Object.hasOwn(spec, kind) && (ofRoutine || !FOR_CARDS.includes(kind))) problems.push(`${file}: it selects ${kind}, ${whyNot(kind)}`);
   if (read.problems.length === 0 && !ofRoutine) problems.push(...notByName([...included(spec.skills), ...excluded(spec.skills)]).map((skill) => `${file}: its skills names ${skill}`));
   if (source === null || problems.length > 0) return { problems };
   const { host, owner, repo, ref } = source;

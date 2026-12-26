@@ -563,6 +563,7 @@ const TAKES_TIDY = skilledBy("{ include: [tidy] }");
 const TAKES_ALL = (folder: string) => appendFileSync(path.join(folder, AT_BASE), "bundles: [all]\n");
 /** Gives a shared factory a manifest whose bundle all has the skill tidy alone. */
 const ALL_TIDY = (factory: string) => withManifest(factory, "{ all: { skills: [tidy] } }");
+const NO_TIDY = `${AT_BASE}: it selects the skill tidy, and factories/default has no folder of that name with a SKILL.md in its skills/`;
 const inTurn = (...changes: ((folder: string, sha: string) => void)[]) => (folder: string, sha = "") => { for (const change of changes) change(folder, sha); };
 /** Makes a copy of the test factory in factories/other of the shared repo, as `change` changes it. */
 const besideIt = (change: (factory: string) => void) => (factory: string) => { const other = path.join(factory, "../other"); cpSync(FACTORY, other, { recursive: true }); change(other); };
@@ -656,18 +657,18 @@ test("a factory takes a scorer that its import takes from another, and its impor
   assert.deepEqual(problemsIn(outer(wrong, "{ include: [Tone] }")), [`${AT_BASE}: acme/parts at ${wrong}: scorers/mine: ${AT_BASE} selects a scorer of its name, Tone, too`]);
 });
 
-/** Each row is what an import's own import file selects that isn't there, how it does so, how the factory selects the same from that import, and what the innermost factory has for it. */
-const TOLD_ONCE: [what: string, inner: (folder: string) => void, outer: (folder: string) => void, called: string, innermost?: (factory: string) => void][] = [
-  ["a scorer", TONE, TONE, "scorer Tone"],
-  ["a skill", TAKES_TIDY, TAKES_TIDY, "skill tidy"],
-  ["a bundle with a skill", TAKES_ALL, TAKES_TIDY, "skill tidy", ALL_TIDY],
+/** Each row is what an import's own import file selects that isn't there, how it does so, how the factory selects the same from that import, the problem, and what the innermost factory has for it. */
+const TOLD_ONCE: [what: string, inner: (folder: string) => void, outer: (folder: string) => void, problem: string, innermost?: (factory: string) => void][] = [
+  ["a scorer", TONE, TONE, `${AT_BASE}: it selects the scorer Tone, and factories/default has no scorer of that name`],
+  ["a skill", TAKES_TIDY, TAKES_TIDY, NO_TIDY],
+  ["a bundle with a skill", TAKES_ALL, TAKES_TIDY, NO_TIDY, ALL_TIDY],
 ];
-for (const [what, inner, outer, called, innermost] of TOLD_ONCE) {
+for (const [what, inner, outer, problem, innermost] of TOLD_ONCE) {
   test(`a factory can't use an import whose own import file selects ${what} that isn't there, and is told of it once`, (t) => {
     const { folder, first, second } = chainOf(t, inner, undefined, innermost);
     assert.notEqual(first, second);
     outer(folder);
-    assert.deepEqual(problemsIn(() => readForCards(folder)), [`${AT_BASE}: acme/parts at ${second}: ${AT_BASE}: it selects the ${called}, and factories/default has no ${called.split(" ")[0]} of that name`]);
+    assert.deepEqual(problemsIn(() => readForCards(folder)), [`${AT_BASE}: acme/parts at ${second}: ${problem}`]);
   });
 }
 
@@ -1771,7 +1772,6 @@ const IN = "factories/default";
 /** The problems of the factory that the import of `sha` is of, when that one imports or extends something itself. */
 const inner = (sha: string, ...problems: string[]) => problems.map((problem) => `${BASE}: acme/parts at ${sha}: ${problem}`);
 const isLink = (file: string) => [`${BASE}: ${file} in ${IN} is a link, and hive takes only files`];
-const NO_TIDY = `${BASE}: it selects the skill tidy, and ${IN} has no skill of that name`;
 
 /** Puts a link in the place of `file` of the factory in `folder`, to the same thing outside it. */
 function linked(folder: string, file: string): void {
@@ -1916,7 +1916,7 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ...([
     ["a scorer", TONE, "scorer Tone", "scorer of that name"],
     ["an automation", taking("{ include: [nightly] }"), "automation nightly", "automations/nightly/automation.md"],
-    ["a skill", TAKES_TIDY, "skill tidy", "skill of that name"],
+    ["a skill", TAKES_TIDY, "skill tidy", "folder of that name with a SKILL.md in its skills/"],
   ] as const).map(([what, select, called, missing]): [string, Wrong] => [
     `selects ${what} of an import that has none, and that can't be used for something else than its import files`,
     {
@@ -1952,6 +1952,8 @@ const WRONG: [what: string, wrong: Wrong][] = [
     },
   ],
   ["selects a skill that its import has in other capitals", { shared: withSkills("skills/Tidy"), local: TAKES_TIDY, problems: () => [NO_TIDY] }],
+  ["selects a skill that only a worker of its import has", { shared: withSkills("workers/foreman/skills/tidy"), local: TAKES_TIDY, problems: () => [NO_TIDY] }],
+  ["selects a skill that its import has in a folder of another name", { shared: skillWith("skills/code", "name: tidy", DESCRIBED), local: TAKES_TIDY, problems: () => [NO_TIDY] }],
   ["selects a skill by a name that leads out of its import's skills to a SKILL.md", { shared: withSkills("."), local: skilledBy("{ include: [..] }"), problems: () => [NO_TIDY.replace("tidy", "..")] }],
   // What is wrong with a skill that it finds.
   ...([
@@ -3249,10 +3251,35 @@ test("a routine that a bundle of its import brings a skill can't be used, also o
   const { folder, sha } = sharedRoutine(t, inTurn(withSkills("skills/tidy"), ALL_TIDY));
   assert.equal(readOwnRoutine(folder).name, "my-dead-code");
   withImports(folder, { "base.yaml": `${importing(sha, "dead-code", "finder", "routines/dead-code")}bundles: [all]\n` });
-  const refused = [`${BASE}: its bundle all has skills, which hive can't read yet`];
+  const refused = [`${BASE}: its bundle all has skills, and hive gives no agent a skill yet in a routine`];
   assert.deepEqual(problemsIn(() => readOwnRoutine(folder)), refused);
   assert.deepEqual(Object.keys(skillsIn(expanded(folder))), ["skills/tidy/SKILL.md"], "as hive expand has it");
   assert.deepEqual(problemsIn(() => readOwnRoutine(folder)), refused, "with a record of it");
+});
+
+test("a routine whose expanded folder is closed is told of that as a factory is", (t) => {
+  const { folder } = sharedRoutine(t);
+  readOwnRoutine(folder);
+  const plain = expanded(folder);
+  chmodSync(plain, 0o000);
+  try {
+    const problems = problemsIn(() => readOwnRoutine(folder));
+    assert.equal(problems[0], `factory.yaml: it can't be read: EACCES: permission denied, open '${plain}/factory.yaml'`);
+    assert.deepEqual(problems, problemsIn(() => expanded(folder)));
+  } finally {
+    chmodSync(plain, 0o700); // So that it can be cleared away.
+  }
+});
+
+test("a factory with a prompt in the SKILL.md of its own skill keeps that skill, also once another that imports the same files was expanded", (t) => {
+  const { sha, commit } = sharedDefault(t);
+  const make = (folder: string) => ownBlueprint((own) => { withSkills("skills/tidy")(own); planIs("skills/tidy/SKILL.md")(own); })(folder, sha);
+  const second = commit((work) => make(path.join(work, "factories/strict")));
+  const outer = expanded(over(path.join(tempFolder(t), "outer"), second, "strict"));
+  assert.deepEqual(Object.keys(skillsIn(outer)), [], "it doesn't come with the import");
+  const own = path.join(tempFolder(t), "strict");
+  make(own);
+  assert.deepEqual(Object.keys(skillsIn(expanded(own))), ["skills/tidy/SKILL.md"]);
 });
 
 test("a worker's set has no skill that has no right name, is a link or behind one, is inside another or is the second of its name", (t) => {

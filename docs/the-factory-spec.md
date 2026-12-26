@@ -337,7 +337,7 @@ hive says what is wrong with each skill in the own folder of a factory or a rout
 - **hive doesn't look behind a link in a skill's folder.** Elsewhere in `skills/` it does, and names the link only when it leads to a skill. Of that skill, it doesn't check the `SKILL.md`, nor whether a file beside it is a link or can be read. A folder in it that [can't be read](#files-that-cant-be-read) is told as any other, and in a routine the skill has [the refusal](#what-hive-refuses-of-020) all the same.
 - **A worker's own folder can be a link,** and `workers` too. hive reads the skills there as any others, and doesn't name the link.
 - **A `SKILL.md` that [can't be read](#files-that-cant-be-read), or whose frontmatter isn't YAML, has only that problem of its frontmatter.** One that is a link, or is right in `skills/`, has none, since hive doesn't look at what is in it.
-- **A skill that [an import file selects](#imports) is held to all of this too,** with the import file first in each problem, and then the path in the import's folder, as in `imports/base.yaml: skills/code/tidy/SKILL.md: it has hooks, which would run commands outside the sandbox`. hive checks each that is selected, with all that is in its folder, and lets be any other skill there. It follows no link in an import's folder, not even to see what it leads to, since that can be a file of yours. So a folder whose `SKILL.md` is a link counts as a skill there, and is refused for that link.
+- **A skill that [an import file selects](#imports) is held to all of this too,** with the import file first in each problem, and then the path in the import's folder, as in `imports/base.yaml: skills/code/tidy/SKILL.md: it has hooks, which would run commands outside the sandbox`. hive checks each that is selected, with all that is in its folder, and lets be any other skill there. It follows no link in the `skills/` of an import, not even to see what it leads to, since that can be a file of yours. So a folder whose `SKILL.md` is a link counts as a skill there, and is refused for that link.
 
 ### How a factory's skills reach its workers
 
@@ -766,7 +766,7 @@ skills: { include: [tidy] }
 | The source names another host than `github.com` | `<file>: its source is on gitlab.com, and hive can only fetch from github.com` |
 | The owner or the repo has something in it that GitHub allows in none, such as an owner with a `/` | `<file>: its source names "acme/group/parts", which can't be a repo of github.com` |
 | The source has a `codeForge` that isn't null | `<file>: its source names a codeForge, which hive can't read yet` |
-| It has `runners` or `routers`, or in a routine `automations`, `scorers` or `skills` | `<file>: it selects runners, which hive can't read yet`, one for each |
+| It has `runners` or `routers`, or in a routine `automations`, `scorers` or `skills` | `<file>: it selects runners, which hive can't read yet`, one for each, but for skills `<file>: it selects skills, and hive gives no agent a skill yet in a routine` |
 | The `include` or `exclude` of its `skills` has an entry with a `*`, a `?` or a `[` in it, which is a glob, or else with a `/`, which is a path, but in a routine only the problem above is told | `<file>: its skills names code-*, a glob, which hive can't read yet` or `<file>: its skills names code/tidy, a path, which hive can't read yet`, one for each such entry, also when it is there twice |
 
 ### Bundles
@@ -807,7 +807,7 @@ These are problems of the factory too. `<repo>` is the repo and its commit, as i
 | The manifest isn't YAML, or fails `component-exports.schema.json` | `<file>: the manifest of <repo>: `, and then what is wrong, as in `warp-factory-component-exports.yaml bundles.default: must be object` |
 | It can't be read | `<file>: the manifest of <repo>: warp-factory-component-exports.yaml: it can't be read: `, and then why |
 | It is a link | `<file>: warp-factory-component-exports.yaml in <path> is a link, and hive takes only files` |
-| A named bundle lists `runners`, `automations`, `scorers` or `routers`, or in a routine `skills` | `<file>: its bundle default has runners, which hive can't read yet`, one for each kind |
+| A named bundle lists `runners`, `automations`, `scorers` or `routers`, or in a routine `skills` | `<file>: its bundle default has runners, which hive can't read yet`, one for each kind, but for skills `<file>: its bundle default has skills, and hive gives no agent a skill yet in a routine` |
 | A named bundle names a skill by a path or by a glob | `<file>: its bundle default names the skill code/tidy, a path, which hive can't read yet`, or the same with `a glob`, one for each |
 | A named bundle has a blueprint, a worker, a settings block or a skill that isn't there | As when an `include` names it, in the tables of [shared settings](#shared-settings) and [the expanded factory](#the-expanded-factory) |
 
@@ -1196,7 +1196,7 @@ These are problems of the factory, beside those of its import files and its [sha
 | Two imports select a scorer of the same name | `imports/other.yaml: it selects the scorer Tone, which imports/base.yaml selects too` |
 | A scorer in the factory's own folder has the name of one that an import selects | `scorers/tone: imports/base.yaml selects a scorer of its name, Tone, too`. In an import, that is a problem only when the factory selects the scorer of that name there, and comes after `<file>: <repo>: ` |
 | An imported scorer breaks one of [the rules for scorers](#scorers), or asks for [what hive refuses in one](#what-hive-refuses-of-020) | `<file>: its scorer Tone: `, and then what is wrong |
-| It selects a skill that isn't there | `<file>: it selects the skill tidy, and <path> has no skill of that name`, and beside it what can hide one in the `skills/` there: each link that is in no skill's folder, as in `<file>: skills/code: it is a link`, and each folder that [can't be read](#files-that-cant-be-read) |
+| It selects a skill that isn't there | `<file>: it selects the skill tidy, and <path> has no folder of that name with a SKILL.md in its skills/`, and beside it what can hide one in the `skills/` there: each link that is in no skill's folder, as in `<file>: skills/code: it is a link`, and each folder that [can't be read](#files-that-cant-be-read) |
 | There is something wrong with one that it selects, by [what hive asks of a skill](#what-hive-asks-of-a-skill), or two there have its name | `<file>: `, and then the problem as told there, as in `<file>: skills/a/tidy and skills/b/tidy: two skills have the name tidy` |
 | Two imports select a skill of the same name | `imports/other.yaml: it selects the skill tidy, which imports/base.yaml selects too` |
 | A factory-wide skill in the factory's own folder has the name of one that an import selects | `skills/tidy: imports/base.yaml selects a skill of that name too`, with the folder that it has there. In an import, this comes after `<file>: <repo>: ` |

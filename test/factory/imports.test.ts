@@ -123,7 +123,8 @@ const REFUSED: [what: string, read: (folder: string) => unknown, from: "factory"
   ["a routine with an import that isn't fetched, read without a fetch,", readUnfetched, "routine", RIGHT, "", [NOT_FETCHED]],
   ["a routine with an import by a bundle that isn't fetched, read without a fetch,", readUnfetched, "routine", `${RIGHT}bundles: [default]\n`, "", [NOT_FETCHED]],
   ["a routine with a wrong import", readUnfetched, "routine", "source: acme/parts", "", [NO_COMMIT]],
-  ...["automations", "scorers", "skills"].map((kind): (typeof REFUSED)[number] => [`a routine with an import that selects ${kind}`, readUnfetched, "routine", `${RIGHT}${kind}: { include: [one] }\n`, "", [`imports/base.yaml: it selects ${kind}, which hive can't read yet`]]),
+  ...["automations", "scorers"].map((kind): (typeof REFUSED)[number] => [`a routine with an import that selects ${kind}`, readUnfetched, "routine", `${RIGHT}${kind}: { include: [one] }\n`, "", [`imports/base.yaml: it selects ${kind}, which hive can't read yet`]]),
+  ["a routine with an import that selects skills, one of them by a path,", readUnfetched, "routine", `${RIGHT}skills: { include: [tidy, code/look] }\n`, "", ["imports/base.yaml: it selects skills, and hive gives no agent a skill yet in a routine"]],
   ["a routine with such an import and a key that the spec doesn't have", readUnfetched, "routine", RIGHT, "more: true\n", ["factory.yaml: must NOT have additional properties: more", NOT_FETCHED]],
 ];
 
@@ -268,7 +269,7 @@ const BUNDLES_WRONG: [what: string, shared: (factory: string) => void, problems:
     manifestOf('{ default: { blueprints: [default], skills: [code/tidy, tidy, "code-*"] }, other: { skills: [web/look] } }'),
     () => ["code/tidy, a path", "code-*, a glob"].map((entry) => `its bundle default names the skill ${entry}, which hive can't read yet`),
   ],
-  ["selects a bundle with a skill that isn't there", manifestOf("{ default: { blueprints: [default], workers: [foreman, reviewer], skills: [tidy] } }"), () => ["it selects the skill tidy, and factories/default has no skill of that name"]],
+  ["selects a bundle with a skill that isn't there", manifestOf("{ default: { blueprints: [default], workers: [foreman, reviewer], skills: [tidy] } }"), () => ["it selects the skill tidy, and factories/default has no folder of that name with a SKILL.md in its skills/"]],
   ["selects a bundle with a blueprint that isn't there", manifestOf("{ default: { blueprints: [default, strict], workers: [foreman, reviewer] } }"), () => ["it selects the blueprint strict, and factories/default gives only default"]],
   ["selects a bundle with a worker that isn't there", manifestOf("{ default: { blueprints: [default], workers: [foreman, reviewer, auditor] } }"), () => ["it selects the worker auditor, and factories/default has no workers/auditor/worker.md"]],
   ["selects a bundle with a settings block that isn't there", manifestOf("{ default: { blueprints: [default], workers: [foreman, reviewer], settings: [strict] } }"), (repo) => [`${repo} has no settings/strict.yaml`]],
@@ -292,7 +293,7 @@ for (const [what, shared, problems, selects] of BUNDLES_WRONG) {
 
 /** Each row is why a factory can't have the skill tidy that its import selects, by what the import does so, what makes it so in the shared factory and in the factory itself, given the commit, and the problem. `has` is whether it has another tidy, with a license, once the import excludes that one. */
 const SETTLED: [why: string, by: "bundles" | "skills", shared: (factory: string) => void, own: (folder: string, sha: string) => void, problem: string, has: boolean][] = [
-  ["its import doesn't have", "skills", () => {}, () => {}, "imports/base.yaml: it selects the skill tidy, and factories/default has no skill of that name", false],
+  ["its import doesn't have", "skills", () => {}, () => {}, "imports/base.yaml: it selects the skill tidy, and factories/default has no folder of that name with a SKILL.md in its skills/", false],
   ["it has one of itself", "skills", withSkills("skills/tidy"), skillsWith(["skills/code/tidy"], "license: MIT"), "skills/code/tidy: imports/base.yaml selects a skill of that name too", true],
   [
     "a bundle brings and it has one of itself", "bundles",

@@ -263,10 +263,10 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
   const prompts = readPrompts(folder, extendsBlueprint ? {} : (blueprint ?? {}), { reader });
   const loops = loopsOf(ofFiles.imports, chain);
   // Before the bundles of an import are taken, since that needs what is fetched, and what is on record needs none of it. Only files with nothing wrong are ever put on record, so what is checked below can't be wrong for them either.
-  const record = recordOf(files, reading, ownSkills);
+  const record = recordOf(files, reading, skills.size > 0, ownSkills);
   const known = [ofSpec, ofWorkers, prompts.problems, ofFiles.problems, unused, twice, loops].some((each) => each.length > 0) ? null : folderIn(record);
-  // A factory of the same files as a routine has the same record, and only the factory can have a skill, here one that a bundle brings.
-  if (known !== null && !(reading.ofRoutine && isFolder(path.join(known, "skills")))) return { plain: checked(known, folder, reading, ofFiles.imports), imports: ofFiles.imports };
+  // A factory of the same files as a routine has the same record, and only the factory can have a skill, here one that a bundle brings. When that can't be told, since the folder is closed, it is expanded again, which says so.
+  if (known !== null && !(reading.ofRoutine && isThere(path.join(known, "skills")))) return { plain: checked(known, folder, reading, ofFiles.imports), imports: ofFiles.imports };
 
   const read = loops.length > 0 ? ofFiles : withBundles(ofFiles, fetch, reading.ofRoutine); // Nothing more is fetched for a chain that has no end.
   const settings = extendsSettings ? followSettings(spec.extends, read) : [];
@@ -1012,7 +1012,7 @@ function selectedSkills(one: Import, root: string, from: string, its: ReturnType
   const given = from === root ? null : sharedSkills(from, one.skills);
   const own = sharedSkills(root, given?.missing ?? one.skills);
   const isTold = (name: string) => its.problems.length > 0 || (isUnusable && its.imports.some((other) => other.skills.includes(name) || isBundled(other)));
-  const missing = own.missing.filter((name) => !isTold(name)).map((name) => `it selects the skill ${name}, and ${whereOf(one)} has no skill of that name`);
+  const missing = own.missing.filter((name) => !isTold(name)).map((name) => `it selects the skill ${name}, and ${whereOf(one)} has no folder of that name with a SKILL.md in its skills/`);
   const unseen = missing.length === 0 ? [] : [...(given?.unseen ?? []), ...own.unseen];
   return { skills: new Map([...(given?.files ?? []), ...own.files]), problems: [...new Set([...missing, ...unseen, ...(given?.problems ?? []), ...own.problems])] };
 }
@@ -1452,10 +1452,10 @@ export function hashOf(files: Files): string {
   return hash.digest("hex");
 }
 
-/** The name of the record of what a factory whose own files are `files` expands to. A read `withServers` has one of its own, since it takes what any other refuses, such as an import with an MCP server at the top, which the expanded factory shows nothing of. `skills` are the folders of its own factory-wide skills, whose names an import may select too, and which `files` lacks when the factory is an import itself. */
-function recordOf(files: Files, { withServers }: Reading, skills: string[]): string {
+/** The name of the record of what a factory whose own files are `files` expands to. A read `withServers` has one of its own, since it takes what any other refuses, such as an import with an MCP server at the top, which the expanded factory shows nothing of. So has one that is read `withSkills`, with its own skills in what it expands to, since an import's are let be, and `files` can be the same for both when a step has the SKILL.md of one as its prompt. `skills` are the folders of its own factory-wide skills, whose names an import may select too, and most of which `files` lacks when the factory is an import itself. */
+function recordOf(files: Files, { withServers }: Reading, withSkills: boolean, skills: string[]): string {
   const beside = skills.length === 0 ? "" : ` beside ${JSON.stringify(skills)}`;
-  return `${createHash("sha256").update(`${RECORDS}${withServers ? " with servers" : ""}${beside}\0${hashOf(files)}`).digest("hex")}.json`;
+  return `${createHash("sha256").update(`${RECORDS}${withServers ? " with servers" : ""}${withSkills ? " with skills" : ""}${beside}\0${hashOf(files)}`).digest("hex")}.json`;
 }
 
 /** The folder that the record called `record` names, or null when there is no such record or that folder is gone. */

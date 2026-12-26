@@ -7,8 +7,8 @@
 // skills of a factory in what it expands to, and plugin.ts gives them to its workers
 // from there. hive gives the agent of a routine none yet, so there each is a problem
 // by itself too. Of a shared factory only a skill in skills/ can be selected, by the
-// name of its folder. Any other there is let be, and no link there is followed, not
-// even to see what it leads to, since that can be a file of the user's.
+// name of its folder. Any other there is let be, and no link in that skills/ is
+// followed, not even to see what it leads to, since that can be a file of the user's.
 
 import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import type { Dirent } from "node:fs";
@@ -33,7 +33,7 @@ interface Source {
   level: string;
   /** Whether it is a routine, of which each skill is a problem by itself. */
   ofRoutine: boolean;
-  /** Whether it is a shared factory, in which no link is followed. */
+  /** Whether it is a shared factory, of whose skills/ no link is followed. */
   isShared: boolean;
   reader: Reader;
 }
