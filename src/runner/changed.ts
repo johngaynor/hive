@@ -25,6 +25,7 @@ import { routineIn } from "../routine/routine-note.ts";
 import { TOLD_FIRST } from "./failed.ts";
 import { AREA } from "./reach.ts";
 import { takesAreas } from "./tests.ts";
+import { TIMES } from "./times.ts";
 
 /** The file that lists what needs all the tests, the modules of each hive command and the helpers that start the CLI, by its path from the repo's root. A change to it runs the test files whose text has its name, changed.yaml. */
 const CHANGED_FILE = "test/changed.yaml";
@@ -44,10 +45,7 @@ const README = "README.md";
 /** The test of the links of README and the docs, which is the area docs. */
 const DOCS_TEST = "test/docs.test.ts";
 
-/** The list of how long each test file takes. A change to it, also when it is deleted, runs the area shards, which is SHARDS_TEST. */
-const TIMES = "test/times.txt";
-
-/** The test of that list and of how the test files are dealt out by it, which is the area shards. */
+/** The test of the list TIMES and of how the test files are dealt out by it, which is the area shards. A change to that list, also when it is deleted, runs it. */
 const SHARDS_TEST = "test/shards.test.ts";
 
 /** What begins the line near the top of a test file that names the hive commands it starts, after which they come with commas between. */

@@ -511,6 +511,7 @@ for (const [what, seen, space, name, folder] of FOLDERS) {
     await it.starts(space);
     assert.equal(world.hcs.length, 1);
     assert.deepEqual(world.hcs[0][0].slice(4, 8), ["--cwd", folder, "--label", "hive.chat=/code/s1"]);
+    assert.equal(world.hcs[0][0].at(-3), folder, "the folder that it comes back in after a restart");
     assert.deepEqual(world.kept["hive-chats"], { "/code/s1": "t1" });
   });
 }

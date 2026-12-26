@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -65,7 +65,7 @@ test("a run that a worker has had for 1 hour is ended as timed out, with all tha
   letEnd(home, "b");
   assert.equal(await b.ended, 0, b.said());
   assert.deepEqual(rowsIn(home).map(([, status]) => status), ["timed out", "passed"]);
-  const did = ["Started on this Mac", "Timed out on this Mac, after 1 hour", "Started on this Mac", "Passed on this Mac"];
+  const did = ["Queued as one run", "Started on this Mac", "Queued as one run", "Timed out on this Mac, after 1 hour", "Started on this Mac", "Passed on this Mac"];
   assert.deepEqual(didFor(home, "a-card"), did.map((text) => `a-card: ${text}`));
   stop.abort();
   await running;
@@ -102,8 +102,8 @@ for (const [signal, which, whose] of CUT_SHORT) {
     }
     assert.equal(existsSync(path.join(home, "b")), which === "runs", "a run that was cancelled as it waited never starts");
     assert.deepEqual(rowsIn(home).map(([, status]) => status), [a, b, c].map((run) => (run === own ? "cancelled" : "passed")));
-    const [started, passed, cancelled] = ["Started on this Mac", "Passed on this Mac", "Cancelled, since its hive test has ended"].map((text) => `a-card: ${text}`);
-    const did = which === "runs" ? [started, cancelled, started, passed, started, passed] : [started, cancelled, passed, started, passed];
+    const [queued, started, passed, cancelled] = ["Queued as one run", "Started on this Mac", "Passed on this Mac", "Cancelled, since its hive test has ended"].map((text) => `a-card: ${text}`);
+    const did = [queued, started, queued, queued, ...(which === "runs" ? [cancelled, started, passed, started, passed] : [cancelled, passed, started, passed])];
     assert.deepEqual(didFor(home, "a-card"), did);
     assert.deepEqual(logOf(own.repo).map(({ event }) => event), ["started"]);
     assert.equal(uses().length, 2, "it isn't counted");
@@ -264,12 +264,36 @@ test("with test-shards, a run of all the tests goes as one when the dispatcher c
   assert.deepEqual(asked.map(({ pathname, searchParams }) => [pathname, searchParams.get("shard")]), [["/runs", null]], "one run reached the queue, and it is no shard");
 });
 
+/** Each row is why hive test can't learn how the dispatcher's machines stand, and what comes of its question. */
+const NO_STATE: [why: string, state: typeof TWO_FREE][] = [
+  ["it answers with 500", (answer) => answer.writeHead(500).end()],
+  ["it has just ended", (answer) => {
+    rmSync(dispatcherFile("lock"));
+    return answer.destroy(); // The stand-in still takes the run, so that the test sees what is sent with it.
+  }],
+];
+
+for (const [why, state] of NO_STATE) {
+  test(`hive test tells the dispatcher how many shards its run wanted, and that it couldn't say which machines are free, when ${why}`, async (t) => {
+    const asked: URLSearchParams[] = [];
+    const answers = (answer: ServerResponse, { method, url }: IncomingMessage) => {
+      if (method === "POST") asked.push(new URL(url!, "http://dispatcher").searchParams);
+      answer.end();
+    };
+    await standIn(t, `${asText({ running: true })}${asText({ code: 0 })}`, answers, () => ({ "x-run": "7" }), state);
+    countedBefore(600);
+    const { said, ended } = startTest(t, repoWithFile(t, 2).checkout);
+    assert.equal(await ended, 0, said());
+    assert.deepEqual(asked.map((query) => [query.get("shard"), query.get("wanted"), query.get("why")]), [[null, "6", "the dispatcher couldn't say which machines are free"]]);
+  });
+}
+
 const BY_TIME = "by how long they took before";
 const BY_FILE = "as the repo's hive.yaml says";
 const BY_MACHINES = "one for each machine that is free";
 
-/** Each row is how many seconds the tests took before, as countedBefore takes them, the repo's test-shards, how many machines are free, how many shards the run goes as, and what decided that, or null when nothing is said of it. Then the level that the dispatcher says that it rents at, when it isn't of an older hive, and the areas that the run is of and how many tests they had, when it isn't of all the tests. */
-const SMALLEST: [seconds: number | number[], testShards: number | boolean, free: number, shards: number, why: string | null, given?: { level?: string; areas?: string[]; tests?: number }][] = [
+/** Each row is how many seconds the tests took before, as countedBefore takes them, the repo's test-shards, how many machines are free, how many shards the run goes as, and what decided that, or null when nothing is said of it. Then the level that the dispatcher says that it rents at, when it isn't of an older hive, and the areas that the run is of and how many tests they had, when it isn't of all the tests. Then what is at test/times.txt in the checkout, when anything is: what the title calls it, and the text of the list, or a folder. */
+const SMALLEST: [seconds: number | number[], testShards: number | boolean, free: number, shards: number, why: string | null, given?: { level?: string; areas?: string[]; tests?: number; times?: [what: string, at: string | { folder: true }] }][] = [
   [149, true, 8, 1, null, { level: "low" }],
   [150, true, 8, 2, BY_TIME, { level: "low" }],
   [630, true, 8, 6, BY_TIME, { level: "low" }],
@@ -285,11 +309,18 @@ const SMALLEST: [seconds: number | number[], testShards: number | boolean, free:
   [630, 4, 4, 4, BY_FILE, { level: "low" }],
   [300, 32, 8, 3, BY_TIME, { level: "low", areas: ["runner", "card"], tests: 300 }],
   [90, 32, 8, 1, null, { level: "low", areas: ["runner", "card"], tests: 600 }],
+  [600, 32, 8, 1, null, { level: "low", areas: ["runner/", "runner/a"], tests: 500, times: ["a list with one file, which both areas hold", "300.0 test/runner/a.test.ts\n"] }],
+  [600, 32, 8, 2, BY_TIME, { level: "low", areas: ["runner", "card"], tests: 500, times: ["a list with one file in each area and one in no area of the run", "1.0 test/card/b.test.ts\n300.0 test/runner/a.test.ts\n1.0 test/watch/c.test.ts\n"] }],
+  [200, 32, 8, 2, BY_TIME, { level: "low", areas: ["runner", "card"], tests: 500, times: ["a list with more files in the areas than that", "1.0 test/card/b.test.ts\n1.0 test/card/c.test.ts\n300.0 test/runner/a.test.ts\n"] }],
+  [600, 32, 8, 6, BY_TIME, { level: "low", areas: ["runner", "card"], tests: 500, times: ["a folder in place of the list", { folder: true }] }],
+  [600, 32, 8, 6, BY_TIME, { level: "low", areas: ["runner", "card"], tests: 500, times: ["a list with a bad line", "1.0 test/card/b.test.ts\n300.0 test/runner/a.test.ts\n165,4 test/a.test.ts\n"] }],
+  [600, 32, 8, 6, BY_TIME, { level: "low", areas: ["runner", "card"], tests: 500, times: ["a list with no file in one of the areas", "300.0 test/runner/a.test.ts\n"] }],
+  [600, 32, 8, 6, BY_TIME, { level: "low", times: ["a list with one file", "300.0 test/runner/a.test.ts\n"] }],
 ];
 
-for (const [seconds, testShards, free, n, why, { level, areas = [], tests } = {}] of SMALLEST) {
+for (const [seconds, testShards, free, n, why, { level, areas = [], tests, times } = {}] of SMALLEST) {
   const of = areas.length === 0 ? "all the tests" : `areas that had ${tests} tests and`;
-  test(`a run of ${of} that took ${[seconds].flat().join(", ")} seconds before goes as ${n === 1 ? "one" : `${n} shards`}, with test-shards: ${testShards}, ${free} machines free and a dispatcher that ${level === undefined ? "doesn't say its level" : `is at the level ${level}`}`, async (t) => {
+  test(`a run of ${of} that took ${[seconds].flat().join(", ")} seconds before goes as ${n === 1 ? "one" : `${n} shards`}, with test-shards: ${testShards}, ${free} machines free and a dispatcher that ${level === undefined ? "doesn't say its level" : `is at the level ${level}`}${times === undefined ? "" : `, and ${times[0]}`}`, async (t) => {
     const shards: string[] = [];
     let looks = 0;
     const answers = (answer: ServerResponse, { method, url }: IncomingMessage) => {
@@ -303,8 +334,16 @@ for (const [seconds, testShards, free, n, why, { level, areas = [], tests } = {}
     };
     await standIn(t, `${asText({ running: true })}${asText({ code: 0 })}`, answers, () => ({ "x-run": "7", "x-areas": "yes", "x-shards": "yes" }), state);
     countedBefore(seconds, areas, [], tests);
-    const { said, ended } = startTest(t, repoWithFile(t, testShards).checkout, ...areas);
+    const { checkout } = repoWithFile(t, testShards);
+    if (times !== undefined) {
+      const list = path.join(checkout, "test/times.txt");
+      mkdirSync(path.dirname(list));
+      if (typeof times[1] === "string") writeFileSync(list, times[1]);
+      else mkdirSync(list);
+    }
+    const { said, ended } = startTest(t, checkout, ...areas);
     assert.equal(await ended, 0, said());
+    assert.ok(!said().includes("times.txt"), `nothing is said of the list: ${said()}`);
     assert.deepEqual(shards.sort(), n === 1 ? ["none"] : Array.from({ length: n }, (_, i) => `${i + 1}/${n}`).sort());
     assert.deepEqual(said().match(/^The tests run as .*$/gm) ?? [], why === null ? [] : [`The tests run as ${n} shards, ${why}, and what they print shows once all have ended.`]);
     assert.equal(looks, n === 1 ? 0 : 1, "it asks how the machines stand only when it could split the run");
