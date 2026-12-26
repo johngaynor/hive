@@ -1,6 +1,7 @@
 // Chats with Claude in the paired chat, each in a thread of its own, which /new
-// opens and /end ends. The notifier reads each message, keeps it, and starts a
-// hive of its own for the chat, which chat-answer.ts has. So nothing else that is
+// opens and /end ends. The notifier reads each message, and each tap on a button
+// under a command that Claude asks for, keeps it, and starts a hive of its own
+// for the chat, which chat-answer.ts has. So nothing else that is
 // sent to the bot waits for Claude, and the notifier can start itself again
 // meanwhile. It also looks for the chats that no hive goes on with though there is
 // something to do, as after a restart of the computer.
@@ -19,9 +20,10 @@ import { inOneLine } from "../plain.ts";
 import { notifierFile } from "../runner/reach.ts";
 import { SpacesUnread, eachLink, listSpaces } from "../space/space.ts";
 import type { SpaceListing } from "../space/space.ts";
-import { OUTPUT, chatsIn, dropMessage, dropMessages, endBy, fileOf, forgetChat, hasEnded, isAnswered, isChats, isDue, isEndedBy, keepMessage, readChat, saveChat, signalTo, standOf } from "./chat-files.ts";
+import { OUTPUT, askedIn, chatsIn, dropAsked, dropMessage, dropMessages, dropTap, endBy, fileOf, forgetChat, hasEnded, isAnswered, isChats, isDue, isEndedBy, isWrittenInstead, keepMessage, readChat, saveChat, saveTap, signalTo, standOf, tapOn, waitingIn } from "./chat-files.ts";
+import type { Tapped } from "./chat-files.ts";
 import { cutTo, findToken } from "./notifier.ts";
-import type { Notifier, Update } from "./notifier.ts";
+import type { Button, Notifier, Update } from "./notifier.ts";
 
 /** How often the notifier looks for chats to go on with, in milliseconds. */
 const LOOK = 2000;
@@ -113,13 +115,77 @@ export async function sayInChat(service: Notifier, token: string, chat: string, 
   }
 }
 
+/** What can become of a command that Claude asked for, as the message with it says then. */
+export const OUTCOMES = { approved: "Approved", denied: "Denied", wrote: "Not run: you wrote instead.", ended: "Not run: the chat has ended." };
+
+/** What the message that says `text` says once `outcome` has become of its command. */
+export const withOutcome = (text: string, outcome: string): string => `${text}\n\n${outcome}`;
+
+/** A press of a button under a command: the thread of its chat, and the tap. */
+interface ChatPress extends Tapped {
+  thread: number;
+}
+
+/** What the buttons under the command with `key` in `thread` hold. */
+export const chatButtons = (thread: number, key: string): Button[][] => [[{ text: "Approve", data: `chat:${thread}:${key}:a` }, { text: "Deny", data: `chat:${thread}:${key}:d` }]];
+
+/** What a press's data asks of which chat, or null when it is no button of chatButtons. */
+export function chatPressOf(data: string): ChatPress | null {
+  const [, thread, key, letter] = /^chat:(\d+):([\da-f]+):([ad])$/.exec(data) ?? [];
+  return thread === undefined || key === undefined ? null : { thread: Number(thread), key, approved: letter === "a" };
+}
+
+/**
+ * Has the chat with Claude in `chat` go on with the press of a button under a
+ * command there, in the message `message`: it keeps the tap, and starts the
+ * chat's hive, unless one is at work there, which sees to the tap by itself. Only
+ * the first tap on the command that waits counts, and none once a message was
+ * typed in its place. In a chat that has ended, the message is told so in place
+ * of that, as when it was still on its way at the /end. When the chat can't go
+ * on, the tap isn't kept, so the buttons go on working, and the thread is told why.
+ */
+export async function pressInChat(service: Notifier, token: string, chat: string, { thread, key, approved }: ChatPress, message: number | null, says: (line: string) => void): Promise<void> {
+  const id = `${chat}-${thread}`;
+  try {
+    const asked = askedIn(id);
+    if (asked?.key !== key) return;
+    if (hasEnded(id)) return await sayNotRun(service, token, chat, id, message ?? asked.message);
+    if (tapOn(id, asked) !== null || isWrittenInstead(asked, waitingIn(id))) return;
+    await findToken(service); // As for a /new.
+    checkPaired(chat);
+    readChat(id);
+    const isAtWork = isAnswered(id);
+    saveTap(id, { key, approved });
+    if (isAtWork) return; // If that hive has let go of the chat by now, the next look goes on with it.
+    const pid = await startHive(id).catch((error: unknown) => {
+      dropTap(id);
+      throw error;
+    });
+    says(wentOn(thread, pid));
+  } catch (error) {
+    // Any error, as with a /new.
+    const why = saidBy(error);
+    says(`Didn't take a tap in the chat in thread ${thread}: ${why.split("\n")[0]}`);
+    if (!hasEnded(id)) await tellPaired(service, token, chat, thread, `Claude couldn't be started: ${why}`, says);
+  }
+}
+
+/** Has the message `message`, with the command that waits for a tap in the chat called `id`, say that the chat has ended, with no buttons, and then forgets the command. When the service can't do that, it is kept, so that a later tap on it does. It never runs, since the chat has ended. */
+async function sayNotRun(service: Notifier, token: string, chat: string, id: string, message: number | null): Promise<void> {
+  const asked = askedIn(id);
+  if (asked === null || message === null) return; // It is on its way to the service.
+  await service.edit(token, chat, message, withOutcome(asked.text, OUTCOMES.ended));
+  dropAsked(id);
+}
+
 /** What the notifier says once `pid` is the hive that goes on with the chat in `thread`. */
 const wentOn = (thread: number | string, pid: number) => `Went on with the chat in thread ${thread}, as process ${pid}.`;
 
 /**
  * Ends the chat with Claude in the thread `thread` of `chat`, by the /end of
  * `update`: it stops the reply that is being written, drops the messages that
- * wait and gives the thread another name. What of that fails is only for `says`,
+ * wait and the command that waits for a tap, whose message then says so, and
+ * gives the thread another name. What of that fails is only for `says`,
  * since the chat's hive asks and sends nothing once the end is noted. The update
  * can come twice, and then all of it is done again. A chat that another /end
  * ended before is only told that it has ended.
@@ -138,6 +204,7 @@ export async function endChat(service: Notifier, token: string, chat: string, th
     ["stop the hive that answers", () => signalTo(id, "hive", "SIGTERM")], // It hands the signal on to its claude.
     ["stop the claude of", () => signalTo(id, "claude", "SIGTERM")], // Which may be left of a hive that was killed.
     ["remove the messages that wait in", () => dropMessages(id)],
+    ["take the buttons away in", () => sayNotRun(service, token, chat, id, askedIn(id)?.message ?? null)],
     ["rename the thread of", () => service.renameThread?.(token, chat, thread, `Ended: ${readChat(id).name}`)],
   ];
   for (const [what, work] of doing) {

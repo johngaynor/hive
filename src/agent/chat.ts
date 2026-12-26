@@ -1,8 +1,11 @@
 // Runs the Claude Code session of a chat in Telegram for one message, from the
-// folder of a hive space, where it can only read. The chat's next message goes on
-// with that session. A card's agent has a worktree, a guard and an answer of a set
-// shape, as claude.ts has it. A chat has none of these, and shares with it what
-// keeps a session from keys, from the web and from changing anything.
+// folder of a hive space, where it can only read by itself. For a command that
+// needs more, the session ends with that call left open, and it is started again
+// with no message once the user has tapped Approve or Deny, as chat-guard.ts has
+// it. The chat's next message goes on with that session. A card's agent has a
+// worktree, a guard and an answer of a set shape, as claude.ts has it. A chat has
+// none of these, and shares with it what keeps a session from keys, from the web
+// and from changing anything by itself.
 
 import { execFile } from "node:child_process";
 import { realpathSync } from "node:fs";
@@ -10,8 +13,10 @@ import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { whenKilled } from "../card/stop.ts";
 import { HiveError } from "../error.ts";
-import { EDIT_TOOLS, KEY_FILES, SANDBOXED, SEARCH_TOOLS, SUBAGENT_TOOLS, WEB_TOOLS, eventIn, isGone, limitIn, noAnswer, onAccount, secrets, unchanged } from "./claude.ts";
-import type { Result } from "./claude.ts";
+import { chatGuard } from "./chat-guard.ts";
+import type { Tap } from "./chat-guard.ts";
+import { EDIT_TOOLS, KEY_FILES, SANDBOXED, SEARCH_TOOLS, SUBAGENT_TOOLS, WEB_TOOLS, eventIn, isGone, limitIn, noAnswer, onAccount, secrets, unchanged, withOwnHive } from "./claude.ts";
+import type { Event, Result } from "./claude.ts";
 import { hidden } from "./hidden.ts";
 import { keylessEnv } from "./keys.ts";
 
@@ -22,8 +27,10 @@ export interface ChatSpec {
   repos: string[];
   /** Added to Claude Code's own system prompt. */
   prompt: string;
-  /** What the human asks. */
-  message: string;
+  /** What the human asks, or null with a `tap`. */
+  message: string | null;
+  /** The human's answer to the command that the session to go on with asked for last. */
+  tap?: Tap | undefined;
   /** The folder of the account that it runs on, or null for the sign-in that claude itself has. */
   account: string | null;
   /** The session that it goes on with, or null for a new one. */
@@ -32,6 +39,12 @@ export interface ChatSpec {
   started?: (pid: number) => void;
   /** Told the session's id, once, as soon as Claude Code says it. */
   session: (id: string) => void;
+}
+
+/** What a session ended with: what Claude said, and the command that it asks to run outside the sandbox, by the id of that call, or null when it asks for none. With one, what it said is what came right before it, which can be nothing. */
+export interface Reply {
+  said: string;
+  asks: { call: string; command: string } | null;
 }
 
 /** What Claude Code says when it has the session to go on with no more. */
@@ -44,7 +57,7 @@ export class CutOff extends HiveError {}
 const BY_SIGNAL: (string | number | null)[] = [129, 130, 137, 143];
 
 /** Runs the session until it ends, and gives back its reply. Throws a HiveError that says why when there is none: a SessionGone when the session to go on with is gone, and a CutOff when a signal ended claude partway through its reply. */
-export async function runChat(spec: ChatSpec): Promise<string> {
+export async function runChat(spec: ChatSpec): Promise<Reply> {
   const { folder, message, account } = spec;
   const running = promisify(execFile)("claude", chatArgs(spec), { cwd: folder, env: chatEnv(account), maxBuffer: Infinity });
   // Claude Code prints its result when it fails too, so a failure is read the same way.
@@ -63,7 +76,7 @@ export async function runChat(spec: ChatSpec): Promise<string> {
     await ended;
     throw new HiveError(`the session was stopped before it began, since hive couldn't note its process: ${(error as Error).message}`);
   }
-  running.child.stdin?.end(message);
+  running.child.stdin?.end(message ?? "");
   let isTold = false;
   createInterface({ input: running.child.stdout! }).on("line", (line) => {
     const id = eventIn(line)?.session_id;
@@ -77,16 +90,33 @@ export async function runChat(spec: ChatSpec): Promise<string> {
   const events = stdout.split("\n").map(eventIn);
   const result = events.findLast((event) => event?.type === "result") as Result | undefined;
   if (result === undefined && isTold && (signal !== null || BY_SIGNAL.includes(code))) throw new CutOff("a signal ended claude before its reply was there");
+  if (result?.stop_reason === "tool_deferred") return askIn(events, result);
   const said = result?.result?.trim() ?? "";
-  if (code === 0 && result?.is_error !== true && said !== "") return said;
+  if (code === 0 && result?.is_error !== true && said !== "") return { said, asks: null };
   const how = signal === null ? `claude exited with ${code}` : `claude was ended by ${signal}`;
   const why = result === undefined ? stderr.trim() || how : said || "claude gave no reason";
   throw new HiveError(noAnswer(why, account, limitIn(events)));
 }
 
-/** This process's environment without hive's keys, for a claude on `account`. It is marked as a chat, as one in Herdr is. Claude Code's retry watchdog is off, since the human waits for the reply, so at a usage limit it ends at once and says so. */
+/** The command that the session stopped for, by its `result`, and what Claude said right before it: what the session's own agent said since it was last told something, such as what another tool gave back. */
+function askIn(events: (Event | null)[], result: Result): Reply {
+  const { id: call, input } = result.deferred_tool_use ?? {};
+  const command = input?.command;
+  if (typeof call !== "string" || typeof command !== "string" || command.trim() === "") throw new HiveError("claude stopped to ask for a command, but didn't say which");
+  const own = events.flatMap((event) => {
+    const content = event?.message?.content;
+    if (event === null || typeof (event.parent_tool_use_id ?? null) === "string") return [];
+    return event.type === "user" ? [null] : event.type === "assistant" && Array.isArray(content) ? content : [];
+  });
+  const at = own.findLastIndex((block) => block?.type === "tool_use" && block.id === call);
+  const before = own.slice(0, Math.max(at, 0));
+  const texts = before.slice(before.lastIndexOf(null) + 1).flatMap((block) => (block?.type === "text" ? [block.text?.trim() ?? ""] : []));
+  return { said: texts.filter((text) => text !== "").join("\n\n"), asks: { call, command } };
+}
+
+/** This process's environment without hive's keys, for a claude on `account`, with this hive as its `hive`. It is marked as a chat, as one in Herdr is. Claude Code's retry watchdog is off, since the human waits for the reply, so at a usage limit it ends at once and says so. */
 function chatEnv(account: string | null): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...keylessEnv(), HIVE_CHAT: "1" };
+  const env: NodeJS.ProcessEnv = { ...keylessEnv(), PATH: withOwnHive(), HIVE_CHAT: "1" };
   delete env.CLAUDE_CODE_RETRY_WATCHDOG;
   return onAccount(env, account);
 }
@@ -100,9 +130,11 @@ function chatEnv(account: string | null): NodeJS.ProcessEnv {
  * repo: its settings too, and any of the KEY_FILES that was ever committed, as
  * with `git show`. hidden() keeps the commands from all of `~/.hive`, so the
  * space's folder is opened to them again, with the KEY_FILES of whatever else is
- * in it. It can be a link to somewhere else, so both paths count.
+ * in it. It can be a link to somewhere else, so both paths count. None of this
+ * holds for a command that Claude asks to run outside the sandbox, which the
+ * hook has wait for the user's tap.
  */
-function chatSettings({ folder, repos }: ChatSpec): object {
+function chatSettings({ folder, repos, tap }: ChatSpec): object {
   const space = [...new Set([folder, realpathSync.native(folder)])];
   return {
     permissions: {
@@ -111,9 +143,11 @@ function chatSettings({ folder, repos }: ChatSpec): object {
     },
     sandbox: {
       ...SANDBOXED,
+      allowUnsandboxedCommands: true, // So that Claude can ask for one.
       excludedCommands: [],
       filesystem: { denyRead: [...hidden(), ...repos.flatMap(keysIn)], allowRead: space, denyWrite: [...space, ...repos] },
     },
+    hooks: { PreToolUse: [chatGuard(tap)] },
   };
 }
 
@@ -130,7 +164,7 @@ function chatArgs(spec: ChatSpec): string[] {
     "--setting-sources=", // None of the user's own settings, nor of the space's, could then allow it more.
     `--settings=${JSON.stringify(chatSettings(spec))}`,
     "--strict-mcp-config",
-    // Commands that only read run. All else is refused, since there is no one to ask.
+    // Commands that only read run, and one outside the sandbox that the user approved. All else is refused, since there is no one to ask.
     "--permission-prompts=none",
     "--permission-mode=manual",
     `--disallowedTools=${[...EDIT_TOOLS, "ScheduleWakeup", ...SEARCH_TOOLS, ...SUBAGENT_TOOLS, ...WEB_TOOLS].join(",")}`,

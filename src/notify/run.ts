@@ -24,7 +24,7 @@ import { accountsOf, briefOf, cardsOfRepos, isBrief, neededOf, testsOf } from ".
 import { HELPING, MERGING, buttonsOf, cardDataOf, helpingOf, messageOf, pressOf, runIn, standOf, wayOf } from "./cards.ts";
 import type { Asked, Letter, Listed, Sent } from "./cards.ts";
 import { isChats } from "./chat-files.ts";
-import { endChat, isEnd, lookAtChats, newChat, newIn, sayInChat, tell } from "./chats.ts";
+import { chatPressOf, endChat, isEnd, lookAtChats, newChat, newIn, pressInChat, sayInChat, tell } from "./chats.ts";
 import { NOTIFIERS } from "./index.ts";
 import { mergeOffered, offerOf } from "./merge.ts";
 import { Refused, findToken } from "./notifier.ts";
@@ -267,7 +267,7 @@ function saveSent(all: AllSent): void {
   save(notifierFile("sent"), `${JSON.stringify(all)}\n`);
 }
 
-/** Does what the person who paired the chat asked there: a press of one of a message's buttons, or of the brief's, a reply to a message, the brief, by /brief or /executive_brief, or a chat with Claude, by /new. The brief and /new are taken from any thread, and a /new also as a reply, but for one to a message of a card or a routine that is still kept, which is taken as any reply to that is. In the thread of a chat with Claude, /end ends that chat, and any other text there, a reply too, is its next message. An /end anywhere else, whatever it replies to, is only told where to send it. What becomes of a chat is told in its own thread, and all else is answered in the main one. Any other reply to the brief, and anything else from that chat, is passed over. */
+/** Does what the person who paired the chat asked there: a press of one of a message's buttons, or of the brief's, or of those under a command that Claude asks for in a chat, a reply to a message, the brief, by /brief or /executive_brief, or a chat with Claude, by /new. The brief and /new are taken from any thread, and a /new also as a reply, but for one to a message of a card or a routine that is still kept, which is taken as any reply to that is. In the thread of a chat with Claude, /end ends that chat, and any other text there, a reply too, is its next message. An /end anywhere else, whatever it replies to, is only told where to send it. What becomes of a chat is told in its own thread, and all else is answered in the main one. Any other reply to the brief, and anything else from that chat, is passed over. */
 async function fromPaired(service: Notifier, token: string, chat: string, update: Update, on: Told): Promise<void> {
   const all = readSent().sent.filter((sent) => sent.chat === chat);
   if (update.press === null) {
@@ -293,6 +293,8 @@ async function fromPaired(service: Notifier, token: string, chat: string, update
       if (!(error instanceof HiveError)) throw error;
       on.says(error.message);
     });
+    const inChat = chatPressOf(update.press.data);
+    if (inChat !== null) return pressInChat(service, token, chat, inChat, update.press.message, on.says);
     const press = pressOf(update.press.data);
     if (press === null) return;
     sent = all.find(({ n }) => n === press.n);
