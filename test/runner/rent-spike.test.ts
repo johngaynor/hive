@@ -12,7 +12,8 @@ import { dispatcherFile } from "../../src/runner/reach.ts";
 import { CLI, LIMIT, ownHome, test } from "../dispatching.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 
-const asked = (level: string, after = "1 minute", machines = "32 machines") => `Asked the dispatcher to rent up to ${machines}. The level stays ${level}, which gives each back after ${after} with no run.\n`;
+/** What the command says at that level, with the idle time, with the spares that the level has, such as `1 spare`, or none, and with how many machines it rents up to. */
+const asked = (level: string, after = "1 minute", spares?: string, machines = "32 machines") => `Asked the dispatcher to rent up to ${machines}. The level stays ${level}, which gives each back after ${after} with no run${spares === undefined ? "" : `, but for ${spares} while a run waits or a rented machine has one`}.\n`;
 const OFF = "The level is off, which gives each machine back as soon as it has no run, so a spike would rent for nothing. Set another level with hive rent level, then spike again.\n";
 const NO_DISPATCHER = "No dispatcher is running, so nothing was rented. Start it, then spike again.\n";
 const NO_FIGURES = "~/.hive/dispatcher/rent-figures.json can't be used, since it has 61 as wait at low, which takes a whole number of minutes from 0 to 60. Put it right, or remove it for hive's own figures.\n";
@@ -22,7 +23,8 @@ const FAR = "2099-12-22T10:32:00.000Z";
 const SAYS: [what: string, file: string | null, dispatcher: boolean | 500 | "older", given: string[], asks: boolean, says: string, spiked?: "a folder", idle?: string, figures?: string][] = [
   ["asks at low", "low\n", true, [], true, asked("low")],
   ["asks at moderate", "moderate\n", true, [], true, asked("moderate")],
-  ["asks at aggressive", "aggressive\n", true, [], true, asked("aggressive")],
+  ["asks at aggressive, and says that its spare stays for longer", "aggressive\n", true, [], true, asked("aggressive", "1 minute", "1 spare")],
+  ["asks at low, and says that the spares that are set there stay for longer", "low\n", true, [], true, asked("low", "1 minute", "4 spares"), undefined, undefined, '{"low":{"spares":4}}'],
   ["asks at a level that was set for a while over off", `low ${FAR}\noff\n`, true, [], true, asked("low")],
   ["asks and says the time of rent-idle", "low\n", true, [], true, asked("low", "5 minutes"), undefined, "5\n"],
   ["asks and says the idle time that is set at low alone, whatever rent-idle has", "low\n", true, [], true, asked("low", "5 minutes"), undefined, "61\n", '{"low":{"idle":5}}'],
@@ -42,7 +44,7 @@ const SAYS: [what: string, file: string | null, dispatcher: boolean | 500 | "old
   ] as const).flatMap(([most, machines]): typeof SAYS => {
     const figures = `{"low":{"most":9},"max":{"most":${most}}}`;
     return [
-      [`asks for up to ${machines} when that is set for max`, "low\n", true, [], true, asked("low", "1 minute", machines), undefined, undefined, figures],
+      [`asks for up to ${machines} when that is set for max`, "low\n", true, [], true, asked("low", "1 minute", undefined, machines), undefined, undefined, figures],
       [`is refused at max, which holds ${machines} when that is set`, `max ${FAR}\nlow\n`, true, [], false, `The level is max, which holds ${machines} already.\n`, undefined, undefined, figures],
     ];
   }),
