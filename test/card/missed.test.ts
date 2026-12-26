@@ -8,7 +8,7 @@ import { NOTHING_LOGGED } from "../../src/card/log-summary.ts";
 import type { Entry } from "../../src/card/log.ts";
 import { treeOf } from "../../src/card/log.ts";
 import { git, gitRaw } from "../../src/git/git.ts";
-import { clonedRepo, commands, commitAll, cutOffGit, loseGit } from "../fake-claude.ts";
+import { clonedRepo, commands, commitAll, cutOffGit, loseGit, setEnv } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 
 /** The hash of nothing that any repo here has. */
@@ -231,20 +231,24 @@ test("hive log --missed counts the runs of some areas by cards, with the cards o
 /** What hive log --missed prints of `runs` that passed, with none that failed. */
 const noneFailed = (runs: number, days = "") => `Runs of some areas of the tests, by cards${days}: ${runs}\n  Failed: 0, on 0 cards\n  Failed only outside the changed files' own tests: 0, on 0 cards\n  Can't be judged: 0, on 0 cards\n`;
 
-/** Each row is a log for which no run has to be judged, in a repo with no origin, and what hive says. */
-const NO_ORIGIN_NEEDED: [what: string, write: (checkout: string) => void, says: string][] = [
+/** Writes a log with only a line that was cut off. */
+const logCutOff = (checkout: string) => writeFileSync(path.join(checkout, LOG), '{"time"');
+
+/** Each row is a log for which no run has to be judged, in a repo with no origin, what hive says, and the days given, if any. */
+const NO_ORIGIN_NEEDED: [what: string, write: (checkout: string) => void, says: string, days?: string[]][] = [
   ["no log", () => {}, `${NOTHING_LOGGED}\n`],
-  ["a log with only a line that was cut off", (c) => writeFileSync(path.join(c, LOG), '{"time"'), `${NOTHING_LOGGED}\n\n1 line of the log couldn't be read, and was skipped.\n`],
+  ["a log with only a line that was cut off", logCutOff, `${NOTHING_LOGGED}\n\n1 line of the log couldn't be read, and was skipped.\n`],
+  ["a log with only a line that was cut off, with a day given", logCutOff, `${NOTHING_LOGGED}\n\n1 line of the log couldn't be read, and was skipped.\n`, ["2026-12-21"]],
   ["a log with no run of some areas", (c) => logged(c, { areas: undefined }), noneFailed(0)],
   ["a log with only runs that passed", (c) => logged(c, { event: "passed" }, { event: "passed" }), noneFailed(2)],
 ];
 
-for (const [what, write, says] of NO_ORIGIN_NEEDED) {
+for (const [what, write, says, days = []] of NO_ORIGIN_NEEDED) {
   test(`hive log --missed needs no origin for ${what}`, (t) => {
     const { checkout } = clonedRepo(t);
     git(checkout, "remote", "remove", "origin");
     write(checkout);
-    const { status, stdout, stderr } = hive(checkout, "log", "--missed");
+    const { status, stdout, stderr } = hive(checkout, "log", "--missed", ...days);
     assert.deepEqual([status, stdout, stderr], [0, says, ""]);
   });
 }
@@ -259,7 +263,8 @@ const SPANS: [days: string[], named: string, runs: number][] = [
 ];
 
 for (const [days, named, runs] of SPANS) {
-  test(`hive log --missed ${days.join(" ")} counts only the runs that ended on those days, and judges no other`, (t) => {
+  test(`hive log --missed ${days.join(" ")} counts only the runs that ended on those days in UTC, and judges no other`, (t) => {
+    setEnv(t, "TZ", "Pacific/Kiritimati"); // 14 hours ahead of UTC, so that the last run of a day in UTC is on the next day there.
     const { checkout } = clonedRepo(t);
     git(checkout, "remote", "remove", "origin"); // So that hive stops with an error when it judges the run that failed.
     const passed = (time: string | undefined) => ({ time, event: "passed" as const });
@@ -275,6 +280,55 @@ for (const [days, named, runs] of SPANS) {
     );
     const { status, stdout, stderr } = hive(checkout, "log", "--missed", ...days);
     assert.deepEqual([status, stdout, stderr], [0, noneFailed(runs, named), ""]);
+  });
+}
+
+/** Each row is the days given to hive log --missed, and what it says of the log in the test: how its first line names the days, its four counts, and the cards that it lists as missed and as not to be judged. */
+const FAILED_SPANS: [days: string[], named: string, counts: [runs: number, failed: string, missed: string, unjudged: string], missed: string[], unjudged: string[]][] = [
+  [["2026-12-21"], ", since 2026-12-21", [7, "6, on 6 cards", "3, on 3 cards", "2, on 2 cards"], ["first-day", "last-day", "after"], ["within", "after-too"]],
+  [["2026-12-21", "2026-12-25"], ", from 2026-12-21 to 2026-12-25", [5, "4, on 4 cards", "2, on 2 cards", "1, on 1 card"], ["first-day", "last-day"], ["within"]],
+];
+
+for (const [days, named, [runs, failed, missed, unjudged], missedCards, unjudgedCards] of FAILED_SPANS) {
+  test(`hive log --missed ${days.join(" ")} counts and lists the failed runs of those days and no others, and says how many lines of the whole log couldn't be read`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const code = changing(checkout, "src/a/x.ts");
+    const at = code.commit.slice(0, 7);
+    const outside = { ...code, ...failing("test/b/x.test.ts") };
+    logged(
+      checkout,
+      { ...outside, card: "before", time: "2026-12-20T09:00:00.000Z" },
+      { ...outside, card: "before-too", time: "2026-12-20T09:00:00.000Z", tree: undefined },
+      { ...outside, card: "first-day", time: "2026-12-21T09:00:00.000Z" },
+      { event: "passed", time: "2026-12-22T09:00:00.000Z" },
+      { ...outside, card: "within", time: "2026-12-23T09:00:00.000Z", tree: undefined },
+      { ...code, ...failing("test/a/x.test.ts"), card: "caught", time: "2026-12-24T09:00:00.000Z" },
+      { ...outside, card: "last-day", time: "2026-12-25T09:00:00.000Z" },
+      { ...outside, card: "after", time: "2026-12-26T09:00:00.000Z" },
+      { ...outside, card: "after-too", time: "2026-12-26T09:00:00.000Z", tree: undefined },
+      { ...outside, card: "no-time", time: undefined },
+    );
+    writeFileSync(path.join(checkout, LOG), '{"time":"2026-12-2', { flag: "a" });
+    const { status, stdout, stderr } = hive(checkout, "log", "--missed", ...days);
+    assert.deepEqual([status, stderr], [0, ""]);
+    assert.equal(
+      stdout,
+      [
+        `Runs of some areas of the tests, by cards${named}: ${runs}`,
+        `  Failed: ${failed}`,
+        `  Failed only outside the changed files' own tests: ${missed}`,
+        `  Can't be judged: ${unjudged}`,
+        "",
+        "Failed only outside the changed files' own tests:",
+        ...missedCards.map((card) => `  ${card}, ${at}: test/b/x.test.ts`),
+        "",
+        "Can't be judged:",
+        ...unjudgedCards.map((card) => `  ${card}, ${at}: its line has no tree`),
+        "",
+        "1 line of the log couldn't be read, and was skipped.",
+        "",
+      ].join("\n"),
+    );
   });
 }
 
