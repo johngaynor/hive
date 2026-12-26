@@ -677,7 +677,7 @@ It is off until you set a number, and then holds for every repo until you set an
 - When AWS can't be reached only since the dispatcher last asked it.
 - When AWS refuses the launch only as it is tried for these shards.
 
-**A long run goes as while this is off for up to about 5 minutes after you have put right what was wrong.** After it failed, the dispatcher asks AWS and tries to rent again only [every 5 minutes, or every minute at `max` after a refused launch](#let-hive-rent-by-itself), and holds until then that it can't rent. A file of the figures that is right again, and another profile, count from its next look.
+**A long run goes as while this is off for up to about 5 minutes after you have put right what was wrong.** The dispatcher waits for [up to 5 minutes](#let-hive-rent-by-itself) before it asks AWS again, or before it tries to rent again after a refused launch, and holds until then that it can't rent. After a refused launch at `max`, that is up to a minute. A file of the figures that is right again counts from its next look. So does another profile when AWS couldn't be reached, but not while the dispatcher still waits after a refused launch.
 
 When the dispatcher can't say how it stands, a long run of all the tests goes as one, and `hive test` says why.
 
