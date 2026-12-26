@@ -98,7 +98,7 @@ export function richMessages(text: string, limits: Limits): RichMessage[] {
       add(unit, unit.lines, raw);
       continue;
     }
-    const large = canRepeat(unit, limits) ? unit : textOf(raw.match(LINE)!, (part) => escaped(part, true));
+    const large = canRepeat(unit, limits) ? unit : textOf(raw.match(LINE)!, (part) => escaped(part, !unit.isApart));
     const parts = cut(large, limits);
     parts.forEach((lines, nth) => {
       if (nth > 0) end();
@@ -212,14 +212,17 @@ function codeOf(rawOpen: string, lines: string[], rawClose: string, indent: numb
 
 /** The units of the lines `run`, none of which is blank: each table in it, and what is between these. */
 function runOf(run: string[]): Unit[] {
-  const mayHaveTable = run.some((raw) => MAY_DELIMIT.test(withoutBreak(raw)));
-  const sent = (text: string) => escaped(text, mayHaveTable);
+  // A table goes on until a blank line, also over a line with no `|`, so all from the first header on may be in one.
+  const table = run.findIndex((raw, at) => raw.includes("|") && run[at + 1]?.includes("|") === true && MAY_DELIMIT.test(withoutBreak(run[at + 1]!)));
   const units: Unit[] = [];
   let from = 0;
   const upTo = (to: number) => {
-    if (to > from) units.push(textOf(run.slice(from, to), sent));
+    const mayBeInTable = table !== -1 && from >= table;
+    if (to > from) units.push(textOf(run.slice(from, to), (text) => escaped(text, mayBeInTable)));
     from = to;
   };
+  if (table !== -1) upTo(table);
+  const sent = (text: string) => escaped(text, true);
   for (let at = 0; at + 1 < run.length; at++) {
     if (at < from || !run[at]!.includes("|") || !run[at + 1]!.includes("|") || !DELIMITER.test(withoutBreak(run[at + 1]!))) continue;
     upTo(at);

@@ -96,6 +96,9 @@ const REWRITTEN: [what: string, reply: string, markdown: string][] = [
   ["the same in a table with a form feed and a vertical tab under its header", `| a | b | c |\n|\f---|---\v|---|\n| \` | ${BUTTON} | \` |`, `| a | b | c |\n|\f---|---\v|---|\n| \\\` | ${SHOWN} | \\\` |`],
   ["the same in a table in a quote", `> a | b\n> --|--\n> \` | ${BUTTON} \``, `> a | b\n> --|--\n> \\\` | ${SHOWN} \\\``],
   ["code with a | outside a table", "`a | b`", "`a | b`"],
+  ["code with a | right above a line", "Use `a | b`:\n---", "Use `a | b`:\n---"],
+  ["code with an escaped | and a $ right above a table", `Run \`a\\|b$\`:\n${HEAD}\n| \`c\\|d$\` | e |`, `Run <code>a&#92;&#124;b&#36;</code>:\n${HEAD}\n| <code>c&#124;d&#36;</code> | e |`],
+  ["indented code with a tag between backticks, which counts as text", "Do this:\n\n    a `<b>`", "Do this:\n\n    a <code>&#60;b&#62;</code>"],
   ["code in a table, with an escaped |", "| a |\n|---|\n| `<b> \\| c` |", "| a |\n|---|\n| <code>&#60;b&#62; &#124; c</code> |"],
 ];
 for (const [what, reply, markdown] of REWRITTEN) {

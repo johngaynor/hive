@@ -673,6 +673,23 @@ for (const [what, fails, isQuiet, isTriedAgain] of NO_DRAFTS) {
   });
 }
 
+test("a draft is shown again before Telegram takes it away, though Claude has written no more, also when that fails at first", async (t) => {
+  const { telegram, claude, ...at } = await chatting(t);
+  await asksWhy({ telegram, claude });
+  claude.write("And why?", "It", true);
+  await shows(telegram, "It");
+  telegram.fail("throws", DRAFT);
+  await until("the draft is sent again, and fails", () => telegram.tried().some(({ failed }) => failed === true), 60);
+  const drafts = telegram.tried().map(({ method }, nth) => ({ method, at: telegram.times()[nth]! })).filter(({ method }) => method === DRAFT);
+  assert.ok(drafts[1]!.at - drafts[0]!.at >= 19_000, `it came again after ${drafts[1]!.at - drafts[0]!.at} ms`);
+  telegram.fail(null);
+  await until("the draft is shown again", () => draftsIn(telegram).length === 2);
+  assert.deepEqual(draftsIn(telegram), ["It", "It"]);
+  claude.letGo("And why?");
+  await settled(FIRST_UPDATE + 1);
+  await at.stop();
+});
+
 test("two chats that write at once share one draft a second", async (t) => {
   const { telegram, claude, ...at } = await chatting(t);
   const second = FIRST_THREAD + 1;

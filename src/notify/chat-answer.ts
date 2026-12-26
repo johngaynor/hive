@@ -220,7 +220,7 @@ async function promptFor(folder: string): Promise<string> {
  */
 async function showWriting({ id, chat, thread, service, token }: Talk, update: number, live: Live, sent: AbortSignal): Promise<void> {
   const { rich } = service;
-  let done = ""; // The last text that Telegram took, or refused, as it would again. Any other failure leaves the text to be tried again.
+  let done: string | null = ""; // The text that Telegram took last, or refused, as it would again. After any other failure it is null, so that the text is tried again.
   let [isShown, draftAt, typingAt] = [false, 0, 0];
   let isAfterTyping = false; // Whether it showed typing last. With many chats typing is due each time, and a draft would never get its turn.
   let beat = 1;
@@ -245,7 +245,7 @@ async function showWriting({ id, chat, thread, service, token }: Talk, update: n
         [typingAt, isAfterTyping] = [now, true];
         await service.showTyping?.(token, chat, thread);
       } else if (text !== undefined) {
-        [isShown, draftAt, isAfterTyping] = [false, now, false];
+        [done, isShown, draftAt, isAfterTyping] = [null, false, now, false];
         const draft = rich!.draft(token, chat, thread, update, text);
         live.drafting = draft.catch(() => {});
         await draft.catch((error: unknown) => {
