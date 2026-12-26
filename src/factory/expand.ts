@@ -253,8 +253,8 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
   const unused = isOwn ? unusedProblems(folder, [...ofScorers, ...ofSuites], ofSkills) : [];
   // Before what is on record is taken, since that doesn't go by the factory's own automations.
   const twice = ownAndGiven(folder, ofFiles.imports);
-  // Also of an import, though its skills are let be, since what it expands to has room for only one of a name.
-  const ownSkills = ofFiles.imports.some((one) => one.skills.length > 0 || isBundled(one)) ? foldersOfSkills(folder) : [];
+  // Also of an import, though its skills are let be otherwise, since what it expands to has room for only one of a name.
+  const ownSkills = ofFiles.imports.some((one) => one.skills.length > 0 || isBundled(one)) ? foldersOfSkills(folder, !isOwn) : [];
   if (ofFiles.imports.length === 0 && ofFiles.problems.length === 0 && !extendsSettings && !extendsBlueprint && stepsThatExtend.length === 0 && !workers.some(extendsWorker)) {
     if (unused.length > 0) throw new FactoryError(folder, [...new Set([...problemsOf(folder, reading), ...unused])]); // Both can tell what is wrong with a scorer.md or a suite's files.
     if (skills.size === 0) return { plain: folder, imports: [] };
@@ -1002,17 +1002,19 @@ function selectedScorers(one: Import, root: string, from: string, its: ReturnTyp
  * with finding them and with the skills, each as the end of a problem of `one`. `root`,
  * `from` and `its` are as for selectedScorers. One that the import's own import files
  * select is only in `from`, which has none of the import's own, so what `from` lacks is
- * looked for in `root`. One that neither has is passed over when why it can't be told is
- * told already: an import file there has a problem, or, when the import `isUnusable`,
- * one there selects the skill, or may, by a bundle. When a skill isn't there, each thing
- * that can have hidden it is a problem too.
+ * looked for in `root`. When the import `isUnusable`, `from` can lack what these select,
+ * so a skill that one of them selects is passed over then, and so is each that one may
+ * select, by a bundle or since it has a problem itself. Otherwise what `root` has of that
+ * name, such as one inside another skill, would be taken for it. When a skill isn't
+ * there, each thing that can have hidden it is a problem too.
  */
 function selectedSkills(one: Import, root: string, from: string, its: ReturnType<typeof readImports>, isUnusable: boolean): { skills: Files; problems: string[] } {
-  if (one.skills.length === 0) return { skills: new Map(), problems: [] };
-  const given = from === root ? null : sharedSkills(from, one.skills);
-  const own = sharedSkills(root, given?.missing ?? one.skills);
-  const isTold = (name: string) => its.problems.length > 0 || (isUnusable && its.imports.some((other) => other.skills.includes(name) || isBundled(other)));
-  const missing = own.missing.filter((name) => !isTold(name)).map((name) => `it selects the skill ${name}, and ${whereOf(one)} has no folder of that name with a SKILL.md in its skills/`);
+  const mayBeGiven = (name: string) => its.problems.length > 0 || its.imports.some((other) => other.skills.includes(name) || isBundled(other));
+  const names = isUnusable ? one.skills.filter((name) => !mayBeGiven(name)) : one.skills;
+  if (names.length === 0) return { skills: new Map(), problems: [] };
+  const given = from === root ? null : sharedSkills(from, names);
+  const own = sharedSkills(root, given?.missing ?? names);
+  const missing = own.missing.map((name) => `it selects the skill ${name}, and ${whereOf(one)} has no folder of that name with a SKILL.md in its skills/`);
   const unseen = missing.length === 0 ? [] : [...(given?.unseen ?? []), ...own.unseen];
   return { skills: new Map([...(given?.files ?? []), ...own.files]), problems: [...new Set([...missing, ...unseen, ...(given?.problems ?? []), ...own.problems])] };
 }

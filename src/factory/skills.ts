@@ -139,7 +139,7 @@ function filesOf({ folder, level, reader }: Pick<Source, "folder" | "level" | "r
  */
 export function sharedSkills(folder: string, names: string[]): { files: Map<string, Buffer>; problems: string[]; missing: string[]; unseen: string[] } {
   const from: Source = { folder, level: FACTORY_WIDE, ofRoutine: false, isShared: true, reader: readFile };
-  const { places, problems: unseen } = placesIn(folder);
+  const { places, problems: unseen } = placesIn(folder, true);
   const missing: string[] = [];
   const found = names.flatMap((name): Found[] => {
     const all = places.filter((place) => place.name === name);
@@ -152,13 +152,13 @@ export function sharedSkills(folder: string, names: string[]): { files: Map<stri
   return { ...filesOf(from, onePerName(its)), missing, unseen };
 }
 
-/** The folders of the factory-wide skills of the factory in `folder`, by their paths from there, but for a skill inside another. No link is followed, and a `skills` that can't be read has none. */
-export function foldersOfSkills(folder: string): string[] {
-  return placesIn(folder).places.filter(({ outer }) => outer === null).map(({ at }) => at);
+/** The folders of the factory-wide skills of the factory in `folder`, by their paths from there, but for a skill inside another, and for one that is a link or behind one. `isShared` is as in Source. A `skills` that is a link or can't be read has none. */
+export function foldersOfSkills(folder: string, isShared: boolean): string[] {
+  return placesIn(folder, isShared).places.filter(({ outer }) => outer === null).map(({ at }) => at);
 }
 
-/** Each folder with a SKILL.md, whatever that is but a folder, at any depth in the `skills` of the factory in `folder`, but for `skills` itself. It follows no link. `problems` has each link that is in no skill's folder, `skills` too, and each folder that can't be read. */
-function placesIn(folder: string): { places: Place[]; problems: string[] } {
+/** Each folder of a skill, as isOfSkill has it, at any depth in the `skills` of the factory in `folder`, but for `skills` itself. It looks into no folder that is a link. `problems` has each link that is in no skill's folder, `skills` too, and each folder that can't be read. */
+function placesIn(folder: string, isShared: boolean): { places: Place[]; problems: string[] } {
   const places: Place[] = [];
   const problems: string[] = [];
   const look = (at: string, outer: string | null): void => {
@@ -169,7 +169,7 @@ function placesIn(folder: string): { places: Place[]; problems: string[] } {
       problems.push(...unread(folder, at, error));
       return;
     }
-    const isSkill = at !== FACTORY_WIDE && inside.some((entry) => entry.name === SKILL && !entry.isDirectory());
+    const isSkill = at !== FACTORY_WIDE && isOfSkill(path.join(folder, at), inside.map(({ name }) => name), isShared);
     if (isSkill) places.push({ name: path.basename(at), at, outer });
     const nearest = isSkill ? at : outer;
     for (const entry of inside) {
@@ -181,6 +181,12 @@ function placesIn(folder: string): { places: Place[]; problems: string[] } {
   if (isLink(path.join(folder, FACTORY_WIDE))) problems.push(linkProblem(FACTORY_WIDE));
   else look(FACTORY_WIDE, null);
   return { places, problems };
+}
+
+/** Whether the folder `here`, with `names` in it, is one of a skill: it has a SKILL.md that is no folder, also when that can't be read. A link to a folder is one too when `isShared`, as in Source, since it isn't followed there. */
+function isOfSkill(here: string, names: string[], isShared: boolean): boolean {
+  const file = path.join(here, SKILL);
+  return names.includes(SKILL) && ((isShared && isLink(file)) || !isFolder(file));
 }
 
 /** Each link on the way from the folder of the level to `file`, which is in it, those two too, by their paths, the outermost first. */
@@ -240,8 +246,7 @@ function walked(from: Source, at: string, { above, outer, isBehindLink }: Way): 
     return { skills: [], beside: [], problems: unread(folder, at, error), hasAny: false };
   }
   if (above.includes(real)) return { skills: [], beside: [], problems: [], hasAny: false };
-  const isFollowed = !from.isShared || !isLink(path.join(here, SKILL));
-  const isSkill = names.includes(SKILL) && !(isFollowed && isFolder(path.join(here, SKILL))); // Meant as one, also when it can't be read.
+  const isSkill = isOfSkill(here, names, from.isShared);
   const own = isSkill ? ownOf(from, at, { above, outer, isBehindLink }) : { skills: [], problems: [] };
   const found: Found = { ...own, beside: [], hasAny: isSkill };
   const isSkillsOwn = isSkill && (above.length > 0 || isBehindLink); // The folder of the level is no skill's own, unless it is a link to one.
