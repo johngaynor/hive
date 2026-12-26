@@ -11,10 +11,12 @@
 // how many of the rented machines have a run and are idle, and why a rent was
 // refused. At the bottom is a list of what the scaler did, and why.
 //
-// The row with why a rent was refused ends in a chat icon. A click on it starts a chat
-// in the Herdr space you are in, through space-chat.js, whose first message has the
-// whole reason, so that it can look into it. When the chat can't start, a line over the
-// row says why, until one does. A click works also while a level is being set.
+// The row with why a rent was refused ends in a chat icon, and so does each line of the
+// list on a refused rent. A click on one starts a chat in the Herdr space you are in,
+// through space-chat.js, whose first message has the whole reason, so that it can look
+// into it. That of a line also has when the rent was refused, and the machine if there
+// was one. When the chat can't start, a line under the cells of Now says why, until one
+// does. A click works also while a level is being set.
 //
 // autoscaler.ts reads that from the level's file, the dispatcher and scaler.jsonl,
 // and never asks AWS. It also puts what each level does in words. The tile reads as
@@ -42,6 +44,8 @@ const LEAST = 20 + 4 * ROW;
 /** The time that stands for none, so that a level holds from now on, and the choices, each with its key and its word. The key of any other is what level.ts takes. */
 const NOW_ON = "now";
 const TIMES = [[NOW_ON, "now on"], ["30m", "30m"], ["1h", "1h"], ["2h", "2h"], ["4h", "4h"]];
+/** What the chat icon of a refused rent says that a click does. */
+const LOOK = "Look into this in a chat";
 /** How setting a level stands at first: no level picked, so that the one that holds is marked, and none refused. While level.ts runs it is `busy`, and the square of Set is `faint` for half of each blink. Once a Set has worked, what was read is `stale` until the next read ends. */
 const AT_REST = { picked: null, time: NOW_ON, busy: false, faint: false, why: null, stale: false };
 
@@ -87,7 +91,7 @@ export class AutoscalerTile {
   set = AT_REST;
   /** How many Sets have ended. A read that began before the last of them did may have the old level. */
   sets = 0;
-  /** Starts the chat of a click on the chat icon of a refused rent. */
+  /** Starts the chat of a click on a chat icon, that of the row of a refused rent or of a refused line in the list. */
   chats = new ChatStarter();
 
   constructor(cx) {
@@ -190,18 +194,18 @@ function tile(t, data, set, on, ago, chat) {
       .child(v_flex().flex_none().w_full().gap(1).children(levels.map((row) => choice(t, levelRow(t, row, row.level === its.chosen), row.level === its.chosen, set.busy, (cx) => on.pick({ picked: row.level }, cx)))))
       .child(setRow(t, its, set, on))
       .when(set.why !== null, (el) => el.child(why(set.why).id("autoscaler-why")))
-      .children(standsNow(t, dispatcher, ago, chat))
+      .children(standsNow(t, dispatcher, ago, chat, did.lines.some((line) => line.did === "refused")))
       .child(v_flex().id("autoscaler-did").flex_1().min_h(LEAST).w_full().gap(4)
         .child(h_flex().flex_none().w_full().gap(8).items_center()
           .child(div().flex_none().text_size(10).text_color(t.dim).child("What it did, and why"))
           .child(div().flex_1().h(1).bg(t.border)))
         .child(did.problem !== undefined ? why(did.problem)
           : did.lines.length === 0 ? div().flex_none().text_color(t.dim).child("Nothing yet.")
-          : v_flex().id("autoscaler-did-rows").flex_1().min_h(0).w_full().pr(8).overflow_y_scrollbar().children(did.lines.map((line, i) => row(t, line, i))))));
+          : v_flex().id("autoscaler-did-rows").flex_1().min_h(0).w_full().pr(8).overflow_y_scrollbar().children(did.lines.map((line, i) => row(t, line, i, chat))))));
 }
 
-/** The section Now: its head, its cells, and why a rent was refused when the dispatcher gives a reason. Why the last chat couldn't start is there only with that, whose chat icon can start the next one. */
-function standsNow(t, { waiting, busy, idle, why }, ago, chat) {
+/** The section Now: its head, its cells, and why a rent was refused when the dispatcher gives a reason. Why the last chat couldn't start is there only with that or when the list `hasRefused` lines, since the chat icon of either can start the next one. */
+function standsNow(t, { waiting, busy, idle, why }, ago, chat, hasRefused) {
   return [
     h_flex().id("autoscaler-now").flex_none().w_full().gap(8).items_center().text_size(10).text_color(t.dim)
       .child("Now")
@@ -211,7 +215,7 @@ function standsNow(t, { waiting, busy, idle, why }, ago, chat) {
       .child(cell(t, t.blocked, waiting, "runs wait"))
       .child(cell(t, t.accent, busy, "with a run"))
       .child(cell(t, t.foreground, idle, "idle")),
-    ...(why && chat.problem !== null ? [div().id("autoscaler-chat-why").flex_none().w_full().text_color(t.ansi1).child(chat.problem)] : []),
+    ...((why || hasRefused) && chat.problem !== null ? [div().id("autoscaler-chat-why").flex_none().w_full().text_color(t.ansi1).child(chat.problem)] : []),
     ...(why ? [refused(t, why, chat)] : []),
   ];
 }
@@ -226,7 +230,7 @@ function cell(t, color, count, says) {
 /** Why a rent was refused, whole, on as many lines as the width needs and not those of AWS's words. What is before it, and the chat icon after it, stay beside its first line. */
 function refused(t, why, chat) {
   const [size, line] = [11, 1.35];
-  const reason = why.replace(/\s+/g, " ");
+  const reason = onOneLine(why);
   /** What is lower than a line, so centred in one. */
   const inLine = (el) => h_flex().flex_none().h(size * line).items_center().child(el);
   return h_flex().id("autoscaler-refused").relative().flex_none().w_full().gap(8).px(9).py(5).items_start().text_size(size).line_height(line)
@@ -236,22 +240,37 @@ function refused(t, why, chat) {
     .child(inLine(div().flex_none().size(8).child(diamond(t))))
     .child(div().flex_none().font_semibold().text_color(t.ansi1).child("Rent refused"))
     .child(div().id("autoscaler-refused-why").flex_1().min_w(0).text_color(t.foreground).child(reason))
-    .child(inLine(chatIcon(t, "autoscaler-refused-chat", t.ansi1, chat, `Look into the refused rent: ${reason}`, "Look into this in a chat")));
+    .child(inLine(chatIcon(t, "autoscaler-refused-chat", t.ansi1, chat, `Look into the refused rent: ${reason}`, LOOK)));
+}
+
+/** A reason without the line breaks and the indents that AWS's words can have. */
+const onOneLine = (why) => why.replace(/\s+/g, " ");
+
+/** The moment's time on this computer's clock, such as 14:21:02. */
+const clockOf = (at) => at.toTimeString().slice(0, 8);
+
+/** The first message of the chat about a refused line of the list, with its day and time on this computer's clock, such as 2026-12-26 14:21:02, and its machine, if it names one. */
+function lookIntoLine({ time, what, why }) {
+  const at = new Date(time);
+  const day = [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
+  return `Look into the refused rent${what === "" ? "" : ` of ${what}`} at ${day} ${clockOf(at)}: ${onOneLine(why)}`;
 }
 
 /** What the scaler did, by its name in scaler.jsonl: the word for it, and its colour of the theme. */
 const DID = { rented: ["Rented", "accent"], "gave-back": ["Gave back", "foreground"], refused: ["Refused", "ansi1"], level: ["Level", "accent"] };
 
-/** One thing that the scaler did, with only its time, also from an earlier day. A refusal can name no machine. */
-function row(t, { time, did, what, why }, i) {
+/** One thing that the scaler did, with only its time, also from an earlier day. A refusal can name no machine, and ends in the chat icon, with `chat` as `tile` has it. */
+function row(t, line, i, chat) {
+  const { time, did, what, why } = line;
   const [word, color] = DID[did];
   return h_flex().id(`autoscaler-did-${i}`).flex_none().w_full().h(ROW).gap(9).items_center().border_t(1).border_color(t.border)
     // The time is in an element that doesn't shrink, or it could break in two, as in services-tile.js.
-    .child(h_flex().flex_none().w(56).font_family(MONO).text_size(11).text_color(t.dim).child(div().flex_none().child(new Date(time).toTimeString().slice(0, 8))))
+    .child(h_flex().flex_none().w(56).font_family(MONO).text_size(11).text_color(t.dim).child(div().flex_none().child(clockOf(new Date(time)))))
     .child(div().flex_none().w(62).text_size(11).font_semibold().text_color(t[color]).child(word))
     .when(what !== "", (el) => el.child(div().id(`autoscaler-did-what-${i}`).flex_none().max_w(170).truncate().font_semibold().text_color(t.foreground).tooltip(what).child(what)))
     // What AWS says can have several lines, for which a row has no room.
-    .child(div().id(`autoscaler-did-why-${i}`).flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).tooltip(why).child(why.replace(/\s+/g, " ")));
+    .child(div().id(`autoscaler-did-why-${i}`).flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).tooltip(why).child(onOneLine(why)))
+    .when(did === "refused", (el) => el.child(chatIcon(t, `autoscaler-did-chat-${i}`, t.muted, chat, lookIntoLine(line), LOOK)));
 }
 
 /** The name of a section, with a thin line after it to the tile's edge. */
@@ -333,7 +352,7 @@ const ROWS = [
   { level: "aggressive", rents: "each waiting run, plus 1 spare", most: "32", idle: "1 min", needsTime: false },
   { level: "max", rents: "nothing: all at once, for a set time", most: "32", idle: "never", needsTime: true },
 ];
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, a level with no end and one for a while, no dispatcher, one of an older hive, one that can't answer, a level that can't be read, a rent that was refused, and a script that failed. The list has a line of each kind, none, 200, or why it can't be read. Those after them have how setting a level stands too, where that isn't as at first: with a level and a time picked, with Max and no time, while Set runs, and with a refusal. The last two have a refused rent whose chat icon is dimmed, and one whose chat couldn't start. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, a level with no end and one for a while, no dispatcher, one of an older hive, one that can't answer, a level that can't be read, a rent that was refused, and a script that failed. The list has a line of each kind, none, 200, or why it can't be read. Those after them have how setting a level stands too, where that isn't as at first: with a level and a time picked, with Max and no time, while Set runs, and with a refusal. */
 const MODERATE = { level: "moderate", until: null };
 const RUNNING = { state: "running", hour: 1.36, waiting: 9, busy: 5, idle: 1, why: null };
 const REFUSED = "No machine was rented as rent-52960. AWS said:\n  hive-rent-arm64: An error occurred (UnauthorizedOperation) when calling the RunInstances operation: You are not authorized to perform this operation";
@@ -370,12 +389,17 @@ const CHAT_SAMPLES = [
   { ...CHAT, problem: "Couldn't start a chat: no room" },
 ];
 
+const drawAll = (t, id, all) => all.map(([data, set, chat], i) => div().id(`${id}-${i}`).w(440).h(480).flex_none().child(tile(t, data && { levels: ROWS, ...data }, set, {}, "6s ago", chat)));
+
 export function samples(t) {
-  const refusal = { level: MODERATE, dispatcher: { ...RUNNING, why: REFUSED }, did: NONE };
-  const all = [
+  return drawAll(t, "autoscaler-tile-sample", [
     ...SAMPLES.map((data) => [data, AT_REST, CHAT]),
     ...SET_SAMPLES.map((set) => [USUAL, { ...AT_REST, ...set }, CHAT]),
-    ...CHAT_SAMPLES.map((chat) => [refusal, AT_REST, chat]),
-  ];
-  return all.map(([data, set, chat], i) => div().id(`autoscaler-tile-sample-${i}`).w(440).h(480).flex_none().child(tile(t, data && { levels: ROWS, ...data }, set, {}, "6s ago", chat)));
+  ]);
+}
+
+/** Those whose chat icon is dimmed or whose chat couldn't start, apart from the others since a check has no room for them all: first with the row of a refused rent alone, and then with a refused line in the list alone. */
+export function chatSamples(t) {
+  const row = { level: MODERATE, dispatcher: { ...RUNNING, why: REFUSED }, did: NONE };
+  return drawAll(t, "autoscaler-chat-sample", [row, USUAL].flatMap((data) => CHAT_SAMPLES.map((chat) => [data, AT_REST, chat])));
 }
