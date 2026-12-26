@@ -147,6 +147,7 @@ const COMMANDS: [command: string, server: (texts: Record<string, string>) => Mcp
 const notApproved = (hash: string) => `No MCP server with the hash ${hash} is approved. hive mcp allow <factory> <server> approves one as the factory has it now.\n`;
 const needs = (secret: string, how = `Keep it with hive secret set ${secret}.`) => `The MCP server docs needs the secret ${secret}, which isn't there. ${how}\n`;
 const TAKES_NONE = "hive secret set takes no such name, so give the secret another one in the factory.";
+const CANT_SHOW = "Its name has a character that isn't shown here as it is, so give the secret another one in the factory, such as one of only ASCII letters, digits and _, and run hive secret set with that.";
 const USES_ONE = { TOKEN: "{{ONE}}" };
 const approved = (entry: McpEntry) => (allow(entry), hashOf(entry));
 /** What `security` does when the keychain is locked. */
@@ -171,15 +172,9 @@ const REFUSED: [why: string, texts: Record<string, string>, before: (entry: McpE
   ["a server with a secret that isn't there beside one that is", { TOKEN: "{{ONE}} {{TWO}}" }, approved, () => needs("TWO")],
   ["a server with two secrets that aren't there", { TOKEN: "{{TWO}}", KEY: "{{a key}}" }, approved, () => `${needs("TWO")}${needs("'a key'")}`],
   ["a server with a secret that isn't there, on a computer with no keychain", { TOKEN: "{{TWO}}" }, approved, () => needs("TWO", "There is no macOS keychain here to keep it in, and hive secret set TWO says where else it can be."), null],
-  ["a server with a secret that isn't there and has a letter that isn't in ASCII in its name", { TOKEN: "{{clé}}" }, approved, () => needs("'cl\\u00e9'", "Keep it with hive secret set and the name as the factory writes it.")],
-  ["a server with a secret that isn't there and has a control character in its name", { TOKEN: "{{A\u001bB}}" }, approved, () => needs("'A␛B'", "Keep it with hive secret set and the name as the factory writes it.")],
-  [
-    "a server with a secret that isn't there and has a control character in its name, on a computer with no keychain",
-    { TOKEN: "{{A\u001bB}}" },
-    approved,
-    () => needs("'A␛B'", "There is no macOS keychain here to keep it in, and hive secret set and the name as the factory writes it says where else it can be."),
-    null,
-  ],
+  ["a server with a secret that isn't there and has a letter that isn't in ASCII in its name", { TOKEN: "{{clé}}" }, approved, () => needs("'cl\\u00e9'", CANT_SHOW)],
+  ["a server with a secret that isn't there and has a control character in its name", { TOKEN: "{{A\u001bB}}" }, approved, () => needs("'A␛B'", CANT_SHOW)],
+  ["a server with a secret that isn't there and has a control character in its name, on a computer with no keychain", { TOKEN: "{{A\u001bB}}" }, approved, () => needs("'A␛B'", CANT_SHOW), null],
   ["a server with a secret that isn't there and has a name that hive secret set doesn't take", { TOKEN: "{{A=B}}" }, approved, () => needs("A=B", TAKES_NONE)],
   ["a server with a secret whose name is that of one that is there, a NUL character and more", { TOKEN: "{{ONE\0B}}" }, approved, () => needs("'ONE␀B'", TAKES_NONE)],
   ["a server with a secret in a keychain that is locked", { TOKEN: "{{ONE}} {{TWO}}" }, approved, () => "hive can't read the secret TWO: security: User interaction is not allowed.\n", LOCKED],

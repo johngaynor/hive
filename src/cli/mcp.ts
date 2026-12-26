@@ -123,15 +123,16 @@ async function valueOf(secret: string): Promise<string | null> {
   try {
     return await readSecret(secret);
   } catch (error) {
-    throw error instanceof HiveError ? new HiveError(asLine(error.message)) : error; // It has the name as the factory writes it.
+    throw error instanceof HiveError ? new HiveError(asLine(error.message)) : error; // It has the name as it is, with any character.
   }
 }
 
 /** What the user can do about a secret that isn't there. */
 async function howToKeep(secret: string): Promise<string> {
   if (!isSecretName(secret)) return "hive secret set takes no such name, so give the secret another one in the factory.";
-  // Any other character is printed by its code or as a sign, so in a command that the user copies, the name would be another one.
-  const command = `hive secret set ${/^[ -~]+$/.test(secret) ? asWord(secret) : "and the name as the factory writes it"}`;
+  // Any other character is printed by its code or as a sign, and the factory can write it by a code too, so a command that the user copies from either could keep another secret.
+  if (!/^[ -~]+$/.test(secret)) return "Its name has a character that isn't shown here as it is, so give the secret another one in the factory, such as one of only ASCII letters, digits and _, and run hive secret set with that.";
+  const command = `hive secret set ${asWord(secret)}`;
   return (await hasKeychain(secret)) ? `Keep it with ${command}.` : `There is no macOS keychain here to keep it in, and ${command} says where else it can be.`;
 }
 

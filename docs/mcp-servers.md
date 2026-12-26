@@ -97,13 +97,12 @@ Each of these is a problem, which goes to stderr, with exit code 1. No value is 
 | A secret isn't there, with one line for each | `The MCP server docs needs the secret DOCS_TOKEN, which isn't there. Keep it with hive secret set DOCS_TOKEN.` |
 | The same, on a computer with no macOS keychain | `The MCP server docs needs the secret DOCS_TOKEN, which isn't there. There is no macOS keychain here to keep it in, and hive secret set DOCS_TOKEN says where else it can be.` |
 | The same, and `hive secret set` [refuses its name](secrets.md#names-and-values), such as `A=B` | `The MCP server docs needs the secret A=B, which isn't there. hive secret set takes no such name, so give the secret another one in the factory.` |
+| The same, and `hive secret set` takes its name, but not every character of that is shown as it is, such as an `é`, which is shown by its code. A command with the name as it is shown would keep another secret | `The MCP server docs needs the secret 'cl\u00e9', which isn't there. Its name has a character that isn't shown here as it is, so give the secret another one in the factory, such as one of only ASCII letters, digits and _, and run hive secret set with that.` |
 | The keychain can't tell, such as when it is locked | `hive can't read the secret DOCS_TOKEN: <why>` |
 | `hive mcp serve` is given a server with a `url` | `The MCP server docs has a url, so there is no program to start. hive mcp headers prints its headers.` |
 | `hive mcp headers` is given a server with a `command` | `The MCP server docs has a command, so it has no headers. hive mcp serve starts it.` |
 | The folder can't be made | `hive can't make a folder for the MCP server docs to start in: <why>` |
 | The program can't be started, such as when it isn't there | `hive can't start docs-mcp, the program of the MCP server docs: ENOENT` |
-
-In a secret's name, a character that isn't in ASCII is shown by its code, and a control character, such as escape, as a sign like `␛`. A command with the name as it is shown would keep another secret. So for such a name, these say `hive secret set and the name as the factory writes it` instead.
 
 `hive mcp <factory>` looks only at whether the file of an approval is there. So it lists a server whose file was changed as approved, though neither command takes it. `hive mcp allow` writes the file anew.
 
