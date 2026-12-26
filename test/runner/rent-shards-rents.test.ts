@@ -70,23 +70,26 @@ function waitingOf(checkout: string): number {
   }
 }
 
-/** Each row is the number that is set, the repo's test-shards, how many seconds the tests took before, whether 3 machines are idle, or else mini is busy and another run waits, whether the repo pins PINNED_AREA to mini, and then how many shards the run goes as, what decided that, and how it was queued. */
-const SPLITS: [set: number, testShards: number | boolean, seconds: number, idle: boolean, isPinned: boolean, shards: number, why: string, queued: string][] = [
+/** Each row is the number that is set, the repo's test-shards, how many seconds the tests took before, or null when no run was counted, whether 3 machines are idle, or else mini is busy and another run waits, whether the repo pins PINNED_AREA to mini, and then how many shards the run goes as, what decided that, and how it was queued. */
+const SPLITS: [set: number, testShards: number | boolean, seconds: number | null, idle: boolean, isPinned: boolean, shards: number, why: string, queued: string][] = [
   [8, true, 301, false, false, 8, BY_SETTING, "Queued as 8 shards, as wanted"],
   [8, 4, 301, false, false, 4, BY_FILE, "Queued as 4 shards of 8 wanted: test-shards in hive.yaml is 4"],
   [8, 8, 301, false, false, 8, BY_SETTING, "Queued as 8 shards, as wanted"],
   [2, true, 600, true, false, 2, BY_SETTING, "Queued as 2 shards, as wanted"],
   [8, true, 301, false, true, 8, BY_SETTING, "Queued as 8 shards, as wanted"],
+  [8, true, null, false, false, 8, BY_SETTING, "Queued as 8 shards, as wanted"],
+  [8, 4, null, false, false, 4, BY_FILE, "Queued as 4 shards of 8 wanted: test-shards in hive.yaml is 4"],
 ];
 
 for (const [set, testShards, seconds, idle, isPinned, shards, why, queued] of SPLITS) {
+  const before = seconds === null ? "of which no run was counted" : `that took ${seconds} seconds before`;
   const stands = idle ? "3 machines are idle" : "the only machine is busy and another run waits";
-  test(`with hive rent shards ${set} and test-shards: ${testShards}, a run of all the tests that took ${seconds} seconds before goes as ${shards} shards${isPinned ? " beside its pinned area" : ""}, ${why}, while ${stands}`, async (t) => {
+  test(`with hive rent shards ${set} and test-shards: ${testShards}, a run of all the tests ${before} goes as ${shards} shards${isPinned ? " beside its pinned area" : ""}, ${why}, while ${stands}`, async (t) => {
     const scene = await sceneOf(t, "aggressive"); // Its clock stands still, so nothing is rented.
     await setRentShards(String(set));
     const machines = idle ? await Promise.all(["mini", "studio", "imac"].map(scene.works)) : [await busyMini(scene)];
     if (!idle) await scene.handsIn("a");
-    countedBefore(seconds, [], isPinned ? [PINNED_AREA] : []);
+    if (seconds !== null) countedBefore(seconds, [], isPinned ? [PINNED_AREA] : []);
     const { checkout } = repoWithFile(t, testShards, isPinned ? "mini" : undefined);
     const run = starts(t, checkout);
     await run.has("The tests run as ");
@@ -149,7 +152,7 @@ const GOES_AS_OFF: [why: string, given: Given, says?: string[], queued?: string]
   ["the setting can't be read", { setting: "a folder" }, [UNREAD, USUAL]],
   ["the setting can't be understood", { setting: "soon\n" }, [UNKNOWN, USUAL]],
   ["the setting can't be understood, also when the tests took 300 seconds before", { setting: "soon\n", before: 300 }, [UNKNOWN, goesAs(3, "by how long they took before")], "Queued as 3 shards, as wanted"],
-  ["no run that passed was counted", { before: null }, ["The tests run as one, since hive has counted no run of these tests that passed, so it can't tell how long they take."], "Queued as one run"],
+  ["the run is of one area, of which no run was counted", { area: "runner", before: null }, ["The tests run as one, since hive has counted no run of these tests that passed, so it can't tell how long they take."], "Queued as one run"],
   ["the history can't be read", { before: "a folder" }, ["The tests run as one, since hive can't read how long these tests took: EISDIR: illegal operation on a directory, read"], "Queued as one run"],
 ];
 

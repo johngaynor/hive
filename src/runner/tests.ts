@@ -423,14 +423,14 @@ async function standsOrWhy(hasPins: boolean): Promise<Stands | null> {
 /**
  * Into how many shards a rest goes by the number that hive rent shards has set, which
  * is what it `wanted`, or null when it goes as if that were off, by shardsWanted and
- * shardsNow. The number is only for a rest of all the tests that took more than OVER
- * seconds before, and only while the dispatcher can rent: at a level that isn't off,
+ * shardsNow. The number is only for a rest of all the tests that is long, as isLong has
+ * it, and only while the dispatcher can rent: at a level that isn't off,
  * and with nothing that keeps it from renting, as `cantRent` of State has it. One of
  * an older hive, which rents for no shard by itself, counts as one that can't. The
  * rest then goes as that many shards, whatever runs wait and however few machines are
  * idle, or as `testShards` when that is smaller, as shardsNow has it. The file is read
  * only for a rest of all the tests, so that no other run says that it can't be. How
- * long the tests took is asked before the dispatcher, and when that can't be told,
+ * long the tests took is asked before the dispatcher, and when the runs can't be read,
  * shardsWanted says why. When the dispatcher can't say how it stands, the rest goes as
  * one.
  */
@@ -443,7 +443,7 @@ async function shardsSet(checkout: string, { areas, without }: Rest, testShards:
     console.error(plain(`The tests go as if hive rent shards were off, since hive can't tell what it is set to: ${saidBy(error)}`));
     return null;
   }
-  if (wanted === null || !tookLong(checkout, without)) return null;
+  if (wanted === null || !isLong(checkout, without)) return null;
   const stands = await standsOrWhy(without.length > 0);
   if (stands === null) return { wanted, split: null, fewer: CANT_SAY };
   const { level = "off", cantRent } = stands;
@@ -451,10 +451,11 @@ async function shardsSet(checkout: string, { areas, without }: Rest, testShards:
   return { wanted, ...(testShards < wanted ? byFile(testShards) : { split: { n: wanted, why: "as hive rent shards says" } }) };
 }
 
-/** Whether all the tests but those in `without` took more than OVER seconds before, as secondsBefore says. It is false when no run counts and when the runs can't be read. */
-function tookLong(checkout: string, without: string[]): boolean {
+/** Whether a run of all the tests but those in `without` counts as long: when it took more than OVER seconds before, as secondsBefore says, and also when no run counts, since it may well be. It is false when the runs can't be read. */
+function isLong(checkout: string, without: string[]): boolean {
   try {
-    return (secondsBefore(checkout, [], without) ?? 0) > OVER;
+    const seconds = secondsBefore(checkout, [], without);
+    return seconds === null || seconds > OVER;
   } catch {
     return false;
   }

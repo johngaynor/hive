@@ -11,7 +11,7 @@ import { dispatcherFile } from "../../src/runner/reach.ts";
 import { CLI, LIMIT, ownHome, test } from "../dispatching.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 
-const on = (n: number) => `A run of all the tests goes as ${n} shards when it took longer than 5 minutes before, and the dispatcher rents a machine for each shard that has none, up to the level's most.\n`;
+const on = (n: number) => `A run of all the tests goes as ${n} shards when it took longer than 5 minutes before or hive has counted no run of it that passed, and the dispatcher rents a machine for each shard that has none, up to the level's most.\n`;
 const OFF = "hive rent shards is off, so a run goes as shards by how long its tests took and how many machines are free.\n";
 const LEVEL_OFF = "The level is off, so nothing is rented and the tests go as if this were off, until you set another with hive rent level.\n";
 const NO_DISPATCHER = "No dispatcher is running, so this counts once one runs.\n";
@@ -83,5 +83,5 @@ for (const [what, file, level, dispatcher, given, status, says, then] of SAYS) {
 }
 
 test("the usage has each form of hive rent shards, with what it does", async () => {
-  for (const form of [/\n  hive rent shards <n> +\S/, /\n  hive rent shards off +\S/, /\n  hive rent shards {2,}\S/]) assert.match(USAGE, form);
+  for (const form of [/\n  hive rent shards <n> +\S.*(\n {30}.*)*counted no passing run of/, /\n  hive rent shards off +\S/, /\n  hive rent shards {2,}\S/]) assert.match(USAGE, form);
 });

@@ -177,7 +177,8 @@ export const USAGE = `Usage:
                               which is 32 by default, whatever the level's own most. The level stays, and gives each back once it is idle,
                               but for its spares while a run waits or a rented machine has one.
                               At off and at max it is refused
-  hive rent shards <n>        From now on, have each run of all the tests that took longer than 5 minutes before go as that many shards,
+  hive rent shards <n>        From now on, have each run of all the tests that took longer than 5 minutes before,
+                              or that hive has counted no passing run of, go as that many shards,
                               from 2 to 32, or as test-shards of the repo's hive.yaml when that is smaller, and have the dispatcher
                               rent a machine for each shard that has none, up to the level's most.
                               At the level off, it changes nothing until you set another

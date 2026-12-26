@@ -58,7 +58,7 @@ export async function rentSpike(): Promise<void> {
   say(await askForSpike());
 }
 
-/** hive rent shards: sets into how many shards a long run of all the tests goes, each of which rents a machine when none is there for it, or turns that off for `off`, or with no `word` says which of the two holds. */
+/** hive rent shards: sets into how many shards a long run of all the tests goes, or one that hive has counted no passing run of, each of which rents a machine when none is there for it, or turns that off for `off`, or with no `word` says which of the two holds. */
 export async function rentShards(word?: string): Promise<void> {
   say(word === undefined ? await rentShardsText() : await setRentShards(word));
 }

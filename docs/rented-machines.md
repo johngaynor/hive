@@ -369,7 +369,7 @@ At every level, a machine stays while a run waits that it could take, as the rul
 - **The spares are there while a run waits or a rented machine has one,** and aren't given back for being idle meanwhile. When one takes a run, the dispatcher rents another.
 - **They are given back once no run has waited and no rented machine has had one for the level's idle time.** That is 1 minute until you set another. A run that one of your own machines still has doesn't keep them.
 - **The cap counts them.** With as many machines as the level rents at most, which is 32 at `aggressive` by default, there is no spare when all of them have a run.
-- **They don't count as free machines when a run is split into [shards](tests.md#taking-turns-with-the-tests).** With [`hive rent shards`](#have-a-long-run-rent-a-machine-for-each-shard), a long run of all the tests is split whatever is free.
+- **They don't count as free machines when a run is split into [shards](tests.md#taking-turns-with-the-tests).** With [`hive rent shards`](#have-a-long-run-rent-a-machine-for-each-shard), a long run of all the tests, or one that hive has counted no passing run of, is split whatever is free.
 
 **`max` rents many machines at once and holds them for a while,** whether runs wait or not. By default, that is 32 machines, and you can [set another number](#set-how-many-machines-a-level-rents-at-most):
 
@@ -382,7 +382,7 @@ hive rent level max --for 2h
 - **It launches up to 8 machines at the same time,** from the dispatcher's next look on. Runs are given out meanwhile. No more are launched once the time is over or you set another level.
 - **No machine is given back for being idle** while the level holds. One with no worker connected for 10 minutes is still terminated, and another one is rented in its place.
 - **For a machine that AWS refuses or takes back, another is tried after a minute,** under a new name, and so on once a minute. The others are rented meanwhile. When AWS refuses several for the same reason, the dispatcher says it once. For a machine that you give back by hand, another is rented after a minute too.
-- **A run goes as [shards](tests.md#taking-turns-with-the-tests) as at every other level:** by how long its tests took before, or are estimated to take, and as no more than the repo's `test-shards`, the machines that count as free and, for a run of some areas, its listed test files. With more machines free, a long run can go as more shards. Only [`hive rent shards`](#have-a-long-run-rent-a-machine-for-each-shard) sets another number for a long run of all the tests, at every level but `off`.
+- **A run goes as [shards](tests.md#taking-turns-with-the-tests) as at every other level:** by how long its tests took before, or are estimated to take, and as no more than the repo's `test-shards`, the machines that count as free and, for a run of some areas, its listed test files. With more machines free, a long run can go as more shards. Only [`hive rent shards`](#have-a-long-run-rent-a-machine-for-each-shard) sets another number for a long run of all the tests, or for one that hive has counted no passing run of, at every level but `off`.
 - **When the time is over,** the level before holds again, and gives the machines back by its own rules.
 
 **It is `off` until you set another level,** and the dispatcher then rents nothing. The level is kept in `~/.hive/dispatcher/rent-level`, so it holds when the dispatcher starts again. When that file can't be read or has no level in it, the dispatcher says so and stays at the level that it had, which is `off` when it has just started.
@@ -649,14 +649,16 @@ A dispatcher that has just started and can't use the file with [what you set for
 
 ## Have a long run rent a machine for each shard
 
-`hive rent shards 8` has a long run of all the tests done sooner. From then on, each run of all the tests that took longer than 5 minutes before goes as 8 [shards](tests.md#taking-turns-with-the-tests), and the dispatcher rents a machine for each shard that has none:
+`hive rent shards 8` has a long run of all the tests done sooner. From then on, each run of all the tests that took longer than 5 minutes before, or that hive has counted no passing run of, goes as 8 [shards](tests.md#taking-turns-with-the-tests), and the dispatcher rents a machine for each shard that has none:
 
 ```sh
 hive rent shards 8
 hive rent shards off
 ```
 
-It is off until you set a number, and then holds for every repo until you set another one or `off`. The first of these says `A run of all the tests goes as 8 shards when it took longer than 5 minutes before, and the dispatcher rents a machine for each shard that has none, up to the level's most.` The second says `hive rent shards is off, so a run goes as shards by how long its tests took and how many machines are free.` `hive rent shards` alone says which of the two holds. With no dispatcher running, or one that can't answer, each of them says that too.
+**A run that hive has counted no passing run of goes as a long one,** such as the first in a repo, since hive can't tell how long it takes. What is said here of a long run holds for it too. So a first run goes as 8 shards however short its tests are, and once one has passed, the next go by [how long the tests took](tests.md#taking-turns-with-the-tests).
+
+It is off until you set a number, and then holds for every repo until you set another one or `off`. The first of these commands says `A run of all the tests goes as 8 shards when it took longer than 5 minutes before or hive has counted no run of it that passed, and the dispatcher rents a machine for each shard that has none, up to the level's most.` The second says `hive rent shards is off, so a run goes as shards by how long its tests took and how many machines are free.` `hive rent shards` alone says which of the two holds. With no dispatcher running, or one that can't answer, each of them says that too.
 
 - **The number is a whole number from 2 to 32.** Any other word but `off` is refused with `hive rent shards takes a whole number from 2 to 32, or off, as in hive rent shards 8.`, and what you had set stays.
 - **The run goes as exactly that many shards,** also while other runs wait and with fewer machines free. Only the repo's `test-shards` in its `hive.yaml` can make it fewer, when that is a smaller number. `hive test` says which of the two decided: `The tests run as 8 shards, as hive rent shards says`, or `The tests run as 4 shards, as the repo's hive.yaml says`. A [pinned area](tests.md#a-test-area-that-runs-on-one-machine) goes in beside the shards and rents nothing.
@@ -666,7 +668,8 @@ It is off until you set a number, and then holds for every repo until you set an
 
 **These runs go as they do while it is off,** by [how long their tests took and how many machines are free](tests.md#taking-turns-with-the-tests), and rent as any other run:
 
-- A run of all the tests that took 5 minutes or less before, by the same history, or of which hive has counted no run that passed.
+- A run of all the tests that took 5 minutes or less before, by the same history.
+- A run of all the tests while that history can't be read. It goes as one, and `hive test` says why.
 - A run of some areas, and a run in a repo whose `test-shards` is `false` or missing. A [routine's](routines.md#routines) run and one with no dispatcher are never split.
 - Every run while the level is `off`. The number is saved then too, and `hive rent shards` says `The level is off, so nothing is rented and the tests go as if this were off, until you set another with hive rent level.` When the file with the level can't be read or has no level in it, it says why in place of that.
 - Every run while the dispatcher can't rent, as when AWS can't be reached or has just refused a launch, or when it started with [a file of the figures](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it) that it can't use. `hive rent shards` then says `The dispatcher can't rent now, so the tests go as if this were off until it can:` with why. A machine that AWS refused for [a spike](#rent-a-spike) doesn't count, since the level goes on renting after that. The next two paragraphs say from when and until when the dispatcher holds that it can't rent.

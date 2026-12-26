@@ -17,7 +17,7 @@ export const rentShardsText = async (): Promise<string> => described(readRentSha
 async function described(shards: number | null): Promise<string> {
   const { note, cantRent, forShards } = await asked();
   if (shards === null) return ["hive rent shards is off, so a run goes as shards by how long its tests took and how many machines are free.", ...note].join("\n");
-  const says = [`A run of all the tests goes as ${shards} shards when it took longer than ${count(OVER / 60, "minute")} before, and the dispatcher rents a machine for each shard that has none, up to the level's most.`];
+  const says = [`A run of all the tests goes as ${shards} shards when it took longer than ${count(OVER / 60, "minute")} before or hive has counted no run of it that passed, and the dispatcher rents a machine for each shard that has none, up to the level's most.`];
   let isOff = false;
   try {
     isOff = levelNow() === "off";
