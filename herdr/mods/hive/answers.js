@@ -15,7 +15,7 @@ export function shownAs(card, sent) {
   if (!isSent(card, sent)) return card;
   const resumed = !card.asks && sent.get(card.resume.key) === null;
   const text = resumed ? "hive resume is on its way" : "your answer is on its way";
-  return { ...card, status: "Working", text, asks: null, resume: null, answer: null, stop: null, follow: null };
+  return { ...card, status: "Working", text, asks: null, resume: null, answer: null, take: null, noTake: null, stop: null, follow: null };
 }
 
 /**
@@ -46,6 +46,23 @@ export function followOf({ follow, folder, since }, follows) {
   const press = follow ? follows.get(folder) : undefined; // Just after an update of the panel, a card can still have no `follow`.
   if (press === undefined) return { can: Boolean(follow), why: null };
   if (press.ended === undefined) return { can: false, why: null };
+  return { can: true, why: press.ended < since ? null : press.why };
+}
+
+/** How long a press of Take over counts as under way, since one that Herdr was closed during never ends. */
+const TAKE_MS = 30_000;
+
+/**
+ * Whether the step of the stuck card can be taken over now, and why its tab couldn't
+ * be opened or gone to, or null. `takes` has the last press of Take over on each card,
+ * by the card's folder: when it was made, as `at`, and once it has failed, when it
+ * `ended`, and `why`. One that worked isn't kept. As with Follow, a failure counts
+ * until the card's next step begins.
+ */
+export function takeOf({ take, folder, since }, takes, now = Date.now()) {
+  const press = take ? takes[folder] : undefined; // Just after an update of the panel, a card can still have no `take`.
+  if (press === undefined) return { can: Boolean(take), why: null };
+  if (press.ended === undefined) return { can: now - press.at >= TAKE_MS, why: null };
   return { can: true, why: press.ended < since ? null : press.why };
 }
 

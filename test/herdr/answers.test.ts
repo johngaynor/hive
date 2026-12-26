@@ -53,7 +53,7 @@ test("before the panel has read any cards, nothing shows that hive has gone on w
 const resumes = (key = "r1") => ({ key, command: ["node", "cli.ts", "resume"] });
 const tells = (key = "r1") => ({ key, command: ["node", "cli.ts", "answer"] });
 /** A card that is stuck, as cards.ts gives it. */
-const stuck = (more: object = {}) => ({ name: "sort", folder: "/code/sort", status: "Stuck", text: "build failed: No.", asks: null, resume: resumes(), answer: tells(), ...more });
+const stuck = (more: object = {}) => ({ name: "sort", folder: "/code/sort", status: "Stuck", text: "build failed: No.", asks: null, resume: resumes(), answer: tells(), take: { key: "r1", command: ["node", "cli.ts", "take"] }, noTake: "why not", ...more });
 
 /** Each row is a stuck card as it is read, what was sent to it with the key r1, if anything, where null is a resume, how it shows, and whether it can be resumed, and told what to do differently. */
 const RESUMED: [what: string, read: object, sent: (string | null)[], status: string, text: string, canResume: boolean, canTell: boolean][] = [
@@ -70,6 +70,7 @@ for (const [what, read, sent, status, text, canResume, canTell] of RESUMED) {
     const keys = new Map(sent.map((said) => ["r1", said]));
     const shown = shownAs(stuck(read), keys);
     assert.deepEqual([shown.status, shown.text], [status, text]);
+    assert.deepEqual([shown.take !== null, shown.noTake !== null], status === "Working" ? [false, false] : [true, true], "nothing is said of taking its step over while something is on its way");
     assert.equal(mayResume(stuck(read), keys), canResume);
     assert.equal(mayTell(stuck(read), keys, "Sort by date"), canTell);
     assert.equal(mayTell(stuck(read), keys, " \n"), false, "nothing was typed");

@@ -4,8 +4,8 @@
 // Routines, one tile, which routineview.js draws, or Terminal, with the tabs of the Herdr
 // space over the terminals of the active one, which Herdr draws itself. They are a stack in the layout, and
 // the switch in the head row, which views.js draws, picks one. A click on Follow, which
-// card-list.js draws, picks Terminal too. The tile Needs you and
-// Chat are at the left of every view, outside the stack, so a switch leaves them as they
+// card-list.js draws, or on Take over, which stuck-dialog.js draws, picks Terminal too.
+// The tile Needs you and Chat are at the left of every view, outside the stack, so a switch leaves them as they
 // are.
 //
 // The choice is kept only here, so it lasts while Herdr runs, and Overview shows
