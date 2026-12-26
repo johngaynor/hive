@@ -75,13 +75,16 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await setFigure("max", "most", "2");
       for (const ms of [LOOK, 60 * MINUTE]) assert.deepEqual(await look(ms), []);
       assert.deepEqual([cloud.launched().length, cloud.terminated()], [4, []]);
-      for (const [gone, rented, launched] of [[drawn(2), 2, []], [drawn(1, 2), 2, ["rent-10005"]]] as const) {
+      for (const [gone, launched, renting] of [
+        [drawn(2), [], { rented: 2, why: null }],
+        [drawn(1, 2), ["rent-10005"], { rented: 2, why: null, starting: 1 }], // No worker connects on the new one.
+      ] as const) {
         for (const name of gone) {
           cloud.takesBack(name);
           await machines.get(name)!.leave();
         }
         for (const ms of [LOOK, MINUTE]) await look(ms); // The first one notices it, and another is rented a minute later.
-        assert.deepEqual([cloud.launched().slice(4), (await standsHere())!.renting], [launched, { rented, why: null }]);
+        assert.deepEqual([cloud.launched().slice(4), (await standsHere())!.renting], [launched, renting]);
       }
     },
   ],
