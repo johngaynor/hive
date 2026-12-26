@@ -122,7 +122,7 @@ const SAID = {
 const switchOf = (view: View): [text: string, color: string][] => EVERY.map((each) => [VIEWS[each].word, each === view ? "background" : "muted"]);
 /** The Scaler column's texts while SAID's level holds, each with its colour. */
 const SCALER: [text: string, color: string][] = [["Scaler", "muted"], ["Moderate", "foreground"], ["Spike", "foreground"], ["up to 8 rented", "dim"]];
-/** The texts beside it while hive rent shards is set as SAID has it, which has no end. */
+/** The texts under it while hive rent shards is set as SAID has it, which has no end. */
 const SHARDS: [text: string, color: string][] = [["Shards", "muted"], ["16", "foreground"]];
 
 /** The tile as the layout hive-v3 has it, in a world of its own, in which Herdr has `kept` what was shared before. */
@@ -164,7 +164,7 @@ async function tile(kept: object = {}) {
 
 /** The entries of the key under the chart, each with the colour of its square, which is that of its part of a bar. */
 const KEY: [words: string, color: string][] = [["shards", "#5fafff"], ["other runs", "accent"], ["yours, idle", "dim"], ["rented, idle", "#ffd787"]];
-/** The texts of a view's chart with those over it, the switch, the Scaler column, the shards beside that and the key. */
+/** The texts of a view's chart with those over it, the switch, the Scaler column, the shards under that and the key. */
 const chartTexts = (view: View, mean: string, waited: string, inShards: string): [text: string, color: string][] => [
   ["1", "foreground"], [mean, "dim"], [`rented · ${VIEWS[view].word} avg`, "muted"], [waited, "blocked"], ["runs spent waiting", "muted"], [inShards, "#5fafff"], ["in shards", "muted"],
   ...switchOf(view), ...[...MARKS, ...SAID[view].times].map((text): [string, string] => [text, "dim"]), ...SCALER, ...SHARDS,
@@ -283,7 +283,7 @@ function scaler(ids: Map<string, any>) {
   assert.deepEqual([spike.elementId, more], ["balance-scaler-spike", []]);
   return { word: textOf(word), level: textOf(dropdown), caption: textOf(caption) };
 }
-/** What the tile says of hive rent shards: the number under the word Shards, and the caption under that with its colour, whether it is cut, and its tooltip, or null when there is none. */
+/** What the tile says of hive rent shards: the number at the right of the word Shards, and the caption under them with its colour, whether it is cut, and its tooltip, or null when there is none. */
 function shards(ids: Map<string, any>) {
   const { texts } = drawn(ids.get("balance-shards"));
   const caption = ids.get("balance-shards-caption");
@@ -314,7 +314,7 @@ for (const [level, ends, shown, said] of FACES) {
 
     const column = ids.get("balance-scaler");
     const row = ids.get("balance-body");
-    assert.deepEqual(row.kids.map((kid: any) => kid.elementId), ["balance-chart", "balance-scaler", "balance-shards"]);
+    assert.deepEqual(row.kids.map((kid: any) => kid.elementId), ["balance-chart", "balance-side"]);
     assert.deepEqual([...its(row, "apart"), ...its(column, "wide", "fixed", "apart")], [12, 110, true, 4]);
     assert.deepEqual(its(ids.get("balance-chart"), "grows", "leastWide", "fixed"), [true, 0, null], "the chart takes the room that is left");
     const [word, dropdown, spike, caption] = column.kids;
@@ -443,7 +443,7 @@ async function setting(level: string | null = "moderate", ends: number | null = 
   return { ...it, dropdown, shown, caption, open, shardsDropdown, shardsShown, shardsCaption, openShards, clickLine, look, pick, pickShards, runs, sets, spike, clickSpike, spikes, reads };
 }
 type Tile = Awaited<ReturnType<typeof setting>>;
-/** What starts each script from the two columns. */
+/** What starts each script from the column beside the chart. */
 const STARTS = { "level.ts": (it: Tile) => it.pick("Low"), "spike.ts": (it: Tile) => it.clickSpike(), "rent-shards.ts": (it: Tile) => it.pickShards("8") };
 const SCRIPTS = Object.keys(STARTS) as (keyof typeof STARTS)[];
 /** The caption that says why a script did nothing. */
@@ -711,7 +711,7 @@ for (const [what, set, word, caption] of UNSAVED) {
     await it.endLast(holding("moderate", null, { shards: set }));
     assert.deepEqual(said(), [word, RED_SHARDS], "the read that follows at once leaves it there");
     assert.deepEqual(it.caption(), USUAL, "it isn't under Spike");
-    assert.deepEqual(its(it.seeAt(439).ids.get("balance-shards-caption"), "high", "cut"), [14, true], "it is as low as any line in a narrow tile");
+    assert.deepEqual(its(it.see().ids.get("balance-shards-caption"), "high", "cut"), [14, true], "it is as low as any line of the column");
     it.pickShards("16");
     assert.deepEqual(said(), [word, caption], "the next pick takes it away");
   });
@@ -737,7 +737,7 @@ test("why a pick of a number of shards wasn't saved stays until the next read of
   assert.deepEqual([it.shardsCaption(), it.caption()], [null, ["No level set", "dim", null, null]], "a read with no level is one of the setting");
 });
 
-/** Each row is a script, how it ended, and the captions of the two columns that it then leaves, also once the tile has read again. */
+/** Each row is a script, how it ended, and the captions under Spike and under Shards that it then leaves, also once the tile has read again. */
 const LEFT: [script: keyof typeof STARTS, what: string, ended: object, left: unknown[]][] = [
   ["level.ts", "failed", REFUSED, [[WHY, "ansi1", true, WHY], null]],
   ["spike.ts", "failed", SPIKE_REFUSED, [RED, null]],
@@ -1063,17 +1063,17 @@ for (const [what, before, args, after, says, fails] of SAVED) {
   });
 }
 
-/** Each row is how wide the tile is, and whether Shards is then beside the Scaler column, or else under it. */
-const WIDTHS: [width: number, isBeside: boolean][] = [[480, true], [440, true], [439, false], [300, false]];
+/** How wide the tile can be. Shards is under the Scaler column at each of these. */
+const WIDTHS = [480, 440, 439, 300];
 /** Each row is what hive rent shards is set to, as balance.ts prints it, and what the tile says of it, as `shards` gives that. */
 const SETTINGS: [what: string, prints: object, number: string, caption: unknown[] | null][] = [
   ["it is off", { number: null, ends: null }, "Off", null],
   ["it is 12 for a while", { number: 12, ends: SOON }, "12", ["until 16:02", "dim", null, SOON_TIP]],
   ["it can't be read", { problem: UNREAD }, "–", [UNREAD, "ansi1", true, UNREAD]],
 ];
-for (const [width, isBeside] of WIDTHS) {
+for (const width of WIDTHS) {
   for (const [what, prints, number, caption] of SETTINGS) {
-    test(`the Test balance tile says what hive rent shards is set to on a dropdown ${isBeside ? "beside" : "under"} the Scaler column, with neither the level nor the number cut, when it is ${width} wide and ${what}`, async () => {
+    test(`the Test balance tile says what hive rent shards is set to on a dropdown under the Scaler column, with neither the level nor the number cut, when it is ${width} wide and ${what}`, async () => {
       const it = await tile();
       await it.answer(says({ ...SAID, level: { level: "aggressive", most: 32, ends: null }, shards: prints }));
       const { ids } = it.seeAt(width);
@@ -1084,34 +1084,27 @@ for (const [width, isBeside] of WIDTHS) {
       assert.deepEqual(its(row, "stacked", "apart"), ["across", 12]);
       assert.deepEqual(its(ids.get("balance-chart"), "grows", "leastWide", "fixed"), [true, 0, null], "the chart takes the room that is left");
       assert.deepEqual(its(column, "stacked", "wide", "fixed", "apart"), ["down", 110, true, 4]);
-      assert.deepEqual(its(block, "stacked", "wide", "fixed", "apart"), ["down", isBeside ? 64 : 110, true, 4]);
+      assert.deepEqual(its(block, "stacked", "wide", "fixed", "apart"), ["down", 110, true, 4]);
       const [over, dropdown, spike, under] = column.kids;
       const highs = (...els: any[]) => els.flatMap((el) => its(el, "high"));
       const shown = ids.get("balance-shards-number");
       const last = caption === null ? [] : [ids.get("balance-shards-caption")];
-      if (isBeside) {
-        assert.deepEqual([named(row), side], [["balance-chart", "balance-scaler", "balance-shards"], undefined]);
-        const [word, end, ...more] = block.kids;
-        assert.deepEqual([textOf(word), end === shown, more.length], ["Shards", true, last.length], "it is level with the other dropdown");
-        assert.deepEqual(highs(over, dropdown, spike, under), [null, 24, 24, null]);
-      } else {
-        assert.deepEqual([named(row), named(side)], [["balance-chart", "balance-side"], ["balance-scaler", "balance-shards"]]);
-        assert.deepEqual(its(side, "stacked", "fixed", "apart"), ["down", true, 4]);
-        const [line, ...more] = block.kids;
-        const [word, end, ...others] = line.kids;
-        assert.deepEqual([textOf(word), end === shown, others.length, more.length], ["Shards", true, 0, last.length]);
-        assert.deepEqual([its(line, "stacked", "middled", "spans"), its(word, "grows")], [["across", true, true], [true]], "the dropdown is at the right end");
-        const all = highs(over, dropdown, spike, under, line, ...last);
-        assert.deepEqual(all, [14, 24, 24, 14, 24, ...last.map(() => 14)]);
-        const [marks, times] = ["marks", "times"].map((end) => ids.get(`balance-${end}`).high);
-        const chart = ids.get("balance-chart").padTop + marks + 4 + times;
-        assert.ok(all.reduce((sum, high) => sum + high, 0) + 4 * (all.length - 1) <= chart, "it is no higher than the chart, so the key stays in the tile");
-      }
+      assert.deepEqual([named(row), named(side)], [["balance-chart", "balance-side"], ["balance-scaler", "balance-shards"]]);
+      assert.deepEqual(its(side, "stacked", "fixed", "apart"), ["down", true, 4]);
+      const [line, ...below] = block.kids;
+      const [word, end, ...others] = line.kids;
+      assert.deepEqual([textOf(word), end === shown, others.length, below.length], ["Shards", true, 0, last.length]);
+      assert.deepEqual([its(line, "stacked", "middled", "spans"), its(word, "grows")], [["across", true, true], [true]], "the dropdown is at the right end");
+      const all = highs(over, dropdown, spike, under, line, ...last);
+      assert.deepEqual(all, [14, 24, 24, 14, 24, ...last.map(() => 14)]);
+      const [marks, times] = ["marks", "times"].map((end) => ids.get(`balance-${end}`).high);
+      const chart = ids.get("balance-chart").padTop + marks + 4 + times;
+      assert.ok(all.reduce((sum, high) => sum + high, 0) + 4 * (all.length - 1) <= chart, "it is no higher than the chart, so the key stays in the tile");
 
       const [level, set] = [dropdown, shown].map((control) => control.kids[0].kids[0]);
       assert.deepEqual([level, set].flatMap((word) => [textOf(word), ...its(word, "cut")]), ["Aggressive", null, number, null]);
       assert.deepEqual([isLit(dropdown), isLit(shown), takesClick(block)], [true, true, false]);
-      // It is the same in both places, and has 26 for the word: 64 less its edges, the room at both sides, the gap and the chevron.
+      // It has 26 for the word: 64 less its edges, the room at both sides, the gap and the chevron.
       assert.deepEqual(its(shown, "wide", "high", "fixed", "edgeWide", "textSize", "color"), [64, 24, true, 1, 11, "foreground"]);
       const [face, ...beside] = shown.kids;
       const [, chevron, ...more] = face.kids;

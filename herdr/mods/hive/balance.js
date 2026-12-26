@@ -34,14 +34,14 @@
 // later read. A dash stands for how many machines are rented at most when that can't be
 // told.
 //
-// At the right of that column is Shards: a dropdown that says into how many shards hive
-// rent shards has a long run of all the tests go, or Off, over until when a number that
-// was set for a while holds. A dash stands for a setting that can't be told, over why
-// in red. A click on it opens the menu of shards-menu.js, which hands a pick over as
-// the other menu does. The tile saves that from now on through rent-shards.ts, with the
-// time that hive rent shards --over had set. Why that couldn't be saved shows in red
-// under the dropdown, until a later read of the setting. In a tile that is too narrow
-// for both columns beside the chart, Shards is under the Scaler column.
+// Under that, as wide as the Scaler column, is Shards: the word, and at the right of it
+// a dropdown that says into how many shards hive rent shards has a long run of all the
+// tests go, or Off, over until when a number that was set for a while holds. A dash
+// stands for a setting that can't be told, over why in red. A click on it opens the menu
+// of shards-menu.js, which hands a pick over as the other menu does. The tile saves that
+// from now on through rent-shards.ts, with the time that hive rent shards --over had
+// set. Why that couldn't be saved shows in red under the dropdown, until a later read of
+// the setting.
 //
 // Only one of level.ts, spike.ts and rent-shards.ts runs at a time, and the tile then
 // reads again at once. The start of any of them takes away what the last one left.
@@ -78,17 +78,16 @@ const TEXT = 14;
 /** The colours of the idle rented machines and of the shards, which the theme has no key for. */
 const RENTED_IDLE = "#ffd787";
 const SHARDS = "#5fafff";
-/** The width of the Scaler column, in which "Aggressive" fits beside the chevron, and the gap between the chart and it, which is also the one between it and Shards beside it. */
+/** The width of the Scaler column and of Shards under it, in which "Aggressive" fits beside the chevron, and the gap between the chart and them. */
 const SCALER = 110;
 const SCALER_GAP = 12;
-/** From this width of the tile on, Shards is beside the Scaler column, as wide as its dropdown is. In a narrower one it is under it, as wide as that column, with the dropdown at the right. */
-const BESIDE = 440;
+/** The width of the Shards dropdown, which is at the right of its word. */
 const SHARDS_WIDE = 64;
-/** The gap between two lines of those columns. */
+/** The gap between two lines beside the chart. */
 const LINES_GAP = 4;
 /** How high a dropdown is, and so the line that the one of the shards shares with its word. */
 const CONTROL = 24;
-/** The line height, by the size of the text, at which one of theirs fits in TEXT. */
+/** The line height, by the size of the text, at which a line beside the chart fits in TEXT. */
 const LOW = 1.25;
 /** The room over the words where there is no chart, so that they are level with those of the switch. */
 const WORDS_TOP = 4;
@@ -101,7 +100,7 @@ const USELESS = {
   off: () => "Off gives each machine back at once. Set a level first.",
   max: ({ most }) => `Max holds ${most ?? "–"} ${most === 1 ? "machine" : "machines"} already.`,
 };
-/** What the dropdown under Shards says in its tooltip at the level off, by when that ends, or null for one with no end. The level before one that ends holds again by itself then. */
+/** What the Shards dropdown says in its tooltip at the level off, by when that ends, or null for one with no end. The level before one that ends holds again by itself then. */
 const levelOff = (ends) => (ends === null
   ? "The level is off, so nothing is rented until you set another."
   : `The level is off until ${momentOf(ends)}, so nothing is rented before that, unless you set another.`);
@@ -271,8 +270,8 @@ export class BalanceTile {
     if (!isAtWork(this)) openShardsMenu(wordOf(this.data?.shards));
   }
 
-  draw(t, _narrow, width) {
-    return tile(t, "balance", chosen, this.data, width, this, { open: () => this.openMenu(), spike: (cx) => this.askForSpike(cx), openShards: () => this.openShards() });
+  draw(t) {
+    return tile(t, "balance", chosen, this.data, this, { open: () => this.openMenu(), spike: (cx) => this.askForSpike(cx), openShards: () => this.openShards() });
   }
 }
 
@@ -286,8 +285,8 @@ function sampleOf(view, isKept, level, isOld = false) {
   const lines = Array.from({ length: count }, (_, i) => i).filter(isKept).map((i) => ({ time: new Date(SAMPLED - i * period).toISOString(), own: 3, rented: i % 7, running: i % 5, waiting: i % 11, ...(isOld ? {} : { shards: Math.min(i % 3, i % 5) }) }));
   return { [view]: balanceChart(lines, SAMPLED, view), level, max: level?.most === null ? null : 32, shards: SHARDS_OFF };
 }
-/** One sample, of `data` in that view, as wide as the layout has the tile or as `width`. `stands` has how setting a level stands, as `set`, how a spike does, as `spike`, and how a pick of a number of shards does, as `shards`, each where that isn't as at first. */
-const sample = (t, name, view, data, stands = {}, width = 480) => div().id(`balance-sample-${name}`).w(width).h(232).flex_none().child(tile(t, `balance-sample-${name}-tile`, view, data, width, { set: AT_REST, spike: NO_SPIKE, shards: AT_REST, ...stands }, { open: () => {}, spike: () => {}, openShards: () => {} }));
+/** One sample, of `data` in that view, as wide as the layout has the tile. `stands` has how setting a level stands, as `set`, how a spike does, as `spike`, and how a pick of a number of shards does, as `shards`, each where that isn't as at first. */
+const sample = (t, name, view, data, stands = {}) => div().id(`balance-sample-${name}`).w(480).h(232).flex_none().child(tile(t, `balance-sample-${name}-tile`, view, data, { set: AT_REST, spike: NO_SPIKE, shards: AT_REST, ...stands }, { open: () => {}, spike: () => {}, openShards: () => {} }));
 /** What `herdr-app check` draws, each with its view, so that a mistake in any of the states fails it: before the first read, a full chart with a level that has no end, two with few bars, while Max holds and with no level that can be read, the second of lines that lack the shards, no line at all, and lines that can't be read. Then with how setting a level stands, where that isn't as at first: while level.ts runs, and after it failed. Last no line in the 2 hours while there is one in the 8. The charts of the other views, and one with gaps, are in `moreSamples`. */
 const SAMPLES = [
   ["2h", undefined],
@@ -331,7 +330,7 @@ export function spikeSamples(t) {
   ].map(([level, spike], i) => sample(t, `spike-${i}`, "30m", sampleOf("30m", (i) => i < 5, level), { spike: { ...NO_SPIKE, ...spike } }));
 }
 
-/** Shards in each of its states: off, a number, one for a while, and a setting that can't be read, and the last two also in a tile that is too narrow for it beside the Scaler column. Then a number after a pick of another couldn't be saved, in both widths too. They are apart from `samples` and `moreSamples` too, which have no room for as many charts. */
+/** Shards in each of its states: off, a number, one for a while, and a setting that can't be read. Then a number after a pick of another couldn't be saved. They are apart from `samples` and `moreSamples` too, which have no room for as many charts. */
 export function shardsSamples(t) {
   const forGood = { number: 12, ends: null };
   const aWhile = { number: 12, ends: SAMPLED + 60 * MINUTE };
@@ -342,15 +341,12 @@ export function shardsSamples(t) {
     [forGood],
     [aWhile],
     [unread],
-    [aWhile, 400],
-    [unread, 400],
-    [forGood, 480, why],
-    [forGood, 400, why],
-  ].map(([shards, width, why = null], i) => sample(t, `shards-${i}`, "30m", { ...sampleOf("30m", (i) => i < 5, { level: "aggressive", most: 32, ends: null }), shards }, { shards: { busy: false, why } }, width));
+    [forGood, why],
+  ].map(([shards, why = null], i) => sample(t, `shards-${i}`, "30m", { ...sampleOf("30m", (i) => i < 5, { level: "aggressive", most: 32, ends: null }), shards }, { shards: { busy: false, why } }));
 }
 
-/** `view` is the one that shows, `data` what `take` gives, or undefined before the first read, and `width` how wide the tile is. `stands` has how setting a level stands, as `set`, how a spike does, as `spike`, and how a pick of a number of shards does, as `shards`. `on` has what a click on the dropdown of the Scaler column does, as `open`, one on Spike, as `spike`, and one on the dropdown under Shards, as `openShards`. */
-function tile(t, id, view, data, width, stands, on) {
+/** `view` is the one that shows, and `data` what `take` gives, or undefined before the first read. `stands` has how setting a level stands, as `set`, how a spike does, as `spike`, and how a pick of a number of shards does, as `shards`. `on` has what a click on the dropdown of the Scaler column does, as `open`, one on Spike, as `spike`, and one on the Shards dropdown, as `openShards`. */
+function tile(t, id, view, data, stands, on) {
   const { span } = VIEWS[view];
   const chart = data?.[view];
   const top = (left) => h_flex().id(`${id}-head`).flex_none().w_full().gap(SCALER_GAP).items_start().child(left.flex_1().min_w(0)).child(viewSwitch(t, `${id}-view`, view));
@@ -359,11 +355,9 @@ function tile(t, id, view, data, width, stands, on) {
   if (data === undefined) return box.child(words("Looking…", t.muted));
   if (data?.problem !== undefined) return box.child(words(`Couldn't read the last ${span}: ${data.problem}`, t.ansi1));
   if (!chart) return box.child(words(`No dispatcher ran in the last ${span}.`, t.muted));
-  const isBeside = width >= BESIDE;
-  const columns = [scaler(t, `${id}-scaler`, data, stands, on, isBeside), shardsSet(t, `${id}-shards`, data, stands, on, isBeside)];
+  const side = v_flex().id(`${id}-side`).flex_none().gap(LINES_GAP).child(scaler(t, `${id}-scaler`, data, stands, on)).child(shardsSet(t, `${id}-shards`, data, stands, on));
   return box.child(top(figures(t, view, chart)))
-    .child(h_flex().id(`${id}-body`).flex_none().w_full().gap(SCALER_GAP).items_start().child(plot(t, id, chart))
-      .children(isBeside ? columns : [v_flex().id(`${id}-side`).flex_none().gap(LINES_GAP).children(columns)]))
+    .child(h_flex().id(`${id}-body`).flex_none().w_full().gap(SCALER_GAP).items_start().child(plot(t, id, chart)).child(side))
     .child(key(t, `${id}-key`));
 }
 
@@ -420,7 +414,7 @@ function key(t, id) {
     h_flex().flex_none().gap(4).items_center().child(div().flex_none().size(7).bg(color)).child(words)));
 }
 
-/** A dropdown of the two columns, with that word on it, which a click opens the menu of, as `open` does. While one of the scripts runs, as `busy` says, it is dimmed and takes no click. Whoever calls this gives it its width. */
+/** The dropdown of the Scaler column or of Shards, with that word on it, which a click opens the menu of, as `open` does. While one of the scripts runs, as `busy` says, it is dimmed and takes no click. Whoever calls this gives it its width. */
 function dropdown(t, id, word, busy, open) {
   return control(t, id).text_size(11)
     .when(busy, (el) => el.opacity(WAITING))
@@ -430,8 +424,8 @@ function dropdown(t, id, word, busy, open) {
       .child(svg("mods/hive/chevron.svg").flex_none().size(10).text_color(t.muted)));
 }
 
-/** The Scaler column: the dropdown with the level that holds, or a dash, over Spike, over what that level does, why the last set or spike failed, or that a spike worked. `holds` is that level as balance.ts has it, or null when it can't be read, and `max` how many machines are rented at most at max. While one of the scripts runs, neither the dropdown nor Spike takes a click. `isBeside` says whether Shards is beside it, and not under it. */
-function scaler(t, id, { level: holds, max }, stands, on, isBeside) {
+/** The Scaler column: the dropdown with the level that holds, or a dash, over Spike, over what that level does, why the last set or spike failed, or that a spike worked. `holds` is that level as balance.ts has it, or null when it can't be read, and `max` how many machines are rented at most at max. While one of the scripts runs, neither the dropdown nor Spike takes a click. */
+function scaler(t, id, { level: holds, max }, stands, on) {
   const { set, spike } = stands;
   const busy = isAtWork(stands);
   const why = set.why ?? spike.why;
@@ -440,31 +434,31 @@ function scaler(t, id, { level: holds, max }, stands, on, isBeside) {
   const rents = button(t, `${id}-spike`, spike.busy ? "Spiking…" : "Spike", { busy: spike.busy, faint: spike.faint, fills: true }, busy || useless !== null ? undefined : on.spike).text_size(11)
     .when(useless !== null && !spike.busy, (el) => el.tooltip(useless));
   return v_flex().id(id).flex_none().w(SCALER).gap(LINES_GAP)
-    .child(low(isBeside, div().text_size(11).text_color(t.muted).child("Scaler")))
+    .child(low(div().text_size(11).text_color(t.muted).child("Scaler")))
     .child(dropdown(t, `${id}-level`, word, busy, on.open).w_full())
     .child(rents)
-    .child(low(isBeside, why !== null ? whyNot(t, id, why) : spike.worked ? caption(t, id, `Spiked to ${max ?? "–"}`) : captionOf(t, id, holds)));
+    .child(low(why !== null ? whyNot(t, id, why) : spike.worked ? caption(t, id, `Spiked to ${max ?? "–"}`) : captionOf(t, id, holds)));
 }
 
-/** Shards: the dropdown with into how many shards hive rent shards has a long run of all the tests go, Off, or a dash when that can't be told. Under it is one line at most: why the last pick couldn't be saved, why the setting can't be told, or until when it holds, if it ends. `shards` is that setting as balance.ts has it, and `holds` the level, at which the dropdown says that nothing is rented while it is off. With `isBeside`, it is a column beside the Scaler column, and else it is under that, with the word and the dropdown in one line. */
-function shardsSet(t, id, { level: holds, shards }, stands, on, isBeside) {
+/** Shards, under the Scaler column and as wide: in one line the word, and at the right the dropdown with into how many shards hive rent shards has a long run of all the tests go, Off, or a dash when that can't be told. Under that is one line at most: why the last pick couldn't be saved, why the setting can't be told, or until when it holds, if it ends. `shards` is that setting as balance.ts has it, and `holds` the level, at which the dropdown says that nothing is rented while it is off. */
+function shardsSet(t, id, { level: holds, shards }, stands, on) {
   const why = stands.shards.why ?? shards.problem;
   const word = div().text_size(11).text_color(t.muted).child("Shards");
   const shown = dropdown(t, `${id}-number`, nameOf(wordOf(shards)), isAtWork(stands), on.openShards).w(SHARDS_WIDE)
     .when(holds?.level === "off", (el) => el.tooltip(levelOff(holds.ends)));
-  return v_flex().id(id).flex_none().w(isBeside ? SHARDS_WIDE : SCALER).gap(LINES_GAP)
-    .children(isBeside ? [word, shown] : [h_flex().flex_none().w_full().h(CONTROL).items_center().child(word.flex_1().min_w(0)).child(shown)])
-    .when(why !== undefined, (el) => el.child(low(isBeside, whyNot(t, id, why))))
-    .when(why === undefined && typeof shards.ends === "number", (el) => el.child(low(isBeside, until(t, id, shards.ends))));
+  return v_flex().id(id).flex_none().w(SCALER).gap(LINES_GAP)
+    .child(h_flex().flex_none().w_full().h(CONTROL).items_center().child(word.flex_1().min_w(0)).child(shown))
+    .when(why !== undefined, (el) => el.child(low(whyNot(t, id, why))))
+    .when(why === undefined && typeof shards.ends === "number", (el) => el.child(low(until(t, id, shards.ends))));
 }
 
-/** What is at the bottom of a column. Until when something holds is only the time, with the day too in the tooltip, since that can be another one. Why something there failed or can't be told is cut to one line, with all of it in the tooltip. */
+/** What is under Spike, and under Shards. Until when something holds is only the time, with the day too in the tooltip, since that can be another one. Why something there failed or can't be told is cut to one line, with all of it in the tooltip. */
 const caption = (t, id, text) => div().id(`${id}-caption`).text_size(10).text_color(t.dim).child(text);
 const until = (t, id, ends) => caption(t, id, `until ${timeOf(ends)}`).tooltip(`until ${momentOf(ends)}`);
 const whyNot = (t, id, why) => caption(t, id, why).w_full().truncate().text_color(t.ansi1).tooltip(why);
 
-/** A line of text of the two columns. Where they are over each other, it is only as high as TEXT, so that both together are no higher than the chart. */
-const low = (isBeside, line) => (isBeside ? line : line.flex_none().h(TEXT).line_height(LOW));
+/** A line of text of the Scaler column or under Shards, only as high as TEXT, so that both together are no higher than the chart. */
+const low = (line) => line.flex_none().h(TEXT).line_height(LOW);
 
 /** What is under Spike, but for how a set or a spike ended. */
 function captionOf(t, id, holds) {
