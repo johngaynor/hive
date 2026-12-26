@@ -51,14 +51,21 @@ const waiting = handoff("pr", null, { needsHuman: true, cards: [{ title: FLAKY.t
 /** What a card asks before review sends it back to build a 4th time. */
 const ASKS_FIRST = "review has sent this card back to build 3 times with no word from you in between, and sends it back again. Approve to have build go on with it, or say what to do instead.";
 
-/** Each row ends with which of `hive resume` and `hive answer` go on with the card, when it is stuck, the step that spoke last, and the step that a resume runs, or null when it runs none. The one whose factory can't be read is stuck with none. */
-const STANDS: [handoffs: Handoff[], status: string, text: string, goesOn: ("resume" | "answer")[], said: string | null, runs?: string | null][] = [
-  [[], "Stuck", "stopped before plan was done", ["resume", "answer"], null, "plan"],
+/** What the panel has of a card whose step `hive take` can open, and of one whose step would start a new session. */
+const TAKES = { command: ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "take"], why: null };
+const startsNew = (step: string) => ({ command: null, why: `${step} would start a new session, so there is none to open` });
+const NO_TAKE = { command: null, why: null };
+/** What the panel has of taking over the step of `card`: the command that does it, and why there is none. */
+const takeOf = ({ take, noTake }: Card) => ({ command: take?.command ?? null, why: noTake });
+
+/** Each row ends with which of `hive resume` and `hive answer` go on with the card, when it is stuck, the step that spoke last, the step that a resume runs, or null when it runs none, and what the panel has of taking its step over, which is nothing when that is left out. The one whose factory can't be read is stuck with none. */
+const STANDS: [handoffs: Handoff[], status: string, text: string, goesOn: ("resume" | "answer")[], said: string | null, runs?: string | null, takes?: ReturnType<typeof takeOf>][] = [
+  [[], "Stuck", "stopped before plan was done", ["resume", "answer"], null, "plan", startsNew("plan")],
   [[handoff("plan", null, { needsHuman: true })], "Asking", "plan asks: What plan said.", [], null],
-  [[handoff("plan", null, { needsHuman: true, answers: ["yes"] })], "Stuck", "stopped before plan was done", ["resume", "answer"], "plan", "plan"],
-  [[handoff("build", "review")], "Stuck", "stopped before review was done", ["resume", "answer"], "build", "review"],
-  [[handoff("build", null)], "Stuck", "build failed: What build said.", ["resume", "answer"], "build", "build"],
-  [Array.from({ length: MOST_TIMES }, () => handoff("build", "build")), "Stuck", `stopped, since build has run ${MOST_TIMES} times with no word from you in between`, ["resume", "answer"], "build", "build"],
+  [[handoff("plan", null, { needsHuman: true, answers: ["yes"] })], "Stuck", "stopped before plan was done", ["resume", "answer"], "plan", "plan", TAKES],
+  [[handoff("build", "review")], "Stuck", "stopped before review was done", ["resume", "answer"], "build", "review", startsNew("review")],
+  [[handoff("build", null)], "Stuck", "build failed: What build said.", ["resume", "answer"], "build", "build", TAKES],
+  [Array.from({ length: MOST_TIMES }, () => handoff("build", "build")), "Stuck", `stopped, since build has run ${MOST_TIMES} times with no word from you in between`, ["resume", "answer"], "build", "build", TAKES],
   [[handoff("gone", "plan")], "Stuck", "Default has no step gone any more, so this run can't go on. Start it again.", [], null],
   [[handoff("plan", END, { slices: [SLICE] })], "Stuck", "its breakdown into sub-issues isn't finished", ["resume", "answer"], "plan", null],
   [[handoff("plan", END, { slices: [{ ...SLICE, linked: true }] })], "Stuck", "broken down, but its worktree is still there", ["resume"], "plan", null],
@@ -71,12 +78,15 @@ const ASKED: Record<string, [text: string, quick: string]> = {
   Asking: ["What plan said.\nMore.", "yes"],
   "Approve?": [`What review said.\nMore.\n\n${ASKS_FIRST}`, "approve"],
 };
-for (const [handoffs, status, text, goesOn, saidBy, runs] of STANDS) {
+for (const [handoffs, status, text, goesOn, saidBy, runs, takes = NO_TAKE] of STANDS) {
   test(`the panel says of a card that ${text}`, (t) => {
     const { checkout } = clonedRepo(t);
     cardAt(checkout, "A card", handoffs);
     assert.deepEqual(only(checkout), [[status, text]]);
-    const { asks, resume, answer, said, link } = cardsOf([checkout]).cards[0]!;
+    const card = cardsOf([checkout]).cards[0]!;
+    const { asks, resume, answer, said, link } = card;
+    assert.deepEqual(takeOf(card), takes);
+    if (card.take !== null) assert.equal(card.take.key, resume!.key, "it goes with the same stop as a resume");
     assert.deepEqual(asks && [asks.text, asks.quick], ASKED[status] ?? null);
     assert.deepEqual([resume && "resume", answer && "answer"].filter((way) => way !== null), goesOn);
     assert.equal(resume?.step, runs);
@@ -85,6 +95,15 @@ for (const [handoffs, status, text, goesOn, saidBy, runs] of STANDS) {
     assert.equal(link, null);
   });
 }
+
+test("the panel has nothing of taking over the step of a benchmark's trial, which hive take refuses for another reason than its session", (t) => {
+  const { checkout } = clonedRepo(t);
+  const { run } = cardAt(checkout, "A card", [handoff("build", null)]);
+  const taken = () => takeOf(cardsOf([checkout]).cards[0]!);
+  assert.deepEqual(taken(), TAKES);
+  saveRun({ ...run, trial: { stopBefore: [], repo: "/repo" } });
+  assert.deepEqual(taken(), NO_TAKE);
+});
 
 test("the panel tells what a card asks from what it asked before", (t) => {
   const { checkout } = clonedRepo(t);
@@ -97,10 +116,11 @@ test("the panel tells what a card asks from what it asked before", (t) => {
 });
 
 /** Each row is a card, the command that goes on with it, what is added at the end of the command, and the card as it is once it runs. */
-const COMMANDS: [what: string, handoffs: Handoff[], of: "asks" | "resume" | "answer", more: string[]][] = [
+const COMMANDS: [what: string, handoffs: Handoff[], of: "asks" | "resume" | "answer" | "take", more: string[]][] = [
   ["answers", [handoff("plan", null, { needsHuman: true })], "asks", ["yes"]],
   ["resumes", [handoff("build", "review")], "resume", []],
   ["says what to do differently to", [handoff("build", null)], "answer", ["Sort by date"]],
+  ["takes over the step of", [handoff("build", null)], "take", []],
 ];
 for (const [what, handoffs, of, more] of COMMANDS) {
   test(`the panel has the command that ${what} a card, and none while the card runs`, (t) => {
@@ -719,9 +739,11 @@ test("the panel says why a step's session gave no answer, until the step has run
   assert.deepEqual(said(), { step: "plan", text: "Out of usage.\nMore.", session: null });
   await assert.rejects(logStep(run, "plan", () => Promise.reject(new SessionError("Cut off.\nMore.", { id: "s1", cost: 0 }))));
   assert.deepEqual(said(), { step: "plan", text: "Cut off.\nMore.", session: "s1" });
+  assert.deepEqual(takeOf(cardsOf([checkout]).cards[0]!), startsNew("plan"), "a session that only the log has can't be taken over");
   await logStep(run, "plan", async () => handoff("plan", "build"));
   saveRun({ ...run, handoffs: [handoff("plan", "build")] });
   assert.deepEqual(only(checkout), [["Stuck", "stopped before build was done"]]);
+  assert.deepEqual(takeOf(cardsOf([checkout]).cards[0]!), TAKES);
 });
 
 /** Each row is the limit that a step's session stopped at, with the first line of why, and what the panel says. */
@@ -750,9 +772,10 @@ test("the panel says that hive was killed during a step, also when the step had 
   log("build", "killed");
   log("build/tests", "failed"); // The tests are a process of their own, which can end after hive.
   assert.deepEqual(only(checkout), [["Stuck", "hive was killed during build"]]);
-  const { resume, answer, said } = cardsOf([checkout]).cards[0]!;
-  assert.ok(resume !== null && answer !== null);
-  assert.equal(said!.text, "What build said.\nMore.");
+  const card = cardsOf([checkout]).cards[0]!;
+  assert.ok(card.resume !== null && card.answer !== null);
+  assert.equal(card.said!.text, "What build said.\nMore.");
+  assert.deepEqual(takeOf(card), TAKES);
 });
 
 const NOTE = "its worktree is on no branch, and needs to go back to card/a-card";

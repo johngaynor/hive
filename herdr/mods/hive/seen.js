@@ -57,6 +57,17 @@ export function tellUnsent(failures) {
   setShared(UNSENT, failures);
 }
 
+const TAKES = "hive-v3-takes";
+
+/** The presses of Take over in the dialogs of stuck cards that are under way or have failed, by the card's folder, as takeOf in answers.js has them. Shared, so that a dialog that is opened again shows why one failed. */
+export function takes() {
+  return shared(TAKES) ?? {};
+}
+
+export function tellTakes(presses) {
+  setShared(TAKES, presses);
+}
+
 const PICKED_LEVEL = "hive-v3-picked-level";
 
 /** The level that was picked in the menu of level-menu.js, for the tile Test balance to set, or null once it has taken it. */

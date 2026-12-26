@@ -1,8 +1,9 @@
-// The tabs of Herdr that answers to cards run in, and those that Follow has hive follow
-// run in: it opens each, goes to a follow tab that is there, and closes those that have
-// done. closing.js says which those are.
+// The tabs of Herdr that answers to cards run in, those that Follow has hive follow run
+// in, and those that Take over has hive take run in: it opens each, goes to a tab of
+// Follow or Take over that is there, and closes those that have done. closing.js says
+// which those are.
 import { appHome, exec, panes, run, spaces, terminals } from "herdr";
-import { cardFolders, claim, followName, followTabs, hiveTabs, isFollowing, replaced, tabName, toClose } from "./closing.js";
+import { cardFolders, claim, followName, followTabs, hiveTabs, isBusy, replaced, tabName, takeName, toClose } from "./closing.js";
 import { answerTabs, seen, tellAnswerTabs } from "./seen.js";
 
 /** Whether tabs are being looked at, so that two looks don't close the same tab twice. */
@@ -45,8 +46,8 @@ function unchanged(spaceId, tabs) {
 }
 
 /**
- * Closes the `hive: ` and `hive follow: ` tabs of the space with `id` that nothing
- * runs in, when their folders are gone, or when they answered a question that has
+ * Closes the `hive: `, `hive follow: ` and `hive take: ` tabs of the space with `id`
+ * that nothing runs in, when their folders are gone, or when they answered a question that has
  * been dealt with. `cards` are those that the panel has there, as read without a
  * problem, and `mains` the main folders of the repos that they were read of. One that
  * Herdr can't close is looked at again with the next look.
@@ -92,28 +93,35 @@ export async function openAnswer(card, argv, key, spaceId) {
   tellAnswerTabs({ ...answerTabs(), pending: [...answerTabs().pending, wait] });
 }
 
+/** Goes to the tab in which hive follow runs for the card, or opens one, as goOrOpen says. */
+export const openFollow = (card, spaceId) => goOrOpen(followName(card.name), card.follow, card, spaceId);
+
+/** The same for the tab in which hive take runs for the stuck card, or may run. */
+export const openTake = (card, spaceId) => goOrOpen(takeName(card.name), card.take.command, card, spaceId);
+
 /**
- * Goes to the tab in which hive follow runs for the card, in whichever space of this
- * computer it is. With none, it closes those where it has ended, and opens one in
- * front, in the space with the id `spaceId`, which is the one that the card was read
+ * Goes to the card's tab with this `name`, one of Follow or Take over, in which
+ * something runs or may run, as isBusy has it, in whichever space of this computer it
+ * is. With none, it closes those where nothing runs, and opens one in front that runs
+ * `argv`, in the space with the id `spaceId`, which is the one that the card was read
  * in. When Herdr can't do one of these, it throws which, and what Herdr says of the
  * first. With one that can't be closed, it still closes the others, and opens none.
  * Those that aren't the card's by followTabs are left as they are, also one that may be.
  */
-export async function openFollow(card, spaceId) {
-  const named = spaces().filter(({ machine }) => !machine).flatMap((space) => hiveTabs(space, panes(), terminals()).filter(({ name }) => name === followName(card.name)).map((tab) => ({ space: space.id, tab })));
+async function goOrOpen(name, argv, card, spaceId) {
+  const named = spaces().filter(({ machine }) => !machine).flatMap((space) => hiveTabs(space, panes(), terminals()).filter((tab) => tab.name === name).map((tab) => ({ space: space.id, tab })));
   if (named.length > 0) {
     const tabs = named.map(({ tab }) => tab);
     const { idle, gone } = await probe(tabs, tabs.flatMap((tab) => cardFolders(tab, tab.folders)));
-    const its = followTabs({ tabs, card, cards: seen().cards ?? [], gone });
+    const its = followTabs({ tabs, name, card, cards: seen().cards ?? [], gone });
     const there = tabIds();
     // One that has changed since the look began may have something running in it by now.
-    const following = named.find(({ space, tab }) => its.includes(tab) && there.includes(tab.id) && (isFollowing(tab, idle) || unchanged(space, [tab]).length === 0));
-    if (following !== undefined) return inSpace(following.space, "Couldn't go to its tab", "tab.select", { id: following.tab.id });
+    const busy = named.find(({ space, tab }) => its.includes(tab) && there.includes(tab.id) && (isBusy(tab, idle) || unchanged(space, [tab]).length === 0));
+    if (busy !== undefined) return inSpace(busy.space, "Couldn't go to its tab", "tab.select", { id: busy.tab.id });
     const [left] = await close(its.map(({ id }) => id).filter((id) => there.includes(id)));
     if (left !== undefined) throw new Error(`Couldn't open a tab: the old one couldn't be closed: ${left.why}`);
   }
-  await inSpace(spaceId, "Couldn't open a tab", "tab.new", { name: followName(card.name), space: spaceId, folder: card.folder, argv: card.follow, focus: true });
+  await inSpace(spaceId, "Couldn't open a tab", "tab.new", { name, space: spaceId, folder: card.folder, argv, focus: true });
 }
 
 /** Goes to the space with the id and has Herdr do `command` there, or throws why it can't, after `couldnt`. */
