@@ -281,7 +281,7 @@ const TWO: AwsAnswer = { prints: { Reservations: [{ Instances: names(2).map((nam
 /** An answer of aws with none. */
 const NONE: AwsAnswer = { prints: { Reservations: [] } };
 
-/** What stands in for the rest: the file with the level, or null for none, or "a folder" in its place, the files with the idle time, with the figures that are set and with what hive rent shards is set to in the same way, what the dispatcher says of how it rents, which is also that nothing keeps it from that and that it rents for each shard when it says `renting` and neither `cantRent` nor `rentsEachShard`, or 500 for an error, or 404 for one of a hive so old that it can't say how its machines stand, or nothing when none runs, whether a machine has a price, or "a folder" in place of the file with the prices, and what aws answers. */
+/** What stands in for the rest: the file with the level, or null for none, or "a folder" in its place, the files with the idle time, with the figures that are set and with what hive rent shards is set to in the same way, what the dispatcher says of how it rents, where one with `renting` also says that nothing keeps it from that unless it has its own `cantRent`, and that it rents for each shard unless it has its own `rentsEachShard`, or 500 for an error, or 404 for one of a hive so old that it can't say how its machines stand, or nothing when none runs, whether a machine has a price, or "a folder" in place of the file with the prices, and what aws answers. */
 interface Around {
   file?: string | null;
   idle?: string | null;
