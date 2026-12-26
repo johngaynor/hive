@@ -391,7 +391,10 @@ for (const [what, taken, isTheirs] of TAKE_OVERS) {
   });
 }
 
-/** Each row is the hand-offs of a stuck card, the human's take-overs of its steps, in turn, which of these the panel says that they had, by its place, or null for none, and the line of the log that the step's next run ended in, if it ran since. */
+/** The hand-offs of a card whose review failed, and which the watch has sent on to pr since, and a take-over of that review from before it did. */
+const SENT_ON = [handoff("pr", "review"), handoff("review", null, { session: "critic", note: { problem: "conflicts with main", commit: "c1", text: "" } })];
+const OF_REVIEW: Taken = { ...takenOver(50, 40), step: "review", session: "critic", after: 2 };
+/** Each row is the hand-offs of a stuck card, the human's take-overs of its steps, in turn, which of these the panel says that they had, by its place, or null for none, and the line of the log that the card's last run ended in, if a step ran since. */
 const HAD: [what: string, handoffs: Handoff[], taken: Taken[], which: number | null, ran?: Partial<Entry>][] = [
   ["no take-over", [handoff("build", null)], [], null],
   ["a take-over that ended", [handoff("build", null)], [takenOver(30, 20)], 0],
@@ -399,6 +402,8 @@ const HAD: [what: string, handoffs: Handoff[], taken: Taken[], which: number | n
   ["two take-overs, of which the last counts", [handoff("build", null)], [takenOver(50, 40), takenOver(30, 20)], 1],
   ["a take-over after which the step ran again and crashed", [handoff("build", null)], [takenOver(30, 20)], 0, { step: "build", event: "crashed", why: "Out of usage." }],
   ["a take-over from before the step's last hand-off", [handoff("build", null), handoff("build", "review")], [takenOver(30, 20)], null],
+  ["a take-over of another step than the one that it is stuck at", SENT_ON, [OF_REVIEW], null, { step: "pr", event: "crashed", why: "Out of usage." }],
+  ["a take-over of another step than the one that it is stuck at, and then one of that step", SENT_ON, [OF_REVIEW, { ...takenOver(30, 20), step: "pr", after: 2 }], 1],
 ];
 for (const [what, handoffs, taken, which, ran] of HAD) {
   test(`the panel says ${which === null ? "nothing of a step that the human had" : "which step the human had, and from when to when,"} on a stuck card with ${what}`, (t) => {
@@ -408,7 +413,7 @@ for (const [what, handoffs, taken, which, ran] of HAD) {
     if (ran !== undefined) appendLine(path.join(checkout, ".git/hive-log.jsonl"), { time: new Date().toISOString(), card: "a-card", run: run.started, ...ran });
     const [card] = cardsOf([folder]).cards;
     const its = which === null ? null : taken[which]!;
-    assert.deepEqual([card!.status, card!.yours, card!.had], ["Stuck", false, its && { step: "build", from: Date.parse(its.from), to: its.to === undefined ? null : Date.parse(its.to) }]);
+    assert.deepEqual([card!.status, card!.yours, card!.had], ["Stuck", false, its && { step: its.step, from: Date.parse(its.from), to: its.to === undefined ? null : Date.parse(its.to) }]);
   });
 }
 
@@ -760,13 +765,25 @@ test("the panel says why a step's session gave no answer, until the step has run
   assert.deepEqual(only(checkout), [["Stuck", "plan stopped: Out of usage."]]);
   const said = () => cardsOf([checkout]).cards[0]!.said;
   assert.deepEqual(said(), { step: "plan", text: "Out of usage.\nMore.", session: null });
+  assert.deepEqual(takeOf(cardsOf([checkout]).cards[0]!), startsNew("plan"), "it crashed before it had a session");
   await assert.rejects(logStep(run, "plan", () => Promise.reject(new SessionError("Cut off.\nMore.", { id: "s1", cost: 0 }))));
+  // Neither line that comes after says how the card's own step ended.
+  await logTests(run.folder, run, "plan", async () => ({ code: 0, stopped: false, seconds: 1 }));
+  await logStep({ ...run, started: "2025-01-01T00:00:00.000Z" }, "plan", async () => handoff("plan", "build"));
   assert.deepEqual(said(), { step: "plan", text: "Cut off.\nMore.", session: "s1" });
-  assert.deepEqual(takeOf(cardsOf([checkout]).cards[0]!), startsNew("plan"), "a session that only the log has can't be taken over");
+  assert.deepEqual(takeOf(cardsOf([checkout]).cards[0]!), TAKES, "a session that only the log has can be taken over");
   await logStep(run, "plan", async () => handoff("plan", "build"));
   saveRun({ ...run, handoffs: [handoff("plan", "build")] });
   assert.deepEqual(only(checkout), [["Stuck", "stopped before build was done"]]);
   assert.deepEqual(takeOf(cardsOf([checkout]).cards[0]!), TAKES);
+});
+
+test("the panel says that hive's log can't be read, and not that a step has no session to open, while that is why it can't be taken over", (t) => {
+  const { checkout } = clonedRepo(t);
+  cardAt(checkout, "A card", []);
+  mkdirSync(path.join(checkout, ".git/hive-log.jsonl"));
+  assert.deepEqual(only(checkout), [["Stuck", "stopped before plan was done"]]);
+  assert.deepEqual(takeOf(cardsOf([checkout]).cards[0]!), { command: null, why: "hive's log can't be read, so hive can't tell which session to open" });
 });
 
 /** Each row is the limit that a step's session stopped at, with the first line of why, and what the panel says. */

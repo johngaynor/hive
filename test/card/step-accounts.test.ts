@@ -427,6 +427,17 @@ const NO_ANSWER: [what: string, output: string, code: number, reason: RegExp, li
   ],
 ];
 
+test("a session that ends with no result, as when claude is killed, is known by what it said as it began, with no word of its cost", async (t) => {
+  const began = `${JSON.stringify({ type: "system", subtype: "init", session_id: "s1" })}\n${event("assistant", { type: "text", text: "I'll start." })}`;
+  const claude = fakeClaude(t, [began], 137);
+  await assert.rejects(runStep(factory, factory.steps.build!, newRun("A card", claude.folder)), (error) => {
+    assert.ok(error instanceof SessionError);
+    assert.match(error.message, /no answer: claude exited with 137$/);
+    assert.deepEqual(error.session, { id: "s1" });
+    return true;
+  });
+});
+
 for (const [what, output, code, reason, limit] of NO_ANSWER) {
   test(`a session that ${what} is an error, not a hand-off`, async (t) => {
     const claude = fakeClaude(t, [output], code);

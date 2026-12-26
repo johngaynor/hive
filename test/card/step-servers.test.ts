@@ -1,4 +1,4 @@
-// Starts hive: mcp, run, resume, secret set
+// Starts hive: mcp, run, resume, secret set, take
 // What a session that is given MCP servers hands to Claude Code, how it ends when
 // one of them isn't connected, and that the values of their secrets are in nothing
 // that hive keeps or passes on of what Claude Code prints.
@@ -14,13 +14,14 @@ import type { SessionServer, SessionSpec } from "../../src/agent/claude.ts";
 import type { Event } from "../../src/card/events.ts";
 import { readLines } from "../../src/card/log.ts";
 import { outputOf, readRun } from "../../src/card/run-file.ts";
+import type { Run } from "../../src/card/run-types.ts";
 import { runStep } from "../../src/card/step.ts";
 import { HiveError } from "../../src/error.ts";
 import { readFactory } from "../../src/factory/factory.ts";
 import { allow, entryOf, hashOf } from "../../src/factory/mcp-allowed.ts";
 import type { McpServer } from "../../src/factory/servers.ts";
 import { fileOf } from "../../src/git/git.ts";
-import { API_KEY, allIn, answered, clonedRepo, commands, copyOfFactory, event, fakeClaude, fakeKeychain, fromChat, linearIssue, newRun, setBilling, setEnv, standInForLinear, swap, until } from "../fake-claude.ts";
+import { API_KEY, allIn, answered, clonedRepo, commands, copyOfFactory, event, fakeClaude, fakeGh, fakeKeychain, fromChat, linearIssue, newRun, setBilling, setEnv, standInForLinear, swap, until } from "../fake-claude.ts";
 import { CLI, hive, stops } from "../fake-cli.ts";
 import { ME, holding } from "../fake-keychain.ts";
 import "../leftovers.ts";
@@ -439,6 +440,17 @@ function serving(folder: string, servers: Record<string, McpServer>, steps: Reco
   return folder;
 }
 
+/** Takes the MCP servers of `step` out of the factory in `folder`. */
+function loseServers(folder: string, step: string): void {
+  const file = path.join(folder, "factory.yaml");
+  const spec = parse(readFileSync(file, "utf8"));
+  delete spec.blueprint.stages[step]["x-hive"].mcp;
+  writeFileSync(file, stringify(spec));
+}
+
+/** The session that claude was told to carry on, if any. */
+const resumedIn = ({ args }: { args: string[] }) => args.find((arg) => arg.startsWith("--resume="))?.slice("--resume=".length);
+
 test("the session of each step gets just the MCP servers that its x-mcp names and is told of them, and that of a step without it gets none", async (t) => {
   const servers = { docs: { url: DOCS.url }, files: { command: "files-mcp" } };
   const steps = { plan: ["docs"], build: ["files"], qa: ["files", "docs"], pr: [] };
@@ -638,16 +650,56 @@ test("a step that crashed with an MCP server in the session of the step before i
   ]);
   const crashed = hive(checkout, "run", factory, "A card");
   assert.match(crashed.stderr, /The server is gone\./);
-  const file = path.join(factory, "factory.yaml");
-  const spec = parse(readFileSync(file, "utf8"));
-  delete spec.blueprint.stages.build["x-hive"].mcp;
-  writeFileSync(file, stringify(spec));
+  loseServers(factory, "build");
 
   const folder = `${checkout}-worktrees/a-card`;
   const { stderr } = hive(folder, "resume");
   assert.deepEqual(readRun(folder)!.handoffs.map(({ step }) => step), ["plan", "build", "review", "qa"], stderr);
-  const resumed = claude.calls().map(({ args }) => args.find((arg) => arg.startsWith("--resume="))?.slice("--resume=".length));
-  assert.deepEqual(resumed, [undefined, "main", "main", undefined, undefined]);
+  assert.deepEqual(claude.calls().map(resumedIn), [undefined, "main", "main", undefined, undefined]);
+});
+
+test("a step that crashed with an MCP server in a session of its own, which the human then takes over without that server, still has the next step of its worker start a fresh session", (t) => {
+  const docs = reaching();
+  approved(t, "docs", docs);
+  const factory = serving(copyOfFactory(t), { docs }, { plan: ["docs"] });
+  const claude = fakeClaude(t, [
+    `${init(connected("docs"))}${JSON.stringify({ type: "result", session_id: "main", total_cost_usd: 0, result: "The server is gone." })}`,
+    "What Claude Code shows.\n",
+    answered("main", { status: "done", handoff: "The plan." }),
+    answered("fresh", { status: "needs-human", handoff: "Which app?" }),
+  ]);
+  fakeGh(t);
+  const { checkout } = clonedRepo(t);
+  const crashed = hive(checkout, "run", factory, "A card");
+  assert.match(crashed.stderr, /The server is gone\./);
+  loseServers(factory, "plan");
+
+  const folder = `${checkout}-worktrees/a-card`;
+  const taken = hive(folder, "take");
+  assert.deepEqual([taken.status, taken.stderr], [0, ""]);
+  const { stderr } = hive(folder, "resume");
+  assert.deepEqual(readRun(folder)!.handoffs.map(({ step }) => step), ["plan", "build"], stderr);
+  assert.deepEqual(claude.calls().map(resumedIn), [undefined, "main", "main", undefined]);
+});
+
+test("a step that is to have an MCP server in a session that only the human's take-over tells of, and crashes, has that noted there, so that the next step of its worker starts a fresh session", async (t) => {
+  const docs = reaching();
+  approved(t, "docs", docs);
+  const folder = serving(copyOfFactory(t), { docs }, { plan: ["docs"] });
+  const claude = fakeClaude(t, [new Error("The server is gone."), answered("main", { status: "done", handoff: "The plan." }), answered("fresh", { status: "done", handoff: "Built." })]);
+  const run: Run = { ...newRun("A card", claude.folder), taken: [{ step: "plan", session: "main", from: "2026-12-25T14:02:00.000Z", after: 0, heard: null }] };
+  const heard = () => run.taken![0]!.heard;
+  const saves: unknown[] = [];
+  const step = (name: string) => {
+    const its = readFactory(folder, { anyForeman: true }); // As that of a card under way is read.
+    return runStep(its, its.steps[name]!, run, { save: () => saves.push(heard()) });
+  };
+  await assert.rejects(step("plan"), /The server is gone\./);
+  assert.deepEqual([heard(), saves], ["plan", ["plan"]]);
+  loseServers(folder, "plan");
+  for (const name of ["plan", "build"]) run.handoffs.push(await step(name));
+  assert.deepEqual(claude.calls().map(resumedIn), ["main", "main", undefined]);
+  assert.deepEqual(saves, ["plan"], "it is saved only once");
 });
 
 test("a card whose step has an MCP server leaves the value of its secret in no file of hive's, no event and no comment on its issue, both when the session fails with it and when it asks with it", async (t) => {

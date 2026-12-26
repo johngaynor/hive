@@ -9,7 +9,7 @@ Each line has the time, the card, when its run began, the step and what happened
 | `done` | It handed off, and `next` is where the card went |
 | `needs-human` | It asked you something |
 | `failed` | It said it couldn't be done |
-| `crashed` | Its session gave no answer, and `why` says what Claude Code said. When that was since the session stopped at a usage limit, `limit` is `"usage"`, with `resets`, the time in UTC when the limit starts again, where Claude Code said it. When it was since the account or API key had no credit left, `limit` is `"credits"` |
+| `crashed` | Its session gave no answer, and `why` says what Claude Code said. When that was since the session stopped at a usage limit, `limit` is `"usage"`, with `resets`, the time in UTC when the limit starts again, where Claude Code said it. When it was since the account or API key had no credit left, `limit` is `"credits"`. When the step had [the web](step-keys.md#letting-a-step-use-the-web) or [an MCP server](step-keys.md#giving-a-step-mcp-servers), `heard` is `true`, so that what it read stays out of the next step's session when you [take the step over](taking-over-a-step.md#which-steps-can-be-taken-over) |
 | `killed` | hive was killed during the step, such as when its terminal was closed. The line has no session and no cost |
 | `ended` | Your session on a step that you took over ended, as below |
 
@@ -42,7 +42,7 @@ The `failed` line of a run has `failedTests` when the tests report which failed,
 
 When only [some areas](tests.md#the-tests) of the tests ran, both lines have their names as `areas`, such as `["runner","step"]`, and `tests` is how many those had. A run of all the tests has no `areas`.
 
-A line for a step that ended also has how many seconds it took, its Claude Code session, and what it cost in dollars.
+A line for a step that ended also has how many seconds it took, its Claude Code session, and what it cost in dollars. A `crashed` line has no cost when Claude Code ended with no result, as when it was killed, and no session either when it hadn't said yet which it was.
 The cost is Claude Code's own estimate, which isn't what you pay on a subscription. After a watch is stopped in the middle of a step, the next cost can come out too low.
 
 The `done` line of [a step that an older hive skipped](step-keys.md#the-keys-that-asked-for-services) has `skipped`, which is `true`, and no session and no cost, since no agent ran. hive writes no such line any more, and `hive log` still counts one as a run of the step, for no dollars.

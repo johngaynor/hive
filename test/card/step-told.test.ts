@@ -6,8 +6,8 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { expanded } from "../../src/factory/expand.ts";
 import { readFactory } from "../../src/factory/factory.ts";
-import type { Factory } from "../../src/factory/factory.ts";
-import type { Handoff } from "../../src/card/run-types.ts";
+import type { Factory, Step } from "../../src/factory/factory.ts";
+import type { Handoff, Run, Taken } from "../../src/card/run-types.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { runStep } from "../../src/card/step.ts";
 import { git } from "../../src/git/git.ts";
@@ -346,6 +346,58 @@ for (const [labels, step, next, carriesOn] of BACK_IN) {
     assert.deepEqual(claude.calls()[0]!.args.filter((arg) => arg.startsWith("--resume")), carriesOn ? ["--resume=s1"] : []);
   });
 }
+
+/** The words that a step is told of the human's take-overs in, with `times` for when they had it. */
+const theyHadIt = (times: string) =>
+  `The human took this step over before this run. They worked in its session ${times}. What they and you did there and in the worktree stands, so don't undo it or do it over. If you don't see it in this session, the one that they used is gone, so go by the worktree. Check what is there as you would your own work, finish what the step still needs, and hand off the whole of the step, not only what changed.`;
+const AFTERNOON = "from 2026-12-25 14:02 to 2026-12-25 14:31 UTC";
+/** What `step` handed on to `next` in the session called `session`. */
+const done = (step: string, next: string, session: string): Handoff => ({ step, text: `What ${step} did.`, next, session, answers: [] });
+/** That the human had `step` in that session in the afternoon, once there were `after` hand-offs. */
+const had = (step: string, after: number, session: string): Taken => ({ step, session, from: "2026-12-25T14:02:41.120Z", to: "2026-12-25T14:31:07.503Z", after });
+const AT_BUILD = [done("plan", "build", "main")];
+const AT_REVIEW = [...AT_BUILD, done("build", "review", "main")];
+const BACK_AT_BUILD = [...AT_BUILD, done("build", "review", "new"), done("review", "build", "critic")];
+
+/** Each row is a step, what its run has, the session that the step carries on, if any, and when it is told that the human had it, or null when it is told nothing of that. */
+const AFTER_TAKING: [what: string, step: Step, run: Partial<Run>, resumed: string | undefined, times: string | null][] = [
+  ["build, which the human took over once,", factory.steps.build!, { handoffs: AT_BUILD, taken: [had("build", 1, "main")] }, "main", AFTERNOON],
+  [
+    "build, which the human took over twice, the last time in another session and with no word of when that ended,",
+    factory.steps.build!,
+    { handoffs: AT_BUILD, taken: [had("build", 1, "main"), { step: "build", session: "newer", from: "2026-12-26T00:10:59.999Z", after: 1 }] },
+    "newer",
+    `${AFTERNOON}, and from 2026-12-26 00:10 UTC on, with no word of when that ended`,
+  ],
+  ["build, which the human took over and then said what to do differently to,", factory.steps.build!, { handoffs: AT_BUILD, taken: [had("build", 1, "main")], told: [{ text: "Sort by date.", after: 1 }] }, "main", AFTERNOON],
+  ["a first plan, whose session has no hand-off,", factory.steps.plan!, { taken: [had("plan", 0, "first")] }, "first", AFTERNOON],
+  ["review, which has a session of its own and names no model,", { ...factory.steps.review!, model: "" }, { handoffs: AT_REVIEW, taken: [had("review", 2, "critic")] }, "critic", AFTERNOON],
+  ["build, which runs again and has handed off since the human took it over,", factory.steps.build!, { handoffs: BACK_AT_BUILD, taken: [had("build", 1, "old")] }, "new", null],
+  ["review, which runs again and has handed off since the human took it over,", factory.steps.review!, { handoffs: [...BACK_AT_BUILD, done("build", "review", "new")], taken: [had("review", 2, "critic")] }, undefined, null],
+  // As when a gate that the factory has only since then sent the card back.
+  ["review, when the human took over another step since the last hand-off,", factory.steps.review!, { handoffs: AT_REVIEW, taken: [had("build", 2, "main")] }, undefined, null],
+];
+for (const [what, step, run, resumed, times] of AFTER_TAKING) {
+  test(`${what} ${resumed === undefined ? "starts a new session" : `carries on the session ${resumed}`}, and is told ${times === null ? "of no take-over" : "when the human had it and that their work stands"}`, async (t) => {
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done.", next: "qa" })]);
+    await runStep(factory, step, { ...newRun("A card", claude.folder), ...run });
+    const { args, message } = claude.calls()[0]!;
+    assert.deepEqual(args.filter((arg) => /^--(resume|model)\b/.test(arg)), [...(resumed === undefined ? [] : [`--resume=${resumed}`]), `--model=${step.model === "" ? "default" : step.model}`]);
+    if (times === null) return assert.doesNotMatch(message, /took this step over|\bUTC\b/);
+    const said = (run.told ?? []).map(({ text }) => `**The human said:** ${text}`);
+    assert.ok(message.includes(["", ...said, theyHadIt(times), step.prompt, ""].join("\n\n")), message);
+  });
+}
+
+test("a step whose session is gone since the human had it starts a new one, and is told the same there", async (t) => {
+  const claude = fakeClaude(t, [new Error("No conversation found with session ID: critic"), answered("new", { status: "done", handoff: "Met.", next: "qa" })]);
+  const { session } = await runStep(factory, factory.steps.review!, { ...newRun("A card", claude.folder), handoffs: AT_REVIEW, taken: [had("review", 2, "critic")] });
+  assert.equal(session, "new");
+  const [first, second, ...more] = claude.calls();
+  assert.deepEqual([first, second].map((call) => call!.args.filter((arg) => arg.startsWith("--resume"))), [["--resume=critic"], []]);
+  assert.ok(second!.message.includes(theyHadIt(AFTERNOON)), second!.message);
+  assert.deepEqual([second!.message, more], [first!.message, []]);
+});
 
 /** Each row is a file that a card's branch has a text of its own in, and whether origin's default branch has the file too. */
 const OWN_GUIDANCE: [what: string, file: string, onOrigin: boolean][] = [
