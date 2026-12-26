@@ -42,12 +42,6 @@ function told(): LevelFigures {
 /** What hive rent idle says of the idle times that hold. It throws a HiveError when one can't be told. */
 export const idleText = (): string => described(told());
 
-/** The one idle time of low, moderate and aggressive, in minutes, or null when they differ. It throws a HiveError when one can't be told. */
-export function oneIdle(): number | null {
-  const one = oneOf(told());
-  return one === null ? null : one / MINUTE;
-}
-
 /** Sets the idle time of the three levels to one such as 5m, and says what it does. It throws a HiveError as saveIdle does. */
 export async function setIdle(time: string): Promise<string> {
   const said = described(saveIdle(time));
