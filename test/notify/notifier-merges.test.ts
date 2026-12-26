@@ -19,6 +19,7 @@ import { clonedRepo, fakeGh, ghPull, newRun } from "../fake-claude.ts";
 import { fakeTelegram } from "../fake-telegram.ts";
 import type { Asked, FakeTelegram } from "../fake-telegram.ts";
 import { commitFiles } from "../fake-watch.ts";
+import { heard } from "../heard.ts";
 import { kept } from "./notifier-shared.ts";
 
 const PAIRED = 111;
@@ -49,13 +50,12 @@ function fresh(t: TestContext, group = false): FakeTelegram {
 async function startNotifier(t: TestContext, telegram: FakeTelegram) {
   const env = { ...process.env, HIVE_TELEGRAM_TOKEN: undefined, NODE_OPTIONS: undefined, ...telegram.env };
   const running = spawn(process.execPath, [CLI, "notifier"], { cwd: homedir(), env, stdio: ["ignore", "pipe", "pipe"] });
-  let said = "";
-  for (const output of [running.stdout, running.stderr]) output.on("data", (chunk: Buffer) => (said += chunk));
+  const { said, has } = heard("hive notifier", running);
   const ended = once(running, "close").then(([code]) => code as number | null);
   t.after(() => void running.kill("SIGKILL"));
-  await until("the notifier reads the updates", () => said.includes("Ctrl-C") || running.exitCode !== null);
-  assert.equal(running.exitCode, null, said);
-  return { said: () => said, stop: async () => (running.kill("SIGTERM"), await ended) };
+  await has("Ctrl-C", 30);
+  assert.equal(running.exitCode, null, said());
+  return { said, stop: async () => (running.kill("SIGTERM"), await ended) };
 }
 
 /**
