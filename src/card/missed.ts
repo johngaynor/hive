@@ -104,12 +104,13 @@ function judge(checkout: string, { commit, tree, failedTests }: Entry, mainOf: (
   return { missed: [...new Set(files)].sort(order) };
 }
 
-/** The merge base of two commits, or null when git finds none, as when the history of the default branch was replaced, or in a shallow clone that was cut off too late. git merge-base exits with 1 then and says nothing. */
+/** The merge base of two commits, or null when git finds none, as when the history of the default branch was replaced, or in a shallow clone that was cut off too late. git merge-base exits with 1 then and says nothing. An older git also exits with 1 when it can't read an older commit, but says so, which is a failure. */
 function baseOf(checkout: string, commit: string, newest: string): string | null {
   try {
     return git(checkout, "merge-base", commit, newest);
   } catch (error) {
-    if ((error as { status?: number | null }).status === 1) return null; // Any other status is a failure.
+    const { status, stderr } = error as { status?: number | null; stderr?: string };
+    if (status === 1 && stderr?.trim() === "") return null;
     throw error;
   }
 }

@@ -8,7 +8,7 @@ import { NOTHING_LOGGED } from "../../src/card/log-summary.ts";
 import type { Entry } from "../../src/card/log.ts";
 import { treeOf } from "../../src/card/log.ts";
 import { git, gitRaw } from "../../src/git/git.ts";
-import { clonedRepo, commitAll, cutOffGit, loseGit } from "../fake-claude.ts";
+import { clonedRepo, commands, commitAll, cutOffGit, loseGit } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 
 /** The hash of nothing that any repo here has. */
@@ -81,7 +81,7 @@ const GIT_SAID = "<what git said>";
 const CANT_COMPARE = `git can't compare its tree: ${GIT_SAID}`;
 
 /** Each row is a failed run, what its line has, and how it is judged: caught with neither, missed with the files listed, or why it can't be. For CANT_COMPARE, `names` gives the hash of the object that git can't read, which git names in what it says. */
-const JUDGED: [what: string, line: (checkout: string, commitToOrigin: (file: string) => string) => Partial<Entry>, judged: { missed?: string; why?: string; names?: (line: Partial<Entry>) => string }][] = [
+const JUDGED: [what: string, line: (checkout: string, commitToOrigin: (file: string) => string, t: TestContext) => Partial<Entry>, judged: { missed?: string; why?: string; names?: (line: Partial<Entry>) => string }][] = [
   ["in the own folder of a file that only the tree has changed", (c) => ({ ...changing(c, "src/a/x.ts"), uncommitted: true, ...failing("test/a/x.test.ts") }), {}],
   ["outside the own folder of a file that only the tree has changed", (c) => ({ ...changing(c, "src/a/x.ts"), uncommitted: true, ...failing("test/b/x.test.ts") }), { missed: "test/b/x.test.ts" }],
   ["in the own folder of changed files whose paths are over 1 MB together", (c) => ({ ...changingMany(c), ...failing("test/a/x.test.ts") }), {}],
@@ -131,6 +131,15 @@ const JUDGED: [what: string, line: (checkout: string, commitToOrigin: (file: str
     { why: "git can't compare its tree: it finds no commit that the run's commit and the default branch have in common" },
   ],
   [
+    "with a commit whose parent is gone, for which an older git exits with 1, as for two commits with none in common",
+    (c, _, t) => {
+      const code = changing(c, "src/a/x.ts");
+      commands(t, { git: `case "$*" in *" merge-base "*) echo "error: Could not read ${GONE}" >&2; exit 1 ;; esac\nPATH="${process.env.PATH}" exec git "$@"` });
+      return { ...code, ...failing("test/b/x.test.ts") };
+    },
+    { why: CANT_COMPARE, names: () => GONE },
+  ],
+  [
     "with a commit that is there but damaged",
     (c) => {
       const code = committing(c, "src/a/x.ts");
@@ -155,7 +164,7 @@ for (const [what, lineOf, judged] of JUDGED) {
   const how = judged.missed !== undefined ? "is listed as missed" : judged.why !== undefined ? `can't be judged, since ${judged.why}` : "isn't missed";
   test(`a run that failed ${what} ${how}`, (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
-    const line = lineOf(checkout, commitToOrigin);
+    const line = lineOf(checkout, commitToOrigin, t);
     logged(checkout, line);
     const { status, stdout, stderr } = hive(checkout, "log", "--missed");
     const says = saysOfOne(line.commit?.slice(0, 7) ?? "no commit", judged);
