@@ -34,7 +34,7 @@ interface Source {
   level: string;
   /** Whether it is a routine, of which each skill is a problem by itself. */
   ofRoutine: boolean;
-  /** Whether it is a shared factory, of whose skills/ no link is followed. */
+  /** Whether these are the factory-wide skills of a shared factory, where no link is followed. It is false for those of a shared worker, which expand.ts reads only once it has found no link among them. */
   isShared: boolean;
   reader: Reader;
 }
@@ -244,7 +244,7 @@ function followed(from: Source, at: string, above: string[]): Found {
   return found.hasAny ? { ...found, problems: [linkProblem(at), ...found.problems] } : found;
 }
 
-/** What is in the folder at `at`. It follows a link that is in no skill's folder, but for one that leads back to a folder that it is in. Of a shared factory it follows none, and each is a problem. */
+/** What is in the folder at `at`. It follows a link that is in no skill's folder, but for one that leads back to a folder that it is in. With `isShared`, as in Source, it follows none, and each is a problem. */
 function walked(from: Source, at: string, { above, outer, isBehindLink }: Way): Found {
   const { folder } = from;
   const here = path.join(folder, at);

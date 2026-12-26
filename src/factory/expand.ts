@@ -284,7 +284,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, reading:
   // Before the bundles of an import are taken, since that needs what is fetched, and what is on record needs none of it. Only files with nothing wrong are ever put on record, so what is checked below can't be wrong for them either.
   const record = recordOf(files, reading, skills.size > 0, ownSkills);
   const known = [ofSpec, ofWorkers, prompts.problems, ofFiles.problems, unused, twice, loops].some((each) => each.length > 0) ? null : folderIn(record);
-  // A factory of the same files as a routine has the same record, and only the factory can have a skill, here one that a bundle brings. When that can't be told, since the folder is closed, it is expanded again, which says so.
+  // A factory of the same files as a routine has the same record, and only the factory can have a factory-wide skill, here one that a bundle brings. The routine can have those of a worker that an import file selects, which are in workers/ there. When it can't be told whether there is a skills, since the folder is closed, it is expanded again, which says so.
   if (known !== null && !(reading.ofRoutine && isThere(path.join(known, "skills")))) return { plain: checked(known, folder, reading, ofFiles.imports), imports: ofFiles.imports };
 
   const read = loops.length > 0 ? ofFiles : withBundles(ofFiles, fetch, reading.ofRoutine); // Nothing more is fetched for a chain that has no end.
@@ -1083,15 +1083,16 @@ function selectedScorers(one: Import, root: string, from: string, its: ReturnTyp
  * `root`, `from` and `its` are as for selectedScorers. One that the import's own import
  * files select is only in `from`, right in its `skills`, which has none of the import's own.
  * So one that `from` lacks is looked for in `root`, but not when these import files
- * select it, since another of its name in `root`, such as one inside another skill, would
- * be taken for it. `from` lacks such a one in two states. Either the import couldn't be
- * expanded, so that `from` is `root`, and why is told with the import. Or `from` isn't as
- * hive made it any more, which is told here. When what the bundles of these import files
- * bring can't be told by now, one that they may select isn't looked for in `root` either
- * in the first state, nor when something in `from` can hide it and `root` has none of its
- * name that is inside no other. An import that has such a one and is given another of its
- * name can't be expanded. When `root` lacks one, each thing there that can have hidden it
- * is a problem too.
+ * are seen to select it, since another of its name in `root`, such as one inside another
+ * skill, would be taken for it. `from` lacks such a one in two states. Either the import
+ * couldn't be expanded, so that `from` is `root`, and why is told with the import. Or
+ * `from` isn't as hive made it any more, which is told here. When what the bundles of one
+ * of these import files bring can't be told by now, nothing that this file selects is
+ * seen, not even what it names itself. One that it may select then isn't looked for in
+ * `root` either in the first state, nor when something in `from` can hide it and `root`
+ * has none of its name that is inside no other. An import that has such a one and is given
+ * another of its name can't be expanded. When `root` lacks one, each thing there that can
+ * have hidden it is a problem too.
  */
 function factoryWideSkills(one: Import, root: string, from: string, its: ReturnType<typeof readImports>): { files: Files; problems: string[] } {
   if (one.skills.length === 0) return { files: new Map(), problems: [] };
