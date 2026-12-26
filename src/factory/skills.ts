@@ -34,7 +34,7 @@ interface Source {
   level: string;
   /** Whether it is a routine, of which each skill is a problem by itself. */
   ofRoutine: boolean;
-  /** Whether these are the factory-wide skills of a shared factory, where no link is followed. It is false for those of a shared worker, which expand.ts reads only once it has found no link among them. */
+  /** Whether these are the factory-wide skills of a shared factory, where no link is followed. It is false for those of a worker there. Among these, expand.ts refuses each link before it reads them, but doesn't look for one in a folder that hive expanded. */
   isShared: boolean;
   reader: Reader;
 }

@@ -1086,13 +1086,14 @@ function selectedScorers(one: Import, root: string, from: string, its: ReturnTyp
  * are seen to select it, since another of its name in `root`, such as one inside another
  * skill, would be taken for it. `from` lacks such a one in two states. Either the import
  * couldn't be expanded, so that `from` is `root`, and why is told with the import. Or
- * `from` isn't as hive made it any more, which is told here. When what the bundles of one
- * of these import files bring can't be told by now, nothing that this file selects is
- * seen, not even what it names itself. One that it may select then isn't looked for in
- * `root` either in the first state, nor when something in `from` can hide it and `root`
- * has none of its name that is inside no other. An import that has such a one and is given
- * another of its name can't be expanded. When `root` lacks one, each thing there that can
- * have hidden it is a problem too.
+ * `from` isn't as hive made it any more, which is told here. When these import files
+ * can't be listed, one has a problem, or what the bundles of one bring can't be told by
+ * now, not all that they select is seen, and of such a file not even what it names itself.
+ * Any skill may then be one that they select, so none is looked for in `root` in the first
+ * state, nor one that something in `from` can hide while `root` has none of its name that
+ * is inside no other. An import that has such a one and is given another of its name can't
+ * be expanded. When `root` lacks one, each thing there that can have hidden it is a
+ * problem too.
  */
 function factoryWideSkills(one: Import, root: string, from: string, its: ReturnType<typeof readImports>): { files: Files; problems: string[] } {
   if (one.skills.length === 0) return { files: new Map(), problems: [] };
