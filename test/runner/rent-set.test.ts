@@ -21,7 +21,7 @@ const AGGRESSIVE = "At aggressive, the dispatcher rents a machine for each run o
 const withSpares = (said: string, beside: string) => said.replace(/(?=, \d+ at most)/, beside).replace("with no run.", `with no run. The ${beside.endsWith("spares") ? "spares stay" : "spare stays"} while a run waits or a rented machine has one.`);
 /** What the command says of a level at which a run has to wait while hive rent shards has a number, from what it says of it with none. */
 const withShards = (said: string) => said.replace("could take doesn't wait.", "could take doesn't wait, and neither does a shard that comes of hive rent shards.");
-/** What the command says of a level with a dispatcher that rents for no shard by itself, from what it says of it with any other. */
+/** What the command says of a level with a dispatcher that doesn't rent for each shard, from what it says of it with any other. */
 const runsAlone = (said: string) => said.replaceAll("run or shard", "run");
 const LOW_BY_DEFAULT = low("has waited 10 minutes");
 const AGGRESSIVE_WITH_8 = "At aggressive, the dispatcher rents a machine for each run or shard that waits and 8 spares, 32 at most, and gives each back after 1 minute with no run. The spares stay while a run waits or a rented machine has one.\n";
@@ -60,8 +60,8 @@ const MANY_LISTED = "low          wait     3m      you set it, and the default i
 const NO_IDLE = "~/.hive/dispatcher/rent-idle has no idle time that hive knows. Set one with hive rent idle <time>, as in hive rent idle 1m.\n";
 const IDLE_UNREAD = "The idle time can't be read from ~/.hive/dispatcher/rent-idle: EISDIR: illegal operation on a directory, read\n";
 
-/** Whether a dispatcher runs, or 500 for one that can't answer, or "can't rent" for one that can't rent now, or "older" for one of an older hive, or "before" for one of a hive that goes by the level and rents for no shard by itself, or 404 for one of a hive so old that it can't say how its machines stand. */
-type Dispatcher = boolean | 500 | 404 | "can't rent" | "older" | "before";
+/** Whether a dispatcher runs, or 500 for one that can't answer, or "can't rent" for one that can't rent now, or "older" for one of an older hive, or "before" for one of a hive that goes by the level and rents for no shard by itself, or "set shards" for one of a hive that does so only for the shards of hive rent shards, or 404 for one of a hive so old that it can't say how its machines stand. */
+type Dispatcher = boolean | 500 | 404 | "can't rent" | "older" | "before" | "set shards";
 
 /** The file of the figures, or null for none, or "a folder" in its place, whether a dispatcher runs, what is given after set or reset, how the command ends, what it says, on stdout when it ends with 0 and else on stderr, and the file then. The test's home folder is ~ in what it says. The level moderate holds. The row can end with what rent-idle has before and after, as the file of the figures, and with what hive rent shards is set to. Without, neither is there. */
 type Row = [what: string, file: string | null, dispatcher: Dispatcher, given: string[], status: number, says: string, then: string | null, idle?: [before: string, after: string | null], shards?: string];
@@ -186,6 +186,7 @@ const SAYS: Row[] = [
     ["names no shards", " and the dispatcher is of an older hive, which rents for none by itself", "before", ""],
     ["names no shards", " and the dispatcher is of a hive so old that it can't say how its machines stand", 404, "The dispatcher is of an older hive, so it can't say which machines run the tests. Stop it, then start it again.\n"],
   ] as [string, string, Dispatcher, string][]).map(([what, when, dispatcher, note]): Row => [`low wait 3m ${what} while hive rent shards has a number${when}`, null, dispatcher, ["low", "wait", "3m"], 0, (what === "names no shards" ? runsAlone(low("has waited 3 minutes")) : withShards(low("has waited 3 minutes"))) + note, '{"low":{"wait":3}}\n', undefined, "8\n"]),
+  ["low wait 3m names only the shards of hive rent shards while that has a number and the dispatcher is of an older hive, which rents for no other shard by itself", null, "set shards", ["low", "wait", "3m"], 0, runsAlone(withShards(low("has waited 3 minutes"))), '{"low":{"wait":3}}\n', undefined, "8\n"],
   ["low wait 3m names no shards while hive rent shards is off", null, true, ["low", "wait", "3m"], 0, low("has waited 3 minutes"), '{"low":{"wait":3}}\n', undefined, "off\n"],
 ];
 
@@ -237,7 +238,7 @@ const rent = (command: string, given: string[]) =>
 for (const [command, [what, file, dispatcher, given, status, says, then, idle, shards]] of [...SAYS.map((row) => ["set", row] as const), ...RESETS.map((row) => ["reset", row] as const)]) {
   test(`hive rent ${command} ${what}`, async (t) => {
     if (dispatcher === false) ownHome(t, "exit 0");
-    else await fakeDispatcher(t, (to) => to.writeHead(typeof dispatcher === "number" ? dispatcher : 200).end(JSON.stringify({ workers: [], waiting: [], ...(dispatcher === "older" ? {} : { renting: { rented: 0, why: null } }), ...(dispatcher === true ? { cantRent: null } : dispatcher === "can't rent" ? { cantRent: "Unable to locate credentials" } : {}) })));
+    else await fakeDispatcher(t, (to) => to.writeHead(typeof dispatcher === "number" ? dispatcher : 200).end(JSON.stringify({ workers: [], waiting: [], ...(dispatcher === "older" ? {} : { renting: { rented: 0, why: null } }), ...(dispatcher === true || dispatcher === "set shards" ? { cantRent: null } : dispatcher === "can't rent" ? { cantRent: "Unable to locate credentials" } : {}), ...(dispatcher === true || dispatcher === "can't rent" ? { rentsEachShard: true } : {}) })));
     const [at, idleAt, level] = [dispatcherFile("rent-figures.json"), dispatcherFile("rent-idle"), dispatcherFile("rent-level")];
     mkdirSync(path.dirname(at), { recursive: true });
     writeFileSync(level, "moderate\n");

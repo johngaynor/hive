@@ -88,7 +88,8 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       const rented: Working[] = [];
       for (const name of drawn(5)) rented.push(await works(`ubuntu@${name}`));
       await until("each has a shard", () => rented.every(({ has }) => has() === "/split"));
-      assert.equal((await standsHere())!.waiting, 2);
+      const { waiting, rentsEachShard } = (await standsHere())!;
+      assert.deepEqual([waiting, rentsEachShard], [2, true], "the dispatcher says that it rents for each shard");
       for (const ms of [LOOK, 10 * MINUTE]) await look(ms);
       assert.deepEqual(cloud.launched(), drawn(5));
     },
