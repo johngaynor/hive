@@ -1,8 +1,10 @@
 // Runs one Claude Code session from start to finish, with no one at the
-// keyboard, says what its agent does on the way, and gives back its answer.
+// keyboard, says what its agent does on the way, and gives back its answer. Or
+// opens one in this terminal for the human, with the same limits, and waits
+// until it has ended.
 
-import { execFile } from "node:child_process";
-import { readdirSync, realpathSync, statSync } from "node:fs";
+import { execFile, spawn } from "node:child_process";
+import { accessSync, constants, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
@@ -159,7 +161,7 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   const note = agentNote(spec.folder);
   await hearInterrupt(); // An agent that starts after it would go on alone, and maybe without the repo's settings, when the git that looked for them was interrupted.
   const { doing, stop, servers = [] } = spec;
-  if (stop?.aborted) throw new SessionError("the session was stopped before it began");
+  if (stop?.aborted) throw notBegun();
   const payer = await billing.catch((error: Error) => {
     throw new SessionError(error.message);
   });
@@ -186,7 +188,7 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
     // If hive were killed, no one would know of this agent. It has no message yet, so it has done nothing.
     running.child.kill("SIGKILL");
     await ended;
-    throw new SessionError(`the session was stopped before it began, since hive couldn't note its process: ${(error as Error).message}`);
+    throw notNoted(error);
   }
   // Ctrl-C reaches the agent by itself, and a second SIGINT could cut short how it ends.
   const pass = () => stop?.reason !== "SIGINT" && running.child.kill("SIGTERM");
@@ -216,7 +218,7 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   opened.ended();
   const [stdout, stderr] = [keyless(printed.stdout), keyless(printed.stderr)];
   stop?.removeEventListener("abort", pass);
-  if (code === "ENOENT") throw new SessionError("claude isn't installed, or isn't on your PATH");
+  if (code === "ENOENT") throw notInstalled();
   // Claude Code clears old sessions away. The message holds all that the steps before handed off, so a new one can go on from there, billed as the step began.
   if (spec.resume !== undefined && isGone(code, stderr)) return runSession({ ...spec, resume: undefined }, billing);
 
@@ -234,6 +236,102 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   if (code !== 0 || answered === undefined) throw new SessionError(noAnswer(result.result || "claude gave no reason", account, limit), session, limit);
   if (servers.length > 0 && init === undefined) throw new SessionError(`the session's answer doesn't count, since Claude Code didn't say whether the MCP servers of the step are connected: ${servers.map(({ name }) => name).join(", ")}`, session);
   return { ...session, answer: answered.structured_output };
+}
+
+/** Why a session hasn't begun, in the same words for one that runs by itself and one that the human opens. */
+const notInstalled = () => new SessionError("claude isn't installed, or isn't on your PATH");
+const notBegun = () => new SessionError("the session was stopped before it began");
+const notNoted = (error: unknown) => new SessionError(`the session was stopped before it began, since hive couldn't note its process: ${(error as Error).message}`);
+
+/** What readyToOpen has found out for openSession. */
+interface Ready {
+  folders: GitFolders;
+  env: NodeJS.ProcessEnv;
+  /** The folder of the account that the session is on, or null when it is on none that was chosen. */
+  account: string | null;
+}
+
+/** Finds out what openSession needs, and starts nothing, so that what would keep the session from starting is known before anything is changed for it: a claude to run, who pays for it, git's folders, and its environment. That is what runSession gives a session, but without Claude Code's retry watchdog, since the human sees a usage limit themselves. Throws a SessionError in the words of runSession. */
+export async function readyToOpen({ folder }: SessionSpec): Promise<Ready> {
+  const payer = await whoPays().catch((error: Error) => {
+    throw new SessionError(error.message);
+  });
+  const folders = gitFolders(folder);
+  const { CLAUDE_CODE_RETRY_WATCHDOG: _, ...env } = sessionEnv(payer, gitEnv(folder, folders));
+  // A part that isn't an absolute path is taken from the folder that claude is started in.
+  if (!env.PATH!.split(path.delimiter).some((part) => isProgram(path.resolve(folder, part, "claude")))) throw notInstalled();
+  return { folders, env, account: payer.folder };
+}
+
+/** Whether there is a file at `file` that this user may run. */
+function isProgram(file: string): boolean {
+  try {
+    accessSync(file, constants.X_OK);
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Opens a session in this terminal, for the human to go on with, and waits until
+ * it has ended. It has the limits and all else that runSession gives a session
+ * of this `spec`, whose `message` and `answer` aren't used. `ready` is what
+ * readyToOpen gave. Of the functions in `spec`, only `started` is called. Gives
+ * back the exit code of Claude Code, or the signal that ended it. Ctrl-C is
+ * Claude Code's to hear while it is there, and hive goes on. One that comes
+ * before that keeps the session from starting. Throws a SessionError when it
+ * never began, in the words of runSession.
+ */
+export async function openSession(spec: SessionSpec, { folders, env, account }: Ready): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
+  let interrupted = false;
+  const hear = () => void (interrupted = true);
+  process.on("SIGINT", hear);
+  const stopWhenInterrupted = async () => {
+    await hearInterrupt();
+    if (interrupted) throw notBegun();
+  };
+  const notStarted = ({ code }: NodeJS.ErrnoException) => (code === "ENOENT" ? notInstalled() : new SessionError(noAnswer(`claude exited with ${code}`, account, undefined)));
+  try {
+    let note: (pid: number) => void;
+    let args: string[];
+    try {
+      note = agentNote(spec.folder);
+      args = sessionArgs(spec, folders, true);
+    } catch (error) {
+      await stopWhenInterrupted(); // It may be why this failed.
+      throw error;
+    }
+    await stopWhenInterrupted();
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn("claude", args, { cwd: spec.folder, env, stdio: "inherit" });
+    } catch (error) {
+      throw notStarted(error as NodeJS.ErrnoException); // Such as when its arguments are too long.
+    }
+    const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+      child.on("exit", (code, signal) => resolve({ code, signal }));
+      child.on("error", (error) => reject(notStarted(error)));
+    });
+    // Otherwise it would go on alone once hive is killed.
+    const over = whenKilled((signal) => child.kill(signal));
+    try {
+      if (child.pid !== undefined) {
+        note(child.pid);
+        spec.started?.();
+      }
+      return await ended;
+    } catch (error) {
+      if (error instanceof SessionError) throw error; // It couldn't be started.
+      child.kill("SIGKILL"); // If hive were killed, no one would know of this agent.
+      await ended;
+      throw notNoted(error);
+    } finally {
+      over();
+    }
+  } finally {
+    process.off("SIGINT", hear);
+  }
 }
 
 /** Whether the event says what the session has as it begins, such as its MCP servers. Others of type `system` can come before it. */
@@ -803,7 +901,8 @@ function serverConfig(servers: SessionServer[]): object {
   return { mcpServers: Object.fromEntries(servers.map((server) => [server.name, entryFor(server)])) };
 }
 
-function sessionArgs(spec: SessionSpec, folders: GitFolders): string[] {
+/** What claude is started with for a session. One `byHand`, which the human opens in a terminal, has all but what only a session that prints its events and its answer takes, and is told nothing to do. */
+function sessionArgs(spec: SessionSpec, folders: GitFolders, byHand = false): string[] {
   const { resume, model, effort, prompt, answer, may, trial, web, subagents, commands, settings: repo, skills, servers = [] } = spec;
   const settings = sessionSettings(repo, spec, folders);
   const always = may === "change" || may === "edit" ? rulesFor(allowedAt(may, trial !== undefined)) : may === "test" ? [TESTS] : [];
@@ -812,12 +911,11 @@ function sessionArgs(spec: SessionSpec, folders: GitFolders): string[] {
   // No agent may schedule a wakeup: its session would stay open after it hands off, and a later turn would come after its answer.
   // The web tools are refused by name too, since Claude Code lets WebFetch read some documentation sites that nobody allowed.
   const disallowed = [...(mayEdit ? [] : EDIT_TOOLS), "ScheduleWakeup", ...SEARCH_TOOLS, ...(subagents ? [] : SUBAGENT_TOOLS), ...(web ? [] : WEB_TOOLS)];
+  const whenPrinting = (...flags: string[]) => (byHand ? [] : flags);
   return [
-    "--print",
+    ...whenPrinting("--print"),
     ...(resume === undefined ? [] : [`--resume=${resume}`]),
-    "--output-format=stream-json",
-    "--verbose", // Claude Code gives its events only with this.
-    `--json-schema=${JSON.stringify(answer)}`,
+    ...whenPrinting("--output-format=stream-json", "--verbose", `--json-schema=${JSON.stringify(answer)}`), // Claude Code gives its events only with --verbose.
     `--append-system-prompt=${prompt}`,
     ...(model === "" ? [] : [`--model=${model}`]),
     ...(effort === "" ? [] : [`--effort=${effort}`]),
@@ -828,8 +926,8 @@ function sessionArgs(spec: SessionSpec, folders: GitFolders): string[] {
     `--settings=${JSON.stringify(settings)}`,
     ...(servers.length === 0 ? [] : [`--mcp-config=${JSON.stringify(serverConfig(servers))}`]), // Also for a session that is carried on, since Claude Code keeps none of them.
     "--strict-mcp-config", // So that it has no other, such as one of whoever runs hive.
-    // Commands that only read always run. Whatever else isn't allowed here is refused, since there is no one to ask.
-    "--permission-prompts=none",
+    // Commands that only read always run. Whatever else isn't allowed here is refused, since there is no one to ask. A human at the keyboard is asked.
+    ...whenPrinting("--permission-prompts=none"),
     ...(allowed.length === 0 ? [] : [`--allowedTools=${allowed.join(",")}`]),
     `--permission-mode=${mayEdit ? "acceptEdits" : "manual"}`,
     `--disallowedTools=${disallowed.join(",")}`,

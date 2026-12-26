@@ -11,14 +11,15 @@ import { hiddenFrom } from "../bench/trial-repo.ts";
 import { COMMANDS_FILE, readRepo } from "../repo/commands.ts";
 import { DESIGN_FOLDER, artboardFiles, artboardPrompt, copyDesigns, copyKeptDesign, copyOwnDesign, designLinks, designPrompt, designReviewPrompt, keptDesignPrompt, keptLinks, linksOfNamed, repoDesignPrompt, splitDesignLinks } from "../repo/design.ts";
 import { designsOf } from "../repo/designs-of.ts";
-import { END, REVIEW_ROLE, sharedWithin } from "../factory/factory.ts";
+import { END, REVIEW_ROLE } from "../factory/factory.ts";
 import type { Agent, Factory, Step } from "../factory/factory.ts";
 import { listed } from "../factory/imports.ts";
 import { pluginOf } from "../factory/plugin.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "../git/origin.ts";
 import { git, ignoreFolder, works } from "../git/git.ts";
 import type { CardStart, CaseCard, Finding, Handoff, Run, Slice, Told } from "./run-types.ts";
-import { gatesOf, nextOf, stayIn } from "./position.ts";
+import { gatesOf, nextOf } from "./position.ts";
+import { carriedOn } from "./taken.ts";
 import { otherReposOf, spaceGuidance } from "../space/space.ts";
 import type { OtherRepo, SpaceGuidance } from "../space/space.ts";
 import type { IssueName } from "../trackers/tracker.ts";
@@ -28,8 +29,17 @@ export function isSeenTo({ put }: CaseCard): boolean {
   return put !== undefined && !("how" in put && put.how === "made" && put.start === undefined);
 }
 
-/** Runs `step` next in `run`, tells `doing` what its agent does, and `waiting` when its session starts to wait for a usage limit. The main agent carries on the session of its last step, unless that was another step and had the web. So does the worker of a step with steps inside it, at its own steps right there, from when the card came into that step. Any other agent starts a fresh one. */
-export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing, waiting }: Pick<SessionSpec, "doing" | "waiting"> = {}): Promise<Handoff> {
+/** What the session of a step is given, for runStep and hive take. */
+interface StepSession {
+  spec: SessionSpec;
+  /** The step, with only the gates that ask in this run, and the ways that its card's labels leave it. */
+  step: Step;
+  /** The commit that a step sees which isn't the main agent's, for its hand-off, or nothing. */
+  commit: Pick<Handoff, "commit">;
+}
+
+/** What the session of `inSpec` is given when that runs next in `run`. Which session it carries on, if any, is as carriedOn has it. With `takenOver`, it is told that the human is at the keyboard, who opens it with hive take. */
+export function sessionFor(factory: Factory, inSpec: Step, run: Run, takenOver = false): StepSession {
   // Only the gates that ask in this run count, for what the agent is told and whether its brief is kept, and only the ways that its card's labels leave it.
   const step: Step = { ...inSpec, gates: gatesOf(inSpec, run), next: nextOf(inSpec, run) };
   const { card, issue, folder, handoffs, told, trial } = run;
@@ -44,15 +54,7 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
   // The main agent may push the card's branch at a step that may change, and never the default one. Only the main agent's step can be one. In a benchmark's trial it may push nothing.
   const branch = step.may === "change" && latest !== undefined && trial === undefined ? git(folder, "branch", "--show-current") : "";
   const push = branch === "" || branch === latest?.branch ? undefined : branch;
-  const outer = sharedWithin(inSpec);
-  // A step that an older hive skipped has no session, so the one before it counts.
-  const last = isMain
-    ? handoffs.findLast((handoff) => !handoff.skipped && factory.steps[handoff.step]!.agent === factory.mainAgent)
-    : outer === undefined
-      ? undefined
-      : stayIn(factory, run, outer).findLast((handoff) => !handoff.skipped && sharedWithin(factory.steps[handoff.step]!) === outer);
-  // What a web page said stays in the session that read it, and out of the one that writes and pushes code.
-  const before = last !== undefined && last.step !== step.name && factory.steps[last.step]!.web ? undefined : last;
+  const before = carriedOn(factory, run, inSpec);
   // A session that is carried on keeps the model it had, so going back to Claude Code's own choice has to be asked for.
   const hadModel = before !== undefined && factory.steps[before.step]!.model !== "";
   const links = designLinks(card);
@@ -81,9 +83,9 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
   // A step that may only read is told what any other agent's is, though the main agent's carries its session on.
   const rights = step.may === "read" ? OTHER_AGENTS : mainAgent(step.may, trial !== undefined);
   const inside = ["this folder", ...(others.length === 0 ? [] : ["the repos named below"]), ...(skills === undefined ? [] : ["the folder of your skills"])];
-  const reads = rights.replace(readOutside(["this folder"]), readOutside(inside));
+  const reads = rights.replace(readOutside(["this folder"]), readOutside(inside)).replace(NO_ONE, takenOver ? TAKEN_OVER : NO_ONE);
   const otherRepos = otherReposPrompt(others);
-  const { id, cost, answer } = await runSession({
+  const spec: SessionSpec = {
     folder,
     resume: before?.session,
     model: step.model === "" && hadModel ? "default" : step.model,
@@ -100,10 +102,14 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
     settings,
     others: others.map(({ folder }) => folder),
     skills,
-    doing,
-    waiting,
-    noteSubagents: true,
-  });
+  };
+  return { spec, step, commit };
+}
+
+/** Runs `inSpec` next in `run`, in the session that sessionFor has it in, tells `doing` what its agent does, and `waiting` when its session starts to wait for a usage limit. */
+export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing, waiting }: Pick<SessionSpec, "doing" | "waiting"> = {}): Promise<Handoff> {
+  const { spec, step, commit } = sessionFor(factory, inSpec, run);
+  const { id, cost, answer } = await runSession({ ...spec, doing, waiting, noteSubagents: true });
   const { status, handoff, brief, recommends, next = step.next[0]!.step, slices = [], cards = [], findings = [] } = answer as { status: (typeof STATUSES)[number]; handoff: string; brief?: string; recommends?: boolean; next?: string; slices?: Slice[]; cards?: CaseCard[]; findings?: Finding[] };
   // Only the log reads them, so they go on every way that the step can end.
   const found = step.findings ? findings.map((finding) => ({ grade: finding.grade.trim(), class: finding.class.trim(), ...(finding.by !== undefined && { by: finding.by.trim() }) })) : [];
@@ -203,6 +209,9 @@ function whatIsWrong(slices: Slice[]): string | null {
 }
 
 const NO_ONE = "No one is at the keyboard while you work, so nothing can be asked or approved until the step ends.";
+/** What a step's agent is told in its place once the human has taken the step over with hive take. */
+const TAKEN_OVER =
+  "The human has taken this step over and is at the keyboard, so you can ask them, and they can approve a command that isn't allowed here. Don't end the step: hive takes no hand-off from this session, and runs the step once more after it.";
 
 /** What is refused to every agent, with what to do instead. */
 const ALWAYS_REFUSED = `- A command with a substitution, \`$(…)\` or backticks: run the commands one by one.

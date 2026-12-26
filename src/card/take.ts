@@ -1,0 +1,76 @@
+// Has the human take over the step that a card is stuck at, for hive take: opens
+// the step's own session in this terminal, with the step's limits, and holds the
+// card from then until the human hands it back.
+
+import { openSession, readyToOpen } from "../agent/claude.ts";
+import { HiveError } from "../error.ts";
+import { END } from "../factory/factory.ts";
+import type { Factory } from "../factory/factory.ts";
+import { hasOrigin } from "../git/origin.ts";
+import { STUCK, TO_ANSWER, repliesTo } from "./go-on.ts";
+import type { Tell } from "./go-on.ts";
+import { findAndKeep } from "./hold.ts";
+import { position } from "./position.ts";
+import { carriedIn, holdOf, isTrialByRecord } from "./run-file.ts";
+import type { Run } from "./run-types.ts";
+import { sessionFor } from "./step.ts";
+import { sessionToTake } from "./taken.ts";
+
+/**
+ * Opens the session that the card's step carries on, and waits until it has
+ * ended. This process has to have the run locked. The hold stays on after that,
+ * also when this hive is killed meanwhile, and auto-merge stays off. Throws a
+ * HiveError when the step can't be taken over, and changes nothing then. When
+ * the session fails only as it starts, the hold and the watch's note are as they
+ * were too, and only auto-merge stays off.
+ */
+export async function takeStep(factory: Factory, run: Run, tell: Pick<Tell, "say" | "fail" | "commands">): Promise<void> {
+  const { folder } = run;
+  const step = stepToTake(factory, run, tell);
+  const { spec } = sessionFor(factory, factory.steps[step]!, run, true);
+  const ready = await readyToOpen(spec);
+  const [hold, carried] = [holdOf(folder), carriedIn(folder)];
+  const [heldBy, note] = [hold.by(), carried.note()];
+  const mayMerge = hasOrigin(folder) ? await findAndKeep(folder, () => run.started) : null;
+  if (mayMerge !== null) throw new HiveError(`GitHub may still merge its pull request by itself, since ${mayMerge.replace(/\.$/, "")}. Once that is put right, run this again:\n${tell.commands(folder, "take")}`);
+
+  let from = new Date();
+  const started = () => {
+    from = new Date();
+    tell.say(`Opening the session of ${step}. The card is held, and the step's limits hold in it, but not for a line that you start with !. Leave it with /exit.`);
+  };
+  let ended: Awaited<ReturnType<typeof openSession>>;
+  try {
+    hold.put();
+    carried.drop();
+    ended = await openSession({ ...spec, started }, ready);
+  } catch (error) {
+    // Nothing has run, so the card is as it was before.
+    if (heldBy !== "you") hold.lift();
+    if (heldBy === "Linear") hold.put("Linear");
+    if (note !== null) carried.tell(note);
+    throw error;
+  }
+
+  const { code, signal } = ended;
+  if (signal !== null) tell.fail(`Claude Code was ended by ${signal}.`);
+  else if (code !== 0) tell.fail(`Claude Code ended with ${code}. When it said that it has no such session, it has cleared that away, or it is one of another account than hive's agents are on now.`);
+  tell.say(`You had ${step} from ${timeOf(from)} to ${timeOf(new Date())}, and its session has ended. The card is held, and no hive watch runs it until you hand it back. The step then runs once more, as it was or with what to do differently:\n${tell.commands(folder, ...STUCK)}`);
+}
+
+/** The step that the card is stuck at, whose session can be opened. Throws a HiveError that says why when there is none. */
+function stepToTake(factory: Factory, run: Run, { commands }: Pick<Tell, "commands">): string {
+  const { folder } = run;
+  if (run.trial !== undefined || isTrialByRecord(folder)) throw new HiveError("This is a benchmark's trial, and no one takes a step of it over.");
+  const { next, gate, slices } = position(factory, run);
+  if (gate !== undefined) throw new HiveError(`This card waits for your answer, so no step of it is stuck. ${TO_ANSWER}:\n${commands(folder, "resume", ...repliesTo(run))}`);
+  if (slices !== undefined) throw new HiveError("This card was broken down into sub-issues, so it has no step left to take over.");
+  if (next === END) throw new HiveError("This card has been through all its steps, so it has none left to take over.");
+  if (sessionToTake(factory, run) === null) throw new HiveError(`${next} would start a new session on this card, so there is none to open. To run the step, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
+  return next;
+}
+
+/** The time of day, as 14:02. */
+function timeOf(date: Date): string {
+  return date.toTimeString().slice(0, 5);
+}

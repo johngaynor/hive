@@ -1,0 +1,49 @@
+# Taking over a step
+
+When a card is stuck at a step, such as one that failed or that you stopped, you can go on with the step yourself, in the session that did the work. In the card's worktree:
+
+```sh
+hive take
+```
+
+It opens Claude Code in your terminal, in the session that the step would carry on, and with [the limits of the step's agent](what-an-agent-can-do.md#what-an-agent-can-do). Leave it with `/exit`, and hand the card back with one of these two:
+
+```sh
+hive resume
+hive answer "<what to change>"
+```
+
+The step then runs once more in that session, so it has seen all that you did there. Its agent hands off, not you: what is said in your session is no hand-off.
+
+**The card is held from when you take it until you hand it back.** No hive runs it meanwhile, no watch starts a step of it or merges its pull request, and auto-merge is off on that. This holds too once the session has ended, its terminal was closed or hive was killed. While the session is open, the watch shows the card as running. `hive stop` in another terminal then interrupts your session as it does an agent, and the card stays held.
+
+After `hive resume` or `hive answer`, the watch turns auto-merge on again [where the repo asks for that](merging-without-you.md#merging-without-you). It doesn't where only you had turned it on.
+
+## Which steps can be taken over
+
+One that would carry an earlier session on. In [the default factory](the-default-factory.md#the-default-factory) that is build, qa and pr, and a research, plan or fast step that has handed off before. A step that would start a new session has none to open, such as every run of review, and the first run of a research, plan or fast step. That is so too when it failed in a session that the log has.
+
+`hive take` also refuses, says why, exits with 1 and leaves the card as it was:
+
+- while the card runs, or waits for your answer
+- once it has been through all its steps, or was broken down
+- for a benchmark's trial
+- when GitHub can't say whether auto-merge is off, or can't turn it off
+- when Claude Code can't be started, as when `claude` isn't on your PATH
+- in a chat with Claude
+
+When something goes wrong only as Claude Code starts, hive says what, and the card is held only if it was before. But auto-merge stays off where hive had just turned it off. A `hive stop` in that moment, before Claude Code is there, doesn't leave the card held either, so run it again.
+
+## What the limits leave to you
+
+The session has the step's sandbox, guard, rules, permission mode, model, effort, skills and account, and the repo's settings from origin's default branch, as `hive resume` would give them. It differs in this:
+
+- **A line that you start with `!` runs as you,** outside the sandbox and the guard. The limits are on what the agent runs, not on what you type.
+- **You are asked about a command that the step's rules don't allow.** With no one at the keyboard it is refused, and here it is yours to approve. What the guard refuses stays refused. The session may have read text that you don't trust, such as an issue or a web page, so read a command before you approve it.
+- **Shift+Tab changes the permission mode,** as in any session of Claude Code.
+- **A usage limit isn't waited out.** Claude Code tells you of it.
+- **What your turns cost is in the cost of the step's next run,** since that is the session's.
+
+Claude Code may first ask whether you trust the folder. In API mode it may also ask whether to use the key that hive gives it. With a no, your turns are billed to Claude Code's own sign-in, if it has one.
+
+When Claude Code says that it has no such session, it has cleared that away, or the session is one of another account than hive's agents are on now. The card is held then too, and `hive resume` goes on in a new session.
