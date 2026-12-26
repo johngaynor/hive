@@ -314,6 +314,23 @@ test("Ctrl-C while aws lists the instances, which reaches aws too, is said as su
   assert.deepEqual(await down.ended, { status: 1, stdout: "", stderr: "hive was stopped.\n" });
 });
 
+/** Each row is how aws ends while it lists the instances, the shell script that does so, and what the command says. Only in the third does hive get a signal. */
+const LISTING_ENDS: [how: string, script: string, stderr: string][] = [
+  ["aws is ended by a Ctrl-C before hive hears it", "kill -INT $$", "hive was stopped.\n"],
+  ["aws exits with 130 at a Ctrl-C before hive hears it", "echo; exit 130", "hive was stopped.\n"],
+  ["hive hears a Ctrl-C before aws fails", "kill -INT $PPID; sleep 1; exit 255", "hive was stopped.\n"],
+  ["aws fails and says nothing", "exit 255", cantReach("aws failed and said nothing")],
+  ["aws is ended by another signal", "kill -TERM $$", cantReach("aws failed and said nothing")],
+];
+
+for (const [how, script, stderr] of LISTING_ENDS) {
+  test(`when ${how} while it lists the instances, hive rent down says ${stderr.startsWith("hive was") ? "that hive was stopped" : "that it can't reach AWS"}, with exit 1`, async (t) => {
+    ownHome(t, "exit 0");
+    commands(t, { aws: script });
+    assert.deepEqual(await startDown(t, "rent-1").ended, { status: 1, stdout: "", stderr });
+  });
+}
+
 test("Ctrl-C once the instance is terminated ends the wait for its worker, and the machine is switched on", async (t) => {
   let calls = (): AwsCall[] => [];
   let looks = 0;

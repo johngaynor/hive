@@ -89,7 +89,7 @@ export async function giveBack(only: string | null, how: GivingBack): Promise<vo
   try {
     instances = await rentedInstances(LIMIT, how.breaks);
   } catch (error) {
-    throw how.stop.aborted ? new HiveError(STOPPED) : error; // A Ctrl-C reaches aws too, and is all that went wrong then.
+    throw how.stop.aborted || (error instanceof AwsError && error.isInterrupted) ? new HiveError(STOPPED) : error; // A Ctrl-C reaches aws too, which can end before hive hears its own, and is all that went wrong then.
   }
   const names = [...new Set(instances.map(({ name }) => name))].filter((name) => only === null || name === only);
   if (names.length === 0) {
