@@ -9,11 +9,15 @@
 # test file whose text has changed.yaml, or all the tests when there is none and
 # nothing else brings an area. A file under src/cli/ has no area of its own
 # either, as commands: below says. Nor has a helper in test/, which is a .ts or
-# .js file there that isn't a test file. Anything else runs all the tests. A
-# changed source file or helper also runs the areas of the files whose relative
-# imports reach it, placed by the same rules, and followed through any that they
-# give no area, such as another helper. A helper that no file imports, or that is
-# deleted, adds none. When no changed file brings an area, all the tests run.
+# .js file there that isn't a test file. A file under factories/<name>/ is the
+# area factory when test/factory/ is there, and also runs each test file whose
+# text has factories/<name> or hive's factory <name>, also once the file is
+# deleted. A file right in factories/ can't be placed. Anything else, like such a
+# file, runs all the tests. A changed source file or helper also runs the areas
+# of the files whose relative imports reach it, placed by the same rules, and
+# followed through any that they give no area, such as another helper. A helper
+# that no file imports, or that is deleted, adds none. When no changed file
+# brings an area, all the tests run.
 #
 # What these rules pick is narrowed when it is more than half of the suite, by the
 # seconds in test/times.txt. Then only the own area of each changed file runs, with
