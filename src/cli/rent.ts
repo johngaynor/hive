@@ -8,7 +8,8 @@ import { profileText, removeProfile, setProfile } from "../runner/profile.ts";
 import { rentShardsText, setRentShards } from "../runner/rent-shards-text.ts";
 import { usageText } from "../runner/rent-usage.ts";
 import { askForSpike } from "../runner/spike.ts";
-import { say } from "./out.ts";
+import { fail, say } from "./out.ts";
+import { USAGE } from "./usage.ts";
 
 /** hive rent: lists the machines that are rented now. */
 export async function rent(): Promise<void> {
@@ -58,9 +59,26 @@ export async function rentSpike(): Promise<void> {
   say(await askForSpike());
 }
 
-/** hive rent shards: sets into how many shards a long run of all the tests goes, each of which rents a machine when none is there for it, for that `time` when there is one, or turns that off for `off`, or with no `word` says which of the two holds, and until when. */
-export async function rentShards(word?: string, time?: string): Promise<void> {
-  say(word === undefined ? await rentShardsText() : await setRentShards(word, time));
+/** hive rent shards, with what follows `shards`: sets into how many shards a long run of all the tests goes, each of which rents a machine when none is there for it, for a while with --for, and from how long a run is long with --over, or turns that off for `off`, or with nothing says which of the two holds, and until when. A set of arguments that it can't take is the usage, with exit 2. */
+export async function rentShards([word, ...rest]: string[]): Promise<void> {
+  const given = flagsIn(rest);
+  if (given === null || isShardsFlag(word) || (word === "off" && rest.length > 0)) return fail(USAGE, 2);
+  say(word === undefined ? await rentShardsText() : await setRentShards(word, given["--for"], given["--over"]));
+}
+
+type ShardsFlag = "--for" | "--over";
+
+const isShardsFlag = (word?: string): word is ShardsFlag => word === "--for" || word === "--over";
+
+/** What each flag of hive rent shards is given, in either order, or null when a word is no such flag, or a flag has nothing after it or is there twice. parseArgs isn't for this: it would take a number such as -8 for a flag, and allow the flags before the number. */
+function flagsIn(words: string[]): Partial<Record<ShardsFlag, string>> | null {
+  const given: Partial<Record<ShardsFlag, string>> = {};
+  for (let i = 0; i < words.length; i += 2) {
+    const [flag, value] = [words[i], words[i + 1]];
+    if (!isShardsFlag(flag) || value === undefined || given[flag] !== undefined) return null;
+    given[flag] = value;
+  }
+  return given;
 }
 
 /** hive rent profile: has hive ask AWS with the profile called `name` from now on, once AWS has answered with it, or with this computer's own sign-in for --none. With no `name` it says with which of them hive asks. */
