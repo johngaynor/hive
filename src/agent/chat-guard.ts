@@ -5,7 +5,7 @@
 // with the call left open. The tap then has hive start claude again, which asks
 // the hook about that same call. The session is given the tap in the hook's own
 // arguments, as `--approved=<call>` or `--denied=<call>`, so it counts for that
-// one call and for no later session.
+// one call and for no later session. chat-hook.ts writes those arguments.
 //
 // The few that only look at cards and pull requests, in the forms that
 // chat-looks.ts has, run with no tap. For these, and to tell which files a chat may
@@ -24,24 +24,8 @@ import type { Folders } from "./chat-change.ts";
 import { onlyLooks } from "./chat-looks.ts";
 import { couldRunNotifier, isRun } from "./guard.ts";
 
-/** What the user answered to a call that Claude asked for: the id of that call, and whether it may go on. */
-export interface Tap {
-  call: string;
-  approved: boolean;
-  /** Of a change, what told its file from another version of it as the user was shown the change, as seenOf gives that. */
-  seen?: string | undefined;
-}
-
 /** What no command of a chat may have in it: the variable and the keychain item that hold the bot's token, and the folder of the notifier's files. */
 const OF_THE_BOT = ["HIVE_TELEGRAM_TOKEN", "hive-telegram", ".hive/notifier"];
-
-/** The entry of this hook in the settings of a chat in `folders`, for a session that starts with `tap`, if any. When the hook crashes, can't start or takes too long, `onFailure` has Claude Code refuse the call, from v2.1.295. An older one goes on with it, with no tap. */
-export function chatGuard({ space, repos }: Folders, tap: Tap | undefined): object {
-  const where = [...space.map((folder) => `--space=${folder}`), ...repos.map((folder) => `--repo=${folder}`)];
-  const answer = tap === undefined ? [] : [`--${tap.approved ? "approved" : "denied"}=${tap.call}`, ...(tap.seen === undefined ? [] : [`--seen=${tap.seen}`])];
-  const command = [process.execPath, import.meta.filename, ...where, ...answer].map((arg) => `'${arg.replaceAll("'", `'\\''`)}'`).join(" ");
-  return { matcher: "Bash|Monitor|Edit|Write", hooks: [{ type: "command", command, onFailure: "block" }] };
-}
 
 /** What the hook says of a call, and why, or null when it has no word on it. */
 type Decision = { permissionDecision: "defer" | "allow" } | { permissionDecision: "deny"; permissionDecisionReason: string } | null;
