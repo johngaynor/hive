@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
-import { NAMED, SAYS_SHARD, SAYS_WITHOUT, WAITS, bothIdle, cardAt, countedBefore, didFor, dispatchHere, firstIn, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownHome, portOf, repoWithFile, shardsIn, startDispatcher, startTest, startUnfit, startWorker, startedBy, statuses, tableIn, tokenOf, uses, withoutIn } from "../dispatching.ts";
+import { NAMED, PINNED_AREA, SAYS_SHARD, SAYS_WITHOUT, WAITS, bothIdle, cardAt, countedBefore, didFor, dispatchHere, finish, firstIn, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownHome, pinnedRepo, portOf, repoWithFile, shardsIn, startDispatcher, startNamed, startTest, startUnfit, startWorker, startedBy, statuses, tableIn, tokenOf, uses, withoutIn } from "../dispatching.ts";
 import { hiveFolder, save } from "../../src/files.ts";
 import { OWN, dispatcherFile } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
@@ -167,6 +167,55 @@ for (const [what, others, waiting, shards, says, ...areas] of SPLITS) {
     const at = shards.map((shard) => printed.indexOf(`Shard ${shard.replace("/", " of ")}:\n`));
     assert.ok(at.every((place, i) => place >= 0 && (i === 0 || place > at[i - 1]!)), printed);
     for (const shard of shards) assert.ok(printed.includes(`printed by ${shard}\n`), printed);
+  });
+}
+
+const FEWER = "The tests run as one, since fewer than 2 machines are free.";
+const EACH_FREE = "The tests run as 2 shards, one for each machine that is free, and what they print shows once all have ended.";
+
+/** Each row is how the machines stand when hive test asks, in a repo with test-shards: 3 and with tests that took 600 seconds before: those that are kept for pinned runs, which are free, and how each other one stands. Then the TEST_SHARD of each run that the run goes as, the machines that these run on, and what hive test says of that. */
+const WITH_KEPT: [what: string, kept: string[], others: Record<string, "idle" | "busy" | "off">, shards: string[], on: string[], says: string][] = [
+  ["1 kept machine and 2 others are free, it goes as 2 shards on those", [OWN], { mini: "idle", studio: "idle" }, ["1/2", "2/2"], ["mini", "studio"], EACH_FREE],
+  ["1 kept machine and 1 other are free, it goes as one on that", [OWN], { mini: "idle" }, ["none"], ["mini"], FEWER],
+  ["2 kept machines are free and another is busy, it goes as one and waits for that", [OWN, "mini"], { studio: "busy" }, ["none"], ["studio"], FEWER],
+  ["2 kept machines are free and another is switched off, it goes as 2 shards on the kept ones", [OWN, "mini"], { studio: "off" }, ["1/2", "2/2"], [OWN, "mini"], EACH_FREE],
+];
+
+for (const [what, kept, others, shards, on, says] of WITH_KEPT) {
+  test(`with test-shards: 3, when ${what}, and hive test says so`, async (t) => {
+    const { home, said } = await startDispatcher(t, SHARD_WAITS_OR_NAMED);
+    await until("this Mac takes runs", () => said().includes("this Mac: takes runs.\n"));
+    const homes: Record<string, string> = { [OWN]: home };
+    for (const name of [...kept.filter((one) => one !== OWN), ...Object.keys(others)]) {
+      const computer = otherComputer(t, tokenOf(home));
+      homes[name] = computer.home;
+      startWorker(computer, portOf(home), name);
+      await until(`${name} takes runs`, () => said().includes(`${name}: takes runs.\n`));
+    }
+    for (const [i, machine] of kept.entries()) {
+      const pinned = startTest(t, pinnedRepo(t, machine, `p${i}`).checkout, PINNED_AREA);
+      letEnd(homes[machine]!, `p${i}`);
+      assert.equal(await pinned.ended, 0, pinned.said());
+    }
+    const busy = Object.values(others).includes("busy") ? startNamed(t, "b") : null;
+    const off = Object.keys(others).filter((name) => others[name] === "off");
+    if (off.length > 0) save(dispatcherFile("off"), `${off.join("\n")}\n`);
+    const stands = { ...Object.fromEntries(kept.map((name) => [name, "idle"])), ...others };
+    await until("each machine stands as it is to", async () => {
+      const { machines } = (await standsHere())!;
+      return Object.entries(stands).every(([name, state]) => machines.find((one) => one.name === name)?.state === state);
+    });
+
+    const { folder } = cardAt(t, "t", 3);
+    countedBefore(600);
+    const run = startTest(t, folder);
+    await until("hive test says how the tests run", () => run.said().includes("The tests run as "));
+    if (busy !== null) await finish(busy, homes.studio!);
+    await until("each shard runs", () => on.every((name) => shardsIn(homes[name]!).length === 1));
+    for (const one of Object.values(homes)) writeFileSync(path.join(one, "go"), "");
+    assert.equal(await run.ended, 0, run.said());
+    assert.deepEqual(run.said().match(/^The tests run as .*$/gm), [says]);
+    assert.deepEqual(Object.values(homes).flatMap(shardsIn).sort(), shards);
   });
 }
 
