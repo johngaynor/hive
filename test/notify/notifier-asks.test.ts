@@ -15,7 +15,7 @@ import { clonedRepo, commands, inSpace } from "../fake-claude.ts";
 import { FIRST_THREAD } from "../fake-telegram.ts";
 import type { FakeTelegram } from "../fake-telegram.ts";
 import { remember } from "../leftovers.ts";
-import { PAIRED, buttonsOf, chatFile, emptySpace, fresh, sentOf, spaceFolder, startNotifier, taken, textOf } from "./notifier-shared.ts";
+import { FIRST_UPDATE, PAIRED, buttonsOf, chatFile, emptySpace, fresh, sentOf, spaceFolder, startNotifier, taken, textOf } from "./notifier-shared.ts";
 
 /** A user who didn't pair the chat. */
 const OTHER = 222;
@@ -292,6 +292,28 @@ test("a command that was approved and is cut off as it runs isn't run again, and
   await at.stop();
 });
 
+/** Each row is what ends the reply while an approved command runs, how, and what the thread says of it. */
+const WHILE_IT_RUNS: [what: string, end: (telegram: FakeTelegram, claude: number) => void, told: string][] = [
+  ["a Stop", (telegram) => telegram.stop(PAIRED, FIRST_THREAD, FIRST_UPDATE), "Stopped."],
+  ["the end of its process", (_telegram, claude) => killHive(claude), CUT_OFF],
+];
+for (const [what, end, told] of WHILE_IT_RUNS) {
+  test(`after ${what} while an approved command runs, the thread says ${told} whatever Stop was noted before the tap, and the next message is answered`, async (t) => {
+    const { telegram, ...at } = await asking(t, { command: (file) => `echo a line >> "${file}"; while [ -e "${path.dirname(file)}" ]; do sleep 0.05; done` });
+    const { message, text, approve } = await at.open();
+    writeFileSync(chatFile(FIRST_THREAD, "stopped"), `${FIRST_UPDATE}\n`); // As of a Stop that came just as Claude asked for the command.
+    telegram.press(PAIRED, message, approve);
+    await until("the command runs", () => at.runs() === 1);
+    end(telegram, at.calls()[1]!.pid);
+    await says(telegram, told);
+    telegram.sendIn(PAIRED, FIRST_THREAD, "Go on.");
+    await says(telegram, "Re: Go on.");
+    assert.deepEqual(saidIn(telegram), [SAID, text, told, "Re: Go on."]);
+    assert.equal(at.runs(), 1);
+    await at.stop();
+  });
+}
+
 test("a command whose message says Approved as the chat's process is killed, before it was run, is run once when the notifier starts again", async (t) => {
   const { telegram, ...at } = await asking(t);
   const { message, approve } = await at.open();
@@ -395,7 +417,7 @@ const WAITED: [what: string, act: (telegram: FakeTelegram, buttons: Buttons) => 
 for (const [what, act, outcome, replies, asks] of WAITED) {
   test(`a message that waited from before the buttons came ${what}`, async (t) => {
     const { telegram, ...at } = await asking(t);
-    telegram.hold("sendMessage");
+    telegram.hold("sendRichMessage");
     telegram.send(PAIRED, `/new ${FIRST}`);
     await until("what Claude said is on its way", () => saidIn(telegram).length === 1);
     telegram.sendIn(PAIRED, FIRST_THREAD, "And why?");
