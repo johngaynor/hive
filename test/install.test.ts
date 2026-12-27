@@ -1,22 +1,25 @@
-// Starts hive: install, uninstall, notifier, dispatcher, test
+// Starts hive: install, uninstall, notifier, remote, dispatcher, test
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import type { AddressInfo } from "node:net";
 import { hostname, userInfo } from "node:os";
 import path from "node:path";
 import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
 import { text } from "node:stream/consumers";
+import { HiveError } from "../src/error.ts";
 import { END } from "../src/factory/factory.ts";
 import { uninstallKind } from "../src/launchd.ts";
 import type { Kind } from "../src/launchd.ts";
-import { dispatcherOf } from "../src/runner/reach.ts";
+import { dispatcherOf, mayNotEncrypt } from "../src/runner/reach.ts";
 import { git } from "../src/git/git.ts";
 import { isLocked, saveRun } from "../src/card/run-file.ts";
 import { watchOf } from "../src/watch/file.ts";
 import { makeWorktree } from "../src/git/worktree.ts";
-import { CLI, LIMIT, LOST, NAMED, WAITS, dispatcherIn, hasBegun, isGoing, leadNames, letEnd, otherComputer, portOf, rowsIn, runsOn, sandboxMark, startDispatcher, startNamed, startedBy, tokenOf } from "./dispatching.ts";
+import { CLI, LIMIT, LOST, NAMED, WAITS, dispatcherIn, hasBegun, isGoing, leadNames, letEnd, otherComputer, ownAddresses, portOf, rowsIn, runsOn, sandboxMark, startDispatcher, startNamed, startedBy, tokenOf } from "./dispatching.ts";
 import type { Computer } from "./dispatching.ts";
 import { TAKES_AREAS, clonedRepo, fakeGh, ghPull, newRun, setEnv, until, whyRefused } from "./fake-claude.ts";
 import { STOPS, workingClaude } from "./fake-cli.ts";
@@ -44,7 +47,8 @@ const BARE = "/usr/bin:/bin:/usr/sbin:/sbin";
  * would take it for its own and stop it (see tests-wont-end.test.ts). bash makes
  * that group, since sh can't on every system without a terminal. The agent left
  * from hive web is loaded while the file `web-loaded` is there, and its bootout
- * removes that file at once.
+ * removes that file at once. Its bootstrap starts no process, but does what the
+ * file `starts` says, if that is there.
  */
 const launchctlOf = (kind: Kind) => `cd "$HOME/launchd" || exit
 echo "$*" >> calls
@@ -54,7 +58,8 @@ case "$1 $2" in
   "bootstrap ${DOMAIN}")
     [ ! -e nobody ] || { echo "Bootstrap failed: 125: Domain does not support specified action" >&2; exit 125; }
     [ ! -e broken ] && [ ! -e loaded ] || { echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; }
-    : > loaded ;;
+    : > loaded
+    [ ! -e starts ] || . ./starts ;;
   "bootout ${serviceOf(kind)}")
     [ ! -e stuck ] || { echo "Boot-out failed: 1: Operation not permitted" >&2; exit 1; }
     pid=$(cat loaded)
@@ -72,7 +77,7 @@ interface Mac extends Computer {
   kind: Kind;
   hive: (...args: string[]) => { status: number | null; stdout: string; stderr: string };
   /** Makes a file that the stand-in for launchctl goes by. */
-  note: (name: "nobody" | "broken" | "stuck" | "loaded" | "web-loaded", text?: string) => void;
+  note: (name: "nobody" | "broken" | "stuck" | "loaded" | "web-loaded" | "starts", text?: string) => void;
   /** What launchctl was called with so far, without the calls that only ask. */
   changes: () => string[];
   plist: string;
@@ -206,14 +211,16 @@ async function launchDispatcher(mini: Mac): Promise<Launched> {
   return launched;
 }
 
-/** Runs hive uninstall. It isn't mini.hive, which holds up this process. What launchd started is this one's child here, and would count as running until it is asked how that ended. */
-async function remove({ home, env, kind }: Mac | Linux): Promise<{ status: number | null; stdout: string; stderr: string }> {
-  const removing = spawn(process.execPath, [CLI, "uninstall", kind], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"] });
-  const [stdout, stderr, [status]] = await Promise.all([text(removing.stdout), text(removing.stderr), once(removing, "close")]);
+/** Runs hive install or hive uninstall while what launchd started runs. It isn't mini.hive, which holds up this process. What launchd started is this one's child here, and would count as running until it is asked how that ended. */
+async function whileItRuns({ home, env, kind }: Mac | Linux, command: "install" | "uninstall"): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  const running = spawn(process.execPath, [CLI, command, kind], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"] });
+  const [stdout, stderr, [status]] = await Promise.all([text(running.stdout), text(running.stderr), once(running, "close")]);
   return { status: status as number | null, stdout, stderr };
 }
 
-/** The whole plist of an agent called `name`, that runs `command` in `folder`. Only the dispatcher's and the notifier's are told by a variable that launchd started it. */
+const remove = (computer: Mac | Linux) => whileItRuns(computer, "uninstall");
+
+/** The whole plist of an agent called `name`, that runs `command` in `folder`. Only those of the dispatcher, the notifier and hive remote are told by a variable that launchd started them. */
 const agentOf = ({ home, login }: Mac, name: string, command: string, folder: string, keepAlive: string) => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -229,7 +236,7 @@ const agentOf = ({ home, login }: Mac, name: string, command: string, folder: st
 <key>EnvironmentVariables</key>
 <dict>
 <key>SHELL</key>
-<string>${login}</string>${name === "dispatcher" || name === "notifier" ?"\n<key>HIVE_FROM_LAUNCHD</key>\n<string>1</string>" : ""}
+<string>${login}</string>${["dispatcher", "notifier", "remote"].includes(name) ? "\n<key>HIVE_FROM_LAUNCHD</key>\n<string>1</string>" : ""}
 </dict>
 <key>WorkingDirectory</key>
 <string>${folder}</string>
@@ -254,7 +261,7 @@ const watchPlistOf = (mini: Mac, name: string, repo: string) => agentOf(mini, na
 /** The files in the folder that launchd reads at login. */
 const installedOn = ({ plist }: Mac) => (existsSync(path.dirname(plist)) ? readdirSync(path.dirname(plist)).sort() : []);
 
-/** Starts what the plist says as launchd does: in a process group of its own, with nothing of this environment but the mark of hive's sandbox, which the tests may be in. */
+/** Starts what the plist says as launchd does: in a process group of its own, with its output in the log, and with nothing of this environment but the mark of hive's sandbox, which the tests may be in. */
 function startAsLaunchd({ home, login }: Mac, plist: string) {
   const text = readFileSync(plist, "utf8");
   const plain = (xml: string) => xml.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
@@ -263,7 +270,12 @@ function startAsLaunchd({ home, login }: Mac, plist: string) {
   const cwd = plain(/<key>WorkingDirectory<\/key>\n<string>(.*?)<\/string>/s.exec(text)![1]!);
   const own = /<key>EnvironmentVariables<\/key>\n<dict>(.*?)<\/dict>/s.exec(text)![1]!.matchAll(/<key>(.*?)<\/key>\n<string>(.*?)<\/string>/gs);
   const { username } = userInfo();
-  return spawn(shell!, args, { cwd, env: { HOME: home, USER: username, LOGNAME: username, SHELL: login, PATH: BARE, ...sandboxMark(), ...Object.fromEntries([...own].map(([, name, value]) => [name!, plain(value!)])) }, stdio: "ignore", detached: true });
+  const log = openSync(plain(/<key>StandardOutPath<\/key>\n<string>(.*?)<\/string>/s.exec(text)![1]!), "a");
+  try {
+    return spawn(shell!, args, { cwd, env: { HOME: home, USER: username, LOGNAME: username, SHELL: login, PATH: BARE, ...sandboxMark(), ...Object.fromEntries([...own].map(([, name, value]) => [name!, plain(value!)])) }, stdio: ["ignore", log, log], detached: true });
+  } finally {
+    closeSync(log); // The process has its own.
+  }
 }
 
 interface Launched {
@@ -298,16 +310,24 @@ test("hive install worker has launchd start the worker now, at login and each ti
   assert.deepEqual(readdirSync(path.dirname(mini.plist)), ["hive.worker.plist"]);
 });
 
-test("with nobody signed in on the screen, hive install worker says that the worker starts at the next login, and hive uninstall worker removes it all the same", async (t) => {
-  const mini = mac(t, "worker");
-  mini.note("nobody");
-  const { status, stdout, stderr } = mini.hive("install", "worker", "100.64.0.1", "mini");
-  assert.deepEqual([status, stderr], [0, ""]);
-  assert.match(stdout, /^Nobody is signed in on this computer's screen, so the worker mini starts at the next login/);
-  assert.equal(readFileSync(mini.plist, "utf8"), plistOf(mini, "'100.64.0.1' 'mini'"));
-  assert.equal(mini.hive("uninstall", "worker").status, 0);
-  assert.ok(!existsSync(mini.plist));
-});
+/** Each row is a kind of process that is installed with nobody signed in, what it is given, what hive says of it, and its plist. */
+const NOBODY: [kind: Kind, args: string[], says: RegExp, plist: (mini: Mac) => string][] = [
+  ["worker", ["100.64.0.1", "mini"], /^Nobody is signed in on this computer's screen, so the worker mini starts at the next login/, (mini) => plistOf(mini, "'100.64.0.1' 'mini'")],
+  ["remote", [], /^Nobody is signed in on this computer's screen, so hive remote starts at the next login, and again each time that it crashes or ends with an error\. What it says goes to /, (mini) => agentOf(mini, "remote", "remote", mini.home, AFTER_ERROR)],
+];
+
+for (const [kind, args, says, plist] of NOBODY) {
+  test(`with nobody signed in on the screen, hive install ${kind} says that it starts at the next login, and hive uninstall ${kind} removes it all the same`, async (t) => {
+    const mini = mac(t, kind);
+    mini.note("nobody");
+    const { status, stdout, stderr } = mini.hive("install", kind, ...args);
+    assert.deepEqual([status, stderr], [0, ""]);
+    assert.match(stdout, says);
+    assert.equal(readFileSync(mini.plist, "utf8"), plist(mini));
+    assert.equal(mini.hive("uninstall", kind).status, 0);
+    assert.ok(!existsSync(mini.plist));
+  });
+}
 
 /** What hive install worker says when the network of the address that `where` names may not encrypt. */
 const unencrypted = (where: string) => `Warning: the workers' token and your code cross the network of ${where} unencrypted, unless something else encrypts it, such as a VPN. Others on that network may read them, or answer in the dispatcher's place and run commands on this computer. ${ADVICE}`;
@@ -378,12 +398,13 @@ function shut(folder: string, mode = 0o000): () => void {
 const unreadIn = (folder: string) => ({ home }: Mac) => `Nothing is installed, since hive can't tell which repos ${home}/${folder} stands for: EACCES: permission denied, `;
 
 /** Each row is what hive doesn't install, why, what makes it so, which may give back a function that undoes it, what it is given, what it says, and the calls that change something. */
-const REFUSED: [kind: "worker" | "watch", why: string, set: (mini: Mac, t: TestContext) => unknown, args: string[], says: string | ((mini: Mac) => string), changes: (mini: Mac) => string[]][] = [
+const REFUSED: [kind: "worker" | "remote" | "watch", why: string, set: (mini: Mac, t: TestContext) => unknown, args: string[], says: string | ((mini: Mac) => string), changes: (mini: Mac) => string[]][] = [
   ["worker", "the address is none", () => {}, ["http://mac.local", "mini"], "http://mac.local is no address of a dispatcher.", () => []],
   ["worker", "no worker can have the name", () => {}, ["100.64.0.2", "my mini"], "A worker can't be called my mini.", () => []],
   ["worker", "a login shell finds no node, though this terminal does", noNode, ["100.64.0.2", "mini"], "node isn't installed, or isn't on the PATH of a login shell", () => []],
   ["worker", "there is no launchctl", noLaunchctl, ["100.64.0.2", "mini"], "there is no launchctl here", () => []],
   ["worker", "launchctl can't load it", ({ note }) => note("broken"), ["100.64.0.2", "mini"], "Bootstrap failed: 5: Input/output error", ({ plist }) => [`bootstrap ${DOMAIN} ${plist}`]],
+  ["remote", "launchctl can't load it", ({ note }) => note("broken"), [], "launchd couldn't start the hive remote, so it isn't installed: Bootstrap failed: 5: Input/output error", ({ plist }) => [`bootstrap ${DOMAIN} ${plist}`]],
   ["watch", "a folder after a good one is in no checkout", withRepo, ["repo", "launchd"], "launchd is in no git checkout", () => []],
   ["watch", "a folder doesn't exist", withRepo, ["repo", "gone"], "gone is in no git checkout", () => []],
   ["watch", "a repo's main folder is bare", ({ home }, t) => void git(clonedRepo(t).origin, "worktree", "add", "--quiet", "--detach", path.join(home, "tree")), ["tree"], "origin.git, is no checkout", () => []],
@@ -399,7 +420,7 @@ const REFUSED: [kind: "worker" | "watch", why: string, set: (mini: Mac, t: TestC
 
 for (const [kind, why, set, args, says, changes] of REFUSED) {
   test(`hive install ${kind} says why and installs nothing when ${why}`, async (t) => {
-    const mini = mac(t);
+    const mini = mac(t, kind === "watch" ? "worker" : kind);
     const undo = set(mini, t);
     const { status, stdout, stderr } = mini.hive("install", kind, ...args);
     if (typeof undo === "function") undo();
@@ -671,6 +692,147 @@ test("a notifier that runs already goes on after hive install notifier and hive 
   assert.deepEqual(await once(own, "close"), [130, null]);
 });
 
+test("hive install remote has launchd start hive remote now, at login and when it ends with an error, and says where its output goes and how to take it out", async (t) => {
+  const mini = mac(t, "remote");
+  const { status, stdout, stderr } = mini.hive("install", "remote");
+  assert.deepEqual([status, stderr], [0, ""]);
+  assert.equal(stdout, `The hive remote has started, and starts again at each login and each time that it crashes or ends with an error. What it says goes to ${mini.home}/.hive/remote.log. To stop it and have it start no more:\n  node ${CLI} uninstall remote\n`);
+  assert.equal(readFileSync(mini.plist, "utf8"), agentOf(mini, "remote", "remote", mini.home, AFTER_ERROR));
+  assert.deepEqual(mini.changes(), [`bootstrap ${DOMAIN} ${mini.plist}`]);
+});
+
+/** What launchd's own hive remote couldn't start with if no other ran, which is no reason for launchd to start it again while one does. */
+const CANT_START: ((mini: Mac) => void)[] = [
+  (mini) => setRemotePort(mini, 70000),
+  (mini) => {
+    setRemotePort(mini, 0);
+    writeFileSync(path.join(mini.home, ".hive/address"), "mac.local\n");
+  },
+  ({ home }) => {
+    rmSync(path.join(home, ".hive/address"));
+    mkdirSync(path.join(home, ".hive/address"));
+  },
+];
+
+test("a hive remote that runs already goes on after hive install remote and hive uninstall remote, which say so, and the one that launchd starts ends with 0, also when its port or address can't be used", async (t) => {
+  const mini = mac(t, "remote");
+  const own = spawn(process.execPath, [CLI, "remote"], { cwd: mini.home, env: { ...mini.env, HIVE_REMOTE_PORT: "0" }, stdio: ["ignore", "pipe", "pipe"] });
+  const { said, has } = heard("hive remote", own);
+  t.after(() => void own.kill("SIGKILL"));
+  await has("Ctrl-C", 30);
+
+  const installed = mini.hive("install", "remote");
+  assert.deepEqual([installed.status, installed.stderr], [0, ""]);
+  assert.match(installed.stdout, /^A hive remote runs already on this computer, so that one goes on\. From the next login, hive remote starts by itself, /);
+  assert.deepEqual(await launch(mini).ended, [0, null]);
+  for (const set of CANT_START) {
+    set(mini);
+    assert.deepEqual(await launch(mini).ended, [0, null], logOfRemote(mini));
+  }
+  assert.equal(logOfRemote(mini), "A hive remote is running already on this computer. To run it here instead, stop that one first.\n".repeat(1 + CANT_START.length));
+  assert.deepEqual(await remove(mini), { status: 0, stdout: "The hive remote doesn't start by itself any more. One that launchd didn't start still runs, and goes on.\n", stderr: "" });
+  assert.equal(own.exitCode, null, said());
+  own.kill("SIGTERM");
+  assert.deepEqual(await once(own, "close"), [130, null]);
+});
+
+/** Has the login shell set the port of hive remote too, as its profile does. */
+const setRemotePort = ({ put, env }: Mac, port: number) => put("login", `HIVE_REMOTE_PORT=${port} PATH='${path.dirname(process.execPath)}:${env.PATH}' exec sh -c "$2"`);
+
+/** A server on a port of this computer that was free. */
+async function portTaken(t: TestContext): Promise<{ port: number; free: () => Promise<unknown> }> {
+  const server = createServer();
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  t.after(() => void server.close());
+  return { port: (server.address() as AddressInfo).port, free: () => once(server.close(), "close") };
+}
+
+/** What hive remote said in the log that its plist names. */
+const logOfRemote = ({ home }: Mac) => readFileSync(path.join(home, ".hive/remote.log"), "utf8");
+
+/** Each row is why a hive remote that launchd started can't start while no other runs, what its address file has, or null for none, and how what it says starts. Its port is taken only when it has no address. */
+const STARTS_AGAIN: [why: string, address: string | null, says: (mini: Mac, port: number) => string][] = [
+  ["something else listens on its port", null, (_, port) => `hive remote can't listen on port ${port}, since something else does. `],
+  ["its computer doesn't have its address, as while Tailscale is off", "192.0.2.1", ({ home }) => `hive remote can't listen on 192.0.2.1, which is in ${home}/.hive/address, since this computer doesn't have that address now. `],
+  ["its address is a name", "mac.local", ({ home }) => `hive remote can't listen on mac.local, which is in ${home}/.hive/address, since that is no IP address. `],
+];
+
+for (const [why, address, says] of STARTS_AGAIN) {
+  test(`a hive remote that launchd started says so in its log and ends with 1 when ${why}, so that launchd starts it again`, async (t) => {
+    const mini = mac(t, "remote");
+    const { port } = await portTaken(t);
+    setRemotePort(mini, address === null ? port : 0);
+    assert.equal(mini.hive("install", "remote").status, 0);
+    if (address !== null) writeFileSync(path.join(mini.home, ".hive/address"), `${address}\n`);
+    assert.deepEqual(await launch(mini).ended, [1, null]);
+    assert.ok(logOfRemote(mini).startsWith(says(mini, port)), logOfRemote(mini));
+  });
+}
+
+test("a hive remote that launchd started warns in its log of an address whose network may not encrypt, and names hive install remote to take up another", async (t) => {
+  const network = (await ownAddresses()).find(mayNotEncrypt) ?? assert.fail("this computer is on no network besides Tailscale's");
+  const mini = mac(t, "remote");
+  setRemotePort(mini, 0);
+  assert.equal(mini.hive("install", "remote").status, 0);
+  writeFileSync(path.join(mini.home, ".hive/address"), `${network}\n`);
+  const { pid, ended } = launch(mini);
+  await until("it says how to stop it", () => logOfRemote(mini).endsWith(" uninstall remote.\n"), 30);
+  remember();
+  process.kill(pid, "SIGTERM");
+  assert.deepEqual(await ended, [0, null]);
+  const [warning, serving] = logOfRemote(mini).split("\n");
+  assert.equal(warning, `Warning: hive remote's token and what it says of your cards cross the network of ${network} unencrypted, unless something else encrypts it, such as a VPN. Others on that network may read them. Put this computer's Tailscale address in ${mini.home}/.hive/address instead, and run node ${CLI} install remote again.`);
+  assert.match(serving!, /^Serving how your cards stand, for AI apps, at .*, and at no other address\. /);
+});
+
+/** Has the stand-in's bootstrap start a hive remote, as launchd does, note its pid in `loaded`, and return once that one has its lock. It has a process group of its own, as what the bootout leaves waiting has. */
+const STARTS_REMOTE = `HIVE_FROM_LAUNCHD=1 HIVE_REMOTE_PORT=0 bash -c 'set -m; "$0" "$1" remote < /dev/null > /dev/null 2>&1 & echo $! > loaded' '${process.execPath}' '${CLI}'
+until [ -e ../.hive/remote/lock ]; do kill -0 "$(cat loaded)" || exit 1; sleep 0.05; done
+`;
+
+test("another hive install remote stops the hive remote that launchd started and has a new one start, and doesn't say that one goes on", async (t) => {
+  const mini = mac(t, "remote");
+  setRemotePort(mini, 0);
+  const first = mini.hive("install", "remote");
+  assert.equal(first.status, 0, first.stderr);
+  const { pid, ended } = launch(mini);
+  mini.note("loaded", String(pid));
+  await until("it has its lock, by which the install tells that it runs", () => existsSync(path.join(mini.home, ".hive/remote/lock")), 30);
+
+  remember();
+  mini.note("starts", STARTS_REMOTE);
+  const second = await whileItRuns(mini, "install");
+  const next = Number(readFileSync(path.join(mini.home, "launchd/loaded"), "utf8"));
+  remember(next); // What started it has ended.
+  assert.match(first.stdout, /^The hive remote has started, /);
+  assert.deepEqual(second, { status: 0, stdout: first.stdout, stderr: "" });
+  assert.deepEqual(await ended, [0, null]);
+  assert.notEqual(next, pid);
+  assert.equal(parseInt(readFileSync(path.join(mini.home, ".hive/remote/lock"), "utf8")), next, "the new one runs");
+  const load = `bootstrap ${DOMAIN} ${mini.plist}`;
+  assert.deepEqual(mini.changes(), [load, `bootout ${serviceOf("remote")}`, load]);
+});
+
+test("hive uninstall remote stops the hive remote that launchd started, which answers on the port that the login shell sets and ends with 0, and then there is none to remove", async (t) => {
+  const mini = mac(t, "remote");
+  const { port, free } = await portTaken(t);
+  await free();
+  setRemotePort(mini, port);
+  assert.equal(mini.hive("install", "remote").status, 0);
+  const { pid, ended } = launch(mini);
+  mini.note("loaded", String(pid));
+  const answers = () => fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST", signal: AbortSignal.timeout(10_000) }).then(({ status }) => status, () => null); // It refuses the connection until it listens.
+  await until("it answers", async () => (await answers()) === 401, 30);
+
+  remember();
+  assert.deepEqual(await remove(mini), { status: 0, stdout: "The hive remote has stopped, and doesn't start by itself any more.\n", stderr: "" });
+  assert.deepEqual(await ended, [0, null]);
+  assert.equal(logOfRemote(mini), `Serving how your cards stand, for AI apps on this computer alone, at http://127.0.0.1:${port}/mcp. Each request needs the token in ${mini.home}/.hive/remote/token. For AI apps on other computers too, put an IP address of this one, such as its Tailscale address, in ${mini.home}/.hive/address, and run node ${CLI} install remote again. To stop it and have it start no more, run node ${CLI} uninstall remote.\n`, "it names no Ctrl-C, since it has no terminal");
+  assert.ok(!existsSync(mini.plist));
+  const again = mini.hive("uninstall", "remote");
+  assert.deepEqual([again.status, again.stdout, again.stderr], [1, "", "No hive remote is installed on this computer, so there is none to remove.\n"]);
+});
+
 const stopInPanel = (pid: number) => assert.equal(spawnSync(process.execPath, [STOP, String(pid)]).status, 0);
 
 /** Each row is how a dispatcher that launchd started ends, what makes it so before it starts and once it runs the tests, and its exit code and signal. launchd starts it again unless the code is 0. */
@@ -802,14 +964,16 @@ test("what the stand-in for launchctl leaves waiting for an agent isn't stopped 
   await until("the agent is gone", () => !existsSync(loaded));
 });
 
-test("an agent that launchctl can't stop stays installed, and why is told", async (t) => {
-  const mini = mac(t, "worker");
-  assert.equal(mini.hive("install", "worker", "100.64.0.2", "mini").status, 0);
-  mini.note("stuck");
-  for (const name of ["HOME", "PATH"]) setEnv(t, name, mini.env[name]);
-  await assert.rejects(uninstallKind("worker", 300), /Boot-out failed: 1: Operation not permitted/);
-  assert.ok(existsSync(mini.plist));
-});
+for (const [kind, called, ...args] of [["worker", "worker", "100.64.0.2", "mini"], ["remote", "hive remote"]] as const) {
+  test(`a ${called} that launchctl can't stop stays installed, and why is told`, async (t) => {
+    const mini = mac(t, kind);
+    assert.equal(mini.hive("install", kind, ...args).status, 0);
+    mini.note("stuck");
+    for (const name of ["HOME", "PATH"]) setEnv(t, name, mini.env[name]);
+    await assert.rejects(uninstallKind(kind, 300), new HiveError(`launchd couldn't stop the ${called} that is installed, so that one is still there: Boot-out failed: 1: Operation not permitted`));
+    assert.ok(existsSync(mini.plist));
+  });
+}
 
 /** The whole unit of a worker whose arguments, as the shell reads them, are `args`. */
 const unitOf = ({ login, log }: Linux, args: string) => `[Unit]
@@ -1113,7 +1277,7 @@ test("on Linux, a worker that systemctl can't stop stays installed after hive un
   assert.deepEqual(box.calls().slice(3), [ASKS, DISABLE, ASKS, DISABLE]);
 });
 
-for (const [kind, ...args] of [["dispatcher"], ["notifier"], ["watch", "repo"]] as const) {
+for (const [kind, ...args] of [["dispatcher"], ["notifier"], ["remote"], ["watch", "repo"]] as const) {
   test(`on Linux, hive install ${kind} still asks for launchctl, and doesn't call systemctl`, async (t) => {
     const box = linux(t);
     withRepo(box);

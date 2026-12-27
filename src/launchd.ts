@@ -1,10 +1,10 @@
 // Has launchd, which starts what runs by itself on a Mac, start a process of hive
 // for whoever is signed in there, and takes that away again. Each such process has
 // an agent, which is a file that launchd reads at login. There is one worker at
-// most, which launchd keeps running, one dispatcher and one notifier, which it
-// starts again after an error, and a watch for each repo, which it starts at login
-// and then leaves alone. An agent left from hive web, which hive no longer has, is
-// removed by the next install or uninstall.
+// most, which launchd keeps running, one dispatcher, one notifier and one hive
+// remote, which it starts again after an error, and a watch for each repo, which it
+// starts at login and then leaves alone. An agent left from hive web, which hive no
+// longer has, is removed by the next install or uninstall.
 //
 // launchctl is always called by its name alone, so that the tests can put a
 // stand-in for it on the PATH.
@@ -19,8 +19,11 @@ import { HiveError } from "./error.ts";
 import { hiveFolder, writeOwn } from "./files.ts";
 import { quoted } from "./plain.ts";
 
-/** Which process of hive an agent runs, of which there is one at most: the worker, the dispatcher or the notifier. */
-export type Kind = "worker" | "dispatcher" | "notifier";
+/** Which process of hive an agent runs, of which there is one at most: the worker, the dispatcher, the notifier or hive remote. */
+export type Kind = "worker" | "dispatcher" | "notifier" | "remote";
+
+/** What one of this kind is called in what hive says, after `the` or `No`. */
+export const calledIn = (kind: Kind): string => (kind === "remote" ? "hive remote" : kind);
 
 /** Which process of hive an agent runs: one of those, or the watch of one repo. */
 type Name = Kind | `${typeof WATCH}${string}`;
@@ -84,7 +87,7 @@ export async function installKind(name: Kind, args: string[], again: "always" | 
   if (failed === null) return { starts: "now", log };
   if (launchctl("print", domain()) !== null) return { starts: "at login", log }; // The domain is there only while the user is signed in on the screen.
   rmSync(plist);
-  throw new HiveError(`launchd couldn't start the ${name}, so it isn't installed: ${failed}`);
+  throw new HiveError(`launchd couldn't start the ${calledIn(name)}, so it isn't installed: ${failed}`);
 }
 
 /** Stops the agent of this kind that is installed, and removes it. `limit` is how long that can take to stop, in milliseconds. */
@@ -92,7 +95,7 @@ export async function uninstallKind(name: Kind, limit = GONE): Promise<void> {
   removeOldWeb();
   const plist = plistOf(name);
   const wasLoaded = await stop(name, limit);
-  if (!wasLoaded && !existsSync(plist)) throw new HiveError(`No ${name} is installed on this computer, so there is none to remove.`);
+  if (!wasLoaded && !existsSync(plist)) throw new HiveError(`No ${calledIn(name)} is installed on this computer, so there is none to remove.`);
   rmSync(plist, { force: true });
 }
 
@@ -138,13 +141,13 @@ function write(agent: Agent, shell: string): { plist: string; log: string } {
   return { plist, log };
 }
 
-/** Has launchd stop the agent of this name and waits until it is gone. Gives back whether launchd had it. */
-async function stop(name: Name, limit: number): Promise<boolean> {
+/** Has launchd stop the agent of this kind and waits until it is gone. Gives back whether launchd had it. */
+async function stop(name: Kind, limit: number): Promise<boolean> {
   const isLoaded = () => launchctl("print", service(name)) === null;
   if (!isLoaded()) return false;
   const failed = launchctl("bootout", service(name)); // It can also fail since the process hasn't ended yet, so whether the agent goes is what counts.
   for (const end = Date.now() + limit; isLoaded(); await wait(100)) {
-    if (Date.now() > end) throw new HiveError(`launchd couldn't stop the ${name} that is installed, so that one is still there: ${failed ?? `it still runs after ${limit / 1000} seconds`}`);
+    if (Date.now() > end) throw new HiveError(`launchd couldn't stop the ${calledIn(name)} that is installed, so that one is still there: ${failed ?? `it still runs after ${limit / 1000} seconds`}`);
   }
   return true;
 }

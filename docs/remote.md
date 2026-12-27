@@ -1,6 +1,6 @@
 # Your cards in an AI app
 
-`hive remote` lets an AI app, on this computer or on [another machine](#an-app-on-another-machine), ask which spaces you have, and how your cards stand, in every space at once or in one. It is an [MCP](https://modelcontextprotocol.io) server, which speaks Streamable HTTP. Start it in a terminal, where it runs until you stop it:
+`hive remote` lets an AI app, on this computer or on [another machine](#an-app-on-another-machine), ask which spaces you have, and how your cards stand, in every space at once or in one. It is an [MCP](https://modelcontextprotocol.io) server, which speaks Streamable HTTP. Start it in a terminal, where it runs until you stop it, or have it [start by itself](#starting-it-at-login):
 
 ```sh
 hive remote
@@ -10,8 +10,29 @@ It says at which URL it answers, which is `http://127.0.0.1:4484/mcp`, and which
 
 - **It listens on `127.0.0.1` alone,** so no other computer reaches it, until you [name an address](#an-app-on-another-machine) for that. It says at its start how to.
 - **`HIVE_REMOTE_PORT` sets another port,** and `0` takes any that is free.
-- **One runs on a computer at most.** A second one says that one runs already, and ends with 1.
+- **One runs on a computer at most.** A second one says that one runs already, and ends with 1, or with 0 when launchd started it.
 - **When hive itself has changed, it starts again** with the new code, at the same URL and with the same token.
+
+## Starting it at login
+
+On a Mac, one command has launchd start `hive remote` at once, at each login, and again when it crashes, is killed or ends with an error:
+
+```sh
+hive install remote
+```
+
+Another command stops that one, and has it start no more:
+
+```sh
+hive uninstall remote
+```
+
+- **Once you stop it, it stays off** until the next login. To have launchd start it at once, run `hive install remote` again. That also stops one that launchd started and starts it anew. So run it wherever this page says to start `hive remote` again, such as after a change to `~/.hive/address`.
+- **One that runs already goes on,** such as one in a terminal, and the install says so. Once that one ends, launchd starts none before the next login or another install.
+- **What it says goes to `~/.hive/remote.log`,** which only you can read. That has its URL, and when it doesn't run, such as when something else listens on its port, the reason.
+- **Set `HIVE_REMOTE_PORT` in the profile of your login shell,** which on a Mac is `~/.zprofile`, as in `export HIVE_REMOTE_PORT=5000`, and then install it again. It gets nothing that you set only in a terminal or in `~/.zshrc`.
+
+What `node` and the checkout of hive need for it, and what happens when nobody is signed in on the Mac's screen, is as for [the dispatcher](tests.md#a-dispatcher-that-starts-by-itself).
 
 ## The token
 
@@ -58,7 +79,7 @@ What to know of the address:
 
 - **Use a Tailscale address,** since Tailscale encrypts what crosses its network. `hive remote` speaks plain HTTP, so on any other network, others may read the token and what it says of your cards. It warns of that at each start when the address is neither Tailscale's nor the computer's own loopback, and runs all the same. It goes by the address alone, so it warns of another VPN too.
 - **The dispatcher listens on it too.** The file is [the same one](tests.md#listening-on-one-address), so an address that you put there for the dispatcher's workers opens `hive remote` to that network as well, and the other way round. Each goes by the file as it is when it starts. To have both listen on `127.0.0.1` alone again, remove the file or empty it, and start both again.
-- **`hive remote` doesn't start without it.** When the computer doesn't have the address just then, such as while Tailscale is off, or when the file can't be read or has something that isn't one IP address, such as a name or `0.0.0.0`, it says so and ends with 1.
+- **`hive remote` doesn't start without it.** When the computer doesn't have the address just then, such as while Tailscale is off, or when the file can't be read or has something that isn't one IP address, such as a name or `0.0.0.0`, it says so and ends with 1. One that [launchd started](#starting-it-at-login) is then started again until it can listen there.
 
 **Don't give the hub an SSH key to hive's machine.** What the hub reads can steer its model, and with a key it could then run any command there as you. With the token alone, it can only read what `hive remote` answers.
 
@@ -161,4 +182,4 @@ What an app asks for may go to the company behind its model, so an answer has on
 
 ## What it can't do
 
-It can't start, answer or stop a card, or change a space, and shows neither a card's hand-offs nor its log. It doesn't start by itself at login.
+It can't start, answer or stop a card, or change a space, and shows neither a card's hand-offs nor its log.
