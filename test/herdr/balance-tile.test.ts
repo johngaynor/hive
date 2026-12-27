@@ -70,7 +70,7 @@ for (const [what, figures, means, inShards = byView(() => null)] of PRINTED) {
     const before = Date.now();
     const lines = linesAt(before, figures);
     const said = await printed(t, (file) => writeFileSync(file, `${textOfLines(lines)}{"time":"20`));
-    const settings = { level: { level: "off", most: 0, ends: null }, max: 32, shards: { number: null, ends: null } }; // As for a hive that never had a level set, nor a figure, nor the shards.
+    const settings = { level: { level: "off", most: 0, ends: null }, max: 32, shards: { number: "auto", ends: null } }; // As for a hive that never had a level set, nor a figure, nor the shards.
     const either = [before, Date.now()].map((now) => ({ ...byView((view) => balanceChart(lines, now, view)), ...settings })); // Another minute may have begun meanwhile.
     assert.ok(either.some((one) => isDeepStrictEqual(one, said)), JSON.stringify(said));
     assert.deepEqual(byView((view) => said[view]?.mean ?? null), means);
@@ -364,9 +364,10 @@ function takesClick(el: any): boolean {
   return true;
 }
 
-/** What balance.ts prints of hive rent shards: the number, or null for off, and when it ends, or why that can't be told. */
-type Shards = { number: number | null; ends: number | null } | { problem: string };
-const OFF: Shards = { number: null, ends: null };
+/** What balance.ts prints of hive rent shards: the number, or auto or off, and when it ends, or why that can't be told. */
+type Shards = { number: number | "auto" | "off"; ends: number | null } | { problem: string };
+const AUTO: Shards = { number: "auto", ends: null };
+const OFF: Shards = { number: "off", ends: null };
 const forGood = (number: number): Shards => ({ number, ends: null });
 
 /** What balance.ts prints with the chart while that level holds, or with none that can be read. `most` is how many machines are rented at most there, and `max` how many at max, each null when it can't be told, and `shards` what hive rent shards is set to. */
@@ -502,12 +503,13 @@ for (const [holds, ends, word, args] of CLICKED) {
 
 /** Each row is what hive rent shards is set to, as balance.ts has it, the word on the dropdown under Shards, and the lines of the menu that a click on it opens, with the tick. */
 const SHARDS_MENUS: [what: string, set: Shards, word: string, lines: string[]][] = [
-  ["it is off", OFF, "Off", ["✓", "Off", "4", "8", "16", "32"]],
-  ["it is 8", forGood(8), "8", ["Off", "4", "✓", "8", "16", "32"]],
-  ["it is 8 for a while", { number: 8, ends: SOON }, "8", ["Off", "4", "✓", "8", "16", "32"]],
-  ["it is 2", forGood(2), "2", ["Off", "✓", "2", "4", "8", "16", "32"]],
-  ["it is 12", forGood(12), "12", ["Off", "4", "8", "✓", "12", "16", "32"]],
-  ["it can't be read", { problem: PROBLEM }, "–", ["Off", "4", "8", "16", "32"]],
+  ["it is auto", AUTO, "Auto", ["✓", "Auto", "Off", "4", "8", "16", "32"]],
+  ["it is off", OFF, "Off", ["Auto", "✓", "Off", "4", "8", "16", "32"]],
+  ["it is 8", forGood(8), "8", ["Auto", "Off", "4", "✓", "8", "16", "32"]],
+  ["it is 8 for a while", { number: 8, ends: SOON }, "8", ["Auto", "Off", "4", "✓", "8", "16", "32"]],
+  ["it is 2", forGood(2), "2", ["Auto", "Off", "✓", "2", "4", "8", "16", "32"]],
+  ["it is 12", forGood(12), "12", ["Auto", "Off", "4", "8", "✓", "12", "16", "32"]],
+  ["it can't be read", { problem: PROBLEM }, "–", ["Auto", "Off", "4", "8", "16", "32"]],
 ];
 for (const [what, set, word, lines] of SHARDS_MENUS) {
   test(`a click on the dropdown under Shards, which says ${word}, opens a menu with ${lines.join(" ")} when ${what}`, async () => {
@@ -517,7 +519,7 @@ for (const [what, set, word, lines] of SHARDS_MENUS) {
     const { texts, ids } = drawn(it.openShards());
     const [{ props, ...dialog }, ...others] = world.overlays;
     const words = lines.filter((line) => line !== "✓");
-    assert.deepEqual([dialog, props.part, others], [{ mod: "hive", kind: "dialog", width: 160, height: words.length === 5 ? 130 : 155 }, "shards-menu", []]);
+    assert.deepEqual([dialog, props.part, others], [{ mod: "hive", kind: "dialog", width: 160, height: words.length === 6 ? 155 : 180 }, "shards-menu", []]);
     assert.deepEqual(texts.map(({ text }) => text), lines);
     assert.deepEqual(ids.get("shards-menu-lines").kids.map((line: any) => [line.elementId, takesClick(line)]), words.map((line) => [`shards-menu-${line.toLowerCase()}`, true]));
     assert.deepEqual([world.asked.length, world.closed], [asked, []], "it reads nothing, and nothing is picked yet");
@@ -553,6 +555,9 @@ const PICKED: [what: string, set: Shards, word: string, args: string[] | null][]
   ["it is 8", forGood(8), "Off", ["off"]],
   ["it can't be read", { problem: PROBLEM }, "Off", ["off"]],
   ["it can't be read", { problem: PROBLEM }, "8", ["8"]],
+  ["it is off", OFF, "Auto", ["auto"]],
+  ["it is auto", AUTO, "Off", ["off"]],
+  ["it is auto", AUTO, "Auto", null],
   ["it is off", OFF, "Off", null],
   ["it is 8", forGood(8), "8", null],
   ["it is 12", forGood(12), "12", null],
@@ -975,10 +980,10 @@ const forever = (level: keyof typeof LEVELS) => ({ level, most: LEVELS[level].mo
 const BAD_FIGURES = '{"low":{"wait":61}}';
 /** What hive rent shards says when its file can't be read, as with a folder in its place, and when it can't be understood. */
 const UNREAD = "What hive rent shards is set to can't be read from ~/.hive/dispatcher/rent-shards: EISDIR: illegal operation on a directory, read";
-const UNKNOWN = "~/.hive/dispatcher/rent-shards can't be understood, since it isn't as hive rent shards saves it. Set a number with hive rent shards 8, or turn it off with hive rent shards off.";
+const UNKNOWN = "~/.hive/dispatcher/rent-shards can't be understood, since it isn't as hive rent shards saves it. Set it again with hive rent shards auto, off or a number.";
 /** The text of the dispatcher's file rent-shards, or null for none, or a folder in its place, what balance.ts prints of it, and what the tile then says of it, as `shards` gives that. */
 type SetShards = [text: string | null | "a folder", prints: object, number: string, caption: unknown[] | null];
-const NEVER_SET: SetShards = [null, { number: null, ends: null }, "Off", null];
+const NEVER_SET: SetShards = [null, { number: "auto", ends: null }, "Auto", null];
 /** Each row is the text of the dispatcher's file rent-level, or null for none, or a folder in its place, what balance.ts prints of it, and the level that the dropdown then says, with its caption. The row can go on with the text of the file of the figures that are set, or a folder in its place, how many machines balance.ts prints that are rented at most at max, or null when that can't be told, and what hive rent shards is set to, which is nothing yet in a row that doesn't say. */
 const FILES: [what: string, text: string | null | "a folder", level: object | null, shown: string, caption: string, figures?: string, max?: number | null, set?: SetShards][] = [
   ["there is no file", null, forever("off"), "Off", `up to ${LEVELS.off.most} rented`],
@@ -995,7 +1000,8 @@ const FILES: [what: string, text: string | null | "a folder", level: object | nu
   ["low has no end and the file of the figures can't be read", "low\n", { level: "low", most: null, ends: null }, "Low", "up to – rented", "a folder", null],
   ["off has no end and a figure that is set isn't allowed", "off\n", forever("off"), "Off", "up to 0 rented", BAD_FIGURES, null],
   ...([
-    ["hive rent shards is off", ["off\n", { number: null, ends: null }, "Off", null]],
+    ["hive rent shards is auto", ["auto\n", { number: "auto", ends: null }, "Auto", null]],
+    ["hive rent shards is off", ["off\n", { number: "off", ends: null }, "Off", null]],
     ["hive rent shards is 8", ["8\n", { number: 8, ends: null }, "8", null]],
     ["hive rent shards is 12 over 10 minutes", ["12 over 10m\n", { number: 12, ends: null }, "12", null]],
     ["hive rent shards is 12 for a while, and then 8", [`12 until ${LATER.toISOString()}\n8\n`, { number: 12, ends: LATER.getTime() }, "12", [UNTIL, "dim", null, `until ${momentOf(LATER.getTime())}`]]],
@@ -1028,18 +1034,20 @@ for (const [what, text, level, shown, caption, figures, max = 32, [setting, prin
   });
 }
 
-/** What hive rent shards says of a number at the level low, and of off, with no dispatcher running. */
-const onNow = (number: number, over: string) => `A run of all the tests goes as ${number} shards when it took longer than ${over} before or hive has counted no run of it that passed, and the dispatcher rents a machine for each shard that has none, up to the level's most.\nNo dispatcher is running, so this counts once one runs.\n`;
-const SAID_OFF = "hive rent shards is off, so a run goes as shards by how long its tests took and how many machines could take it.\nNo dispatcher is running, so this counts once one runs.\n";
+/** What hive rent shards says of a number at the level low, and of auto and off, with no dispatcher running. */
+const onNow = (number: number, over: string) => `A run of all the tests goes as ${number} shards when it took longer than ${over} before or hive has counted no run of it that passed, and the dispatcher rents for them by the level, as for any other run.\nNo dispatcher is running, so this counts once one runs.\n`;
+const SAID_AUTO = "hive rent shards is auto, so a run goes as shards by how long its tests took and how many machines could take it.\nNo dispatcher is running, so this counts once one runs.\n";
+const SAID_OFF = "hive rent shards is off, so no run is split into shards.\nNo dispatcher is running, so this counts once one runs.\n";
 const UNSAVABLE = "What hive rent shards is to be set to can't be saved to ~/.hive/dispatcher/rent-shards: EISDIR: illegal operation on a directory, rename '~/.hive/dispatcher/rent-shards.new' -> '~/.hive/dispatcher/rent-shards'\n";
-const NOT_ALLOWED = "hive rent shards takes a whole number from 2 to 32, or off, as in hive rent shards 8.\n";
-const ONE_WORD = "Give a number of shards or off, as in 8.\n";
+const NOT_ALLOWED = "hive rent shards takes a whole number from 2 to 32, auto or off, as in hive rent shards 8.\n";
+const ONE_WORD = "Give a number of shards, auto or off, as in 8.\n";
 /** Each row is the text of the dispatcher's file rent-shards, or null for none, or a folder in its place, what rent-shards.ts is given, that file then, and what it says: on stdout, or on stderr where it `fails`. */
 const SAVED: [what: string, before: string | null, args: string[], after: string, says: string, fails?: "fails"][] = [
   ["with no file", null, ["8"], "8\n", onNow(8, "5 minutes")],
   ["over a number for longer runs, whose time it keeps", "8 over 10m\n", ["16"], "16 over 10m\n", onNow(16, "10 minutes")],
   ["over a number for a while, whose time it keeps, from now on", `12 over 2m until ${LATER.toISOString()}\n8 over 10m\n`, ["16"], "16 over 2m\n", onNow(16, "2 minutes")],
   ["over a number for a while that is over, with the time of the one that holds", `12 over 2m until ${OVER.toISOString()}\n8 over 10m\n`, ["16"], "16 over 10m\n", onNow(16, "10 minutes")],
+  ["over a number for longer runs", "8 over 10m\n", ["auto"], "auto\n", SAID_AUTO],
   ["over a number for longer runs", "8 over 10m\n", ["off"], "off\n", SAID_OFF],
   ["over a number for a while, from now on", `12 until ${LATER.toISOString()}\n8\n`, ["off"], "off\n", SAID_OFF],
   ["over off, which has no time", "off\n", ["4"], "4\n", onNow(4, "5 minutes")],
@@ -1067,7 +1075,8 @@ for (const [what, before, args, after, says, fails] of SAVED) {
 const WIDTHS = [480, 440, 439, 300];
 /** Each row is what hive rent shards is set to, as balance.ts prints it, and what the tile says of it, as `shards` gives that. */
 const SETTINGS: [what: string, prints: object, number: string, caption: unknown[] | null][] = [
-  ["it is off", { number: null, ends: null }, "Off", null],
+  ["it is auto", { number: "auto", ends: null }, "Auto", null],
+  ["it is off", { number: "off", ends: null }, "Off", null],
   ["it is 12 for a while", { number: 12, ends: SOON }, "12", ["until 16:02", "dim", null, SOON_TIP]],
   ["it can't be read", { problem: UNREAD }, "–", [UNREAD, "ansi1", true, UNREAD]],
 ];
@@ -1104,8 +1113,8 @@ for (const width of WIDTHS) {
       const [level, set] = [dropdown, shown].map((control) => control.kids[0].kids[0]);
       assert.deepEqual([level, set].flatMap((word) => [textOf(word), ...its(word, "cut")]), ["Aggressive", null, number, null]);
       assert.deepEqual([isLit(dropdown), isLit(shown), takesClick(block)], [true, true, false]);
-      // It has 26 for the word: 64 less its edges, the room at both sides, the gap and the chevron.
-      assert.deepEqual(its(shown, "wide", "high", "fixed", "edgeWide", "textSize", "color"), [64, 24, true, 1, 11, "foreground"]);
+      // It has 30 for the word, of which "Auto" is the widest: 68 less its edges, the room at both sides, the gap and the chevron.
+      assert.deepEqual(its(shown, "wide", "high", "fixed", "edgeWide", "textSize", "color"), [68, 24, true, 1, 11, "foreground"]);
       const [face, ...beside] = shown.kids;
       const [, chevron, ...more] = face.kids;
       assert.deepEqual([beside, more], [[], []]);

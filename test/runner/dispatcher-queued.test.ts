@@ -35,6 +35,8 @@ interface Given {
   isPinned?: boolean;
   isRoutine?: boolean;
   areas?: string[];
+  /** Whether hive rent shards is off. */
+  isOff?: boolean;
 }
 
 const PINNED_TO_MINI = `Queued ${PINNED_AREA} for mini, where hive.yaml pins it`;
@@ -46,7 +48,8 @@ const QUEUED: [what: string, given: Given, lines: string[]][] = [
   ["in as many shards as it wanted", { shards: true, seconds: 200, mini: true }, ["Queued as 2 shards, as wanted"]],
   ["as one, since the only machine is busy, while 1 run waits,", { shards: true, seconds: 600, waiting: 1 }, ["Queued as one run of 6 wanted: only 1 machine could take them"]],
   ["as one, since only the dispatcher's own worker is there, and free,", { shards: true, seconds: 600 }, ["Queued as one run of 6 wanted: only 1 machine could take them"]],
-  ["as one, since its tests are short", { shards: true, seconds: 100, mini: true }, ["Queued as one run"]],
+  ["as one, since hive rent shards is off,", { shards: true, seconds: 600, mini: true, isOff: true }, ["Queued as one run of 6 wanted: hive rent shards is off"]],
+  ["as one, since its tests are short",{ shards: true, seconds: 100, mini: true }, ["Queued as one run"]],
   ["as one, in a repo with no test-shards", { seconds: 600, mini: true }, ["Queued as one run"]],
   ["as one, with no earlier run", { shards: true, mini: true }, ["Queued as one run"]],
   ["as one, for a routine", { shards: true, seconds: 600, mini: true, isRoutine: true }, ["Queued as one run"]],
@@ -54,7 +57,7 @@ const QUEUED: [what: string, given: Given, lines: string[]][] = [
   ["of a pinned area and the rest in 2 shards", { shards: true, seconds: 600, mini: true, isPinned: true }, [PINNED_TO_MINI, "Queued as 2 shards of 6 wanted: only 2 machines could take them"]],
 ];
 
-for (const [what, { shards, seconds, mini = false, waiting = 0, isPinned = false, isRoutine = false, areas = [] }, lines] of QUEUED) {
+for (const [what, { shards, seconds, mini = false, waiting = 0, isPinned = false, isRoutine = false, areas = [], isOff = false }, lines] of QUEUED) {
   test(`the dispatcher notes how a run ${what} was queued, once and before it starts`, async (t) => {
     const { home, said } = await startDispatcher(t, PASSES_OR_NAMED);
     await until("this Mac takes runs", () => said().includes("this Mac: takes runs.\n"));
@@ -63,6 +66,7 @@ for (const [what, { shards, seconds, mini = false, waiting = 0, isPinned = false
       await until("both machines are idle", async () => (await standsHere())!.machines.filter(({ state }) => state === "idle").length === 2);
     }
     const before = waiting === 0 ? [] : await startAll(t, home, ["a", "b", "c"].slice(0, waiting + 1));
+    if (isOff) writeFileSync(dispatcherFile("rent-shards"), "off\n");
     if (seconds !== undefined) countedBefore(seconds, [], isPinned ? [PINNED_AREA] : []);
     const { checkout } = repoWithFile(t, shards, isPinned ? "mini" : undefined);
     writeFileSync(path.join(checkout, "name"), "t");

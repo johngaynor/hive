@@ -139,7 +139,7 @@ export const USAGE = `Usage:
                               By default, until hive rent set and hive rent idle set other figures:
                               low rents for a run or shard that has waited 10 minutes, 5 at most,
                               moderate rents for a run or shard that has waited 5 minutes, or at once when 5 or more runs wait, 8 at most,
-                              both rent at once for a run or shard that no busy machine could take, and for a shard that comes of hive rent shards,
+                              both rent at once for a run or shard that no busy machine could take,
                               aggressive rents 32, with 1 spare among them while a run waits or a rented machine has one,
                               and off, as it is until you set another, rents none and gives each back once it has no run and no run waits for it.
                               The first three give each back after 1 minute with no run, which is the idle time
@@ -153,7 +153,7 @@ export const USAGE = `Usage:
                               Set how long a run waits at low, moderate or aggressive before a machine is rented for it, from 0m to 60m,
                               such as 3m, and say what the level does then. The dispatcher goes by it from its next look.
                               By default, it is 10m at low, 5m at moderate and 0m at aggressive. A spare is rented at once whatever the time,
-                              and so is a machine for a run or shard that no busy machine could take and for a shard that comes of hive rent shards
+                              and so is a machine for a run or shard that no busy machine could take
   hive rent set <level> idle <time>
                               Set how long a rented machine has no run at low, moderate or aggressive before it is given back,
                               from 1m to 60m, such as 5m, and say what the level does then. The dispatcher goes by it from its next look.
@@ -184,16 +184,17 @@ export const USAGE = `Usage:
                               At off and at max it is refused
   hive rent shards <n>        From now on, have each run of all the tests that took longer than 5 minutes before,
                               or that hive has counted no passing run of, go as that many shards,
-                              from 2 to 32, or as test-shards of the repo's hive.yaml when that is smaller, and have the dispatcher
-                              rent a machine for each shard that has none, up to the level's most.
+                              from 2 to 32, or as test-shards of the repo's hive.yaml when that is smaller.
+                              The dispatcher rents for the shards by the level, as for any other run.
                               At the level off, it changes nothing until you set another
   hive rent shards <n> --for <time>
                               The same for a while, such as 30m or 2h, after which what held before holds again
   hive rent shards <n> --over <time>
                               The same with that time in place of 5 minutes, from 1m to 60m, such as 10m. Whatever it is, a run of all the tests
                               that hive has counted no passing run of goes as shards too. It goes together with --for, in either order
-  hive rent shards off        Have runs go as shards by how long their tests took and how many machines could take them, as it is until you set a number
-  hive rent shards            Say which of the two holds, and until when if it was set for a while
+  hive rent shards auto       Have runs go as shards by how long their tests took and how many machines could take them, as it is until you set another
+  hive rent shards off        Have no run go as shards
+  hive rent shards            Say which of the three holds, and until when if it was set for a while
   hive rent profile <name>    Have hive ask AWS with that profile of the aws command from now on, also the dispatcher that runs,
                               once AWS has answered with it. With one whose key doesn't expire, hive still rents when your sign-in ends
   hive rent profile --make    Say what the next command would make at AWS, with which sign-in and in which region, and make nothing.

@@ -2,11 +2,10 @@
 // the level says, by hive's own figures or those that the user set, or at once when
 // no busy machine could take it or when as many wait as the level says. Each shard
 // is a run here, but the shards of one run are one towards that number, and wait
-// from when they were handed in. Those of hive rent shards count one by one and
-// have a machine at once. It gives each machine back once it is idle, but none
-// while a run waits that it could take. At max, it rents them whether runs wait or
-// not, and gives none back for being idle. For a spike that the user asked for, it
-// rents once, up to the most of max. It rents nothing until it could read the
+// from when they were handed in. It gives each machine back once it is idle, but
+// none while a run waits that it could take. At max, it rents them whether runs wait
+// or not, and gives none back for being idle. For a spike that the user asked for,
+// it rents once, up to the most of max. It rents nothing until it could read the
 // figures. The dispatcher has it look every second, and says which runs wait and how
 // the workers stand. It goes by the machines that AWS lists, so that a dispatcher
 // that starts again knows those of the one before. It tells the dispatcher which
@@ -51,12 +50,10 @@ export const ASKS = 60_000;
 export interface RunFact {
   /** What tells it from every other run. Each shard is a run of its own. */
   of: string;
-  /** What it counts as towards the level's `burst`, where all that have the same are one. The shards of one run have it in common, and no other run has it. A shard that came of hive rent shards has one of its own, as a run that is no shard has. */
+  /** What it counts as towards the level's `burst`, where all that have the same are one. The shards of one run have it in common, and no other run has it. A run that is no shard has one of its own. */
   countsAs: string;
   /** When it was handed in, in milliseconds since 1970, for a shard. The time that it waits counts from then, also once it has gone back in the queue. It is left out for a run that is no shard, whose time counts from when it last began to wait. */
   handedIn?: number;
-  /** Whether a machine is rented for it however short it has waited, as for a shard that came of hive rent shards. It is left out for any other run. */
-  skipsWait?: true;
   /** Whether a machine has it. */
   isTaken: boolean;
   /** Whether its hive test is connected. */
@@ -155,9 +152,9 @@ export function decide(level: Level, facts: Facts, machines: Machine[], now: num
   const figures = all[level];
   const { most, spares, idle, wait, burst, holds } = figures;
   const waiting = waitingIn(runs);
-  /** The runs that a machine may be rented for: those that have waited for the level's time, those that have to wait for none, and those that no busy machine could take, since they gain nothing by it. Once as many wait as the level's `burst`, where the shards of one run are one as `countsAs` says, it is all of them, each shard too. Those that a rented machine is there for count towards that too, or renting would stop short once some are launched. */
+  /** The runs that a machine may be rented for: those that have waited for the level's time, and those that no busy machine could take, since they gain nothing by it. Once as many wait as the level's `burst`, where the shards of one run are one as `countsAs` says, it is all of them, each shard too. Those that a rented machine is there for count towards that too, or renting would stop short once some are launched. */
   const isBurst = new Set(waiting.map(({ countsAs }) => countsAs)).size >= burst;
-  const counting = waiting.filter(({ of, handedIn, skipsWait, hasBusy }) => isBurst || skipsWait || now - (handedIn ?? waitsSince.get(of) ?? now) >= wait || !hasBusy);
+  const counting = waiting.filter(({ of, handedIn, hasBusy }) => isBurst || now - (handedIn ?? waitsSince.get(of) ?? now) >= wait || !hasBusy);
   const wanted = awaited(facts);
   const isKept = (name: string) => wanted.some((one) => isOf(one.name, name)) || now - (awaitedAt.get(bare(name)) ?? 0) < idle;
   const inUse = isInUse(facts, machines.map(({ name }) => name));
