@@ -481,7 +481,7 @@ function didAcross(repos: OtherRepo[], closed: UnreadRepo[]): { did: RepoDid[]; 
 }
 
 /** Orders cards by status, those that need the human first, and then the newest first. */
-function byNeed(a: Card, b: Card): number {
+export function byNeed(a: Card, b: Card): number {
   return STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || b.since - a.since;
 }
 
@@ -871,7 +871,7 @@ function firstLine(text: string): string {
 }
 
 /** The version of this hive, whatever repo you are in. */
-function hiveVersion(): string {
+export function hiveVersion(): string {
   const file = path.join(import.meta.dirname, "../../package.json");
   return (JSON.parse(readFileSync(file, "utf8")) as { version: string }).version;
 }

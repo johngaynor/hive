@@ -751,6 +751,7 @@ const SECRETS = [
   "Read(~/.config/gh/**)",
   "Read(~/.hive/dispatcher/**)",
   "Read(~/.hive/notifier/**)",
+  "Read(~/.hive/remote/**)",
   "Read(~/.hive/accounts/*/.credentials.json*)",
   "Read(~/.claude/.credentials.json*)",
 ];
