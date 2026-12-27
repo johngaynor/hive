@@ -1817,9 +1817,10 @@ const TOO_MANY = "This command names too many commands within others for hive to
  * that take a value that isn't a file, so that it isn't taken for an option or
  * a path: the short ones that take the rest of their word or else the next
  * word, the short ones that take only the rest of their word, as in `-Skey`,
- * and the long ones that take the next word when they have no `=`. `paths` are the
- * options whose value is a file that git may read when it is in the card's
- * folder. `ends` is whether `--` ends the options for sure. It isn't set for
+ * and the long ones that take the next word when they have no `=`. `unsplit` are
+ * those of the long ones whose next word is refused when the shell could make
+ * several words of it, as of `$X`. `paths` are the options whose value is a
+ * file that git may read when it is in the card's folder. `ends` is whether `--` ends the options for sure. It isn't set for
  * `blame`, which also takes options of `git log`, such as `--since`, that would
  * take the `--` as their value. For the same reason, `-L` of `blame` isn't in
  * `next`, and the word after its `--contents`, `--ignore-revs-file` or `-S` is
@@ -1839,10 +1840,10 @@ const TOO_MANY = "This command names too many commands within others for hive to
  * rest of their word, so that an `O` in it isn't taken for `-O`. `-O` itself
  * isn't here, since its file may be one in the card's folder.
  */
-const READS: Record<string, { long: [name: string, value: boolean][]; short: string; bare?: string; next: string; attached: string; longValues: string[]; paths?: { long: string[]; short: string }; exact?: string[]; ends?: boolean }> = {
+const READS: Record<string, { long: [name: string, value: boolean][]; short: string; bare?: string; next: string; attached: string; longValues: string[]; unsplit?: string[]; paths?: { long: string[]; short: string }; exact?: string[]; ends?: boolean }> = {
   add: { long: [["pathspec-from-file", true]], short: "", next: "", attached: "", longValues: [] },
-  checkout: { long: [["pathspec-from-file", true]], short: "", next: "bB", attached: "", longValues: ["orphan", "conflict"] },
-  restore: { long: [["pathspec-from-file", true]], short: "", next: "s", attached: "", longValues: ["source", "orphan", "conflict"] },
+  checkout: { long: [["pathspec-from-file", true]], short: "", next: "bB", attached: "", longValues: ["orphan", "conflict"], unsplit: ["orphan", "conflict"] },
+  restore: { long: [["pathspec-from-file", true]], short: "", next: "s", attached: "", longValues: ["source", "orphan", "conflict"], unsplit: ["orphan", "conflict"] },
   rm: { long: [["pathspec-from-file", true]], short: "", next: "", attached: "", longValues: [] },
   commit: {
     long: [
@@ -1857,7 +1858,7 @@ const READS: Record<string, { long: [name: string, value: boolean][]; short: str
     attached: "Su",
     longValues: ["message", "author", "date", "reuse-message", "reedit-message", "fixup", "squash", "trailer", "cleanup"],
   },
-  merge: { long: [["file", true]], short: "F", next: "sXm", attached: "S", longValues: ["message", "strategy", "strategy-option", "into-name", "cleanup"] },
+  merge: { long: [["file", true]], short: "F", next: "sXm", attached: "S", longValues: ["message", "strategy", "strategy-option", "into-name", "cleanup"], unsplit: ["into-name", "cleanup"] },
   blame: { long: [], short: "", next: "", attached: "L", longValues: [], paths: { long: ["contents", "ignore-revs-file"], short: "S" }, exact: ["ignore-rev"] },
   grep: { long: [["no-index", false]], short: "", next: "eABCm", attached: "O", longValues: [], paths: { long: [], short: "f" }, ends: true },
   "ls-files": { long: [], short: "", next: "", attached: "x", longValues: [], paths: { long: ["exclude-from", "exclude-per-directory"], short: "X" }, exact: ["exclude"] },
@@ -2066,7 +2067,7 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
       if (option === undefined) {
         if (eq < 0 && reads.longValues.some((long) => long.startsWith(name))) {
           const value = args[++i]; // The next word, as for a short option below.
-          if (globsOptions(value)) return `${SPELLED_OUT}.`;
+          if (globsOptions(value) || (value?.splits && reads.unsplit?.some((long) => long.startsWith(name)))) return `${SPELLED_OUT}.`;
         }
         continue;
       }

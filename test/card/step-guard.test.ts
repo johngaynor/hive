@@ -1343,6 +1343,11 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["git checkout --conflict -b --pathspec-from-file=../outside.txt", "refused"],
   ["git restore --conflict -s --pathspec-from-file=../outside.txt", "refused"],
   ["git merge --into-name -s -m '-F is gone' origin/main", "nothing"],
+  // A value of one of them that the shell can make several words of, with an option among them.
+  ...["merge --into-name", "merge --into", "merge --cleanup", "checkout --orphan", "checkout --conflict", "restore --conflict"].map((start): [string, string] => [`git ${start} $X README.md`, "refused"]),
+  ["git merge --into-name $(cat words) origin/main", "refused"],
+  ['git checkout --orphan "$@"', "refused"],
+  ['git merge --into-name "$X" origin/main', "nothing"],
   ["git commit -t ../outside.txt", "refused"],
   ["git commit --template=../outside.txt", "refused"],
   ["git diff --no-index ../outside.txt /dev/null", "refused"],
