@@ -37,7 +37,7 @@ import { AREA, AREAS, NOT_RUN, PINNED, SHARDS, WITHOUT, ask as askDispatcher, di
 import type { Dispatcher, Line } from "./reach.ts";
 import { position } from "../card/position.ts";
 import { readRentShards } from "./rent-shards.ts";
-import type { Setting } from "./rent-shards.ts";
+import type { Setting, Word } from "./rent-shards.ts";
 import { RUNS_FOLDER, howEnded, keepRun, outputOf, whenFree } from "./runs.ts";
 import { openOwn } from "../files.ts";
 import { fileOf, git, gitRaw } from "../git/git.ts";
@@ -89,7 +89,8 @@ exit $code`;
  * test-shards in the repo's hive.yaml on origin's default branch is true or a
  * number, and either hive rent shards has set how many, as shardsSet says, or
  * they took long enough before, or are estimated to, as shardsWanted says, and 2 or more machines
- * could take them, also ones that the dispatcher may still rent, as shardsNow says. Each area of the
+ * could take them, also ones that the dispatcher may still rent, as shardsNow says. While hive rent
+ * shards is off, they go as one, as neverSplit says. Each area of the
  * run that test-on there pins goes as a run of its own, only to the machine that it is pinned to, and the rest leaves it out, as
  * partsOf says. Otherwise they run here at once, on a Mac in
  * hive's sandbox, as on a worker, and in the checkout of hive that runs this
@@ -134,9 +135,11 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
         const { shards, pins, pinned } = rulesFor(checkout, areas);
         for (const { area, machine } of pins) console.error(plain(`${area} runs on ${machine}, where the repo's hive.yaml pins it.`));
         const rest = restOf(areas, pins);
-        const set = shards === null || rest === null ? null : await shardsSet(checkout, rest, shards);
+        const setting = shards === null || rest === null || rest.areas.length > 0 ? null : rentShardsOrAuto();
+        const set = shards === null || rest === null || setting === null ? null : await shardsSet(checkout, rest, shards, setting);
         const { wanted, estimate } = set !== null ? { wanted: set.wanted, estimate: null } : shards === null || rest === null ? AS_ONE : shardsWanted(checkout, rest, pinned);
-        const { split, fewer } = set ?? (shards === null || wanted === 1 ? { split: null } : await shardsNow(wanted, shards, pins.length > 0));
+        const hasPins = pins.length > 0;
+        const { split, fewer } = set ?? (shards === null || wanted === 1 ? { split: null } : (setting ?? rentShardsOrAuto()) === "off" ? neverSplit(hasPins) : await shardsNow(wanted, shards, hasPins));
         if (split !== null && estimate !== null) console.error(`hive has counted no run of these tests that passed, so it estimates ${Math.round(estimate)} seconds, by ${TIMES}.`);
         const parts = partsOf(rest, pins, split);
         const queued: Queued = { split: randomUUID(), wanted, why: fewer, rents: set !== null && split !== null };
@@ -423,30 +426,43 @@ async function standsOrWhy(hasPins: boolean): Promise<Stands | null> {
 }
 
 /**
- * Into how many shards a rest goes by the number that hive rent shards has set, which
- * is what it `wanted`, or null when it goes as if that were off, by shardsWanted and
- * shardsNow. The number is only for a rest of all the tests that is long, as isLong has
+ * What hive rent shards is set to, or auto when that can't be told, for which hive test
+ * says why. runTests asks it once at most for a run. A number is only for a rest of all
+ * the tests, so it is asked first of all for one, also when that is short. For a rest of
+ * some areas, it is asked only when that wants 2 or more shards, so that no other says
+ * that the file can't be read.
+ */
+function rentShardsOrAuto(): Setting | Word {
+  try {
+    return readRentShards();
+  } catch (error) {
+    console.error(plain(`The tests go as if hive rent shards were auto, since hive can't tell what it is set to: ${saidBy(error)}`));
+    return "auto";
+  }
+}
+
+/** How a run that is best split into 2 or more shards goes while hive rent shards is off: as one, and hive test says why. The dispatcher isn't asked how its machines stand. */
+function neverSplit(hasPins: boolean): { split: null; fewer: string } {
+  const fewer = "hive rent shards is off";
+  console.error(`${asOne(hasPins)} ${fewer}.`);
+  return { split: null, fewer };
+}
+
+/**
+ * Into how many shards a rest of all the tests goes by the number that hive rent shards
+ * has `set`, which is what it `wanted`, or null when it goes by shardsWanted and
+ * shardsNow, as at auto, or as one, as at off. The number is only for a rest of all the tests that is long, as isLong has
  * it by the time that is set with the number, and only while the dispatcher can rent: at
  * a level that isn't off, and with nothing that keeps it from renting, as `cantRent` of
  * State has it. One of an older hive, which rents for no shard by itself, counts as
  * one that can't. The rest then goes as that many shards, also when shardsWanted
  * would leave it whole, whatever runs wait and however few machines are idle, or as
- * `testShards` when that is smaller, as shardsNow has it. The file is read
- * only for a rest of all the tests, so that no other run says that it can't be. How
- * long the tests took is asked before the dispatcher, and when the runs can't be read,
+ * `testShards` when that is smaller, as shardsNow has it. How long the tests took is asked before the dispatcher, and when the runs can't be read,
  * shardsWanted says why. When the dispatcher can't say how it stands, the rest goes as
  * one.
  */
-async function shardsSet(checkout: string, { areas, without }: Rest, testShards: number): Promise<{ wanted: number; split: Split | null; fewer?: string } | null> {
-  if (areas.length > 0) return null;
-  let set: Setting | null;
-  try {
-    set = readRentShards();
-  } catch (error) {
-    console.error(plain(`The tests go as if hive rent shards were off, since hive can't tell what it is set to: ${saidBy(error)}`));
-    return null;
-  }
-  if (set === null || !isLong(checkout, without, set.over)) return null;
+async function shardsSet(checkout: string, { without }: Rest, testShards: number, set: Setting | Word): Promise<{ wanted: number; split: Split | null; fewer?: string } | null> {
+  if (typeof set === "string" || !isLong(checkout, without, set.over)) return null;
   const { shards: wanted } = set;
   const stands = await standsOrWhy(without.length > 0);
   if (stands === null) return { wanted, split: null, fewer: CANT_SAY };

@@ -68,7 +68,7 @@ test("the samples' group rent-table draws a Reset beside each figure that is set
   assert.deepEqual(tables.map((ids) => ids.get("settings-rent-low-wait-reset")?.alpha), [undefined, 1, 0.5, 1]);
 });
 
-test("the samples' group balance-shards draws the tile Test balance with hive rent shards off, at a number, at one for a while, with why it can't be read and with why a pick wasn't saved", () => {
+test("the samples' group balance-shards draws the tile Test balance with hive rent shards at auto, at a number, at one for a while, with why it can't be read and at off with why a pick wasn't saved", () => {
   newWorld();
   const [, draw] = groups.find(([name]) => name === "balance-shards")!;
   const drawn = draw(THEME, {}).map((sample) => {
@@ -81,11 +81,11 @@ test("the samples' group balance-shards draws the tile Test balance with hive re
   });
   const [forAWhile, unread, unsaved] = [["until <HH:MM>", "dim"], ["What hive rent shards is set to can't be read", "ansi1"], ["What hive rent shards is to be set to can't be saved", "ansi1"]];
   assert.deepEqual(drawn, [
-    ["Off", null],
+    ["Auto", null],
     ["12", null],
     ["12", forAWhile],
     ["–", unread],
-    ["12", unsaved],
+    ["Off", unsaved],
   ]);
 });
 
