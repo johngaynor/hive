@@ -1901,7 +1901,7 @@ const WORDS_FROM_ELSEWHERE = new Set(["xargs", "parallel", "find"]);
 const NO_FILE = "git reads no message from a file here: give it with `-m 'a message'`, or on stdin, as in `-F - <<'EOF'`";
 /** What the refusal of an option that reads a file also says for the commands that take a message, since one that starts as such an option does is refused as the option is after a long option that isn't in READS. */
 const DASHED_MESSAGE = "Put a message that itself starts with a `-` right after its option, as in `git commit --amend --message='-F is gone'`";
-const NO_STDIN_FILE ="git takes no stdin from a file: give it as a heredoc, as in `-F - <<'EOF'`.";
+const NO_STDIN_FILE = "git takes no stdin from a file: give it as a heredoc, as in `-F - <<'EOF'`.";
 const NO_BRACES = "Write each word out, with no braces for the shell to expand, as in `git add src/a.ts src/b.ts`";
 const NO_PATHSPEC_FILE = "git reads no paths from a file here: name them as words, as in `git restore src/a.ts`, or give them on stdin, as in `--pathspec-from-file=- <<'EOF'`";
 const NO_SKIPPED_HOOKS = "Commit without `--no-verify` or `-n`, so that the repo's commit hooks run, and fix what a hook names";
