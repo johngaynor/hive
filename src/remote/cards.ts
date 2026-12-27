@@ -1,20 +1,19 @@
-// Reads the cards of every space for the tools of hive remote, those that need the
-// human first, and what couldn't be read, and has what the tool list_cards gives of
-// them. Each field is picked by itself, since a card of overview.ts also has
+// Reads the cards of every space, or of one, for the tools of hive remote, those that
+// need the human first, and what couldn't be read, and has what the tool list_cards
+// gives of them. Each field is picked by itself, since a card of overview.ts also has
 // folders, commands and process ids.
 //
 // The cards are read one repo at a time, and not by the space's folder: of a space
 // with several repos, cardsOf doesn't say which repo a worktree is of that can't be
 // opened, and of a space whose folder is in a checkout, it gives that one's cards.
 
-import { homedir } from "node:os";
 import path from "node:path";
 import { byNeed, cardsOf, oneRepoOf } from "../card/overview.ts";
 import type { Card } from "../card/overview.ts";
 import type { Handoff } from "../card/run-types.ts";
 import { saidBy } from "../error.ts";
-import { besides } from "../git/worktree.ts";
-import { SpacesUnread, eachLink, eachSpace, missingFrom } from "../space/space.ts";
+import { SpacesUnread, eachLink } from "../space/space.ts";
+import { foldersAt, foldersOf, linksOf, spacesOrFail } from "./spaces.ts";
 import { ToolFailed, firstLine, hiding, ownLine, ownTokens, reason, shown } from "./texts.ts";
 import type { Hidden } from "./texts.ts";
 
@@ -49,28 +48,29 @@ export interface FoundCard {
   last: Handoff | null;
 }
 
-/** The cards of all spaces, and what couldn't be read, as list_cards gives them. Throws as readCards does. */
-export function listCards(): { cards: ListedCard[]; unread: Unread[] } {
-  const { found, unread, hidden } = readCards();
+/** The cards of all spaces, or of the one that is called `asked` when it is given, and what couldn't be read, as list_cards gives them. Throws as readCards does. */
+export function listCards(asked?: unknown): { cards: ListedCard[]; unread: Unread[] } {
+  const { found, unread, hidden } = readCards(asked);
   return { cards: found.map((one) => asListed(one, hidden)), unread };
 }
 
-/** The cards of all spaces, those that need the human first, what couldn't be read, in texts that are fit to give, and what is to be kept out of those of the cards. Throws a ToolFailed when there is no telling which spaces there are, or what is to be kept out of the answer. */
-export function readCards(): { found: FoundCard[]; unread: Unread[]; hidden: Hidden } {
+/** The cards of all spaces, or of the one that is called `asked` when it is given, those that need the human first, what couldn't be read, in texts that are fit to give, and what is to be kept out of those of the cards. Throws a ToolFailed when there is no telling which spaces there are, or what is to be kept out of the answer, and when `asked` is no name of a space. */
+export function readCards(asked?: unknown): { found: FoundCard[]; unread: Unread[]; hidden: Hidden } {
   const tokens = ownTokens();
-  /** Those that are to be kept out of the texts. */
-  const folders: string[] = [];
+  const spaces = spacesOrFail(tokens);
+  if (asked !== undefined) refuseOther(asked, spaces, tokens);
+  const isAskedFor = ({ name }: { name: string }) => asked === undefined || name === asked;
+  /** Those that are to be kept out of the texts. A card can name one of another space than its own, so these are there for each space. */
+  const folders = spaces.flatMap(({ folder }) => foldersAt(folder));
+  for (const { folder } of spaces.filter((space) => !isAskedFor(space) && space.why === null)) folders.push(...linksOf(folder).links.flatMap((link) => foldersOf(folder, link)));
   const found: FoundCard[] = [];
   const unread: Unread[] = [];
   /** Where each link that was read leads, and the folder of each worktree of a card. One in two spaces counts for the first. They are apart, since a link can lead to a card's worktree. */
   const [read, listed] = [new Set<string>(), new Set<string>()];
   const isNewTo = (seen: Set<string>, folder: string) => !seen.has(folder) && seen.add(folder) !== undefined;
-  for (const { name: space, folder, why } of spacesOrFail(tokens)) {
-    folders.push(folder);
+  for (const { name: space, folder, why } of spaces.filter(isAskedFor)) {
     const miss = (why: string, repo: string | null = null, card: string | null = null) => unread.push({ space, repo, card, why });
     if (why !== null) {
-      const missing = missingFrom(folder);
-      if (missing !== null) folders.push(missing);
       miss(why);
       continue;
     }
@@ -79,8 +79,7 @@ export function readCards(): { found: FoundCard[]; unread: Unread[]; hidden: Hid
       if (links.length === 0) miss(oneRepoOf(folder)?.noRepo ?? "it isn't there any more");
       for (const link of links) {
         const { name } = link;
-        const leadsTo = link.main ?? missingFrom(path.join(folder, "repos", name));
-        if (leadsTo !== null) folders.push(leadsTo, besides(leadsTo));
+        folders.push(...foldersOf(folder, link));
         if (link.why !== null) {
           miss(link.why, name);
           continue;
@@ -94,8 +93,6 @@ export function readCards(): { found: FoundCard[]; unread: Unread[]; hidden: Hid
             miss(its.noRepo ?? "git finds no checkout there any more", name); // It has changed since eachLink looked.
             continue;
           }
-          // The link may lead to another folder of the repo.
-          folders.push(its.repo, besides(its.repo), ...its.cards.map((card) => card.folder), ...its.closed);
           found.push(...its.cards.filter((card) => isNewTo(listed, card.folder)).map((card) => ({ card, repo: name, space, last: lasts.get(card.folder) ?? null })));
           for (const worktree of its.closed) if (isNewTo(listed, worktree)) miss("its worktree can't be opened", name, path.basename(worktree));
         } catch (error) {
@@ -147,13 +144,10 @@ export function saidIn({ card, last }: FoundCard): string | null {
   return ["failed", "said"].map((way) => `${last.step} ${way}: ${line}`).find((said) => card.text.includes(said)) ?? null;
 }
 
-/** What eachSpace gives. */
-function spacesOrFail(tokens: string[]): ReturnType<typeof eachSpace> {
-  try {
-    return eachSpace();
-  } catch (error) {
-    if (!(error instanceof SpacesUnread)) throw error;
-    const missing = [".hive", ".hive/spaces"].flatMap((name) => missingFrom(path.join(homedir(), name)) ?? []);
-    throw new ToolFailed(`hive can't read your spaces: ${reason(error.why, hiding(tokens, missing))}`);
-  }
+/** Throws a ToolFailed that names the spaces when `asked` is no name of one of them. */
+function refuseOther(asked: unknown, spaces: ReturnType<typeof spacesOrFail>, tokens: string[]): void {
+  if (spaces.some(({ name }) => name === asked)) return;
+  const hidden = hiding(tokens, spaces.map(({ folder }) => folder));
+  const wrong = typeof asked === "string" ? `There is no space "${shown(asked, hidden)}".` : "space is to be the name of a space, as text.";
+  throw new ToolFailed(`${wrong} ${spaces.length === 0 ? "There are no spaces." : `The spaces are: ${spaces.map(({ name }) => shown(name, hidden)).join(", ")}.`}`);
 }

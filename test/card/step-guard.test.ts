@@ -1311,6 +1311,20 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["git commit -mFix", "nothing"],
   [`git commit -m "$(cat <<'EOF'\nA message\nEOF\n)"`, "nothing"],
   ["git commit -m '-F ../outside.txt'", "nothing"],
+  // After a long option that the guard doesn't know, which could take the next word as its value, the value of an option is read as an option too.
+  ["git merge --some-new-option -m -F ../outside.txt origin/main", "refused"],
+  ["git commit --some-new-option -m -F ../outside.txt", "refused"],
+  ["git commit --some-new-option --message --template=../outside.txt", "refused"],
+  ["git checkout --some-new-option -b --pathspec-from-file=../outside.txt", "refused"],
+  ["git restore --some-new-option -s --pathspec-from-file=../outside.txt", "refused"],
+  ["git commit --some-new-option -m -m -m -F ../outside.txt", "refused"],
+  ["git commit --some-new-option -m --other-new-option -m -F ../outside.txt", "refused"],
+  ["git commit --amend -m '-F is gone'", "refused"],
+  ["git commit --some-new-option -m -F - <<'EOF'\nA message\nEOF", "nothing"],
+  ["git commit --amend -m 'a message'", "nothing"],
+  ['git commit --amend -m "$MESSAGE"', "nothing"],
+  ["git commit --signoff -m '- Fix foo'", "nothing"],
+  ["git merge --no-ff -m 'a message' origin/main", "nothing"],
   ["git restore --pathspec-from-file=- <<'EOF'\nREADME.md\nEOF", "nothing"],
   // A heredoc ends where the shell ends it: at its delimiter with nothing before it, or, for <<-, with tabs before it, but no spaces.
   ["cat <<-'EOF'\nx\n\tEOF\ngit restore --pathspec-from-file=../outside.txt\ncat <<'EOF'\nEOF", "refused"],
@@ -1384,6 +1398,38 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["git grep -e --no-index", "nothing"],
   ["git blame --contents package.json README.md", "nothing"],
   ["git blame --contents - README.md <<'EOF'\nfoo\nEOF", "nothing"],
+  // A path, or any other plain word, that a link leads out of the folder.
+  ["git blame outside-folder/outside.txt", "refused"],
+  ["git blame HEAD -- outside-folder/outside.txt", "refused"],
+  ["git grep x -- outside-folder/outside.txt", "refused"],
+  ["git grep x outside-folder/outside.txt", "refused"],
+  ["git grep x -- outside-folder", "refused"],
+  ["git grep x -- src/../outside-folder/outside.txt", "refused"],
+  ["git blame -- -a/../outside-folder/outside.txt", "refused"],
+  ["git status && git blame outside-folder/outside.txt", "refused"],
+  ["git blame leads-nowhere/outside.txt", "refused"],
+  // Written out, though they hold a `$` or a `~`.
+  ["git blame 'outside-folder/$x.txt'", "refused"],
+  ["git blame outside-folder/outside.txt~", "refused"],
+  // A sign in quotes, or after a `\`, that the shell would act on without them, beside a `~` or a `{` that it leaves alone.
+  ...["'outside-folder/$x.txt'~", "outside-folder/'[id].ts'~", "outside-folder/\\*~", "'outside-folder/a?'{", "'outside-folder/`'~"].map((file): [string, string] => [`git blame ${file}`, "refused"]),
+  // After an `--end-of-options`, where git takes the option for the pattern, and the next word for a path.
+  ...["-e", "-A", "-B", "-C", "-m"].map((option): [string, string] => [`git grep --end-of-options ${option} outside-folder/outside.txt`, "refused"]),
+  ["git grep --end-of-options -e README.md", "nothing"],
+  // A pattern, and a path that stays in the folder.
+  ["git grep -e outside-folder/outside.txt", "nothing"],
+  ["git grep /api/foo", "nothing"],
+  ["git grep ../foo", "nothing"],
+  [`git grep ${"a".repeat(300)}`, "nothing"],
+  ["git blame outside-folder/../README.md", "nothing"],
+  // What the hook misses, as docs/what-an-agent-can-do.md says: a path that takes in the linked folder without naming it, one that the shell makes up, and one after a `cd`.
+  ["git grep x -- .", "nothing"],
+  ["git grep x -- '*.txt'", "nothing"],
+  ["git grep x -- :/outside-folder", "nothing"],
+  ['git blame outside-folder/"$X"', "nothing"],
+  ["git grep x -- outside-folder/*.txt", "nothing"],
+  ["git grep x -- outside-folder/{a,b}.txt", "nothing"],
+  ["cd src && git blame outside-folder/outside.txt", "nothing"], // It would lead outside from the folder before the `cd`.
   // After another command, which could put a link to a file outside in the file's place.
   ["git checkout HEAD -- l && git blame --contents l README.md", "refused"],
   ["git checkout HEAD -- l && git blame --contents=l README.md", "refused"],
@@ -1916,6 +1962,13 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["git ls-files --others -X outside-link", "refused"],
   ["git ls-files --others --exclude-per-directory=outside-link", "refused"],
   ["cd .. && git ls-files --others -X outside.txt", "refused"],
+  // A path that git takes from each folder that it goes through, where a folder can be a link: one whose folder isn't there at the top, and one whose folder is.
+  ["git ls-files -o --exclude-per-directory=d/notes.txt", "refused"],
+  ["git ls-files -o --exclude-per-directory d/notes.txt", "refused"],
+  ["git ls-files -o --exclude-p=d/notes.txt", "refused"],
+  ["git ls-files -o --exclude-per-directory=ignores/notes.txt", "refused"],
+  ["git ls-files -o --exclude-per-directory ignores/notes.txt", "refused"],
+  ["git ls-files -o --exclude-p=ignores/notes.txt", "refused"],
   ["git config -f ../outside.txt --list", "refused"],
   ["git config -f../outside.txt --list", "refused"],
   ["git config -lf ../outside.txt", "refused"],
@@ -1973,6 +2026,8 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["git status && git config -f - --list <<'EOF'\n[a]\nb = c\nEOF", "nothing"],
   ["git status && git hash-object --stdin <<'EOF'\nfoo\nEOF", "nothing"],
   ["git ls-files --others -X patterns.txt", "nothing"],
+  ["git ls-files -o -X src/patterns.txt", "nothing"],
+  ["git ls-files -o --exclude-from=src/patterns.txt", "nothing"],
   ["git ls-files --others --exclude-from=patterns.txt", "nothing"],
   ["git ls-files --others --exclude-per-directory=.gitignore", "nothing"],
   ["git ls-files --others --exclude-standard", "nothing"],
@@ -3779,6 +3834,7 @@ const ADVISED: [command: string, instead: string][] = [
   ["git ls-files -o -X ../outside.txt", "git ls-files -o -X patterns.txt"],
   ["git ls-files -o --exclude-from=../outside.txt", "git ls-files -o -x'*.log'"],
   ["git ls-files -o --exclude-per-directory=../outside.txt", "git ls-files -o -x'*.log'"],
+  ["git ls-files -o --exclude-per-directory=d/notes.txt", "git ls-files -o --exclude-per-directory=.gitignore"],
   ["git hash-object ../outside.txt", "git hash-object src/a.ts"],
   ['git hash-object "$X"', "git hash-object src/a.ts"],
   ["git hash-object $X", "git hash-object src/a.ts"],
@@ -3787,6 +3843,8 @@ const ADVISED: [command: string, instead: string][] = [
   ["git hash-object --path=$X README.md", 'git hash-object --path="$FILE" src/a.ts'],
   ['git config --get "$X"', 'git config --get user."$KEY"'],
   ["git config --get *", 'git config --get user."$KEY"'],
+  ["git commit --amend -m '-F is gone'", "git commit --amend --message='-F is gone'"],
+  ["git commit --amend -m '--pathspec-from-file=x is gone'", "git commit --amend --message='-F is gone'"],
 ];
 
 /** Commands that run only in the card's own folder, with the git folders that the session began with. */
@@ -3797,6 +3855,15 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   const outsideFile = path.join(path.dirname(folder), "outside.txt");
   writeFileSync(outsideFile, "A secret\n");
   for (const name of ["outside-link", "-link", "-", "--"]) symlinkSync(outsideFile, path.join(folder, name)); // Links in the folder to a file outside it, three of them with a name that could be taken for an option, for stdin or for the end of the options.
+  const outsideFolder = path.join(path.dirname(checkout), "elsewhere");
+  mkdirSync(outsideFolder);
+  writeFileSync(path.join(outsideFolder, "outside.txt"), "A secret\n");
+  symlinkSync(outsideFolder, path.join(folder, "outside-folder"));
+  symlinkSync(path.join(outsideFolder, "gone"), path.join(folder, "leads-nowhere"));
+  const linkedCard = path.join(path.dirname(checkout), "linked-card");
+  symlinkSync(folder, linkedCard);
+  mkdirSync(path.join(folder, "ignores"));
+  writeFileSync(path.join(folder, "ignores/notes.txt"), "*.log\n"); // A plain file in a plain folder, which git may read.
   // A few at a time, since each has its 30 seconds from when it starts: started all at once, the last ones would spend them waiting for the others.
   const trial = await trialSession(t);
   const said: [string, string][] = [];
@@ -3816,6 +3883,30 @@ test("only the safe forms of the commands that run outside the sandbox are taken
     // Neither a `-` for stdin as git grep takes it, nor a path that starts with `./`, is of use in any of these.
     if (!why.includes(`\`${instead}\``) || /git grep|\.\//.test(why)) wrong.push(`${command} is refused with other advice: ${why}`);
     if ((await guardSays(args, folder, { command: instead })) !== "nothing") wrong.push(`${instead} is advised, and refused`);
+  }
+  // Paths from the root of the disk, which the rows can't have. On a disk that ignores capitals, as a Mac's does by default, git takes the folder's path in capitals too.
+  const inCapitals = `${folder}/outside-folder/outside.txt`.toUpperCase();
+  const absolute: [file: string, says: string][] = [
+    [`${folder}/outside-folder/outside.txt`, "refused"],
+    [`${linkedCard}/outside-folder/outside.txt`, "refused"],
+    ...(existsSync(inCapitals) ? [[inCapitals, "refused"] as [string, string]] : []),
+    [`${folder}/README.md`, "nothing"],
+  ];
+  for (const [file, expected] of absolute) {
+    const says = await guardSays(args, folder, { command: `git blame '${file}'` });
+    if (says !== expected) wrong.push(`git blame ${file} is ${says}`);
+  }
+  // A folder that hive can't look into, where a link could be. Root can look into every folder.
+  if (process.getuid?.() !== 0) {
+    const locked = path.join(folder, "locked");
+    mkdirSync(locked);
+    chmodSync(locked, 0o000);
+    try {
+      const why = await guardWhy(args, folder, { command: "git blame locked/a.ts" });
+      if (!why.includes("or hive can't tell where it leads")) wrong.push(`git blame locked/a.ts is refused with other words, or runs: ${why}`);
+    } finally {
+      chmodSync(locked, 0o700); // So that the test's folder can be removed.
+    }
   }
   assert.equal(wrong.join("\n"), "", "each command is taken or refused as its row says, and a refusal advises what is taken");
   assert.match(await guardWhy(args, folder, { command: "env ksh -c 'ls > x'" }), /how ksh reads .* Run the command in bash/, "a refusal names the shell, and says what to use instead");
@@ -3841,6 +3932,8 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   assert.match(await guardWhy(args, folder, { command: "git commit -nm x" }), /^Commit without `--no-verify` or `-n`.* fix what a hook names/, "a commit that skips the hooks is refused with what to do instead");
   for (const command of ["git blame --contents ../outside.txt README.md", "git blame --ignore-revs-file=../outside.txt README.md", "git blame -S ../outside.txt README.md", "git grep -f ../outside.txt", "git checkout HEAD -- l && git grep -f l", "git hash-object ../outside.txt", "git checkout HEAD -- l && git ls-files -o -X l"]) assert.match(await guardWhy(args, folder, { command }), /only a file in the card's folder.* Run that git on its own, with no other command before it/, `${command} is refused with which files git may read`);
   assert.match(await guardWhy(args, folder, { command: "git grep --no-index -h . -- ../outside.txt" }), /plain `git grep`.*`grep -r`/, "git grep --no-index is refused with what to search with instead");
+  for (const command of ["git blame outside-folder/outside.txt", "git grep x -- outside-folder/outside.txt"]) assert.match(await guardWhy(args, folder, { command }), /a link leads this path out of it.* name a path inside the folder, as in `git blame src\/a\.ts` or `git grep foo -- src`, .* with `-e`, as in `git grep -e src\/a\.ts`/, `${command} is refused with what to name instead`);
+  for (const command of ["git blame src/a.ts", "git grep foo -- src", "git grep -e src/a.ts"]) assert.equal(await guardSays(args, folder, { command }), "nothing", `${command} is advised, and runs`);
   assert.match(await guardWhy(args, folder, { command: "git hash-object --stdin-paths" }), /name them as words, as in `git hash-object src\/a\.ts`/, "and so does that of --stdin-paths");
   for (const command of ["! git fetch origin", "! hive test", "! gh pr view 1", 'until git grep -q -e "$X"; do git status; done']) assert.match(await guardWhy(args, folder, { command }), /^Run this on its own/, `${command} is refused as a command to run on its own`);
   for (const command of ['git grep -n"$X"', "git blame -L $A,$B README.md", 'git blame -L "$A,$B" README.md', 'git grep "$X"', "git commit -m [+-]*", "git commit --message *", "git --namespace commi* -F x"]) assert.match(await guardWhy(args, folder, { command }), /Write each option of git out.* such as another option or command\. .*`git commit --message="\$MESSAGE"`.*`git blame -L"\$FROM,\$TO"`.* Give no list, such as `"\$@"`/, `${command} is refused with how to write it`);
@@ -3871,10 +3964,12 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   const below = path.join(folder, "below");
   mkdirSync(below);
   assert.match(await guardWhy(args, below, { command: "hive test" }), /^hive test runs only in the card's own folder, not in one below it, /);
-  // git ls-files takes these paths from the top of the worktree, wherever it runs, so there they lead outside it.
-  for (const option of ["-X ", "--exclude-per-directory="]) assert.equal(await guardSays(args, below, { command: `git ls-files --others ${option}../outside.txt` }), "refused", `${option} is judged from the top of the worktree too`);
+  // git ls-files takes the file of -X and --exclude-from from the top of the worktree, wherever it runs, so there it leads outside it.
+  for (const option of ["-X ", "--exclude-from="]) assert.equal(await guardSays(args, below, { command: `git ls-files --others ${option}../outside.txt` }), "refused", `${option} is judged from the top of the worktree too`);
   symlinkSync(outsideFile, path.join(below, "link"));
   assert.equal(await guardSays(args, below, { command: "git ls-files --others -X link" }), "refused", "and from the folder that it runs in");
+  // The plain name of --exclude-per-directory is judged from both too: the first is a link only at the top of the worktree, and the second only in the folder that the command runs in.
+  for (const name of ["outside-link", "link"]) assert.equal(await guardSays(args, below, { command: `git ls-files --others --exclude-per-directory=${name}` }), "refused", `--exclude-per-directory=${name} is judged from the top of the worktree and from the folder that it runs in`);
   assert.equal(await guardSays(args, below, { command: "git hash-object ../README.md" }), "nothing", "a path of git hash-object is judged from the folder that it runs in");
   const dotGit = path.join(folder, ".git");
   const own = readFileSync(dotGit, "utf8");

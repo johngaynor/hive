@@ -262,7 +262,7 @@ function stillBlocks({ repo }: Watch, name: string): boolean {
  * of hive's key put it in its status, by a move or by making it there, and no one
  * else changed its title or description since, or on
  * GitHub, when the account that gh is signed in as wrote it and no other was the
- * last to edit its text. Why one
+ * last to edit its text or to change its title. Why one
  * isn't started for that is said once, whatever led to it, and one that someone
  * else put there or changed is noted, by when it was last changed, `updatedAt`, so that
  * startTodo doesn't read it again until it changes. It is here with carryOn,
@@ -350,15 +350,15 @@ async function startIssue(watch: Watch, { factory, from, imports }: Pick<Run, "f
  * Says once that an issue isn't started, since someone other than the owner of
  * hive's key put it in its status, or changed its title or description after the
  * owner did, or Linear doesn't say who did, and how to
- * start it. On GitHub, that is since another account than gh's wrote it or was
- * the last to edit it, or GitHub doesn't say which did. The line is the same
+ * start it. On GitHub, that is since another account than gh's wrote it, or was
+ * the last to edit its text or to change its title, or GitHub doesn't say which did. The line is the same
  * whatever led to the issue, so that a merge and Todo don't both say it. One that
  * someone else put there or changed is noted, as startIssue says.
  */
 function notOwners(watch: Watch, { name, link, updatedAt }: IssueName & { updatedAt?: string }, put: PutThere): void {
   const { by } = put;
   if ("did" in put) {
-    const did = put.did === "wrote" ? "wrote it" : "was the last to edit its text";
+    const did = { wrote: "wrote it", edited: "was the last to edit its text", renamed: "was the last to change its title" }[put.did];
     const why = by === "other" ? `someone other than the account that gh is signed in as ${did}` : `GitHub doesn't say who ${did}`;
     tell(watch, name, `Not started, since ${why}`, `hive didn't start ${name}, since ${why}. Once you trust its text, start it with: hive run ${link}`, true);
     return;

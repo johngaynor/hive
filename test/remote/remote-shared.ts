@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, renameSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { saveRun } from "../../src/card/run-file.ts";
@@ -15,6 +15,19 @@ import { makeWorktree } from "../../src/git/worktree.ts";
 import { CLI } from "../dispatching.ts";
 import { clonedRepo, newRun } from "../fake-claude.ts";
 import { heard } from "../heard.ts";
+
+/** A repo in no space but those that the test puts it in, and the name of its link there. */
+export function aRepo(t: TestContext): { checkout: string; link: string } {
+  const { checkout } = clonedRepo(t, { space: false });
+  return { checkout, link: path.basename(path.dirname(checkout)) };
+}
+
+/** Moves the repo in `checkout` to a folder with a space in its name, which only a folder that hive knows is hidden whole by. */
+export function spaced(checkout: string): string {
+  const folder = path.join(path.dirname(checkout), "the repo");
+  renameSync(checkout, folder);
+  return folder;
+}
 
 /** How long an answer may take, in milliseconds, which is far more than any does. */
 const PATIENCE = 60_000;
@@ -60,7 +73,7 @@ export async function send({ url, token }: Pick<Remote, "url" | "token">, body: 
   return { status: response.status, headers: response.headers, text, json: text === "" ? null : (JSON.parse(text) as any) };
 }
 
-/** The result of a call of a tool, once the text in it is seen to have the same as its structuredContent, when it has that. */
+/** The result of a call of the tool `name`, once the text in it is seen to have the same as its structuredContent, when it has that. */
 async function call<Found>(remote: Remote, name: string, args: unknown) {
   const { status, json } = await send(remote, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
   assert.equal(status, 200);
@@ -70,10 +83,13 @@ async function call<Found>(remote: Remote, name: string, args: unknown) {
   return { isError: isError === true, text: content[0]!.text, found: structuredContent ?? null };
 }
 
-/** The result of a call of list_cards. */
+/** The result of a call of list_cards, as call gives it. */
 export const listCards = (remote: Remote, args: unknown = {}) => call<{ cards: any[]; unread: any[] }>(remote, "list_cards", args);
 
-/** The result of a call of get_card. */
+/** The result of a call of list_spaces, as call gives it. */
+export const listSpaces = (remote: Remote, args: unknown = {}) => call<{ spaces: { name: string; why: string | null; repos: { name: string; why: string | null }[] }[] }>(remote, "list_spaces", args);
+
+/** The result of a call of get_card, as call gives it. */
 export const getCard = (remote: Remote, args: unknown) => call<any>(remote, "get_card", args);
 
 export const handedOff = (step: string, text: string, next: string | null): Handoff => ({ step, text, next, session: "main", answers: [] });
@@ -90,10 +106,4 @@ export function shutter(t: TestContext): (folder: string) => void {
   const shut: string[] = [];
   t.after(() => shut.forEach((folder) => chmodSync(folder, 0o700)));
   return (folder) => (shut.push(folder), chmodSync(folder, 0o000));
-}
-
-/** A repo in no space but those that the test puts it in, and the name of its link there. */
-export function aRepo(t: TestContext): { checkout: string; link: string } {
-  const { checkout } = clonedRepo(t, { space: false });
-  return { checkout, link: path.basename(path.dirname(checkout)) };
 }

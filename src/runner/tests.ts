@@ -4,7 +4,7 @@
 // are handed in from here.
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import type { ChildProcess } from "node:child_process";
+import type { ChildProcess, SpawnSyncReturns } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { closeSync, existsSync, ftruncateSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
@@ -37,7 +37,7 @@ import { AREA, AREAS, NOT_RUN, PINNED, SHARDS, WITHOUT, ask as askDispatcher, di
 import type { Dispatcher, Line } from "./reach.ts";
 import { position } from "../card/position.ts";
 import { readRentShards } from "./rent-shards.ts";
-import type { Setting } from "./rent-shards.ts";
+import type { Setting, Word } from "./rent-shards.ts";
 import { RUNS_FOLDER, howEnded, keepRun, outputOf, whenFree } from "./runs.ts";
 import { openOwn } from "../files.ts";
 import { fileOf, git, gitRaw } from "../git/git.ts";
@@ -89,7 +89,8 @@ exit $code`;
  * test-shards in the repo's hive.yaml on origin's default branch is true or a
  * number, and either hive rent shards has set how many, as shardsSet says, or
  * they took long enough before, or are estimated to, as shardsWanted says, and 2 or more machines
- * could take them, also ones that the dispatcher may still rent, as shardsNow says. Each area of the
+ * could take them, also ones that the dispatcher may still rent, as shardsNow says. While hive rent
+ * shards is off, they go as one, as neverSplit says. Each area of the
  * run that test-on there pins goes as a run of its own, only to the machine that it is pinned to, and the rest leaves it out, as
  * partsOf says. Otherwise they run here at once, on a Mac in
  * hive's sandbox, as on a worker, and in the checkout of hive that runs this
@@ -134,9 +135,11 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
         const { shards, pins, pinned } = rulesFor(checkout, areas);
         for (const { area, machine } of pins) console.error(plain(`${area} runs on ${machine}, where the repo's hive.yaml pins it.`));
         const rest = restOf(areas, pins);
-        const set = shards === null || rest === null ? null : await shardsSet(checkout, rest, shards);
+        const setting = shards === null || rest === null || rest.areas.length > 0 ? null : rentShardsOrAuto();
+        const set = shards === null || rest === null || setting === null ? null : await shardsSet(checkout, rest, shards, setting);
         const { wanted, estimate } = set !== null ? { wanted: set.wanted, estimate: null } : shards === null || rest === null ? AS_ONE : shardsWanted(checkout, rest, pinned);
-        const { split, fewer } = set ?? (shards === null || wanted === 1 ? { split: null } : await shardsNow(wanted, shards, pins.length > 0));
+        const hasPins = pins.length > 0;
+        const { split, fewer } = set ?? (shards === null || wanted === 1 ? { split: null } : (setting ?? rentShardsOrAuto()) === "off" ? neverSplit(hasPins) : await shardsNow(wanted, shards, hasPins));
         if (split !== null && estimate !== null) console.error(`hive has counted no run of these tests that passed, so it estimates ${Math.round(estimate)} seconds, by ${TIMES}.`);
         const parts = partsOf(rest, pins, split);
         const queued: Queued = { split: randomUUID(), wanted, why: fewer, rents: set !== null && split !== null };
@@ -423,30 +426,43 @@ async function standsOrWhy(hasPins: boolean): Promise<Stands | null> {
 }
 
 /**
- * Into how many shards a rest goes by the number that hive rent shards has set, which
- * is what it `wanted`, or null when it goes as if that were off, by shardsWanted and
- * shardsNow. The number is only for a rest of all the tests that is long, as isLong has
+ * What hive rent shards is set to, or auto when that can't be told, for which hive test
+ * says why. runTests asks it once at most for a run. A number is only for a rest of all
+ * the tests, so it is asked first of all for one, also when that is short. For a rest of
+ * some areas, it is asked only when that wants 2 or more shards, so that no other says
+ * that the file can't be read.
+ */
+function rentShardsOrAuto(): Setting | Word {
+  try {
+    return readRentShards();
+  } catch (error) {
+    console.error(plain(`The tests go as if hive rent shards were auto, since hive can't tell what it is set to: ${saidBy(error)}`));
+    return "auto";
+  }
+}
+
+/** How a run that is best split into 2 or more shards goes while hive rent shards is off: as one, and hive test says why. The dispatcher isn't asked how its machines stand. */
+function neverSplit(hasPins: boolean): { split: null; fewer: string } {
+  const fewer = "hive rent shards is off";
+  console.error(`${asOne(hasPins)} ${fewer}.`);
+  return { split: null, fewer };
+}
+
+/**
+ * Into how many shards a rest of all the tests goes by the number that hive rent shards
+ * has `set`, which is what it `wanted`, or null when it goes by shardsWanted and
+ * shardsNow, as at auto, or as one, as at off. The number is only for a rest of all the tests that is long, as isLong has
  * it by the time that is set with the number, and only while the dispatcher can rent: at
  * a level that isn't off, and with nothing that keeps it from renting, as `cantRent` of
  * State has it. One of an older hive, which rents for no shard by itself, counts as
  * one that can't. The rest then goes as that many shards, also when shardsWanted
  * would leave it whole, whatever runs wait and however few machines are idle, or as
- * `testShards` when that is smaller, as shardsNow has it. The file is read
- * only for a rest of all the tests, so that no other run says that it can't be. How
- * long the tests took is asked before the dispatcher, and when the runs can't be read,
+ * `testShards` when that is smaller, as shardsNow has it. How long the tests took is asked before the dispatcher, and when the runs can't be read,
  * shardsWanted says why. When the dispatcher can't say how it stands, the rest goes as
  * one.
  */
-async function shardsSet(checkout: string, { areas, without }: Rest, testShards: number): Promise<{ wanted: number; split: Split | null; fewer?: string } | null> {
-  if (areas.length > 0) return null;
-  let set: Setting | null;
-  try {
-    set = readRentShards();
-  } catch (error) {
-    console.error(plain(`The tests go as if hive rent shards were off, since hive can't tell what it is set to: ${saidBy(error)}`));
-    return null;
-  }
-  if (set === null || !isLong(checkout, without, set.over)) return null;
+async function shardsSet(checkout: string, { without }: Rest, testShards: number, set: Setting | Word): Promise<{ wanted: number; split: Split | null; fewer?: string } | null> {
+  if (typeof set === "string" || !isLong(checkout, without, set.over)) return null;
   const { shards: wanted } = set;
   const stands = await standsOrWhy(without.length > 0);
   if (stands === null) return { wanted, split: null, fewer: CANT_SAY };
@@ -656,15 +672,35 @@ function whyNoAreas(checkout: string, areas: string[], routine: RoutineNote | nu
   return null;
 }
 
-/** Whether the test recipe in the justfile of `checkout` takes any number of arguments. */
+/** Has just print what is in the justfile, and runs none of it. With no just, it exits with 127. */
+const DUMPED = `command -v just > /dev/null || exit 127
+exec just --dump --dump-format json`;
+
+/**
+ * Whether the test recipe in the justfile of `checkout` takes any number of
+ * arguments. A justfile can import any file, and just quotes the line that it
+ * can't read. So on a Mac just runs in the tests' sandbox, which hides the user's
+ * keys, and an agent is told nothing of what just said, only that it can't read
+ * the justfile, or that it was ended or couldn't start. Throws why when just can't
+ * say, when there is none, or when the sandbox can't start.
+ */
 export function takesAreas(checkout: string): boolean {
-  let dump: string;
+  const { shell, script, done } = sandboxed(checkout, { script: DUMPED, onlyReads: true });
+  let ran: SpawnSyncReturns<string>;
   try {
-    dump = execFileSync("just", ["--dump", "--dump-format", "json"], { cwd: checkout, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: Infinity });
-  } catch (error) {
-    throw new HiveError((error as NodeJS.ErrnoException).code === "ENOENT" ? NO_JUST : `just can't say whether this repo's just test takes areas: ${saidBy(error)}`);
+    ran = spawnSync(shell, ["-c", script, "hive"], { cwd: checkout, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: keylessEnv(), maxBuffer: Infinity });
+  } finally {
+    done();
   }
-  const { recipes } = JSON.parse(dump) as { recipes: Record<string, { parameters: { kind: string }[] }> };
+  const { status, signal, stdout, stderr, error } = ran;
+  if (status === 127) throw new HiveError(NO_JUST);
+  if (status !== 0) {
+    const isAgents = process.env.HIVE_FOR_AGENT === "yes";
+    if (isAgents && status !== null) throw new HiveError("just can't read this repo's justfile, so hive can't tell whether its just test takes areas");
+    const how = error?.message ?? (status === null ? `just was ended by ${signal}` : `just ended with ${status}`); // None of it is just's own text.
+    throw new HiveError(`just can't say whether this repo's just test takes areas: ${(!isAgents && stderr?.trim()) || how}`);
+  }
+  const { recipes } = JSON.parse(stdout) as { recipes: Record<string, { parameters: { kind: string }[] }> };
   return recipes.test?.parameters.some(({ kind }) => kind === "star" || kind === "plus") ?? false;
 }
 
@@ -1174,7 +1210,7 @@ export function sandboxSettings(): string {
 const OWN_CHECKOUT =
   "With no dispatcher, hive test can't run the tests of the checkout of hive that it runs from, since they would write its node_modules, which hive runs outside the sandbox. Start hive dispatcher, or run just test yourself.";
 
-/** How a run of the tests in the checkout starts: with which shell and script, and what to call once it has ended. */
+/** How a script that runs just in the checkout starts: with which shell and script, and what to call once it has ended. */
 interface Sandboxed {
   shell: string;
   script: string;
@@ -1182,8 +1218,8 @@ interface Sandboxed {
 }
 
 /**
- * How MEASURED runs for the checkout `folder`, as a worker does on its machine:
- * in a sandbox of its own, on a Mac, where the tests can write only the
+ * How `script`, which is MEASURED unless another is given, runs for the checkout
+ * `folder`, as a worker does on its machine: in a sandbox of its own, on a Mac, where the tests can write only the
  * checkout, its git folders, the temporary ones, /dev and the package caches,
  * as sandbox.sh has them, and where they also can't write what of
  * git's folders could have git run a program, or that hive keeps, but for their
@@ -1191,27 +1227,33 @@ interface Sandboxed {
  * with none where there is no sandbox-exec. Throws why when the sandbox can't
  * start otherwise, and in the checkout of hive that runs this, whose
  * node_modules hive's tests write. In its own, HIVE_SANDBOX names a file that it
- * hides, in a folder of its own until the run is done, as worker.sh has it.
+ * hides, in a folder of its own until the run is done, as worker.sh has it. With
+ * `onlyReads`, the script can write nothing in the checkout, also when that is in
+ * a temporary folder. So it runs in the checkout of hive that runs this too.
  */
-function sandboxed(folder: string): Sandboxed {
-  const unsandboxed = { shell: "/bin/sh", script: MEASURED, done: () => {} };
+function sandboxed(folder: string, { script = MEASURED, onlyReads = false }: { script?: string; onlyReads?: boolean } = {}): Sandboxed {
+  const unsandboxed = { shell: "/bin/sh", script, done: () => {} };
   if (!existsSync(SANDBOX)) return unsandboxed;
   const marks = mkdtempSync(path.join(tmpdir(), "hive-sandbox-"));
   const done = () => rmSync(marks, { recursive: true, force: true });
   try {
     const mark = path.join(marks, "sealed");
     writeFileSync(mark, "", { mode: 0o600 });
-    const folders = gitFolders(folder);
-    const writable = [...new Set([folders.top, folders.own, folders.shared])].join("\n");
-    const settings = `${sandboxSettings()}sandbox=${quoted(SANDBOX)}\nsealed=${quoted(mark)}\ngit_rules=${quoted(gitRules(folder, folders))}\nwritable=${quoted(writable)}\n${scriptText("sandbox.sh")}`;
+    let [rules, writable] = [`deny ${folder}`, ""];
+    if (!onlyReads) {
+      const folders = gitFolders(folder);
+      rules = gitRules(folder, folders);
+      writable = [...new Set([folders.top, folders.own, folders.shared])].join("\n");
+    }
+    const settings = `${sandboxSettings()}sandbox=${quoted(SANDBOX)}\nsealed=${quoted(mark)}\ngit_rules=${quoted(rules)}\nwritable=${quoted(writable)}\n${scriptText("sandbox.sh")}`;
     const chosen = spawnSync("/bin/bash", ["-c", `${settings}\nsandbox_kind && echo "$sandboxing" || { echo "$said" >&2; exit 1; }`], { cwd: folder, encoding: "utf8", env: keylessEnv() });
     if (chosen.status !== 0) throw new HiveError(`The sandbox for the tests can't start: ${chosen.stderr.trim() || `bash ended with ${chosen.status ?? chosen.signal}`}`);
     if (chosen.stdout.trim() === "sealed") {
       done();
       return unsandboxed;
     }
-    if (realpathSync(folder) === realpathSync(HIVE)) throw new HiveError(OWN_CHECKOUT);
-    return { shell: "/bin/bash", script: `${settings}\nsandbox_args\nexport HIVE_SANDBOX=$sealed\nexec "$sandbox" "\${args[@]}" /bin/sh -c ${quoted(MEASURED)} hive "$@"`, done };
+    if (!onlyReads && realpathSync(folder) === realpathSync(HIVE)) throw new HiveError(OWN_CHECKOUT);
+    return { shell: "/bin/bash", script: `${settings}\nsandbox_args\nexport HIVE_SANDBOX=$sealed\nexec "$sandbox" "\${args[@]}" /bin/sh -c ${quoted(script)} hive "$@"`, done };
   } catch (error) {
     done();
     throw error;
@@ -1299,12 +1341,19 @@ export function onMachine(machine: string, script: string): string[] {
   return [...SSH, "--", machine, `exec bash -c ${[script, "hive"].map(quoted).join(" ")}`];
 }
 
-/** The checkout as it stands, with what isn't committed and without what git ignores, as a gzipped tar. */
+/** The checkout as it stands, with what isn't committed and without what git ignores, as a gzipped tar. A link goes in as a link, and a file with a link above it doesn't go in, since tar would follow that, also out of the checkout. */
 function pack(folder: string): Buffer {
   const options = { cwd: folder, maxBuffer: Infinity };
   const listed = gitRaw(folder, { maxBuffer: Infinity }, "ls-files", "-z", "--cached", "--others", "--exclude-standard");
+  const inPlace = new Map([[".", true]]);
+  /** Whether each folder above `file` in the checkout is there and is no link. Git counts a file behind a link as deleted. It looks from the top down, so that it never follows a link, which can lead to itself or to a folder that can't be entered. */
+  const isInPlace = (file: string): boolean => {
+    const above = path.dirname(file);
+    if (!inPlace.has(above)) inPlace.set(above, isInPlace(above) && lstatSync(path.join(folder, above), { throwIfNoEntry: false })?.isDirectory() === true);
+    return inPlace.get(above)!;
+  };
   // Git lists a deleted file until that is committed, and one in conflict several times.
-  const files = [...new Set(listed.split("\0"))].filter((file) => file !== "" && lstatSync(path.join(folder, file), { throwIfNoEntry: false }));
+  const files = [...new Set(listed.split("\0"))].filter((file) => file !== "" && isInPlace(file) && lstatSync(path.join(folder, file), { throwIfNoEntry: false }));
   // Without these two, a Mac adds files and headers of its own, which Linux doesn't know.
   const env = { ...process.env, COPYFILE_DISABLE: "1" };
   return execFileSync("tar", ["--no-xattrs", "-czf", "-", "--null", "-T", "-"], { ...options, env, input: files.join("\0"), stdio: "pipe" });

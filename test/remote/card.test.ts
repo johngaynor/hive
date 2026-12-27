@@ -240,8 +240,8 @@ const NO_CARD: [given: unknown, says: string][] = [
   [{ card: null }, NO_TEXT],
   [{}, NO_TEXT],
   [undefined, NO_TEXT],
-  [["a-card"], NO_TEXT],
-  [{ card: "a-card", space: "acme" }, "get_card takes only card, and was also given space."],
+  [["a-card"], "get_card takes only card, and was given some that are no JSON object."],
+  [{ card: "a-card", space: "acme" }, "get_card takes only card, and was given space."],
 ];
 
 test("get_card says so as its own failure when no card is what it is given", async (t) => {
