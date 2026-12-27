@@ -45,7 +45,7 @@ import { routineIn } from "../routine/routine-note.ts";
 import type { RoutineNote } from "../routine/routine-note.ts";
 import { isLocked, readRun } from "../card/run-file.ts";
 import { readTestRules } from "../repo/commands.ts";
-import { standsHere } from "./stands.ts";
+import { rentsForShards, standsHere } from "./stands.ts";
 import type { Stand, Stands } from "./stands.ts";
 import { TO_RUN, countTests, lockTests, noteTester, noteTests, readReport, reportTests, testsReport } from "./tests-report.ts";
 import { TIMES, inArea, readTimes } from "./times.ts";
@@ -142,7 +142,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
         const { split, fewer } = set ?? (shards === null || wanted === 1 ? { split: null } : (setting ?? rentShardsOrAuto()) === "off" ? neverSplit(hasPins) : await shardsNow(wanted, shards, hasPins));
         if (split !== null && estimate !== null) console.error(`hive has counted no run of these tests that passed, so it estimates ${Math.round(estimate)} seconds, by ${TIMES}.`);
         const parts = partsOf(rest, pins, split);
-        const queued: Queued = { split: randomUUID(), wanted, why: fewer, rents: set !== null && split !== null };
+        const queued: Queued = { split: randomUUID(), wanted, why: fewer };
         if (parts.length > 1) {
           const joined = await testInParts(dispatcher, checkout, queue, parts, split, { areas, first, card, queued });
           if (joined !== null) return joined; // Each part was counted by itself.
@@ -367,8 +367,6 @@ interface Queued {
   wanted: number;
   /** Why it got fewer, or undefined when it didn't. */
   why?: string | undefined;
-  /** Whether hive rent shards split it, so that the dispatcher rents a machine for each of its shards that has none. It is false for any other run of hive test, also one that can't be split, and left out for a routine's. */
-  rents?: boolean;
 }
 
 /** What the dispatcher is told when it couldn't say how its machines stand, or had just ended. */
@@ -454,8 +452,8 @@ function neverSplit(hasPins: boolean): { split: null; fewer: string } {
  * shardsNow, as at auto, or as one, as at off. The number is only for a rest of all the tests that is long, as isLong has
  * it by the time that is set with the number, and only while the dispatcher can rent: at
  * a level that isn't off, and with nothing that keeps it from renting, as `cantRent` of
- * State has it. One of an older hive, which rents for no shard by itself, counts as
- * one that can't. The rest then goes as that many shards, also when shardsWanted
+ * State has it. One of an older hive, which doesn't rent for each shard that waits as
+ * rentsForShards says, counts as one that can't. The rest then goes as that many shards, also when shardsWanted
  * would leave it whole, whatever runs wait and however few machines are idle, or as
  * `testShards` when that is smaller, as shardsNow has it. How long the tests took is asked before the dispatcher, and when the runs can't be read,
  * shardsWanted says why. When the dispatcher can't say how it stands, the rest goes as
@@ -467,7 +465,7 @@ async function shardsSet(checkout: string, { without }: Rest, testShards: number
   const stands = await standsOrWhy(without.length > 0);
   if (stands === null) return { wanted, split: null, fewer: CANT_SAY };
   const { level = "off", cantRent } = stands;
-  if (level === "off" || cantRent !== null) return null; // An older dispatcher says neither of these, or only the level.
+  if (level === "off" || cantRent !== null || !rentsForShards(stands)) return null; // An older dispatcher leaves out one of these or more.
   return { wanted, ...(testShards < wanted ? byFile(testShards) : { split: { n: wanted, why: "as hive rent shards says" } }) };
 }
 
@@ -791,7 +789,7 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
 async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { out, areas = [], shard, without = [], joint, first = false, pinned, load, filesRan, queued }: Own, output: Output): Promise<Ran | null> {
   const since = Date.now();
   /** Which an older dispatcher passes over. */
-  const told: Record<string, string> = queued === undefined ? {} : { split: queued.split, ...(pinned !== undefined ? {} : { wanted: String(queued.wanted), ...(queued.why === undefined ? {} : { why: queued.why }), ...(queued.rents ? { rents: "yes" } : {}) }) };
+  const told: Record<string, string> = queued === undefined ? {} : { split: queued.split, ...(pinned !== undefined ? {} : { wanted: String(queued.wanted), ...(queued.why === undefined ? {} : { why: queued.why }) }) };
   const files = joint?.files ?? packed(folder);
 
   const stop = new AbortController();

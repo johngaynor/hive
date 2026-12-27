@@ -61,10 +61,7 @@ const ROWS = TABLE.map(([level, rents, most, idle]) => ({ level, rents, most, id
 /** The same with other words of the table at those levels, which are the three that go by the idle time and by how long a run waits unless others are given. */
 const rowsWith = (words: Partial<(typeof ROWS)[number]>, levels = ["low", "moderate", "aggressive"]) => ROWS.map((row) => (levels.includes(row.level) ? { ...row, ...words } : row));
 /** Those rows with a dispatcher of an older hive, which doesn't rent for each shard. */
-const runsAlone = (rows: typeof ROWS) => rows.map((row) => ({ ...row, rents: row.rents.replace("run or shard", "run") }));
-const RUNS_ALONE = runsAlone(ROWS);
-/** The same while hive rent shards has a number, at the two levels at which a run has to wait. */
-const WITH_SHARDS = ROWS.map((row) => ({ ...row, rents: row.rents.replace(/ 10 min$/, "$&, or at once for a shard of hive rent shards").replace(/ 5 runs wait$/, "$& or for a shard of hive rent shards") }));
+const RUNS_ALONE = ROWS.map((row) => ({ ...row, rents: row.rents.replace("run or shard", "run") }));
 /** The same for a hive with other figures. */
 const CHANGED: Row[] = [
   ["off", "nothing", "0", "2 min"],
@@ -121,7 +118,7 @@ const KINDS_SAID = [
   { time: "2026-12-22T14:05:41.000Z", did: "level", what: "low → moderate", why: "you set it, from now on" },
 ];
 
-/** Each row is the file with the level, or null for none, what the dispatcher answers, or 500 for an error, or 404 for one of a hive so old that it can't say how its machines stand, or null when none runs, and what autoscaler.ts prints beside what each level does, with ~ for the test's home folder. `scaler` is what scaler.jsonl has, or null for a folder in its place. With none there is no such file, and no line. `idle` is what the file of the idle time has, `figures` that of the figures that are set, or a folder in its place, and `shards` that of what hive rent shards is set to, in the same way, and what each level does is in what is printed then. */
+/** Each row is the file with the level, or null for none, what the dispatcher answers, or 500 for an error, or 404 for one of a hive so old that it can't say how its machines stand, or null when none runs, and what autoscaler.ts prints beside what each level does, with ~ for the test's home folder. `scaler` is what scaler.jsonl has, or null for a folder in its place. With none there is no such file, and no line. `idle` is what the file of the idle time has, `figures` that of the figures that are set, or a folder in its place, and `shards` that of what hive rent shards is set to, and what each level does is in what is printed then. */
 const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | 404 | null, prints: object, scaler?: string | null, idle?: string, figures?: string, shards?: string][] = [
   ["a level with no end, and the sum of the prices", "moderate\n", having(0.5, 0.25), { level: { level: "moderate", until: null }, dispatcher: running(0.75, { idle: 2 }) }],
   ["how many runs wait, and how many of the rented machines alone have a run and are idle", "low\n", MIXED, { level: { level: "low", until: null }, dispatcher: running(2.5, { waiting: 3, busy: 2, idle: 1 }) }],
@@ -155,21 +152,12 @@ const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | 404
     ["a figure that is set isn't allowed", '{"low":{"wait":61}}\n'],
     ["the file of the figures can't be read", "a folder"],
   ] as const).map(([why, figures]): (typeof PRINTS)[number] => [`a dash for what a machine is rented for, for how many are at most, also at max, and for the idle time when ${why}, whatever rent-idle has`, "low\n", null, { levels: rowsWith({ rents: "–", idle: "–", most: "–" }).map((row) => (row.level === "max" ? { ...row, most: "–" } : row)), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "5\n", figures]),
+  ["the same of each level while hive rent shards has a number, whose shards wait as any other", "low\n", having(), { levels: ROWS, level: { level: "low", until: null }, dispatcher: running(0) }, undefined, undefined, undefined, "8\n"],
   ...([
-    ["that a shard of hive rent shards waits at no level while that has a number", WITH_SHARDS, "8\n"],
-    ["that a shard of hive rent shards waits at no level, beside a spare that is set at moderate and a time at aggressive, while that has a number", WITH_SHARDS.map((row) => ({ ...row, rents: row.rents.replace(/ 5 runs wait .*$/, "$&, plus 1 spare").replace("each waiting run or shard", "each run or shard that waits 3 min, or at once for a shard of hive rent shards") })), "8\n", '{"moderate":{"spares":1},"aggressive":{"wait":3}}\n'],
-    ["nothing of the shards while hive rent shards is off", ROWS, "off\n"],
-    ["nothing of the shards while the file of hive rent shards can't be understood, since no run goes by it then", ROWS, "soon\n"],
-    ["nothing of the shards while the file of hive rent shards can't be read, since no run goes by it then", ROWS, "a folder"],
-  ] as [string, typeof ROWS, string, string?][]).map(([what, levels, shards, figures]): (typeof PRINTS)[number] => [what, "low\n", null, { levels, level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, figures, shards]),
-  ...([
-    ["that a shard of hive rent shards waits at no level with a dispatcher that rents for each of them", having(), WITH_SHARDS, running(0)],
-    ["that a shard of hive rent shards waits at no level with a dispatcher that can't answer", 500, WITH_SHARDS, { state: "unknown", problem: ANSWERED_500 }],
-    ["that a shard of hive rent shards waits at no level with a dispatcher that can't rent now", { ...having(), renting: { rented: 0, why: RENT_REFUSED }, cantRent: RENT_REFUSED }, WITH_SHARDS, running(0, { why: RENT_REFUSED })],
-    ["nothing of the shards with a dispatcher of an older hive, which rents for none of them by itself", { ...having(), cantRent: undefined, rentsEachShard: undefined }, RUNS_ALONE, running(0)],
-    ["only the shards of hive rent shards with a dispatcher of an older hive, which rents for no other shard by itself", { ...having(), rentsEachShard: undefined }, runsAlone(WITH_SHARDS), running(0)],
-    ["nothing of the shards with a dispatcher of a hive so old that it can't say how its machines stand", 404, RUNS_ALONE, { state: "unknown", problem: ANSWERED_404 }],
-  ] as [string, object | 500 | 404, typeof ROWS, object][]).map(([what, answers, levels, dispatcher]): (typeof PRINTS)[number] => [what, "low\n", answers, { levels, level: { level: "low", until: null }, dispatcher }, undefined, undefined, undefined, "8\n"]),
+    ["an older hive, which rents for none by itself", { ...having(), cantRent: undefined, rentsEachShard: undefined }, running(0)],
+    ["an older hive, which rents by itself only for those of hive rent shards", { ...having(), rentsEachShard: undefined }, running(0)],
+    ["a hive so old that it can't say how its machines stand", 404, { state: "unknown", problem: ANSWERED_404 }],
+  ] as [string, object | 404, object][]).map(([hive, answers, dispatcher]): (typeof PRINTS)[number] => [`nothing of the shards with a dispatcher of ${hive}`, "low\n", answers, { levels: RUNS_ALONE, level: { level: "low", until: null }, dispatcher }]),
 ];
 for (const [what, file, dispatcher, prints, scaler, idle, figures, shards] of PRINTS) {
   test(`autoscaler.ts prints ${what}, and doesn't call aws`, async (t) => {
@@ -181,8 +169,7 @@ for (const [what, file, dispatcher, prints, scaler, idle, figures, shards] of PR
     if (idle !== undefined) writeFileSync(dispatcherFile("rent-idle"), idle);
     if (figures === "a folder") mkdirSync(dispatcherFile("rent-figures.json"));
     else if (figures !== undefined) writeFileSync(dispatcherFile("rent-figures.json"), figures);
-    if (shards === "a folder") mkdirSync(dispatcherFile("rent-shards"));
-    else if (shards !== undefined) writeFileSync(dispatcherFile("rent-shards"), shards);
+    if (shards !== undefined) writeFileSync(dispatcherFile("rent-shards"), shards);
     setEnv(t, "TZ", "Asia/Kolkata");
     const called = fakeAws(t, "never");
     const stdout = await printed();

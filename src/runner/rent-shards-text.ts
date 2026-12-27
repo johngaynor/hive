@@ -61,7 +61,7 @@ async function described(all: RentShards, at: number): Promise<string> {
   const { note, cantRent, forShards } = await asked();
   if (typeof set === "string") return [AT[set], ...note].join("\n");
   const until = ends === null ? "" : ` This holds until ${momentOf(ends)}, and then it is ${nextShown(shardsAt(all, ends).set, set)}.`;
-  const says = [`A run of all the tests goes as ${set.shards} shards when it ${tookLonger(set)} before or hive has counted no run of it that passed, and the dispatcher rents a machine for each shard that has none, up to the level's most.${until}`];
+  const says = [`A run of all the tests goes as ${set.shards} shards when it ${tookLonger(set)} before or hive has counted no run of it that passed, and the dispatcher rents for them by the level, as for any other run.${until}`];
   let isOff = false;
   try {
     isOff = levelNow() === "off";
@@ -72,6 +72,6 @@ async function described(all: RentShards, at: number): Promise<string> {
   if (isOff) says.push("The level is off, so nothing is rented and the tests go as if this were auto, until you set another with hive rent level.");
   else if (typeof cantRent === "string") says.push(`The dispatcher can't rent now, so the tests go as if this were auto until it can:\n${cantRent}`);
   // In place of what `note` says of an older hive, which has nothing of the shards.
-  if (!forShards.set) return [...says, "The dispatcher is of an older hive, so it rents for no shard by itself, and the tests go as if this were auto. Stop it, then start it again."].join("\n");
+  if (!forShards) return [...says, "The dispatcher is of an older hive, so it rents for no shard by itself, and the tests go as if this were auto. Stop it, then start it again."].join("\n");
   return [...says, ...note].join("\n");
 }

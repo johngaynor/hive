@@ -18,11 +18,9 @@ import { mayHaveRented, rentedInstances } from "./instances.ts";
 import { momentOf, table } from "./prices.ts";
 import { dispatcherFile } from "./reach.ts";
 import type { RentingState } from "./reach.ts";
-import { hasRentShards } from "./rent-shards.ts";
 import { count } from "./runs.ts";
 import { KEPT, addLine, readScaled } from "./scaler-log.ts";
 import { asked } from "./stands.ts";
-import type { ForShards } from "./stands.ts";
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -187,7 +185,7 @@ async function doesNow(level: string, all: LevelFigures): Promise<string> {
 }
 
 /** What the level does that holds at that moment, with until when it holds and which one does then, if it was set for a while. When the figures that are set can't be told, a line of its own says why in place of what it does, but not at off, which has none that can be set. `forShards` is as `does` takes it. */
-function described(levels: Levels, at: number, forShards: ForShards): string {
+function described(levels: Levels, at: number, forShards: boolean): string {
   const { level, ends } = holdsAt(levels, at);
   const start = `The level is ${level}${ends === null ? "" : ` until ${momentOf(ends)}, and then ${levelAt(levels, ends)}`}`;
   if (level === "off") return `${start}: the dispatcher rents no machines, and gives each one that is rented back once it has no run and no run waits for it.`;
@@ -195,13 +193,13 @@ function described(levels: Levels, at: number, forShards: ForShards): string {
   return now.figures === null ? `${start}. What it does can't be told.\n${now.why}` : `${start}: ${does(now.figures[level], forShards, now.noIdle[level])}`;
 }
 
-/** What a level with those figures does that isn't off, in words that go after its name. They name each shard that waits beside each run only when the dispatcher rents for `each`, as `forShards` of asked says. Those on `burst` name runs alone, since the shards of one run count as one there, but for those of hive rent shards. Where a run has to wait, they name the shards that don't while hive rent shards has a number, but only when the dispatcher rents for those, as `set` there says. When its idle time can't be told, a line of its own says why, which is `whyNoIdle`. */
-function does({ most, spares, idle, wait, burst, holds }: Figures, forShards: ForShards, whyNoIdle?: string): string {
+/** What a level with those figures does that isn't off, in words that go after its name. They name each shard that waits beside each run only when the dispatcher rents for each, as `forShards` of asked says. Those on `burst` name runs alone, since the shards of one run count as one there. When its idle time can't be told, a line of its own says why, which is `whyNoIdle`. */
+function does({ most, spares, idle, wait, burst, holds }: Figures, forShards: boolean, whyNoIdle?: string): string {
   if (holds) return `the dispatcher rents ${count(most, "machine")} at once, on spot only, and gives none back for being idle.`;
-  const one = forShards.each ? "run or shard" : "run";
+  const one = forShards ? "run or shard" : "run";
   const together = wait === 0 || burst === Infinity ? "" : `, or at once when ${burst} or more runs wait`;
   const [beside, stays] = spares === 0 ? ["", ""] : [`${together === "" ? "" : ","} and ${count(spares, "spare")}`, ` The ${spares === 1 ? "spare stays" : "spares stay"} while a run waits or a rented machine has one.`];
-  const [waits, atOnce] = wait === 0 ? ["waits", ""] : [`has waited ${count(wait / MINUTE, "minute")}${together}`, ` A ${one} that no busy machine could take doesn't wait${forShards.set && hasRentShards() ? ", and neither does a shard that comes of hive rent shards" : ""}.`];
+  const [waits, atOnce] = wait === 0 ? ["waits", ""] : [`has waited ${count(wait / MINUTE, "minute")}${together}`, ` A ${one} that no busy machine could take doesn't wait.`];
   return `the dispatcher rents a machine for each ${one} that ${waits}${beside}, ${most} at most, and gives each back ${afterIdle(whyNoIdle === undefined ? idle : null)}.${stays}${atOnce}${whyNoIdle === undefined ? "" : `\n${whyNoIdle}`}`;
 }
 
