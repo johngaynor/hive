@@ -192,8 +192,9 @@ export const USAGE = `Usage:
   hive rent shards <n> --over <time>
                               The same with that time in place of 5 minutes, from 1m to 60m, such as 10m. Whatever it is, a run of all the tests
                               that hive has counted no passing run of goes as shards too. It goes together with --for, in either order
-  hive rent shards off        Have runs go as shards by how long their tests took and how many machines could take them, as it is until you set a number
-  hive rent shards            Say which of the two holds, and until when if it was set for a while
+  hive rent shards auto       Have runs go as shards by how long their tests took and how many machines could take them, as it is until you set another
+  hive rent shards off        Have no run go as shards
+  hive rent shards            Say which of the three holds, and until when if it was set for a while
   hive rent profile <name>    Have hive ask AWS with that profile of the aws command from now on, also the dispatcher that runs,
                               once AWS has answered with it. With one whose key doesn't expire, hive still rents when your sign-in ends
   hive rent profile --make    Say what the next command would make at AWS, with which sign-in and in which region, and make nothing.

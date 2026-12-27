@@ -1,8 +1,9 @@
 // Starts hive: test
 // What comes of a number that hive rent shards has set: into how many shards hive
-// test splits a run, which runs go as they do while it is off, and which machines the
-// dispatcher rents for the shards. rent-shards.test.ts has what the command says, and
-// rent-level-shared.ts has the dispatcher that these run.
+// test splits a run, which runs go as they do while it is auto, and which machines the
+// dispatcher rents for the shards. Also that no run is split while it is off.
+// rent-shards.test.ts has what the command says, and rent-level-shared.ts has the
+// dispatcher that these run.
 
 import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
@@ -70,7 +71,7 @@ const SPLITS: [set: number, testShards: number | boolean, seconds: number | null
   [8, 4, null, false, false, 4, BY_FILE, "Queued as 4 shards of 8 wanted: test-shards in hive.yaml is 4"],
   [8, true, null, false, true, 8, BY_SETTING, "Queued as 8 shards, as wanted"],
   [8, true, 601, false, false, 8, BY_SETTING, "Queued as 8 shards, as wanted", "10m"],
-  [8, true, 61, false, false, 8, BY_SETTING, "Queued as 8 shards, as wanted", "1m"], // While it is off, such a run is too short to be split.
+  [8, true, 61, false, false, 8, BY_SETTING, "Queued as 8 shards, as wanted", "1m"], // At auto, such a run is too short to be split.
   [8, true, null, false, false, 8, BY_SETTING, "Queued as 8 shards, as wanted", "10m"],
 ];
 
@@ -100,14 +101,18 @@ const QUEUED = "Queued as 6 shards, as wanted";
 /** How it goes with those 3 and none that can be rented. */
 const BY_CONNECTED = goesAs(3, "one for each machine that could take them");
 const QUEUED_FEWER = "Queued as 3 shards of 6 wanted: only 3 machines could take them";
-const AS_OFF = "The tests go as if hive rent shards were off, since hive can't tell what it is set to:";
-const UNREAD = `${AS_OFF} What hive rent shards is set to can't be read from ~/.hive/dispatcher/rent-shards: EISDIR: illegal operation on a directory, read`;
-const UNKNOWN = `${AS_OFF} ~/.hive/dispatcher/rent-shards can't be understood, since it isn't as hive rent shards saves it. Set a number with hive rent shards 8, or turn it off with hive rent shards off.`;
+const AS_AUTO = "The tests go as if hive rent shards were auto, since hive can't tell what it is set to:";
+const UNREAD = `${AS_AUTO} What hive rent shards is set to can't be read from ~/.hive/dispatcher/rent-shards: EISDIR: illegal operation on a directory, read`;
+const UNKNOWN = `${AS_AUTO} ~/.hive/dispatcher/rent-shards can't be understood, since it isn't as hive rent shards saves it. Set it again with hive rent shards auto, off or a number.`;
 const NONE_COUNTED = "The tests run as one, since hive has counted no run of these tests that passed, so it can't tell how long they take.";
+const HISTORY_UNREAD = "The tests run as one, since hive can't read how long these tests took: EISDIR: illegal operation on a directory, read";
+/** How a run that wants 6 shards goes while hive rent shards is off. */
+const KEPT_WHOLE = "The tests run as one, since hive rent shards is off.";
+const QUEUED_WHOLE = "Queued as one run of 6 wanted: hive rent shards is off";
 
-/** What a row of GOES_AS_OFF has that isn't the usual: the setting's file, or "a folder" in its place, where it is 8 otherwise, the level, where it is low, the file of the figures with which the dispatcher starts, where there is none, the repo's test-shards, where that is true, or null for none, how long the tests took before, where that is 600 seconds, or null when no run was counted, or "a folder" in place of the history, whether the repo pins PINNED_AREA to mini, which those seconds then leave out, the area that the run is of, and what else happens while only the first of the 3 machines is there. */
+/** What a row of GOES_AS_AUTO or NEVER_SPLIT has that isn't the usual: the setting's file, or "a folder" in its place, or null for none, where it is 8 otherwise, the level, where it is low, the file of the figures with which the dispatcher starts, where there is none, the repo's test-shards, where that is true, or null for none, how long the tests took before, where that is 600 seconds, or null when no run was counted, or "a folder" in place of the history, whether the repo pins PINNED_AREA to mini, which those seconds then leave out, the area that the run is of, and what else happens while only the first of the 3 machines is there. */
 interface Given {
-  setting?: string;
+  setting?: string | null;
   level?: string;
   figures?: string;
   testShards?: boolean | null;
@@ -124,15 +129,20 @@ async function noSignIn({ cloud, look }: Scene): Promise<void> {
   assert.notEqual((await standsHere())!.renting!.why, null);
 }
 
-/** Each row is why a run goes as it does while hive rent shards is off, what is so then, and what hive test and the dispatcher say of how it goes, when that isn't USUAL and QUEUED. In each, 3 machines are idle. */
-const GOES_AS_OFF: [why: string, given: Given, says?: string[], queued?: string][] = [
-  ["it is off", { setting: "off\n" }],
-  ["it is off again, since the time of a number that was set for a while is over", { setting: "16 until 2020-12-22T10:32:00.000Z\noff\n" }],
+/** Why a run goes as it does, what is so then, and what hive test and the dispatcher say of how it goes, when that isn't USUAL and QUEUED. In each, 3 machines are idle. */
+type Goes = [why: string, given: Given, says?: string[], queued?: string];
+
+/** Each row is of a run that goes as it does while hive rent shards is auto. */
+const GOES_AS_AUTO: Goes[] = [
+  ["it is auto", { setting: "auto\n" }],
+  ["it was never set", { setting: null }],
+  ["it is auto again, since the time of a number that was set for a while is over", { setting: "16 until 2020-12-22T10:32:00.000Z\nauto\n" }],
   ["the tests took 300 seconds before", { before: 300 }, [goesAs(3, "by how long they took before")], "Queued as 3 shards, as wanted"],
   ["the tests beside a pinned area took 300 seconds before", { before: 300, isPinned: true }, [goesAs(3, "by how long they took before")], "Queued as 3 shards, as wanted"],
   ["the tests took 600 seconds before, and it is for runs that took longer than 10 minutes", { setting: "8 over 10m\n" }],
   ["the run is of one area", { area: "runner" }],
-  ["the run is of one area, and the setting can't be read, of which nothing is said", { area: "runner", setting: "a folder" }],
+  ["the run is of one area, and the setting can't be read", { area: "runner", setting: "a folder" }, [UNREAD, USUAL]],
+  ["the run is of one area, whose tests took 100 seconds before, and the setting can't be read, of which nothing is said", { area: "runner", setting: "a folder", before: 100 }, [], "Queued as one run"],
   ["the level is off", { level: "off" }, [BY_CONNECTED], QUEUED_FEWER],
   ["the level is off, also when no run was counted", { level: "off", before: null }, [NONE_COUNTED], "Queued as one run"],
   ["the dispatcher says that it can't rent", { first: noSignIn }, [BY_CONNECTED], QUEUED_FEWER],
@@ -140,7 +150,7 @@ const GOES_AS_OFF: [why: string, given: Given, says?: string[], queued?: string]
   ...([
     ["AWS has just refused to launch a machine for a run", {}],
     ["AWS has just refused to launch a machine that max holds", { level: "max 2099-12-22T10:32:00.000Z\nlow", figures: '{"max":{"most":1}}' }],
-  ] as [string, Given][]).map(([why, given]): (typeof GOES_AS_OFF)[number] => [why, {
+  ] as [string, Given][]).map(([why, given]): Goes => [why, {
     ...given,
     first: async ({ cloud, look, handsIn }) => {
       cloud.fails("An error occurred (UnauthorizedOperation) when calling the RunInstances operation: No launch for you", "run-instances");
@@ -156,19 +166,37 @@ const GOES_AS_OFF: [why: string, given: Given, says?: string[], queued?: string]
   ["the setting can't be read", { setting: "a folder" }, [UNREAD, USUAL]],
   ["the setting can't be understood", { setting: "soon\n" }, [UNKNOWN, USUAL]],
   ["the setting can't be understood, also when the tests took 300 seconds before", { setting: "soon\n", before: 300 }, [UNKNOWN, goesAs(3, "by how long they took before")], "Queued as 3 shards, as wanted"],
+  ["the setting can't be understood, which is said also when the tests took 100 seconds before", { setting: "soon\n", before: 100 }, [UNKNOWN], "Queued as one run"],
   ["the run is of one area, of which no run was counted", { area: "runner", before: null }, [NONE_COUNTED], "Queued as one run"],
-  ["the history can't be read", { before: "a folder" }, ["The tests run as one, since hive can't read how long these tests took: EISDIR: illegal operation on a directory, read"], "Queued as one run"],
+  ["the history can't be read", { before: "a folder" }, [HISTORY_UNREAD], "Queued as one run"],
 ];
 
-for (const [why, { setting = "8\n", level = "low", figures, testShards = true, before = 600, isPinned = false, area, first }, says = [USUAL], queued = QUEUED] of GOES_AS_OFF) {
-  test(`a run goes as it does while hive rent shards is off when ${why}`, async (t) => {
+/** Each row is of a run while hive rent shards is off. */
+const NEVER_SPLIT: Goes[] = [
+  ["it is of all the tests", { setting: "off\n" }, [KEPT_WHOLE], QUEUED_WHOLE],
+  ["it is of one area", { setting: "off\n", area: "runner" }, [KEPT_WHOLE], QUEUED_WHOLE],
+  ["it has a pinned area, which goes beside the rest", { setting: "off\n", isPinned: true }, ["The other tests run as one, since hive rent shards is off.", "The tests go as 2 runs, and what they print shows once all have ended."], QUEUED_WHOLE],
+  ["it is off again, since the time of a number that was set for a while is over", { setting: "16 until 2020-12-22T10:32:00.000Z\noff\n" }, [KEPT_WHOLE], QUEUED_WHOLE],
+  ["the tests took 100 seconds before, of which nothing is said", { setting: "off\n", before: 100 }, [], "Queued as one run"],
+  ["no run was counted, which is said to be why", { setting: "off\n", before: null }, [NONE_COUNTED], "Queued as one run"],
+  ["it is of one area, of which no run was counted, which is said to be why", { setting: "off\n", before: null, area: "runner" }, [NONE_COUNTED], "Queued as one run"],
+  ["the history can't be read, which is said to be why", { setting: "off\n", before: "a folder" }, [HISTORY_UNREAD], "Queued as one run"],
+];
+
+const GOES = [
+  ...GOES_AS_AUTO.map((row) => ["a run goes as it does while hive rent shards is auto when", ...row] as const),
+  ...NEVER_SPLIT.map((row) => ["with hive rent shards off, a run isn't split when", ...row] as const),
+];
+
+for (const [how, why, { setting = "8\n", level = "low", figures, testShards = true, before = 600, isPinned = false, area, first }, says = [USUAL], queued = QUEUED] of GOES) {
+  test(`${how} ${why}`, async (t) => {
     const scene = await sceneOf(t, level);
     if (figures !== undefined) {
       writeFileSync(dispatcherFile("rent-figures.json"), figures);
       await scene.again();
     }
     if (setting === "a folder") mkdirSync(dispatcherFile("rent-shards"));
-    else writeFileSync(dispatcherFile("rent-shards"), setting);
+    else if (setting !== null) writeFileSync(dispatcherFile("rent-shards"), setting);
     const mini = await scene.works("mini");
     await first?.(scene);
     mini.passAll();
