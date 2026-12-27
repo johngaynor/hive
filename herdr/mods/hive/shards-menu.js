@@ -1,11 +1,11 @@
 // The menu of the numbers of shards into which hive rent shards can have a long run of
-// all the tests go, and Off, with a tick on what holds, which a click on the dropdown
+// all the tests go, and Auto and Off, with a tick on what holds, which a click on the dropdown
 // under Shards in the tile Test balance of balance.js opens.
 //
 // It is a dialog of Herdr's, as level-menu.js is, and hands a pick over through seen.js
 // for the same reason. balance.js saves it.
 //
-// What is set is one word here: off, or the number, such as "12", as rent-shards.ts
+// What is set is one word here: auto, off, or the number, such as "12", as rent-shards.ts
 // takes it, or null when it can't be told.
 import { div } from "gpui-kit";
 import { closeOverlay, openOverlay, props } from "herdr";
@@ -14,13 +14,16 @@ import { WIDE } from "./level-menu.js";
 import { tellPickedShards } from "./seen.js";
 
 /** What can be picked. rent-shards.ts has to take each. */
-const CHOICES = ["off", "4", "8", "16", "32"];
+const CHOICES = ["auto", "off", "4", "8", "16", "32"];
 
-/** Where a word is in the menu, which goes by size, from Off on. */
-const sizeOf = (word) => (word === "off" ? 0 : Number(word));
+/** How the words that aren't a number are said. */
+const NAMES = { auto: "Auto", off: "Off" };
+
+/** Where a word is in the menu, which has Auto and Off first, and then the numbers by size. */
+const sizeOf = (word) => (word === "auto" ? -1 : word === "off" ? 0 : Number(word));
 
 /** How the menu and the dropdown say that word, with a dash for null. */
-export const nameOf = (word) => (word === null ? "–" : word === "off" ? "Off" : word);
+export const nameOf = (word) => (word === null ? "–" : NAMES[word] ?? word);
 
 /** The words of the menu's lines while `holds` is set, which has a line of its own when it is none of the choices. */
 const wordsWith = (holds) => (holds === null || CHOICES.includes(holds) ? CHOICES : [...CHOICES, holds].sort((a, b) => sizeOf(a) - sizeOf(b)));
