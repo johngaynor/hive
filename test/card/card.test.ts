@@ -59,14 +59,17 @@ test("a GitHub issue's number gives the card of that issue in the repo hive is r
   assert.deepEqual(["owner={owner}", "repo={repo}"].map((arg) => args[args.indexOf(arg) - 1]), ["-F", "-F"], "gh fills them in only after -F");
 });
 
-test("GitHub is asked who wrote an issue, who edited it last and when, who changed its title last, and which account gh is signed in as", async (t) => {
+test("GitHub is asked who wrote an issue and its parent, who edited each last, who changed its title last, and when, and which account gh is signed in as", async (t) => {
   const gh = fakeGhIssue(t, ghIssue({ number: 12, title: "Export orders" }));
-  assert.deepEqual(await whoPutThere(GITHUB).put, { by: "owner", did: "wrote" });
+  assert.deepEqual(await whoPutThere(GITHUB).put, { by: "owner", did: "wrote", partOf: null });
   const { args } = gh.calls()[0]!;
   for (const arg of ["--hostname=github.com", "owner=acme", "repo=api", "number=12"]) assert.ok(args.includes(arg), arg);
   const { query } = givenIn(args);
-  for (const field of [/\bviewer \{ login \}/, /\bviewerDidAuthor\b/, /\bauthor \{ login \}/, /\beditor \{ login \}/, /\blastEditedAt\b/]) assert.match(query!, field);
-  assert.ok(query!.includes("timelineItems(last: 1, itemTypes: [RENAMED_TITLE_EVENT]) { nodes { ... on RenamedTitleEvent { actor { login } } } }"), "the newest change of the title is asked for");
+  assert.match(query!, /\bviewer \{ login \}/);
+  assert.match(query!, /\.\.\. on Issue \{ \.\.\.written parent \{ id number \.\.\.written \} \}/, "both the issue and its parent are asked for it");
+  const [, written] = query!.split("fragment written on Issue");
+  for (const field of [/\bviewerDidAuthor\b/, /\bauthor \{ login \}/, /^ +createdAt$/m, /\beditor \{ login \}/, /\blastEditedAt\b/, /\brepository \{ nameWithOwner \}/]) assert.match(written!, field);
+  assert.ok(written!.includes("timelineItems(last: 1, itemTypes: [RENAMED_TITLE_EVENT]) { nodes { ... on RenamedTitleEvent { actor { login } createdAt } } }"), "the newest change of the title is asked for");
 });
 
 /** Each row is what hive asks of an issue by its link, and what it says when no tracker has that link. */

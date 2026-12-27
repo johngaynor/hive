@@ -4,12 +4,13 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import path from "node:path";
 import { test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
+import { END } from "../../src/factory/factory.ts";
 import { git, ignoreFolder } from "../../src/git/git.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { cardName, worktreesOf } from "../../src/git/worktree.ts";
 import { ME, SOMEONE, all, besidesStatuses, clonedRepo, inSpace, leaveSpace, linearHistory, ownSpaceFolder } from "../fake-claude.ts";
-import { FIRST, GITHUB, LINEAR, LOGIN, NEXT, asks, chain, didFor, folderOf, idle, madeOf, sliced, slicedIn, slicing, slicingApart } from "../fake-watch.ts";
+import { FIRST, GITHUB, LINEAR, LOGIN, NEXT, SLICE, asks, chain, didFor, folderOf, handoff, idle, madeOf, sliced, slicedIn, slicing, slicingApart, watched } from "../fake-watch.ts";
 import type { Chained } from "../fake-watch.ts";
 
 /** Each row is a card that a merge started, its tracker, whether its issue is blocked by another one by the time that it is broken down, and the folder of the merged card's own factory when that was expanded. */
@@ -71,6 +72,21 @@ for (const [what, tracker, blocked, from] of BREAKS) {
     assert.equal(calls().length, blocked ? 1 : 2);
   });
 }
+
+test("a GitHub card whose issue someone else wrote and edited last is broken down, and the sub-issue that nothing blocks is started", async (t) => {
+  const { checkout, folder, gh, calls, watch } = watched(t, [handoff("plan", END, { slices: [SLICE] })], [asks]);
+  saveRun({ ...readRun(folder)!, card: `#12 A card\n\nLink: ${GITHUB.link(12)}`, issue: GITHUB.link(12), byWatch: true });
+  gh.tell([{ ...FIRST, creator: SOMEONE, editor: SOMEONE }]);
+  const said: string[] = [];
+  watch.on.chained = (line) => said.push(line);
+  await pass(watch);
+  await idle(watch);
+  const own = folderOf(checkout, cardName("#13 Download a CSV"));
+  assert.deepEqual(worktreesOf(checkout).worktrees.map((worktree) => worktree.folder), [own]);
+  assert.equal(said.length, 1, said.join("\n"));
+  assert.ok(said[0]!.startsWith("#13 has started, since #12 was broken down and nothing blocks it. "), said[0]);
+  assert.deepEqual(calls().map(({ cwd }) => cwd), [own]);
+});
 
 test("in a space with two repos, each sub-issue that a card's breakdown makes has the Repo label of the card's repo beside the space's", async (t) => {
   const next = { ...NEXT };

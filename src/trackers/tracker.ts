@@ -115,9 +115,10 @@ export interface Tracker {
    * status that a watch starts an issue in, which is one that is to do, as Todo
    * is, or one for work in hand, as In Progress is. By its text, it is whoever
    * wrote it, then whoever was the last to edit it, and then whoever was the last
-   * to change its title: the first of them that isn't the owner. Gives null in
-   * place of a promise when it isn't a link to one of this tracker's. Throws as
-   * read does.
+   * to change its title, and then whoever changed the issue that it is part of
+   * since it was made, or wrote that since: the first of them that isn't the
+   * owner. Gives null in place of a promise when it isn't a link to one of this
+   * tracker's. Throws as read does.
    */
   whoPutThere(link: URL): Promise<PutThere | null> | null;
   /**
@@ -134,8 +135,8 @@ export type ClosedAs = "done" | "dropped";
 /** Who moved an issue to Todo: the owner of hive's key, someone else, or someone that the tracker doesn't name. Null when the issue isn't in Todo any more. */
 export type Mover = "owner" | "other" | "unnamed" | null;
 
-/** Who put an issue in its present status, as Mover says it, and that status's name, such as Todo. With `changed`, the owner put it there, and `by` is who changed its title or description since. Or who wrote an issue's text, was the last to edit it, or was the last to change its title, whichever of the three `did` says. The owner is then the account that hive goes to the tracker with. */
-export type PutThere = { by: Exclude<Mover, null> } & ({ status: string; changed?: true } | { did: "wrote" | "edited" | "renamed" });
+/** Who put an issue in its present status, as Mover says it, and that status's name, such as Todo. With `changed`, the owner put it there, and `by` is who changed its title or description since. Or who wrote an issue's text, was the last to edit it, or was the last to change its title, whichever of the three `did` says, and `partOf` is the id of the issue that it was part of by then, or null, which is the one that was looked at. With `parent`, which is the name of the issue that it is part of, such as `#10`, or `acme/plans#10` when that is in another repo, it is who wrote that one or changed its text or title since the issue was made. The owner is then the account that hive goes to the tracker with. */
+export type PutThere = { by: Exclude<Mover, null> } & ({ status: string; changed?: true } | { did: "wrote" | "edited" | "renamed"; partOf: string | null; parent?: undefined } | { did: "wrote" | "changed"; parent: string });
 
 /** Whether `text` has `line` as a whole line, with any spaces around it. */
 export function hasLine(text: string, line: string): boolean {
