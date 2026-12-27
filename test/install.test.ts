@@ -209,12 +209,14 @@ async function launchDispatcher(mini: Mac): Promise<Launched> {
   return launched;
 }
 
-/** Runs hive uninstall. It isn't mini.hive, which holds up this process. What launchd started is this one's child here, and would count as running until it is asked how that ended. */
-async function remove({ home, env, kind }: Mac | Linux): Promise<{ status: number | null; stdout: string; stderr: string }> {
-  const removing = spawn(process.execPath, [CLI, "uninstall", kind], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"] });
-  const [stdout, stderr, [status]] = await Promise.all([text(removing.stdout), text(removing.stderr), once(removing, "close")]);
+/** Runs hive install or hive uninstall while what launchd started runs. It isn't mini.hive, which holds up this process. What launchd started is this one's child here, and would count as running until it is asked how that ended. */
+async function whileItRuns({ home, env, kind }: Mac | Linux, command: "install" | "uninstall"): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  const running = spawn(process.execPath, [CLI, command, kind], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"] });
+  const [stdout, stderr, [status]] = await Promise.all([text(running.stdout), text(running.stderr), once(running, "close")]);
   return { status: status as number | null, stdout, stderr };
 }
+
+const remove = (computer: Mac | Linux) => whileItRuns(computer, "uninstall");
 
 /** The whole plist of an agent called `name`, that runs `command` in `folder`. Only those of the dispatcher, the notifier and hive remote are told by a variable that launchd started them. */
 const agentOf = ({ home, login }: Mac, name: string, command: string, folder: string, keepAlive: string) => `<?xml version="1.0" encoding="UTF-8"?>
@@ -730,6 +732,23 @@ test("a hive remote that launchd started ends with 1 when something else listens
   setRemotePort(mini, (await portTaken(t)).port);
   assert.equal(mini.hive("install", "remote").status, 0);
   assert.deepEqual(await launch(mini).ended, [1, null]);
+});
+
+test("another hive install remote stops the hive remote that launchd started and has a new one start, and doesn't say that one goes on", async (t) => {
+  const mini = mac(t, "remote");
+  setRemotePort(mini, 0);
+  const first = mini.hive("install", "remote");
+  assert.equal(first.status, 0, first.stderr);
+  const { pid, ended } = launch(mini);
+  mini.note("loaded", String(pid));
+  await until("it has its lock, by which the install tells that it runs", () => existsSync(path.join(mini.home, ".hive/remote/lock")), 30);
+
+  remember();
+  assert.match(first.stdout, /^The hive remote has started, /);
+  assert.deepEqual(await whileItRuns(mini, "install"), { status: 0, stdout: first.stdout, stderr: "" });
+  assert.deepEqual(await ended, [0, null]);
+  const load = `bootstrap ${DOMAIN} ${mini.plist}`;
+  assert.deepEqual(mini.changes(), [load, `bootout ${serviceOf("remote")}`, load]);
 });
 
 test("hive uninstall remote stops the hive remote that launchd started, which answers on the port that the login shell sets and ends with 0, and then there is none to remove", async (t) => {
