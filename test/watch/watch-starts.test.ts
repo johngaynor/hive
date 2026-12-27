@@ -128,6 +128,7 @@ const PARENTS: [what: string, parent: Partial<Told>, why: string | null, differs
   ["someone else edited at a time that can't be read", { editor: SOMEONE, editedAt: UNREADABLE }, OTHER_CHANGED],
   ["someone else renamed at a time that can't be read", { renamer: SOMEONE, renamedAt: UNREADABLE }, OTHER_CHANGED],
   ["someone else edited, where the time that the sub-issue was made can't be read", { editor: SOMEONE, editedAt: BEFORE }, OTHER_CHANGED, { madeAt: UNREADABLE }],
+  ["is in another repo and someone else edited last since", { team: "plans", editor: SOMEONE, editedAt: SINCE }, OTHER_CHANGED.replace("#10", "acme/plans#10")],
   ["someone that GitHub doesn't name edited last since", { editor: null, editedAt: SINCE }, UNNAMED_CHANGED],
   ["someone that GitHub doesn't name renamed last since", { renamer: null, renamedAt: SINCE }, UNNAMED_CHANGED],
   ["someone that GitHub doesn't name wrote since", { creator: null, madeAt: SINCE }, UNNAMED_CHANGED.replace("changed", "wrote")],
@@ -155,7 +156,8 @@ for (const [what, differs, why] of [...WROTE, ...OF_PARENTS]) {
     }
     await pass(watch);
     await idle(watch);
-    const whose = why.includes("#10") ? "the text of #10" : "its text";
+    const [parent] = /\S*#10(?=,)/.exec(why) ?? [];
+    const whose = parent === undefined ? "its text" : `the text of ${parent}`;
     assert.deepEqual(said, [`hive didn't start #13, since ${why}. Once you trust ${whose}, start it with: hive run ${GITHUB.link(13)}`], "it is said once");
     assert.deepEqual(didFor(checkout, "#13"), [`#13: Not started, since ${why}`]);
     assert.equal(calls().length, 0);
@@ -255,8 +257,8 @@ const UNREAD: [what: string, tracker: Chained, fails: RegExp, says: RegExp, did:
     "who wrote a GitHub issue",
     GITHUB,
     /lastEditedAt[^]*"number":"13"/,
-    /^hive couldn't read who wrote #13 and who edited it last, so it didn't start it\. Once you have checked who did, start it with: hive run https:\/\/github\.com\/acme\/api\/issues\/13\ngh couldn't read who wrote #13 and who edited it last: It is down\./,
-    "Who wrote it and who edited it last couldn't be read, so it wasn't started: gh couldn't read who wrote #13 and who edited it last: It is down.",
+    /^hive couldn't read who wrote and last changed #13 and any issue that it is part of, so it didn't start it\. Once you have checked who did, start it with: hive run https:\/\/github\.com\/acme\/api\/issues\/13\ngh couldn't read who wrote and last changed #13 and any issue that it is part of: It is down\./,
+    "Who wrote and last changed it and any issue that it is part of couldn't be read, so it wasn't started: gh couldn't read who wrote and last changed #13 and any issue that it is part of: It is down.",
   ],
 ];
 

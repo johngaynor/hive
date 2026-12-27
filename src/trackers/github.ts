@@ -118,6 +118,7 @@ const WRITER = `query ($owner: String!, $repo: String!, $number: Int!) {
   }
 }
 fragment written on Issue {
+  repository { nameWithOwner }
   viewerDidAuthor
   author { login }
   createdAt
@@ -193,6 +194,7 @@ interface Whole extends Blocked {
   subIssues: { nodes: Blocked[] };
 }
 interface Written {
+  repository: { nameWithOwner: string };
   viewerDidAuthor: boolean;
   author: { login: string } | null;
   createdAt: string;
@@ -252,7 +254,7 @@ async function closedAs(number: string, ...repo: string[]): Promise<ClosedAs> {
  * account is gone.
  */
 async function writerOf(number: string, ...repo: string[]): Promise<PutThere> {
-  const answer = gh(`read who wrote #${number} and who edited it last`, CAN_SEE, ...graphql(WRITER), ...repo, "-F", `number=${number}`);
+  const answer = gh(`read who wrote and last changed #${number} and any issue that it is part of`, CAN_SEE, ...graphql(WRITER), ...repo, "-F", `number=${number}`);
   const { viewer, repository } = (JSON.parse(answer) as { data: { viewer: { login: string }; repository: { issueOrPullRequest: Written & { parent: (Written & { number: number }) | null } } } }).data;
   const { viewerDidAuthor, author, createdAt, editor, lastEditedAt, timelineItems, parent } = repository.issueOrPullRequest;
   const whose = (who: { login: string } | null) => (who === null ? "unnamed" : who.login === viewer.login ? "owner" : "other");
@@ -263,7 +265,8 @@ async function writerOf(number: string, ...repo: string[]): Promise<PutThere> {
   const renamed = rename === undefined ? "owner" : whose(rename.actor);
   if (renamed !== "owner") return { by: renamed, did: "renamed" };
   if (parent !== null) {
-    const name = `#${parent.number}`;
+    const { nameWithOwner } = parent.repository;
+    const name = `${nameWithOwner === repository.issueOrPullRequest.repository.nameWithOwner ? "" : nameWithOwner}#${parent.number}`; // A parent can be in another repo, where the number alone would name another issue.
     const isSince = (time: string) => !(Date.parse(time) < Date.parse(createdAt)); // A time that can't be read counts as since.
     const edits = parent.lastEditedAt === null ? [] : [{ actor: parent.editor, createdAt: parent.lastEditedAt }];
     const changes = [...edits, ...parent.timelineItems.nodes];

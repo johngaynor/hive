@@ -226,7 +226,7 @@ export function ghIssue(told: Told, blocked: Told[] = []): string {
     lastEditedAt: editor === undefined ? null : editedAt,
     timelineItems: { nodes: renamer === undefined ? [] : [{ actor: renamer && { login: renamer }, createdAt: renamedAt }] },
     id: `id-${number}`,
-    repository: { id: team, viewerPermission: "WRITE" },
+    repository: { id: team, nameWithOwner: ghLink(number, team).split("/").slice(3, 5).join("/"), viewerPermission: "WRITE" },
     number,
     title,
     url: ghLink(number, team),

@@ -68,7 +68,7 @@ test("GitHub is asked who wrote an issue and its parent, who edited each last, w
   assert.match(query!, /\bviewer \{ login \}/);
   assert.match(query!, /\.\.\. on Issue \{ \.\.\.written parent \{ number \.\.\.written \} \}/, "both the issue and its parent are asked for it");
   const [, written] = query!.split("fragment written on Issue");
-  for (const field of [/\bviewerDidAuthor\b/, /\bauthor \{ login \}/, /^ +createdAt$/m, /\beditor \{ login \}/, /\blastEditedAt\b/]) assert.match(written!, field);
+  for (const field of [/\bviewerDidAuthor\b/, /\bauthor \{ login \}/, /^ +createdAt$/m, /\beditor \{ login \}/, /\blastEditedAt\b/, /\brepository \{ nameWithOwner \}/]) assert.match(written!, field);
   assert.ok(written!.includes("timelineItems(last: 1, itemTypes: [RENAMED_TITLE_EVENT]) { nodes { ... on RenamedTitleEvent { actor { login } createdAt } } }"), "the newest change of the title is asked for");
 });
 
