@@ -1817,7 +1817,10 @@ const TOO_MANY = "This command names too many commands within others for hive to
  * that take a value that isn't a file, so that it isn't taken for an option or
  * a path: the short ones that take the rest of their word or else the next
  * word, the short ones that take only the rest of their word, as in `-Skey`,
- * and the long ones that take the next word when they have no `=`. `paths` are the
+ * and the long ones that take the next word when they have no `=`. A long option
+ * that isn't here could take the next word too, so for the commands with
+ * neither `paths` nor a place in WRITES, a value that is passed over after one
+ * is also read as an option that reads a file. `paths` are the
  * options whose value is a file that git may read when it is in the card's
  * folder. `ends` is whether `--` ends the options for sure. It isn't set for
  * `blame`, which also takes options of `git log`, such as `--since`, that would
@@ -1896,6 +1899,8 @@ const TAKES_NEXT = ["--namespace", "--super-prefix", "--attr-source", "--shallow
 const WORDS_FROM_ELSEWHERE = new Set(["xargs", "parallel", "find"]);
 
 const NO_FILE = "git reads no message from a file here: give it with `-m 'a message'`, or on stdin, as in `-F - <<'EOF'`";
+/** What the refusal of an option that reads a file also says for the commands that take a message, since one that starts as such an option does is refused as the option is after a long option that isn't in READS. */
+const DASHED_MESSAGE = "Put a message that itself starts with a `-` right after its option, as in `git commit --amend --message='-F is gone'`";
 const NO_STDIN_FILE = "git takes no stdin from a file: give it as a heredoc, as in `-F - <<'EOF'`.";
 const NO_BRACES = "Write each word out, with no braces for the shell to expand, as in `git add src/a.ts src/b.ts`";
 const NO_PATHSPEC_FILE = "git reads no paths from a file here: name them as words, as in `git restore src/a.ts`, or give them on stdin, as in `--pathspec-from-file=- <<'EOF'`";
@@ -1914,7 +1919,7 @@ const HASHED = `git hash-object reads only a file in the card's folder here: nam
 /** What to do in place of FILE_IN_WORKTREE, and of SPELLED_OUT and WRITTEN_OUT, for the commands that wouldn't take what those advise. */
 const ADVICE: Record<string, { file?: string; word?: string }> = {
   "ls-files": {
-    file: `git ls-files reads only a file in the card's folder here: name one inside it, as in \`git ls-files -o -X patterns.txt\`, with no variable, substitution, wildcard or braces in its name, in quotes too, or give each pattern by itself, as in \`git ls-files -o -x'*.log'\`. ${ALONE}, unless it names no file`,
+    file: `git ls-files reads only a file in the card's folder here: name one inside it, as in \`git ls-files -o -X patterns.txt\`, with no variable, substitution, wildcard or braces in its name, in quotes too, or give each pattern by itself, as in \`git ls-files -o -x'*.log'\`. Give \`--exclude-per-directory\` only a plain name, with no \`/\` in it, as in \`git ls-files -o --exclude-per-directory=.gitignore\`. ${ALONE}, unless it names no file`,
   },
   config: {
     word: "Write each option of git config out, and start each other word with a plain letter, in quotes where it has a variable, a substitution or a wildcard, as in `git config --get user.\"$KEY\"`, since the shell could make an option of it. Put the value of an option right after it, as in `--default=\"$VALUE\"`. A list, such as `\"$@\"`, isn't taken in quotes either",
@@ -2016,24 +2021,51 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
   // The words after the brackets are git's too, and would be taken for another command's.
   if ((reads.paths !== undefined || WRITES.includes(sub.text) || NO_BRACKET_IN.includes(sub.text)) && rest.some((word) => word.cut)) return `${NO_BRACKET}.`;
   const why = (long: string) => {
-    if (long === "pathspec-from-file") return `${NO_PATHSPEC_FILE}.`;
+    if (long === "pathspec-from-file") return sub.text === "commit" ? `${NO_PATHSPEC_FILE}. ${DASHED_MESSAGE}.` : `${NO_PATHSPEC_FILE}.`;
     if (long === "no-index") return sub.text === "grep" ? `${GREP_IN_WORKTREE}.` : `${IN_WORKTREE}, without \`--no-index\`.`;
     if (long === "output") return `${NO_OUTPUT}.`;
     if (long === "stdin-paths") return `${NO_STDIN_PATHS}.`;
     if (long === "no-verify") return `${NO_SKIPPED_HOOKS}.`;
-    return `${NO_FILE}.`;
+    return `${NO_FILE}. ${DASHED_MESSAGE}.`;
   };
   const args = rest.slice(at + 1);
-  /** Whether the value of an option in `paths`, or a path of `hash-object`, is a file that git may not read. Without a value, git itself refuses the option. `ls-files` takes its files from the top of the worktree, wherever it runs, so there they are judged from both. */
+  /** Whether the value of an option in `paths`, or a path of `hash-object`, is a file that git may not read. Without a value, git itself refuses the option. `ls-files` takes the file of `-X` and `--exclude-from` from the top of the worktree, wherever it runs, so its files are judged from both. It looks for that of `--exclude-per-directory` in each folder that it goes through, where a folder in the path could be a link, so that one may only be a plain name. */
   const barred = (value: Word | undefined, option?: string) =>
-    value !== undefined && (value.text !== "-" || DASH_IS_A_FILE.has(sub.text) || DASH_IS_A_FILE.has(`${sub.text} ${option}`)) && (moved || preceded || outside(value, place, cwd) || (sub.text === "ls-files" && outside(value, place, place.folder)));
+    value !== undefined &&
+    (value.text !== "-" || DASH_IS_A_FILE.has(sub.text) || DASH_IS_A_FILE.has(`${sub.text} ${option}`)) &&
+    (moved || preceded || outside(value, place, cwd) || (sub.text === "ls-files" && (outside(value, place, place.folder) || (option === "exclude-per-directory" && value.text.includes("/")))));
   /** Whether the shell could change this part of a word, which is an option's name. */
   const changes = (word: Word, part: string) => word.expands && /[*?[$`]/.test(part);
   const { file: badFile = FILE_IN_WORKTREE, word: badWord } = ADVICE[sub.text] ?? {};
+  /** What a word that the loop below passes over is when git reads it as an option after all: the long name of the one that reads a file, if it is one, and whether the word after it is in doubt in turn. */
+  const passedOver = (at: number): { file?: string; doubt: boolean } => {
+    const text = args[at]?.text ?? "";
+    const next = args[at + 1]?.text;
+    if (text.startsWith("--") && text.length > 2) {
+      const eq = text.indexOf("=");
+      const name = eq < 0 ? text.slice(2) : text.slice(2, eq);
+      const file = reads.long.find(([long, value]) => value && long.startsWith(name));
+      if (file !== undefined) return (eq < 0 ? next : text.slice(eq + 1)) === "-" ? { doubt: false } : { file: file[0], doubt: false };
+      return { doubt: eq < 0 && !reads.long.some(([long]) => long.startsWith(name)) };
+    }
+    if (!/^-[^-]/.test(text)) return { doubt: false };
+    for (let j = 1; j < text.length; j++) {
+      const letter = text[j]!;
+      if (!/[a-zA-Z0-9]/.test(letter)) break; // No option of git, so the word is text, as `- Fix foo` is.
+      const attached = text.slice(j + 1);
+      if (reads.short.includes(letter)) return (attached || next) === "-" ? { doubt: false } : { file: letter === "t" ? "template" : "file", doubt: false };
+      if (reads.next.includes(letter)) return { doubt: attached === "" };
+      if (reads.attached.includes(letter)) break;
+    }
+    return { doubt: false };
+  };
   let i = 0;
+  let doubt = false; // Whether the next word could be the value of the option before it, a long one that isn't known here. If that word takes the next one, the one that it takes could be an option.
   let dashed = false; // Whether a `--` or an `--end-of-options` came before, after which any word can be a path, another `--` too.
   for (; i < args.length; i++) {
     const { text, expands, splits, braces } = args[i]!;
+    const inDoubt = doubt;
+    doubt = false;
     if (text === "--" && reads.ends) break;
     if (reads.paths !== undefined && splits) return `${badWord ?? SPELLED_OUT}.`;
     // A word that the shell could make into an option, as a glob that a file named `-F…` matches.
@@ -2067,7 +2099,12 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
         if (eq < 0 && reads.longValues.some((long) => long.startsWith(name))) {
           const value = args[++i]; // The next word, as for a short option below.
           if (globsOptions(value)) return `${SPELLED_OUT}.`;
-        }
+          if (inDoubt) {
+            const passed = passedOver(i);
+            if (passed.file !== undefined) return why(passed.file);
+            doubt = passed.doubt;
+          }
+        } else doubt = eq < 0 && reads.paths === undefined && !WRITES.includes(sub.text);
         continue;
       }
       const [long, value] = option;
@@ -2102,6 +2139,11 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
           if (j < text.length - 1) break;
           const value = args[++i]; // The next word, which is no option or path, unless the shell makes more words of it.
           if (globsOptions(value) || (reads.paths !== undefined && value?.splits)) return `${SPELLED_OUT}.`;
+          if (inDoubt) {
+            const passed = passedOver(i);
+            if (passed.file !== undefined) return why(passed.file);
+            doubt = passed.doubt;
+          }
           break;
         }
         if (reads.attached.includes(letter)) break;
@@ -3692,7 +3734,8 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * the `-O` of `git log`, `git show` or `git diff`, the `-X`, `--exclude-from`
  * or `--exclude-per-directory` of `git ls-files`, the `-f`/`--file` of
  * `git config` or a `git hash-object` with a path outside the folder, or with
- * any path after another command, which could put a link in its place; by the
+ * any path after another command, which could put a link in its place; by an
+ * `--exclude-per-directory` with a `/` in its value; by the
  * `--stdin-paths` of `git hash-object`; by a brace expansion, or a glob as the
  * value of an option, which could make any of these; with stdin from a file,
  * also when a group, a loop or a program around it is given that; or with
