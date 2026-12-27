@@ -67,8 +67,11 @@ const REASONS: [rule: string, text: string, given: string][] = [
   ["one with no end is given up to the line's", "It is gone\nRun hive resume", "It is gone"],
   ["a mark in a name ends none", "The factory v1.2 of a.b can't be used", "The factory v1.2 of a.b can't be used"],
   ["a folder's name ends none", "hive can't read /srv/St. John/web/x. Run hive resume.", "hive can't read <path>."],
-  ["a command that failed isn't named", "Command failed: git worktree list\nfatal: no", "a command that hive ran failed"],
-  ["nor is one after words of hive's own", "Couldn't tell whether this card is running, since ps failed: Command failed: ps -o stat= -o lstart= -p 4711", "Couldn't tell whether this card is running, since ps failed: a command that hive ran failed"],
+  ["a command that failed isn't named", "Command failed: git worktree list\nfatal: no", "a command failed"],
+  ["nor is one after words of hive's own", "Couldn't tell whether this card is running, since ps failed: Command failed: ps -o stat= -o lstart= -p 4711", "Couldn't tell whether this card is running, since ps failed: a command failed"],
+  ["the link after one stays", `It couldn't be read: Command failed: gh api graphql -f id=1, ${PULL}`, `It couldn't be read: a command failed, ${PULL}`],
+  ["what hive says after one stays, and a second one isn't named", `It is behind, ${PULL}, and Command failed: gh pr update-branch ${PULL}, and the card isn't sent back, since Command failed: gh pr merge ${PULL} --disable-auto`, `It is behind, ${PULL}, and a command failed, and the card isn't sent back, since a command failed`],
+  ["where its worktree is to go back to stays", "fix stopped: Command failed: git fetch origin (its worktree is on no branch, and needs to go back to card/a)", "fix stopped: a command failed (its worktree is on no branch, and needs to go back to card/a)"],
   ["a process isn't named by its id", "Couldn't tell whether the process 4711 is going, since ps failed: no", "Couldn't tell whether a process is going, since ps failed: no"],
 ];
 for (const [rule, text, given] of REASONS) {

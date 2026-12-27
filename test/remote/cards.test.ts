@@ -91,13 +91,16 @@ test("list_cards names no command that hive ran and that failed, but leaves what
   const { checkout } = aRepo(t);
   inSpace(t, checkout, { name: "acme" });
   newCard(checkout, "By a step", "By a step", [handedOff("plan", "Command failed: npm test", null)]);
-  const seen = newCard(checkout, "By hive", "By hive", [handedOff("pr", "Opened.", END)]);
   t.after(lockWatch(checkout) ?? assert.fail("it is locked already")); // What a watch saw counts while it runs.
-  saveSeen(seen, { pull: null, text: "GitHub couldn't be asked about its pull request: Command failed: gh pr view 1", needsYou: true, handoffs: 1 });
+  const pull = "https://github.com/acme/api/pull/1";
+  const saw = (name: string, said: string, text: string) => saveSeen(newCard(checkout, name, name, [handedOff("pr", said, END)]), { pull: null, text, needsYou: true, handoffs: 1 });
+  saw("By hive", "Opened.", `hive couldn't read its review: Command failed: gh api graphql -f id=1, ${pull}`);
+  saw("By both", "Command failed: npm test, so I left it.\nSorry.", `its pull request still has a failed check, ${pull}, and Command failed: gh pr update-branch ${pull}. pr said: Command failed: npm test, so I left it.`);
   const { found } = await listCards(await startRemote(t));
-  assert.deepEqual(found!.cards.map(({ name, line }) => [name, line]), [
+  assert.deepEqual(found!.cards.map(({ name, line }) => [name, line]).sort(), [
     ["by-a-step", "plan failed: Command failed: npm test"],
-    ["by-hive", "GitHub couldn't be asked about its pull request: a command that hive ran failed"],
+    ["by-both", `its pull request still has a failed check, ${pull}, and a command failed. pr said: Command failed: npm test, so I left it.`],
+    ["by-hive", `hive couldn't read its review: a command failed, ${pull}`],
   ]);
 });
 
@@ -271,6 +274,29 @@ for (const [what, put, says] of NO_SPACES) {
     if (says === null) return assert.deepEqual([isError, found], [false, { cards: [], unread: [] }]);
     assert.deepEqual([isError, found], [true, null]);
     assert.match(text, says);
+  });
+}
+
+/** Each row is what ~/.hive becomes while hive remote runs, what makes it so, and what the tool says. With a file there, hive can't tell first whether it has tokens. */
+const NO_HIVE: [what: string, put: (hive: string) => void, says: RegExp][] = [
+  ["a link to where nothing is", (hive) => symlinkSync("/Volumes/No such/hive", hive), /^hive can't read your spaces: <path> leads to <path>, which isn't there$/],
+  ["a file", (hive) => writeFileSync(hive, ""), /^hive can't read one of its own tokens, so it can't keep it out of an answer\.$/],
+];
+for (const [what, put, says] of NO_HIVE) {
+  test(`list_cards says why it lists none when ~/.hive becomes ${what} while hive remote runs`, async (t) => {
+    const remote = await startRemote(t);
+    const hive = path.join(homedir(), ".hive");
+    renameSync(hive, `${hive}-aside`);
+    let given: Awaited<ReturnType<typeof listCards>>;
+    try {
+      put(hive);
+      given = await listCards(remote);
+    } finally { // At once, since hive remote removes its lock there as it ends.
+      rmSync(hive, { force: true });
+      renameSync(`${hive}-aside`, hive);
+    }
+    assert.deepEqual([given.isError, given.found], [true, null]);
+    assert.match(given.text, says);
   });
 }
 

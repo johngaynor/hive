@@ -423,14 +423,17 @@ export function reposOfSpaces(says: (line: string) => void): string[] {
   }
 }
 
-/** Each space in ~/.hive/spaces, by name: the folders there whose names don't start with a dot. One that can't be looked at, or that is a link to where nothing is, has why, and the others are there all the same. Nothing in a space is read. None when there is nothing at ~/.hive/spaces. It throws a SpacesUnread when that itself can't be read, also when it is a link to where nothing is, or no folder. */
+/** Each space in ~/.hive/spaces, by name: the folders there whose names don't start with a dot. One that can't be looked at, or that is a link to where nothing is, has why, and the others are there all the same. Nothing in a space is read. None when there is nothing at ~/.hive/spaces. It throws a SpacesUnread when that itself can't be read, also when it or ~/.hive is a link to where nothing is, or no folder. */
 export function eachSpace(): { name: string; folder: string; why: string | null }[] {
   const all = path.join(homedir(), ".hive/spaces");
   const found = ifThere(() => readdirSync(all));
   if (found === null) {
-    if (ifThere(() => lstatSync(all)) === null) return [];
-    const missing = missingFrom(all);
-    throw new SpacesUnread(missing === null ? `${all} is no folder` : `${all} leads to ${missing}, which isn't there`);
+    for (const at of [path.dirname(all), all]) {
+      if (ifThere(() => lstatSync(at)) === null || ifThere(() => statSync(at).isDirectory()) === true) continue;
+      const missing = missingFrom(at);
+      throw new SpacesUnread(missing === null ? `${at} is no folder` : `${at} leads to ${missing}, which isn't there`);
+    }
+    return [];
   }
   const names = found.filter((name) => !name.startsWith(".")).sort();
   return names.flatMap((name): ReturnType<typeof eachSpace> => {

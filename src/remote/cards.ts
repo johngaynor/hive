@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { byNeed, cardsOf, oneRepoOf } from "../card/overview.ts";
 import type { Card } from "../card/overview.ts";
+import { readRun } from "../card/run-file.ts";
 import { saidBy } from "../error.ts";
 import { besides } from "../git/worktree.ts";
 import { SpacesUnread, eachLink, eachSpace, missingFrom } from "../space/space.ts";
@@ -98,7 +99,7 @@ export function listCards(): { cards: ListedCard[]; unread: Unread[] } {
       repo: text(repo),
       space: text(space),
       status: card.status,
-      line: (isUnread(card) ? reason : isOfStep(card) ? firstLine : ownLine)(card.text, hidden),
+      line: isUnread(card) ? reason(card.text, hidden) : isAsked(card) ? firstLine(card.text, hidden) : ownLine(card.text, saidIn(card), hidden),
     })),
     unread: unread.map(({ space, repo, card, why }) => ({ space: text(space), repo: orNull(repo), card: orNull(card), why: reason(why, hidden) })),
   };
@@ -109,9 +110,21 @@ function isUnread({ status, steps, resume, clear }: Card): boolean {
   return clear === null && (steps.length === 0 || (status === "Stuck" && resume === null));
 }
 
-/** Whether the card's text is mostly what a step said or what a gate of the factory asks, which is passed on as it is but for its paths and tokens. Any other is in hive's own words. */
-function isOfStep({ status, steps, text }: Card): boolean {
-  return status === "Asking" || status === "Approve?" || (status === "Stuck" && steps.some((step) => text.startsWith(`${step} failed: `)));
+/** Whether the card's text is what a step or a gate of the factory asks, which is passed on as it is but for its paths and tokens. */
+function isAsked({ status }: Card): boolean {
+  return status === "Asking" || status === "Approve?";
+}
+
+/** The part of the card's text, which is otherwise in hive's own words, that its last step said, or null when there is none, or its run can't be read now. */
+function saidIn({ folder, text }: Card): string | null {
+  try {
+    const last = readRun(folder)?.handoffs.at(-1);
+    if (last === undefined) return null;
+    const line = last.text.split("\n", 1)[0]!;
+    return ["failed", "said"].map((way) => `${last.step} ${way}: ${line}`).find((said) => text.includes(said)) ?? null;
+  } catch {
+    return null; // It changed since the card was read.
+  }
 }
 
 /** What eachSpace gives. */
@@ -120,7 +133,7 @@ function spacesOrFail(tokens: string[]): ReturnType<typeof eachSpace> {
     return eachSpace();
   } catch (error) {
     if (!(error instanceof SpacesUnread)) throw error;
-    const missing = missingFrom(path.join(homedir(), ".hive/spaces"));
-    throw new ToolFailed(`hive can't read your spaces: ${reason(error.why, hiding(tokens, missing === null ? [] : [missing]))}`);
+    const missing = [".hive", ".hive/spaces"].flatMap((name) => missingFrom(path.join(homedir(), name)) ?? []);
+    throw new ToolFailed(`hive can't read your spaces: ${reason(error.why, hiding(tokens, missing))}`);
   }
 }

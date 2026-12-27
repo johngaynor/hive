@@ -85,20 +85,26 @@ export function firstLine(text: string, hidden: Hidden): string {
   return cut(lineOf(clean(text, hidden)));
 }
 
-/** The first line of a text in hive's own words, as shown gives it, with no command and no process id in it, as unnamed has it. */
-export function ownLine(text: string, hidden: Hidden): string {
-  return firstLine(unnamed(text), hidden);
+/** The first line of a text in hive's own words, as shown gives it, with no command and no process id in it, as unnamed has it. `said` is a part of it that a step said, which stays as it is but for what is hidden. It counts as hive's words when the text doesn't have it. */
+export function ownLine(text: string, said: string | null, hidden: Hidden): string {
+  const own = (part: string) => unnamed(clean(part, hidden));
+  const at = said === null ? -1 : text.indexOf(said);
+  if (said === null || at === -1) return cut(lineOf(own(text)));
+  return cut(lineOf(own(text.slice(0, at)) + clean(said, hidden) + own(text.slice(at + said.length))));
 }
 
 /** The first sentence of a reason that hive gives, as ownLine gives it, since what follows it is for whoever is at this computer. */
 export function reason(text: string, hidden: Hidden): string {
-  const line = lineOf(clean(unnamed(text), hidden));
+  const line = lineOf(unnamed(clean(text, hidden)));
   return cut(/^.*?\.(?=\s|$)/u.exec(line)?.[0] ?? line);
 }
 
-/** A text of hive's own without a command that failed, which is in node's words for that, up to the end of the line, and without the id that lock.ts gives of a process. */
+/** A command that failed, in node's words for that. It ends with its line, or where hive goes on after it: with a link, `and` or `but` after a comma, with where the card's worktree is to go back to, or with a full stop before what a step said. */
+const FAILED = /Command failed: .*?(?=, (?:https?:\/\/|and |but )| \(its worktree is |\. $|$)/gm;
+
+/** A text of hive's own without a command that failed, and without the id that lock.ts gives of a process. */
 function unnamed(text: string): string {
-  return text.replace(/Command failed: .*/g, "a command that hive ran failed").replace(/\bthe process \d+/g, "a process");
+  return text.replace(FAILED, "a command failed").replace(/\bthe process \d+/g, "a process");
 }
 
 const lineOf = (text: string) => text.split("\n", 1)[0]!;
