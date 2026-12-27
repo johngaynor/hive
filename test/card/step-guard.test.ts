@@ -3851,6 +3851,18 @@ test("only the safe forms of the commands that run outside the sandbox are taken
     const says = await guardSays(args, folder, { command: `git blame '${file}'` });
     if (says !== expected) wrong.push(`git blame ${file} is ${says}`);
   }
+  // A folder that hive can't look into, where a link could be. Root can look into every folder.
+  if (process.getuid?.() !== 0) {
+    const locked = path.join(folder, "locked");
+    mkdirSync(locked);
+    chmodSync(locked, 0o000);
+    try {
+      const why = await guardWhy(args, folder, { command: "git blame locked/a.ts" });
+      if (!why.includes("or hive can't tell where it leads")) wrong.push(`git blame locked/a.ts is refused with other words, or runs: ${why}`);
+    } finally {
+      chmodSync(locked, 0o700); // So that the test's folder can be removed.
+    }
+  }
   assert.equal(wrong.join("\n"), "", "each command is taken or refused as its row says, and a refusal advises what is taken");
   assert.match(await guardWhy(args, folder, { command: "env ksh -c 'ls > x'" }), /how ksh reads .* Run the command in bash/, "a refusal names the shell, and says what to use instead");
   const wrappedGh = await guardWhy(args, folder, { command: "timeout 5 gh pr merge 5" });
