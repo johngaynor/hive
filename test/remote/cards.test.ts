@@ -3,28 +3,17 @@
 // and starts a hive remote there.
 
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { END } from "../../src/factory/factory.ts";
 import { fileOf } from "../../src/git/git.ts";
-import { makeWorktree } from "../../src/git/worktree.ts";
-import { lockRun, saveRun } from "../../src/card/run-file.ts";
-import type { Handoff } from "../../src/card/run-types.ts";
+import { lockRun } from "../../src/card/run-file.ts";
 import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { test } from "../dispatching.ts";
-import { inSpace, linkSecondRepo, newRun } from "../fake-claude.ts";
-import { aRepo, listCards, listSpaces, remoteFileIn, spaced, startRemote } from "./remote-shared.ts";
-
-const handedOff = (step: string, text: string, next: string | null): Handoff => ({ step, text, next, session: "main", answers: [] });
-
-/** A card in the repo of `checkout`, whose worktree is named after `name`, with those hand-offs. Gives back its worktree. */
-function newCard(checkout: string, name: string, text = name, handoffs: Handoff[] = []): string {
-  const { folder } = makeWorktree(checkout, name);
-  saveRun({ ...newRun(text, folder), handoffs });
-  return folder;
-}
+import { inSpace, linkSecondRepo } from "../fake-claude.ts";
+import { NONE, aRepo, callEach, handedOff, listCards, newCard, remoteFileIn, shutter, spaced, startRemote } from "./remote-shared.ts";
 
 const ended = "ended after pr. Only hive watch can say how its pull request stands.";
 
@@ -107,13 +96,6 @@ test("list_cards says so, and names the spaces that there are, when it is given 
   const remote = await startRemote(t);
   for (const [space, says] of NO_SPACE) assert.deepEqual(await listCards(remote, { space }), { isError: true, text: `${says} The spaces are: acme, beta.`, found: null });
 });
-
-/** Has `folder` not be opened until the test ends. It is to be called before the repo is made, since what is set first runs first, and the repo's folder couldn't be removed otherwise. */
-function shutter(t: TestContext): (folder: string) => void {
-  const shut: string[] = [];
-  t.after(() => shut.forEach((folder) => chmodSync(folder, 0o700)));
-  return (folder) => (shut.push(folder), chmodSync(folder, 0o000));
-}
 
 test("list_cards gives each card once, and each worktree that can't be opened, when a space links to a card's worktree and to its repo", async (t) => {
   const shut = shutter(t);
@@ -309,17 +291,18 @@ const NO_SPACES: [what: string, put: (spaces: string) => void, says: RegExp | nu
   ["nothing", () => {}, null],
 ];
 for (const [what, put, says] of NO_SPACES) {
-  test(`each tool ${says === null ? "lists none" : "says why it lists none"} when ${what} is where the spaces are to be`, async (t) => {
+  test(`each tool ${says === null ? "finds none" : "says why it finds none"} when ${what} is where the spaces are to be`, async (t) => {
     const [spaces, aside] = ["spaces", "spaces-aside"].map((name) => path.join(homedir(), ".hive", name)) as [string, string];
     mkdirSync(spaces, { recursive: true });
     renameSync(spaces, aside);
     t.after(() => (rmSync(spaces, { force: true }), renameSync(aside, spaces)));
     put(spaces);
     const remote = await startRemote(t);
-    for (const [tool, none] of [[listCards, { cards: [], unread: [] }], [listSpaces, { spaces: [] }]] as const) {
-      const { isError, text, found } = await tool(remote);
-      assert.deepEqual([isError, found], says === null ? [false, none] : [true, null]);
-      if (says !== null) assert.match(text, says);
+    const given = await callEach(remote);
+    if (says === null) return assert.deepEqual(given, NONE);
+    for (const { isError, text, found } of given) {
+      assert.deepEqual([isError, found], [true, null]);
+      assert.match(text, says);
     }
   });
 }
@@ -330,19 +313,18 @@ const NO_HIVE: [what: string, put: (hive: string) => void, says: RegExp][] = [
   ["a file", (hive) => writeFileSync(hive, ""), /^hive can't read one of its own tokens, so it can't keep it out of an answer\.$/],
 ];
 for (const [what, put, says] of NO_HIVE) {
-  test(`each tool says why it lists none when ~/.hive becomes ${what} while hive remote runs`, async (t) => {
+  test(`each tool says why it finds none when ~/.hive becomes ${what} while hive remote runs`, async (t) => {
     const remote = await startRemote(t);
     const hive = path.join(homedir(), ".hive");
     renameSync(hive, `${hive}-aside`);
-    const given: Awaited<ReturnType<typeof listCards | typeof listSpaces>>[] = [];
+    let given: Awaited<ReturnType<typeof callEach>>;
     try {
       put(hive);
-      for (const tool of [listCards, listSpaces]) given.push(await tool(remote));
+      given = await callEach(remote);
     } finally { // At once, since hive remote removes its lock there as it ends.
       rmSync(hive, { force: true });
       renameSync(`${hive}-aside`, hive);
     }
-    assert.equal(given.length, 2);
     for (const { isError, text, found } of given) {
       assert.deepEqual([isError, found], [true, null]);
       assert.match(text, says);

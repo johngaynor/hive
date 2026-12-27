@@ -1,15 +1,19 @@
 // What the tests of hive remote share: they start it in the tests' own home
-// folder, or in another, and ask it over HTTP as an MCP client does.
+// folder, or in another, and ask it over HTTP as an MCP client does. They also
+// make the cards that it is asked about.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readFileSync, renameSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, renameSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
+import { saveRun } from "../../src/card/run-file.ts";
+import type { Handoff } from "../../src/card/run-types.ts";
+import { makeWorktree } from "../../src/git/worktree.ts";
 import { CLI } from "../dispatching.ts";
-import { clonedRepo } from "../fake-claude.ts";
+import { clonedRepo, newRun } from "../fake-claude.ts";
 import { heard } from "../heard.ts";
 
 /** A repo in no space but those that the test puts it in, and the name of its link there. */
@@ -84,3 +88,32 @@ export const listCards = (remote: Remote, args: unknown = {}) => call<{ cards: a
 
 /** The result of a call of list_spaces, as call gives it. */
 export const listSpaces = (remote: Remote, args: unknown = {}) => call<{ spaces: { name: string; why: string | null; repos: { name: string; why: string | null }[] }[] }>(remote, "list_spaces", args);
+
+/** The result of a call of get_card, as call gives it. */
+export const getCard = (remote: Remote, args: unknown) => call<any>(remote, "get_card", args);
+
+/** The result of a call of each tool, in the order of tools/list, with arguments that it takes. */
+export const callEach = async (remote: Remote) => [await listSpaces(remote), await listCards(remote), await getCard(remote, { card: "a-card" })];
+
+/** What callEach gives where there are no spaces, and nothing that hive can't read. */
+export const NONE = [
+  { isError: false, text: '{"spaces":[]}', found: { spaces: [] } },
+  { isError: false, text: '{"cards":[],"unread":[]}', found: { cards: [], unread: [] } },
+  { isError: true, text: "No card has that issue or worktree name.", found: null },
+];
+
+export const handedOff = (step: string, text: string, next: string | null): Handoff => ({ step, text, next, session: "main", answers: [] });
+
+/** A card in the repo of `checkout`, whose worktree is named after `name`, with those hand-offs. Gives back its worktree. */
+export function newCard(checkout: string, name: string, text = name, handoffs: Handoff[] = []): string {
+  const { folder } = makeWorktree(checkout, name);
+  saveRun({ ...newRun(text, folder), handoffs });
+  return folder;
+}
+
+/** Has `folder` not be opened until the test ends. It is to be called before the repo is made, since what is set first runs first, and the repo's folder couldn't be removed otherwise. */
+export function shutter(t: TestContext): (folder: string) => void {
+  const shut: string[] = [];
+  t.after(() => shut.forEach((folder) => chmodSync(folder, 0o700)));
+  return (folder) => (shut.push(folder), chmodSync(folder, 0o000));
+}
