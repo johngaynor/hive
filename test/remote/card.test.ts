@@ -228,7 +228,7 @@ test("a card's whole question, and all of why it is stuck, are given as they wer
   assert.deepEqual([failed.line, failed.stuck], ["plan failed: It can't be done.", "plan failed: It can't be done.\n\nIt can't be done.\nSorry."]);
 });
 
-const NO_TEXT ="get_card needs card as text: an issue such as LAB-123 or #12, or the name of a card's worktree.";
+const NO_TEXT = "get_card needs card as text: an issue such as LAB-123 or #12, or the name of a card's worktree.";
 const NONE = "No card has that issue or worktree name.";
 
 /** Each row is what get_card is given that is no card, and what it says. */

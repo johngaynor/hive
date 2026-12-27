@@ -23,7 +23,7 @@ export function withoutCommands({ text, cards = [], blocking }: Handoff, hidden:
 
 const LEFT_OUT = "(The rest of this text is left out, since hive can't tell there what it added itself.)";
 
-/** Each place where cardsShown of step.ts names the label that a step gives its cards. */
+/** How cardsShown of step.ts names the label that a step gives its cards. Wherever it names it, it does so in one of these ways at least. */
 const LABELS = [/ to make, with the label (.*):$/gm, /, since there is no label (.*) there, and hive makes none\.$/gm, / and not at the one that the label (.*) leads to, since hive run /g];
 
 /** Where hive shows the cards in the text, or -1 when it shows them in another way than this hive does, and the label that it names there. That is the last place where all of them stand, as putCards of run.ts has it, since the step may quote an earlier hand-off before it. Only the text has the label, so each that is anywhere in it is tried, and none, for cards that are shown without it. */
