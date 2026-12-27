@@ -9,8 +9,6 @@ import { homedir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { END } from "../../src/factory/factory.ts";
-import { appendLine, logOf } from "../../src/card/log.ts";
-import type { Entry } from "../../src/card/log.ts";
 import { lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
 import type { CardPut, CardStart, CaseCard, Run } from "../../src/card/run-types.ts";
 import { cardsShown } from "../../src/card/step.ts";
@@ -20,15 +18,11 @@ import { getCard as cardOf } from "../../src/remote/card.ts";
 import { readCards } from "../../src/remote/cards.ts";
 import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { test } from "../dispatching.ts";
-import { inSpace, minutesAgo } from "../fake-claude.ts";
-import { aRepo, getCard, handedOff, newCard, shutter, startRemote } from "./remote-shared.ts";
+import { inSpace } from "../fake-claude.ts";
+import { aRepo, getCard, handedOff, logs, newCard, shutter, startRemote } from "./remote-shared.ts";
 
 /** Adds to the run that is saved in `folder`. */
 const change = (folder: string, more: Partial<Run>) => saveRun({ ...readRun(folder)!, ...more });
-
-/** Logs how a step of the card in `folder` ended. */
-const logs = (folder: string, step: string, event: Entry["event"], more: Partial<Entry> = {}) =>
-  appendLine(logOf(folder), { time: minutesAgo(1).toISOString(), card: path.basename(folder), run: readRun(folder)!.started, step, event, session: "main", ...more });
 
 const asked = (text: string) => ({ ...handedOff("plan", text, null), needsHuman: true });
 
