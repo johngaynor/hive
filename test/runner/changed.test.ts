@@ -582,17 +582,18 @@ for (const forAgent of [true, false]) {
   });
 }
 
-/** Each row is who runs hive test --changed where just can't read the justfile, and why it then says that all the tests run. */
-const UNREAD: [whose: string, forAgent: string | undefined, why: string][] = [
-  ["an agent, without what just said", "yes", "just can't read this repo's justfile, so hive can't tell whether its just test takes areas."],
-  ["a human, with what just said", undefined, "just can't say whether this repo's just test takes areas: error: a made-up line."],
+/** Each row is how just ends when hive asks it whether the tests take areas, the command that ends it so, who runs hive test --changed, and why it then says that all the tests run. */
+const UNREAD: [how: string, ends: string, whose: string, forAgent: string | undefined, why: string][] = [
+  ["can't read the justfile", "exit 1", "an agent, without what just said", "yes", "just can't read this repo's justfile, so hive can't tell whether its just test takes areas."],
+  ["can't read the justfile", "exit 1", "a human, with what just said", undefined, "just can't say whether this repo's just test takes areas: error: a made-up line."],
+  ["is killed", "kill -KILL $$", "an agent, without what just said", "yes", "just can't say whether this repo's just test takes areas: just was ended by SIGKILL."],
 ];
 
-for (const [whose, forAgent, why] of UNREAD) {
-  test(`where just can't read the justfile, hive test --changed runs all the tests, and says why to ${whose}`, (t) => {
+for (const [how, ends, whose, forAgent, why] of UNREAD) {
+  test(`where just ${how}, hive test --changed runs all the tests, and says why to ${whose}`, (t) => {
     const checkout = based(t);
     write(checkout, "src/watch/watch-main.ts");
-    commands(t, { just: '[ "$1" != --dump ] || { echo "error: a made-up line" >&2; exit 1; }\nshift\necho "${*:-all}"' });
+    commands(t, { just: `[ "$1" != --dump ] || { echo "error: a made-up line" >&2; ${ends}; }\nshift\necho "\${*:-all}"` });
     setEnv(t, "HIVE_FOR_AGENT", forAgent);
     const { status, stdout, stderr } = hiveTest(checkout, "--changed");
     assert.deepEqual([status, stdout, stderr], [0, "all\n", `${all(why)}\n${RUNS_HERE}`]);

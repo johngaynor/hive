@@ -57,7 +57,7 @@ hive asks `just` for that before it runs the tests, with `just --dump`, which ru
 hive refuses areas before it runs anything, and says why, in these cases:
 
 - **The repo's `just test` takes none.**
-- **hive can't tell whether it takes any,** since `just` can't read the justfile or isn't installed, or since the sandbox can't start on a Mac.
+- **hive can't tell whether it takes any,** such as when `just` can't read the justfile or isn't installed, or when the sandbox can't start on a Mac.
 - **A name has something in it other than letters, digits, `_`, `-`, `.` and `/`,** or starts with `-`.
 - **The checkout is a [routine](routines.md#routines)'s.**
 

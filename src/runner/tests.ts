@@ -664,8 +664,9 @@ exec just --dump --dump-format json`;
  * Whether the test recipe in the justfile of `checkout` takes any number of
  * arguments. A justfile can import any file, and just quotes the line that it
  * can't read. So on a Mac just runs in the tests' sandbox, which hides the user's
- * keys, and an agent is told only that just can't read the justfile. Throws why
- * when just can't, when there is none, or when the sandbox can't start.
+ * keys, and an agent is told nothing of what just said, only that it can't read
+ * the justfile, or that it was ended or couldn't start. Throws why when just can't
+ * say, when there is none, or when the sandbox can't start.
  */
 export function takesAreas(checkout: string): boolean {
   const { shell, script, done } = sandboxed(checkout, { script: DUMPED, onlyReads: true });
@@ -678,8 +679,10 @@ export function takesAreas(checkout: string): boolean {
   const { status, signal, stdout, stderr, error } = ran;
   if (status === 127) throw new HiveError(NO_JUST);
   if (status !== 0) {
-    if (process.env.HIVE_FOR_AGENT === "yes") throw new HiveError("just can't read this repo's justfile, so hive can't tell whether its just test takes areas");
-    throw new HiveError(`just can't say whether this repo's just test takes areas: ${stderr?.trim() || error?.message || `just ended with ${status ?? signal}`}`);
+    const isAgents = process.env.HIVE_FOR_AGENT === "yes";
+    if (isAgents && status !== null) throw new HiveError("just can't read this repo's justfile, so hive can't tell whether its just test takes areas");
+    const how = error?.message ?? (status === null ? `just was ended by ${signal}` : `just ended with ${status}`); // None of it is just's own text.
+    throw new HiveError(`just can't say whether this repo's just test takes areas: ${(!isAgents && stderr?.trim()) || how}`);
   }
   const { recipes } = JSON.parse(stdout) as { recipes: Record<string, { parameters: { kind: string }[] }> };
   return recipes.test?.parameters.some(({ kind }) => kind === "star" || kind === "plus") ?? false;
