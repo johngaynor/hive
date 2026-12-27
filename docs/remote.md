@@ -1,6 +1,6 @@
 # Your cards in an AI app
 
-`hive remote` lets an AI app on this computer ask how your cards stand, in every space at once. It is an [MCP](https://modelcontextprotocol.io) server, which speaks Streamable HTTP. Start it in a terminal, where it runs until you stop it:
+`hive remote` lets an AI app on this computer ask how your cards stand, in every space at once. It is an [MCP](https://modelcontextprotocol.io) server, which speaks Streamable HTTP. Start it in a terminal, where it runs until you stop it, or have it [start by itself](#starting-it-at-login):
 
 ```sh
 hive remote
@@ -10,8 +10,29 @@ It says at which URL it answers, which is `http://127.0.0.1:4484/mcp`, and which
 
 - **It listens on `127.0.0.1` alone,** so no other computer reaches it.
 - **`HIVE_REMOTE_PORT` sets another port,** and `0` takes any that is free.
-- **One runs on a computer at most.** A second one says that one runs already, and ends with 1.
+- **One runs on a computer at most.** A second one says that one runs already, and ends with 1, or with 0 when launchd started it.
 - **When hive itself has changed, it starts again** with the new code, at the same URL and with the same token.
+
+## Starting it at login
+
+On a Mac, one command has launchd start `hive remote` at once, at each login, and again when it crashes, is killed or ends with an error:
+
+```sh
+hive install remote
+```
+
+Another command stops that one, and has it start no more:
+
+```sh
+hive uninstall remote
+```
+
+- **Once you stop it, it stays off** until the next login. To have launchd start it at once, run `hive install remote` again.
+- **One that runs already goes on,** such as one in a terminal, and the install says so. Once that one ends, launchd starts none before the next login or another install.
+- **What it says goes to `~/.hive/remote.log`,** which only you can read. That has its URL, and when it doesn't run, such as when something else listens on its port, the reason.
+- **Set `HIVE_REMOTE_PORT` in the profile of your login shell,** which on a Mac is `~/.zprofile`, as in `export HIVE_REMOTE_PORT=5000`, and then install it again. It gets nothing that you set only in a terminal or in `~/.zshrc`.
+
+What `node` and the checkout of hive need for it, and what happens when nobody is signed in on the Mac's screen, is as for [the dispatcher](tests.md#a-dispatcher-that-starts-by-itself).
 
 ## The token
 
@@ -80,4 +101,4 @@ What an app asks for may go to the company behind its model, so an answer has on
 
 ## What it can't do
 
-It can't start, answer or stop a card, and shows neither a card's hand-offs nor its log. It doesn't start by itself at login.
+It can't start, answer or stop a card, and shows neither a card's hand-offs nor its log.

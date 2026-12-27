@@ -10,7 +10,7 @@ import { AlreadyRuns } from "../runner/dispatcher.ts";
 import { HOST } from "../runner/reach.ts";
 import { listen, madeToken, portFrom } from "../runner/serving.ts";
 import type { Called } from "../runner/serving.ts";
-import { remoteFile } from "./files.ts";
+import { SERVING, remoteFile } from "./files.ts";
 import { MCP_PATH, serve } from "./serve.ts";
 
 /** The port when none is named, which is the one after the dispatcher's. */
@@ -35,7 +35,7 @@ export function remotePortIn(env: NodeJS.ProcessEnv): number {
 /** Answers on this computer until `stop`. Throws AlreadyRuns when another hive remote runs here. */
 export async function runRemote(port: number, on: Told, stop: AbortSignal): Promise<void> {
   hiveFolder("remote");
-  const free = lock(remoteFile("lock"), "a hive remote is running on this computer");
+  const free = lock(remoteFile("lock"), SERVING);
   if (free === null) throw new AlreadyRuns("A hive remote is running already on this computer. To run it here instead, stop that one first.");
   try {
     const tokenFile = remoteFile("token");

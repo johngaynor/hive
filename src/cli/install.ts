@@ -1,7 +1,7 @@
 // The commands that run hive in the background, or install it to run there:
 // hive dispatcher, hive dispatcher purge, hive dispatcher cancel, hive worker, hive notifier,
 // hive remote, hive machine, and hive install and hive uninstall for the dispatcher, a worker,
-// the notifier and the watch.
+// the notifier, hive remote and the watch.
 
 import { isIPv6 } from "node:net";
 import { homedir, hostname, userInfo } from "node:os";
@@ -11,11 +11,12 @@ import { HiveError } from "../error.ts";
 import { HIVE as THIS_HIVE, codeIn, startAgain, whenChanged } from "../git/code.ts";
 import { checkoutOf } from "../git/git.ts";
 import { worktreesOf } from "../git/worktree.ts";
-import { FROM_LAUNCHD, hasWatch, installKind, installWatches, uninstallKind, uninstallWatches } from "../launchd.ts";
+import { FROM_LAUNCHD, calledIn, hasWatch, installKind, installWatches, uninstallKind, uninstallWatches } from "../launchd.ts";
 import type { Kind } from "../launchd.ts";
 import { answerChat } from "../notify/chat-answer.ts";
 import { notify, threadsOn } from "../notify/run.ts";
 import type { unpair } from "../notify/run.ts";
+import { remoteOf } from "../remote/files.ts";
 import { remotePortIn, runRemote } from "../remote/run.ts";
 import { AlreadyRuns, dispatch, portIn } from "../runner/dispatcher.ts";
 import { switchMachine } from "../runner/off.ts";
@@ -118,20 +119,26 @@ export async function runNotifier(): Promise<void> {
   }
 }
 
-/** Answers AI apps on this computer how the cards stand, until it is stopped. With new code of its own it starts again. */
+/** Answers AI apps on this computer how the cards stand, until it is stopped. With new code of its own it starts again. One that launchd started ends as the dispatcher does. */
 export async function remote(): Promise<void> {
   const port = remotePortIn(process.env);
-  await untilStopped((stop) => untilChanged("hive remote", stop, (ending) => runRemote(
-    port,
-    {
-      listening: (own, url, tokenFile) => {
-        say(`Serving how your cards stand, for AI apps on this computer alone, at ${url}. Each request needs the token in ${tokenFile}. Stop it with Ctrl-C.`);
-        if (port === 0) process.env.HIVE_REMOTE_PORT = String(own); // Or its clients would lose it when it starts again.
+  const isFromLaunchd = process.env[FROM_LAUNCHD] !== undefined;
+  try {
+    await untilStopped((stop) => untilChanged("hive remote", stop, (ending) => runRemote(
+      port,
+      {
+        listening: (own, url, tokenFile) => {
+          say(`Serving how your cards stand, for AI apps on this computer alone, at ${url}. Each request needs the token in ${tokenFile}. Stop it with Ctrl-C.`);
+          if (port === 0) process.env.HIVE_REMOTE_PORT = String(own); // Or its clients would lose it when it starts again.
+        },
+        says: complain,
       },
-      says: complain,
-    },
-    ending,
-  )));
+      ending,
+    )), isFromLaunchd ? 0 : 130);
+  } catch (error) {
+    if (!isFromLaunchd || !(error instanceof AlreadyRuns)) throw error;
+    fail(error.message, 0);
+  }
 }
 
 /** hive notifier chat: has Claude answer the messages that wait in the chat `id` in Telegram. The notifier starts it, for no human, so the usage doesn't list it. */
@@ -170,6 +177,19 @@ export async function addNotifier(): Promise<void> {
     : starts === "now" ? `The notifier has started, and starts again at each login and each time that it crashes or ends with an error.`
     : `Nobody is signed in on this computer's screen, so the notifier starts at the next login, and ${again}.`;
   say(`${how} It reads the bot's token from the keychain item hive-telegram. ${afterInstall("notifier", log)}`);
+}
+
+/** Has hive remote start by itself from now on. */
+export async function addRemote(): Promise<void> {
+  const before = remoteOf();
+  const { starts, log } = await installKind("remote", [], "after an error");
+  const goesOn = before !== null && remoteOf()?.pid === before.pid; // As with the dispatcher.
+  const again = "again each time that it crashes or ends with an error";
+  const how =
+    goesOn ? `A hive remote runs already on this computer, so that one goes on. From the next login, hive remote starts by itself, and ${again}.`
+    : starts === "now" ? "The hive remote has started, and starts again at each login and each time that it crashes or ends with an error."
+    : `Nobody is signed in on this computer's screen, so hive remote starts at the next login, and ${again}.`;
+  say(`${how} ${afterInstall("remote", log)}`);
 }
 
 /** How other computers can take runs from the dispatcher at `port`, which listens only on `address`, and on HOST alone when that is null. */
@@ -273,8 +293,8 @@ function afterInstall(kind: Kind, log: string): string {
 export async function removeKind(kind: Kind): Promise<void> {
   if (kind === "worker" && onLinux()) uninstallWorker();
   else await uninstallKind(kind);
-  const goesOn = (kind === "dispatcher" && dispatcherOf() !== null) || (kind === "notifier" && notifierOf() !== null);
-  say(goesOn ? `The ${kind} doesn't start by itself any more. One that launchd didn't start still runs, and goes on.` : `The ${kind} has stopped, and doesn't start by itself any more.`);
+  const goesOn = (kind === "dispatcher" && dispatcherOf() !== null) || (kind === "notifier" && notifierOf() !== null) || (kind === "remote" && remoteOf() !== null);
+  say(goesOn ? `The ${calledIn(kind)} doesn't start by itself any more. One that launchd didn't start still runs, and goes on.` : `The ${calledIn(kind)} has stopped, and doesn't start by itself any more.`);
 }
 
 /** Has a watch start at login for the repo of each folder, and for every repo of the space of each that is a space's folder, or for none when one of them can't have it. A link of a space that hive can't use is passed over, and it says why. */
