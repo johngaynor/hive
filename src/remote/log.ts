@@ -8,7 +8,7 @@ import { readRun } from "../card/run-file.ts";
 import { saidBy } from "../error.ts";
 import { findCard } from "./card.ts";
 import { readCards } from "./cards.ts";
-import { ToolFailed, ownLine, reason, shown } from "./texts.ts";
+import { ToolFailed, reason, shown } from "./texts.ts";
 import type { Hidden } from "./texts.ts";
 
 /** A line of the log, as the tool gives it. A field that the log's line doesn't have is left out. */
@@ -41,7 +41,7 @@ function asGiven({ time, step, event, next, seconds, cost, tests, failedTests, w
   const given: GivenLine = { time, step: shown(step, hidden), event, seconds, cost, tests, score };
   if (next !== undefined) given.next = shown(next, hidden);
   if (failedTests !== undefined) given.failedTests = failedTests.map(({ name }) => shown(name, hidden));
-  if (why !== undefined) given.why = ownLine(why, null, hidden); // Its later lines may name a command to run on this computer.
+  if (why !== undefined) given.why = reason(why, hidden); // What follows its first sentence may name a command to run on this computer.
   if (label !== undefined) given.label = shown(label, hidden);
   return given;
 }

@@ -116,6 +116,7 @@ test("get_card_log gives only some fields of a line, hides each path and token i
   add("build/tests", "failed", { seconds: 30, tests: 12, failedTests: [{ name: "it ends", file: "test/timer.test.ts" }, { name: long }] });
   add("build", "crashed", { why: long, seconds: 90 });
   add("build", "crashed", { why: "Command failed: ps -o stat= -p 4711\nSign in with:\n  claude auth login" });
+  add("build", "crashed", { why: `The MCP server docs isn't approved. Approve its entry with hive mcp allow ${folder} docs, which prints it.` });
   const { isError, found } = await getCardLog(remote, { card: "a-card" });
   assert.deepEqual([isError, found], [false, {
     lines: [
@@ -124,6 +125,7 @@ test("get_card_log gives only some fields of a line, hides each path and token i
       { time, step: "build/tests", event: "failed", seconds: 30, tests: 12, failedTests: ["it ends", cut] },
       { time, step: "build", event: "crashed", seconds: 90, why: cut },
       { time, step: "build", event: "crashed", why: "a command failed" },
+      { time, step: "build", event: "crashed", why: "The MCP server docs isn't approved." },
     ],
   }]);
 });

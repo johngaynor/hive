@@ -225,16 +225,16 @@ It gives the last lines of hive's log on one card, the oldest of them first, and
 }
 ```
 
-There is a line as each thing starts, and one as it ends. A card with no line yet, or whose start was cut off, gives `{"lines":[]}`. Each line has `time`, `step` and `event`, and the others only where the log has them:
+There is a line as each thing starts, and mostly one as it ends. A card with no line yet, or whose start was cut off, gives `{"lines":[]}`. Each line has `time`, `step` and `event`, and the others only where the log has them:
 
 - **`time`** is when the line was written, in UTC.
 - **`step`** is the step's name. `/tests` after it is for the tests that the step ran, `/score` for a judge that grades the step or the whole card, and `/taken` for when you took the step over with `hive take`.
-- **`event`** is `started`, or how it ended. For a step that is `done`, `needs-human`, `failed`, `crashed` or `killed`, for tests `passed` or `failed`, for a judge `scored`, `crashed` or `killed`, and for what you took over `ended` or `killed`. What only started may still run, or was stopped, or its hive ended with no chance to say so, as when the power went.
+- **`event`** is `started`, or how it ended. For a step that is `done`, `needs-human`, `failed`, `crashed` or `killed`, for tests `passed` or `failed`, for a judge `scored`, `crashed` or `killed`, and for what you took over `ended` or `killed`. What only started may still run, or it ended with no line of that: as when it was stopped, when the tests couldn't be run, such as with no `just` there, or when its hive ended with no chance to say so, as when the power went. The log doesn't tell which.
 - **`next`** is the step that the card goes to once this one is done, or `end`.
 - **`seconds`** is how long it took. For tests, that counts their wait in line for a machine too.
 - **`cost`** is what it cost, in US dollars.
 - **`tests`** is how many tests ran, and **`failedTests`** has the names of those that failed.
-- **`why`** is why a step or a judge crashed. Only its first line is given, since the rest may name commands to run on this computer.
+- **`why`** is why a step or a judge crashed. Only its first sentence is given, since the rest may name commands to run on this computer.
 - **`label`** is what a judge gave, and **`score`** that label's score, from 0 to 1.
 
 The tool fails, and says why, in these cases:
