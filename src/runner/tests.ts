@@ -139,7 +139,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
         const { split, fewer } = set ?? (shards === null || wanted === 1 ? { split: null } : await shardsNow(wanted, shards, pins.length > 0));
         if (split !== null && estimate !== null) console.error(`hive has counted no run of these tests that passed, so it estimates ${Math.round(estimate)} seconds, by ${TIMES}.`);
         const parts = partsOf(rest, pins, split);
-        const queued: Queued = { split: randomUUID(), wanted, why: fewer, rents: set !== null && split !== null };
+        const queued: Queued = { split: randomUUID(), wanted, why: fewer };
         if (parts.length > 1) {
           const joined = await testInParts(dispatcher, checkout, queue, parts, split, { areas, first, card, queued });
           if (joined !== null) return joined; // Each part was counted by itself.
@@ -364,8 +364,6 @@ interface Queued {
   wanted: number;
   /** Why it got fewer, or undefined when it didn't. */
   why?: string | undefined;
-  /** Whether hive rent shards split it, so that the dispatcher rents a machine for each of its shards that has none. It is false for any other run of hive test, also one that can't be split, and left out for a routine's. */
-  rents?: boolean;
 }
 
 /** What the dispatcher is told when it couldn't say how its machines stand, or had just ended. */
@@ -755,7 +753,7 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
 async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { out, areas = [], shard, without = [], joint, first = false, pinned, load, filesRan, queued }: Own, output: Output): Promise<Ran | null> {
   const since = Date.now();
   /** Which an older dispatcher passes over. */
-  const told: Record<string, string> = queued === undefined ? {} : { split: queued.split, ...(pinned !== undefined ? {} : { wanted: String(queued.wanted), ...(queued.why === undefined ? {} : { why: queued.why }), ...(queued.rents ? { rents: "yes" } : {}) }) };
+  const told: Record<string, string> = queued === undefined ? {} : { split: queued.split, ...(pinned !== undefined ? {} : { wanted: String(queued.wanted), ...(queued.why === undefined ? {} : { why: queued.why }) }) };
   const files = joint?.files ?? packed(folder);
 
   const stop = new AbortController();

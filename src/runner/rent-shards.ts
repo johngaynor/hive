@@ -1,8 +1,7 @@
 // Into how many shards a long run of all the tests goes, or one that hive has counted
-// no passing run of, each of which rents a machine when none is there for it, and which
-// run is long, as the user sets both with hive rent shards. It is off until they do.
-// rent-shards-text.ts has what that command says of it, and level.ts names these shards
-// in what a level does.
+// no passing run of, and which run is long, as the user sets both with hive rent
+// shards. It is off until they do. rent-shards-text.ts has what that command says of
+// it.
 //
 // ~/.hive/dispatcher/rent-shards has it on its last line, as `8` or `off`. Above that
 // is a line for each number that was set for a while, the newest at the top, with the
@@ -12,9 +11,9 @@
 // file works out from the clock which line holds, so nothing has to run at the moment
 // itself.
 //
-// hive test reads it as it splits a run, as tests.ts says, and marks each shard that
-// comes of it. The dispatcher goes by that mark alone, so a run that was handed in
-// keeps its shards whatever is set later, also once the number's time is over.
+// hive test reads it as it splits a run, as tests.ts says. The dispatcher doesn't, and
+// takes the shards that come of it as those of any other run. So a run that was handed
+// in keeps its shards whatever is set later, also once the number's time is over.
 
 import { HiveError } from "../error.ts";
 import { hiveFolder, read, save } from "../files.ts";
@@ -122,16 +121,6 @@ export function shardsAt({ forAWhile, last }: RentShards, at: number): { set: Se
 
 /** Into how many shards a long run of all the tests, or one that hive has counted no passing run of, is to go now, and which run is long, or null when that is off. It throws a HiveError as readAllShards does. */
 export const readRentShards = (): Setting | null => shardsAt(readAllShards(), Date.now()).set;
-
-/** Whether a number is set, so that long runs, and those that hive has counted no passing run of, come as shards for which a machine is rented however short they have waited. It is false when that can't be told, since hive test then goes as if it were off. */
-export function hasRentShards(): boolean {
-  try {
-    return readRentShards() !== null;
-  } catch (error) {
-    if (!(error instanceof HiveError)) throw error;
-    return false;
-  }
-}
 
 /** Sets the number of shards, with which run is long, until that moment, after which what the file had holds again, or with no `ends` from now on, whatever the file had. It gives back what the file has then. Off, which is null, only ever holds from now on, so `ends` is for a number. It throws a HiveError, having saved nothing, when the file can't be saved. For a number with an end, it also does when the file can't be read or understood, since what holds after it isn't known then. */
 export function saveRentShards(set: Setting | null, ends?: number): RentShards {

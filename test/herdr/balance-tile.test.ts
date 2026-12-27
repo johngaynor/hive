@@ -1029,7 +1029,7 @@ for (const [what, text, level, shown, caption, figures, max = 32, [setting, prin
 }
 
 /** What hive rent shards says of a number at the level low, and of off, with no dispatcher running. */
-const onNow = (number: number, over: string) => `A run of all the tests goes as ${number} shards when it took longer than ${over} before or hive has counted no run of it that passed, and the dispatcher rents a machine for each shard that has none, up to the level's most.\nNo dispatcher is running, so this counts once one runs.\n`;
+const onNow = (number: number, over: string) => `A run of all the tests goes as ${number} shards when it took longer than ${over} before or hive has counted no run of it that passed, and the dispatcher rents for them by the level, as for any other run.\nNo dispatcher is running, so this counts once one runs.\n`;
 const SAID_OFF = "hive rent shards is off, so a run goes as shards by how long its tests took and how many machines could take it.\nNo dispatcher is running, so this counts once one runs.\n";
 const UNSAVABLE = "What hive rent shards is to be set to can't be saved to ~/.hive/dispatcher/rent-shards: EISDIR: illegal operation on a directory, rename '~/.hive/dispatcher/rent-shards.new' -> '~/.hive/dispatcher/rent-shards'\n";
 const NOT_ALLOWED = "hive rent shards takes a whole number from 2 to 32, or off, as in hive rent shards 8.\n";
