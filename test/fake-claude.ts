@@ -185,13 +185,13 @@ export interface Told {
   editor?: string | null;
   /** Who was the last to change its title on GitHub, or no one that GitHub names when that is null. By default no one has changed it. */
   renamer?: string | null;
-  /** When it was made, when that editor edited it and when that one changed its title, as GitHub says it. Each is the start of 2026 by default. */
+  /** When it was made, as its tracker says it, and when that editor edited it and when that one changed its title, as GitHub says it. Each is the start of 2026 by default, which is also the time of the first move in Linear's history. */
   madeAt?: string;
   editedAt?: string;
   renamedAt?: string;
 }
 
-/** A change of an issue in Linear's history, other than a move. One that gives neither `title` nor `text` changed something else, such as a label. */
+/** A change of an issue in Linear's history, other than a move. One that gives none of `title`, `text` and `under` changed something else, such as a label. */
 export interface Edit {
   /** When its entry was made, in minutes after the issue's first move. The moves come a minute apart, and an edit at the minute of one is in that move's own entry, by whoever moved it. */
   at: number;
@@ -203,6 +203,8 @@ export interface Edit {
   title?: true;
   /** Who changed the description, or null when Linear doesn't list them. With false, Linear says that no one did, and left out, it says nothing of the description. */
   text?: string[] | null | false;
+  /** The number of the issue that it was put under. */
+  under?: number;
 }
 
 /** The user that hive's Linear key belongs to, which is also the account that gh is signed in as, and another one. */
@@ -264,17 +266,19 @@ export function linearHistory(moves: NonNullable<Told["moves"]>, edits: Edit[] =
     toTitle: edit?.title ? "Another title" : null,
     updatedDescription: edit?.text === undefined ? null : edit.text !== false,
     descriptionUpdatedBy: edit?.text ? edit.text.map((id) => ({ id })) : null,
+    toParent: edit?.under === undefined ? null : { id: `id-${edit.under}` },
   });
   const own = edits.filter(({ at }) => moves[at] === undefined);
   return [...moves.map(([to, by], i) => entry(i, by, to, edits.find(({ at }) => at === i))), ...own.map((edit) => entry(edit.at, edit.by ?? null, null, edit))];
 }
 
 /** An issue as Linear gives it. Each of its blockers is a relation, beside one that isn't a blocker. It blocks nothing. */
-export function linearIssue({ number, title, text = "", closed = false, state, team = "home", blockers = [], parent, subIssues = [], labels = [], moves, edits, creator = ME }: Told): object {
+export function linearIssue({ number, title, text = "", closed = false, state, team = "home", blockers = [], parent, subIssues = [], labels = [], moves, edits, creator = ME, madeAt = "2026-01-01T00:00:00Z" }: Told): object {
   const relations = [...blockers.map((blocker) => ({ type: "blocks", issue: linearIssue(blocker) })), { type: "related", issue: OTHER }];
   const type = typeOfTold({ number, title, closed, ...(state === undefined ? {} : { state }) });
   return {
     creator: creator && { id: creator },
+    createdAt: madeAt,
     history: all(linearHistory(moves ?? [[type, ME]], edits)),
     id: `id-${number}`,
     team: { id: team },
@@ -420,7 +424,8 @@ export function linearWith(t: TestContext, issues: Told[], fails?: RegExp): { re
   const requests = fakeLinear(t, (query: string, variables: Record<string, string>) => {
     if (fails?.test(`${query} ${JSON.stringify(variables)}`)) return { errors: [{ message: "It is down." }] };
     const known = [...issues, ...made];
-    const named = (id = "") => known.find((issue) => issue.number === Number(/\d+$/.exec(id)?.[0]));
+    const parents = known.flatMap(({ parent }) => parent ?? []); // One that only its sub-issue names can be asked for too.
+    const named = (id = "") => [...known, ...parents].find((issue) => issue.number === Number(/\d+$/.exec(id)?.[0]));
     const statuses = statusAnswer(query, variables, (name) => {
       const issue = named(name);
       return issue && typeOfTold(now(issue));
