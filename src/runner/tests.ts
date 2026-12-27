@@ -4,7 +4,7 @@
 // are handed in from here.
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import type { ChildProcess } from "node:child_process";
+import type { ChildProcess, SpawnSyncReturns } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { closeSync, existsSync, ftruncateSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
@@ -656,15 +656,32 @@ function whyNoAreas(checkout: string, areas: string[], routine: RoutineNote | nu
   return null;
 }
 
-/** Whether the test recipe in the justfile of `checkout` takes any number of arguments. */
+/** Has just print what is in the justfile, and runs none of it. With no just, it exits with 127. */
+const DUMPED = `command -v just > /dev/null || exit 127
+exec just --dump --dump-format json`;
+
+/**
+ * Whether the test recipe in the justfile of `checkout` takes any number of
+ * arguments. A justfile can import any file, and just quotes the line that it
+ * can't read. So on a Mac just runs in the tests' sandbox, which hides the user's
+ * keys, and an agent is told only that just can't read the justfile. Throws why
+ * when just can't, when there is none, or when the sandbox can't start.
+ */
 export function takesAreas(checkout: string): boolean {
-  let dump: string;
+  const { shell, script, done } = sandboxed(checkout, { script: DUMPED, onlyReads: true });
+  let ran: SpawnSyncReturns<string>;
   try {
-    dump = execFileSync("just", ["--dump", "--dump-format", "json"], { cwd: checkout, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: Infinity });
-  } catch (error) {
-    throw new HiveError((error as NodeJS.ErrnoException).code === "ENOENT" ? NO_JUST : `just can't say whether this repo's just test takes areas: ${saidBy(error)}`);
+    ran = spawnSync(shell, ["-c", script, "hive"], { cwd: checkout, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: keylessEnv(), maxBuffer: Infinity });
+  } finally {
+    done();
   }
-  const { recipes } = JSON.parse(dump) as { recipes: Record<string, { parameters: { kind: string }[] }> };
+  const { status, signal, stdout, stderr, error } = ran;
+  if (status === 127) throw new HiveError(NO_JUST);
+  if (status !== 0) {
+    if (process.env.HIVE_FOR_AGENT === "yes") throw new HiveError("just can't read this repo's justfile, so hive can't tell whether its just test takes areas");
+    throw new HiveError(`just can't say whether this repo's just test takes areas: ${stderr?.trim() || error?.message || `just ended with ${status ?? signal}`}`);
+  }
+  const { recipes } = JSON.parse(stdout) as { recipes: Record<string, { parameters: { kind: string }[] }> };
   return recipes.test?.parameters.some(({ kind }) => kind === "star" || kind === "plus") ?? false;
 }
 
@@ -1174,7 +1191,7 @@ export function sandboxSettings(): string {
 const OWN_CHECKOUT =
   "With no dispatcher, hive test can't run the tests of the checkout of hive that it runs from, since they would write its node_modules, which hive runs outside the sandbox. Start hive dispatcher, or run just test yourself.";
 
-/** How a run of the tests in the checkout starts: with which shell and script, and what to call once it has ended. */
+/** How a script that runs just in the checkout starts: with which shell and script, and what to call once it has ended. */
 interface Sandboxed {
   shell: string;
   script: string;
@@ -1182,8 +1199,8 @@ interface Sandboxed {
 }
 
 /**
- * How MEASURED runs for the checkout `folder`, as a worker does on its machine:
- * in a sandbox of its own, on a Mac, where the tests can write only the
+ * How `script`, which is MEASURED unless another is given, runs for the checkout
+ * `folder`, as a worker does on its machine: in a sandbox of its own, on a Mac, where the tests can write only the
  * checkout, its git folders, the temporary ones, /dev and the package caches,
  * as sandbox.sh has them, and where they also can't write what of
  * git's folders could have git run a program, or that hive keeps, but for their
@@ -1191,27 +1208,33 @@ interface Sandboxed {
  * with none where there is no sandbox-exec. Throws why when the sandbox can't
  * start otherwise, and in the checkout of hive that runs this, whose
  * node_modules hive's tests write. In its own, HIVE_SANDBOX names a file that it
- * hides, in a folder of its own until the run is done, as worker.sh has it.
+ * hides, in a folder of its own until the run is done, as worker.sh has it. With
+ * `onlyReads`, the script can write nothing in the checkout, also when that is in
+ * a temporary folder. So it runs in the checkout of hive that runs this too.
  */
-function sandboxed(folder: string): Sandboxed {
-  const unsandboxed = { shell: "/bin/sh", script: MEASURED, done: () => {} };
+function sandboxed(folder: string, { script = MEASURED, onlyReads = false }: { script?: string; onlyReads?: boolean } = {}): Sandboxed {
+  const unsandboxed = { shell: "/bin/sh", script, done: () => {} };
   if (!existsSync(SANDBOX)) return unsandboxed;
   const marks = mkdtempSync(path.join(tmpdir(), "hive-sandbox-"));
   const done = () => rmSync(marks, { recursive: true, force: true });
   try {
     const mark = path.join(marks, "sealed");
     writeFileSync(mark, "", { mode: 0o600 });
-    const folders = gitFolders(folder);
-    const writable = [...new Set([folders.top, folders.own, folders.shared])].join("\n");
-    const settings = `${sandboxSettings()}sandbox=${quoted(SANDBOX)}\nsealed=${quoted(mark)}\ngit_rules=${quoted(gitRules(folder, folders))}\nwritable=${quoted(writable)}\n${scriptText("sandbox.sh")}`;
+    let [rules, writable] = [`deny ${folder}`, ""];
+    if (!onlyReads) {
+      const folders = gitFolders(folder);
+      rules = gitRules(folder, folders);
+      writable = [...new Set([folders.top, folders.own, folders.shared])].join("\n");
+    }
+    const settings = `${sandboxSettings()}sandbox=${quoted(SANDBOX)}\nsealed=${quoted(mark)}\ngit_rules=${quoted(rules)}\nwritable=${quoted(writable)}\n${scriptText("sandbox.sh")}`;
     const chosen = spawnSync("/bin/bash", ["-c", `${settings}\nsandbox_kind && echo "$sandboxing" || { echo "$said" >&2; exit 1; }`], { cwd: folder, encoding: "utf8", env: keylessEnv() });
     if (chosen.status !== 0) throw new HiveError(`The sandbox for the tests can't start: ${chosen.stderr.trim() || `bash ended with ${chosen.status ?? chosen.signal}`}`);
     if (chosen.stdout.trim() === "sealed") {
       done();
       return unsandboxed;
     }
-    if (realpathSync(folder) === realpathSync(HIVE)) throw new HiveError(OWN_CHECKOUT);
-    return { shell: "/bin/bash", script: `${settings}\nsandbox_args\nexport HIVE_SANDBOX=$sealed\nexec "$sandbox" "\${args[@]}" /bin/sh -c ${quoted(MEASURED)} hive "$@"`, done };
+    if (!onlyReads && realpathSync(folder) === realpathSync(HIVE)) throw new HiveError(OWN_CHECKOUT);
+    return { shell: "/bin/bash", script: `${settings}\nsandbox_args\nexport HIVE_SANDBOX=$sealed\nexec "$sandbox" "\${args[@]}" /bin/sh -c ${quoted(script)} hive "$@"`, done };
   } catch (error) {
     done();
     throw error;

@@ -12,7 +12,7 @@ import { importersIn, pickedFor, readChanged } from "../../src/runner/changed.ts
 import type { Listed } from "../../src/runner/changed.ts";
 import { inArea, readTimes } from "../../src/runner/times.ts";
 import { RUNS_HERE, hiveTest } from "../dispatching.ts";
-import { clonedRepo, setEnv } from "../fake-claude.ts";
+import { clonedRepo, commands, setEnv } from "../fake-claude.ts";
 
 /** A test recipe that takes areas, and says which it was given. */
 const ECHOES = "test *areas:\n    @echo {{areas}}\n";
@@ -579,6 +579,23 @@ for (const forAgent of [true, false]) {
     const said = stdout.length + stderr.length;
     if (forAgent) assert.ok(said <= 10_000 && stderr.endsWith(`\nAnd ${201 - listed} more areas.\n${RUNS_HERE}`), `${said} characters: ${stderr}`);
     else assert.ok(said > 10_000 && listed === 201, `${said} characters: ${stderr}`);
+  });
+}
+
+/** Each row is who runs hive test --changed where just can't read the justfile, and why it then says that all the tests run. */
+const UNREAD: [whose: string, forAgent: string | undefined, why: string][] = [
+  ["an agent, without what just said", "yes", "just can't read this repo's justfile, so hive can't tell whether its just test takes areas."],
+  ["a human, with what just said", undefined, "just can't say whether this repo's just test takes areas: error: a made-up line."],
+];
+
+for (const [whose, forAgent, why] of UNREAD) {
+  test(`where just can't read the justfile, hive test --changed runs all the tests, and says why to ${whose}`, (t) => {
+    const checkout = based(t);
+    write(checkout, "src/watch/watch-main.ts");
+    commands(t, { just: '[ "$1" != --dump ] || { echo "error: a made-up line" >&2; exit 1; }\nshift\necho "${*:-all}"' });
+    setEnv(t, "HIVE_FOR_AGENT", forAgent);
+    const { status, stdout, stderr } = hiveTest(checkout, "--changed");
+    assert.deepEqual([status, stdout, stderr], [0, "all\n", `${all(why)}\n${RUNS_HERE}`]);
   });
 }
 
