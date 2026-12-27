@@ -81,8 +81,8 @@ for (const [what, to, ignore, packed] of LINKED) {
     const { checkout } = repoWithFile(t);
     const elsewhere = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
     for (const name of ["open", "shut"]) {
-      mkdirSync(path.join(elsewhere, name));
-      writeFileSync(path.join(elsewhere, name, "key"), "a key outside the checkout\n");
+      mkdirSync(path.join(elsewhere, name, "sub"), { recursive: true });
+      for (const key of ["key", "sub/key"]) writeFileSync(path.join(elsewhere, name, key), "a key outside the checkout\n");
     }
     symlinkSync("loop", path.join(elsewhere, "loop"));
     chmodSync(path.join(elsewhere, "shut"), 0o000);
@@ -90,14 +90,15 @@ for (const [what, to, ignore, packed] of LINKED) {
       chmodSync(path.join(elsewhere, "shut"), 0o700);
       rmSync(elsewhere, { recursive: true });
     });
-    for (const file of ["kept", "sub/deep/file", "d/key", "in/file"]) {
+    const behind = ["d/key", "d/sub/key", "in/file", "sub/in/file"]; // The link is the file's own folder, one further up, or one below a real folder.
+    for (const file of ["kept", "sub/deep/file", ...behind]) {
       mkdirSync(path.dirname(path.join(checkout, file)), { recursive: true });
       writeFileSync(path.join(checkout, file), `${file} of the checkout\n`);
     }
     symlinkSync("kept", path.join(checkout, "to-kept"));
     if (ignore !== null) writeFileSync(path.join(checkout, ".gitignore"), ignore);
-    git(checkout, "add", "-f", "d/key", "in/file");
-    for (const [link, target] of [["d", path.join(elsewhere, to)], ["in", "sub/deep"]] as const) {
+    git(checkout, "add", "-f", ...behind);
+    for (const [link, target] of [["d", path.join(elsewhere, to)], ["in", "sub/deep"], ["sub/in", "deep"]] as const) {
       rmSync(path.join(checkout, link), { recursive: true });
       symlinkSync(target, path.join(checkout, link));
     }
@@ -107,7 +108,7 @@ for (const [what, to, ignore, packed] of LINKED) {
     const folder = commands(t, { tar: `tee "$(dirname "$0")/list" | PATH="${process.env.PATH}" tar "$@"` });
     const { status, stdout, stderr } = hiveTest(path.join(elsewhere, "checkout"));
     assert.doesNotMatch(stderr, /couldn't be packed/);
-    assert.deepEqual(readFileSync(path.join(folder, "list"), "utf8").split("\0").sort(), [packed, "in", "justfile", "kept", "sub/deep/file", "to-kept"]);
+    assert.deepEqual(readFileSync(path.join(folder, "list"), "utf8").split("\0").sort(), [packed, "in", "justfile", "kept", "sub/deep/file", "sub/in", "to-kept"]);
     assert.deepEqual([status, stdout], [0, "kept\nsub/deep/file of the checkout\n"]);
   });
 }
