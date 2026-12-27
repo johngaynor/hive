@@ -30,8 +30,8 @@ const ROOT = path.join(import.meta.dirname, "../..");
 
 const worker = (name: string, price?: number): WorkerState => ({ name, state: "idle", why: null, since: 5, checkout: null, isConnected: true, ...(price === undefined ? {} : { rented: { price, since: 3, cost: 0.77 } }) });
 /** What a dispatcher answers that has a machine of its own, one with no price, and one with each of `prices`. */
-const having = (...prices: number[]) => ({ workers: [worker(OWN), worker("mini-1"), ...prices.map((price, i) => worker(`rent-${i + 1}`, price))], waiting: [], rentedCost: { today: 4.2, week: 11.05 }, cantRent: null, rentsEachShard: true });
-const { rentedCost: _, cantRent: __, rentsEachShard: ___, ...OLDER } = having(0.5);
+const having = (...prices: number[]) => ({ workers: [worker(OWN), worker("mini-1"), ...prices.map((price, i) => worker(`rent-${i + 1}`, price))], waiting: [], rentedCost: { today: 4.2, week: 11.05 }, rentsEachShard: true });
+const { rentedCost: _, rentsEachShard: __, ...OLDER } = having(0.5);
 /** Of the five rented machines, two are busy, one of them switched off meanwhile, one is idle, one can't be reached and one is switched off. The other busy one isn't rented. */
 const MIXED = {
   ...having(),
@@ -154,8 +154,7 @@ const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | 404
   ] as const).map(([why, figures]): (typeof PRINTS)[number] => [`a dash for what a machine is rented for, for how many are at most, also at max, and for the idle time when ${why}, whatever rent-idle has`, "low\n", null, { levels: rowsWith({ rents: "–", idle: "–", most: "–" }).map((row) => (row.level === "max" ? { ...row, most: "–" } : row)), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "5\n", figures]),
   ["the same of each level while hive rent shards has a number, whose shards wait as any other", "low\n", having(), { levels: ROWS, level: { level: "low", until: null }, dispatcher: running(0) }, undefined, undefined, undefined, "8\n"],
   ...([
-    ["an older hive, which rents for none by itself", { ...having(), cantRent: undefined, rentsEachShard: undefined }, running(0)],
-    ["an older hive, which rents by itself only for those of hive rent shards", { ...having(), rentsEachShard: undefined }, running(0)],
+    ["an older hive, which doesn't rent for each", { ...having(), rentsEachShard: undefined }, running(0)],
     ["a hive so old that it can't say how its machines stand", 404, { state: "unknown", problem: ANSWERED_404 }],
   ] as [string, object | 404, object][]).map(([hive, answers, dispatcher]): (typeof PRINTS)[number] => [`nothing of the shards with a dispatcher of ${hive}`, "low\n", answers, { levels: RUNS_ALONE, level: { level: "low", until: null }, dispatcher }]),
 ];
