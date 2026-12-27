@@ -1063,9 +1063,9 @@ for (const [what, before, args, after, says, fails] of SAVED) {
       if (before === "a folder") mkdirSync(dispatcherFile("rent-shards"));
       else if (before !== null) writeFileSync(dispatcherFile("rent-shards"), before);
     }, "rent-shards.ts", ...args);
-    assert.deepEqual(ended, fails ? { code: 1, stdout: "", stderr: says } : { code: 0, stdout: says, stderr: "" });
     const file = dispatcherFile("rent-shards");
-    assert.equal(statSync(file).isDirectory() ? "a folder" : readFileSync(file, "utf8"), after);
+    const saved = statSync(file).isDirectory() ? "a folder" : readFileSync(file, "utf8");
+    assert.deepEqual({ ...ended, saved }, { ...(fails ? { code: 1, stdout: "", stderr: says } : { code: 0, stdout: says, stderr: "" }), saved: after });
   });
 }
 

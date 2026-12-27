@@ -109,8 +109,9 @@ for (const [what, file, level, dispatcher, given, status, says, then] of SAYS) {
       if (has === "a folder") mkdirSync(at);
       else writeFileSync(at, has);
     }
-    assert.deepEqual(await rentShards(t, given), status === 0 ? { status, stdout: says, stderr: "" } : { status, stdout: "", stderr: says });
-    assert.deepEqual(!existsSync(setting) ? null : statSync(setting).isDirectory() ? "a folder" : readFileSync(setting, "utf8"), then);
+    const ended = await rentShards(t, given);
+    const saved = !existsSync(setting) ? null : statSync(setting).isDirectory() ? "a folder" : readFileSync(setting, "utf8");
+    assert.deepEqual({ ...ended, saved }, { status, stdout: status === 0 ? says : "", stderr: status === 0 ? "" : says, saved: then });
   });
 }
 
