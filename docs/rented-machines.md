@@ -99,6 +99,7 @@ aws iam add-role-to-instance-profile --instance-profile-name hive-rent --role-na
 
 - **Put them in place of a rule that lets everything reach everything,** which a new Tailscale network has. What any rule allows is allowed, so with that one still there, `tag:rent` reaches everything too. The same goes for any other rule that `tag:rent` comes under.
 - **Other machines with a tag need rules of their own then,** since the first rule covers only machines with no tag.
+- **With an AI hub that asks `hive remote` from another machine,** put [the rules for that](remote.md#who-reaches-the-port) in place of both.
 - **When your rules are narrower already,** add only the second, and one that has your own machines reach `tag:rent` if none does.
 
 **Set up the machine that becomes the image.** Rent it on demand, since AWS can't stop a one-time spot instance, with no role, and with a name such as `hive-image`, not `rent-48213`. [Set it up](#set-it-up) as above. Then run this there, and go on only when it says `This machine is ready to become an image.`
