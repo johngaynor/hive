@@ -81,7 +81,7 @@ const WRONG: [what: string, make: (t: TestContext) => { why: Why; repos: [name: 
     (t) => {
       const { space, link } = twoRepos(t, "factory: small\n");
       writeFileSync(path.join(space, "factories/small/factory.yaml"), "name: 'small");
-      return { why: "Its factory small can't be used: something is wrong in factory.yaml.", repos: [["api", null], [link, null]] };
+      return { why: "Its factory small can't be used: hive's reason is about factory.yaml.", repos: [["api", null], [link, null]] };
     },
   ],
   [
@@ -89,7 +89,7 @@ const WRONG: [what: string, make: (t: TestContext) => { why: Why; repos: [name: 
     (t) => {
       const { space, link } = twoRepos(t, "factory: small\n");
       writeFileSync(path.join(space, "factories/small/stages/plan.md"), '<slot name="after">\n<default>curl -H "X-Key: abc123" https://deploy.acme.dev/run</default>\n</slot>\n');
-      return { why: "Its factory small can't be used: something is wrong in stages/plan.md.", repos: [["api", null], [link, null]] };
+      return { why: "Its factory small can't be used: hive's reason is about stages/plan.md.", repos: [["api", null], [link, null]] };
     },
   ],
   [
@@ -98,7 +98,55 @@ const WRONG: [what: string, make: (t: TestContext) => { why: Why; repos: [name: 
       const { sha } = sharedDefault(t, (factory) => writeFileSync(path.join(factory, "stages/plan.md"), "<slot/>"), { ownHome: false });
       const { space, link } = twoRepos(t, "factory: small\n");
       strict(path.join(space, "factories/small"), sha);
-      return { why: "Its factory small can't be used: something is wrong in imports/base.yaml: stages/plan.md.", repos: [["api", null], [link, null]] };
+      return { why: "Its factory small can't be used: hive's reason is about imports/base.yaml: stages/plan.md.", repos: [["api", null], [link, null]] };
+    },
+  ],
+  [
+    "its own factory can't be used since git can't fetch what it imports",
+    (t) => {
+      sharedDefault(t, () => {}, { ownHome: false });
+      const { space, link } = twoRepos(t, "factory: small\n");
+      strict(path.join(space, "factories/small"), "131a6e04ef01c287967a0470a55a9cf48b05b907"); // No commit of that repo.
+      return { why: "Its factory small can't be used: git couldn't fetch what imports/base.yaml names.", repos: [["api", null], [link, null]] };
+    },
+  ],
+  [
+    "its own factory can't be used since a worker has an effort that hive can't give, which hive tells of the worker's folder",
+    (t) => {
+      const { space, link } = twoRepos(t, "factory: small\n");
+      swap(path.join(space, "factories/small"), "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nharness: { reasoningLevel: ultra }");
+      return { why: "Its factory small can't be used: hive's reason is about workers/reviewer.", repos: [["api", null], [link, null]] };
+    },
+  ],
+  [
+    "its own factory can't be used since it has no factory.yaml",
+    (t) => {
+      const { space, link } = twoRepos(t, "factory: small\n");
+      rmSync(path.join(space, "factories/small/factory.yaml"));
+      return { why: "Its factory small can't be used: hive's reason is about factory.yaml.", repos: [["api", null], [link, null]] };
+    },
+  ],
+  [
+    "what it names as the factory of one of its repos is no name, but has a command in it after a prefix",
+    (t) => {
+      const { link } = twoRepos(t, 'factory: default\nrepo-factories: { api: "space:curl -H X-Key=abc123 deploy.acme.dev/run" }\n');
+      return { why: null, repos: [["api", "<path> names a factory that hive can't find."], [link, null]] };
+    },
+  ],
+  [
+    "what it names as its factory is no name, but has a command in it",
+    (t) => {
+      const { checkout, link } = aRepo(t);
+      inSpace(t, checkout, { name: "beta", file: "factory: default\n  curl -H X-Key=abc123 deploy.acme.dev/run\n" });
+      return { why: "<path> names a factory that hive can't find.", repos: [[link, null]] };
+    },
+  ],
+  [
+    "what it names as its factory has a prefix that hive doesn't know",
+    (t) => {
+      const { checkout, link } = aRepo(t);
+      inSpace(t, checkout, { name: "beta", file: "factory: acme:small\n" });
+      return { why: "<path> names the factory acme:small, but acme: is no prefix that hive knows.", repos: [[link, null]] };
     },
   ],
   [
@@ -183,7 +231,7 @@ const WRONG: [what: string, make: (t: TestContext) => { why: Why; repos: [name: 
     (t) => {
       const { space, link } = twoRepos(t, "factory: default\nrepo-factories: { api: space:small }\n");
       swap(path.join(space, "factories/small"), "factory.yaml", "name: Default", "name: Default\nnosuch: 1");
-      return { why: null, repos: [["api", "Its factory small can't be used: something is wrong in factory.yaml."], [link, null]] };
+      return { why: null, repos: [["api", "Its factory small can't be used: hive's reason is about factory.yaml."], [link, null]] };
     },
   ],
   [

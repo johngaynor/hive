@@ -101,14 +101,20 @@ function whyNoCard(link: LinkOrWhy, links: LinkOrWhy[], listing: SpaceListing): 
   return (named === undefined ? null : whyOf(named, listing)) ?? listing.notFor?.find(({ name }) => name === link.name)?.why ?? null;
 }
 
-/** The files that a problem of a factory starts with, each before a colon, but the last maybe before a space, where the key in it follows. More than one is of an import file, and then a file of the factory that it imports. */
-const FILES = /^(?:[\w@./-]*[./][\w@./-]*: )*(?:[\w@./-]*[./][\w@./-]*(?=:)|[\w@./-]*\.(?:ya?ml|md)(?= ))/;
+/** The files or folders that a problem of a factory starts with, each before a colon, but the last maybe before a space, where the key in it follows. More than one is of an import file, and then one of the factory that it imports. */
+const PLACES = /^(?:[\w@./-]*[./][\w@./-]*: )*(?:[\w@./-]*[./][\w@./-]*(?=:)|[\w@./-]*\.(?:ya?ml|md)(?= ))/;
 
-/** The problem of what is named for a space or a repo, or null. When it is that the factory can't be used, which hive's first sentence doesn't say, it is given as that, with the file that the first thing wrong with it is in. What is wrong there isn't given, and neither is why the space's hive.yaml isn't YAML, since either can quote the file, such as a line with a command or a key in it. */
+/** Where resolveFactory quotes what a hive.yaml names as a factory, up to the end, when that isn't one plain word, maybe after a prefix. */
+const NO_NAME = /names the factory (?![\p{L}\p{N}_.-]+(?::[\p{L}\p{N}_.-]+)?, (?:which neither |but (?:the space has|hive ships) no |but [\p{L}\p{N}_.-]+: is no )).*/su;
+
+/** The problem of what is named for a space or a repo, or null. When it is that the factory can't be used, which hive's first sentence doesn't say, it is given as that, with the file or folder that hive's first reason starts with, which may be fine itself, as when git can't fetch what it names. The rest of the reason isn't given, and neither is why the space's hive.yaml isn't YAML, or what it names as a factory when that is no plain word, since each can quote a file, such as a line with a command or a key in it. */
 function whyOf({ uses, problem }: Pick<SpaceListing, "uses" | "problem">, { factories }: SpaceListing): string | null {
   if (problem === undefined) return null;
   const problems = factories.find(({ folder }) => folder === uses?.folder)?.problems;
-  if (uses === undefined || problems === undefined) return problem.replace(/(\/hive\.yaml isn't YAML): .*/s, "$1.");
-  const [files] = FILES.exec(problems.find((one) => !one.endsWith(LEADS)) ?? "") ?? [];
-  return `Its factory ${uses.name} can't be used${files === undefined ? "" : `: something is wrong in ${files}`}.`;
+  if (uses === undefined || problems === undefined) return problem.replace(/(\/hive\.yaml isn't YAML): .*/s, "$1.").replace(NO_NAME, "names a factory that hive can't find.");
+  const first = problems.find((one) => !one.endsWith(LEADS)) ?? "";
+  const [places] = PLACES.exec(first) ?? [];
+  if (places === undefined) return `Its factory ${uses.name} can't be used.`;
+  const isUnfetched = first.startsWith(": git couldn't fetch ", places.length);
+  return `Its factory ${uses.name} can't be used: ${isUnfetched ? `git couldn't fetch what ${places} names` : `hive's reason is about ${places}`}.`;
 }
