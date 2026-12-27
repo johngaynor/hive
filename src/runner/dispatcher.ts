@@ -63,7 +63,7 @@ import { openScalerLog } from "./scaler-log.ts";
 import type { GaveBack, Refused, Rented } from "./scaler-log.ts";
 import { ASKS, openScaler, reasonOf } from "./scaler.ts";
 import type { Facts, Noted, WorkerFact } from "./scaler.ts";
-import { hasToken, listen, madeToken, portFrom } from "./serving.ts";
+import { hasToken, hostsFor, listenOnEach, madeToken, portFrom } from "./serving.ts";
 import type { Called } from "./serving.ts";
 
 const OWN_WORKER = path.join(import.meta.dirname, "own-worker.ts");
@@ -228,7 +228,7 @@ export function portIn(env: NodeJS.ProcessEnv): number {
 /** Runs the dispatcher of this computer until `stop`, which also comes when hive's own code has changed, and then until its own worker has stopped the tests. The runs that have not ended stay, for the next one. A request for a run is held for `hold` milliseconds, a worker that isn't heard from has its run for `lease`, and a run whose hive test isn't connected is kept for `alone`. */
 export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold = HOLD, lease = LEASE, alone = ALONE } = {}): Promise<void> {
   checkOwnName();
-  const address = ownAddress();
+  const address = ownAddress(CALLED.first);
   hiveFolder("dispatcher");
   const free = lock(dispatcherFile("lock"), DISPATCHING);
   if (free === null) throw new AlreadyRuns("A dispatcher is running already on this computer, and one sees to every card. To run it here instead, stop that one first.");
@@ -247,16 +247,14 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
     const queue = openQueue(dispatcherFile("runs.db"));
     try {
       const desk = openDesk(queue, on, record, hold, lease, alone);
-      const hosts = [...new Set([address ?? HOST, HOST])]; // With no address named, no other computer reaches it.
-      const servers = hosts.map((host) => ({ host, server: serve(tokens, desk) }));
+      const servers = hostsFor(address).map((host) => ({ host, server: serve(tokens, desk) }));
       const close = () => {
         for (const { server } of servers) server.close();
         desk.close();
         for (const { server } of servers) server.closeAllConnections(); // Each hive test says so at once, and each worker goes on without it.
       };
       try {
-        let own = port;
-        for (const { host, server } of servers) own = await listen(server, own, host, CALLED);
+        const own = await listenOnEach(servers, port, CALLED);
         save(isAt, String(own));
         const before = early;
         early = null;
