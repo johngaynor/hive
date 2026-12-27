@@ -137,7 +137,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
         const rest = restOf(areas, pins);
         const setting = shards === null || rest === null || rest.areas.length > 0 ? null : rentShardsOrAuto();
         const set = shards === null || rest === null || setting === null ? null : await shardsSet(checkout, rest, shards, setting);
-        const { wanted, estimate } = set !== null ? { wanted: set.wanted, estimate: null } : shards === null || rest === null ? AS_ONE : shardsWanted(checkout, rest, pinned);
+        const { wanted, estimate } = set !== null ? { wanted: set.wanted, estimate: null } : shards === null || rest === null ? AS_ONE : shardsWanted(checkout, rest, pinned, setting);
         const hasPins = pins.length > 0;
         const { split, fewer } = set ?? (shards === null || wanted === 1 ? { split: null } : (setting ?? rentShardsOrAuto()) === "off" ? neverSplit(hasPins) : await shardsNow(wanted, shards, hasPins));
         if (split !== null && estimate !== null) console.error(`hive has counted no run of these tests that passed, so it estimates ${Math.round(estimate)} seconds, by ${TIMES}.`);
@@ -295,12 +295,18 @@ const AS_ONE: Wanted = { wanted: 1, estimate: null };
  * secondsBefore says, or else by what estimateOf says, given all the areas that the
  * repo pins: one for each SECONDS_A_SHARD, to the nearest whole number, but
  * no more than mostShards says, and at least 1, for a run that is better left whole.
- * When hive can't tell how long they take, it is 1 too, and it says why. It says
+ * When hive can't tell how long they take, it is 1 too, and it says why, or that hive
+ * rent shards is off, since the run goes as one for that whatever hive could tell. That is
+ * by `setting`, or as isOff has it when that is null, since it wasn't asked for yet. It says
  * nothing of an estimate, since the run may still go as one.
  */
-function shardsWanted(checkout: string, rest: Rest, pinned: string[]): Wanted {
+function shardsWanted(checkout: string, rest: Rest, pinned: string[], setting: Setting | Word | null): Wanted {
   const { areas, without } = rest;
-  const why = asOne(without.length > 0);
+  const cantTell = (why: string) => {
+    const off = setting === null ? isOff() : setting === "off";
+    console.error(plain(`${asOne(without.length > 0)} ${off ? `${IS_OFF}.` : why}`));
+    return AS_ONE;
+  };
   const listed = listedFor(checkout, rest);
   let before: number | null;
   let estimate: number | null;
@@ -308,14 +314,10 @@ function shardsWanted(checkout: string, rest: Rest, pinned: string[]): Wanted {
     before = secondsBefore(checkout, areas, without);
     estimate = before === null ? estimateOf(checkout, listed, pinned) : null;
   } catch (error) {
-    console.error(plain(`${why} hive can't read how long these tests took: ${saidBy(error)}`));
-    return AS_ONE;
+    return cantTell(`hive can't read how long these tests took: ${saidBy(error)}`);
   }
   const seconds = before ?? estimate;
-  if (seconds === null) {
-    console.error(`${why} hive has counted no run of these tests that passed, so it can't tell how long they take.`);
-    return AS_ONE;
-  }
+  if (seconds === null) return cantTell("hive has counted no run of these tests that passed, so it can't tell how long they take.");
   return { wanted: Math.min(mostShards(listed), Math.max(1, Math.round(seconds / SECONDS_A_SHARD))), estimate }; // It rounds a half up.
 }
 
@@ -430,7 +432,7 @@ async function standsOrWhy(hasPins: boolean): Promise<Stands | null> {
  * says why. runTests asks it once at most for a run. A number is only for a rest of all
  * the tests, so it is asked first of all for one, also when that is short. For a rest of
  * some areas, it is asked only when that wants 2 or more shards, so that no other says
- * that the file can't be read.
+ * that the file can't be read. One that hive can't tell the seconds of asks isOff instead.
  */
 function rentShardsOrAuto(): Setting | Word {
   try {
@@ -441,11 +443,22 @@ function rentShardsOrAuto(): Setting | Word {
   }
 }
 
+/** Whether hive rent shards is off. It is false when that can't be told, of which it says nothing, since the run that this is asked for goes as one either way. */
+function isOff(): boolean {
+  try {
+    return readRentShards() === "off";
+  } catch {
+    return false;
+  }
+}
+
+/** Why no run is split while hive rent shards is off, in the words of hive test and the Services tile. */
+const IS_OFF = "hive rent shards is off";
+
 /** How a run that is best split into 2 or more shards goes while hive rent shards is off: as one, and hive test says why. The dispatcher isn't asked how its machines stand. */
 function neverSplit(hasPins: boolean): { split: null; fewer: string } {
-  const fewer = "hive rent shards is off";
-  console.error(`${asOne(hasPins)} ${fewer}.`);
-  return { split: null, fewer };
+  console.error(`${asOne(hasPins)} ${IS_OFF}.`);
+  return { split: null, fewer: IS_OFF };
 }
 
 /**

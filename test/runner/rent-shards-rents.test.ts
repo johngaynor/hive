@@ -178,7 +178,8 @@ const GOES_AS_AUTO: Goes[] = [
   ["the setting can't be understood", { setting: "soon\n" }, [UNKNOWN, USUAL]],
   ["the setting can't be understood, also when the tests took 300 seconds before", { setting: "soon\n", before: 300 }, [UNKNOWN, goesAs(3, "by how long they took before")], "Queued as 3 shards, as wanted"],
   ["the setting can't be understood, which is said also when the tests took 100 seconds before", { setting: "soon\n", before: 100 }, [UNKNOWN], "Queued as one run"],
-  ["the run is of one area, of which no run was counted",{ area: "runner", before: null }, [NONE_COUNTED], "Queued as one run"],
+  ["the run is of one area, of which no run was counted", { area: "runner", before: null }, [NONE_COUNTED], "Queued as one run"],
+  ["the run is of one area, of which no run was counted, and the setting can't be read, of which nothing is said", { area: "runner", setting: "a folder", before: null }, [NONE_COUNTED], "Queued as one run"],
   ["the history can't be read", { before: "a folder" }, ["The tests run as one, since hive can't read how long these tests took: EISDIR: illegal operation on a directory, read"], "Queued as one run"],
 ];
 
@@ -189,7 +190,9 @@ const NEVER_SPLIT: Goes[] = [
   ["it has a pinned area, which goes beside the rest", { setting: "off\n", isPinned: true }, ["The other tests run as one, since hive rent shards is off.", "The tests go as 2 runs, and what they print shows once all have ended."], QUEUED_WHOLE],
   ["it is off again, since the time of a number that was set for a while is over", { setting: "16 until 2020-12-22T10:32:00.000Z\noff\n" }, [KEPT_WHOLE], QUEUED_WHOLE],
   ["the tests took 100 seconds before, of which nothing is said", { setting: "off\n", before: 100 }, [], "Queued as one run"],
-  ["no run was counted", { setting: "off\n", before: null }, [NONE_COUNTED], "Queued as one run"],
+  ["no run was counted, which isn't why", { setting: "off\n", before: null }, [KEPT_WHOLE], "Queued as one run"],
+  ["it is of one area, of which no run was counted, which isn't why", { setting: "off\n", before: null, area: "runner" }, [KEPT_WHOLE], "Queued as one run"],
+  ["the history can't be read, which isn't why", { setting: "off\n", before: "a folder" }, [KEPT_WHOLE], "Queued as one run"],
 ];
 
 const GOES = [
