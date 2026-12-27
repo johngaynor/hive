@@ -47,7 +47,8 @@ const BARE = "/usr/bin:/bin:/usr/sbin:/sbin";
  * would take it for its own and stop it (see tests-wont-end.test.ts). bash makes
  * that group, since sh can't on every system without a terminal. The agent left
  * from hive web is loaded while the file `web-loaded` is there, and its bootout
- * removes that file at once.
+ * removes that file at once. Its bootstrap starts no process, but does what the
+ * file `starts` says, if that is there.
  */
 const launchctlOf = (kind: Kind) => `cd "$HOME/launchd" || exit
 echo "$*" >> calls
@@ -57,7 +58,8 @@ case "$1 $2" in
   "bootstrap ${DOMAIN}")
     [ ! -e nobody ] || { echo "Bootstrap failed: 125: Domain does not support specified action" >&2; exit 125; }
     [ ! -e broken ] && [ ! -e loaded ] || { echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; }
-    : > loaded ;;
+    : > loaded
+    [ ! -e starts ] || . ./starts ;;
   "bootout ${serviceOf(kind)}")
     [ ! -e stuck ] || { echo "Boot-out failed: 1: Operation not permitted" >&2; exit 1; }
     pid=$(cat loaded)
@@ -75,7 +77,7 @@ interface Mac extends Computer {
   kind: Kind;
   hive: (...args: string[]) => { status: number | null; stdout: string; stderr: string };
   /** Makes a file that the stand-in for launchctl goes by. */
-  note: (name: "nobody" | "broken" | "stuck" | "loaded" | "web-loaded", text?: string) => void;
+  note: (name: "nobody" | "broken" | "stuck" | "loaded" | "web-loaded" | "starts", text?: string) => void;
   /** What launchctl was called with so far, without the calls that only ask. */
   changes: () => string[];
   plist: string;
@@ -734,6 +736,11 @@ test("a hive remote that launchd started ends with 1 when something else listens
   assert.deepEqual(await launch(mini).ended, [1, null]);
 });
 
+/** Has the stand-in's bootstrap start a hive remote, as launchd does, note its pid in `loaded`, and return once that one has its lock. It has a process group of its own, as what the bootout leaves waiting has. */
+const STARTS_REMOTE = `HIVE_FROM_LAUNCHD=1 HIVE_REMOTE_PORT=0 bash -c 'set -m; "$0" "$1" remote < /dev/null > /dev/null 2>&1 & echo $! > loaded' '${process.execPath}' '${CLI}'
+until [ -e ../.hive/remote/lock ]; do kill -0 "$(cat loaded)" || exit 1; sleep 0.05; done
+`;
+
 test("another hive install remote stops the hive remote that launchd started and has a new one start, and doesn't say that one goes on", async (t) => {
   const mini = mac(t, "remote");
   setRemotePort(mini, 0);
@@ -744,9 +751,15 @@ test("another hive install remote stops the hive remote that launchd started and
   await until("it has its lock, by which the install tells that it runs", () => existsSync(path.join(mini.home, ".hive/remote/lock")), 30);
 
   remember();
+  mini.note("starts", STARTS_REMOTE);
+  const second = await whileItRuns(mini, "install");
+  const next = Number(readFileSync(path.join(mini.home, "launchd/loaded"), "utf8"));
+  remember(next); // What started it has ended.
   assert.match(first.stdout, /^The hive remote has started, /);
-  assert.deepEqual(await whileItRuns(mini, "install"), { status: 0, stdout: first.stdout, stderr: "" });
+  assert.deepEqual(second, { status: 0, stdout: first.stdout, stderr: "" });
   assert.deepEqual(await ended, [0, null]);
+  assert.notEqual(next, pid);
+  assert.equal(parseInt(readFileSync(path.join(mini.home, ".hive/remote/lock"), "utf8")), next, "the new one runs");
   const load = `bootstrap ${DOMAIN} ${mini.plist}`;
   assert.deepEqual(mini.changes(), [load, `bootout ${serviceOf("remote")}`, load]);
 });
