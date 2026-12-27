@@ -117,6 +117,7 @@ const AS_AUTO = "The tests go as if hive rent shards were auto, since hive can't
 const UNREAD = `${AS_AUTO} What hive rent shards is set to can't be read from ~/.hive/dispatcher/rent-shards: EISDIR: illegal operation on a directory, read`;
 const UNKNOWN = `${AS_AUTO} ~/.hive/dispatcher/rent-shards can't be understood, since it isn't as hive rent shards saves it. Set it again with hive rent shards auto, off or a number.`;
 const NONE_COUNTED = "The tests run as one, since hive has counted no run of these tests that passed, so it can't tell how long they take.";
+const HISTORY_UNREAD = "The tests run as one, since hive can't read how long these tests took: EISDIR: illegal operation on a directory, read";
 /** How a run that wants 6 shards goes while hive rent shards is off. */
 const KEPT_WHOLE = "The tests run as one, since hive rent shards is off.";
 const QUEUED_WHOLE = "Queued as one run of 6 wanted: hive rent shards is off";
@@ -179,8 +180,7 @@ const GOES_AS_AUTO: Goes[] = [
   ["the setting can't be understood, also when the tests took 300 seconds before", { setting: "soon\n", before: 300 }, [UNKNOWN, goesAs(3, "by how long they took before")], "Queued as 3 shards, as wanted"],
   ["the setting can't be understood, which is said also when the tests took 100 seconds before", { setting: "soon\n", before: 100 }, [UNKNOWN], "Queued as one run"],
   ["the run is of one area, of which no run was counted", { area: "runner", before: null }, [NONE_COUNTED], "Queued as one run"],
-  ["the run is of one area, of which no run was counted, and the setting can't be read, of which nothing is said", { area: "runner", setting: "a folder", before: null }, [NONE_COUNTED], "Queued as one run"],
-  ["the history can't be read", { before: "a folder" }, ["The tests run as one, since hive can't read how long these tests took: EISDIR: illegal operation on a directory, read"], "Queued as one run"],
+  ["the history can't be read", { before: "a folder" }, [HISTORY_UNREAD], "Queued as one run"],
 ];
 
 /** Each row is of a run while hive rent shards is off. */
@@ -190,9 +190,9 @@ const NEVER_SPLIT: Goes[] = [
   ["it has a pinned area, which goes beside the rest", { setting: "off\n", isPinned: true }, ["The other tests run as one, since hive rent shards is off.", "The tests go as 2 runs, and what they print shows once all have ended."], QUEUED_WHOLE],
   ["it is off again, since the time of a number that was set for a while is over", { setting: "16 until 2020-12-22T10:32:00.000Z\noff\n" }, [KEPT_WHOLE], QUEUED_WHOLE],
   ["the tests took 100 seconds before, of which nothing is said", { setting: "off\n", before: 100 }, [], "Queued as one run"],
-  ["no run was counted, which isn't why", { setting: "off\n", before: null }, [KEPT_WHOLE], "Queued as one run"],
-  ["it is of one area, of which no run was counted, which isn't why", { setting: "off\n", before: null, area: "runner" }, [KEPT_WHOLE], "Queued as one run"],
-  ["the history can't be read, which isn't why", { setting: "off\n", before: "a folder" }, [KEPT_WHOLE], "Queued as one run"],
+  ["no run was counted, which is said to be why", { setting: "off\n", before: null }, [NONE_COUNTED], "Queued as one run"],
+  ["it is of one area, of which no run was counted, which is said to be why", { setting: "off\n", before: null, area: "runner" }, [NONE_COUNTED], "Queued as one run"],
+  ["the history can't be read, which is said to be why", { setting: "off\n", before: "a folder" }, [HISTORY_UNREAD], "Queued as one run"],
 ];
 
 const GOES = [

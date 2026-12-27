@@ -661,7 +661,7 @@ hive rent shards off
 ```
 
 - **`auto` is what holds until you set another.** A run goes as shards by [how long its tests took and how many machines could take it](tests.md#taking-turns-with-the-tests).
-- **`off` never splits a run,** neither one of all the tests nor one of some areas, so no machines are rented for shards. A [pinned area](tests.md#a-test-area-that-runs-on-one-machine) still goes in beside the rest. For a run that would go as 2 or more shards by how long its tests took, or when hive can't tell how long they take, `hive test` says `The tests run as one, since hive rent shards is off.`
+- **`off` never splits a run,** neither one of all the tests nor one of some areas, so no machines are rented for shards. A [pinned area](tests.md#a-test-area-that-runs-on-one-machine) still goes in beside the rest. For a run that would go as 2 or more shards by how long its tests took, `hive test` says `The tests run as one, since hive rent shards is off.`
 - **An `off` that was saved before hive had `auto` never splits a run either.** `off` then stood for what `auto` is now, and a number that was set with `--for` saved it too, as what holds afterwards, when nothing else was set. So `hive rent shards` can say that it is off though you never chose that. `hive rent shards auto` has runs split again.
 - **A number is for long runs of all the tests,** as the rest of this section says. Any other run goes as at `auto`.
 
