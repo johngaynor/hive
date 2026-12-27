@@ -1348,6 +1348,12 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["git merge --into-name $(cat words) origin/main", "refused"],
   ['git checkout --orphan "$@"', "refused"],
   ['git merge --into-name "$X" origin/main', "nothing"],
+  // One that the shell can make no word of, so that the word after it is the value, or that zsh makes several words of: a glob that no file matches, also of zsh's own, and zsh's brace with no `,`.
+  ...["merge --into-name zz* --into-name -F ../outside.txt", "merge --cleanup zz* --cleanup -F ../outside.txt", "checkout --orphan zz* --orphan --pathspec-from-file=../outside.txt", "checkout --conflict zz* --conflict --pathspec-from-file=../outside.txt", "restore --conflict zz* --conflict --pathspec-from-file=../outside.txt"].map((git): [string, string] => [`shopt -s nullglob; git ${git}`, "refused"]),
+  ...["zz?", "zz[a]", "zz<1-9>", "<1-9>", "zz#", "zz^a", "zz~a"].map((glob): [string, string] => [`setopt nullglob extendedglob; git merge --into-name ${glob} --into-name -F ../outside.txt origin/main`, "refused"]),
+  ["setopt braceccl; git merge --into-name -{+F} ../outside.txt origin/main", "refused"],
+  ["git merge --into-name 'zz*{a}~^#' origin/main", "nothing"],
+  ["git merge --into-name card/lab-1_x.y@z --cleanup scissors origin/main", "nothing"],
   ["git commit -t ../outside.txt", "refused"],
   ["git commit --template=../outside.txt", "refused"],
   ["git diff --no-index ../outside.txt /dev/null", "refused"],
@@ -3846,6 +3852,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   assert.match(await guardWhy(args, folder, { command: "git hash-object --stdin-paths" }), /name them as words, as in `git hash-object src\/a\.ts`/, "and so does that of --stdin-paths");
   for (const command of ["! git fetch origin", "! hive test", "! gh pr view 1", 'until git grep -q -e "$X"; do git status; done']) assert.match(await guardWhy(args, folder, { command }), /^Run this on its own/, `${command} is refused as a command to run on its own`);
   for (const command of ['git grep -n"$X"', "git blame -L $A,$B README.md", 'git blame -L "$A,$B" README.md', 'git grep "$X"', "git commit -m [+-]*", "git commit --message *", "git --namespace commi* -F x"]) assert.match(await guardWhy(args, folder, { command }), /Write each option of git out.* such as another option or command\. .*`git commit --message="\$MESSAGE"`.*`git blame -L"\$FROM,\$TO"`.* Give no list, such as `"\$@"`/, `${command} is refused with how to write it`);
+  for (const command of ["git merge --into-name $X main", "git checkout --orphan x*", "git restore --conflict -{+s} x"]) assert.match(await guardWhy(args, folder, { command }), /^Put the value of this git's .* in quotes, as in `git merge --into-name "\$NAME"`/, `${command} is refused with how to write the value`);
   for (const command of ["git commit -m (+m|-F) x", "git --namespace (+m|commit) x"]) assert.match(await guardWhy(args, folder, { command }), /^Write each word of this git out, with no `\(` right after one, .* make other words of it, such as an option or git's command/, `${command} is refused with what zsh can do with the bracket`);
   for (const command of ["cat <<EOF\n$(date # now)\nEOF", "sh -c 'cat <<EOF\n$(git log # x)\nEOF'"]) assert.match(await guardWhy(args, folder, { command }), /can't read this command.*`<<'EOF'`/, `${command} is refused with how to write its heredoc`);
   for (const command of ['echo "$\\\nx"', `sh -c 'git log; echo "$\\\nx"'`]) assert.match(await guardWhy(args, folder, { command }), /Write what follows the `\$` on the same line/, `${command} is refused with how to write its lines`);

@@ -65,6 +65,8 @@ interface Word {
   splits: boolean;
   /** Whether it has a glob outside quotes, which the shell could make the names of several files. */
   globs: boolean;
+  /** Whether it has a character outside quotes that a shell can read as part of a glob or a brace expansion, also one that zsh reads so only with EXTENDED_GLOB or BRACE_CCL, as in `x#` or `{ab}`. The shell could make several words of it then, or none. */
+  patterned: boolean;
   /** Whether it has zsh's `<1-9>` in it, unquoted, which matches the numbers in a file's name. */
   range: boolean;
   /** Whether the shell would make several words of it by a brace expansion, as of `src/{a,b}.ts`, or could. */
@@ -576,7 +578,7 @@ type Open = "(" | "list" | "subject" | "in" | "pattern" | "commands";
 const isWord = (token: Token | null | undefined, raw: string | RegExp) => token?.kind === "word" && (typeof raw === "string" ? token.raw === raw : raw.test(token.raw));
 
 /** A word that is its text, with nothing in it that the shell changes. */
-const plainWord = (text: string): Word => ({ kind: "word", text, raw: text, quoted: false, expands: false, splits: false, globs: false, range: false, braces: false, closes: false, cut: false, inner: [], slashed: false });
+const plainWord = (text: string): Word => ({ kind: "word", text, raw: text, quoted: false, expands: false, splits: false, globs: false, patterned: false, range: false, braces: false, closes: false, cut: false, inner: [], slashed: false });
 
 /** The tokens of the text from `start` on, and where they end: at the end of the text, or in a substitution, just after the `)` that closes it. */
 function read(command: string, start: number, inSubstitution: boolean): { tokens: Token[]; end: number } {
@@ -771,6 +773,7 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
       expansion(w, i + range.length, false);
       w.range = true;
       w.globs = true;
+      w.patterned = true;
     } else if (direct !== undefined) {
       const before = word as Word | null; // The functions above change it, which TypeScript doesn't see.
       const apart = !shell.joinsNumber && command[i - 1] === "\n" && /^\d/.test(before?.raw ?? "");
@@ -841,6 +844,7 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
       const w = current();
       if ("*?[{~".includes(char) || (char === "=" && w.text === "")) w.expands = true;
       if ("*?[".includes(char)) w.globs = true;
+      if ("*?[{}~^#".includes(char)) w.patterned = true;
       brace(w, char);
       w.text += char;
       w.raw += char;
@@ -1819,11 +1823,11 @@ const TOO_MANY = "This command names too many commands within others for hive to
  * word, the short ones that take only the rest of their word, as in `-Skey`,
  * and the long ones that take the next word when they have no `=`. `unsplit` are
  * those of the long ones whose next word is refused when the shell could make
- * several words of it, as of `$X`. `paths` are the options whose value is a
- * file that git may read when it is in the card's folder. `ends` is whether `--` ends the options for sure. It isn't set for
- * `blame`, which also takes options of `git log`, such as `--since`, that would
- * take the `--` as their value. For the same reason, `-L` of `blame` isn't in
- * `next`, and the word after its `--contents`, `--ignore-revs-file` or `-S` is
+ * several words of it, or none, as of `$X` or `x*`. `paths` are the options
+ * whose value is a file that git may read when it is in the card's folder.
+ * `ends` is whether `--` ends the options for sure. It isn't set for `blame`,
+ * which also takes options of `git log`, such as `--since`, that would take the
+ * `--` as their value. For the same reason, `-L` of `blame` isn't in `next`, and the word after its `--contents`, `--ignore-revs-file` or `-S` is
  * read as an option too: such an option before it could have taken the `-L`, the
  * `--contents` or the like as its value.
  * `ls-files`, `config` and `hash-object` are read the same way, so that no
@@ -1907,6 +1911,7 @@ const GREP_IN_WORKTREE = "git grep searches only the card's worktree here: searc
 const FILE_IN_WORKTREE = `git reads only a file in the card's folder here: name one inside it, as in \`git grep -f patterns.txt\`, or give it on stdin, as in \`git grep -f - <<'EOF'\`. ${ALONE}, unless the file is on stdin`;
 const NO_STDIN_PATHS = "hive can't see the paths that `--stdin-paths` takes: name them as words, as in `git hash-object src/a.ts`";
 const SPELLED_OUT = "Write each option of git out, with no variable, substitution or glob in its name or alone as its value, since the shell could make other words of it, such as another option or command. Put a value with one in quotes and right after its option, with a `=` between them for a long option, as in `git commit -m\"$MESSAGE\"`, `git commit --message=\"$MESSAGE\"`, `git grep -e\"$WORD\"` or `git blame -L\"$FROM,$TO\"`, and start a path with `./`, as in `./\"$FILE\"`. Give no list, such as `\"$@\"` or `\"${LIST[@]}\"`, in quotes either, since the shell can make several words of it there too";
+const ONE_WORD = "Put the value of this git's `--into-name`, `--cleanup`, `--orphan` or `--conflict` in quotes, as in `git merge --into-name \"$NAME\"`, since the shell could make several words of it, or none, for a variable, a substitution or one of `*?[{}~^#` outside quotes. Give no list, such as `\"$@\"`, in quotes either";
 const NO_OUTPUT = "git writes its output to no file here: leave out `--output`, and read what git prints";
 const ORDER_IN_WORKTREE = `git reads a file for the order of a diff only in the card's folder: give \`-O\` a relative path inside it, as in \`git diff -Oorder.txt\`. ${ALONE}`;
 const WRITTEN_OUT = "Write each word out where git could take it as an option: a path with a folder or a name first, as in `./*.ts` or `src/*.ts`, a commit by its name or hash, and an option by its full name, with no variable or substitution in its place";
@@ -2067,7 +2072,8 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
       if (option === undefined) {
         if (eq < 0 && reads.longValues.some((long) => long.startsWith(name))) {
           const value = args[++i]; // The next word, as for a short option below.
-          if (globsOptions(value) || (value?.splits && reads.unsplit?.some((long) => long.startsWith(name)))) return `${SPELLED_OUT}.`;
+          if (value !== undefined && (value.splits || value.patterned) && reads.unsplit?.some((long) => long.startsWith(name))) return `${ONE_WORD}.`;
+          if (globsOptions(value)) return `${SPELLED_OUT}.`;
         }
         continue;
       }
