@@ -98,16 +98,23 @@ const NONE = "test:\n    touch ran\n";
 
 const notPlain = (area: string) => `${area} can't be the name of a test area. It can have only letters, digits, _, -, . and /, with no - at its start.\n`;
 
-/** Each row is why hive test doesn't take the areas, what they are, the justfile, what hive says, and what makes it so. */
-const REFUSED: [why: string, areas: string[], justfile: string, says: string | RegExp, set?: (folder: string) => void][] = [
+/** A line that is no line of a justfile, for a file that one imports, and what puts it in the file `imported` of the checkout. */
+const MADE_UP = "a-made-up-token";
+const imported = (folder: string) => writeFileSync(path.join(folder, "imported"), `${MADE_UP}\n`);
+
+/** Each row is why hive test doesn't take the areas, what they are, the justfile, what hive says, what makes it so, and whether an agent runs it. */
+const REFUSED: [why: string, areas: string[], justfile: string, says: string | RegExp, set?: (folder: string) => void, forAgent?: true][] = [
   ["just test takes none", ["tests"], NONE, "This repo's just test takes no areas. Run hive test with none, which runs all the tests.\n"],
   ["just can't read the justfile", ["tests"], "test *areas\n", /^just can't say whether this repo's just test takes areas: error: .*justfile/s],
+  ["just can't read a file that the justfile imports, by hand", ["tests"], `import './imported'\n${SOME}`, new RegExp(`^just can't say whether this repo's just test takes areas: error: .*${MADE_UP}`, "s"), imported],
+  ["just can't read a file that the justfile imports, for an agent", ["tests"], `import './imported'\n${SOME}`, "just can't read this repo's justfile, so hive can't tell whether its just test takes areas\n", imported, true],
   ...["-x", "a b", "a;b", "$(a)", "a=b"].map((area): [string, string[], string, string] => [`one is ${area}`, ["tests", area], SOME, notPlain(JSON.stringify(area))]),
   ["the checkout is a routine's", ["tests"], SOME, "The tests of a routine can't be run by area. Run hive test with no areas.\n", (folder) => noteRoutine(folder, { name: "flaky-tests", kept: folder })],
 ];
 
-for (const [why, areas, justfile, says, set] of REFUSED) {
+for (const [why, areas, justfile, says, set, forAgent] of REFUSED) {
   test(`hive test refuses areas and runs nothing when ${why}`, (t) => {
+    if (forAgent) setEnv(t, "HIVE_FOR_AGENT", "yes");
     const { repo, folder } = cardAt(t, "a");
     writeFileSync(path.join(folder, "justfile"), justfile);
     set?.(folder);
@@ -334,9 +341,64 @@ if (HAS_SANDBOX) {
       assert.equal(existsSync(path.join(here, "ran")), false);
     });
   }
+
+  test("on a Mac where the sandbox can't start, hive test with an area fails and says why, without asking just", (t) => {
+    homeWithKeys(t);
+    const here = commands(t, { just: 'touch "$(dirname "$0")/ran"' });
+    const { checkout } = clonedRepo(t);
+    const { file, args, env } = whereNoSandboxStarts(t, [process.execPath, CLI, "test", "tests"], path.join(here, "just"), false);
+    const { status, stderr } = spawnSync(file, args, { cwd: checkout, env, encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL" });
+    assert.deepEqual([status, stderr], [1, "The sandbox for the tests can't start: sandbox-exec: sandbox_apply: Operation not permitted\n"]);
+    assert.equal(existsSync(path.join(here, "ran")), false);
+  });
+
+  test("while a dispatcher runs, on a Mac where the sandbox can't start, hive test --changed hands in all the tests and says why, without asking just", async (t) => {
+    const asked: string[] = [];
+    await fakeDispatcher(t, (to) => {
+      if (to.req.method === "POST") asked.push(new URL(to.req.url!, "http://dispatcher").searchParams.get("areas") ?? "all");
+      to.writeHead(500).end("Not now.");
+    });
+    const here = commands(t, { just: 'touch "$(dirname "$0")/ran"' });
+    const { checkout } = clonedRepo(t);
+    const { file, args, env } = whereNoSandboxStarts(t, [process.execPath, CLI, "test", "--changed"], path.join(here, "just"), true); // To see that the dispatcher runs, hive needs ps.
+    const stderr = await new Promise<string>((done) => {
+      execFile(file, args, { cwd: checkout, env, encoding: "utf8" }, (_error, _stdout, stderr) => done(stderr));
+    });
+    assert.deepEqual(asked, ["all"], stderr);
+    assert.ok(stderr.startsWith("hive test --changed runs all the tests, since the sandbox for the tests can't start: sandbox-exec: sandbox_apply: Operation not permitted.\n"), stderr);
+    assert.equal(existsSync(path.join(here, "ran")), false);
+  });
 }
 
 if (HAS_SANDBOX && !isSealed()) {
+  test("on a Mac, hive test with an area gives nothing of a file that the sandbox hides and the justfile imports, also by hand", (t) => {
+    const dummy = path.join(homeWithKeys(t), ".hive/dummy");
+    writeFileSync(dummy, `${MADE_UP}\n`);
+    const { checkout } = clonedRepo(t);
+    writeFileSync(path.join(checkout, "justfile"), `import '${dummy}'\n${SOME}`);
+    const { status, stdout, stderr } = hiveTest(checkout, "x");
+    assert.deepEqual([status, stdout], [1, ""], stderr);
+    assert.ok(stderr.startsWith("just can't say whether this repo's just test takes areas: ") && stderr.includes(dummy), stderr);
+    assert.ok(!stderr.includes(MADE_UP), stderr);
+  });
+
+  test("on a Mac, just can't write the checkout when hive asks it whether the tests take areas", (t) => {
+    homeWithKeys(t);
+    const here = commands(t, { just: `touch planted 2> "$(dirname "$0")/said"\necho '{"recipes":{"test":{"parameters":[]}}}'` });
+    const { checkout } = clonedRepo(t);
+    const { status, stderr } = hiveTest(checkout, "x");
+    assert.deepEqual([status, stderr], [1, "This repo's just test takes no areas. Run hive test with none, which runs all the tests.\n"]);
+    assert.match(readFileSync(path.join(here, "said"), "utf8"), /Operation not permitted/);
+    assert.equal(existsSync(path.join(checkout, "planted")), false);
+  });
+
+  test("on a Mac, hive test with an area asks just in the checkout of hive that runs it too", (t) => {
+    homeWithKeys(t);
+    commands(t, { just: `echo '{"recipes":{"test":{"parameters":[]}}}'` });
+    const { status, stderr } = hiveTest(HIVE_CHECKOUT, "x");
+    assert.deepEqual([status, stderr], [1, "This repo's just test takes no areas. Run hive test with none, which runs all the tests.\n"]);
+  });
+
   test("with no dispatcher on a Mac, hive test doesn't run the tests of the checkout of hive that runs it, and says why", (t) => {
     homeWithKeys(t);
     const here = commands(t, { just: 'touch "$(dirname "$0")/ran"' });
