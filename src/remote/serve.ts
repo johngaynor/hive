@@ -9,6 +9,7 @@ import { inspect } from "node:util";
 import { hiveVersion } from "../card/overview.ts";
 import { HOST } from "../runner/reach.ts";
 import { hasToken } from "../runner/serving.ts";
+import { getCard } from "./card.ts";
 import { listCards } from "./cards.ts";
 import { listSpaces } from "./spaces.ts";
 import { ToolFailed, hiding, ownTokens, shown } from "./texts.ts";
@@ -22,10 +23,10 @@ const VERSIONS = ["2025-06-18", "2025-11-25"];
 /** How large a message can be, in bytes. */
 const LARGEST = 1024 * 1024;
 
-/** A tool: what a client is told of it, what it lists, for a text that says that it couldn't, and what gives that by its arguments. */
+/** A tool: what a client is told of it, what it does, to follow "couldn't" in a text that says that it couldn't, and what gives that by its arguments. */
 interface Tool {
-  definition: { name: string; description: string; inputSchema: { type: "object"; properties: Record<string, object>; additionalProperties: false }; annotations: { readOnlyHint: true } };
-  lists: string;
+  definition: { name: string; description: string; inputSchema: { type: "object"; properties: Record<string, object>; required?: string[]; additionalProperties: false }; annotations: { readOnlyHint: true } };
+  does: string;
   call: (given: Record<string, unknown>) => object;
 }
 
@@ -38,7 +39,7 @@ const TOOLS: Tool[] = [
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true },
     },
-    lists: "the spaces",
+    does: "list the spaces",
     call: listSpaces,
   },
   {
@@ -53,8 +54,24 @@ const TOOLS: Tool[] = [
       },
       annotations: { readOnlyHint: true },
     },
-    lists: "the cards",
+    does: "list the cards",
     call: ({ space }) => listCards(space),
+  },
+  {
+    definition: {
+      name: "get_card",
+      description:
+        "Gives how one hive card stands, with all that it asks the human or why it is stuck. Use it once you know which card is meant, such as from list_cards. It has what list_cards gives of the card, and: step, the step that it stands on; asks, all that it asks when its status is Asking or Approve?; stuck, why it is stuck, when its status is Stuck or No PR, and when it is Stuck at a step that didn't crash, also what its last step said; cost, what it has cost so far in US dollars; issueLink; and pullLink, which is there only while the card waits on its pull request and hive watches the repo, so a card with none can still have a pull request. Each is null when there is none, or when hive can't read what tells it. When several cards have the same issue, the name of its worktree can tell them apart, unless that is the same too.",
+      inputSchema: {
+        type: "object",
+        properties: { card: { type: "string", description: "The card's issue, such as LAB-123 or #12, or the name of its worktree, as list_cards gives it." } },
+        required: ["card"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true },
+    },
+    does: "read the card",
+    call: ({ card }) => getCard(cardNamed(card)),
   },
 ];
 
@@ -129,8 +146,14 @@ function answerTo(text: string, says: (text: string) => void): Answer {
   if (method === "tools/list") return gives({ tools: TOOLS.map(({ definition }) => definition) });
   if (method !== "tools/call") return failed(200, known, NO_METHOD, "hive remote has no such method.");
   const tool = TOOLS.find(({ definition }) => definition.name === given.name);
-  if (tool === undefined) return failed(200, known, BAD_PARAMS, `hive remote has no such tool. Its tools are ${TOOLS.map(({ definition }) => definition.name).join(" and ")}.`);
+  if (tool === undefined) return failed(200, known, BAD_PARAMS, `hive remote has no such tool. Its tools are ${toolNames()}.`);
   return gives(called(tool, given.arguments, says));
+}
+
+/** The names of the tools, as in "a, b and c". */
+function toolNames(): string {
+  const names = TOOLS.map(({ definition }) => definition.name);
+  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
 /** The result of a call of the tool with those arguments. */
@@ -139,8 +162,8 @@ function called(tool: Tool, given: unknown, says: (text: string) => void): objec
     const found = tool.call(argumentsOf(tool, given));
     return { content: [{ type: "text", text: JSON.stringify(found) }], structuredContent: found };
   } catch (error) {
-    if (!(error instanceof ToolFailed)) says(`hive remote couldn't list ${tool.lists}: ${inspect(error)}`);
-    const why = error instanceof ToolFailed ? error.message : `hive couldn't list ${tool.lists}. What hive remote prints says why.`;
+    if (!(error instanceof ToolFailed)) says(`hive remote couldn't ${tool.does}: ${inspect(error)}`);
+    const why = error instanceof ToolFailed ? error.message : `hive couldn't ${tool.does}. What hive remote prints says why.`;
     return { content: [{ type: "text", text: why }], isError: true };
   }
 }
@@ -154,4 +177,10 @@ function argumentsOf({ definition: { name, inputSchema } }: Tool, given: unknown
   const others = Object.keys(given).filter((one) => !taken.includes(one));
   if (others.length > 0) throw new ToolFailed(shown(`${takes} ${others.join(", ")}.`, hiding(ownTokens(), [])));
   return given as Record<string, unknown>;
+}
+
+/** The card that get_card is given. Throws a ToolFailed when that is no text. */
+function cardNamed(card: unknown): string {
+  if (typeof card !== "string") throw new ToolFailed("get_card needs card as text: an issue such as LAB-123 or #12, or the name of a card's worktree.");
+  return card;
 }

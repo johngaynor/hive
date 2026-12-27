@@ -215,6 +215,9 @@ export const USAGE = `Usage:
                               which file has the token that each request needs. It listens on port 4484, or on HIVE_REMOTE_PORT,
                               for this computer alone, and for others too on the IP address of this one in ~/.hive/address.
                               One runs on a computer at most
+  hive install remote         On a Mac, have hive remote start now, at each login and again when it crashes or ends with an error.
+                              One that runs already goes on, and once you stop it, it stays off until the next login
+  hive uninstall remote       Stop the hive remote that was installed, and have it start no more
   hive do <routine>           Do a routine on the repo you are in, which ends in a report and changes nothing there.
                               It can make an issue too, in the team that the repo's hive.yaml names, and start its card,
                               or add to the open one it made before.

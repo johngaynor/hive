@@ -1,6 +1,6 @@
 # Your cards in an AI app
 
-`hive remote` lets an AI app, on this computer or on [another machine](#an-app-on-another-machine), ask which spaces you have, and how your cards stand, in every space at once or in one. It is an [MCP](https://modelcontextprotocol.io) server, which speaks Streamable HTTP. Start it in a terminal, where it runs until you stop it:
+`hive remote` lets an AI app, on this computer or on [another machine](#an-app-on-another-machine), ask which spaces you have, and how your cards stand, in every space at once or in one. It is an [MCP](https://modelcontextprotocol.io) server, which speaks Streamable HTTP. Start it in a terminal, where it runs until you stop it, or have it [start by itself](#starting-it-at-login):
 
 ```sh
 hive remote
@@ -10,8 +10,29 @@ It says at which URL it answers, which is `http://127.0.0.1:4484/mcp`, and which
 
 - **It listens on `127.0.0.1` alone,** so no other computer reaches it, until you [name an address](#an-app-on-another-machine) for that. It says at its start how to.
 - **`HIVE_REMOTE_PORT` sets another port,** and `0` takes any that is free.
-- **One runs on a computer at most.** A second one says that one runs already, and ends with 1.
+- **One runs on a computer at most.** A second one says that one runs already, and ends with 1, or with 0 when launchd started it.
 - **When hive itself has changed, it starts again** with the new code, at the same URL and with the same token.
+
+## Starting it at login
+
+On a Mac, one command has launchd start `hive remote` at once, at each login, and again when it crashes, is killed or ends with an error:
+
+```sh
+hive install remote
+```
+
+Another command stops that one, and has it start no more:
+
+```sh
+hive uninstall remote
+```
+
+- **Once you stop it, it stays off** until the next login. To have launchd start it at once, run `hive install remote` again. That also stops one that launchd started and starts it anew. So run it wherever this page says to start `hive remote` again, such as after a change to `~/.hive/address`.
+- **One that runs already goes on,** such as one in a terminal, and the install says so. Once that one ends, launchd starts none before the next login or another install.
+- **What it says goes to `~/.hive/remote.log`,** which only you can read. That has its URL, and when it doesn't run, such as when something else listens on its port, the reason.
+- **Set `HIVE_REMOTE_PORT` in the profile of your login shell,** which on a Mac is `~/.zprofile`, as in `export HIVE_REMOTE_PORT=5000`, and then install it again. It gets nothing that you set only in a terminal or in `~/.zshrc`.
+
+What `node` and the checkout of hive need for it, and what happens when nobody is signed in on the Mac's screen, is as for [the dispatcher](tests.md#a-dispatcher-that-starts-by-itself).
 
 ## The token
 
@@ -39,7 +60,7 @@ curl -s http://127.0.0.1:4484/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_cards","arguments":{}}}'
 ```
 
-For another answer, put `{"name":"list_spaces","arguments":{}}` or `{"name":"list_cards","arguments":{"space":"acme"}}` after `"params":`. These are the only two tools, and neither changes a card, a repo or a space.
+For another answer, put `{"name":"list_spaces","arguments":{}}` or `{"name":"list_cards","arguments":{"space":"acme"}}` after `"params":`. With [`get_card`](#the-tool-get_card), these are the only three tools, and none changes a card, a repo or a space.
 
 ## An app on another machine
 
@@ -58,7 +79,7 @@ What to know of the address:
 
 - **Use a Tailscale address,** since Tailscale encrypts what crosses its network. `hive remote` speaks plain HTTP, so on any other network, others may read the token and what it says of your cards. It warns of that at each start when the address is neither Tailscale's nor the computer's own loopback, and runs all the same. It goes by the address alone, so it warns of another VPN too.
 - **The dispatcher listens on it too.** The file is [the same one](tests.md#listening-on-one-address), so an address that you put there for the dispatcher's workers opens `hive remote` to that network as well, and the other way round. Each goes by the file as it is when it starts. To have both listen on `127.0.0.1` alone again, remove the file or empty it, and start both again.
-- **`hive remote` doesn't start without it.** When the computer doesn't have the address just then, such as while Tailscale is off, or when the file can't be read or has something that isn't one IP address, such as a name or `0.0.0.0`, it says so and ends with 1.
+- **`hive remote` doesn't start without it.** When the computer doesn't have the address just then, such as while Tailscale is off, or when the file can't be read or has something that isn't one IP address, such as a name or `0.0.0.0`, it says so and ends with 1. One that [launchd started](#starting-it-at-login) is then started again until it can listen there.
 
 **Don't give the hub an SSH key to hive's machine.** What the hub reads can steer its model, and with a key it could then run any command there as you. With the token alone, it can only read what `hive remote` answers.
 
@@ -122,7 +143,7 @@ The tool fails and says so when hive can't read `~/.hive/spaces` or one of its o
 
 ## The tool `list_cards`
 
-It gives the cards of every space in `~/.hive/spaces`, those that need you first. With `space`, it gives only those of the space of that name:
+It only reads. It gives the cards of every space in `~/.hive/spaces`, those that need you first. With `space`, it gives only those of the space of that name:
 
 ```json
 {
@@ -148,6 +169,46 @@ It gives the cards of every space in `~/.hive/spaces`, those that need you first
 
 When hive can't read `~/.hive/spaces` itself, or one of its own tokens, the tool fails and says so. It also fails when `space` is no name of a space, in the same capitals, or is no text, and then names the spaces that there are.
 
+## The tool `get_card`
+
+It gives how one card stands, with all that it asks or why it is stuck, and only reads. It takes `card`, which is the card's issue, such as `LAB-12` or `#12`, in capitals or not, or the name of its worktree, exactly as `list_cards` gives it. In the `curl` above, the `params` are then `{"name":"get_card","arguments":{"card":"LAB-12"}}`. It gives:
+
+```json
+{
+  "issue": "LAB-12",
+  "name": "lab-12-export-orders",
+  "title": "Export orders",
+  "repo": "api",
+  "space": "acme",
+  "status": "Asking",
+  "line": "plan asks: As a CSV, or as JSON?",
+  "step": "plan",
+  "asks": "As a CSV, or as JSON?\n\nI recommend a CSV, which opens in a spreadsheet.",
+  "stuck": null,
+  "cost": 1.25,
+  "issueLink": "https://linear.app/acme/issue/LAB-12",
+  "pullLink": null
+}
+```
+
+The first seven are those of `list_cards`. Each of the others is `null` where there is none:
+
+- **`step`** is the step that the card stands on. It is `null` once the card has been through its steps, has merged, or was broken down into sub-issues and then stopped.
+- **`asks`** is all that the card asks, when its status is `Asking` or `Approve?`. At a gate, that is what the step handed off, and then what the gate asks.
+- **`stuck`** is why the card is stuck, when its status is `Stuck` or `No PR`. It is the same as `line`, and for a `Stuck` card, all that its last step said comes after an empty line. That isn't there when no step has said anything, when the card's run or its factory can't be read, or when it has been through its steps and its worktree is on no branch. It isn't there when a step crashed either: then only the first line of why is given, since the rest may name commands to run on this computer.
+- **`cost`** is what the card's steps have cost so far, in US dollars. It is `null` when hive's log doesn't say.
+- **`issueLink`** is `null` for a card that came from no issue.
+- **`pullLink`** is there only for a card that has been through its steps and waits on its pull request, whose status is `On PR` or `See PR`, and only while a watch runs on the repo and has seen the pull request. So `null` doesn't say that there is none. A card that went back to a step, as for a failed check, may have one, and so may one that has merged, or whose worktree is on no branch.
+
+When hive can't read a card's run, or there is none, it can't tell its issue, step, cost or links, nor what it asks, so these are `null` too, and `line` says why. When it can't read the card's factory, `step`, `asks` and `pullLink` are.
+
+The tool fails, and says why, in these cases:
+
+- **No card has that issue or name.** It then also names each space, repo and card's worktree that couldn't be read, with why, since the card may be there. It names each card whose run can't be read or isn't there too: hive can't tell the issue of such a card, so only its name finds it.
+- **Several cards have it,** such as the `#12` of two repos. It lists each by its issue, name, repo and space, so that the app can ask again by a name that only one has. Cards of the same name in two repos can't be told apart so, unless their issues differ.
+- **`card` isn't there or is no text,** or something else is given too.
+- **`list_cards` would fail too.**
+
 ## What an answer leaves out
 
 What an app asks for may go to the company behind its model, so an answer has only the fields above. The names of your spaces and repos, and your cards' titles, questions and errors, are in it, as they are but for this:
@@ -155,10 +216,11 @@ What an app asks for may go to the company behind its model, so an answer has on
 - **A path shows as `<path>`,** such as `~/.hive/address`. A word counts as one when it starts with `/`, `//` or `~/` and has two parts or more, also right after a quote, an opening or angle bracket, a comma, `;`, `|`, `=`, `:` or `file://`. So a route such as `/mcp` stays, and so does a path from a repo's root, such as `src/remote/`. Your home folder, and the folder of a space, repo or card that hive found, are hidden inside a longer word too, as in `-L/Users/me/lib`, unless they are right in `/`, as `/root` is. A path with a space in it is hidden only up to that space, unless the space is in the path of one of those folders.
 - **hive's own tokens show as `<token>`:** that of `hive remote` and the two of the dispatcher. hive doesn't know any other secret that a card's text may have, and leaves it in.
 - **A link stays whole,** such as `https://github.com/acme/api/pull/1`, but for such a token in it.
-- **A text of more than 4,000 characters is cut** there, and then says how many it has, such as ` … (cut, 5,210 characters in all)`.
+- **A text of more than 4,000 characters is cut** there, and then says how many it has, such as ` … (cut, 5,210 characters in all)`. So the end of a long question is missing from `asks`, such as what a gate asks after a long hand-off, of which `line` still has the first line.
 - **Of why something couldn't be read or can't be used, only the first sentence is given,** since the rest may name commands to run on this computer.
 - **A command that failed without a word shows as `a command failed`,** where hive gives that as the reason for something. What a step said in its hand-off, and what a gate asks, is passed on with the commands in it.
+- **What hive adds to a hand-off is given without its commands.** When a step gave cards for failed cases beside its question, hive adds what became of each, such as the issue that it made. That is given in fewer words: how to start such a card is left out, and so are where it runs, why hive couldn't start it, and the name of a label that its issue was to have and hasn't. Of why hive couldn't put it in an issue, or mark the card as blocked by that, only the first sentence is given. In a hand-off whose text shows the cards in another way than this hive does, as after an update of hive, only the first line of the text is given before them, and the answer says that the rest is left out.
 
 ## What it can't do
 
-It can't start, answer or stop a card, or change a space, and shows neither a card's hand-offs nor its log. It doesn't start by itself at login.
+It can't start, answer or stop a card, or change a space. It doesn't show a card's log, nor any hand-off but the last one of a card that asks something or is stuck.

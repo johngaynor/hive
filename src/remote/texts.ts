@@ -87,10 +87,19 @@ export function firstLine(text: string, hidden: Hidden): string {
 
 /** The first line of a text in hive's own words, as shown gives it, with no command and no process id in it, as unnamed has it. `said` is a part of it that a step said, which stays as it is but for what is hidden. It counts as hive's words when the text doesn't have it. */
 export function ownLine(text: string, said: string | null, hidden: Hidden): string {
+  return cut(wholeOwnLine(text, said, hidden));
+}
+
+/** What ownLine gives, and after an empty line all of `more`, which a step said, as shown gives it. The two are cut as one. */
+export function ownLineAnd(text: string, said: string | null, more: string, hidden: Hidden): string {
+  return cut(`${wholeOwnLine(text, said, hidden)}\n\n${clean(more, hidden)}`);
+}
+
+function wholeOwnLine(text: string, said: string | null, hidden: Hidden): string {
   const own = (part: string) => unnamed(clean(part, hidden));
   const at = said === null ? -1 : text.indexOf(said);
-  if (said === null || at === -1) return cut(lineOf(own(text)));
-  return cut(lineOf(own(text.slice(0, at)) + clean(said, hidden) + own(text.slice(at + said.length))));
+  if (said === null || at === -1) return lineOf(own(text));
+  return lineOf(own(text.slice(0, at)) + clean(said, hidden) + own(text.slice(at + said.length)));
 }
 
 /** The first sentence of a reason that hive gives, as ownLine gives it, since what follows it is for whoever is at this computer. */
@@ -125,7 +134,7 @@ function hasTwoParts(word: string): boolean {
 }
 
 /** The text, or when it is longer its first LONGEST characters and how many it has. */
-function cut(text: string): string {
+export function cut(text: string): string {
   const characters = [...text]; // Whole ones, where a string has two units for some.
   return characters.length <= LONGEST ? text : `${characters.slice(0, LONGEST).join("")} … (cut, ${characters.length.toLocaleString("en-US")} characters in all)`;
 }
