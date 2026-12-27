@@ -113,7 +113,7 @@ const WRITER = `query ($owner: String!, $repo: String!, $number: Int!) {
   viewer { login }
   repository(owner: $owner, name: $repo) {
     issueOrPullRequest(number: $number) {
-      ... on Issue { ...written parent { number ...written } }
+      ... on Issue { ...written parent { id number ...written } }
     }
   }
 }
@@ -255,15 +255,16 @@ async function closedAs(number: string, ...repo: string[]): Promise<ClosedAs> {
  */
 async function writerOf(number: string, ...repo: string[]): Promise<PutThere> {
   const answer = gh(`read who wrote and last changed #${number} and any issue that it is part of`, CAN_SEE, ...graphql(WRITER), ...repo, "-F", `number=${number}`);
-  const { viewer, repository } = (JSON.parse(answer) as { data: { viewer: { login: string }; repository: { issueOrPullRequest: Written & { parent: (Written & { number: number }) | null } } } }).data;
+  const { viewer, repository } = (JSON.parse(answer) as { data: { viewer: { login: string }; repository: { issueOrPullRequest: Written & { parent: (Written & Pick<Name, "id" | "number">) | null } } } }).data;
   const { viewerDidAuthor, author, createdAt, editor, lastEditedAt, timelineItems, parent } = repository.issueOrPullRequest;
   const whose = (who: { login: string } | null) => (who === null ? "unnamed" : who.login === viewer.login ? "owner" : "other");
-  if (!viewerDidAuthor) return { by: author === null ? "unnamed" : "other", did: "wrote" };
+  const partOf = parent?.id ?? null;
+  if (!viewerDidAuthor) return { by: author === null ? "unnamed" : "other", did: "wrote", partOf };
   const edited = lastEditedAt === null ? null : whose(editor);
-  if (edited !== null && edited !== "owner") return { by: edited, did: "edited" };
+  if (edited !== null && edited !== "owner") return { by: edited, did: "edited", partOf };
   const [rename] = timelineItems.nodes;
   const renamed = rename === undefined ? "owner" : whose(rename.actor);
-  if (renamed !== "owner") return { by: renamed, did: "renamed" };
+  if (renamed !== "owner") return { by: renamed, did: "renamed", partOf };
   if (parent !== null) {
     const { nameWithOwner } = parent.repository;
     const name = `${nameWithOwner === repository.issueOrPullRequest.repository.nameWithOwner ? "" : nameWithOwner}#${parent.number}`; // A parent can be in another repo, where the number alone would name another issue.
@@ -276,7 +277,7 @@ async function writerOf(number: string, ...repo: string[]): Promise<PutThere> {
     }
     if (changes.length === 0 && !parent.viewerDidAuthor && isSince(parent.createdAt)) return { by: parent.author === null ? "unnamed" : "other", did: "wrote", parent: name };
   }
-  return { by: "owner", did: edited === null ? "wrote" : "edited" };
+  return { by: "owner", did: edited === null ? "wrote" : "edited", partOf };
 }
 
 /** Reads the issue `number` of the repo that the arguments `repo` tell gh of. */

@@ -1,13 +1,13 @@
 // Starts hive: carry-on
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { git } from "../../src/git/git.ts";
 import { holdOf, readRun, saveRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { cardName, makeWorktree } from "../../src/git/worktree.ts";
-import { ME, SOMEONE, commands, didOf, ghPull, linkSecondRepo, newRun, ownSpaceFolder } from "../fake-claude.ts";
+import { ME, SOMEONE, commands, didOf, ghIssue, ghPull, linkSecondRepo, newRun, ownSpaceFolder } from "../fake-claude.ts";
 import type { Told } from "../fake-claude.ts";
 import { BRANCH, FIRST, GITHUB, LINEAR, LOGIN, NEXT, ORDERS, chain, didFor, folderOf, idle, mergedOf, opened } from "../fake-watch.ts";
 import type { Chained } from "../fake-watch.ts";
@@ -162,6 +162,32 @@ for (const [what, differs, why] of [...WROTE, ...OF_PARENTS]) {
     assert.deepEqual(didFor(checkout, "#13"), [`#13: Not started, since ${why}`]);
     assert.equal(calls().length, 0);
     assert.equal(existsSync(folderOf(checkout, card)), false);
+  });
+}
+
+/** A parent that someone else wrote after #13 was made, which stops #13 while it is its parent. */
+const THEIRS: Told = { number: 20, title: "Their plan", creator: SOMEONE, madeAt: SINCE };
+/** Each row is what happens to #13 on GitHub between when the watch reads its card and when it asks who wrote it and its parent, and its parent at the first and at the second. */
+const MOVED: [what: string, read: Told | undefined, asked: Told | undefined][] = [
+  ["is taken out of its parent", THEIRS, undefined],
+  ["is put under another parent", THEIRS, ORDERS],
+  ["is put under a parent", undefined, ORDERS],
+];
+
+for (const [what, read, asked] of MOVED) {
+  test(`a merge doesn't start a GitHub issue that ${what} just as the watch looks at it, and says why`, async (t) => {
+    const next: Told = { ...NEXT, madeAt: MADE };
+    const { checkout, watch, said, calls, go } = chain(t, [{ ...next, ...(read && { parent: read }) }], { tracker: GITHUB });
+    const answer = path.join(path.dirname(checkout), "asked.json");
+    writeFileSync(answer, ghIssue({ ...next, ...(asked && { parent: asked }) }));
+    commands(t, { gh: `case "$*" in *lastEditedAt*number=13*) exec cat "${answer}" ;; esac\nPATH="${process.env.PATH}" exec gh "$@"` });
+    await pass(watch);
+    await go();
+    const why = "what it is part of changed just now, so start it with hive run once you trust the text of any issue that it is part of";
+    assert.deepEqual(said, [`hive didn't start #13 after #12 merged, since ${why}: ${GITHUB.link(13)}`]);
+    assert.deepEqual(didFor(checkout, "#13"), [`#13: Not started after #12 merged, since ${why}`]);
+    assert.equal(calls().length, 0);
+    assert.equal(existsSync(folderOf(checkout, cardName("#13 Next card"))), false);
   });
 }
 

@@ -263,7 +263,8 @@ function stillBlocks({ repo }: Watch, name: string): boolean {
  * else changed its title or description since, or on
  * GitHub, when the account that gh is signed in as wrote it and no other was the
  * last to edit its text or to change its title, nor changed or wrote the issue that
- * it is part of since it was made. Why one
+ * it is part of since it was made, and when that is still the one whose text is in
+ * the card. Why one
  * isn't started for that is said once, whatever led to it, and one that someone
  * else put there or changed is noted, by when it was last changed, `updatedAt`, so that
  * startTodo doesn't read it again until it changes. It is here with carryOn,
@@ -322,6 +323,11 @@ async function startIssue(watch: Watch, { factory, from, imports }: Pick<Run, "f
     }
     if (put.by !== "owner") {
       notOwners(watch, issue, put);
+      return "left";
+    }
+    // The parent that was looked at may not be the one whose text is in the card, when the issue was moved in between.
+    if ("did" in put && put.parent === undefined && put.partOf !== card.partOf) {
+      leaveIssue(watch, issue, cause, "what it is part of changed just now, so start it with hive run once you trust the text of any issue that it is part of");
       return "left";
     }
     const started = startCard(watch.repo, factory, card, true, from, imports);
