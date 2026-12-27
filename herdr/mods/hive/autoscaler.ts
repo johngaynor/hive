@@ -70,7 +70,7 @@ export interface Autoscaler {
   did: { lines: Did[]; problem?: string };
 }
 
-/** What each level does, in words, with off first and the others in the order that they are given in. `levels` is null when the figures that the user set can't be told. Then the rows are those of the defaults, with a dash for what a machine is rented for and for the idle time at each level where one is for the runs that wait, and for how many are at most at each level that rents any. `noIdle` has each level whose idle time alone can't be told, which gets a dash for it. `eachShard` is whether a machine is rented for each shard that waits, as `each` of rentsForShards says, so that the words name shards beside runs. */
+/** What each level does, in words, with off first and the others in the order that they are given in. `levels` is null when the figures that the user set can't be told. Then the rows are those of the defaults, with a dash for what a machine is rented for and for the idle time at each level where one is for the runs that wait, and for how many are at most at each level that rents any. `noIdle` has each level whose idle time alone can't be told, which gets a dash for it. `eachShard` is whether a machine is rented for each shard that waits, as rentsForShards says, so that the words name shards beside runs. */
 export function levelRows(levels: LevelFigures | null, noIdle: Partial<Record<Level, string>> = {}, eachShard = true): LevelRow[] {
   const { off, ...others } = levels ?? LEVELS;
   return Object.entries({ off, ...others }).map(([level, figures]) => {
@@ -147,7 +147,7 @@ async function autoscaler(): Promise<Autoscaler> {
     unless(standsHere(), (error) => error),
   ]);
   const now = figuresNow();
-  return { levels: now.figures === null ? levelRows(null) : levelRows(now.figures, now.noIdle, rentsForShards(stands).each), level, dispatcher: dispatcherIn(stands), did: didHere() };
+  return { levels: now.figures === null ? levelRows(null) : levelRows(now.figures, now.noIdle, rentsForShards(stands)), level, dispatcher: dispatcherIn(stands), did: didHere() };
 }
 
 // Each text shows control characters as signs, as all that hive prints in a terminal does.

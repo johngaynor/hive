@@ -207,6 +207,7 @@ const CANT_TELL: [what: string, isPinned: boolean, seconds: number | null, state
   ...([
     ["the level", { renting: { rented: 0, why: null }, cantRent: null }],
     ["whether it can rent", { renting: { rented: 0, why: null }, level: "low" }],
+    ["that it rents for each shard", { renting: { rented: 0, why: null }, cantRent: null, level: "low" }],
   ] as [string, object][]).flatMap(([what, says]): typeof CANT_TELL => [
     [`is of an older hive and doesn't say ${what}`, false, 600, older(says), [BY_CONNECTED], ["1/3", "2/3", "3/3"].map((shard) => [shard, "6", "only 3 machines could take them"])],
     [`is of an older hive and doesn't say ${what}`, false, null, older(says), [NONE_COUNTED], [[null, "1", null]]],

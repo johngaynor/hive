@@ -45,7 +45,7 @@ import { routineIn } from "../routine/routine-note.ts";
 import type { RoutineNote } from "../routine/routine-note.ts";
 import { isLocked, readRun } from "../card/run-file.ts";
 import { readTestRules } from "../repo/commands.ts";
-import { standsHere } from "./stands.ts";
+import { rentsForShards, standsHere } from "./stands.ts";
 import type { Stand, Stands } from "./stands.ts";
 import { TO_RUN, countTests, lockTests, noteTester, noteTests, readReport, reportTests, testsReport } from "./tests-report.ts";
 import { TIMES, inArea, readTimes } from "./times.ts";
@@ -426,8 +426,8 @@ async function standsOrWhy(hasPins: boolean): Promise<Stands | null> {
  * shardsNow. The number is only for a rest of all the tests that is long, as isLong has
  * it by the time that is set with the number, and only while the dispatcher can rent: at
  * a level that isn't off, and with nothing that keeps it from renting, as `cantRent` of
- * State has it. One of an older hive, which rents for no shard by itself, counts as
- * one that can't. The rest then goes as that many shards, also when shardsWanted
+ * State has it. One of an older hive, which doesn't rent for each shard that waits as
+ * rentsForShards says, counts as one that can't. The rest then goes as that many shards, also when shardsWanted
  * would leave it whole, whatever runs wait and however few machines are idle, or as
  * `testShards` when that is smaller, as shardsNow has it. The file is read
  * only for a rest of all the tests, so that no other run says that it can't be. How
@@ -449,7 +449,7 @@ async function shardsSet(checkout: string, { areas, without }: Rest, testShards:
   const stands = await standsOrWhy(without.length > 0);
   if (stands === null) return { wanted, split: null, fewer: CANT_SAY };
   const { level = "off", cantRent } = stands;
-  if (level === "off" || cantRent !== null) return null; // An older dispatcher says neither of these, or only the level.
+  if (level === "off" || cantRent !== null || !rentsForShards(stands)) return null; // An older dispatcher leaves out one of these or more.
   return { wanted, ...(testShards < wanted ? byFile(testShards) : { split: { n: wanted, why: "as hive rent shards says" } }) };
 }
 

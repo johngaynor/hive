@@ -701,7 +701,7 @@ A run of all the tests then goes as 8 shards when it took longer than 10 minutes
 - A run of some areas, and a run in a repo whose `test-shards` is `false` or missing. A [routine's](routines.md#routines) run and one with no dispatcher are never split.
 - Every run while the level is `off`. The number is saved then too, and `hive rent shards` says `The level is off, so nothing is rented and the tests go as if this were off, until you set another with hive rent level.` When the file with the level can't be read or has no level in it, it says why in place of that.
 - Every run while the dispatcher can't rent, as when AWS can't be reached or has just refused a launch, or when it started with [a file of the figures](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it) that it can't use. `hive rent shards` then says `The dispatcher can't rent now, so the tests go as if this were off until it can:` with why. A machine that AWS refused for [a spike](#rent-a-spike) doesn't count, since the level goes on renting after that. The next two paragraphs say from when and until when the dispatcher holds that it can't rent.
-- Every run while the dispatcher still runs an older hive, which rents for no shard by itself. `hive rent shards` then says to start it again.
+- Every run while the dispatcher still runs an older hive, which doesn't rent for each shard that waits. `hive rent shards` then says to start it again.
 
 **A long run still goes as the number that you set while the dispatcher hasn't found out yet that it can't rent.** Its shards then share the machines that are there. That is so in these cases:
 
