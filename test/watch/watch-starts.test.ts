@@ -112,7 +112,37 @@ const WROTE: [what: string, differs: Partial<Told>, why: string | null][] = [
   ["where GitHub doesn't name who renamed it last", { creator: ME, renamer: null }, "GitHub doesn't say who was the last to change its title"],
 ];
 
-for (const [what, differs, why] of WROTE) {
+/** When the sub-issue #13 of the rows below was made, a time before that, two after it, and one that can't be read. */
+const [BEFORE, MADE, SINCE, LATEST] = ["2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z", "2026-01-03T00:00:00Z", "2026-01-04T00:00:00Z"] as const;
+const UNREADABLE = "some day";
+const OTHER_CHANGED = "someone other than the account that gh is signed in as changed #10, which it is part of, after #13 was made";
+const UNNAMED_CHANGED = "GitHub doesn't say who changed #10, which it is part of, after #13 was made";
+/** Each row is the parent of a GitHub sub-issue that the owner wrote and a merge frees, by who wrote and changed the parent and when, why the merge doesn't start the sub-issue, or null when it does, and what differs in the sub-issue. */
+const PARENTS: [what: string, parent: Partial<Told>, why: string | null, differs?: Partial<Told>][] = [
+  ["someone else edited last since", { editor: SOMEONE, editedAt: SINCE }, OTHER_CHANGED],
+  ["someone else renamed last since", { renamer: SOMEONE, renamedAt: SINCE }, OTHER_CHANGED],
+  ["someone else edited last since, and the owner renamed after that", { editor: SOMEONE, editedAt: SINCE, renamer: ME, renamedAt: LATEST }, OTHER_CHANGED],
+  ["someone else wrote since", { creator: SOMEONE, madeAt: SINCE }, OTHER_CHANGED.replace("changed", "wrote")],
+  ["someone else wrote and edited since", { creator: SOMEONE, madeAt: SINCE, editor: SOMEONE, editedAt: LATEST }, OTHER_CHANGED],
+  ["someone else edited just as the sub-issue was made", { editor: SOMEONE, editedAt: MADE }, OTHER_CHANGED],
+  ["someone else edited at a time that can't be read", { editor: SOMEONE, editedAt: UNREADABLE }, OTHER_CHANGED],
+  ["someone else renamed at a time that can't be read", { renamer: SOMEONE, renamedAt: UNREADABLE }, OTHER_CHANGED],
+  ["someone else edited, where the time that the sub-issue was made can't be read", { editor: SOMEONE, editedAt: BEFORE }, OTHER_CHANGED, { madeAt: UNREADABLE }],
+  ["someone that GitHub doesn't name edited last since", { editor: null, editedAt: SINCE }, UNNAMED_CHANGED],
+  ["someone that GitHub doesn't name renamed last since", { renamer: null, renamedAt: SINCE }, UNNAMED_CHANGED],
+  ["someone that GitHub doesn't name wrote since", { creator: null, madeAt: SINCE }, UNNAMED_CHANGED.replace("changed", "wrote")],
+  ["someone else edited last since, as they did the sub-issue", { editor: SOMEONE, editedAt: SINCE }, "someone other than the account that gh is signed in as was the last to edit its text", { editor: SOMEONE, editedAt: SINCE }],
+  ["someone else wrote before", { creator: SOMEONE, madeAt: BEFORE }, null],
+  ["someone else wrote, edited and renamed before", { creator: SOMEONE, madeAt: BEFORE, editor: SOMEONE, editedAt: BEFORE, renamer: SOMEONE, renamedAt: BEFORE }, null],
+  ["someone that GitHub doesn't name wrote before", { creator: null, madeAt: BEFORE }, null],
+  ["someone else wrote before and the owner edited since", { creator: SOMEONE, madeAt: BEFORE, editor: ME, editedAt: SINCE }, null],
+  ["someone else wrote before and the owner renamed since", { creator: SOMEONE, madeAt: BEFORE, renamer: ME, renamedAt: SINCE }, null],
+  ["someone else wrote since and the owner edited after that", { creator: SOMEONE, madeAt: SINCE, editor: ME, editedAt: LATEST }, null],
+  ["someone else wrote since and the owner renamed after that", { creator: SOMEONE, madeAt: SINCE, renamer: ME, renamedAt: LATEST }, null],
+];
+const OF_PARENTS = PARENTS.map(([what, parent, why, differs]): (typeof WROTE)[number] => [`whose parent ${what}`, { madeAt: MADE, parent: { ...ORDERS, ...parent }, ...differs }, why]);
+
+for (const [what, differs, why] of [...WROTE, ...OF_PARENTS]) {
   test(`a merge ${why === null ? "starts" : "doesn't start"} a GitHub issue ${what}`, async (t) => {
     const { checkout, factory, watch, said, calls, go } = chain(t, [{ ...NEXT, ...differs }], { tracker: GITHUB });
     await pass(watch);
@@ -125,7 +155,8 @@ for (const [what, differs, why] of WROTE) {
     }
     await pass(watch);
     await idle(watch);
-    assert.deepEqual(said, [`hive didn't start #13, since ${why}. Once you trust its text, start it with: hive run ${GITHUB.link(13)}`], "it is said once");
+    const whose = why.includes("#10") ? "the text of #10" : "its text";
+    assert.deepEqual(said, [`hive didn't start #13, since ${why}. Once you trust ${whose}, start it with: hive run ${GITHUB.link(13)}`], "it is said once");
     assert.deepEqual(didFor(checkout, "#13"), [`#13: Not started, since ${why}`]);
     assert.equal(calls().length, 0);
     assert.equal(existsSync(folderOf(checkout, card)), false);

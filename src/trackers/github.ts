@@ -108,20 +108,22 @@ fragment blockers on Issue { blockedBy(first: 50) { nodes { ...name } } }`;
 const REASON = `query ($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) { issue(number: $number) { stateReason } }
 }`;
-/** Who wrote an issue, who was the last to edit its text, and when, which is null when no one has. A change of its title isn't an edit, so the newest of those is asked for too. */
+/** Who wrote an issue and when, who was the last to edit its text, and when, which is null when no one has, and the same of the issue that it is part of. A change of a title isn't an edit, so the newest of those is asked for too. */
 const WRITER = `query ($owner: String!, $repo: String!, $number: Int!) {
   viewer { login }
   repository(owner: $owner, name: $repo) {
     issueOrPullRequest(number: $number) {
-      ... on Issue {
-        viewerDidAuthor
-        author { login }
-        editor { login }
-        lastEditedAt
-        timelineItems(last: 1, itemTypes: [RENAMED_TITLE_EVENT]) { nodes { ... on RenamedTitleEvent { actor { login } } } }
-      }
+      ... on Issue { ...written parent { number ...written } }
     }
   }
+}
+fragment written on Issue {
+  viewerDidAuthor
+  author { login }
+  createdAt
+  editor { login }
+  lastEditedAt
+  timelineItems(last: 1, itemTypes: [RENAMED_TITLE_EVENT]) { nodes { ... on RenamedTitleEvent { actor { login } createdAt } } }
 }`;
 /** One page of the issues that an issue blocks: the first page, or the one after the cursor `after`. */
 const DEPENDENTS = `query ($id: ID!, $after: String) {
@@ -193,10 +195,11 @@ interface Whole extends Blocked {
 interface Written {
   viewerDidAuthor: boolean;
   author: { login: string } | null;
+  createdAt: string;
   editor: { login: string } | null;
   lastEditedAt: string | null;
   /** The newest change of its title, or none when it was never changed. */
-  timelineItems: { nodes: { actor: { login: string } | null }[] };
+  timelineItems: { nodes: { actor: { login: string } | null; createdAt: string }[] };
 }
 /** One page of the issues that an issue blocks, and where the next one goes on from. */
 interface Dependents {
@@ -243,12 +246,15 @@ async function closedAs(number: string, ...repo: string[]): Promise<ClosedAs> {
  * Who wrote the issue `number`, in the repo that the arguments `repo` tell gh of,
  * or, when that is the account that gh is signed in as, who was the last to edit
  * its text, or, when that is that account too, who was the last to change its
- * title. GitHub names no one whose account is gone.
+ * title. When none of that stops it, it is who changed the issue that it is part
+ * of since it was made, or wrote that since, when that isn't the same account.
+ * What was in the parent before then counts as trusted. GitHub names no one whose
+ * account is gone.
  */
 async function writerOf(number: string, ...repo: string[]): Promise<PutThere> {
   const answer = gh(`read who wrote #${number} and who edited it last`, CAN_SEE, ...graphql(WRITER), ...repo, "-F", `number=${number}`);
-  const { viewer, repository } = (JSON.parse(answer) as { data: { viewer: { login: string }; repository: { issueOrPullRequest: Written } } }).data;
-  const { viewerDidAuthor, author, editor, lastEditedAt, timelineItems } = repository.issueOrPullRequest;
+  const { viewer, repository } = (JSON.parse(answer) as { data: { viewer: { login: string }; repository: { issueOrPullRequest: Written & { parent: (Written & { number: number }) | null } } } }).data;
+  const { viewerDidAuthor, author, createdAt, editor, lastEditedAt, timelineItems, parent } = repository.issueOrPullRequest;
   const whose = (who: { login: string } | null) => (who === null ? "unnamed" : who.login === viewer.login ? "owner" : "other");
   if (!viewerDidAuthor) return { by: author === null ? "unnamed" : "other", did: "wrote" };
   const edited = lastEditedAt === null ? null : whose(editor);
@@ -256,6 +262,17 @@ async function writerOf(number: string, ...repo: string[]): Promise<PutThere> {
   const [rename] = timelineItems.nodes;
   const renamed = rename === undefined ? "owner" : whose(rename.actor);
   if (renamed !== "owner") return { by: renamed, did: "renamed" };
+  if (parent !== null) {
+    const name = `#${parent.number}`;
+    const isSince = (time: string) => !(Date.parse(time) < Date.parse(createdAt)); // A time that can't be read counts as since.
+    const edits = parent.lastEditedAt === null ? [] : [{ actor: parent.editor, createdAt: parent.lastEditedAt }];
+    const changes = [...edits, ...parent.timelineItems.nodes];
+    for (const change of changes.filter((one) => isSince(one.createdAt))) {
+      const by = whose(change.actor);
+      if (by !== "owner") return { by, did: "changed", parent: name };
+    }
+    if (changes.length === 0 && !parent.viewerDidAuthor && isSince(parent.createdAt)) return { by: parent.author === null ? "unnamed" : "other", did: "wrote", parent: name };
+  }
   return { by: "owner", did: edited === null ? "wrote" : "edited" };
 }
 

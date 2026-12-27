@@ -185,6 +185,10 @@ export interface Told {
   editor?: string | null;
   /** Who was the last to change its title on GitHub, or no one that GitHub names when that is null. By default no one has changed it. */
   renamer?: string | null;
+  /** When it was made, when that editor edited it and when that one changed its title, as GitHub says it. Each is the start of 2026 by default. */
+  madeAt?: string;
+  editedAt?: string;
+  renamedAt?: string;
 }
 
 /** A change of an issue in Linear's history, other than a move. One that gives neither `title` nor `text` changed something else, such as a label. */
@@ -212,13 +216,15 @@ export function ghLink(number: number, repo = "home"): string {
 
 /** What gh prints when hive asks it for the issue, or for what that blocks, which is `blocked`. */
 export function ghIssue(told: Told, blocked: Told[] = []): string {
-  const issue = ({ number, title, text = "", closed = false, team = "home", blockers = [], parent, subIssues = [], creator = ME, editor, renamer }: Told): object => ({
+  const start = "2026-01-01T00:00:00Z";
+  const issue = ({ number, title, text = "", closed = false, team = "home", blockers = [], parent, subIssues = [], creator = ME, editor, renamer, madeAt = start, editedAt = start, renamedAt = start }: Told): object => ({
     __typename: "Issue",
     viewerDidAuthor: creator === ME,
     author: creator && { login: creator },
+    createdAt: madeAt,
     editor: editor ? { login: editor } : null,
-    lastEditedAt: editor === undefined ? null : "2026-01-01T00:00:00Z",
-    timelineItems: { nodes: renamer === undefined ? [] : [{ actor: renamer && { login: renamer } }] },
+    lastEditedAt: editor === undefined ? null : editedAt,
+    timelineItems: { nodes: renamer === undefined ? [] : [{ actor: renamer && { login: renamer }, createdAt: renamedAt }] },
     id: `id-${number}`,
     repository: { id: team, viewerPermission: "WRITE" },
     number,
@@ -741,8 +747,8 @@ if (pr === "api") {
   }
   const home = { id: "home", nameWithOwner: "acme/api", viewerPermission: "WRITE" };
   const viewer = { login: JSON.parse(fs.readFileSync(${JSON.stringify(user)}, "utf8")) };
-  // Whoever is signed in wrote the issues that this gh makes, and no one has edited or renamed them.
-  const own = { viewerDidAuthor: true, author: viewer, editor: null, lastEditedAt: null, timelineItems: { nodes: [] } };
+  // Whoever is signed in wrote the issues that this gh makes, later than those that a test tells of, and no one has edited or renamed them.
+  const own = { viewerDidAuthor: true, author: viewer, createdAt: "2026-01-02T00:00:00Z", editor: null, lastEditedAt: null, timelineItems: { nodes: [] } };
   // The repo has no open issue that hive made, and no label at all.
   if (given.query.includes("issues(states: OPEN")) {
     console.log(JSON.stringify({ data: { repository: { ...home, issues: { nodes: [], pageInfo: { hasNextPage: false } } } } }));
