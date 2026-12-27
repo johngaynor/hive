@@ -108,12 +108,18 @@ fragment blockers on Issue { blockedBy(first: 50) { nodes { ...name } } }`;
 const REASON = `query ($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) { issue(number: $number) { stateReason } }
 }`;
-/** Who wrote an issue, who was the last to edit its text, and when, which is null when no one has. A change of its title isn't an edit. */
+/** Who wrote an issue, who was the last to edit its text, and when, which is null when no one has. A change of its title isn't an edit, so the newest of those is asked for too. */
 const WRITER = `query ($owner: String!, $repo: String!, $number: Int!) {
   viewer { login }
   repository(owner: $owner, name: $repo) {
     issueOrPullRequest(number: $number) {
-      ... on Issue { viewerDidAuthor author { login } editor { login } lastEditedAt }
+      ... on Issue {
+        viewerDidAuthor
+        author { login }
+        editor { login }
+        lastEditedAt
+        timelineItems(last: 1, itemTypes: [RENAMED_TITLE_EVENT]) { nodes { ... on RenamedTitleEvent { actor { login } } } }
+      }
     }
   }
 }`;
@@ -189,6 +195,8 @@ interface Written {
   author: { login: string } | null;
   editor: { login: string } | null;
   lastEditedAt: string | null;
+  /** The newest change of its title, or none when it was never changed. */
+  timelineItems: { nodes: { actor: { login: string } | null }[] };
 }
 /** One page of the issues that an issue blocks, and where the next one goes on from. */
 interface Dependents {
@@ -234,15 +242,21 @@ async function closedAs(number: string, ...repo: string[]): Promise<ClosedAs> {
 /**
  * Who wrote the issue `number`, in the repo that the arguments `repo` tell gh of,
  * or, when that is the account that gh is signed in as, who was the last to edit
- * its text. GitHub names no one whose account is gone.
+ * its text, or, when that is that account too, who was the last to change its
+ * title. GitHub names no one whose account is gone.
  */
 async function writerOf(number: string, ...repo: string[]): Promise<PutThere> {
   const answer = gh(`read who wrote #${number} and who edited it last`, CAN_SEE, ...graphql(WRITER), ...repo, "-F", `number=${number}`);
   const { viewer, repository } = (JSON.parse(answer) as { data: { viewer: { login: string }; repository: { issueOrPullRequest: Written } } }).data;
-  const { viewerDidAuthor, author, editor, lastEditedAt } = repository.issueOrPullRequest;
+  const { viewerDidAuthor, author, editor, lastEditedAt, timelineItems } = repository.issueOrPullRequest;
+  const whose = (who: { login: string } | null) => (who === null ? "unnamed" : who.login === viewer.login ? "owner" : "other");
   if (!viewerDidAuthor) return { by: author === null ? "unnamed" : "other", did: "wrote" };
-  if (lastEditedAt === null) return { by: "owner", did: "wrote" };
-  return { by: editor === null ? "unnamed" : editor.login === viewer.login ? "owner" : "other", did: "edited" };
+  const edited = lastEditedAt === null ? null : whose(editor);
+  if (edited !== null && edited !== "owner") return { by: edited, did: "edited" };
+  const [rename] = timelineItems.nodes;
+  const renamed = rename === undefined ? "owner" : whose(rename.actor);
+  if (renamed !== "owner") return { by: renamed, did: "renamed" };
+  return { by: "owner", did: edited === null ? "wrote" : "edited" };
 }
 
 /** Reads the issue `number` of the repo that the arguments `repo` tell gh of. */
