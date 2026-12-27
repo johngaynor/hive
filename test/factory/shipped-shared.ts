@@ -26,14 +26,20 @@ samplingRate: 100`;
 /**
  * Each factory that hive ships, whose blueprint and bundle in hive-factories have
  * its name too, with the name there of each worker of the test factory, the
- * settings of each automation there, by its name, and those of each scorer there,
- * by its folder's name. The automations and the scorers are written out here, and
- * not taken from the import files, so that an import file that selects one by a
- * wrong name fails the tests.
+ * settings of each skill of a worker there, by its folder's path from the
+ * factory's, those of each automation there, by its name, and those of each scorer
+ * there, by its folder's name. The automations and the scorers are written out here,
+ * and not taken from the import files, so that an import file that selects one by a
+ * wrong name fails the tests. No import file names the skills, since a worker brings
+ * its own.
  */
-const SHIPPED: Record<string, { workers: Record<string, string>; automations: Record<string, string>; scorers: Record<string, string> }> = {
+const SHIPPED: Record<string, { workers: Record<string, string>; skills: Record<string, string>; automations: Record<string, string>; scorers: Record<string, string> }> = {
   default: {
     workers: { foreman: "foreman", reviewer: "reviewer" },
+    skills: {
+      "workers/foreman/skills/pr-sent-back":
+        "name: pr-sent-back\ndescription: What to do when hive's watch sends the card back to the pr step, for a conflict with the default branch, a failed check or the human's review that asks for changes. Load it first on such a run of the pr step, also on the run after the review step has checked the fix.",
+    },
     automations: { "update-readme": "displayName: Update README\nstage: plan\ntriggers:\n  - provider: hive\n    event: do" },
     scorers: {
       "plan-quality": `name: Plan quality\ndescription: Whether the build step can follow the plan with nothing left to guess.\nstages: [plan]\n${GRADES}`,
@@ -41,18 +47,18 @@ const SHIPPED: Record<string, { workers: Record<string, string>; automations: Re
       "card-done-right": `name: Card done right\ndescription: Whether the card, once it is through, did what it asked and nothing more.\nscopeMode: task\n${GRADES}`,
     },
   },
-  docs: { workers: { foreman: "writer", reviewer: "editor" }, automations: {}, scorers: {} },
+  docs: { workers: { foreman: "writer", reviewer: "editor" }, skills: {}, automations: {}, scorers: {} },
 };
 
 /**
  * Puts what hive's own factories import in `home`, where hive keeps what it has
  * fetched, at the commit that their import files name. Each is a copy of the
- * test factory, with its workers renamed as SHIPPED says, with the automations
- * and the scorers there, each with a line of text, and with the export manifest
- * that has the one bundle that the import selects by.
+ * test factory, with its workers renamed as SHIPPED says, with the skills, the
+ * automations and the scorers there, each with a line of text, and with the export
+ * manifest that has the one bundle that the import selects by.
  */
 export function fetchShipped(home: string): void {
-  for (const [name, { workers, automations, scorers }] of Object.entries(SHIPPED)) {
+  for (const [name, { workers, skills, automations, scorers }] of Object.entries(SHIPPED)) {
     const { imports, problems } = readImports(path.join(import.meta.dirname, "../../factories", name));
     if (imports.length !== 1) throw new Error(`factories/${name} has to have one import: ${problems.join(", ")}`);
     const { host, owner, repo, commit, path: at } = imports[0]!;
@@ -63,6 +69,10 @@ export function fetchShipped(home: string): void {
       if (from === to) continue;
       renameSync(path.join(factory, "workers", from), path.join(factory, "workers", to));
       writeFileSync(spec, readFileSync(spec, "utf8").replace(new RegExp(`\\bworker: ${from}\\b`, "g"), `worker: ${to}`));
+    }
+    for (const [skill, settings] of Object.entries(skills)) {
+      mkdirSync(path.join(factory, skill), { recursive: true });
+      writeFileSync(path.join(factory, skill, "SKILL.md"), `---\n${settings}\n---\nThe text of ${path.basename(skill)}.\n`);
     }
     for (const [automation, settings] of Object.entries(automations)) {
       mkdirSync(path.join(factory, "automations", automation), { recursive: true });
