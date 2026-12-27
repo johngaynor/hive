@@ -120,7 +120,7 @@ export async function runNotifier(): Promise<void> {
   }
 }
 
-/** Answers AI apps how the cards stand, until it is stopped. With new code of its own it starts again. One that launchd started ends as the dispatcher does. */
+/** Answers AI apps how the cards stand, until it is stopped. With new code of its own it starts again. One that launchd started ends with 0 after a stop, and also when another one runs already, whatever its port and address are. */
 export async function remote(): Promise<void> {
   const isFromLaunchd = process.env[FROM_LAUNCHD] !== undefined;
   const again = isFromLaunchd ? `run ${HIVE} install remote again` : "start hive remote again"; // One started beside launchd's only says that one runs already.
