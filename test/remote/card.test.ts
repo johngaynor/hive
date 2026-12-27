@@ -11,6 +11,8 @@ import { appendLine, logOf } from "../../src/card/log.ts";
 import type { Entry } from "../../src/card/log.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import type { Run } from "../../src/card/run-types.ts";
+import { fileOf } from "../../src/git/git.ts";
+import { makeWorktree } from "../../src/git/worktree.ts";
 import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { test } from "../dispatching.ts";
 import { inSpace, minutesAgo } from "../fake-claude.ts";
@@ -155,6 +157,26 @@ test("get_card names what couldn't be read when it finds no card, and still give
   assert.deepEqual([space, more], ["- the space gamma: It leads to <path>, which isn't there", []]);
   assert.equal((await getCard(remote, { card: "a-card" })).found.name, "a-card");
 });
+
+/** Each row is why hive can't tell the issue of a card, what makes it so of a new one, and the start of how that stands. */
+const NO_ISSUE: [why: string, make: (checkout: string, name: string) => void, stands: RegExp][] = [
+  ["its run is gone", (checkout, name) => rmSync(fileOf(newCard(checkout, name))), /^The run that hive saved in <path> is gone/],
+  ["its start was cut off", (checkout, name) => makeWorktree(checkout, name), /it has no run/],
+];
+for (const [why, make, stands] of NO_ISSUE) {
+  test(`get_card names a card whose issue hive can't tell, since ${why}, when it finds none of that issue, and gives it by its name`, async (t) => {
+    const { checkout, link } = aRepo(t);
+    inSpace(t, checkout, { name: "acme" });
+    newCard(checkout, "By hand"); // Its run says that it has no issue.
+    make(checkout, "LAB-12 Export orders");
+    const remote = await startRemote(t);
+    const { found } = await getCard(remote, { card: "lab-12-export-orders" });
+    assert.match(found.line, stands);
+    assert.deepEqual([found.issue, found.step, found.stuck], [null, null, found.line]);
+    const text = `${NONE}\nIt may be in what hive can't read:\n- the card lab-12-export-orders in the repo ${link} of the space acme: ${found.line}`;
+    assert.deepEqual(await getCard(remote, { card: "LAB-12" }), { isError: true, text, found: null });
+  });
+}
 
 test("get_card hides a token and a path in what a card asks and in why it is stuck, cuts each once, and names no command of hive's", async (t) => {
   const { checkout } = aRepo(t);

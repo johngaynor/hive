@@ -30,7 +30,9 @@ export function getCard(asked: string): WholeCard {
   if (matching.length > 1) throw new ToolFailed(cut([`${matching.length} cards have that issue or worktree name:`, ...matching.map((one) => nameOf(one, hidden))].join("\n")));
   const [one] = matching;
   if (one === undefined) {
-    const missed = unread.map(({ space, repo, card, why }) => `- the ${card === null ? "" : `card ${card} in the `}${repo === null ? "" : `repo ${repo} of the `}space ${space}: ${why}`);
+    // A card with no factory is one whose run couldn't be read, or that has none, so its issue may be the one that is asked for.
+    const unsure = found.filter(({ card }) => card.factory === null).map((one) => asListed(one, hidden)).map(({ space, repo, name, line }) => ({ space, repo, card: name, why: line }));
+    const missed = [...unsure, ...unread].map(({ space, repo, card, why }) => `- the ${card === null ? "" : `card ${card} in the `}${repo === null ? "" : `repo ${repo} of the `}space ${space}: ${why}`);
     throw new ToolFailed(cut(["No card has that issue or worktree name.", ...(missed.length === 0 ? [] : ["It may be in what hive can't read:", ...missed])].join("\n")));
   }
   const { card } = one;
@@ -58,7 +60,7 @@ function stepOf({ status, steps, at, resume }: Card): string | null {
   return steps[at] ?? null;
 }
 
-/** The card's `line`, and after it all that its last step said. After a crash `said` has hive's own reason in place of that, whose later lines may name a command to run on this computer, and `line` has its first. */
+/** The card's `line`, and after it all that its last step said, where the card has that in `said`, which one with no pull request hasn't. After a crash `said` has hive's own reason in place of that, whose later lines may name a command to run on this computer, and `line` has its first. */
 function whyStuck(card: Card, line: string, hidden: Hidden): string {
   const said = card.said?.text;
   return said === undefined || said !== lastOf(card)?.text ? line : ownLineAnd(card.text, saidIn(card), said, hidden);

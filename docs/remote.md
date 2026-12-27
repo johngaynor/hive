@@ -93,15 +93,15 @@ The first seven are those of `list_cards`. Each of the others is `null` where th
 
 - **`step`** is the step that the card stands on. It is `null` once the card has been through its steps, has merged, or was broken down into sub-issues and then stopped.
 - **`asks`** is all that the card asks, when its status is `Asking` or `Approve?`. At a gate, that is what the step handed off, and then what the gate asks.
-- **`stuck`** is why the card is stuck, when its status is `Stuck` or `No PR`: its `line`, and after an empty line all that its last step said. When a step crashed, only the first line of why is given, since the rest may name commands to run on this computer.
+- **`stuck`** is why the card is stuck, when its status is `Stuck` or `No PR`. It is the same as `line`, and for a `Stuck` card, all that its last step said comes after an empty line. That isn't there when no step has said anything, when the card's run or its factory can't be read, or when it has been through its steps and its worktree is on no branch. It isn't there when a step crashed either: then only the first line of why is given, since the rest may name commands to run on this computer.
 - **`cost`** is what the card's steps have cost so far, in US dollars. It is `null` when hive's log doesn't say.
 - **`issueLink`** is `null` for a card that came from no issue.
 - **`pullLink`** is there only while a watch runs on the repo and has seen the card's pull request, and not once that has merged.
 
 The tool fails, and says why, in these cases:
 
-- **No card has that issue or name.** It then also names each space, repo and card's worktree that couldn't be read, with why, since the card may be there. A card whose run can't be read is found only by its name, since hive then can't tell its issue.
-- **Several cards have it,** such as the `#12` of two repos. It lists each by its issue, name, repo and space, so that the app can ask again by a name that only one has.
+- **No card has that issue or name.** It then also names each space, repo and card's worktree that couldn't be read, with why, since the card may be there. It names each card whose run can't be read or isn't there too: hive can't tell the issue of such a card, so only its name finds it.
+- **Several cards have it,** such as the `#12` of two repos. It lists each by its issue, name, repo and space, so that the app can ask again by a name that only one has. Cards of the same name in two repos can't be told apart so, unless their issues differ.
 - **`card` isn't there or is no text,** or something else is given too.
 - **`list_cards` would fail too.**
 
@@ -112,7 +112,7 @@ What an app asks for may go to the company behind its model, so an answer has on
 - **A path shows as `<path>`,** such as `~/.hive/address`. A word counts as one when it starts with `/`, `//` or `~/` and has two parts or more, also right after a quote, an opening or angle bracket, a comma, `;`, `|`, `=`, `:` or `file://`. So a route such as `/mcp` stays, and so does a path from a repo's root, such as `src/remote/`. Your home folder, and the folder of a space, repo or card that hive found, are hidden inside a longer word too, as in `-L/Users/me/lib`, unless they are right in `/`, as `/root` is. A path with a space in it is hidden only up to that space, unless the space is in the path of one of those folders.
 - **hive's own tokens show as `<token>`:** that of `hive remote` and the two of the dispatcher. hive doesn't know any other secret that a card's text may have, and leaves it in.
 - **A link stays whole,** such as `https://github.com/acme/api/pull/1`, but for such a token in it.
-- **A text of more than 4,000 characters is cut** there, and then says how many it has, such as ` … (cut, 5,210 characters in all)`. So the end of a long question is missing from `asks`, such as what a gate asks after a long hand-off, which `line` still has.
+- **A text of more than 4,000 characters is cut** there, and then says how many it has, such as ` … (cut, 5,210 characters in all)`. So the end of a long question is missing from `asks`, such as what a gate asks after a long hand-off, of which `line` still has the first line.
 - **Of why something couldn't be read, only the first sentence is given,** since the rest may name commands to run on this computer.
 - **A command that failed without a word shows as `a command failed`,** where hive gives that as the reason for something. What a step said in its hand-off, and what a gate asks, is passed on with the commands in it.
 
