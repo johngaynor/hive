@@ -582,18 +582,23 @@ for (const forAgent of [true, false]) {
   });
 }
 
-/** Each row is how just ends when hive asks it whether the tests take areas, the command that ends it so, who runs hive test --changed, and why it then says that all the tests run. */
+/** Has just say why it fails, as it does of a justfile that it can't read. */
+const SAYS_WHY = 'echo "error: a made-up line" >&2; ';
+
+/** Each row is how just ends when hive asks it whether the tests take areas, the commands that end it so, who runs hive test --changed, and why it then says that all the tests run. */
 const UNREAD: [how: string, ends: string, whose: string, forAgent: string | undefined, why: string][] = [
-  ["can't read the justfile", "exit 1", "an agent, without what just said", "yes", "just can't read this repo's justfile, so hive can't tell whether its just test takes areas."],
-  ["can't read the justfile", "exit 1", "a human, with what just said", undefined, "just can't say whether this repo's just test takes areas: error: a made-up line."],
-  ["is killed", "kill -KILL $$", "an agent, without what just said", "yes", "just can't say whether this repo's just test takes areas: just was ended by SIGKILL."],
+  ["can't read the justfile", `${SAYS_WHY}exit 1`, "an agent, without what just said", "yes", "just can't read this repo's justfile, so hive can't tell whether its just test takes areas."],
+  ["can't read the justfile", `${SAYS_WHY}exit 1`, "a human, with what just said", undefined, "just can't say whether this repo's just test takes areas: error: a made-up line."],
+  ["fails and says nothing", "exit 1", "a human, with its exit code", undefined, "just can't say whether this repo's just test takes areas: just ended with 1."],
+  ["is killed", `${SAYS_WHY}kill -KILL $$`, "an agent, without what just said", "yes", "just can't say whether this repo's just test takes areas: just was ended by SIGKILL."],
+  ["is killed and says nothing", "kill -KILL $$", "a human, with the signal", undefined, "just can't say whether this repo's just test takes areas: just was ended by SIGKILL."],
 ];
 
 for (const [how, ends, whose, forAgent, why] of UNREAD) {
   test(`where just ${how}, hive test --changed runs all the tests, and says why to ${whose}`, (t) => {
     const checkout = based(t);
     write(checkout, "src/watch/watch-main.ts");
-    commands(t, { just: `[ "$1" != --dump ] || { echo "error: a made-up line" >&2; ${ends}; }\nshift\necho "\${*:-all}"` });
+    commands(t, { just: `[ "$1" != --dump ] || { ${ends}; }\nshift\necho "\${*:-all}"` });
     setEnv(t, "HIVE_FOR_AGENT", forAgent);
     const { status, stdout, stderr } = hiveTest(checkout, "--changed");
     assert.deepEqual([status, stdout, stderr], [0, "all\n", `${all(why)}\n${RUNS_HERE}`]);
