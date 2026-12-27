@@ -96,7 +96,9 @@ The first seven are those of `list_cards`. Each of the others is `null` where th
 - **`stuck`** is why the card is stuck, when its status is `Stuck` or `No PR`. It is the same as `line`, and for a `Stuck` card, all that its last step said comes after an empty line. That isn't there when no step has said anything, when the card's run or its factory can't be read, or when it has been through its steps and its worktree is on no branch. It isn't there when a step crashed either: then only the first line of why is given, since the rest may name commands to run on this computer.
 - **`cost`** is what the card's steps have cost so far, in US dollars. It is `null` when hive's log doesn't say.
 - **`issueLink`** is `null` for a card that came from no issue.
-- **`pullLink`** is there only while a watch runs on the repo and has seen the card's pull request, and not once that has merged.
+- **`pullLink`** is there only for a card that has been through its steps and waits on its pull request, whose status is `On PR` or `See PR`, and only while a watch runs on the repo and has seen the pull request. So `null` doesn't say that there is none. A card that went back to a step, as for a failed check, may have one, and so may one that has merged, or whose worktree is on no branch.
+
+When hive can't read a card's run, or there is none, it can't tell its issue, step, cost or links, nor what it asks, so these are `null` too, and `line` says why. When it can't read the card's factory, `step`, `asks` and `pullLink` are.
 
 The tool fails, and says why, in these cases:
 
@@ -115,6 +117,7 @@ What an app asks for may go to the company behind its model, so an answer has on
 - **A text of more than 4,000 characters is cut** there, and then says how many it has, such as ` … (cut, 5,210 characters in all)`. So the end of a long question is missing from `asks`, such as what a gate asks after a long hand-off, of which `line` still has the first line.
 - **Of why something couldn't be read, only the first sentence is given,** since the rest may name commands to run on this computer.
 - **A command that failed without a word shows as `a command failed`,** where hive gives that as the reason for something. What a step said in its hand-off, and what a gate asks, is passed on with the commands in it.
+- **What hive adds to a hand-off is given without its commands.** When a step gave cards for failed cases beside its question, hive adds what became of each, such as the issue that it made. How to start such a card is left out, and so is why hive couldn't start it. Of why hive couldn't put it in an issue, or mark the card as blocked by that, only the first sentence is given. In a hand-off whose text shows the cards in another way than this hive does, only the first line of what the step said is given before them.
 
 ## What it can't do
 

@@ -1,0 +1,45 @@
+// Gives a card's hand-off without the commands that hive adds to it. Where a step
+// gave cards for failed cases, hive writes at the end of its text what became of
+// each, with how to start it, or why something failed, which may name commands to
+// run on this computer. That part is made anew here from what the hand-off keeps
+// of the cards. What the step itself said stays, with the commands in it.
+
+import { linked } from "../card/card.ts";
+import type { CardPut, CaseCard, Handoff } from "../card/run-types.ts";
+import { reason } from "./texts.ts";
+import type { Hidden } from "./texts.ts";
+
+/** The text of the hand-off with nothing that hive added but what became of its cards. It isn't fit to give until shown has seen to it. */
+export function withoutCommands({ text, cards = [], blocking }: Handoff, hidden: Hidden): string {
+  if (cards.length === 0) return text; // Only beside cards does hive add any.
+  const heads = cards.map((_, i) => (cards.length === 1 ? "The card" : `Card ${i + 1} of ${cards.length}`));
+  // How cardsShown of step.ts starts the first card, before it is in an issue and after.
+  const starts = [`\n\n${heads[0]} to make, with the label `, `\n\n${heads[0]}, ${cards[0]!.title}:\n`].map((start) => text.indexOf(start)).filter((at) => at !== -1);
+  // In a text that shows the cards some other way, as an older hive's may, only its first line is surely the step's.
+  const own = starts.length === 0 ? text.split("\n", 1)[0]! : text.slice(0, Math.min(...starts));
+  const blocked = blocking?.why?.split("\n").map((why) => reason(why, hidden)).join("\n");
+  return [own, ...cards.map((card, i) => cardGiven(card, heads[i]!, hidden)), ...(blocked === undefined ? [] : [blocked])].join("\n\n");
+}
+
+/** What became of a card, as cardShown of step.ts has it, but with no command, and with only the first sentence of why it is in no issue. */
+function cardGiven({ title, text, put }: CaseCard, head: string, hidden: Hidden): string {
+  const whole = `${head} to make:\n\n${title}\n\n${text}`;
+  if (put === undefined || "printed" in put) return whole;
+  if ("why" in put) return `${whole}\n\nhive couldn't put it in an issue. ${reason(put.why, hidden)}`;
+  return [`${head}, ${title}:`, `${WHERE[put.how]}: ${linked(put.issue)}`, ...startGiven(put)].join("\n");
+}
+
+const WHERE = {
+  made: "hive made it an issue",
+  added: "hive added it as a comment to the open issue for its case",
+  before: "This run put the same case in an issue already",
+};
+
+/** What came of the start of the card of an issue that hive made. Why it failed is left out, since that can be all that a command printed. */
+function startGiven(put: Extract<CardPut, { how: string }>): string[] {
+  const start = put.how === "made" ? put.start : undefined;
+  if (start === undefined) return [];
+  if ("started" in start) return [`Its card has started at ${start.started}.`];
+  if ("elsewhere" in start) return ["Something else has started its card already."];
+  return [start.folder === undefined ? "hive couldn't start its card." : "Its card has its worktree, but hive couldn't run it there."];
+}

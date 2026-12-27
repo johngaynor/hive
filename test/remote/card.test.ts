@@ -6,12 +6,14 @@ import assert from "node:assert/strict";
 import { rmSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import type { TestContext } from "node:test";
 import { END } from "../../src/factory/factory.ts";
 import { appendLine, logOf } from "../../src/card/log.ts";
 import type { Entry } from "../../src/card/log.ts";
-import { readRun, saveRun } from "../../src/card/run-file.ts";
-import type { Run } from "../../src/card/run-types.ts";
-import { fileOf } from "../../src/git/git.ts";
+import { lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
+import type { CardPut, CardStart, CaseCard, Run } from "../../src/card/run-types.ts";
+import { cardsShown } from "../../src/card/step.ts";
+import { fileOf, git } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { test } from "../dispatching.ts";
@@ -30,8 +32,18 @@ const asked = (text: string) => ({ ...handedOff("plan", text, null), needsHuman:
 const PULL = "https://github.com/acme/api/pull/1";
 const NOTHING = { issue: null, step: null, asks: null, stuck: null, cost: null, issueLink: null, pullLink: null };
 
-/** Each row is a kind of card, what makes one, what it is asked by, and all that is given of it but for its repo and space. The watch of the repo runs. */
-const CARDS: [what: string, make: (checkout: string) => void, by: string, given: object][] = [
+/** A card of the issue LAB-14 whose factory isn't there any more. */
+function withNoFactory(checkout: string): string {
+  const folder = newCard(checkout, "LAB-14 Old ways", "LAB-14 Old ways\n\nLink: https://linear.app/acme/issue/LAB-14", [handedOff("plan", "The plan.", "build")]);
+  change(folder, { factory: path.join(checkout, "gone") });
+  return folder;
+}
+
+/** What a watch saw of a card with one hand-off and an open pull request. */
+const OPEN = { pull: "open", text: `its checks run, ${PULL}`, needsYou: false, handoffs: 1, url: PULL } as const;
+
+/** Each row is a kind of card, what makes one, what it is asked by, in one way or several, and all that is given of it but for its repo and space. The watch of the repo runs. */
+const CARDS: [what: string, make: (checkout: string, t: TestContext) => void, by: string | string[], given: object][] = [
   [
     "that asks something",
     (checkout) => newCard(checkout, "Working on it", "Working on it", [asked("Text or a number?\n\nI recommend text.")]),
@@ -39,13 +51,13 @@ const CARDS: [what: string, make: (checkout: string) => void, by: string, given:
     { ...NOTHING, name: "working-on-it", title: "Working on it", status: "Asking", line: "plan asks: Text or a number?", step: "plan", asks: "Text or a number?\n\nI recommend text." },
   ],
   [
-    "that failed, by its issue in small letters",
+    "that failed, by its issue in small letters and in capitals",
     (checkout) => {
       const folder = newCard(checkout, "LAB-12 Export orders", "LAB-12 Export orders\n\nLink: https://linear.app/acme/issue/LAB-12\n\nAs a CSV.", [handedOff("plan", "It can't be done.\nSorry.", null)]);
       logs(folder, "plan", "needs-human", { cost: 0.25 });
       logs(folder, "plan", "failed", { cost: 0.5 });
     },
-    "lab-12",
+    ["lab-12", "LAB-12"],
     {
       ...NOTHING, issue: "LAB-12", name: "lab-12-export-orders", title: "Export orders", status: "Stuck", line: "plan failed: It can't be done.", step: "plan",
       stuck: "plan failed: It can't be done.\n\nIt can't be done.\nSorry.", cost: 0.75, issueLink: "https://linear.app/acme/issue/LAB-12",
@@ -62,9 +74,41 @@ const CARDS: [what: string, make: (checkout: string) => void, by: string, given:
   ],
   [
     "that waits on its pull request",
-    (checkout) => saveSeen(newCard(checkout, "On its way", "On its way", [handedOff("pr", "Opened.", END)]), { pull: "open", text: `its checks run, ${PULL}`, needsYou: false, handoffs: 1, url: PULL }),
+    (checkout) => saveSeen(newCard(checkout, "On its way", "On its way", [handedOff("pr", "Opened.", END)]), OPEN),
     "on-its-way",
     { ...NOTHING, name: "on-its-way", title: "On its way", status: "On PR", line: `its checks run, ${PULL}`, pullLink: PULL },
+  ],
+  [
+    "whose pull request needs the human",
+    (checkout) => saveSeen(newCard(checkout, "To be merged", "To be merged", [handedOff("pr", "Opened.", END)]), { ...OPEN, text: `ready to merge, ${PULL}`, needsYou: true }),
+    "to-be-merged",
+    { ...NOTHING, name: "to-be-merged", title: "To be merged", status: "See PR", line: `ready to merge, ${PULL}`, pullLink: PULL },
+  ],
+  [
+    "that has ended, and whose worktree is on no branch",
+    (checkout) => {
+      const folder = newCard(checkout, "Let go", "Let go", [handedOff("pr", "Opened.", END)]);
+      saveSeen(folder, OPEN);
+      git(folder, "checkout", "--quiet", "--detach");
+    },
+    "let-go",
+    { ...NOTHING, name: "let-go", title: "Let go", status: "Stuck", line: "its worktree is on no branch, and needs to go back to card/let-go", stuck: "its worktree is on no branch, and needs to go back to card/let-go" },
+  ],
+  [
+    "that works, though its pull request is open",
+    (checkout, t) => {
+      const folder = newCard(checkout, "Back to work", "Back to work", [handedOff("plan", "The plan.", "build")]);
+      saveSeen(folder, OPEN);
+      t.after(lockRun(folder) ?? assert.fail("it is locked already"));
+    },
+    "back-to-work",
+    { ...NOTHING, name: "back-to-work", title: "Back to work", status: "Working", line: "build", step: "build" },
+  ],
+  [
+    "whose factory can't be read",
+    (checkout) => logs(withNoFactory(checkout), "plan", "done", { cost: 0.5 }),
+    "LAB-14",
+    { ...NOTHING, issue: "LAB-14", name: "lab-14-old-ways", title: "Old ways", status: "Stuck", line: "<path> can't be used: factory.yaml: there isn't one in <path>", stuck: "<path> can't be used: factory.yaml: there isn't one in <path>", cost: 0.5, issueLink: "https://linear.app/acme/issue/LAB-14" },
   ],
   [
     "that ended with no pull request",
@@ -90,11 +134,61 @@ test("get_card gives all of how one card stands, and nothing else", async (t) =>
   const { checkout, link } = aRepo(t);
   inSpace(t, checkout, { name: "acme" });
   t.after(lockWatch(checkout) ?? assert.fail("it is locked already")); // What a watch saw counts while it runs.
-  for (const [, make] of CARDS) make(checkout);
+  for (const [, make] of CARDS) make(checkout, t);
   const remote = await startRemote(t);
   for (const [what, , by, given] of CARDS) {
-    const { isError, found } = await getCard(remote, { card: by });
-    assert.deepEqual([isError, found], [false, { ...given, repo: link, space: "acme" }], `a card ${what}`);
+    for (const card of [by].flat()) {
+      const { isError, found } = await getCard(remote, { card });
+      assert.deepEqual([isError, found], [false, { ...given, repo: link, space: "acme" }], `a card ${what}, by ${card}`);
+    }
+  }
+});
+
+const issueOf = (number: number, title: string) => ({ id: `id-${number}`, name: `LAB-${number}`, title, link: `https://linear.app/acme/issue/LAB-${number}` });
+const TIMER = { title: "Fix the timer", text: "Run npm test to see it.", case: "test/timer.test.ts > it ends" };
+const CLOCK = { title: "Fix the clock", text: "It is off by one.", case: "test/clock.test.ts > it ticks" };
+const made = (start?: CardStart): CardPut => ({ issue: issueOf(21, TIMER.title), how: "made", labelled: true, readsLabels: true, ...(start !== undefined && { start }) });
+const MADE = "The card, Fix the timer:\nhive made it an issue: LAB-21 Fix the timer, https://linear.app/acme/issue/LAB-21";
+
+/** What a step asks beside the cards that it gives, with a command of its own. */
+const OWN = "Is it the timer?\n\nI ran npm test twice.";
+
+/** Each row is what became of the cards that a step gave beside its question, those cards, what is given for them, and what else there is to the hand-off: why its issue couldn't be marked as blocked, or a text that doesn't show the cards as this hive does. */
+const GIVEN_CARDS: [what: string, cards: CaseCard[], given: string, more?: { why?: string; text?: string; own?: string }][] = [
+  ["an issue whose card wasn't started", [{ ...TIMER, put: made() }], MADE],
+  ["an issue whose card can't be started", [{ ...TIMER, put: made({ why: "hive resume ended with 1, in process 4711" }) }], `${MADE}\nhive couldn't start its card.`],
+  ["an issue whose card can't run in its worktree", [{ ...TIMER, put: made({ why: "Run: kill 4711", folder: "/srv/api-worktrees/lab-21" }) }], `${MADE}\nIts card has its worktree, but hive couldn't run it there.`],
+  [
+    "issues that were started, by hive and by something else",
+    [{ ...TIMER, put: made({ started: "fast", runs: "It runs in /srv/api." }) }, { ...CLOCK, put: { ...made({ elsewhere: true }), issue: issueOf(22, CLOCK.title) } as CardPut }],
+    `${MADE.replace("The card", "Card 1 of 2")}\nIts card has started at fast.\n\nCard 2 of 2, Fix the clock:\nhive made it an issue: LAB-22 Fix the clock, https://linear.app/acme/issue/LAB-22\nSomething else has started its card already.`,
+  ],
+  [
+    "a comment, and the issue of an earlier one, with an issue that couldn't be marked as blocked",
+    [{ ...TIMER, put: { issue: issueOf(7, TIMER.title), how: "added" } }, { ...CLOCK, put: { issue: issueOf(8, CLOCK.title), how: "before" } }],
+    "Card 1 of 2, Fix the timer:\nhive added it as a comment to the open issue for its case: LAB-7 Fix the timer, https://linear.app/acme/issue/LAB-7\n\nCard 2 of 2, Fix the clock:\nThis run put the same case in an issue already: LAB-8 Fix the clock, https://linear.app/acme/issue/LAB-8\n\nhive couldn't mark LAB-1 as blocked by LAB-7, so mark it yourself: https://linear.app/acme/issue/LAB-1.",
+    { why: "hive couldn't mark LAB-1 as blocked by LAB-7, so mark it yourself: https://linear.app/acme/issue/LAB-1. To sign in: gh auth login" },
+  ],
+  [
+    "no issue, since the repo names no place, and since hive couldn't",
+    [{ ...TIMER, put: { printed: true } }, { ...CLOCK, put: { why: "Linear can't be read.\nSet its key with: hive secret set LINEAR_API_KEY" } }],
+    "Card 1 of 2 to make:\n\nFix the timer\n\nRun npm test to see it.\n\nCard 2 of 2 to make:\n\nFix the clock\n\nIt is off by one.\n\nhive couldn't put it in an issue. Linear can't be read.",
+  ],
+  ["an issue, in a text that shows it some other way", [{ ...TIMER, put: made() }], MADE, { text: `${OWN}\n\nOne card, shown some other way: hive run LAB-21`, own: "Is it the timer?" }],
+];
+
+test("get_card gives what became of the cards of a hand-off without the commands that hive adds there, in what a card asks and in why it is stuck", async (t) => {
+  const { checkout } = aRepo(t);
+  inSpace(t, checkout, { name: "acme" });
+  for (const [i, [, cards, , { why, text = `${OWN}${cardsShown(cards, "Flow/fast")}` } = {}]] of GIVEN_CARDS.entries()) {
+    const handoff = { ...handedOff("pr", why === undefined ? text : `${text}\n\n${why}`, null), needsHuman: true, cards, blocking: why === undefined ? {} : { why }, waited: { closed: [] } };
+    newCard(checkout, `Asks ${i}`, `Asks ${i}`, [handoff]);
+    newCard(checkout, `Stuck ${i}`, `Stuck ${i}`, [{ ...handoff, answers: ["yes"] }]);
+  }
+  const remote = await startRemote(t);
+  for (const [i, [what, , given, { own = OWN } = {}]] of GIVEN_CARDS.entries()) {
+    assert.equal((await getCard(remote, { card: `asks-${i}` })).found.asks, `${own}\n\n${given}`, what);
+    assert.equal((await getCard(remote, { card: `stuck-${i}` })).found.stuck, `stopped before pr was done\n\n${own}\n\n${given}`, what);
   }
 });
 
@@ -118,6 +212,7 @@ test("get_card says so as its own failure when no card is what it is given", asy
   const { checkout } = aRepo(t);
   inSpace(t, checkout, { name: "acme" });
   newCard(checkout, "A card");
+  withNoFactory(checkout); // hive knows that its issue is another one, so it isn't named.
   const remote = await startRemote(t);
   for (const [given, text] of NO_CARD) assert.deepEqual(await getCard(remote, given), { isError: true, text, found: null }, JSON.stringify(given));
 });
