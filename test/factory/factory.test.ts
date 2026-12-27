@@ -7,10 +7,11 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { parse, stringify } from "yaml";
-import { readForCards } from "../../src/factory/expand.ts";
+import { expanded, readForCards } from "../../src/factory/expand.ts";
 import { FactoryError, firstStep, graphOf, mermaid, readFactory, readRoutine, splitTop } from "../../src/factory/factory.ts";
 import type { Factory } from "../../src/factory/factory.ts";
 import { readImports } from "../../src/factory/imports.ts";
+import { pluginOf } from "../../src/factory/plugin.ts";
 import { settled } from "../../src/factory/servers.ts";
 import { readOwnRoutine } from "../../src/routine/routine.ts";
 import { DEFAULT, DOCS, FACTORY, copyOfFactory, copyOfFactoryWithNoModels, flatten, swap } from "../fake-claude.ts";
@@ -50,6 +51,15 @@ test("the default factory that hive ships is read for cards with exactly three s
     { name: "Plan quality", target: { stages: ["plan"] }, ...same },
   ]);
   assert.deepEqual(ofDocs, []);
+});
+
+test("the default factory that hive ships expands to one with the skill pr-sent-back, which the foreman's sessions are given and the reviewer's are not", () => {
+  const plain = expanded(DEFAULT);
+  assert.ok(existsSync(path.join(plain, "workers/foreman/skills/pr-sent-back/SKILL.md")), plain);
+  const plugin = pluginOf(plain, "foreman");
+  assert.ok(plugin !== undefined, "the foreman is given a folder of skills");
+  assert.deepEqual(readdirSync(path.join(plugin, "skills"), { recursive: true }).sort(), ["pr-sent-back", "pr-sent-back/SKILL.md"]);
+  assert.equal(pluginOf(plain, "reviewer"), undefined);
 });
 
 test("the graph of a factory gives each step what it may do, and a gate its label", () => {

@@ -236,13 +236,12 @@ Each subject has a doc of its own in `docs/`:
 
 ## The default factory
 
-[`factories/default`](factories/default/factory.yaml) takes a card from its title to a pull request, in five steps:
+[`factories/default`](factories/default/factory.yaml) takes a card from its title to a pull request, in four steps:
 
 1. **plan** says what is wanted and how it will be built, or [breaks down a card](docs/breaking-a-card-down.md#breaking-a-card-down) that holds more than one thin slice.
 2. **build** makes the change the plan says, test first, and brings the branch up to date with origin's default branch.
 3. **review** checks it, in a separate agent with none of the build's context, and sends it back when something must be fixed.
-4. **qa** goes on to pr at once, since hive runs no app of the repo's for it to try.
-5. **pr** opens the pull request, and runs again when `hive watch` sees a conflict, a failed check or your review that asks for changes.
+4. **pr** opens the pull request, and runs again when `hive watch` sees a conflict, a failed check or your review that asks for changes.
 
 A human merges the pull request, or where the repo [asks for that](docs/merging-without-you.md#merging-without-you), GitHub or the watch does. Agents never do.
 
@@ -250,7 +249,7 @@ A label of the label group `Flow`, put on a card's issue in Linear before you st
 
 - **`research`** is for a card that asks a question: one more step, before plan, answers it and asks you which of the things it found to do.
 - **`approve-plan`** has the card stop after plan, until you approve the plan.
-- **`fast`** is for a small, urgent card: one step takes the place of plan, build, review and qa, and you merge its pull request yourself.
+- **`fast`** is for a small, urgent card: one step takes the place of plan, build and review, and you merge its pull request yourself.
 
 [The default factory](docs/the-default-factory.md#the-default-factory) has the rest: what each step does in full, the labels, the models and where the prompts come from.
 
