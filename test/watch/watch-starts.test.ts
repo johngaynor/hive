@@ -96,7 +96,7 @@ for (const [what, next, left] of PUT) {
   });
 }
 
-/** Each row is a GitHub issue that a merge frees, by who wrote it and who edited it last, and why the merge doesn't start it, or null when it does. */
+/** Each row is a GitHub issue that a merge frees, by who wrote it, who edited it last and who changed its title last, and why the merge doesn't start it, or null when it does. */
 const WROTE: [what: string, differs: Partial<Told>, why: string | null][] = [
   ["that the owner wrote and no one edited", { creator: ME }, null],
   ["that the owner wrote and edited last", { creator: ME, editor: ME }, null],
@@ -105,6 +105,11 @@ const WROTE: [what: string, differs: Partial<Told>, why: string | null][] = [
   ["that the owner wrote and someone else edited last", { creator: ME, editor: SOMEONE }, "someone other than the account that gh is signed in as was the last to edit its text"],
   ["whose author GitHub doesn't name", { creator: null }, "GitHub doesn't say who wrote it"],
   ["whose last editor GitHub doesn't name", { creator: ME, editor: null }, "GitHub doesn't say who was the last to edit its text"],
+  ["that the owner wrote and renamed last", { creator: ME, renamer: ME }, null],
+  ["that the owner wrote and someone else renamed last", { creator: ME, renamer: SOMEONE }, "someone other than the account that gh is signed in as was the last to change its title"],
+  ["that the owner wrote and edited last, and someone else renamed last", { creator: ME, editor: ME, renamer: SOMEONE }, "someone other than the account that gh is signed in as was the last to change its title"],
+  ["that the owner wrote, and someone else edited last and renamed last", { creator: ME, editor: SOMEONE, renamer: SOMEONE }, "someone other than the account that gh is signed in as was the last to edit its text"],
+  ["where GitHub doesn't name who renamed it last", { creator: ME, renamer: null }, "GitHub doesn't say who was the last to change its title"],
 ];
 
 for (const [what, differs, why] of WROTE) {
