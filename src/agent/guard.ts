@@ -1841,8 +1841,8 @@ const TOO_MANY = "This command names too many commands within others for hive to
  */
 const READS: Record<string, { long: [name: string, value: boolean][]; short: string; bare?: string; next: string; attached: string; longValues: string[]; paths?: { long: string[]; short: string }; exact?: string[]; ends?: boolean }> = {
   add: { long: [["pathspec-from-file", true]], short: "", next: "", attached: "", longValues: [] },
-  checkout: { long: [["pathspec-from-file", true]], short: "", next: "bB", attached: "", longValues: [] },
-  restore: { long: [["pathspec-from-file", true]], short: "", next: "s", attached: "", longValues: ["source"] },
+  checkout: { long: [["pathspec-from-file", true]], short: "", next: "bB", attached: "", longValues: ["orphan", "conflict"] },
+  restore: { long: [["pathspec-from-file", true]], short: "", next: "s", attached: "", longValues: ["source", "orphan", "conflict"] },
   rm: { long: [["pathspec-from-file", true]], short: "", next: "", attached: "", longValues: [] },
   commit: {
     long: [
@@ -1857,7 +1857,7 @@ const READS: Record<string, { long: [name: string, value: boolean][]; short: str
     attached: "Su",
     longValues: ["message", "author", "date", "reuse-message", "reedit-message", "fixup", "squash", "trailer", "cleanup"],
   },
-  merge: { long: [["file", true]], short: "F", next: "sXm", attached: "S", longValues: ["message", "strategy", "strategy-option"] },
+  merge: { long: [["file", true]], short: "F", next: "sXm", attached: "S", longValues: ["message", "strategy", "strategy-option", "into-name", "cleanup"] },
   blame: { long: [], short: "", next: "", attached: "L", longValues: [], paths: { long: ["contents", "ignore-revs-file"], short: "S" }, exact: ["ignore-rev"] },
   grep: { long: [["no-index", false]], short: "", next: "eABCm", attached: "O", longValues: [], paths: { long: [], short: "f" }, ends: true },
   "ls-files": { long: [], short: "", next: "", attached: "x", longValues: [], paths: { long: ["exclude-from", "exclude-per-directory"], short: "X" }, exact: ["exclude"] },

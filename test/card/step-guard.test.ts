@@ -1336,6 +1336,13 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["git commit --fi=../outside.txt", "refused"],
   ["git commit '-F' ../outside.txt", "refused"],
   ["git merge -F ../outside.txt", "refused"],
+  // git takes the word after each of these long options as its value, also one that looks like an option, so the word after that is an option again.
+  ...["-m", "-s", "-X"].map((name): [string, string] => [`git merge --no-ff --into-name ${name} -F ../outside.txt origin/main`, "refused"]),
+  ["git merge --cleanup -m -F ../outside.txt origin/main", "refused"],
+  ["git checkout --orphan -b --pathspec-from-file=../outside.txt", "refused"],
+  ["git checkout --conflict -b --pathspec-from-file=../outside.txt", "refused"],
+  ["git restore --conflict -s --pathspec-from-file=../outside.txt", "refused"],
+  ["git merge --into-name -s -m '-F is gone' origin/main", "nothing"],
   ["git commit -t ../outside.txt", "refused"],
   ["git commit --template=../outside.txt", "refused"],
   ["git diff --no-index ../outside.txt /dev/null", "refused"],
