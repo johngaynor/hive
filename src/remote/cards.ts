@@ -11,7 +11,7 @@ import { byNeed, cardsOf, oneRepoOf } from "../card/overview.ts";
 import type { Card } from "../card/overview.ts";
 import { saidBy } from "../error.ts";
 import { besides } from "../git/worktree.ts";
-import { SpacesUnread, eachSpace, openedRepos } from "../space/space.ts";
+import { SpacesUnread, eachLink, eachSpace, missingFrom } from "../space/space.ts";
 import { ToolFailed, firstLine, hiding, ownTokens, reason, shown } from "./texts.ts";
 
 /** A card, as the tool gives it. */
@@ -50,20 +50,28 @@ export function listCards(): { cards: ListedCard[]; unread: Unread[] } {
     folders.push(folder);
     const miss = (why: string, repo: string | null = null, card: string | null = null) => unread.push({ space, repo, card, why });
     if (why !== null) {
+      const missing = missingFrom(folder);
+      if (missing !== null) folders.push(missing);
       miss(why);
       continue;
     }
     try {
-      const { repos, closed } = openedRepos(folder);
-      if (repos.length === 0 && closed.length === 0) miss(oneRepoOf(folder)?.noRepo ?? "it isn't there any more");
-      for (const { name, why } of closed) miss(why, name);
-      for (const { name, main } of repos) {
+      const links = eachLink(folder);
+      if (links.length === 0) miss(oneRepoOf(folder)?.noRepo ?? "it isn't there any more");
+      for (const link of links) {
+        const { name } = link;
+        const leadsTo = link.main ?? missingFrom(path.join(folder, "repos", name));
+        if (leadsTo !== null) folders.push(leadsTo, besides(leadsTo));
+        if (link.why !== null) {
+          miss(link.why, name);
+          continue;
+        }
+        const { main } = link;
         if (!isNew(main)) continue;
-        folders.push(main, besides(main));
         try {
           const its = cardsOf([main]);
           if (its.repo === null) {
-            miss(its.noRepo ?? "git finds no checkout there any more", name); // It has changed since openedRepos looked.
+            miss(its.noRepo ?? "git finds no checkout there any more", name); // It has changed since eachLink looked.
             continue;
           }
           // The link may lead to another folder of the repo.

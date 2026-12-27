@@ -74,15 +74,41 @@ const UNREAD: [what: string, spoil: (t: TestContext) => Missed][] = [
     },
   ],
   [
-    "a space with a link that leads to itself",
+    "a link of a space that leads to itself",
     (t) => {
       const space = inSpace(t, aRepo(t).checkout, { name: "beta" });
       symlinkSync("round", path.join(space, "repos/round"));
+      return { space: "beta", repo: "round", card: null, why: /^ELOOP: .*'<path>'$/ };
+    },
+  ],
+  [
+    "a link of a space whose repo isn't there, beside one that is",
+    (t) => {
+      const space = inSpace(t, aRepo(t).checkout, { name: "beta" });
+      symlinkSync("/Volumes/No such/web", path.join(space, "repos/web"));
+      return { space: "beta", repo: "web", card: null, why: "It leads to <path>, which isn't there" };
+    },
+  ],
+  [
+    "a space whose repos can't be listed",
+    (t) => {
+      const repos = path.join(inSpace(t, aRepo(t).checkout, { name: "beta" }), "repos");
+      rmSync(repos, { recursive: true });
+      symlinkSync("repos", repos);
       return { space: "beta", repo: null, card: null, why: /^ELOOP: .*'<path>'$/ };
     },
   ],
   [
-    "a space that is itself such a link",
+    "a space that is a link to where nothing is",
+    (t) => {
+      const space = path.join(homedir(), ".hive/spaces/beta");
+      symlinkSync("/Volumes/No such/beta", space);
+      t.after(() => rmSync(space));
+      return { space: "beta", repo: null, card: null, why: "It leads to <path>, which isn't there" };
+    },
+  ],
+  [
+    "a space that is a link to itself",
     (t) => {
       const space = path.join(homedir(), ".hive/spaces/beta");
       symlinkSync("beta", space);

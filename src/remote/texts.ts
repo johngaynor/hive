@@ -29,8 +29,11 @@ const QUOTES = "\"'`“”‘’";
 /** What a path goes on with. An angle bracket ends it, as in HTML, unless it is that of a hidden token. */
 const REST = `(?:<token>|[^\\s<>${QUOTES}])*`;
 
-/** A word that starts with / or ~/, and not with //. It starts the text, or follows a space, a quote, a bracket, =, : or file://. */
-const PATH = new RegExp(`(?<=^|[\\s${QUOTES}([{<>=:]|file://)~?/(?!/)${REST}`, "gu");
+/** What a path starts after, but for the start of the text, a colon and file://. Not a star or an @, since a glob of a repo can have the one and an import there the other, as in `@/ui/button`. */
+const BEFORE = `\\s${QUOTES}([{<>=,;|`;
+
+/** A word that starts with /, ~/ or //, as Claude Code's rules write a whole path. After a colon it is no //, which would be a link's. */
+const PATH = new RegExp(`(?:(?<=^|[${BEFORE}:]|file://)~?/|(?<=^|[${BEFORE}])//)(?!/)${REST}`, "gu");
 
 /** A link, up to the next space or quote, or to an angle bracket. */
 const LINK = new RegExp(`(https?://[^\\s<>${QUOTES}]+)`, "giu");
@@ -57,8 +60,10 @@ export function hiding(tokens: string[], folders: string[]): Hidden {
   });
   const known = [...new Set(all.map(plain))].filter((folder) => folder !== "/").sort((a, b) => b.length - a.length); // The longest first, since one may be the start of another.
   const name = "\\p{L}\\p{N}_\\-"; // What a folder's name would go on with, so that it is another's.
-  const any = known.map((folder) => folder.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")).join("|") || "(?!)"; // With none, as when the home folder is /, nothing is found.
-  return { tokens, folders: new RegExp(`(?:(?<=file://)|(?<![${name}.~/]))(?:${any})(?![${name}])${REST}`, "gu") };
+  const any = (some: string[]) => some.map((folder) => folder.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")).join("|") || "(?!)"; // With none, nothing is found.
+  const isDeep = (folder: string) => /^\/[^/]+\//.test(folder);
+  // One such as /Users/me is hidden wherever it is, as in -L/Users/me/lib. One such as /root or ~/api only as a word's start, since src/root/ has it too.
+  return { tokens, folders: new RegExp(`(?:(?:${any(known.filter(isDeep))})|(?:(?<=file://)|(?<![${name}.~/]))(?:${any(known.filter((folder) => !isDeep(folder)))}))(?![${name}])${REST}`, "gu") };
 }
 
 /** The folder as it is given and by its real path, which is left out when there is none, as of a folder that is gone. */

@@ -71,7 +71,7 @@ When hive can't read `~/.hive/spaces` itself, or one of its own tokens, the tool
 
 What an app asks for may go to the company behind its model, so an answer has only the fields above. Your cards' titles, questions and errors are in it, as they are but for this:
 
-- **A path shows as `<path>`,** such as `~/.hive/address`. A word counts as one when it starts with `/` or `~/` and has two parts or more, so a route such as `/mcp` stays, and so does a path from a repo's root, such as `src/remote/`. A path with a space in it is hidden only up to that space, unless the space is in the path of your home folder, or of a space, repo or card that was read.
+- **A path shows as `<path>`,** such as `~/.hive/address`. A word counts as one when it starts with `/`, `//` or `~/` and has two parts or more, also right after a quote, an opening or angle bracket, a comma, `;`, `|`, `=`, `:` or `file://`. So a route such as `/mcp` stays, and so does a path from a repo's root, such as `src/remote/`. Your home folder, and the folder of a space, repo or card that hive found, are hidden inside a longer word too, as in `-L/Users/me/lib`, unless they are right in `/`, as `/root` is. A path with a space in it is hidden only up to that space, unless the space is in the path of one of those folders.
 - **hive's own tokens show as `<token>`:** that of `hive remote` and the two of the dispatcher. hive doesn't know any other secret that a card's text may have, and leaves it in.
 - **A link stays whole,** such as `https://github.com/acme/api/pull/1`, but for such a token in it.
 - **A text of more than 4,000 characters is cut** there, and then says how many it has, such as ` … (cut, 5,210 characters in all)`.

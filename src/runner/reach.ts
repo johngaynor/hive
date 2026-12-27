@@ -4,8 +4,9 @@
 // It has two tokens. The workers' lets whoever has it take runs and report on
 // them, and each worker's computer has a copy. Its own lets whoever has it run any
 // code on each machine that has a worker, so it never leaves the dispatcher's
-// computer, and works only from there. Both are only ever read from their files
-// and sent to the dispatcher, and are in no argument, environment or output.
+// computer, and works only from there. Both are only ever read from their files,
+// sent to the dispatcher, and looked for by hive remote in what it answers, to take
+// them out. They are in no argument, environment or output.
 
 import { lookup } from "node:dns/promises";
 import { existsSync, readFileSync } from "node:fs";

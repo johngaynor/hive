@@ -1,6 +1,7 @@
 // The commands that run hive in the background, or install it to run there:
 // hive dispatcher, hive dispatcher purge, hive dispatcher cancel, hive worker, hive notifier,
-// hive remote, hive machine, and hive install and hive uninstall for each of them and for the watch.
+// hive remote, hive machine, and hive install and hive uninstall for the dispatcher, a worker,
+// the notifier and the watch.
 
 import { isIPv6 } from "node:net";
 import { homedir, hostname, userInfo } from "node:os";

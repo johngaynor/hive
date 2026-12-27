@@ -8,7 +8,7 @@ import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync 
 import type { IncomingMessage, Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { HiveError } from "../error.ts";
-import { addressFile } from "./reach.ts";
+import { HOST, addressFile } from "./reach.ts";
 
 /** What a server is called in what it says. */
 export interface Called {
@@ -56,7 +56,7 @@ export async function listen(server: Server, port: number, host: string, { first
   } catch (error) {
     const { code, message } = error as NodeJS.ErrnoException;
     if (code === "EADDRINUSE") throw new HiveError(`${first} can't listen on port ${port}, since something else does. Set ${variable} to another port.`);
-    if (code === "EADDRNOTAVAIL") throw new HiveError(`${first} can't listen on ${host}, which is in ${addressFile()}, since this computer doesn't have that address now. If it is a Tailscale address, see that Tailscale is on.`);
+    if (code === "EADDRNOTAVAIL" && host !== HOST) throw new HiveError(`${first} can't listen on ${host}, which is in ${addressFile()}, since this computer doesn't have that address now. If it is a Tailscale address, see that Tailscale is on.`);
     throw new HiveError(`${first} can't listen on ${host}: ${message}`);
   }
   return (server.address() as AddressInfo).port;
