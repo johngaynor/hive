@@ -1384,6 +1384,31 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["git grep -e --no-index", "nothing"],
   ["git blame --contents package.json README.md", "nothing"],
   ["git blame --contents - README.md <<'EOF'\nfoo\nEOF", "nothing"],
+  // A path, or any other plain word, that a link leads out of the folder.
+  ["git blame outside-folder/outside.txt", "refused"],
+  ["git blame HEAD -- outside-folder/outside.txt", "refused"],
+  ["git grep x -- outside-folder/outside.txt", "refused"],
+  ["git grep x outside-folder/outside.txt", "refused"],
+  ["git grep x -- outside-folder", "refused"],
+  ["git grep x -- src/../outside-folder/outside.txt", "refused"],
+  ["git blame -- -a/../outside-folder/outside.txt", "refused"],
+  ["git status && git blame outside-folder/outside.txt", "refused"],
+  ["git blame leads-nowhere/outside.txt", "refused"],
+  // Written out, though they hold a `$` or a `~`.
+  ["git blame 'outside-folder/$x.txt'", "refused"],
+  ["git blame outside-folder/outside.txt~", "refused"],
+  // A pattern, and a path that stays in the folder.
+  ["git grep -e outside-folder/outside.txt", "nothing"],
+  ["git grep /api/foo", "nothing"],
+  ["git grep ../foo", "nothing"],
+  [`git grep ${"a".repeat(300)}`, "nothing"],
+  ["git blame outside-folder/../README.md", "nothing"],
+  // What the hook misses, as docs/what-an-agent-can-do.md says: a path that takes in the linked folder without naming it, one that the shell makes up, and one after a `cd`.
+  ["git grep x -- .", "nothing"],
+  ["git grep x -- '*.txt'", "nothing"],
+  ["git grep x -- :/outside-folder", "nothing"],
+  ['git blame outside-folder/"$X"', "nothing"],
+  ["cd src && git blame ../outside-folder/outside.txt", "nothing"],
   // After another command, which could put a link to a file outside in the file's place.
   ["git checkout HEAD -- l && git blame --contents l README.md", "refused"],
   ["git checkout HEAD -- l && git blame --contents=l README.md", "refused"],
@@ -3787,6 +3812,13 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   const outsideFile = path.join(path.dirname(folder), "outside.txt");
   writeFileSync(outsideFile, "A secret\n");
   for (const name of ["outside-link", "-link", "-", "--"]) symlinkSync(outsideFile, path.join(folder, name)); // Links in the folder to a file outside it, three of them with a name that could be taken for an option, for stdin or for the end of the options.
+  const outsideFolder = path.join(path.dirname(checkout), "elsewhere");
+  mkdirSync(outsideFolder);
+  writeFileSync(path.join(outsideFolder, "outside.txt"), "A secret\n");
+  symlinkSync(outsideFolder, path.join(folder, "outside-folder"));
+  symlinkSync(path.join(outsideFolder, "gone"), path.join(folder, "leads-nowhere"));
+  const linkedCard = path.join(path.dirname(checkout), "linked-card");
+  symlinkSync(folder, linkedCard);
   // A few at a time, since each has its 30 seconds from when it starts: started all at once, the last ones would spend them waiting for the others.
   const trial = await trialSession(t);
   const said: [string, string][] = [];
@@ -3806,6 +3838,18 @@ test("only the safe forms of the commands that run outside the sandbox are taken
     // Neither a `-` for stdin as git grep takes it, nor a path that starts with `./`, is of use in any of these.
     if (!why.includes(`\`${instead}\``) || /git grep|\.\//.test(why)) wrong.push(`${command} is refused with other advice: ${why}`);
     if ((await guardSays(args, folder, { command: instead })) !== "nothing") wrong.push(`${instead} is advised, and refused`);
+  }
+  // Paths from the root of the disk, which the rows can't have. On a disk that ignores capitals, as a Mac's does by default, git takes the folder's path in capitals too.
+  const inCapitals = `${folder}/outside-folder/outside.txt`.toUpperCase();
+  const absolute: [file: string, says: string][] = [
+    [`${folder}/outside-folder/outside.txt`, "refused"],
+    [`${linkedCard}/outside-folder/outside.txt`, "refused"],
+    ...(existsSync(inCapitals) ? [[inCapitals, "refused"] as [string, string]] : []),
+    [`${folder}/README.md`, "nothing"],
+  ];
+  for (const [file, expected] of absolute) {
+    const says = await guardSays(args, folder, { command: `git blame '${file}'` });
+    if (says !== expected) wrong.push(`git blame ${file} is ${says}`);
   }
   assert.equal(wrong.join("\n"), "", "each command is taken or refused as its row says, and a refusal advises what is taken");
   assert.match(await guardWhy(args, folder, { command: "env ksh -c 'ls > x'" }), /how ksh reads .* Run the command in bash/, "a refusal names the shell, and says what to use instead");
@@ -3831,6 +3875,8 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   assert.match(await guardWhy(args, folder, { command: "git commit -nm x" }), /^Commit without `--no-verify` or `-n`.* fix what a hook names/, "a commit that skips the hooks is refused with what to do instead");
   for (const command of ["git blame --contents ../outside.txt README.md", "git blame --ignore-revs-file=../outside.txt README.md", "git blame -S ../outside.txt README.md", "git grep -f ../outside.txt", "git checkout HEAD -- l && git grep -f l", "git hash-object ../outside.txt", "git checkout HEAD -- l && git ls-files -o -X l"]) assert.match(await guardWhy(args, folder, { command }), /only a file in the card's folder.* Run that git on its own, with no other command before it/, `${command} is refused with which files git may read`);
   assert.match(await guardWhy(args, folder, { command: "git grep --no-index -h . -- ../outside.txt" }), /plain `git grep`.*`grep -r`/, "git grep --no-index is refused with what to search with instead");
+  for (const command of ["git blame outside-folder/outside.txt", "git grep x -- outside-folder/outside.txt"]) assert.match(await guardWhy(args, folder, { command }), /a link leads this path out of it.* name a path inside the folder, as in `git blame src\/a\.ts` or `git grep foo -- src`, .* with `-e`, as in `git grep -e src\/a\.ts`/, `${command} is refused with what to name instead`);
+  for (const command of ["git blame src/a.ts", "git grep foo -- src", "git grep -e src/a.ts"]) assert.equal(await guardSays(args, folder, { command }), "nothing", `${command} is advised, and runs`);
   assert.match(await guardWhy(args, folder, { command: "git hash-object --stdin-paths" }), /name them as words, as in `git hash-object src\/a\.ts`/, "and so does that of --stdin-paths");
   for (const command of ["! git fetch origin", "! hive test", "! gh pr view 1", 'until git grep -q -e "$X"; do git status; done']) assert.match(await guardWhy(args, folder, { command }), /^Run this on its own/, `${command} is refused as a command to run on its own`);
   for (const command of ['git grep -n"$X"', "git blame -L $A,$B README.md", 'git blame -L "$A,$B" README.md', 'git grep "$X"', "git commit -m [+-]*", "git commit --message *", "git --namespace commi* -F x"]) assert.match(await guardWhy(args, folder, { command }), /Write each option of git out.* such as another option or command\. .*`git commit --message="\$MESSAGE"`.*`git blame -L"\$FROM,\$TO"`.* Give no list, such as `"\$@"`/, `${command} is refused with how to write it`);

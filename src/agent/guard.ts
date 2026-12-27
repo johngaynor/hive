@@ -1790,6 +1790,9 @@ const stdinSaid = new Map<string, boolean>();
 /** What `outside` said of each path, by the folder that it is taken from, since asking the disk is slow and a command can name one many times. */
 const outsideSaid = new Map<string, boolean>();
 
+/** What `leadsOut` said of each word, in the same way. */
+const leadsOutSaid = new Map<string, boolean>();
+
 /** How many characters `isGuarded` and `gitReadsOf` may still be given, and `commandsIn`, `xargsRuns` and `withWords` may still give, for the command that `judge()` is given, which it sets. A command can name commands within commands, as a wrapper of quoted words, which the guard reads again at each level, so no shape of its words could take more of the guard's time than this. Past it, `isGuarded` says yes to all, `gitReadsOf` refuses, and `judge()` refuses the command, and says why. A guard that answers too late can't say why, and before Claude Code v2.1.295 it refuses nothing. */
 let budget = Infinity;
 
@@ -1903,6 +1906,7 @@ const NO_SKIPPED_HOOKS = "Commit without `--no-verify` or `-n`, so that the repo
 const IN_WORKTREE = "git diff compares only what is in the card's folder: name paths inside it, as in `git diff HEAD~1 -- src`";
 const ALONE = "Run that git on its own, with no other command before it, which could move to another folder or put a link in the file's place";
 const GREP_IN_WORKTREE = "git grep searches only the card's worktree here: search it with plain `git grep`, without `--no-index`, or other files with `grep -r`";
+const NO_WAY_OUT = "git blame and git grep read only what is in the card's folder here, and a link leads this path out of it, or hive can't tell where it leads: name a path inside the folder, as in `git blame src/a.ts` or `git grep foo -- src`, and give a pattern of `git grep` with `-e`, as in `git grep -e src/a.ts`";
 const FILE_IN_WORKTREE = `git reads only a file in the card's folder here: name one inside it, as in \`git grep -f patterns.txt\`, or give it on stdin, as in \`git grep -f - <<'EOF'\`. ${ALONE}, unless the file is on stdin`;
 const NO_STDIN_PATHS = "hive can't see the paths that `--stdin-paths` takes: name them as words, as in `git hash-object src/a.ts`";
 const SPELLED_OUT = "Write each option of git out, with no variable, substitution or glob in its name or alone as its value, since the shell could make other words of it, such as another option or command. Put a value with one in quotes and right after its option, with a `=` between them for a long option, as in `git commit -m\"$MESSAGE\"`, `git commit --message=\"$MESSAGE\"`, `git grep -e\"$WORD\"` or `git blame -L\"$FROM,$TO\"`, and start a path with `./`, as in `./\"$FILE\"`. Give no list, such as `\"$@\"` or `\"${LIST[@]}\"`, in quotes either, since the shell can make several words of it there too";
@@ -1958,6 +1962,51 @@ function outside(word: Word, place: Place, cwd: string): boolean {
     outsideSaid.set(key, said);
   }
   return said;
+}
+
+/** Whether the shell makes something else of a word. `expands` alone doesn't tell, since it is also set for a `~` or a `{` that the shell leaves as it is, as in `notes.txt~`. */
+const isMadeUp = (word: Word) => word.expands && (/[$`*?[]/.test(word.raw) || word.inner.length > 0 || word.range || word.braces || word.raw.startsWith("~") || EQUALS.test(word.raw));
+
+/**
+ * Whether a plain word of `git blame` or `git grep`, taken as a path, is one in
+ * the card's folder that a link leads out of it, or could. Unlike `outside`, it
+ * lets through a word that the shell makes up, and a path that isn't in the
+ * folder by its name: git refuses that one itself, or it is a pattern, as in
+ * `git grep /api/foo`.
+ */
+function leadsOut(word: Word, place: Place, cwd: string): boolean {
+  if (word.text === "-" || isMadeUp(word)) return false;
+  const key = `${cwd}\0${word.text}`;
+  let said = leadsOutSaid.get(key);
+  if (said === undefined) {
+    try {
+      const inFolder = pathInFolder(path.resolve(realpathSync.native(cwd), word.text), place.folder);
+      if (inFolder === null) said = false;
+      else {
+        const root = realpathSync(place.folder);
+        const real = realPath(root, inFolder);
+        said = real === null || (real !== root && !real.startsWith(`${root}${path.sep}`));
+      }
+    } catch (error) {
+      said = (error as NodeJS.ErrnoException).code !== "ENAMETOOLONG"; // git can't open a file with such a name either.
+    }
+    leadsOutSaid.set(key, said);
+  }
+  return said;
+}
+
+/** What is left of a full path after the first of its leading parts that is the folder itself, also by a link or in other capitals, as git finds it. Null when none is. */
+function pathInFolder(full: string, folder: string): string | null {
+  const real = realpathSync.native(folder);
+  const parts = full.split(path.sep);
+  for (let count = 1; count <= parts.length; count++) {
+    try {
+      if (realpathSync.native(parts.slice(0, count).join(path.sep) || path.sep) === real) return parts.slice(count).join(path.sep);
+    } catch {
+      return null; // Nor can any longer part be the folder.
+    }
+  }
+  return null;
 }
 
 /** git's commands whose only option in READS writes a file. Their `-O` reads one, but only an option can hold it, and `gitReadsIn` refuses a brace expansion in one. */
@@ -2030,6 +2079,7 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
   /** Whether the shell could change this part of a word, which is an option's name. */
   const changes = (word: Word, part: string) => word.expands && /[*?[$`]/.test(part);
   const { file: badFile = FILE_IN_WORKTREE, word: badWord } = ADVICE[sub.text] ?? {};
+  const barsLinks = !moved && (sub.text === "blame" || sub.text === "grep"); // After a `cd`, the folder that a path is taken from isn't known.
   let i = 0;
   let dashed = false; // Whether a `--` or an `--end-of-options` came before, after which any word can be a path, another `--` too.
   for (; i < args.length; i++) {
@@ -2049,6 +2099,7 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
         if (moved) return `${IN_WORKTREE}, from the card's folder, with no \`cd\` before it in the command.`;
         if (outside(args[i]!, place, cwd)) return `${IN_WORKTREE}.`;
       }
+      if (barsLinks && leadsOut(args[i]!, place, cwd)) return `${NO_WAY_OUT}.`;
     }
     if (text === "--" || text === "--end-of-options") dashed = true;
     if (text.startsWith("--") && text.length > 2) {
@@ -2108,6 +2159,8 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
       }
     }
   }
+  // The paths of `git grep` after its `--`, where the loop stopped.
+  if (barsLinks && args.slice(i + 1).some((word) => leadsOut(word, place, cwd))) return `${NO_WAY_OUT}.`;
   // The words up to the `--` that ends the options, with the values that the loop passed over: one could become more words, with an option among them.
   return reads.ends && args.slice(0, i).some((word) => word.braces) ? `${NO_BRACES}.` : null;
 }
@@ -3688,9 +3741,11 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * outside the card's folder: by `--pathspec-from-file`, `-F`/`--file`,
  * `-t`/`--template` or `--no-index`, in any spelling but with `-` for stdin; by
  * a `git diff` of a path outside the folder, or of any path after a `cd`; by a
- * `git blame` with `--contents`, `--ignore-revs-file` or `-S`, `git grep -f`,
- * the `-O` of `git log`, `git show` or `git diff`, the `-X`, `--exclude-from`
- * or `--exclude-per-directory` of `git ls-files`, the `-f`/`--file` of
+ * `git blame` or a `git grep` of a path that is written out and that a link in
+ * the folder leads out of it, but not after a `cd`; by a `git blame` with
+ * `--contents`, `--ignore-revs-file` or `-S`, `git grep -f`, the `-O` of
+ * `git log`, `git show` or `git diff`, the `-X`, `--exclude-from` or
+ * `--exclude-per-directory` of `git ls-files`, the `-f`/`--file` of
  * `git config` or a `git hash-object` with a path outside the folder, or with
  * any path after another command, which could put a link in its place; by the
  * `--stdin-paths` of `git hash-object`; by a brace expansion, or a glob as the
