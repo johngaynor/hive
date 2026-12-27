@@ -1500,6 +1500,12 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["git --namespace [+-]* commit -m x", "refused"],
   ["git --namespace [+-]* x commit -n -m x", "refused"],
   ["git --namespace commi* -F ../outside.txt", "refused"],
+  // The same for the other options that take the next word. A `*` could be git's command too, so it is refused in more than one way, and `x[0]` could be none that the guard looks for.
+  ...["--super-prefix", "--attr-source", "--shallow-file"].flatMap((option): [string, string][] => [
+    [`git ${option} * status`, "refused"],
+    [`git ${option} x[0] status`, "refused"],
+    [`git ${option} a status`, "nothing"],
+  ]),
   // What the hook misses, as docs/what-an-agent-can-do.md says: a value that a variable, a substitution or a list makes several words of,
   ["git commit -m $MESSAGE", "nothing"],
   ["git commit -m $(echo x -n)", "nothing"],
@@ -1910,6 +1916,13 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["git ls-files --others -X outside-link", "refused"],
   ["git ls-files --others --exclude-per-directory=outside-link", "refused"],
   ["cd .. && git ls-files --others -X outside.txt", "refused"],
+  // A path that git takes from each folder that it goes through, where a folder can be a link: one whose folder isn't there at the top, and one whose folder is.
+  ["git ls-files -o --exclude-per-directory=d/notes.txt", "refused"],
+  ["git ls-files -o --exclude-per-directory d/notes.txt", "refused"],
+  ["git ls-files -o --exclude-p=d/notes.txt", "refused"],
+  ["git ls-files -o --exclude-per-directory=ignores/notes.txt", "refused"],
+  ["git ls-files -o --exclude-per-directory ignores/notes.txt", "refused"],
+  ["git ls-files -o --exclude-p=ignores/notes.txt", "refused"],
   ["git config -f ../outside.txt --list", "refused"],
   ["git config -f../outside.txt --list", "refused"],
   ["git config -lf ../outside.txt", "refused"],
@@ -1967,6 +1980,8 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["git status && git config -f - --list <<'EOF'\n[a]\nb = c\nEOF", "nothing"],
   ["git status && git hash-object --stdin <<'EOF'\nfoo\nEOF", "nothing"],
   ["git ls-files --others -X patterns.txt", "nothing"],
+  ["git ls-files -o -X src/patterns.txt", "nothing"],
+  ["git ls-files -o --exclude-from=src/patterns.txt", "nothing"],
   ["git ls-files --others --exclude-from=patterns.txt", "nothing"],
   ["git ls-files --others --exclude-per-directory=.gitignore", "nothing"],
   ["git ls-files --others --exclude-standard", "nothing"],
@@ -2853,6 +2868,10 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["g''it commit -n -m x >! out", "refused"],
   ["sh -c \"g''it commit -n -m x >! out\"", "refused"],
   ["nice eval \"g''it commit -n -m x >! out\"", "refused"],
+  ['echo "an open quote', "refused"],
+  ['echo "a closed quote"', "nothing"],
+  ["echo \"${X:-it's}\"", "refused"],
+  ['echo "${X:-its}"', "nothing"],
   ["if true; then echo \"don't\"; fi", "nothing"],
   ["bash scripts/note.sh \"don't\"", "nothing"],
   // Quotes in a ${…} that is itself in quotes, and arithmetic.
@@ -3769,6 +3788,7 @@ const ADVISED: [command: string, instead: string][] = [
   ["git ls-files -o -X ../outside.txt", "git ls-files -o -X patterns.txt"],
   ["git ls-files -o --exclude-from=../outside.txt", "git ls-files -o -x'*.log'"],
   ["git ls-files -o --exclude-per-directory=../outside.txt", "git ls-files -o -x'*.log'"],
+  ["git ls-files -o --exclude-per-directory=d/notes.txt", "git ls-files -o --exclude-per-directory=.gitignore"],
   ["git hash-object ../outside.txt", "git hash-object src/a.ts"],
   ['git hash-object "$X"', "git hash-object src/a.ts"],
   ["git hash-object $X", "git hash-object src/a.ts"],
@@ -3787,6 +3807,8 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   const outsideFile = path.join(path.dirname(folder), "outside.txt");
   writeFileSync(outsideFile, "A secret\n");
   for (const name of ["outside-link", "-link", "-", "--"]) symlinkSync(outsideFile, path.join(folder, name)); // Links in the folder to a file outside it, three of them with a name that could be taken for an option, for stdin or for the end of the options.
+  mkdirSync(path.join(folder, "ignores"));
+  writeFileSync(path.join(folder, "ignores/notes.txt"), "*.log\n"); // A plain file in a plain folder, which git may read.
   // A few at a time, since each has its 30 seconds from when it starts: started all at once, the last ones would spend them waiting for the others.
   const trial = await trialSession(t);
   const said: [string, string][] = [];
@@ -3861,10 +3883,12 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   const below = path.join(folder, "below");
   mkdirSync(below);
   assert.match(await guardWhy(args, below, { command: "hive test" }), /^hive test runs only in the card's own folder, not in one below it, /);
-  // git ls-files takes these paths from the top of the worktree, wherever it runs, so there they lead outside it.
-  for (const option of ["-X ", "--exclude-per-directory="]) assert.equal(await guardSays(args, below, { command: `git ls-files --others ${option}../outside.txt` }), "refused", `${option} is judged from the top of the worktree too`);
+  // git ls-files takes the file of -X and --exclude-from from the top of the worktree, wherever it runs, so there it leads outside it.
+  for (const option of ["-X ", "--exclude-from="]) assert.equal(await guardSays(args, below, { command: `git ls-files --others ${option}../outside.txt` }), "refused", `${option} is judged from the top of the worktree too`);
   symlinkSync(outsideFile, path.join(below, "link"));
   assert.equal(await guardSays(args, below, { command: "git ls-files --others -X link" }), "refused", "and from the folder that it runs in");
+  // The plain name of --exclude-per-directory is judged from both too: the first is a link only at the top of the worktree, and the second only in the folder that the command runs in.
+  for (const name of ["outside-link", "link"]) assert.equal(await guardSays(args, below, { command: `git ls-files --others --exclude-per-directory=${name}` }), "refused", `--exclude-per-directory=${name} is judged from the top of the worktree and from the folder that it runs in`);
   assert.equal(await guardSays(args, below, { command: "git hash-object ../README.md" }), "nothing", "a path of git hash-object is judged from the folder that it runs in");
   const dotGit = path.join(folder, ".git");
   const own = readFileSync(dotGit, "utf8");
