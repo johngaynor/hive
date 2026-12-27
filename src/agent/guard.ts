@@ -1919,7 +1919,7 @@ const HASHED = `git hash-object reads only a file in the card's folder here: nam
 /** What to do in place of FILE_IN_WORKTREE, and of SPELLED_OUT and WRITTEN_OUT, for the commands that wouldn't take what those advise. */
 const ADVICE: Record<string, { file?: string; word?: string }> = {
   "ls-files": {
-    file: `git ls-files reads only a file in the card's folder here: name one inside it, as in \`git ls-files -o -X patterns.txt\`, with no variable, substitution, wildcard or braces in its name, in quotes too, or give each pattern by itself, as in \`git ls-files -o -x'*.log'\`. ${ALONE}, unless it names no file`,
+    file: `git ls-files reads only a file in the card's folder here: name one inside it, as in \`git ls-files -o -X patterns.txt\`, with no variable, substitution, wildcard or braces in its name, in quotes too, or give each pattern by itself, as in \`git ls-files -o -x'*.log'\`. Give \`--exclude-per-directory\` only a plain name, with no \`/\` in it, as in \`git ls-files -o --exclude-per-directory=.gitignore\`. ${ALONE}, unless it names no file`,
   },
   config: {
     word: "Write each option of git config out, and start each other word with a plain letter, in quotes where it has a variable, a substitution or a wildcard, as in `git config --get user.\"$KEY\"`, since the shell could make an option of it. Put the value of an option right after it, as in `--default=\"$VALUE\"`. A list, such as `\"$@\"`, isn't taken in quotes either",
@@ -2029,9 +2029,11 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
     return `${NO_FILE}. ${DASHED_MESSAGE}.`;
   };
   const args = rest.slice(at + 1);
-  /** Whether the value of an option in `paths`, or a path of `hash-object`, is a file that git may not read. Without a value, git itself refuses the option. `ls-files` takes its files from the top of the worktree, wherever it runs, so there they are judged from both. */
+  /** Whether the value of an option in `paths`, or a path of `hash-object`, is a file that git may not read. Without a value, git itself refuses the option. `ls-files` takes the file of `-X` and `--exclude-from` from the top of the worktree, wherever it runs, so its files are judged from both. It looks for that of `--exclude-per-directory` in each folder that it goes through, where a folder in the path could be a link, so that one may only be a plain name. */
   const barred = (value: Word | undefined, option?: string) =>
-    value !== undefined && (value.text !== "-" || DASH_IS_A_FILE.has(sub.text) || DASH_IS_A_FILE.has(`${sub.text} ${option}`)) && (moved || preceded || outside(value, place, cwd) || (sub.text === "ls-files" && outside(value, place, place.folder)));
+    value !== undefined &&
+    (value.text !== "-" || DASH_IS_A_FILE.has(sub.text) || DASH_IS_A_FILE.has(`${sub.text} ${option}`)) &&
+    (moved || preceded || outside(value, place, cwd) || (sub.text === "ls-files" && (outside(value, place, place.folder) || (option === "exclude-per-directory" && value.text.includes("/")))));
   /** Whether the shell could change this part of a word, which is an option's name. */
   const changes = (word: Word, part: string) => word.expands && /[*?[$`]/.test(part);
   const { file: badFile = FILE_IN_WORKTREE, word: badWord } = ADVICE[sub.text] ?? {};
@@ -3732,7 +3734,8 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * the `-O` of `git log`, `git show` or `git diff`, the `-X`, `--exclude-from`
  * or `--exclude-per-directory` of `git ls-files`, the `-f`/`--file` of
  * `git config` or a `git hash-object` with a path outside the folder, or with
- * any path after another command, which could put a link in its place; by the
+ * any path after another command, which could put a link in its place; by an
+ * `--exclude-per-directory` with a `/` in its value; by the
  * `--stdin-paths` of `git hash-object`; by a brace expansion, or a glob as the
  * value of an option, which could make any of these; with stdin from a file,
  * also when a group, a loop or a program around it is given that; or with
