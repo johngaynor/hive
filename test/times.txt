@@ -148,6 +148,9 @@
 23.2 test/notify/notifier.test.ts
 0.6 test/notify/rich.test.ts
 0.1 test/plain.test.ts
+22.0 test/remote/cards.test.ts
+12.8 test/remote/remote.test.ts
+0.8 test/remote/texts.test.ts
 10.7 test/rent.test.ts
 10.4 test/repo/commands.test.ts
 29.1 test/report.test.ts
