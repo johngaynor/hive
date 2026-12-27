@@ -1519,6 +1519,12 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["git --namespace [+-]* commit -m x", "refused"],
   ["git --namespace [+-]* x commit -n -m x", "refused"],
   ["git --namespace commi* -F ../outside.txt", "refused"],
+  // The same for the other options that take the next word. A `*` could be git's command too, so it is refused in more than one way, and `x[0]` could be none that the guard looks for.
+  ...["--super-prefix", "--attr-source", "--shallow-file"].flatMap((option): [string, string][] => [
+    [`git ${option} * status`, "refused"],
+    [`git ${option} x[0] status`, "refused"],
+    [`git ${option} a status`, "nothing"],
+  ]),
   // What the hook misses, as docs/what-an-agent-can-do.md says: a value that a variable, a substitution or a list makes several words of,
   ["git commit -m $MESSAGE", "nothing"],
   ["git commit -m $(echo x -n)", "nothing"],
@@ -2877,6 +2883,10 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["g''it commit -n -m x >! out", "refused"],
   ["sh -c \"g''it commit -n -m x >! out\"", "refused"],
   ["nice eval \"g''it commit -n -m x >! out\"", "refused"],
+  ['echo "an open quote', "refused"],
+  ['echo "a closed quote"', "nothing"],
+  ["echo \"${X:-it's}\"", "refused"],
+  ['echo "${X:-its}"', "nothing"],
   ["if true; then echo \"don't\"; fi", "nothing"],
   ["bash scripts/note.sh \"don't\"", "nothing"],
   // Quotes in a ${…} that is itself in quotes, and arithmetic.
