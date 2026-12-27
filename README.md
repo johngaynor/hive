@@ -215,7 +215,7 @@ Each subject has a doc of its own in `docs/`:
 - [Your cards in Herdr](docs/your-cards-in-herdr.md): hive's layout in Herdr, with your cards, the chats and the settings.
 - [Telegram notifications](docs/telegram-notifications.md): what hive tells you in a Telegram chat, and its buttons.
 - [Claude chats in Telegram](docs/claude-chats-in-telegram.md): `/new`, which asks Claude about your repos from that chat, and what Claude can do there.
-- [Your cards in an AI app](docs/remote.md): `hive remote`, which lets AI apps on this computer list spaces and cards.
+- [Your cards in an AI app](docs/remote.md): `hive remote`, which lets your AI apps list your spaces and cards.
 - [The tests](docs/tests.md): `hive test`, its areas and count, the dispatcher, other machines, and what the tests use.
 - [Rented machines](docs/rented-machines.md): how to rent a Linux machine, have it take test runs, and give it back.
 - [Routines](docs/routines.md): tasks that end in a report, and where their cards go.

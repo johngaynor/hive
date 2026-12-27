@@ -199,13 +199,13 @@ export function checkOwnName(): void {
   if (name !== "" && !isName(name)) throw new HiveError(`This computer can't be called ${name}, which is the name in ${file}. Put one with no spaces there, such as john-ms-m5m, or remove the file.`);
 }
 
-/** The file in which the user can name the address that the dispatcher listens on. */
+/** The file in which the user can name the address that the dispatcher and hive remote listen on. */
 export function addressFile(): string {
   return path.join(homedir(), ".hive", "address");
 }
 
-/** The IP address that the dispatcher of this computer is to listen on, as its file has it now, or null when there is none, for HOST alone. It throws a HiveError when the file has anything else or can't be read, since it must not listen on every network then. */
-export function ownAddress(): string | null {
+/** The IP address that the dispatcher or hive remote of this computer is to listen on, as its file has it now, or null when there is none, for HOST alone. It throws a HiveError when the file has anything else or can't be read, since neither may listen on every network then. `first` is what the one that asks is called at the start of a sentence. */
+export function ownAddress(first: string): string | null {
   const file = addressFile();
   let address: string;
   try {
@@ -215,7 +215,7 @@ export function ownAddress(): string | null {
     throw new HiveError(`The address to listen on can't be read from ${file}: ${(error as Error).message}`);
   }
   if (address === "") return null;
-  if (isIP(address) === 0) throw new HiveError(`The dispatcher can't listen on ${address}, which is in ${file}, since that is no IP address. Put one of this computer's there, such as its Tailscale address, or remove the file to listen only on ${HOST}, for this computer alone.`);
+  if (isIP(address) === 0) throw new HiveError(`${first} can't listen on ${address}, which is in ${file}, since that is no IP address. Put one of this computer's there, such as its Tailscale address, or remove the file to listen only on ${HOST}, for this computer alone.`);
   if (isOneOf(address, ["0.0.0.0", "::"])) throw new HiveError(`${address}, which is in ${file}, isn't one address but stands for every network. Put one of this computer's IP addresses there, such as its Tailscale address, or remove the file to listen only on ${HOST}, for this computer alone.`);
   return isOneOf(address, [HOST]) ? HOST : address;
 }
@@ -228,7 +228,7 @@ const SAFE: [network: string, prefix: number, family: "ipv4" | "ipv6"][] = [
   ["fd7a:115c:a1e0::", 48, "ipv6"], // Tailscale's in IPv6, which is its own part of the private addresses.
 ];
 
-/** Whether what crosses the network of this IP address of the dispatcher may be unencrypted, in whatever way the address is written. It goes by the address alone, so it is also true for another VPN. With null, for HOST alone, nothing crosses one. */
+/** Whether what crosses the network of this IP address, of the dispatcher or hive remote, may be unencrypted, in whatever way the address is written. It goes by the address alone, so it is also true for another VPN. With null, for HOST alone, nothing crosses one. */
 export function mayNotEncrypt(address: string | null): boolean {
   if (address === null) return false;
   const list = new BlockList();

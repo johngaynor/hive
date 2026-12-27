@@ -1,6 +1,6 @@
 # Your cards in an AI app
 
-`hive remote` lets an AI app on this computer ask which spaces you have, and how your cards stand, in every space at once or in one. It is an [MCP](https://modelcontextprotocol.io) server, which speaks Streamable HTTP. Start it in a terminal, where it runs until you stop it:
+`hive remote` lets an AI app, on this computer or on [another machine](#an-app-on-another-machine), ask which spaces you have, and how your cards stand, in every space at once or in one. It is an [MCP](https://modelcontextprotocol.io) server, which speaks Streamable HTTP. Start it in a terminal, where it runs until you stop it:
 
 ```sh
 hive remote
@@ -8,7 +8,7 @@ hive remote
 
 It says at which URL it answers, which is `http://127.0.0.1:4484/mcp`, and which file has its token. It never prints the token itself.
 
-- **It listens on `127.0.0.1` alone,** so no other computer reaches it.
+- **It listens on `127.0.0.1` alone,** so no other computer reaches it, until you [name an address](#an-app-on-another-machine) for that. It says at its start how to.
 - **`HIVE_REMOTE_PORT` sets another port,** and `0` takes any that is free.
 - **One runs on a computer at most.** A second one says that one runs already, and ends with 1.
 - **When hive itself has changed, it starts again** with the new code, at the same URL and with the same token.
@@ -40,6 +40,52 @@ curl -s http://127.0.0.1:4484/mcp \
 ```
 
 For another answer, put `{"name":"list_spaces","arguments":{}}` or `{"name":"list_cards","arguments":{"space":"acme"}}` after `"params":`. These are the only two tools, and neither changes a card, a repo or a space.
+
+## An app on another machine
+
+An AI hub on another machine, such as a Mac mini, can ask too. On hive's machine, put its Tailscale address in `~/.hive/address`, and start `hive remote` again:
+
+```sh
+echo 100.101.102.103 > ~/.hive/address
+```
+
+It then answers at that address and at `127.0.0.1`, on the same port and with the same token, and at no other address of the computer. It says both URLs at its start. In the hub, add an MCP server of the type HTTP, which some apps call Streamable HTTP, with:
+
+- **The URL** `http://100.101.102.103:4484/mcp`, with your address.
+- **The header** `Authorization: Bearer <token>`. Copy the token by hand from `~/.hive/remote/token` on hive's machine, since the hub can't read it there.
+
+What to know of the address:
+
+- **Use a Tailscale address,** since Tailscale encrypts what crosses its network. `hive remote` speaks plain HTTP, so on any other network, others may read the token and what it says of your cards. It warns of that at each start when the address is neither Tailscale's nor the computer's own loopback, and runs all the same. It goes by the address alone, so it warns of another VPN too.
+- **The dispatcher listens on it too.** The file is [the same one](tests.md#listening-on-one-address), so an address that you put there for the dispatcher's workers opens `hive remote` to that network as well, and the other way round. Each goes by the file as it is when it starts. To have both listen on `127.0.0.1` alone again, remove the file or empty it, and start both again.
+- **`hive remote` doesn't start without it.** When the computer doesn't have the address just then, such as while Tailscale is off, or when the file can't be read or has something that isn't one IP address, such as a name or `0.0.0.0`, it says so and ends with 1.
+
+**Don't give the hub an SSH key to hive's machine.** What the hub reads can steer its model, and with a key it could then run any command there as you. With the token alone, it can only read what `hive remote` answers.
+
+### Who reaches the port
+
+Have Tailscale's access rules let only the hub's machine reach the port of `hive remote`. The rules for [rented machines](rented-machines.md#make-an-image) let each of your own machines reach every port, and a new Tailscale network lets everything reach everything. What any rule allows is allowed, so a rule for the hub does nothing beside one of those. Put these in their place:
+
+```json
+"tagOwners": {
+  "tag:hub": ["autogroup:admin"],
+  "tag:rent": ["autogroup:admin"]
+},
+"grants": [
+  {"src": ["tag:hub"], "dst": ["<hive's machine>"], "ip": ["tcp:4484"]},
+  {"src": ["autogroup:member"], "dst": ["<hive's machine>"], "ip": ["tcp:22", "tcp:5900", "tcp:4483"]},
+  {"src": ["autogroup:member"], "dst": ["<another machine of yours>", "tag:rent"], "ip": ["*"]},
+  {"src": ["autogroup:member"], "dst": ["tag:hub"], "ip": ["tcp:22"]},
+  {"src": ["tag:rent"], "dst": ["<hive's machine>"], "ip": ["tcp:4483"]}
+]
+```
+
+- **Name each machine by its Tailscale address,** and every other one of your own in the third rule. `<hive's machine>` is the address in `~/.hive/address`.
+- **Your own machines reach hive's machine only for SSH, screen sharing and the dispatcher,** which are ports 22, 5900 and 4483. Add any other port there that you use.
+- **Give the hub's machine the tag `tag:hub`** in Tailscale's admin console. A machine with a tag is no longer one of your own there, so the rules for your own machines don't cover it. That is why SSH to the hub has a rule, the fourth. Add any other port of the hub that you use there, such as that of its app's page.
+- **A hub that also runs `hive worker`** needs `tcp:4483` in the first rule too.
+- **Rented machines, which are `tag:rent`, reach only the dispatcher.** So keep `tag:rent` out of every rule that allows 4484. If you rent none, leave out what names it.
+- **With another port** in `HIVE_REMOTE_PORT` or `HIVE_DISPATCHER_PORT`, put that one in place of 4484 or 4483.
 
 ## The tool `list_spaces`
 
