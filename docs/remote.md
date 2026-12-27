@@ -229,9 +229,10 @@ There is a line as each thing starts, and one as it ends. A card with no line ye
 
 - **`time`** is when the line was written, in UTC.
 - **`step`** is the step's name. `/tests` after it is for the tests that the step ran, `/score` for a judge that grades the step or the whole card, and `/taken` for when you took the step over with `hive take`.
-- **`event`** is `started`, or how it ended. For a step that is `done`, `needs-human`, `failed`, `crashed` or `killed`, for tests `passed` or `failed`, for a judge `scored`, `crashed` or `killed`, and for what you took over `ended` or `killed`. What only started may still run, or was stopped.
+- **`event`** is `started`, or how it ended. For a step that is `done`, `needs-human`, `failed`, `crashed` or `killed`, for tests `passed` or `failed`, for a judge `scored`, `crashed` or `killed`, and for what you took over `ended` or `killed`. What only started may still run, or was stopped, or its hive ended with no chance to say so, as when the power went.
 - **`next`** is the step that the card goes to once this one is done, or `end`.
-- **`seconds`** is how long it took, and **`cost`** what it cost, in US dollars.
+- **`seconds`** is how long it took. For tests, that counts their wait in line for a machine too.
+- **`cost`** is what it cost, in US dollars.
 - **`tests`** is how many tests ran, and **`failedTests`** has the names of those that failed.
 - **`why`** is why a step or a judge crashed. Only its first line is given, since the rest may name commands to run on this computer.
 - **`label`** is what a judge gave, and **`score`** that label's score, from 0 to 1.
