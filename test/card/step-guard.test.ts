@@ -1397,6 +1397,11 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   // Written out, though they hold a `$` or a `~`.
   ["git blame 'outside-folder/$x.txt'", "refused"],
   ["git blame outside-folder/outside.txt~", "refused"],
+  // A sign in quotes, or after a `\`, that the shell would act on without them, beside a `~` or a `{` that it leaves alone.
+  ...["'outside-folder/$x.txt'~", "outside-folder/'[id].ts'~", "outside-folder/\\*~", "'outside-folder/a?'{", "'outside-folder/`'~"].map((file): [string, string] => [`git blame ${file}`, "refused"]),
+  // After an `--end-of-options`, where git takes the option for the pattern, and the next word for a path.
+  ...["-e", "-A", "-B", "-C", "-m"].map((option): [string, string] => [`git grep --end-of-options ${option} outside-folder/outside.txt`, "refused"]),
+  ["git grep --end-of-options -e README.md", "nothing"],
   // A pattern, and a path that stays in the folder.
   ["git grep -e outside-folder/outside.txt", "nothing"],
   ["git grep /api/foo", "nothing"],
@@ -1408,7 +1413,9 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["git grep x -- '*.txt'", "nothing"],
   ["git grep x -- :/outside-folder", "nothing"],
   ['git blame outside-folder/"$X"', "nothing"],
-  ["cd src && git blame ../outside-folder/outside.txt", "nothing"],
+  ["git grep x -- outside-folder/*.txt", "nothing"],
+  ["git grep x -- outside-folder/{a,b}.txt", "nothing"],
+  ["cd src && git blame outside-folder/outside.txt", "nothing"], // It would lead outside from the folder before the `cd`.
   // After another command, which could put a link to a file outside in the file's place.
   ["git checkout HEAD -- l && git blame --contents l README.md", "refused"],
   ["git checkout HEAD -- l && git blame --contents=l README.md", "refused"],

@@ -61,6 +61,8 @@ interface Word {
   quoted: boolean;
   /** Whether the shell would change it: a variable, a substitution, `$'…'`, a glob, a brace, a tilde, or a `=` at its start, as in `=git`, which zsh makes into the full path of the program `git`. */
   expands: boolean;
+  /** Whether the shell puts other text in it for a variable, a substitution, zsh's `<1-9>`, `$'…'` or `$"…"`, also one inside double quotes, and not for a sign of one that a quote or a `\` makes plain text. */
+  fills: boolean;
   /** Whether the shell could make several words of it: by a variable or a substitution outside quotes, or by a list such as `"$@"` or `"${X[@]}"`, or zsh's `"${=X}"`, inside them too. */
   splits: boolean;
   /** Whether it has a glob outside quotes, which the shell could make the names of several files. */
@@ -576,7 +578,7 @@ type Open = "(" | "list" | "subject" | "in" | "pattern" | "commands";
 const isWord = (token: Token | null | undefined, raw: string | RegExp) => token?.kind === "word" && (typeof raw === "string" ? token.raw === raw : raw.test(token.raw));
 
 /** A word that is its text, with nothing in it that the shell changes. */
-const plainWord = (text: string): Word => ({ kind: "word", text, raw: text, quoted: false, expands: false, splits: false, globs: false, range: false, braces: false, closes: false, cut: false, inner: [], slashed: false });
+const plainWord = (text: string): Word => ({ kind: "word", text, raw: text, quoted: false, expands: false, fills: false, splits: false, globs: false, range: false, braces: false, closes: false, cut: false, inner: [], slashed: false });
 
 /** The tokens of the text from `start` on, and where they end: at the end of the text, or in a substitution, just after the `)` that closes it. */
 function read(command: string, start: number, inSubstitution: boolean): { tokens: Token[]; end: number } {
@@ -660,6 +662,7 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
     w.text += runs ? OUTPUT : command.slice(i, to);
     w.raw += command.slice(i, to);
     w.expands = true;
+    w.fills = true;
     i = to;
   };
   /** Reads a `$…` or a backtick substitution at `i` into the word. */
@@ -676,6 +679,7 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
     if (lists || (next !== undefined && /[\w@*#?$!-]/.test(next)) || (next === '"' && !quoted)) {
       slash(w);
       w.expands = true;
+      w.fills = true;
     }
     w.text += "$";
     w.raw += "$";
@@ -1964,8 +1968,8 @@ function outside(word: Word, place: Place, cwd: string): boolean {
   return said;
 }
 
-/** Whether the shell makes something else of a word. `expands` alone doesn't tell, since it is also set for a `~` or a `{` that the shell leaves as it is, as in `notes.txt~`. */
-const isMadeUp = (word: Word) => word.expands && (/[$`*?[]/.test(word.raw) || word.inner.length > 0 || word.range || word.braces || word.raw.startsWith("~") || EQUALS.test(word.raw));
+/** Whether the shell makes something else of a word. `expands` doesn't tell, since it is also set for a `~` or a `{` that the shell leaves as it is, as in `notes.txt~`. */
+const isMadeUp = (word: Word) => word.fills || word.globs || word.braces || word.raw.startsWith("~") || EQUALS.test(word.raw);
 
 /**
  * Whether a plain word of `git blame` or `git grep`, taken as a path, is one in
@@ -2082,6 +2086,7 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
   const barsLinks = !moved && (sub.text === "blame" || sub.text === "grep"); // After a `cd`, the folder that a path is taken from isn't known.
   let i = 0;
   let dashed = false; // Whether a `--` or an `--end-of-options` came before, after which any word can be a path, another `--` too.
+  let ended = args.length; // Where the first `--end-of-options` is.
   for (; i < args.length; i++) {
     const { text, expands, splits, braces } = args[i]!;
     if (text === "--" && reads.ends) break;
@@ -2102,6 +2107,7 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
       if (barsLinks && leadsOut(args[i]!, place, cwd)) return `${NO_WAY_OUT}.`;
     }
     if (text === "--" || text === "--end-of-options") dashed = true;
+    if (text === "--end-of-options") ended = Math.min(ended, i);
     if (text.startsWith("--") && text.length > 2) {
       const eq = text.indexOf("=");
       const name = eq < 0 ? text.slice(2) : text.slice(2, eq);
@@ -2159,8 +2165,8 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
       }
     }
   }
-  // The paths of `git grep` after its `--`, where the loop stopped.
-  if (barsLinks && args.slice(i + 1).some((word) => leadsOut(word, place, cwd))) return `${NO_WAY_OUT}.`;
+  // The words after an `--end-of-options`, where the loop took one for an option's value that git takes for a path, as in `git grep --end-of-options -e a.ts`, and the paths of `git grep` after its `--`, where the loop stopped.
+  if (barsLinks && [...args.slice(ended + 1, i), ...args.slice(i + 1)].some((word) => leadsOut(word, place, cwd))) return `${NO_WAY_OUT}.`;
   // The words up to the `--` that ends the options, with the values that the loop passed over: one could become more words, with an option among them.
   return reads.ends && args.slice(0, i).some((word) => word.braces) ? `${NO_BRACES}.` : null;
 }
@@ -3480,7 +3486,7 @@ function steeringBy(read: Token[], steered: boolean, given: string[], decode: (w
       const run = runFrom(words, first);
       const readings = [withFiles(part, words)];
       // A glob of zsh's, as in `/dev/std(in|x)`, whose bracket ends the word here, can be any file. The bracket can also start a word of its own. That of zsh's `=(…)`, as bash reads it, starts none.
-      if (first < last && part.at(-1) === words[last] && words[last]!.raw !== "=" && isOp(after(part), "(")) readings.push([...words.slice(0, -1), { ...words[last]!, raw: "$_", text: "$_", quoted: false, expands: true }]);
+      if (first < last && part.at(-1) === words[last] && words[last]!.raw !== "=" && isOp(after(part), "(")) readings.push([...words.slice(0, -1), { ...words[last]!, raw: "$_", text: "$_", quoted: false, expands: true, fills: true }]);
       for (const args of readings) {
         const each = runFrom(args, first);
         const stdin = hasOwnStdin(part) && !readsOther(each) ? textsOf(part) : [...new Set([...textsOf(part), ...texts])];
