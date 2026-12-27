@@ -25,18 +25,10 @@ interface WholeCard extends ListedCard {
   pullLink: string | null;
 }
 
-/** The one card whose issue is `asked`, in capitals or not, or whose worktree has that name. `read` is what readCards gives, and nothing is read after it, so all of the answer is of one moment. Throws a ToolFailed when there is none, or several, and as readCards does. */
+/** The one card that `asked` names, as the tool gives it. `read` is what readCards gives, and nothing is read after it, so all of the answer is of one moment. Throws a ToolFailed as findCard and readCards do. */
 export function getCard(asked: string, read = readCards()): WholeCard {
-  const { found, unread, hidden } = read;
-  const matching = found.filter(({ card }) => card.name === asked || card.id?.toLowerCase() === asked.toLowerCase());
-  if (matching.length > 1) throw new ToolFailed(cut([`${matching.length} cards have that issue or worktree name:`, ...matching.map((one) => nameOf(one, hidden))].join("\n")));
-  const [one] = matching;
-  if (one === undefined) {
-    // A card with no factory is one whose run couldn't be read, or that has none, so its issue may be the one that is asked for.
-    const unsure = found.filter(({ card }) => card.factory === null).map((one) => asListed(one, hidden)).map(({ space, repo, name, line }) => ({ space, repo, card: name, why: line }));
-    const missed = [...unsure, ...unread].map(({ space, repo, card, why }) => `- the ${card === null ? "" : `card ${card} in the `}${repo === null ? "" : `repo ${repo} of the `}space ${space}: ${why}`);
-    throw new ToolFailed(cut(["No card has that issue or worktree name.", ...(missed.length === 0 ? [] : ["It may be in what hive can't read:", ...missed])].join("\n")));
-  }
+  const { hidden } = read;
+  const one = findCard(asked, read);
   const { card, last } = one;
   const shownCard = asListed(one, hidden);
   return {
@@ -49,6 +41,20 @@ export function getCard(asked: string, read = readCards()): WholeCard {
     issueLink: shownOrNull(card.issue, hidden),
     pullLink: shownOrNull(card.link, hidden),
   };
+}
+
+/** The one card of those in `read` whose issue is `asked`, in capitals or not, or whose worktree has that name. Throws a ToolFailed when there is none, or several. */
+export function findCard(asked: string, { found, unread, hidden }: ReturnType<typeof readCards>): FoundCard {
+  const matching = found.filter(({ card }) => card.name === asked || card.id?.toLowerCase() === asked.toLowerCase());
+  if (matching.length > 1) throw new ToolFailed(cut([`${matching.length} cards have that issue or worktree name:`, ...matching.map((one) => nameOf(one, hidden))].join("\n")));
+  const [one] = matching;
+  if (one === undefined) {
+    // A card with no factory is one whose run couldn't be read, or that has none, so its issue may be the one that is asked for.
+    const unsure = found.filter(({ card }) => card.factory === null).map((one) => asListed(one, hidden)).map(({ space, repo, name, line }) => ({ space, repo, card: name, why: line }));
+    const missed = [...unsure, ...unread].map(({ space, repo, card, why }) => `- the ${card === null ? "" : `card ${card} in the `}${repo === null ? "" : `repo ${repo} of the `}space ${space}: ${why}`);
+    throw new ToolFailed(cut(["No card has that issue or worktree name.", ...(missed.length === 0 ? [] : ["It may be in what hive can't read:", ...missed])].join("\n")));
+  }
+  return one;
 }
 
 /** The card in the list of those that `asked` could mean. */

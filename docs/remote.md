@@ -60,7 +60,7 @@ curl -s http://127.0.0.1:4484/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_cards","arguments":{}}}'
 ```
 
-For another answer, put `{"name":"list_spaces","arguments":{}}` or `{"name":"list_cards","arguments":{"space":"acme"}}` after `"params":`. With [`get_card`](#the-tool-get_card), these are the only three tools, and none changes a card, a repo or a space.
+For another answer, put `{"name":"list_spaces","arguments":{}}` or `{"name":"list_cards","arguments":{"space":"acme"}}` after `"params":`. With [`get_card`](#the-tool-get_card) and [`get_card_log`](#the-tool-get_card_log), these are the only four tools, and none changes a card, a repo or a space.
 
 ## An app on another machine
 
@@ -209,9 +209,43 @@ The tool fails, and says why, in these cases:
 - **`card` isn't there or is no text,** or something else is given too.
 - **`list_cards` would fail too.**
 
+## The tool `get_card_log`
+
+It gives the last lines of hive's log on one card, the oldest of them first, and only reads. They are those of the card's current run, and none of an earlier card of the same name. It takes `card` as `get_card` does, and `lines`, which is how many to give, from 1 to 100. Without `lines`, it gives 20. In the `curl` above, the `params` are then `{"name":"get_card_log","arguments":{"card":"LAB-12","lines":5}}`. It gives:
+
+```json
+{
+  "lines": [
+    { "time": "2026-01-05T09:00:00.000Z", "step": "plan", "event": "started" },
+    { "time": "2026-01-05T09:04:10.000Z", "step": "plan", "event": "done", "next": "build", "seconds": 250, "cost": 1.25 },
+    { "time": "2026-01-05T09:04:11.000Z", "step": "build", "event": "started" },
+    { "time": "2026-01-05T09:20:00.000Z", "step": "build/tests", "event": "started" },
+    { "time": "2026-01-05T09:21:30.000Z", "step": "build/tests", "event": "failed", "seconds": 90, "tests": 212, "failedTests": ["an export with no orders has only its header"] }
+  ]
+}
+```
+
+There is a line as each thing starts, and mostly one as it ends. A card with no line yet, or whose start was cut off, gives `{"lines":[]}`. Each line has `time`, `step` and `event`, and the others only where the log has them:
+
+- **`time`** is when the line was written, in UTC.
+- **`step`** is the step's name. `/tests` after it is for the tests that the step ran, `/score` for a judge that grades the step or the whole card, and `/taken` for when you took the step over with `hive take`.
+- **`event`** is `started`, or how it ended. For a step that is `done`, `needs-human`, `failed`, `crashed` or `killed`, for tests `passed` or `failed`, for a judge `scored`, `crashed` or `killed`, and for what you took over `ended` or `killed`. What only started may still run, or it ended with no line of that: as when it was stopped, when the tests couldn't be run, such as with no `just` there, or when its hive ended with no chance to say so, as when the power went. The log doesn't tell which.
+- **`next`** is the step that the card goes to once this one is done, or `end`.
+- **`seconds`** is how long it took. For tests, that counts their wait in line for a machine too.
+- **`cost`** is what it cost, in US dollars.
+- **`tests`** is how many tests ran, and **`failedTests`** has the names of those that failed.
+- **`why`** is why a step or a judge crashed. Only its first sentence is given, since the rest may name commands to run on this computer.
+- **`label`** is what a judge gave, and **`score`** that label's score, from 0 to 1.
+
+The tool fails, and says why, in these cases:
+
+- **`get_card` would fail too** for that `card`.
+- **`lines` is no whole number from 1 to 100.** Text such as `"5"` is none either.
+- **hive can't read the card's run or its log.** `get_card` still gives such a card.
+
 ## What an answer leaves out
 
-What an app asks for may go to the company behind its model, so an answer has only the fields above. The names of your spaces and repos, and your cards' titles, questions and errors, are in it, as they are but for this:
+What an app asks for may go to the company behind its model, so an answer has only the fields above. The names of your spaces and repos, and your cards' titles, questions, errors and failed tests, are in it, as they are but for this:
 
 - **A path shows as `<path>`,** such as `~/.hive/address`. A word counts as one when it starts with `/`, `//` or `~/` and has two parts or more, also right after a quote, an opening or angle bracket, a comma, `;`, `|`, `=`, `:` or `file://`. So a route such as `/mcp` stays, and so does a path from a repo's root, such as `src/remote/`. Your home folder, and the folder of a space, repo or card that hive found, are hidden inside a longer word too, as in `-L/Users/me/lib`, unless they are right in `/`, as `/root` is. A path with a space in it is hidden only up to that space, unless the space is in the path of one of those folders.
 - **hive's own tokens show as `<token>`:** that of `hive remote` and the two of the dispatcher. hive doesn't know any other secret that a card's text may have, and leaves it in.
@@ -223,4 +257,4 @@ What an app asks for may go to the company behind its model, so an answer has on
 
 ## What it can't do
 
-It can't start, answer or stop a card, or change a space. It doesn't show a card's log, nor any hand-off but the last one of a card that asks something or is stuck.
+It can't start, answer or stop a card, or change a space. It doesn't show what the agent said and did in a step, as `hive follow` does, nor any hand-off but the last one of a card that asks something or is stuck.

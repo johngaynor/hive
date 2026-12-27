@@ -59,26 +59,12 @@ export async function rentSpike(): Promise<void> {
   say(await askForSpike());
 }
 
-/** hive rent shards, with what follows `shards`: sets into how many shards a long run of all the tests goes, or one that hive has counted no passing run of, for a while with --for, and from how long a run is long with --over, or has runs go by how long their tests took and how many machines could take them for `auto`, or never as shards for `off`, or with nothing says which of the three holds, and until when. A set of arguments that it can't take is the usage, with exit 2. */
+/** hive rent shards, with what follows `shards`: sets the most shards that a run goes as, for a while with --for, or has runs go by how long their tests took and how many machines could take them for `auto`, or never as shards for `off`, or with nothing says which of the three holds, and until when. A set of arguments that it can't take is the usage, with exit 2. parseArgs isn't for this: it would take a number such as -8 for a flag, and allow the flag before the number. */
 export async function rentShards([word, ...rest]: string[]): Promise<void> {
-  const given = flagsIn(rest);
-  if (given === null || isShardsFlag(word) || ((word === "auto" || word === "off") && rest.length > 0)) return fail(USAGE, 2);
-  say(word === undefined ? await rentShardsText() : await setRentShards(word, given["--for"], given["--over"]));
-}
-
-type ShardsFlag = "--for" | "--over";
-
-const isShardsFlag = (word?: string): word is ShardsFlag => word === "--for" || word === "--over";
-
-/** What each flag of hive rent shards is given, in either order, or null when a word is no such flag, or a flag has nothing after it or is there twice. parseArgs isn't for this: it would take a number such as -8 for a flag, and allow the flags before the number. */
-function flagsIn(words: string[]): Partial<Record<ShardsFlag, string>> | null {
-  const given: Partial<Record<ShardsFlag, string>> = {};
-  for (let i = 0; i < words.length; i += 2) {
-    const [flag, value] = [words[i], words[i + 1]];
-    if (!isShardsFlag(flag) || value === undefined || given[flag] !== undefined) return null;
-    given[flag] = value;
-  }
-  return given;
+  const [flag, time] = rest;
+  const isForAWhile = rest.length === 2 && flag === "--for" && word !== "auto" && word !== "off";
+  if (word === "--for" || (rest.length > 0 && !isForAWhile)) return fail(USAGE, 2);
+  say(word === undefined ? await rentShardsText() : await setRentShards(word, time));
 }
 
 /** hive rent profile: has hive ask AWS with the profile called `name` from now on, once AWS has answered with it, or with this computer's own sign-in for --none. With no `name` it says with which of them hive asks. */

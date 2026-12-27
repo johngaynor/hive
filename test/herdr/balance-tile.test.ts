@@ -1003,7 +1003,7 @@ const FILES: [what: string, text: string | null | "a folder", level: object | nu
     ["hive rent shards is auto", ["auto\n", { number: "auto", ends: null }, "Auto", null]],
     ["hive rent shards is off", ["off\n", { number: "off", ends: null }, "Off", null]],
     ["hive rent shards is 8", ["8\n", { number: 8, ends: null }, "8", null]],
-    ["hive rent shards is 12 over 10 minutes", ["12 over 10m\n", { number: 12, ends: null }, "12", null]],
+    ["hive rent shards is 12, which an older hive saved with a time", ["12 over 10m\n", { number: 12, ends: null }, "12", null]],
     ["hive rent shards is 12 for a while, and then 8", [`12 until ${LATER.toISOString()}\n8\n`, { number: 12, ends: LATER.getTime() }, "12", [UNTIL, "dim", null, `until ${momentOf(LATER.getTime())}`]]],
     ["the time of 12 for hive rent shards is over, and 8 holds again", [`12 until ${OVER.toISOString()}\n8\n`, { number: 8, ends: null }, "8", null]],
     ["the file of hive rent shards can't be understood", ["soon\n", { problem: UNKNOWN }, "–", [UNKNOWN, "ansi1", true, UNKNOWN]]],
@@ -1034,8 +1034,8 @@ for (const [what, text, level, shown, caption, figures, max = 32, [setting, prin
   });
 }
 
-/** What hive rent shards says of a number at the level low, and of auto and off, with no dispatcher running. */
-const onNow = (number: number, over: string) => `A run of all the tests goes as ${number} shards when it took longer than ${over} before or hive has counted no run of it that passed, and the dispatcher rents for them by the level, as for any other run.\nNo dispatcher is running, so this counts once one runs.\n`;
+/** What hive rent shards says of a number, and of auto and off, with no dispatcher running. */
+const onNow = (number: number) => `hive rent shards is ${number}, so a run goes as at most ${number} shards, by how long its tests took and how many machines could take it.\nNo dispatcher is running, so this counts once one runs.\n`;
 const SAID_AUTO = "hive rent shards is auto, so a run goes as shards by how long its tests took and how many machines could take it.\nNo dispatcher is running, so this counts once one runs.\n";
 const SAID_OFF = "hive rent shards is off, so no run is split into shards.\nNo dispatcher is running, so this counts once one runs.\n";
 const UNSAVABLE = "What hive rent shards is to be set to can't be saved to ~/.hive/dispatcher/rent-shards: EISDIR: illegal operation on a directory, rename '~/.hive/dispatcher/rent-shards.new' -> '~/.hive/dispatcher/rent-shards'\n";
@@ -1043,18 +1043,16 @@ const NOT_ALLOWED = "hive rent shards takes a whole number from 2 to 32, auto or
 const ONE_WORD = "Give a number of shards, auto or off, as in 8.\n";
 /** Each row is the text of the dispatcher's file rent-shards, or null for none, or a folder in its place, what rent-shards.ts is given, that file then, and what it says: on stdout, or on stderr where it `fails`. */
 const SAVED: [what: string, before: string | null, args: string[], after: string, says: string, fails?: "fails"][] = [
-  ["with no file", null, ["8"], "8\n", onNow(8, "5 minutes")],
-  ["over a number for longer runs, whose time it keeps", "8 over 10m\n", ["16"], "16 over 10m\n", onNow(16, "10 minutes")],
-  ["over a number for a while, whose time it keeps, from now on", `12 over 2m until ${LATER.toISOString()}\n8 over 10m\n`, ["16"], "16 over 2m\n", onNow(16, "2 minutes")],
-  ["over a number for a while that is over, with the time of the one that holds", `12 over 2m until ${OVER.toISOString()}\n8 over 10m\n`, ["16"], "16 over 10m\n", onNow(16, "10 minutes")],
-  ["over a number for longer runs", "8 over 10m\n", ["auto"], "auto\n", SAID_AUTO],
-  ["over a number for longer runs", "8 over 10m\n", ["off"], "off\n", SAID_OFF],
+  ["with no file", null, ["8"], "8\n", onNow(8)],
+  ["alone over a number that an older hive saved with a time", "8 over 10m\n", ["16"], "16\n", onNow(16)],
+  ["alone over a number for a while that an older hive saved with a time, from now on", `12 over 2m until ${LATER.toISOString()}\n8 over 10m\n`, ["16"], "16\n", onNow(16)],
+  ["over a number", "8\n", ["auto"], "auto\n", SAID_AUTO],
   ["over a number for a while, from now on", `12 until ${LATER.toISOString()}\n8\n`, ["off"], "off\n", SAID_OFF],
-  ["over off, which has no time", "off\n", ["4"], "4\n", onNow(4, "5 minutes")],
-  ["over a file that can't be understood", "soon\n", ["32"], "32\n", onNow(32, "5 minutes")],
+  ["over off", "off\n", ["4"], "4\n", onNow(4)],
+  ["over a file that can't be understood", "soon\n", ["32"], "32\n", onNow(32)],
   ["over a file that can't be understood", "soon\n", ["off"], "off\n", SAID_OFF],
   ["when it can't be saved", "a folder", ["16"], "a folder", UNSAVABLE, "fails"],
-  ["that isn't allowed", "8 over 10m\n", ["33"], "8 over 10m\n", NOT_ALLOWED, "fails"],
+  ["that isn't allowed", "8\n", ["33"], "8\n", NOT_ALLOWED, "fails"],
   ["with no word", "8\n", [], "8\n", ONE_WORD, "fails"],
   ["with more than one word", "8\n", ["16", "10m"], "8\n", ONE_WORD, "fails"],
 ];
@@ -1065,9 +1063,9 @@ for (const [what, before, args, after, says, fails] of SAVED) {
       if (before === "a folder") mkdirSync(dispatcherFile("rent-shards"));
       else if (before !== null) writeFileSync(dispatcherFile("rent-shards"), before);
     }, "rent-shards.ts", ...args);
-    assert.deepEqual(ended, fails ? { code: 1, stdout: "", stderr: says } : { code: 0, stdout: says, stderr: "" });
     const file = dispatcherFile("rent-shards");
-    assert.equal(statSync(file).isDirectory() ? "a folder" : readFileSync(file, "utf8"), after);
+    const saved = statSync(file).isDirectory() ? "a folder" : readFileSync(file, "utf8");
+    assert.deepEqual({ ...ended, saved }, { ...(fails ? { code: 1, stdout: "", stderr: says } : { code: 0, stdout: says, stderr: "" }), saved: after });
   });
 }
 

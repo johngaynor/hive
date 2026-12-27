@@ -9,11 +9,13 @@ import { once } from "node:events";
 import { chmodSync, existsSync, readFileSync, renameSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
-import { saveRun } from "../../src/card/run-file.ts";
+import { appendLine, logOf } from "../../src/card/log.ts";
+import type { Entry } from "../../src/card/log.ts";
+import { readRun, saveRun } from "../../src/card/run-file.ts";
 import type { Handoff } from "../../src/card/run-types.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { CLI } from "../dispatching.ts";
-import { clonedRepo, newRun } from "../fake-claude.ts";
+import { clonedRepo, minutesAgo, newRun } from "../fake-claude.ts";
 import { heard } from "../heard.ts";
 
 /** A repo in no space but those that the test puts it in, and the name of its link there. */
@@ -92,13 +94,17 @@ export const listSpaces = (remote: Remote, args: unknown = {}) => call<{ spaces:
 /** The result of a call of get_card, as call gives it. */
 export const getCard = (remote: Remote, args: unknown) => call<any>(remote, "get_card", args);
 
+/** The result of a call of get_card_log, as call gives it. */
+export const getCardLog = (remote: Remote, args: unknown) => call<{ lines: any[] }>(remote, "get_card_log", args);
+
 /** The result of a call of each tool, in the order of tools/list, with arguments that it takes. */
-export const callEach = async (remote: Remote) => [await listSpaces(remote), await listCards(remote), await getCard(remote, { card: "a-card" })];
+export const callEach = async (remote: Remote) => [await listSpaces(remote), await listCards(remote), await getCard(remote, { card: "a-card" }), await getCardLog(remote, { card: "a-card" })];
 
 /** What callEach gives where there are no spaces, and nothing that hive can't read. */
 export const NONE = [
   { isError: false, text: '{"spaces":[]}', found: { spaces: [] } },
   { isError: false, text: '{"cards":[],"unread":[]}', found: { cards: [], unread: [] } },
+  { isError: true, text: "No card has that issue or worktree name.", found: null },
   { isError: true, text: "No card has that issue or worktree name.", found: null },
 ];
 
@@ -110,6 +116,10 @@ export function newCard(checkout: string, name: string, text = name, handoffs: H
   saveRun({ ...newRun(text, folder), handoffs });
   return folder;
 }
+
+/** Adds a line to the log on how a step of the card in `folder` ended. */
+export const logs = (folder: string, step: string, event: Entry["event"], more: Partial<Entry> = {}) =>
+  appendLine(logOf(folder), { time: minutesAgo(1).toISOString(), card: path.basename(folder), run: readRun(folder)!.started, step, event, session: "main", ...more });
 
 /** Has `folder` not be opened until the test ends. It is to be called before the repo is made, since what is set first runs first, and the repo's folder couldn't be removed otherwise. */
 export function shutter(t: TestContext): (folder: string) => void {

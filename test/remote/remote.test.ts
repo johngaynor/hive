@@ -52,10 +52,21 @@ test("a client can start a session with hive remote, ping it, list its tools and
       },
     },
     { name: "get_card", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: { card }, required: ["card"], additionalProperties: false } },
+    {
+      name: "get_card_log",
+      annotations: { readOnlyHint: true },
+      inputSchema: {
+        type: "object",
+        properties: { card, lines: { type: "integer", minimum: 1, maximum: 100, description: "How many lines to give, from 1 to 100. Without it, 20." } },
+        required: ["card"],
+        additionalProperties: false,
+      },
+    },
   ]);
   assert.match(tools[0].description, /^Lists every hive space with its repos\. /);
   assert.match(tools[1].description, /^Lists the cards of every hive space, or of the one named in space, those that need the human first\. /);
   assert.match(tools[2].description, /^Gives how one hive card stands, /);
+  assert.match(tools[3].description, /^Gives the last lines of the log of one hive card's current run, the oldest of them first\. /);
   assert.deepEqual(await callEach(remote), NONE);
 
   assert.equal(await remote.stop(), 130);
@@ -217,8 +228,8 @@ const REFUSED: Refusal[] = [
   ["a request with no method", { jsonrpc: "2.0", id: "b" }, plainly, 400, ["b", -32600, NO_REQUEST]],
   ["a request whose id is null", { ...PING, id: null }, plainly, 400, [null, -32600, NO_REQUEST]],
   ["an unknown method", says(3, "resources/list"), plainly, 200, [3, -32601, "hive remote has no such method."]],
-  ["an unknown tool", says(4, "tools/call", { name: "stop_card" }), plainly, 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards and get_card."]],
-  ["a tool's call with no params", says(5, "tools/call"), plainly, 200, [5, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards and get_card."]],
+  ["an unknown tool", says(4, "tools/call", { name: "stop_card" }), plainly, 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card and get_card_log."]],
+  ["a tool's call with no params", says(5, "tools/call"), plainly, 200, [5, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card and get_card_log."]],
 ];
 
 /** Starts hive remote on a computer whose dispatcher has made its tokens. */

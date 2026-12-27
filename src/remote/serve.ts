@@ -11,6 +11,7 @@ import { HOST } from "../runner/reach.ts";
 import { hasToken } from "../runner/serving.ts";
 import { getCard } from "./card.ts";
 import { listCards } from "./cards.ts";
+import { getCardLog } from "./log.ts";
 import { listSpaces } from "./spaces.ts";
 import { ToolFailed, hiding, ownTokens, shown } from "./texts.ts";
 
@@ -29,6 +30,12 @@ interface Tool {
   does: string;
   call: (given: Record<string, unknown>) => object;
 }
+
+/** What a client is told of the argument that names a card. */
+const CARD = { type: "string", description: "The card's issue, such as LAB-123 or #12, or the name of its worktree, as list_cards gives it." };
+
+/** The most lines of a card's log that are given. */
+const MOST_LINES = 100;
 
 const TOOLS: Tool[] = [
   {
@@ -64,14 +71,30 @@ const TOOLS: Tool[] = [
         "Gives how one hive card stands, with all that it asks the human or why it is stuck. Use it once you know which card is meant, such as from list_cards. It has what list_cards gives of the card, and: step, the step that it stands on; asks, all that it asks when its status is Asking or Approve?; stuck, why it is stuck, when its status is Stuck or No PR, and when it is Stuck at a step that didn't crash, also what its last step said; cost, what it has cost so far in US dollars; issueLink; and pullLink, which is there only while the card waits on its pull request and hive watches the repo, so a card with none can still have a pull request. Each is null when there is none, or when hive can't read what tells it. When several cards have the same issue, the name of its worktree can tell them apart, unless that is the same too.",
       inputSchema: {
         type: "object",
-        properties: { card: { type: "string", description: "The card's issue, such as LAB-123 or #12, or the name of its worktree, as list_cards gives it." } },
+        properties: { card: CARD },
         required: ["card"],
         additionalProperties: false,
       },
       annotations: { readOnlyHint: true },
     },
     does: "read the card",
-    call: ({ card }) => getCard(cardNamed(card)),
+    call: ({ card }) => getCard(cardNamed("get_card", card)),
+  },
+  {
+    definition: {
+      name: "get_card_log",
+      description:
+        "Gives the last lines of the log of one hive card's current run, the oldest of them first. Use it to say what the card did last, such as which steps ran and which tests failed. There is a line as each thing starts, and mostly one as it ends. Each has: time, in UTC; step, the step's name, with /tests after it when the line is about the tests that the step ran, /score when it is about a judge that grades the step or the whole card, and /taken when the human took the step over; and event. A step that started is done, needs-human, failed, crashed or killed as it ends. Tests are passed or failed, a judge scored, crashed or was killed, and what the human took over ended or was killed. What only started may still run, or it ended with no line of that, as when it was stopped, when the tests couldn't be run, or when hive ended with no chance to say so: the log doesn't tell which. A line also has these where the log has them: next, the step that the card goes to once this one is done, or end after its last; seconds, how long it took, which for tests counts their wait in line for a machine too; cost, in US dollars; tests, how many ran; failedTests, the names of those that failed; why, the first sentence of why it crashed; and a judge's label and score, from 0 to 1. A card that has done nothing yet has no lines.",
+      inputSchema: {
+        type: "object",
+        properties: { card: CARD, lines: { type: "integer", minimum: 1, maximum: MOST_LINES, description: `How many lines to give, from 1 to ${MOST_LINES}. Without it, 20.` } },
+        required: ["card"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true },
+    },
+    does: "read the card's log",
+    call: ({ card, lines }) => getCardLog(cardNamed("get_card_log", card), countOf(lines)),
   },
 ];
 
@@ -179,8 +202,15 @@ function argumentsOf({ definition: { name, inputSchema } }: Tool, given: unknown
   return given as Record<string, unknown>;
 }
 
-/** The card that get_card is given. Throws a ToolFailed when that is no text. */
-function cardNamed(card: unknown): string {
-  if (typeof card !== "string") throw new ToolFailed("get_card needs card as text: an issue such as LAB-123 or #12, or the name of a card's worktree.");
+/** The card that `tool` is given. Throws a ToolFailed when that is no text. */
+function cardNamed(tool: string, card: unknown): string {
+  if (typeof card !== "string") throw new ToolFailed(`${tool} needs card as text: an issue such as LAB-123 or #12, or the name of a card's worktree.`);
   return card;
+}
+
+/** How many lines get_card_log is asked for, or undefined when it isn't said. Throws a ToolFailed when that is no number of lines that it gives. */
+function countOf(lines: unknown): number | undefined {
+  if (lines === undefined) return undefined;
+  if (typeof lines !== "number" || !Number.isInteger(lines) || lines < 1 || lines > MOST_LINES) throw new ToolFailed(`get_card_log needs lines as a whole number from 1 to ${MOST_LINES}.`);
+  return lines;
 }

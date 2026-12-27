@@ -58,8 +58,8 @@ const MANY_LISTED = "low          wait     3m      you set it, and the default i
 const NO_IDLE = "~/.hive/dispatcher/rent-idle has no idle time that hive knows. Set one with hive rent idle <time>, as in hive rent idle 1m.\n";
 const IDLE_UNREAD = "The idle time can't be read from ~/.hive/dispatcher/rent-idle: EISDIR: illegal operation on a directory, read\n";
 
-/** Whether a dispatcher runs, or 500 for one that can't answer, or "older" for one of an older hive, or "before" for one of a hive that goes by the level and rents for no shard by itself, or "set shards" for one of a hive that does so only for the shards of hive rent shards, or 404 for one of a hive so old that it can't say how its machines stand. */
-type Dispatcher = boolean | 500 | 404 | "older" | "before" | "set shards";
+/** Whether a dispatcher runs, or 500 for one that can't answer, or "older" for one of an older hive, or "before" for one of a hive that goes by the level and doesn't rent for each shard, or 404 for one of a hive so old that it can't say how its machines stand. */
+type Dispatcher = boolean | 500 | 404 | "older" | "before";
 
 /** The file of the figures, or null for none, or "a folder" in its place, whether a dispatcher runs, what is given after set or reset, how the command ends, what it says, on stdout when it ends with 0 and else on stderr, and the file then. The test's home folder is ~ in what it says. The level moderate holds. The row can end with what rent-idle has before and after, as the file of the figures, and with what hive rent shards is set to. Without, neither is there. */
 type Row = [what: string, file: string | null, dispatcher: Dispatcher, given: string[], status: number, says: string, then: string | null, idle?: [before: string, after: string | null], shards?: string];
@@ -179,8 +179,7 @@ const SAYS: Row[] = [
   ["low wait 3m is refused while the file can't be read", "a folder", true, ["low", "wait", "3m"], 1, `The figures of the rent levels can't be read from ${FILE}: EISDIR: illegal operation on a directory, read\n`, "a folder"],
   ["low wait 3m says the same while hive rent shards has a number, whose shards wait as any other", null, true, ["low", "wait", "3m"], 0, low("has waited 3 minutes"), '{"low":{"wait":3}}\n', undefined, "8\n"],
   ...([
-    ["an older hive, which rents for none by itself", "before", ""],
-    ["an older hive, which rents by itself only for those of hive rent shards", "set shards", ""],
+    ["an older hive, which doesn't rent for each", "before", ""],
     ["a hive so old that it can't say how its machines stand", 404, "The dispatcher is of an older hive, so it can't say which machines run the tests. Stop it, then start it again.\n"],
   ] as [string, Dispatcher, string][]).map(([hive, dispatcher, note]): Row => [`low wait 3m names no shards with a dispatcher of ${hive}`, null, dispatcher, ["low", "wait", "3m"], 0, runsAlone(low("has waited 3 minutes")) + note, '{"low":{"wait":3}}\n']),
 ];
@@ -233,7 +232,7 @@ const rent = (command: string, given: string[]) =>
 for (const [command, [what, file, dispatcher, given, status, says, then, idle, shards]] of [...SAYS.map((row) => ["set", row] as const), ...RESETS.map((row) => ["reset", row] as const)]) {
   test(`hive rent ${command} ${what}`, async (t) => {
     if (dispatcher === false) ownHome(t, "exit 0");
-    else await fakeDispatcher(t, (to) => to.writeHead(typeof dispatcher === "number" ? dispatcher : 200).end(JSON.stringify({ workers: [], waiting: [], ...(dispatcher === "older" ? {} : { renting: { rented: 0, why: null } }), ...(dispatcher === true || dispatcher === "set shards" ? { cantRent: null } : {}), ...(dispatcher === true ? { rentsEachShard: true } : {}) })));
+    else await fakeDispatcher(t, (to) => to.writeHead(typeof dispatcher === "number" ? dispatcher : 200).end(JSON.stringify({ workers: [], waiting: [], ...(dispatcher === "older" ? {} : { renting: { rented: 0, why: null } }), ...(dispatcher === true ? { rentsEachShard: true } : {}) })));
     const [at, idleAt, level] = [dispatcherFile("rent-figures.json"), dispatcherFile("rent-idle"), dispatcherFile("rent-level")];
     mkdirSync(path.dirname(at), { recursive: true });
     writeFileSync(level, "moderate\n");

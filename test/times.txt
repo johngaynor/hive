@@ -150,6 +150,7 @@
 0.1 test/plain.test.ts
 16.0 test/remote/card.test.ts
 22.0 test/remote/cards.test.ts
+7.3 test/remote/log.test.ts
 12.8 test/remote/remote.test.ts
 19.0 test/remote/spaces.test.ts
 0.8 test/remote/texts.test.ts

@@ -170,7 +170,7 @@ const SCENES: [what: string, play: (scene: Scene, t: TestContext) => Promise<voi
       assert.equal(here.said().split(NOT_ALLOWED).length - 1, 1);
       await askForSpike();
       await look();
-      assert.equal((await standsHere())!.cantRent, null);
+      assert.equal((await standsHere())!.renting!.why, null);
       cloud.refuses(ARM, null);
       await look();
       assert.deepEqual(cloud.launched(), drawn(1, 64));

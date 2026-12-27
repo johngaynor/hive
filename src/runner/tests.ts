@@ -37,7 +37,7 @@ import { AREA, AREAS, NOT_RUN, PINNED, SHARDS, WITHOUT, ask as askDispatcher, di
 import type { Dispatcher, Line } from "./reach.ts";
 import { position } from "../card/position.ts";
 import { readRentShards } from "./rent-shards.ts";
-import type { Setting, Word } from "./rent-shards.ts";
+import type { Setting } from "./rent-shards.ts";
 import { RUNS_FOLDER, howEnded, keepRun, outputOf, whenFree } from "./runs.ts";
 import { openOwn } from "../files.ts";
 import { fileOf, git, gitRaw } from "../git/git.ts";
@@ -45,7 +45,7 @@ import { routineIn } from "../routine/routine-note.ts";
 import type { RoutineNote } from "../routine/routine-note.ts";
 import { isLocked, readRun } from "../card/run-file.ts";
 import { readTestRules } from "../repo/commands.ts";
-import { rentsForShards, standsHere } from "./stands.ts";
+import { standsHere } from "./stands.ts";
 import type { Stand, Stands } from "./stands.ts";
 import { TO_RUN, countTests, lockTests, noteTester, noteTests, readReport, reportTests, testsReport } from "./tests-report.ts";
 import { TIMES, inArea, readTimes } from "./times.ts";
@@ -87,10 +87,9 @@ exit $code`;
  * that failed, the tests that did come last. While a dispatcher runs on this
  * computer, they go through that, and as shards, as testInParts says, when the
  * test-shards in the repo's hive.yaml on origin's default branch is true or a
- * number, and either hive rent shards has set how many, as shardsSet says, or
- * they took long enough before, or are estimated to, as shardsWanted says, and 2 or more machines
- * could take them, also ones that the dispatcher may still rent, as shardsNow says. While hive rent
- * shards is off, they go as one, as neverSplit says. Each area of the
+ * number, they took long enough before, or are estimated to, as shardsWanted says, and 2 or more machines
+ * could take them, also ones that the dispatcher may still rent, as shardsNow says. A number of hive rent
+ * shards is the most that they go as, and while that is off, they go as one, as neverSplit says. Each area of the
  * run that test-on there pins goes as a run of its own, only to the machine that it is pinned to, and the rest leaves it out, as
  * partsOf says. Otherwise they run here at once, on a Mac in
  * hive's sandbox, as on a worker, and in the checkout of hive that runs this
@@ -135,11 +134,10 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
         const { shards, pins, pinned } = rulesFor(checkout, areas);
         for (const { area, machine } of pins) console.error(plain(`${area} runs on ${machine}, where the repo's hive.yaml pins it.`));
         const rest = restOf(areas, pins);
-        const setting = shards === null || rest === null || rest.areas.length > 0 ? null : rentShardsOrAuto();
-        const set = shards === null || rest === null || setting === null ? null : await shardsSet(checkout, rest, shards, setting);
-        const { wanted, estimate } = set !== null ? { wanted: set.wanted, estimate: null } : shards === null || rest === null ? AS_ONE : shardsWanted(checkout, rest, pinned);
+        const { wanted, estimate } = shards === null || rest === null ? AS_ONE : shardsWanted(checkout, rest, pinned);
+        const setting = wanted === 1 ? "auto" : rentShardsOrAuto();
         const hasPins = pins.length > 0;
-        const { split, fewer } = set ?? (shards === null || wanted === 1 ? { split: null } : (setting ?? rentShardsOrAuto()) === "off" ? neverSplit(hasPins) : await shardsNow(wanted, shards, hasPins));
+        const { split, fewer } = shards === null || wanted === 1 ? { split: null } : setting === "off" ? neverSplit(hasPins) : await shardsNow(wanted, setting === "auto" ? Infinity : setting, shards, hasPins);
         if (split !== null && estimate !== null) console.error(`hive has counted no run of these tests that passed, so it estimates ${Math.round(estimate)} seconds, by ${TIMES}.`);
         const parts = partsOf(rest, pins, split);
         const queued: Queued = { split: randomUUID(), wanted, why: fewer };
@@ -363,7 +361,7 @@ interface Split {
 interface Queued {
   /** The id that all the runs of this hive test share, and those of no other. */
   split: string;
-  /** Into how many shards the run was best split, as shardsWanted has it, or 1 when it can't be split, or how many hive rent shards has set for it, as shardsSet has it. It isn't of the pinned areas. */
+  /** Into how many shards the run was best split, as shardsWanted has it, or 1 when it can't be split. It isn't of the pinned areas. */
   wanted: number;
   /** Why it got fewer, or undefined when it didn't. */
   why?: string | undefined;
@@ -374,11 +372,12 @@ const CANT_SAY = "the dispatcher couldn't say which machines are free";
 
 /**
  * Into how many shards a run goes now that is best split into `wanted`, 2 or more,
- * as shardsWanted has it, when `testShards` is the most that the repo's hive.yaml
+ * as shardsWanted has it, when `set` is the number of hive rent shards, or Infinity
+ * when that is auto, and `testShards` is the most that the repo's hive.yaml
  * gives, or Infinity when that sets no most. It asks the dispatcher how its
  * machines stand, just before the run is handed in. The run goes as one, and it says why, when fewer than
  * 2 machines could take it, or when the dispatcher can't say. Otherwise it goes as the
- * smallest of `wanted`, `testShards` and the number of machines that could take it,
+ * smallest of `wanted`, `set`, `testShards` and the number of machines that could take it,
  * and the first of those that is the smallest is why. It is said to be by how long
  * the tests took also when mostShards made `wanted` smaller, or when that goes by an estimate. The runs
  * that wait change nothing of it. The machines that could take it are the connected ones, as
@@ -391,7 +390,7 @@ const CANT_SAY = "the dispatcher couldn't say which machines are free";
  * for a run that goes as one, and `fewer` is why it isn't `wanted`, in the words that
  * the Services tile shows.
  */
-async function shardsNow(wanted: number, testShards: number, hasPins: boolean): Promise<{ split: Split | null; fewer?: string }> {
+async function shardsNow(wanted: number, set: number, testShards: number, hasPins: boolean): Promise<{ split: Split | null; fewer?: string }> {
   const why = asOne(hasPins);
   const stands = await standsOrWhy(hasPins);
   if (stands === null) return { split: null, fewer: CANT_SAY };
@@ -401,17 +400,15 @@ async function shardsNow(wanted: number, testShards: number, hasPins: boolean): 
     console.error(`${why} ${fewer}.`);
     return { split: null, fewer };
   }
-  const n = Math.min(wanted, testShards, machines);
+  const n = Math.min(wanted, set, testShards, machines);
   if (n === wanted) return { split: { n, why: "by how long they took before" } };
-  if (n === testShards) return byFile(n);
+  if (n === set) return { split: { n, why: "as hive rent shards says" }, fewer: `hive rent shards is ${n}` };
+  if (n === testShards) return { split: { n, why: "as the repo's hive.yaml says" }, fewer: `test-shards in hive.yaml is ${n}` };
   return { split: { n, why: "one for each machine that could take them" }, fewer: `only ${n} machines could take them` };
 }
 
 /** Whether the machine counts as one that could take a run that isn't pinned, now or once it has ended the run that it has, by what the dispatcher says of it. That doesn't say of a busy machine that it is held, so one that is counts until its run has ended, though it gets no other. One that is kept for pinned runs has `isKept` only while a machine that isn't kept could take runs, and a spare is as any other. What a dispatcher of an older hive leaves out keeps no machine from counting. */
 const couldTake = ({ state, isOff, isConnected, isKept }: Stand) => (state === "idle" || state === "busy") && isOff !== true && isConnected !== false && isKept !== true;
-
-/** What a run that wanted more shards goes as when test-shards in the repo's hive.yaml is what made it `n`. */
-const byFile = (n: number) => ({ split: { n, why: "as the repo's hive.yaml says" }, fewer: `test-shards in hive.yaml is ${n}` });
 
 /** How the dispatcher's machines stand, or null when it can't say, for which the run goes as one, and hive test says why. When the dispatcher has just ended, it is null too, and nothing is said, since handing the run in says that none runs. */
 async function standsOrWhy(hasPins: boolean): Promise<Stands | null> {
@@ -425,12 +422,10 @@ async function standsOrWhy(hasPins: boolean): Promise<Stands | null> {
 
 /**
  * What hive rent shards is set to, or auto when that can't be told, for which hive test
- * says why. runTests asks it once at most for a run. A number is only for a rest of all
- * the tests, so it is asked first of all for one, also when that is short. For a rest of
- * some areas, it is asked only when that wants 2 or more shards, so that no other says
- * that the file can't be read.
+ * says why. runTests asks it only for a run that wants 2 or more shards, so that no
+ * other says that the file can't be read.
  */
-function rentShardsOrAuto(): Setting | Word {
+function rentShardsOrAuto(): Setting {
   try {
     return readRentShards();
   } catch (error) {
@@ -444,39 +439,6 @@ function neverSplit(hasPins: boolean): { split: null; fewer: string } {
   const fewer = "hive rent shards is off";
   console.error(`${asOne(hasPins)} ${fewer}.`);
   return { split: null, fewer };
-}
-
-/**
- * Into how many shards a rest of all the tests goes by the number that hive rent shards
- * has `set`, which is what it `wanted`, or null when it goes by shardsWanted and
- * shardsNow, as at auto, or as one, as at off. The number is only for a rest of all the tests that is long, as isLong has
- * it by the time that is set with the number, and only while the dispatcher can rent: at
- * a level that isn't off, and with nothing that keeps it from renting, as `cantRent` of
- * State has it. One of an older hive, which doesn't rent for each shard that waits as
- * rentsForShards says, counts as one that can't. The rest then goes as that many shards, also when shardsWanted
- * would leave it whole, whatever runs wait and however few machines are idle, or as
- * `testShards` when that is smaller, as shardsNow has it. How long the tests took is asked before the dispatcher, and when the runs can't be read,
- * shardsWanted says why. When the dispatcher can't say how it stands, the rest goes as
- * one.
- */
-async function shardsSet(checkout: string, { without }: Rest, testShards: number, set: Setting | Word): Promise<{ wanted: number; split: Split | null; fewer?: string } | null> {
-  if (typeof set === "string" || !isLong(checkout, without, set.over)) return null;
-  const { shards: wanted } = set;
-  const stands = await standsOrWhy(without.length > 0);
-  if (stands === null) return { wanted, split: null, fewer: CANT_SAY };
-  const { level = "off", cantRent } = stands;
-  if (level === "off" || cantRent !== null || !rentsForShards(stands)) return null; // An older dispatcher leaves out one of these or more.
-  return { wanted, ...(testShards < wanted ? byFile(testShards) : { split: { n: wanted, why: "as hive rent shards says" } }) };
-}
-
-/** Whether a run of all the tests but those in `without` counts as long: when it took more than `over` seconds before, as secondsBefore says, and also when no run counts, since it may well be. It is false when the runs can't be read. */
-function isLong(checkout: string, without: string[], over: number): boolean {
-  try {
-    const seconds = secondsBefore(checkout, [], without);
-    return seconds === null || seconds > over;
-  } catch {
-    return false;
-  }
 }
 
 /** Says when one shard held up the last split run of what a shard is of, as unevenBefore finds it, so that whoever looks after the repo's tests can deal them out better. The run goes the same way whatever this finds, also when the history can't be read, and then it says nothing. */
