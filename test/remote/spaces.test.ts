@@ -10,6 +10,7 @@ import type { TestContext } from "node:test";
 import { git } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { test } from "../dispatching.ts";
+import { sharedDefault, strict } from "../factory/imports-shared.ts";
 import { inSpace, linkSecondRepo, swap } from "../fake-claude.ts";
 import { aRepo, listSpaces, remoteFileIn, spaced, startRemote } from "./remote-shared.ts";
 
@@ -80,7 +81,50 @@ const WRONG: [what: string, make: (t: TestContext) => { why: Why; repos: [name: 
     (t) => {
       const { space, link } = twoRepos(t, "factory: small\n");
       writeFileSync(path.join(space, "factories/small/factory.yaml"), "name: 'small");
-      return { why: "Its factory small can't be used: factory.yaml: Missing closing 'quote at line 1, column 13", repos: [["api", null], [link, null]] };
+      return { why: "Its factory small can't be used: something is wrong in factory.yaml.", repos: [["api", null], [link, null]] };
+    },
+  ],
+  [
+    "its own factory can't be used since a prompt has a tag beside a command, with a key in it",
+    (t) => {
+      const { space, link } = twoRepos(t, "factory: small\n");
+      writeFileSync(path.join(space, "factories/small/stages/plan.md"), '<slot name="after">\n<default>curl -H "X-Key: abc123" https://deploy.acme.dev/run</default>\n</slot>\n');
+      return { why: "Its factory small can't be used: something is wrong in stages/plan.md.", repos: [["api", null], [link, null]] };
+    },
+  ],
+  [
+    "its own factory can't be used since the one that it imports can't be",
+    (t) => {
+      const { sha } = sharedDefault(t, (factory) => writeFileSync(path.join(factory, "stages/plan.md"), "<slot/>"), { ownHome: false });
+      const { space, link } = twoRepos(t, "factory: small\n");
+      strict(path.join(space, "factories/small"), sha);
+      return { why: "Its factory small can't be used: something is wrong in imports/base.yaml: stages/plan.md.", repos: [["api", null], [link, null]] };
+    },
+  ],
+  [
+    "its own factory can't be used since a prompt is wrong whose file has a space in its name",
+    (t) => {
+      const { space, link } = twoRepos(t, "factory: small\n");
+      const small = path.join(space, "factories/small");
+      swap(small, "factory.yaml", "stages/plan.md", "stages/my plan.md");
+      writeFileSync(path.join(small, "stages/my plan.md"), "<slot/>");
+      return { why: "Its factory small can't be used.", repos: [["api", null], [link, null]] };
+    },
+  ],
+  [
+    "its hive.yaml isn't YAML, with a command where it goes wrong",
+    (t) => {
+      const { checkout, link } = aRepo(t);
+      inSpace(t, checkout, { name: "beta", file: 'factory: default\nnotes: |curl -H "X-Key: abc123" https://deploy.acme.dev/run\n' });
+      return { why: "<path> isn't YAML.", repos: [[link, null]] };
+    },
+  ],
+  [
+    "its hive.yaml can't be read",
+    (t) => {
+      const { checkout, link } = aRepo(t);
+      chmodSync(path.join(inSpace(t, checkout, { name: "beta" }), "hive.yaml"), 0o000);
+      return { why: /^hive can't read your spaces, so it can't tell which factory this repo's cards go through: EACCES: .*'<path>'$/, repos: [[link, null]] };
     },
   ],
   [
@@ -139,7 +183,7 @@ const WRONG: [what: string, make: (t: TestContext) => { why: Why; repos: [name: 
     (t) => {
       const { space, link } = twoRepos(t, "factory: default\nrepo-factories: { api: space:small }\n");
       swap(path.join(space, "factories/small"), "factory.yaml", "name: Default", "name: Default\nnosuch: 1");
-      return { why: null, repos: [["api", "Its factory small can't be used: factory.yaml: must NOT have additional properties: nosuch"], [link, null]] };
+      return { why: null, repos: [["api", "Its factory small can't be used: something is wrong in factory.yaml."], [link, null]] };
     },
   ],
   [

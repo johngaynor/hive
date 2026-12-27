@@ -15,7 +15,7 @@ import type { Handoff } from "../../src/card/run-types.ts";
 import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { test } from "../dispatching.ts";
 import { inSpace, linkSecondRepo, newRun } from "../fake-claude.ts";
-import { aRepo, listCards, remoteFileIn, spaced, startRemote } from "./remote-shared.ts";
+import { aRepo, listCards, listSpaces, remoteFileIn, spaced, startRemote } from "./remote-shared.ts";
 
 const handedOff = (step: string, text: string, next: string | null): Handoff => ({ step, text, next, session: "main", answers: [] });
 
@@ -69,6 +69,18 @@ test("list_cards with a space gives the cards and what couldn't be read of that 
   assert.deepEqual(await given("beta"), { cards: [{ name: "own", repo: "api", space: "beta" }, { name: "shared", repo: shared.link, space: "beta" }], unread: [] });
   assert.deepEqual(await given("acme"), { cards: [{ name: "shared", repo: shared.link, space: "acme" }], unread: [{ space: "acme", repo: "web", card: null, why: "It leads to <path>, which isn't there" }] });
   assert.deepEqual(await given("gone"), { cards: [], unread: [{ space: "gone", repo: null, card: null, why: "It leads to <path>, which isn't there" }] });
+});
+
+test("list_cards with a space gives its cards while the repos of another space can't be listed", async (t) => {
+  const { checkout } = aRepo(t);
+  inSpace(t, checkout, { name: "acme" });
+  newCard(checkout, "A card");
+  const repos = path.join(inSpace(t, aRepo(t).checkout, { name: "beta" }), "repos");
+  rmSync(repos, { recursive: true });
+  symlinkSync("repos", repos);
+  const { isError, found } = await listCards(await startRemote(t), { space: "acme" });
+  assert.equal(isError, false);
+  assert.deepEqual([found!.cards.map(({ name, space }) => [name, space]), found!.unread], [[["a-card", "acme"]], []]);
 });
 
 test("list_cards with a space hides the path of another space's repo in a card's title whole", async (t) => {
@@ -297,16 +309,18 @@ const NO_SPACES: [what: string, put: (spaces: string) => void, says: RegExp | nu
   ["nothing", () => {}, null],
 ];
 for (const [what, put, says] of NO_SPACES) {
-  test(`list_cards ${says === null ? "lists none" : "says why it lists none"} when ${what} is where the spaces are to be`, async (t) => {
+  test(`each tool ${says === null ? "lists none" : "says why it lists none"} when ${what} is where the spaces are to be`, async (t) => {
     const [spaces, aside] = ["spaces", "spaces-aside"].map((name) => path.join(homedir(), ".hive", name)) as [string, string];
     mkdirSync(spaces, { recursive: true });
     renameSync(spaces, aside);
     t.after(() => (rmSync(spaces, { force: true }), renameSync(aside, spaces)));
     put(spaces);
-    const { isError, text, found } = await listCards(await startRemote(t));
-    if (says === null) return assert.deepEqual([isError, found], [false, { cards: [], unread: [] }]);
-    assert.deepEqual([isError, found], [true, null]);
-    assert.match(text, says);
+    const remote = await startRemote(t);
+    for (const [tool, none] of [[listCards, { cards: [], unread: [] }], [listSpaces, { spaces: [] }]] as const) {
+      const { isError, text, found } = await tool(remote);
+      assert.deepEqual([isError, found], says === null ? [false, none] : [true, null]);
+      if (says !== null) assert.match(text, says);
+    }
   });
 }
 
@@ -316,20 +330,23 @@ const NO_HIVE: [what: string, put: (hive: string) => void, says: RegExp][] = [
   ["a file", (hive) => writeFileSync(hive, ""), /^hive can't read one of its own tokens, so it can't keep it out of an answer\.$/],
 ];
 for (const [what, put, says] of NO_HIVE) {
-  test(`list_cards says why it lists none when ~/.hive becomes ${what} while hive remote runs`, async (t) => {
+  test(`each tool says why it lists none when ~/.hive becomes ${what} while hive remote runs`, async (t) => {
     const remote = await startRemote(t);
     const hive = path.join(homedir(), ".hive");
     renameSync(hive, `${hive}-aside`);
-    let given: Awaited<ReturnType<typeof listCards>>;
+    const given: Awaited<ReturnType<typeof listCards | typeof listSpaces>>[] = [];
     try {
       put(hive);
-      given = await listCards(remote);
+      for (const tool of [listCards, listSpaces]) given.push(await tool(remote));
     } finally { // At once, since hive remote removes its lock there as it ends.
       rmSync(hive, { force: true });
       renameSync(`${hive}-aside`, hive);
     }
-    assert.deepEqual([given.isError, given.found], [true, null]);
-    assert.match(given.text, says);
+    assert.equal(given.length, 2);
+    for (const { isError, text, found } of given) {
+      assert.deepEqual([isError, found], [true, null]);
+      assert.match(text, says);
+    }
   });
 }
 

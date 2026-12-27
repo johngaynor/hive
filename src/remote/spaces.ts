@@ -14,7 +14,7 @@ import { SpacesUnread, eachLink, eachSpace, isMisnamed, missingFrom, listSpaces 
 import type { LinkOrWhy, SpaceListing } from "../space/space.ts";
 import { ToolFailed, hiding, ownTokens, reason, shown } from "./texts.ts";
 
-/** A space or a repo of one, by name, and why it can't be used, or null when it can. */
+/** A space or a repo of one, by name, and what hive finds wrong with it, or null when that is nothing. A repo with null may still start no card, such as when its space's factory can't be used or it is in another space too. */
 interface Told {
   name: string;
   why: string | null;
@@ -101,11 +101,14 @@ function whyNoCard(link: LinkOrWhy, links: LinkOrWhy[], listing: SpaceListing): 
   return (named === undefined ? null : whyOf(named, listing)) ?? listing.notFor?.find(({ name }) => name === link.name)?.why ?? null;
 }
 
-/** The problem of what is named for a space or a repo, or null. When it is that the factory can't be used, the first thing that is wrong with it is given in place of hive's first sentence, which doesn't say that. */
+/** The files that a problem of a factory starts with, each before a colon, but the last maybe before a space, where the key in it follows. More than one is of an import file, and then a file of the factory that it imports. */
+const FILES = /^(?:[\w@./-]*[./][\w@./-]*: )*(?:[\w@./-]*[./][\w@./-]*(?=:)|[\w@./-]*\.(?:ya?ml|md)(?= ))/;
+
+/** The problem of what is named for a space or a repo, or null. When it is that the factory can't be used, which hive's first sentence doesn't say, it is given as that, with the file that the first thing wrong with it is in. What is wrong there isn't given, and neither is why the space's hive.yaml isn't YAML, since either can quote the file, such as a line with a command or a key in it. */
 function whyOf({ uses, problem }: Pick<SpaceListing, "uses" | "problem">, { factories }: SpaceListing): string | null {
   if (problem === undefined) return null;
   const problems = factories.find(({ folder }) => folder === uses?.folder)?.problems;
-  if (uses === undefined || problems === undefined) return problem;
-  const first = problems.find((one) => !one.endsWith(LEADS)) ?? problems[0]!;
-  return `Its factory ${uses.name} can't be used: ${first.replace(/:$/, "")}`; // What is wrong with a file's YAML ends in a colon.
+  if (uses === undefined || problems === undefined) return problem.replace(/(\/hive\.yaml isn't YAML): .*/s, "$1.");
+  const [files] = FILES.exec(problems.find((one) => !one.endsWith(LEADS)) ?? "") ?? [];
+  return `Its factory ${uses.name} can't be used${files === undefined ? "" : `: something is wrong in ${files}`}.`;
 }
