@@ -13,7 +13,7 @@ import { git } from "../../src/git/git.ts";
 import { mayNotEncrypt } from "../../src/runner/reach.ts";
 import { CLI, LIMIT, otherComputer, ownAddresses, test, until } from "../dispatching.ts";
 import { clonedHive, modeOf } from "../fake-claude.ts";
-import { getCard, listCards, listSpaces,remoteFileIn, send, startRemote } from "./remote-shared.ts";
+import { NONE, callEach, listCards, listSpaces, remoteFileIn, send, startRemote } from "./remote-shared.ts";
 import type { Remote } from "./remote-shared.ts";
 
 /** A second hive remote in that home folder, which is to end by itself. */
@@ -56,9 +56,7 @@ test("a client can start a session with hive remote, ping it, list its tools and
   assert.match(tools[0].description, /^Lists every hive space with its repos\. /);
   assert.match(tools[1].description, /^Lists the cards of every hive space, or of the one named in space, those that need the human first\. /);
   assert.match(tools[2].description, /^Gives how one hive card stands, /);
-  assert.deepEqual(await listSpaces(remote), { isError: false, text: '{"spaces":[]}', found: { spaces: [] } });
-  assert.deepEqual(await listCards(remote), { isError: false, text: '{"cards":[],"unread":[]}', found: { cards: [], unread: [] } });
-  assert.deepEqual(await getCard(remote, { card: "a-card" }), { isError: true, text: "No card has that issue or worktree name.", found: null });
+  assert.deepEqual(await callEach(remote), NONE);
 
   assert.equal(await remote.stop(), 130);
   assert.ok(!remote.said().includes(remote.token), "it doesn't print its token");
@@ -262,9 +260,9 @@ test("a tool gives no answer while hive can't read one of its own tokens, which 
   const remote = await besideDispatcher(t);
   const file = path.join(remote.home, ".hive/dispatcher/token");
   writeFileSync(file, "");
-  for (const tool of [listCards, listSpaces]) assert.equal((await tool(remote)).isError, false, "an empty one is as none");
+  assert.deepEqual(await callEach(remote), NONE, "an empty one is as none");
   rmSync(file);
-  for (const tool of [listCards, listSpaces]) assert.equal((await tool(remote)).isError, false, "none is fine");
+  assert.deepEqual(await callEach(remote), NONE, "none is fine");
   mkdirSync(file); // Which can't be read as a file.
-  for (const tool of [listCards, listSpaces]) assert.deepEqual(await tool(remote), { isError: true, text: "hive can't read one of its own tokens, so it can't keep it out of an answer.", found: null });
+  for (const given of await callEach(remote)) assert.deepEqual(given, { isError: true, text: "hive can't read one of its own tokens, so it can't keep it out of an answer.", found: null });
 });

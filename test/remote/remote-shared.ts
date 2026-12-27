@@ -92,6 +92,16 @@ export const listSpaces = (remote: Remote, args: unknown = {}) => call<{ spaces:
 /** The result of a call of get_card, as call gives it. */
 export const getCard = (remote: Remote, args: unknown) => call<any>(remote, "get_card", args);
 
+/** The result of a call of each tool, in the order of tools/list, with arguments that it takes. */
+export const callEach = async (remote: Remote) => [await listSpaces(remote), await listCards(remote), await getCard(remote, { card: "a-card" })];
+
+/** What callEach gives where there are no spaces, and nothing that hive can't read. */
+export const NONE = [
+  { isError: false, text: '{"spaces":[]}', found: { spaces: [] } },
+  { isError: false, text: '{"cards":[],"unread":[]}', found: { cards: [], unread: [] } },
+  { isError: true, text: "No card has that issue or worktree name.", found: null },
+];
+
 export const handedOff = (step: string, text: string, next: string | null): Handoff => ({ step, text, next, session: "main", answers: [] });
 
 /** A card in the repo of `checkout`, whose worktree is named after `name`, with those hand-offs. Gives back its worktree. */
