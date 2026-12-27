@@ -328,6 +328,11 @@ const NO_START: [why: string, set: (t: TestContext, home: string, taken: number)
   ["its address is a name", (_, home) => setIn(home, "address", "mac.local\n"), (home) => `The dispatcher can't listen on mac.local, which is in ${home}/.hive/address, since that is no IP address. Put one of this computer's there, such as its Tailscale address, or remove the file to listen only on 127.0.0.1, for this computer alone.\n`],
   ...["0.0.0.0", "::", "::ffff:0.0.0.0"].map((every): (typeof NO_START)[number] => [`its address is ${every}`, (_, home) => setIn(home, "address", `${every}\n`), (home) => `${every}, which is in ${home}/.hive/address, isn't one address but stands for every network. Put one of this computer's IP addresses there, such as its Tailscale address, or remove the file to listen only on 127.0.0.1, for this computer alone.\n`]),
   ["the file with its address can't be read", (_, home) => mkdirSync(path.join(home, ".hive/address"), { recursive: true }), (home) => `The address to listen on can't be read from ${home}/.hive/address: EISDIR: illegal operation on a directory, read\n`],
+  ["the file with its token is empty", (_, home) => {
+    const file = path.join(home, ".hive/dispatcher/token");
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, "\n");
+  }, (home) => `There is no token in ${home}/.hive/dispatcher/token. Remove that file, and the dispatcher makes a new one.\n`],
   ["its computer doesn't have its address", (_, home) => setIn(home, "address", "192.0.2.1\n"), (home) => `The dispatcher can't listen on 192.0.2.1, which is in ${home}/.hive/address, since this computer doesn't have that address now. If it is a Tailscale address, see that Tailscale is on.\n`],
   ["something else listens on its port of 127.0.0.1 alone, and not of its address", async (t, home) => {
     const other = createServer();

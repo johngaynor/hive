@@ -278,18 +278,36 @@ export function eachLink(space: string): LinkOrWhy[] {
     } catch (error) {
       const { code, message } = error as NodeJS.ErrnoException;
       if (code !== "ENOENT" && code !== "ENOTDIR") return [{ name, main: null, why: message, mayBeRepo: true }];
-      let target: string;
-      try {
-        target = readlinkSync(link);
-      } catch {
-        return []; // It was taken away or replaced since the links were listed.
-      }
-      return none(null, `It leads to ${missingAt(path.isAbsolute(target) ? target : `${path.dirname(link)}/${target}`)}, which isn't there`);
+      const nowhere = whyNowhere(link);
+      return nowhere === null ? [] : none(null, nowhere); // With null, it was taken away or replaced since the links were listed.
     }
     const { opens, closed, mayBeRepo } = triedAt(main);
     if (closed !== null) return [{ name, main, why: closed, mayBeRepo }];
     return opens ? [{ name, main, why: null }] : none(main, `It leads to ${main}, which is no git checkout`);
   });
+}
+
+/** That the link `link` leads to where nothing is, or null when missingFrom gives none. */
+function whyNowhere(link: string): string | null {
+  const missing = missingFrom(link);
+  return missing === null ? null : `It leads to ${missing}, which isn't there`;
+}
+
+/** Where the link `link` leads when nothing is there, or null when it is no link, leads to something or can't be followed, as one that leads to itself. */
+export function missingFrom(link: string): string | null {
+  try {
+    realpathSync.native(link);
+    return null;
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code !== "ENOENT" && code !== "ENOTDIR") return null; // missingAt would follow a link to itself without end.
+  }
+  try {
+    const target = readlinkSync(link);
+    return missingAt(path.isAbsolute(target) ? target : `${path.dirname(link)}/${target}`);
+  } catch {
+    return null;
+  }
 }
 
 /** Where `file`, a whole path at which nothing is, really leads: each link on the way is followed as the system does it, a relative one from the real folder that it is in, up to the first name that isn't there. */
@@ -403,6 +421,32 @@ export function reposOfSpaces(says: (line: string) => void): string[] {
     if (!(error instanceof SpacesUnread)) throw error;
     throw new HiveError(`hive can't read your spaces, so it can't brief you on your cards: ${error.why}`);
   }
+}
+
+/** Each space in ~/.hive/spaces, by name: the folders there whose names don't start with a dot. One that can't be looked at, or that is a link to where nothing is, has why, and the others are there all the same. Nothing in a space is read. None when there is nothing at ~/.hive/spaces. It throws a SpacesUnread when that itself can't be read, also when it or ~/.hive is a link to where nothing is, or no folder. */
+export function eachSpace(): { name: string; folder: string; why: string | null }[] {
+  const all = path.join(homedir(), ".hive/spaces");
+  const found = ifThere(() => readdirSync(all));
+  if (found === null) {
+    for (const at of [path.dirname(all), all]) {
+      if (ifThere(() => lstatSync(at)) === null || ifThere(() => statSync(at).isDirectory()) === true) continue;
+      const missing = missingFrom(at);
+      throw new SpacesUnread(missing === null ? `${at} is no folder` : `${at} leads to ${missing}, which isn't there`);
+    }
+    return [];
+  }
+  const names = found.filter((name) => !name.startsWith(".")).sort();
+  return names.flatMap((name): ReturnType<typeof eachSpace> => {
+    const folder = path.join(all, name);
+    try {
+      const isFolder = ifThere(() => statSync(folder).isDirectory());
+      const why = isFolder === null ? whyNowhere(folder) : null;
+      return isFolder === true || why !== null ? [{ name, folder, why }] : [];
+    } catch (error) {
+      if (!(error instanceof SpacesUnread)) throw error;
+      return [{ name, folder, why: error.why }];
+    }
+  });
 }
 
 /** A link in the `repos` of a space, by name, with the main folder that it leads to, or null when it leads nowhere. */

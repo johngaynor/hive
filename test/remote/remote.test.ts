@@ -1,0 +1,215 @@
+// Starts hive: remote
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import type { AddressInfo } from "node:net";
+import path from "node:path";
+import type { TestContext } from "node:test";
+import { remotePortIn } from "../../src/remote/run.ts";
+import { HiveError } from "../../src/error.ts";
+import { git } from "../../src/git/git.ts";
+import { CLI, LIMIT, otherComputer, ownAddresses, test, until } from "../dispatching.ts";
+import { clonedHive, modeOf } from "../fake-claude.ts";
+import { listCards, remoteFileIn, send, startRemote } from "./remote-shared.ts";
+import type { Remote } from "./remote-shared.ts";
+
+/** A second hive remote in that home folder, which is to end by itself. */
+function another(home: string, port = "0") {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, "remote"], { cwd: home, env: { ...process.env, HOME: home, HIVE_REMOTE_PORT: port }, encoding: "utf8", timeout: LIMIT, killSignal: "SIGKILL" });
+  return { status, stdout, stderr };
+}
+
+const VERSION = (JSON.parse(readFileSync(path.join(import.meta.dirname, "../../package.json"), "utf8")) as { version: string }).version;
+
+const says = (id: string | number, method: string, params?: unknown) => ({ jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) });
+
+test("a client can start a session with hive remote, ping it, list its one tool and call it, and it never prints its token", async (t) => {
+  const { home } = otherComputer(t);
+  const remote = await startRemote(t, home);
+  const { port } = new URL(remote.url);
+  assert.equal(remote.said(), `Serving how your cards stand, for AI apps on this computer alone, at http://127.0.0.1:${port}/mcp. Each request needs the token in ${home}/.hive/remote/token. Stop it with Ctrl-C.\n`);
+
+  const begun = await send(remote, says(0, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } }));
+  assert.equal(begun.headers.get("content-type"), "application/json");
+  assert.deepEqual([begun.status, begun.json], [200, { jsonrpc: "2.0", id: 0, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "hive", version: VERSION } } }]);
+  const headers = { "mcp-protocol-version": "2025-06-18" };
+  const noted = await send(remote, { jsonrpc: "2.0", method: "notifications/initialized" }, { headers });
+  assert.deepEqual([noted.status, noted.text], [202, ""]);
+  assert.deepEqual((await send(remote, says("a", "ping"), { headers })).json, { jsonrpc: "2.0", id: "a", result: {} });
+
+  const { tools } = (await send(remote, says(2, "tools/list"), { headers })).json.result;
+  assert.deepEqual(tools.map(({ name, annotations, inputSchema }: any) => ({ name, annotations, inputSchema })), [
+    { name: "list_cards", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+  ]);
+  assert.match(tools[0].description, /^Lists the cards of every hive space, those that need the human first\. /);
+  assert.deepEqual(await listCards(remote), { isError: false, text: '{"cards":[],"unread":[]}', found: { cards: [], unread: [] } });
+
+  assert.equal(await remote.stop(), 130);
+  assert.ok(!remote.said().includes(remote.token), "it doesn't print its token");
+  assert.equal(existsSync(remoteFileIn(home, "lock")), false);
+});
+
+test("initialize gives back a version that hive remote knows, and otherwise the newest", async (t) => {
+  const remote = await startRemote(t, otherComputer(t).home);
+  for (const [asked, given] of [["2025-06-18", "2025-06-18"], ["2025-11-25", "2025-11-25"], ["2024-11-05", "2025-11-25"], [undefined, "2025-11-25"]]) {
+    assert.equal((await send(remote, says(1, "initialize", { protocolVersion: asked }))).json.result.protocolVersion, given, String(asked));
+  }
+});
+
+test("hive remote listens on 127.0.0.1 alone", async (t) => {
+  const remote = await startRemote(t, otherComputer(t).home);
+  const { port } = new URL(remote.url);
+  const answers = (host: string) => fetch(`http://${host.includes(":") ? `[${host}]` : host}:${port}/mcp`, { signal: AbortSignal.timeout(10_000) }).then(({ status }) => status, () => null);
+  assert.equal(await answers("127.0.0.1"), 401);
+  const others = (await ownAddresses()).filter((host) => host !== "127.0.0.1");
+  assert.ok(others.some((host) => !host.includes(":") && !host.startsWith("127.")), "this computer has an IPv4 address on a network, where a server on 0.0.0.0 would answer");
+  for (const host of others) assert.equal(await answers(host), null, host);
+});
+
+test("a second hive remote on the same computer says that one runs already and ends with 1, and the first goes on", async (t) => {
+  const remote = await startRemote(t, otherComputer(t).home);
+  assert.deepEqual(another(remote.home), { status: 1, stdout: "", stderr: "A hive remote is running already on this computer. To run it here instead, stop that one first.\n" });
+  assert.deepEqual((await send(remote, says(1, "ping"))).json.result, {});
+});
+
+test("hive remote keeps its token when it starts again, and only the user can read it", async (t) => {
+  const { home } = otherComputer(t);
+  const first = await startRemote(t, home);
+  const file = remoteFileIn(home, "token");
+  assert.match(first.token, /^[\da-f]{64}$/);
+  assert.deepEqual([modeOf(file), modeOf(path.dirname(file))], [0o600, 0o700]);
+  await first.stop();
+  chmodSync(file, 0o644);
+  const second = await startRemote(t, home);
+  assert.equal(second.token, first.token);
+  assert.equal(modeOf(file), 0o600);
+  assert.equal((await send({ url: second.url, token: first.token }, says(1, "ping"))).status, 200);
+});
+
+/** Each row is why hive remote can't start, what makes it so in its home folder and gives its port, where `taken` is one in use, and what it says. */
+const NO_START: [why: string, set: (home: string, taken: string) => string, says: (home: string, taken: string) => string][] = [
+  ["its port is no port", () => "70000", () => "HIVE_REMOTE_PORT is to be a port, from 0 to 65535, and not 70000.\n"],
+  ["something else listens on its port", (_, taken) => taken, (_, taken) => `hive remote can't listen on port ${taken}, since something else does. Set HIVE_REMOTE_PORT to another port.\n`],
+  [
+    "its token file is empty",
+    (home) => {
+      mkdirSync(path.join(home, ".hive/remote"), { recursive: true });
+      writeFileSync(remoteFileIn(home, "token"), "\n");
+      return "0";
+    },
+    (home) => `There is no token in ${home}/.hive/remote/token. Remove that file, and hive remote makes a new one.\n`,
+  ],
+];
+for (const [why, set, told] of NO_START) {
+  test(`hive remote says so and ends when ${why}`, async (t) => {
+    const { home } = otherComputer(t);
+    const other = createServer();
+    await once(other.listen(0, "127.0.0.1"), "listening");
+    t.after(() => void other.close());
+    const taken = String((other.address() as AddressInfo).port);
+    const port = set(home, taken);
+    assert.deepEqual(another(home, port), { status: 1, stdout: "", stderr: told(home, taken) });
+    assert.equal(existsSync(remoteFileIn(home, "lock")), false);
+  });
+}
+
+test("hive remote uses port 4484 unless HIVE_REMOTE_PORT names another", async () => {
+  assert.equal(remotePortIn({}), 4484);
+  assert.equal(remotePortIn({ HIVE_REMOTE_PORT: "5000" }), 5000);
+  assert.throws(() => remotePortIn({ HIVE_REMOTE_PORT: "" }), new HiveError("HIVE_REMOTE_PORT is to be a port, from 0 to 65535, and not empty."));
+});
+
+test("hive remote starts again when its checkout comes to new code, at the same URL and with the same token", async (t) => {
+  const { checkout, commitToOrigin } = clonedHive(t);
+  const { home } = otherComputer(t);
+  const remote = await startRemote(t, home, checkout);
+  commitToOrigin("src/new.ts", "");
+  git(checkout, "pull", "--quiet", "--ff-only");
+  const starts = () => remote.said().split("Serving how your cards stand").length - 1;
+  await until("it has started again", () => starts() === 2);
+  assert.ok(remote.said().includes("\nhive itself has changed, so hive remote starts again.\n"), remote.said());
+  assert.equal(remote.said().split(` at ${remote.url}. `).length, 3, remote.said());
+  assert.deepEqual((await send(remote, says(1, "ping"))).json.result, {});
+  assert.equal(await remote.stop(), 130);
+});
+
+/** The tokens of the dispatcher on the computer of the next table. */
+const [WORKERS, OWN] = ["1".repeat(64), "2".repeat(64)];
+const PING = says(1, "ping");
+
+/** What is refused: the body, how it is sent, the status, and the error of JSON-RPC, by its id, code and message, or null when the answer has no body. */
+type Refusal = [what: string, body: unknown, how: (remote: Remote) => Parameters<typeof send>[2] & { path?: string }, status: number, error: [id: unknown, code: number, message: string] | null];
+const bearer = (token: string) => () => ({ headers: { authorization: `Bearer ${token}` } });
+const plainly = () => ({});
+const NO_REQUEST = "The body is to be one request or notification of JSON-RPC 2.0.";
+const REFUSED: Refusal[] = [
+  ["no token", PING, () => ({ headers: { authorization: null } }), 401, null],
+  ["a wrong token", PING, bearer("0".repeat(64)), 401, null],
+  ["the token with no Bearer", PING, ({ token }) => ({ headers: { authorization: token } }), 401, null],
+  ["the dispatcher's token for workers", PING, bearer(WORKERS), 401, null],
+  ["the dispatcher's own token", PING, bearer(OWN), 401, null],
+  ["an Origin with the right token", PING, () => ({ headers: { origin: "http://127.0.0.1" } }), 403, null],
+  ["an Origin with no token", PING, () => ({ headers: { origin: "null", authorization: null } }), 403, null],
+  ["another path with no token", PING, () => ({ path: "/", headers: { authorization: null } }), 401, null],
+  ["another path", PING, () => ({ path: "/mcp/x" }), 404, null],
+  ["another path and method", PING, () => ({ path: "/", method: "GET" }), 404, null],
+  ["a GET", PING, () => ({ method: "GET" }), 405, null],
+  ["a DELETE", PING, () => ({ method: "DELETE" }), 405, null],
+  ["another version of the protocol", PING, () => ({ headers: { "mcp-protocol-version": "2024-11-05" } }), 400, [null, -32600, "MCP-Protocol-Version is to be 2025-06-18 or 2025-11-25."]],
+  ["a body over 1 MB", `"${"x".repeat(1024 * 1024 - 1)}"`, plainly, 413, null],
+  ["a body of 1 MB that is no request", `"${"x".repeat(1024 * 1024 - 2)}"`, plainly, 400, [null, -32600, NO_REQUEST]],
+  ["a body that isn't JSON", "{", plainly, 400, [null, -32700, "The body isn't JSON."]],
+  ["a batch", [PING], plainly, 400, [null, -32600, NO_REQUEST]],
+  ["null", null, plainly, 400, [null, -32600, NO_REQUEST]],
+  ["a request of another version of JSON-RPC", { ...PING, jsonrpc: "1.0" }, plainly, 400, [1, -32600, NO_REQUEST]],
+  ["a request with no method", { jsonrpc: "2.0", id: "b" }, plainly, 400, ["b", -32600, NO_REQUEST]],
+  ["a request whose id is null", { ...PING, id: null }, plainly, 400, [null, -32600, NO_REQUEST]],
+  ["an unknown method", says(3, "resources/list"), plainly, 200, [3, -32601, "hive remote has no such method."]],
+  ["an unknown tool", says(4, "tools/call", { name: "stop_card" }), plainly, 200, [4, -32602, "hive remote has no such tool. Its only one is list_cards."]],
+  ["a tool's call with no params", says(5, "tools/call"), plainly, 200, [5, -32602, "hive remote has no such tool. Its only one is list_cards."]],
+];
+
+/** Starts hive remote on a computer whose dispatcher has made its tokens. */
+async function besideDispatcher(t: TestContext): Promise<Remote> {
+  const { home } = otherComputer(t, WORKERS);
+  writeFileSync(path.join(home, ".hive/dispatcher/own-token"), OWN);
+  return startRemote(t, home);
+}
+
+test("hive remote refuses each request that it isn't to answer, and goes on", async (t) => {
+  const remote = await besideDispatcher(t);
+  for (const [what, body, how, status, error] of REFUSED) {
+    const { path: at, ...sent } = how(remote);
+    const answer = await send({ ...remote, url: at === undefined ? remote.url : new URL(at, remote.url).href }, body, sent);
+    assert.equal(answer.status, status, what);
+    if (error === null) assert.equal(answer.text, "", what);
+    else assert.deepEqual(answer.json, { jsonrpc: "2.0", id: error[0], error: { code: error[1], message: error[2] } }, what);
+    if (status === 405) assert.equal(answer.headers.get("allow"), "POST", what);
+  }
+  assert.deepEqual((await send({ ...remote, url: `${remote.url}?a=b` }, PING, { headers: { "mcp-protocol-version": "2025-11-25" } })).json.result, {}, "a query and a version that it knows are fine");
+});
+
+/** Each row is what list_cards is given in place of no arguments, and what it says. */
+const ARGUMENTS: [given: unknown, says: string][] = [
+  [{ space: "acme" }, "list_cards takes no arguments, and was given space."],
+  [{ space: "acme", [OWN]: 1 }, "list_cards takes no arguments, and was given space, <token>."],
+  [["acme"], "list_cards takes no arguments, and was given some that are no JSON object."],
+];
+
+test("list_cards says so as its own failure when it is given an argument", async (t) => {
+  const remote = await besideDispatcher(t);
+  for (const [given, text] of ARGUMENTS) assert.deepEqual(await listCards(remote, given), { isError: true, text, found: null });
+});
+
+test("list_cards gives no answer while hive can't read one of its own tokens, which it could then not keep out", async (t) => {
+  const remote = await besideDispatcher(t);
+  const file = path.join(remote.home, ".hive/dispatcher/token");
+  writeFileSync(file, "");
+  assert.equal((await listCards(remote)).isError, false, "an empty one is as none");
+  rmSync(file);
+  assert.equal((await listCards(remote)).isError, false, "none is fine");
+  mkdirSync(file); // Which can't be read as a file.
+  assert.deepEqual(await listCards(remote), { isError: true, text: "hive can't read one of its own tokens, so it can't keep it out of an answer.", found: null });
+});
