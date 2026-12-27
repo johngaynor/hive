@@ -156,6 +156,11 @@ const OWN = "Is it the timer?\n\nI ran npm test twice.";
 /** Each row is what became of the cards that a step gave beside its question, those cards, what is given for them, and what else there is to the hand-off: why its issue couldn't be marked as blocked, or a text that doesn't show the cards as this hive does. */
 const GIVEN_CARDS: [what: string, cards: CaseCard[], given: string, more?: { why?: string; text?: string; own?: string }][] = [
   ["an issue whose card wasn't started", [{ ...TIMER, put: made() }], MADE],
+  [
+    "an issue that has no label, in a place whose labels hive doesn't read",
+    [{ ...TIMER, put: { ...made(), labelled: false, readsLabels: false } as CardPut }],
+    `${MADE}\nIt has no label.\nhive reads no labels of such an issue, so its card starts at the factory's first step.`,
+  ],
   ["an issue whose card can't be started", [{ ...TIMER, put: made({ why: "hive resume ended with 1, in process 4711" }) }], `${MADE}\nhive couldn't start its card.`],
   ["an issue whose card can't run in its worktree", [{ ...TIMER, put: made({ why: "Run: kill 4711", folder: "/srv/api-worktrees/lab-21" }) }], `${MADE}\nIts card has its worktree, but hive couldn't run it there.`],
   [
@@ -172,7 +177,7 @@ const GIVEN_CARDS: [what: string, cards: CaseCard[], given: string, more?: { why
   [
     "no issue, since the repo names no place, and since hive couldn't",
     [{ ...TIMER, put: { printed: true } }, { ...CLOCK, put: { why: "Linear can't be read.\nSet its key with: hive secret set LINEAR_API_KEY" } }],
-    "Card 1 of 2 to make:\n\nFix the timer\n\nRun npm test to see it.\n\nCard 2 of 2 to make:\n\nFix the clock\n\nIt is off by one.\n\nhive couldn't put it in an issue. Linear can't be read.",
+    "Card 1 of 2 to make, with the label Flow/fast:\n\nFix the timer\n\nRun npm test to see it.\n\nCard 2 of 2 to make, with the label Flow/fast:\n\nFix the clock\n\nIt is off by one.\n\nhive couldn't put it in an issue. Linear can't be read.",
   ],
   ["an issue, in a text that shows it some other way", [{ ...TIMER, put: made() }], MADE, { text: `${OWN}\n\nOne card, shown some other way: hive run LAB-21`, own: "Is it the timer?" }],
 ];

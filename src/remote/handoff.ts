@@ -17,13 +17,14 @@ export function withoutCommands({ text, cards = [], blocking }: Handoff, hidden:
   const starts = [`\n\n${heads[0]} to make, with the label `, `\n\n${heads[0]}, ${cards[0]!.title}:\n`].map((start) => text.indexOf(start)).filter((at) => at !== -1);
   // In a text that shows the cards some other way, as an older hive's may, only its first line is surely the step's.
   const own = starts.length === 0 ? text.split("\n", 1)[0]! : text.slice(0, Math.min(...starts));
+  const label = /\n\n(?:The card|Card \d+ of \d+) to make, with the label ([^\n]*):\n/.exec(text)?.[1]; // Only the text has it. All the cards of a step have the same.
   const blocked = blocking?.why?.split("\n").map((why) => reason(why, hidden)).join("\n");
-  return [own, ...cards.map((card, i) => cardGiven(card, heads[i]!, hidden)), ...(blocked === undefined ? [] : [blocked])].join("\n\n");
+  return [own, ...cards.map((card, i) => cardGiven(card, heads[i]!, label, hidden)), ...(blocked === undefined ? [] : [blocked])].join("\n\n");
 }
 
-/** What became of a card, as cardShown of step.ts has it, but with no command, and with only the first sentence of why it is in no issue. */
-function cardGiven({ title, text, put }: CaseCard, head: string, hidden: Hidden): string {
-  const whole = `${head} to make:\n\n${title}\n\n${text}`;
+/** What became of a card, in fewer words than cardShown of step.ts has: with no command and not where its own card runs, and with only the first sentence of why it is in no issue. `label` is the one that it is to have, when the hand-off's text says that. */
+function cardGiven({ title, text, put }: CaseCard, head: string, label: string | undefined, hidden: Hidden): string {
+  const whole = `${head} to make${label === undefined ? "" : `, with the label ${label}`}:\n\n${title}\n\n${text}`;
   if (put === undefined || "printed" in put) return whole;
   if ("why" in put) return `${whole}\n\nhive couldn't put it in an issue. ${reason(put.why, hidden)}`;
   return [`${head}, ${title}:`, `${WHERE[put.how]}: ${linked(put.issue)}`, ...startGiven(put)].join("\n");
@@ -35,11 +36,13 @@ const WHERE = {
   before: "This run put the same case in an issue already",
 };
 
-/** What came of the start of the card of an issue that hive made. Why it failed is left out, since that can be all that a command printed. */
+/** What is to know of the labels of an issue that hive made, and what came of the start of its card. Why that failed is left out, since it can be all that a command printed. */
 function startGiven(put: Extract<CardPut, { how: string }>): string[] {
-  const start = put.how === "made" ? put.start : undefined;
-  if (start === undefined) return [];
-  if ("started" in start) return [`Its card has started at ${start.started}.`];
-  if ("elsewhere" in start) return ["Something else has started its card already."];
-  return [start.folder === undefined ? "hive couldn't start its card." : "Its card has its worktree, but hive couldn't run it there."];
+  if (put.how !== "made") return [];
+  const { labelled, readsLabels, start } = put;
+  const unlabelled = labelled ? [] : ["It has no label."];
+  if (start === undefined) return [...unlabelled, ...(readsLabels ? [] : ["hive reads no labels of such an issue, so its card starts at the factory's first step."])];
+  if ("started" in start) return [...unlabelled, `Its card has started at ${start.started}.`];
+  if ("elsewhere" in start) return [...unlabelled, "Something else has started its card already."];
+  return [...unlabelled, start.folder === undefined ? "hive couldn't start its card." : "Its card has its worktree, but hive couldn't run it there."];
 }
