@@ -1817,7 +1817,10 @@ const TOO_MANY = "This command names too many commands within others for hive to
  * that take a value that isn't a file, so that it isn't taken for an option or
  * a path: the short ones that take the rest of their word or else the next
  * word, the short ones that take only the rest of their word, as in `-Skey`,
- * and the long ones that take the next word when they have no `=`. `paths` are the
+ * and the long ones that take the next word when they have no `=`. A long option
+ * that isn't here could take the next word too, so for the commands with
+ * neither `paths` nor a place in WRITES, a value that is passed over after one
+ * is also read as an option that reads a file. `paths` are the
  * options whose value is a file that git may read when it is in the card's
  * folder. `ends` is whether `--` ends the options for sure. It isn't set for
  * `blame`, which also takes options of `git log`, such as `--since`, that would
@@ -2030,10 +2033,35 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
   /** Whether the shell could change this part of a word, which is an option's name. */
   const changes = (word: Word, part: string) => word.expands && /[*?[$`]/.test(part);
   const { file: badFile = FILE_IN_WORKTREE, word: badWord } = ADVICE[sub.text] ?? {};
+  /** What a word that the loop below passes over is when git reads it as an option after all: the long name of the one that reads a file, if it is one, and whether the word after it is in doubt in turn. */
+  const passedOver = (at: number): { file?: string; doubt: boolean } => {
+    const text = args[at]?.text ?? "";
+    const next = args[at + 1]?.text;
+    if (text.startsWith("--") && text.length > 2) {
+      const eq = text.indexOf("=");
+      const name = eq < 0 ? text.slice(2) : text.slice(2, eq);
+      const file = reads.long.find(([long, value]) => value && long.startsWith(name));
+      if (file !== undefined) return (eq < 0 ? next : text.slice(eq + 1)) === "-" ? { doubt: false } : { file: file[0], doubt: false };
+      return { doubt: eq < 0 && !reads.long.some(([long]) => long.startsWith(name)) };
+    }
+    if (!/^-[^-]/.test(text)) return { doubt: false };
+    for (let j = 1; j < text.length; j++) {
+      const letter = text[j]!;
+      if (!/[a-zA-Z0-9]/.test(letter)) break; // No option of git, so the word is text, as `- Fix foo` is.
+      const attached = text.slice(j + 1);
+      if (reads.short.includes(letter)) return (attached || next) === "-" ? { doubt: false } : { file: letter === "t" ? "template" : "file", doubt: false };
+      if (reads.next.includes(letter)) return { doubt: attached === "" };
+      if (reads.attached.includes(letter)) break;
+    }
+    return { doubt: false };
+  };
   let i = 0;
+  let doubt = false; // Whether the next word could be the value of the option before it, a long one that isn't known here. If that word takes the next one, the one that it takes could be an option.
   let dashed = false; // Whether a `--` or an `--end-of-options` came before, after which any word can be a path, another `--` too.
   for (; i < args.length; i++) {
     const { text, expands, splits, braces } = args[i]!;
+    const inDoubt = doubt;
+    doubt = false;
     if (text === "--" && reads.ends) break;
     if (reads.paths !== undefined && splits) return `${badWord ?? SPELLED_OUT}.`;
     // A word that the shell could make into an option, as a glob that a file named `-F…` matches.
@@ -2067,7 +2095,12 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
         if (eq < 0 && reads.longValues.some((long) => long.startsWith(name))) {
           const value = args[++i]; // The next word, as for a short option below.
           if (globsOptions(value)) return `${SPELLED_OUT}.`;
-        }
+          if (inDoubt) {
+            const passed = passedOver(i);
+            if (passed.file !== undefined) return why(passed.file);
+            doubt = passed.doubt;
+          }
+        } else doubt = eq < 0 && reads.paths === undefined && !WRITES.includes(sub.text);
         continue;
       }
       const [long, value] = option;
@@ -2102,6 +2135,11 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
           if (j < text.length - 1) break;
           const value = args[++i]; // The next word, which is no option or path, unless the shell makes more words of it.
           if (globsOptions(value) || (reads.paths !== undefined && value?.splits)) return `${SPELLED_OUT}.`;
+          if (inDoubt) {
+            const passed = passedOver(i);
+            if (passed.file !== undefined) return why(passed.file);
+            doubt = passed.doubt;
+          }
           break;
         }
         if (reads.attached.includes(letter)) break;
