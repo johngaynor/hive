@@ -1975,6 +1975,7 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["git status && git hash-object --stdin <<'EOF'\nfoo\nEOF", "nothing"],
   ["git ls-files --others -X patterns.txt", "nothing"],
   ["git ls-files -o -X src/patterns.txt", "nothing"],
+  ["git ls-files -o --exclude-from=src/patterns.txt", "nothing"],
   ["git ls-files --others --exclude-from=patterns.txt", "nothing"],
   ["git ls-files --others --exclude-per-directory=.gitignore", "nothing"],
   ["git ls-files --others --exclude-standard", "nothing"],
@@ -3876,6 +3877,8 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   for (const option of ["-X ", "--exclude-from="]) assert.equal(await guardSays(args, below, { command: `git ls-files --others ${option}../outside.txt` }), "refused", `${option} is judged from the top of the worktree too`);
   symlinkSync(outsideFile, path.join(below, "link"));
   assert.equal(await guardSays(args, below, { command: "git ls-files --others -X link" }), "refused", "and from the folder that it runs in");
+  // The plain name of --exclude-per-directory is judged from both too: the first is a link only at the top of the worktree, and the second only in the folder that the command runs in.
+  for (const name of ["outside-link", "link"]) assert.equal(await guardSays(args, below, { command: `git ls-files --others --exclude-per-directory=${name}` }), "refused", `--exclude-per-directory=${name} is judged from the top of the worktree and from the folder that it runs in`);
   assert.equal(await guardSays(args, below, { command: "git hash-object ../README.md" }), "nothing", "a path of git hash-object is judged from the folder that it runs in");
   const dotGit = path.join(folder, ".git");
   const own = readFileSync(dotGit, "utf8");
