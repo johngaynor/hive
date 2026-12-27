@@ -1350,7 +1350,8 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ['git merge --into-name "$X" origin/main', "nothing"],
   // One that the shell can make no word of, so that the word after it is the value, or that zsh makes several words of: a glob that no file matches, also of zsh's own, and zsh's brace with no `,`.
   ...["merge --into-name zz* --into-name -F ../outside.txt", "merge --cleanup zz* --cleanup -F ../outside.txt", "checkout --orphan zz* --orphan --pathspec-from-file=../outside.txt", "checkout --conflict zz* --conflict --pathspec-from-file=../outside.txt", "restore --conflict zz* --conflict --pathspec-from-file=../outside.txt"].map((git): [string, string] => [`shopt -s nullglob; git ${git}`, "refused"]),
-  ...["zz?", "zz[a]", "zz<1-9>", "<1-9>", "zz#", "zz^a", "zz~a"].map((glob): [string, string] => [`setopt nullglob extendedglob; git merge --into-name ${glob} --into-name -F ../outside.txt origin/main`, "refused"]),
+  ...["zz?", "zz[a]", "zz#", "zz^a", "zz~a"].map((glob): [string, string] => [`setopt nullglob extendedglob; git merge --into-name ${glob} --into-name -F ../outside.txt origin/main`, "refused"]),
+  ["setopt nullglob; git merge --into-name zz<1-9> --into-name -F ../outside.txt origin/main", "refused"], // Also for the file that bash reads stdin from there, whatever the option is.
   ["setopt braceccl; git merge --into-name -{+F} ../outside.txt origin/main", "refused"],
   ["git merge --into-name 'zz*{a}~^#' origin/main", "nothing"],
   ["git merge --into-name card/lab-1_x.y@z --cleanup scissors origin/main", "nothing"],
@@ -1523,6 +1524,11 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["git commit -m $(echo x -n)", "nothing"],
   ['set -- x -n; git commit -m "$@"', "nothing"],
   ["git --namespace $X -m x", "nothing"],
+  // a value that becomes no word, or that zsh makes several words of with an option set,
+  ["shopt -s nullglob; git commit -m zz* -m -F ../outside.txt", "nothing"],
+  ["shopt -s nullglob; git restore --source zz* --source --pathspec-from-file=../outside.txt", "nothing"],
+  ["setopt extendedglob; git commit -m ^x ../outside.txt", "nothing"],
+  ["setopt braceccl; git commit -m -{+F} ../outside.txt", "nothing"],
   // what comes from a bracket on for add and rm, a bracket right after git or in the name of its command,
   ["git add --chmod (+x|--pathspec-from-file) ../outside.txt", "nothing"],
   ["git rm (--pathspec-from-file|x) ../outside.txt", "nothing"],
