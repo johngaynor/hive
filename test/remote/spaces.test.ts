@@ -1,0 +1,201 @@
+// Starts hive: remote
+// Each test here has spaces in the tests' own home folder, which go when it ends,
+// and starts a hive remote there.
+
+import assert from "node:assert/strict";
+import { readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import type { TestContext } from "node:test";
+import { git } from "../../src/git/git.ts";
+import { makeWorktree } from "../../src/git/worktree.ts";
+import { test } from "../dispatching.ts";
+import { inSpace, linkSecondRepo, swap } from "../fake-claude.ts";
+import { aRepo, listSpaces, remoteFileIn, spaced, startRemote } from "./remote-shared.ts";
+
+/** Has the space's own factory small be for the repo acme/`name` alone. */
+const smallIsFor = (space: string, name: string) => swap(path.join(space, "factories/small"), "factory.yaml", "repositories: []", `repositories: [{ owner: acme, name: ${name} }]`);
+
+/** Has the repo in `checkout` be acme/`name` on GitHub. */
+const onGitHub = (checkout: string, name: string) => void git(checkout, "remote", "add", "upstream", `https://github.com/acme/${name}.git`);
+
+test("list_spaces gives each space by name with its repos, and no why where all of them work", async (t) => {
+  const [one, two] = [aRepo(t), aRepo(t)];
+  linkSecondRepo(t, inSpace(t, two.checkout, { name: "beta" }), two.checkout);
+  symlinkSync(two.checkout, path.join(inSpace(t, one.checkout, { name: "acme" }), "repos/shared"));
+  const { isError, found } = await listSpaces(await startRemote(t));
+  assert.equal(isError, false);
+  assert.deepEqual(found, {
+    spaces: [
+      { name: "acme", why: null, repos: [{ name: one.link, why: null }, { name: "shared", why: null }] },
+      { name: "beta", why: null, repos: [{ name: "api", why: null }, { name: two.link, why: null }] },
+    ],
+  });
+});
+
+/** Why something can't be used: the whole text, or how it looks where git or the system words it. */
+type Why = string | RegExp | null;
+
+/** Makes the space beta, whose hive.yaml says `file`, with a factory small of its own and two repos: acme/web, whose link has the name `link`, and acme/api, whose link is api. */
+function twoRepos(t: TestContext, file: string) {
+  const { checkout: own, link } = aRepo(t);
+  const space = inSpace(t, own, { name: "beta", file, factories: ["small"] });
+  const [api] = linkSecondRepo(t, space, own);
+  onGitHub(own, "web");
+  onGitHub(api!, "api");
+  return { space, link, api: api! };
+}
+
+const NOBODYS = "<path> names the factory nosuch, which neither the space nor hive has.";
+
+/** Each row is what is wrong with the space beta, what makes it so, and what the tool says of the space and of each of its repos. */
+const WRONG: [what: string, make: (t: TestContext) => { why: Why; repos: [name: string, why: Why][] }][] = [
+  [
+    "it is a link to where nothing is",
+    (t) => {
+      const space = path.join(homedir(), ".hive/spaces/beta");
+      symlinkSync("/Volumes/No such/beta", space);
+      t.after(() => rmSync(space));
+      return { why: "It leads to <path>, which isn't there", repos: [] };
+    },
+  ],
+  [
+    "it has no hive.yaml",
+    (t) => {
+      const { checkout, link } = aRepo(t);
+      inSpace(t, checkout, { name: "beta", file: null });
+      return { why: "<path> isn't there.", repos: [[link, null]] };
+    },
+  ],
+  [
+    "its factory is one that nobody has",
+    (t) => {
+      const { checkout, link } = aRepo(t);
+      inSpace(t, checkout, { name: "beta", file: "factory: nosuch\n" });
+      return { why: NOBODYS, repos: [[link, null]] };
+    },
+  ],
+  [
+    "its own factory that it names can't be used",
+    (t) => {
+      const { space, link } = twoRepos(t, "factory: small\n");
+      writeFileSync(path.join(space, "factories/small/factory.yaml"), "name: 'small");
+      return { why: "Its factory small can't be used: factory.yaml: Missing closing 'quote at line 1, column 13", repos: [["api", null], [link, null]] };
+    },
+  ],
+  [
+    "its factory is for neither of its repos",
+    (t) => {
+      const { space, link } = twoRepos(t, "factory: small\n");
+      smallIsFor(space, "app");
+      return { why: "<path> is for acme/app, not for acme/api", repos: [["api", null], [link, null]] };
+    },
+  ],
+  [
+    "its repos can't be listed",
+    (t) => {
+      const repos = path.join(inSpace(t, aRepo(t).checkout, { name: "beta" }), "repos");
+      rmSync(repos, { recursive: true });
+      symlinkSync("repos", repos);
+      return { why: /^ELOOP: .*'<path>'$/, repos: [] };
+    },
+  ],
+  [
+    "it has no repo",
+    (t) => {
+      const { checkout, link } = aRepo(t);
+      rmSync(path.join(inSpace(t, checkout, { name: "beta" }), "repos", link));
+      return { why: "The space has no repo that hive can use.", repos: [] };
+    },
+  ],
+  [
+    "its only repo isn't there",
+    (t) => {
+      const { checkout, link } = aRepo(t);
+      const repos = path.join(inSpace(t, checkout, { name: "beta" }), "repos");
+      rmSync(path.join(repos, link));
+      symlinkSync("/Volumes/No such/web", path.join(repos, "web"));
+      return { why: "The space has no repo that hive can use.", repos: [["web", "It leads to <path>, which isn't there"]] };
+    },
+  ],
+  [
+    "git can't open one of its two repos",
+    (t) => {
+      const { link, api } = twoRepos(t, "factory: default\n");
+      rmSync(path.join(api, ".git/HEAD"));
+      return { why: null, repos: [["api", /^fatal: not a git repository/], [link, null]] };
+    },
+  ],
+  [
+    "the factory of one of its repos, which has two links, is one that nobody has",
+    (t) => {
+      const { space, link, api } = twoRepos(t, "factory: default\nrepo-factories: { api: nosuch }\n");
+      symlinkSync(api, path.join(space, "repos/zz"));
+      return { why: null, repos: [["api", NOBODYS], [link, null], ["zz", NOBODYS]] };
+    },
+  ],
+  [
+    "the factory of one of its repos is its own and can't be used",
+    (t) => {
+      const { space, link } = twoRepos(t, "factory: default\nrepo-factories: { api: space:small }\n");
+      swap(path.join(space, "factories/small"), "factory.yaml", "name: Default", "name: Default\nnosuch: 1");
+      return { why: null, repos: [["api", "Its factory small can't be used: factory.yaml: must NOT have additional properties: nosuch"], [link, null]] };
+    },
+  ],
+  [
+    "its factory is for one of its two repos",
+    (t) => {
+      const { space, link } = twoRepos(t, "factory: small\n");
+      smallIsFor(space, "api");
+      return { why: null, repos: [["api", null], [link, "<path> is for acme/api, not for acme/web"]] };
+    },
+  ],
+];
+for (const [what, make] of WRONG) {
+  test(`list_spaces says why a space or its repo can't be used, beside a good space, when ${what}`, async (t) => {
+    const good = aRepo(t);
+    inSpace(t, good.checkout, { name: "good" });
+    const { why, repos } = make(t);
+    const { isError, found } = await listSpaces(await startRemote(t));
+    assert.equal(isError, false);
+    const [beta] = found!.spaces;
+    /** `said` where it looks as `why` has it, so that what is compared below is the whole answer. */
+    const as = (why: Why, said: string | null | undefined) => (why instanceof RegExp && said && why.test(said) && !said.includes("\n") && !said.includes(homedir()) ? said : why);
+    assert.deepEqual(found!.spaces, [
+      { name: "beta", why: as(why, beta?.why), repos: repos.map(([name, why], i) => ({ name, why: as(why, beta?.repos[i]?.why) })) },
+      { name: "good", why: null, repos: [{ name: good.link, why: null }] },
+    ]);
+  });
+}
+
+test("list_spaces says why it lists none when a space is a link to itself", async (t) => {
+  inSpace(t, aRepo(t).checkout, { name: "acme" });
+  const space = path.join(homedir(), ".hive/spaces/beta");
+  symlinkSync("beta", space);
+  t.after(() => rmSync(space));
+  const { isError, text, found } = await listSpaces(await startRemote(t));
+  assert.deepEqual([isError, found], [true, null]);
+  assert.match(text, /^hive can't read your spaces: ELOOP: .*'<path>'$/);
+});
+
+test("list_spaces hides a token and each path, also one with a space in it, and cuts a long text", async (t) => {
+  const first = await startRemote(t);
+  await first.stop();
+  const token = readFileSync(remoteFileIn(homedir(), "token"), "utf8").trim();
+  const long = "x".repeat(5000);
+  inSpace(t, aRepo(t).checkout, { name: "a-token", file: `factory: "${token}"\n` });
+  inSpace(t, aRepo(t).checkout, { name: "b-long", file: `factory: ${long}\n` });
+  smallIsFor(inSpace(t, spaced(aRepo(t).checkout), { name: "c my space", file: "factory: small\n", factories: ["small"] }), "app");
+  const { folder } = makeWorktree(spaced(aRepo(t).checkout), "A card");
+  symlinkSync(folder, path.join(inSpace(t, aRepo(t).checkout, { name: "d-tree", file: "factory: default\nrepo-factories: { web: docs }\n" }), "repos/web"));
+
+  const { found } = await listSpaces(await startRemote(t));
+  const whole = `<path> names the factory ${long}, which neither the space nor hive has.`;
+  assert.deepEqual(found!.spaces.map(({ name, why }) => [name, why]), [
+    ["a-token", "<path> names the factory <token>, which neither the space nor hive has."],
+    ["b-long", `${whole.slice(0, 4000)} … (cut, ${whole.length.toLocaleString("en-US")} characters in all)`],
+    ["c my space", "<path> is for acme/app, not for the repo in <path>, which has no remote on GitHub"],
+    ["d-tree", null],
+  ]);
+  assert.equal(found!.spaces[3]!.repos.find(({ name }) => name === "web")?.why, "Its hive.yaml names a factory for the repo web, but its link leads to <path>, and not to the repo's main folder, which is <path>.");
+});

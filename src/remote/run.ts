@@ -1,7 +1,8 @@
 // hive remote: the one process on a computer that answers an AI app there how the
-// cards stand, as an MCP server. It is kept to one by a lock, as the dispatcher and
-// the notifier are. It listens on this computer alone, and changes nothing but its
-// own lock and token.
+// cards stand and which spaces there are, as an MCP server. It is kept to one by a
+// lock, as the dispatcher and the notifier are. It listens on this computer alone,
+// and changes nothing but its own lock and token, and ~/.hive/sources, where hive
+// fetches and expands what a factory imports when list_spaces reads the factory.
 
 import { once } from "node:events";
 import { hiveFolder } from "../files.ts";

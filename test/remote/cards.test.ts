@@ -14,8 +14,8 @@ import { lockRun, saveRun } from "../../src/card/run-file.ts";
 import type { Handoff } from "../../src/card/run-types.ts";
 import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { test } from "../dispatching.ts";
-import { clonedRepo, inSpace, linkSecondRepo, newRun } from "../fake-claude.ts";
-import { listCards, remoteFileIn, startRemote } from "./remote-shared.ts";
+import { inSpace, linkSecondRepo, newRun } from "../fake-claude.ts";
+import { aRepo, listCards, remoteFileIn, spaced, startRemote } from "./remote-shared.ts";
 
 const handedOff = (step: string, text: string, next: string | null): Handoff => ({ step, text, next, session: "main", answers: [] });
 
@@ -24,12 +24,6 @@ function newCard(checkout: string, name: string, text = name, handoffs: Handoff[
   const { folder } = makeWorktree(checkout, name);
   saveRun({ ...newRun(text, folder), handoffs });
   return folder;
-}
-
-/** A repo in no space but those that the test puts it in, and the name of its link there. */
-function aRepo(t: TestContext): { checkout: string; link: string } {
-  const { checkout } = clonedRepo(t, { space: false });
-  return { checkout, link: path.basename(path.dirname(checkout)) };
 }
 
 const ended = "ended after pr. Only hive watch can say how its pull request stands.";
@@ -56,18 +50,57 @@ test("list_cards gives the cards of every space, each once, those that need the 
   });
 });
 
+test("list_cards with a space gives the cards and what couldn't be read of that space alone, also of a repo that is in another one too", async (t) => {
+  const shared = aRepo(t);
+  const acme = inSpace(t, shared.checkout, { name: "acme" });
+  symlinkSync("/Volumes/No such/web", path.join(acme, "repos/web"));
+  const beta = inSpace(t, shared.checkout, { name: "beta" });
+  const [api] = linkSecondRepo(t, beta, shared.checkout);
+  const gone = path.join(path.dirname(beta), "gone");
+  symlinkSync("/Volumes/No such/gone", gone);
+  t.after(() => rmSync(gone));
+  newCard(shared.checkout, "Shared");
+  newCard(api!, "Own");
+  const remote = await startRemote(t);
+  const given = async (space: string) => {
+    const { found } = await listCards(remote, { space });
+    return { cards: found!.cards.map(({ name, repo, space }) => ({ name, repo, space })).sort((a, b) => (a.name < b.name ? -1 : 1)), unread: found!.unread };
+  };
+  assert.deepEqual(await given("beta"), { cards: [{ name: "own", repo: "api", space: "beta" }, { name: "shared", repo: shared.link, space: "beta" }], unread: [] });
+  assert.deepEqual(await given("acme"), { cards: [{ name: "shared", repo: shared.link, space: "acme" }], unread: [{ space: "acme", repo: "web", card: null, why: "It leads to <path>, which isn't there" }] });
+  assert.deepEqual(await given("gone"), { cards: [], unread: [{ space: "gone", repo: null, card: null, why: "It leads to <path>, which isn't there" }] });
+});
+
+test("list_cards with a space hides the path of another space's repo in a card's title whole", async (t) => {
+  const [one, other] = [aRepo(t), aRepo(t)];
+  inSpace(t, one.checkout, { name: "acme" });
+  const folder = spaced(other.checkout);
+  inSpace(t, folder, { name: "beta" });
+  newCard(one.checkout, "A card", `As in ${folder}/src and ${newCard(folder, "Other")}`);
+  const { found } = await listCards(await startRemote(t), { space: "acme" });
+  assert.deepEqual(found!.cards.map(({ title }) => title), ["As in <path> and <path>"]);
+});
+
+/** Each row is a `space` that list_cards can't take, and how what it says starts. */
+const NO_SPACE: [given: unknown, says: string][] = [
+  ["nosuch", 'There is no space "nosuch".'],
+  ["", 'There is no space "".'],
+  ["ACME", 'There is no space "ACME".'],
+  [5, "space is to be the name of a space, as text."],
+  [null, "space is to be the name of a space, as text."],
+];
+
+test("list_cards says so, and names the spaces that there are, when it is given a space that is none", async (t) => {
+  for (const name of ["beta", "acme"]) inSpace(t, aRepo(t).checkout, { name });
+  const remote = await startRemote(t);
+  for (const [space, says] of NO_SPACE) assert.deepEqual(await listCards(remote, { space }), { isError: true, text: `${says} The spaces are: acme, beta.`, found: null });
+});
+
 /** Has `folder` not be opened until the test ends. It is to be called before the repo is made, since what is set first runs first, and the repo's folder couldn't be removed otherwise. */
 function shutter(t: TestContext): (folder: string) => void {
   const shut: string[] = [];
   t.after(() => shut.forEach((folder) => chmodSync(folder, 0o700)));
   return (folder) => (shut.push(folder), chmodSync(folder, 0o000));
-}
-
-/** Moves the repo in `checkout` to a folder with a space in its name, which only a folder that hive knows is hidden whole by. */
-function spaced(checkout: string): string {
-  const folder = path.join(path.dirname(checkout), "the repo");
-  renameSync(checkout, folder);
-  return folder;
 }
 
 test("list_cards gives each card once, and each worktree that can't be opened, when a space links to a card's worktree and to its repo", async (t) => {
