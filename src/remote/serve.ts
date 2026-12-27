@@ -34,7 +34,7 @@ const TOOLS: Tool[] = [
     definition: {
       name: "list_spaces",
       description:
-        "Lists every hive space with its repos. Use it to say which spaces there are, and why one can't be used. why is null for a space or repo that works. A space's why holds for each of its repos that has no factory of its own, also where the repo's why is null.",
+        "Lists every hive space with its repos. Use it to say which spaces there are, and why one can't be used. why is null where hive finds nothing wrong with the space or the repo itself. A space's why holds for each of its repos that has no factory of its own, also where the repo's why is null. No card starts in a repo that is in more than one space, which why doesn't say.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true },
     },

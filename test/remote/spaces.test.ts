@@ -3,7 +3,7 @@
 // and starts a hive remote there.
 
 import assert from "node:assert/strict";
-import { readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -22,12 +22,12 @@ const onGitHub = (checkout: string, name: string) => void git(checkout, "remote"
 test("list_spaces gives each space by name with its repos, and no why where all of them work", async (t) => {
   const [one, two] = [aRepo(t), aRepo(t)];
   linkSecondRepo(t, inSpace(t, two.checkout, { name: "beta" }), two.checkout);
-  symlinkSync(two.checkout, path.join(inSpace(t, one.checkout, { name: "acme" }), "repos/shared"));
+  inSpace(t, one.checkout, { name: "acme" });
   const { isError, found } = await listSpaces(await startRemote(t));
   assert.equal(isError, false);
   assert.deepEqual(found, {
     spaces: [
-      { name: "acme", why: null, repos: [{ name: one.link, why: null }, { name: "shared", why: null }] },
+      { name: "acme", why: null, repos: [{ name: one.link, why: null }] },
       { name: "beta", why: null, repos: [{ name: "api", why: null }, { name: two.link, why: null }] },
     ],
   });
@@ -168,15 +168,37 @@ for (const [what, make] of WRONG) {
   });
 }
 
-test("list_spaces says why it lists none when a space is a link to itself", async (t) => {
-  inSpace(t, aRepo(t).checkout, { name: "acme" });
-  const space = path.join(homedir(), ".hive/spaces/beta");
-  symlinkSync("beta", space);
-  t.after(() => rmSync(space));
-  const { isError, text, found } = await listSpaces(await startRemote(t));
-  assert.deepEqual([isError, found], [true, null]);
-  assert.match(text, /^hive can't read your spaces: ELOOP: .*'<path>'$/);
-});
+/** Each row is what keeps hive from listing any space, what makes the space beta so, and what the tool says. */
+const NONE: [what: string, make: (t: TestContext) => void, says: RegExp][] = [
+  [
+    "is a link to itself",
+    (t) => {
+      const space = path.join(homedir(), ".hive/spaces/beta");
+      symlinkSync("beta", space);
+      t.after(() => rmSync(space));
+    },
+    /^hive can't read your spaces: ELOOP: .*'<path>'$/,
+  ],
+  [
+    "has a folder factories that can't be read",
+    (t) => {
+      const factories = path.join(homedir(), ".hive/spaces/beta/factories");
+      t.after(() => chmodSync(factories, 0o700)); // Before the space is made, since what is set first runs first, and it couldn't be removed otherwise.
+      inSpace(t, aRepo(t).checkout, { name: "beta", factories: ["small"] });
+      chmodSync(factories, 0o000);
+    },
+    /^hive can't read your spaces: EACCES: .*'<path>'$/,
+  ],
+];
+for (const [what, make, says] of NONE) {
+  test(`list_spaces says why it lists none when a space ${what}`, async (t) => {
+    inSpace(t, aRepo(t).checkout, { name: "acme" });
+    make(t);
+    const { isError, text, found } = await listSpaces(await startRemote(t));
+    assert.deepEqual([isError, found], [true, null]);
+    assert.match(text, says);
+  });
+}
 
 test("list_spaces hides a token and each path, also one with a space in it, and cuts a long text", async (t) => {
   const first = await startRemote(t);

@@ -65,14 +65,14 @@ It takes no arguments. It gives each space in `~/.hive/spaces` with its repos, a
 }
 ```
 
-- **A space's `why`** says what is wrong with [the factory](spaces.md#spaces) that `factory` in its `hive.yaml` names, or that hive can't read the space or its repos, or that it has no repo that hive can use. It is `null` when none of these is so.
+- **A space's `why`** says what is wrong with [the factory](spaces.md#spaces) that `factory` in its `hive.yaml` names, that the space is a link to where nothing is, that hive can't list its repos, or that it has no repo that hive can use. It is `null` when none of these is so.
 - **What is wrong with that factory holds for each repo that has none of its own** under `repo-factories`, though the repo's own `why` is `null`. When the factory is for none of these repos, `why` names only the first of them. A repo with a good factory of its own still starts cards.
-- **A repo's `why`** says that hive can't open the repo, or why no card of it starts: something is wrong with what `repo-factories` names for it, or its factory isn't for it. `name` is that of its link in the space's `repos`, so a repo with two links is there twice.
+- **A repo's `why`** says that hive can't open the repo, that something is wrong with what `repo-factories` names for it, or that its factory isn't for it. It is `null` when none of these is so. No card starts either in a repo that is in more than one space, or by a link to another folder of a repo than its main one, and `why` doesn't say that. `name` is that of its link in the space's `repos`, so a repo with two links is there twice.
 - **For a factory that is there but can't be used,** `why` has the first thing that is wrong with it, as in `Its factory small can't be used: factory.yaml: must NOT have additional properties: nosuch`.
 
 hive reads each factory for this. So the first call after a factory names another commit to import [fetches that from GitHub](the-factory-spec.md#fetching-them) once. While GitHub doesn't answer, that can take a minute or more, and `hive remote` answers nothing else until then.
 
-The tool fails and says so when hive can't read `~/.hive/spaces` or one of its own tokens, and also when it can't look at a single space, as one that is a link to itself. `list_cards` still names such a space in `unread`.
+The tool fails and says so when hive can't read `~/.hive/spaces` or one of its own tokens, and also when a single space is a link to itself or has a folder `factories` that hive can't read. It then lists none of the spaces, and doesn't say which one it is. `list_cards` still gives the cards of the others, and names a space that is a link to itself in `unread`.
 
 ## The tool `list_cards`
 
