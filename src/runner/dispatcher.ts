@@ -1301,7 +1301,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       const pinnedTo = waiting.flatMap(({ pinned }) => (pinned === "" ? [] : [pinned]));
       const level = levelAt(levels, Date.now());
       const mayCome = scaler.mayCome(level, hasConnected);
-      const state: State = { workers: [...workers].map(([name, standing]) => stateOf(name, standing)), waiting: waiting.map(({ checkout }) => checkout), ...(pinnedTo.length === 0 ? {} : { pinned: pinnedTo.length, pinnedTo }), rentedCost: times.cost(Date.now()), renting: scaler.state(hasConnected, hasLeftFree), cantRent: scaler.cantRent(), rentsEachShard: true, ...(mayCome === 0 ? {} : { mayCome }), level };
+      const state: State = { workers: [...workers].map(([name, standing]) => stateOf(name, standing)), waiting: waiting.map(({ checkout }) => checkout), ...(pinnedTo.length === 0 ? {} : { pinned: pinnedTo.length, pinnedTo }), rentedCost: times.cost(Date.now()), renting: scaler.state(hasConnected, hasLeftFree), rentsEachShard: true, ...(mayCome === 0 ? {} : { mayCome }), level };
       to.writeHead(200, { "content-type": "application/json", connection: "close" }).end(JSON.stringify(state));
     },
     purge: (to, query) => {

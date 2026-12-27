@@ -1,6 +1,6 @@
-// The menu of the numbers of shards into which hive rent shards can have a long run of
-// all the tests go, and Auto and Off, with a tick on what holds, which a click on the dropdown
-// under Shards in the tile Test balance of balance.js opens.
+// The menu of the numbers of shards that hive rent shards can have a run go as at most,
+// and Auto and Off, with a tick on what holds, which a click on the dropdown under Shards
+// in the tile Test balance of balance.js opens.
 //
 // It is a dialog of Herdr's, as level-menu.js is, and hands a pick over through seen.js
 // for the same reason. balance.js saves it.

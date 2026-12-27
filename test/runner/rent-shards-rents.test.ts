@@ -1,7 +1,7 @@
 // Starts hive: test
-// What comes of a number that hive rent shards has set: into how many shards hive
-// test splits a run, which runs go as they do while it is auto, and which machines the
-// dispatcher rents for the shards. Also that no run is split while it is off.
+// What comes of what hive rent shards is set to: into how many shards hive test splits
+// a run, of which a number is the most, how a run goes at auto, that none is split at
+// off, and which machines the dispatcher rents for the shards.
 // rent-shards.test.ts has what the command says, and rent-level-shared.ts has the
 // dispatcher that these run.
 
@@ -40,8 +40,10 @@ function starts(t: TestContext, checkout: string, ...areas: string[]) {
 const goesIn = ({ said }: Started) => (said().match(/^The (other )?tests (run|go) .*$/gm) ?? []).map((line) => line.replaceAll(process.env.HOME!, "~"));
 const goesAs = (shards: number, why: string) => `The tests run as ${shards} shards, ${why}, and what they print shows once all have ended.`;
 
+const BY_TIME = "by how long they took before";
 const BY_SETTING = "as hive rent shards says";
 const BY_FILE = "as the repo's hive.yaml says";
+const BY_MACHINES = "one for each machine that could take them";
 
 /** The shards that hive test has said passed. */
 const passedIn = ({ said }: Started) => sorted(said().match(/^Shard \d+ of \d+ passed on /gm) ?? []);
@@ -60,32 +62,36 @@ function waitingOf(checkout: string): number {
   }
 }
 
-/** Each row is the number that is set, the repo's test-shards, how many seconds the tests took before, or null when no run was counted, whether 3 machines are idle, or else mini is busy and another run waits, whether the repo pins PINNED_AREA to mini, then how many shards the run goes as, what decided that, and how it was queued, and last what is given with --over, if anything. */
-const SPLITS: [set: number, testShards: number | boolean, seconds: number | null, idle: boolean, isPinned: boolean, shards: number, why: string, queued: string, over?: string][] = [
-  [8, true, 301, false, false, 8, BY_SETTING, "Queued as 8 shards, as wanted"],
-  [8, 4, 301, false, false, 4, BY_FILE, "Queued as 4 shards of 8 wanted: test-shards in hive.yaml is 4"],
-  [8, 8, 301, false, false, 8, BY_SETTING, "Queued as 8 shards, as wanted"],
-  [2, true, 600, true, false, 2, BY_SETTING, "Queued as 2 shards, as wanted"],
-  [8, true, 301, false, true, 8, BY_SETTING, "Queued as 8 shards, as wanted"],
-  [8, true, null, false, false, 8, BY_SETTING, "Queued as 8 shards, as wanted"],
-  [8, 4, null, false, false, 4, BY_FILE, "Queued as 4 shards of 8 wanted: test-shards in hive.yaml is 4"],
-  [8, true, null, false, true, 8, BY_SETTING, "Queued as 8 shards, as wanted"],
-  [8, true, 601, false, false, 8, BY_SETTING, "Queued as 8 shards, as wanted", "10m"],
-  [8, true, 61, false, false, 8, BY_SETTING, "Queued as 8 shards, as wanted", "1m"], // At auto, such a run is too short to be split.
-  [8, true, null, false, false, 8, BY_SETTING, "Queued as 8 shards, as wanted", "10m"],
+/** The area that a run is of in the rows below, where it isn't of all the tests. */
+const AREA = "runner";
+
+/** Each row is the number that is set, the repo's test-shards, how many seconds the tests took before, what the run is of, then how many shards it goes as, what decided that, and how it was queued, and last what else there is, if anything: `few` for 3 idle machines at the level off, where no other may come, in place of a busy mini, a run that waits and room to rent 32, or `pinned` for a repo that pins PINNED_AREA to mini. */
+const SPLITS: [set: number, testShards: number | boolean, seconds: number, of: "all" | typeof AREA, shards: number, why: string, queued: string, more?: "few" | "pinned"][] = [
+  ...(["all", AREA] as const).flatMap((of): typeof SPLITS => [
+    [4, true, 1300, of, 4, BY_SETTING, "Queued as 4 shards of 13 wanted: hive rent shards is 4"],
+    [4, true, 200, of, 2, BY_TIME, "Queued as 2 shards, as wanted"],
+  ]),
+  [4, true, 400, "all", 4, BY_TIME, "Queued as 4 shards, as wanted"],
+  [8, 4, 1300, "all", 4, BY_FILE, "Queued as 4 shards of 13 wanted: test-shards in hive.yaml is 4"],
+  [4, 4, 1300, "all", 4, BY_SETTING, "Queued as 4 shards of 13 wanted: hive rent shards is 4"],
+  [4, 8, 1300, "all", 4, BY_SETTING, "Queued as 4 shards of 13 wanted: hive rent shards is 4"],
+  [8, true, 1300, "all", 3, BY_MACHINES, "Queued as 3 shards of 13 wanted: only 3 machines could take them", "few"],
+  [3, true, 1300, "all", 3, BY_SETTING, "Queued as 3 shards of 13 wanted: hive rent shards is 3", "few"],
+  [4, true, 1300, "all", 4, BY_SETTING, "Queued as 4 shards of 13 wanted: hive rent shards is 4", "pinned"],
 ];
 
-for (const [set, testShards, seconds, idle, isPinned, shards, why, queued, over] of SPLITS) {
-  const before = seconds === null ? "of which no run was counted" : `that took ${seconds} seconds before`;
-  const stands = idle ? "3 machines are idle" : "the only machine is busy and another run waits";
-  test(`with hive rent shards ${set}${over === undefined ? "" : ` --over ${over}`} and test-shards: ${testShards}, a run of all the tests ${before} goes as ${shards} shards${isPinned ? " beside its pinned area" : ""}, ${why}, while ${stands}`, async (t) => {
-    const scene = await sceneOf(t, "aggressive"); // Its clock stands still, so nothing is rented.
-    await setRentShards(String(set), undefined, over);
-    const machines = idle ? await Promise.all(["mini", "studio", "imac"].map(scene.works)) : [await busyMini(scene)];
-    if (!idle) await scene.handsIn("a");
-    if (seconds !== null) countedBefore(seconds, [], isPinned ? [PINNED_AREA] : []);
+for (const [set, testShards, seconds, of, shards, why, queued, more] of SPLITS) {
+  const [isFew, isPinned] = [more === "few", more === "pinned"];
+  const stands = isFew ? "only 3 machines could take it" : "a machine may come for each shard";
+  test(`with hive rent shards ${set} and test-shards: ${testShards}, a run of ${of === "all" ? "all the tests" : "one area"} that took ${seconds} seconds before goes as ${shards} shards${isPinned ? " beside its pinned area" : ""}, ${why}, while ${stands}`, async (t) => {
+    const scene = await sceneOf(t, isFew ? "off" : "aggressive"); // Its clock stands still, so nothing is rented.
+    await setRentShards(String(set));
+    const machines = isFew ? await Promise.all(["mini", "studio", "imac"].map((name) => scene.works(name))) : [await busyMini(scene)];
+    if (!isFew) await scene.handsIn("a");
+    const areas = of === "all" ? [] : [of];
+    countedBefore(seconds, areas, isPinned ? [PINNED_AREA] : []);
     const { checkout } = repoWithFile(t, testShards, isPinned ? "mini" : undefined);
-    const run = starts(t, checkout);
+    const run = starts(t, checkout, ...areas);
     await run.has("The tests run as ");
     for (const machine of machines) machine.passAll();
     assert.equal(await run.ended, 0, run.said());
@@ -95,24 +101,26 @@ for (const [set, testShards, seconds, idle, isPinned, shards, why, queued, over]
   });
 }
 
-/** How a run that wants 6 shards goes with 3 machines, where low has room to rent 5 more. */
-const USUAL = goesAs(6, "by how long they took before");
+/** How a run that wants 6 shards goes at auto with 3 machines, where low has room to rent 5 more. */
+const USUAL = goesAs(6, BY_TIME);
 const QUEUED = "Queued as 6 shards, as wanted";
 /** How it goes with those 3 and none that can be rented. */
-const BY_CONNECTED = goesAs(3, "one for each machine that could take them");
+const BY_CONNECTED = goesAs(3, BY_MACHINES);
 const QUEUED_FEWER = "Queued as 3 shards of 6 wanted: only 3 machines could take them";
+/** How it goes while hive rent shards is 2. */
+const CAPPED = goesAs(2, BY_SETTING);
+const QUEUED_CAPPED = "Queued as 2 shards of 6 wanted: hive rent shards is 2";
 const AS_AUTO = "The tests go as if hive rent shards were auto, since hive can't tell what it is set to:";
 const UNREAD = `${AS_AUTO} What hive rent shards is set to can't be read from ~/.hive/dispatcher/rent-shards: EISDIR: illegal operation on a directory, read`;
 const UNKNOWN = `${AS_AUTO} ~/.hive/dispatcher/rent-shards can't be understood, since it isn't as hive rent shards saves it. Set it again with hive rent shards auto, off or a number.`;
 const NONE_COUNTED = "The tests run as one, since hive has counted no run of these tests that passed, so it can't tell how long they take.";
 const HISTORY_UNREAD = "The tests run as one, since hive can't read how long these tests took: EISDIR: illegal operation on a directory, read";
-/** How a run that wants 6 shards goes while hive rent shards is off. */
+/** How it goes while hive rent shards is off. */
 const KEPT_WHOLE = "The tests run as one, since hive rent shards is off.";
 const QUEUED_WHOLE = "Queued as one run of 6 wanted: hive rent shards is off";
 
-/** What a row of GOES_AS_AUTO or NEVER_SPLIT has that isn't the usual: the setting's file, or "a folder" in its place, or null for none, where it is 8 otherwise, the level, where it is low, the file of the figures with which the dispatcher starts, where there is none, the repo's test-shards, where that is true, or null for none, how long the tests took before, where that is 600 seconds, or null when no run was counted, or "a folder" in place of the history, whether the repo pins PINNED_AREA to mini, which those seconds then leave out, the area that the run is of, and what else happens while only the first of the 3 machines is there. */
+/** What a row of a table below has that isn't the usual: the level, where it is low, the file of the figures with which the dispatcher starts, where there is none, the repo's test-shards, where that is true, or null for none, how long the tests took before, where that is 600 seconds, or null when no run was counted, or "a folder" in place of the history, whether the repo pins PINNED_AREA to mini, which those seconds then leave out, the area that the run is of, and what else happens while only the first of the 3 machines is there. */
 interface Given {
-  setting?: string | null;
   level?: string;
   figures?: string;
   testShards?: boolean | null;
@@ -129,28 +137,23 @@ async function noSignIn({ cloud, look }: Scene): Promise<void> {
   assert.notEqual((await standsHere())!.renting!.why, null);
 }
 
-/** Why a run goes as it does, what is so then, and what hive test and the dispatcher say of how it goes, when that isn't USUAL and QUEUED. In each, 3 machines are idle. */
-type Goes = [why: string, given: Given, says?: string[], queued?: string];
+/** What is so, the setting's file, or "a folder" in its place, or null for none, what else is so then, and what hive test and the dispatcher say of how the run goes. In each, 3 machines are idle. */
+type Goes = [what: string, setting: string | null, given: Given, says: string[], queued: string];
 
-/** Each row is of a run that goes as it does while hive rent shards is auto. */
-const GOES_AS_AUTO: Goes[] = [
-  ["it is auto", { setting: "auto\n" }],
-  ["it was never set", { setting: null }],
-  ["it is auto again, since the time of a number that was set for a while is over", { setting: "16 until 2020-12-22T10:32:00.000Z\nauto\n" }],
-  ["the tests took 300 seconds before", { before: 300 }, [goesAs(3, "by how long they took before")], "Queued as 3 shards, as wanted"],
-  ["the tests beside a pinned area took 300 seconds before", { before: 300, isPinned: true }, [goesAs(3, "by how long they took before")], "Queued as 3 shards, as wanted"],
-  ["the tests took 600 seconds before, and it is for runs that took longer than 10 minutes", { setting: "8 over 10m\n" }],
-  ["the run is of one area", { area: "runner" }],
-  ["the run is of one area, and the setting can't be read", { area: "runner", setting: "a folder" }, [UNREAD, USUAL]],
-  ["the run is of one area, whose tests took 100 seconds before, and the setting can't be read, of which nothing is said", { area: "runner", setting: "a folder", before: 100 }, [], "Queued as one run"],
-  ["the level is off", { level: "off" }, [BY_CONNECTED], QUEUED_FEWER],
-  ["the level is off, also when no run was counted", { level: "off", before: null }, [NONE_COUNTED], "Queued as one run"],
-  ["the dispatcher says that it can't rent", { first: noSignIn }, [BY_CONNECTED], QUEUED_FEWER],
-  ["the dispatcher says that it can't rent, also when no run was counted", { first: noSignIn, before: null }, [NONE_COUNTED], "Queued as one run"],
+const AUTO = "auto\n";
+/** Each row is of a run while hive rent shards is auto, or counts as auto. */
+const AT_AUTO: Goes[] = [
+  ["it is auto", AUTO, {}, [USUAL], QUEUED],
+  ["it was never set", null, {}, [USUAL], QUEUED],
+  ["it is auto again, since the time of a number that was set for a while is over", "2 until 2020-12-22T10:32:00.000Z\nauto\n", {}, [USUAL], QUEUED],
+  ["the tests beside a pinned area took 300 seconds before", AUTO, { before: 300, isPinned: true }, [goesAs(3, BY_TIME)], "Queued as 3 shards, as wanted"],
+  ["the run is of one area", AUTO, { area: AREA }, [USUAL], QUEUED],
+  ["the level is off", AUTO, { level: "off" }, [BY_CONNECTED], QUEUED_FEWER],
+  ["the dispatcher says that it can't rent", AUTO, { first: noSignIn }, [BY_CONNECTED], QUEUED_FEWER],
   ...([
     ["AWS has just refused to launch a machine for a run", {}],
     ["AWS has just refused to launch a machine that max holds", { level: "max 2099-12-22T10:32:00.000Z\nlow", figures: '{"max":{"most":1}}' }],
-  ] as [string, Given][]).map(([why, given]): Goes => [why, {
+  ] as [string, Given][]).map(([what, given]): Goes => [what, AUTO, {
     ...given,
     first: async ({ cloud, look, handsIn }) => {
       cloud.fails("An error occurred (UnauthorizedOperation) when calling the RunInstances operation: No launch for you", "run-instances");
@@ -159,37 +162,52 @@ const GOES_AS_AUTO: Goes[] = [
       assert.match((await standsHere())!.renting!.why!, /^No machine was rented as rent-10001\. AWS said:\n {2}hive-rent-arm64: .*No launch for you/);
     },
   }, [BY_CONNECTED], QUEUED_FEWER]),
-  ["the dispatcher rents nothing, since it started with figures of the levels that it can't use", { figures: "{" }, [BY_CONNECTED], QUEUED_FEWER],
-  ["test-shards is false", { testShards: false }, [], "Queued as one run"],
-  ["there is no test-shards", { testShards: null }, [], "Queued as one run"],
-  ["there is no test-shards, and the setting can't be read, of which nothing is said", { testShards: null, setting: "a folder" }, [], "Queued as one run"],
-  ["the setting can't be read", { setting: "a folder" }, [UNREAD, USUAL]],
-  ["the setting can't be understood", { setting: "soon\n" }, [UNKNOWN, USUAL]],
-  ["the setting can't be understood, also when the tests took 300 seconds before", { setting: "soon\n", before: 300 }, [UNKNOWN, goesAs(3, "by how long they took before")], "Queued as 3 shards, as wanted"],
-  ["the setting can't be understood, which is said also when the tests took 100 seconds before", { setting: "soon\n", before: 100 }, [UNKNOWN], "Queued as one run"],
-  ["the run is of one area, of which no run was counted", { area: "runner", before: null }, [NONE_COUNTED], "Queued as one run"],
-  ["the history can't be read", { before: "a folder" }, [HISTORY_UNREAD], "Queued as one run"],
+  ["the dispatcher rents nothing, since it started with figures of the levels that it can't use", AUTO, { figures: "{" }, [BY_CONNECTED], QUEUED_FEWER],
+  ["the setting can't be read", "a folder", {}, [UNREAD, USUAL], QUEUED],
+  ["the setting can't be read and the run is of one area", "a folder", { area: AREA }, [UNREAD, USUAL], QUEUED],
+  ["the setting can't be understood", "soon\n", {}, [UNKNOWN, USUAL], QUEUED],
+  ["the setting can't be read and the tests took 100 seconds before, of which nothing is said", "a folder", { before: 100 }, [], "Queued as one run"],
+  ["the setting can't be read and the run is of one area, whose tests took 100 seconds before, of which nothing is said", "a folder", { area: AREA, before: 100 }, [], "Queued as one run"],
+  ["the setting can't be read and there is no test-shards, of which nothing is said", "a folder", { testShards: null }, [], "Queued as one run"],
 ];
 
+const TWO = "2\n";
+/** Each row is of a run while hive rent shards is 2. */
+const AT_TWO: Goes[] = [
+  ["the level is off", TWO, { level: "off" }, [CAPPED], QUEUED_CAPPED],
+  ["the dispatcher says that it can't rent", TWO, { first: noSignIn }, [CAPPED], QUEUED_CAPPED],
+  ["it was saved for runs of more than 10 minutes, by a hive that had that", "2 over 10m\n", {}, [CAPPED], QUEUED_CAPPED],
+  ["it was saved for a while and for runs of more than 10 minutes, by a hive that had that", "2 over 10m until 2099-12-22T10:32:00.000Z\n8 over 2m\n", {}, [CAPPED], QUEUED_CAPPED],
+  ["it is 2 again, since the time of another number that was set for a while is over", "8 until 2020-12-22T10:32:00.000Z\n2\n", {}, [CAPPED], QUEUED_CAPPED],
+  ["the tests took 100 seconds before", TWO, { before: 100 }, [], "Queued as one run"],
+  ["no run was counted", TWO, { before: null }, [NONE_COUNTED], "Queued as one run"],
+  ["the run is of one area, of which no run was counted", TWO, { area: AREA, before: null }, [NONE_COUNTED], "Queued as one run"],
+  ["the history can't be read", TWO, { before: "a folder" }, [HISTORY_UNREAD], "Queued as one run"],
+  ["test-shards is false", TWO, { testShards: false }, [], "Queued as one run"],
+  ["there is no test-shards", TWO, { testShards: null }, [], "Queued as one run"],
+];
+
+const OFF = "off\n";
 /** Each row is of a run while hive rent shards is off. */
-const NEVER_SPLIT: Goes[] = [
-  ["it is of all the tests", { setting: "off\n" }, [KEPT_WHOLE], QUEUED_WHOLE],
-  ["it is of one area", { setting: "off\n", area: "runner" }, [KEPT_WHOLE], QUEUED_WHOLE],
-  ["it has a pinned area, which goes beside the rest", { setting: "off\n", isPinned: true }, ["The other tests run as one, since hive rent shards is off.", "The tests go as 2 runs, and what they print shows once all have ended."], QUEUED_WHOLE],
-  ["it is off again, since the time of a number that was set for a while is over", { setting: "16 until 2020-12-22T10:32:00.000Z\noff\n" }, [KEPT_WHOLE], QUEUED_WHOLE],
-  ["the tests took 100 seconds before, of which nothing is said", { setting: "off\n", before: 100 }, [], "Queued as one run"],
-  ["no run was counted, which is said to be why", { setting: "off\n", before: null }, [NONE_COUNTED], "Queued as one run"],
-  ["it is of one area, of which no run was counted, which is said to be why", { setting: "off\n", before: null, area: "runner" }, [NONE_COUNTED], "Queued as one run"],
-  ["the history can't be read, which is said to be why", { setting: "off\n", before: "a folder" }, [HISTORY_UNREAD], "Queued as one run"],
+const AT_OFF: Goes[] = [
+  ["it is of all the tests", OFF, {}, [KEPT_WHOLE], QUEUED_WHOLE],
+  ["it is of one area", OFF, { area: AREA }, [KEPT_WHOLE], QUEUED_WHOLE],
+  ["it has a pinned area, which goes beside the rest", OFF, { isPinned: true }, ["The other tests run as one, since hive rent shards is off.", "The tests go as 2 runs, and what they print shows once all have ended."], QUEUED_WHOLE],
+  ["it is off again, since the time of a number that was set for a while is over", "16 until 2020-12-22T10:32:00.000Z\noff\n", {}, [KEPT_WHOLE], QUEUED_WHOLE],
+  ["the tests took 100 seconds before, of which nothing is said", OFF, { before: 100 }, [], "Queued as one run"],
+  ["no run was counted, which is said to be why", OFF, { before: null }, [NONE_COUNTED], "Queued as one run"],
+  ["it is of one area, of which no run was counted, which is said to be why", OFF, { before: null, area: AREA }, [NONE_COUNTED], "Queued as one run"],
+  ["the history can't be read, which is said to be why", OFF, { before: "a folder" }, [HISTORY_UNREAD], "Queued as one run"],
 ];
 
 const GOES = [
-  ...GOES_AS_AUTO.map((row) => ["a run goes as it does while hive rent shards is auto when", ...row] as const),
-  ...NEVER_SPLIT.map((row) => ["with hive rent shards off, a run isn't split when", ...row] as const),
+  ...AT_AUTO.map((row) => ["a run goes as hive rent shards auto has it when", ...row] as const),
+  ...AT_TWO.map((row) => [`with hive rent shards 2, a run goes as ${row[3].includes(CAPPED) ? "2 shards" : "one"} when`, ...row] as const),
+  ...AT_OFF.map((row) => ["with hive rent shards off, a run isn't split when", ...row] as const),
 ];
 
-for (const [how, why, { setting = "8\n", level = "low", figures, testShards = true, before = 600, isPinned = false, area, first }, says = [USUAL], queued = QUEUED] of GOES) {
-  test(`${how} ${why}`, async (t) => {
+for (const [how, what, setting, { level = "low", figures, testShards = true, before = 600, isPinned = false, area, first }, says, queued] of GOES) {
+  test(`${how} ${what}`, async (t) => {
     const scene = await sceneOf(t, level);
     if (figures !== undefined) {
       writeFileSync(dispatcherFile("rent-figures.json"), figures);
@@ -218,33 +236,23 @@ for (const [how, why, { setting = "8\n", level = "low", figures, testShards = tr
 const CANT_SAY = "the dispatcher couldn't say which machines are free";
 const answers500 = "the dispatcher can't say which machines are free: The dispatcher didn't say how its machines stand. It answered with 500.";
 
-/** A dispatcher that has 3 idle machines and says that much of how it rents. */
-const older = (says: object) => (to: ServerResponse) => void to.writeHead(200).end(JSON.stringify({ workers: [OWN, "mini", "studio"].map((name) => ({ name, state: "idle", why: null, since: 5, checkout: null })), waiting: [], ...says }));
+/** Answers as a dispatcher of an older hive that has 3 idle machines and says nothing of how it rents. */
+const older = (to: ServerResponse) => void to.writeHead(200).end(JSON.stringify({ workers: [OWN, "mini", "studio"].map((name) => ({ name, state: "idle", why: null, since: 5, checkout: null })), waiting: [] }));
 
-/** Each row is what the dispatcher is that hive test asks how it stands, whether the repo pins PINNED_AREA to mini, how many seconds the tests took before, or null when no run was counted, how it answers, what hive test says of how the tests go, and each run that it hands in but for the pinned one: its shard, how many were wanted, and why it got fewer. Last is what is given with --over, if anything. */
-const CANT_TELL: [what: string, isPinned: boolean, seconds: number | null, state: (to: ServerResponse) => void, says: string[], runs: (string | null)[][], over?: string][] = [
-  ...[600, null].flatMap((seconds): typeof CANT_TELL => [
-    ["can't say how it stands", false, seconds, (to) => void to.writeHead(500).end(), [`The tests run as one, since ${answers500}`], [[null, "8", CANT_SAY]]],
-    ["has just ended", false, seconds, (to) => {
-      rmSync(dispatcherFile("lock"));
-      to.destroy(); // It still takes the run, so that the test sees what is sent with it.
-    }, [], [[null, "8", CANT_SAY]]],
-  ]),
-  ["can't say how it stands", false, 100, (to) => void to.writeHead(500).end(), [`The tests run as one, since ${answers500}`], [[null, "8", CANT_SAY]], "1m"],
-  ["can't say how it stands, beside a pinned area", true, 600, (to) => void to.writeHead(500).end(), [`The other tests run as one, since ${answers500}`, "The tests go as 2 runs, and what they print shows once all have ended."], [[null, "8", CANT_SAY]]],
-  ...([
-    ["the level", { renting: { rented: 0, why: null }, cantRent: null }],
-    ["whether it can rent", { renting: { rented: 0, why: null }, level: "low" }],
-    ["that it rents for each shard", { renting: { rented: 0, why: null }, cantRent: null, level: "low" }],
-  ] as [string, object][]).flatMap(([what, says]): typeof CANT_TELL => [
-    [`is of an older hive and doesn't say ${what}`, false, 600, older(says), [BY_CONNECTED], ["1/3", "2/3", "3/3"].map((shard) => [shard, "6", "only 3 machines could take them"])],
-    [`is of an older hive and doesn't say ${what}`, false, null, older(says), [NONE_COUNTED], [[null, "1", null]]],
-  ]),
+/** Each row is what the dispatcher is that hive test asks how it stands, whether the repo pins PINNED_AREA to mini, how many seconds the tests took before, or null when no run was counted, how it answers, what hive test says of how the tests go, and each run that it hands in but for the pinned one: its shard, how many were wanted, and why it got fewer. */
+const ASKED: [what: string, isPinned: boolean, seconds: number | null, state: (to: ServerResponse) => void, says: string[], runs: (string | null)[][]][] = [
+  ["can't say how it stands", false, 600, (to) => void to.writeHead(500).end(), [`The tests run as one, since ${answers500}`], [[null, "6", CANT_SAY]]],
+  ["has just ended", false, 600, (to) => {
+    rmSync(dispatcherFile("lock"));
+    to.destroy(); // It still takes the run, so that the test sees what is sent with it.
+  }, [], [[null, "6", CANT_SAY]]],
+  ["can't say how it stands, beside a pinned area", true, 600, (to) => void to.writeHead(500).end(), [`The other tests run as one, since ${answers500}`, "The tests go as 2 runs, and what they print shows once all have ended."], [[null, "6", CANT_SAY]]],
+  ["can't say how it stands, and no run was counted, so it isn't asked", false, null, (to) => void to.writeHead(500).end(), [NONE_COUNTED], [[null, "1", null]]],
+  ["is of an older hive and says nothing of how it rents", false, 600, older, [CAPPED], ["1/2", "2/2"].map((shard) => [shard, "6", "hive rent shards is 2"])],
 ];
 
-for (const [what, isPinned, seconds, state, says, runs, over] of CANT_TELL) {
-  const long = over === undefined ? "a long run of all the tests" : `a run of all the tests that took ${seconds} seconds before`;
-  test(`with hive rent shards 8${over === undefined ? "" : ` --over ${over}`}, ${seconds === null ? "a run of all the tests of which no run was counted" : long} goes as ${runs.length === 1 ? "one" : `${runs.length} shards`} when the dispatcher ${what}`, async (t) => {
+for (const [what, isPinned, seconds, state, says, runs] of ASKED) {
+  test(`with hive rent shards 2, a run of all the tests goes as ${runs.length === 1 ? "one" : `${runs.length} shards`} when the dispatcher ${what}`, async (t) => {
     ownHome(t, "exit 0"); // For its just. The stand-in has a home folder of its own.
     const handedIn: (string | null)[][] = [];
     let looks = 0;
@@ -260,20 +268,20 @@ for (const [what, isPinned, seconds, state, says, runs, over] of CANT_TELL) {
       if (!searchParams.has("pinned")) handedIn.push(["shard", "wanted", "why"].map((name) => searchParams.get(name)));
       to.writeHead(200, { "x-run": "7", [AREAS]: "yes", [SHARDS]: "yes", [PINNED]: "yes", [WITHOUT]: "yes" }).end(asText({ running: true }) + asText({ code: 0 }));
     });
-    writeFileSync(dispatcherFile("rent-shards"), over === undefined ? "8\n" : `8 over ${over}\n`);
+    writeFileSync(dispatcherFile("rent-shards"), TWO);
     if (seconds !== null) countedBefore(seconds, [], isPinned ? [PINNED_AREA] : []);
     const run = starts(t, repoWithFile(t, true, isPinned ? "mini" : undefined).checkout);
     assert.equal(await run.ended, 0, run.said());
     assert.deepEqual(goesIn(run), says);
     assert.deepEqual(handedIn.sort((a, b) => String(a[0]).localeCompare(String(b[0]))), runs);
-    if (runs.length === 1) assert.equal(looks, 1, "it is asked once");
+    if (runs.length === 1) assert.equal(looks, seconds === null ? 0 : 1, "how often it is asked");
   });
 }
 
-/** Sets the number, starts a run of all the tests that took 10 minutes before, and waits until so many of its shards wait for a machine. */
+/** Sets the number, starts a run of all the tests that wants 13 shards, more than any number here, and waits until so many of its shards wait for a machine. */
 async function shardsWait(t: TestContext, set: number, waiting = set): Promise<Started> {
   await setRentShards(String(set));
-  countedBefore(600);
+  countedBefore(1300);
   const run = starts(t, repoWithFile(t, true).checkout);
   await until(`${waiting} shards wait`, async () => waitingOf(run.checkout) === waiting && (await standsHere())!.waiting === waiting);
   return run;
@@ -307,12 +315,12 @@ const RENTS: [what: string, level: string, play: (scene: Scene, t: TestContext) 
     },
   ],
   [
-    "at low, the 5 machines that are its most are rented once the 8 shards have waited 10 minutes and not before, and none more while each of those has a shard and 3 wait, and load.jsonl counts the run once",
+    "at low, the 5 machines that are its most are rented once the 6 shards have waited 10 minutes and not before, and none more while each of those has a shard and 1 waits, and load.jsonl counts the run once",
     "low",
     async (scene, t) => {
       const { cloud, look, works } = scene;
       const mini = await busyMini(scene);
-      const run = await shardsWait(t, 8);
+      const run = await shardsWait(t, 6);
       await look(MINUTE);
       await until("load.jsonl has the minute", () => existsSync(dispatcherFile("load.jsonl")));
       assert.deepEqual(readLoads().map(({ running, waiting }) => [running, waiting]), [[1, 1]]);
@@ -323,13 +331,18 @@ const RENTS: [what: string, level: string, play: (scene: Scene, t: TestContext) 
       const rented = await Promise.all(drawn(5).map((name) => works(`ubuntu@${name}`)));
       await until("each has a shard", () => rented.every(({ has }) => has() === run.checkout));
       await look();
-      assert.deepEqual([cloud.launched(), waitingOf(run.checkout)], [drawn(5), 3]);
+      assert.deepEqual([cloud.launched(), waitingOf(run.checkout)], [drawn(5), 1]);
       for (const worker of [...rented, mini]) worker.passAll();
-      await passes(run, 8);
+      await passes(run, 6);
     },
   ],
   ...([
-    ["8 shards, more than low rents by default, once its most was set to 10", 8, { before: () => setFigure("low", "most", "10") }],
+    ["8 shards, more than low rents by default, once its most was set to 10", 8, {
+      before: async ({ look }) => {
+        await setFigure("low", "most", "10");
+        await look(); // The dispatcher reads the figures again only then.
+      },
+    }],
     ["3 shards that were handed in once the file of the figures couldn't be used any more, since the dispatcher keeps those that it had", 3, {
       before: async ({ look }) => {
         writeFileSync(dispatcherFile("rent-figures.json"), "{");
@@ -340,9 +353,10 @@ const RENTS: [what: string, level: string, play: (scene: Scene, t: TestContext) 
       before: async ({ again, look }) => {
         writeFileSync(dispatcherFile("rent-figures.json"), "{");
         await again();
-        assert.match((await standsHere())!.cantRent!, /it isn't JSON/);
+        assert.equal((await standsHere())!.mayCome, undefined);
         writeFileSync(dispatcherFile("rent-figures.json"), "{}");
         await look();
+        assert.equal((await standsHere())!.mayCome, 5);
       },
     }],
     ["3 shards that were handed in before the number was set to 2", 3, { after: () => setRentShards("2") }],

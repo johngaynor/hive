@@ -242,8 +242,6 @@ interface Scaler {
   slept: () => void;
   /** How it rents, for whoever asks the dispatcher. `hasConnected` says whether a worker on the machine of that name has connected since the dispatcher started, by which a machine is starting or not. `isLeftFree` says whether one there has `isKept` in its WorkerState, and a spare that has isn't counted, since hive test leaves it out already. */
   state: (hasConnected: (name: string) => boolean, isLeftFree: (name: string) => boolean) => RentingState;
-  /** Why it rents no machine for a run that waits, whatever the level, or null when nothing but the level keeps it from that. */
-  cantRent: () => string | null;
   /** How many more machines a run could get at the level, as `mayCome` of State has it, or 0 for none. The level is given, since the one that was read at the last look may be another by now. `hasConnected` is as for `state`. */
   mayCome: (level: Level, hasConnected: (name: string) => boolean) => number;
   /** Ends all that goes on, and waits until it has. A machine that is being given back and still has its instance is kept. */
@@ -698,6 +696,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
 
   /** The names of the rented machines that are starting, as `starting` of RentingState counts them, or none while AWS can't say which there are. */
   const startingNow = (hasConnected: (name: string) => boolean) => (isListed ? rented.filter((name) => !leaving.has(name) && !hasConnected(name)) : []);
+  /** Why it rents no machine for a run that waits, whatever the level, or null when nothing but the level keeps it from that. */
   const cantRent = () => (figures === null ? noFigures : whyNot());
 
   return {
@@ -731,7 +730,6 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       const givenBack = isListed ? leaving.size : 0;
       return { rented: isListed ? rented.length : null, why: whyNot(), ...(spare === 0 ? {} : { spare }), ...(starting === 0 ? {} : { starting }), ...(givenBack === 0 ? {} : { leaving: givenBack }) };
     },
-    cantRent,
     mayCome: (level, hasConnected) => {
       if (level === "off" || cantRent() !== null) return 0;
       const now = facts();

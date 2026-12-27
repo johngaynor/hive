@@ -35,13 +35,12 @@
 // told.
 //
 // Under that, as wide as the Scaler column, is Shards: the word, and at the right of it
-// a dropdown that says into how many shards hive rent shards has a long run of all the
-// tests go, or Auto or Off, over until when a number that was set for a while holds. A dash
+// a dropdown that says as how many shards hive rent shards has a run go at most, or
+// Auto or Off, over until when a number that was set for a while holds. A dash
 // stands for a setting that can't be told, over why in red. A click on it opens the menu
 // of shards-menu.js, which hands a pick over as the other menu does. The tile saves that
-// from now on through rent-shards.ts, with the time that hive rent shards --over had
-// set. Why that couldn't be saved shows in red under the dropdown, until a later read of
-// the setting.
+// from now on through rent-shards.ts. Why that couldn't be saved shows in red under the
+// dropdown, until a later read of the setting.
 //
 // Only one of level.ts, spike.ts and rent-shards.ts runs at a time, and the tile then
 // reads again at once. The start of any of them takes away what the last one left.
@@ -440,7 +439,7 @@ function scaler(t, id, { level: holds, max }, stands, on) {
     .child(low(why !== null ? whyNot(t, id, why) : spike.worked ? caption(t, id, `Spiked to ${max ?? "–"}`) : captionOf(t, id, holds)));
 }
 
-/** Shards, under the Scaler column and as wide: in one line the word, and at the right the dropdown with into how many shards hive rent shards has a long run of all the tests go, Auto, Off, or a dash when that can't be told. Under that is one line at most: why the last pick couldn't be saved, why the setting can't be told, or until when it holds, if it ends. `shards` is that setting as balance.ts has it, and `holds` the level, at which the dropdown says that nothing is rented while it is off. */
+/** Shards, under the Scaler column and as wide: in one line the word, and at the right the dropdown with the most shards that hive rent shards has a run go as, Auto, Off, or a dash when that can't be told. Under that is one line at most: why the last pick couldn't be saved, why the setting can't be told, or until when it holds, if it ends. `shards` is that setting as balance.ts has it, and `holds` the level, at which the dropdown says that nothing is rented while it is off. */
 function shardsSet(t, id, { level: holds, shards }, stands, on) {
   const why = stands.shards.why ?? shards.problem;
   const word = div().text_size(11).text_color(t.muted).child("Shards");

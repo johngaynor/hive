@@ -229,7 +229,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     ["while the dispatcher can't rent", "aggressive", async ({ cloud, look }) => {
       cloud.fails("Unable to locate credentials");
       await look();
-      assert.notEqual((await standsHere())!.cantRent, null);
+      assert.notEqual((await standsHere())!.renting!.why, null);
     }],
   ] as [string, string, (scene: Scene) => Promise<void>][]).map(([what, level, arrange]): (typeof SCENES)[number] => [
     `a run that wants 8 shards goes as one ${what} with 1 machine connected`,

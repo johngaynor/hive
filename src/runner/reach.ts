@@ -316,11 +316,9 @@ export interface State {
   rentedCost?: RentedCost | undefined;
   /** How it rents machines at AWS by itself. A dispatcher of an older hive leaves it out. */
   renting?: RentingState | undefined;
-  /** Why it rents no machine for a run that waits, at any level: the `why` of `renting`, or why the figures of the levels can't be read when it never could. It is null when nothing keeps it from that but the level itself. A dispatcher that rents for no shard by itself, which is one of an older hive, leaves it out. */
-  cantRent?: string | null | undefined;
-  /** That it rents for each shard that waits, also while a machine has another shard of the run. A dispatcher of an older hive leaves it out, also one that gives `cantRent` but rents by itself only for shards with a mark that hive test no longer gives them. */
+  /** That it rents for each shard that waits, also while a machine has another shard of the run. A dispatcher of an older hive leaves it out, also one that rents by itself only for shards with a mark that hive test no longer gives them. */
   rentsEachShard?: true | undefined;
-  /** How many machines a run could still get beside those that are connected: the rented ones that are starting, as `starting` of `renting` has them, but for those that are switched off or held, and as many as the level's most leaves beyond all that are rented. While the dispatcher doesn't know which those are, as before its first look, it goes by the machines that have a price, and none counts as starting. It is left out when it is 0, at off, while `cantRent` says why it can't rent, and by a dispatcher of an older hive. */
+  /** How many machines a run could still get beside those that are connected: the rented ones that are starting, as `starting` of `renting` has them, but for those that are switched off or held, and as many as the level's most leaves beyond all that are rented. While the dispatcher doesn't know which those are, as before its first look, it goes by the machines that have a price, and none counts as starting. It is left out when it is 0, at off, while it can't rent, as the `why` of `renting` says or since it never could read the figures of the levels, and by a dispatcher of an older hive. */
   mayCome?: number | undefined;
   /** The level at which it rents them, such as max. A dispatcher of an older hive leaves it out. */
   level?: string | undefined;
