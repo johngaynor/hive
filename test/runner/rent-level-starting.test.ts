@@ -160,6 +160,20 @@ const SCENES: [what: string, level: string, play: (scene: Scene, t: TestContext)
       assert.deepEqual([(await renting())!.rented, await mayCome()], [null, 3]);
     },
   ],
+  [
+    "once the level goes to off, no machine may come, though one is still starting",
+    "low",
+    async ({ cloud, look }) => {
+      writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-1\n"); // So that AWS is asked at off too.
+      cloud.add("rent-1");
+      await look();
+      assert.deepEqual([await renting(), await mayCome()], [{ rented: 1, why: null, starting: 1 }, 5]);
+      await setLevel("off");
+      assert.deepEqual([await renting(), await mayCome()], [{ rented: 1, why: null, starting: 1 }, undefined], "at once");
+      assert.deepEqual(await look(), []);
+      assert.deepEqual([await renting(), await mayCome()], [{ rented: 1, why: null, starting: 1 }, undefined], "and after a look at off");
+    },
+  ],
   ...([["switched off", "off", "this Mac\nubuntu@rent-1\n"], ["held", "held", "ubuntu@rent-1\n"]] as const).map(([what, file, text]): (typeof SCENES)[number] => [
     `a machine that is starting and is ${what} isn't one that may come, and still takes up room`,
     "low",
