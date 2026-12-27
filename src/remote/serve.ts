@@ -1,7 +1,7 @@
 // Speaks MCP over HTTP for hive remote, by the part of its Streamable HTTP that a
 // server with no session and no stream needs: each POST has one message, and the
 // answer to a request is one JSON object. Who may ask is checked before anything
-// else of a request counts. The one tool only reads.
+// else of a request counts. Its tools only read.
 
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
@@ -9,6 +9,7 @@ import { inspect } from "node:util";
 import { hiveVersion } from "../card/overview.ts";
 import { HOST } from "../runner/reach.ts";
 import { hasToken } from "../runner/serving.ts";
+import { getCard } from "./card.ts";
 import { listCards } from "./cards.ts";
 import { ToolFailed, hiding, ownTokens, shown } from "./texts.ts";
 
@@ -21,13 +22,48 @@ const VERSIONS = ["2025-06-18", "2025-11-25"];
 /** How large a message can be, in bytes. */
 const LARGEST = 1024 * 1024;
 
-const LIST_CARDS = {
-  name: "list_cards",
-  description:
-    "Lists the cards of every hive space, those that need the human first. Use it to say what is stuck, what asks something and what runs. A card's status is Stuck, No PR, Approve?, Asking, See PR, Working, On PR or Finished: the first five need the human. Its line says how it stands. unread has each space, repo or card that couldn't be read, with why, so cards may be missing there.",
-  inputSchema: { type: "object", properties: {}, additionalProperties: false },
-  annotations: { readOnlyHint: true },
-};
+/** One of the tools. */
+interface Tool {
+  /** What a client is told of it. */
+  told: { name: string; description: string; inputSchema: object; annotations: { readOnlyHint: true } };
+  /** What it does, to follow "couldn't". */
+  does: string;
+  /** What it gives for those arguments. Throws a ToolFailed that says why when it can't. */
+  call: (given: unknown) => object;
+}
+
+const TOOLS: Tool[] = [
+  {
+    told: {
+      name: "list_cards",
+      description:
+        "Lists the cards of every hive space, those that need the human first. Use it to say what is stuck, what asks something and what runs. A card's status is Stuck, No PR, Approve?, Asking, See PR, Working, On PR or Finished: the first five need the human. Its line says how it stands. unread has each space, repo or card that couldn't be read, with why, so cards may be missing there.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      annotations: { readOnlyHint: true },
+    },
+    does: "list the cards",
+    call: (given) => {
+      refuseArguments(given);
+      return listCards();
+    },
+  },
+  {
+    told: {
+      name: "get_card",
+      description:
+        "Gives how one hive card stands, with all that it asks the human or why it is stuck. Use it once you know which card is meant, such as from list_cards. It has what list_cards gives of the card, and: step, the step that it stands on; asks, all that it asks when its status is Asking or Approve?; stuck, why it is stuck and what its last step said, when its status is Stuck or No PR; cost, what it has cost so far in US dollars; issueLink; and pullLink, which is there only while hive watches the repo. Each is null when there is none. When several cards have the same issue, the name of its worktree can tell them apart.",
+      inputSchema: {
+        type: "object",
+        properties: { card: { type: "string", description: "The card's issue, such as LAB-123 or #12, or the name of its worktree, as list_cards gives it." } },
+        required: ["card"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true },
+    },
+    does: "read the card",
+    call: (given) => getCard(cardIn(given)),
+  },
+];
 
 /** The codes of JSON-RPC's errors. */
 const [NOT_JSON, NO_REQUEST, NO_METHOD, BAD_PARAMS] = [-32700, -32600, -32601, -32602];
@@ -97,29 +133,42 @@ function answerTo(text: string, says: (text: string) => void): Answer {
     return gives({ protocolVersion: asked ?? VERSIONS.at(-1), capabilities: { tools: {} }, serverInfo: { name: "hive", version: hiveVersion() } });
   }
   if (method === "ping") return gives({});
-  if (method === "tools/list") return gives({ tools: [LIST_CARDS] });
+  if (method === "tools/list") return gives({ tools: TOOLS.map(({ told }) => told) });
   if (method !== "tools/call") return failed(200, known, NO_METHOD, "hive remote has no such method.");
-  if (given.name !== LIST_CARDS.name) return failed(200, known, BAD_PARAMS, `hive remote has no such tool. Its only one is ${LIST_CARDS.name}.`);
-  return gives(called(given.arguments, says));
+  const tool = TOOLS.find(({ told }) => told.name === given.name);
+  if (tool === undefined) return failed(200, known, BAD_PARAMS, `hive remote has no such tool. It has ${TOOLS.map(({ told }) => told.name).join(" and ")}.`);
+  return gives(called(tool, given.arguments, says));
 }
 
-/** The result of a call of list_cards with those arguments. */
-function called(given: unknown, says: (text: string) => void): object {
+/** The result of a call of the tool with those arguments. */
+function called({ does, call }: Tool, given: unknown, says: (text: string) => void): object {
   try {
-    refuseArguments(given);
-    const found = listCards();
+    const found = call(given);
     return { content: [{ type: "text", text: JSON.stringify(found) }], structuredContent: found };
   } catch (error) {
-    if (!(error instanceof ToolFailed)) says(`hive remote couldn't list the cards: ${inspect(error)}`);
-    const why = error instanceof ToolFailed ? error.message : "hive couldn't list the cards. What hive remote prints says why.";
+    if (!(error instanceof ToolFailed)) says(`hive remote couldn't ${does}: ${inspect(error)}`);
+    const why = error instanceof ToolFailed ? error.message : `hive couldn't ${does}. What hive remote prints says why.`;
     return { content: [{ type: "text", text: why }], isError: true };
   }
 }
 
-/** Throws a ToolFailed when there is any argument. */
+/** Throws a ToolFailed when list_cards is given any argument. */
 function refuseArguments(given: unknown): void {
   if (given === undefined) return;
-  if (typeof given !== "object" || given === null || Array.isArray(given)) throw new ToolFailed(`${LIST_CARDS.name} takes no arguments, and was given some that are no JSON object.`);
+  if (!isObject(given)) throw new ToolFailed("list_cards takes no arguments, and was given some that are no JSON object.");
   const names = Object.keys(given);
-  if (names.length > 0) throw new ToolFailed(shown(`${LIST_CARDS.name} takes no arguments, and was given ${names.join(", ")}.`, hiding(ownTokens(), [])));
+  if (names.length > 0) throw new ToolFailed(shown(`list_cards takes no arguments, and was given ${names.join(", ")}.`, hiding(ownTokens(), [])));
+}
+
+/** The card that get_card is given. Throws a ToolFailed when that is no text, or it is given anything else. */
+function cardIn(given: unknown): string {
+  const { card, ...others } = isObject(given) ? given : {};
+  const names = Object.keys(others);
+  if (names.length > 0) throw new ToolFailed(shown(`get_card takes only card, and was also given ${names.join(", ")}.`, hiding(ownTokens(), [])));
+  if (typeof card !== "string") throw new ToolFailed("get_card needs card as text: an issue such as LAB-123 or #12, or the name of a card's worktree.");
+  return card;
+}
+
+function isObject(given: unknown): given is Record<string, unknown> {
+  return typeof given === "object" && given !== null && !Array.isArray(given);
 }

@@ -25,7 +25,7 @@ const VERSION = (JSON.parse(readFileSync(path.join(import.meta.dirname, "../../p
 
 const says = (id: string | number, method: string, params?: unknown) => ({ jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) });
 
-test("a client can start a session with hive remote, ping it, list its one tool and call it, and it never prints its token", async (t) => {
+test("a client can start a session with hive remote, ping it, list its two tools and call one, and it never prints its token", async (t) => {
   const { home } = otherComputer(t);
   const remote = await startRemote(t, home);
   const { port } = new URL(remote.url);
@@ -40,10 +40,13 @@ test("a client can start a session with hive remote, ping it, list its one tool 
   assert.deepEqual((await send(remote, says("a", "ping"), { headers })).json, { jsonrpc: "2.0", id: "a", result: {} });
 
   const { tools } = (await send(remote, says(2, "tools/list"), { headers })).json.result;
-  assert.deepEqual(tools.map(({ name, annotations, inputSchema }: any) => ({ name, annotations, inputSchema })), [
+  const card = { type: "string", description: "The card's issue, such as LAB-123 or #12, or the name of its worktree, as list_cards gives it." };
+  assert.deepEqual(tools.map(({ description, ...tool }: any) => tool), [
     { name: "list_cards", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+    { name: "get_card", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: { card }, required: ["card"], additionalProperties: false } },
   ]);
   assert.match(tools[0].description, /^Lists the cards of every hive space, those that need the human first\. /);
+  assert.match(tools[1].description, /^Gives how one hive card stands, /);
   assert.deepEqual(await listCards(remote), { isError: false, text: '{"cards":[],"unread":[]}', found: { cards: [], unread: [] } });
 
   assert.equal(await remote.stop(), 130);
@@ -167,8 +170,8 @@ const REFUSED: Refusal[] = [
   ["a request with no method", { jsonrpc: "2.0", id: "b" }, plainly, 400, ["b", -32600, NO_REQUEST]],
   ["a request whose id is null", { ...PING, id: null }, plainly, 400, [null, -32600, NO_REQUEST]],
   ["an unknown method", says(3, "resources/list"), plainly, 200, [3, -32601, "hive remote has no such method."]],
-  ["an unknown tool", says(4, "tools/call", { name: "stop_card" }), plainly, 200, [4, -32602, "hive remote has no such tool. Its only one is list_cards."]],
-  ["a tool's call with no params", says(5, "tools/call"), plainly, 200, [5, -32602, "hive remote has no such tool. Its only one is list_cards."]],
+  ["an unknown tool", says(4, "tools/call", { name: "stop_card" }), plainly, 200, [4, -32602, "hive remote has no such tool. It has list_cards and get_card."]],
+  ["a tool's call with no params", says(5, "tools/call"), plainly, 200, [5, -32602, "hive remote has no such tool. It has list_cards and get_card."]],
 ];
 
 /** Starts hive remote on a computer whose dispatcher has made its tokens. */

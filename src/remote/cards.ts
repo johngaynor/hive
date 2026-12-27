@@ -1,6 +1,7 @@
-// What the tool list_cards of hive remote gives: the cards of every space, those
-// that need the human first, and what couldn't be read. Each field is picked by
-// itself, since a card of overview.ts also has folders, commands and process ids.
+// Reads the cards of every space for the tools of hive remote, those that need the
+// human first, and what couldn't be read, and has what the tool list_cards gives of
+// them. Each field is picked by itself, since a card of overview.ts also has
+// folders, commands and process ids.
 //
 // The cards are read one repo at a time, and not by the space's folder: of a space
 // with several repos, cardsOf doesn't say which repo a worktree is of that can't be
@@ -11,13 +12,15 @@ import path from "node:path";
 import { byNeed, cardsOf, oneRepoOf } from "../card/overview.ts";
 import type { Card } from "../card/overview.ts";
 import { readRun } from "../card/run-file.ts";
+import type { Handoff } from "../card/run-types.ts";
 import { saidBy } from "../error.ts";
 import { besides } from "../git/worktree.ts";
 import { SpacesUnread, eachLink, eachSpace, missingFrom } from "../space/space.ts";
 import { ToolFailed, firstLine, hiding, ownLine, ownTokens, reason, shown } from "./texts.ts";
+import type { Hidden } from "./texts.ts";
 
-/** A card, as the tool gives it. */
-interface ListedCard {
+/** A card, as the tools give it. */
+export interface ListedCard {
   /** Such as LAB-123, or null when it came from no issue. */
   issue: string | null;
   /** Its worktree's name. */
@@ -38,12 +41,25 @@ interface Unread {
   why: string;
 }
 
-/** The cards of all spaces, and what couldn't be read. Throws a ToolFailed when there is no telling which spaces there are, or what is to be kept out of the answer. */
+/** A card with the names of its repo and space, none of it fit to give yet. */
+export interface FoundCard {
+  card: Card;
+  repo: string;
+  space: string;
+}
+
+/** The cards of all spaces, and what couldn't be read, as list_cards gives them. Throws as readCards does. */
 export function listCards(): { cards: ListedCard[]; unread: Unread[] } {
+  const { found, unread, hidden } = readCards();
+  return { cards: found.map((one) => asListed(one, hidden)), unread };
+}
+
+/** The cards of all spaces, those that need the human first, what couldn't be read, in texts that are fit to give, and what is to be kept out of those of the cards. Throws a ToolFailed when there is no telling which spaces there are, or what is to be kept out of the answer. */
+export function readCards(): { found: FoundCard[]; unread: Unread[]; hidden: Hidden } {
   const tokens = ownTokens();
   /** Those that are to be kept out of the texts. */
   const folders: string[] = [];
-  const found: { card: Card; repo: string; space: string }[] = [];
+  const found: FoundCard[] = [];
   const unread: Unread[] = [];
   /** Where each link that was read leads, and the folder of each worktree of a card. One in two spaces counts for the first. They are apart, since a link can lead to a card's worktree. */
   const [read, listed] = [new Set<string>(), new Set<string>()];
@@ -89,21 +105,27 @@ export function listCards(): { cards: ListedCard[]; unread: Unread[] } {
     }
   }
   const hidden = hiding(tokens, folders); // Only here are all of them known.
-  const text = (given: string) => shown(given, hidden);
-  const orNull = (given: string | null) => (given === null ? null : text(given));
   return {
-    cards: found.sort((a, b) => byNeed(a.card, b.card)).map(({ card, repo, space }) => ({
-      issue: orNull(card.id),
-      name: text(card.name),
-      title: text(card.title),
-      repo: text(repo),
-      space: text(space),
-      status: card.status,
-      line: isUnread(card) ? reason(card.text, hidden) : isAsked(card) ? firstLine(card.text, hidden) : ownLine(card.text, saidIn(card), hidden),
-    })),
-    unread: unread.map(({ space, repo, card, why }) => ({ space: text(space), repo: orNull(repo), card: orNull(card), why: reason(why, hidden) })),
+    found: found.sort((a, b) => byNeed(a.card, b.card)),
+    unread: unread.map(({ space, repo, card, why }) => ({ space: shown(space, hidden), repo: shownOrNull(repo, hidden), card: shownOrNull(card, hidden), why: reason(why, hidden) })),
+    hidden,
   };
 }
+
+/** The card as list_cards gives it. */
+export function asListed({ card, repo, space }: FoundCard, hidden: Hidden): ListedCard {
+  return {
+    issue: shownOrNull(card.id, hidden),
+    name: shown(card.name, hidden),
+    title: shown(card.title, hidden),
+    repo: shown(repo, hidden),
+    space: shown(space, hidden),
+    status: card.status,
+    line: isUnread(card) ? reason(card.text, hidden) : isAsked(card) ? firstLine(card.text, hidden) : ownLine(card.text, saidIn(card), hidden),
+  };
+}
+
+export const shownOrNull = (text: string | null, hidden: Hidden) => (text === null ? null : shown(text, hidden));
 
 /** Whether the card's text is hive's own reason why it couldn't be read, and not how it stands. A card that was read has its steps, and one that is stuck a way to resume it, or to clear it away. One on no branch has neither, and counts too, as its text is one sentence. */
 function isUnread({ status, steps, resume, clear }: Card): boolean {
@@ -116,12 +138,17 @@ function isAsked({ status }: Card): boolean {
 }
 
 /** The part of the card's text, which is otherwise in hive's own words, that its last step said, or null when there is none, or its run can't be read now. */
-function saidIn({ folder, text }: Card): string | null {
+export function saidIn(card: Card): string | null {
+  const last = lastOf(card);
+  if (last === null) return null;
+  const line = last.text.split("\n", 1)[0]!;
+  return ["failed", "said"].map((way) => `${last.step} ${way}: ${line}`).find((said) => card.text.includes(said)) ?? null;
+}
+
+/** The last hand-off of the card's run, or null when it has none, or its run can't be read now. */
+export function lastOf({ folder }: Card): Handoff | null {
   try {
-    const last = readRun(folder)?.handoffs.at(-1);
-    if (last === undefined) return null;
-    const line = last.text.split("\n", 1)[0]!;
-    return ["failed", "said"].map((way) => `${last.step} ${way}: ${line}`).find((said) => text.includes(said)) ?? null;
+    return readRun(folder)?.handoffs.at(-1) ?? null;
   } catch {
     return null; // It changed since the card was read.
   }

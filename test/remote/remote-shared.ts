@@ -1,14 +1,19 @@
 // What the tests of hive remote share: they start it in the tests' own home
-// folder, or in another, and ask it over HTTP as an MCP client does.
+// folder, or in another, and ask it over HTTP as an MCP client does. They also
+// make the cards that it is asked about.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
+import { saveRun } from "../../src/card/run-file.ts";
+import type { Handoff } from "../../src/card/run-types.ts";
+import { makeWorktree } from "../../src/git/worktree.ts";
 import { CLI } from "../dispatching.ts";
+import { clonedRepo, newRun } from "../fake-claude.ts";
 import { heard } from "../heard.ts";
 
 /** How long an answer may take, in milliseconds, which is far more than any does. */
@@ -55,12 +60,40 @@ export async function send({ url, token }: Pick<Remote, "url" | "token">, body: 
   return { status: response.status, headers: response.headers, text, json: text === "" ? null : (JSON.parse(text) as any) };
 }
 
-/** The result of a call of list_cards, once the text in it is seen to have the same as its structuredContent, when it has that. */
-export async function listCards(remote: Remote, args: unknown = {}) {
-  const { status, json } = await send(remote, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_cards", arguments: args } });
+/** The result of a call of a tool, once the text in it is seen to have the same as its structuredContent, when it has that. */
+async function call<Found>(remote: Remote, name: string, args: unknown) {
+  const { status, json } = await send(remote, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
   assert.equal(status, 200);
-  const { content, structuredContent, isError } = json.result as { content: { type: string; text: string }[]; structuredContent?: { cards: any[]; unread: any[] }; isError?: boolean };
+  const { content, structuredContent, isError } = json.result as { content: { type: string; text: string }[]; structuredContent?: Found; isError?: boolean };
   assert.deepEqual(content.map(({ type }) => type), ["text"]);
   if (structuredContent !== undefined) assert.deepEqual(JSON.parse(content[0]!.text), structuredContent);
   return { isError: isError === true, text: content[0]!.text, found: structuredContent ?? null };
+}
+
+/** The result of a call of list_cards. */
+export const listCards = (remote: Remote, args: unknown = {}) => call<{ cards: any[]; unread: any[] }>(remote, "list_cards", args);
+
+/** The result of a call of get_card. */
+export const getCard = (remote: Remote, args: unknown) => call<any>(remote, "get_card", args);
+
+export const handedOff = (step: string, text: string, next: string | null): Handoff => ({ step, text, next, session: "main", answers: [] });
+
+/** A card in the repo of `checkout`, whose worktree is named after `name`, with those hand-offs. Gives back its worktree. */
+export function newCard(checkout: string, name: string, text = name, handoffs: Handoff[] = []): string {
+  const { folder } = makeWorktree(checkout, name);
+  saveRun({ ...newRun(text, folder), handoffs });
+  return folder;
+}
+
+/** Has `folder` not be opened until the test ends. It is to be called before the repo is made, since what is set first runs first, and the repo's folder couldn't be removed otherwise. */
+export function shutter(t: TestContext): (folder: string) => void {
+  const shut: string[] = [];
+  t.after(() => shut.forEach((folder) => chmodSync(folder, 0o700)));
+  return (folder) => (shut.push(folder), chmodSync(folder, 0o000));
+}
+
+/** A repo in no space but those that the test puts it in, and the name of its link there. */
+export function aRepo(t: TestContext): { checkout: string; link: string } {
+  const { checkout } = clonedRepo(t, { space: false });
+  return { checkout, link: path.basename(path.dirname(checkout)) };
 }

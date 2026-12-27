@@ -3,34 +3,17 @@
 // and starts a hive remote there.
 
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { END } from "../../src/factory/factory.ts";
 import { fileOf } from "../../src/git/git.ts";
-import { makeWorktree } from "../../src/git/worktree.ts";
-import { lockRun, saveRun } from "../../src/card/run-file.ts";
-import type { Handoff } from "../../src/card/run-types.ts";
+import { lockRun } from "../../src/card/run-file.ts";
 import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { test } from "../dispatching.ts";
-import { clonedRepo, inSpace, linkSecondRepo, newRun } from "../fake-claude.ts";
-import { listCards, remoteFileIn, startRemote } from "./remote-shared.ts";
-
-const handedOff = (step: string, text: string, next: string | null): Handoff => ({ step, text, next, session: "main", answers: [] });
-
-/** A card in the repo of `checkout`, whose worktree is named after `name`, with those hand-offs. Gives back its worktree. */
-function newCard(checkout: string, name: string, text = name, handoffs: Handoff[] = []): string {
-  const { folder } = makeWorktree(checkout, name);
-  saveRun({ ...newRun(text, folder), handoffs });
-  return folder;
-}
-
-/** A repo in no space but those that the test puts it in, and the name of its link there. */
-function aRepo(t: TestContext): { checkout: string; link: string } {
-  const { checkout } = clonedRepo(t, { space: false });
-  return { checkout, link: path.basename(path.dirname(checkout)) };
-}
+import { inSpace, linkSecondRepo } from "../fake-claude.ts";
+import { aRepo, handedOff, listCards, newCard, remoteFileIn, shutter, startRemote } from "./remote-shared.ts";
 
 const ended = "ended after pr. Only hive watch can say how its pull request stands.";
 
@@ -55,13 +38,6 @@ test("list_cards gives the cards of every space, each once, those that need the 
     unread: [],
   });
 });
-
-/** Has `folder` not be opened until the test ends. It is to be called before the repo is made, since what is set first runs first, and the repo's folder couldn't be removed otherwise. */
-function shutter(t: TestContext): (folder: string) => void {
-  const shut: string[] = [];
-  t.after(() => shut.forEach((folder) => chmodSync(folder, 0o700)));
-  return (folder) => (shut.push(folder), chmodSync(folder, 0o000));
-}
 
 /** Moves the repo in `checkout` to a folder with a space in its name, which only a folder that hive knows is hidden whole by. */
 function spaced(checkout: string): string {
