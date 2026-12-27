@@ -1,6 +1,7 @@
 // What hive's servers share, which are the dispatcher and hive remote: the token
-// that a request has to have, the port from the environment, and listening on one
-// address. Each gives its own names for what is said when that can't be done.
+// that a request has to have, the port from the environment, and listening on this
+// computer's own HOST and on the address that the user names. Each gives its own
+// names for what is said when that can't be done.
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
@@ -48,8 +49,20 @@ export function hasToken({ headers }: IncomingMessage, token: string): boolean {
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
+/** The addresses of this computer that a server listens on: the one that ownAddress gave, and HOST. With null, no other computer reaches it. */
+export function hostsFor(address: string | null): string[] {
+  return [...new Set([address ?? HOST, HOST])];
+}
+
+/** Has each server listen on its own host, all on one port, and gives that back, which is another one when `port` is 0. When one can't, those before it still listen, so the caller closes them all. */
+export async function listenOnEach(servers: { host: string; server: Server }[], port: number, called: Called): Promise<number> {
+  let own = port;
+  for (const { host, server } of servers) own = await listen(server, own, host, called);
+  return own;
+}
+
 /** Listens on that address of this computer. Gives back the port, which is another one when `port` is 0. */
-export async function listen(server: Server, port: number, host: string, { first, variable }: Called): Promise<number> {
+async function listen(server: Server, port: number, host: string, { first, variable }: Called): Promise<number> {
   server.listen(port, host);
   try {
     await once(server, "listening");
