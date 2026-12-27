@@ -247,6 +247,8 @@ interface Scaler {
   state: (hasConnected: (name: string) => boolean, isLeftFree: (name: string) => boolean) => RentingState;
   /** Why it rents no machine for a run that waits, whatever the level, or null when nothing but the level keeps it from that. */
   cantRent: () => string | null;
+  /** How many more machines a run could get at the level, as `mayCome` of State has it, or 0 for none. The level is given, since the one that was read at the last look may be another by now. `hasConnected` is as for `state`. */
+  mayCome: (level: Level, hasConnected: (name: string) => boolean) => number;
   /** Ends all that goes on, and waits until it has. A machine that is being given back and still has its instance is kept. */
   stop: () => Promise<void>;
 }
@@ -697,6 +699,10 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     keepAll([...(by === null ? [] : rentedLines(by, launches)), ...refusals.map((line): Kept => [line])]); // Those on what was rented too when a later launch failed.
   };
 
+  /** The names of the rented machines that are starting, as `starting` of RentingState counts them, or none while AWS can't say which there are. */
+  const startingNow = (hasConnected: (name: string) => boolean) => (isListed ? rented.filter((name) => !leaving.has(name) && !hasConnected(name)) : []);
+  const cantRent = () => (figures === null ? noFigures : whyNot());
+
   return {
     look: () => {
       const now = signal.aborted ? null : facts();
@@ -724,11 +730,16 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       const now = facts();
       const names = known(now);
       const spare = now !== null && isInUse(now, names) ? sparesOf(figuresAt(levelAt(levels, Date.now())), now.workers, names.filter((name) => !leaving.has(name))).filter((name) => !isLeftFree(name)).length : 0;
-      const starting = isListed ? rented.filter((name) => !leaving.has(name) && !hasConnected(name)).length : 0;
+      const starting = startingNow(hasConnected).length;
       const givenBack = isListed ? leaving.size : 0;
       return { rented: isListed ? rented.length : null, why: whyNot(), ...(spare === 0 ? {} : { spare }), ...(starting === 0 ? {} : { starting }), ...(givenBack === 0 ? {} : { leaving: givenBack }) };
     },
-    cantRent: () => (figures === null ? noFigures : whyNot()),
+    cantRent,
+    mayCome: (level, hasConnected) => {
+      if (level === "off" || cantRent() !== null) return 0;
+      const now = facts();
+      return startingNow(hasConnected).filter((name) => now?.getsNone(name) !== true).length + Math.max(0, figuresAt(level).most - known(now).length);
+    },
     stop: async () => {
       stopping.abort();
       await Promise.allSettled([looking, ...leaving.values()]);

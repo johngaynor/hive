@@ -106,8 +106,12 @@ for (const [set, testShards, seconds, idle, isPinned, shards, why, queued, over]
   });
 }
 
-const USUAL = goesAs(3, "one for each machine that could take them");
-const QUEUED = "Queued as 3 shards of 6 wanted: only 3 machines could take them";
+/** How a run that wants 6 shards goes with 3 machines, where low has room to rent 5 more. */
+const USUAL = goesAs(6, "by how long they took before");
+const QUEUED = "Queued as 6 shards, as wanted";
+/** How it goes with those 3 and none that can be rented. */
+const BY_CONNECTED = goesAs(3, "one for each machine that could take them");
+const QUEUED_FEWER = "Queued as 3 shards of 6 wanted: only 3 machines could take them";
 const AS_OFF = "The tests go as if hive rent shards were off, since hive can't tell what it is set to:";
 const UNREAD = `${AS_OFF} What hive rent shards is set to can't be read from ~/.hive/dispatcher/rent-shards: EISDIR: illegal operation on a directory, read`;
 const UNKNOWN = `${AS_OFF} ~/.hive/dispatcher/rent-shards can't be understood, since it isn't as hive rent shards saves it. Set a number with hive rent shards 8, or turn it off with hive rent shards off.`;
@@ -141,9 +145,9 @@ const GOES_AS_OFF: [why: string, given: Given, says?: string[], queued?: string]
   ["the tests took 600 seconds before, and it is for runs that took longer than 10 minutes", { setting: "8 over 10m\n" }],
   ["the run is of one area", { area: "runner" }],
   ["the run is of one area, and the setting can't be read, of which nothing is said", { area: "runner", setting: "a folder" }],
-  ["the level is off", { level: "off" }],
+  ["the level is off", { level: "off" }, [BY_CONNECTED], QUEUED_FEWER],
   ["the level is off, also when no run was counted", { level: "off", before: null }, [NONE_COUNTED], "Queued as one run"],
-  ["the dispatcher says that it can't rent", { first: noSignIn }],
+  ["the dispatcher says that it can't rent", { first: noSignIn }, [BY_CONNECTED], QUEUED_FEWER],
   ["the dispatcher says that it can't rent, also when no run was counted", { first: noSignIn, before: null }, [NONE_COUNTED], "Queued as one run"],
   ...([
     ["AWS has just refused to launch a machine for a run", {}],
@@ -156,8 +160,8 @@ const GOES_AS_OFF: [why: string, given: Given, says?: string[], queued?: string]
       await look(10 * MINUTE);
       assert.match((await standsHere())!.renting!.why!, /^No machine was rented as rent-10001\. AWS said:\n {2}hive-rent-arm64: .*No launch for you/);
     },
-  }]),
-  ["the dispatcher rents nothing, since it started with figures of the levels that it can't use", { figures: "{" }],
+  }, [BY_CONNECTED], QUEUED_FEWER]),
+  ["the dispatcher rents nothing, since it started with figures of the levels that it can't use", { figures: "{" }, [BY_CONNECTED], QUEUED_FEWER],
   ["test-shards is false", { testShards: false }, [], "Queued as one run"],
   ["there is no test-shards", { testShards: null }, [], "Queued as one run"],
   ["there is no test-shards, and the setting can't be read, of which nothing is said", { testShards: null, setting: "a folder" }, [], "Queued as one run"],
@@ -192,7 +196,8 @@ for (const [why, { setting = "8\n", level = "low", figures, testShards = true, b
     assert.equal(await run.ended, 0, run.said());
     assert.deepEqual(goesIn(run), says);
     assert.deepEqual(queuedIn(), [queued]);
-    assert.deepEqual(marksIn(checkout), queued === "Queued as one run" ? ["whole: none"] : sorted([...(isPinned ? ["mini: none"] : []), "1/3: none", "2/3: none", "3/3: none"]));
+    const shards = Number(/^Queued as (\d+) shards/.exec(queued)?.[1] ?? 1);
+    assert.deepEqual(marksIn(checkout), shards === 1 ? ["whole: none"] : sorted([...(isPinned ? ["mini: none"] : []), ...Array.from({ length: shards }, (_, i) => `${i + 1}/${shards}: none`)]));
   });
 }
 
@@ -217,7 +222,7 @@ const CANT_TELL: [what: string, isPinned: boolean, seconds: number | null, state
     ["the level", { renting: { rented: 0, why: null }, cantRent: null }],
     ["whether it can rent", { renting: { rented: 0, why: null }, level: "low" }],
   ] as [string, object][]).flatMap(([what, says]): typeof CANT_TELL => [
-    [`is of an older hive and doesn't say ${what}`, false, 600, older(says), [USUAL], ["1/3", "2/3", "3/3"].map((shard) => [shard, "6", "only 3 machines could take them", null])],
+    [`is of an older hive and doesn't say ${what}`, false, 600, older(says), [BY_CONNECTED],["1/3", "2/3", "3/3"].map((shard) => [shard, "6", "only 3 machines could take them", null])],
     [`is of an older hive and doesn't say ${what}`, false, null, older(says), [NONE_COUNTED], [[null, "1", null, null]]],
   ]),
 ];

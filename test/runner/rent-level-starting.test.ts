@@ -1,11 +1,14 @@
 // Starts hive: none
-// How many rented machines the dispatcher's state has as starting, and how many as
-// leaving. rent-level-shared.ts has the dispatcher that these run.
+// How many rented machines the dispatcher's state has as starting, how many as
+// leaving, and how many more machines it says may come. rent-level-shared.ts has the
+// dispatcher that these run.
 
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import type { TestContext } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import { setLevel } from "../../src/runner/level.ts";
+import { dispatcherFile } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
 import { test, until } from "../dispatching.ts";
 import { MINUTE } from "./dispatcher-shared.ts";
@@ -13,6 +16,7 @@ import { LOOK, busyMini, cantReach, drawn, sceneOf } from "./rent-level-shared.t
 import type { Scene, Working } from "./rent-level-shared.ts";
 
 const renting = async () => (await standsHere())!.renting;
+const mayCome = async () => (await standsHere())!.mayCome;
 /** Waits until the dispatcher's state has that of how it rents. */
 const untilRenting = (state: object) => until(`renting is ${JSON.stringify(state)}`, async () => isDeepStrictEqual(await renting(), state));
 
@@ -148,16 +152,52 @@ const SCENES: [what: string, level: string, play: (scene: Scene, t: TestContext)
       assert.deepEqual(await renting(), { rented: 1, why: null });
     },
   ],
+  [
+    "before the first look, as many machines may come as the level's most leaves beyond those that have a price",
+    "low",
+    async () => {
+      writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-1\n0.16 ubuntu@rent-2\n");
+      assert.deepEqual([(await renting())!.rented, await mayCome()], [null, 3]);
+    },
+  ],
+  [
+    "once the level goes to off, no machine may come, though one is still starting",
+    "low",
+    async ({ cloud, look }) => {
+      writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-1\n"); // So that AWS is asked at off too.
+      cloud.add("rent-1");
+      await look();
+      assert.deepEqual([await renting(), await mayCome()], [{ rented: 1, why: null, starting: 1 }, 5]);
+      await setLevel("off");
+      assert.deepEqual([await renting(), await mayCome()], [{ rented: 1, why: null, starting: 1 }, undefined], "at once");
+      assert.deepEqual(await look(), []);
+      assert.deepEqual([await renting(), await mayCome()], [{ rented: 1, why: null, starting: 1 }, undefined], "and after a look at off");
+    },
+  ],
+  ...([["switched off", "off", "this Mac\nubuntu@rent-1\n"], ["held", "held", "ubuntu@rent-1\n"]] as const).map(([what, file, text]): (typeof SCENES)[number] => [
+    `a machine that is starting and is ${what} isn't one that may come, and still takes up room`,
+    "low",
+    async ({ cloud, look }) => {
+      cloud.add("rent-1");
+      cloud.add("rent-2");
+      writeFileSync(dispatcherFile(file), text);
+      await look();
+      assert.deepEqual(await renting(), { rented: 2, why: null, starting: 2 });
+      await until("only rent-2 and 3 more may come", async () => (await mayCome()) === 4); // The dispatcher reads such a file each second.
+    },
+  ]),
   ...([
-    ["and no more once it has gone", async ({ cloud }, goesOn) => {
+    ["and no more once it has gone",async ({ cloud }, goesOn) => {
       goesOn();
       await untilRenting({ rented: 1, why: null, starting: 1 });
+      assert.equal(await mayCome(), 5, "the one that is starting, and 4 more up to the 5 of low");
       assert.deepEqual(cloud.terminated(), ["rent-2"]);
     }],
     ["and neither that nor starting is said while AWS can't be reached", async ({ cloud, look }, goesOn) => {
       cloud.fails("Unable to locate credentials");
       assert.deepEqual(await look(), ["rent-2"], "it is still being given back");
       assert.deepEqual(await renting(), { rented: null, why: cantReach("Unable to locate credentials").trimEnd() });
+      assert.equal(await mayCome(), undefined);
       goesOn();
     }],
   ] as [string, (scene: Scene, goesOn: () => void) => Promise<void>][]).map(([what, then]): (typeof SCENES)[number] => [
@@ -172,6 +212,7 @@ const SCENES: [what: string, level: string, play: (scene: Scene, t: TestContext)
       assert.deepEqual(await look(), ["rent-2"]);
       await until("the give-back waits for its list of the machines", () => cloud.heldLists() > 0);
       assert.deepEqual(await renting(), { rented: 2, why: null, starting: 1, leaving: 1 });
+      assert.equal(await mayCome(), 4, "the one that is starting, and 3 more up to the 5 of low, since the one that is leaving is still rented");
       await then(scene, goesOn);
     },
   ]),

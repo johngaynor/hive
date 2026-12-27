@@ -319,6 +319,8 @@ export interface State {
   cantRent?: string | null | undefined;
   /** That it rents for each shard that waits, also while a machine has another shard of the run. A dispatcher of an older hive leaves it out, also one that rents for each shard of hive rent shards and so gives `cantRent`. */
   rentsEachShard?: true | undefined;
+  /** How many machines a run could still get beside those that are connected: the rented ones that are starting, as `starting` of `renting` has them, but for those that are switched off or held, and as many as the level's most leaves beyond all that are rented. While the dispatcher doesn't know which those are, as before its first look, it goes by the machines that have a price, and none counts as starting. It is left out when it is 0, at off, while `cantRent` says why it can't rent, and by a dispatcher of an older hive. */
+  mayCome?: number | undefined;
   /** The level at which it rents them, such as max. A dispatcher of an older hive leaves it out. */
   level?: string | undefined;
 }

@@ -88,8 +88,8 @@ exit $code`;
  * computer, they go through that, and as shards, as testInParts says, when the
  * test-shards in the repo's hive.yaml on origin's default branch is true or a
  * number, and either hive rent shards has set how many, as shardsSet says, or
- * they took long enough before, or are estimated to, as shardsWanted says, and 2 or more of the dispatcher's
- * machines could take them, as shardsNow says. Each area of the
+ * they took long enough before, or are estimated to, as shardsWanted says, and 2 or more machines
+ * could take them, also ones that the dispatcher may still rent, as shardsNow says. Each area of the
  * run that test-on there pins goes as a run of its own, only to the machine that it is pinned to, and the rest leaves it out, as
  * partsOf says. Otherwise they run here at once, on a Mac in
  * hive's sandbox, as on a worker, and in the checkout of hive that runs this
@@ -379,9 +379,11 @@ const CANT_SAY = "the dispatcher couldn't say which machines are free";
  * 2 machines could take it, or when the dispatcher can't say. Otherwise it goes as the
  * smallest of `wanted`, `testShards` and the number of machines that could take it,
  * and the first of those that is the smallest is why. It is said to be by how long
- * the tests took also when mostShards made `wanted` smaller, or when that goes by an estimate. The level that the dispatcher
- * rents at changes nothing of it, and neither do the runs that wait. Which machines
- * could take it is as couldTake says, so a shard may wait for a busy one. When the dispatcher has just ended, it goes as
+ * the tests took also when mostShards made `wanted` smaller, or when that goes by an estimate. The runs
+ * that wait change nothing of it. The machines that could take it are the connected ones, as
+ * couldTake says, and those that may still come by the level that the dispatcher rents at, as
+ * `mayCome` of State has them. So a shard may wait for a busy one, or for one that is still to be rented, for which
+ * the level can have it wait first. When the dispatcher has just ended, it goes as
  * one, and says nothing, since handing it in says that none runs. With `hasPins`,
  * all of this is of the rest of the run, beside its pinned areas. Those aren't
  * counted here, so one of them or a shard may wait for a machine. The `split` is null
@@ -392,7 +394,7 @@ async function shardsNow(wanted: number, testShards: number, hasPins: boolean): 
   const why = asOne(hasPins);
   const stands = await standsOrWhy(hasPins);
   if (stands === null) return { split: null, fewer: CANT_SAY };
-  const machines = stands.machines.filter(couldTake).length;
+  const machines = stands.machines.filter(couldTake).length + (stands.mayCome ?? 0);
   if (machines < 2) {
     const fewer = machines === 1 ? "only 1 machine could take them" : "no machine could take them now";
     console.error(`${why} ${fewer}.`);
