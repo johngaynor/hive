@@ -142,7 +142,7 @@ function write(agent: Agent, shell: string): { plist: string; log: string } {
 }
 
 /** Has launchd stop the agent of this kind and waits until it is gone. Gives back whether launchd had it. */
-async function stop(name: Kind,limit: number): Promise<boolean> {
+async function stop(name: Kind, limit: number): Promise<boolean> {
   const isLoaded = () => launchctl("print", service(name)) === null;
   if (!isLoaded()) return false;
   const failed = launchctl("bootout", service(name)); // It can also fail since the process hasn't ended yet, so whether the agent goes is what counts.

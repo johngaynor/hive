@@ -1,17 +1,17 @@
-// hive remote: the one process on a computer that answers an AI app there how the
-// cards stand, as an MCP server. It is kept to one by a lock, as the dispatcher and
-// the notifier are. It listens on this computer alone, and changes nothing but its
-// own lock and token.
+// hive remote: the one process on a computer that answers AI apps how the cards
+// stand, as an MCP server. It is kept to one by a lock, as the dispatcher and the
+// notifier are. Another computer reaches it only on the address that the user names
+// in ~/.hive/address. It changes nothing but its own lock and token.
 
 import { once } from "node:events";
 import { hiveFolder } from "../files.ts";
 import { lock } from "../lock.ts";
 import { AlreadyRuns } from "../runner/dispatcher.ts";
-import { HOST } from "../runner/reach.ts";
-import { listen, madeToken, portFrom } from "../runner/serving.ts";
+import { ownAddress } from "../runner/reach.ts";
+import { hostsFor, listenOnEach, madeToken, portFrom } from "../runner/serving.ts";
 import type { Called } from "../runner/serving.ts";
 import { SERVING, remoteFile } from "./files.ts";
-import { MCP_PATH, serve } from "./serve.ts";
+import { serve } from "./serve.ts";
 
 /** The port when none is named, which is the one after the dispatcher's. */
 const PORT = 4484;
@@ -21,8 +21,8 @@ const CALLED: Called = { name: "hive remote", first: "hive remote", variable: "H
 
 /** What is told of hive remote while it runs. */
 interface Told {
-  /** It answers at `url`, to whoever has the token in `tokenFile`. */
-  listening: (port: number, url: string, tokenFile: string) => void;
+  /** It answers whoever has the token in `tokenFile`, on HOST and on `address`, or on HOST alone when that is null. */
+  listening: (port: number, address: string | null, tokenFile: string) => void;
   /** What went wrong that an answer doesn't say. */
   says: (text: string) => void;
 }
@@ -32,21 +32,24 @@ export function remotePortIn(env: NodeJS.ProcessEnv): number {
   return portFrom(env, CALLED, PORT);
 }
 
-/** Answers on this computer until `stop`. Throws AlreadyRuns when another hive remote runs here. */
+/** Answers on this computer, and on the address that the user named, until `stop`. Throws AlreadyRuns when another hive remote runs here. */
 export async function runRemote(port: number, on: Told, stop: AbortSignal): Promise<void> {
+  const address = ownAddress(CALLED.first);
   hiveFolder("remote");
   const free = lock(remoteFile("lock"), SERVING);
   if (free === null) throw new AlreadyRuns("A hive remote is running already on this computer. To run it here instead, stop that one first.");
   try {
     const tokenFile = remoteFile("token");
-    const server = serve(madeToken(tokenFile, CALLED), on.says);
+    const token = madeToken(tokenFile, CALLED);
+    const servers = hostsFor(address).map((host) => ({ host, server: serve(token, on.says) }));
     try {
-      const own = await listen(server, port, HOST, CALLED);
-      on.listening(own, `http://${HOST}:${own}${MCP_PATH}`, tokenFile);
+      on.listening(await listenOnEach(servers, port, CALLED), address, tokenFile);
       if (!stop.aborted) await once(stop, "abort");
     } finally {
-      server.close();
-      server.closeAllConnections(); // A client may keep one open for its next question.
+      for (const { server } of servers) {
+        server.close(); // Also when only one of them could listen, or it would keep this process going.
+        server.closeAllConnections(); // A client may keep one open for its next question.
+      }
     }
   } finally {
     free();

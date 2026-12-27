@@ -778,7 +778,7 @@ test("hive uninstall remote stops the hive remote that launchd started, which an
   remember();
   assert.deepEqual(await remove(mini), { status: 0, stdout: "The hive remote has stopped, and doesn't start by itself any more.\n", stderr: "" });
   assert.deepEqual(await ended, [0, null]);
-  assert.equal(readFileSync(path.join(mini.home, ".hive/remote.log"), "utf8"), `Serving how your cards stand, for AI apps on this computer alone, at http://127.0.0.1:${port}/mcp. Each request needs the token in ${mini.home}/.hive/remote/token. To stop it and have it start no more, run node ${CLI} uninstall remote.\n`, "it names no Ctrl-C, since it has no terminal");
+  assert.equal(readFileSync(path.join(mini.home, ".hive/remote.log"), "utf8"), `Serving how your cards stand, for AI apps on this computer alone, at http://127.0.0.1:${port}/mcp. Each request needs the token in ${mini.home}/.hive/remote/token. For AI apps on other computers too, put an IP address of this one, such as its Tailscale address, in ${mini.home}/.hive/address, and start hive remote again. To stop it and have it start no more, run node ${CLI} uninstall remote.\n`, "it names no Ctrl-C, since it has no terminal");
   assert.ok(!existsSync(mini.plist));
   const again = mini.hive("uninstall", "remote");
   assert.deepEqual([again.status, again.stdout, again.stderr], [1, "", "No hive remote is installed on this computer, so there is none to remove.\n"]);
