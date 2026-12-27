@@ -7,14 +7,16 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { dispatch } from "../../src/runner/dispatcher.ts";
 import { saveRun } from "../../src/card/run-file.ts";
+import { git } from "../../src/git/git.ts";
 import { CLI, HERE, LIMIT, NAMED, WAITS, cardAt, countedBefore, didFor, didIn, dispatcherIn, finish, hasBegun, hiveTest, isGoing, keepBusy, letEnd, logOf, markedIn, otherComputer, ownHome, ownTokenOf, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "../dispatching.ts";
 import type { Named } from "../dispatching.ts";
-import { KEY, commitAll, newRun, setEnv, until } from "../fake-claude.ts";
+import { KEY, commands, commitAll, newRun, setEnv, until } from "../fake-claude.ts";
 import { HEADING } from "../last-part.ts";
 import { remember } from "../leftovers.ts";
 import { butTurns, ofRoutine, startAll, test } from "./dispatcher-shared.ts";
@@ -64,6 +66,40 @@ test("with a dispatcher running, hive test has its worker run the tests in a fre
   assert.match(second.stderr, /^A dispatcher is running already on this computer/);
   assert.equal(dispatcher.exitCode, null);
 });
+
+/** Each row is what git makes of the link d, the .gitignore for that, if any, and what is packed for it besides the rest. */
+const LINKED: [what: string, ignore: string | null, packed: string][] = [
+  ["git lists the link", null, "d"],
+  ["git ignores the link", "/d\n", ".gitignore"],
+];
+for (const [what, ignore, packed] of LINKED) {
+  test(`a file whose folder was replaced by a link isn't packed for the dispatcher when ${what}, and links and all other files are`, async (t) => {
+    await startDispatcher(t, "readlink to-kept; cat sub/deep/file"); // First, so that its worker has the real tar.
+    const { checkout } = repoWithFile(t);
+    const elsewhere = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+    t.after(() => rmSync(elsewhere, { recursive: true }));
+    mkdirSync(path.join(elsewhere, "d"));
+    writeFileSync(path.join(elsewhere, "d/key"), "a key outside the checkout\n");
+    for (const file of ["kept", "sub/deep/file", "d/key", "in/file"]) {
+      mkdirSync(path.dirname(path.join(checkout, file)), { recursive: true });
+      writeFileSync(path.join(checkout, file), `${file} of the checkout\n`);
+    }
+    symlinkSync("kept", path.join(checkout, "to-kept"));
+    if (ignore !== null) writeFileSync(path.join(checkout, ".gitignore"), ignore);
+    git(checkout, "add", "-f", "d/key", "in/file");
+    for (const [link, to] of [["d", path.join(elsewhere, "d")], ["in", "sub/deep"]] as const) {
+      rmSync(path.join(checkout, link), { recursive: true });
+      symlinkSync(to, path.join(checkout, link));
+    }
+    symlinkSync(checkout, path.join(elsewhere, "checkout"));
+
+    // By the list that tar gets, since a worker on this computer could follow a packed link itself.
+    const folder = commands(t, { tar: `tee "$(dirname "$0")/list" | PATH="${process.env.PATH}" tar "$@"` });
+    const { status, stdout } = hiveTest(path.join(elsewhere, "checkout"));
+    assert.deepEqual(readFileSync(path.join(folder, "list"), "utf8").split("\0").sort(), [packed, "in", "justfile", "kept", "sub/deep/file", "to-kept"]);
+    assert.deepEqual([status, stdout], [0, "kept\nsub/deep/file of the checkout\n"]);
+  });
+}
 
 test("each card has a queue, and each checkout where the human runs the tests", async (t) => {
   const { home } = await startDispatcher(t, "exit 0");
