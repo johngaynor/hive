@@ -25,6 +25,8 @@ export interface Card {
   start?: string;
   /** The link to the issue it came from, when that can be broken down into sub-issues. */
   issue?: string;
+  /** The id of the issue that the one it came from is part of, whose title and text are in `card`, or null when that is part of none. Typed text has none. */
+  partOf?: string | null;
   /**
    * Moves the issue to the status for work in hand, once the card has started.
    * Only for an issue that no one is at work on yet, in a tracker that has such
@@ -92,6 +94,7 @@ function cardToStart({ tracker, issue: read }: { tracker: Tracker; issue: Issue 
   return {
     card: cardOf(issue),
     labels: issue.labels,
+    partOf: issue.parent?.id ?? null,
     ...(issue.parent === null && issue.canAdd ? { issue: issue.link } : {}),
     ...(issue.unstarted && tracker.start !== undefined ? { begin: () => begin(tracker, issue) } : {}),
   };

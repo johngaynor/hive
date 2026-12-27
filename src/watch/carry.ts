@@ -262,7 +262,9 @@ function stillBlocks({ repo }: Watch, name: string): boolean {
  * of hive's key put it in its status, by a move or by making it there, and no one
  * else changed its title or description since, or on
  * GitHub, when the account that gh is signed in as wrote it and no other was the
- * last to edit its text or to change its title. Why one
+ * last to edit its text or to change its title, nor changed or wrote the issue that
+ * it is part of since it was made, and when that is still the one whose text is in
+ * the card. Why one
  * isn't started for that is said once, whatever led to it, and one that someone
  * else put there or changed is noted, by when it was last changed, `updatedAt`, so that
  * startTodo doesn't read it again until it changes. It is here with carryOn,
@@ -292,7 +294,7 @@ async function startIssue(watch: Watch, { factory, from, imports }: Pick<Run, "f
         if (await halted()) return "halted";
         const why = wrongWith(error);
         const byText = asked.goesBy === "text";
-        const did = (it: string) => (byText ? `wrote ${it} and who edited it last` : `moved ${it} to its status or made it there and who changed its text since`);
+        const did = (it: string) => (byText ? `wrote and last changed ${it} and any issue that it is part of` : `moved ${it} to its status or made it there and who changed its text since`);
         const text = `Who ${did("it")} couldn't be read, so it wasn't started: ${firstLine(why)}`;
         // Only Todo finds an issue again on the next pass. What else leads to one tries once.
         const then = once ? ", and tries again on the next pass:" : `. Once you have checked who did, start it with${byText ? ": hive run" : " hive run:"} ${issue.link}`;
@@ -323,6 +325,11 @@ async function startIssue(watch: Watch, { factory, from, imports }: Pick<Run, "f
       notOwners(watch, issue, put);
       return "left";
     }
+    // The parent that was looked at may not be the one whose text is in the card, when the issue was moved in between.
+    if ("did" in put && put.parent === undefined && put.partOf !== card.partOf) {
+      leaveIssue(watch, issue, cause, "what it is part of changed just now, so start it with hive run once you trust the text of any issue that it is part of");
+      return "left";
+    }
     const started = startCard(watch.repo, factory, card, true, from, imports);
     const { folder } = started.run;
     watch.todoSaid.delete(issue.name);
@@ -351,16 +358,18 @@ async function startIssue(watch: Watch, { factory, from, imports }: Pick<Run, "f
  * hive's key put it in its status, or changed its title or description after the
  * owner did, or Linear doesn't say who did, and how to
  * start it. On GitHub, that is since another account than gh's wrote it, or was
- * the last to edit its text or to change its title, or GitHub doesn't say which did. The line is the same
+ * the last to edit its text or to change its title, or changed or wrote the issue
+ * that it is part of since it was made, or GitHub doesn't say which did. The line is the same
  * whatever led to the issue, so that a merge and Todo don't both say it. One that
  * someone else put there or changed is noted, as startIssue says.
  */
 function notOwners(watch: Watch, { name, link, updatedAt }: IssueName & { updatedAt?: string }, put: PutThere): void {
   const { by } = put;
   if ("did" in put) {
-    const did = { wrote: "wrote it", edited: "was the last to edit its text", renamed: "was the last to change its title" }[put.did];
+    const { parent } = put;
+    const did = parent === undefined ? { wrote: "wrote it", edited: "was the last to edit its text", renamed: "was the last to change its title" }[put.did] : `${put.did} ${parent}, which it is part of, after ${name} was made`;
     const why = by === "other" ? `someone other than the account that gh is signed in as ${did}` : `GitHub doesn't say who ${did}`;
-    tell(watch, name, `Not started, since ${why}`, `hive didn't start ${name}, since ${why}. Once you trust its text, start it with: hive run ${link}`, true);
+    tell(watch, name, `Not started, since ${why}`, `hive didn't start ${name}, since ${why}. Once you trust ${parent === undefined ? "its text" : `the text of ${parent}`}, start it with: hive run ${link}`, true);
     return;
   }
   const { status, changed } = put;
