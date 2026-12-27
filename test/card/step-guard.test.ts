@@ -3791,6 +3791,8 @@ const ADVISED: [command: string, instead: string][] = [
   ["git hash-object --path=$X README.md", 'git hash-object --path="$FILE" src/a.ts'],
   ['git config --get "$X"', 'git config --get user."$KEY"'],
   ["git config --get *", 'git config --get user."$KEY"'],
+  ["git commit --amend -m '-F is gone'", "git commit --amend --message='-F is gone'"],
+  ["git commit --amend -m '--pathspec-from-file=x is gone'", "git commit --amend --message='-F is gone'"],
 ];
 
 /** Commands that run only in the card's own folder, with the git folders that the session began with. */

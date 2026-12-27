@@ -1899,7 +1899,9 @@ const TAKES_NEXT = ["--namespace", "--super-prefix", "--attr-source", "--shallow
 const WORDS_FROM_ELSEWHERE = new Set(["xargs", "parallel", "find"]);
 
 const NO_FILE = "git reads no message from a file here: give it with `-m 'a message'`, or on stdin, as in `-F - <<'EOF'`";
-const NO_STDIN_FILE = "git takes no stdin from a file: give it as a heredoc, as in `-F - <<'EOF'`.";
+/** What the refusal of an option that reads a file also says for the commands that take a message, since one that starts as such an option does is refused as the option is after a long option that isn't in READS. */
+const DASHED_MESSAGE = "Put a message that itself starts with a `-` right after its option, as in `git commit --amend --message='-F is gone'`";
+const NO_STDIN_FILE ="git takes no stdin from a file: give it as a heredoc, as in `-F - <<'EOF'`.";
 const NO_BRACES = "Write each word out, with no braces for the shell to expand, as in `git add src/a.ts src/b.ts`";
 const NO_PATHSPEC_FILE = "git reads no paths from a file here: name them as words, as in `git restore src/a.ts`, or give them on stdin, as in `--pathspec-from-file=- <<'EOF'`";
 const NO_SKIPPED_HOOKS = "Commit without `--no-verify` or `-n`, so that the repo's commit hooks run, and fix what a hook names";
@@ -2019,12 +2021,12 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
   // The words after the brackets are git's too, and would be taken for another command's.
   if ((reads.paths !== undefined || WRITES.includes(sub.text) || NO_BRACKET_IN.includes(sub.text)) && rest.some((word) => word.cut)) return `${NO_BRACKET}.`;
   const why = (long: string) => {
-    if (long === "pathspec-from-file") return `${NO_PATHSPEC_FILE}.`;
+    if (long === "pathspec-from-file") return sub.text === "commit" ? `${NO_PATHSPEC_FILE}. ${DASHED_MESSAGE}.` : `${NO_PATHSPEC_FILE}.`;
     if (long === "no-index") return sub.text === "grep" ? `${GREP_IN_WORKTREE}.` : `${IN_WORKTREE}, without \`--no-index\`.`;
     if (long === "output") return `${NO_OUTPUT}.`;
     if (long === "stdin-paths") return `${NO_STDIN_PATHS}.`;
     if (long === "no-verify") return `${NO_SKIPPED_HOOKS}.`;
-    return `${NO_FILE}.`;
+    return `${NO_FILE}. ${DASHED_MESSAGE}.`;
   };
   const args = rest.slice(at + 1);
   /** Whether the value of an option in `paths`, or a path of `hash-object`, is a file that git may not read. Without a value, git itself refuses the option. `ls-files` takes its files from the top of the worktree, wherever it runs, so there they are judged from both. */
