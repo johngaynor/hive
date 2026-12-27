@@ -3,8 +3,7 @@
 // and each field is picked by itself here too.
 
 import type { Card } from "../card/overview.ts";
-import type { Handoff } from "../card/run-types.ts";
-import { asListed, lastOf, readCards, saidIn, shownOrNull } from "./cards.ts";
+import { asListed, readCards, saidIn, shownOrNull } from "./cards.ts";
 import type { FoundCard, ListedCard } from "./cards.ts";
 import { withoutCommands } from "./handoff.ts";
 import { ToolFailed, cut, ownLineAnd, shown } from "./texts.ts";
@@ -26,9 +25,9 @@ interface WholeCard extends ListedCard {
   pullLink: string | null;
 }
 
-/** The one card whose issue is `asked`, in capitals or not, or whose worktree has that name. Throws a ToolFailed when there is none, or several, and as readCards does. */
-export function getCard(asked: string): WholeCard {
-  const { found, unread, hidden } = readCards();
+/** The one card whose issue is `asked`, in capitals or not, or whose worktree has that name. `read` is what readCards gives, and nothing is read after it, so all of the answer is of one moment. Throws a ToolFailed when there is none, or several, and as readCards does. */
+export function getCard(asked: string, read = readCards()): WholeCard {
+  const { found, unread, hidden } = read;
   const matching = found.filter(({ card }) => card.name === asked || card.id?.toLowerCase() === asked.toLowerCase());
   if (matching.length > 1) throw new ToolFailed(cut([`${matching.length} cards have that issue or worktree name:`, ...matching.map((one) => nameOf(one, hidden))].join("\n")));
   const [one] = matching;
@@ -38,14 +37,14 @@ export function getCard(asked: string): WholeCard {
     const missed = [...unsure, ...unread].map(({ space, repo, card, why }) => `- the ${card === null ? "" : `card ${card} in the `}${repo === null ? "" : `repo ${repo} of the `}space ${space}: ${why}`);
     throw new ToolFailed(cut(["No card has that issue or worktree name.", ...(missed.length === 0 ? [] : ["It may be in what hive can't read:", ...missed])].join("\n")));
   }
-  const { card } = one;
+  const { card, last } = one;
   const shownCard = asListed(one, hidden);
-  const last = lastOf(card);
   return {
     ...shownCard,
     step: shownOrNull(stepOf(card), hidden),
-    asks: card.asks === null ? null : whatItAsks(card.asks.text, last, shownCard.line, hidden),
-    stuck: card.status === "Stuck" || card.status === "No PR" ? whyStuck(card, last, shownCard.line, hidden) : null,
+    // What it asks starts with its last hand-off, which hive may have added commands to.
+    asks: card.asks === null || last === null ? null : shown(`${withoutCommands(last, hidden)}${card.asks.text.slice(last.text.length)}`, hidden),
+    stuck: card.status === "Stuck" || card.status === "No PR" ? whyStuck(one, shownCard.line, hidden) : null,
     cost: card.cost,
     issueLink: shownOrNull(card.issue, hidden),
     pullLink: shownOrNull(card.link, hidden),
@@ -58,11 +57,6 @@ function nameOf(one: FoundCard, hidden: Hidden): string {
   return `- ${issue ?? "no issue"}, ${name}, in the repo ${repo} of the space ${space}`;
 }
 
-/** All that the card asks, which starts with its last hand-off, without the commands that hive added to that. When the run has changed since the card was read, there is no telling which those are, so it is then only the card's `line`. */
-function whatItAsks(asks: string, last: Handoff | null, line: string, hidden: Hidden): string {
-  return last === null || !asks.startsWith(last.text) ? line : shown(`${withoutCommands(last, hidden)}${asks.slice(last.text.length)}`, hidden);
-}
-
 /** The step that the card stands on, or null when it has been through all of them, has merged, which can be before its last step, or was broken down and only that is to be finished, or when its run or factory couldn't be read. */
 function stepOf({ status, steps, at, resume }: Card): string | null {
   if (status === "Finished" || resume?.step === null) return null;
@@ -70,6 +64,7 @@ function stepOf({ status, steps, at, resume }: Card): string | null {
 }
 
 /** The card's `line`, and after it all that its last step said, without the commands that hive added to that, where the card has that in `said`, which one with no pull request hasn't. After a crash `said` has hive's own reason in place of that, whose later lines may name a command to run on this computer, and `line` has its first. */
-function whyStuck(card: Card, last: Handoff | null, line: string, hidden: Hidden): string {
-  return last === null || card.said?.text !== last.text ? line : ownLineAnd(card.text, saidIn(card), withoutCommands(last, hidden), hidden);
+function whyStuck(one: FoundCard, line: string, hidden: Hidden): string {
+  const { card, last } = one;
+  return last === null || card.said?.text !== last.text ? line : ownLineAnd(card.text, saidIn(one), withoutCommands(last, hidden), hidden);
 }

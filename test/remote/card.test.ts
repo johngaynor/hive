@@ -1,6 +1,7 @@
 // Starts hive: remote
 // Each test here has spaces in the tests' own home folder, which go when it ends,
-// and starts a hive remote there.
+// and starts a hive remote there, but for the one that changes a card between the
+// reading and the answer.
 
 import assert from "node:assert/strict";
 import { rmSync, symlinkSync } from "node:fs";
@@ -15,6 +16,8 @@ import type { CardPut, CardStart, CaseCard, Run } from "../../src/card/run-types
 import { cardsShown } from "../../src/card/step.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
+import { getCard as cardOf } from "../../src/remote/card.ts";
+import { readCards } from "../../src/remote/cards.ts";
 import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { test } from "../dispatching.ts";
 import { inSpace, minutesAgo } from "../fake-claude.ts";
@@ -150,10 +153,12 @@ const CLOCK = { title: "Fix the clock", text: "It is off by one.", case: "test/c
 const made = (start?: CardStart): CardPut => ({ issue: issueOf(21, TIMER.title), how: "made", labelled: true, readsLabels: true, ...(start !== undefined && { start }) });
 const MADE = "The card, Fix the timer:\nhive made it an issue: LAB-21 Fix the timer, https://linear.app/acme/issue/LAB-21";
 
+const TO_MAKE = "The card to make, with the label Flow/fast:\n\nFix the timer\n\nRun npm test to see it.";
+
 /** What a step asks beside the cards that it gives, with a command of its own. */
 const OWN = "Is it the timer?\n\nI ran npm test twice.";
 
-/** Each row is what became of the cards that a step gave beside its question, those cards, what is given for them, and what else there is to the hand-off: why its issue couldn't be marked as blocked, or a text that doesn't show the cards as this hive does. */
+/** Each row is what became of the cards that a step gave beside its question, those cards, what is given for them, and what else there is to the hand-off: why its issue couldn't be marked as blocked, what is given of the step's own text when that isn't OWN, or a text that doesn't show the cards as this hive does. */
 const GIVEN_CARDS: [what: string, cards: CaseCard[], given: string, more?: { why?: string; text?: string; own?: string }][] = [
   ["an issue whose card wasn't started", [{ ...TIMER, put: made() }], MADE],
   [
@@ -179,13 +184,28 @@ const GIVEN_CARDS: [what: string, cards: CaseCard[], given: string, more?: { why
     [{ ...TIMER, put: { printed: true } }, { ...CLOCK, put: { why: "Linear can't be read.\nSet its key with: hive secret set LINEAR_API_KEY" } }],
     "Card 1 of 2 to make, with the label Flow/fast:\n\nFix the timer\n\nRun npm test to see it.\n\nCard 2 of 2 to make, with the label Flow/fast:\n\nFix the clock\n\nIt is off by one.\n\nhive couldn't put it in an issue. Linear can't be read.",
   ],
-  ["an issue, in a text that shows it some other way", [{ ...TIMER, put: made() }], MADE, { text: `${OWN}\n\nOne card, shown some other way: hive run LAB-21`, own: "Is it the timer?" }],
+  ["an issue that has no label, in a place whose labels hive reads", [{ ...TIMER, put: { ...made(), labelled: false } as CardPut }], `${MADE}\nIt has no label.`],
+  [
+    "an issue with a label, in a place whose labels hive doesn't read",
+    [{ ...TIMER, put: { ...made(), readsLabels: false } as CardPut }],
+    `${MADE}\nhive reads no labels of such an issue, so its card starts at the factory's first step.`,
+  ],
+  ["an issue whose text has its label only in how to start its card", [{ ...TIMER, put: { ...made({ why: "It has no key." }), readsLabels: false } as CardPut }], `${MADE}\nhive couldn't start its card.`],
+  ["one that hive hasn't seen to yet, after an earlier one that the step quotes, with another label", [TIMER], TO_MAKE, { own: `As before:${cardsShown([TIMER], "Flow/slow")}\n\nShould I wait or rerun it?` }],
+  ["an issue, after the same card that the step quotes from before it was in one", [{ ...TIMER, put: made() }], MADE, { own: `As before:${cardsShown([TIMER], "Flow/fast")}\n\nShould I wait or rerun it?` }],
+  ["an issue, after all that hive said of it before, which the step quotes", [{ ...TIMER, put: made() }], MADE, { own: `As before:${cardsShown([{ ...TIMER, put: made() }], "Flow/fast")}\n\nShould I wait or rerun it?` }],
+  [
+    "an issue, in a text that shows it some other way",
+    [{ ...TIMER, put: made() }],
+    MADE,
+    { text: `${OWN}\n\nOne card, shown some other way: hive run LAB-21`, own: "Is it the timer?\n\n(The rest of this text is left out, since hive can't tell there what it added itself.)" },
+  ],
 ];
 
 test("get_card gives what became of the cards of a hand-off without the commands that hive adds there, in what a card asks and in why it is stuck", async (t) => {
   const { checkout } = aRepo(t);
   inSpace(t, checkout, { name: "acme" });
-  for (const [i, [, cards, , { why, text = `${OWN}${cardsShown(cards, "Flow/fast")}` } = {}]] of GIVEN_CARDS.entries()) {
+  for (const [i, [, cards, , { why, own = OWN, text = `${own}${cardsShown(cards, "Flow/fast")}` } = {}]] of GIVEN_CARDS.entries()) {
     const handoff = { ...handedOff("pr", why === undefined ? text : `${text}\n\n${why}`, null), needsHuman: true, cards, blocking: why === undefined ? {} : { why }, waited: { closed: [] } };
     newCard(checkout, `Asks ${i}`, `Asks ${i}`, [handoff]);
     newCard(checkout, `Stuck ${i}`, `Stuck ${i}`, [{ ...handoff, answers: ["yes"] }]);
@@ -197,7 +217,18 @@ test("get_card gives what became of the cards of a hand-off without the commands
   }
 });
 
-const NO_TEXT = "get_card needs card as text: an issue such as LAB-123 or #12, or the name of a card's worktree.";
+test("a card's whole question, and all of why it is stuck, are given as they were read, also when its run changes meanwhile", async (t) => {
+  const { checkout } = aRepo(t);
+  inSpace(t, checkout, { name: "acme" });
+  const folders = [newCard(checkout, "Asks", "Asks", [asked("Which?\n\nI recommend one.")]), newCard(checkout, "Failed", "Failed", [handedOff("plan", "It can't be done.\nSorry.", null)])];
+  const read = readCards();
+  for (const folder of folders) change(folder, { handoffs: [asked("Something else?\n\nI recommend two.")] });
+  const [asks, failed] = [cardOf("asks", read), cardOf("failed", read)];
+  assert.deepEqual([asks.line, asks.asks], ["plan asks: Which?", "Which?\n\nI recommend one."]);
+  assert.deepEqual([failed.line, failed.stuck], ["plan failed: It can't be done.", "plan failed: It can't be done.\n\nIt can't be done.\nSorry."]);
+});
+
+const NO_TEXT ="get_card needs card as text: an issue such as LAB-123 or #12, or the name of a card's worktree.";
 const NONE = "No card has that issue or worktree name.";
 
 /** Each row is what get_card is given that is no card, and what it says. */

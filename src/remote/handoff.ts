@@ -6,20 +6,35 @@
 
 import { linked } from "../card/card.ts";
 import type { CardPut, CaseCard, Handoff } from "../card/run-types.ts";
+import { cardsShown } from "../card/step.ts";
 import { reason } from "./texts.ts";
 import type { Hidden } from "./texts.ts";
 
 /** The text of the hand-off with nothing that hive added but what became of its cards. It isn't fit to give until shown has seen to it. */
 export function withoutCommands({ text, cards = [], blocking }: Handoff, hidden: Hidden): string {
   if (cards.length === 0) return text; // Only beside cards does hive add any.
-  const heads = cards.map((_, i) => (cards.length === 1 ? "The card" : `Card ${i + 1} of ${cards.length}`));
-  // How cardsShown of step.ts starts the first card, before it is in an issue and after.
-  const starts = [`\n\n${heads[0]} to make, with the label `, `\n\n${heads[0]}, ${cards[0]!.title}:\n`].map((start) => text.indexOf(start)).filter((at) => at !== -1);
-  // In a text that shows the cards some other way, as an older hive's may, only its first line is surely the step's.
-  const own = starts.length === 0 ? text.split("\n", 1)[0]! : text.slice(0, Math.min(...starts));
-  const label = /\n\n(?:The card|Card \d+ of \d+) to make, with the label ([^\n]*):\n/.exec(text)?.[1]; // Only the text has it. All the cards of a step have the same.
+  const { at, label } = lastShown(text, cards);
+  // In a text that shows the cards some other way, as an older hive's may, there is no telling where what hive added starts.
+  const own = at === -1 ? `${text.split("\n", 1)[0]!}\n\n${LEFT_OUT}` : text.slice(0, at);
   const blocked = blocking?.why?.split("\n").map((why) => reason(why, hidden)).join("\n");
+  const heads = cards.map((_, i) => (cards.length === 1 ? "The card" : `Card ${i + 1} of ${cards.length}`));
   return [own, ...cards.map((card, i) => cardGiven(card, heads[i]!, label, hidden)), ...(blocked === undefined ? [] : [blocked])].join("\n\n");
+}
+
+const LEFT_OUT = "(The rest of this text is left out, since hive can't tell there what it added itself.)";
+
+/** Each place where cardsShown of step.ts names the label that a step gives its cards. */
+const LABELS = [/ to make, with the label (.*):$/gm, /, since there is no label (.*) there, and hive makes none\.$/gm, / and not at the one that the label (.*) leads to, since hive run /g];
+
+/** Where hive shows the cards in the text, or -1 when it shows them in another way than this hive does, and the label that it names there. That is the last place where all of them stand, as putCards of run.ts has it, since the step may quote an earlier hand-off before it. Only the text has the label, so each that is anywhere in it is tried, and none, for cards that are shown without it. */
+function lastShown(text: string, cards: CaseCard[]): { at: number; label: string | undefined } {
+  const labels = new Set(LABELS.flatMap((named) => [...text.matchAll(named)].map(([, label]) => label)));
+  let last: ReturnType<typeof lastShown> = { at: -1, label: undefined };
+  for (const label of [undefined, ...labels]) {
+    const at = text.lastIndexOf(cardsShown(cards, label ?? ""));
+    if (at !== -1 && at >= last.at) last = { at, label };
+  }
+  return last;
 }
 
 /** What became of a card, in fewer words than cardShown of step.ts has: with no command and not where its own card runs, and with only the first sentence of why it is in no issue. `label` is the one that it is to have, when the hand-off's text says that. */

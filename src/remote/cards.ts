@@ -11,7 +11,6 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { byNeed, cardsOf, oneRepoOf } from "../card/overview.ts";
 import type { Card } from "../card/overview.ts";
-import { readRun } from "../card/run-file.ts";
 import type { Handoff } from "../card/run-types.ts";
 import { saidBy } from "../error.ts";
 import { besides } from "../git/worktree.ts";
@@ -46,6 +45,8 @@ export interface FoundCard {
   card: Card;
   repo: string;
   space: string;
+  /** The last hand-off of its run, from the same reading as the card, or null when it has none, or its run couldn't be read. */
+  last: Handoff | null;
 }
 
 /** The cards of all spaces, and what couldn't be read, as list_cards gives them. Throws as readCards does. */
@@ -87,14 +88,15 @@ export function readCards(): { found: FoundCard[]; unread: Unread[]; hidden: Hid
         const { main } = link;
         if (!isNewTo(read, main)) continue;
         try {
-          const its = cardsOf([main]);
+          const lasts = new Map<string, Handoff>();
+          const its = cardsOf([main], lasts);
           if (its.repo === null) {
             miss(its.noRepo ?? "git finds no checkout there any more", name); // It has changed since eachLink looked.
             continue;
           }
           // The link may lead to another folder of the repo.
           folders.push(its.repo, besides(its.repo), ...its.cards.map((card) => card.folder), ...its.closed);
-          found.push(...its.cards.filter((card) => isNewTo(listed, card.folder)).map((card) => ({ card, repo: name, space })));
+          found.push(...its.cards.filter((card) => isNewTo(listed, card.folder)).map((card) => ({ card, repo: name, space, last: lasts.get(card.folder) ?? null })));
           for (const worktree of its.closed) if (isNewTo(listed, worktree)) miss("its worktree can't be opened", name, path.basename(worktree));
         } catch (error) {
           miss(saidBy(error), name); // Any error, as one from git, which isn't a HiveError.
@@ -113,7 +115,8 @@ export function readCards(): { found: FoundCard[]; unread: Unread[]; hidden: Hid
 }
 
 /** The card as list_cards gives it. */
-export function asListed({ card, repo, space }: FoundCard, hidden: Hidden): ListedCard {
+export function asListed(one: FoundCard, hidden: Hidden): ListedCard {
+  const { card, repo, space } = one;
   return {
     issue: shownOrNull(card.id, hidden),
     name: shown(card.name, hidden),
@@ -121,7 +124,7 @@ export function asListed({ card, repo, space }: FoundCard, hidden: Hidden): List
     repo: shown(repo, hidden),
     space: shown(space, hidden),
     status: card.status,
-    line: isUnread(card) ? reason(card.text, hidden) : isAsked(card) ? firstLine(card.text, hidden) : ownLine(card.text, saidIn(card), hidden),
+    line: isUnread(card) ? reason(card.text, hidden) : isAsked(card) ? firstLine(card.text, hidden) : ownLine(card.text, saidIn(one), hidden),
   };
 }
 
@@ -137,21 +140,11 @@ function isAsked({ status }: Card): boolean {
   return status === "Asking" || status === "Approve?";
 }
 
-/** The part of the card's text, which is otherwise in hive's own words, that its last step said, or null when there is none, or its run can't be read now. */
-export function saidIn(card: Card): string | null {
-  const last = lastOf(card);
+/** The part of the card's text, which is otherwise in hive's own words, that its last step said, or null when there is none. */
+export function saidIn({ card, last }: FoundCard): string | null {
   if (last === null) return null;
   const line = last.text.split("\n", 1)[0]!;
   return ["failed", "said"].map((way) => `${last.step} ${way}: ${line}`).find((said) => card.text.includes(said)) ?? null;
-}
-
-/** The last hand-off of the card's run, or null when it has none, or its run can't be read now. */
-export function lastOf({ folder }: Card): Handoff | null {
-  try {
-    return readRun(folder)?.handoffs.at(-1) ?? null;
-  } catch {
-    return null; // It changed since the card was read.
-  }
 }
 
 /** What eachSpace gives. */
