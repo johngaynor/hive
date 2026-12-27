@@ -261,7 +261,7 @@ function stillBlocks({ repo }: Watch, name: string): boolean {
  * when it came from Todo. Any other starts only when the owner
  * of hive's key put it in its status, by a move or by making it there, and no one
  * else changed its title or description since, put it under the issue that it is
- * part of or changed that one's title or description, or on
+ * part of, or made that one or changed its title or description, or on
  * GitHub, when the account that gh is signed in as wrote it and no other was the
  * last to edit its text or to change its title, nor changed or wrote the issue that
  * it is part of since it was made. In either, that has to be still the one whose
@@ -357,8 +357,8 @@ async function startIssue(watch: Watch, { factory, from, imports }: Pick<Run, "f
 /**
  * Says once that an issue isn't started, since someone other than the owner of
  * hive's key put it in its status, or changed its title or description after the
- * owner did, or then put it under the issue that it is part of or changed that
- * one's title or description, or Linear doesn't say who did, and how to
+ * owner did, or then put it under the issue that it is part of, or made that one
+ * or changed its title or description, or Linear doesn't say who did, and how to
  * start it. On GitHub, that is since another account than gh's wrote it, or was
  * the last to edit its text or to change its title, or changed or wrote the issue
  * that it is part of since it was made, or GitHub doesn't say which did. The line is the same
@@ -376,7 +376,8 @@ function notOwners(watch: Watch, { name, link, updatedAt }: IssueName & { update
   }
   const { status, changed, parent } = put;
   const who = by === "other" ? "someone other than the owner of hive's Linear key" : "Linear doesn't say who";
-  const ofParent = changed ? `changed the title or description of ${parent}, which it is part of, after ${name} was moved to ${status} or made there` : `put it under ${parent} after it was moved to ${status} or made there`;
+  const didToParent = changed ? "changed the title or description of" : "wrote" in put ? "wrote" : null;
+  const ofParent = didToParent === null ? `put it under ${parent} after it was moved to ${status} or made there` : `${didToParent} ${parent}, which it is part of, after ${name} was moved to ${status} or made there`;
   const ofIssue = changed ? `changed its title or description after it was moved to ${status} or made there` : `moved it to ${status} or made it there`;
   const why = `${who} ${parent === undefined ? ofIssue : ofParent}`;
   const then =

@@ -451,7 +451,9 @@ const CHANGED = "someone other than the owner of hive's Linear key changed its t
 const CHANGED_UNNAMED = "Linear doesn't say who changed its title or description after it was moved to Todo or made there";
 const PARENT_CHANGED = "someone other than the owner of hive's Linear key changed the title or description of LAB-4, which it is part of, after LAB-5 was moved to Todo or made there";
 const PARENT_CHANGED_UNNAMED = PARENT_CHANGED.replace(/^.* key/, "Linear doesn't say who");
-const PUT_UNDER = "someone other than the owner of hive's Linear key put it under LAB-4 after it was moved to Todo or made there";
+const PARENT_WROTE = PARENT_CHANGED.replace("changed the title or description of", "wrote");
+const PARENT_WROTE_UNNAMED = PARENT_WROTE.replace(/^.* key/, "Linear doesn't say who");
+const PUT_UNDER ="someone other than the owner of hive's Linear key put it under LAB-4 after it was moved to Todo or made there";
 const PUT_UNDER_UNNAMED = PUT_UNDER.replace(/^.* key/, "Linear doesn't say who");
 /** What starts LAB-5 with the owner's account, by why the watch doesn't start it. */
 const THEN = (why: string) =>
@@ -515,6 +517,10 @@ const PUT: [what: string, told: Told, why: string | null][] = [
   ["the owner of hive's key made there after someone else changed its parent's title", MADE_UNDER({ at: 0.5, by: SOMEONE, title: true }), null],
   ["the owner of hive's key moved there, and someone that Linear doesn't name changed the parent's title of since,", UNDER({ at: 2, by: null, title: true }), PARENT_CHANGED_UNNAMED],
   ["the owner of hive's key moved there, and changed the parent's title of since,", UNDER({ at: 2, by: ME, title: true }), null],
+  ["the owner of hive's key moved there, and put under a parent that someone else made since,", { ...MOVED({ at: 3, by: ME, under: 4 }), parent: { ...PARENT, creator: SOMEONE, madeAt: "2026-01-01T00:02:00Z" } }, PARENT_WROTE],
+  ["the owner of hive's key moved there, and put under a parent that someone that Linear doesn't name made since,", { ...MOVED({ at: 3, by: ME, under: 4 }), parent: { ...PARENT, creator: null, madeAt: "2026-01-01T00:02:00Z" } }, PARENT_WROTE_UNNAMED],
+  ["the owner of hive's key moved there, and put under a parent that they made since,", { ...MOVED({ at: 3, by: ME, under: 4 }), parent: { ...PARENT, madeAt: "2026-01-01T00:02:00Z" } }, null],
+  ["the owner of hive's key moved there after someone else made its parent", { ...MOVED(), parent: { ...PARENT, creator: SOMEONE } }, null],
   ["the owner of hive's key moved there, and someone else put under its parent since,", { ...MOVED({ at: 2, by: SOMEONE, under: 4 }), parent: PARENT }, PUT_UNDER],
   ["the owner of hive's key moved there, and someone that Linear doesn't name put under its parent since,", { ...MOVED({ at: 2, by: null, under: 4 }), parent: PARENT }, PUT_UNDER_UNNAMED],
   ["the owner of hive's key moved there, and put under its parent since,", { ...MOVED({ at: 2, by: ME, under: 4 }), parent: PARENT }, null],
@@ -547,7 +553,7 @@ for (const [what, told, why] of PUT) {
     // One that someone else put there or changed isn't read again until it changes. One that Linear names no one for is asked about again.
     const again = asked().slice(first);
     const isNamed = !why.startsWith("Linear doesn't say who");
-    assert.deepEqual([aboutIt(again).length, ofParent(again).length], [isNamed ? 0 : 2, why === PARENT_CHANGED_UNNAMED ? 1 : 0]);
+    assert.deepEqual([aboutIt(again).length, ofParent(again).length], [isNamed ? 0 : 2, [PARENT_CHANGED_UNNAMED, PARENT_WROTE_UNNAMED].includes(why) ? 1 : 0]);
     // The fake gives what Linear gives only when it is asked for.
     const { query } = histories(asked())[0]!;
     for (const field of ["updatedAt", "toTitle", "updatedDescription", "descriptionUpdatedBy { id }", "toParent { id }"]) assert.ok(query.includes(` ${field} `), `${field} is asked for`);

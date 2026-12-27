@@ -334,7 +334,7 @@ async function moverOf(id: string): Promise<Mover> {
  * that status has no move in its history, so whoever made it counts then. When
  * that was the owner, it is who changed the text since, if anyone else did, then
  * who put it under the issue that it is part of since, and then who changed the
- * text of that one since. The newest move's own entry counts for that too, since
+ * text of that one since, or made that one since. The newest move's own entry counts for that too, since
  * Linear can put several changes in one. An issue that was made under its parent
  * may have no entry for that, and then whoever made it counts.
  */
@@ -348,7 +348,7 @@ async function putterOf(id: string): Promise<PutThere | null> {
   const by = newest === undefined ? whoIs(read.creator, owner) : newest.toState?.type !== read.state.type ? "unnamed" : whoIs(newest.actor, owner);
   if (by !== "owner") return { by, status, partOf };
   const start = Date.parse(newest?.createdAt ?? read.createdAt);
-  const isSince = ({ updatedAt }: Entry) => !(Date.parse(updatedAt) < start); // One whose time can't be read counts, so that no change is missed.
+  const isSince = ({ updatedAt }: Pick<Entry, "updatedAt">) => !(Date.parse(updatedAt) < start); // One whose time can't be read counts, so that no change is missed.
   const since = newest === undefined ? entries : entries.filter(isSince);
   const changer = strangerIn(since.flatMap((entry) => changersOf(entry, owner)));
   if (changer !== undefined) return { by: changer, status, changed: true, partOf };
@@ -358,7 +358,9 @@ async function putterOf(id: string): Promise<PutThere | null> {
   if (putter !== undefined) return { by: putter, status, parent: parent.identifier };
   const ofParent = await historyOf(parent.id, `say who changed ${parent.identifier}, which ${id} is part of, since ${id} was moved to its status or made there`, null);
   const parentChanger = strangerIn(ofParent.entries.filter(isSince).flatMap((entry) => changersOf(entry, owner)));
-  return parentChanger === undefined ? { by, status, partOf } : { by: parentChanger, status, changed: true, parent: parent.identifier };
+  if (parentChanger !== undefined) return { by: parentChanger, status, changed: true, parent: parent.identifier };
+  const writer = isSince({ updatedAt: ofParent.createdAt }) ? whoIs(ofParent.creator, owner) : "owner"; // What it said when it was made is in no entry.
+  return writer === "owner" ? { by, status, partOf } : { by: writer, status, wrote: true, parent: parent.identifier };
 }
 
 /** Which of `users` isn't the owner: someone else, if any of them is, or else one that Linear doesn't name, or undefined when all are the owner. */
