@@ -63,7 +63,9 @@ test("hive remote listens on 127.0.0.1 alone", async (t) => {
   const { port } = new URL(remote.url);
   const answers = (host: string) => fetch(`http://${host.includes(":") ? `[${host}]` : host}:${port}/mcp`, { signal: AbortSignal.timeout(10_000) }).then(({ status }) => status, () => null);
   assert.equal(await answers("127.0.0.1"), 401);
-  for (const host of await ownAddresses()) if (host !== "127.0.0.1") assert.equal(await answers(host), null, host);
+  const others = (await ownAddresses()).filter((host) => host !== "127.0.0.1");
+  assert.ok(others.some((host) => !host.includes(":") && !host.startsWith("127.")), "this computer has an IPv4 address on a network, where a server on 0.0.0.0 would answer");
+  for (const host of others) assert.equal(await answers(host), null, host);
 });
 
 test("a second hive remote on the same computer says that one runs already and ends with 1, and the first goes on", async (t) => {

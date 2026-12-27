@@ -56,7 +56,7 @@ It is the only tool. It takes no arguments, and only reads. It gives the cards o
       "line": "plan asks: As a CSV, or as JSON?"
     }
   ],
-  "unread": [{ "space": "beta", "repo": "web", "card": null, "why": "its worktree can't be opened" }]
+  "unread": [{ "space": "beta", "repo": "web", "card": "lab-7-log-in", "why": "its worktree can't be opened" }]
 }
 ```
 
@@ -76,6 +76,7 @@ What an app asks for may go to the company behind its model, so an answer has on
 - **A link stays whole,** such as `https://github.com/acme/api/pull/1`, but for such a token in it.
 - **A text of more than 4,000 characters is cut** there, and then says how many it has, such as ` … (cut, 5,210 characters in all)`.
 - **Of why something couldn't be read, only the first sentence is given,** since the rest may name commands to run on this computer.
+- **A command that hive ran and that failed without a word shows as `a command that hive ran failed`,** where hive says so in its own words. What a step said or a gate asks is passed on with the commands in it.
 
 ## What it can't do
 

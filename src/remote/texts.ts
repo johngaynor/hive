@@ -85,11 +85,20 @@ export function firstLine(text: string, hidden: Hidden): string {
   return cut(lineOf(clean(text, hidden)));
 }
 
-/** The first sentence of a reason that hive gives, as shown gives it, since what follows it is for whoever is at this computer. A command that failed isn't named. */
+/** The first line of a text in hive's own words, as shown gives it, with no command and no process id in it, as unnamed has it. */
+export function ownLine(text: string, hidden: Hidden): string {
+  return firstLine(unnamed(text), hidden);
+}
+
+/** The first sentence of a reason that hive gives, as ownLine gives it, since what follows it is for whoever is at this computer. */
 export function reason(text: string, hidden: Hidden): string {
-  if (text.startsWith("Command failed: ")) return "a command that hive ran failed";
-  const line = lineOf(clean(text, hidden));
+  const line = lineOf(clean(unnamed(text), hidden));
   return cut(/^.*?\.(?=\s|$)/u.exec(line)?.[0] ?? line);
+}
+
+/** A text of hive's own without a command that failed, which is in node's words for that, up to the end of the line, and without the id that lock.ts gives of a process. */
+function unnamed(text: string): string {
+  return text.replace(/Command failed: .*/g, "a command that hive ran failed").replace(/\bthe process \d+/g, "a process");
 }
 
 const lineOf = (text: string) => text.split("\n", 1)[0]!;

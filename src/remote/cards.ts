@@ -6,13 +6,14 @@
 // with several repos, cardsOf doesn't say which repo a worktree is of that can't be
 // opened, and of a space whose folder is in a checkout, it gives that one's cards.
 
+import { homedir } from "node:os";
 import path from "node:path";
 import { byNeed, cardsOf, oneRepoOf } from "../card/overview.ts";
 import type { Card } from "../card/overview.ts";
 import { saidBy } from "../error.ts";
 import { besides } from "../git/worktree.ts";
 import { SpacesUnread, eachLink, eachSpace, missingFrom } from "../space/space.ts";
-import { ToolFailed, firstLine, hiding, ownTokens, reason, shown } from "./texts.ts";
+import { ToolFailed, firstLine, hiding, ownLine, ownTokens, reason, shown } from "./texts.ts";
 
 /** A card, as the tool gives it. */
 interface ListedCard {
@@ -43,9 +44,9 @@ export function listCards(): { cards: ListedCard[]; unread: Unread[] } {
   const folders: string[] = [];
   const found: { card: Card; repo: string; space: string }[] = [];
   const unread: Unread[] = [];
-  /** The main folder of each repo that was read, and the folder of each worktree. One in two spaces counts for the first. */
-  const seen = new Set<string>();
-  const isNew = (folder: string) => !seen.has(folder) && seen.add(folder) !== undefined;
+  /** Where each link that was read leads, and the folder of each worktree of a card. One in two spaces counts for the first. They are apart, since a link can lead to a card's worktree. */
+  const [read, listed] = [new Set<string>(), new Set<string>()];
+  const isNewTo = (seen: Set<string>, folder: string) => !seen.has(folder) && seen.add(folder) !== undefined;
   for (const { name: space, folder, why } of spacesOrFail(tokens)) {
     folders.push(folder);
     const miss = (why: string, repo: string | null = null, card: string | null = null) => unread.push({ space, repo, card, why });
@@ -67,7 +68,7 @@ export function listCards(): { cards: ListedCard[]; unread: Unread[] } {
           continue;
         }
         const { main } = link;
-        if (!isNew(main)) continue;
+        if (!isNewTo(read, main)) continue;
         try {
           const its = cardsOf([main]);
           if (its.repo === null) {
@@ -76,8 +77,8 @@ export function listCards(): { cards: ListedCard[]; unread: Unread[] } {
           }
           // The link may lead to another folder of the repo.
           folders.push(its.repo, besides(its.repo), ...its.cards.map((card) => card.folder), ...its.closed);
-          found.push(...its.cards.filter((card) => isNew(card.folder)).map((card) => ({ card, repo: name, space })));
-          for (const worktree of its.closed) if (isNew(worktree)) miss("its worktree can't be opened", name, path.basename(worktree));
+          found.push(...its.cards.filter((card) => isNewTo(listed, card.folder)).map((card) => ({ card, repo: name, space })));
+          for (const worktree of its.closed) if (isNewTo(listed, worktree)) miss("its worktree can't be opened", name, path.basename(worktree));
         } catch (error) {
           miss(saidBy(error), name); // Any error, as one from git, which isn't a HiveError.
         }
@@ -97,7 +98,7 @@ export function listCards(): { cards: ListedCard[]; unread: Unread[] } {
       repo: text(repo),
       space: text(space),
       status: card.status,
-      line: isUnread(card) ? reason(card.text, hidden) : firstLine(card.text, hidden),
+      line: (isUnread(card) ? reason : isOfStep(card) ? firstLine : ownLine)(card.text, hidden),
     })),
     unread: unread.map(({ space, repo, card, why }) => ({ space: text(space), repo: orNull(repo), card: orNull(card), why: reason(why, hidden) })),
   };
@@ -108,12 +109,18 @@ function isUnread({ status, steps, resume, clear }: Card): boolean {
   return clear === null && (steps.length === 0 || (status === "Stuck" && resume === null));
 }
 
+/** Whether the card's text is mostly what a step said or what a gate of the factory asks, which is passed on as it is but for its paths and tokens. Any other is in hive's own words. */
+function isOfStep({ status, steps, text }: Card): boolean {
+  return status === "Asking" || status === "Approve?" || (status === "Stuck" && steps.some((step) => text.startsWith(`${step} failed: `)));
+}
+
 /** What eachSpace gives. */
 function spacesOrFail(tokens: string[]): ReturnType<typeof eachSpace> {
   try {
     return eachSpace();
   } catch (error) {
     if (!(error instanceof SpacesUnread)) throw error;
-    throw new ToolFailed(`hive can't read your spaces: ${reason(error.why, hiding(tokens, []))}`);
+    const missing = missingFrom(path.join(homedir(), ".hive/spaces"));
+    throw new ToolFailed(`hive can't read your spaces: ${reason(error.why, hiding(tokens, missing === null ? [] : [missing]))}`);
   }
 }

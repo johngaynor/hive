@@ -3,7 +3,7 @@
 // and starts a hive remote there.
 
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -12,6 +12,7 @@ import { fileOf } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { lockRun, saveRun } from "../../src/card/run-file.ts";
 import type { Handoff } from "../../src/card/run-types.ts";
+import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { test } from "../dispatching.ts";
 import { clonedRepo, inSpace, linkSecondRepo, newRun } from "../fake-claude.ts";
 import { listCards, remoteFileIn, startRemote } from "./remote-shared.ts";
@@ -55,11 +56,71 @@ test("list_cards gives the cards of every space, each once, those that need the 
   });
 });
 
+/** Has `folder` not be opened until the test ends. It is to be called before the repo is made, since what is set first runs first, and the repo's folder couldn't be removed otherwise. */
+function shutter(t: TestContext): (folder: string) => void {
+  const shut: string[] = [];
+  t.after(() => shut.forEach((folder) => chmodSync(folder, 0o700)));
+  return (folder) => (shut.push(folder), chmodSync(folder, 0o000));
+}
+
+/** Moves the repo in `checkout` to a folder with a space in its name, which only a folder that hive knows is hidden whole by. */
+function spaced(checkout: string): string {
+  const folder = path.join(path.dirname(checkout), "the repo");
+  renameSync(checkout, folder);
+  return folder;
+}
+
+test("list_cards gives each card once, and each worktree that can't be opened, when a space links to a card's worktree and to its repo", async (t) => {
+  const shut = shutter(t);
+  const main = spaced(aRepo(t).checkout);
+  const linked = newCard(main, "Linked", `Linked, from ${main}/src`);
+  const space = inSpace(t, linked, { name: "acme" });
+  symlinkSync(main, path.join(space, "repos/zz-main")); // The links are read by name, so this one comes last.
+  newCard(main, "Other");
+  shut(newCard(main, "Shut"));
+  const { found } = await listCards(await startRemote(t));
+  const repo = path.basename(path.dirname(linked));
+  assert.deepEqual(found!.cards.map(({ name, title, repo, space }) => ({ name, title, repo, space })).sort((a, b) => (a.name < b.name ? -1 : 1)), [
+    { name: "linked", title: "Linked, from <path>", repo, space: "acme" },
+    { name: "other", title: "Other", repo, space: "acme" },
+  ]);
+  assert.deepEqual(found!.unread, [{ space: "acme", repo, card: "shut", why: "its worktree can't be opened" }]);
+});
+
+test("list_cards names no command that hive ran and that failed, but leaves what a step said of one", async (t) => {
+  const { checkout } = aRepo(t);
+  inSpace(t, checkout, { name: "acme" });
+  newCard(checkout, "By a step", "By a step", [handedOff("plan", "Command failed: npm test", null)]);
+  const seen = newCard(checkout, "By hive", "By hive", [handedOff("pr", "Opened.", END)]);
+  t.after(lockWatch(checkout) ?? assert.fail("it is locked already")); // What a watch saw counts while it runs.
+  saveSeen(seen, { pull: null, text: "GitHub couldn't be asked about its pull request: Command failed: gh pr view 1", needsYou: true, handoffs: 1 });
+  const { found } = await listCards(await startRemote(t));
+  assert.deepEqual(found!.cards.map(({ name, line }) => [name, line]), [
+    ["by-a-step", "plan failed: Command failed: npm test"],
+    ["by-hive", "GitHub couldn't be asked about its pull request: a command that hive ran failed"],
+  ]);
+});
+
+test("list_cards takes a file and a folder whose name starts with a dot in the folder of the spaces for no space", async (t) => {
+  const { checkout, link } = aRepo(t);
+  const space = inSpace(t, checkout, { name: "acme" });
+  inSpace(t, aRepo(t).checkout, { name: ".acme.new-1" });
+  const file = path.join(path.dirname(space), "notes.txt");
+  writeFileSync(file, "");
+  t.after(() => rmSync(file));
+  newCard(checkout, "A card");
+  const { found } = await listCards(await startRemote(t));
+  assert.deepEqual(found!.cards.map(({ name, repo, space }) => ({ name, repo, space })), [{ name: "a-card", repo: link, space: "acme" }]);
+  assert.deepEqual(found!.unread, []);
+});
+
 interface Missed {
   space: string;
   repo: string | null;
   card: string | null;
   why: string | RegExp;
+  /** The repo of the same space that has a card, `also`, which is still listed. */
+  beside?: string;
 }
 
 /** Each row is what can't be read beside a card in the space acme, what makes it so, and how it is in `unread`. */
@@ -84,9 +145,32 @@ const UNREAD: [what: string, spoil: (t: TestContext) => Missed][] = [
   [
     "a link of a space whose repo isn't there, beside one that is",
     (t) => {
-      const space = inSpace(t, aRepo(t).checkout, { name: "beta" });
+      const { checkout, link } = aRepo(t);
+      const space = inSpace(t, checkout, { name: "beta" });
+      newCard(checkout, "Also");
       symlinkSync("/Volumes/No such/web", path.join(space, "repos/web"));
-      return { space: "beta", repo: "web", card: null, why: "It leads to <path>, which isn't there" };
+      return { space: "beta", repo: "web", card: null, why: "It leads to <path>, which isn't there", beside: link };
+    },
+  ],
+  [
+    "a link of a space to a folder that is no git checkout",
+    (t) => {
+      const { checkout, link } = aRepo(t);
+      const space = inSpace(t, checkout, { name: "beta" });
+      newCard(checkout, "Also");
+      mkdirSync(path.join(space, "my notes"));
+      symlinkSync(path.join(space, "my notes"), path.join(space, "repos/notes"));
+      return { space: "beta", repo: "notes", card: null, why: "It leads to <path>, which is no git checkout", beside: link };
+    },
+  ],
+  [
+    "a repo that git opens but whose cards can't be read",
+    (t) => {
+      const { checkout, link } = aRepo(t);
+      const [api] = linkSecondRepo(t, inSpace(t, checkout, { name: "beta" }), checkout); // It is read before the other.
+      newCard(checkout, "Also");
+      mkdirSync(path.join(api!, ".git/hive-watch.lock")); // No file, so it can't be read.
+      return { space: "beta", repo: "api", card: null, why: /^EISDIR: /, beside: link };
     },
   ],
   [
@@ -127,12 +211,10 @@ const UNREAD: [what: string, spoil: (t: TestContext) => Missed][] = [
   [
     "a worktree that can't be opened, in a space with several repos",
     (t) => {
-      let folder: string | null = null;
-      t.after(() => folder !== null && chmodSync(folder, 0o700)); // So that it can be removed. The first to be set runs first.
+      const shut = shutter(t);
       const { checkout } = aRepo(t);
       const [api] = linkSecondRepo(t, inSpace(t, checkout, { name: "beta" }), checkout);
-      folder = newCard(api!, "Shut");
-      chmodSync(folder, 0o000);
+      shut(newCard(api!, "Shut"));
       return { space: "beta", repo: "api", card: "shut", why: "its worktree can't be opened" };
     },
   ],
@@ -142,9 +224,10 @@ for (const [what, spoil] of UNREAD) {
     const { checkout, link } = aRepo(t);
     inSpace(t, checkout, { name: "acme" });
     newCard(checkout, "A card");
-    const { why, ...missed } = spoil(t);
+    const { why, beside, ...missed } = spoil(t);
     const { found } = await listCards(await startRemote(t));
-    assert.deepEqual(found!.cards.map(({ name, repo, space }) => ({ name, repo, space })), [{ name: "a-card", repo: link, space: "acme" }]);
+    const listedCards = found!.cards.map(({ name, repo, space }) => ({ name, repo, space })).sort((a, b) => (a.name < b.name ? -1 : 1));
+    assert.deepEqual(listedCards, [{ name: "a-card", repo: link, space: "acme" }, ...(beside === undefined ? [] : [{ name: "also", repo: beside, space: "beta" }])]);
     assert.equal(found!.unread.length, 1, JSON.stringify(found!.unread));
     const { why: said, ...listed } = found!.unread[0];
     assert.deepEqual(listed, missed);
@@ -170,22 +253,32 @@ for (const [has, status] of [[false, "Stuck"], [true, "Working"]] as const) {
   });
 }
 
-test("list_cards says why it lists none when hive can't read the spaces", async (t) => {
-  const [spaces, aside] = ["spaces", "spaces-aside"].map((name) => path.join(homedir(), ".hive", name)) as [string, string];
-  mkdirSync(spaces, { recursive: true });
-  renameSync(spaces, aside);
-  symlinkSync("spaces", spaces);
-  t.after(() => (rmSync(spaces), renameSync(aside, spaces)));
-  const { isError, text, found } = await listCards(await startRemote(t));
-  assert.deepEqual([isError, found], [true, null]);
-  assert.match(text, /^hive can't read your spaces: ELOOP: .*'<path>'$/);
-});
+/** Each row is what is at ~/.hive/spaces in place of the folder, what puts it there, and what the tool says, or null when there are just no spaces. */
+const NO_SPACES: [what: string, put: (spaces: string) => void, says: RegExp | null][] = [
+  ["a link to itself", (spaces) => symlinkSync("spaces", spaces), /^hive can't read your spaces: ELOOP: .*'<path>'$/],
+  ["a link to where nothing is", (spaces) => symlinkSync("/Volumes/No such/spaces", spaces), /^hive can't read your spaces: <path> leads to <path>, which isn't there$/],
+  ["a file", (spaces) => writeFileSync(spaces, ""), /^hive can't read your spaces: <path> is no folder$/],
+  ["nothing", () => {}, null],
+];
+for (const [what, put, says] of NO_SPACES) {
+  test(`list_cards ${says === null ? "lists none" : "says why it lists none"} when ${what} is where the spaces are to be`, async (t) => {
+    const [spaces, aside] = ["spaces", "spaces-aside"].map((name) => path.join(homedir(), ".hive", name)) as [string, string];
+    mkdirSync(spaces, { recursive: true });
+    renameSync(spaces, aside);
+    t.after(() => (rmSync(spaces, { force: true }), renameSync(aside, spaces)));
+    put(spaces);
+    const { isError, text, found } = await listCards(await startRemote(t));
+    if (says === null) return assert.deepEqual([isError, found], [false, { cards: [], unread: [] }]);
+    assert.deepEqual([isError, found], [true, null]);
+    assert.match(text, says);
+  });
+}
 
 test("list_cards hides a token and a path in a card's title, leaves its link whole, and cuts a long one", async (t) => {
   const first = await startRemote(t);
   await first.stop();
   assert.ok(existsSync(remoteFileIn(homedir(), "token")));
-  const { checkout } = aRepo(t);
+  const checkout = spaced(aRepo(t).checkout);
   inSpace(t, checkout, { name: "acme" });
   const link = "https://github.com/acme/api/pull/1";
   const start = `See ${link} in `;
