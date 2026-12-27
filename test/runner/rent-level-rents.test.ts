@@ -12,7 +12,7 @@ import { setFigure, setLevel } from "../../src/runner/level.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
 import type { Line } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
-import { countedBefore, didFor, repoWithFile, startTest, test, until } from "../dispatching.ts";
+import { countedBefore, didFor, repoWithFile, startTest, tableIn, test, until } from "../dispatching.ts";
 import type { Started } from "../dispatching.ts";
 import { fakeRandom } from "../fake-random.ts";
 import { MINUTE } from "./dispatcher-shared.ts";
@@ -155,18 +155,37 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       assert.deepEqual(cloud.launched(), drawn(8));
     },
   ],
-  [
-    "4 shards of hive rent shards count as 4 towards the 5 runs from which on none has to wait, so a run beside them has a machine at once too",
+  ...([
+    ["a hive test of an older hive marked to rent at once", { rents: "yes" }, async () => {}],
+    ["an older hive marked in the table to rent at once, before the dispatcher started again", {}, async (scene, runs) => {
+      const table = tableIn(process.env.HOME!, false);
+      try {
+        table.exec("ALTER TABLE runs ADD COLUMN rents TEXT; UPDATE runs SET rents = 'yes' WHERE shard <> ''"); // A new table has no such column.
+      } finally {
+        table.close();
+      }
+      await scene.again();
+      for (const { goesOn } of runs) await goesOn();
+    }],
+  ] as [string, Record<string, string>, (scene: Scene, runs: HandedIn[]) => Promise<void>][]).map(([what, told, happens]): (typeof SCENES)[number] => [
+    `4 shards of one run that ${what} wait the 5 minutes, and count as one towards the 5 runs from which on none has to, so a run beside them waits too`,
     "moderate",
     async (scene) => {
-      const { cloud, look, handsIn } = scene;
-      await busyMini(scene);
-      for (const shard of shardsOf(4)) await handsIn("split", shard, undefined, { rents: "yes" });
-      await handsIn("a");
+      const { cloud, look, works, handsIn } = scene;
+      const mini = await works("mini");
+      const runs = [await handsIn("first")];
+      await until("mini has a run", () => mini.has() === "/first");
+      for (const shard of shardsOf(4)) runs.push(await handsIn("split", shard, undefined, told));
+      runs.push(await handsIn("a"));
+      await happens(scene, runs);
+      for (const ms of [LOOK, 5 * MINUTE - 2 * LOOK]) {
+        await look(ms);
+        assert.deepEqual(cloud.launched(), []);
+      }
       await look();
       assert.deepEqual(cloud.launched(), drawn(5));
     },
-  ],
+  ]),
   ...([
     [6, 8, "by how long they took before", "Queued as 8 shards, as wanted"],
     [5, 7, "one for each machine that could take them", "Queued as 7 shards of 8 wanted: only 7 machines could take them"],

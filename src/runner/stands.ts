@@ -82,21 +82,15 @@ export async function standsHere(limit = LIMIT): Promise<Stands | null> {
   return standsIn(JSON.parse(said) as State);
 }
 
-/** For which shards that wait the dispatcher rents by itself, also while a machine has another shard of the run: `each` is whether it does for those of any run, and `set` whether it does for those of hive rent shards. */
-export interface ForShards {
-  each: boolean;
-  set: boolean;
+/** Whether the dispatcher rents for each shard that waits, also while a machine has another shard of the run, from what standsHere gives or throws. One of an older hive leaves `rentsEachShard` out, or is an OlderDispatcher. It is true when none runs, or when it can't be told, since this hive's own does. */
+export function rentsForShards(stands: Stands | HiveError | null): boolean {
+  if (stands instanceof OlderDispatcher) return false;
+  if (stands === null || stands instanceof HiveError) return true;
+  return stands.rentsEachShard === true;
 }
 
-/** For which shards the dispatcher rents, from what standsHere gives or throws. One of an older hive leaves `rentsEachShard` out, and one that is older still `cantRent` too, or it is an OlderDispatcher. Both are true when none runs, or when it can't be told, since this hive's own does both. */
-export function rentsForShards(stands: Stands | HiveError | null): ForShards {
-  if (stands instanceof OlderDispatcher) return { each: false, set: false };
-  if (stands === null || stands instanceof HiveError) return { each: true, set: true };
-  return { each: stands.rentsEachShard === true, set: stands.cantRent !== undefined };
-}
-
-/** What the dispatcher says of how it rents and of why it can't, as Stands has both, and what the user is to know when none goes by the level and the idle time. `forShards` is as rentsForShards has it. */
-export async function asked(): Promise<{ note: string[]; renting?: RentingState; cantRent?: State["cantRent"]; forShards: ForShards }> {
+/** What the dispatcher says of how it rents and of why it can't, as Stands has both, and what the user is to know when none goes by the level and the idle time. `forShards` is what rentsForShards says. */
+export async function asked(): Promise<{ note: string[]; renting?: RentingState; cantRent?: State["cantRent"]; forShards: boolean }> {
   try {
     const stands = await standsHere();
     const forShards = rentsForShards(stands);

@@ -17,7 +17,7 @@ import { design, designCard, designSaved } from "./cli/design.ts";
 import { expandedText, factoriesText, fetchImports, show } from "./cli/factories.ts";
 import { mcpAllow, mcpForget, mcpHeaders, mcpServe, mcpText } from "./cli/mcp.ts";
 import { cardCheckout, checkout, complain, fail, say, tellWatch } from "./cli/out.ts";
-import { addDispatcher, addNotifier, addWatches, addWorker, dispatcher, dispatcherCancel, dispatcherPurge, machinePrice, machinePrices, machineSwitch, machineTier, paired, removeKind, removeWatches, remote, runNotifier, runNotifierChat, switchThreads, unpaired, worker } from "./cli/install.ts";
+import { addDispatcher, addNotifier, addRemote, addWatches, addWorker, dispatcher, dispatcherCancel, dispatcherPurge, machinePrice, machinePrices, machineSwitch, machineTier, paired, removeKind, removeWatches, remote, runNotifier, runNotifierChat, switchThreads, unpaired, worker } from "./cli/install.ts";
 import { rent, rentDown, rentIdle, rentLevel, rentProfile, rentProfileMake, rentReset, rentSet, rentShards, rentSpike, rentUp, rentUsage } from "./cli/rent.ts";
 import { secretRemove, secretSet, secretStands } from "./cli/secret.ts";
 import { spaceFactory, spaceNew, spaceRemove, spaceRename, spaceRepo, spaceSetDesign } from "./cli/space.ts";
@@ -75,7 +75,8 @@ try {
   else if (command === "install" && args[0] === "worker" && (args.length === 2 || args.length === 3)) await addWorker(args[1]!, args[2]);
   else if (command === "install" && args[0] === "dispatcher" && args.length === 1) await addDispatcher();
   else if (command === "install" && args[0] === "notifier" && args.length === 1) await addNotifier();
-  else if (command === "uninstall" && (args[0] === "worker" || args[0] === "dispatcher" || args[0] === "notifier") && args.length === 1) await removeKind(args[0]);
+  else if (command === "install" && args[0] === "remote" && args.length === 1) await addRemote();
+  else if (command === "uninstall" && (args[0] === "worker" || args[0] === "dispatcher" || args[0] === "notifier" || args[0] === "remote") && args.length === 1) await removeKind(args[0]);
   else if (command === "machine" && (args[0] === "off" || args[0] === "on") && args.length === 2) await machineSwitch(args[1]!, args[0] === "off");
   else if (command === "machine" && args[0] === "tier" && args.length === 3) await machineTier(args[1]!, args[2]!);
   else if (command === "machine" && args[0] === "price" && args.length === 1) await machinePrices();
