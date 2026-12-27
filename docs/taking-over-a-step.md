@@ -38,7 +38,7 @@ After `hive resume` or `hive answer`, the watch turns auto-merge on again [where
 One that has a session to open. That is the first of these that there is:
 
 1. **The newest that the step has had since the last hand-off:** that of its last run, whether you stopped it, hive was killed or it crashed, or the one that you had when you took it over, when that was later. hive gives a new session its id, and keeps that with the card right before it starts Claude Code, so it knows the session of a run that was cut short too. A run that crashed doesn't count here when Claude Code hadn't said yet which session it was, as when `claude` isn't on your PATH, or when hive ended it as it began, since an MCP server wasn't connected, and Claude Code gave no result.
-2. **The earlier one that it carries on by itself.** In [the default factory](the-default-factory.md#the-default-factory) that is so for build, qa and pr, and for a research, plan or fast step that has handed off before.
+2. **The earlier one that it carries on by itself.** In [the default factory](the-default-factory.md#the-default-factory) that is so for build and pr, and for a research, plan or fast step that has handed off before.
 3. **That of its own last hand-off,** also at a step that starts a new session each time, such as review. That is so when the card's last hand-off is the step's, as when it said that it failed or when it asked you something and you have answered.
 
 The step then goes on in that session once you hand it back, also when it would have started a new one.

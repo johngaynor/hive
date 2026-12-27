@@ -118,7 +118,7 @@ const LOGS: [what: string, lines: string[], said: string[]][] = [
     ["", "Sent back from proofread to draft: 2 times, on 2 cards", ...NONE.slice(2)],
   ],
   [
-    "a card of the default factory sent back from review twice, from qa and from pr, and on again each time",
+    "a card sent back from review twice, from qa and from pr, and on again each time",
     moves("a", ["build", "review", "build", "review", "build", "review", "qa", "build", "review", "qa", "pr", "review", "qa", "pr", "end"]),
     [
       "",

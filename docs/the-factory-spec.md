@@ -633,7 +633,7 @@ With [the default factory](the-default-factory.md#the-default-factory), the loss
 
 - **A reviewer that can edit and push.** Without `x-may`, only the prompts ask the reviewer to change nothing, and research to push nothing.
 - **The web open at every step.** Without `x-web`, and with no `networkPolicy`, which hive refuses, every step can reach the network. No prompt asks a step to stay off the web. The session that read pages then goes on to write and push.
-- **An agent that picks the first step.** Without `x-label`, an agent judges the `when` of each edge of the start. A card that it wrongly sends to fast gets no review and no qa.
+- **An agent that picks the first step.** Without `x-label`, an agent judges the `when` of each edge of the start. A card that it wrongly sends to fast gets no review.
 
 [The table of every key](step-keys.md#every-key-that-hive-reads) has the rest, with the spec's nearest key to each.
 
@@ -735,7 +735,7 @@ The prompts that hive's `factories/default` takes from `factories/default` of `j
 
 | Parameter | In | By default | What it changes |
 | -- | -- | -- | -- |
-| `additional_instructions` | Every step: `research`, `fast`, `plan`, `build`, `review`, `qa` and `pr` | Nothing | Adds instructions at the end of the step's prompt, and in `plan` just before its example |
+| `additional_instructions` | Every step: `research`, `fast`, `plan`, `build`, `review` and `pr` | Nothing | Adds instructions at the end of the step's prompt, and in `plan` just before its example |
 | `additional_instructions` | Both workers, `foreman` and `reviewer` | Nothing | Adds instructions at the end of the worker's text, which it reads at each of its steps |
 | `commit_message` | `build` and `fast`, each by itself | Where the repo has no rules, a Conventional Commits message of the card's type | What that step says of a commit message, after the repo's own rules |
 | `pr_title` | `pr` | Where the repo has no rules, a title like the build step's commits | What the step says of the pull request's title, after the repo's own rules |
@@ -751,7 +751,7 @@ A factory, or a routine, can name shared parts in a git repo, in an import file:
 
 ```yaml
 # imports/base.yaml
-source: johngaynor/hive-factories@de9ac02beab742193a681672d348724542623570
+source: johngaynor/hive-factories@4a978b32279075ccfefba378d091ff8487add1ec
 path: factories/default
 bundles: [default]
 automations: { include: [update-readme] }
@@ -1263,7 +1263,7 @@ A worker's `extends` has the same four too, as in `workers/reviewer: it extends 
 
 ## Changing hive's own factories
 
-`factories/default` and `factories/docs` in hive's checkout each hold only a `factory.yaml`, which extends, and an `imports/base.yaml`, which names a commit of [`johngaynor/hive-factories`](https://github.com/johngaynor/hive-factories). The steps, the workers, the prompts and the scorers are there, in the folders of the same names, and so are the tests of what the prompts say. Each of the two import files selects by the [bundle](#bundles) of its factory's name, `default` or `docs`, which the manifest in the folder there lists. That of `default` also selects [the automation `update-readme`](routines.md#an-automation-of-a-factory) and [its three scorers](#scorers), each by its name. A change to one takes two pull requests:
+`factories/default` and `factories/docs` in hive's checkout each hold only a `factory.yaml`, which extends, and an `imports/base.yaml`, which names a commit of [`johngaynor/hive-factories`](https://github.com/johngaynor/hive-factories). The steps, the workers, their skills, the prompts and the scorers are there, in the folders of the same names, and so are the tests of what the prompts say. Each of the two import files selects by the [bundle](#bundles) of its factory's name, `default` or `docs`, which the manifest in the folder there lists. That of `default` also selects [the automation `update-readme`](routines.md#an-automation-of-a-factory) and [its three scorers](#scorers), each by its name. A change to one takes two pull requests:
 
 1. **One in `hive-factories`,** with the change and its tests. A worker or a factory-wide skill that it adds also goes in that bundle of the manifest there, or hive's factory doesn't import it. The one blueprint that the bundle can name is that of its own folder, since [hive refuses any other](#the-expanded-factory). Once it has merged, no card of hive's goes another way yet.
 2. **One in hive,** which puts the 40-character SHA of the merged commit in `source` of both import files. An automation that the first adds also needs its name in `automations` of the import file of its factory here, or hive's factory doesn't have it, since [no bundle can bring one](#bundles). So does a scorer that the first adds, in `scorers` there, by the `name` in its settings and not by its folder's. `test/factory/factory.test.ts` fails when the two name different commits.
