@@ -1,6 +1,6 @@
 # Your cards in an AI app
 
-`hive remote` lets an AI app, on this computer or on [another machine](#an-app-on-another-machine), ask how your cards stand, in every space at once. It is an [MCP](https://modelcontextprotocol.io) server, which speaks Streamable HTTP. Start it in a terminal, where it runs until you stop it:
+`hive remote` lets an AI app, on this computer or on [another machine](#an-app-on-another-machine), ask which spaces you have, and how your cards stand, in every space at once or in one. It is an [MCP](https://modelcontextprotocol.io) server, which speaks Streamable HTTP. Start it in a terminal, where it runs until you stop it:
 
 ```sh
 hive remote
@@ -38,6 +38,8 @@ curl -s http://127.0.0.1:4484/mcp \
   -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_cards","arguments":{}}}'
 ```
+
+For another answer, put `{"name":"list_spaces","arguments":{}}` or `{"name":"list_cards","arguments":{"space":"acme"}}` after `"params":`. These are the only two tools, and neither changes a card, a repo or a space.
 
 ## An app on another machine
 
@@ -85,9 +87,42 @@ Have Tailscale's access rules let only the hub's machine reach the port of `hive
 - **Rented machines, which are `tag:rent`, reach only the dispatcher.** So keep `tag:rent` out of every rule that allows 4484. If you rent none, leave out what names it.
 - **With another port** in `HIVE_REMOTE_PORT` or `HIVE_DISPATCHER_PORT`, put that one in place of 4484 or 4483.
 
+## The tool `list_spaces`
+
+It takes no arguments. It gives each space in `~/.hive/spaces` with its repos, and why one of these can't be used:
+
+```json
+{
+  "spaces": [
+    {
+      "name": "acme",
+      "why": null,
+      "repos": [
+        { "name": "api", "why": null },
+        { "name": "web", "why": "It leads to <path>, which isn't there" }
+      ]
+    },
+    {
+      "name": "beta",
+      "why": "<path> names the factory small, which neither the space nor hive has.",
+      "repos": [{ "name": "app", "why": null }]
+    }
+  ]
+}
+```
+
+- **A space's `why`** says what is wrong with [the factory](spaces.md#spaces) that `factory` in its `hive.yaml` names, that the space is a link to where nothing is, that hive can't list its repos, or that it has no repo that hive can use. It is `null` when none of these is so.
+- **What is wrong with that factory holds for each repo that has none of its own** under `repo-factories`, though the repo's own `why` is `null`. When the factory is for none of these repos, `why` names only the first of them. A repo with a good factory of its own still starts cards.
+- **A repo's `why`** says that hive can't open the repo, that something is wrong with what `repo-factories` names for it, or that its factory isn't for it. It is `null` when none of these is so. No card starts either in a repo that is in more than one space, or by a link to another folder of a repo than its main one, and `why` doesn't say that. `name` is that of its link in the space's `repos`, so a repo with two links is there twice.
+- **For a factory that is there but can't be used,** `why` names the file or folder that hive's first reason is about, as in `Its factory small can't be used: hive's reason is about stages/plan.md.` That may also be a file that isn't there. When git can't fetch what the factory imports, it says that instead, as in `git couldn't fetch what imports/base.yaml names`. It names no place where hive's reason doesn't start with one of a plain name, without a space. It doesn't give the reason itself, since that can quote a line of the file. Nor does it say why a `hive.yaml` isn't YAML, or what one names as a factory when that isn't one plain word: it then only says that the file `names a factory that hive can't find`. `hive factories` says all of these.
+
+hive reads each factory for this. So the first call after a factory names another commit to import [fetches that from GitHub](the-factory-spec.md#fetching-them) once. While GitHub doesn't answer, that can take a minute or more, and `hive remote` answers nothing else until then.
+
+The tool fails and says so when hive can't read `~/.hive/spaces` or one of its own tokens, and also when a single space is a link to itself or has a folder `factories` that hive can't read. It then lists none of the spaces, and doesn't say which one it is. `list_cards` still gives the cards of the others, and names a space that is a link to itself in `unread`.
+
 ## The tool `list_cards`
 
-It is the only tool. It takes no arguments, and only reads. It gives the cards of every space in `~/.hive/spaces`, those that need you first:
+It gives the cards of every space in `~/.hive/spaces`, those that need you first. With `space`, it gives only those of the space of that name:
 
 ```json
 {
@@ -108,22 +143,22 @@ It is the only tool. It takes no arguments, and only reads. It gives the cards o
 
 - **`issue`** is `null` for a card that came from no issue.
 - **`status`** is the one that Agents in [Herdr](your-cards-in-herdr.md#your-cards-in-herdr) shows, and `line` says how the card stands.
-- **`repo`** is the repo's name in the space. The cards of a repo that is in two spaces are there once, under the space whose name comes first.
-- **`unread`** has what couldn't be read, with `why`: a space, a repo of it or one card's worktree. `repo` and `card` are `null` where it isn't about one. The other cards are there all the same.
+- **`repo`** is the repo's name in the space. The cards of a repo that is in two spaces are there once, under the space whose name comes first. With `space`, they are under that one.
+- **`unread`** has what couldn't be read, with `why`: a space, a repo of it or one card's worktree. `repo` and `card` are `null` where it isn't about one. The other cards are there all the same. With `space`, it has only what is of that space.
 
-When hive can't read `~/.hive/spaces` itself, or one of its own tokens, the tool fails and says so.
+When hive can't read `~/.hive/spaces` itself, or one of its own tokens, the tool fails and says so. It also fails when `space` is no name of a space, in the same capitals, or is no text, and then names the spaces that there are.
 
 ## What an answer leaves out
 
-What an app asks for may go to the company behind its model, so an answer has only the fields above. Your cards' titles, questions and errors are in it, as they are but for this:
+What an app asks for may go to the company behind its model, so an answer has only the fields above. The names of your spaces and repos, and your cards' titles, questions and errors, are in it, as they are but for this:
 
 - **A path shows as `<path>`,** such as `~/.hive/address`. A word counts as one when it starts with `/`, `//` or `~/` and has two parts or more, also right after a quote, an opening or angle bracket, a comma, `;`, `|`, `=`, `:` or `file://`. So a route such as `/mcp` stays, and so does a path from a repo's root, such as `src/remote/`. Your home folder, and the folder of a space, repo or card that hive found, are hidden inside a longer word too, as in `-L/Users/me/lib`, unless they are right in `/`, as `/root` is. A path with a space in it is hidden only up to that space, unless the space is in the path of one of those folders.
 - **hive's own tokens show as `<token>`:** that of `hive remote` and the two of the dispatcher. hive doesn't know any other secret that a card's text may have, and leaves it in.
 - **A link stays whole,** such as `https://github.com/acme/api/pull/1`, but for such a token in it.
 - **A text of more than 4,000 characters is cut** there, and then says how many it has, such as ` … (cut, 5,210 characters in all)`.
-- **Of why something couldn't be read, only the first sentence is given,** since the rest may name commands to run on this computer.
+- **Of why something couldn't be read or can't be used, only the first sentence is given,** since the rest may name commands to run on this computer.
 - **A command that failed without a word shows as `a command failed`,** where hive gives that as the reason for something. What a step said in its hand-off, and what a gate asks, is passed on with the commands in it.
 
 ## What it can't do
 
-It can't start, answer or stop a card, and shows neither a card's hand-offs nor its log. It doesn't start by itself at login.
+It can't start, answer or stop a card, or change a space, and shows neither a card's hand-offs nor its log. It doesn't start by itself at login.
