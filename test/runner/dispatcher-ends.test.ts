@@ -470,8 +470,8 @@ const IN_2 = "The tests run as 2 shards, as the repo's hive.yaml says, and what 
 /** What hive test says after that when the shards of the last split run took 289, 61 and 62 seconds, so that the others took 61.5 on average. */
 const WERE_UNEVEN = "The shards of the last such run were uneven: shard 1 of 3 took 289 seconds, and the others 62 on average.\n";
 
-/** Each row is what a run is of, the repo's hive.yaml, the areas that hive test is given, each run that it hands in, in no order, and what it says first: the area and machine of each pin, or the whole of it, which has all that it says of pins and of uneven shards. Then the just that it finds, when that isn't the usual one, and how the dispatcher's machines stand, when that isn't TWO_FREE. Then what makes the history that hive has of earlier runs, when it has one, and the text of test/times.txt in the checkout, when there is one. */
-const WIDER: [of: string, file: string, areas: string[], runs: string[], says: [area: string, machine: string][] | string, given?: { just?: string; state?: typeof TWO_FREE; history?: () => void; times?: string }][] = [
+/** Each row is what a run is of, the repo's hive.yaml, the areas that hive test is given, each run that it hands in, in no order, and what it says first: the area and machine of each pin, or the whole of it, which has all that it says of pins and of uneven shards. Then the just that it finds, when that isn't the usual one, and how the dispatcher's machines stand, when that isn't TWO_FREE. Then what makes the history that hive has of earlier runs, when it has one, the text of test/times.txt in the checkout, when there is one, and whether an agent runs hive test, which is then told nothing of what just said. */
+const WIDER: [of: string, file: string, areas: string[], runs: string[], says: [area: string, machine: string][] | string, given?: { just?: string; state?: typeof TWO_FREE; history?: () => void; times?: string; forAgent?: true }][] = [
   ["all the tests as one", PINS_ONE, [], [`${PINNED_AREA} on mini`, `all without ${PINNED_AREA}`], [[PINNED_AREA, "mini"]]],
   ["all the tests in 2 shards", `test-shards: 2\n${PINS_ONE}`, [], [`${PINNED_AREA} on mini`, `all without ${PINNED_AREA} shard 1/2`, `all without ${PINNED_AREA} shard 2/2`], [[PINNED_AREA, "mini"]], { history: ALL_BEFORE }],
   ["all the tests, with test-shards and no earlier run,", `test-shards: 2\n${PINS_ONE}`, [], REST_AS_ONE, restAsOne("hive has counted no run of these tests that passed, so it can't tell how long they take.")],
@@ -490,6 +490,7 @@ const WIDER: [of: string, file: string, areas: string[], runs: string[], says: [
   ["an area whose name only starts as the pinned one's folder does", PINS_ONE, ["herd", "herdr/mod"], ["herd herdr/mod"], []],
   ["all the tests of a repo whose just test takes no areas", PINS_ONE, [], ["all"], "The tests run with no area pinned, since hive can't tell which are: this repo's just test takes no areas.\n", { just: NO_AREAS }],
   ["all the tests of a repo where just can't say whether it takes areas", PINS_ONE, [], ["all"], "The tests run with no area pinned, since hive can't tell which are: just can't say whether this repo's just test takes areas: ", { just: BROKEN }],
+  ["all the tests by an agent, of a repo where just can't say whether it takes areas,", PINS_ONE, [], ["all"], "The tests run with no area pinned, since hive can't tell which are: just can't read this repo's justfile, so hive can't tell whether its just test takes areas\n", { just: BROKEN, forAgent: true }],
   ["all the tests with test-shards while 1 machine is free", `test-shards: 2\n${PINS_ONE}`, [], REST_AS_ONE, restAsOne("only 1 machine could take them."), { state: ONE_FREE, history: ALL_BEFORE }],
   ["all the tests with test-shards while the only machine is switched off", `test-shards: 2\n${PINS_ONE}`, [], REST_AS_ONE, restAsOne("no machine could take them now."), { state: ONLY_OWN({ state: "off", isOff: true, isConnected: true }), history: ALL_BEFORE }],
   ["all the tests with test-shards while the dispatcher can't say how its machines stand", `test-shards: 2\n${PINS_ONE}`, [], REST_AS_ONE, restAsOne("the dispatcher can't say which machines are free: The dispatcher didn't say how its machines stand. It answered with 500."), { state: (answer) => answer.writeHead(500).end(), history: ALL_BEFORE }],
@@ -500,7 +501,7 @@ const WIDER: [of: string, file: string, areas: string[], runs: string[], says: [
   ["the folder that holds the pinned area after an uneven split run of the rest", `test-shards: 2\n${PINS_ONE}`, ["herdr"], [`${PINNED_AREA} on mini`, `herdr without ${PINNED_AREA} shard 1/2`, `herdr without ${PINNED_AREA} shard 2/2`], `${pinsTo("mini")}${IN_2}${WERE_UNEVEN}`, { history: () => splitBefore([289, 61, 62], { areas: ["herdr"], without: [PINNED_AREA] }) }],
 ];
 
-for (const [of, file, areas, runs, says, { just, state, history, times } = {}] of WIDER) {
+for (const [of, file, areas, runs, says, { just, state, history, times, forAgent } = {}] of WIDER) {
   test(`a run of ${of} is handed in as ${runs.join(", and ")}, and hive test says first which areas are pinned, or why none is, why the rest isn't split, and whether the last shards were uneven`, async (t) => {
     const asked: string[] = [];
     const answers = (answer: ServerResponse, { method, url }: IncomingMessage) => {
@@ -513,6 +514,7 @@ for (const [of, file, areas, runs, says, { just, state, history, times } = {}] o
     };
     await standIn(t, `${asText({ running: true })}${asText({ code: 0 })}`, answers, () => ({ "x-run": "7", "x-areas": "yes", "x-shards": "yes", "x-pinned": "yes", "x-without": "yes" }), state);
     if (just !== undefined) commands(t, { just });
+    if (forAgent) setEnv(t, "HIVE_FOR_AGENT", "yes");
     history?.(); // In the home folder that standIn made.
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("justfile");
@@ -527,6 +529,7 @@ for (const [of, file, areas, runs, says, { just, state, history, times } = {}] o
     assert.deepEqual(asked.sort(), [...runs].sort());
     const first = typeof says === "string" ? says : says.map(([area, machine]) => pinsTo(machine).replace(PINNED_AREA, area)).join("");
     assert.ok(said().startsWith(first), said());
+    if (forAgent) assert.doesNotMatch(said(), /the justfile is broken/);
     const pins = (text: string) => text.match(/ pins it\.$/gm)?.length ?? 0;
     assert.equal(pins(said()), pins(first), said());
     const uneven = (text: string) => text.match(/^The shards of the last such run /gm)?.length ?? 0;

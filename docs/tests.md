@@ -50,11 +50,14 @@ That is so wherever hive runs the tests: in the checkout, through [the dispatche
 
 A repo takes areas when the `test` recipe in its `justfile` has a parameter for any number of them, as in `test *areas:`, and hands them on with `{{areas}}`. Its tests should then [report the total](#how-far-the-tests-are) of those areas only.
 
+hive asks `just` for that before it runs the tests, with `just --dump`, which runs nothing of the justfile. A justfile can `import` any file, and `just` quotes the line that it can't read. So on a Mac, `just` then runs in [the sandbox of the tests](#taking-turns-with-the-tests), also while a dispatcher runs, where it can't read your keys and sign-ins, nor write anything in the checkout. When `just` can't read the justfile, a run of yours prints what `just` said, and an agent is told only `just can't read this repo's justfile, so hive can't tell whether its just test takes areas`. A computer without `sandbox-exec` runs `just` with no sandbox, so there a run of yours can print a line of such a file.
+
 **Say in the repo's `CLAUDE.md` which areas a change needs,** since [hive gives its text to each agent](what-an-agent-can-do.md#what-an-agent-can-do), or give the repo a `test/changed.yaml`, so that `hive test --changed` picks them, as below. An agent that can't tell leaves it to `hive test --changed`, which runs all the tests where it can't pick. hive's own is in [`CLAUDE.md`](../CLAUDE.md#which-test-areas-a-change-needs), which has its agents run `hive test --changed`, and lists the files that need them all.
 
 hive refuses areas before it runs anything, and says why, in these cases:
 
 - **The repo's `just test` takes none.**
+- **hive can't tell whether it takes any,** such as when `just` can't read the justfile or isn't installed, or when the sandbox can't start on a Mac.
 - **A name has something in it other than letters, digits, `_`, `-`, `.` and `/`,** or starts with `-`.
 - **The checkout is a [routine](routines.md#routines)'s.**
 
@@ -87,7 +90,7 @@ hive test --changed runs these areas:
 
 An agent is told 1,000 characters of that at most, since [Claude Code shows it only some of a long output](#the-tests). Of a longer list, it gets the first areas, with each line cut at 300 characters, and then how many more there are, as in `And 185 more areas.` Of a longer reason why all the tests run, which can name many files, it gets the start and the end. The same tests run either way, and a run of yours prints all of it.
 
-It never refuses. It runs all the tests instead, and says why, when a file can't be placed, such as `package.json` or a file at the root of `src/` other than `src/cli.ts`, when a file that has no own area is in the `all:` list of `test/changed.yaml`, when no changed file is in a test area, such as for a change to only `test/real-claude.ts`, when nothing has changed, when git can't tell what has, and in a repo with no `test/changed.yaml` or one that hive can't use, such as with an `always:` that isn't a list of areas, a repo whose `just test` takes no areas, or a routine's checkout. A changed file that its path can't place runs all the tests, whatever imports it.
+It never refuses. It runs all the tests instead, and says why, when a file can't be placed, such as `package.json` or a file at the root of `src/` other than `src/cli.ts`, when a file that has no own area is in the `all:` list of `test/changed.yaml`, when no changed file is in a test area, such as for a change to only `test/real-claude.ts`, when nothing has changed, when git can't tell what has, and in a repo with no `test/changed.yaml` or one that hive can't use, such as with an `always:` that isn't a list of areas, a repo whose `just test` takes no areas or where hive [can't tell whether it does](#test-areas), or a routine's checkout. A changed file that its path can't place runs all the tests, whatever imports it.
 
 The `all:` list has the files that need all the tests though the rules above would pick fewer for most of them. An entry that ends in `/` stands for a folder. What a change to one runs goes by whether it has an own area:
 
@@ -476,7 +479,7 @@ The machine is `this Mac` for the dispatcher's own computer, the name in its `~/
 - **It holds only for runs through the dispatcher.** With none running and for a [routine](routines.md#routines), the pin does nothing, and the tests get no `TEST_WITHOUT`.
 - **The pin on GitHub's default branch counts for every branch.** On a branch that removes or renames the pinned area, a run of all the tests still hands it in by its old name, and fails when the repo's tests fail for an area that isn't there. It does so until `test-on` changes on the default branch.
 - **It holds up no run on another machine.** While it waits, [no machine is rented](rented-machines.md#let-hive-rent-by-itself) for it, and another run still goes to the other machines, as shards by the [same rules](#taking-turns-with-the-tests) as when nothing waits. Herdr counts it as a run that waits, and hive-v3's tile [Test runs](your-cards-in-herdr.md#your-cards-in-herdr) says for which machine, as in `1 waiting for this Mac`.
-- **When hive can't read `hive.yaml` on GitHub,** the run goes to any machine with nothing pinned, and `hive test` says `The tests run with no area pinned, since hive can't tell which are:` with why. It says so too for a run of all the tests in a repo whose `just test` takes no [areas](#test-areas), since a pinned one can't be run by itself there.
+- **When hive can't read `hive.yaml` on GitHub,** the run goes to any machine with nothing pinned, and `hive test` says `The tests run with no area pinned, since hive can't tell which are:` with why. It says so too for a run of all the tests in a repo whose `just test` takes no [areas](#test-areas), since a pinned one can't be run by itself there, or where hive can't tell whether it does.
 - **A dispatcher that still runs an older hive** would give the pinned run to any machine, or not have the rest leave it out. So `hive test` then cancels all of its runs, and says `The dispatcher runs an older hive, which can't run the tests on the machine that an area is pinned to. Start the dispatcher again, then run the tests again.`
 
 ### A worker that starts by itself
