@@ -1,6 +1,6 @@
 // The commands that run hive in the background, or install it to run there:
 // hive dispatcher, hive dispatcher purge, hive dispatcher cancel, hive worker, hive notifier,
-// hive machine, and hive install and hive uninstall for each of them and for the watch.
+// hive remote, hive machine, and hive install and hive uninstall for each of them and for the watch.
 
 import { isIPv6 } from "node:net";
 import { homedir, hostname, userInfo } from "node:os";
@@ -15,6 +15,7 @@ import type { Kind } from "../launchd.ts";
 import { answerChat } from "../notify/chat-answer.ts";
 import { notify, threadsOn } from "../notify/run.ts";
 import type { unpair } from "../notify/run.ts";
+import { remotePortIn, runRemote } from "../remote/run.ts";
 import { AlreadyRuns, dispatch, portIn } from "../runner/dispatcher.ts";
 import { switchMachine } from "../runner/off.ts";
 import { pricesNow, setPrice } from "../runner/prices.ts";
@@ -114,6 +115,22 @@ export async function runNotifier(): Promise<void> {
     if (!isFromLaunchd || !(error instanceof AlreadyRuns)) throw error;
     fail(error.message, 0);
   }
+}
+
+/** Answers AI apps on this computer how the cards stand, until it is stopped. With new code of its own it starts again. */
+export async function remote(): Promise<void> {
+  const port = remotePortIn(process.env);
+  await untilStopped((stop) => untilChanged("hive remote", stop, (ending) => runRemote(
+    port,
+    {
+      listening: (own, url, tokenFile) => {
+        say(`Serving how your cards stand, for AI apps on this computer alone, at ${url}. Each request needs the token in ${tokenFile}. Stop it with Ctrl-C.`);
+        if (port === 0) process.env.HIVE_REMOTE_PORT = String(own); // Or its clients would lose it when it starts again.
+      },
+      says: complain,
+    },
+    ending,
+  )));
 }
 
 /** hive notifier chat: has Claude answer the messages that wait in the chat `id` in Telegram. The notifier starts it, for no human, so the usage doesn't list it. */

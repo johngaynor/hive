@@ -405,6 +405,21 @@ export function reposOfSpaces(says: (line: string) => void): string[] {
   }
 }
 
+/** Each space in ~/.hive/spaces, by name: the folders there whose names don't start with a dot. One that can't be looked at has why, and the others are there all the same. Nothing in a space is read. None when there is no ~/.hive/spaces. It throws a SpacesUnread when that itself can't be read. */
+export function eachSpace(): { name: string; folder: string; why: string | null }[] {
+  const all = path.join(homedir(), ".hive/spaces");
+  const names = (ifThere(() => readdirSync(all)) ?? []).filter((name) => !name.startsWith(".")).sort();
+  return names.flatMap((name): ReturnType<typeof eachSpace> => {
+    const folder = path.join(all, name);
+    try {
+      return ifThere(() => statSync(folder).isDirectory()) === true ? [{ name, folder, why: null }] : [];
+    } catch (error) {
+      if (!(error instanceof SpacesUnread)) throw error;
+      return [{ name, folder, why: error.why }];
+    }
+  });
+}
+
 /** A link in the `repos` of a space, by name, with the main folder that it leads to, or null when it leads nowhere. */
 interface Link extends Opened {
   link: string;

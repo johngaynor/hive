@@ -1,0 +1,111 @@
+// Makes a text fit to leave the computer in an answer of hive remote. hive's own
+// tokens show as <token> and paths as <path>, links stay whole, and a long text
+// is cut. What is hidden goes first, so that no cut leaves half of it.
+
+import { readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import { HiveError } from "../error.ts";
+import { plain } from "../plain.ts";
+import { dispatcherFile } from "../runner/reach.ts";
+import { remoteFile } from "./files.ts";
+
+/** Why a tool can't answer, in words that are fit for the client. */
+export class ToolFailed extends HiveError {}
+
+/** What is kept out of a text. */
+export interface Hidden {
+  tokens: string[];
+  /** Finds the folders that are known, each with what follows it in a path. */
+  folders: RegExp;
+}
+
+/** The most characters of a text that are given. */
+const LONGEST = 4000;
+
+/** The marks that quote. */
+const QUOTES = "\"'`“”‘’";
+
+/** What a path goes on with. An angle bracket ends it, as in HTML, unless it is that of a hidden token. */
+const REST = `(?:<token>|[^\\s<>${QUOTES}])*`;
+
+/** A word that starts with / or ~/, and not with //. It starts the text, or follows a space, a quote, a bracket, =, : or file://. */
+const PATH = new RegExp(`(?<=^|[\\s${QUOTES}([{<>=:]|file://)~?/(?!/)${REST}`, "gu");
+
+/** A link, up to the next space or quote, or to an angle bracket. */
+const LINK = new RegExp(`(https?://[^\\s<>${QUOTES}]+)`, "giu");
+
+/** hive's own tokens that are on this computer: hive remote's and the dispatcher's two. Throws a ToolFailed when one is there and can't be read. */
+export function ownTokens(): string[] {
+  return [remoteFile("token"), dispatcherFile("token"), dispatcherFile("own-token")].flatMap((file) => {
+    try {
+      const token = readFileSync(file, "utf8").trim();
+      return token === "" ? [] : [token];
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw new ToolFailed("hive can't read one of its own tokens, so it can't keep it out of an answer.");
+    }
+  });
+}
+
+/** What is to be kept out of a text: the tokens, the home folder and these folders. Each folder is also found by its real path, and one in the home folder as `~/`. A path to any other place is found by its look, but only up to a space in it. */
+export function hiding(tokens: string[], folders: string[]): Hidden {
+  const homes = bothOf(homedir());
+  const all = [...homes, ...folders.flatMap(bothOf)].flatMap((folder) => {
+    const home = homes.find((home) => folder.startsWith(`${home}/`));
+    return home === undefined ? [folder] : [folder, `~${folder.slice(home.length)}`];
+  });
+  const known = [...new Set(all.map(plain))].filter((folder) => folder !== "/").sort((a, b) => b.length - a.length); // The longest first, since one may be the start of another.
+  const name = "\\p{L}\\p{N}_\\-"; // What a folder's name would go on with, so that it is another's.
+  const any = known.map((folder) => folder.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")).join("|") || "(?!)"; // With none, as when the home folder is /, nothing is found.
+  return { tokens, folders: new RegExp(`(?:(?<=file://)|(?<![${name}.~/]))(?:${any})(?![${name}])${REST}`, "gu") };
+}
+
+/** The folder as it is given and by its real path, which is left out when there is none, as of a folder that is gone. */
+function bothOf(folder: string): string[] {
+  try {
+    return [folder, realpathSync.native(folder)];
+  } catch {
+    return [folder];
+  }
+}
+
+/** The text with nothing in it that is hidden, cut when it is long. */
+export function shown(text: string, hidden: Hidden): string {
+  return cut(clean(text, hidden));
+}
+
+/** The first line of the text, as shown gives it. */
+export function firstLine(text: string, hidden: Hidden): string {
+  return cut(lineOf(clean(text, hidden)));
+}
+
+/** The first sentence of a reason that hive gives, as shown gives it, since what follows it is for whoever is at this computer. A command that failed isn't named. */
+export function reason(text: string, hidden: Hidden): string {
+  if (text.startsWith("Command failed: ")) return "a command that hive ran failed";
+  const line = lineOf(clean(text, hidden));
+  return cut(/^.*?\.(?=\s|$)/u.exec(line)?.[0] ?? line);
+}
+
+const lineOf = (text: string) => text.split("\n", 1)[0]!;
+
+function clean(text: string, { tokens, folders }: Hidden): string {
+  const without = tokens.reduce((left, token) => left.replaceAll(token, "<token>"), plain(text));
+  return without.split(LINK).map((part, i) => (i % 2 === 1 ? part : part.replace(folders, asPath).replace(PATH, (word) => (hasTwoParts(word) ? asPath(word) : word)))).join(""); // Every second part is a link.
+}
+
+/** `<path>` in place of a path, with the marks at its end that are the sentence's and not the path's. */
+function asPath(found: string): string {
+  return `<path>${/[.,;:!?)\]}]*$/.exec(found)![0]}`;
+}
+
+/** Whether a word is a path and not a route, such as /mcp. The ~ counts as a part. */
+function hasTwoParts(word: string): boolean {
+  return word.replace(/[.,;:!?)\]}]*$/, "").split("/").filter((part) => part !== "").length >= 2;
+}
+
+/** The text, or when it is longer its first LONGEST characters and how many it has. */
+function cut(text: string): string {
+  const characters = [...text]; // Whole ones, where a string has two units for some.
+  return characters.length <= LONGEST ? text : `${characters.slice(0, LONGEST).join("")} … (cut, ${characters.length.toLocaleString("en-US")} characters in all)`;
+}

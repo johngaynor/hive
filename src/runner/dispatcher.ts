@@ -29,12 +29,11 @@
 
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { EventEmitter, once } from "node:events";
-import { chmodSync, existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { headOf } from "../card/card.ts";
 import { HiveError } from "../error.ts";
@@ -49,7 +48,7 @@ import { noteDispatched } from "../card/log.ts";
 import { plain } from "../plain.ts";
 import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
-import { AREA, AREAS, DISPATCHING, HOST, IS_SHARD, LIMIT, LONGEST_LINE, MOST_WAITING, OTHER_HIVE, OWN, PINNED, PORT, PROTOCOL, SHARD, SHARDS, WITHOUT, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, ownAddress, ownName, shownName, textsFrom, tokenHere, workerKey, workerLine } from "./reach.ts";
+import { AREA, AREAS, DISPATCHING, HOST, IS_SHARD, LIMIT, LONGEST_LINE, MOST_WAITING, OTHER_HIVE, OWN, PINNED, PORT, PROTOCOL, SHARD, SHARDS, WITHOUT, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, ownAddress, ownName, shownName, textsFrom, workerKey, workerLine } from "./reach.ts";
 import type { CancelledRun, Line, Purged, State, WorkerState } from "./reach.ts";
 import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
@@ -64,6 +63,8 @@ import { openScalerLog } from "./scaler-log.ts";
 import type { GaveBack, Refused, Rented } from "./scaler-log.ts";
 import { ASKS, openScaler, reasonOf } from "./scaler.ts";
 import type { Facts, Noted, WorkerFact } from "./scaler.ts";
+import { hasToken, listen, madeToken, portFrom } from "./serving.ts";
+import type { Called } from "./serving.ts";
 
 const OWN_WORKER = path.join(import.meta.dirname, "own-worker.ts");
 
@@ -119,8 +120,11 @@ export const BY_HAND = "This run was cancelled by hand, with hive dispatcher can
 /** How often the dispatcher looks for such a run, in milliseconds. */
 const LOOK = 1000;
 
-/** Why a dispatcher doesn't start while another one runs on this computer, nor a notifier while another one runs. */
+/** Why a dispatcher doesn't start while another one runs on this computer, nor a notifier or a hive remote while another one runs. */
 export class AlreadyRuns extends HiveError {}
+
+/** What the dispatcher is called in what serving.ts says of it. */
+const CALLED: Called = { name: "the dispatcher", first: "The dispatcher", variable: "HIVE_DISPATCHER_PORT" };
 
 /** What is told of a dispatcher while it runs. */
 interface Told {
@@ -220,10 +224,7 @@ interface Standing {
 
 /** The port that HIVE_DISPATCHER_PORT has in `env`, where 0 is any that is free, or PORT when it isn't set. */
 export function portIn(env: NodeJS.ProcessEnv): number {
-  const said = env.HIVE_DISPATCHER_PORT ?? String(PORT);
-  const port = /^\d+$/.test(said) ? Number(said) : Infinity;
-  if (port > 65535) throw new HiveError(`HIVE_DISPATCHER_PORT is to be a port, from 0 to 65535, and not ${said || "empty"}.`);
-  return port;
+  return portFrom(env, CALLED, PORT);
 }
 
 /** Runs the dispatcher of this computer until `stop`, which also comes when hive's own code has changed, and then until its own worker has stopped the tests. The runs that have not ended stay, for the next one. A request for a run is held for `hold` milliseconds, a worker that isn't heard from has its run for `lease`, and a run whose hive test isn't connected is kept for `alone`. */
@@ -244,7 +245,7 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
   };
   try {
     rmSync(isAt, { force: true }); // Of one that was killed. This one can't take a run yet.
-    const tokens: Tokens = { workers: madeToken("token"), own: madeToken("own-token") };
+    const tokens: Tokens = { workers: madeToken(dispatcherFile("token"), CALLED), own: madeToken(dispatcherFile("own-token"), CALLED) };
     const queue = openQueue(dispatcherFile("runs.db"));
     try {
       const desk = openDesk(queue, on, record, hold, lease, alone);
@@ -257,7 +258,7 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
       };
       try {
         let own = port;
-        for (const { host, server } of servers) own = await listen(server, own, host);
+        for (const { host, server } of servers) own = await listen(server, own, host, CALLED);
         save(isAt, String(own));
         const before = early;
         early = null;
@@ -299,35 +300,6 @@ interface Tokens {
   workers: string;
   /** For handing in runs and asking how all stands, which only this computer can do. */
   own: string;
-}
-
-/** The token in that file. It is made on the first start, and only the user can read it. */
-function madeToken(name: "token" | "own-token"): string {
-  const file = dispatcherFile(name);
-  if (!existsSync(file)) {
-    const made = `${file}.new`;
-    rmSync(made, { force: true }); // Or one that is left would keep the mode it has.
-    writeFileSync(made, randomBytes(32).toString("hex"), { mode: 0o600 });
-    renameSync(made, file); // Whole or not at all.
-  }
-  chmodSync(file, 0o600);
-  const token = tokenHere(name);
-  if (token === "") throw new HiveError(`There is no token in ${file}. Remove that file, and the dispatcher makes a new one.`); // Or a request with none would do.
-  return token;
-}
-
-/** Listens on that address of this computer. Gives back the port, which is another one when `port` is 0. */
-async function listen(server: Server, port: number, host: string): Promise<number> {
-  server.listen(port, host);
-  try {
-    await once(server, "listening");
-  } catch (error) {
-    const { code, message } = error as NodeJS.ErrnoException;
-    if (code === "EADDRINUSE") throw new HiveError(`The dispatcher can't listen on port ${port}, since something else does. Set HIVE_DISPATCHER_PORT to another port.`);
-    if (code === "EADDRNOTAVAIL") throw new HiveError(`The dispatcher can't listen on ${host}, which is in ${addressFile()}, since this computer doesn't have that address now. If it is a Tailscale address, see that Tailscale is on.`);
-    throw new HiveError(`The dispatcher can't listen on ${host}: ${message}`);
-  }
-  return (server.address() as AddressInfo).port;
 }
 
 /** What each route does. */
@@ -380,14 +352,10 @@ const FROM_HERE = [HOST, `::ffff:${HOST}`, "::1"];
 const isFromHere = ({ socket }: IncomingMessage) => FROM_HERE.includes(socket.remoteAddress ?? "");
 
 function serve(tokens: Tokens, desk: Desk): Server {
-  const has = ({ headers }: IncomingMessage, token: string) => {
-    const [given, expected] = [headers.authorization ?? "", `Bearer ${token}`].map((text) => Buffer.from(text)) as [Buffer, Buffer];
-    return given.length === expected.length && timingSafeEqual(given, expected);
-  };
   /** Whether the request may do what its route does. `isOfRun` is whether that is about a run that was handed in, for which an older hive test sends the workers' token. */
   const isKnown = (request: IncomingMessage, pathname: string, isOfRun: boolean) => {
-    if (!/^\/(?:runs(?:\/.*)?|state|purge|cancel)$/.test(pathname)) return has(request, tokens.workers);
-    return isFromHere(request) && (has(request, tokens.own) || (isOfRun && has(request, tokens.workers)));
+    if (!/^\/(?:runs(?:\/.*)?|state|purge|cancel)$/.test(pathname)) return hasToken(request, tokens.workers);
+    return isFromHere(request) && (hasToken(request, tokens.own) || (isOfRun && hasToken(request, tokens.workers)));
   };
   const handle = async (request: IncomingMessage, to: ServerResponse) => {
     const { pathname, searchParams } = URL.parse(request.url!, `http://${HOST}`) ?? { pathname: "", searchParams: new URLSearchParams() }; // Anyone on the network can send one that can't be read.
