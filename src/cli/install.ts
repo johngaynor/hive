@@ -17,7 +17,7 @@ import { answerChat } from "../notify/chat-answer.ts";
 import { notify, threadsOn } from "../notify/run.ts";
 import type { unpair } from "../notify/run.ts";
 import { remoteOf } from "../remote/files.ts";
-import { remotePortIn, runRemote } from "../remote/run.ts";
+import { runRemote } from "../remote/run.ts";
 import { MCP_PATH } from "../remote/serve.ts";
 import { AlreadyRuns, dispatch, portIn } from "../runner/dispatcher.ts";
 import { switchMachine } from "../runner/off.ts";
@@ -70,7 +70,7 @@ export async function dispatcher(): Promise<void> {
       port,
       {
         listening: (own, address) => {
-          if (address !== null && mayNotEncrypt(address)) say(unencrypted(address, WORKERS_SEND, "the dispatcher"));
+          if (address !== null && mayNotEncrypt(address)) say(unencrypted(address, WORKERS_SEND, "start the dispatcher again"));
           say(`Running what hive test hands in, one run at a time here${othersAt(own, address)} Stop it with Ctrl-C, which stops its tests here too. Each hive test then waits until it runs again.${sandboxNote()}`);
           if (port === 0) process.env.HIVE_DISPATCHER_PORT = String(own); // Or the workers would lose it when it starts again.
         },
@@ -122,18 +122,18 @@ export async function runNotifier(): Promise<void> {
 
 /** Answers AI apps how the cards stand, until it is stopped. With new code of its own it starts again. One that launchd started ends as the dispatcher does. */
 export async function remote(): Promise<void> {
-  const port = remotePortIn(process.env);
   const isFromLaunchd = process.env[FROM_LAUNCHD] !== undefined;
+  const again = isFromLaunchd ? `run ${HIVE} install remote again` : "start hive remote again"; // One started beside launchd's only says that one runs already.
   try {
     await untilStopped((stop) => untilChanged("hive remote", stop, (ending) => runRemote(
-      port,
+      process.env,
       {
         listening: (own, address, tokenFile) => {
-          if (address !== null && mayNotEncrypt(address)) say(unencrypted(address, "hive remote's token and what it says of your cards", "hive remote"));
-          const how = address !== null ? "" : ` For AI apps on other computers too, put an IP address of this one, such as its Tailscale address, in ${addressFile()}, and start hive remote again.`;
+          if (address !== null && mayNotEncrypt(address)) say(unencrypted(address, "hive remote's token and what it says of your cards", again));
+          const how = address !== null ? "" : ` For AI apps on other computers too, put an IP address of this one, such as its Tailscale address, in ${addressFile()}, and ${again}.`;
           const stops = isFromLaunchd ? `To stop it and have it start no more, run ${HIVE} uninstall remote.` : "Stop it with Ctrl-C."; // launchd gives it no terminal.
           say(`Serving how your cards stand, ${appsAt(own, address)}. Each request needs the token in ${tokenFile}.${how} ${stops}`);
-          if (port === 0) process.env.HIVE_REMOTE_PORT = String(own); // Or its clients would lose it when it starts again.
+          process.env.HIVE_REMOTE_PORT = String(own); // Or with port 0 its clients would lose it when it starts again.
         },
         says: complain,
       },
@@ -219,9 +219,9 @@ function withPort(address: string, port: number): string {
 /** What crosses the network between the dispatcher and a worker, in a warning. */
 const WORKERS_SEND = "the workers' token and your code";
 
-/** The warning that others may read `what`, which crosses the network of `address`, on which `server` listens. */
-function unencrypted(address: string, what: string, server: string): string {
-  return `${crossing(address, what)} Others on that network may read them. Put this computer's Tailscale address in ${addressFile()} instead, and start ${server} again.`;
+/** The warning that others may read `what`, which crosses the network of `address`. `again` is what has the server that listens there take up another. */
+function unencrypted(address: string, what: string, again: string): string {
+  return `${crossing(address, what)} Others on that network may read them. Put this computer's Tailscale address in ${addressFile()} instead, and ${again}.`;
 }
 
 /** How the warning of the dispatcher, that of a worker and that of hive remote begin. */

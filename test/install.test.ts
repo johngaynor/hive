@@ -14,12 +14,12 @@ import { HiveError } from "../src/error.ts";
 import { END } from "../src/factory/factory.ts";
 import { uninstallKind } from "../src/launchd.ts";
 import type { Kind } from "../src/launchd.ts";
-import { dispatcherOf } from "../src/runner/reach.ts";
+import { dispatcherOf, mayNotEncrypt } from "../src/runner/reach.ts";
 import { git } from "../src/git/git.ts";
 import { isLocked, saveRun } from "../src/card/run-file.ts";
 import { watchOf } from "../src/watch/file.ts";
 import { makeWorktree } from "../src/git/worktree.ts";
-import { CLI, LIMIT, LOST, NAMED, WAITS, dispatcherIn, hasBegun, isGoing, leadNames, letEnd, otherComputer, portOf, rowsIn, runsOn, sandboxMark, startDispatcher, startNamed, startedBy, tokenOf } from "./dispatching.ts";
+import { CLI, LIMIT, LOST, NAMED, WAITS, dispatcherIn, hasBegun, isGoing, leadNames, letEnd, otherComputer, ownAddresses, portOf, rowsIn, runsOn, sandboxMark, startDispatcher, startNamed, startedBy, tokenOf } from "./dispatching.ts";
 import type { Computer } from "./dispatching.ts";
 import { TAKES_AREAS, clonedRepo, fakeGh, ghPull, newRun, setEnv, until, whyRefused } from "./fake-claude.ts";
 import { STOPS, workingClaude } from "./fake-cli.ts";
@@ -701,7 +701,20 @@ test("hive install remote has launchd start hive remote now, at login and when i
   assert.deepEqual(mini.changes(), [`bootstrap ${DOMAIN} ${mini.plist}`]);
 });
 
-test("a hive remote that runs already goes on after hive install remote and hive uninstall remote, which say so, and the one that launchd starts ends with 0", async (t) => {
+/** What launchd's own hive remote couldn't start with if no other ran, which is no reason for launchd to start it again while one does. */
+const CANT_START: ((mini: Mac) => void)[] = [
+  (mini) => setRemotePort(mini, 70000),
+  (mini) => {
+    setRemotePort(mini, 0);
+    writeFileSync(path.join(mini.home, ".hive/address"), "mac.local\n");
+  },
+  ({ home }) => {
+    rmSync(path.join(home, ".hive/address"));
+    mkdirSync(path.join(home, ".hive/address"));
+  },
+];
+
+test("a hive remote that runs already goes on after hive install remote and hive uninstall remote, which say so, and the one that launchd starts ends with 0, also when its port or address can't be used", async (t) => {
   const mini = mac(t, "remote");
   const own = spawn(process.execPath, [CLI, "remote"], { cwd: mini.home, env: { ...mini.env, HIVE_REMOTE_PORT: "0" }, stdio: ["ignore", "pipe", "pipe"] });
   const { said, has } = heard("hive remote", own);
@@ -712,6 +725,11 @@ test("a hive remote that runs already goes on after hive install remote and hive
   assert.deepEqual([installed.status, installed.stderr], [0, ""]);
   assert.match(installed.stdout, /^A hive remote runs already on this computer, so that one goes on\. From the next login, hive remote starts by itself, /);
   assert.deepEqual(await launch(mini).ended, [0, null]);
+  for (const set of CANT_START) {
+    set(mini);
+    assert.deepEqual(await launch(mini).ended, [0, null], logOfRemote(mini));
+  }
+  assert.equal(logOfRemote(mini), "A hive remote is running already on this computer. To run it here instead, stop that one first.\n".repeat(1 + CANT_START.length));
   assert.deepEqual(await remove(mini), { status: 0, stdout: "The hive remote doesn't start by itself any more. One that launchd didn't start still runs, and goes on.\n", stderr: "" });
   assert.equal(own.exitCode, null, said());
   own.kill("SIGTERM");
@@ -729,11 +747,42 @@ async function portTaken(t: TestContext): Promise<{ port: number; free: () => Pr
   return { port: (server.address() as AddressInfo).port, free: () => once(server.close(), "close") };
 }
 
-test("a hive remote that launchd started ends with 1 when something else listens on its port, so that launchd starts it again", async (t) => {
+/** What hive remote said in the log that its plist names. */
+const logOfRemote = ({ home }: Mac) => readFileSync(path.join(home, ".hive/remote.log"), "utf8");
+
+/** Each row is why a hive remote that launchd started can't start while no other runs, what its address file has, or null for none, and how what it says starts. Its port is taken only when it has no address. */
+const STARTS_AGAIN: [why: string, address: string | null, says: (mini: Mac, port: number) => string][] = [
+  ["something else listens on its port", null, (_, port) => `hive remote can't listen on port ${port}, since something else does. `],
+  ["its computer doesn't have its address, as while Tailscale is off", "192.0.2.1", ({ home }) => `hive remote can't listen on 192.0.2.1, which is in ${home}/.hive/address, since this computer doesn't have that address now. `],
+  ["its address is a name", "mac.local", ({ home }) => `hive remote can't listen on mac.local, which is in ${home}/.hive/address, since that is no IP address. `],
+];
+
+for (const [why, address, says] of STARTS_AGAIN) {
+  test(`a hive remote that launchd started says so in its log and ends with 1 when ${why}, so that launchd starts it again`, async (t) => {
+    const mini = mac(t, "remote");
+    const { port } = await portTaken(t);
+    setRemotePort(mini, address === null ? port : 0);
+    assert.equal(mini.hive("install", "remote").status, 0);
+    if (address !== null) writeFileSync(path.join(mini.home, ".hive/address"), `${address}\n`);
+    assert.deepEqual(await launch(mini).ended, [1, null]);
+    assert.ok(logOfRemote(mini).startsWith(says(mini, port)), logOfRemote(mini));
+  });
+}
+
+test("a hive remote that launchd started warns in its log of an address whose network may not encrypt, and names hive install remote to take up another", async (t) => {
+  const network = (await ownAddresses()).find(mayNotEncrypt) ?? assert.fail("this computer is on no network besides Tailscale's");
   const mini = mac(t, "remote");
-  setRemotePort(mini, (await portTaken(t)).port);
+  setRemotePort(mini, 0);
   assert.equal(mini.hive("install", "remote").status, 0);
-  assert.deepEqual(await launch(mini).ended, [1, null]);
+  writeFileSync(path.join(mini.home, ".hive/address"), `${network}\n`);
+  const { pid, ended } = launch(mini);
+  await until("it says how to stop it", () => logOfRemote(mini).endsWith(" uninstall remote.\n"), 30);
+  remember();
+  process.kill(pid, "SIGTERM");
+  assert.deepEqual(await ended, [0, null]);
+  const [warning, serving] = logOfRemote(mini).split("\n");
+  assert.equal(warning, `Warning: hive remote's token and what it says of your cards cross the network of ${network} unencrypted, unless something else encrypts it, such as a VPN. Others on that network may read them. Put this computer's Tailscale address in ${mini.home}/.hive/address instead, and run node ${CLI} install remote again.`);
+  assert.match(serving!, /^Serving how your cards stand, for AI apps, at .*, and at no other address\. /);
 });
 
 /** Has the stand-in's bootstrap start a hive remote, as launchd does, note its pid in `loaded`, and return once that one has its lock. It has a process group of its own, as what the bootout leaves waiting has. */
@@ -778,7 +827,7 @@ test("hive uninstall remote stops the hive remote that launchd started, which an
   remember();
   assert.deepEqual(await remove(mini), { status: 0, stdout: "The hive remote has stopped, and doesn't start by itself any more.\n", stderr: "" });
   assert.deepEqual(await ended, [0, null]);
-  assert.equal(readFileSync(path.join(mini.home, ".hive/remote.log"), "utf8"), `Serving how your cards stand, for AI apps on this computer alone, at http://127.0.0.1:${port}/mcp. Each request needs the token in ${mini.home}/.hive/remote/token. For AI apps on other computers too, put an IP address of this one, such as its Tailscale address, in ${mini.home}/.hive/address, and start hive remote again. To stop it and have it start no more, run node ${CLI} uninstall remote.\n`, "it names no Ctrl-C, since it has no terminal");
+  assert.equal(logOfRemote(mini), `Serving how your cards stand, for AI apps on this computer alone, at http://127.0.0.1:${port}/mcp. Each request needs the token in ${mini.home}/.hive/remote/token. For AI apps on other computers too, put an IP address of this one, such as its Tailscale address, in ${mini.home}/.hive/address, and run node ${CLI} install remote again. To stop it and have it start no more, run node ${CLI} uninstall remote.\n`, "it names no Ctrl-C, since it has no terminal");
   assert.ok(!existsSync(mini.plist));
   const again = mini.hive("uninstall", "remote");
   assert.deepEqual([again.status, again.stdout, again.stderr], [1, "", "No hive remote is installed on this computer, so there is none to remove.\n"]);

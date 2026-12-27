@@ -32,13 +32,14 @@ export function remotePortIn(env: NodeJS.ProcessEnv): number {
   return portFrom(env, CALLED, PORT);
 }
 
-/** Answers on this computer, and on the address that the user named, until `stop`. Throws AlreadyRuns when another hive remote runs here. */
-export async function runRemote(port: number, on: Told, stop: AbortSignal): Promise<void> {
-  const address = ownAddress(CALLED.first);
+/** Answers on this computer, and on the address that the user named, until `stop`, at the port that `env` has. Throws AlreadyRuns when another hive remote runs here, also when the port or the address can't be used, since launchd is to start none beside it then either. */
+export async function runRemote(env: NodeJS.ProcessEnv, on: Told, stop: AbortSignal): Promise<void> {
   hiveFolder("remote");
   const free = lock(remoteFile("lock"), SERVING);
   if (free === null) throw new AlreadyRuns("A hive remote is running already on this computer. To run it here instead, stop that one first.");
   try {
+    const port = remotePortIn(env);
+    const address = ownAddress(CALLED.first);
     const tokenFile = remoteFile("token");
     const token = madeToken(tokenFile, CALLED);
     const servers = hostsFor(address).map((host) => ({ host, server: serve(token, on.says) }));

@@ -27,7 +27,7 @@ Another command stops that one, and has it start no more:
 hive uninstall remote
 ```
 
-- **Once you stop it, it stays off** until the next login. To have launchd start it at once, run `hive install remote` again. That also stops one that launchd started and starts it anew, such as after a change to `~/.hive/address`.
+- **Once you stop it, it stays off** until the next login. To have launchd start it at once, run `hive install remote` again. That also stops one that launchd started and starts it anew. So run it wherever this page says to start `hive remote` again, such as after a change to `~/.hive/address`.
 - **One that runs already goes on,** such as one in a terminal, and the install says so. Once that one ends, launchd starts none before the next login or another install.
 - **What it says goes to `~/.hive/remote.log`,** which only you can read. That has its URL, and when it doesn't run, such as when something else listens on its port, the reason.
 - **Set `HIVE_REMOTE_PORT` in the profile of your login shell,** which on a Mac is `~/.zprofile`, as in `export HIVE_REMOTE_PORT=5000`, and then install it again. It gets nothing that you set only in a terminal or in `~/.zshrc`.
