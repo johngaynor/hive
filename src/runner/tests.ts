@@ -1325,12 +1325,19 @@ export function onMachine(machine: string, script: string): string[] {
   return [...SSH, "--", machine, `exec bash -c ${[script, "hive"].map(quoted).join(" ")}`];
 }
 
-/** The checkout as it stands, with what isn't committed and without what git ignores, as a gzipped tar. */
+/** The checkout as it stands, with what isn't committed and without what git ignores, as a gzipped tar. A link goes in as a link, and a file with a link above it doesn't go in, since tar would follow that, also out of the checkout. */
 function pack(folder: string): Buffer {
   const options = { cwd: folder, maxBuffer: Infinity };
   const listed = gitRaw(folder, { maxBuffer: Infinity }, "ls-files", "-z", "--cached", "--others", "--exclude-standard");
+  const inPlace = new Map([[".", true]]);
+  /** Whether each folder above `file` in the checkout is there and is no link. Git counts a file behind a link as deleted. It looks from the top down, so that it never follows a link, which can lead to itself or to a folder that can't be entered. */
+  const isInPlace = (file: string): boolean => {
+    const above = path.dirname(file);
+    if (!inPlace.has(above)) inPlace.set(above, isInPlace(above) && lstatSync(path.join(folder, above), { throwIfNoEntry: false })?.isDirectory() === true);
+    return inPlace.get(above)!;
+  };
   // Git lists a deleted file until that is committed, and one in conflict several times.
-  const files = [...new Set(listed.split("\0"))].filter((file) => file !== "" && lstatSync(path.join(folder, file), { throwIfNoEntry: false }));
+  const files = [...new Set(listed.split("\0"))].filter((file) => file !== "" && isInPlace(file) && lstatSync(path.join(folder, file), { throwIfNoEntry: false }));
   // Without these two, a Mac adds files and headers of its own, which Linux doesn't know.
   const env = { ...process.env, COPYFILE_DISABLE: "1" };
   return execFileSync("tar", ["--no-xattrs", "-czf", "-", "--null", "-T", "-"], { ...options, env, input: files.join("\0"), stdio: "pipe" });

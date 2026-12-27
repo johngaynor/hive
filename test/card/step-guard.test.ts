@@ -1311,6 +1311,20 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["git commit -mFix", "nothing"],
   [`git commit -m "$(cat <<'EOF'\nA message\nEOF\n)"`, "nothing"],
   ["git commit -m '-F ../outside.txt'", "nothing"],
+  // After a long option that the guard doesn't know, which could take the next word as its value, the value of an option is read as an option too.
+  ["git merge --some-new-option -m -F ../outside.txt origin/main", "refused"],
+  ["git commit --some-new-option -m -F ../outside.txt", "refused"],
+  ["git commit --some-new-option --message --template=../outside.txt", "refused"],
+  ["git checkout --some-new-option -b --pathspec-from-file=../outside.txt", "refused"],
+  ["git restore --some-new-option -s --pathspec-from-file=../outside.txt", "refused"],
+  ["git commit --some-new-option -m -m -m -F ../outside.txt", "refused"],
+  ["git commit --some-new-option -m --other-new-option -m -F ../outside.txt", "refused"],
+  ["git commit --amend -m '-F is gone'", "refused"],
+  ["git commit --some-new-option -m -F - <<'EOF'\nA message\nEOF", "nothing"],
+  ["git commit --amend -m 'a message'", "nothing"],
+  ['git commit --amend -m "$MESSAGE"', "nothing"],
+  ["git commit --signoff -m '- Fix foo'", "nothing"],
+  ["git merge --no-ff -m 'a message' origin/main", "nothing"],
   ["git restore --pathspec-from-file=- <<'EOF'\nREADME.md\nEOF", "nothing"],
   // A heredoc ends where the shell ends it: at its delimiter with nothing before it, or, for <<-, with tabs before it, but no spaces.
   ["cat <<-'EOF'\nx\n\tEOF\ngit restore --pathspec-from-file=../outside.txt\ncat <<'EOF'\nEOF", "refused"],
@@ -3829,6 +3843,8 @@ const ADVISED: [command: string, instead: string][] = [
   ["git hash-object --path=$X README.md", 'git hash-object --path="$FILE" src/a.ts'],
   ['git config --get "$X"', 'git config --get user."$KEY"'],
   ["git config --get *", 'git config --get user."$KEY"'],
+  ["git commit --amend -m '-F is gone'", "git commit --amend --message='-F is gone'"],
+  ["git commit --amend -m '--pathspec-from-file=x is gone'", "git commit --amend --message='-F is gone'"],
 ];
 
 /** Commands that run only in the card's own folder, with the git folders that the session began with. */
