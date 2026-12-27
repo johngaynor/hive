@@ -36,7 +36,7 @@
 //
 // Under that, as wide as the Scaler column, is Shards: the word, and at the right of it
 // a dropdown that says into how many shards hive rent shards has a long run of all the
-// tests go, or Off, over until when a number that was set for a while holds. A dash
+// tests go, or Auto or Off, over until when a number that was set for a while holds. A dash
 // stands for a setting that can't be told, over why in red. A click on it opens the menu
 // of shards-menu.js, which hands a pick over as the other menu does. The tile saves that
 // from now on through rent-shards.ts, with the time that hive rent shards --over had
@@ -81,8 +81,8 @@ const SHARDS = "#5fafff";
 /** The width of the Scaler column and of Shards under it, in which "Aggressive" fits beside the chevron, and the gap between the chart and them. */
 const SCALER = 110;
 const SCALER_GAP = 12;
-/** The width of the Shards dropdown, which is at the right of its word. */
-const SHARDS_WIDE = 64;
+/** The width of the Shards dropdown, in which "Auto" fits beside the chevron, and which is at the right of its word. */
+const SHARDS_WIDE = 68;
 /** The gap between two lines beside the chart. */
 const LINES_GAP = 4;
 /** How high a dropdown is, and so the line that the one of the shards shares with its word. */
@@ -118,13 +118,13 @@ function choose(view, cx) {
 /** Why a spike can't be asked for while that level holds, as balance.ts has it, or null when it can. */
 const whyNoSpike = (holds) => (holds ? USELESS[holds.level]?.(holds) ?? null : "The level can't be read.");
 
-/** What hive rent shards is set to, from that as balance.ts has it, as one word: off, or the number, such as "12". It is null when that can't be told, which isn't the same as off. */
-const wordOf = (shards) => (!shards || shards.problem !== undefined ? null : shards.number === null ? "off" : String(shards.number));
+/** What hive rent shards is set to, from that as balance.ts has it, as one word: auto, off, or the number, such as "12". It is null when that can't be told, which isn't the same as auto. */
+const wordOf = (shards) => (!shards || shards.problem !== undefined ? null : String(shards.number));
 
 /** Whether level.ts, spike.ts or rent-shards.ts runs, from how a set, a spike and a pick of a number of shards stand. None of the three is started then. */
 const isAtWork = ({ set, spike, shards }) => set.busy || spike.busy || shards.busy;
 
-/** Has `script` do what it is for, level.ts with a level and a time or none, spike.ts, or rent-shards.ts with a number or off, and gives back why it couldn't, or null. runs-tile.js has cancel-run.ts cancel a run with it too, and autoscaler-tile.js has the like for level.ts. */
+/** Has `script` do what it is for, level.ts with a level and a time or none, spike.ts, or rent-shards.ts with a number, auto or off, and gives back why it couldn't, or null. runs-tile.js has cancel-run.ts cancel a run with it too, and autoscaler-tile.js has the like for level.ts. */
 export async function have(script, ...args) {
   try {
     const { code, stderr } = await exec("node", [`${appHome()}/mods/hive/${script}`, ...args]);
@@ -240,7 +240,7 @@ export class BalanceTile {
     });
   }
 
-  /** Saves that number of shards, or off, from now on, once at a time, and then reads again at once. It looks here too whether it may, as `apply` does. */
+  /** Saves that number of shards, or auto or off, from now on, once at a time, and then reads again at once. It looks here too whether it may, as `apply` does. */
   applyShards(cx, word) {
     if (isAtWork(this) || word === wordOf(this.data?.shards)) return;
     this.begin({ shards: { busy: true, why: null } });
@@ -278,12 +278,12 @@ export class BalanceTile {
 /** The moment at which the samples are drawn. */
 const SAMPLED = 1000 * MINUTE;
 /** What hive rent shards is set to in the samples but those of `shardsSamples`, as balance.ts has it. */
-const SHARDS_OFF = { number: null, ends: null };
+const SHARDS_AUTO = { number: "auto", ends: null };
 /** That level and the chart of that view alone at SAMPLED, in the form in which `take` gives every view's, with a line for each bar for which `isKept`, counted back from now: machines that come and go, idle at times, with rented ones among them, and too few at others, and runs that wait in most. Some of the runs are shards, or with `isOld` the lines don't say so. How many machines are rented at most at max can't be told where that can't be told of the level either. */
 function sampleOf(view, isKept, level, isOld = false) {
   const { period, count } = VIEWS[view];
   const lines = Array.from({ length: count }, (_, i) => i).filter(isKept).map((i) => ({ time: new Date(SAMPLED - i * period).toISOString(), own: 3, rented: i % 7, running: i % 5, waiting: i % 11, ...(isOld ? {} : { shards: Math.min(i % 3, i % 5) }) }));
-  return { [view]: balanceChart(lines, SAMPLED, view), level, max: level?.most === null ? null : 32, shards: SHARDS_OFF };
+  return { [view]: balanceChart(lines, SAMPLED, view), level, max: level?.most === null ? null : 32, shards: SHARDS_AUTO };
 }
 /** One sample, of `data` in that view, as wide as the layout has the tile. `stands` has how setting a level stands, as `set`, how a spike does, as `spike`, and how a pick of a number of shards does, as `shards`, each where that isn't as at first. */
 const sample = (t, name, view, data, stands = {}) => div().id(`balance-sample-${name}`).w(480).h(232).flex_none().child(tile(t, `balance-sample-${name}-tile`, view, data, { set: AT_REST, spike: NO_SPIKE, shards: AT_REST, ...stands }, { open: () => {}, spike: () => {}, openShards: () => {} }));
@@ -330,18 +330,18 @@ export function spikeSamples(t) {
   ].map(([level, spike], i) => sample(t, `spike-${i}`, "30m", sampleOf("30m", (i) => i < 5, level), { spike: { ...NO_SPIKE, ...spike } }));
 }
 
-/** Shards in each of its states: off, a number, one for a while, and a setting that can't be read. Then a number after a pick of another couldn't be saved. They are apart from `samples` and `moreSamples` too, which have no room for as many charts. */
+/** Shards in each of its states: auto, a number, one for a while, and a setting that can't be read. Then off after a pick of another couldn't be saved. They are apart from `samples` and `moreSamples` too, which have no room for as many charts. */
 export function shardsSamples(t) {
   const forGood = { number: 12, ends: null };
   const aWhile = { number: 12, ends: SAMPLED + 60 * MINUTE };
   const why = "What hive rent shards is to be set to can't be saved to /Users/you/.hive/dispatcher/rent-shards: EACCES: permission denied, open '/Users/you/.hive/dispatcher/rent-shards.new'";
   const unread = { problem: "What hive rent shards is set to can't be read from /Users/you/.hive/dispatcher/rent-shards: EACCES: permission denied, open '/Users/you/.hive/dispatcher/rent-shards'" };
   return [
-    [SHARDS_OFF],
+    [SHARDS_AUTO],
     [forGood],
     [aWhile],
     [unread],
-    [forGood, why],
+    [{ number: "off", ends: null }, why],
   ].map(([shards, why = null], i) => sample(t, `shards-${i}`, "30m", { ...sampleOf("30m", (i) => i < 5, { level: "aggressive", most: 32, ends: null }), shards }, { shards: { busy: false, why } }));
 }
 
@@ -440,7 +440,7 @@ function scaler(t, id, { level: holds, max }, stands, on) {
     .child(low(why !== null ? whyNot(t, id, why) : spike.worked ? caption(t, id, `Spiked to ${max ?? "–"}`) : captionOf(t, id, holds)));
 }
 
-/** Shards, under the Scaler column and as wide: in one line the word, and at the right the dropdown with into how many shards hive rent shards has a long run of all the tests go, Off, or a dash when that can't be told. Under that is one line at most: why the last pick couldn't be saved, why the setting can't be told, or until when it holds, if it ends. `shards` is that setting as balance.ts has it, and `holds` the level, at which the dropdown says that nothing is rented while it is off. */
+/** Shards, under the Scaler column and as wide: in one line the word, and at the right the dropdown with into how many shards hive rent shards has a long run of all the tests go, Auto, Off, or a dash when that can't be told. Under that is one line at most: why the last pick couldn't be saved, why the setting can't be told, or until when it holds, if it ends. `shards` is that setting as balance.ts has it, and `holds` the level, at which the dropdown says that nothing is rented while it is off. */
 function shardsSet(t, id, { level: holds, shards }, stands, on) {
   const why = stands.shards.why ?? shards.problem;
   const word = div().text_size(11).text_color(t.muted).child("Shards");
