@@ -332,23 +332,40 @@ async function moverOf(id: string): Promise<Mover> {
 /**
  * Who put the issue `id` in its status, as whoPutThere gives it. An issue made in
  * that status has no move in its history, so whoever made it counts then. When
- * that was the owner, it is who changed the text since, if anyone else did. The
- * newest move's own entry counts for that too, since Linear can put several
- * changes in one.
+ * that was the owner, it is who changed the text since, if anyone else did, then
+ * who put it under the issue that it is part of since, and then who changed the
+ * text of that one since, or made that one since. The newest move's own entry counts for that too, since
+ * Linear can put several changes in one. An issue that was made under its parent
+ * may have no entry for that, and then whoever made it counts.
  */
 async function putterOf(id: string): Promise<PutThere | null> {
   const read = await historyOf(id, `say who moved ${id} to its status and who changed its text since`, STARTS_IN);
   if (read === null) return null;
-  const { owner, entries } = read;
+  const { owner, entries, parent } = read;
+  const partOf = parent?.id ?? null;
   const status = read.state.name ?? "its status";
   const [newest] = read.moves;
   const by = newest === undefined ? whoIs(read.creator, owner) : newest.toState?.type !== read.state.type ? "unnamed" : whoIs(newest.actor, owner);
-  if (by !== "owner") return { by, status };
-  // One whose time can't be read counts, so that no change is missed.
-  const since = newest === undefined ? entries : entries.filter(({ updatedAt }) => !(Date.parse(updatedAt) < Date.parse(newest.createdAt)));
-  const changers = since.flatMap((entry) => changersOf(entry, owner));
-  const changer = (["other", "unnamed"] as const).find((one) => changers.includes(one));
-  return changer === undefined ? { by, status } : { by: changer, status, changed: true };
+  if (by !== "owner") return { by, status, partOf };
+  const start = Date.parse(newest?.createdAt ?? read.createdAt);
+  const isSince = ({ updatedAt }: Pick<Entry, "updatedAt">) => !(Date.parse(updatedAt) < start); // One whose time can't be read counts, so that no change is missed.
+  const since = newest === undefined ? entries : entries.filter(isSince);
+  const changer = strangerIn(since.flatMap((entry) => changersOf(entry, owner)));
+  if (changer !== undefined) return { by: changer, status, changed: true, partOf };
+  if (parent === null) return { by, status, partOf };
+
+  const putter = strangerIn(since.filter(({ toParent }) => toParent?.id === parent.id).map(({ actor }) => whoIs(actor, owner)));
+  if (putter !== undefined) return { by: putter, status, parent: parent.identifier };
+  const ofParent = await historyOf(parent.id, `say who changed ${parent.identifier}, which ${id} is part of, since ${id} was moved to its status or made there`, null);
+  const parentChanger = strangerIn(ofParent.entries.filter(isSince).flatMap((entry) => changersOf(entry, owner)));
+  if (parentChanger !== undefined) return { by: parentChanger, status, changed: true, parent: parent.identifier };
+  const writer = isSince({ updatedAt: ofParent.createdAt }) ? whoIs(ofParent.creator, owner) : "owner"; // What it said when it was made is in no entry.
+  return writer === "owner" ? { by, status, partOf } : { by: writer, status, wrote: true, parent: parent.identifier };
+}
+
+/** Which of `users` isn't the owner: someone else, if any of them is, or else one that Linear doesn't name, or undefined when all are the owner. */
+function strangerIn(users: Exclude<Mover, null>[]): "other" | "unnamed" | undefined {
+  return (["other", "unnamed"] as const).find((one) => users.includes(one));
 }
 
 /** Who changed the issue's title or description in the entry `entry` of its history, each as whoIs says it with `owner`, or none when it changed neither. */
@@ -376,37 +393,57 @@ type Entry = {
   toTitle: string | null;
   updatedDescription: boolean | null;
   descriptionUpdatedBy: { id: string }[] | null;
+  toParent: { id: string } | null;
 };
+
+/** What HISTORY gives of an issue beside its history. */
+interface OfIssue {
+  state: { name?: string; type: string };
+  creator?: { id: string } | null;
+  createdAt: string;
+  parent: { id: string; identifier: string } | null;
+}
+interface History extends OfIssue {
+  owner: string;
+  entries: Entry[];
+  moves: Entry[];
+}
 
 /**
  * The history of the issue `id`, with all its entries and those that are moves,
- * each the newest first, its status, who made it and who owns hive's key, or null
- * when its status isn't of one of `types`. `what` is what it is read for, for a
- * message.
+ * each the newest first, its status, who made it and when, the issue that it is
+ * part of and who owns hive's key, or null when its status isn't of one of
+ * `types`. With null for `types`, any status will do. `what` is what it is read
+ * for, for a message.
  */
-async function historyOf(id: string, what: string, types: string[]): Promise<{ owner: string; state: { name?: string; type: string }; creator: { id: string } | null | undefined; entries: Entry[]; moves: Entry[] } | null> {
-  type Page = { viewer: { id: string }; issue: { state: { name?: string; type: string }; creator?: { id: string } | null; history: { nodes: Entry[]; pageInfo: { hasNextPage: boolean; endCursor: string } } } };
+async function historyOf(id: string, what: string, types: null): Promise<History>;
+async function historyOf(id: string, what: string, types: string[]): Promise<History | null>;
+async function historyOf(id: string, what: string, types: string[] | null): Promise<History | null> {
+  type Page = { viewer: { id: string }; issue: OfIssue & { history: { nodes: Entry[]; pageInfo: { hasNextPage: boolean; endCursor: string } } } };
   const entries: Entry[] = [];
   let found: Page;
   let after: string | undefined; // The first page has no cursor.
   do {
     found = await ask<Page>(what, canSee, HISTORY, { id, after });
-    if (!types.includes(found.issue.state.type)) return null;
+    if (types !== null && !types.includes(found.issue.state.type)) return null;
     entries.push(...found.issue.history.nodes);
     after = found.issue.history.pageInfo.hasNextPage ? found.issue.history.pageInfo.endCursor : undefined;
   } while (after !== undefined);
   entries.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-  return { owner: found.viewer.id, state: found.issue.state, creator: found.issue.creator, entries, moves: entries.filter(({ toState }) => toState) };
+  const { state, creator, createdAt, parent } = found.issue;
+  return { owner: found.viewer.id, state, creator, createdAt, parent, entries, moves: entries.filter(({ toState }) => toState) };
 }
 
-/** Who hive's key belongs to, who made the issue `id`, and one page of what was changed in it: the first page, or the one after the cursor `after`. A change of its status has the new one as `toState`, one of its title the new one as `toTitle`, and one of its description says so in `updatedDescription`, with who made it in `descriptionUpdatedBy`, which can be null. One that no user made has no `actor`, as an issue that an integration made has no `creator`. */
+/** Who hive's key belongs to, who made the issue `id` and when, the issue that it is part of, and one page of what was changed in it: the first page, or the one after the cursor `after`. A change of its status has the new one as `toState`, one of its title the new one as `toTitle`, and one of its description says so in `updatedDescription`, with who made it in `descriptionUpdatedBy`, which can be null. One that put it under another issue has that one as `toParent`. One that no user made has no `actor`, as an issue that an integration made has no `creator`. */
 const HISTORY = `query ($id: String!, $after: String) {
   viewer { id }
   issue(id: $id) {
     state { name type }
     creator { id }
+    createdAt
+    parent { id identifier }
     history(first: 50, after: $after) {
-      nodes { createdAt updatedAt actor { id } toState { type } toTitle updatedDescription descriptionUpdatedBy { id } }
+      nodes { createdAt updatedAt actor { id } toState { type } toTitle updatedDescription descriptionUpdatedBy { id } toParent { id } }
       pageInfo { hasNextPage endCursor }
     }
   }

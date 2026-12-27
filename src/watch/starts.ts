@@ -170,7 +170,7 @@ async function startTodo(watch: Watch, asks: () => Asks, stop?: AbortSignal): Pr
       !isBlocked(issue) &&
       !hasCard(watch.repo, issue.name) &&
       (issue.parent === null || (!isBlocked(issue.parent) && !hasCard(watch.repo, issue.parent.name))) &&
-      !watch.othersPut.has(issue.name), // Someone else put it there or changed its text, and it hasn't changed since the watch saw that.
+      !watch.othersPut.has(issue.name), // Someone else put it there, changed its text, wrote or changed its parent's, or put it under that parent, and it hasn't changed since the watch saw that.
   );
   for (const issue of free) {
     if (!issue.labels.includes(spaces)) {
