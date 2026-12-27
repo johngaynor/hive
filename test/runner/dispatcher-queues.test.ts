@@ -67,19 +67,29 @@ test("with a dispatcher running, hive test has its worker run the tests in a fre
   assert.equal(dispatcher.exitCode, null);
 });
 
-/** Each row is what git makes of the link d, the .gitignore for that, if any, and what is packed for it besides the rest. */
-const LINKED: [what: string, ignore: string | null, packed: string][] = [
-  ["git lists the link", null, "d"],
-  ["git ignores the link", "/d\n", ".gitignore"],
+/** Each row is what is so of the link d, where it leads from a folder outside the checkout, the .gitignore, if any, and what is packed for them besides the rest. */
+const LINKED: [what: string, to: string, ignore: string | null, packed: string][] = [
+  ["git lists the link", "open", null, "d"],
+  ["git ignores the link", "open", "/d\n", ".gitignore"],
+  ["the link leads to a folder that can't be entered", "shut", null, "d"],
+  ["the link leads to itself", "loop", null, "d"],
+  ["the link leads nowhere", "gone", null, "d"],
 ];
-for (const [what, ignore, packed] of LINKED) {
+for (const [what, to, ignore, packed] of LINKED) {
   test(`a file whose folder was replaced by a link isn't packed for the dispatcher when ${what}, and links and all other files are`, async (t) => {
     await startDispatcher(t, "readlink to-kept; cat sub/deep/file"); // First, so that its worker has the real tar.
     const { checkout } = repoWithFile(t);
     const elsewhere = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
-    t.after(() => rmSync(elsewhere, { recursive: true }));
-    mkdirSync(path.join(elsewhere, "d"));
-    writeFileSync(path.join(elsewhere, "d/key"), "a key outside the checkout\n");
+    for (const name of ["open", "shut"]) {
+      mkdirSync(path.join(elsewhere, name));
+      writeFileSync(path.join(elsewhere, name, "key"), "a key outside the checkout\n");
+    }
+    symlinkSync("loop", path.join(elsewhere, "loop"));
+    chmodSync(path.join(elsewhere, "shut"), 0o000);
+    t.after(() => {
+      chmodSync(path.join(elsewhere, "shut"), 0o700);
+      rmSync(elsewhere, { recursive: true });
+    });
     for (const file of ["kept", "sub/deep/file", "d/key", "in/file"]) {
       mkdirSync(path.dirname(path.join(checkout, file)), { recursive: true });
       writeFileSync(path.join(checkout, file), `${file} of the checkout\n`);
@@ -87,15 +97,16 @@ for (const [what, ignore, packed] of LINKED) {
     symlinkSync("kept", path.join(checkout, "to-kept"));
     if (ignore !== null) writeFileSync(path.join(checkout, ".gitignore"), ignore);
     git(checkout, "add", "-f", "d/key", "in/file");
-    for (const [link, to] of [["d", path.join(elsewhere, "d")], ["in", "sub/deep"]] as const) {
+    for (const [link, target] of [["d", path.join(elsewhere, to)], ["in", "sub/deep"]] as const) {
       rmSync(path.join(checkout, link), { recursive: true });
-      symlinkSync(to, path.join(checkout, link));
+      symlinkSync(target, path.join(checkout, link));
     }
     symlinkSync(checkout, path.join(elsewhere, "checkout"));
 
     // By the list that tar gets, since a worker on this computer could follow a packed link itself.
     const folder = commands(t, { tar: `tee "$(dirname "$0")/list" | PATH="${process.env.PATH}" tar "$@"` });
-    const { status, stdout } = hiveTest(path.join(elsewhere, "checkout"));
+    const { status, stdout, stderr } = hiveTest(path.join(elsewhere, "checkout"));
+    assert.doesNotMatch(stderr, /couldn't be packed/);
     assert.deepEqual(readFileSync(path.join(folder, "list"), "utf8").split("\0").sort(), [packed, "in", "justfile", "kept", "sub/deep/file", "to-kept"]);
     assert.deepEqual([status, stdout], [0, "kept\nsub/deep/file of the checkout\n"]);
   });

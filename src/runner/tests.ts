@@ -1303,16 +1303,15 @@ export function onMachine(machine: string, script: string): string[] {
 function pack(folder: string): Buffer {
   const options = { cwd: folder, maxBuffer: Infinity };
   const listed = gitRaw(folder, { maxBuffer: Infinity }, "ls-files", "-z", "--cached", "--others", "--exclude-standard");
-  const top = realpathSync(folder); // Not .native, which gives a name the case that it has on a Mac's disk, and git may list it in another.
-  const inPlace = new Map<string, boolean>();
-  /** Whether no folder above `file` in the checkout is a link. Git counts a file behind one as deleted. */
-  const isInPlace = (file: string) => {
+  const inPlace = new Map([[".", true]]);
+  /** Whether each folder above `file` in the checkout is there and is no link. Git counts a file behind a link as deleted. It looks from the top down, so that it never follows a link, which can lead to itself or to a folder that can't be entered. */
+  const isInPlace = (file: string): boolean => {
     const above = path.dirname(file);
-    if (!inPlace.has(above)) inPlace.set(above, realpathSync(path.join(top, above)) === path.join(top, above));
+    if (!inPlace.has(above)) inPlace.set(above, isInPlace(above) && lstatSync(path.join(folder, above), { throwIfNoEntry: false })?.isDirectory() === true);
     return inPlace.get(above)!;
   };
   // Git lists a deleted file until that is committed, and one in conflict several times.
-  const files = [...new Set(listed.split("\0"))].filter((file) => file !== "" && lstatSync(path.join(folder, file), { throwIfNoEntry: false }) && isInPlace(file));
+  const files = [...new Set(listed.split("\0"))].filter((file) => file !== "" && isInPlace(file) && lstatSync(path.join(folder, file), { throwIfNoEntry: false }));
   // Without these two, a Mac adds files and headers of its own, which Linux doesn't know.
   const env = { ...process.env, COPYFILE_DISABLE: "1" };
   return execFileSync("tar", ["--no-xattrs", "-czf", "-", "--null", "-T", "-"], { ...options, env, input: files.join("\0"), stdio: "pipe" });
