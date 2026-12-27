@@ -14,6 +14,7 @@ import type { Level, LevelFigures } from "../../../src/runner/figures.ts";
 import { holdsAt, readLevels } from "../../../src/runner/level.ts";
 import { readLoads } from "../../../src/runner/load.ts";
 import { readAllShards, shardsAt } from "../../../src/runner/rent-shards.ts";
+import type { Word } from "../../../src/runner/rent-shards.ts";
 import { VIEWS, balanceChart } from "./balance-chart.js";
 
 /** The level that holds, how many machines it rents at most, or null when that can't be told, and when it ends, in milliseconds since 1970, or null when it has no end. */
@@ -23,9 +24,9 @@ interface Holds {
   ends: number | null;
 }
 
-/** Into how many shards hive rent shards has a long run of all the tests go, or null for off, and when that ends, in milliseconds since 1970, or null when it has no end. */
+/** Into how many shards hive rent shards has a long run of all the tests go, or auto or off, and when that ends, in milliseconds since 1970, or null when it has no end. */
 interface Shards {
-  number: number | null;
+  number: number | Word;
   ends: number | null;
 }
 
@@ -61,7 +62,7 @@ function levelOf(now: number, figures: LevelFigures | null): Holds | null {
 function shardsOf(now: number): Shards | { problem: string } {
   try {
     const { set, ends } = shardsAt(readAllShards(), now);
-    return { number: set?.shards ?? null, ends };
+    return { number: typeof set === "string" ? set : set.shards, ends };
   } catch (error) {
     return { problem: plain((error as Error).message) };
   }
