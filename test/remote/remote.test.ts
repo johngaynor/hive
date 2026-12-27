@@ -10,6 +10,7 @@ import type { TestContext } from "node:test";
 import { remotePortIn } from "../../src/remote/run.ts";
 import { HiveError } from "../../src/error.ts";
 import { git } from "../../src/git/git.ts";
+import { mayNotEncrypt } from "../../src/runner/reach.ts";
 import { CLI, LIMIT, otherComputer, ownAddresses, test, until } from "../dispatching.ts";
 import { clonedHive, modeOf } from "../fake-claude.ts";
 import { listCards, remoteFileIn, send, startRemote } from "./remote-shared.ts";
@@ -28,8 +29,6 @@ const says = (id: string | number, method: string, params?: unknown) => ({ jsonr
 test("a client can start a session with hive remote, ping it, list its two tools and call one, and it never prints its token", async (t) => {
   const { home } = otherComputer(t);
   const remote = await startRemote(t, home);
-  const { port } = new URL(remote.url);
-  assert.equal(remote.said(), `Serving how your cards stand, for AI apps on this computer alone, at http://127.0.0.1:${port}/mcp. Each request needs the token in ${home}/.hive/remote/token. Stop it with Ctrl-C.\n`);
 
   const begun = await send(remote, says(0, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } }));
   assert.equal(begun.headers.get("content-type"), "application/json");
@@ -61,15 +60,48 @@ test("initialize gives back a version that hive remote knows, and otherwise the 
   }
 });
 
-test("hive remote listens on 127.0.0.1 alone", async (t) => {
-  const remote = await startRemote(t, otherComputer(t).home);
-  const { port } = new URL(remote.url);
-  const answers = (host: string) => fetch(`http://${host.includes(":") ? `[${host}]` : host}:${port}/mcp`, { signal: AbortSignal.timeout(10_000) }).then(({ status }) => status, () => null);
-  assert.equal(await answers("127.0.0.1"), 401);
-  const others = (await ownAddresses()).filter((host) => host !== "127.0.0.1");
-  assert.ok(others.some((host) => !host.includes(":") && !host.startsWith("127.")), "this computer has an IPv4 address on a network, where a server on 0.0.0.0 would answer");
-  for (const host of others) assert.equal(await answers(host), null, host);
-});
+/** Puts `text` in the file with the address that servers listen on, on the computer that has that home folder. */
+function setAddress(home: string, text: string): void {
+  mkdirSync(path.join(home, ".hive"));
+  writeFileSync(path.join(home, ".hive/address"), text);
+}
+
+const urlAt = (host: string, port: string) => `http://${host.includes(":") ? `[${host}]` : host}:${port}/mcp`;
+
+/** What ownAddresses gave the first test that asked. */
+let addresses: Promise<string[]> | undefined;
+
+/** Each row is what ~/.hive/address has, or null when it isn't there, where `<network>` is an address of this computer on a network that may not encrypt. Then come the address besides 127.0.0.1 that hive remote answers on, or null for none, and whether it says how to name one. */
+const ANSWERS: [text: string | null, also: string | null, saysHow: boolean][] = [
+  [null, null, true],
+  ["\n", null, true],
+  ["127.0.0.1\n", null, false],
+  ["::1\n", "::1", false],
+  ["<network>\n", "<network>", false],
+];
+for (const [text, also, saysHow] of ANSWERS) {
+  test(`hive remote answers on 127.0.0.1 ${also === null ? "alone" : `and ${also} alone`}, and says so, when ~/.hive/address ${text === null ? "isn't there" : `has ${JSON.stringify(text)}`}`, async (t) => {
+    const all = await (addresses ??= ownAddresses());
+    for (const host of ["127.0.0.1", "::1"]) assert.ok(all.includes(host), host);
+    assert.ok(all.some((host) => !host.includes(":") && !host.startsWith("127.")), "this computer has an IPv4 address on a network, where a server on 0.0.0.0 would answer");
+    const network = all.find(mayNotEncrypt) ?? assert.fail("this computer is on no network besides Tailscale's");
+    const { home } = otherComputer(t);
+    if (text !== null) setAddress(home, text.replace("<network>", network));
+    const other = also?.replace("<network>", network) ?? null;
+    const remote = await startRemote(t, home);
+    const { port } = new URL(remote.url);
+
+    const statusAt = (host: string, headers: Record<string, string | null>) => send({ url: urlAt(host, port), token: remote.token }, says(1, "ping"), { headers }).then(({ status }) => status, (error: Error) => (error.cause as NodeJS.ErrnoException).code);
+    const answers = await Promise.all(all.map(async (host) => [host, await statusAt(host, { authorization: null }), await statusAt(host, {}), await statusAt(host, { origin: "http://127.0.0.1" })]));
+    assert.deepEqual(answers, all.map((host) => [host, ...(host === "127.0.0.1" || host === other ? [401, 200, 403] : Array(3).fill("ECONNREFUSED"))]));
+
+    const [file, at] = [`${home}/.hive/address`, urlAt("127.0.0.1", port)];
+    const warning = other !== network ? "" : `Warning: hive remote's token and what it says of your cards cross the network of ${network} unencrypted, unless something else encrypts it, such as a VPN. Others on that network may read them. Put this computer's Tailscale address in ${file} instead, and start hive remote again.\n`;
+    const where = other === null ? `for AI apps on this computer alone, at ${at}` : `for AI apps, at ${at} on this computer and at ${urlAt(other, port)}, and at no other address`;
+    const how = saysHow ? ` For AI apps on other computers too, put an IP address of this one, such as its Tailscale address, in ${file}, and start hive remote again.` : "";
+    assert.equal(remote.said(), `${warning}Serving how your cards stand, ${where}. Each request needs the token in ${home}/.hive/remote/token.${how} Stop it with Ctrl-C.\n`);
+  });
+}
 
 test("a second hive remote on the same computer says that one runs already and ends with 1, and the first goes on", async (t) => {
   const remote = await startRemote(t, otherComputer(t).home);
@@ -104,6 +136,11 @@ const NO_START: [why: string, set: (home: string, taken: string) => string, says
     },
     (home) => `There is no token in ${home}/.hive/remote/token. Remove that file, and hive remote makes a new one.\n`,
   ],
+  ["its address is a name", (home) => (setAddress(home, "mac.local\n"), "0"), (home) => `hive remote can't listen on mac.local, which is in ${home}/.hive/address, since that is no IP address. Put one of this computer's there, such as its Tailscale address, or remove the file to listen only on 127.0.0.1, for this computer alone.\n`],
+  ...["0.0.0.0", "::", "::ffff:0.0.0.0"].map((every): (typeof NO_START)[number] => [`its address is ${every}`, (home) => (setAddress(home, `${every}\n`), "0"), (home) => `${every}, which is in ${home}/.hive/address, isn't one address but stands for every network. Put one of this computer's IP addresses there, such as its Tailscale address, or remove the file to listen only on 127.0.0.1, for this computer alone.\n`]),
+  ["the file with its address can't be read", (home) => (mkdirSync(path.join(home, ".hive/address"), { recursive: true }), "0"), (home) => `The address to listen on can't be read from ${home}/.hive/address: EISDIR: illegal operation on a directory, read\n`],
+  ["its computer doesn't have its address", (home) => (setAddress(home, "192.0.2.1\n"), "0"), (home) => `hive remote can't listen on 192.0.2.1, which is in ${home}/.hive/address, since this computer doesn't have that address now. If it is a Tailscale address, see that Tailscale is on.\n`],
+  ["something else listens on its port of 127.0.0.1 alone, and not of its address", (home, taken) => (setAddress(home, "::1\n"), taken), (_, taken) => `hive remote can't listen on port ${taken}, since something else does. Set HIVE_REMOTE_PORT to another port.\n`],
 ];
 for (const [why, set, told] of NO_START) {
   test(`hive remote says so and ends when ${why}`, async (t) => {
