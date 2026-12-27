@@ -128,7 +128,8 @@ export async function remote(): Promise<void> {
       port,
       {
         listening: (own, url, tokenFile) => {
-          say(`Serving how your cards stand, for AI apps on this computer alone, at ${url}. Each request needs the token in ${tokenFile}. Stop it with Ctrl-C.`);
+          const stops = isFromLaunchd ? `To stop it and have it start no more, run ${HIVE} uninstall remote.` : "Stop it with Ctrl-C."; // launchd gives it no terminal.
+          say(`Serving how your cards stand, for AI apps on this computer alone, at ${url}. Each request needs the token in ${tokenFile}. ${stops}`);
           if (port === 0) process.env.HIVE_REMOTE_PORT = String(own); // Or its clients would lose it when it starts again.
         },
         says: complain,

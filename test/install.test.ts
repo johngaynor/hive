@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import { hostname, userInfo } from "node:os";
@@ -10,6 +10,7 @@ import path from "node:path";
 import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
 import { text } from "node:stream/consumers";
+import { HiveError } from "../src/error.ts";
 import { END } from "../src/factory/factory.ts";
 import { uninstallKind } from "../src/launchd.ts";
 import type { Kind } from "../src/launchd.ts";
@@ -256,7 +257,7 @@ const watchPlistOf = (mini: Mac, name: string, repo: string) => agentOf(mini, na
 /** The files in the folder that launchd reads at login. */
 const installedOn = ({ plist }: Mac) => (existsSync(path.dirname(plist)) ? readdirSync(path.dirname(plist)).sort() : []);
 
-/** Starts what the plist says as launchd does: in a process group of its own, with nothing of this environment but the mark of hive's sandbox, which the tests may be in. */
+/** Starts what the plist says as launchd does: in a process group of its own, with its output in the log, and with nothing of this environment but the mark of hive's sandbox, which the tests may be in. */
 function startAsLaunchd({ home, login }: Mac, plist: string) {
   const text = readFileSync(plist, "utf8");
   const plain = (xml: string) => xml.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
@@ -265,7 +266,12 @@ function startAsLaunchd({ home, login }: Mac, plist: string) {
   const cwd = plain(/<key>WorkingDirectory<\/key>\n<string>(.*?)<\/string>/s.exec(text)![1]!);
   const own = /<key>EnvironmentVariables<\/key>\n<dict>(.*?)<\/dict>/s.exec(text)![1]!.matchAll(/<key>(.*?)<\/key>\n<string>(.*?)<\/string>/gs);
   const { username } = userInfo();
-  return spawn(shell!, args, { cwd, env: { HOME: home, USER: username, LOGNAME: username, SHELL: login, PATH: BARE, ...sandboxMark(), ...Object.fromEntries([...own].map(([, name, value]) => [name!, plain(value!)])) }, stdio: "ignore", detached: true });
+  const log = openSync(plain(/<key>StandardOutPath<\/key>\n<string>(.*?)<\/string>/s.exec(text)![1]!), "a");
+  try {
+    return spawn(shell!, args, { cwd, env: { HOME: home, USER: username, LOGNAME: username, SHELL: login, PATH: BARE, ...sandboxMark(), ...Object.fromEntries([...own].map(([, name, value]) => [name!, plain(value!)])) }, stdio: ["ignore", log, log], detached: true });
+  } finally {
+    closeSync(log); // The process has its own.
+  }
 }
 
 interface Launched {
@@ -300,16 +306,24 @@ test("hive install worker has launchd start the worker now, at login and each ti
   assert.deepEqual(readdirSync(path.dirname(mini.plist)), ["hive.worker.plist"]);
 });
 
-test("with nobody signed in on the screen, hive install worker says that the worker starts at the next login, and hive uninstall worker removes it all the same", async (t) => {
-  const mini = mac(t, "worker");
-  mini.note("nobody");
-  const { status, stdout, stderr } = mini.hive("install", "worker", "100.64.0.1", "mini");
-  assert.deepEqual([status, stderr], [0, ""]);
-  assert.match(stdout, /^Nobody is signed in on this computer's screen, so the worker mini starts at the next login/);
-  assert.equal(readFileSync(mini.plist, "utf8"), plistOf(mini, "'100.64.0.1' 'mini'"));
-  assert.equal(mini.hive("uninstall", "worker").status, 0);
-  assert.ok(!existsSync(mini.plist));
-});
+/** Each row is a kind of process that is installed with nobody signed in, what it is given, what hive says of it, and its plist. */
+const NOBODY: [kind: Kind, args: string[], says: RegExp, plist: (mini: Mac) => string][] = [
+  ["worker", ["100.64.0.1", "mini"], /^Nobody is signed in on this computer's screen, so the worker mini starts at the next login/, (mini) => plistOf(mini, "'100.64.0.1' 'mini'")],
+  ["remote", [], /^Nobody is signed in on this computer's screen, so hive remote starts at the next login, and again each time that it crashes or ends with an error\. What it says goes to /, (mini) => agentOf(mini, "remote", "remote", mini.home, AFTER_ERROR)],
+];
+
+for (const [kind, args, says, plist] of NOBODY) {
+  test(`with nobody signed in on the screen, hive install ${kind} says that it starts at the next login, and hive uninstall ${kind} removes it all the same`, async (t) => {
+    const mini = mac(t, kind);
+    mini.note("nobody");
+    const { status, stdout, stderr } = mini.hive("install", kind, ...args);
+    assert.deepEqual([status, stderr], [0, ""]);
+    assert.match(stdout, says);
+    assert.equal(readFileSync(mini.plist, "utf8"), plist(mini));
+    assert.equal(mini.hive("uninstall", kind).status, 0);
+    assert.ok(!existsSync(mini.plist));
+  });
+}
 
 /** What hive install worker says when the network of the address that `where` names may not encrypt. */
 const unencrypted = (where: string) => `Warning: the workers' token and your code cross the network of ${where} unencrypted, unless something else encrypts it, such as a VPN. Others on that network may read them, or answer in the dispatcher's place and run commands on this computer. ${ADVICE}`;
@@ -380,12 +394,13 @@ function shut(folder: string, mode = 0o000): () => void {
 const unreadIn = (folder: string) => ({ home }: Mac) => `Nothing is installed, since hive can't tell which repos ${home}/${folder} stands for: EACCES: permission denied, `;
 
 /** Each row is what hive doesn't install, why, what makes it so, which may give back a function that undoes it, what it is given, what it says, and the calls that change something. */
-const REFUSED: [kind: "worker" | "watch", why: string, set: (mini: Mac, t: TestContext) => unknown, args: string[], says: string | ((mini: Mac) => string), changes: (mini: Mac) => string[]][] = [
+const REFUSED: [kind: "worker" | "remote" | "watch", why: string, set: (mini: Mac, t: TestContext) => unknown, args: string[], says: string | ((mini: Mac) => string), changes: (mini: Mac) => string[]][] = [
   ["worker", "the address is none", () => {}, ["http://mac.local", "mini"], "http://mac.local is no address of a dispatcher.", () => []],
   ["worker", "no worker can have the name", () => {}, ["100.64.0.2", "my mini"], "A worker can't be called my mini.", () => []],
   ["worker", "a login shell finds no node, though this terminal does", noNode, ["100.64.0.2", "mini"], "node isn't installed, or isn't on the PATH of a login shell", () => []],
   ["worker", "there is no launchctl", noLaunchctl, ["100.64.0.2", "mini"], "there is no launchctl here", () => []],
   ["worker", "launchctl can't load it", ({ note }) => note("broken"), ["100.64.0.2", "mini"], "Bootstrap failed: 5: Input/output error", ({ plist }) => [`bootstrap ${DOMAIN} ${plist}`]],
+  ["remote", "launchctl can't load it", ({ note }) => note("broken"), [], "launchd couldn't start the hive remote, so it isn't installed: Bootstrap failed: 5: Input/output error", ({ plist }) => [`bootstrap ${DOMAIN} ${plist}`]],
   ["watch", "a folder after a good one is in no checkout", withRepo, ["repo", "launchd"], "launchd is in no git checkout", () => []],
   ["watch", "a folder doesn't exist", withRepo, ["repo", "gone"], "gone is in no git checkout", () => []],
   ["watch", "a repo's main folder is bare", ({ home }, t) => void git(clonedRepo(t).origin, "worktree", "add", "--quiet", "--detach", path.join(home, "tree")), ["tree"], "origin.git, is no checkout", () => []],
@@ -401,7 +416,7 @@ const REFUSED: [kind: "worker" | "watch", why: string, set: (mini: Mac, t: TestC
 
 for (const [kind, why, set, args, says, changes] of REFUSED) {
   test(`hive install ${kind} says why and installs nothing when ${why}`, async (t) => {
-    const mini = mac(t);
+    const mini = mac(t, kind === "watch" ? "worker" : kind);
     const undo = set(mini, t);
     const { status, stdout, stderr } = mini.hive("install", kind, ...args);
     if (typeof undo === "function") undo();
@@ -731,6 +746,7 @@ test("hive uninstall remote stops the hive remote that launchd started, which an
   remember();
   assert.deepEqual(await remove(mini), { status: 0, stdout: "The hive remote has stopped, and doesn't start by itself any more.\n", stderr: "" });
   assert.deepEqual(await ended, [0, null]);
+  assert.equal(readFileSync(path.join(mini.home, ".hive/remote.log"), "utf8"), `Serving how your cards stand, for AI apps on this computer alone, at http://127.0.0.1:${port}/mcp. Each request needs the token in ${mini.home}/.hive/remote/token. To stop it and have it start no more, run node ${CLI} uninstall remote.\n`, "it names no Ctrl-C, since it has no terminal");
   assert.ok(!existsSync(mini.plist));
   const again = mini.hive("uninstall", "remote");
   assert.deepEqual([again.status, again.stdout, again.stderr], [1, "", "No hive remote is installed on this computer, so there is none to remove.\n"]);
@@ -867,14 +883,16 @@ test("what the stand-in for launchctl leaves waiting for an agent isn't stopped 
   await until("the agent is gone", () => !existsSync(loaded));
 });
 
-test("an agent that launchctl can't stop stays installed, and why is told", async (t) => {
-  const mini = mac(t, "worker");
-  assert.equal(mini.hive("install", "worker", "100.64.0.2", "mini").status, 0);
-  mini.note("stuck");
-  for (const name of ["HOME", "PATH"]) setEnv(t, name, mini.env[name]);
-  await assert.rejects(uninstallKind("worker", 300), /Boot-out failed: 1: Operation not permitted/);
-  assert.ok(existsSync(mini.plist));
-});
+for (const [kind, called, ...args] of [["worker", "worker", "100.64.0.2", "mini"], ["remote", "hive remote"]] as const) {
+  test(`a ${called} that launchctl can't stop stays installed, and why is told`, async (t) => {
+    const mini = mac(t, kind);
+    assert.equal(mini.hive("install", kind, ...args).status, 0);
+    mini.note("stuck");
+    for (const name of ["HOME", "PATH"]) setEnv(t, name, mini.env[name]);
+    await assert.rejects(uninstallKind(kind, 300), new HiveError(`launchd couldn't stop the ${called} that is installed, so that one is still there: Boot-out failed: 1: Operation not permitted`));
+    assert.ok(existsSync(mini.plist));
+  });
+}
 
 /** The whole unit of a worker whose arguments, as the shell reads them, are `args`. */
 const unitOf = ({ login, log }: Linux, args: string) => `[Unit]
