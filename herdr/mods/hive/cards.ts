@@ -1,5 +1,5 @@
 // Prints how the cards of a repo or a space stand, its watches and routines, this
-// computer's dispatcher and notifier, the version of this hive, and what a chat is
+// computer's dispatcher, notifier and hive remote, the version of this hive, and what a chat is
 // told of the space, as JSON, for the panel to draw. It is given folders, and
 // src/card/overview.ts, which reads all of it, says which of them decides. It
 // changes no card, and asks GitHub nothing, so the panel can run it all the time.

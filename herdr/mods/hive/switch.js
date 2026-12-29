@@ -1,6 +1,6 @@
 // What the parts of the panel share that start, stop or show something of
 // hive's: the notes of what was pressed, the interrupt that Stop sends, the icon
-// of the watch, the dispatcher and the notifier, which services.js has, and the small
+// of the watch, the dispatcher, the notifier and hive remote, which services.js has, and the small
 // button.
 // Also the Tag, for the repo of a card, an issue or a routine and the watch of a space.
 import { div, svg } from "gpui-kit";
