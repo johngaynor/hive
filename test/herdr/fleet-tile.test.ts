@@ -1175,6 +1175,24 @@ test("when the chat about a lost machine can't start, the Fleet tile says why in
   assert.deepEqual(between(), []);
 });
 
+test("why a chat couldn't start isn't in the Fleet tile while the only lost machine is on its way back, and so has no icon, and is there again once that has ended", async (t) => {
+  const it = await giving(t);
+  world.spaces = [API];
+  const why = () => it.draw().ids.has("fleet-chat-why");
+  await it.readAgain(it.saying("unreachable"));
+  world.hcEnds = { code: 1, stdout: "", stderr: "no room\n" };
+  const from = world.asked.length;
+  it.press("chat");
+  await endReads(from);
+  assert.equal(why(), true);
+  await it.readAgain(it.saying("idle")); // Only then does its row have Give back.
+  it.click();
+  await it.readAgain(it.saying("unreachable"));
+  assert.deepEqual([it.button(), it.its()("chat"), why()], [AT_WORK, undefined, false]);
+  await it.end(DONE);
+  assert.deepEqual([it.button(), it.its()("chat").color, why()], [null, "ansi1", true]);
+});
+
 test("the samples of the Fleet tile have lost machines with their chat icon, with a dimmed one and with one whose chat couldn't start", async (t) => {
   await fleet(t, says(TWO)); // main.js goes first, as in Herdr, since its files import each other.
   const { samples } = await import("../../herdr/mods/hive/fleet-tile.js");
