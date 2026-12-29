@@ -14,8 +14,9 @@ import { REPORT, REPORTS, noteBegan, noteCutShort, noteEnded } from "./ended.ts"
 import { HiveError } from "../error.ts";
 import { firstLine, noteEvent } from "../card/events.ts";
 import { expanded, stageProblems } from "../factory/expand.ts";
-import { FactoryError, readRoutine } from "../factory/factory.ts";
+import { FactoryError, readRoutine, readSpec } from "../factory/factory.ts";
 import type { Routine, Step } from "../factory/factory.ts";
+import { isNotFetched } from "../factory/imports.ts";
 import { hasOrigin, latestOf } from "../git/origin.ts";
 import { checkListing } from "../git/place.ts";
 import { RUNS_FOLDER, RUNS_LIST, count, filesOf, lineOf, loadOf, outputOf, readRuns } from "../runner/runs.ts";
@@ -61,6 +62,36 @@ export function readOwnRoutine(folder: string, { fetch = true }: { fetch?: boole
   const problems = stageProblems(folder, routine.step.name);
   if (problems.length > 0) throw new FactoryError(folder, problems);
   return routine;
+}
+
+/** A routine as Herdr's view Routines lists it, to be started. */
+export interface ToStart {
+  /** The name of its folder. */
+  name: string;
+  /** What it does. While `fetched` is there, that is what its own factory.yaml says. */
+  description: string;
+  /** Whether its step gives a card. Not there while that can't be told, which is while `fetched` is there. */
+  card?: boolean;
+  /** There, and false, while an import of it isn't fetched yet. */
+  fetched?: false;
+}
+
+/**
+ * The routine in `folder` for the view Routines, read with no fetch. One is given
+ * with `fetched` false when all that readOwnRoutine then finds wrong is that an
+ * import isn't fetched yet. What it finds only in the plain routine, such as an
+ * x-pulls out of range, isn't known until the import is fetched. With any other
+ * problem it throws as readOwnRoutine does.
+ */
+export function routineToStart(folder: string): ToStart {
+  try {
+    const { name, description, step } = readOwnRoutine(folder, { fetch: false });
+    return { name, description, card: step.card !== "" };
+  } catch (error) {
+    if (!(error instanceof FactoryError) || !error.problems.every(isNotFetched)) throw error;
+    const { description } = (readSpec(folder).data ?? {}) as { description?: string }; // Its schema has passed it, or that would be a problem too.
+    return { name: path.basename(folder), description: description?.trim() ?? "", fetched: false };
+  }
 }
 
 /** What is told of a routine while it goes on. */
