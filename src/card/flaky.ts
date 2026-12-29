@@ -45,14 +45,14 @@ export async function fileFlaky(checkout: string, run: Run): Promise<void> {
     const last = lines.findLast(({ step, event }) => step.endsWith("/tests") && (event === "passed" || event === "failed"));
     const pair = flakyPairs(lines).at(-1);
     if (last === undefined || pair?.passed !== last) return; // The newest run didn't pass, or made no run flaky.
-    const tests = new Map<string, FailedTest>();
-    for (const { failedTests } of pair.failed) for (const test of failedTests ?? []) tests.set(caseOf(test), test);
+    /** Each case with its test's name and the last of the runs that it failed in. */
+    const tests = new Map<string, { name: string; failed: Entry }>();
+    for (const failed of pair.failed) for (const test of failed.failedTests ?? []) tests.set(caseOf(test), { name: test.name, failed });
     if (tests.size === 0) return;
     const place = readRepo(checkout).issues;
     if (place === null) return;
     const repo = path.basename(worktreesOf(checkout).repo);
     const label = Object.values(factoryFor(run).steps).find(({ card }) => card !== "")?.card ?? "";
-    const step = last.step.slice(0, -"/tests".length);
     const { id } = headOf(run.card);
     let labels: string[] = [];
     let unread: string | null = null; // Why hive couldn't tell the labels, when that is for another reason than that the repo is in no space or in more than one.
@@ -78,8 +78,8 @@ export async function fileFlaky(checkout: string, run: Run): Promise<void> {
       await file({ title, text, from: fromOfMany(repo) }, `${so} made one issue for the ${runs === 1 ? "run" : "runs"}`, `${so} added it as a comment to the open issue for such runs`);
       return;
     }
-    for (const [testCase, { name }] of tests) {
-      const text = cardText({ step, card: id, testCase, commit: last.commit, uncommitted: last.uncommitted === true });
+    for (const [testCase, { name, failed }] of tests) {
+      const text = cardText({ card: id, testCase, failed });
       const so = `an earlier run, so ${testCase} is flaky, and hive`;
       await file({ title: `Fix the flaky test: ${name}`, text, from: fromOfCase(repo, testCase) }, `${so} made it an issue`, `${so} added it as a comment to the open issue for its case`);
     }
@@ -98,14 +98,14 @@ function caseOf({ name, file }: FailedTest): string {
   return file === undefined ? name : `${file} > ${name}`;
 }
 
-/** The text of the card for a test of a flaky run, in the form that a factory's step with `x-card` gives for a case that the change doesn't explain, such as the pr step of hive's factory default. It is the same for a factory with no such step. It names no folder or machine, since the issue can be public. */
-function cardText({ step, card, testCase, commit, uncommitted }: { step: string; card: string | null; testCase: string; commit: string | undefined; uncommitted: boolean }): string {
-  const where = card === null ? `the ${step} step of a card` : `the ${step} step of the card ${card}`;
-  const on = commit === undefined ? "" : `It ran on the commit ${commit}${uncommitted ? ", with changes that weren't committed yet" : ""}.\n\n`;
+/** The text of the card for a test that failed in the run `failed`, which is flaky, in the form that a factory's step with `x-card` gives for a case that the change doesn't explain, such as the pr step of hive's factory default. It is the same for a factory with no such step. It names no folder or machine, since the issue can be public. */
+function cardText({ card, testCase, failed }: { card: string | null; testCase: string; failed: Entry }): string {
+  const { commit, uncommitted } = failed;
+  const on = commit === undefined ? "" : `It ran on the commit ${commit}${uncommitted === true ? ", with changes that weren't committed yet" : ""}.\n\n`;
   return [
-    `A run of all the tests failed in ${where}, and the next run of all of them passed on the same code.`,
+    `A run of all the tests failed in the ${stepOf(failed)} step of ${card === null ? "a card" : `the card ${card}`}, and a later run of all of them passed on the same code.`,
     `The case:\n\n\`\`\`\n${testCase}\n\`\`\``,
-    `${on}The same code passed in the next run, with nothing changed in between, so the card's change doesn't explain the failure.`,
+    `${on}Since the same code passed in a later run, the card's change doesn't explain the failure.`,
   ].join("\n\n");
 }
 
@@ -115,7 +115,7 @@ function textOfMany({ card, cases, failed, passed }: { card: string | null; case
   const more = cases.length - MOST_LISTED;
   const uncommitted = passed.uncommitted === true ? ", with changes that weren't committed yet" : "";
   return [
-    `${runs} of all the tests of ${card === null ? "a card" : `the card ${card}`} failed, and the next run of all of them passed on the same code, with nothing changed in between. So the card's change doesn't explain the failures, which may have one cause.`,
+    `${runs} of all the tests of ${card === null ? "a card" : `the card ${card}`} failed, and a later run of all of them passed on the same code. So the card's change doesn't explain the failures, which may have one cause.`,
     `The ${cases.length} different cases that failed:\n\n\`\`\`\n${cases.slice(0, MOST_LISTED).join("\n")}\n\`\`\``,
     ...(more > 0 ? [`And ${more} more.`] : []),
     ...(passed.commit === undefined ? [] : [`The run that passed was on the commit ${passed.commit}${uncommitted}.`]),
@@ -128,7 +128,13 @@ function textOfMany({ card, cases, failed, passed }: { card: string | null; case
 }
 
 /** The step of a run of the tests, by its line in the log, and how long the run took without its wait, as in `in the build step: 48 seconds`. */
-function tookOf({ step, seconds = 0, waited = 0 }: Entry): string {
+function tookOf(line: Entry): string {
+  const { seconds = 0, waited = 0 } = line;
   const took = Math.max(0, seconds - waited);
-  return `in the ${step.slice(0, -"/tests".length)} step: ${took} ${took === 1 ? "second" : "seconds"}`;
+  return `in the ${stepOf(line)} step: ${took} ${took === 1 ? "second" : "seconds"}`;
+}
+
+/** The name of the step that a line of the log on a run of its tests is of. */
+function stepOf({ step }: Entry): string {
+  return step.slice(0, -"/tests".length);
 }

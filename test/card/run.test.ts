@@ -935,40 +935,63 @@ test("a flaky test's new issue on GitHub, which has no such labels, is made with
   assert.ok(lines[0]!.endsWith(`hive made it an issue: #21 Fix the flaky test: a test, ${ghLink(21)}`), lines[0]);
 });
 
-test("the issue that hive makes of a flaky test names its case, the step and the card, the commit, and that the same code passed next, with the line for its case, and no folder or machine", async (t) => {
-  const checkout = repoWith(t, "issues: LAB\n");
-  const changes = trackerLinear(t);
-  const run = newRun(LINEAR_CARD, checkout);
-  t.mock.method(console, "error", () => {});
-  for (const code of [1, 0]) {
-    await logTests(checkout, run, "build", async () => ({ code, stopped: false, seconds: 1, tests: 1, on: "johns-mac-mini", report: FAILED_A }));
-  }
-  await fileFlaky(checkout, run);
-  const [[, { title, text, labels }]] = changes().filter(([name]) => name === "issueCreate") as [Change];
-  assert.equal(title, "Fix the flaky test: a test");
-  assert.equal(String(labels), "fast");
-  const commit = git(checkout, "rev-parse", "HEAD");
-  assert.equal(
-    text,
+/** What the tests below give of a line of the log for a run of all the tests. The rest is the same for each, also the code that it ran on, unless the line has a `tree` or a `commit` of its own. */
+type RanLine = Pick<Entry, "step" | "event"> & Partial<Pick<Entry, "seconds" | "waited" | "failedTests" | "uncommitted" | "tree" | "commit">>;
+const COMMIT = "1895e6191c2f35ee86f96823770ed2261b6c9eb9";
+const LATER_COMMIT = "5fda31da0c2f35ee86f96823770ed2261b6c9eb9";
+
+/** Writes `lines` to the log of `checkout` as runs of `run`, one after another. */
+function logRuns(checkout: string, run: Run, lines: RanLine[]): void {
+  for (const line of lines) appendLine(logOf(checkout), { time: "2026-01-01T00:00:00.000Z", card: path.basename(checkout), run: run.started, commit: COMMIT, tree: "c0de", on: "johns-mac-mini", seconds: 1, ...line });
+}
+
+const A_TEST = [{ name: "a test", file: "test/a.test.ts" }];
+/** Each row is the lines of the log for a card's runs of all the tests, of which the first failed and the last passed on the same code, and what the issue says of the commit. */
+const OF_ONE: [what: string, lines: RanLine[], commit: string][] = [
+  ["passed next", [{ step: "build/tests", event: "failed", failedTests: A_TEST }, { step: "build/tests", event: "passed" }], `It ran on the commit ${COMMIT}.`],
+  [
+    "passed in another step, once it was committed and other code had run in between",
     [
-      "A run of all the tests failed in the build step of the card LAB-12, and the next run of all of them passed on the same code.",
-      "The case:\n\n```\ntest/a.test.ts > a test\n```",
-      `It ran on the commit ${commit}.`,
-      "The same code passed in the next run, with nothing changed in between, so the card's change doesn't explain the failure.",
-      fromOfCase("repo", "test/a.test.ts > a test"),
-    ].join("\n\n"),
-  );
-  for (const private_ of [path.dirname(checkout), "johns-mac-mini", userInfo().username]) assert.ok(!text!.includes(private_), `it doesn't have ${private_}`);
-});
+      { step: "build/tests", event: "failed", failedTests: A_TEST, uncommitted: true },
+      { step: "build/tests", event: "passed", tree: "0dd" },
+      { step: "review/tests", event: "passed", commit: LATER_COMMIT },
+    ],
+    `It ran on the commit ${COMMIT}, with changes that weren't committed yet.`,
+  ],
+];
+
+for (const [what, lines, commit] of OF_ONE) {
+  test(`the issue that hive makes of a flaky test whose code ${what} names its case, the card, the step and the commit that it failed in, and that a later run passed, with the line for its case, and no folder or machine`, async (t) => {
+    const checkout = repoWith(t, "issues: LAB\n");
+    const changes = trackerLinear(t);
+    const run = newRun(LINEAR_CARD, checkout);
+    t.mock.method(console, "error", () => {});
+    logRuns(checkout, run, lines);
+    await fileFlaky(checkout, run);
+    const [[, { title, text, labels }]] = changes().filter(([name]) => name === "issueCreate") as [Change];
+    assert.equal(title, "Fix the flaky test: a test");
+    assert.equal(String(labels), "fast");
+    assert.equal(
+      text,
+      [
+        "A run of all the tests failed in the build step of the card LAB-12, and a later run of all of them passed on the same code.",
+        "The case:\n\n```\ntest/a.test.ts > a test\n```",
+        commit,
+        "Since the same code passed in a later run, the card's change doesn't explain the failure.",
+        fromOfCase("repo", "test/a.test.ts > a test"),
+      ].join("\n\n"),
+    );
+    for (const private_ of [path.dirname(checkout), "johns-mac-mini", userInfo().username]) assert.ok(!text!.includes(private_), `it doesn't have ${private_}`);
+  });
+}
 
 /** The failed tests with the numbers from `first` to `last`, as a line of the log has them, and the case of each. */
 const numbered = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, i) => ({ name: `test ${first + i}`, file: "test/a.test.ts" }));
 const casesOf = (first: number, last: number) => numbered(first, last).map(({ name, file }) => `${file} > ${name}`).join("\n");
-const COMMIT = "1895e6191c2f35ee86f96823770ed2261b6c9eb9";
 const TOOK = "How long each run took, without its wait for a machine, which for a run in shards is the shortest wait of a shard:";
 
-/** Each row is a card, the lines of the log for its runs of all the tests, which are on the same code, and the title and the text of the one issue that hive makes of them. */
-const OF_MANY: [what: string, card: string, lines: Pick<Entry, "step" | "event" | "seconds" | "waited" | "failedTests" | "uncommitted">[], title: string, text: string[]][] = [
+/** Each row is a card, the lines of the log for its runs of all the tests, and the title and the text of the one issue that hive makes of them. */
+const OF_MANY: [what: string, card: string, lines: RanLine[], title: string, text: string[]][] = [
   [
     "two failed runs with 103 cases between them, one with no dispatcher, and a pass in another step",
     LINEAR_CARD,
@@ -979,7 +1002,7 @@ const OF_MANY: [what: string, card: string, lines: Pick<Entry, "step" | "event" 
     ],
     "Find why 103 tests failed at once and then passed on the same code",
     [
-      "2 runs of all the tests of the card LAB-12 failed, and the next run of all of them passed on the same code, with nothing changed in between. So the card's change doesn't explain the failures, which may have one cause.",
+      "2 runs of all the tests of the card LAB-12 failed, and a later run of all of them passed on the same code. So the card's change doesn't explain the failures, which may have one cause.",
       `The 103 different cases that failed:\n\n\`\`\`\n${casesOf(1, 100)}\n\`\`\``,
       "And 3 more.",
       `The run that passed was on the commit ${COMMIT}, with changes that weren't committed yet.`,
@@ -996,7 +1019,7 @@ const OF_MANY: [what: string, card: string, lines: Pick<Entry, "step" | "event" 
     ],
     "Find why 100 tests failed at once and then passed on the same code",
     [
-      "A run of all the tests of a card failed, and the next run of all of them passed on the same code, with nothing changed in between. So the card's change doesn't explain the failures, which may have one cause.",
+      "A run of all the tests of a card failed, and a later run of all of them passed on the same code. So the card's change doesn't explain the failures, which may have one cause.",
       `The 100 different cases that failed:\n\n\`\`\`\n${casesOf(1, 100)}\n\`\`\``,
       `The run that passed was on the commit ${COMMIT}.`,
       TOOK,
@@ -1013,11 +1036,28 @@ const OF_MANY: [what: string, card: string, lines: Pick<Entry, "step" | "event" 
     ],
     "Find why 4 tests failed at once and then passed on the same code",
     [
-      "2 runs of all the tests of the card LAB-12 failed, and the next run of all of them passed on the same code, with nothing changed in between. So the card's change doesn't explain the failures, which may have one cause.",
+      "2 runs of all the tests of the card LAB-12 failed, and a later run of all of them passed on the same code. So the card's change doesn't explain the failures, which may have one cause.",
       `The 4 different cases that failed:\n\n\`\`\`\n${casesOf(1, 4)}\n\`\`\``,
       `The run that passed was on the commit ${COMMIT}.`,
       TOOK,
       "- Failed run 1, in the build step: 70 seconds, through the dispatcher, and hive's log doesn't say which tests failed in it\n- Failed run 2, in the build step: 80 seconds, with no dispatcher\n- The run that passed, in the build step: 60 seconds",
+    ],
+  ],
+  [
+    "a failed run with 4 cases, one of other code that failed 5 others, and a pass on the code of the first",
+    LINEAR_CARD,
+    [
+      { step: "build/tests", event: "failed", seconds: 90, failedTests: numbered(1, 4) },
+      { step: "build/tests", event: "failed", seconds: 70, failedTests: numbered(5, 9), tree: "0dd" },
+      { step: "build/tests", event: "passed", seconds: 50 },
+    ],
+    "Find why 4 tests failed at once and then passed on the same code",
+    [
+      "A run of all the tests of the card LAB-12 failed, and a later run of all of them passed on the same code. So the card's change doesn't explain the failures, which may have one cause.",
+      `The 4 different cases that failed:\n\n\`\`\`\n${casesOf(1, 4)}\n\`\`\``,
+      `The run that passed was on the commit ${COMMIT}.`,
+      TOOK,
+      "- Failed run 1, in the build step: 90 seconds, with no dispatcher\n- The run that passed, in the build step: 50 seconds",
     ],
   ],
 ];
@@ -1028,7 +1068,7 @@ for (const [what, card, lines, title, text] of OF_MANY) {
     const changes = trackerLinear(t);
     const run = newRun(card, checkout);
     t.mock.method(console, "error", () => {});
-    for (const line of lines) appendLine(logOf(checkout), { time: "2026-01-01T00:00:00.000Z", card: path.basename(checkout), run: run.started, commit: COMMIT, tree: "c0de", on: "johns-mac-mini", ...line });
+    logRuns(checkout, run, lines);
     await fileFlaky(checkout, run);
     const [[, issue], ...more] = changes() as [Change, ...Change[]];
     assert.equal(more.length, 0);
