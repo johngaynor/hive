@@ -834,6 +834,9 @@ function ended(run: Run, watch: Watch["running"]): Stand {
   return { status: seen.pull === "none" ? "No PR" : seen.needsYou ? "See PR" : "On PR", text: seen.text, link: seen.url ?? null };
 }
 
+/** The key of what a card asks, whose worktree is `folder` and whose run began at `started`, once that has so many hand-offs, the last of them with so many answers. */
+export const askKey = (folder: string, started: string | undefined, handoffs: number, answers: number): string => [folder, started, handoffs, answers].join(" ");
+
 /** Why a card isn't running: it has reached the end, or it waits for the human. `entries` are the log's lines on its steps, or null when the log can't be read. */
 function whyStopped(factory: Factory, run: Run, entries: Entry[] | null, { next, gate, slices }: ReturnType<typeof position>, watch: Watch["running"], since: number): Stand {
   const [last, entry] = [run.handoffs.at(-1), entries?.at(-1)];
@@ -844,7 +847,7 @@ function whyStopped(factory: Factory, run: Run, entries: Entry[] | null, { next,
   const stuck = (text: string): Stand => ({ status: "Stuck", text, resume, answer, said });
   if (gate !== undefined) {
     const { step, text, needsHuman, answers, brief = null } = last!;
-    const asks = { key: [run.folder, run.started, run.handoffs.length, answers.length].join(" "), brief, command: [...HIVE, "answer"] };
+    const asks = { key: askKey(run.folder, run.started, run.handoffs.length, answers.length), brief, command: [...HIVE, "answer"] };
     if (needsHuman) return { status: "Asking", text: `${step} asks: ${firstLine(text)}`, asks: { ...asks, text, quick: "yes" } };
     const prompt = gate.when === undefined ? gate.prompt : `${gate.prompt}\nThis is asked when: ${gate.when}`;
     return { status: "Approve?", text: `after ${step}: ${gate.prompt}`, asks: { ...asks, text: `${text}\n\n${prompt}`, quick: "approve" } };

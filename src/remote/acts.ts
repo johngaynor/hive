@@ -44,6 +44,9 @@ export function actOf(tool: string, given: unknown, says: (text: string) => void
   return { of: (name) => (card = name), ends };
 }
 
+/** The most characters of what was given that the record has, as JSON. That holds the longest text that answer_card takes, where JSON may write each character as six. */
+const LONGEST_GIVEN = 30_000;
+
 /** The card and what was given, as the record has them: with no token of hive's, and cut. Both are null while hive can't read one of its tokens, since that may be in them. */
 function fit(card: string | null, given: unknown): { card: string | null; given: unknown } {
   let tokens: string[];
@@ -54,7 +57,7 @@ function fit(card: string | null, given: unknown): { card: string | null; given:
     throw error;
   }
   const text = withoutTokens(jsonOf(given), tokens.map((token) => JSON.stringify(token).slice(1, -1))); // As JSON writes a token.
-  const short = cut(text);
+  const short = cut(text, LONGEST_GIVEN);
   return { card: card === null ? null : cut(withoutTokens(card, tokens)), given: short === text ? JSON.parse(text) : short };
 }
 

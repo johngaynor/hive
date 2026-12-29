@@ -994,6 +994,7 @@ for (const [what, account, repos, tokens] of SESSIONS) {
       scrub: null,
       effortLevel: null,
       chat: "1",
+      askedBy: null,
       hadBotToken: false,
       secrets: [],
     });
