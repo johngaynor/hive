@@ -342,7 +342,7 @@ export function startHint({ labelled, readsLabels }: Pick<NewIssue, "labelled" |
 }
 
 /**
- * Puts a routine's card, or a step's for a failed case, in an issue in `place`, as the repo's hive.yaml has it.
+ * Puts a routine's card, or one for a failed case or for a run that failed many, in an issue in `place`, as the repo's hive.yaml has it.
  * That is a comment on the open issue with the line `from`, which says where a
  * card came from. With no such issue, it is a new one, with that line as its
  * last. `labelled` is false when `label` isn't there, since hive makes none.
@@ -370,6 +370,11 @@ export async function putInIssue(place: string, { title, text, from, label }: Om
 export function fromOfCase(repo: string, testCase: string): string {
   const hash = createHash("sha256").update(evenCase(testCase)).digest("hex").slice(0, 12);
   return `Made by hive for the failed case ${hash}, in the repo ${repo}.`;
+}
+
+/** The line for the one issue of a run that failed many tests of the repo called `repo`. It is the same whichever tests and card those were, so that putInIssue finds the open one for the next such run. */
+export function fromOfMany(repo: string): string {
+  return `Made by hive for a run that failed many tests, in the repo ${repo}.`;
 }
 
 /** A case with its spaces made even, as fromOfCase goes by it. */
