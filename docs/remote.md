@@ -1,6 +1,6 @@
 # Your cards in an AI app
 
-`hive remote` lets an AI app, on this computer or on [another machine](#an-app-on-another-machine), ask which spaces you have, and how your cards stand, in every space at once or in one. An app to which you give [the act token](#the-act-token) can also [stop a card](#the-tool-stop_card). It is an [MCP](https://modelcontextprotocol.io) server, which speaks Streamable HTTP. Start it in a terminal, where it runs until you stop it, or have it [start by itself](#starting-it-at-login):
+`hive remote` lets an AI app, on this computer or on [another machine](#an-app-on-another-machine), ask which spaces you have, and how your cards stand, in every space at once or in one. An app to which you give [the act token](#the-act-token) can also [stop a card](#the-tool-stop_card), [answer one](#the-tool-answer_card) and [resume one](#the-tool-resume_card). It is an [MCP](https://modelcontextprotocol.io) server, which speaks Streamable HTTP. Start it in a terminal, where it runs until you stop it, or have it [start by itself](#starting-it-at-login):
 
 ```sh
 hive remote
@@ -12,7 +12,7 @@ It says at which URL it answers, which is `http://127.0.0.1:4484/mcp`, and which
 - **`HIVE_REMOTE_PORT` sets another port,** and `0` takes any that is free.
 - **One runs on a computer at most.** A second one says that one runs already, and ends with 1, or with 0 when launchd started it.
 - **When hive itself has changed, it starts again** with the new code, at the same URL and with the same tokens.
-- **While it stops a card for an app, it doesn't end at once.** When you stop it then, or it starts again, it first waits until that has ended and the app has its answer. A second Ctrl-C ends it without that wait. The card is then still stopped, but the app gets no answer, and [the record](#the-record-of-what-apps-did) no line.
+- **While it stops, answers or resumes a card for an app, it doesn't end at once.** When you stop it then, or it starts again, it first waits until that has ended and the app has its answer. A second Ctrl-C ends it without that wait. The card is then still stopped, answered or resumed, but the app gets no answer, and [the record](#the-record-of-what-apps-did) no line.
 
 ## Starting it at login
 
@@ -45,10 +45,12 @@ Each request needs the header `Authorization: Bearer <token>`. The token is in `
 
 ### The act token
 
-A second token is in `~/.hive/remote/act-token`. An app that has it can do all that one with the first token can, and can also stop a card, with [`stop_card`](#the-tool-stop_card). `hive remote` makes it and keeps it as it does the first, and you get a new one in the same way.
+A second token is in `~/.hive/remote/act-token`. An app that has it can do all that one with the first token can, and can also act on a card, with [`stop_card`](#the-tool-stop_card), [`answer_card`](#the-tool-answer_card) and [`resume_card`](#the-tool-resume_card). `hive remote` makes it and keeps it as it does the first, and you get a new one in the same way.
 
-- **Give an app the act token only when it is to act.** What an app reads, such as the text of a card, can steer its model, and with this token it can then stop your cards. Give every other app the first token.
-- **With the first token, `tools/list` doesn't name `stop_card`,** and a call of it gives the error `stop_card needs the act token.`
+- **Give an app the act token only when it is to act.** What an app reads, such as the text of a card, can steer its model, and with this token it can then stop your cards, answer them and resume them. Give every other app the first token.
+- **What an app writes with `answer_card` reaches the card's agent as your own answer.** Nothing tells the agent that an app wrote it. So a model that something steered can have your agents do other things than you want, within [what an agent can do](what-an-agent-can-do.md#what-an-agent-can-do).
+- **It approves at no gate.** Only you do that, in the terminal, in Herdr or in Telegram.
+- **With the first token, `tools/list` names none of the three tools that act,** and a call of one gives an error such as `stop_card needs the act token.`
 - **When both files have the same token, it only reads.**
 - **You can see afterwards what an app did,** in [the record](#the-record-of-what-apps-did).
 
@@ -70,7 +72,7 @@ curl -s http://127.0.0.1:4484/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_cards","arguments":{}}}'
 ```
 
-For another answer, put `{"name":"list_spaces","arguments":{}}` or `{"name":"list_cards","arguments":{"space":"acme"}}` after `"params":`. With [`get_card`](#the-tool-get_card) and [`get_card_log`](#the-tool-get_card_log), these are the four tools that read, and none of them changes a card, a repo or a space. The only other tool is [`stop_card`](#the-tool-stop_card).
+For another answer, put `{"name":"list_spaces","arguments":{}}` or `{"name":"list_cards","arguments":{"space":"acme"}}` after `"params":`. With [`get_card`](#the-tool-get_card) and [`get_card_log`](#the-tool-get_card_log), these are the four tools that read, and none of them changes a card, a repo or a space. The other tools are [`stop_card`](#the-tool-stop_card), [`answer_card`](#the-tool-answer_card) and [`resume_card`](#the-tool-resume_card).
 
 ## An app on another machine
 
@@ -87,11 +89,11 @@ It then answers at that address and at `127.0.0.1`, on the same port and with th
 
 What to know of the address:
 
-- **Use a Tailscale address,** since Tailscale encrypts what crosses its network. `hive remote` speaks plain HTTP, so on any other network, others may read the tokens and what it says of your cards, and with the act token stop them. It warns of that at each start when the address is neither Tailscale's nor the computer's own loopback, and runs all the same. It goes by the address alone, so it warns of another VPN too.
+- **Use a Tailscale address,** since Tailscale encrypts what crosses its network. `hive remote` speaks plain HTTP, so on any other network, others may read the tokens and what it says of your cards, and with the act token stop, answer and resume them. It warns of that at each start when the address is neither Tailscale's nor the computer's own loopback, and runs all the same. It goes by the address alone, so it warns of another VPN too.
 - **The dispatcher listens on it too.** The file is [the same one](tests.md#listening-on-one-address), so an address that you put there for the dispatcher's workers opens `hive remote` to that network as well, and the other way round. Each goes by the file as it is when it starts. To have both listen on `127.0.0.1` alone again, remove the file or empty it, and start both again.
 - **`hive remote` doesn't start without it.** When the computer doesn't have the address just then, such as while Tailscale is off, or when the file can't be read or has something that isn't one IP address, such as a name or `0.0.0.0`, it says so and ends with 1. One that [launchd started](#starting-it-at-login) is then started again until it can listen there.
 
-**Don't give the hub an SSH key to hive's machine.** What the hub reads can steer its model, and with a key it could then run any command there as you. With the first token alone, it can only read what `hive remote` answers, and with the act token it can also stop a card.
+**Don't give the hub an SSH key to hive's machine.** What the hub reads can steer its model, and with a key it could then run any command there as you. With the first token alone, it can only read what `hive remote` answers, and with the act token it can also stop, answer and resume a card.
 
 ### Who reaches the port
 
@@ -210,7 +212,7 @@ The first seven are those of `list_cards`. `stands` is always there, and each of
 - **`cost`** is what the card's steps have cost so far, in US dollars. It is `null` when hive's log doesn't say.
 - **`issueLink`** is `null` for a card that came from no issue.
 - **`pullLink`** is there only for a card that has been through its steps and waits on its pull request, whose status is `On PR` or `See PR`, and only while a watch runs on the repo and has seen the pull request. So `null` doesn't say that there is none. A card that went back to a step, as for a failed check, may have one, and so may one that has merged, or whose worktree is on no branch.
-- **`stands`** tells whether the card still stands as it did. It is another text once the card's status, its step, what it asks or how many hand-offs its run has is another, once another run is in its worktree, or once hive can't tell the step any more or can tell it again, and the same one until then. It says nothing else, and is only for giving back to [`stop_card`](#the-tool-stop_card).
+- **`stands`** tells whether the card still stands as it did. It is another text once the card's status, its step, what it asks or how many hand-offs its run has is another, once a stuck card has gone on and is stuck again, also at the same step, once another run is in its worktree, or once hive can't tell the step any more or can tell it again, and the same one until then. It says nothing else, and is only for giving back to [`stop_card`](#the-tool-stop_card), [`answer_card`](#the-tool-answer_card) and [`resume_card`](#the-tool-resume_card).
 
 When hive can't read a card's run, or there is none, it can't tell its issue, step, cost or links, nor what it asks, so these are `null` too, and `line` says why. When it can't read the card's factory, `step`, `asks` and `pullLink` are.
 
@@ -257,7 +259,7 @@ The tool fails, and says why, in these cases:
 
 ## The tool `stop_card`
 
-It stops a card that is working, as `hive stop` does in the card's worktree, and needs [the act token](#the-act-token). It takes `card` as `get_card` does, and `stands`, which is what `get_card` gave as `stands` of the card. In the `curl` above, with `act-token` in place of `token`, the `params` are then `{"name":"stop_card","arguments":{"card":"LAB-12","stands":"9f2c41d07ab35e68"}}`. It answers once the card's agent has ended, with the card as `get_card` then gives it. A card that was stopped stays so until you go on with it, such as with `hive resume`. Until then, `hive watch` lists it as `stopped by an app`. But when it was held already as it worked, as when you were just stopping it too, it is listed as stopped by whoever did that.
+It stops a card that is working, as `hive stop` does in the card's worktree, and needs [the act token](#the-act-token). It takes `card` as `get_card` does, and `stands`, which is what `get_card` gave as `stands` of the card. In the `curl` above, with `act-token` in place of `token`, the `params` are then `{"name":"stop_card","arguments":{"card":"LAB-12","stands":"9f2c41d07ab35e68"}}`. It answers once the card's agent has ended, with the card as `get_card` then gives it. A card that was stopped stays so until you go on with it, such as with `hive resume`, or an app does with one of the next two tools. Until then, `hive watch` lists it as `stopped by an app`. But when it was held already as it worked, as when you were just stopping it too, it is listed as stopped by whoever did that.
 
 It stops the card only while that is working and still stands as `stands` says. So an app can't stop a card that has moved on since the app read it. The card may still move on in the moment between that check and the stop, and is then stopped where it has got to.
 
@@ -279,9 +281,52 @@ It fails with other texts in these cases:
 
 When `hive stop` stops the card but GitHub may still merge its pull request by itself, the answer is the card, and only what `hive remote` prints says so.
 
-### The record of what apps did
+## The tool `answer_card`
 
-Each call of `stop_card` adds a line to `~/.hive/remote/acts.jsonl`, which only you can read, also a call that was refused or that came with the first token. No answer of `hive remote` has any of it. A line is JSON, such as:
+It answers what a card asks, or tells a card that is stuck what to do differently, as `hive answer "<text>"` does in the card's worktree, and needs [the act token](#the-act-token). It takes `card` and `stands` as [`stop_card`](#the-tool-stop_card) does, and `text`, which has 1 to 4,000 characters. In the `curl` above, with `act-token` in place of `token`, the `params` are then `{"name":"answer_card","arguments":{"card":"LAB-12","stands":"9f2c41d07ab35e68","text":"As a CSV."}}`. It answers once the card is under way, with the card as `get_card` then gives it, and the card runs on by itself.
+
+**It approves no gate.** A card whose status is `Approve?` is yours to answer, and the tool refuses it, whatever `text` is. `hive answer` itself refuses it too when an app has it run, so a card that comes to a gate just after the tool looked at it isn't approved either.
+
+It answers the card only while that still stands as `stands` says. The card may still move on in the moment between that check and the answer, and what it then asks gets the text, unless that is a gate.
+
+Otherwise the tool fails, says why, and changes nothing. Each of these texts but that of a gate goes on with how the card stands now, as in `It is now Working: build.`:
+
+- **`Not answered: the card waits at a gate, and answer_card approves none.`**
+- **`Not answered: the human has the card's step.`** You took the step over with `hive take`, and still have it.
+- **`Not answered: this was already answered.`** The question that the app read has its answer by now, from you or from an app.
+- **`Not answered: the card no longer stands as it did.`** `stands` is of another moment.
+- **`Not answered: the card takes no answer as it stands.`** It works, say, or waits on its pull request.
+
+When `hive answer` was run but ended with an error, what it said is only in what `hive remote` prints, since it names folders and commands on this computer. The tool then gives the first of these that is so, or one of the texts above when the card has moved on:
+
+- **`hive was told to answer the card, but hasn't said yet that it goes on. What hive remote prints says why.`** It took longer than 2 minutes. The card may still go on.
+- **`The card was given the answer, but couldn't go on. What hive remote prints says why.`** The answer is kept, so once what is wrong is put right, `resume_card` or `hive resume` goes on with it.
+- **`Not answered: hive couldn't answer the card. What hive remote prints says why.`**
+
+It fails with other texts in these cases:
+
+- **The card can't be read any more,** such as when its worktree has gone. It then says `The card was answered, but hive can't give how it stands now.` and why. When `hive answer` ended with an error, it says `hive was told to answer the card, which ended with an error, and hive can't give how the card stands now.` and why.
+- **`get_card` would fail too** for that `card`.
+- **`stands` or `text` isn't there or is no text,** `text` has only spaces or more than 4,000 characters, or something else is given too.
+- **It can't be [recorded](#the-record-of-what-apps-did).** Nothing is answered then.
+
+## The tool `resume_card`
+
+It has a card that is stuck go on from where it stopped, as `hive resume` does in the card's worktree, and needs [the act token](#the-act-token). It takes `card` and `stands` as [`stop_card`](#the-tool-stop_card) does. It goes on with the cards that **Resume** in [Telegram](telegram-notifications.md) does, and like that, only while the card is still stuck where it was. It answers once the card is under way, with the card as `get_card` then gives it, and the card runs on by itself. When all that was left was to finish the card's breakdown into sub-issues, its worktree is gone then, so it says `The card was resumed, but hive can't give how it stands now.` and why.
+
+It approves no gate and answers no question. The card may still move on in the moment between the check and the resume. `hive resume` then goes on from where it has got to, and does no more at a question or a gate than show it.
+
+Otherwise the tool fails, says why, and changes nothing. Each of these texts goes on with how the card stands now:
+
+- **`Not resumed: the human has the card's step.`**
+- **`Not resumed: the card is no longer stuck where it was.`** `stands` is of another moment.
+- **`Not resumed: the card isn't stuck where it can go on.`** It works, asks something, waits at a gate or on its pull request, or hive can't read its run or its factory.
+
+When `hive resume` ended with an error, or the card can't be read any more, it says what `answer_card` does, with `resume` and `resumed` in place of `answer` and `answered`. It fails in the same other cases too, but for those of `text`.
+
+## The record of what apps did
+
+Each call of `stop_card`, `answer_card` or `resume_card` adds a line to `~/.hive/remote/acts.jsonl`, which only you can read, also a call that was refused or that came with the first token. No answer of `hive remote` has any of it. A line is JSON, such as:
 
 ```json
 { "time": "2026-01-05T09:21:30.000Z", "tool": "stop_card", "card": "lab-12-export-orders", "given": { "card": "LAB-12", "stands": "9f2c41d07ab35e68" }, "did": "refused", "why": "Not stopped: the card is no longer working where it was. It is now Asking: plan." }
@@ -289,8 +334,8 @@ Each call of `stop_card` adds a line to `~/.hive/remote/acts.jsonl`, which only 
 
 - **`time`** is when the call ended, in UTC.
 - **`card`** is the name of the card's worktree. When hive found no card, it is what the app gave as `card`, or `null` when that was no text.
-- **`given`** has the arguments, as the app gave them. When they have more than 4,000 characters as JSON, it is that JSON as a text, cut there.
-- **`did`** is `done` or `refused`. It is also `done` for a card that was stopped but can't be read any more, and for one that was told to stop but hasn't ended yet.
+- **`given`** has the arguments, as the app gave them, so the whole `text` of an answer is there. When they have more than 30,000 characters as JSON, it is that JSON as a text, cut there.
+- **`did`** is `done` or `refused`. It is also `done` for a card that was stopped, answered or resumed but can't be read any more, for one that was told to stop but hasn't ended yet, and for one that was told to go on, or was given an answer, but isn't known to go on.
 - **`why`** is there only when it was refused, and is what the app was told.
 
 hive's own tokens show as `<token>` there. While hive can't read one of these, `card` and `given` are `null`. The line is written as the call ends, so a call that is under way when `hive remote` is killed has none. hive never shortens the file, so remove it when you no longer need it.
@@ -309,4 +354,4 @@ What an app asks for may go to the company behind its model, so an answer has on
 
 ## What it can't do
 
-It can't start, answer or resume a card, approve one at a gate, or change a space. All that an app can do to a card is to stop it, and only with [the act token](#the-act-token), so give an app that token only when it is to act. It doesn't show what the agent said and did in a step, as `hive follow` does, nor any hand-off but the last one of a card that asks something or is stuck.
+It can't start a card, approve one at a gate, or change a space. All that an app can do to a card is to stop, answer or resume it, and only with [the act token](#the-act-token), so give an app that token only when it is to act. It doesn't show what the agent said and did in a step, as `hive follow` does, nor any hand-off but the last one of a card that asks something or is stuck.

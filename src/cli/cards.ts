@@ -19,13 +19,13 @@ import { stopCard } from "../card/hold.ts";
 import { begin } from "../card/issue-start.ts";
 import { logSummary } from "../card/log-summary.ts";
 import { missedRuns } from "../card/missed.ts";
-import { position } from "../card/position.ts";
+import { QUESTION, position } from "../card/position.ts";
 import { ChangedRun, carriedIn, holdOf, isLocked, isTrialByRecord, readRun, saveEnding, saveRun } from "../card/run-file.ts";
-import { moveRun } from "../card/run-factory.ts";
+import { factoryFor, moveRun } from "../card/run-factory.ts";
 import type { Handoff, Run } from "../card/run-types.ts";
 import { answerGate, resumeRun } from "../card/run.ts";
 import { holdRun, importsIn } from "../card/start.ts";
-import { askedBy } from "../card/stop-way.ts";
+import { askedBy, dropAskedBy } from "../card/stop-way.ts";
 import { hearInterrupt, trialOver } from "../card/stop.ts";
 import { takeStep } from "../card/take.ts";
 import { HiveError } from "../error.ts";
@@ -97,6 +97,7 @@ export async function start(folder: string, text: string, from?: string, own?: s
 export async function answer(text: string): Promise<void> {
   await alone(cardCheckout(), async () => {
     const run = keptRun();
+    if (askedBy() === "app") refuseGate(run);
     const factory = moveRun(run);
     answerGate(factory, run, text);
     const lines = await settleQuestion(run);
@@ -105,6 +106,12 @@ export async function answer(text: string): Promise<void> {
     takeUp(run);
     await goOn(factory, run, tell);
   });
+}
+
+/** Throws a HiveError when the card waits at a gate, which no AI app answers. hive remote looks before it has hive answer run, but the card may come to a gate just after that. It is asked before moveRun, which may save the run, so that the card stays as it was. */
+function refuseGate(run: Run): void {
+  const { gate } = position(factoryFor(run), run);
+  if (gate !== undefined && gate !== QUESTION) throw new HiveError("This card waits at a gate, and an AI app can't approve one.");
 }
 
 export async function resume(): Promise<void> {
@@ -118,8 +125,9 @@ export async function resume(): Promise<void> {
   });
 }
 
-/** Makes the card the human's to go on with: it is stopped no more, and no watch tells of the steps that run from here as its own. */
+/** Makes the card the human's to go on with: it is stopped no more, and no watch tells of the steps that run from here as its own. Its agents aren't told who asked for that. */
 function takeUp({ folder }: Run): void {
+  dropAskedBy();
   holdOf(folder).lift();
   carriedIn(folder).drop();
 }

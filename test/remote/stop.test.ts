@@ -6,49 +6,22 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import type { AddressInfo } from "node:net";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { END } from "../../src/factory/factory.ts";
-import { holdOf, isLocked, lockRun, readRun, runnerOf, saveRun } from "../../src/card/run-file.ts";
-import type { Run } from "../../src/card/run-types.ts";
-import { hiveFolder } from "../../src/files.ts";
+import { holdOf, isLocked, runnerOf } from "../../src/card/run-file.ts";
 import { fileOf } from "../../src/git/git.ts";
-import { serve } from "../../src/remote/serve.ts";
 import { CLI, otherComputer, test, until } from "../dispatching.ts";
-import { FACTORY, inSpace, modeOf, takenOver } from "../fake-claude.ts";
+import { FACTORY, inSpace, takenOver } from "../fake-claude.ts";
 import { workingClaude } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
-import { aRepo, acting, getCard, handedOff, newCard, remoteFileIn, startRemote, stopCard } from "./remote-shared.ts";
-import type { Remote } from "./remote-shared.ts";
+import { aRepo, acted, acting, change, getCard, handedOff, loseFactory, newCard, remoteFileIn, servedWith, spoilToken, standsOf, startRemote, stopCard, works } from "./remote-shared.ts";
+import type { Asked } from "./remote-shared.ts";
 
-/** What a test asks: a hive remote, or a server of the test's own. */
-type Asked = Pick<Remote, "url" | "token" | "act" | "home">;
-
-/** The lines of the record in that home folder. */
-function actsIn(home: string): any[] {
-  const file = remoteFileIn(home, "acts.jsonl");
-  return existsSync(file) ? readFileSync(file, "utf8").split("\n").slice(0, -1).map((line) => JSON.parse(line)) : [];
-}
-
-/** The result of a call of stop_card with the act token, or with the one that `remote` has when `token` says so, once it is seen that the answer has nothing that it is to leave out, nor any of `pids`, and that the call added one line to the record, which only the user can read. Gives that line too, without its time. */
-async function stop(remote: Asked, args: unknown, { token = "act", pids = [] }: { token?: "act" | "first"; pids?: number[] } = {}) {
-  const before = actsIn(remote.home).length;
-  const start = Date.now();
-  const answer = await stopCard(token === "act" ? acting(remote) : remote, args);
-  for (const hidden of [homedir(), tmpdir(), remote.home, remote.token, remote.act, "hive stop", ...pids.map(String)]) assert.ok(!answer.text.includes(hidden), `${hidden} is in ${answer.text}`);
-  assert.doesNotMatch(answer.text, /\bkill\b|\/repo\b/);
-  const lines = actsIn(remote.home);
-  assert.equal(lines.length, before + 1, "it added one line");
-  assert.equal(modeOf(remoteFileIn(remote.home, "acts.jsonl")), 0o600);
-  const { time, ...line } = lines.at(-1);
-  assert.equal(new Date(time).toISOString(), time, "it is in UTC");
-  assert.ok(Date.parse(time) >= start && Date.parse(time) <= Date.now(), time);
-  return { ...answer, line };
-}
+/** The result of a call of stop_card, as acted gives it. */
+const stop = (remote: Asked, args: unknown, how?: Parameters<typeof acted>[3]) => acted(remote, "stop_card", args, how);
 
 /** Starts a card of `text` with hive run, as in a terminal, and gives back its worktree, called `name`, once its agent is at work. */
 async function workingCard(t: TestContext, checkout: string, started: string, name: string, text = name): Promise<string> {
@@ -62,8 +35,6 @@ async function workingCard(t: TestContext, checkout: string, started: string, na
   remember();
   return path.join(`${checkout}-worktrees`, name);
 }
-
-const standsOf = async (remote: Asked, card: string): Promise<string> => (await getCard(remote, { card })).found.stands;
 
 test("stop_card stops a card that works, as hive stop does, and gives it as get_card then does, and with the first token it stops nothing", async (t) => {
   const { started, ended } = workingClaude(t);
@@ -99,14 +70,6 @@ test("stop_card hides a path and a token in the card's title, and cuts it", asyn
   assert.deepEqual([found.status, found.title], ["Stuck", `${title.slice(0, 4000)} … (cut, ${title.length.toLocaleString("en-US")} characters in all)`]);
 });
 
-/** Has this process work on the card in `folder`, and gives back what ends that. */
-function works(t: TestContext, folder: string): () => void {
-  const free = lockRun(folder) ?? assert.fail("it is locked already");
-  t.after(free);
-  return free;
-}
-
-const change = (folder: string, more: Partial<Run>) => saveRun({ ...readRun(folder)!, ...more });
 const ASKS = { handoffs: [{ ...handedOff("plan", "Which?", null), needsHuman: true }] };
 const TO_BUILD = { handoffs: [handedOff("plan", "The plan.", "build")] };
 const AT_END = { handoffs: [handedOff("build", "Built.", END)] };
@@ -121,8 +84,6 @@ const NONE = "No card has that issue or worktree name.";
 const NO_STANDS = "stop_card needs stands as text: what get_card gave as stands of the card.";
 const NO_CARD = "stop_card needs card as text: an issue such as LAB-123 or #12, or the name of a card's worktree.";
 
-/** Has the card's factory not be there, so that it can't be read. */
-const loseFactory = (folder: string) => change(folder, { factory: path.join(folder, "gone") });
 /** Changes the text of the card's run, but not what it says, as something other than hive. */
 const touchRun = (folder: string) => writeFileSync(fileOf(folder), `${readFileSync(fileOf(folder), "utf8")}\n`);
 
@@ -209,8 +170,8 @@ test("the record has none of hive's tokens, has what is long cut, and names noth
     assert.ok(!readFileSync(remoteFileIn(home, "acts.jsonl"), "utf8").includes(token));
   }
 
-  const long = JSON.stringify({ card: "a", stands: "x".repeat(5000) });
-  assert.equal((await stop(remote, JSON.parse(long))).line.given, `${long.slice(0, 4000)} … (cut, ${long.length.toLocaleString("en-US")} characters in all)`);
+  const long = JSON.stringify({ card: "a", stands: "x".repeat(31_000) });
+  assert.equal((await stop(remote, JSON.parse(long))).line.given, `${long.slice(0, 30_000)} … (cut, ${long.length.toLocaleString("en-US")} characters in all)`);
 
   rmSync(path.join(home, ".hive/dispatcher/token"));
   mkdirSync(path.join(home, ".hive/dispatcher/token")); // Which can't be read as a file.
@@ -255,27 +216,6 @@ test("stop_card stops nothing while its record can't be written, and says so", a
 const LEFT = "The card was stopped, but hive can't give how it stands now.";
 const NO_TOKEN = "hive can't read one of its own tokens, so it can't keep it out of an answer.";
 
-/** Has a folder in the place of the dispatcher's token until the test ends, which can't be read as a file. */
-function spoilToken(t: TestContext): void {
-  const token = path.join(homedir(), ".hive/dispatcher/token");
-  mkdirSync(token, { recursive: true });
-  t.after(() => rmSync(token, { recursive: true, force: true }));
-}
-
-/** A server of the test's own, for which `stops` is what hive stop does. Also what it was told that an answer doesn't say, and what it had run. */
-async function servedWith(t: TestContext, stops: () => { ok: boolean; said: string }): Promise<{ remote: Asked; told: string[]; ran: unknown[] }> {
-  const [told, ran]: [string[], unknown[]] = [[], []];
-  hiveFolder("remote");
-  const [token, act] = ["a".repeat(64), "b".repeat(64)];
-  const { server, end } = serve({ read: token, act }, (text) => told.push(text), async (...asked) => {
-    ran.push(asked);
-    return stops();
-  });
-  await once(server.listen(0, "127.0.0.1"), "listening");
-  t.after(end);
-  return { remote: { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, token, act, home: homedir() }, told, ran };
-}
-
 /** Each row is a card at work of which hive can't read all, what makes it so before the app asks how it stands, and what happens to it after that. */
 const HALF_READ: [what: string, make: (folder: string) => void, move: (folder: string) => void][] = [
   ["whose run something other than hive changed", touchRun, () => {}],
@@ -290,7 +230,7 @@ for (const [what, make, move] of HALF_READ) {
     change(folder, TO_BUILD);
     make(folder);
     const free = works(t, folder);
-    const { remote, ran } = await servedWith(t, () => (holdOf(folder).put("app"), free(), { ok: true, said: "" }));
+    const { remote, ran } = await servedWith(t, async () => (holdOf(folder).put("app"), free(), { ok: true, said: "" }));
     const { found: before } = await getCard(remote, { card: "a-card" });
     assert.deepEqual([before.status, before.step], ["Working", null]);
     move(folder);
@@ -344,7 +284,7 @@ for (const [how, ok, happens, says, did] of ENDS) {
     change(folder, TO_BUILD);
     const free = works(t, folder);
     const printed = `Wait until it does, or stop it with:\n  kill ${process.pid}\nin ${folder}`;
-    const { remote, told, ran } = await servedWith(t, () => {
+    const { remote, told, ran } = await servedWith(t, async () => {
       happens(folder, free, t);
       return { ok, said: printed };
     });
