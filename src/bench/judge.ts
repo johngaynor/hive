@@ -55,7 +55,7 @@ export async function judgeTrial(run: Run, task: Task, model: string, patch: str
 
 const isLabel = (label: string): label is Correct => Object.hasOwn(LABELS, label);
 
-/** What the judge is told. It isn't told which factory the trial went through, nor that the labels have scores. */
+/** What the judge is told. It isn't told which factory the trial went through. */
 function messageOf({ title, prompt, successCriteria }: Task, change: string): string {
   const id = randomUUID().slice(0, 8); // So that nothing that others wrote can end its part and go on as hive.
   return `# The success criteria
