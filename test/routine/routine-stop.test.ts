@@ -9,8 +9,9 @@ import { test } from "node:test";
 import { parse } from "yaml";
 import { routinesOf } from "../../src/card/overview.ts";
 import { listRoutines } from "../../src/cli/cards.ts";
+import { readImports } from "../../src/factory/imports.ts";
 import { importing, sharedRoutine, withImports } from "../factory/imports-shared.ts";
-import { fetchShipped } from "../factory/shipped-shared.ts";
+import { fetchShipped, unfetchShipped } from "../factory/shipped-shared.ts";
 import { isGoing, rowsIn, startDispatcher } from "../dispatching.ts";
 import { ROUTINE, answered, clonedRepo, commands, holdWorktrees, letTestsRun, setEnv, until } from "../fake-claude.ts";
 import { STOP } from "../fake-cli.ts";
@@ -228,6 +229,35 @@ for (const [what, isThere, ends] of IMPORTING) {
   });
 }
 
+/** The routines that hive ships, in the order that hive do lists them. */
+const SHIPPED = ["dead-code", "doc-promises", "flaky-tests", "guard", "lessons", "promises", "security", "test-analysis"];
+const shipped = (name: string) => path.join(import.meta.dirname, "../../routines", name);
+/** What hive says of a routine that it ships whose import can't be fetched, up to why git couldn't. */
+const unfetched = (name: string) => `${shipped(name)} can't be used:\n- imports/base.yaml: git couldn't fetch ${readImports(shipped(name)).imports[0]!.commit} of johngaynor/hive-factories: `;
+
+test("while what hive's own routines import can't be fetched, hive do of one says so and fails, starts no agent, and leaves nothing", (t) => {
+  const { checkout } = clonedRepo(t);
+  const here = commands(t, { claude: 'touch "$(dirname "$0")/started"' });
+  const before = stateOf(checkout);
+  unfetchShipped(t);
+  const { status, stdout, stderr } = hive(checkout, "do", "flaky-tests");
+  assert.deepEqual([status, stdout], [1, ""]);
+  assert.ok(stderr.startsWith(unfetched("flaky-tests")), stderr);
+  assert.ok(!existsSync(path.join(here, "started")), "no agent starts");
+  assert.deepEqual(stateOf(checkout), before);
+  assert.deepEqual(readdirSync(path.join(checkout, ".git")).filter((name) => /^hive-(reports|routines)/.test(name)), [], "no report, and no line in the record");
+});
+
+test("while what hive's own routines import can't be fetched, hive do lists none of them, and says why of each, in their order", (t) => {
+  unfetchShipped(t);
+  const { status, stdout, stderr } = hive(tmpdir(), "do");
+  assert.deepEqual([status, stderr], [0, ""]);
+  const [head, ...reasons] = stdout.trimEnd().split("\n\n");
+  assert.equal(head, `The routines, each run with node ${CLI} do <routine>:`);
+  assert.equal(reasons.length, SHIPPED.length, stdout);
+  for (const [i, name] of SHIPPED.entries()) assert.ok(reasons[i]!.startsWith(unfetched(name)), reasons[i]);
+});
+
 /** Each row is what hive do is given that is no routine, how it ends, and what it says before the list. */
 const LISTED: [args: string[], status: number, says: string][] = [
   [[], 0, ""],
@@ -240,8 +270,8 @@ for (const [args, expected, says] of LISTED) {
     const { status, stdout, stderr } = hive(tmpdir(), "do", ...args); // In no checkout, so that there is nothing to say of automations.
     const [said, other] = expected === 0 ? [stdout, stderr] : [stderr, stdout];
     assert.deepEqual([status, other], [expected, ""]);
-    const lines = ["dead-code", "doc-promises", "flaky-tests", "guard", "lessons", "promises", "security", "test-analysis"].map((name) => {
-      const { description } = parse(readFileSync(path.join(import.meta.dirname, "../../routines", name, "factory.yaml"), "utf8"));
+    const lines = SHIPPED.map((name) => {
+      const { description } = parse(readFileSync(path.join(shipped(name), "factory.yaml"), "utf8"));
       assert.match(description, /\w/);
       return `  ${name.padEnd("test-analysis".length)}   ${description}\n`;
     });
