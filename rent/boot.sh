@@ -94,8 +94,10 @@ ask() {
   esac
 }
 
-# Has the firewall refuse the tests' user all connections to the service that hands
-# out this machine's role, which may read the secrets. A reboot takes the rule away.
+# Has the firewall refuse every user but this one all connections to the service that
+# hands out this machine's role, which may read the secrets. So a test can't get there
+# through a process of root or of another user either, such as Tailscale's. A reboot
+# takes the rule away. There is no rule without the mark, or where that names this user.
 # Where the mark names this user, src/runner/worker.sh runs the tests as this one,
 # which needs the role itself. Where it isn't there, as on a machine from an older
 # image, that script runs them so only when there is a file ~/.hive/unsandboxed-tests,
@@ -103,15 +105,16 @@ ask() {
 # That script sets the same rule before each run, where it is missing, and
 # test/runner/worker-user.test.ts fails when the two differ.
 refuse_role() {
-  local user rule
+  local user me rule
   [ -e "$tests_mark" ] || return 0
   user=$(cat -- "$tests_mark" 2>&1) || { hidden "$user" >&2; return 1; }
   if ! [[ $user =~ ^[a-z_][a-z0-9_-]*$ ]]; then
     echo "$tests_mark doesn't have the name of a user." >&2
     return 1
   fi
-  [ "$user" != "$(id -un)" ] || return 0
-  rule=(OUTPUT --proto tcp --destination "$metadata_address" --match owner --uid-owner "$user" --jump REJECT)
+  me=$(id -un) || return 1
+  [ "$user" != "$me" ] || return 0
+  rule=(OUTPUT --proto tcp --destination "$metadata_address" --match owner ! --uid-owner "$me" --jump REJECT)
   sudo iptables --check "${rule[@]}" > /dev/null 2>&1 < /dev/null || quietly sudo iptables --append "${rule[@]}"
 }
 
