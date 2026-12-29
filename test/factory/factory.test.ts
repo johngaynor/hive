@@ -1426,7 +1426,7 @@ test("readFactory gives each suite, in the order of their folders, with its task
   writeSuite(folder, "b", { "suite.yaml": "name: By stage\nstage: deep\n" });
   writeSuite(folder, "c", { "suite.yaml": "name: By outer stage\nstage: look\n" });
   const text = { prompt: "Tidy it.", successCriteria: "It is tidy." };
-  const none = { scorerModel: "", configurations: [], stopBefore: null, tasks: [] };
+  const none = { scorerModel: null,configurations: [], stopBefore: null, tasks: [] };
   assert.deepEqual(readFactory(folder).suites, [
     { ...none, slug: "a", name: "By worker", target: { worker: "other" }, stopBefore: [] },
     { ...none, slug: "b", name: "By stage", target: { stage: "deep" } },

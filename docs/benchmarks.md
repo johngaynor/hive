@@ -1,6 +1,6 @@
 # Benchmarks
 
-A benchmark suite says how to measure a factory: by running past cards through it again, and judging what comes out. **hive checks the suites of a factory whenever it reads the factory for cards, so a suite that is wrong is refused then, and [`hive bench`](#running-a-suite) runs the tasks of one that measures whole cards.** It keeps what each run did, cost and took, and [`hive bench show`](#reading-the-comparison) compares two factories by that. It doesn't judge yet whether what came out is right.
+A benchmark suite says how to measure a factory: by running past cards through it again, and judging what comes out. **hive checks the suites of a factory whenever it reads the factory for cards, so a suite that is wrong is refused then, and [`hive bench`](#running-a-suite) runs the tasks of one that measures whole cards.** It keeps what each run did, cost and took, and [`hive bench show`](#reading-the-comparison) compares two factories by that. With a `correctnessScorer` in the suite, [a judge says of each trial that ended `done` whether it did its task](#judging-whether-a-trial-did-its-task). The comparison doesn't have that yet.
 
 Two words are the Open Factory Spec's. A **task** is one past card as a file. A **trial** is one run of one task through one factory. The trial that [the log](the-log.md#judging-the-reviews-readers) tells of is another thing: that of the readers of the review step.
 
@@ -45,7 +45,7 @@ hive reads these of a suite:
 | `name` | What to call the suite. It needn't be the name of its folder |
 | `worker`, `stage` or `scopeMode: task` | What it measures: one worker, one step, or a whole card. It has exactly one of the three. A `stage` can also be [a step inside another, or one with steps inside it](the-factory-spec.md#steps-inside-a-step) |
 | `tasks` | Its tasks, in order, each by its file's name without `.yaml`. With none, the suite has no tasks |
-| `correctnessScorer.model` | The model that judges whether a trial is right |
+| `correctnessScorer.model` | The model that [judges whether a trial did its task](#judging-whether-a-trial-did-its-task). With a `correctnessScorer` that names none, as in `correctnessScorer: {}`, Claude Code chooses it. With no `correctnessScorer`, no trial is judged |
 | `configurations` | The ways to run the tasks that are to be compared, each with a `name` and, in `workers`, the `model` or the `harness` that some of the factory's workers get in it. hive takes a worker there with only a `model` to be for Claude Code |
 
 And these of a task: `title`, `prompt`, `successCriteria`, `tags`, and the repo and commit in `startingRepoRefs` that a trial starts from. An entry there has one of two forms: `github.com:<owner>/<repo>@<commit>`, or a mapping with `codeForge`, `owner`, `repo` and `ref`. In the second, the `codeForge` can be `github` or `github.com`.
@@ -113,11 +113,11 @@ hive bench ~/factories/shop/benchmarks/speed --candidate ~/factories/shop-cheap 
 ```
 2 tasks, 2 runs each, 2 factories: 8 trials, about $86.40 by the mean of this repo's 12 runs of cards.
 lab-123, at its start: tests passed
-lab-123, as it is, run 1 of 2: done, $10.80, 41 minutes, tests passed
-lab-123, candidate, run 1 of 2: asked, $4.05, 18 minutes, tests failed
+lab-123, as it is, run 1 of 2: done, $10.80, 41 minutes, tests passed, judged right
+lab-123, candidate, run 1 of 2: asked, $4.05, 18 minutes, tests failed, not judged
 ```
 
-- **The cost is a guess from [the log](the-log.md) of the real repo:** the number of trials times what a run of a card cost there on average, with its judges. A run with no cost in the log doesn't count. When none has one, or the log can't be read, hive says so and gives no cost.
+- **The cost is a guess from [the log](the-log.md) of the real repo:** the number of trials times what a run of a card cost there on average, with the judges of the factory's [scorers](the-factory-spec.md#scorers). It leaves out the judges of the suite's `correctnessScorer`, which come on top. A run with no cost in the log doesn't count. When none has one, or the log can't be read, hive says so and gives no cost.
 - **The factory as it is** is the one that the repo's space names, as for [`hive run <card>`](spaces.md#spaces). The suite can be in that one, in the candidate or in any other. The candidate needs no space.
 - **The order** is run by run, then task by task as the suite has them, and as it is before the candidate.
 - **Change neither factory until it has ended.** Each trial reads its factory anew as it starts, so the later ones would go through the changed one. The suite is read only once.
@@ -127,11 +127,12 @@ Each trial works in [a repo of its own](#a-trials-repo), in `~/hive-bench/<id>/<
 
 1. hive keeps what it did, as below.
 2. **It runs all the tests once on what the trial left,** committed or not, as `hive test` does with no areas. They are no part of the trial's cost or time. [`hive compute`](tests.md#what-the-tests-use) counts each run of the tests in a trial, also those of its steps, in the real repo's row.
-3. It adds the trial's line and removes its repo. What it can't remove, it names as the benchmark ends, and that is yours to remove.
+3. With a `correctnessScorer` in the suite, [a judge](#judging-whether-a-trial-did-its-task) says whether a trial that ended `done` did its task, also when the tests failed or couldn't be run.
+4. It adds the trial's line and removes its repo. What it can't remove, it names as the benchmark ends, and that is yours to remove.
 
 **A trial that can't start, or that stops with no end, counts as `failed`, and the others go on.** So does one at a step that crashed. The line says why.
 
-**A session that reaches a usage limit waits until that resets,** [as a card's does](what-an-agent-can-do.md#what-an-agent-can-do), and its trial waits with it, which can be days at a weekly limit. `hive bench` prints nothing of the wait.
+**A session that reaches a usage limit waits until that resets,** [as a card's does](what-an-agent-can-do.md#what-an-agent-can-do), and its trial waits with it, which can be days at a weekly limit. So does a judge's. `hive bench` prints nothing of the wait.
 
 **Beside the trials, hive runs all the tests once at the commit that each task starts from, with nothing changed,** as `hive test` does with no areas. With `--task`, it does so only for the tasks named. So you see which failures were there before any trial, and don't take them for a factory's. For each task it prints one of these:
 
@@ -145,6 +146,23 @@ lab-123, at its start: tests not run. <why>
 - **A trial starts without waiting for them.** They run one at a time, in the order of the tasks, and don't count for `--at-once`. So a task's line can come before or after those of its trials. The benchmark ends once both the trials and these have ended.
 - **They are in no trial's cost or time.** But a trial's minutes are elapsed time, so one that shares the computer, or the dispatcher's machines, with such a run can take longer. A run of all the tests in a trial, or on what it left, can also have to wait for such a run to end, since [runs take turns](tests.md#taking-turns-with-the-tests), with a dispatcher and without.
 - **`hive compute` counts them as a trial's,** in the real repo's row.
+
+### Judging whether a trial did its task
+
+When the suite has a `correctnessScorer`, each trial that ended `done` gets one judge, which is no step of the factory. It is a fresh session in the trial's worktree [that only reads](what-an-agent-can-do.md#what-an-agent-can-do), as a scorer's judge is. It is given the task's `title`, `prompt` and `successCriteria`, and the whole text of the trial's `change.patch`, and gives one of these labels, with why:
+
+| Label | When |
+| -- | -- |
+| `right` | The change meets every item of the success criteria |
+| `partly` | Exactly one item isn't met, and at least one is |
+| `wrong` | More than one item isn't met, or no item is met. So a trial of a task with only one item is `right` or `wrong` |
+
+- **The patch is what counts as the change,** since the tests may have left files in the worktree. The judge is told so, and also when the patch is empty.
+- **hive doesn't tell the judge which factory the trial went through.** But the path of the folder that it works in has `as-is` or `candidate` in it.
+- **What it costs and how long it takes are no part of the trial's cost and time.** The trial's line has its cost apart.
+- **A trial that ended `failed` or `asked` gets no judge,** and its printed line says `not judged`.
+- **A trial that hive couldn't have judged says `not judged` too,** and the benchmark goes on. hive says why, as in `hive couldn't judge lab-123-as-is-1: its change couldn't be kept`. That is so when the judge's session fails, as on a patch that is more than the model takes, when it gives no answer or another label, and when it can't be started. hive doesn't try it again.
+- **With no `correctnessScorer`,** there is no judge, and the printed line says nothing of one.
 
 ### What hive keeps of a benchmark
 
@@ -164,8 +182,10 @@ All of it is in git's folder of the real repo, the `.git` of its main folder, wh
 | `steps` | The `cost` and `seconds` of each step, over all its runs |
 | `sentBack`, `asks` | How often a step sent the card back, and how often one asked, also when hive answered. Both are counted as [`hive log`](the-log.md) counts them |
 | `testsPassed` | Whether the tests passed on what it left, or `null` when they weren't run, as when the card couldn't start, or couldn't be, as when the dispatcher refused them. hive then says that `tests.txt` has why |
+| `correct` | The label that [the judge](#judging-whether-a-trial-did-its-task) gave, `right`, `partly` or `wrong`, or `null` when the trial wasn't judged. The key isn't there when the suite has no `correctnessScorer` |
+| `judgeCost` | What that judge cost, in US dollars, as far as hive knows, also when it gave no label. It is 0 when there was none, and isn't there when `correct` isn't |
 
-The cost and the time of the factory's scorers aren't in these.
+The cost and the time of the factory's scorers aren't in these. Nor are those of the judge in `cost`, `seconds` and `steps`.
 
 **`hive-bench/<id>/<task>-<side>-<n>/` has what the trial did,** unless its card couldn't start:
 
@@ -175,6 +195,7 @@ The cost and the time of the factory's scorers aren't in these.
 | `hive-run.json` | Its run, with each step's hand-off |
 | `change.patch` | All that it changed since the task's commit, committed or not, but what git ignores. `git apply` makes the same change in a checkout of that commit |
 | `tests.txt` | What the tests printed |
+| `judge.txt` | The judge's label on the first line, then a blank line, and why. It is there only when the judge gave a label |
 
 **`hive-bench/<id>/starts.jsonl` has a line for each task whose tests hive ran [at the commit that it starts from](#running-a-suite),** or tried to:
 
@@ -185,15 +206,15 @@ The cost and the time of the factory's scorers aren't in these.
 
 **`hive-bench/<id>/<task>-start/tests.txt` has what those tests printed,** or why they couldn't be run, as when the dispatcher refused them. When hive couldn't make their repo or this folder, there is no such file, and only the line that `hive bench` printed says why.
 
-When hive can't keep one of a trial's files, its line or a line of `starts.jsonl`, it says so and goes on. When it can't read the trial's log, the line has no `steps`, and 0 for `cost`, `seconds`, `sentBack` and `asks`.
+When hive can't keep one of a trial's files, its line or a line of `starts.jsonl`, it says so and goes on. With no `judge.txt` for that reason, the label is still in the line. Without the whole of `change.patch`, the trial isn't judged. When it can't read the trial's log, the line has no `steps`, and 0 for `cost`, `seconds`, `sentBack` and `asks`.
 
 ### Stopping a benchmark
 
-**Ctrl-C stops all of it.** No other trial starts, and no other step. The agents and the tests at work hear it too, and once they have ended, hive removes their trials' repos and keeps nothing of them. The same goes for the tests that run [at the commit that a task starts from](#running-a-suite): their repo goes, and they get no line in `starts.jsonl`. What had ended before stays. It exits with 130, and with 0 when all trials had ended by then. No command goes on with a benchmark that was stopped.
+**Ctrl-C stops all of it.** No other trial starts, and no other step. The agents, the tests and the judges at work hear it too, and once they have ended, hive removes their trials' repos and keeps nothing of them. The same goes for the tests that run [at the commit that a task starts from](#running-a-suite): their repo goes, and they get no line in `starts.jsonl`. What had ended before stays. It exits with 130, and with 0 when all trials had ended by then. No command goes on with a benchmark that was stopped.
 
 - **Once all trials have ended, Ctrl-C stops only the tests at the tasks' starts that are left.** The benchmark still counts as `done`. hive says how many tasks have no line in `starts.jsonl` for that, as in `hive was stopped before it had run the tests at the start of 2 tasks, which have no line in starts.jsonl.`
-- **`hive stop` in the worktree of a trial that is at one of its steps does the same,** and not only for that trial, since one hive runs them all. Once a trial has ended, as while hive runs the tests on what it left, `hive stop` there only says that there is nothing to stop, and the benchmark goes on. `hive stop` looks at that right before it interrupts the benchmark, so only a trial that ends in that very moment has all of it stopped.
-- **After a second Ctrl-C, or a `kill`, hive ends at once** and removes nothing. Then `~/hive-bench/<id>` is yours to remove. Look first whether an agent is still at work in it.
+- **`hive stop` in the worktree of a trial that is at one of its steps does the same,** and not only for that trial, since one hive runs them all. Once a trial has ended, as while hive runs the tests on what it left or a judge is at work on it, `hive stop` there only says that there is nothing to stop, and the benchmark goes on. `hive stop` looks at that right before it interrupts the benchmark, so only a trial that ends in that very moment has all of it stopped.
+- **After a second Ctrl-C, or a `kill`, hive ends at once** and removes nothing. Then `~/hive-bench/<id>` is yours to remove. Look first whether an agent or a judge is still at work in it.
 
 ### What it refuses to run
 

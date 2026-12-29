@@ -3,14 +3,24 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { TAKES_AREAS, commands, fakeClaude, until } from "../fake-claude.ts";
 import { CLI, hive, workingClaude } from "../fake-cli.ts";
+import { judged } from "../fake-scorer.ts";
 import { remember } from "../leftovers.ts";
-import { BENCHES, atStart, benchRepo, done, inBenches, keptIn, linesIn, oneTask, printedIn, textIn, writeSuite } from "./suite-shared.ts";
+import { BENCHES, SUITE, atStart, benchRepo, claudeThat, done, inBenches, keptIn, linesIn, oneTask, printedIn, textIn, writeSuite } from "./suite-shared.ts";
+
+/** A suite whose trials are judged. */
+const SCORED = `${SUITE}correctnessScorer: { model: opus }\n`;
+
+/** Has a claude whose steps answer at once, and whose judge is at work until there is a file `go` in `box`, and then gives right. Gives back whether the judge is at work. */
+function workingJudge(t: TestContext, box: string): () => boolean {
+  claudeThat(t, [done(1), judged("right")], `case "$*" in *'"label"'*)\ntrap 'exit 1' INT\ntouch "${box}/judging"\nwhile [ -d "${box}" ] && [ ! -e "${box}/go" ]; do sleep 0.05; done ;;\nesac`);
+  return () => existsSync(path.join(box, "judging"));
+}
 
 /** What a stand-in for just does for tests that go on until they are interrupted, which it says by the file `testing` in `box`. */
 const goesOn = (box: string) => `trap 'exit 1' INT\ntouch "${box}/testing"\nwhile [ -d "${box}" ]; do sleep 0.05; done`;
@@ -35,6 +45,8 @@ function running(checkout: string, ...args: string[]) {
 
 interface Stopping {
   what: string;
+  /** The text of the suite, when it isn't SUITE. */
+  suite?: string;
   /** Sets what is at work, and gives back whether the trial that is to be stopped has got to it. */
   set: (t: TestContext, box: string) => () => boolean;
   stop: (pid: number, worktree: string) => void;
@@ -69,6 +81,7 @@ const STOPPING: Stopping[] = [
     stop: CTRL_C,
     nth: 2,
   },
+  { what: "Ctrl-C while a trial's judge is at work", suite: SCORED, set: workingJudge, stop: CTRL_C, nth: 1 },
   {
     what: "Ctrl-C while the tests at a task's commit run and its trial's agent is at work",
     set: (t, box) => {
@@ -94,11 +107,11 @@ const STOPPING: Stopping[] = [
     atStart: true,
   },
 ];
-for (const { what, set, stop, nth, atStart: isAtStart = false } of STOPPING) {
+for (const { what, suite: text, set, stop, nth, atStart: isAtStart = false } of STOPPING) {
   test(`${what} stops the whole benchmark: no other trial starts, what is under way gets no line, and no repo of it is left`, async (t) => {
     const repo = benchRepo(t);
     const { checkout } = repo;
-    const suite = oneTask(repo);
+    const suite = oneTask(repo, text);
     const box = path.dirname(checkout);
     commands(t, { just: TAKES_AREAS, git: `case " $* " in *" clone "*) echo "$*" >> "${box}/clones" ;; esac\nPATH="${process.env.PATH}" exec git "$@"` });
     const isThere = set(t, box);
@@ -153,3 +166,21 @@ for (const [at, before, says] of ONLY_STARTS) {
     assert.deepEqual(inBenches(), []);
   });
 }
+
+test("hive stop in the worktree of a trial whose judge is at work says that the trial has ended, and the judge and the benchmark go on", async (t) => {
+  const repo = benchRepo(t);
+  const { checkout } = repo;
+  const suite = oneTask(repo, SCORED);
+  const box = path.dirname(checkout);
+  commands(t, { just: TAKES_AREAS });
+  const isThere = workingJudge(t, box);
+  const { said, endsBy } = running(checkout, suite);
+  await until("the judge is at work", isThere, 60);
+  const [id] = keptIn(checkout);
+  const { status, stdout, stderr } = hive(path.join(BENCHES, id!, "one-as-is-1/repo-worktrees/lab-1-the-card-one"), "stop");
+  assert.deepEqual([status, stdout, stderr], [1, "", "This trial has ended, so there is nothing to stop.\n"]);
+  const code = await endsBy(() => writeFileSync(path.join(box, "go"), ""));
+  assert.deepEqual([code, said.err], [0, ""]);
+  assert.deepEqual(linesIn(checkout, "hive-bench", id!, "trials.jsonl").map(({ ended, correct }) => [ended, correct]), [["done", "right"]]);
+  assert.deepEqual(inBenches(), []);
+});
