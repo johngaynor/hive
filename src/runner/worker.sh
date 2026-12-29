@@ -141,6 +141,7 @@ tester_runs=/var/lib/hive-tests
 # the tests run with all of this user's rights. What it holds doesn't count.
 unsandboxed=$HOME/.hive/unsandboxed-tests
 tester=
+is_tester= # Whether the user of this script is the tests' user already.
 tester_home=
 turn= # Whether this run's turn has come, so that all that runs as $tester is its own.
 
@@ -640,14 +641,18 @@ just_test() {
   return "$code"
 }
 
+# Fails unless the tests may run with no sandbox: as a user of their own, which choose_tester
+# has found by now, also when this is that user, or by the file with which the owner lets them.
+may_go_without() {
+  [ -n "$tester$is_tester" ] || [ -e "$unsandboxed" ] || fail "this computer has no sandbox for them, so they would run with all your rights. To let them, make the file ~/.hive/unsandboxed-tests on it"
+}
+
 # Sets how the tests are sandboxed here, or fails with why they can't be. A worker that
 # started before an update of hive gives no sandbox, or none with the functions of sandbox.sh.
-# With no sandbox-exec, the tests run with none only where they have a user of their own, whom
-# choose_tester has set by now, or where this is that user, or where the owner's file lets them.
 choose_sandbox() {
   local said
   if [ ! -e "$sandbox" ]; then
-    [ -e "$tester_mark" ] || [ -e "$unsandboxed" ] || fail "this computer has no sandbox for them, so they would run with all your rights. To let them, make the file ~/.hive/unsandboxed-tests on it"
+    may_go_without
     sandboxing=none
     return
   fi
@@ -665,7 +670,10 @@ choose_tester() {
   [ ! -e "$sandbox" ] && [ -e "$tester_mark" ] || return 0
   said=$(cat "$tester_mark" 2>&1) || fail "$cant: $said"
   [[ $said =~ ^[a-z_][a-z0-9_-]*$ ]] || fail "$cant: $tester_mark doesn't have the name of a user"
-  [ "$said" != "$(id -un)" ] || return 0
+  if [ "$said" = "$(id -un)" ]; then
+    is_tester=yes
+    return
+  fi
   tester=$said
   cd / # $tester may not be able to enter the folder that this was started in.
   tester_home=$(sudo -n -H -u "$tester" printenv HOME 2>&1) || fail "$cant: ${tester_home%%$'\n'*}"
@@ -757,6 +765,7 @@ run unpack > "$book/said" 2>&1 || fail "couldn't unpack the checkout: $(cat "$bo
 report=$own/report
 : > "$report"
 [ -z "$tester" ] || chmod 666 "$report"
+[ "$sandboxing" != none ] || may_go_without # Again, since the owner may have removed the file while this run waited.
 start keep_counting
 counter=$!
 disown "$counter" # Or a newer bash says that it was killed, in what hive shows.

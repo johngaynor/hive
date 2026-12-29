@@ -182,6 +182,20 @@ test("a machine with no sandbox, no user for the tests and no file that lets the
   assert.deepEqual(calls(), []);
 });
 
+test("a run that waits for its turn doesn't start once the owner has removed the file that lets the tests run with no sandbox, and says why", async (t) => {
+  const { at, home, start } = machine(t, 'echo ran >> "$BOX/ran"; until [ -e "$BOX/go" ]; do sleep 0.05; done', { mark: null, allows: true });
+  const first = start("run");
+  await until("the first runs", () => existsSync(at("ran")));
+  const second = start("run");
+  await until("the second waits", () => second.said().includes("waiting for the test runs ahead of this one: 1"));
+  rmSync(path.join(home, ".hive/unsandboxed-tests"));
+  writeFileSync(at("go"), "");
+  assert.equal(await first.ended, 0, first.said());
+  assert.equal(await second.ended, 255, second.said());
+  assert.ok(second.said().endsWith("mini: this computer has no sandbox for them, so they would run with all your rights. To let them, make the file ~/.hive/unsandboxed-tests on it\n"), second.said());
+  assert.equal(readFileSync(at("ran"), "utf8"), "ran\n");
+});
+
 /** Each row is which of the three places that a worker goes by are there, and whether it says at its start that its tests aren't sandboxed. */
 const NOTED: [there: ("sandbox" | "mark" | "file")[], isSaid: boolean][] = [
   [["sandbox"], false],
