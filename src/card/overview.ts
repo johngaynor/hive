@@ -45,8 +45,8 @@ import { SpacesUnread, asOnDisk, linkedRepos, openedRepos, repoOfSpace, spaceAt,
 import type { LinkedRepo, OtherRepo } from "../space/space.ts";
 import { checkoutOf, git, neverStarted, works, worksOnceStarted } from "../git/git.ts";
 import { routineRunning } from "../routine/routine-note.ts";
-import { ChangedRun, isLocked, readRun, runnerOf, savedAt } from "./run-file.ts";
-import type { Handoff, Run } from "./run-types.ts";
+import { isLocked, readRun, runnerOf, savedAt } from "./run-file.ts";
+import type { Run } from "./run-types.ts";
 import { hadIt, haveIt, haveItText, sessionToTake } from "./taken.ts";
 import type { Had } from "./taken.ts";
 import { limitWaitText, readLimitWait } from "../agent/limit-wait.ts";
@@ -214,8 +214,8 @@ interface RepoDid extends Did {
   repo: string;
 }
 
-/** The last hand-off of each card's run, by the card's folder. */
-type Lasts = Map<string, Handoff>;
+/** The run of each card, by the card's folder. */
+type Runs = Map<string, Run>;
 
 /** All that a step said as it ended, or why its session gave no answer. */
 interface Said {
@@ -310,9 +310,9 @@ export interface Dispatcher {
  * `reposIn` has the names of the repos that git opens of each space whose folder is among the folders, by that folder, named as `space` is, whichever folder decides. One that hive can't use isn't there, so a repo is surely gone from a space only when the space is there without it. When the last folder decides for all, only its space is there.
  * `labels` has the labels of the spaces that the cards are or may be of, in order: with one repo, of each space that it is in, and of each where hive can't tell, since it can't list its links or follow one of them, and with those of a space with several, of that space. `allLabels` says whether these are all of them. It is false with several repos, as each may be in other spaces too, with none, and while hive can't list its spaces, when only the spaces among the folders are looked at. `namesIn` has, with one repo, by each of these labels, the names that the repo has in that space, those of the links that lead to it, or null when hive can't tell them all. With several repos each card has its repo's name itself, so it is empty, as with none.
  * `noGitIn` is the worktree or the main folder that `noRepo` says hive runs no git in, as `folder`, with `main` true for a main folder, and as `gone` whether a worktree has no .git at all, as while hive clears it away. It is null when `noRepo` says anything else.
- * `lasts` gets the last hand-off of each card's run, by the card's folder, from the same reading as the card. A card whose run has none, or can't be read, gets no entry.
+ * `runs` gets the run of each card, by the card's folder, from the same reading as the card. A card that has none, or whose run can't be read, gets no entry.
  */
-export function cardsOf(folders: string[], lasts: Lasts = new Map()): { repo: string | null; label: string | null; labels: string[]; allLabels: boolean; namesIn: Record<string, string[] | null>; cards: Card[]; closed: string[]; watch: Watch | null; space: string | null; spaceUnsure: boolean; reposIn: Record<string, string[]>; noRepo: string | null; noGitIn: NoGitIn | null; repos: OtherRepo[] | null; across: Across | null; unread: UnreadRepo[]; watches: RepoWatch[] | null; did: RepoDid[] | null; didUnread: UnreadRepo[] | null } {
+export function cardsOf(folders: string[], runs: Runs = new Map()): { repo: string | null; label: string | null; labels: string[]; allLabels: boolean; namesIn: Record<string, string[] | null>; cards: Card[]; closed: string[]; watch: Watch | null; space: string | null; spaceUnsure: boolean; reposIn: Record<string, string[]>; noRepo: string | null; noGitIn: NoGitIn | null; repos: OtherRepo[] | null; across: Across | null; unread: UnreadRepo[]; watches: RepoWatch[] | null; did: RepoDid[] | null; didUnread: UnreadRepo[] | null } {
   const own = folders.at(-1) ?? "";
   folders = folders.filter((folder) => folder !== "");
   const spaces = folders.map(oneRepoOf);
@@ -327,7 +327,7 @@ export function cardsOf(folders: string[], lasts: Lasts = new Map()): { repo: st
       return false;
     }
   };
-  if (folders.length > 1 && whole !== null && whole.repo === null && whole.repos !== null && !isInCheckout(own)) return cardsOf([own], lasts);
+  if (folders.length > 1 && whole !== null && whole.repo === null && whole.repos !== null && !isInCheckout(own)) return cardsOf([own], runs);
   const found = folders.find((_, i) => spaces[i] !== null) ?? null;
   const spaceUnsure = found !== null && !canTellSpace(found);
   const space = found === null || spaceUnsure ? found : asOnDisk(found);
@@ -337,14 +337,14 @@ export function cardsOf(folders: string[], lasts: Lasts = new Map()): { repo: st
   }));
   const none = { repo: null, label: null, labels: [], allLabels: false, namesIn: {}, cards: [], closed: [], watch: null, space, spaceUnsure, reposIn, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
   for (const [i, folder] of folders.entries()) {
-    if (isInCheckout(folder)) return { ...cardsIn(folder, lasts, folders), space, spaceUnsure, reposIn, noRepo: null, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
+    if (isInCheckout(folder)) return { ...cardsIn(folder, runs, folders), space, spaceUnsure, reposIn, noRepo: null, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
     const found = spaces[i] ?? null;
     if (found === null) continue;
     // Not by spaceLabel, which can't tell the space of a repo that is in another one too.
     const label = `Space/${path.basename(asOnDisk(folder))}`;
-    if (found.repo !== null) return { ...cardsIn(found.repo, lasts, folders), space, spaceUnsure, reposIn, noRepo: null, noGitIn: null, repos: null, across: null, unread: found.unread, watches: null, did: null, didUnread: null };
+    if (found.repo !== null) return { ...cardsIn(found.repo, runs, folders), space, spaceUnsure, reposIn, noRepo: null, noGitIn: null, repos: null, across: null, unread: found.unread, watches: null, did: null, didUnread: null };
     if (found.repos === null) return { ...none, noRepo: found.noRepo, unread: found.unread };
-    const { cards, closed, unread } = cardsAcross(found.repos, lasts);
+    const { cards, closed, unread } = cardsAcross(found.repos, runs);
     return { ...none, label, labels: [label], cards, closed, noRepo: found.noRepo, repos: found.repos, across: acrossOf(folder, found.unread), unread: [...found.unread, ...unread], watches: watchesOf(found.repos, found.unread), ...didAcross(found.repos, found.unread) };
   }
   const [first] = refused;
@@ -441,13 +441,13 @@ function shownDid(lines: Did[]): Did[] {
 }
 
 /** The cards of all of `repos`, each with its repo's name, in the order of one repo's, and the worktrees that can't be opened, as `closed`. One whose cards can't be read leaves the others as they are, and is in `unread` with why. */
-function cardsAcross(repos: OtherRepo[], lasts: Lasts): { cards: Card[]; closed: string[]; unread: UnreadRepo[] } {
+function cardsAcross(repos: OtherRepo[], runs: Runs): { cards: Card[]; closed: string[]; unread: UnreadRepo[] } {
   const cards: Card[] = [];
   const closed: string[] = [];
   const unread: UnreadRepo[] = [];
   for (const { name, folder } of repos) {
     try {
-      const its = cardsIn(folder, lasts);
+      const its = cardsIn(folder, runs);
       cards.push(...its.cards.map((card) => ({ ...card, repo: name })));
       closed.push(...its.closed);
     } catch (error) {
@@ -490,14 +490,14 @@ export function byNeed(a: Card, b: Card): number {
   return STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || b.since - a.since;
 }
 
-/** All that cardsOf gives of the repo that `checkout` is of, where `folders` are those that cardsOf looks in, and `lasts` is as it has it. */
-function cardsIn(checkout: string, lasts: Lasts, folders: string[] = []) {
+/** All that cardsOf gives of the repo that `checkout` is of, where `folders` are those that cardsOf looks in, and `runs` is as it has it. */
+function cardsIn(checkout: string, runs: Runs, folders: string[] = []) {
   const closed: string[] = []; // Those that can't be opened.
   const gone: string[] = []; // Those that have lost their .git.
   const { repo, worktrees } = worktreesOf(checkout, ({ folder }) => closed.push(folder), (folder) => gone.push(folder));
   const log = logIn(repo);
   const watch = readWatch(repo);
-  const cards = worktrees.flatMap((worktree) => look(repo, worktree, log, watch.running, { lasts }) ?? []);
+  const cards = worktrees.flatMap((worktree) => look(repo, worktree, log, watch.running, { runs }) ?? []);
   // A space may still link to one that is closed or gone.
   const { labels, all, names } = spaceLabels([repo, ...worktrees.map(({ folder }) => folder), ...closed, ...gone], folders);
   return { repo, label: unlessGone(() => spaceLabel(checkout)), labels, allLabels: all, namesIn: names, cards: cards.sort(byNeed), closed, watch };
@@ -707,16 +707,17 @@ function inMilliseconds(running: { pid: number; since: Date } | null): Watch["ru
   return running && { pid: running.pid, since: running.since.getTime() };
 }
 
-/** How the card in the worktree stands, or null when there is none, or it is only being started, or its worktree is being removed. When something fails, the card is stuck on that, or with `failsForNow`, it throws an error that isForNow says yes to. `log` is as logIn gives it, and `lasts` as cardsOf has it. */
-function look(repo: string, worktree: Worktree | OffBranch, log: Entry[] | null, watch: Watch["running"], { failsForNow = false, lasts }: { failsForNow?: boolean; lasts?: Lasts } = {}): Card | null {
+/** How the card in the worktree stands, or null when there is none, or it is only being started, or its worktree is being removed. When something fails, the card is stuck on that, or still works when a hive has it, or with `failsForNow`, it throws an error that isForNow says yes to. `log` is as logIn gives it, and `runs` as cardsOf has it. */
+function look(repo: string, worktree: Worktree | OffBranch, log: Entry[] | null, watch: Watch["running"], { failsForNow = false, runs }: { failsForNow?: boolean; runs?: Runs } = {}): Card | null {
   const { folder, branch } = worktree;
   const name = path.basename(folder);
-  // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that.
+  // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that, unless a hive has it.
   const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, factory: null, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, take: null, noTake: null, stop: null, follow: null, yours: false, had: null, said: null, clear: null, subagents: 0, tests: null, repo: null };
   // What a running card can be given, unless the human has its step. With no hive, it is an agent whose hive was killed: hive stop says how to end that, and hive follow says so too.
   const ways = { stop: { key: folder, command: [...HIVE, "stop"] }, follow: [...HIVE, "follow"] };
   const ask = failsForNow ? worksOnceStarted : works;
   let running = false;
+  let theirs: ReturnType<typeof haveIt> = null;
   try {
     running = isLocked(folder); // Asked first, since a hive saves its run before it lets go of it.
     card.pid = runnerOf(folder);
@@ -727,13 +728,12 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[] | null,
       const cut = cutOffStart(repo, worktree, ask);
       return cut && { ...card, ...cut, since: statSync(path.join(folder, ".git")).mtimeMs };
     }
-    const last = run.handoffs.at(-1);
-    if (last !== undefined) lasts?.set(folder, last);
+    runs?.set(folder, run);
     Object.assign(card, headOf(run.card), { issue: sourceOf(run.card)?.link ?? null, factory: run.from ?? run.factory });
     const lines = linesOf(run, log ?? []);
     const entries = stepsIn(lines);
     const entry = entries.at(-1);
-    const theirs = running ? haveIt(run) : null;
+    theirs = running ? haveIt(run) : null;
     card.since = theirs !== null ? theirs.since.getTime() : entry === undefined ? savedAt(folder).getTime() : Date.parse(entry.time);
     const costs = entries.flatMap(({ cost }) => cost ?? []);
     if (costs.length > 0) card.cost = costs.reduce((sum, cost) => sum + cost);
@@ -761,7 +761,8 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[] | null,
     const made = statSync(path.join(folder, ".git"), { throwIfNoEntry: false });
     if (made === undefined) return null; // No git can be started in a folder that is gone either.
     if (failsForNow && isForNow(error)) throw error;
-    const stand = error instanceof ChangedRun && running ? { status: "Working" as const, ...ways } : {}; // Its agent goes on all the same, so it can be stopped and followed.
+    // Its agent goes on all the same, whatever can't be read, such as its run or its factory, so it can be stopped and followed.
+    const stand = running ? { status: "Working" as const, ...(theirs === null ? ways : { yours: true }) } : {};
     return { ...card, ...stand, since: card.since || made.mtimeMs, text: error instanceof FactoryError ? error.inOneLine : firstLine((error as Error).message) };
   }
 }

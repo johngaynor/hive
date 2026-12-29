@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { appendFileSync, cpSync, existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { hostname, tmpdir } from "node:os";
+import { homedir, hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -34,8 +34,9 @@ import { lockRoutine } from "../../src/routine/routine-note.ts";
 import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { underWayThrough } from "../../src/space/edit.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
-import { DEAD_CODE, sharedDefault, sharedRoutine, strict, withImports } from "../factory/imports-shared.ts";
+import { sharedDefault, sharedRoutine, strict, withImports } from "../factory/imports-shared.ts";
 import { BY_LABEL, nested } from "../factory/nested-shared.ts";
+import { fetchShipped } from "../factory/shipped-shared.ts";
 import { PLAN_GATE, TAKE_OVERS, all, clockOf, clonedRepo, commands, copyOfFactory, fakeGh, fakeLinear, ghLink, ghPull, gotAnHourAgo, inSpace, leaveSpace, setEnv, spoilRecords, swap, takenOver, whyRefused } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { BROKEN, CAN, DO, HUNDRED, cardAt, closed, ends, handoff, holding, printed, record, routineAt, worker } from "./herdr-shared.ts";
@@ -1319,10 +1320,12 @@ const UNFETCHED: [what: string, change: { shared?: (routine: string) => void; ow
 for (const [what, { shared, own }, description] of UNFETCHED) {
   test(`the panel lists a routine whose import isn't fetched at its place among the others, by its own folder and factory.yaml, ${what}`, (t) => {
     const { folder, sha, kept } = sharedRoutine(t, shared);
+    fetchShipped(homedir()); // The home is now one of the test's own.
     own?.(folder, sha);
     const before = kept();
     const of = (name: string) => CAN.find((routine) => routine.name === name);
-    assert.deepEqual(routinesToStart([DEAD_CODE, folder, path.join(DEAD_CODE, "../security")]), [of("dead-code"), { name: "my-dead-code", description, fetched: false }, of("security")]);
+    const shipped = (name: string) => path.join(import.meta.dirname, "../../routines", name);
+    assert.deepEqual(routinesToStart([shipped("dead-code"), folder, shipped("security")]), [of("dead-code"), { name: "my-dead-code", description, fetched: false }, of("security")]);
     assert.deepEqual(kept(), before, "nothing was fetched");
   });
 }

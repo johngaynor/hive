@@ -1,7 +1,8 @@
 // Speaks MCP over HTTP for hive remote, by the part of its Streamable HTTP that a
 // server with no session and no stream needs: each POST has one message, and the
 // answer to a request is one JSON object. Who may ask is checked before anything
-// else of a request counts. The tools only read.
+// else of a request counts. The tools only read, but for those that need the act
+// token, each call of which is recorded.
 
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
@@ -9,10 +10,15 @@ import { inspect } from "node:util";
 import { hiveVersion } from "../card/overview.ts";
 import { HOST } from "../runner/reach.ts";
 import { hasToken } from "../runner/serving.ts";
+import { runIn } from "../card/stop-way.ts";
+import { DoneAnyway, actOf } from "./acts.ts";
+import type { Act } from "./acts.ts";
 import { getCard } from "./card.ts";
 import { listCards } from "./cards.ts";
 import { getCardLog } from "./log.ts";
 import { listSpaces } from "./spaces.ts";
+import { stopCard } from "./stop.ts";
+import type { Stopping } from "./stop.ts";
 import { ToolFailed, hiding, ownTokens, shown } from "./texts.ts";
 
 /** The path that it answers at. */
@@ -24,12 +30,16 @@ const VERSIONS = ["2025-06-18", "2025-11-25"];
 /** How large a message can be, in bytes. */
 const LARGEST = 1024 * 1024;
 
-/** A tool: what a client is told of it, what it does, to follow "couldn't" in a text that says that it couldn't, and what gives that by its arguments. */
-interface Tool {
-  definition: { name: string; description: string; inputSchema: { type: "object"; properties: Record<string, object>; required?: string[]; additionalProperties: false }; annotations: { readOnlyHint: true } };
-  does: string;
-  call: (given: Record<string, unknown>) => object;
+/** What a client is told of a tool. */
+interface Definition {
+  name: string;
+  description: string;
+  inputSchema: { type: "object"; properties: Record<string, object>; required?: string[]; additionalProperties: false };
+  annotations: { readOnlyHint: boolean };
 }
+
+/** A tool: its definition, what it does, to follow "couldn't" in a text that says that it couldn't, and what gives that by its arguments. One that acts on a card needs the act token, and each call of it is recorded. */
+type Tool = { definition: Definition; does: string } & ({ needs?: undefined; call: (given: Record<string, unknown>) => object } | { needs: "act"; call: (given: Record<string, unknown>, on: Stopping) => Promise<object> });
 
 /** What a client is told of the argument that names a card. */
 const CARD = { type: "string", description: "The card's issue, such as LAB-123 or #12, or the name of its worktree, as list_cards gives it." };
@@ -68,7 +78,7 @@ const TOOLS: Tool[] = [
     definition: {
       name: "get_card",
       description:
-        "Gives how one hive card stands, with all that it asks the human or why it is stuck. Use it once you know which card is meant, such as from list_cards. It has what list_cards gives of the card, and: step, the step that it stands on; asks, all that it asks when its status is Asking or Approve?; stuck, why it is stuck, when its status is Stuck or No PR, and when it is Stuck at a step that didn't crash, also what its last step said; cost, what it has cost so far in US dollars; issueLink; and pullLink, which is there only while the card waits on its pull request and hive watches the repo, so a card with none can still have a pull request. Each is null when there is none, or when hive can't read what tells it. When several cards have the same issue, the name of its worktree can tell them apart, unless that is the same too.",
+        "Gives how one hive card stands, with all that it asks the human or why it is stuck. Use it once you know which card is meant, such as from list_cards. It has what list_cards gives of the card, and: step, the step that it stands on; asks, all that it asks when its status is Asking or Approve?; stuck, why it is stuck, when its status is Stuck or No PR, and when it is Stuck at a step that didn't crash, also what its last step said; cost, what it has cost so far in US dollars; issueLink; and pullLink, which is there only while the card waits on its pull request and hive watches the repo, so a card with none can still have a pull request. It also has stands, a short text that is another one once the card has moved on, for a tool that acts on the card. Each of the others is null when there is none, or when hive can't read what tells it. When several cards have the same issue, the name of its worktree can tell them apart, unless that is the same too.",
       inputSchema: {
         type: "object",
         properties: { card: CARD },
@@ -96,39 +106,97 @@ const TOOLS: Tool[] = [
     does: "read the card's log",
     call: ({ card, lines }) => getCardLog(cardNamed("get_card_log", card), countOf(lines)),
   },
+  {
+    definition: {
+      name: "stop_card",
+      description:
+        "Stops one hive card that is working, as hive stop does. Use it only when the human asks to stop that card. Call get_card first, and give the stands that it gave. The card is stopped only while it still works where it was then. Otherwise nothing changes, and the answer says why and how the card stands now. A stopped card stays stopped until the human goes on with it. Gives the card as get_card does.",
+      inputSchema: {
+        type: "object",
+        properties: { card: CARD, stands: { type: "string", description: "What get_card gave as stands of the card, which tells whether it still stands as it did then." } },
+        required: ["card", "stands"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false },
+    },
+    does: "stop the card",
+    needs: "act",
+    call: ({ card, stands }, on) => stopCard(cardNamed("stop_card", card), standsGiven(stands), on),
+  },
 ];
 
 /** The codes of JSON-RPC's errors. */
 const [NOT_JSON, NO_REQUEST, NO_METHOD, BAD_PARAMS] = [-32700, -32600, -32601, -32602];
 
-/** What a request is answered with: a status, and a JSON object when there is one. */
+/** What a request is answered with: a status, and a JSON object when there is one. `acted` is set when it is of a tool that acts, whose answer is to be sent before the server ends. */
 interface Answer {
   status: number;
   body?: object;
+  acted?: boolean;
+}
+
+/** Who asks, and what the tools are given to answer that: whether they may act, what is told what an answer can't say, and what runs hive stop. */
+interface Asking {
+  mayAct: boolean;
+  says: (text: string) => void;
+  run: Stopping["run"];
 }
 
 const failed = (status: number, id: string | number | null, code: number, message: string): Answer => ({ status, body: { jsonrpc: "2.0", id, error: { code, message } } });
 
-/** The server that answers whoever has `token`. `says` is told what an answer can't say. */
-export function serve(token: string, says: (text: string) => void): Server {
+/** Something of each of the two tokens: that for the tools that only read, and that for those and the ones that act. */
+export interface Tokens {
+  read: string;
+  act: string;
+}
+
+/** The server that answers whoever has one of `tokens`, and what ends it, once each tool that acts has ended and its answer was sent. `says` is told what an answer can't say, and `run` runs hive stop. */
+export function serve(tokens: Tokens, says: (text: string) => void, run: Stopping["run"] = runIn): { server: Server; end: () => Promise<void> } {
+  const underWay = new Set<Promise<void>>();
+  let isEnding = false;
   const handle = async (request: IncomingMessage, to: ServerResponse) => {
     const { headers, method } = request;
     if (headers.origin !== undefined) return give(to, { status: 403 }); // Only a browser's page sends it, and none is to reach this.
-    if (!hasToken(request, token)) return give(to, { status: 401 }, { "www-authenticate": "Bearer" });
+    const mayAct = !hasToken(request, tokens.read); // Also when both are the same, since an app with the first token is only to read.
+    if (mayAct && !hasToken(request, tokens.act)) return give(to, { status: 401 }, { "www-authenticate": "Bearer" });
     if (URL.parse(request.url!, `http://${HOST}`)?.pathname !== MCP_PATH) return give(to, { status: 404 });
     if (method !== "POST") return give(to, { status: 405 }, { allow: "POST" });
     const version = headers["mcp-protocol-version"];
     if (version !== undefined && !VERSIONS.includes(String(version))) return give(to, failed(400, null, NO_REQUEST, `MCP-Protocol-Version is to be ${VERSIONS.join(" or ")}.`));
     const text = await bodyOf(request);
-    give(to, text === null ? { status: 413 } : answerTo(text, says));
+    if (isEnding) return void to.destroy(); // As its connection would be, so that nothing more begins.
+    if (text === null) return give(to, { status: 413 });
+    const answering = answerTo(text, { mayAct, says, run }).then(async (answer) => {
+      give(to, answer);
+      if (answer.acted === true) await sent(to);
+    });
+    underWay.add(answering);
+    try {
+      await answering;
+    } finally {
+      underWay.delete(answering);
+    }
   };
-  return createServer((request, to) => {
+  const server = createServer((request, to) => {
     to.on("error", () => {}); // Whoever asked has gone.
     handle(request, to).catch((error: unknown) => {
       if (request.complete) throw error;
       to.destroy(); // The connection broke partway.
     });
   });
+  const end = async () => {
+    isEnding = true;
+    server.close();
+    await Promise.allSettled(underWay);
+    server.closeAllConnections(); // A client may keep one open for its next question.
+  };
+  return { server, end };
+}
+
+/** Waits until the answer was sent, or whoever asked has gone. */
+async function sent(to: ServerResponse): Promise<void> {
+  if (to.writableFinished || to.destroyed) return;
+  await new Promise<void>((resolve) => to.once("finish", resolve).once("close", resolve));
 }
 
 function give(to: ServerResponse, { status, body }: Answer, headers: Record<string, string> = {}): void {
@@ -148,7 +216,7 @@ async function bodyOf(request: IncomingMessage): Promise<string | null> {
 }
 
 /** The answer to a message, as its text. */
-function answerTo(text: string, says: (text: string) => void): Answer {
+async function answerTo(text: string, by: Asking): Promise<Answer> {
   let message: unknown;
   try {
     message = JSON.parse(text);
@@ -166,27 +234,38 @@ function answerTo(text: string, says: (text: string) => void): Answer {
     return gives({ protocolVersion: asked ?? VERSIONS.at(-1), capabilities: { tools: {} }, serverInfo: { name: "hive", version: hiveVersion() } });
   }
   if (method === "ping") return gives({});
-  if (method === "tools/list") return gives({ tools: TOOLS.map(({ definition }) => definition) });
+  const its = TOOLS.filter(({ needs }) => needs === undefined || by.mayAct).map(({ definition }) => definition);
+  if (method === "tools/list") return gives({ tools: its });
   if (method !== "tools/call") return failed(200, known, NO_METHOD, "hive remote has no such method.");
   const tool = TOOLS.find(({ definition }) => definition.name === given.name);
-  if (tool === undefined) return failed(200, known, BAD_PARAMS, `hive remote has no such tool. Its tools are ${toolNames()}.`);
-  return gives(called(tool, given.arguments, says));
+  if (tool === undefined) return failed(200, known, BAD_PARAMS, `hive remote has no such tool. Its tools are ${namesOf(its)}.`);
+  return { ...gives(await called(tool, given.arguments, by)), acted: tool.needs === "act" };
 }
 
 /** The names of the tools, as in "a, b and c". */
-function toolNames(): string {
-  const names = TOOLS.map(({ definition }) => definition.name);
+function namesOf(tools: Definition[]): string {
+  const names = tools.map(({ name }) => name);
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
-/** The result of a call of the tool with those arguments. */
-function called(tool: Tool, given: unknown, says: (text: string) => void): object {
+/** The result of a call of the tool with those arguments, which is recorded when the tool acts, also when it is refused. */
+async function called(tool: Tool, given: unknown, { mayAct, says, run }: Asking): Promise<object> {
+  let act: Act | undefined;
   try {
-    const found = tool.call(argumentsOf(tool, given));
+    let found: object;
+    if (tool.needs === undefined) found = tool.call(argumentsOf(tool, given));
+    else {
+      const { name } = tool.definition;
+      act = actOf(name, given, says);
+      if (!mayAct) throw new ToolFailed(`${name} needs the act token.`);
+      found = await tool.call(argumentsOf(tool, given), { of: act.of, says, run });
+    }
+    act?.ends(null);
     return { content: [{ type: "text", text: JSON.stringify(found) }], structuredContent: found };
   } catch (error) {
     if (!(error instanceof ToolFailed)) says(`hive remote couldn't ${tool.does}: ${inspect(error)}`);
     const why = error instanceof ToolFailed ? error.message : `hive couldn't ${tool.does}. What hive remote prints says why.`;
+    act?.ends(error instanceof DoneAnyway ? null : why);
     return { content: [{ type: "text", text: why }], isError: true };
   }
 }
@@ -206,6 +285,12 @@ function argumentsOf({ definition: { name, inputSchema } }: Tool, given: unknown
 function cardNamed(tool: string, card: unknown): string {
   if (typeof card !== "string") throw new ToolFailed(`${tool} needs card as text: an issue such as LAB-123 or #12, or the name of a card's worktree.`);
   return card;
+}
+
+/** How the card stood that stop_card is given. Throws a ToolFailed when that is no text. */
+function standsGiven(stands: unknown): string {
+  if (typeof stands !== "string") throw new ToolFailed("stop_card needs stands as text: what get_card gave as stands of the card.");
+  return stands;
 }
 
 /** How many lines get_card_log is asked for, or undefined when it isn't said. Throws a ToolFailed when that is no number of lines that it gives. */

@@ -8,8 +8,8 @@ import { heldSince } from "../lock.ts";
 /** What is so while the lock of hive remote is held. */
 export const SERVING = "a hive remote is running on this computer";
 
-/** One of hive remote's files: its lock, or the token that each request has to have. */
-export function remoteFile(name: "lock" | "token"): string {
+/** One of hive remote's files: its lock, the token that a request has to have, the one that it has to have instead for a tool that acts, or the record of what these tools did. */
+export function remoteFile(name: "lock" | "token" | "act-token" | "acts.jsonl"): string {
   return path.join(homedir(), ".hive", "remote", name);
 }
 

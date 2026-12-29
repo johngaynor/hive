@@ -15,6 +15,7 @@ import { endsTrial, position } from "./position.ts";
 import { IsTheirs, stopRun } from "./stop.ts";
 import { factoryFor } from "./run-factory.ts";
 import { ChangedRun, cancellationOf, holdOf, isLocked, isTrialByRecord, readRun, runnerOf } from "./run-file.ts";
+import type { StoppedBy } from "./run-file.ts";
 import type { Run, Trial } from "./run-types.ts";
 import { haveIt, timeOf } from "./taken.ts";
 import { hasOwnBranch, offBranch, ownBranch, worktreesOf, wrongWith } from "../git/worktree.ts";
@@ -30,7 +31,7 @@ interface Stopped {
   onlyResumes: boolean;
   /** How it had ended by then, when it is a benchmark's trial whose last step was done, failed or asked something just before that, or null. */
   ended: NonNullable<Trial["ended"]> | null;
-  /** What is wrong with its run, which something other than hive changed or removed as the card ran, so that it can't go on, or null when nothing is. */
+  /** What is wrong with its run, which something other than hive changed or removed as the card ran, or which can't be read, so that it can't go on, or null when nothing is. */
   changed: string | null;
   /** Why GitHub may still merge the pull request of a card at its end, or of one whose run was changed, by itself, or null when it doesn't. */
   mayMerge: string | null;
@@ -38,8 +39,8 @@ interface Stopped {
   isGone: boolean;
 }
 
-/** Stops the card in `checkout`, or holds it when it is at its end. Throws a HiveError with the reason when it can do neither, as while the human has its step. One whose run something else changed is stopped too while it runs. Its pull request is kept unmerged, whether it runs or not, and when it doesn't, the reason says what is wrong. */
-export async function stopCard(checkout: string): Promise<Stopped> {
+/** Stops the card in `checkout`, or holds it when it is at its end, where `by` is where that came from. Throws a HiveError with the reason when it can do neither, as while the human has its step. One whose run something else changed is stopped too while it runs. Its pull request is kept unmerged, whether it runs or not, and when it doesn't, the reason says what is wrong. */
+export async function stopCard(checkout: string, by: StoppedBy = "you"): Promise<Stopped> {
   refuseTheirs(checkout);
   if (!isLocked(checkout)) {
     try {
@@ -48,14 +49,14 @@ export async function stopCard(checkout: string): Promise<Stopped> {
       throw error instanceof ChangedRun ? new HiveError(changedAnd(error, await findAndKeep(checkout))) : error;
     }
   }
-  if (!isWaiting(checkout) && (await stopRunning(checkout))) return { atEnd: false, asks: false, onlyResumes: false, ended: null, changed: null, mayMerge: null, isGone: true };
+  if (!isWaiting(checkout) && (await stopRunning(checkout, by))) return { atEnd: false, asks: false, onlyResumes: false, ended: null, changed: null, mayMerge: null, isGone: true };
   if (!isAtEnd(checkout)) return stoppedMidway(checkout);
-  holdOf(checkout).put();
-  if (isLocked(checkout)) await stopRunning(checkout); // The watch took it up just before the hold was there to see.
+  holdOf(checkout).put(by);
+  if (isLocked(checkout)) await stopRunning(checkout, by); // The watch took it up just before the hold was there to see.
   return isAtEnd(checkout) ? { atEnd: true, asks: false, onlyResumes: false, ended: null, changed: null, mayMerge: await findAndKeep(checkout, () => readRun(checkout)!.started), isGone: false } : stoppedMidway(checkout);
 }
 
-/** How the card in `checkout` stands, which was stopped and isn't known to be at its end. When something other than hive changed its run, its pull request is kept unmerged. */
+/** How the card in `checkout` stands, which was stopped and isn't known to be at its end. When something other than hive changed its run, or it can't be read, its pull request is kept unmerged. */
 async function stoppedMidway(checkout: string): Promise<Stopped> {
   const { ended, changed } = nowIn(checkout);
   const place = placeOf(checkout);
@@ -64,13 +65,12 @@ async function stoppedMidway(checkout: string): Promise<Stopped> {
   return { atEnd: false, asks: atGate && !isTrial, onlyResumes: place?.endsNext === true || (atGate && isTrial), ended, changed, mayMerge: changed === null ? null : await findAndKeep(checkout), isGone: false };
 }
 
-/** How the run in `checkout` has ended, when it is a benchmark's trial that has, and what is wrong with it, when something other than hive changed or removed it. Each is null when that isn't so. What else may be wrong with it is for hive resume to say. */
+/** How the run in `checkout` has ended, when it is a benchmark's trial that has, and what is wrong with it, when something other than hive changed or removed it, or it can't be read. Each is null when that isn't so. */
 function nowIn(checkout: string): Pick<Stopped, "ended" | "changed"> {
   try {
     return { ended: readRun(checkout)?.trial?.ended ?? null, changed: null };
   } catch (error) {
-    if (error instanceof ChangedRun) return { ended: null, changed: error.message };
-    if (error instanceof HiveError) return { ended: null, changed: null };
+    if (error instanceof HiveError) return { ended: null, changed: error.message };
     throw error;
   }
 }
@@ -113,9 +113,9 @@ function refuseTheirs(checkout: string): void {
 }
 
 /** Stops what runs the card, unless the human has its step by then. When that has let go of it by itself meanwhile, as the watch does after a moment, a card at its end is still there to hold, and a benchmark's trial may have ended. Gives back whether its worktree has gone with the stop, as stopRun says. */
-async function stopRunning(checkout: string): Promise<boolean> {
+async function stopRunning(checkout: string, by: StoppedBy): Promise<boolean> {
   try {
-    return await stopRun(checkout, "you", () => refuseTheirs(checkout));
+    return await stopRun(checkout, by,() => refuseTheirs(checkout));
   } catch (error) {
     if (!existsSync(checkout) || isLocked(checkout) || (!isAtEnd(checkout) && nowIn(checkout).ended === null)) throw error;
     return false;
