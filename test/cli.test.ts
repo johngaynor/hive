@@ -1176,7 +1176,7 @@ const judgeOlder = (git: string) => {
   const isBetter = new Set(OLDER_START.tasks.slice(0, 8));
   writeFileSync(path.join(git, "hive-bench", OLDER, "trials.jsonl"), asLines(OLDER_TRIALS.map((trial) => ({ ...trial, correct: !isBetter.has(trial.task) ? "partly" : trial.side === "as-is" ? "right" : "wrong", judgeCost: 0.25 }))));
 };
-const JUDGED_TABLE = `${OLDER_TABLE.replace("\n\nA difference", "\nJudged right                75%        25%     -50 points (-75 to -25)\n\nA difference")}$8.00 for the judges, which is in none of the figures above.\n`;
+const JUDGED_TABLE = `${OLDER_TABLE.replace("\n\nA difference", "\nJudged right                75%        25%     -50 points (-75 to -25)\n\nA difference").replace("points can't show.", "points can't show in a row with a p.")}$8.00 for the judges, which is in none of the figures above.\n`;
 const JUDGED_JSON = { ...OLDER_JSON, rows: { ...OLDER_JSON.rows, judgedRight: { "as-is": 0.75, candidate: 0.25, tasks: 16, difference: -0.5, range: [-0.75, -0.25] } }, judgeCost: 8 };
 
 /** Puts a folder in place of the file, so that it can't be read, by root neither. */

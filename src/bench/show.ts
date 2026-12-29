@@ -370,15 +370,16 @@ function skipsShown({ benchmarks, trials, starts = 0 }: Figures["skipped"]): str
 }
 
 /** The lines on which tasks are in no difference, and on what the others could show. They say only what hive finds, since a trial that ran may have no line that can be read. */
-function couldShowShown({ factories, leftOut, couldShow }: Figures): string[] {
+function couldShowShown({ factories, leftOut, rows, couldShow }: Figures): string[] {
   if (factories.candidate === undefined) return [];
   if (couldShow === null) return ["hive finds no task with a trial on both sides, so there is no difference to show."];
   const { tasks, runs, points, enough } = couldShow;
   const often = runs === 1 ? "once" : runs === 2 ? "twice" : `${runs} times`;
   const what = enough ? "A difference shows where its range leaves out 0." : `${count(tasks, "task")} ${tasks === 1 ? "is" : "are"} too few to show a difference: it takes at least ${FEWEST}.`;
+  const where = rows.judgedRight === undefined ? "" : " in a row with a p"; // That row is a rate too, but goes by its range, which can show a smaller change.
   return [
     ...(leftOut === 0 ? [] : [`${count(leftOut, "task")} ${leftOut === 1 ? "is" : "are"} left out of the differences, since hive finds no trial of ${leftOut === 1 ? "it" : "them"} on one side or both.`]),
-    `${what} With ${count(tasks, "task")} run ${often}, a change in a rate under about ${points} points can't show.`,
+    `${what} With ${count(tasks, "task")} run ${often}, a change in a rate under about ${points} points can't show${where}.`,
   ];
 }
 

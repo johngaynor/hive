@@ -289,12 +289,15 @@ const JUDGES: [what: string, asIs: Partial<TrialLine>, candidate: Partial<TrialL
   ["nothing, since no trial was judged", { correct: null, judgeCost: 0 }, { correct: null, judgeCost: 0 }, 0, "$0.00"],
 ];
 for (const [what, asIs, candidate, cost, says] of JUDGES) {
-  test(`a line under that of the trials' dollars, which stay as they are, has what the judges cost when that is ${what}`, () => {
+  test(`a line under that of the trials' dollars, which stay as they are, has what the judges cost when that is ${what}, and the line on what can't show leaves out a row of the judges`, () => {
     const trials = both(["one"], () => asIs, () => candidate);
     const shown = figures([], ["one"], { trials: `${asLines(trials)}null\n` });
-    assert.deepEqual(under(shown).slice(-3), ["$20.00 for the trials. 1.3 hours of steps, 15 hours from start to end.", `${says} for the judges, which is in none of the figures above.`, "1 line of trials.jsonl couldn't be read, and was skipped."]);
+    const isJudged = asIs.correct !== null;
+    // The row of the judges goes by its range, so with it there, the first line is only on the rows with a p.
+    const couldShow = `1 task is too few to show a difference: it takes at least 6. With 1 task run once, a change in a rate under about 198 points can't show${isJudged ? " in a row with a p" : ""}.`;
+    assert.deepEqual(under(shown), [couldShow, "$20.00 for the trials. 1.3 hours of steps, 15 hours from start to end.", `${says} for the judges, which is in none of the figures above.`, "1 line of trials.jsonl couldn't be read, and was skipped."]);
     assert.deepEqual([shown.cost, shown.judgeCost], [20, cost]);
-    assert.equal("judgedRight" in shown.rows, asIs.correct !== null, "the row is there only with a label");
+    assert.equal("judgedRight" in shown.rows, isJudged,"the row is there only with a label");
   });
 }
 
