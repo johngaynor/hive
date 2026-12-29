@@ -274,8 +274,9 @@ export const USAGE = `Usage:
                               there are and about what they cost. What each did is kept in hive-bench/ in git's folder of the repo
   hive bench show [<id>] [--json]
                               Show how the candidate did against the factory as it is, in the benchmark of the repo you are in with that id,
-                              or the newest: dollars, minutes, how often review sent a trial back, how many asked you and how many passed
-                              the tests, each with the difference by task and whether that is more than chance. With --json, for a program
+                              or the newest: dollars, minutes, how often review sent a trial back, how many asked you, how many passed
+                              the tests and, where a judge said so, how far they were judged right, each with the difference by task and
+                              whether that is more than chance. With --json, for a program
   hive install watch <repo or space folder>...
                               On a Mac, have a watch of each of these repos start at each login, and only then.
                               The folder of a space stands for each repo that the space has now
