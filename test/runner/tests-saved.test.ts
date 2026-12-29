@@ -10,7 +10,7 @@ import { lockRun, saveRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { CLI, RUNS_HERE, cardAt, hiveTest, logOf, repoWithFile, startDispatcher, uses } from "../dispatching.ts";
-import { TAKES_AREAS, clonedRepo, commands, fakeGh, newRun, setEnv, until } from "../fake-claude.ts";
+import { TAKES_AREAS, clonedRepo, commands, fakeGh, letTestsRun, newRun, setEnv, until } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
 
 test("what the tests print through a dispatcher comes back byte for byte, without the counts", async (t) => {
@@ -98,10 +98,12 @@ test("the log and the count of use have the areas of a run that had some, each o
   assert.deepEqual(uses().slice(before).map((use) => [use.tests, use.areas]), [[1, areas], [1, undefined]]);
 });
 
-/** Each row is what hive can't save in its folder, and what is in the way of it there. */
-const UNSAVED: [what: string, block: (folder: string) => void][] = [
+/** Each row is what hive can't save, or can't remove, in its folder or in git's own of the checkout, and what is in the way of it there. */
+const UNSAVED: [what: string, block: (folder: string, git: string) => void][] = [
   ["use can't be saved", (folder) => mkdirSync(path.join(folder, "compute.jsonl"))],
   ["note for the panel can't be saved", (folder) => writeFileSync(path.join(folder, "tests"), "")],
+  ["turn on the computer can't be saved", (folder) => mkdirSync(path.join(folder, "all-tests.lock"))],
+  ["note of a wait can't be removed", (_, git) => mkdirSync(path.join(git, "hive-tests-wait.txt"))],
 ];
 
 for (const [what, block] of UNSAVED) {
@@ -110,8 +112,9 @@ for (const [what, block] of UNSAVED) {
     const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
     t.after(() => rmSync(home, { recursive: true }));
     setEnv(t, "HOME", home);
-    mkdirSync(path.join(home, ".hive"));
-    block(path.join(home, ".hive"));
-    assert.deepEqual(hiveTest(clonedRepo(t).checkout), { status: 3, stdout: "", stderr: RUNS_HERE });
+    letTestsRun(home);
+    const { checkout } = clonedRepo(t);
+    block(path.join(home, ".hive"), path.join(checkout, ".git"));
+    assert.deepEqual(hiveTest(checkout), { status: 3, stdout: "", stderr: RUNS_HERE });
   });
 }

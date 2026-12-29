@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { closeSync, existsSync, ftruncateSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import type { Readable } from "node:stream";
@@ -47,8 +47,9 @@ import { isLocked, readRun } from "../card/run-file.ts";
 import { readTestRules } from "../repo/commands.ts";
 import { standsHere } from "./stands.ts";
 import type { Stand, Stands } from "./stands.ts";
-import { TO_RUN, countTests, lockTests, noteTester, noteTests, readReport, reportTests, testsReport } from "./tests-report.ts";
+import { TO_RUN, countTests, lockTests, noteTester, noteTests, noteWait, readReport, reportTests, testsReport } from "./tests-report.ts";
 import { TIMES, inArea, readTimes } from "./times.ts";
+import { takeTurn } from "./turn.ts";
 
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
@@ -91,9 +92,9 @@ exit $code`;
  * could take them, also ones that the dispatcher may still rent, as shardsNow says. A number of hive rent
  * shards is the most that they go as, and while that is off, they go as one, as neverSplit says. Each area of the
  * run that test-on there pins goes as a run of its own, only to the machine that it is pinned to, and the rest leaves it out, as
- * partsOf says. Otherwise they run here at once, on a Mac in
+ * partsOf says. Otherwise they run here, one run of all the tests at a time, on a Mac in
  * hive's sandbox, as on a worker, and in the checkout of hive that runs this
- * not at all. However long a run takes, it goes on while its tests report, since
+ * not at all. Where there is no sandbox-exec, they run here only once the owner has let them, as sandboxed says. However long a run takes, it goes on while its tests report, since
  * a busy machine can make any run a long one. It is ended, as failed, when no test has reported for 5
  * minutes, or when it hasn't ended a minute after its last test did. The
  * dispatcher also ends one, as failed, once its worker has had it for 1 hour.
@@ -116,7 +117,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
   const inStep = run !== null;
   const factory = inStep ? factoryFor(run) : undefined;
   const step = inStep ? position(factory!, run).next : undefined;
-  if (dispatcherHere() === null) sandboxed(checkout).done(); // For why it can't run them, before it notes or logs a run.
+  refuseIfNotHere(checkout); // Before it notes or logs a run.
   const free = lockTests(checkout);
   if (free === null) throw new HiveError("The tests are running in this checkout already. Wait until they end.");
   let tested: Tested;
@@ -128,7 +129,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
     const dispatcher = dispatcherHere();
     const sayNone = () => console.error("No dispatcher is running, so the tests run here.");
     if (dispatcher === null) sayNone();
-    const test = async () => {
+    const test = async (waited?: () => void) => {
       const queue = `${inStep ? "card" : "checkout"} ${checkout}`;
       if (dispatcher !== null) {
         const { shards, pins, pinned } = rulesFor(checkout, areas);
@@ -149,9 +150,10 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
           const through = await testThrough(dispatcher, checkout, queue, { ...part, first, queued });
           if (through !== null) return counted(checkout, through, { card, areas: part.areas });
         }
+        sandboxed(checkout).done(); // For why they can't run here, before it says that they do.
         sayNone(); // It has just ended.
       }
-      return counted(checkout, await testNoted(checkout, { areas }), { card, areas: some });
+      return counted(checkout, await testNoted(checkout, { areas, waited }), { card, areas: some });
     };
     tested = await (step !== undefined ? logTests(checkout, run!, step, test, some) : test());
   } finally {
@@ -161,6 +163,11 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
   if (step !== undefined && tested.code === 0 && !tested.stopped && areas.length === 0) await fileFlaky(checkout, run!);
   if (process.connected && !tested.stopped) process.send!("ran"); // For a hive bench that started this, since tests that couldn't run have the exit code of tests that failed.
   return tested.code;
+}
+
+/** With no dispatcher to take the tests of `checkout`, throws why they can't run there, as sandboxed says, when they can't. */
+export function refuseIfNotHere(checkout: string): void {
+  if (dispatcherHere() === null) sandboxed(checkout).done();
 }
 
 /** A test area that the repo's hive.yaml pins, and the machine, as it names that. */
@@ -641,7 +648,8 @@ exec just --dump --dump-format json`;
  * arguments. A justfile can import any file, and just quotes the line that it
  * can't read. So on a Mac just runs in the tests' sandbox, which hides the user's
  * keys, and an agent is told nothing of what just said, only that it can't read
- * the justfile, or that it was ended or couldn't start. Throws why when just can't
+ * the justfile, or that it was ended or couldn't start. Where there is no
+ * sandbox-exec, just runs with none, also when the tests may not. Throws why when just can't
  * say, when there is none, or when the sandbox can't start.
  */
 export function takesAreas(checkout: string): boolean {
@@ -670,7 +678,7 @@ const NO_JUST = "just isn't installed, or isn't on your PATH";
  * Runs the tests in a routine's checkout, as runTests does elsewhere. Its agent
  * can start several runs at once. While a dispatcher runs, they all go to it, in
  * a queue of the routine's own, and otherwise they go one after another, always
- * here. Each is logged as the routine's and has its output kept, with one line
+ * here, and take turns with all other runs of all the tests here. Each is logged as the routine's and has its output kept, with one line
  * printed that says how it ended and where that is. With no dispatcher, and when
  * they can't run here, it throws why. keepRun notes that for the routine, but for
  * that it takes a lock, which needs ps. Where the sandbox can't start, ps may not
@@ -679,7 +687,7 @@ const NO_JUST = "just isn't installed, or isn't on your PATH";
 async function testForRoutine(checkout: string, routine: RoutineNote): Promise<number> {
   let why: unknown = null;
   try {
-    if (dispatcherHere() === null) sandboxed(checkout).done();
+    refuseIfNotHere(checkout);
   } catch (error) {
     why = error;
   }
@@ -700,13 +708,13 @@ async function testKept(checkout: string, { name, kept }: RoutineNote): Promise<
     const free = dispatcher === null ? await whenFree(() => lockTests(checkout), LOOK) : null;
     try {
       const { tested, run } = await keepRun(checkout, kept, (out, load, filesRan) =>
-        logTests(checkout, null, name, async () => {
+        logTests(checkout, null, name, async (waited) => {
           const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `routine ${name}`, { out, load, filesRan, queued: { split: randomUUID(), wanted: 1 } });
           if (through !== null) return counted(checkout, through);
           // With no dispatcher, or when it ended before it had the run.
           const own = free ?? (await whenFree(() => lockTests(checkout), LOOK));
           try {
-            return counted(checkout, await testNoted(checkout, { out, load, filesRan }));
+            return counted(checkout, await testNoted(checkout, { out, load, filesRan, waited }));
           } finally {
             if (free === null) own?.();
           }
@@ -970,6 +978,15 @@ function noteIfPossible(folder: string, doing: string, areas: string[] = []): vo
   }
 }
 
+/** Notes it as noteWait does, when that can be, since the tests count for more here too. When it can't, the panel can count one of a routine's runs too few or too many as waiting. */
+function noteWaitIfPossible(folder: string, waits: boolean): void {
+  try {
+    noteWait(folder, waits);
+  } catch {
+    // Such as a disk that is full.
+  }
+}
+
 /** What a run can have of its own: an open file for what it prints, and the areas that it runs, when that isn't all of them. */
 interface Own {
   out?: number | undefined;
@@ -990,11 +1007,32 @@ interface Own {
   load?: ((lines: string) => void) | undefined;
   /** For a routine's run too: is told when each test file that ended ran, as markReader gives it, once the run has ended, when the tests report their files. */
   filesRan?: ((lines: string) => void) | undefined;
+  /** For a run here with no dispatcher that is logged: is called right before its tests start, when it had to wait for its turn, as logTests has it. */
+  waited?: (() => void) | undefined;
 }
 
-/** Runs them here at once, with no dispatcher to wait for. */
+/**
+ * Runs them here, with no dispatcher to wait for: those of some areas at once, and
+ * all of them once it is their turn on this computer, as takeTurn says. Whoever
+ * calls it has the checkout's own lock by then, so that no two runs wait for each
+ * other. A run that waits says so, unless it is a routine's, and isn't noted as in
+ * use.
+ */
 async function testNoted(folder: string, own: Own): Promise<Tested> {
-  return noting(folder, () => testHere(folder, own));
+  const run = () => noting(folder, () => testHere(folder, own));
+  if (own.areas !== undefined && own.areas.length > 0) return run();
+  const { free, turn } = await takeTurn((text) => {
+    noteIfPossible(folder, TO_RUN); // In place of what the run before it, or the dispatcher that ended, has left there.
+    noteWaitIfPossible(folder, true);
+    if (own.out === undefined) console.error(plain(text));
+  });
+  try {
+    noteWaitIfPossible(folder, false);
+    if (turn !== undefined) own.waited?.();
+    return { ...(await run()), turn };
+  } finally {
+    free();
+  }
 }
 
 /**
@@ -1170,6 +1208,12 @@ export function sandboxSettings(): string {
 const OWN_CHECKOUT =
   "With no dispatcher, hive test can't run the tests of the checkout of hive that it runs from, since they would write its node_modules, which hive runs outside the sandbox. Start hive dispatcher, or run just test yourself.";
 
+/** The file with which the owner of this computer lets the tests run where there is no sandbox for them. What it holds doesn't count. worker.sh names it too. */
+export const unsandboxedFile = () => path.join(homedir(), ".hive/unsandboxed-tests");
+
+/** Why hive test doesn't run the tests in the checkout where there is no sandbox for them, nor that file. */
+const NO_SANDBOX = "This computer has no sandbox for the tests, so they would run with all your rights. To let them, make the file ~/.hive/unsandboxed-tests, then run them again.";
+
 /** How a script that runs just in the checkout starts: with which shell and script, and what to call once it has ended. */
 interface Sandboxed {
   shell: string;
@@ -1184,16 +1228,22 @@ interface Sandboxed {
  * as sandbox.sh has them, and where they also can't write what of
  * git's folders could have git run a program, or that hive keeps, but for their
  * report; in the sandbox that this is in already, where no other can start; or
- * with none where there is no sandbox-exec. Throws why when the sandbox can't
+ * with none where there is no sandbox-exec and the owner has made unsandboxedFile.
+ * Throws why where there is neither, when the sandbox can't
  * start otherwise, and in the checkout of hive that runs this, whose
  * node_modules hive's tests write. In its own, HIVE_SANDBOX names a file that it
  * hides, in a folder of its own until the run is done, as worker.sh has it. With
- * `onlyReads`, the script can write nothing in the checkout, also when that is in
+ * `onlyReads`, for a script that runs nothing of the repo, it needs no such file where
+ * there is no sandbox-exec. On a Mac, the script can then write nothing in the
+ * checkout, also when that is in
  * a temporary folder. So it runs in the checkout of hive that runs this too.
  */
 function sandboxed(folder: string, { script = MEASURED, onlyReads = false }: { script?: string; onlyReads?: boolean } = {}): Sandboxed {
   const unsandboxed = { shell: "/bin/sh", script, done: () => {} };
-  if (!existsSync(SANDBOX)) return unsandboxed;
+  if (!existsSync(SANDBOX)) {
+    if (!onlyReads && !existsSync(unsandboxedFile())) throw new HiveError(NO_SANDBOX);
+    return unsandboxed;
+  }
   const marks = mkdtempSync(path.join(tmpdir(), "hive-sandbox-"));
   const done = () => rmSync(marks, { recursive: true, force: true });
   try {

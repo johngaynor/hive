@@ -210,6 +210,25 @@ const LOGS: [what: string, lines: string[], said: string[]][] = [
     ],
   ],
   [
+    "the tests of a step that waited for a machine, for their turn with no dispatcher and for nothing, beside a routine's that waited only for their turn",
+    [
+      line({ card: "a", run: "1", step: "build/tests", event: "passed", seconds: 240, waited: 60, cpu: 200 }),
+      line({ card: "a", run: "1", step: "build/tests", event: "passed", seconds: 600, turn: 240, cpu: 200 }),
+      line({ card: "a", run: "1", step: "build/tests", event: "passed", seconds: 60, cpu: 200 }),
+      line({ step: "flaky-tests/tests", event: "passed", seconds: 180, turn: 120, cpu: 80 }),
+    ],
+    [
+      "build/tests: 3 runs, 15 minutes, 5 of them waiting, $0.00",
+      "flaky-tests/tests: 1 runs, 3 minutes, 2 of them waiting, $0.00",
+      "",
+      "Sent back to an earlier step: 0 times, on 0 cards",
+      "Findings: 0",
+      "Asked the human: 0 times, on 0 cards",
+      "Test runs that failed: 0, on 0 cards",
+      "Flaky runs: 0",
+    ],
+  ],
+  [
     "one kind of finding, in two spellings on two cards, beside a line of an older hive with none and lines whose findings are malformed",
     [
       line({ card: "a", run: "1", step: "review", event: "done", next: "build", seconds: 60, findings: [{ grade: "Important", class: "missing error check" }] }),

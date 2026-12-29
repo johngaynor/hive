@@ -9,7 +9,7 @@ import { lineNow } from "../../herdr/mods/hive/tests.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { startTest, uses } from "../dispatching.ts";
 import type { Started } from "../dispatching.ts";
-import { commands, fakeGh, setEnv, until } from "../fake-claude.ts";
+import { TAKES_AREAS, commands, fakeGh, letTestsRun, setEnv, until } from "../fake-claude.ts";
 import "../leftovers.ts";
 
 /** Each row is what ~/.hive/name has, or null when it isn't there, and the name that the panel then gets, with the one on the row. */
@@ -29,11 +29,12 @@ for (const [text, name, onRow] of NAMES) {
   });
 }
 
-test("with no dispatcher, the panel has this computer alone, in use while tests run here, the watch lists no machine, and the runs go at once", async (t) => {
+test("with no dispatcher, the panel has this computer alone, in use while tests run here, the watch lists no machine, and runs of some areas go at once", async (t) => {
   const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));
   t.after(() => rmSync(home, { recursive: true }));
+  letTestsRun(home);
   setEnv(t, "HOME", home);
-  commands(t, { just: "touch began; until [ -e go ]; do sleep 0.05; done" });
+  commands(t, { just: `${TAKES_AREAS}touch began; until [ -e go ]; do sleep 0.05; done` });
   fakeGh(t);
   const began = ({ checkout }: Started) => existsSync(path.join(checkout, "began"));
   const goOn = ({ checkout }: Started) => writeFileSync(path.join(checkout, "go"), "");
@@ -45,7 +46,7 @@ test("with no dispatcher, the panel has this computer alone, in use while tests 
   const idle = await here();
   assert.deepEqual([idle.state, idle.since], ["idle", null]);
 
-  const first = startTest(t);
+  const first = startTest(t, undefined, "x");
   await until("this computer is in use by the first", async () => (await here()).more === `${path.basename(first.checkout)}, in ${first.checkout}`); // It is in use a moment before it says by which.
   const { state, text, since, ...others } = await here();
   assert.deepEqual([state, text], ["busy", path.basename(first.checkout)]);
@@ -53,7 +54,7 @@ test("with no dispatcher, the panel has this computer alone, in use while tests 
   assert.ok(since! > Date.now() - 60_000);
   await until("the first runs", () => began(first));
   assert.deepEqual(await pass(newWatch(first.checkout)), []);
-  const second = startTest(t);
+  const second = startTest(t, undefined, "x");
   await until("the second runs, and doesn't wait", () => began(second));
   const bothRan = Date.now();
   goOn(first);

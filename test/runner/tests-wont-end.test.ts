@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { testsReport } from "../../src/runner/tests-report.ts";
 import { RUNS_HERE, startTest } from "../dispatching.ts";
-import { commands, until } from "../fake-claude.ts";
+import { TAKES_AREAS, commands, until } from "../fake-claude.ts";
 import { HERE, NONE_FOR_LONG, STILL_RUNNING, UNTIL_GO, clock, overdue, overdueLoad, overdueWithoutPs } from "../fake-machines.ts";
 import "../leftovers.ts";
 
@@ -26,9 +26,9 @@ const REPORTS: [what: string, report: string][] = [
 ];
 
 test("a run in which no test has reported for 5 minutes is ended, whatever was reported before", async (t) => {
-  commands(t, { just: UNTIL_GO });
+  commands(t, { just: TAKES_AREAS + UNTIL_GO });
   const setAhead = clock(t);
-  const runs = REPORTS.map(([what, report]) => ({ what, report, ...startTest(t) }));
+  const runs = REPORTS.map(([what, report]) => ({ what, report, ...startTest(t, undefined, "x") })); // Runs of all the tests would take turns.
   for (const { what, doing } of runs) await until(`the tests run when ${what}`, () => doing() === "running the tests");
   for (const { report, checkout } of runs) appendFileSync(testsReport(checkout), report);
   await setTimeout(2500); // It has looked at them.
