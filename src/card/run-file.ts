@@ -90,7 +90,13 @@ function recordFile(file: string): string {
 /** How the line of a record begins that says that the run is of a benchmark's trial. The main folder of the real repo follows, as JSON, so that a line break in its path ends no line. */
 const TRIAL = "trial ";
 
-/** The lines of `record`, or null when there is no record: the hashes of the texts that hive may have saved last, the identity of the folder that it saved one in, and the line that TRIAL begins when that one is of a trial. */
+/** Records that the repo in `checkout`, which has no run, is one that a benchmark made from the repo whose main folder is `real`, so that trialRepoOf tells it, as it does of a trial. The record names no run and no folder, so readRun still finds none there. The `drop` of recordOf removes it. It throws when the record can't be written. */
+export function noteTrial(checkout: string, real: string): void {
+  hiveFolder(RECORDS);
+  save(recordFile(fileOf(checkout)), `${TRIAL}${JSON.stringify(real)}`);
+}
+
+/** The lines of `record`, or null when there is no record: the hashes of the texts that hive may have saved last, the identity of the folder that it saved one in, and the line that TRIAL begins when that one is of a trial. One of noteTrial has only the last of these. */
 function recorded(record: string): string[] | null {
   return read(record)?.split("\n") ?? null;
 }
@@ -141,7 +147,7 @@ export function isTrialByRecord(checkout: string): boolean {
   return trialRepoOf(checkout) !== null;
 }
 
-/** The main folder of the real repo, when the run that hive last saved in `checkout` is of a benchmark's trial, or null when it is of none. It goes by hive's record, so it holds also once something else changed or removed the run. With no record, or one that can't be read or whose line of the trial is cut off, hive can't tell, and it says null. */
+/** The main folder of the real repo, when the run that hive last saved in `checkout` is of a benchmark's trial, or when noteTrial recorded that repo for it, or null otherwise. It goes by hive's record, so it holds also once something else changed or removed the run. With no record, or one that can't be read or whose line of the trial is cut off, hive can't tell, and it says null. */
 export function trialRepoOf(checkout: string): string | null {
   try {
     const line = recordedOf(fileOf(checkout))?.find((line) => line.startsWith(TRIAL));

@@ -88,7 +88,7 @@ export const USAGE = `Usage:
                               until none runs it, and then how the card stands. Ctrl-C ends only this, and the card goes on
   hive test [<area>...]       Run all the tests of the checkout you are in with just test, as a card's agents do.
                               They run through hive dispatcher while that runs, also on each machine with a hive worker.
-                              Otherwise they run here, at once, but on a computer with no sandbox for them only once you let them.
+                              Otherwise they run here, one run of all the tests at a time, but on a computer with no sandbox for them only once you let them.
                               With areas, run only those, wherever that is, when just test takes them
   hive test --changed         Run only the areas of what changed against origin's default branch, committed or not, after saying which and why.
                               A file that it can't place by its path runs all the tests
@@ -267,6 +267,8 @@ export const USAGE = `Usage:
                               Run each task of the benchmark suite in that folder as a trial, a past card of the repo you are in that goes
                               through the factory again that the repo's space names, and with --candidate through the one in that folder too.
                               Each trial is in a repo of its own, runs all the tests at its end, and opens no pull request.
+                              Beside the trials, all the tests also run once at the commit that each task starts from, and it says
+                              whether they pass there, before a trial changes anything.
                               --runs is how often each task runs through each factory, and --at-once how many trials run at the same time,
                               each 1 by itself. --task runs only that task, and can be given several times. It first says how many trials
                               there are and about what they cost. What each did is kept in hive-bench/ in git's folder of the repo

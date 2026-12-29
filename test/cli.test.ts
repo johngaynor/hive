@@ -1,4 +1,4 @@
-// Starts hive: show, mcp, secret, run, answer, resume, take, stop, follow, design, bench
+// Starts hive: show, mcp, secret, run, answer, resume, take, stop, follow, design, bench, test
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -19,8 +19,8 @@ import { readFactory } from "../src/factory/factory.ts";
 import { readImports } from "../src/factory/imports.ts";
 import { worktreesOf } from "../src/git/worktree.ts";
 import type { TrialLine } from "../src/bench/record.ts";
-import { asLines, benchRepo, trialOf, writeSuite } from "./bench/suite-shared.ts";
-import { DEFAULT, DOCS, KEY, allIn, answered, clonedRepo, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, flatten, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, setEnv, standInForLinear, swap, until, whyRefused } from "./fake-claude.ts";
+import { asLines, benchRepo, printedIn, trialOf, writeSuite } from "./bench/suite-shared.ts";
+import { DEFAULT, DOCS, KEY, TAKES_AREAS, allIn, answered, clonedRepo, commands, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, flatten, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, setEnv, standInForLinear, swap, until, whyRefused } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import { LINE, ME, QUOTES, holding } from "./fake-keychain.ts";
 import type { Item } from "./fake-keychain.ts";
@@ -1030,16 +1030,19 @@ for (const [what, log, flags, first] of AHEAD) {
     const { checkout, commitToOrigin, factory, suite } = benchRepo(t);
     const commit = commitToOrigin("hive.yaml", "commands: 5\n"); // hive starts no card there, so that each trial ends at once.
     writeSuite(suite, { one: { commit }, two: { commit } });
+    commands(t, { just: TAKES_AREAS });
     const file = path.join(checkout, ".git/hive-log.jsonl");
     if (log === "a folder") mkdirSync(file);
     else if (log !== "nothing") writeFileSync(file, log.map((line) => `${typeof line === "string" ? line : JSON.stringify(line)}\n`).join(""));
     const { status, stdout, stderr } = hive(checkout, "bench", suite, ...flags, ...(flags.at(-1) === "--candidate" ? [factory] : []));
     assert.equal(stderr, "");
     assert.equal(status, 0);
-    const [said, ...trials] = stdout.trimEnd().split("\n");
+    const { starts, others } = printedIn(stdout.trimEnd());
+    const [said, ...trials] = others;
     if (typeof first === "string") assert.equal(said, first);
     else assert.match(said!, first);
     assert.equal(trials.length, Number(/: (\d+) trial/.exec(said!)![1]) + 1, "and then a line for each of them, and the last one");
+    assert.equal(starts.length, Number(/^(\d+) task/.exec(said!)![1]), "and one for each task's start");
   });
 }
 

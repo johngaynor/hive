@@ -30,8 +30,8 @@ export function logSummary(checkout: string): string {
  * The summary of a log whose text is `text`. A line for each step, sorted by
  * its name, with how many lines of it have seconds, the minutes and the
  * dollars, as the README's jq line gave them, but with the dollars always in
- * cents. A step with lines that say how long the tests waited for a machine
- * also has how many of its minutes that was. Then the times that cards were
+ * cents. A step with lines that say how long the tests waited for a machine,
+ * or for their turn on this computer with no dispatcher, also has how many of its minutes that was. Then the times that cards were
  * sent back to an earlier step, as sentBackLines gives them, the findings that
  * any step logged with their kinds and who found them first, as findingLines
  * gives them, how many scores of each scorer passed, as scoreLines gives them,
@@ -294,10 +294,10 @@ function stepLines(entries: Entry[]): string[] {
   });
 }
 
-/** How many of the minutes of `ran` were spent waiting for a machine, as a part of its line, from the lines that say so. With none that says so, it is nothing. */
+/** How many of the minutes of `ran` were spent waiting, for a machine or for their turn here, as a part of its line, from the lines that say so. With none that says so, it is nothing. */
 function waiting(ran: Entry[]): string {
-  const waits = ran.flatMap(({ waited }) => (typeof waited === "number" ? [waited] : []));
-  return waits.length === 0 ? "" : ` ${Math.round(waits.reduce((sum, waited) => sum + waited, 0) / 60)} of them waiting,`;
+  const waits = ran.flatMap(({ waited, turn }) => [waited, turn].filter((wait) => typeof wait === "number"));
+  return waits.length === 0 ? "" : ` ${Math.round(waits.reduce((sum, wait) => sum + wait, 0) / 60)} of them waiting,`;
 }
 
 /** Which of two texts sorts first, as a sort wants it. */

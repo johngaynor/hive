@@ -76,6 +76,16 @@ export function claudeThat(t: TestContext, outputs: (string | Error)[], before: 
   return claude;
 }
 
+/** What a stand-in for just does only for the tests at the commit that a task starts from, by the shell script `script`. */
+export const atStart = (script: string) => `case "$PWD" in *-start/repo) ${script} ;; esac\n`;
+
+/** The lines that hive bench printed: those of the tests at the commits that the tasks start from, which can come before or after any trial's, and the others. */
+export function printedIn(stdout: string): { starts: string[]; others: string[] } {
+  const isStart = (line: string) => line.includes(", at its start: ");
+  const lines = stdout.split("\n");
+  return { starts: lines.filter(isStart), others: lines.filter((line) => !isStart(line)) };
+}
+
 /** The text of a file that a stand-in writes, or nothing when it wrote none. */
 export const textIn = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 

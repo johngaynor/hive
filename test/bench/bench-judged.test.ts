@@ -9,7 +9,7 @@ import { holder } from "../../src/lock.ts";
 import { TAKES_AREAS, answered, commands } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 import { judged } from "../fake-scorer.ts";
-import { SUITE, benchRepo, claudeThat, done, inBenches, keptIn, linesIn, oneTask, promptOf, secondsIn, textIn, writeSuite } from "./suite-shared.ts";
+import { SUITE, atStart, benchRepo, claudeThat, done, inBenches, keptIn, linesIn, oneTask, printedIn, promptOf, secondsIn, textIn, writeSuite } from "./suite-shared.ts";
 
 /** A suite whose correctnessScorer is `scorer`. */
 const scoredBy = (scorer: string) => `${SUITE}correctnessScorer: ${scorer}\n`;
@@ -62,7 +62,7 @@ for (const { label, scorer, model, agent, after, judge, tests, testsPassed, orde
     const box = path.dirname(checkout);
     writeSuite(suite, { one: { commit: commitToOrigin(), title: "Its own title" } }, scoredBy(scorer));
     const claude = claudeThat(t, [done(1.5), judged(label, 0.25)], byKind(`echo judge >> "${box}/order"; ${judge}`, `echo step >> "${box}/order"; ${agent}`), after);
-    commands(t, { just: `${TAKES_AREAS}echo tests >> "${box}/order"\nexit ${tests}` });
+    commands(t, { just: `${TAKES_AREAS}${atStart("exit 0")}echo tests >> "${box}/order"\nexit ${tests}` });
     const { status, stdout, stderr } = hive(checkout, "bench", suite);
     assert.match(stderr, says);
     assert.equal(status, 0);
@@ -93,7 +93,7 @@ for (const { label, scorer, model, agent, after, judge, tests, testsPassed, orde
       { task: "one", side: "as-is", factory, n: 1, ended: "done", cost: 1.5, seconds, steps: { fast: { cost: 1.5, seconds } }, sentBack: 0, asks: 0, testsPassed, correct: label, judgeCost: 0.25 },
     ]);
     assert.equal(textIn(path.join(kept, "judge.txt")), `${label}\n\nIt says so.\n`);
-    assert.equal(stdout.split("\n")[1], `one, as it is, run 1 of 1: done, $1.50, under 1 minute, ${prints}, judged ${label}`);
+    assert.equal(printedIn(stdout).others[1], `one, as it is, run 1 of 1: done, $1.50, under 1 minute, ${prints}, judged ${label}`);
     assert.deepEqual(inBenches(), []);
   });
 }
@@ -106,7 +106,7 @@ test("when hive can't write judge.txt, it says so, and the label stays", (t) => 
   const { status, stdout, stderr } = hive(checkout, "bench", oneTask(repo, scoredBy("{ model: opus }")));
   assert.match(stderr, /^hive couldn't keep the judge's answer of one-as-is-1 \(EISDIR[^\n]*\)\n$/);
   assert.equal(status, 0);
-  assert.match(stdout.split("\n")[1]!, /, tests passed, judged partly$/);
+  assert.match(printedIn(stdout).others[1]!, /, tests passed, judged partly$/);
   const [line] = linesIn(checkout, "hive-bench", keptIn(checkout)[0]!, "trials.jsonl");
   assert.deepEqual([line!.correct, line!.judgeCost], ["partly", 0.09]);
 });
@@ -144,7 +144,7 @@ for (const [what, first, { git, just = "" }, says, judgeCost] of UNJUDGED) {
     assert.equal(claude.calls().length, first.length + 2);
     const [id] = keptIn(checkout);
     assert.deepEqual(linesIn(checkout, "hive-bench", id!, "trials.jsonl").map(({ n, ended, cost, correct, judgeCost }) => [n, ended, cost, correct, judgeCost]), [[1, "done", 1, null, judgeCost], [2, "done", 2, "right", 0.09]]);
-    assert.deepEqual(stdout.split("\n").slice(1, 3), [
+    assert.deepEqual(printedIn(stdout).others.slice(1, 3), [
       "one, as it is, run 1 of 2: done, $1.00, under 1 minute, tests passed, not judged",
       "one, as it is, run 2 of 2: done, $2.00, under 1 minute, tests passed, judged right",
     ]);
@@ -172,6 +172,6 @@ for (const [what, text, output, line, prints] of NO_JUDGE) {
     assert.deepEqual(claude.calls().map(isJudge), output === null ? [] : [false]);
     const [kept] = linesIn(checkout, "hive-bench", keptIn(checkout)[0]!, "trials.jsonl");
     assert.deepEqual(Object.fromEntries(Object.entries(kept!).filter(([key]) => key === "correct" || key === "judgeCost")), line);
-    assert.match(stdout.split("\n")[1]!, prints);
+    assert.match(printedIn(stdout).others[1]!, prints);
   });
 }

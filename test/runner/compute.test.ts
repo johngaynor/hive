@@ -6,7 +6,7 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { saveRun } from "../../src/card/run-file.ts";
+import { noteTrial, saveRun } from "../../src/card/run-file.ts";
 import { fileOf } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { compute, countUse, readUses, secondsBefore, unevenBefore, usesOf } from "../../src/runner/compute.ts";
@@ -174,6 +174,7 @@ const COUNTED: [what: string, where: "trial" | "card" | "main folder", act: (fil
   ["a trial whose run something else changed to no JSON", "trial", (file) => writeFileSync(file, "{"), true],
   ["a trial whose run something else removed", "trial", (file) => rmSync(file), true],
   ["a trial, while the folder of hive's records can't be read", "trial", (_, t) => spoilRecords(t), false],
+  ["a repo that a benchmark made for the tests at the commit that a task starts from, where no run is", "main folder", (file) => noteTrial(path.dirname(path.dirname(file)), "/code/shop"), true],
   ["a card", "card", () => {}, false],
   ["a card whose run something else changed to be a trial's", "card", (file) => forge(file, "/code/shop"), false],
   ["a repo's main folder that something else put a trial's run in", "main folder", (file) => forge(file, "/code/shop"), false],

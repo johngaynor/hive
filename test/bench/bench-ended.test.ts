@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { summary } from "../../src/card/log-summary.ts";
 import { TAKES_AREAS, answered, commands, fakeClaude } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
-import { benchRepo, claudeThat, done, inBenches, keptIn, linesIn, secondsIn, textIn, writeSuite } from "./suite-shared.ts";
+import { atStart, benchRepo, claudeThat, done, inBenches, keptIn, linesIn, printedIn, secondsIn, textIn, writeSuite } from "./suite-shared.ts";
 
 interface Ended {
   what: string;
@@ -78,7 +78,7 @@ for (const { what, outputs, tests, line, prints, counts, shows: { failed, ...row
     const box = path.dirname(checkout);
     writeSuite(suite, { one: { commit: commitToOrigin(), labels: [] } });
     const claude = claudeThat(t, outputs, 'echo made >> made.txt\ncase "$message" in *"Do only the plan step"*) sleep 1.1 ;; esac'); // So that not every step has 0 seconds.
-    commands(t, { just: `${TAKES_AREAS}echo "$* in $(basename "$PWD") with $(wc -l < made.txt | tr -d ' ')" >> "${box}/just.log"\nexit ${tests}` });
+    commands(t, { just: `${TAKES_AREAS}${atStart("exit 0")}echo "$* in $(basename "$PWD") with $(wc -l < made.txt | tr -d ' ')" >> "${box}/just.log"\nexit ${tests}` });
     const { status, stdout, stderr } = hive(checkout, "bench", suite);
     assert.equal(stderr, "");
     assert.equal(status, 0);
@@ -89,7 +89,7 @@ for (const { what, outputs, tests, line, prints, counts, shows: { failed, ...row
     assert.ok(seconds >= 1, "the steps took a while");
     const steps = Object.fromEntries(Object.entries(line.steps).map(([step, cost]) => [step, { cost, seconds: of(step) }]));
     assert.deepEqual(linesIn(checkout, "hive-bench", id!, "trials.jsonl"), [{ task: "one", side: "as-is", factory, n: 1, ...line, seconds, steps }]);
-    assert.equal(stdout.split("\n")[1], `one, as it is, run 1 of 1: ${prints}`);
+    assert.equal(printedIn(stdout).others[1], `one, as it is, run 1 of 1: ${prints}`);
     const counted = summary(textIn(path.join(checkout, ".git/hive-bench", id!, "one-as-is-1/hive-log.jsonl"))).split("\n");
     for (const count of counts) assert.ok(counted.includes(count), counted.join("\n"));
 
@@ -125,11 +125,11 @@ test("a trial whose card can't start and one whose step crashes each get a line 
     line("crashes", { why: CRASHED.join("\n"), cost: 0, seconds: seconds("crashes-as-is-1"), steps: { fast: { cost: 0, seconds: seconds("crashes-as-is-1") } }, sentBack: 0, asks: 0, testsPassed: true }),
     line("works", { ended: "done", cost: 1.5, seconds: seconds("works-as-is-1"), steps: { fast: { cost: 1.5, seconds: seconds("works-as-is-1") } }, sentBack: 0, asks: 0, testsPassed: true }),
   ]);
-  assert.deepEqual(stdout.split("\n").slice(1, 4), [
+  assert.deepEqual(printedIn(stdout).others.slice(1, 4), [
     `unusable, as it is, run 1 of 1: failed, $0.00, under 1 minute, tests not run. ${REFUSED.join(" ")}`,
     `crashes, as it is, run 1 of 1: failed, $0.00, under 1 minute, tests passed. ${CRASHED.join(" ")}`,
     "works, as it is, run 1 of 1: done, $1.50, under 1 minute, tests passed",
   ]);
-  assert.deepEqual(readdirSync(path.join(checkout, ".git/hive-bench", id!)).sort(), ["crashes-as-is-1", "trials.jsonl", "works-as-is-1"], "a trial that never started leaves nothing to keep");
+  assert.deepEqual(readdirSync(path.join(checkout, ".git/hive-bench", id!)).sort(), ["crashes-as-is-1", "crashes-start", "starts.jsonl", "trials.jsonl", "unusable-start", "works-as-is-1", "works-start"], "a trial that never started leaves nothing to keep");
   assert.deepEqual(inBenches(), []);
 });

@@ -2,7 +2,7 @@
 // runs them in a routine's, and keeps what they report as they end, in files
 // inside git's own folder.
 
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { read, save } from "../files.ts";
 import { fileOf } from "../git/git.ts";
@@ -13,9 +13,22 @@ export function lockTests(checkout: string): (() => void) | null {
   return lock(fileOf(checkout, TESTS_LOCK), TESTING);
 }
 
-/** Whether a hive that is still going has locked the tests in `checkout`. In a routine's, it runs them here, with no dispatcher. */
-export function isTesting(checkout: string): boolean {
+/** Whether a hive that is still going has locked the tests in `checkout`. In a routine's, it runs them here, with no dispatcher, or waits for its turn to. */
+function isTesting(checkout: string): boolean {
   return isHeld(fileOf(checkout, TESTS_LOCK), TESTING);
+}
+
+/** Notes whether this process, which has locked the tests in `checkout`, waits for its turn on this computer. It is apart from what noteTests notes, which another run of a routine's checkout can write over meanwhile. */
+export function noteWait(checkout: string, waits: boolean): void {
+  const file = fileOf(checkout, TESTS_WAIT);
+  if (waits) save(file, String(process.pid));
+  else rmSync(file, { force: true });
+}
+
+/** Whether a hive has locked the tests in `checkout`, as isTesting says, and doesn't wait for its turn. A note that a hive left as it was killed is of another process, so it doesn't count. */
+export function runsHere(checkout: string): boolean {
+  const by = heldBy(fileOf(checkout, TESTS_LOCK), TESTING);
+  return by !== null && read(fileOf(checkout, TESTS_WAIT)) !== String(by);
 }
 
 /** Notes that this process has a run of the tests in a routine's checkout, which can have several at once, until the function it gives back is called. It keeps no other run from going on. */
@@ -99,6 +112,7 @@ export function failedTests(report: string): { name: string; about: string }[] {
 const TESTING = "the tests are running in this checkout";
 
 const TESTS_LOCK = "hive-tests.lock";
+const TESTS_WAIT = "hive-tests-wait.txt";
 const KEEPING_LOCK = "hive-routine-runs.lock";
 const TESTS_NOTE = "hive-tests.txt";
 const TESTS_REPORT = "hive-tests-report.txt";

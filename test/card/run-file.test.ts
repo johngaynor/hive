@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { ChangedRun, isTrialByRecord, readRun, recordOf, saveRun, trialRepoOf, unprovenRun } from "../../src/card/run-file.ts";
+import { ChangedRun, isTrialByRecord, noteTrial, readRun, recordOf, saveRun, trialRepoOf, unprovenRun } from "../../src/card/run-file.ts";
 import { HiveError } from "../../src/error.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { dropWorktree, makeWorktree } from "../../src/git/worktree.ts";
@@ -110,6 +110,17 @@ for (const [what, isTrial, act, tells] of BY_RECORD) {
     assert.equal(trialRepoOf(folder), tells ? TRIAL.repo : null);
   });
 }
+
+test("a repo that hive noted as a benchmark's has no run, and hive knows of which repo it is until the record is dropped", (t) => {
+  const { checkout } = clonedRepo(t);
+  const record = recordOf(checkout);
+  noteTrial(checkout, TRIAL.repo);
+  assert.equal(readRun(checkout), null);
+  assert.equal(trialRepoOf(checkout), TRIAL.repo);
+  record.drop();
+  assert.equal(record.isThere(), false);
+  assert.equal(trialRepoOf(checkout), null);
+});
 
 /** Each row is why hive can't keep the record of a run, how that comes about, given the file of the record, and what the reason names. */
 const UNKEPT: [what: string, spoil: (record: string, t: TestContext) => void, why: RegExp][] = [
