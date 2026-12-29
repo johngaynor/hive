@@ -10,7 +10,7 @@ import { lockRun, saveRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { CLI, RUNS_HERE, cardAt, hiveTest, logOf, repoWithFile, startDispatcher, uses } from "../dispatching.ts";
-import { TAKES_AREAS, clonedRepo, commands, fakeGh, newRun, setEnv, until } from "../fake-claude.ts";
+import { TAKES_AREAS, clonedRepo, commands, fakeGh, letTestsRun, newRun, setEnv, until } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
 
 test("what the tests print through a dispatcher comes back byte for byte, without the counts", async (t) => {
@@ -110,7 +110,7 @@ for (const [what, block] of UNSAVED) {
     const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
     t.after(() => rmSync(home, { recursive: true }));
     setEnv(t, "HOME", home);
-    mkdirSync(path.join(home, ".hive"));
+    letTestsRun(home);
     block(path.join(home, ".hive"));
     assert.deepEqual(hiveTest(clonedRepo(t).checkout), { status: 3, stdout: "", stderr: RUNS_HERE });
   });
