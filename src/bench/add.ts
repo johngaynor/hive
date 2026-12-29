@@ -52,8 +52,8 @@ export const DONE_WHEN = "**Done when:**";
 /** The label of an issue whose text asks a question. */
 const RESEARCH = "Flow/research";
 
-/** The most that git may print, in bytes, since the history of a repo can be longer than Node takes by itself. */
-const MOST_PRINTED = 256 * 1024 * 1024;
+/** The most that git may print, in bytes, since the history of a repo, or what one commit changed, can be longer than Node takes by itself. */
+export const MOST_PRINTED = 256 * 1024 * 1024;
 
 /** Makes a task of the issue `given`, a name or a link, in the suite whose folder is `folder`. `checkout` is of the repo that the card was of. Throws a HiveError that says why when it can't, and has changed no file then. */
 export async function addTask(checkout: string, folder: string, given: string): Promise<Added> {
