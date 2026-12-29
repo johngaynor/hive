@@ -1,8 +1,10 @@
 // What the tool get_card of hive remote gives: all of how one card stands, with
 // what it asks or why it is stuck. The card is one of those that list_cards gives,
-// and each field is picked by itself here too. stop_card gives a card so as well.
+// and each field is picked by itself here too. The tools that act give a card so as
+// well.
 
 import { createHash } from "node:crypto";
+import { askKey } from "../card/overview.ts";
 import type { Card } from "../card/overview.ts";
 import { HiveError } from "../error.ts";
 import { waitingApprovals } from "./approvals.ts";
@@ -55,17 +57,26 @@ export function wholeOf(one: FoundCard, hidden: Hidden): WholeCard {
   };
 }
 
-/** What tells whether the card still stands as it did: another text once its status, its step, what it asks or how many hand-offs it has is another, and also when another run is in its worktree. It is a hash, since what it asks can be long, and its key has the worktree's path. With `isStepKnown` false, it is what it would be while hive can't tell the step, which is another text than that of a card on no step. It then goes by what moves the card with no new hand-off: the human's answers to the last one, and the note that the watch puts on that as it sends the card back. */
+/** What tells whether the card still stands as it did: another text once its status, its step, what it asks or how many hand-offs it has is another, and also when another run is in its worktree. It is a hash, since what it asks can be long, and its key has the worktree's path. With `isStepKnown` false, it is what it would be while hive can't tell the step, which is another text than that of a card on no step. It then goes by what moves the card with no new hand-off: the human's answers to the last one, and the note that the watch puts on that as it sends the card back. Of a stuck card it goes by when it got stuck too, as the key of its resume does, since one that went on and crashed again has the same hand-offs. */
 export function standsOf({ card, run }: FoundCard, isStepKnown = knowsStep(card)): string {
   const last = run?.handoffs.at(-1);
   const step = isStepKnown ? stepOf(card) : [last?.answers, last?.note];
-  const parts = [card.folder, run?.started ?? null, card.status, step, card.asks?.key ?? null, card.asks?.text ?? null, run?.handoffs.length ?? null];
-  return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
+  return hashOf({ folder: card.folder, started: run?.started ?? null, status: card.status, step, asks: card.asks, handoffs: run?.handoffs.length ?? null, stop: card.resume?.key ?? null });
 }
 
-/** The text, and how the card stands now. */
-export function withNow(text: string, { status, step }: WholeCard): string {
-  return `${text} It is now ${status}${step === null ? "" : `: ${step}`}.`;
+/** Whether `stands` is what standsOf gave while the card asked a question of its run that has been answered since. */
+export function wasAnswered({ card: { folder }, run }: FoundCard, stands: string): boolean {
+  if (run === null) return false;
+  const { started } = run;
+  return run.handoffs.some(({ step, text, needsHuman, answers }, i) => {
+    const handoffs = i + 1;
+    return needsHuman === true && answers.length > 0 && stands === hashOf({ folder, started: started ?? null, status: "Asking", step, asks: { key: askKey(folder, started, handoffs, 0), text }, handoffs, stop: null });
+  });
+}
+
+function hashOf({ folder, started, status, step, asks, handoffs, stop }: { folder: string; started: string | null; status: Card["status"]; step: unknown; asks: Pick<NonNullable<Card["asks"]>, "key" | "text"> | null; handoffs: number | null; stop: string | null }): string {
+  const parts = [folder, started, status, step, asks?.key ?? null, asks?.text ?? null, handoffs, stop];
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
 }
 
 /** When the approval that waits for the human lapses, of the gate that the card is at, or null when none waits, or what waits can't be read. */

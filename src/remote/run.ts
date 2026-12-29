@@ -1,11 +1,12 @@
 // hive remote: the one process on a computer that answers AI apps how the cards
-// stand and which spaces there are, and for one that may act stops a card, or keeps a
-// request to approve one, which the notifier sends to the human, as an MCP server. It
-// is kept to one by a lock, as the dispatcher and the notifier are. Another computer
-// reaches it only on the address that the user names in ~/.hive/address. But for the
-// card that it stops, it changes nothing but its own lock, tokens, requests and record,
-// and ~/.hive/sources and ~/.hive/expanded, where hive keeps what a factory imports
-// and what it expands to when list_spaces reads the factory.
+// stand and which spaces there are, and for one that may act stops, answers and resumes
+// a card, or keeps a request to approve one, which the notifier sends to the human, as
+// an MCP server. It is kept to one by a lock, as the dispatcher and the notifier are.
+// Another computer reaches it only on the address that the user names in
+// ~/.hive/address. But for the card that it stops, answers or resumes, it changes
+// nothing but its own lock, tokens, requests and record, and ~/.hive/sources and
+// ~/.hive/expanded, where hive keeps what a factory imports and what it expands to when
+// list_spaces reads the factory.
 
 import { once } from "node:events";
 import { hiveFolder } from "../files.ts";

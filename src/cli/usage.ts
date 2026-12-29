@@ -212,10 +212,10 @@ export const USAGE = `Usage:
   hive install notifier       On a Mac, have the notifier start now, at each login and again when it crashes or ends with an error.
                               One that runs already goes on, and once you stop it, it stays off until the next login
   hive uninstall notifier     Stop the notifier that was installed, and have it start no more
-  hive remote                 Answer AI apps over MCP how the cards of every space stand, and for one that has the act token stop
-                              a card or ask you in Telegram to approve one, until you stop it. It prints where, and which files
-                              have the two tokens, of which each request needs one. It listens on port 4484, or on
-                              HIVE_REMOTE_PORT, for this computer alone, and for others too on the IP address of this one in
+  hive remote                 Answer AI apps over MCP how the cards of every space stand, and for one that has the act token stop,
+                              answer or resume a card, or ask you in Telegram to approve one, until you stop it. It prints where,
+                              and which files have the two tokens, of which each request needs one. It listens on port 4484, or
+                              on HIVE_REMOTE_PORT, for this computer alone, and for others too on the IP address of this one in
                               ~/.hive/address. One runs on a computer at most
   hive install remote         On a Mac, have hive remote start now, at each login and again when it crashes or ends with an error.
                               One that runs already goes on, and once you stop it, it stays off until the next login
@@ -275,8 +275,9 @@ export const USAGE = `Usage:
                               there are and about what they cost. What each did is kept in hive-bench/ in git's folder of the repo
   hive bench show [<id>] [--json]
                               Show how the candidate did against the factory as it is, in the benchmark of the repo you are in with that id,
-                              or the newest: dollars, minutes, how often review sent a trial back, how many asked you and how many passed
-                              the tests, each with the difference by task and whether that is more than chance. With --json, for a program
+                              or the newest: dollars, minutes, how often review sent a trial back, how many asked you, how many passed
+                              the tests and, where a judge said so, how far they were judged right, each with the difference by task and
+                              whether that is more than chance. With --json, for a program
   hive install watch <repo or space folder>...
                               On a Mac, have a watch of each of these repos start at each login, and only then.
                               The folder of a space stands for each repo that the space has now

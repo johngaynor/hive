@@ -6,9 +6,10 @@
 import { pullOf } from "../card/events.ts";
 import { plain } from "../plain.ts";
 import { notifierOf, pairedChat, pairedPerson } from "../runner/reach.ts";
+import { withNow } from "./acting.ts";
 import type { Act } from "./acts.ts";
 import { MINUTES, MOST, keepApproval, waitingApprovals } from "./approvals.ts";
-import { findCard, knowsStep, standsOf, wholeOf, withNow } from "./card.ts";
+import { findCard, knowsStep, standsOf, wholeOf } from "./card.ts";
 import { readCards } from "./cards.ts";
 import { ToolFailed } from "./texts.ts";
 

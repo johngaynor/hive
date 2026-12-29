@@ -2,8 +2,8 @@
 // server with no session and no stream needs: each POST has one message, and the
 // answer to a request is one JSON object. Who may ask is checked before anything
 // else of a request counts. The tools only read, but for those that need the act
-// token, which stop a card or ask the human to approve one, and each call of which
-// is recorded.
+// token, which stop, answer or resume a card or ask the human to approve one, and each
+// call of which is recorded.
 
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
@@ -12,16 +12,17 @@ import { hiveVersion } from "../card/overview.ts";
 import { HOST } from "../runner/reach.ts";
 import { hasToken } from "../runner/serving.ts";
 import { runIn } from "../card/stop-way.ts";
+import type { Acting } from "./acting.ts";
 import { DoneAnyway, actOf } from "./acts.ts";
 import type { Act } from "./acts.ts";
 import { MINUTES } from "./approvals.ts";
 import { approveCard } from "./approve.ts";
 import { getCard } from "./card.ts";
 import { listCards } from "./cards.ts";
+import { answerCard, resumeCard } from "./go-on.ts";
 import { getCardLog } from "./log.ts";
 import { listSpaces } from "./spaces.ts";
 import { stopCard } from "./stop.ts";
-import type { Stopping } from "./stop.ts";
 import { ToolFailed, hiding, ownTokens, shown } from "./texts.ts";
 
 /** The path that it answers at. */
@@ -42,13 +43,16 @@ interface Definition {
 }
 
 /** A tool: its definition, what it does, to follow "couldn't" in a text that says that it couldn't, and what gives that by its arguments. One that acts on a card, or asks the human to, needs the act token, and each call of it is recorded. It may also answer with a text alone. */
-type Tool = { definition: Definition; does: string } & ({ needs?: undefined; call: (given: Record<string, unknown>) => object } | { needs: "act"; call: (given: Record<string, unknown>, on: Stopping & Pick<Act, "asks">) => Promise<object> | string });
+type Tool = { definition: Definition; does: string } & ({ needs?: undefined; call: (given: Record<string, unknown>) => object } | { needs: "act"; call: (given: Record<string, unknown>, on: Acting & Pick<Act, "asks">) => Promise<object> | string });
 
 /** What a client is told of the argument that names a card. */
 const CARD = { type: "string", description: "The card's issue, such as LAB-123 or #12, or the name of its worktree, as list_cards gives it." };
 
 /** What a client is told of the argument that says how the card stood. */
 const STANDS = { type: "string", description: "What get_card gave as stands of the card, which tells whether it still stands as it did then." };
+
+/** The most characters of a text that answer_card takes. */
+const MOST_TEXT = 4000;
 
 /** The most lines of a card's log that are given. */
 const MOST_LINES = 100;
@@ -116,7 +120,7 @@ const TOOLS: Tool[] = [
     definition: {
       name: "stop_card",
       description:
-        "Stops one hive card that is working, as hive stop does. Use it only when the human asks to stop that card. Call get_card first, and give the stands that it gave. The card is stopped only while it still works where it was then. Otherwise nothing changes, and the answer says why and how the card stands now. A stopped card stays stopped until the human goes on with it. Gives the card as get_card does.",
+        "Stops one hive card that is working, as hive stop does. Use it only when the human asks to stop that card. Call get_card first, and give the stands that it gave. The card is stopped only while it still works where it was then. Otherwise nothing changes, and the answer says why and how the card stands now. A stopped card stays stopped until the human goes on with it, or an app does with answer_card or resume_card. Gives the card as get_card does.",
       inputSchema: {
         type: "object",
         properties: { card: CARD, stands: STANDS },
@@ -131,15 +135,43 @@ const TOOLS: Tool[] = [
   },
   {
     definition: {
+      name: "answer_card",
+      description:
+        "Answers what one hive card asks, or tells a card that is stuck what to do differently, as hive answer does, and has it go on. Use it only when the human asked for that answer, or left it to you. It is for a card whose status is Asking or Stuck. It approves no gate, whatever the text is: a card whose status is Approve? is the human's to answer. Call get_card first, and give the stands that it gave. The card gets the text only while it still stands as it did then. Otherwise nothing changes, and the answer says why and how the card stands now. Once it is under way, the card runs on by itself. Gives the card as get_card does.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          card: CARD,
+          stands: STANDS,
+          text: { type: "string", minLength: 1, maxLength: MOST_TEXT, description: `The answer, or what to do differently, of 1 to ${MOST_TEXT.toLocaleString("en-US")} characters. The card's agent gets it as the human's own words.` },
+        },
+        required: ["card", "stands", "text"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false },
+    },
+    does: "answer the card",
+    needs: "act",
+    call: ({ card, stands, text }, on) => answerCard(cardNamed("answer_card", card), standsGiven("answer_card", stands), textGiven(text), on),
+  },
+  {
+    definition: {
+      name: "resume_card",
+      description:
+        "Has one hive card that is stuck go on from where it stopped, as it was, as hive resume does. Use it only when the human asked for that, or left it to you. To tell the card what to do differently, use answer_card. It approves no gate, and answers no question. Call get_card first, and give the stands that it gave. The card goes on only while it is still stuck where it was then. Otherwise nothing changes, and the answer says why and how the card stands now. Once it is under way, the card runs on by itself. Gives the card as get_card does.",
+      inputSchema: { type: "object", properties: { card: CARD, stands: STANDS }, required: ["card", "stands"], additionalProperties: false },
+      annotations: { readOnlyHint: false },
+    },
+    does: "resume the card",
+    needs: "act",
+    call: ({ card, stands }, on) => resumeCard(cardNamed("resume_card", card), standsGiven("resume_card", stands), on),
+  },
+  {
+    definition: {
       name: "approve_card",
       description:
         `Asks the human to approve one hive card that waits at a gate, whose status is Approve?. It approves nothing itself: the human confirms or refuses in Telegram, within ${MINUTES} minutes. Use it only when the human asks to approve that card. Call get_card first, and give the stands that it gave. Otherwise nothing is asked, and the answer says why. To see what came of it, call get_card again: waits_for_you is null once nothing waits any more.`,
-      inputSchema: {
-        type: "object",
-        properties: { card: CARD, stands: STANDS },
-        required: ["card", "stands"],
-        additionalProperties: false,
-      },
+      inputSchema: { type: "object", properties: { card: CARD, stands: STANDS }, required: ["card", "stands"], additionalProperties: false },
       annotations: { readOnlyHint: false },
     },
     does: "ask to approve the card",
@@ -158,11 +190,11 @@ interface Answer {
   acted?: boolean;
 }
 
-/** Who asks, and what the tools are given to answer that: whether they may act, what is told what an answer can't say, and what runs hive stop. */
+/** Who asks, and what the tools are given to answer that: whether they may act, what is told what an answer can't say, and what runs hive's command in a card's worktree. */
 interface Asking {
   mayAct: boolean;
   says: (text: string) => void;
-  run: Stopping["run"];
+  run: Acting["run"];
 }
 
 const failed = (status: number, id: string | number | null, code: number, message: string): Answer => ({ status, body: { jsonrpc: "2.0", id, error: { code, message } } });
@@ -173,8 +205,8 @@ export interface Tokens {
   act: string;
 }
 
-/** The server that answers whoever has one of `tokens`, and what ends it, once each tool that acts has ended and its answer was sent. `says` is told what an answer can't say, and `run` runs hive stop. */
-export function serve(tokens: Tokens, says: (text: string) => void, run: Stopping["run"] = runIn): { server: Server; end: () => Promise<void> } {
+/** The server that answers whoever has one of `tokens`, and what ends it, once each tool that acts has ended and its answer was sent. `says` is told what an answer can't say, and `run` runs hive's command in a card's worktree. */
+export function serve(tokens: Tokens, says: (text: string) => void, run: Acting["run"] = runIn): { server: Server; end: () => Promise<void> } {
   const underWay = new Set<Promise<void>>();
   let isEnding = false;
   const handle = async (request: IncomingMessage, to: ServerResponse) => {
@@ -261,14 +293,13 @@ async function answerTo(text: string, by: Asking): Promise<Answer> {
   if (method === "tools/list") return gives({ tools: its });
   if (method !== "tools/call") return failed(200, known, NO_METHOD, "hive remote has no such method.");
   const tool = TOOLS.find(({ definition }) => definition.name === given.name);
-  if (tool === undefined) return failed(200, known, BAD_PARAMS, `hive remote has no such tool. Its tools are ${namesOf(its)}.`);
+  if (tool === undefined) return failed(200, known, BAD_PARAMS, `hive remote has no such tool. Its tools are ${listed(its.map(({ name }) => name))}.`);
   return { ...gives(await called(tool, given.arguments, by)), acted: tool.needs === "act" };
 }
 
-/** The names of the tools, as in "a, b and c". */
-function namesOf(tools: Definition[]): string {
-  const names = tools.map(({ name }) => name);
-  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+/** The names, of which there is at least one, as in "a, b and c". */
+function listed(names: string[]): string {
+  return names.length === 1 ? names[0]! : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
 /** The result of a call of the tool with those arguments, which is recorded when the tool acts, also when it is refused. */
@@ -298,7 +329,7 @@ async function called(tool: Tool, given: unknown, { mayAct, says, run }: Asking)
 function argumentsOf({ definition: { name, inputSchema } }: Tool, given: unknown): Record<string, unknown> {
   if (given === undefined) return {};
   const taken = Object.keys(inputSchema.properties);
-  const takes = `${name} takes ${taken.length === 0 ? "no arguments" : `only ${taken.join(" and ")}`}, and was given`;
+  const takes = `${name} takes ${taken.length === 0 ? "no arguments" : `only ${listed(taken)}`}, and was given`;
   if (typeof given !== "object" || given === null || Array.isArray(given)) throw new ToolFailed(`${takes} some that are no JSON object.`);
   const others = Object.keys(given).filter((one) => !taken.includes(one));
   if (others.length > 0) throw new ToolFailed(shown(`${takes} ${others.join(", ")}.`, hiding(ownTokens(), [])));
@@ -315,6 +346,16 @@ function cardNamed(tool: string, card: unknown): string {
 function standsGiven(tool: string, stands: unknown): string {
   if (typeof stands !== "string") throw new ToolFailed(`${tool} needs stands as text: what get_card gave as stands of the card.`);
   return stands;
+}
+
+/** The text that answer_card is given, as it is. Throws a ToolFailed when it is none, has more than MOST_TEXT characters, or has only spaces, which hive answer doesn't take either. */
+function textGiven(text: unknown): string {
+  const needs = `answer_card needs text of 1 to ${MOST_TEXT.toLocaleString("en-US")} characters`;
+  if (typeof text !== "string") throw new ToolFailed(`${needs}.`);
+  if (text.trim() === "") throw new ToolFailed(`${needs}, and was given an empty one.`);
+  const { length } = [...text]; // Whole ones, as cut of texts.ts counts them.
+  if (length > MOST_TEXT) throw new ToolFailed(`${needs}, and was given one of ${length.toLocaleString("en-US")}.`);
+  return text;
 }
 
 /** How many lines get_card_log is asked for, or undefined when it isn't said. Throws a ToolFailed when that is no number of lines that it gives. */

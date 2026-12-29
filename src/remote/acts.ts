@@ -67,12 +67,15 @@ export function noteOutcome({ id, card }: Approval, outcome: Outcome, says: (tex
   }
 }
 
+/** The most characters of what was given that the record has, as JSON. That holds the longest text that answer_card takes, where JSON may write each character as six. */
+const LONGEST_GIVEN = 30_000;
+
 /** The card and what was given, as the record has them: with no token of hive's, and cut. Both are null while hive can't read one of its tokens, since that may be in them. */
 function fit(card: string | null, given: unknown): { card: string | null; given: unknown } {
   const tokens = tokensOrNull();
   if (tokens === null) return { card: null, given: null };
   const text = withoutTokens(jsonOf(given), tokens.map((token) => JSON.stringify(token).slice(1, -1))); // As JSON writes a token.
-  const short = cut(text);
+  const short = cut(text, LONGEST_GIVEN);
   return { card: card === null ? null : cut(withoutTokens(card, tokens)), given: short === text ? JSON.parse(text) : short };
 }
 

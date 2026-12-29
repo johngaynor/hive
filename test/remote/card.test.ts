@@ -165,10 +165,11 @@ const MOVES: [what: string, handoffs: Run["handoffs"], move: (folder: string, t:
   ["its step", AT_BUILD, (folder) => change(folder, { handoffs: [handedOff("plan", "The plan.", "review")] }), "step"],
   ["what it asks", [asked("Which?")], (folder) => change(folder, { handoffs: [asked("Which one?")] }), "asks"],
   ["how many hand-offs its run has", AT_BUILD, (folder) => change(folder, { handoffs: [...AT_BUILD, handedOff("build", "Built.", "review"), handedOff("review", "Not yet.", "build")] }), null],
-  ["only its cost", AT_BUILD, (folder) => logs(folder, "plan", "done", { cost: 0.5 }), null, true],
+  ["the stop that it is stuck at", AT_BUILD, (folder) => logs(folder, "build", "crashed", { why: "Connection error." }), null],
+  ["only its cost", [asked("Which?")], (folder) => logs(folder, "plan", "done", { cost: 0.5 }), null, true],
 ];
 
-test("get_card gives another stands once the card's status, its step, what it asks or how many hand-offs it has is another, and the same one otherwise", async (t) => {
+test("get_card gives another stands once the card's status, its step, what it asks, how many hand-offs it has or where it got stuck is another, and the same one otherwise", async (t) => {
   const { checkout } = aRepo(t);
   inSpace(t, checkout, { name: "acme" });
   const remote = await startRemote(t);

@@ -137,8 +137,8 @@ function hasTwoParts(word: string): boolean {
   return word.replace(/[.,;:!?)\]}]*$/, "").split("/").filter((part) => part !== "").length >= 2;
 }
 
-/** The text, or when it is longer its first LONGEST characters and how many it has. */
-export function cut(text: string): string {
+/** The text, or when it is longer its first `most` characters and how many it has. */
+export function cut(text: string, most = LONGEST): string {
   const characters = [...text]; // Whole ones, where a string has two units for some.
-  return characters.length <= LONGEST ? text : `${characters.slice(0, LONGEST).join("")} … (cut, ${characters.length.toLocaleString("en-US")} characters in all)`;
+  return characters.length <= most ? text : `${characters.slice(0, most).join("")} … (cut, ${characters.length.toLocaleString("en-US")} characters in all)`;
 }

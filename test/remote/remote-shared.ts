@@ -6,16 +6,21 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, readFileSync, renameSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { appendLine, logOf } from "../../src/card/log.ts";
 import type { Entry } from "../../src/card/log.ts";
-import { readRun, saveRun } from "../../src/card/run-file.ts";
-import type { Handoff } from "../../src/card/run-types.ts";
+import { lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
+import type { Handoff, Run } from "../../src/card/run-types.ts";
+import type { runIn } from "../../src/card/stop-way.ts";
+import { hiveFolder } from "../../src/files.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
+import { serve } from "../../src/remote/serve.ts";
 import { CLI } from "../dispatching.ts";
-import { clonedRepo, minutesAgo, newRun } from "../fake-claude.ts";
+import { clonedRepo, minutesAgo, modeOf, newRun } from "../fake-claude.ts";
 import { heard } from "../heard.ts";
 
 /** A repo in no space but those that the test puts it in, and the name of its link there. */
@@ -102,6 +107,15 @@ export const getCard = (remote: Pick<Remote, "url" | "token">, args: unknown) =>
 /** The result of a call of stop_card, as call gives it, with whichever token `remote` has. */
 export const stopCard = (remote: Pick<Remote, "url" | "token">, args: unknown) => call<any>(remote, "stop_card", args);
 
+/** The result of a call of answer_card, as call gives it, with whichever token `remote` has. */
+export const answerCard = (remote: Pick<Remote, "url" | "token">, args: unknown) => call<any>(remote, "answer_card", args);
+
+/** The result of a call of resume_card, as call gives it, with whichever token `remote` has. */
+export const resumeCard = (remote: Pick<Remote, "url" | "token">, args: unknown) => call<any>(remote, "resume_card", args);
+
+/** What a test of the tools that act asks: a hive remote, or a server of the test's own. */
+export type Asked = Pick<Remote, "url" | "token" | "act" | "home">;
+
 /** The result of a call of approve_card, as call gives it, with whichever token `remote` has. */
 export const approveCard = (remote: Pick<Remote, "url" | "token">, args: unknown) => call<never>(remote, "approve_card", args);
 
@@ -110,6 +124,62 @@ export function actsIn(home: string): any[] {
   const file = remoteFileIn(home, "acts.jsonl");
   return existsSync(file) ? readFileSync(file, "utf8").split("\n").slice(0, -1).map((line) => JSON.parse(line)) : [];
 }
+
+/** Each tool that acts on a card by itself, by its name. */
+const ACTS = { stop_card: stopCard, answer_card: answerCard, resume_card: resumeCard };
+
+/** The result of a call of `tool` with the act token, or with the one that `remote` has when `token` says so, once it is seen that the answer has nothing that it is to leave out, nor any of `pids`, and that the call added one line to the record, which only the user can read. Gives that line too, without its time. */
+export async function acted(remote: Asked, tool: keyof typeof ACTS, args: unknown, { token = "act", pids = [] }: { token?: "act" | "first" | undefined; pids?: number[] | undefined } = {}) {
+  const before = actsIn(remote.home).length;
+  const start = Date.now();
+  const answer = await ACTS[tool](token === "act" ? acting(remote) : remote, args);
+  for (const hidden of [homedir(), tmpdir(), remote.home, remote.token, remote.act, "hive stop", "hive answer", "hive resume", ...pids.map(String)]) assert.ok(!answer.text.includes(hidden), `${hidden} is in ${answer.text}`);
+  assert.doesNotMatch(answer.text, /\bkill\b|\/repo\b/);
+  const lines = actsIn(remote.home);
+  assert.equal(lines.length, before + 1, "it added one line");
+  assert.equal(modeOf(remoteFileIn(remote.home, "acts.jsonl")), 0o600);
+  const { time, ...line } = lines.at(-1);
+  assert.equal(new Date(time).toISOString(), time, "it is in UTC");
+  assert.ok(Date.parse(time) >= start && Date.parse(time) <= Date.now(), time);
+  return { ...answer, line };
+}
+
+/** What get_card gives as stands of the card. */
+export const standsOf = async (remote: Asked, card: string): Promise<string> => (await getCard(remote, { card })).found.stands;
+
+/** A server of the test's own, for which `runs` is what a command does that a tool has run in a card's worktree. Also what it was told that an answer doesn't say, and what it had run. */
+export async function servedWith(t: TestContext, runs: typeof runIn): Promise<{ remote: Asked; told: string[]; ran: unknown[] }> {
+  const [told, ran]: [string[], unknown[]] = [[], []];
+  hiveFolder("remote");
+  const [token, act] = ["a".repeat(64), "b".repeat(64)];
+  const { server, end } = serve({ read: token, act }, (text) => told.push(text), async (...asked) => {
+    ran.push(asked);
+    return runs(...asked);
+  });
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  t.after(end);
+  return { remote: { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, token, act, home: homedir() }, told, ran };
+}
+
+/** Has a folder in the place of the dispatcher's token until the test ends, which can't be read as a file. */
+export function spoilToken(t: TestContext): void {
+  const token = path.join(homedir(), ".hive/dispatcher/token");
+  mkdirSync(token, { recursive: true });
+  t.after(() => rmSync(token, { recursive: true, force: true }));
+}
+
+/** Has this process work on the card in `folder`, and gives back what ends that. */
+export function works(t: TestContext, folder: string): () => void {
+  const free = lockRun(folder) ?? assert.fail("it is locked already");
+  t.after(free);
+  return free;
+}
+
+/** Adds to the run that is saved in `folder`. */
+export const change = (folder: string, more: Partial<Run>) => saveRun({ ...readRun(folder)!, ...more });
+
+/** Has the card's factory not be there, so that it can't be read. */
+export const loseFactory = (folder: string) => change(folder, { factory: path.join(folder, "gone") });
 
 /** The result of a call of get_card_log, as call gives it. */
 export const getCardLog = (remote: Remote, args: unknown) => call<{ lines: any[] }>(remote, "get_card_log", args);
