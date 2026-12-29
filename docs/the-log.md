@@ -9,7 +9,7 @@ Each line has the time, the card, when its run began, the step and what happened
 | `done` | It handed off, and `next` is where the card went |
 | `needs-human` | It asked you something |
 | `failed` | It said it couldn't be done |
-| `crashed` | Its session gave no answer, and `why` says what Claude Code said. When that was since the session stopped at a usage limit, `limit` is `"usage"`, with `resets`, the time in UTC when the limit starts again, where Claude Code said it. When it was since the account or API key had no credit left, `limit` is `"credits"`. When the step had [the web](step-keys.md#letting-a-step-use-the-web) or [an MCP server](step-keys.md#giving-a-step-mcp-servers), `heard` is `true`, so that what it read stays out of the next step's session when you [take the step over](taking-over-a-step.md#which-steps-can-be-taken-over) |
+| `crashed` | Its session gave no answer, and `why` says what Claude Code said. When that was since the session stopped at a usage limit, `limit` is `"usage"`, with `resets`, the time in UTC when the limit starts again, where Claude Code said it. When it was since the account or API key had no credit left, `limit` is `"credits"`. When it was since the system refused to start `claude`, `code` is the system's code for that, such as `"ENOENT"` when it found none, and `path` is the whole PATH that hive looked for `claude` on: the folder of hive's own `hive`, and then the PATH that hive itself had. The line has neither when Node refused before it asked the system, as it does when the repo's `CLAUDE.md` has a NUL character in it, and `why` then says so. When the step had [the web](step-keys.md#letting-a-step-use-the-web) or [an MCP server](step-keys.md#giving-a-step-mcp-servers), `heard` is `true`, so that what it read stays out of the next step's session when you [take the step over](taking-over-a-step.md#which-steps-can-be-taken-over) |
 | `killed` | hive was killed during the step, such as when its terminal was closed. The line has no session and no cost |
 | `ended` | Your session on a step that you took over ended, as below |
 
@@ -202,7 +202,7 @@ The second line ends in one of these ways:
 | Event | Meaning |
 |---|---|
 | `scored` | The judge gave `label`, one of the scorer's labels, whose score is `score`. `passing` is the scorer's `passingScore`, and `passed` says whether the score is at or above it |
-| `crashed` | The judge's session failed, gave no answer, or gave a label that the scorer doesn't have, and `why` says which. It has `limit` and `resets` as a step's line does. The line has no label and no score, the judge isn't tried again, and the card goes on |
+| `crashed` | The judge's session failed, gave no answer, or gave a label that the scorer doesn't have, and `why` says which. It has `limit` and `resets`, or `code` and `path`, as a step's line does. The line has no label and no score, the judge isn't tried again, and the card goes on |
 | `killed` | The judge was stopped, by `hive stop`, by Ctrl-C, or as hive was killed. Unlike a step, a judge has this line also when you stopped it. It isn't run again when the card goes on, since its step stays done |
 
 The line doesn't say why the judge chose its label. `hive run` prints that as the judge ends, as in `Plan quality gives plan the label approve: It names who it is for.`
