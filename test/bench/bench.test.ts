@@ -1,5 +1,6 @@
 // hive bench runs the tasks of a suite as trials, and keeps what each did. How it counts what a trial did is in
-// bench-ended.test.ts, what it refuses in bench-refused.test.ts, and how it is stopped in bench-stopped.test.ts.
+// bench-ended.test.ts, how the tests at a task's commit go in bench-starts.test.ts, what it refuses in
+// bench-refused.test.ts, and how it is stopped in bench-stopped.test.ts.
 // Starts hive: bench, test
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -14,7 +15,7 @@ import { holder } from "../../src/lock.ts";
 import { readUses } from "../../src/runner/compute.ts";
 import { TAKES_AREAS, commands, copyOfFactory, setEnv } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
-import { BENCHES, benchRepo, claudeThat, done, inBenches, keptIn, linesIn, oneTask, promptOf, secondsIn, textIn, trialOf, writeSuite } from "./suite-shared.ts";
+import { BENCHES, atStart, benchRepo, claudeThat, done, inBenches, keptIn, linesIn, oneTask, printedIn, promptOf, secondsIn, textIn, trialOf, writeSuite } from "./suite-shared.ts";
 
 /** What hive bench prints last once all of its trials have ended. */
 const lastLine = (checkout: string, id: string) => `${id} has ended. What it kept is in ${path.join(checkout, ".git/hive-bench", id)}. hive bench show '${id}' prints its figures.`;
@@ -73,7 +74,10 @@ printf 'a\\000\\377b' > new.bin`,
       return { task, side, factory: side === "as-is" ? factory : candidate, n, ended: "done", cost: costs[i], seconds, steps: { fast: { cost: costs[i], seconds } }, sentBack: 0, asks: 0, testsPassed: true };
     }),
   );
-  assert.deepEqual(stdout.split("\n"), [
+  assert.deepEqual(linesIn(checkout, "hive-bench", id, "starts.jsonl"), [{ task: "one", testsPassed: true }, { task: "two", testsPassed: true }]);
+  const printed = printedIn(stdout);
+  assert.deepEqual(printed.starts, ["one, at its start: tests passed", "two, at its start: tests passed"]);
+  assert.deepEqual(printed.others, [
     "2 tasks, 2 runs each, 2 factories: 8 trials. This repo's log has no run of a card with a cost, so hive can't say what they cost.",
     ...trials.map(({ task, side, n }, i) => `${task}, ${side === "as-is" ? "as it is" : "candidate"}, run ${n} of 2: done, $${costs[i]!.toFixed(2)}, under 1 minute, tests passed`),
     lastLine(checkout, id),
@@ -82,8 +86,10 @@ printf 'a\\000\\377b' > new.bin`,
 
   const worktreeOf = ({ task, name }: { task: string; name: string }) => path.join(BENCHES, id, name, "repo-worktrees", `lab-1-the-card-${task}`);
   assert.deepEqual(textIn(path.join(box, "claude.log")).trim().split("\n"), trials.flatMap((trial) => [`start ${worktreeOf(trial)} of ${trial.task}`, `end ${worktreeOf(trial)}`]), "each has a folder of its own at its task's commit, and one ends before the next starts");
-  assert.deepEqual(textIn(path.join(box, "just.log")).trim().split("\n"), trials.map((trial) => `test in ${worktreeOf(trial)}: changed`));
-  assert.deepEqual(readUses().map(({ repo, trial }) => [repo, trial]), trials.map(() => ["shop", true]), "hive counts each run of the tests as a trial's, under the real repo's name");
+  const tested = Object.groupBy(textIn(path.join(box, "just.log")).trim().split("\n"), (line) => (line.includes("-start/repo: ") ? "starts" : "trials"));
+  assert.deepEqual(tested.trials, trials.map((trial) => `test in ${worktreeOf(trial)}: changed`));
+  assert.deepEqual(tested.starts, ["one", "two"].map((task) => `test in ${path.join(BENCHES, id, `${task}-start`, "repo")}: of ${task}`), "once at each task's commit, with nothing changed");
+  assert.deepEqual(readUses().map(({ repo, trial }) => [repo, trial]), Array.from({ length: 10 }, () => ["shop", true]), "hive counts each run of the tests as a trial's, under the real repo's name");
   const calls = claude.calls();
   assert.equal(calls.length, 8, "each trial runs one step, that of its label");
   for (const [i, { message }] of calls.entries()) {
@@ -91,7 +97,7 @@ printf 'a\\000\\377b' > new.bin`,
     assert.ok(message.includes("Do only the fast step"), message);
   }
 
-  assert.deepEqual(readdirSync(path.join(checkout, ".git/hive-bench", id)).sort(), [...trials.map(({ name }) => name), "trials.jsonl"].sort());
+  assert.deepEqual(readdirSync(path.join(checkout, ".git/hive-bench", id)).sort(), [...trials.map(({ name }) => name), "trials.jsonl", "one-start", "two-start", "starts.jsonl"].sort());
   for (const { task, side, name } of trials) {
     const kept = path.join(checkout, ".git/hive-bench", id, name);
     assert.deepEqual(readdirSync(kept).sort(), ["change.patch", "hive-log.jsonl", "hive-run.json", "tests.txt"]);
@@ -114,7 +120,7 @@ printf 'a\\000\\377b' > new.bin`,
   assert.deepEqual(refs(), before, "the real repo has no new branch and no new worktree");
 });
 
-test("hive bench runs only the tasks that --task names, once each with no --runs, and as many at the same time as --at-once says", (t) => {
+test("hive bench runs only the tasks that --task names, once each with no --runs, and as many at the same time as --at-once says, with the tests at their starts one at a time beside them", (t) => {
   const { checkout, commitToOrigin, suite } = benchRepo(t);
   const box = path.dirname(checkout);
   const commit = commitToOrigin();
@@ -127,10 +133,11 @@ test("hive bench runs only the tasks that --task names, once each with no --runs
 touch "${box}/started/$$" "${box}/at-work/$$"
 until [ "$(ls "${box}/started" | wc -l)" -ge 2 ]; do sleep 0.05; done
 sleep 1
-echo "$(ls "${box}/at-work" | wc -l) $(ls ../../.. | wc -l)" >> "${box}/seen"`,
+echo "$(ls "${box}/at-work" | wc -l) $(ls ../../.. | grep -vc -- '-start$')" >> "${box}/seen"`,
     `rm "${box}/at-work/$$"`,
   );
-  commands(t, { just: TAKES_AREAS });
+  // At a start, they pass only while no other start's repo is there, so each is removed before the next is made.
+  commands(t, { just: `${TAKES_AREAS}${atStart(`[ "$(ls ../.. | grep -c -- '-start$')" -eq 1 ]; exit`)}` });
   const { status, stdout, stderr } = hive(checkout, "bench", suite, "--task", "four", "--at-once", "2", "--task", "one", "--task", "three");
   assert.equal(stderr, "");
   assert.equal(status, 0);
@@ -138,6 +145,8 @@ echo "$(ls "${box}/at-work" | wc -l) $(ls ../../.. | wc -l)" >> "${box}/seen"`,
   assert.deepEqual([start!.tasks, start!.runs, Object.keys(start!.factories as object)], [["one", "three", "four"], 1, ["as-is"]]);
   const lines = linesIn(checkout, "hive-bench", start!.id as string, "trials.jsonl");
   assert.deepEqual(lines.map(({ task, side, n, ended }) => `${task} ${side} ${n} ${ended}`).sort(), ["four as-is 1 done", "one as-is 1 done", "three as-is 1 done"]);
+  assert.deepEqual(linesIn(checkout, "hive-bench", start!.id as string, "starts.jsonl"), ["one", "three", "four"].map((task) => ({ task, testsPassed: true })));
+  assert.deepEqual(printedIn(stdout).starts, ["one", "three", "four"].map((task) => `${task}, at its start: tests passed`));
   assert.equal(claude.calls().length, 3);
   const seen = textIn(path.join(box, "seen")).trim().split("\n").map((line) => line.trim().split(/\s+/).map(Number));
   assert.equal(seen.length, 3);
@@ -168,7 +177,7 @@ for (const [what, script, says, files, line, tests] of SPOILT) {
     const { status, stdout, stderr } = hive(checkout, "bench", tabbedTask(repo));
     assert.match(stderr, says);
     assert.equal(status, 0);
-    const [, trial, last] = stdout.split("\n");
+    const [, trial, last] = printedIn(stdout).others;
     assert.match(trial!, line);
     const [id] = keptIn(checkout);
     const { status: isRefused } = hive(checkout, "bench", "show", id!);
@@ -185,6 +194,7 @@ test("a shell gives hive the whole id from the command that hive bench prints la
   const { checkout, commitToOrigin, suite } = benchRepo(t);
   const own = path.join(path.dirname(suite), "it's $(touch made)");
   writeSuite(own, { one: { commit: commitToOrigin("hive.yaml", "commands: 5\n") } }); // hive starts no card there, so that the trial ends at once.
+  commands(t, { just: TAKES_AREAS });
   const { status, stdout, stderr } = hive(checkout, "bench", own);
   assert.deepEqual([status, stderr], [0, ""]);
   const [id] = keptIn(checkout);
@@ -199,10 +209,14 @@ test("hive bench prints a line break in the names of a suite's folder and of its
   const { checkout, commitToOrigin, suite } = benchRepo(t);
   const own = path.join(path.dirname(suite), "my\nsuite");
   writeSuite(own, { "on\ne": { commit: commitToOrigin("hive.yaml", "commands: 5\n") } });
+  commands(t, { just: TAKES_AREAS });
   const { status, stdout, stderr } = hive(checkout, "bench", own);
   assert.deepEqual([status, stderr], [0, ""]);
   const id = keptIn(checkout)[0]!.replace("\n", "␊");
-  const [, trial, ...last] = stdout.split("\n");
+  const { starts, others } = printedIn(stdout);
+  assert.equal(starts.length, 1);
+  assert.match(starts[0]!, /^on␊e, at its start: tests not run\. Couldn't make a trial's repo in \S+\/on␊e-start: \S/);
+  const [, trial, ...last] = others;
   assert.match(trial!, /^on␊e, as it is, run 1 of 1: failed, /);
   assert.deepEqual(last, [`${id} has ended. What it kept is in ${path.join(checkout, ".git/hive-bench", id)}. hive bench show prints the figures of this repo's newest benchmark.`, ""]);
 });

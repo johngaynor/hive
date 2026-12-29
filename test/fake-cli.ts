@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -28,15 +28,16 @@ export function hive(cwd: string, ...args: string[]) {
 
 export const STOP = path.join(import.meta.dirname, "../herdr/mods/hive/stop.ts");
 
-/** A claude that is at work until `finish`, and then asks, or gives the next of `outputs`. It notes the marks of a chat that it has in its environment, and when it is interrupted. One in a folder that doesn't end in `at` answers at once. */
+/** A claude that is at work until `finish`, and then asks, or gives the next of `outputs`. It notes the marks of a chat that it has in its environment, and when it is interrupted. It ends half a second after that, or once `linger` was called, only after what that gives back was called too. One in a folder that doesn't end in `at` answers at once. */
 export function workingClaude(t: TestContext, outputs = [asks], at = "") {
   const claude = fakeClaude(t, outputs);
-  const [answers, go, started, ended] = ["answers", "go", "started", "ended"].map((name) => path.join(claude.folder, name)) as [string, string, string, string];
+  const [answers, go, started, ended, lingers] = ["answers", "go", "started", "ended", "lingers"].map((name) => path.join(claude.folder, name)) as [string, string, string, string, string];
   renameSync(path.join(claude.folder, "claude"), answers);
   // It ends too once the test has, which takes the folder away.
-  const script = `case "$(pwd -P)" in *"${at}") ;; *) exec "${answers}" "$@" ;; esac\ntrap 'sleep 0.5; touch "${ended}"; exit 1' INT\necho "\${HIVE_CHAT-unset} \${HIVE_OUTPUT-unset}" > "${started}"\nwhile [ -d "${claude.folder}" ] && [ ! -e "${go}" ]; do sleep 0.05; done\nexec "${answers}" "$@"`;
+  const script = `case "$(pwd -P)" in *"${at}") ;; *) exec "${answers}" "$@" ;; esac\ntrap 'sleep 0.5; while [ -e "${lingers}" ]; do sleep 0.05; done; touch "${ended}"; exit 1' INT\necho "\${HIVE_CHAT-unset} \${HIVE_OUTPUT-unset}" > "${started}"\nwhile [ -d "${claude.folder}" ] && [ ! -e "${go}" ]; do sleep 0.05; done\nexec "${answers}" "$@"`;
   writeFileSync(path.join(claude.folder, "claude"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
-  return { started, ended, finish: () => writeFileSync(go, "") };
+  const linger = () => (writeFileSync(lingers, ""), () => rmSync(lingers));
+  return { started, ended, finish: () => writeFileSync(go, ""), linger };
 }
 
 /** A first step that doesn't get done: what happens, what claude prints, and how it exits. */

@@ -212,10 +212,10 @@ export const USAGE = `Usage:
   hive install notifier       On a Mac, have the notifier start now, at each login and again when it crashes or ends with an error.
                               One that runs already goes on, and once you stop it, it stays off until the next login
   hive uninstall notifier     Stop the notifier that was installed, and have it start no more
-  hive remote                 Answer AI apps over MCP how the cards of every space stand, until you stop it. It prints where, and
-                              which file has the token that each request needs. It listens on port 4484, or on HIVE_REMOTE_PORT,
-                              for this computer alone, and for others too on the IP address of this one in ~/.hive/address.
-                              One runs on a computer at most
+  hive remote                 Answer AI apps over MCP how the cards of every space stand, and stop a card for one that has the
+                              act token, until you stop it. It prints where, and which files have the two tokens, of which each
+                              request needs one. It listens on port 4484, or on HIVE_REMOTE_PORT, for this computer alone, and
+                              for others too on the IP address of this one in ~/.hive/address. One runs on a computer at most
   hive install remote         On a Mac, have hive remote start now, at each login and again when it crashes or ends with an error.
                               One that runs already goes on, and once you stop it, it stays off until the next login
   hive uninstall remote       Stop the hive remote that was installed, and have it start no more
@@ -267,6 +267,8 @@ export const USAGE = `Usage:
                               Run each task of the benchmark suite in that folder as a trial, a past card of the repo you are in that goes
                               through the factory again that the repo's space names, and with --candidate through the one in that folder too.
                               Each trial is in a repo of its own, runs all the tests at its end, and opens no pull request.
+                              Beside the trials, all the tests also run once at the commit that each task starts from, and it says
+                              whether they pass there, before a trial changes anything.
                               --runs is how often each task runs through each factory, and --at-once how many trials run at the same time,
                               each 1 by itself. --task runs only that task, and can be given several times. It first says how many trials
                               there are and about what they cost. What each did is kept in hive-bench/ in git's folder of the repo

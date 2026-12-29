@@ -2,8 +2,9 @@
 // when the trials' repos go: hive-bench.jsonl, with a line as each benchmark
 // starts and one as it ends, and hive-bench/<id>/ for each of them, with
 // trials.jsonl, which has a line for each trial that ended, beside a folder for
-// what the trial did. It writes these, and reads them for hive bench show. It
-// also reads what the repo's log says of steps and costs.
+// what the trial did, and starts.jsonl, which has one for the tests at the commit
+// that each task starts from. It writes these, and reads all but the last for hive
+// bench show. It also reads what the repo's log says of steps and costs.
 
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -51,6 +52,14 @@ export interface TrialLine extends Went {
   /** Why it failed, only when that was no step that said so: it couldn't start, a step crashed, or it went round too often. */
   why?: string;
   /** Whether all the tests passed on what it left, or null when they weren't run, as when it couldn't start. */
+  testsPassed: boolean | null;
+}
+
+/** A line of starts.jsonl, on the tests at the commit that a task starts from, before a trial changes anything. */
+export interface StartLine {
+  /** The task's slug. */
+  task: string;
+  /** Whether all of them passed, or null when they couldn't be run. */
   testsPassed: boolean | null;
 }
 
@@ -109,6 +118,7 @@ export function recordIn(real: string, id: string) {
     started: (benchmark: Benchmark) => add(list, { time: new Date().toISOString(), id, ...benchmark }),
     ended: (ended: How) => add(list, { time: new Date().toISOString(), id, ended }),
     trial: (line: TrialLine) => add(trialsIn(folder), line),
+    start: (line: StartLine) => add(path.join(folder, "starts.jsonl"), line),
   };
 }
 

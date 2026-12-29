@@ -232,12 +232,14 @@ for (const [what, spoil, says] of NAMELESS) {
 
 const READY = `ready to merge, ${URL}`;
 const YOURS = `stopped by you after pr was done, ${URL}`;
-/** Each row is what is done before each pass: the human puts the hold on or lifts it, or the issue moves to a status of that type. With each, how the card is listed after the pass, whose hold it has, and how often it was noted as stopped by then. */
+const BY_APP = `stopped by an app after pr was done, ${URL}`;
+/** Each row is what is done before each pass: the human, or an app, puts the hold on, the human lifts it, or the issue moves to a status of that type. With each, how the card is listed after the pass, whose hold it has, and how often it was noted as stopped by then. */
 const SEQUENCES: [what: string, steps: [doing: string, text: string, by: StoppedBy | null, noted: number][]][] = [
   ["that the human held first stays theirs, and isn't stopped once they go on with it", [["put", YOURS, "you", 0], ["canceled", YOURS, "you", 0], ["lift", READY, null, 0], ["canceled", READY, null, 0]]],
   ["that the human goes on with is stopped again only once its issue has left Canceled and come back", [["canceled", ENDED, "Linear", 1], ["lift", READY, null, 1], ["started", READY, null, 1], ["canceled", ENDED, "Linear", 2]]],
   ["that was stopped stays so when its issue leaves Canceled, and isn't stopped twice", [["canceled", ENDED, "Linear", 1], ["started", ENDED, "Linear", 1], ["canceled", ENDED, "Linear", 1]]],
   ["that the human stopped stays so when its issue is moved to Canceled and back to Todo", [["put", YOURS, "you", 0], ["canceled", YOURS, "you", 0], ["unstarted", YOURS, "you", 0]]],
+  ["that an app stopped stays so when its issue is moved to Canceled and back to Todo", [["app", BY_APP, "app", 0], ["canceled", BY_APP, "app", 0], ["unstarted", BY_APP, "app", 0]]],
   ["whose issue moves to any other status isn't stopped", [["backlog", READY, null, 0], ["triage", READY, null, 0], ["duplicate", READY, null, 0], ["completed", READY, null, 0]]],
 ];
 for (const [what, steps] of SEQUENCES) {
@@ -247,6 +249,7 @@ for (const [what, steps] of SEQUENCES) {
     gh.set({ [BRANCH]: ghPull() });
     for (const [doing, text, by, noted] of steps) {
       if (doing === "put") holdOf(folder).put();
+      else if (doing === "app") holdOf(folder).put("app");
       else if (doing === "lift") holdOf(folder).lift();
       else types["LAB-12"] = doing;
       const [status] = await pass(newWatch());
@@ -360,11 +363,15 @@ for (const [what, told, noted, goes] of MOVERS) {
   });
 }
 
-test("a hold from Linear never takes the place of one that is on, and the human's does", (t) => {
+test("a hold from Linear or an app never takes the place of one that is on, and the human's does", (t) => {
   const hold = holdOf(watched(t, [opened]).folder);
-  assert.deepEqual([hold.put("Linear"), hold.by()], [true, "Linear"]);
-  assert.deepEqual([hold.put(), hold.by()], [true, "you"]);
-  assert.deepEqual([hold.put("Linear"), hold.by()], [false, "you"]);
+  for (const [by, other] of [["Linear", "app"], ["app", "Linear"]] as const) {
+    assert.deepEqual([hold.put(by), hold.by()], [true, by]);
+    assert.deepEqual([hold.put(other), hold.by()], [false, by]);
+    assert.deepEqual([hold.put(), hold.by()], [true, "you"]);
+    assert.deepEqual([hold.put(by), hold.by()], [false, "you"]);
+    hold.lift();
+  }
 });
 
 /** Makes a card of each of `cards` in the repo, which waits at a question. */

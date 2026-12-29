@@ -9,6 +9,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { promisify } from "node:util";
 import { cardsOf } from "../../src/card/overview.ts";
+import { HiveError } from "../../src/error.ts";
 import { END } from "../../src/factory/factory.ts";
 import { readLog } from "../../src/card/log.ts";
 import { fileOf, git } from "../../src/git/git.ts";
@@ -49,6 +50,7 @@ const GOES_ON = `The card has stopped. No hive watch runs it again until you go 
 const CHANGED_AS_IT_RAN = /^The card has stopped\. The run in .*hive-run\.json was changed by something other than hive, so this card can't go on\. .* once its worktree and branch are gone\.\n$/;
 const GONE_AS_IT_RAN = /^The card has stopped\. The run that hive saved in .*hive-run\.json is gone, so this card can't go on\. .*\n$/;
 const UNREADABLE_AS_IT_RAN = /^The card has stopped\. The run that hive saved in .*hive-run\.json can't be read, so this card can't go on\. .*\n$/;
+const UNRECORDED_AS_IT_RAN = /^The card has stopped\. The run in .*hive-run\.json can't be read, so this card can't go on\. .*\n$/;
 
 /** Each row is a way to stop a card that a chat started and whose pull request has auto-merge on, given its folder and the process that the panel has for it, what that prints, what is done to its run first, if anything, and whether auto-merge then can't be turned off. */
 const CHAT_STOPS: [how: string, stop: (folder: string, pid: number) => { status: number | null; stdout: string; stderr: string }, says: string | RegExp, first?: (folder: string) => void, refuses?: true][] = [
@@ -58,6 +60,7 @@ const CHAT_STOPS: [how: string, stop: (folder: string, pid: number) => { status:
   ["once something else has put in its run that the human has the step, hive stop", (folder) => hive(folder, "stop"), CHANGED_AS_IT_RAN, (folder) => change(folder, { taken: [takenOver(0)] })],
   ["once something else has removed its run, hive stop", (folder) => hive(folder, "stop"), GONE_AS_IT_RAN, (folder) => rmSync(fileOf(folder))],
   ["once something else has put a folder in the place of its run, hive stop", (folder) => hive(folder, "stop"), UNREADABLE_AS_IT_RAN, (folder) => (rmSync(fileOf(folder)), mkdirSync(fileOf(folder)))],
+  ["once its run can't be read and hive has no record of it, hive stop", (folder) => hive(folder, "stop"), UNRECORDED_AS_IT_RAN, (folder) => (recordOf(folder).drop(), writeFileSync(fileOf(folder), "{"))],
   ["once something else has changed its run, and with auto-merge that can't be turned off, hive stop", (folder) => hive(folder, "stop"), CHANGED_AS_IT_RAN, change, true],
 ];
 for (const [how, stop, says, first, refuses = false] of CHAT_STOPS) {
@@ -81,7 +84,7 @@ for (const [how, stop, says, first, refuses = false] of CHAT_STOPS) {
     await until("the hive and its agent have ended", () => !isLocked(folder));
     assert.ok(existsSync(ended), "the agent was interrupted");
     if (first === undefined) assert.deepEqual(readRun(folder)!.handoffs, []);
-    else assert.throws(() => readRun(folder), ChangedRun);
+    else assert.throws(() => readRun(folder), says === UNRECORDED_AS_IT_RAN ? HiveError : ChangedRun);
     assert.match(readFileSync(outputOf(folder), "utf8"), /\nStopped before plan was done\./);
   });
 }
@@ -189,6 +192,15 @@ const UNSTOPPABLE: [where: string, folderOf: (checkout: string, t: TestContext) 
       return folder;
     },
     /^This card isn't running, so there is nothing to stop\.\n$/,
+  ],
+  [
+    "the worktree of a card that isn't running, whose run can't be read and that hive has no record of",
+    (checkout) => {
+      const { folder } = makeWorktree(checkout, "A card");
+      writeFileSync(fileOf(folder), "{");
+      return folder;
+    },
+    /^The run in .*hive-run\.json can't be read, so this card can't go on\. /,
   ],
   [
     "the worktree of a card that asks you something",
