@@ -90,7 +90,7 @@ function askedIn(args: string[]): Asked | null {
   return { folder: positionals[0]!, ...(candidate.length > 0 && { candidate: candidate[0]! }), runs: Number(runs[0]), atOnce: Number(atOnce[0]), tasks };
 }
 
-/** How many trials there are to run, and about what they cost, by what a run of a card did before in the real repo. That leaves out the judges of the suite's correctnessScorer, so with one, it says that they come on top. */
+/** How many trials there are to run, and about what they cost, by what a run of a card did before in the real repo. That leaves out the judges of the suite's correctnessScorer, so with one, it says after a cost that they come on top. */
 function ahead(real: string, { tasks, factories, scorerModel }: Ready, runs: number): string {
   const sides = Object.keys(factories).length;
   const trials = tasks.length * runs * sides;
