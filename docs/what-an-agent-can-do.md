@@ -174,7 +174,7 @@ hive looks for the other trials as each session starts. The session doesn't star
 - **The tests aren't in the sandbox of the agent's commands.** They can read your other files and reach the network, as a card's can.
 - **A step with [`x-mcp`](#what-an-agent-with-an-mcp-server-can-do) gets its MCP servers in a trial too.** One with a `command` can read your files, and one of either kind may reach the real repo on GitHub, and change something there.
 - **Another clone of the real repo can be read,** and so can a worktree of it that is anywhere else than in the folder `<repo>-worktrees` beside its main folder, and its git folder when that is kept outside the main folder.
-- **A trial that is made while a session goes on** is kept only from the sessions that start after it.
+- **A trial that is made while a session goes on** is kept only from the sessions that start after it. The same goes for the repo in which `hive bench` runs the tests [at the commit that a task starts from](benchmarks.md#running-a-suite). It makes these one after another beside the trials, also when only one trial runs at a time. So a session can read the repo of a later task, whose commit may be newer than the one that fixed the trial's own card.
 - **A trial of another [benchmark](benchmarks.md#running-a-suite) that runs at the same time can be read,** since each benchmark has a folder of its own in `~/hive-bench`, so that one's trials aren't beside this one's.
 - **The Read tool can read the session's own Claude Code folder,** as in any session, and that may have what Claude Code kept of the real repo's cards.
 - **An agent at a step with [`x-web: true`](step-keys.md#letting-a-step-use-the-web) can read the real repo's pages** when the repo is public.

@@ -267,6 +267,8 @@ export const USAGE = `Usage:
                               Run each task of the benchmark suite in that folder as a trial, a past card of the repo you are in that goes
                               through the factory again that the repo's space names, and with --candidate through the one in that folder too.
                               Each trial is in a repo of its own, runs all the tests at its end, and opens no pull request.
+                              Beside the trials, all the tests also run once at the commit that each task starts from, and it says
+                              whether they pass there, before a trial changes anything.
                               --runs is how often each task runs through each factory, and --at-once how many trials run at the same time,
                               each 1 by itself. --task runs only that task, and can be given several times. It first says how many trials
                               there are and about what they cost. What each did is kept in hive-bench/ in git's folder of the repo

@@ -6,7 +6,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { DONE_WHEN, addTask } from "../bench/add.ts";
 import { keptBench, pastRuns } from "../bench/record.ts";
-import type { TrialLine } from "../bench/record.ts";
+import type { StartLine, TrialLine } from "../bench/record.ts";
 import { runBench } from "../bench/run.ts";
 import { figuresOf, table } from "../bench/show.ts";
 import { readyToRun } from "../bench/suite.ts";
@@ -42,14 +42,14 @@ interface Asked {
   tasks: string[];
 }
 
-/** Runs the suite that `args` names, and says what it is about to run, how each trial ended, and how to compare them. It exits with 130 when it was stopped before all of them had ended. */
+/** Runs the suite that `args` names, and says what it is about to run, how each trial ended, how the tests went at each task's start, and how to compare the trials. It exits with 130 when it was stopped before all trials had ended. */
 export async function benchRun(args: string[]): Promise<void> {
   const asked = askedIn(args);
   if (asked === null) return fail(USAGE, 2);
   const real = worktreesOf(checkout()).repo;
   const ready = readyToRun(real, asked.folder, asked.tasks, asked.candidate);
   say(ahead(real, ready, asked.runs));
-  const { id, folder, ended, noted, of } = await runBench(real, ready, asked, { ended: (line) => say(trialShown(line, asked.runs)), trouble: complain });
+  const { id, folder, ended, noted, of } = await runBench(real, ready, asked, { ended: (line) => say(trialShown(line, asked.runs)), started: (line, why) => say(startShown(line, why)), trouble: complain });
   if (ended === of) return say(`${inOneLine(id)} has ended. What it kept is in ${inOneLine(folder)}.${noted === 0 ? "" : ` ${showing(id)}`}`); // With no line of a trial, hive bench show has nothing to show.
   complain(`${inOneLine(id)} was stopped, when ${ended} of its ${count(of, "trial")} had ended.`);
   process.exit(130); // At once, since a trial that was stopped can still be waiting for something.
@@ -103,6 +103,12 @@ function ahead(real: string, { tasks, factories }: Ready, runs: number): string 
   }
   if (past.runs === 0) return `${all}. This repo's log has no run of a card with a cost, so hive can't say what they cost.`;
   return `${all}, about $${(trials * past.mean).toFixed(2)} by the mean of this repo's ${past.runs === 1 ? "1 run of a card" : `${past.runs} runs of cards`}.`;
+}
+
+/** How the tests went at the commit that a task starts from, such as `lab-123, at its start: tests passed`, or `why` they weren't run, which is on one line. */
+function startShown({ task, testsPassed }: StartLine, why = ""): string {
+  const tests = testsPassed === null ? `tests not run. ${why}` : testsPassed ? "tests passed" : "tests failed, so its trials' tests say nothing of the factories";
+  return `${inOneLine(task)}, at its start: ${tests}`;
 }
 
 /** Such as `lab-123, as it is, run 1 of 2: done, $10.80, 41 minutes, tests passed`, and why it failed when that was no step that said so. */
