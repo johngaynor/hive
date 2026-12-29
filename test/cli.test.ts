@@ -19,7 +19,7 @@ import { readFactory } from "../src/factory/factory.ts";
 import { readImports } from "../src/factory/imports.ts";
 import { worktreesOf } from "../src/git/worktree.ts";
 import type { TrialLine } from "../src/bench/record.ts";
-import { asLines, benchRepo, printedIn, trialOf, writeSuite } from "./bench/suite-shared.ts";
+import { SUITE, asLines, benchRepo, printedIn, trialOf, writeSuite } from "./bench/suite-shared.ts";
 import { DEFAULT, DOCS, KEY, TAKES_AREAS, allIn, answered, clonedRepo, commands, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, flatten, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, setEnv, standInForLinear, swap, until, whyRefused } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import { LINE, ME, QUOTES, holding } from "./fake-keychain.ts";
@@ -1017,19 +1017,23 @@ const PAST: (Partial<Entry> | string)[] = [
   "cut off",
 ];
 
-/** Each row is what hive's log has of past cards, or what is in its place, the flags that hive bench is given for a suite with the tasks one and two, and the first line that it prints. */
-const AHEAD: [what: string, log: typeof PAST | "nothing" | "a folder", flags: string[], first: string | RegExp][] = [
-  ["two runs of cards that cost something", PAST, ["--runs", "3"], "2 tasks, 3 runs each, 1 factory: 6 trials, about $46.80 by the mean of this repo's 2 runs of cards."],
-  ["one run of a card that cost something", PAST.slice(4), ["--task", "two"], "1 task, 1 run, 1 factory: 1 trial, about $9.90 by the mean of this repo's 1 run of a card."],
-  ["no run of a card with a cost", PAST.slice(5), ["--task", "one", "--runs", "2"], "1 task, 2 runs, 1 factory: 2 trials. This repo's log has no run of a card with a cost, so hive can't say what they cost."],
-  ["no log", "nothing", [], "2 tasks, 1 run each, 1 factory: 2 trials. This repo's log has no run of a card with a cost, so hive can't say what they cost."],
-  ["a log that can't be read", "a folder", ["--candidate"], /^2 tasks, 1 run each, 2 factories: 4 trials\. This repo's log can't be read, so hive can't say what they cost: EISDIR/],
+/** Each row is what hive's log has of past cards, or what is in its place, the correctnessScorer of a suite with the tasks one and two, or null for none, the flags that hive bench is given for it, and the first line that it prints. */
+const AHEAD: [what: string, log: typeof PAST | "nothing" | "a folder", scorer: string | null, flags: string[], first: string][] = [
+  ["two runs of cards that cost something", PAST, null, ["--runs", "3"], "2 tasks, 3 runs each, 1 factory: 6 trials, about $46.80 by the mean of this repo's 2 runs of cards."],
+  ["two runs of cards that cost something and a correctnessScorer", PAST, "{ model: opus }", ["--runs", "3"], "2 tasks, 3 runs each, 1 factory: 6 trials, about $46.80 by the mean of this repo's 2 runs of cards. The judges of the suite's correctnessScorer come on top."],
+  ["one run of a card that cost something", PAST.slice(4), null, ["--task", "two"], "1 task, 1 run, 1 factory: 1 trial, about $9.90 by the mean of this repo's 1 run of a card."],
+  ["one run of a card that cost something and a correctnessScorer that names no model", PAST.slice(4), "{}", ["--task", "two"], "1 task, 1 run, 1 factory: 1 trial, about $9.90 by the mean of this repo's 1 run of a card. The judges of the suite's correctnessScorer come on top."],
+  ["no run of a card with a cost", PAST.slice(5), null, ["--task", "one", "--runs", "2"], "1 task, 2 runs, 1 factory: 2 trials. This repo's log has no run of a card with a cost, so hive can't say what they cost."],
+  ["no run of a card with a cost and a correctnessScorer", PAST.slice(5), "{ model: opus }", ["--task", "one", "--runs", "2"], "1 task, 2 runs, 1 factory: 2 trials. This repo's log has no run of a card with a cost, so hive can't say what they cost."],
+  ["no log", "nothing", null, [], "2 tasks, 1 run each, 1 factory: 2 trials. This repo's log has no run of a card with a cost, so hive can't say what they cost."],
+  ["a log that can't be read", "a folder", null, ["--candidate"], "2 tasks, 1 run each, 2 factories: 4 trials. This repo's log can't be read, so hive can't say what they cost: EISDIR: illegal operation on a directory, read"],
+  ["a log that can't be read and a correctnessScorer", "a folder", "{ model: opus }", ["--candidate"], "2 tasks, 1 run each, 2 factories: 4 trials. This repo's log can't be read, so hive can't say what they cost: EISDIR: illegal operation on a directory, read"],
 ];
-for (const [what, log, flags, first] of AHEAD) {
+for (const [what, log, scorer, flags, first] of AHEAD) {
   test(`hive bench first prints how many trials there are, and about what they cost by the repo's log, with ${what}`, (t) => {
     const { checkout, commitToOrigin, factory, suite } = benchRepo(t);
     const commit = commitToOrigin("hive.yaml", "commands: 5\n"); // hive starts no card there, so that each trial ends at once.
-    writeSuite(suite, { one: { commit }, two: { commit } });
+    writeSuite(suite, { one: { commit }, two: { commit } }, scorer === null ? SUITE : `${SUITE}correctnessScorer: ${scorer}\n`);
     commands(t, { just: TAKES_AREAS });
     const file = path.join(checkout, ".git/hive-log.jsonl");
     if (log === "a folder") mkdirSync(file);
@@ -1039,8 +1043,7 @@ for (const [what, log, flags, first] of AHEAD) {
     assert.equal(status, 0);
     const { starts, others } = printedIn(stdout.trimEnd());
     const [said, ...trials] = others;
-    if (typeof first === "string") assert.equal(said, first);
-    else assert.match(said!, first);
+    assert.equal(said, first);
     assert.equal(trials.length, Number(/: (\d+) trial/.exec(said!)![1]) + 1, "and then a line for each of them, and the last one");
     assert.equal(starts.length, Number(/^(\d+) task/.exec(said!)![1]), "and one for each task's start");
   });
