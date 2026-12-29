@@ -107,7 +107,7 @@ test("get_card_log gives only some fields of a line, hides each path and token i
   const time = "2026-01-01T00:01:00.000Z";
   /** What no answer may have. With the lines below, these are all the fields of the log. */
   const kept: Partial<Entry> = {
-    session: "a-session", skipped: true, findings: [{ grade: "Minor", class: "a finding" }], heard: true, limit: "usage", resets: time, on: "a-machine", waited: 3, cpu: 4, commit: "a-commit", uncommitted: true, tree: "a-tree",
+    session: "a-session", skipped: true, findings: [{ grade: "Minor", class: "a finding" }], heard: true, limit: "usage", resets: time, code: "ENOENT", path: "/a-folder/bin:/usr/bin", on: "a-machine", waited: 3, cpu: 4, commit: "a-commit", uncommitted: true, tree: "a-tree",
     areas: ["an-area"], scorer: "a-scorer", scope: "stage", round: 1, factory: "a-factory", imports: { base: "a-sha" }, passing: 0.5, passed: true,
   };
   const add = (step: string, event: Entry["event"], more: Partial<Entry>) => logs(folder, step, event, { ...kept, time, ...more });
