@@ -7,11 +7,8 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { git } from "../../src/git/git.ts";
-import { setEnv } from "../fake-claude.ts";
+import { ROUTINE, setEnv } from "../fake-claude.ts";
 import { FACTORY } from "../fake-cli.ts";
-
-/** The routine of hive's that sharedRoutine has a copy of. */
-export const DEAD_CODE = path.join(import.meta.dirname, "../../routines/dead-code");
 
 export function tempFolder(t: TestContext): string {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
@@ -89,12 +86,12 @@ export function strict(folder: string, sha: string): string {
   return withImports(folder, { "base.yaml": importing(sha) });
 }
 
-/** The repo of sharedRepo with a copy of the routine dead-code in routines/dead-code, which `change` changes, and in `folder` a routine my-dead-code that takes its blueprint and its worker from there. `sha` is the commit. Nothing is fetched yet. */
+/** The repo of sharedRepo with a copy of the test routine in routines/dead-code, which `change` changes, and in `folder` a routine my-dead-code that takes its blueprint and its worker from there. `sha` is the commit. Nothing is fetched yet. */
 export function sharedRoutine(t: TestContext, change: (routine: string) => void = () => {}, options: { ownHome?: boolean } = {}) {
   const shared = sharedRepo(t, options);
   const sha = shared.commit((work) => {
     const routine = path.join(work, "routines/dead-code");
-    cpSync(DEAD_CODE, routine, { recursive: true });
+    cpSync(ROUTINE, routine, { recursive: true });
     change(routine);
   });
   const folder = path.join(tempFolder(t), "my-dead-code");

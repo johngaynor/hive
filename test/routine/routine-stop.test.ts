@@ -6,11 +6,13 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { parse } from "yaml";
 import { routinesOf } from "../../src/card/overview.ts";
 import { listRoutines } from "../../src/cli/cards.ts";
-import { DEAD_CODE, importing, sharedRoutine, withImports } from "../factory/imports-shared.ts";
+import { importing, sharedRoutine, withImports } from "../factory/imports-shared.ts";
+import { fetchShipped } from "../factory/shipped-shared.ts";
 import { isGoing, rowsIn, startDispatcher } from "../dispatching.ts";
-import { answered, clonedRepo, commands, holdWorktrees, setEnv, until } from "../fake-claude.ts";
+import { ROUTINE, answered, clonedRepo, commands, holdWorktrees, setEnv, until } from "../fake-claude.ts";
 import { STOP } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
 import { HAS_SANDBOX, whereNoSandboxStarts } from "../mac-sandbox.ts";
@@ -69,6 +71,7 @@ for (const [how, when, stop, listed] of STOPS) {
     });
     writeFileSync(path.join(folder, "testing.cjs"), TESTING);
     const dispatching = when === QUEUED ? await startDispatcher(t, `exec "${folder}/just"`) : null;
+    if (dispatching !== null) fetchShipped(dispatching.home); // It has a home of its own.
     const { checkout, commitToOrigin } = clonedRepo(t);
     if (dispatching !== null) commitToOrigin("justfile");
     const [ran, atOnce] = [when !== AGENT, DOES[when] === "once"];
@@ -199,9 +202,9 @@ for (const [what, isThere, ends] of IMPORTING) {
   test(`the list of hive do with a routine ${what}`, (t) => {
     const { folder, sha, kept } = sharedRoutine(t);
     if (!isThere) withImports(folder, { "base.yaml": importing("1".repeat(40), "dead-code", "finder", "routines/dead-code") });
-    const [head, other, ...rest] = listRoutines(isThere ? [DEAD_CODE, folder] : [folder, DEAD_CODE]).split("\n");
+    const [head, other, ...rest] = listRoutines(isThere ? [ROUTINE, folder] : [folder, ROUTINE]).split("\n");
     assert.match(head!, /^The routines, each run with .* do <routine>:$/);
-    assert.match(other!, /^ {2}dead-code +Finds the code, /);
+    assert.match(other!, /^ {2}routine +Finds what the repo no longer uses, /);
     const [said, expected] = [rest.join("\n"), ends(folder)];
     assert.equal(isThere ? said : said.slice(0, expected.length), expected);
     assert.deepEqual(kept(), isThere ? [sha] : []);
@@ -220,7 +223,11 @@ for (const [args, expected, says] of LISTED) {
     const { status, stdout, stderr } = hive(tmpdir(), "do", ...args); // In no checkout, so that there is nothing to say of automations.
     const [said, other] = expected === 0 ? [stdout, stderr] : [stderr, stdout];
     assert.deepEqual([status, other], [expected, ""]);
-    assert.ok(said.startsWith(`${says}The routines, each run with node ${CLI} do <routine>:\n`), said);
-    for (const name of ["dead-code", "doc-promises", "flaky-tests", "guard", "lessons", "promises", "security", "test-analysis"]) assert.match(said, new RegExp(`^  ${name} +\\S`, "m"));
+    const lines = ["dead-code", "doc-promises", "flaky-tests", "guard", "lessons", "promises", "security", "test-analysis"].map((name) => {
+      const { description } = parse(readFileSync(path.join(import.meta.dirname, "../../routines", name, "factory.yaml"), "utf8"));
+      assert.match(description, /\w/);
+      return `  ${name.padEnd("test-analysis".length)}   ${description}\n`;
+    });
+    assert.equal(said, `${says}The routines, each run with node ${CLI} do <routine>:\n${lines.join("")}`);
   });
 }
