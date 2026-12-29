@@ -140,6 +140,13 @@
   (global-name "com.apple.secd")
   (global-name-regex #"^com\.apple\.securityd"))
 
+; The preferences service, which writes an app's preferences outside the sandbox.
+; An app, such as a terminal, may run a command that a preference names. Settings
+; can still be read without it.
+(deny mach-lookup
+  (global-name "com.apple.cfprefsd.daemon")
+  (global-name "com.apple.cfprefsd.agent"))
+
 ; LaunchServices starts what open is given, such as an app or a .command file
 ; that a test wrote, outside the sandbox, with all of the user's rights.
 (deny lsopen)
