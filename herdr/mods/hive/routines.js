@@ -26,26 +26,41 @@ export function startState(press) {
  */
 export function cardLine(issues, card) {
   if (!issues || !card) return null;
-  const where = issues === "github" ? "on GitHub" : `in ${issues}`;
-  return `Can make a card ${where} and start it, or add to its open issue.`;
+  return `Can make a card ${whereIn(issues)} and start it, or add to its open issue.`;
 }
+
+/**
+ * What the row of a routine says while an import of it isn't fetched yet, so that
+ * whether it gives a card isn't known. `issues` is as for cardLine, and with none,
+ * it says nothing of a card.
+ */
+function unfetchedLine(issues) {
+  const line = "Its import isn't fetched yet, and Start fetches it.";
+  return issues ? `${line} If the routine gives a card, it is made ${whereIn(issues)} and started, or added to its open issue.` : line;
+}
+
+/** Where a card goes, by the `issues` of a hive.yaml that names a place. */
+const whereIn = (issues) => (issues === "github" ? "on GitHub" : `in ${issues}`);
 
 /**
  * A row for each routine that can be started on the repo that was read as `at`,
  * in the order hive do lists them, or on each repo of a space with several, by
  * repo: its name, what it does, what it says of the card it can make, as cardLine
- * says, and how its Start stands, as startState says. `repo` is its repo's name in
- * the folder of a space with several, or else null, and `id` tells the row from
- * all others, also from the same routine's of another repo. `starts` has the
- * presses of Start by pressKey, of the folder that startsIn gives and the row's
- * `id`. With `cant`, why no routine can be started now, none has a Start that can
- * be pressed. An older cards.ts gives no `issues` and no `card`, and so no line.
+ * says, or with `fetched` false, that its import isn't fetched yet, as
+ * unfetchedLine says, and how its Start stands, as startState says. `repo` is its
+ * repo's name in the folder of a space with several, or else null, and `id` tells
+ * the row from all others, also from the same routine's of another repo. `starts`
+ * has the presses of Start by pressKey, of the folder that startsIn gives and the
+ * row's `id`. With `cant`, why no routine can be started now, none has a Start that
+ * can be pressed. An older cards.ts gives no `issues`, `card` or `fetched`, and so
+ * no line.
  */
 export function startRows(at, starts, cant) {
-  return (at.routines?.can ?? []).map(({ name, description, card, repo = null, issues = at.routines.issues }) => {
+  return (at.routines?.can ?? []).map(({ name, description, card, fetched, repo = null, issues = at.routines.issues }) => {
     const id = repo === null ? name : `${repo} ${name}`;
     const state = startState(starts.get(pressKey(startsIn(at), id)));
-    return { id, name, repo, description, line: cardLine(issues, card), ...state, can: state.can && cant === null };
+    const line = fetched === false ? unfetchedLine(issues) : cardLine(issues, card);
+    return { id, name, repo, description, line, ...state, can: state.can && cant === null };
   });
 }
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cardLine, routineRows, startState } from "../../herdr/mods/hive/routines.js";
+import { cardLine, routineRows, startRows, startState } from "../../herdr/mods/hive/routines.js";
 import { startWith } from "../../herdr/mods/hive/starting.js";
 import { STOPS_MS } from "../../herdr/mods/hive/watching.js";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "../fake-herdr.ts";
@@ -111,13 +111,28 @@ for (const [issues, card, line] of CARD_LINES) {
   });
 }
 
+/** Each row is where hive.yaml says a routine's card goes, and what the row of a routine whose import isn't fetched says. */
+const UNFETCHED_LINES: [issues: string | null, line: string][] = [
+  ["LAB", "Its import isn't fetched yet, and Start fetches it. If the routine gives a card, it is made in LAB and started, or added to its open issue."],
+  ["github", "Its import isn't fetched yet, and Start fetches it. If the routine gives a card, it is made on GitHub and started, or added to its open issue."],
+  [null, "Its import isn't fetched yet, and Start fetches it."],
+];
+for (const [issues, line] of UNFETCHED_LINES) {
+  test(`the row of a routine whose import isn't fetched says "${line}" with issues ${issues}`, () => {
+    const at = { repo: "/code/api", routines: { can: [{ name: "flaky-tests", description: "", fetched: false }], issues } };
+    assert.deepEqual(startRows(at, new Map(), null), [{ id: "flaky-tests", name: "flaky-tests", repo: null, description: "", line, can: true, starting: false, why: null }]);
+  });
+}
+
 const CAN = [
   { name: "flaky-tests", description: "Runs the tests many times.", card: true },
   { name: "security", description: "Looks for vulnerabilities.", card: false },
 ];
 const START = ["node", "/hive/src/cli.ts", "do"];
 const SEEN = { repo: "/code/api", cards: [], space: "s1", routines: { running: [], ended: [], can: CAN, start: START } };
-/** The same in the folder of a space with two repos, of which only web's hive.yaml names a place for a routine's card. */
+/** The same where the import of the first routine isn't fetched. */
+const SEEN_UNFETCHED = { ...SEEN, routines: { ...SEEN.routines, can: [{ name: "flaky-tests", description: "Runs the tests many times.", fetched: false }, CAN[1]], issues: "LAB" } };
+/** What SEEN has, in the folder of a space with two repos, of which only web's hive.yaml names a place for a routine's card. */
 const SEEN_ACROSS = { ...SEVERAL, routines: { running: [], ended: [], can: [["api", null], ["web", "LAB"]].flatMap(([repo, issues]) => CAN.map((routine) => ({ ...routine, repo, issues }))), start: START, issues: null, unread: [] } };
 
 /** The tile Routines of a fresh view over what the panel read as `seen`, and what a person does to it. */
@@ -134,10 +149,10 @@ async function routinesTile(seen: object = SEEN) {
       const button = draw().ids.get(`routine-start-${name}`);
       return button === undefined ? null : "click" in button;
     },
-    /** What the routine's row says below what it does and the card it can make, and in which colour. */
+    /** What the routine's row says below what it does and its line on its card or its import, and in which colour. */
     says: (name = "flaky-tests") => {
       const { texts } = read(draw().ids.get(`routine-can-${name}`));
-      return texts.slice(texts.findIndex(({ text }) => CAN.some(({ description }) => description === text)) + 1, -1).filter(({ text }) => !text.startsWith("Can make a card"));
+      return texts.slice(texts.findIndex(({ text }) => CAN.some(({ description }) => description === text)) + 1, -1).filter(({ text }) => !/^(Can make a card|Its import isn't fetched yet)/.test(text));
     },
   };
 }
@@ -179,6 +194,7 @@ test("in the folder of a space with two repos, the tile Routines has a row with 
 /** Each row is where a routine is started, what the panel read there, the row whose Start is clicked, what that adds to hive do, the folder it runs in, the rows that can still be started meanwhile, where its Start says that it runs, and what the panel reads in another space that has a row of the same name. */
 const START_ON: [where: string, seen: object, clicked: string, args: string[], folder: string, others: string[], on: string, elsewhere: object][] = [
   ["a repo", SEEN, "flaky-tests", ["flaky-tests"], "/code/api", ["security"], "here", { ...SEEN, repo: "/code/web", space: "s2" }],
+  ["a repo, with an import that isn't fetched yet,", SEEN_UNFETCHED, "flaky-tests", ["flaky-tests"], "/code/api", ["security"], "here", { ...SEEN_UNFETCHED, repo: "/code/web", space: "s2" }],
   [
     "the second of two repos of a space", SEEN_ACROSS, "web flaky-tests", ["--repo", "web", "flaky-tests"], "/s", ["api flaky-tests", "web security", "api security"], "on web",
     { ...SEEN_ACROSS, across: { ...SEVERAL.across, folder: "/other" }, space: "s2" },
