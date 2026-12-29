@@ -2,6 +2,7 @@
 // The Services tile of the layout hive-v3, drawn as main.js draws it for the
 // layout, from what the block at the left of the head row shares.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "../fake-herdr.ts";
 
@@ -20,8 +21,8 @@ const DISPATCHED = [
   { time: at(14, 21, 8), name: "rent-14", text: "Started LAB-137, shard 3 of 3", tests: true },
   { time: at(14, 20, 31), name: "rent-13", text: "Ready after 38s" },
 ];
-/** What the panel read in the repo api, in which all three services run. `watch` and `dispatcher` are what differs of those two. */
-const seenIn = (watch: object, dispatcher: object) => ({ repo: "/code/api", watch: { running: RUNS, did: [], didProblem: null, ...watch }, dispatcher: { running: RUNS, did: [], didProblem: null, ...dispatcher }, notifier: { running: RUNS } });
+/** What the panel read in the repo api, in which all four services run. `watch` and `dispatcher` are what differs of those two. */
+const seenIn = (watch: object, dispatcher: object) => ({ repo: "/code/api", watch: { running: RUNS, did: [], didProblem: null, ...watch }, dispatcher: { running: RUNS, did: [], didProblem: null, ...dispatcher }, notifier: { running: RUNS }, remote: { running: RUNS } });
 
 type Row = [time: string, icon: string, ...words: string[]];
 const [EYE, QUEUE] = ["mods/hive/eye.svg", "mods/hive/queue.svg"];
@@ -100,21 +101,31 @@ test("the Services tile has its title, a green light with Live, the pills All, W
 
 const OFF = { running: null };
 const WATCHES = [{ name: "api", running: true, process: RUNS, why: null }, { name: "web", running: false, process: null, why: null }];
-/** Each row is what the panel read, and then the colour and the tooltip of the icons of the watch, the dispatcher and the notifier. */
-const ICONS: [what: string, seen: object, icons: [color: string, tip: string][]][] = [
-  ["run", seenIn({}, {}), [["ansi2", "Watch: Running. api, since 14:02, outside Herdr"], ["ansi2", "Dispatcher: Running. Since 14:02, outside Herdr"], ["ansi2", "Notifier: Running. Since 14:02, outside Herdr"]]],
-  ["are off", { repo: "/code/api", watch: OFF, dispatcher: OFF, notifier: OFF }, [["dim", "Watch: Off. The pull requests of api wait until it runs."], ["dim", "Dispatcher: Off. hive test can run the tests only on this Mac until it runs."], ["dim", "Notifier: Off. The bot's chats are read by nothing until it runs."]]],
-  ["can't be read", { repo: null, watch: null, problem: "node ended with 1", dispatcher: { problem: "EACCES" }, notifier: { problem: "EISDIR" } }, [["ansi1", "Watch: Unknown. node ended with 1"], ["ansi1", "Dispatcher: Unknown. EACCES"], ["ansi1", "Notifier: Unknown. EISDIR"]]],
-  ["are those of a space with several repos, one of which has no watch", { repo: null, watch: null, watches: WATCHES, did: [], didUnread: [], dispatcher: { running: RUNS }, notifier: OFF }, [["blocked", "Watch: no watch for web"], ["ansi2", "Dispatcher: Running. Since 14:02, outside Herdr"], ["dim", "Notifier: Off. The bot's chats are read by nothing until it runs."]]],
+type Icon = [color: string, tip: string];
+/** The icons of the watch, the dispatcher and the notifier in the repo api, in which each runs. */
+const THREE_RUN: Icon[] = [["ansi2", "Watch: Running. api, since 14:02, outside Herdr"], ["ansi2", "Dispatcher: Running. Since 14:02, outside Herdr"], ["ansi2", "Notifier: Running. Since 14:02, outside Herdr"]];
+/** Each row is what the panel read, and then the colour and the tooltip of the icons of the watch, the dispatcher, the notifier and hive remote. */
+const ICONS: [what: string, seen: object, icons: Icon[]][] = [
+  ["run", seenIn({}, {}), [...THREE_RUN, ["ansi2", "Remote: Running. Since 14:02, outside Herdr"]]],
+  ["are off", { repo: "/code/api", watch: OFF, dispatcher: OFF, notifier: OFF, remote: OFF }, [["dim", "Watch: Off. The pull requests of api wait until it runs."], ["dim", "Dispatcher: Off. hive test can run the tests only on this Mac until it runs."], ["dim", "Notifier: Off. The bot's chats are read by nothing until it runs."], ["dim", "Remote: Off. AI apps can't reach your cards until it runs."]]],
+  ["can't be read", { repo: null, watch: null, problem: "node ended with 1", dispatcher: { problem: "EACCES" }, notifier: { problem: "EISDIR" }, remote: { problem: "EPERM" } }, [["ansi1", "Watch: Unknown. node ended with 1"], ["ansi1", "Dispatcher: Unknown. EACCES"], ["ansi1", "Notifier: Unknown. EISDIR"], ["ansi1", "Remote: Unknown. EPERM"]]],
+  ["run but for hive remote, which can't be read", { ...seenIn({}, {}), remote: { problem: "EISDIR" } }, [...THREE_RUN, ["ansi1", "Remote: Unknown. EISDIR"]]],
+  ["are those of a space with several repos, one of which has no watch", { repo: null, watch: null, watches: WATCHES, did: [], didUnread: [], dispatcher: { running: RUNS }, notifier: OFF, remote: { running: RUNS } }, [["blocked", "Watch: no watch for web"], ["ansi2", "Dispatcher: Running. Since 14:02, outside Herdr"], ["dim", "Notifier: Off. The bot's chats are read by nothing until it runs."], ["ansi2", "Remote: Running. Since 14:02, outside Herdr"]]],
 ];
 for (const [what, seen, icons] of ICONS) {
-  test(`the Services tile has the three icons, each with its colour and tooltip, while the services ${what}`, async () => {
+  test(`the Services tile has the four icons, in order, each with its colour and tooltip, while the services ${what}`, async () => {
     const { ids } = (await tile(seen)).draw();
-    const drawn = ["watch", "dispatcher", "notifier"].map((name) => ids.get(`${name}-icon`));
+    const drawn = [...ids.entries()].filter(([id]) => String(id).endsWith("-icon")).map(([, icon]) => icon);
     assert.deepEqual(drawn.map(({ color, tip }) => [color, tip]), icons);
-    assert.deepEqual(drawn.map(fileOf), [EYE, QUEUE, "mods/hive/bell.svg"]);
+    assert.deepEqual(drawn.map(fileOf), [EYE, QUEUE, "mods/hive/bell.svg", "mods/hive/plug.svg"]);
   });
 }
+
+test("the plug has the size and the line style of the bell", () => {
+  const styleOf = (name: string) => /^<svg [^>]*>/.exec(readFileSync(new URL(`../../herdr/mods/hive/${name}.svg`, import.meta.url), "utf8"))?.[0];
+  assert.ok(styleOf("bell"));
+  assert.equal(styleOf("plug"), styleOf("bell"));
+});
 
 test("the Services tile lists what the watch and the dispatcher did, the newest first, each cut to fit with all of it in its tooltip, and only the pressed pill's, which a later view of the tile keeps", async () => {
   const marked = WATCHED.map((line) => ({ ...line, tests: true })); // As no watch does, so that Tests is seen to go by the service too.

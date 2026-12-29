@@ -23,6 +23,7 @@ import { appendLine, logStep, logTests } from "../../src/card/log.ts";
 import type { Entry } from "../../src/card/log.ts";
 import { DISPATCHING, NOTIFYING, OWN, dispatcherFile, notifierFile } from "../../src/runner/reach.ts";
 import type { WorkerState } from "../../src/runner/reach.ts";
+import { SERVING, remoteFile } from "../../src/remote/files.ts";
 import { MOST_TIMES } from "../../src/card/position.ts";
 import { keepRun } from "../../src/runner/runs.ts";
 import type { Handoff, Taken } from "../../src/card/run-types.ts";
@@ -971,7 +972,7 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   const read = (...folders: string[]) => printed<ReturnType<typeof cardsOf> & { version: string }>(...folders);
   const hive = JSON.parse(readFileSync(path.join(import.meta.dirname, "../../package.json"), "utf8")) as { version: string };
   const all = read(path.join(nowhere, "gone"), nowhere, folder);
-  const { repo, cards, watch, version, dispatcher, notifier } = all;
+  const { repo, cards, watch, version, dispatcher, notifier, remote } = all;
   assert.equal(Object.hasOwn(all, "web"), false, "nothing of hive web");
   assert.equal(repo, checkout);
   assert.equal(version, hive.version, "hive's own, whatever the repo");
@@ -979,7 +980,8 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   assert.equal(watch!.running, null);
   assert.equal(dispatcher.running, null);
   assert.deepEqual(notifier, { running: null, start: ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "notifier"], folder: dispatcher.folder });
-  assert.deepEqual(read(nowhere), { repo: null, label: null, labels: [], allLabels: false, namesIn: {}, cards: [], closed: [], watch: null, space: null, spaceUnsure: false, reposIn: {}, noRepo: null, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null, routines: { running: [], ended: [], can: [], start: null, issues: null, unread: [] }, dispatcher, notifier, version: hive.version, about: null }, "the dispatcher and the notifier are the same with no repo");
+  assert.deepEqual(remote, { running: null });
+  assert.deepEqual(read(nowhere), { repo: null, label: null, labels: [], allLabels: false, namesIn: {}, cards: [], closed: [], watch: null, space: null, spaceUnsure: false, reposIn: {}, noRepo: null, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null, routines: { running: [], ended: [], can: [], start: null, issues: null, unread: [] }, dispatcher, notifier, remote, version: hive.version, about: null }, "the dispatcher, the notifier and hive remote are the same with no repo");
 });
 
 /** Each row is what became of the .git of a card's worktree that a terminal is in, how, how the panel has that card, or null when it has it no more, and whether the .git is gone, as it is while hive clears a worktree away. */
@@ -1050,7 +1052,9 @@ const ONE_EACH: [service: "dispatcher" | "notifier", file: () => string, says: s
   ["dispatcher", () => dispatcherFile("lock"), DISPATCHING, /^A dispatcher is running already on this computer/],
   ["notifier", () => notifierFile("lock"), NOTIFYING, /^A notifier is running already on this computer/],
 ];
-for (const [service, fileOf, says, refused] of ONE_EACH) {
+/** The same services, and hive remote, which the panel doesn't start. */
+const LOCKS: [service: "dispatcher" | "notifier" | "remote", file: () => string][] = [...ONE_EACH.map(([service, file]): [typeof service, typeof file] => [service, file]), ["remote", () => remoteFile("lock")]];
+for (const [service, fileOf] of LOCKS) {
   test(`the panel has the repo's cards also when it can't be told whether there is a ${service}, and then why`, (t) => {
     const { checkout } = clonedRepo(t);
     cardAt(checkout, "A card", []);
@@ -1061,7 +1065,9 @@ for (const [service, fileOf, says, refused] of ONE_EACH) {
     assert.deepEqual(read.cards.map(({ title }) => title), ["A card"]);
     assert.deepEqual(read[service], { problem: "EISDIR: illegal operation on a directory, read" });
   });
+}
 
+for (const [service, fileOf, says, refused] of ONE_EACH) {
   test(`the panel says whether this computer has a ${service}, and how to start one`, (t) => {
     const file = fileOf();
     mkdirSync(path.dirname(file), { recursive: true });
@@ -1084,6 +1090,21 @@ for (const [service, fileOf, says, refused] of ONE_EACH) {
     assert.equal(running(), null);
   });
 }
+
+test("the panel says whether a hive remote runs on this computer, and since when, by the lock that each takes, whatever started it", (t) => {
+  const file = remoteFile("lock");
+  mkdirSync(path.dirname(file), { recursive: true });
+  t.after(() => rmSync(path.dirname(file), { recursive: true }));
+  const running = () => printed().remote.running;
+  writeFileSync(file, "999999 Sun Dec 13 10:00:00 2026");
+  assert.equal(running(), null, "one that was killed left its lock");
+  const free = lock(file, SERVING)!;
+  const now = running();
+  assert.equal(now?.pid, process.pid);
+  assert.ok(Math.abs(Date.now() - now.since) < 10_000);
+  free();
+  assert.equal(running(), null);
+});
 
 test("the panel says whether the repo has a watch, and how to start one", (t) => {
   fakeGh(t);
@@ -1208,19 +1229,20 @@ for (const [service, read] of DID_UNREAD) {
   });
 }
 
-test("why the repo, the dispatcher or the notifier can't be read has signs for its control characters", (t) => {
+test("why the repo, the dispatcher, the notifier or hive remote can't be read has signs for its control characters", (t) => {
   const { checkout } = clonedRepo(t);
-  for (const file of [dispatcherFile("lock"), notifierFile("lock")]) {
+  for (const file of [dispatcherFile("lock"), notifierFile("lock"), remoteFile("lock")]) {
     mkdirSync(path.dirname(file), { recursive: true });
     t.after(() => rmSync(path.dirname(file), { recursive: true }));
   }
   t.after(lockWatch(checkout)!);
   t.after(lock(dispatcherFile("lock"), DISPATCHING)!);
   t.after(lock(notifierFile("lock"), NOTIFYING)!);
+  t.after(lock(remoteFile("lock"), SERVING)!);
   commands(t, { ps: "printf 'It is \\033[31mbroken.' >&2; exit 1" });
-  const { dispatcher, notifier } = printed<{ dispatcher: { problem: string }; notifier: { problem: string } }>();
+  const { dispatcher, notifier, remote } = printed<{ dispatcher: { problem: string }; notifier: { problem: string }; remote: { problem: string } }>();
   const says = /^(Error: )?Couldn't tell whether .*, since ps failed: It is ␛\[31mbroken\.$/;
-  for (const { problem } of [dispatcher, notifier]) assert.match(problem, says);
+  for (const { problem } of [dispatcher, notifier, remote]) assert.match(problem, says);
   // The panel takes the first line with an Error in it for why the repo can't be read.
   const { status, stderr } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/cards.ts"), checkout], { encoding: "utf8" });
   assert.equal(status, 1);

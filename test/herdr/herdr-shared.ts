@@ -7,7 +7,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
-import type { Dispatcher, Notifier } from "../../src/card/overview.ts";
+import type { Dispatcher, Notifier, Remote } from "../../src/card/overview.ts";
 import type { WorkerState } from "../../src/runner/reach.ts";
 import { readOwnRoutine, routines } from "../../src/routine/routine.ts";
 import type { Handoff } from "../../src/card/run-types.ts";
@@ -28,7 +28,7 @@ export function cardAt(checkout: string, name: string, handoffs: Handoff[]) {
 }
 
 /** What cards.ts prints when it is given these folders. */
-export const printed = <Read = object>(...folders: string[]) => JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/cards.ts"), ...folders], { encoding: "utf8" })) as Read & { dispatcher: Dispatcher; notifier: Notifier; about: string | null };
+export const printed = <Read = object>(...folders: string[]) => JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/cards.ts"), ...folders], { encoding: "utf8" })) as Read & { dispatcher: Dispatcher; notifier: Notifier; remote: Remote; about: string | null };
 
 /** A line of the record of routines as one ends. */
 export const ends = (id: string, more: object = {}) => `${JSON.stringify({ time: "2026-01-05T13:40:00.000Z", id, name: "flaky-tests", passed: 7, failed: 3, problem: null, ...more })}\n`;
