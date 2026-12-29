@@ -9,7 +9,7 @@
 import type { Card } from "../card/overview.ts";
 import { holdOf, readRun } from "../card/run-file.ts";
 import { DoneAnyway } from "./acts.ts";
-import { again, cantGive, withNow } from "./acting.ts";
+import { again, cantGive, tellEnd, withNow } from "./acting.ts";
 import type { Acting } from "./acting.ts";
 import { findCard, standsOf, wasAnswered, wholeOf } from "./card.ts";
 import type { WholeCard } from "./card.ts";
@@ -70,17 +70,22 @@ async function goOn(asked: string, { does, done, command, refusal, text }: Way, 
   if (why !== null) throw new ToolFailed(why);
 
   const wasTold = text === undefined ? watchMarks(folder) : watchText(folder, text);
-  const { ok, said, isLate } = await run(folder, command(card)!, "app");
-  if (!ok) says(`hive ${does} ${isLate ? "took longer than 2 minutes, so hive remote ended it," : "ended with an error"} in ${folder}: ${said}`);
+  const ended = await run(folder, command(card)!, "app");
+  const { ok, isLate } = ended;
+  tellEnd(ended, `hive ${does}`, folder, says);
+  const late = `hive was told to ${does} the card, but didn't say within 2 minutes that it goes on`;
   let after: ReturnType<typeof again>;
   try {
     after = again(folder);
   } catch (error) {
-    const what = ok ? `The card was ${done}, but hive can't give how it stands now.` : `hive was told to ${does} the card, which ended with an error, and hive can't give how the card stands now.`;
+    const what =
+      ok ? `The card was ${done}, but hive can't give how it stands now.`
+      : isLate ? `${late}, and hive can't give how the card stands now. It may still go on.`
+      : `hive was told to ${does} the card, which ended with an error, and hive can't give how the card stands now.`;
     throw cantGive(what, error, folder, `hive ${does}`, says);
   }
   if (ok) return after.whole;
-  if (isLate) throw new DoneAnyway(withNow(`hive was told to ${does} the card, but didn't say within 2 minutes that it goes on. It may still.`, after.whole));
+  if (isLate) throw new DoneAnyway(withNow(`${late}. It may still.`, after.whole));
   // While the card works, another hive has it, such as that of the same call made twice, and what it was told is from there.
   if (after.whole.status !== "Working" && wasTold()) throw new DoneAnyway(withNow(`The card was ${text === undefined ? "told to go on, but couldn't" : "given the answer, but couldn't go on"}. What hive remote prints says why.`, after.whole));
   throw new ToolFailed(refusal(after.one, after.whole) ?? withNow(`Not ${done}: hive couldn't ${does} the card. What hive remote prints says why.`, after.whole));

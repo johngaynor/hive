@@ -1,9 +1,11 @@
-// What runIn says of how a command ended that it ran for a button or an AI app.
+// What runIn tells a command that it runs for a button or an AI app, and what it says
+// of how that ended.
 
 import assert from "node:assert/strict";
 import { homedir } from "node:os";
 import { test } from "node:test";
 import { runIn } from "../../src/card/stop-way.ts";
+import { FROM_LAUNCHD } from "../../src/launchd.ts";
 import "../leftovers.ts";
 
 /** Each row is what the command does, its code, how long it may take in milliseconds, or undefined for as long as any may, and what is said of it. */
@@ -19,3 +21,11 @@ for (const [what, code, patience, says] of ENDS) {
     assert.deepEqual({ ...how, said: said.replace(code, "<code>") }, says);
   });
 }
+
+test("runIn tells a command who asked for it, and not that launchd started the hive that runs it, or the agents of a card that goes on would have that too", async (t) => {
+  process.env[FROM_LAUNCHD] = "1";
+  t.after(() => void delete process.env[FROM_LAUNCHD]);
+  const names = ["HIVE_ASKED_BY", "HIVE_CHAT", FROM_LAUNCHD];
+  const { said } = await runIn(homedir(), ["node", "-e", `console.log(JSON.stringify(${JSON.stringify(names)}.map((name) => process.env[name] ?? null)))`], "app");
+  assert.deepEqual(JSON.parse(said), ["app", "1", null]);
+});

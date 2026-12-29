@@ -12,7 +12,7 @@ It says at which URL it answers, which is `http://127.0.0.1:4484/mcp`, and which
 - **`HIVE_REMOTE_PORT` sets another port,** and `0` takes any that is free.
 - **One runs on a computer at most.** A second one says that one runs already, and ends with 1, or with 0 when launchd started it.
 - **When hive itself has changed, it starts again** with the new code, at the same URL and with the same tokens.
-- **While it stops, answers or resumes a card for an app, it doesn't end at once.** When you stop it then, or it starts again, it first waits until that has ended and the app has its answer. A second Ctrl-C ends it without that wait. The card is then still stopped, answered or resumed, but the app gets no answer, and [the record](#the-record-of-what-apps-did) no line.
+- **While it stops, answers or resumes a card for an app, it doesn't end at once.** When you stop it then, or it starts again, it first waits until that has ended and the app has its answer, which can take 2 minutes. A second Ctrl-C ends it without that wait. launchd waits for only 30 seconds when it stops one that [it started](#starting-it-at-login), such as for `hive uninstall remote` or another install, and then kills it. In both cases the card is still stopped, answered or resumed, but the app gets no answer, and [the record](#the-record-of-what-apps-did) no line.
 
 ## Starting it at login
 
@@ -295,9 +295,9 @@ Otherwise the tool fails, says why, and changes nothing. Each of these texts but
 - **`Not answered: the human has the card's step.`** You took the step over with `hive take`, and still have it.
 - **`Not answered: this was already answered.`** The question that the app read has its answer by now, from you or from an app.
 - **`Not answered: the card no longer stands as it did.`** `stands` is of another moment.
-- **`Not answered: the card takes no answer as it stands.`** It works, say, or waits on its pull request.
+- **`Not answered: the card takes no answer as it stands.`** It works, say, or waits on its pull request, or hive can't read its run or its factory.
 
-When `hive answer` was run but ended with an error, what it said is only in what `hive remote` prints, since it names folders and commands on this computer. The tool then gives the first of these that is so, or one of the texts above when the card has moved on:
+When `hive answer` was run but ended with an error or took too long, what it said is only in what `hive remote` prints, since it names folders and commands on this computer. The tool then gives the first of these that is so, or one of the texts above when the card has moved on:
 
 - **`hive was told to answer the card, but didn't say within 2 minutes that it goes on. It may still.`** `hive remote` then ended `hive answer`, but what that started may go on.
 - **`The card was given the answer, but couldn't go on. What hive remote prints says why.`** The answer is kept, so once what is wrong is put right, `resume_card` or `hive resume` goes on with it.
@@ -305,7 +305,7 @@ When `hive answer` was run but ended with an error, what it said is only in what
 
 It fails with other texts in these cases:
 
-- **The card can't be read any more,** such as when its worktree has gone. It then says `The card was answered, but hive can't give how it stands now.` and why. When `hive answer` ended with an error, it says `hive was told to answer the card, which ended with an error, and hive can't give how the card stands now.` and why.
+- **The card can't be read any more,** such as when its worktree has gone. It then says `The card was answered, but hive can't give how it stands now.` and why. When `hive answer` ended with an error, it says `hive was told to answer the card, which ended with an error, and hive can't give how the card stands now.` and why. When `hive answer` took longer than 2 minutes, it says `hive was told to answer the card, but didn't say within 2 minutes that it goes on, and hive can't give how the card stands now. It may still go on.` and why.
 - **`get_card` would fail too** for that `card`.
 - **`stands` or `text` isn't there or is no text,** `text` has only spaces or more than 4,000 characters, or something else is given too.
 - **It can't be [recorded](#the-record-of-what-apps-did).** Nothing is answered then.
@@ -322,7 +322,7 @@ Otherwise the tool fails, says why, and changes nothing. Each of these texts goe
 - **`Not resumed: the card is no longer stuck where it was.`** `stands` is of another moment.
 - **`Not resumed: the card isn't stuck where it can go on.`** It works, asks something, waits at a gate or on its pull request, or hive can't read its run or its factory.
 
-When `hive resume` ended with an error, or the card can't be read any more, it says what `answer_card` does, with `resume` and `resumed` in place of `answer` and `answered`. In place of `The card was given the answer, but couldn't go on.` it says `The card was told to go on, but couldn't.` The card is then stopped no more, and some of its sub-issues may have been made. It fails in the same other cases too, but for those of `text`.
+When `hive resume` ended with an error or took longer than 2 minutes, or the card can't be read any more, it says what `answer_card` does, with `resume` and `resumed` in place of `answer` and `answered`. In place of `The card was given the answer, but couldn't go on.` it says `The card was told to go on, but couldn't.` The card is then stopped no more, and some of its sub-issues may have been made. It fails in the same other cases too, but for those of `text`.
 
 ## The record of what apps did
 

@@ -243,8 +243,8 @@ for (const [what, make, move] of HALF_READ) {
   });
 }
 
-/** Each row is how hive stop ends, whether that is well, what has happened to the card by then, what is answered, or the status of the card that is given, and what the record says that the call did. */
-const ENDS: [how: string, ok: boolean, happens: (folder: string, free: () => void, t: TestContext) => void, says: string, did: "done" | "refused"][] = [
+/** Each row is how hive stop ends, whether that is well, or that it took too long, what has happened to the card by then, what is answered, or the status of the card that is given, and what the record says that the call did. */
+const ENDS: [how: string, ok: boolean | "late",happens: (folder: string, free: () => void, t: TestContext) => void, says: string, did: "done" | "refused"][] = [
   ["well", true, (folder, free) => (holdOf(folder).put(), free()), "Stuck", "done"],
   ["well, with the card gone", true, (folder, free) => (free(), rmSync(folder, { recursive: true })), `${LEFT} ${NONE}`, "done"],
   [
@@ -259,6 +259,7 @@ const ENDS: [how: string, ok: boolean, happens: (folder: string, free: () => voi
   ],
   ["with an error, as the human has the step", false, (folder) => change(folder, { taken: [takenOver(0)] }), `${THEIRS} It is now Working: build.`, "refused"],
   ["with an error, as GitHub may still merge the pull request of the card that it stopped", false, (folder, free) => (holdOf(folder).put(), free()), "Stuck", "done"],
+  ["late, as the agent hasn't ended", "late", (folder) => holdOf(folder).put(), "The card was told to stop, but it hasn't ended yet. It is now Working: build.", "done"],
   ["with an error, as the agent hasn't ended", false, (folder) => holdOf(folder).put(), "The card was told to stop, but it hasn't ended yet. It is now Working: build.", "done"],
   ["with an error, as the agent hasn't ended, with a factory that can't be read", false, (folder) => (holdOf(folder).put(), loseFactory(folder)), "The card was told to stop, but it hasn't ended yet. It is now Working.", "done"],
   ["with an error, and the card works on, with a factory that can't be read", false, loseFactory, `${NO_STEP} It is now Working.`, "refused"],
@@ -286,7 +287,7 @@ for (const [how, ok, happens, says, did] of ENDS) {
     const printed = `Wait until it does, or stop it with:\n  kill ${process.pid}\nin ${folder}`;
     const { remote, told, ran } = await servedWith(t, async () => {
       happens(folder, free, t);
-      return { ok, said: printed };
+      return { ok: ok === true, said: printed, ...(ok === "late" && { isLate: true }) };
     });
     const given = { card: "a-card", stands: await standsOf(remote, "a-card") };
 
@@ -296,6 +297,7 @@ for (const [how, ok, happens, says, did] of ENDS) {
     else assert.deepEqual([isError, text], [true, says]);
     const known = says.endsWith(NO_TOKEN) ? { card: null, given: null } : { card: "a-card", given };
     assert.deepEqual(line, { tool: "stop_card", ...known, did, ...(did === "refused" && { why: says }) });
-    assert.equal(told.some((text) => text.includes(printed)), !ok, "what hive stop printed with an error is only told here");
+    assert.equal(told.some((text) => text.includes(printed)), ok !== true, "what hive stop printed with an error is only told here");
+    assert.equal(told.some((text) => text.includes("took longer than 2 minutes")), ok === "late", "and so is that hive remote ended it");
   });
 }

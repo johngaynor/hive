@@ -29,6 +29,11 @@ export function again(folder: string): { one: FoundCard; whole: WholeCard } {
   return { one, whole: wholeOf(one, read.hidden) };
 }
 
+/** Has `says` told how `command` ended in `folder`, and what it printed, unless it ended well. */
+export function tellEnd({ ok, said, isLate }: Awaited<ReturnType<typeof runIn>>, command: string, folder: string, says: Acting["says"]): void {
+  if (!ok) says(`${command} ${isLate ? "took longer than 2 minutes, so hive remote ended it," : "ended with an error"} in ${folder}: ${said}`);
+}
+
 /** Says `text`, and why the card in `folder` can't be given, which is the `error` that again threw once `command` had run there. `says` is told that where an answer can't have it. */
 export function cantGive(text: string, error: unknown, folder: string, command: string, says: Acting["says"]): DoneAnyway {
   if (error instanceof ToolFailed) return new DoneAnyway(`${text} ${error.message}`);

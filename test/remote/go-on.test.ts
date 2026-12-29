@@ -5,7 +5,7 @@
 // their own.
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { TestContext } from "node:test";
 import { END } from "../../src/factory/factory.ts";
 import { holdOf, isLocked, runnerOf } from "../../src/card/run-file.ts";
@@ -122,7 +122,10 @@ const ARGUMENTS: [tool: Tool, given: object | undefined, says: string][] = [
   ["resume_card", { card: "another", stands: "0" }, NONE],
 ];
 
-const crashed = (folder: string, time: string) => logs(folder, "build", "crashed", { time, why: "Connection error." });
+/** Has the card's run be no JSON, so that it can't be read. */
+const spoilRun = (folder: string) => writeFileSync(fileOf(folder), "{");
+
+const crashed =(folder: string, time: string) => logs(folder, "build", "crashed", { time, why: "Connection error." });
 const [NINE, TEN] = ["2026-01-05T09:00:00.000Z", "2026-01-05T10:00:00.000Z"];
 
 /** Each row is a card that isn't to go on by the tool: what makes it as get_card is asked, what happens to it then, and what is said. */
@@ -135,44 +138,53 @@ const REFUSED: [tool: Tool, what: string, make: (folder: string, t: TestContext)
   ["answer_card", "that asked, and has moved on since", (folder) => change(folder, { handoffs: ASKS }), (folder, t) => (change(folder, { handoffs: [asked("Which?", "This."), ...TO_BUILD] }), works(t, folder)), `${ANSWERED} It is now Working: build.`],
   ["answer_card", "that asked, and asks the same again", (folder) => change(folder, { handoffs: ASKS }), (folder) => change(folder, { handoffs: [asked("Which?", "This."), asked("Which?")] }), `${ANSWERED} It is now Asking: plan.`],
   ["answer_card", "that asks, and whose factory can't be read by now", (folder) => change(folder, { handoffs: ASKS }), loseFactory, `${OTHER} It is now Stuck.`],
-  ["answer_card", "that was stuck, and works now", (folder) => change(folder, { handoffs: FAILED }), (folder, t) => works(t, folder), `${OTHER} It is now Working: plan.`],
+  ["answer_card", "that asks, and whose run can't be read by now", (folder) => change(folder, { handoffs: ASKS }), spoilRun, `${OTHER} It is now Stuck.`],
+  ["answer_card", "whose run can't be read", spoilRun, () => {}, `${TAKES_NONE} It is now Stuck.`],
+  ["answer_card", "whose factory can't be read", loseFactory, () => {}, `${TAKES_NONE} It is now Stuck.`],
+  ["answer_card", "that was stuck, and works now",(folder) => change(folder, { handoffs: FAILED }), (folder, t) => works(t, folder), `${OTHER} It is now Working: plan.`],
   ["answer_card", "that went on, and is stuck at the same step again", (folder) => (change(folder, { handoffs: TO_BUILD }), crashed(folder, NINE)), (folder) => crashed(folder, TEN), `${OTHER} It is now Stuck: build.`],
   ["answer_card", "that works", (folder, t) => works(t, folder), () => {}, `${TAKES_NONE} It is now Working: plan.`],
   ["answer_card", "that is on its pull request", (folder) => change(folder, { handoffs: ON_PR }), () => {}, `${TAKES_NONE} It is now On PR.`],
   ["resume_card", "whose step the human has by now", (folder) => change(folder, { handoffs: TO_BUILD }), (folder, t) => (works(t, folder), change(folder, { taken: [takenOver(0)] })), "Not resumed: the human has the card's step. It is now Working: build."],
   ["resume_card", "that works by now", (folder) => change(folder, { handoffs: FAILED }), (folder, t) => works(t, folder), `${MOVED} It is now Working: plan.`],
   ["resume_card", "that went on, and is stuck at the same step again", (folder) => (change(folder, { handoffs: TO_BUILD }), crashed(folder, NINE)), (folder) => crashed(folder, TEN), `${MOVED} It is now Stuck: build.`],
-  ["resume_card", "that asks", (folder) => change(folder, { handoffs: ASKS }), () => {}, `${NOT_STUCK} It is now Asking: plan.`],
+  ["resume_card", "whose run can't be read by now", (folder) => change(folder, { handoffs: FAILED }), spoilRun, `${MOVED} It is now Stuck.`],
+  ["resume_card", "whose factory can't be read by now", (folder) => change(folder, { handoffs: FAILED }), loseFactory, `${MOVED} It is now Stuck.`],
+  ["resume_card", "whose run can't be read", spoilRun, () => {}, `${NOT_STUCK} It is now Stuck.`],
+  ["resume_card", "whose factory can't be read", loseFactory, () => {}, `${NOT_STUCK} It is now Stuck.`],
+  ["resume_card", "that asks",(folder) => change(folder, { handoffs: ASKS }), () => {}, `${NOT_STUCK} It is now Asking: plan.`],
   ["resume_card", "that waits at a gate", (folder) => change(folder, AT_GATE), () => {}, `${NOT_STUCK} It is now Approve?: plan.`],
   ["resume_card", "that works", (folder, t) => works(t, folder), () => {}, `${NOT_STUCK} It is now Working: plan.`],
   ["resume_card", "that is on its pull request", (folder) => change(folder, { handoffs: ON_PR }), () => {}, `${NOT_STUCK} It is now On PR.`],
 ];
 
-test("answer_card and resume_card change nothing and say why and how the card stands when it isn't to go on, and the record has each such call", async (t) => {
-  const claude = fakeClaude(t, [asks]);
-  const { checkout } = aRepo(t);
-  inSpace(t, checkout, { name: "acme" });
-  const remote = await startRemote(t);
-  const refused = async (tool: Tool, given: object | undefined, card: string | null, why: string, what: string) =>
-    assert.deepEqual(await acted(remote, tool, given, { pids: [process.pid] }), { isError: true, text: why, found: null, line: { tool, card, given: given ?? null, did: "refused", why } }, `${tool}, ${what}`);
-  for (const [tool, given, says] of ARGUMENTS) {
-    const { card } = Object(given) as { card?: unknown };
-    await refused(tool, given, typeof card === "string" ? card : null, says, JSON.stringify(given));
-  }
+for (const tool of ["answer_card", "resume_card"] as const) {
+  test(`${tool} changes nothing and says why and how the card stands when it isn't to go on, and the record has each such call`, async (t) => {
+    const claude = fakeClaude(t, [asks]);
+    const { checkout } = aRepo(t);
+    inSpace(t, checkout, { name: "acme" });
+    const remote = await startRemote(t);
+    const refused = async (given: object | undefined, card: string | null, why: string, what: string) =>
+      assert.deepEqual(await acted(remote, tool, given, { pids: [process.pid] }), { isError: true, text: why, found: null, line: { tool, card, given: given ?? null, did: "refused", why } }, what);
+    for (const [, given, says] of ARGUMENTS.filter(([its]) => its === tool)) {
+      const { card } = Object(given) as { card?: unknown };
+      await refused(given, typeof card === "string" ? card : null, says, JSON.stringify(given));
+    }
 
-  for (const [i, [tool, what, make, move, says, text]] of REFUSED.entries()) {
-    const card = `card-${i}`;
-    const folder = newCard(checkout, `Card ${i}`);
-    make(folder, t);
-    const stands = await standsOf(remote, card);
-    move(folder, t);
-    const before = stateOf(folder);
-    await refused(tool, givenTo(tool, card, stands, text), card, says, `a card ${what}`);
-    if (says === GATE) await refused(tool, givenTo(tool, card, "0", text), card, says, `a card ${what}, with another stands`);
-    assert.deepEqual(stateOf(folder), before, `${tool}, a card ${what}`);
-  }
-  assert.deepEqual(claude.calls(), []);
-});
+    for (const [i, [, what, make, move, says, text]] of REFUSED.filter(([its]) => its === tool).entries()) {
+      const card = `card-${i}`;
+      const folder = newCard(checkout, `Card ${i}`);
+      make(folder, t);
+      const stands = await standsOf(remote, card);
+      move(folder, t);
+      const before = stateOf(folder);
+      await refused(givenTo(tool, card, stands, text), card, says, `a card ${what}`);
+      if (says === GATE) await refused(givenTo(tool, card, "0", text), card, says, `a card ${what}, with another stands`);
+      assert.deepEqual(stateOf(folder), before, `a card ${what}`);
+    }
+    assert.deepEqual(claude.calls(), []);
+  });
+}
 
 test("answer_card approves no gate that the card comes to between the look at it and hive answer", async (t) => {
   const claude = fakeClaude(t, [asks]);
@@ -199,6 +211,7 @@ const KEPT = "The card was given the answer, but couldn't go on. What hive remot
 const UNREAD = (does: string) => `hive was told to ${does} the card, which ended with an error, and hive can't give how the card stands now.`;
 const TOLD = "The card was told to go on, but couldn't. What hive remote prints says why.";
 const STILL = (does: string) => `hive was told to ${does} the card, but didn't say within 2 minutes that it goes on. It may still.`;
+const STILL_UNREAD = (does: string) => `hive was told to ${does} the card, but didn't say within 2 minutes that it goes on, and hive can't give how the card stands now. It may still go on.`;
 const FAILS = { answer_card: "Not answered: hive couldn't answer the card. What hive remote prints says why.", resume_card: "Not resumed: hive couldn't resume the card. What hive remote prints says why." };
 
 /** Each row is a tool, how the command ends that it has run, the card's hand-offs before that, what has happened to the card by then, what is answered, or null when the card is given, and what the record says that the call did. */
@@ -209,7 +222,10 @@ const ENDS: [tool: Tool, how: string, ended: Ended, handoffs: Handoff[], happens
   ["answer_card", "with an error, with the card gone", ERROR!, ASKS, (folder) => rmSync(folder, { recursive: true }), `${UNREAD("answer")} ${NONE}`, "done"],
   ["answer_card", "with an error, with a token that can't be read", ERROR!, ASKS, (_, t) => spoilToken(t), `${UNREAD("answer")} ${NO_TOKEN}`, "done"],
   ["answer_card", "late", LATE!, ASKS, () => {}, `${STILL("answer")} It is now Asking: plan.`, "done"],
-  ["answer_card", "with an error, once a question had the answer", ERROR!, ASKS, (folder) => change(folder, { handoffs: [asked("Which?", "A number.")] }), `${KEPT} It is now Stuck: plan.`, "done"],
+  ["answer_card", "late, with the card gone", LATE!, ASKS, (folder) => rmSync(folder, { recursive: true }), `${STILL_UNREAD("answer")} ${NONE}`, "done"],
+  ["answer_card", "late, with a token that can't be read", LATE!, ASKS, (_, t) => spoilToken(t), `${STILL_UNREAD("answer")} ${NO_TOKEN}`, "done"],
+  ["answer_card", "with an error, with a run that can't be read", ERROR!, ASKS, spoilRun, `${OTHER} It is now Stuck.`, "refused"],
+  ["answer_card", "with an error, once a question had the answer",ERROR!, ASKS, (folder) => change(folder, { handoffs: [asked("Which?", "A number.")] }), `${KEPT} It is now Stuck: plan.`, "done"],
   ["answer_card", "with an error, once a stuck step had the text", ERROR!, FAILED, (folder) => change(folder, { told: [{ text: "A number.", after: 1 }] }), `${KEPT} It is now Stuck: plan.`, "done"],
   ["answer_card", "with an error, after the human's own answer", ERROR!, ASKS, (folder) => change(folder, { handoffs: [asked("Which?", "A letter.")] }), `${ANSWERED} It is now Stuck: plan.`, "refused"],
   ["answer_card", "with an error, as a question has the same answer from another, and the card works on that", ERROR!, ASKS, (folder, t) => (change(folder, { handoffs: [asked("Which?", "A number.")] }), works(t, folder)), `${ANSWERED} It is now Working: plan.`, "refused"],
@@ -220,7 +236,9 @@ const ENDS: [tool: Tool, how: string, ended: Ended, handoffs: Handoff[], happens
   ["resume_card", "well, with the card gone", OK!, FAILED, (folder) => rmSync(folder, { recursive: true }), `The card was resumed, but hive can't give how it stands now. ${NONE}`, "done"],
   ["resume_card", "with an error, with the card gone", ERROR!, FAILED, (folder) => rmSync(folder, { recursive: true }), `${UNREAD("resume")} ${NONE}`, "done"],
   ["resume_card", "late", LATE!, FAILED, () => {}, `${STILL("resume")} It is now Stuck: plan.`, "done"],
-  ["resume_card", "with an error, as the watch has the card by then", ERROR!, FAILED, (folder, t) => works(t, folder), `${MOVED} It is now Working: plan.`, "refused"],
+  ["resume_card", "late, with the card gone", LATE!, FAILED, (folder) => rmSync(folder, { recursive: true }), `${STILL_UNREAD("resume")} ${NONE}`, "done"],
+  ["resume_card", "with an error, with a run that can't be read", ERROR!, FAILED, spoilRun, `${MOVED} It is now Stuck.`, "refused"],
+  ["resume_card", "with an error, as the watch has the card by then",ERROR!, FAILED, (folder, t) => works(t, folder), `${MOVED} It is now Working: plan.`, "refused"],
   ["resume_card", "with an error, once the card was told to go on", ERROR!, FAILED, (folder) => change(folder, { handoffs: RESUMED }), `${TOLD} It is now Stuck: plan.`, "done"],
   ["resume_card", "with an error, once a sub-issue was made of a card that was resumed before", ERROR!, sliced(), (folder) => change(folder, { handoffs: sliced({ id: "1", name: "LAB-1", title: "First part", link: "https://linear.app/acme/issue/LAB-1" }) }), `${TOLD} It is now Stuck.`, "done"],
   ["resume_card", "with an error, and a card that was resumed before as it was", ERROR!, RESUMED, () => {}, `${FAILS.resume_card} It is now Stuck: plan.`, "refused"],

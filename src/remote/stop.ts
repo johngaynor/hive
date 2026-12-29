@@ -4,7 +4,7 @@
 
 import { holdOf } from "../card/run-file.ts";
 import { stopWay } from "../card/stop-way.ts";
-import { again, cantGive, withNow } from "./acting.ts";
+import { again, cantGive, tellEnd, withNow } from "./acting.ts";
 import type { Acting } from "./acting.ts";
 import { DoneAnyway } from "./acts.ts";
 import { findCard, knowsStep, standsOf, wholeOf } from "./card.ts";
@@ -29,8 +29,9 @@ export async function stopCard(asked: string, stands: string, { of, says, run }:
   if (way === "moved") throw new ToolFailed(withNow(elsewhere ?? MOVED, whole));
 
   const hold = holdOf(card.folder); // Got first, since it runs git, which can't run there once the worktree has gone.
-  const { ok, said } = await run(card.folder, way.command, "app");
-  if (!ok) says(`hive stop ended with an error in ${card.folder}: ${said}`);
+  const ended = await run(card.folder, way.command, "app");
+  const { ok } = ended;
+  tellEnd(ended, "hive stop", card.folder, says);
   let after: ReturnType<typeof again>;
   try {
     after = again(card.folder);

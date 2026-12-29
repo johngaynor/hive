@@ -6,6 +6,7 @@
 // resume a card by runIn here, and a command can tell by askedBy which one asked.
 
 import { spawn } from "node:child_process";
+import { FROM_LAUNCHD } from "../launchd.ts";
 import { NOTIFIERS } from "../notify/index.ts";
 import type { Card } from "./overview.ts";
 
@@ -36,7 +37,9 @@ const PATIENCE = 120_000;
  * Runs `command` in `folder`, as the Dashboard does, and gives back what it
  * printed and whether it ended well. It is run as from a chat, so that a card
  * that it goes on with runs on by itself, and the command ends once that is
- * under way. It is given no notifier's token, which it has no need of. It has a
+ * under way. It is given no notifier's token, which it has no need of, nor that
+ * launchd started this hive, since the card's agents would have that too, and the
+ * tests that they run, of which those of hive itself start a hive remote. It has a
  * session of its own, so that a Ctrl-C in the terminal of the hive that runs it
  * doesn't cut it off partway, such as once the card is held and before its agent
  * is interrupted. `by` is who asks for it, which hive stop notes with the hold,
@@ -47,7 +50,7 @@ const PATIENCE = 120_000;
 export async function runIn(folder: string, command: string[], by: "you" | "app" = "you", patience = PATIENCE): Promise<{ ok: boolean; said: string; isLate?: true }> {
   const [program, ...args] = command;
   const env: NodeJS.ProcessEnv = { ...process.env, HIVE_CHAT: "1", [ASKED_BY]: by };
-  for (const key of NOTIFIERS.flatMap(({ keys }) => keys)) delete env[key];
+  for (const key of [...NOTIFIERS.flatMap(({ keys }) => keys), FROM_LAUNCHD]) delete env[key];
   return new Promise((resolve) => {
     const running = spawn(program === "node" ? process.execPath : program!, args, { cwd: folder, env, detached: true }); // execFile takes no detached.
     let [stdout, stderr] = ["", ""];
