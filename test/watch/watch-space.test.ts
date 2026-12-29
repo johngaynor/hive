@@ -274,8 +274,8 @@ const CTRL_C: [what: string, trap: string, presses: number][] = [
 ];
 for (const [what, trap, presses] of CTRL_C) {
   test(what, async (t) => {
-    // It notes in its folder that it runs and that it was interrupted, by the name of its card's worktree.
-    const claude = commands(t, { claude: `here=$(dirname "$0"); card=$(basename "$(pwd -P)")\ntrap 'touch "$here/$card.stopped"; ${trap}' INT\necho $$ > "$here/$card.new"; mv "$here/$card.new" "$here/$card.runs"\nwhile [ -d "$here" ]; do sleep 0.05; done` });
+    // It notes in its folder that it runs and that it was interrupted, by the name of its card's worktree. The watch's question whether it starts, it answers at once.
+    const claude = commands(t, { claude: `[ "$1" != --version ] || exit 0\nhere=$(dirname "$0"); card=$(basename "$(pwd -P)")\ntrap 'touch "$here/$card.stopped"; ${trap}' INT\necho $$ > "$here/$card.new"; mv "$here/$card.new" "$here/$card.runs"\nwhile [ -d "$here" ]; do sleep 0.05; done` });
     const { space, repos } = twoRepos(t, { todo: true });
     const noted = (what: string) => repos.every(({ folder }) => existsSync(path.join(claude, `${path.basename(folder)}.${what}`)));
     const { pid, printed, ended, isGoing, all } = watchIn(space);

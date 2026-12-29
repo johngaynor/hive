@@ -31,7 +31,7 @@ const NOTIFY_SCRIPT = "/home/herdr/mods/hive/notify.ts";
 /** What notify.ts answers when the events `on` are switched on, and why the file can't be followed, if it can't. */
 const SWITCHED = (on: string[], problem: string | null = null) => ({ code: 0, stdout: `${JSON.stringify({ on, problem })}\n`, stderr: "" });
 /** The events that are on when ~/.hive/notify isn't there. */
-const DEFAULT_ON = ["needs-human", "failed", "waiting-on-you", "limit-wait", "cant-rent"];
+const DEFAULT_ON = ["needs-human", "failed", "waiting-on-you", "limit-wait", "cant-rent", "cant-start"];
 
 const layoutOf = () => JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", "herdr/layouts/hive-v3.json"), "utf8"));
 /** The node `id` in `node`, or undefined. */
@@ -870,7 +870,7 @@ function telegramPart(settings: any) {
 }
 
 /** The events, in the order of their switches in the Notifications section. */
-const EVENTS = ["needs-human", "failed", "waiting-on-you", "limit-wait", "cant-rent", "started", "pr-opened", "merged", "routine-ended"];
+const EVENTS = ["needs-human", "failed", "waiting-on-you", "limit-wait", "cant-rent", "cant-start", "started", "pr-opened", "merged", "routine-ended"];
 
 /** The switches of the Notifications section: those that are lit, whether each is dimmed, and what is said in red there before the bot's part. */
 function switches(settings: any) {
@@ -892,7 +892,7 @@ function switches(settings: any) {
   };
 }
 
-const BROKEN = "/home/.hive/notify has a line that names no event: \"sarted\", so the notifier sends the defaults: needs-human, failed, waiting-on-you, limit-wait, cant-rent. Put there the events to send, one on each line, from: started, needs-human, failed, pr-opened, waiting-on-you, limit-wait, cant-rent, merged, routine-ended.";
+const BROKEN = "/home/.hive/notify has a line that names no event: \"sarted\", so the notifier sends the defaults: needs-human, failed, waiting-on-you, limit-wait, cant-rent, cant-start. Put there the events to send, one on each line, from: started, needs-human, failed, pr-opened, waiting-on-you, limit-wait, cant-rent, cant-start, merged, routine-ended.";
 const NOT_SWITCHED = "Which events the notifier sends can't be saved in /home/.hive/notify: EACCES: permission denied, open '/home/.hive/notify.new'";
 /** Each row is what notify.ts answers as the dialog opens, and what is then said in red, the switch that is clicked, what notify.ts is then given, what it answers, and the switches then lit, and what is then said in red. */
 const SWITCHES: [what: string, first: object, red: string[], click: string, given: string[], answer: object, lit: string[], after: string[]][] = [
@@ -2668,12 +2668,12 @@ const NOTIFY_FILE = path.join(HIVE, "notify");
 /** Each row is what ~/.hive/notify has before, or null when it isn't there, what the panel's script is given, what it answers, and what the file then has. */
 const NOTIFY_RUNS: [what: string, file: string | null, args: string[], answer: object, after: string | null][] = [
   ["reads the defaults when there is no file", null, [], SWITCHED(DEFAULT_ON), null],
-  ["switches Started on from the defaults", null, ["on", "started"], SWITCHED(["started", ...DEFAULT_ON]), "started\nneeds-human\nfailed\nwaiting-on-you\nlimit-wait\ncant-rent\n"],
-  ["switches Can't rent off from the defaults", null, ["off", "cant-rent"], SWITCHED(["needs-human", "failed", "waiting-on-you", "limit-wait"]), "needs-human\nfailed\nwaiting-on-you\nlimit-wait\n"],
+  ["switches Started on from the defaults", null, ["on", "started"], SWITCHED(["started", ...DEFAULT_ON]), "started\nneeds-human\nfailed\nwaiting-on-you\nlimit-wait\ncant-rent\ncant-start\n"],
+  ["switches Can't rent off from the defaults", null, ["off", "cant-rent"], SWITCHED(["needs-human", "failed", "waiting-on-you", "limit-wait", "cant-start"]), "needs-human\nfailed\nwaiting-on-you\nlimit-wait\ncant-start\n"],
   ["switches Failed off", "failed\nstarted\n",["off", "failed"], SWITCHED(["started"]), "started\n"],
-  ["says why a broken file can't be followed", "sarted\n", [], SWITCHED(DEFAULT_ON, `${NOTIFY_FILE} has a line that names no event: "sarted", so the notifier sends the defaults: needs-human, failed, waiting-on-you, limit-wait, cant-rent. Put there the events to send, one on each line, from: started, needs-human, failed, pr-opened, waiting-on-you, limit-wait, cant-rent, merged, routine-ended.`), "sarted\n"],
-  ["saves a broken file as the defaults with the switch", "sarted\n", ["on", "started"], SWITCHED(["started", ...DEFAULT_ON]), "started\nneeds-human\nfailed\nwaiting-on-you\nlimit-wait\ncant-rent\n"],
-  ["refuses what is no event, without repeating it", "failed\n", ["on", API_KEY], { code: 1, stdout: "", stderr: "Only an event can be switched: started, needs-human, failed, pr-opened, waiting-on-you, limit-wait, cant-rent, merged, routine-ended.\n" }, "failed\n"],
+  ["says why a broken file can't be followed", "sarted\n", [], SWITCHED(DEFAULT_ON, `${NOTIFY_FILE} has a line that names no event: "sarted", so the notifier sends the defaults: needs-human, failed, waiting-on-you, limit-wait, cant-rent, cant-start. Put there the events to send, one on each line, from: started, needs-human, failed, pr-opened, waiting-on-you, limit-wait, cant-rent, cant-start, merged, routine-ended.`), "sarted\n"],
+  ["saves a broken file as the defaults with the switch", "sarted\n", ["on", "started"], SWITCHED(["started", ...DEFAULT_ON]), "started\nneeds-human\nfailed\nwaiting-on-you\nlimit-wait\ncant-rent\ncant-start\n"],
+  ["refuses what is no event, without repeating it", "failed\n", ["on", API_KEY], { code: 1, stdout: "", stderr: "Only an event can be switched: started, needs-human, failed, pr-opened, waiting-on-you, limit-wait, cant-rent, cant-start, merged, routine-ended.\n" }, "failed\n"],
   ["refuses what is neither on nor off", "failed\n", [API_KEY, "started"], { code: 1, stdout: "", stderr: "An event can only be switched on or off.\n" }, "failed\n"],
 ];
 for (const [what, file, args, answer, after] of NOTIFY_RUNS) {

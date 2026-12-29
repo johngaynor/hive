@@ -3,7 +3,9 @@
 // the left of the head row reads what they are of, as main.js says. First a row for
 // each routine that hive do lists, with what it does, where the repo's hive.yaml
 // names a place for a routine's card and the routine gives one, that it can make
-// a card there and start it, or add to its open issue, and a Start, which runs
+// a card there and start it, or add to its open issue, and a Start. While an
+// import of the routine isn't fetched yet, the row says that in place of the card,
+// and where a card would go. Start runs
 // `hive do <name>` in the repo's main folder as a chat does, as starting.js says,
 // so that the routine runs on by itself, also once Herdr is closed. While that
 // runs, the row says it is starting. Once it has ended well, Start can be pressed
@@ -49,6 +51,8 @@ const CAN = [
   { name: "flaky-tests", description: "Runs the repo's tests many times on the latest commit of the default branch, and gives one card that lists each test that passes in some runs and fails in others", card: true },
   { name: "security", description: "Looks through the repo for security vulnerabilities on the latest commit of the default branch, and gives one card that lists each with how it could be used and how bad it is", card: true },
 ];
+/** One whose import isn't fetched yet. */
+const UNFETCHED = { name: "dead-code", description: "Finds the code, tests, files and dependencies that nothing in the repo uses", fetched: false };
 const START = ["node", "/hive/src/cli.ts", "do"];
 /** Presses of Start in the folder, each by the id of its row: one that runs, one that failed, and one whose end couldn't be seen. */
 const STARTS = (folder, ...presses) => new Map(presses.map(([id, press]) => [pressKey(folder, id), press]));
@@ -87,7 +91,7 @@ const API = { repo: "/code/api", cards: [], space: "s1" };
 const NO_STOPS = { starts: {}, stops: {} };
 /** Herdr's check gives all the samples together little time, so each has a state that no other has. */
 const SAMPLES = [
-  [{ ...API, routines: { running: RUNNING, ended: ENDED, can: CAN, start: START, issues: "LAB" } }, { reports: REPORTS, presses: { starts: {}, stops: STOPS }, starts: STARTS(API.repo, ["flaky-tests", {}]) }],
+  [{ ...API, routines: { running: RUNNING, ended: ENDED, can: [UNFETCHED, ...CAN], start: START, issues: "LAB" } }, { reports: REPORTS, presses: { starts: {}, stops: STOPS }, starts: STARTS(API.repo, ["flaky-tests", {}]) }],
   [
     { ...API, routines: { running: RUNNING.slice(0, 1), ended: [], can: CAN, start: START, issues: "github" } },
     { starts: STARTS(API.repo, ["flaky-tests", { ended: NOW, why: NO_ORIGIN }], ["security", { ended: NOW, why: "Couldn't see whether it started: timed out. Look for its row among the routines that run before you start it again." }]) },
@@ -220,7 +224,7 @@ function rowsIn(box, t, at, on) {
       .when(ended.length > 0, (el) => el.child(endedBox(t, ended, on))));
 }
 
-/** A routine that can be started, as startRows says it, with its repo when the space has several, its Start, the card it can make, and below that whether it is starting or why it couldn't. */
+/** A routine that can be started, as startRows says it, with its repo when the space has several, its Start, the card it can make or that its import isn't fetched yet, and below that whether it is starting or why it couldn't. */
 function startRow(t, { id, name, repo, description, line, can, starting, why }, start) {
   const click = can && start ? [`Run hive do for it ${repo === null ? "here" : `on ${repo}`}, as a chat does, so that it runs on by itself`, (_event, cx) => start(id, cx)] : [];
   const below = starting ? "starting…" : why;
