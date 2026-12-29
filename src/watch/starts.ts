@@ -1,12 +1,14 @@
 // What the watch starts. Once a card has merged, it starts the issues that its
 // issue, or any closed above it, was the last blocker of, and that are for this
 // repo of its space. It starts each issue in Todo of the Linear team that the
-// repo's hive.yaml names, when nothing blocks it. And it starts the sub-issues that nothing blocks of a card that
+// repo's hive.yaml names, when nothing blocks it and claude can be started. And it starts the sub-issues that nothing blocks of a card that
 // was broken down. Each is started only when the owner of hive's key put it
 // where it is, and what became of it is said.
 
 import { hasCard } from "../card/breakdown.ts";
+import { claudeStarts } from "../agent/claude.ts";
 import type { Closed, Dependent } from "../card/card.ts";
+import { noteEvent } from "../card/events.ts";
 import { noteDid } from "../card/log.ts";
 import type { Run } from "../card/run-types.ts";
 import { factoryOf, repoInSpace, repoOfIssue, spaceLabel, whyNotHere } from "../space/space.ts";
@@ -112,6 +114,8 @@ const FROM_TODO: Cause = { since: "it is in Todo", after: "from Todo", free: "no
  * read, it says once, until that changes. An issue may have been made just now,
  * by something that is starting it itself, such as a routine: the one that comes
  * first starts it, and the watch says nothing when that is the other.
+ * Before it reads each in full to start it, it asks whether claude can be started, as claudeStarts
+ * does. When it can't, this pass starts none any more, and cantStart says why.
  * It comes after the cards are looked at, so that what a merge started has a card
  * by then.
  */
@@ -172,6 +176,7 @@ async function startTodo(watch: Watch, asks: () => Asks, stop?: AbortSignal): Pr
       (issue.parent === null || (!isBlocked(issue.parent) && !hasCard(watch.repo, issue.parent.name))) &&
       !watch.othersPut.has(issue.name), // Someone else put it there, changed its text, wrote or changed its parent's, or put it under that parent, and it hasn't changed since the watch saw that.
   );
+  let isSlow = false; // Whether claude started but was slow to say its version, so that this pass doesn't wait for that again.
   for (const issue of free) {
     if (!issue.labels.includes(spaces)) {
       // One with the label of another space is that space's, as its own watch starts it, so this says nothing of it.
@@ -185,6 +190,24 @@ async function startTodo(watch: Watch, asks: () => Asks, stop?: AbortSignal): Pr
       leaveIssue(watch, issue, FROM_TODO, reason);
       continue;
     }
+    if (!isSlow) {
+      const { why, slow } = await claudeStarts(watch.repo, stop);
+      if (why !== null) {
+        if (!(await halted())) cantStart(watch, place, why);
+        return;
+      }
+      watch.claudeSaid = null;
+      isSlow = slow;
+    }
     if ((await startIssue(watch, { factory }, issue, FROM_TODO, halted, stop)) === "halted") return;
   }
+}
+
+/** Says why claude can't be started, so that no issue in Todo of the team `place` is, unless that is what it said last. It writes the event only when claude could be started before that. */
+function cantStart(watch: Watch, place: string, why: string): void {
+  if (watch.claudeSaid === why) return;
+  const isNew = watch.claudeSaid === null;
+  watch.claudeSaid = why;
+  tell(watch, place, `None of its issues in Todo is started: ${why}`, `hive starts none of the issues in Todo of the team ${place}, since ${why}. It starts them once claude can be started.`);
+  if (isNew) noteEvent("cant-start", () => ({ repo: watch.repo, summary: `No issue in Todo is started: ${why}` }));
 }

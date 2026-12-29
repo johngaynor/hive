@@ -1,17 +1,19 @@
 // Starts hive: carry-on
 import assert from "node:assert/strict";
-import { cpSync, existsSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { HIVE } from "../../src/git/code.ts";
 import { git } from "../../src/git/git.ts";
+import type { Event } from "../../src/card/events.ts";
+import { readLines } from "../../src/card/log.ts";
 import { holdOf, lockStart, readRun, saveRun } from "../../src/card/run-file.ts";
 import type { StoppedBy } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { cardName, makeWorktree, worktreesOf } from "../../src/git/worktree.ts";
-import { FACTORY, ME, SOMEONE, all, clonedRepo, closing, commands, fakeClaude, fakeGh, fakeLinear, inSpace, leaveSpace, loseGit, newRun, statusAnswer, swap } from "../fake-claude.ts";
+import { FACTORY, ME, SOMEONE, all, clonedRepo, closing, commands, fakeClaude, fakeGh, fakeLinear, inSpace, leaveSpace, loseClaude, loseGit, newRun, setEnv, statusAnswer, swap, until } from "../fake-claude.ts";
 import type { Edit, Told } from "../fake-claude.ts";
 import { NEXT, asks, chain, didFor, folderOf, handoff, idle } from "../fake-watch.ts";
 
@@ -444,6 +446,164 @@ for (const [what, todo, fails, name, line] of ONCE) {
     assert.equal(didFor(checkout, name).length, 1, didFor(checkout, name).join("\n"));
   });
 }
+
+/** The free issue LAB-`number` in Todo, and the folder that its card has once it is started. */
+const freeOne = (number: number): InTodo => ({ told: { ...FREE, number, title: `Free card ${number}` } });
+const folderOfOne = (checkout: string, number: number) => folderOf(checkout, cardName(`LAB-${number} Free card ${number}`));
+const foldersOf = (checkout: string) => worktreesOf(checkout).worktrees.map(({ folder }) => folder).sort();
+
+/** What the watch says in the terminal, and in the Services tile, when claude can't be started since `why`. */
+const CANT_START = (why: string) => `hive starts none of the issues in Todo of the team LAB, since ${why}. It starts them once claude can be started.`;
+const CANT_START_DID = (why: string) => `LAB: None of its issues in Todo is started: ${why}`;
+const NOT_THERE = "claude isn't installed, or isn't on your PATH";
+
+const EVENTS_FILE = path.join(homedir(), ".hive/events.jsonl");
+/** Has the events file start empty for the test, and gives what reads the events in it, with only what tells them apart. */
+function freshEvents(t: TestContext) {
+  const clear = () => rmSync(EVENTS_FILE, { force: true });
+  clear();
+  t.after(clear);
+  return () => readLines<Event>(EVENTS_FILE).map(({ id: _id, time: _time, ...rest }) => rest);
+}
+
+/** Each row is what the only claude on the PATH is, how it is made at a path, and why the watch then starts none. */
+const CANT: [what: string, make: (file: string) => void, why: (file: string) => string][] = [
+  ["isn't there", () => {}, () => NOT_THERE],
+  ["may not be run", (file) => writeFileSync(file, "#!/bin/sh\n", { mode: 0o644 }), (file) => `${file} isn't a program that you may run, and there is no other claude on your PATH`],
+  ["is a script whose interpreter is gone", (file) => writeFileSync(file, "#!/gone/sh\n", { mode: 0o755 }), (file) => `${file} can't be started, since what runs it isn't there, such as the program that its first line names`],
+];
+for (const [what, make, whyOf] of CANT) {
+  test(`when the claude on the PATH ${what}, two passes start none of three free issues in Todo, and the watch says why once and writes one event`, async (t) => {
+    const { checkout, watch, said } = todoRepo(t);
+    const events = freshEvents(t);
+    const { changes } = fakeTodo(t, [5, 6, 7].map(freeOne));
+    const file = loseClaude(t);
+    make(file);
+    await pass(watch);
+    await idle(watch);
+    await pass(watch);
+    await idle(watch);
+    const why = whyOf(file);
+    assert.deepEqual(said, [CANT_START(why)]);
+    assert.deepEqual(didFor(checkout, "LAB"), [CANT_START_DID(why)]);
+    assert.deepEqual(events(), [{ event: "cant-start", repo: checkout, summary: `No issue in Todo is started: ${why}` }], "no card has started or crashed");
+    assert.deepEqual([foldersOf(checkout), changes()], [[], []]);
+  });
+}
+
+test("when claude goes during a pass, the pass starts no issue in Todo after that, and the watch says why once", async (t) => {
+  const { checkout, watch, said } = todoRepo(t);
+  const events = freshEvents(t);
+  fakeTodo(t, [5, 6, 7].map(freeOne));
+  writeFileSync(loseClaude(t), '#!/bin/sh\n/bin/rm "$0"\n', { mode: 0o755 }); // It goes once it is asked for its version.
+  await pass(watch);
+  await idle(watch);
+  assert.deepEqual(foldersOf(checkout), [folderOfOne(checkout, 5)]);
+  assert.deepEqual(said.filter((line) => line.startsWith("hive starts none")), [CANT_START(NOT_THERE)]);
+  assert.deepEqual(events().filter(({ event }) => event === "cant-start").length, 1);
+});
+
+test("the first pass once claude can be started again starts the issues in Todo, and the watch tells anew of a later failure", async (t) => {
+  const { checkout, watch, said } = todoRepo(t);
+  const events = freshEvents(t);
+  const todo = [5, 6, 7].map(freeOne);
+  fakeTodo(t, todo);
+  const { PATH } = process.env;
+  const told = () => [said.filter((line) => line === CANT_START(NOT_THERE)).length, didFor(checkout, "LAB").length, events().filter(({ event }) => event === "cant-start").length];
+  loseClaude(t);
+  await pass(watch);
+  assert.deepEqual([foldersOf(checkout), told()], [[], [1, 1, 1]]);
+
+  setEnv(t, "PATH", PATH);
+  await pass(watch);
+  await idle(watch);
+  const started = [5, 6, 7].map((number) => folderOfOne(checkout, number));
+  assert.deepEqual([foldersOf(checkout), told()], [started, [1, 1, 1]]);
+
+  todo.push(freeOne(8));
+  loseClaude(t);
+  await pass(watch);
+  assert.deepEqual([foldersOf(checkout), told()], [started, [2, 2, 2]]);
+});
+
+test("when claude can't be started for one reason and then, before it ever starts, for another, the watch says the new reason too, but writes no second event", async (t) => {
+  const { checkout, watch, said } = todoRepo(t);
+  const events = freshEvents(t);
+  fakeTodo(t, [freeOne(5)]);
+  const file = loseClaude(t);
+  await pass(watch);
+  const [, make, whyOf] = CANT[1]!;
+  make(file);
+  await pass(watch);
+  await pass(watch);
+  const whys = [NOT_THERE, whyOf(file)];
+  assert.deepEqual(said, whys.map(CANT_START));
+  assert.deepEqual(didFor(checkout, "LAB").sort(), whys.map(CANT_START_DID).sort());
+  assert.deepEqual(events(), [{ event: "cant-start", repo: checkout, summary: `No issue in Todo is started: ${NOT_THERE}` }]);
+  assert.deepEqual(foldersOf(checkout), []);
+});
+
+test("a claude that starts, but ends at once with an error when it is asked for its version, holds no issue in Todo back", async (t) => {
+  const { checkout, watch, said } = todoRepo(t);
+  const events = freshEvents(t);
+  fakeTodo(t, [freeOne(5)]);
+  // 127 is how a script with `#!/usr/bin/env node` ends where there is no node.
+  const folder = commands(t, { claude: `if [ "$1" = --version ]; then echo asked >> "$0-asked"; exit 127; fi\nPATH="${process.env.PATH}" exec claude "$@"` });
+  await pass(watch);
+  await idle(watch);
+  assert.ok(existsSync(path.join(folder, "claude-asked")), "this claude is the one that was asked");
+  assert.deepEqual(foldersOf(checkout), [folderOfOne(checkout, 5)]);
+  assert.ok(!said.some((line) => line.startsWith("hive starts none")), said.join("\n"));
+  assert.ok(!events().some(({ event }) => event === "cant-start"));
+});
+
+/** Puts a claude first on the PATH that never answers what its version is, and goes on to the one behind it with all else. Gives back the process of each that was asked that. */
+function silentClaude(t: TestContext): () => number[] {
+  const folder = commands(t, { claude: `if [ "$1" = --version ]; then echo $$ >> "$0-asked"; exec sleep 1000; fi\nPATH="${process.env.PATH}" exec claude "$@"` });
+  const asked = path.join(folder, "claude-asked");
+  return () => (existsSync(asked) ? readFileSync(asked, "utf8").split("\n").slice(0, -1).map(Number) : []);
+}
+
+/** Whether the process `pid` has ended. */
+function hasEnded(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+test("a claude that hasn't said its version after 10 seconds counts as started, is ended, and isn't asked again in that pass", async (t) => {
+  const { checkout, watch, said } = todoRepo(t);
+  fakeTodo(t, [5, 6].map(freeOne));
+  const asked = silentClaude(t);
+  const began = performance.now();
+  const passing = pass(watch);
+  await until("claude is asked", () => asked().length === 1, 30);
+  await until("the claude that was asked has ended", () => hasEnded(asked()[0]!), 60); // Far more than the 10 seconds, for a machine that stalls.
+  const took = performance.now() - began;
+  assert.ok(took >= 9_900, `it was ended after only ${took} ms`); // A timer may fire a little early.
+  await passing;
+  await idle(watch);
+  assert.equal(asked().length, 1);
+  assert.deepEqual(foldersOf(checkout), [5, 6].map((number) => folderOfOne(checkout, number)));
+  assert.ok(!said.some((line) => line.startsWith("hive starts none")), said.join("\n"));
+});
+
+test("a watch that is stopped while it asks whether claude starts ends that claude, starts no issue in Todo and says nothing of it", async (t) => {
+  const { checkout, watch, said } = todoRepo(t);
+  const events = freshEvents(t);
+  fakeTodo(t, [5, 6].map(freeOne));
+  const asked = silentClaude(t);
+  const stop = new AbortController();
+  const passing = pass(watch, stop.signal);
+  await until("claude is asked", () => asked().length === 1, 30);
+  stop.abort();
+  await until("the claude that was asked has ended", () => hasEnded(asked()[0]!), 5); // Well before the 10 seconds after which it is ended anyway.
+  await passing;
+  assert.deepEqual([foldersOf(checkout), said, events(), asked().length], [[], [], [], 1]);
+});
 
 const OTHERS = "someone other than the owner of hive's Linear key moved it to Todo or made it there";
 const UNNAMED = "Linear doesn't say who moved it to Todo or made it there";

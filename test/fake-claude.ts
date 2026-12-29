@@ -513,10 +513,12 @@ function fakeCommand(t:TestContext, name: string, outputs: (string | Error)[], c
   const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Call) : []);
   // Only claude is given its message there. The watch leaves the stdin of its gh open, so one that read it would never end.
   const message = name === "claude" ? 'fs.readFileSync(0, "utf8")' : '""';
+  // The watch asks claude for its version to see whether it starts, which is no session, so it uses up no output and counts as no call.
+  const version = name === "claude" ? 'if (process.argv[2] === "--version") return console.log("2.1.348 (Claude Code)");\n' : "";
   writeFileSync(
     path.join(folder, name),
     `#!${process.execPath}
-const fs = require("node:fs");
+${version}const fs = require("node:fs");
 const [log, outputs, complaint] = ${JSON.stringify([log, outputs.map((output) => (output instanceof Error ? { error: output.message } : output)), complaint])};
 const before = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\\n").length : 0;
 const call = { args: process.argv.slice(2), message: ${message}, cwd: process.cwd(), hadKey: "LINEAR_API_KEY" in process.env, billedTo: process.env.ANTHROPIC_API_KEY ?? null, configDir: process.env.CLAUDE_CONFIG_DIR ?? null, ownConfigDir: process.env.HIVE_OWN_CLAUDE_CONFIG_DIR ?? null, tokens: ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"].filter((name) => name in process.env), watchdog: process.env.CLAUDE_CODE_RETRY_WATCHDOG ?? null, scrub: process.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB ?? null,effortLevel: process.env.CLAUDE_CODE_EFFORT_LEVEL ?? null, chat: process.env.HIVE_CHAT ?? null, hadBotToken: "HIVE_TELEGRAM_TOKEN" in process.env, secrets: Object.keys(process.env).filter((name) => name.startsWith("HIVE_SECRET_")), at: Date.now() };
