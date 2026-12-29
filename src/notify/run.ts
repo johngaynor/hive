@@ -223,7 +223,7 @@ async function sendEvent(service: Notifier, token: string, chat: string, event: 
   await sendCard(service, token, chat, event, card, on);
 }
 
-/** Sends `chat` the message of `event`, as its card stands now, and keeps what it sent, but for one that the dispatcher can't rent, so that a reply to it is passed over. A pull request that waits for the human is offered to merge when it could merge now. When GitHub or git can't be asked that, the message goes without the offer, and the notifier says why. */
+/** Sends `chat` the message of `event`, as its card stands now, and keeps what it sent, but for one that the dispatcher can't rent or that a watch can't start claude, so that a reply to it is passed over. A pull request that waits for the human is offered to merge when it could merge now. When GitHub or git can't be asked that, the message goes without the offer, and the notifier says why. */
 async function sendCard(service: Notifier, token: string, chat: string, event: Event, card: Card | null, on: Told): Promise<void> {
   const offer = await offerOf(event, card).catch((error: unknown) => {
     on.says(`The ${event.event} message of ${event.card ?? event.repo} offers no merge, since ${wrongWith(error).replace(/[^.]$/, "$&.")}`);
@@ -232,7 +232,7 @@ async function sendCard(service: Notifier, token: string, chat: string, event: E
   const n = reserve();
   const { text, sending, links, keys, actions, merge } = messageOf(event, card, n, offer);
   const message = await service.send(token, chat, text, sending);
-  if (event.event !== "cant-rent") keep({ n, chat, message, at: Date.now(), text, links, worktree: event.worktree ?? null, keys, actions, ...(merge !== undefined && { merge }) });
+  if (event.event !== "cant-rent" && event.event !== "cant-start") keep({ n, chat, message, at: Date.now(), text, links, worktree: event.worktree ?? null, keys, actions, ...(merge !== undefined && { merge }) });
 }
 
 /**

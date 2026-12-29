@@ -102,12 +102,21 @@ export class SessionError extends HiveError {
   session: (Pick<Session, "id"> & Partial<Session>) | undefined;
   /** The limit that it stopped at, when that is why. */
   limit: Limit | undefined;
+  /** The code and the PATH that claude couldn't be started with, when that is why. */
+  unstarted: Unstarted | undefined;
 
-  constructor(message: string, session?: SessionError["session"], limit?: Limit) {
+  constructor(message: string, session?: SessionError["session"], limit?: Limit, unstarted?: Unstarted) {
     super(message);
     this.session = session;
     this.limit = limit;
+    this.unstarted = unstarted;
   }
+}
+
+/** The code for why claude couldn't be started, such as ENOENT, and the whole PATH that it was looked for on. From runSession, which is all that the log has, the code is always the system's. For a session that the human opens, it can also be Node's, or the ENOENT that readyToOpen gives when it finds no claude. */
+interface Unstarted {
+  code: string | undefined;
+  path: string | undefined;
 }
 
 /** That a session was interrupted before it began. For one that the human opens, that is by Ctrl-C or by hive stop in another terminal, which can't be told apart. */
@@ -198,7 +207,13 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   const { env, args } = startWith(); // Not before that wait, or a worktree that is made meanwhile wouldn't be kept from the agent's commands.
   await hearNow(); // One that came as hive found that out.
   if (stop?.aborted) throw notBegun();
-  const running = promisify(execFile)("claude", args, { cwd: spec.folder, env, maxBuffer: Infinity });
+  const start = () => promisify(execFile)("claude", args, { cwd: spec.folder, env, maxBuffer: Infinity });
+  let running: ReturnType<typeof start>;
+  try {
+    running = start();
+  } catch (error) {
+    throw withUnstarted(error, env); // Such as when its arguments are too long.
+  }
   // Claude Code prints its result when it fails too, so a failure is read the same way.
   const ended = running.then(
     (output) => ({ ...output, code: 0 }),
@@ -273,17 +288,60 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
 
 // Why a session hasn't begun, in the same words for one that runs by itself and one that the human opens.
 
-/** Why no claude was started in `folder` with `env`, when the system gave `code` for that, such as ENOENT, which it also gives for a script whose interpreter is gone. */
+/** Why no claude was started in `folder` with `env`, by the `code` for that, such as ENOENT, which the system also gives for a script whose interpreter is gone. */
 function notStarted(code: string | undefined, folder: string, env: NodeJS.ProcessEnv): SessionError {
+  const because = (why: string) => new SessionError(why, undefined, undefined, { code, path: env.PATH });
   const there = claudesOn(folder, env);
   const program = there.find(isProgram);
   if (program === undefined) {
     const other = there.find((file) => existsSync(file));
-    return new SessionError(other === undefined ? "claude isn't installed, or isn't on your PATH" : `${inOneLine(other)} isn't a program that you may run, and there is no other claude on your PATH`);
+    return because(other === undefined ? "claude isn't installed, or isn't on your PATH" : `${inOneLine(other)} isn't a program that you may run, and there is no other claude on your PATH`);
   }
-  if (code === "ENOENT") return new SessionError(`${inOneLine(program)} can't be started, since what runs it isn't there, such as the program that its first line names`);
-  if (code === "E2BIG") return new SessionError("claude can't be started, since what hive gives it is too long, such as the repo's CLAUDE.md (E2BIG)");
-  return new SessionError(`claude can't be started: ${code}`);
+  if (code === "ENOENT") return because(`${inOneLine(program)} can't be started, since what runs it isn't there, such as the program that its first line names`);
+  if (code === "E2BIG") return because("claude can't be started, since what hive gives it is too long, such as the repo's CLAUDE.md (E2BIG)");
+  return because(`claude can't be started: ${code}`);
+}
+
+/** Gives back `error`, which starting claude with `env` threw, with what the log is to have of it when it is the system's. hive prints such an error whole, so that part isn't enumerable, which keeps the PATH out of what it prints. */
+function withUnstarted(error: unknown, env: NodeJS.ProcessEnv): unknown {
+  const { code, syscall } = error as NodeJS.ErrnoException;
+  if (!syscall?.startsWith("spawn")) return error;
+  const unstarted: Unstarted = { code, path: env.PATH };
+  return Object.defineProperty(error as Error, "unstarted", { value: unstarted, enumerable: false });
+}
+
+/** How long claude may take to say its version, in milliseconds. One that is still at it then did start. */
+const VERSION_PATIENCE = 10_000;
+
+/** Whether a claude can be started in `folder`, with the PATH that a session gets, found out by asking one for its version: `why` not, in the words of runSession, or null when one started, however it ended. `slow` says that it was still running after VERSION_PATIENCE, and so was killed. `stop` kills it too, and then it counts as started. */
+export async function claudeStarts(folder: string, stop?: AbortSignal): Promise<{ why: string | null; slow: boolean }> {
+  const env = { ...keylessEnv(), PATH: withOwnHive() };
+  const cant = (error: unknown) => ({ why: notStarted((error as NodeJS.ErrnoException).code, folder, env).message, slow: false });
+  let child: ReturnType<typeof spawn>;
+  try {
+    child = spawn("claude", ["--version"], { cwd: folder, env, stdio: "ignore" });
+  } catch (error) {
+    return cant(error);
+  }
+  const kill = () => void child.kill("SIGKILL");
+  const over = whenKilled(kill);
+  stop?.addEventListener("abort", kill);
+  if (stop?.aborted) kill();
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await new Promise((resolve) => {
+      child.on("exit", () => resolve({ why: null, slow: false }));
+      child.on("error", (error) => resolve(cant(error)));
+      timer = setTimeout(() => {
+        kill();
+        resolve({ why: null, slow: true });
+      }, VERSION_PATIENCE);
+    });
+  } finally {
+    clearTimeout(timer);
+    over();
+    stop?.removeEventListener("abort", kill);
+  }
 }
 
 const notBegun = () => new NotBegun("the session was stopped before it began");

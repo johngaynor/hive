@@ -323,7 +323,7 @@ function watchingOf(checkout: string): string {
   } catch (error) {
     return `A hive watch runs for ${repo}, but starts none of the issues in Todo of the Linear team ${issues}:\n${wrongWith(error)}`; // hive run would be refused for the same reason, so this doesn't send anyone there.
   }
-  return `A hive watch runs for ${repo}, and starts each issue in Todo of the Linear team ${issues} that has the ${labels} and that nothing blocks, through ${whoseFactory(factory)}.`;
+  return `A hive watch runs for ${repo}, and starts each issue in Todo of the Linear team ${issues} that has the ${labels} and that nothing blocks, while claude can be started, through ${whoseFactory(factory)}.`;
 }
 
 /** Watches the repo of the checkout this is in, or in the folder of a space with several repos, each of them. */

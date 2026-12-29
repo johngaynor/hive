@@ -13,7 +13,7 @@ import type { Offer } from "./merge.ts";
 import type { Button, Sending } from "./notifier.ts";
 
 /** The events that the human is pinged for, with sound. The others come with none. */
-const PINGS: EventName[] = ["needs-human", "failed", "waiting-on-you", "cant-rent"];
+const PINGS: EventName[] = ["needs-human", "failed", "waiting-on-you", "cant-rent", "cant-start"];
 
 /** What a button does, by the letter that its data ends with. No button of an event's message is made with `g` or `x` any more: they are the Merge and Cancel under the question that Merge asked before it merged in one tap, which older messages may still show. The brief's Help all is `h`, which asks first, and the Help all under that question is `d`, beside its Cancel, `x`. */
 const ACTIONS = { y: "Yes", a: "Approve", r: "Resume", s: "Stop", m: "Merge", g: "Merge", x: "Cancel", h: "Help all", d: "Help all" } as const;
@@ -105,12 +105,14 @@ export async function standOf(worktree: string): Promise<Card | null> {
   }
 }
 
-/** The first line of the message of `event`: its card, its routine, or that the dispatcher can't rent, which is about neither. */
+/** The first line of the message of `event`: its card, its routine, or that the dispatcher can't rent or a repo's watch can't start claude, which are about neither. */
 function headOf(event: Event): string {
+  const repo = event.repo?.split("/").at(-1) ?? "hive";
   if (event.event === "cant-rent") return "The dispatcher can't rent";
+  if (event.event === "cant-start") return `The watch of ${repo} can't start claude`;
   if (event.card !== undefined) return `${event.card}: ${event.title ?? ""}`.trim();
   if (event.routine !== undefined) return `Routine ${event.routine}`;
-  return event.repo?.split("/").at(-1) ?? "hive";
+  return repo;
 }
 
 /** What is sent of `event`, given how its card stands now and what it offers to merge, as the message with number `n`: its text, how it is sent, its links, its keys and its buttons that act. Only a message of a pull request that waits for the human offers a merge. */
