@@ -823,7 +823,7 @@ const FLAKY: [what: string, file: string | null, open: Open[], key: string | nul
   ["a failed run of three tests, and a pass", "issues: LAB\n", [], KEY, [{ code: 1, report: failedOf("a", "b", "c") }, PASS], [made("a"), made("b"), made("c")], [MADE(21), MADE(22), MADE(23)]],
   ["two failed runs of the same three tests before one pass", "issues: LAB\n", [], KEY, [{ code: 1, report: failedOf("a", "b", "c") }, { code: 1, report: failedOf("a", "b", "c") }, PASS], [made("a"), made("b"), made("c")], [MADE(21), MADE(22), MADE(23)]],
   ["a failed run of four tests, and a pass", "issues: LAB\n", [], KEY, [{ code: 1, report: failedOf("a", "b", "c", "d") }, PASS], [MADE_OF_MANY], [SAID_OF_MANY]],
-  ["two failed runs of two other tests each before one pass", "issues: LAB\n", [], KEY, [{ code: 1, report: failedOf("a", "b") }, { code: 1, report: failedOf("c", "d") }, PASS], [MADE_OF_MANY], [SAID_OF_MANY]],
+  ["two failed runs of two other tests each before one pass", "issues: LAB\n", [], KEY, [{ code: 1, report: failedOf("a", "b") }, { code: 1, report: failedOf("c", "d") }, PASS], [MADE_OF_MANY], [/^The tests failed on this same code in 2 earlier runs, with 4 failed cases between them, so hive made one issue for the runs: LAB-21 /]],
   [
     "a failed run of four tests and a pass, where one test has an open issue that hive made",
     "issues: LAB\n",
@@ -965,6 +965,7 @@ test("the issue that hive makes of a flaky test names its case, the step and the
 const numbered = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, i) => ({ name: `test ${first + i}`, file: "test/a.test.ts" }));
 const casesOf = (first: number, last: number) => numbered(first, last).map(({ name, file }) => `${file} > ${name}`).join("\n");
 const COMMIT = "1895e6191c2f35ee86f96823770ed2261b6c9eb9";
+const TOOK = "How long each run took, without its wait for a machine, which for a run in shards is the shortest wait of a shard:";
 
 /** Each row is a card, the lines of the log for its runs of all the tests, which are on the same code, and the title and the text of the one issue that hive makes of them. */
 const OF_MANY: [what: string, card: string, lines: Pick<Entry, "step" | "event" | "seconds" | "waited" | "failedTests" | "uncommitted">[], title: string, text: string[]][] = [
@@ -982,7 +983,7 @@ const OF_MANY: [what: string, card: string, lines: Pick<Entry, "step" | "event" 
       `The 103 different cases that failed:\n\n\`\`\`\n${casesOf(1, 100)}\n\`\`\``,
       "And 3 more.",
       `The run that passed was on the commit ${COMMIT}, with changes that weren't committed yet.`,
-      "How long each run took, without its wait for a machine:",
+      TOOK,
       "- Failed run 1, in the build step: 2733 seconds, with no dispatcher\n- Failed run 2, in the build step: 300 seconds, through the dispatcher\n- The run that passed, in the review step: 269 seconds",
     ],
   ],
@@ -998,8 +999,25 @@ const OF_MANY: [what: string, card: string, lines: Pick<Entry, "step" | "event" 
       "A run of all the tests of a card failed, and the next run of all of them passed on the same code, with nothing changed in between. So the card's change doesn't explain the failures, which may have one cause.",
       `The 100 different cases that failed:\n\n\`\`\`\n${casesOf(1, 100)}\n\`\`\``,
       `The run that passed was on the commit ${COMMIT}.`,
-      "How long each run took, without its wait for a machine:",
+      TOOK,
       "- Failed run 1, in the build step: 9 seconds, through the dispatcher\n- The run that passed, in the build step: 1 second",
+    ],
+  ],
+  [
+    "a failed run that names no case, one with 4 cases, and a pass",
+    LINEAR_CARD,
+    [
+      { step: "build/tests", event: "failed", seconds: 75, waited: 5 },
+      { step: "build/tests", event: "failed", seconds: 80, failedTests: numbered(1, 4) },
+      { step: "build/tests", event: "passed", seconds: 60 },
+    ],
+    "Find why 4 tests failed at once and then passed on the same code",
+    [
+      "2 runs of all the tests of the card LAB-12 failed, and the next run of all of them passed on the same code, with nothing changed in between. So the card's change doesn't explain the failures, which may have one cause.",
+      `The 4 different cases that failed:\n\n\`\`\`\n${casesOf(1, 4)}\n\`\`\``,
+      `The run that passed was on the commit ${COMMIT}.`,
+      TOOK,
+      "- Failed run 1, in the build step: 70 seconds, through the dispatcher, and hive's log doesn't say which tests failed in it\n- Failed run 2, in the build step: 80 seconds, with no dispatcher\n- The run that passed, in the build step: 60 seconds",
     ],
   ],
 ];

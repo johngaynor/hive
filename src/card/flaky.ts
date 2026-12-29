@@ -67,19 +67,20 @@ export async function fileFlaky(checkout: string, run: Run): Promise<void> {
     const file = async (card: { title: string; text: string; from: string }, made: string, added: string) => {
       const put = await putInIssue(place, { ...card, label }, labels);
       const { name: issue, title, link } = put.issue;
-      say(`The tests failed on this same code in an earlier run, ${put.isNew ? made : added}: ${issue} ${title}, ${link}`);
+      say(`The tests failed on this same code in ${put.isNew ? made : added}: ${issue} ${title}, ${link}`);
       if (unread !== null && put.isNew && put.readsLabels) say(`${issue} has no Space/ or Repo/ label, so no watch starts it from Todo until you give it those that it needs. hive couldn't tell which space this repo is in: ${unread}`);
     };
     if (tests.size > MOST_ISSUES) {
       const title = `Find why ${tests.size} tests failed at once and then passed on the same code`;
       const text = textOfMany({ card: id, cases: [...tests.keys()], failed: pair.failed, passed: last });
-      const so = `with ${tests.size} failed cases, so hive`;
-      await file({ title, text, from: fromOfMany(repo) }, `${so} made one issue for the run`, `${so} added it as a comment to the open issue for such runs`);
+      const runs = pair.failed.length;
+      const so = runs === 1 ? `an earlier run, with ${tests.size} failed cases, so hive` : `${runs} earlier runs, with ${tests.size} failed cases between them, so hive`;
+      await file({ title, text, from: fromOfMany(repo) }, `${so} made one issue for the ${runs === 1 ? "run" : "runs"}`, `${so} added it as a comment to the open issue for such runs`);
       return;
     }
     for (const [testCase, { name }] of tests) {
       const text = cardText({ step, card: id, testCase, commit: last.commit, uncommitted: last.uncommitted === true });
-      const so = `so ${testCase} is flaky, and hive`;
+      const so = `an earlier run, so ${testCase} is flaky, and hive`;
       await file({ title: `Fix the flaky test: ${name}`, text, from: fromOfCase(repo, testCase) }, `${so} made it an issue`, `${so} added it as a comment to the open issue for its case`);
     }
   } catch (error) {
@@ -118,9 +119,9 @@ function textOfMany({ card, cases, failed, passed }: { card: string | null; case
     `The ${cases.length} different cases that failed:\n\n\`\`\`\n${cases.slice(0, MOST_LISTED).join("\n")}\n\`\`\``,
     ...(more > 0 ? [`And ${more} more.`] : []),
     ...(passed.commit === undefined ? [] : [`The run that passed was on the commit ${passed.commit}${uncommitted}.`]),
-    "How long each run took, without its wait for a machine:",
+    "How long each run took, without its wait for a machine, which for a run in shards is the shortest wait of a shard:",
     [
-      ...failed.map((line, i) => `- Failed run ${i + 1}, ${tookOf(line)}, ${line.waited === undefined ? "with no dispatcher" : "through the dispatcher"}`),
+      ...failed.map((line, i) => `- Failed run ${i + 1}, ${tookOf(line)}, ${line.waited === undefined ? "with no dispatcher" : "through the dispatcher"}${line.failedTests === undefined ? ", and hive's log doesn't say which tests failed in it" : ""}`),
       `- The run that passed, ${tookOf(passed)}`,
     ].join("\n"),
   ].join("\n\n");
