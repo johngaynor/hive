@@ -55,9 +55,9 @@ export interface Entry {
   limit?: "usage" | "credits" | undefined;
   /** When that usage limit resets, where Claude Code said so, in UTC. */
   resets?: string | undefined;
-  /** When it crashed since claude couldn't be started, the system's code for that, such as ENOENT. */
+  /** When it crashed since the system refused to start claude, the system's code for that, such as ENOENT. With none, claude was started, or Node refused before it asked the system, as for an argument with a NUL in it, or it crashed before that, or the line is from before hive kept it. */
   code?: string | undefined;
-  /** The PATH that hive looked for claude on then, whole, which begins with the folder of hive's own `hive`. */
+  /** On a line with that code, the PATH that hive looked for claude on, whole, which begins with the folder of hive's own `hive`. */
   path?: string | undefined;
   /** The machine that the tests ran on. With none, they ran here, and this computer had no name then. */
   on?: string | undefined;

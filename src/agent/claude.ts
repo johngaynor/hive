@@ -102,7 +102,7 @@ export class SessionError extends HiveError {
   session: (Pick<Session, "id"> & Partial<Session>) | undefined;
   /** The limit that it stopped at, when that is why. */
   limit: Limit | undefined;
-  /** What the system said when claude couldn't be started, when that is why. */
+  /** What the log is to have when the system refused to start claude, when that is why. */
   unstarted: Unstarted | undefined;
 
   constructor(message: string, session?: SessionError["session"], limit?: Limit, unstarted?: Unstarted) {
@@ -113,7 +113,7 @@ export class SessionError extends HiveError {
   }
 }
 
-/** The system's code for why claude couldn't be started, such as ENOENT, and the whole PATH that it was looked for on. */
+/** The system's code for why it refused to start claude, such as ENOENT, and the whole PATH that it was looked for on. */
 interface Unstarted {
   code: string | undefined;
   path: string | undefined;

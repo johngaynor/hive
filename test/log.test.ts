@@ -99,8 +99,8 @@ for (const [what, output, limit] of LIMITED) {
   });
 }
 
-/** Each row is why claude can't be started, what makes it so for a card in a worktree, and the system's code and the why that the crashed line then has. */
-const UNSTARTED: [what: string, set: (t: TestContext, folder: string) => void, code: string, why: RegExp][] = [
+/** Each row is why claude can't be started, what makes it so for a card in a worktree, and the system's code, or null when the system wasn't asked, and the why that the crashed line then has. */
+const UNSTARTED: [what: string, set: (t: TestContext, folder: string) => void, code: string | null, why: RegExp][] = [
   ["there is none on the PATH", (t) => void loseClaude(t), "ENOENT", /^claude isn't installed, or isn't on your PATH$/],
   ["it may not be run", (t) => writeFileSync(loseClaude(t), "#!/bin/sh\n", { mode: 0o644 }), "EACCES", /^\/\S+\/claude isn't a program that you may run, and there is no other claude on your PATH$/],
   [
@@ -109,10 +109,16 @@ const UNSTARTED: [what: string, set: (t: TestContext, folder: string) => void, c
     "E2BIG",
     /^spawn E2BIG$/,
   ],
+  [
+    "the repo's CLAUDE.md has a NUL in it, which Node refuses before it asks the system",
+    (t, folder) => (fakeClaude(t, [answered("main", { status: "done", handoff: "The plan." })]), writeFileSync(path.join(folder, "CLAUDE.md"), "Write\0 for the beekeeper.")),
+    null,
+    /must be a string without null bytes/,
+  ],
 ];
 
 for (const [what, set, code, why] of UNSTARTED) {
-  test(`a step whose claude can't be started, since ${what}, is logged as crashed, with the system's code and the PATH, which hive doesn't print`, async (t) => {
+  test(`a step whose claude can't be started, since ${what}, is logged as crashed, with ${code === null ? "no code and no PATH" : "the system's code and the PATH, which hive doesn't print"}`, async (t) => {
     const { checkout } = clonedRepo(t);
     const { folder } = makeWorktree(checkout, "A card");
     set(t, folder);
@@ -123,7 +129,7 @@ for (const [what, set, code, why] of UNSTARTED) {
       return true;
     });
     const { time, card, run, seconds, why: said, ...rest } = readLog(path.join(checkout, ".git/hive-log.jsonl")).at(-1)!;
-    assert.deepEqual(rest, { step: "plan", event: "crashed", code, path: looked });
+    assert.deepEqual(rest, { step: "plan", event: "crashed", ...(code !== null && { code, path: looked }) });
     assert.match(said!, why);
   });
 }
