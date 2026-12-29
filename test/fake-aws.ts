@@ -232,7 +232,7 @@ export interface Account {
 export const MADE: Partial<Account> = { hasUser: true, policy: "{}", keys: [KEY.id], saved: { aws_access_key_id: KEY.id, aws_secret_access_key: KEY.secret, region: "eu-west-1" } };
 
 /** What the aws of accountAws does, in Node. */
-const ACCOUNT = `import { appendFileSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+const ACCOUNT = `import { appendFileSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 const [folder, ...args] = process.argv.slice(2);
 const profile = process.env.AWS_PROFILE ?? "";
 const key = process.env.AWS_ACCESS_KEY_ID;
@@ -249,10 +249,17 @@ const fail = (says, code = 255) => {
   process.exit(code);
 };
 const refuse = (code, what) => fail("\\nAn error occurred (" + code + ") when calling the " + what);
-for (const [start, says] of Object.entries(account.fails)) if (args.join(" ").startsWith(start)) fail(says);
 const print = (what) => console.log(JSON.stringify(what));
 const after = (option) => args[args.indexOf(option) + 1];
 const command = args.slice(0, 2).join(" ");
+let csv = "";
+if (command === "configure import") {
+  if (!after("--csv").startsWith("file://")) throw new Error("the key is in an argument");
+  const file = after("--csv").slice("file://".length);
+  csv = readFileSync(file, "utf8");
+  appendFileSync(folder + "/imports", JSON.stringify({ file, mode: statSync(file).mode & 0o777, text: csv }) + "\\n");
+}
+for (const [start, says] of Object.entries(account.fails)) if (args.join(" ").startsWith(start)) fail(says);
 if (command === "iam create-user") {
   if (account.hasUser) refuse("EntityAlreadyExists", "CreateUser operation: User with name hive-rent already exists.");
   account.hasUser = true;
@@ -269,7 +276,11 @@ else if (command === "configure get") {
   const value = (isOwn ? { region: account.region ?? undefined } : account.saved)[args[2]];
   value === undefined ? fail("", 1) : console.log(value);
 } else if (command === "configure set" && after("--profile") === "hive-rent") account.saved[args[2]] = args[3];
-else if (command === "ec2 describe-instances") {
+else if (command === "configure import") {
+  const [, id, secret] = csv.split("\\n").map((line) => line.split(",")).find(([user]) => user === "hive-rent");
+  Object.assign(account.saved, { aws_access_key_id: id, aws_secret_access_key: secret });
+  console.log("Successfully imported 1 profile(s)");
+} else if (command === "ec2 describe-instances") {
   const { aws_access_key_id: id, aws_secret_access_key: secret, region } = account.saved;
   if (profile !== "hive-rent" || Object.keys(account.saved).length === 0) fail("\\nThe config profile (" + profile + ") could not be found");
   if (key === undefined) { // Else aws takes that key, and not the profile's.
@@ -287,18 +298,19 @@ else if (command === "ec2 describe-instances") {
 save();
 `;
 
-/** Puts an aws first on the PATH that makes users, policies and access keys, and saves them in the profile hive-rent. It begins with an account that has none, but for what `has` says. `calls` gives each call so far, with the `key` of its environment when that has one, `now` how the account is, and `change` changes it. */
-export function accountAws(t: TestContext, has: Partial<Account> = {}): { calls: () => { args: string[]; profile: string; key?: string }[]; now: () => Account; change: (to: Partial<Account>) => void } {
+/** Puts an aws first on the PATH that makes users, policies and access keys, and saves them in the profile hive-rent. It begins with an account that has none, but for what `has` says. `calls` gives each call so far, with the `key` of its environment when that has one, `imports` each file that aws was given to import a key from, also when it then failed, with its mode and its text as aws found them, `now` how the account is, and `change` changes it. */
+export function accountAws(t: TestContext, has: Partial<Account> = {}): { calls: () => { args: string[]; profile: string; key?: string }[]; imports: () => { file: string; mode: number; text: string }[]; now: () => Account; change: (to: Partial<Account>) => void } {
   const folder = commands(t, { aws: `exec "${process.execPath}" "$(dirname "$0")/account.mjs" "$(dirname "$0")" "$@"` });
   const file = path.join(folder, "account");
-  const calls = path.join(folder, "calls");
   writeFileSync(path.join(folder, "account.mjs"), ACCOUNT);
-  writeFileSync(calls, "");
+  for (const name of ["calls", "imports"]) writeFileSync(path.join(folder, name), "");
+  const noted = (name: string) => readFileSync(path.join(folder, name), "utf8").split("\n").slice(0, -1).map((line) => JSON.parse(line));
   const now = (): Account => JSON.parse(readFileSync(file, "utf8"));
   const save = (account: Account) => writeFileSync(file, JSON.stringify(account));
   save({ region: "eu-west-1", hasUser: false, policy: null, keys: [], saved: {}, lag: 0, hangs: false, fails: {}, ...has });
   return {
-    calls: () => readFileSync(calls, "utf8").split("\n").slice(0, -1).map((line) => JSON.parse(line)),
+    calls: () => noted("calls"),
+    imports: () => noted("imports"),
     now,
     change: (to) => save({ ...now(), ...to }),
   };

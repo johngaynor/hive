@@ -8,6 +8,7 @@
 // stand-in there too.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -33,16 +34,25 @@ test("rent/setup.sh pins just, with the SHA-256 sum of its download for each arc
   assert.match(text, /^ *aarch64\) just_sum=0f87f3faa0b6de4316e75e599543d9011476299702015191ad085870466125ca ;;$/m);
 });
 
+test("rent/setup.sh pins the SHA-256 sum of NodeSource's script for its version of Node", () => {
+  const text = readFileSync(SETUP, "utf8");
+  assert.match(text, /^node_major=26$/m);
+  assert.match(text, /^node_sum=4b735bb6ffba89e2965fa4219ec24c598b19d7ca63796ff6afaa324583333384$/m);
+});
+
 /**
  * Stand-ins for what the part of the script that installs packages calls, on a
- * machine that has all but Node. NodeSource's script always exits with 0, and
- * apt offers Node 26 only once it has run $offered times. Before that, apt
- * offers Ubuntu's own. With no folder on the PATH, nothing real can run.
+ * machine that has all but Node, or Node too when $node_state says so.
+ * NodeSource's script always exits with 0, and apt offers Node 26 only once it
+ * has run $offered times. Before that, apt offers Ubuntu's own. curl says what
+ * it is asked for, and its download holds $download. With no folder on the PATH,
+ * nothing real can run but the test's own Node, by its path, which works out a
+ * sum since a Mac may have no sha256sum.
  */
 const STAND_INS = `
 set -euo pipefail
 PATH=/nonexistent
-offered=$1 ran=0 node_major=26 work=/nonexistent
+offered=$1 work=$2 node_sum=$3 node=$4 download=$5 node_state=$6 ran=0 node_major=26
 sudo() {
   case "$*" in
     *nodesource.sh) ran=$((ran + 1)); echo "NodeSource's script" ;;
@@ -50,10 +60,26 @@ sudo() {
   esac
 }
 apt-cache() { if [ "$ran" -ge "$offered" ]; then echo "  Candidate: 26.1.0-1nodesource1"; else echo "  Candidate: 18.19.1+dfsg-6ubuntu5"; fi; }
-dpkg-query() { case "$*" in *nodejs) return 1 ;; *) echo "installed 1.0" ;; esac; }
-curl() { :; }
+dpkg-query() { case "$*" in *nodejs) [ -n "$node_state" ] && echo "$node_state" ;; *) echo "installed 1.0" ;; esac; }
+curl() { while [ "$1" != --output ]; do shift; done; printf %s "$download" > "$2"; echo "curl $3"; }
+sha256sum() { "$node" -e 'console.log(crypto.createHash("sha256").update(fs.readFileSync(0)).digest("hex") + "  -")'; }
 sleep() { SECONDS=$((SECONDS + $1)); }
 `;
+
+const sumOf = (text: string) => createHash("sha256").update(text).digest("hex");
+/** What NodeSource's script holds when it is the one whose sum the setup has. */
+const RIGHT = "the right script\n";
+const DOWNLOADS = "curl https://deb.nodesource.com/setup_26.x";
+
+/** Runs the part of the script that installs packages, on a machine whose dpkg-query says `state` of Node, or fails when that is empty. */
+function installs(t: TestContext, { offered = 1, download = RIGHT, state = "" }) {
+  const part = /^(patiently\(\) \{$.*?)^# Ubuntu's own just/ms.exec(readFileSync(SETUP, "utf8"))?.[1];
+  assert.ok(part !== undefined, "the part of the script that installs packages is there");
+  const work = mkdtempSync(path.join(tmpdir(), "hive-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const { status, stdout, stderr } = spawnSync("bash", ["-c", `${STAND_INS}${part}`, "setup", String(offered), work, sumOf(RIGHT), process.execPath, download, state], { encoding: "utf8" });
+  return { status, stderr, lines: stdout.split("\n").slice(0, -1) };
+}
 
 /** Each row is how often NodeSource's script has to run before apt offers Node 26, how often it does run, and whether Node is installed then. */
 const NODE: [what: string, offered: number, runs: number, installs: boolean][] = [
@@ -62,15 +88,23 @@ const NODE: [what: string, offered: number, runs: number, installs: boolean][] =
   ["stops after 5 minutes, and never installs Ubuntu's Node", 1000, 31, false],
 ];
 
-for (const [what, offered, runs, installs] of NODE) {
-  test(`rent/setup.sh ${what}`, () => {
-    const [, part] = /^(patiently\(\) \{$.*?)^# Ubuntu's own just/ms.exec(readFileSync(SETUP, "utf8")) ?? [];
-    assert.ok(part !== undefined, "the part of the script that installs packages is there");
-    const { status, stdout, stderr } = spawnSync("bash", ["-c", `${STAND_INS}${part}`, "setup", String(offered)], { encoding: "utf8" });
-    assert.deepEqual(stdout.trim().split("\n"), [...Array(runs).fill("NodeSource's script"), ...(installs ? ["install nodejs"] : [])], stderr);
-    assert.equal(status, installs ? 0 : 1, stderr);
+for (const [what, offered, runs, works] of NODE) {
+  test(`rent/setup.sh ${what}`, (t) => {
+    const { status, stderr, lines } = installs(t, { offered });
+    assert.deepEqual(lines, [DOWNLOADS, ...Array(runs).fill("NodeSource's script"), ...(works ? ["install nodejs"] : [])], stderr);
+    assert.equal(status, works ? 0 : 1, stderr);
   });
 }
+
+test("rent/setup.sh runs nothing of a NodeSource script with another SHA-256 sum, and doesn't try again", (t) => {
+  const other = "another script\n";
+  const { status, stderr, lines } = installs(t, { download: other });
+  assert.deepEqual([status, stderr, lines], [1, `Node isn't installed: the SHA-256 sum of NodeSource's script is ${sumOf(other)}, and not ${sumOf(RIGHT)}.\n`, [DOWNLOADS]]);
+});
+
+test("rent/setup.sh downloads nothing for Node on a machine that has version 26", (t) => {
+  assert.deepEqual(installs(t, { state: "installed 26.1.0-1nodesource1" }), { status: 0, stderr: "", lines: [] });
+});
 
 const KEY = "tskey-auth-kQ1/x*[y]-SECRET";
 /** The secret of an OAuth client, which can be in the place of the key, and what goes after it for Tailscale. */

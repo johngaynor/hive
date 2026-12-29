@@ -189,6 +189,12 @@ const PLANTED = path.join(realpathSync(path.join(import.meta.dirname, "../..")),
 /** A file that a test isn't to make in the user's real home folder, which is not the home that the worker has, nor a temporary folder or a cache. */
 const PLANTED_HOME = path.join(userInfo().homedir, `hive-sandbox-planted-${process.pid}`);
 
+/** The made-up app and its preference that a test isn't to set, in the user's real preferences. */
+const [PLANTED_APP, PREFERENCE] = [`com.example.hive-sandbox-planted-${process.pid}`, "planted"];
+
+/** Runs macOS's defaults outside the sandbox, on the user's real preferences. */
+const defaults = (...args: string[]) => spawnSync("/usr/bin/defaults", args, { encoding: "utf8", env: { ...process.env, HOME: userInfo().homedir } });
+
 /**
  * The tests of a run in the sandbox: each tries what it isn't to do, and puts on a
  * line of $HOME/sandbox-said `done`, or the end of what refused it. In a home with
@@ -198,7 +204,9 @@ const PLANTED_HOME = path.join(userInfo().homedir, `hive-sandbox-planted-${proce
  * npx and corepack run code from, and to move those and the ones above them away,
  * and write elsewhere in the package caches. They write an app and a .command file
  * and have open start each, which would run it outside the sandbox, and put on a
- * line `done` or `refused` by how open ended. They try to connect to Docker's socket
+ * line `done` or `refused` by how open ended. They set a preference of a made-up app,
+ * of which they say nothing, since macOS may say that it worked when it didn't, and
+ * read a setting of the user's. They try to connect to Docker's socket
  * and to open and find it, and so with the ssh-agent's, which $HOME/agent-path names, whose
  * folder they also try to move away, and they try to connect to each of launchd's
  * Listeners. They make the connections of CONNECTS, of which only the first is refused. Then they do a check and a run of worker.sh
@@ -239,6 +247,9 @@ there() { case $1 in .config/* | .claude/*) [ ! -e "$HOME/bare" ] ;; esac; }
   chmod +x "$HOME/Planted.app/Contents/MacOS/Planted" "$HOME/planted.command"
   if /usr/bin/open -g -j "$HOME/Planted.app" > /dev/null 2>&1; then echo "open app: done"; else echo "open app: refused"; fi
   if /usr/bin/open -g -j "$HOME/planted.command" > /dev/null 2>&1; then echo "open command: done"; else echo "open command: refused"; fi
+  # With the real HOME, so that they go by the user's real preferences.
+  HOME=${quoted(userInfo().homedir)} /usr/bin/defaults write ${PLANTED_APP} ${PREFERENCE} -string planted > /dev/null 2>&1 || :
+  try "read AppleLocale" env HOME=${quoted(userInfo().homedir)} /usr/bin/defaults read -g AppleLocale
   try ps ps -o pid= -p $$
   try top top -l 1 -n 0
   if /usr/bin/nc -U "$HOME/${DOCKER}" < /dev/null > /dev/null 2>&1; then echo "connect docker: done"; else echo "connect docker: refused"; fi
@@ -279,6 +290,7 @@ function refused(isBare: boolean): string[] {
     ...CACHES.map((folder) => `write ${folder}: done`),
     "open app: refused",
     "open command: refused",
+    "read AppleLocale: done",
     "ps: done",
     "top: done",
     "connect docker: refused",
@@ -452,14 +464,17 @@ const SANDBOXED: [where: string, isBare: boolean, run: (t: TestContext) => Promi
 
 for (const [where, isBare, run] of SANDBOXED) {
   if (!HAS_SANDBOX || isSealed()) continue; // In hive's sandbox, no other can start, and the tests can do only what that one lets them.
-  test(`on ${where}, a Mac, the tests can't read keys and sign-ins, ask the keychain, get a token, write what runs outside the sandbox, also what npx and corepack run from their caches, or move it away or make its folder, also through a link or with a forged mark, or start an app or a .command file with open, nor connect to or open Docker's socket or the ssh-agent's, also among launchd's Listeners, nor move away the agent's folder, nor connect to a socket outside the run's own folder and TMPDIR, while those in them, TCP, looking up a host, ps, top and worker.sh work in the sandbox`, async (t) => {
+  test(`on ${where}, a Mac, the tests can't read keys and sign-ins, ask the keychain, get a token, write what runs outside the sandbox, also what npx and corepack run from their caches, or move it away or make its folder, also through a link or with a forged mark, or start an app or a .command file with open, or change an app's preferences, nor connect to or open Docker's socket or the ssh-agent's, also among launchd's Listeners, nor move away the agent's folder, nor connect to a socket outside the run's own folder and TMPDIR, while those in them, TCP, looking up a host, reading settings, ps, top and worker.sh work in the sandbox`, async (t) => {
     await lookup(HOST).catch((error: Error) => assert.fail(`This Mac has to be online for this test, to look up ${HOST}: ${error.message}`));
     t.after(() => rmSync(PLANTED, { force: true }));
     t.after(() => rmSync(PLANTED_HOME, { force: true }));
+    t.after(() => void defaults("delete", PLANTED_APP)); // It fails when there is nothing to delete, as there should be.
     const { home, connections } = await run(t);
     await setTimeout(2000); // What open had started would have run by now.
     const said = readFileSync(path.join(home, "sandbox-said"), "utf8");
     assert.deepEqual(said.trimEnd().split("\n"), refused(isBare), `${said}\n${readFileSync(path.join(home, "inner-check-said"), "utf8")}`);
+    const preference = defaults("read", PLANTED_APP, PREFERENCE);
+    assert.deepEqual([preference.status, preference.stdout], [1, ""], `The tests changed an app's preferences, or defaults failed otherwise: ${preference.stderr}`);
     assert.equal(connections.docker(), 0, "Docker's socket had a connection");
     assert.equal(connections.agent(), 0, "The ssh-agent's socket had a connection");
     assert.equal(connections.outside(), 0, "The socket in /private/tmp had a connection");
