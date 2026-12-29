@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { testsReport } from "../../src/runner/tests-report.ts";
 import { RUNS_HERE, startTest } from "../dispatching.ts";
-import { commands, until } from "../fake-claude.ts";
+import { TAKES_AREAS, commands, until } from "../fake-claude.ts";
 import { UNTIL_GO, clock } from "../fake-machines.ts";
 import "../leftovers.ts";
 
@@ -17,9 +17,9 @@ const GOES_ON: [what: string, reports: string[]][] = [
 ];
 
 test("a run whose tests report within every 5 minutes, or never, is never stopped, however long it takes", async (t) => {
-  commands(t, { just: UNTIL_GO });
+  commands(t, { just: TAKES_AREAS + UNTIL_GO });
   const setAhead = clock(t);
-  const runs = GOES_ON.map(([what, reports]) => ({ what, reports, ...startTest(t) }));
+  const runs = GOES_ON.map(([what, reports]) => ({ what, reports, ...startTest(t, undefined, "x") })); // Runs of all the tests would take turns.
   for (const { what, doing } of runs) await until(`the tests run when ${what}`, () => doing() === "running the tests");
   for (const turn of [0, 1, 2]) {
     for (const { reports, checkout } of runs) appendFileSync(testsReport(checkout), reports[turn] ?? "");

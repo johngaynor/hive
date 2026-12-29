@@ -134,5 +134,15 @@ export const BROKEN: [what: string, make: Breaks, why: RegExp, record: boolean][
   ["with a routine that runs, whose runs of the tests can't be read", (t, api) => folderAt(fileOf(runsIn(t, api), "hive-routine-runs.json")), /^EISDIR: /, true],
   ["with a routine that runs, whose list of its runs of the tests is damaged", (t, api) => writeFileSync(fileOf(runsIn(t, api), "hive-routine-runs.json"), "{"), /JSON/, true],
   ["with a routine that runs, whose lock of the tests can't be read", (t, api) => folderAt(fileOf(runsIn(t, api), "hive-tests.lock")), /^EISDIR: /, true],
+  [
+    "with a routine that runs, whose note that a run of the tests waits can't be read",
+    (t, api) => {
+      const folder = runsIn(t, api);
+      holding(t, folder, () => "hive-tests.lock"); // The note is read only while a hive has this lock.
+      folderAt(fileOf(folder, "hive-tests-wait.txt"));
+    },
+    /^EISDIR: /,
+    true,
+  ],
   ["with a routine that runs, whose lock of one run of the tests can't be read", (t, api) => folderAt(fileOf(runsIn(t, api), "hive-tests-1.lock")), /^EISDIR: /, true],
 ];
