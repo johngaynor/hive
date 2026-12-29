@@ -307,7 +307,7 @@ const UNREAD_CHATS = "The bot's chats are read by nothing until it runs.";
 const WATCH_OFF = { repo: "/code/api", watch: { running: null, start: WATCH } };
 const WATCH_RUNS = { repo: "/code/api", watch: { running: RUNNING } };
 /** Each row is a service, how it stands, what the panel read, the colour and the tip of its icon in the tile, and what differs in Herdr. */
-const LOOKS: [file: "dispatcher" | "watch" | "notifier" | "remote",how: string, seen: object, color: string, tip: string, more?: object][] = [
+const LOOKS: [file: "dispatcher" | "watch" | "notifier" | "remote", how: string, seen: object, color: string, tip: string, more?: object][] = [
   ["watch", "runs", WATCH_RUNS, "ansi2", "Watch: Running. api, since 14:02"],
   ["watch", "runs outside Herdr", WATCH_RUNS, "ansi2", "Watch: Running. api, since 14:02, outside Herdr", ELSEWHERE],
   ["watch", "is off", WATCH_OFF, "dim", "Watch: Off. The pull requests of api wait until it runs."],
