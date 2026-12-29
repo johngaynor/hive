@@ -20,7 +20,7 @@ import { begin } from "../card/issue-start.ts";
 import { logSummary } from "../card/log-summary.ts";
 import { missedRuns } from "../card/missed.ts";
 import { position } from "../card/position.ts";
-import { ChangedRun, carriedIn, holdOf, isTrialByRecord, readRun, saveEnding, saveRun } from "../card/run-file.ts";
+import { ChangedRun, carriedIn, holdOf, isLocked, isTrialByRecord, readRun, saveEnding, saveRun } from "../card/run-file.ts";
 import { moveRun } from "../card/run-factory.ts";
 import type { Handoff, Run } from "../card/run-types.ts";
 import { answerGate, resumeRun } from "../card/run.ts";
@@ -155,11 +155,7 @@ export async function carryOn(): Promise<void> {
 
 export async function stop(): Promise<void> {
   const folder = cardCheckout();
-  try {
-    if (runHere().trial?.ended !== undefined) throw trialOver();
-  } catch (error) {
-    if (!(error instanceof ChangedRun)) throw error; // What runs such a card is stopped all the same.
-  }
+  if (runGoingHere(folder)?.trial?.ended !== undefined) throw trialOver();
   const { atEnd, asks, onlyResumes, ended, changed, mayMerge, isGone } = await stopCard(folder, askedBy());
   if (isGone) say("The whole benchmark that this trial is of was stopped with it. Its hive bench removes the trials' repos, and says so when it can't.");
   else if (atEnd) say(`The card is held. No hive watch sends it back to a step or has GitHub merge it until you go on with it:\n${commands(folder, "resume")}`);
@@ -175,11 +171,7 @@ export async function stop(): Promise<void> {
 export async function follow(): Promise<void> {
   const folder = cardCheckout();
   if (isTrialByRecord(folder)) throw new HiveError("This is a benchmark's trial, and hive keeps nothing of what its steps are doing.");
-  try {
-    runHere();
-  } catch (error) {
-    if (!(error instanceof ChangedRun)) throw error; // What runs such a card goes on all the same.
-  }
+  runGoingHere(folder);
   const { repo } = worktreesOf(folder);
   process.chdir(repo); // The card's worktree may go meanwhile.
   say(await followCard(folder, repo, say));
@@ -412,9 +404,25 @@ async function alone(folder: string, work: () => Promise<void>): Promise<void> {
 }
 
 function runHere(): Run {
-  const run = readRun(cardCheckout());
+  return someRun(readRun(cardCheckout()));
+}
+
+/** Gives back `run`, as readRun read it in this checkout. Throws a HiveError that says where to go when there is none. */
+function someRun(run: Run | null): Run {
   if (run === null) throw new HiveError(`This checkout has no run. Go to the card's own worktree first, or start a card with: ${HIVE} run <card>`);
   return run;
+}
+
+/** The run in this checkout, which is `folder`, or null when something other than hive changed it, or it can't be read while a hive or an agent has it. What runs such a card goes on all the same, so it can still be stopped and followed. Throws a HiveError when there is none. */
+function runGoingHere(folder: string): Run | null {
+  let run: Run | null;
+  try {
+    run = readRun(folder);
+  } catch (error) {
+    if (error instanceof ChangedRun || (error instanceof HiveError && isLocked(folder))) return null;
+    throw error;
+  }
+  return someRun(run);
 }
 
 /** The run in this checkout, once it can go on. */

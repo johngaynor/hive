@@ -254,7 +254,7 @@ for (const [why, put, error, left] of NOT_KEPT) {
 }
 
 /** Each row is how a card's hive ends while hive follow follows it. `start` starts the card, and gives back what ends that hive. Then comes how the card stands. */
-const ENDS: [how: string, start: (t: TestContext) => Promise<{ checkout: string; folder: string; end: () => void }>, stands: string][] = [
+const ENDS: [how: string, start: (t: TestContext) => Promise<{ checkout: string; folder: string; end: () => void }>, stands: string | RegExp][] = [
   [
     "a watch started the card's hive and its session gives no answer",
     async (t) => {
@@ -276,6 +276,22 @@ const ENDS: [how: string, start: (t: TestContext) => Promise<{ checkout: string;
       return { checkout, folder, end: () => assert.match(hive(folder, "stop").stdout, /^The card has stopped\./) };
     },
     "Stuck: stopped before plan was done",
+  ],
+  [
+    "hive stop stops it, with a run that can't be read since before hive follow began and that hive has no record of",
+    async (t) => {
+      const { started } = workingClaude(t);
+      const { checkout } = clonedRepo(t);
+      const folder = path.join(`${checkout}-worktrees`, "a-card");
+      const { printed } = await fromChat(checkout, "run", FACTORY, "A card");
+      remember(runnerOf(folder) ?? assert.fail(`no hive runs the card: ${printed}`));
+      await until("the agent is at work", () => existsSync(started) && agentIn(folder) !== null);
+      remember();
+      recordOf(folder).drop();
+      writeFileSync(fileOf(folder), "{");
+      return { checkout, folder, end: () => assert.match(hive(folder, "stop").stdout, /^The card has stopped\./) };
+    },
+    /^Stuck: The run in \S+hive-run\.json can't be read, so this card can't go on\. /,
   ],
   [
     "hive run started it in a terminal and Ctrl-C stops it there",
