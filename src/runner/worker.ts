@@ -359,7 +359,7 @@ interface Places {
 
 const placesHere = (): Places => ({ sandbox: "/usr/bin/sandbox-exec", mark: "/etc/hive-tests-user", file: path.join(homedir(), ".hive/unsandboxed-tests") });
 
-/** What a worker says at its start of its tests when they run with all of its user's rights, as only the owner's file lets them, and otherwise nothing. */
+/** What a worker says at its start when only the owner's file lets its tests run, with all of its user's rights, and otherwise nothing. That is also nothing where the mark names the worker's own user, as in the runs of hive's own tests, though they have that user's rights then too. */
 export function sandboxNote({ sandbox, mark, file }: Places = placesHere()): string {
   return existsSync(sandbox) || existsSync(mark) || !existsSync(file) ? "" : " Its tests aren't sandboxed, since this computer has no sandbox-exec and has the file ~/.hive/unsandboxed-tests.";
 }

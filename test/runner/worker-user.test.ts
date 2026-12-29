@@ -149,6 +149,7 @@ exit 3`;
 /** Each row is a machine, and the user that its tests run as through sudo, or "" when they run as the script's own. */
 const MACHINES: [made: Made, user: string][] = [
   [{ mark: "tester\n" }, "tester"],
+  [{ mark: "tester\n", allows: true }, "tester"],
   [{ mark: null, allows: true }, ""],
   [{ mark: `${userInfo().username}\n` }, ""],
   [{ mark: "tester\n", isMac: true }, ""],
@@ -169,7 +170,7 @@ test("the tests run as the user that the image made for them, with the output, c
   assert.match(results[0]!, /given: test card watch, shard 2\/4, without herdr\/mod-check watch\/watch-main, token none\nThe checkout as it stood\njustfile\n/);
   assert.match(results[0]!, /\x1e1 1 2\x1e/);
   assert.match(results[0]!, /\x1efailed\nfailed two\n {2}a\.test\.ts:1\n {2}no\n\x1e/);
-  assert.deepEqual(results.slice(1), [results[0], results[0], results[0]]);
+  assert.deepEqual(results, MACHINES.map(() => results[0]));
 });
 
 test("a machine with no sandbox, no user for the tests and no file that lets them run without takes no runs, says why and how to let them, and never starts them", async (t) => {
@@ -181,6 +182,26 @@ test("a machine with no sandbox, no user for the tests and no file that lets the
   assert.equal(existsSync(at("ran")), false);
   assert.deepEqual(calls(), []);
 });
+
+for (const what of ["check", "run"]) {
+  test(`on a machine that takes no runs, since nothing lets the tests run with no sandbox, a ${what} still stops what an earlier run left whose script was killed, and removes its folders`, async (t) => {
+    const { home, start } = machine(t, "", { mark: null });
+    const dead = `1000000001-${process.pid}`; // Of no other test, or each would stop the other's.
+    const folders = [path.join(home, "hive-tests", dead), path.join(home, ".hive/test-runs", dead)];
+    for (const folder of folders) mkdirSync(folder, { recursive: true });
+    writeFileSync(path.join(folders[1]!, "holder"), "1 long ago\n");
+    // It says so once it runs, since ps shows the mark only from then on.
+    const left = spawn(process.execPath, ["-e", 'console.log("on"); setTimeout(() => {}, 300000)'], { detached: true, stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, [`HIVE_TEST_RUN_${dead.replace("-", "_")}`]: "1" } });
+    const ended = once(left, "exit");
+    remember(left.pid!);
+    await once(left.stdout, "data");
+    const script = start(what);
+    assert.equal(await script.ended, 255, script.said());
+    assert.match(script.said(), /this computer has no sandbox for them/);
+    assert.deepEqual(folders.filter((folder) => existsSync(folder)), []);
+    assert.deepEqual(await ended, [null, "SIGTERM"]);
+  });
+}
 
 test("a run that waits for its turn doesn't start once the owner has removed the file that lets the tests run with no sandbox, and says why", async (t) => {
   const { at, home, start } = machine(t, 'echo ran >> "$BOX/ran"; until [ -e "$BOX/go" ]; do sleep 0.05; done', { mark: null, allows: true });
@@ -198,7 +219,7 @@ test("a run that waits for its turn doesn't start once the owner has removed the
 
 /** Each row is which of the three places that a worker goes by are there, and whether it says at its start that its tests aren't sandboxed. */
 const NOTED: [there: ("sandbox" | "mark" | "file")[], isSaid: boolean][] = [
-  [["sandbox"], false],
+  [["sandbox", "file"], false],
   [["mark"], false],
   [["file"], true],
   [["mark", "file"], false],
@@ -404,7 +425,7 @@ const CANTS: [why: string, mark: string | null, spoil: (at: Machine["at"]) => vo
 
 for (const [why, mark, spoil, says, cant = CANT] of CANTS) {
   test(`a machine takes no runs, says why, starts nothing of the tests and never runs them as the worker's user when ${why}`, async (t) => {
-    const { at, start, calls } = machine(t, 'touch "$BOX/ran"', { mark });
+    const { at, start, calls } = machine(t, 'touch "$BOX/ran"', { mark, allows: true }); // With the file, only the mark keeps them from running as that user.
     spoil(at);
     for (const what of ["check", "run"]) {
       const run = start(what);
