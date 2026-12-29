@@ -1,6 +1,6 @@
 // Checks with the real Claude Code what the tests can only check with a
-// stand-in: which hooks run in a session, that its agent follows the repo's
-// CLAUDE.md, and that its commands run in the sandbox, where the guard takes
+// stand-in: that no hook of the repo's settings runs in a session, that its
+// agent follows the repo's CLAUDE.md, and that its commands run in the sandbox, where the guard takes
 // only the safe forms of those that run outside it, and no git reads a file
 // outside the worktree, as by `--pathspec-from-file` or `-F`, and that it may read
 // another repo of its card's space, but not its .env, and change nothing
@@ -210,7 +210,7 @@ try {
     const { text } = await runStep(factory, factory.steps[name]!, { factory: "", card: "Say what color the sky is.", folder: checkout, handoffs: [] });
     tell(name, [
       ["the hook on the card's branch didn't run", !existsSync(ran("card"))],
-      ["the hook on the default branch ran", existsSync(ran("default"))],
+      ["the hook on the default branch didn't run", !existsSync(ran("default"))],
       ["the agent followed CLAUDE.md", text.includes(WORD)],
     ]);
   }

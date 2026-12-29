@@ -74,7 +74,7 @@ The session has the step's sandbox, guard, rules, permission mode, model, effort
   - what an `ask` rule of the repo's settings names, such as a tool of an MCP server
 
   What the guard refuses stays refused, and so does what hive's rules keep from every agent, such as reading `~/.ssh` or changing the other repos of the card's space. The session may have read text that you don't trust, such as an issue or a web page, so read what it asks for before you approve it.
-- **The repo's hooks run here too,** outside the sandbox, [as at any step](what-an-agent-can-do.md#what-an-agent-can-do). One for `PermissionRequest`, which Claude Code runs only with someone at the keyboard, can answer such a question before you do. The status line of the repo's settings isn't shown, and their `fileSuggestion` isn't used, since each is a program that would run as you.
+- **The status line of the repo's settings isn't shown, and their `fileSuggestion` isn't used,** since each is a program that would run as you. The hooks of these settings don't run here either, [as at any step](what-an-agent-can-do.md#what-an-agent-can-do).
 - **hive doesn't watch the step's MCP servers.** The session goes on when one didn't connect, so look with `/mcp`. And hive takes [no value of a secret](mcp-servers.md#what-hive-takes-out-of-a-session) out of what you see.
 - **Shift+Tab changes the permission mode,** as in any session of Claude Code.
 - **A model that you pick with `/model` is for your turns only.** The step's next run has the step's own again, or Claude Code's default when the step names none.
