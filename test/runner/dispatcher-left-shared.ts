@@ -36,10 +36,16 @@ start();
 writeFileSync("keeper", String(process.pid));
 `;
 
-/** Has the worker's bash read that script before its own, such as for a kill of the test's. */
+/**
+ * Has the worker's bash read that script before its own, such as for a kill of the
+ * test's. SHLVL is 0 where the tests run as hive-tests. With that and a socket on
+ * stdin, which node gives it, bash takes itself for one that sshd started, and
+ * doesn't read BASH_ENV. With 1, it does.
+ */
 export function putInBash(t: TestContext, home: string, script: string): void {
   writeFileSync(path.join(home, "before.sh"), script);
   setEnv(t, "BASH_ENV", path.join(home, "before.sh"));
+  setEnv(t, "SHLVL", "1");
 }
 
 /** Starts a process that the tests leave at once, in a session of its own, from the script of that name in the home folder. */

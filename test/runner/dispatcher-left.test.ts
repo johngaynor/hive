@@ -2,13 +2,14 @@
 // What becomes of the processes that the tests of a run leave running as it ends,
 // also when ps fails or one of them starts another meanwhile. The slowest of these
 // tests are in dispatcher-left-kill.test.ts and dispatcher-left-cant-stop.test.ts.
+// The last one here is on putInBash, by which these files give the worker a kill.
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { dispatcherIn, isGoing, ownHome, rowsIn, startDispatcher, startTest, startedBy } from "../dispatching.ts";
-import { until } from "../fake-claude.ts";
+import { setEnv, until } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
 import { CANT_BE_STOPPED, FAILS, FOR_MARK, FOR_PARENTS, GOES_ON, JUMPS, NEXT, STARTS_MORE, STARTS_NEXT, putInBash, putPs } from "./dispatcher-left-shared.ts";
 import { butTurns, test } from "./dispatcher-shared.ts";
@@ -268,3 +269,13 @@ for (const [which, just, ends, jumps, says] of ENDS_IN_LOOK) {
     assert.equal(butTurns(said()), says.replace("STUCK", stuck));
   });
 }
+
+test("the worker's bash reads the script that a test gives it, also where SHLVL is 0, as where the tests run as hive-tests", async (t) => {
+  setEnv(t, "SHLVL", "0");
+  const home = ownHome(t, "echo ran");
+  putInBash(t, home, 'kill() { : > "$HOME/called"; builtin kill "$@"; }\n'); // The worker calls it as each run ends, to stop its counter.
+  await dispatcherIn(home);
+  const { said, ended } = startTest(t);
+  assert.equal(await ended, 0, said());
+  assert.ok(existsSync(path.join(home, "called")), "the worker's bash called the test's kill");
+});
