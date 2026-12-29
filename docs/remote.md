@@ -264,7 +264,7 @@ It stops the card only while that is working and still stands as `stands` says. 
 Otherwise the tool fails, and says why. Each of these texts goes on with how the card stands now, as in `It is now Asking: plan.`:
 
 - **`Not stopped: the card is no longer working where it was.`** It isn't working, or `stands` is of another moment.
-- **`Not stopped: hive can't tell which step the card is on, so it can't tell whether the card is where it was.`** The card works, but its factory can't be read by now, or something other than hive has changed its run. The app can ask `get_card` again and give the `stands` of now, which has no step in it, and `stop_card` then stops the card.
+- **`Not stopped: hive can't tell which step the card is on, so it can't tell whether the card is where it was.`** The card works, but its factory can't be read by now, or something other than hive has changed its run. The app can ask `get_card` again and give the `stands` of now, which has no step in it, and `stop_card` then stops the card. That `stands` is still good once hive can tell the step again, unless the card has moved on since.
 - **`Not stopped: the human has the card's step, so there is nothing to stop.`** You took the step over with `hive take`, and still have it.
 - **`Not stopped: hive can't read the card's run, so it can't tell whether the card is where it was.`** Stop such a card with `hive stop` in its worktree.
 - **`Not stopped: hive couldn't stop the card. What hive remote prints says why.`** `hive stop` failed, and the card works on. What it said is only in what `hive remote` prints, since it names folders and commands on this computer.

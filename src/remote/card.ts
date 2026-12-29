@@ -50,10 +50,17 @@ export function wholeOf(one: FoundCard, hidden: Hidden): WholeCard {
   };
 }
 
-/** What tells whether the card still stands as it did: another text once its status, its step, what it asks or how many hand-offs it has is another, and also when another run is in its worktree. It is a hash, since what it asks can be long, and its key has the worktree's path. With `step` null, it is what it would be while hive can't tell the step. */
-export function standsOf({ card, run }: FoundCard, step = stepOf(card)): string {
-  const parts = [card.folder, run?.started ?? null, card.status, step,card.asks?.key ?? null, card.asks?.text ?? null, run?.handoffs.length ?? null];
+/** What tells whether the card still stands as it did: another text once its status, its step, what it asks or how many hand-offs it has is another, and also when another run is in its worktree. It is a hash, since what it asks can be long, and its key has the worktree's path. With `isStepKnown` false, it is what it would be while hive can't tell the step, which is another text than that of a card on no step. It then goes by what the step follows from in the last hand-off, such as the note that the watch puts there as it sends the card back. */
+export function standsOf({ card, run }: FoundCard, isStepKnown = knowsStep(card)): string {
+  const last = run?.handoffs.at(-1);
+  const step = isStepKnown ? stepOf(card) : [last?.next, last?.answers, last?.waited, last?.note];
+  const parts = [card.folder, run?.started ?? null, card.status, step, card.asks?.key ?? null, card.asks?.text ?? null, run?.handoffs.length ?? null];
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
+}
+
+/** Whether hive can tell which step the card is on, if any. It can't while it can't read the card's run or factory, and the card has no steps then. */
+export function knowsStep({ steps }: Card): boolean {
+  return steps.length > 0;
 }
 
 /** The one card of those in `read` whose issue is `asked`, in capitals or not, or whose worktree has that name. Throws a ToolFailed when there is none, or several. */

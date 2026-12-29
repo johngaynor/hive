@@ -694,6 +694,11 @@ const IN_TRIAL = "This is a benchmark's trial, and hive keeps nothing of what it
 /** Each row is where hive follow is refused, given a repo's main folder and a card's worktree, and what it says. */
 const REFUSED: [where: string, folderOf: (checkout: string, folder: string) => string, says: (checkout: string) => string][] = [
   ["a checkout with no run, as hive stop is", (checkout) => checkout, (checkout) => hive(checkout, "stop").stderr],
+  [
+    "the worktree of a card that isn't running, whose run can't be read and that hive has no record of, as hive stop is",
+    (_, folder) => (recordOf(folder).drop(), writeFileSync(fileOf(folder), "{"), folder),
+    (checkout) => hive(path.join(`${checkout}-worktrees`, "a-card"), "stop").stderr,
+  ],
   ["a benchmark's trial", (_, folder) => (asTrial(folder), folder), () => IN_TRIAL],
   [
     "a benchmark's trial whose run something else changed",

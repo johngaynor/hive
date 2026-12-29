@@ -109,6 +109,9 @@ function works(t: TestContext, folder: string): () => void {
 const change = (folder: string, more: Partial<Run>) => saveRun({ ...readRun(folder)!, ...more });
 const ASKS = { handoffs: [{ ...handedOff("plan", "Which?", null), needsHuman: true }] };
 const TO_BUILD = { handoffs: [handedOff("plan", "The plan.", "build")] };
+const AT_END = { handoffs: [handedOff("build", "Built.", END)] };
+/** The same hand-off, with the note that the watch puts on it as it sends the card back. */
+const SENT_BACK = { handoffs: [{ ...AT_END.handoffs[0]!, note: { problem: "a check failed", commit: "0".repeat(40), text: "A check failed." } }] };
 
 const MOVED = "Not stopped: the card is no longer working where it was.";
 const THEIRS = "Not stopped: the human has the card's step, so there is nothing to stop.";
@@ -136,6 +139,14 @@ const REFUSED: [what: string, make: (folder: string, t: TestContext) => (() => v
   ["whose run can't be read by now", (folder, t) => works(t, folder), (folder) => writeFileSync(fileOf(folder), "{"), `${NO_RUN} It is now Working.`],
   ["whose run something other than hive has changed by now", (folder, t) => works(t, folder), touchRun, `${NO_STEP} It is now Working.`],
   ["whose factory can't be read by now", (folder, t) => works(t, folder), loseFactory, `${NO_STEP} It is now Working.`],
+  ["that worked on no step, at its end, and that the watch has sent back since", (folder, t) => (change(folder, AT_END), works(t, folder)), (folder) => change(folder, SENT_BACK), `${MOVED} It is now Working: build.`],
+  ["whose factory can be read again, and that has handed off since", (folder, t) => (loseFactory(folder), works(t, folder)), (folder) => change(folder, { ...TO_BUILD, factory: FACTORY }), `${MOVED} It is now Working: build.`],
+  [
+    "whose factory can be read again, and that the watch has sent back since",
+    (folder, t) => (change(folder, AT_END), loseFactory(folder), works(t, folder)),
+    (folder) => change(folder, { ...SENT_BACK, factory: FACTORY }),
+    `${MOVED} It is now Working: build.`,
+  ],
 ];
 
 /** Each row is what stop_card is given that it can't take, what it says, and the card that the record names. */

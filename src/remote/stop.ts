@@ -7,7 +7,7 @@ import { holdOf } from "../card/run-file.ts";
 import { stopWay } from "../card/stop-way.ts";
 import type { runIn } from "../card/stop-way.ts";
 import { DoneAnyway } from "./acts.ts";
-import { findCard, noCard, standsOf, wholeOf } from "./card.ts";
+import { findCard, knowsStep, noCard, standsOf, wholeOf } from "./card.ts";
 import type { WholeCard } from "./card.ts";
 import { readCards } from "./cards.ts";
 import type { FoundCard } from "./cards.ts";
@@ -59,12 +59,12 @@ export async function stopCard(asked: string, stands: string, { of, says, run }:
   throw new ToolFailed(withNow(whyElsewhere(after.one, stands) ?? "Not stopped: hive couldn't stop the card. What hive remote prints says why.", after.whole));
 }
 
-/** Why the card isn't known to be working where `stands` says, or null when it is. While hive can't read its factory, or something else changed its run, hive can't tell its step, though it may still be the same one. A `stands` from then has no step, and is still good once hive can tell the step again. */
+/** Why the card isn't known to be working where `stands` says, or null when it is. While hive can't read its factory, or something else changed its run, hive can't tell its step, though it may still be the same one. A `stands` from then says so, and is still good once hive can tell the step again, unless the card has moved on since. */
 function whyElsewhere(one: FoundCard, stands: string): string | null {
   if (one.card.status !== "Working") return MOVED;
   if (one.run === null) return "Not stopped: hive can't read the card's run, so it can't tell whether the card is where it was.";
-  if (stands === standsOf(one) || stands === standsOf(one, null)) return null;
-  return one.card.steps.length === 0 ? "Not stopped: hive can't tell which step the card is on, so it can't tell whether the card is where it was." : MOVED;
+  if (stands === standsOf(one) || stands === standsOf(one, false)) return null;
+  return knowsStep(one.card) ? MOVED : "Not stopped: hive can't tell which step the card is on, so it can't tell whether the card is where it was.";
 }
 
 /** The card in `folder`, read anew. It is found by that, since another card may have its issue or its name by now. Throws a ToolFailed when it is gone. */

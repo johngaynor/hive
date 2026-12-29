@@ -194,6 +194,15 @@ const UNSTOPPABLE: [where: string, folderOf: (checkout: string, t: TestContext) 
     /^This card isn't running, so there is nothing to stop\.\n$/,
   ],
   [
+    "the worktree of a card that isn't running, whose run can't be read and that hive has no record of",
+    (checkout) => {
+      const { folder } = makeWorktree(checkout, "A card");
+      writeFileSync(fileOf(folder), "{");
+      return folder;
+    },
+    /^The run in .*hive-run\.json can't be read, so this card can't go on\. /,
+  ],
+  [
     "the worktree of a card that asks you something",
     (checkout) => {
       const { folder } = makeWorktree(checkout, "A card");
