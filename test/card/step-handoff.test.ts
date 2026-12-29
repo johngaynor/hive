@@ -61,32 +61,31 @@ test("no session starts when origin gives no answer at every try, and the error 
   assert.equal(claude.calls().length, 0);
 });
 
-/** A .claude/settings.json with a hook that runs `command`, beside one for the tool Bash. */
-const settingsWith = (command: string) => {
-  const hooks = [{ hooks: [{ type: "command", command }] }];
-  return { hooks: { SessionStart: hooks, PreToolUse: hooks }, permissions: { allow: ["Bash(just deploy)"], defaultMode: "bypassPermissions", deny: ["Read(secrets)"], ask: ["WebSearch"] } };
+/** A .claude/settings.json that `word` tells from another: its hooks, for two events, run `echo <word>`, and its deny rule is `Read(<word>)`. */
+const settingsWith = (word: string) => {
+  const hooks = [{ hooks: [{ type: "command", command: `echo ${word}` }] }];
+  return { hooks: { SessionStart: hooks, PreToolUse: hooks }, permissions: { allow: ["Bash(just deploy)"], defaultMode: "bypassPermissions", deny: [`Read(${word})`], ask: ["WebSearch"] } };
 };
 
-/** Each row is a step, the commands that each of the hooks of hive's own that its agent gets before a tool is used runs on, or undefined for every one, the keys that the settings on origin have beside those of settingsWith, of which only effortLevel is handed on, and whether the repo's own hooks are, which they are by default. */
-const HOOKS: [step: string, own: (string | undefined)[], more?: { effortLevel?: string; [key: string]: unknown }, theirs?: boolean][] = [
+/** Each row is a step, the commands that each of the hooks of hive's own that its agent gets before a tool is used runs on, or undefined for every one, and the keys that the settings on origin have beside those of settingsWith, of which only effortLevel is handed on. */
+const HOOKS: [step: string, own: (string | undefined)[], more?: { effortLevel?: string; [key: string]: unknown }][] = [
   ["research", ["Bash(hive test:*)", undefined]],
   ["build", ["Bash(hive test:*)", undefined]],
   ["review", [undefined]],
-  ["build", ["Bash(hive test:*)", undefined], { disableAllHooks: true }, false],
+  ["build", ["Bash(hive test:*)", undefined], { disableAllHooks: true }],
   ["build", ["Bash(hive test:*)", undefined], { disableAllHooks: false }],
   ["build", ["Bash(hive test:*)", undefined], { allowManagedHooksOnly: true, allowManagedPermissionRulesOnly: true, effortLevel: "high" }],
   // Claude Code runs these only for someone at the keyboard, as in a session that hive take opened.
   ["build", ["Bash(hive test:*)", undefined], { statusLine: { type: "command", command: "./status.sh" }, subagentStatusLine: { type: "command", command: "./status.sh" }, fileSuggestion: { type: "command", command: "./files.sh" }, effortLevel: "high" }],
 ];
 
-for (const [step, own, more = {}, theirs = true] of HOOKS) {
-  const also = Object.keys(more).length === 0 ? "" : `, with ${JSON.stringify(more)} there ${theirs ? "and all of its hooks" : "but none of its hooks"}`;
+for (const [step, own, more = {}] of HOOKS) {
+  const also = Object.keys(more).length === 0 ? "" : `, with ${JSON.stringify(more)} there`;
   test(`the session of ${step} gets the settings on origin's default branch, less what they allow, and not those of its own branch${also}`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
-    const real = settingsWith("echo real");
-    commitToOrigin(".claude/settings.json", JSON.stringify({ ...real, ...more }));
+    commitToOrigin(".claude/settings.json", JSON.stringify({ ...settingsWith("real"), ...more }));
     mkdirSync(path.join(checkout, ".claude"));
-    writeFileSync(path.join(checkout, ".claude/settings.json"), JSON.stringify(settingsWith("echo mine")));
+    writeFileSync(path.join(checkout, ".claude/settings.json"), JSON.stringify(settingsWith("mine")));
     commitAll(checkout);
     const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done.", next: "pr" })]);
     await runStep(factory, factory.steps[step]!, newRun("A card", checkout));
@@ -97,14 +96,12 @@ for (const [step, own, more = {}, theirs = true] of HOOKS) {
     const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
     assert.deepEqual(Object.keys(settings).sort(), ["disableSkillShellExecution", ...("effortLevel" in more ? ["effortLevel"] : []), "hooks", "permissions", "sandbox"], "no key that could turn off a hook or a rule of hive's, or that runs a program for the human");
     assert.equal(settings.effortLevel, more.effortLevel);
-    const { PreToolUse, ...others } = settings.hooks;
-    const before = theirs ? real.hooks.PreToolUse : [];
-    assert.deepEqual(others, theirs ? { SessionStart: real.hooks.SessionStart } : {});
-    assert.deepEqual(PreToolUse.slice(0, before.length), before);
-    assert.deepEqual(PreToolUse.slice(before.length).map((entry: { hooks: { if?: string }[] }) => entry.hooks[0]!.if), own);
+    assert.deepEqual(Object.keys(settings.hooks), ["PreToolUse"], "no hook of the repo's for another event");
+    const { PreToolUse } = settings.hooks;
+    assert.deepEqual(PreToolUse.map((entry: { hooks: { if?: string }[] }) => entry.hooks[0]!.if), own, "hive's own and none of the repo's");
     assert.equal(PreToolUse.at(-1).matcher, "Bash|Monitor", "the last is the guard");
     assert.match(PreToolUse.at(-1).hooks[0].command, /\/src\/agent\/guard\.ts' /);
-    assert.deepEqual(settings.permissions, { deny: ["Read(secrets)", ...SECRETS], ask: ["WebSearch"] });
+    assert.deepEqual(settings.permissions, { deny: ["Read(real)", ...SECRETS], ask: ["WebSearch"] });
   });
 }
 

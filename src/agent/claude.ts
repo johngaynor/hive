@@ -976,20 +976,22 @@ function rulesFor({ exact, withAny }: typeof ALLOWED): string[] {
  * kept. The rest could allow more than hive does. Three more keys are left out:
  * `allowManagedHooksOnly` and `allowManagedPermissionRulesOnly`, which could
  * leave out hooks or rules of hive's, and `disableAllHooks`, which as true would
- * turn off hive's own hooks too, the guard among them. The repo's hooks are left
- * out in its place then, since they would run outside the sandbox though the
- * repo has turned them off. `statusLine`, `subagentStatusLine` and
- * `fileSuggestion` are left out too: each names a program that Claude Code runs
- * for whoever is at the keyboard, outside the sandbox and with no guard, and the
- * agent may have changed that program. The Read tool may never read what SECRETS
- * names. The other repos of the card's space are folders that the agent may
- * read, but for what shieldedIn has, and change nothing in. So is the session's
- * folder of skills, all of which it may read. No command in the text of a skill
- * there runs as the skill loads, whatever the repo says, since Claude Code would
- * run it before the agent has read the skill.
+ * turn off hive's own hooks too, the guard among them. The repo's `hooks` are
+ * always left out, for every event: Claude Code runs a hook outside the sandbox,
+ * and hive can't tell from its command, which is text for a shell, whether it
+ * runs something of the worktree, which the agent may have changed. `statusLine`,
+ * `subagentStatusLine` and `fileSuggestion` are left out too: each names a
+ * program that Claude Code runs for whoever is at the keyboard, outside the
+ * sandbox and with no guard, and the agent may have changed that program. The
+ * Read tool may never read what SECRETS names. The other repos of the card's
+ * space are folders that the agent may read, but for what shieldedIn has, and
+ * change nothing in. So is the session's folder of skills, all of which it may
+ * read. No command in the text of a skill there runs as the skill loads, whatever
+ * the repo says, since Claude Code would run it before the agent has read the
+ * skill.
  */
 function sessionSettings(repo: Settings, spec: SessionSpec, folders: GitFolders): Settings {
-  const { permissions, sandbox, disableAllHooks, allowManagedHooksOnly, allowManagedPermissionRulesOnly, statusLine, subagentStatusLine, fileSuggestion, ...settings } = repo;
+  const { permissions, sandbox, hooks, disableAllHooks, allowManagedHooksOnly, allowManagedPermissionRulesOnly, statusLine, subagentStatusLine, fileSuggestion, ...settings } = repo;
   const { deny, ask } = Object(permissions) as Settings;
   const { others = [], skills } = spec;
   const mayRead = [...others, ...(skills === undefined ? [] : [skills])];
@@ -999,10 +1001,8 @@ function sessionSettings(repo: Settings, spec: SessionSpec, folders: GitFolders)
     ...(mayRead.length > 0 ? { additionalDirectories: mayRead } : {}),
   };
   settings.disableSkillShellExecution = true;
-  const hooks = (disableAllHooks === true ? {} : Object(settings.hooks)) as Settings;
-  const before = Array.isArray(hooks.PreToolUse) ? (hooks.PreToolUse as unknown[]) : [];
   const own = spec.may === "read" ? [guard(spec, folders)] : [unlimited(spec.may), guard(spec, folders)];
-  return { ...settings, sandbox: sandboxOf(sandbox, spec, folders), hooks: { ...hooks, PreToolUse: [...before, ...own] } };
+  return { ...settings, sandbox: sandboxOf(sandbox, spec, folders), hooks: { PreToolUse: own } };
 }
 
 /** Claude Code's tools for the web. */
