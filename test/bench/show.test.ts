@@ -99,6 +99,7 @@ for (const [what, starts, compares, leaves] of STARTS) {
     const before = figures(trials, ["one", "two", "three", "four"], more);
     const shown = figures(trials, ["one", "two", "three", "four"], { ...more, starts });
     if (leaves === null) {
+      assert.deepEqual(shown.rows.testsPassed, { "as-is": 0.333333333, candidate: 0.666666667, tasks: 3, difference: 0.333333334, better: 1, worse: 0, same: 2, p: 1 }); // Fixed, since with no starts.jsonl the two are made of the same.
       assert.deepEqual(shown, before);
       assert.deepEqual(["testsFailAtStart" in shown, shown.skipped], [false, { benchmarks: 0, trials: 0 }]);
       assert.doesNotMatch(table(shown), /left out of Tests/);
