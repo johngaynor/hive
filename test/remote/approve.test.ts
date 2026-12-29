@@ -278,6 +278,27 @@ test("a request whose gate was answered another way says so once it lapses, also
   assert.ok(textOf(await edited()).endsWith(answered));
 });
 
+/** Each row is why hive can't tell whether the gate was answered another way by the time that a request lapses, and what makes it so. */
+const UNSURE: [why: string, make: (folder: string) => void][] = [
+  ["the card is gone, as once it was broken down", (folder) => rmSync(folder, { recursive: true })],
+  ["the card's run can't be read", (folder) => writeFileSync(fileOf(folder), "{")],
+  ["the card was started again", (folder) => change(folder, { started: "2026-01-02T00:00:00.000Z" })],
+];
+for (const [why, make] of UNSURE) {
+  test(`a request that lapses doesn't say that nobody confirmed it when ${why}`, async (t) => {
+    const { checkout, telegram, remote } = await begin(t);
+    await startNotifier(t, telegram);
+    const folder = gatedCard(checkout, "A card");
+    const id = await ask(remote, "a-card");
+    const { says } = await message(telegram);
+    make(folder);
+    lapse(id);
+    await says("Not approved here: the 15 minutes are over, and hive can't tell whether the gate was answered another way.");
+    await until("the request has gone", () => requests().length === 0);
+    assert.deepEqual(lines().slice(1), [{ tool: "approve_card", card: "a-card", request: id, did: "lapsed" }]);
+  });
+}
+
 test("a request whose gate was answered another way waits no more, so that the card's next gate can be asked about", async (t) => {
   const { checkout, telegram, remote } = await begin(t);
   await startNotifier(t, telegram);
@@ -599,7 +620,10 @@ test("a file among the requests that is none is passed over", async (t) => {
   const { checkout, telegram, remote } = await begin(t);
   mkdirSync(remoteFileIn(homedir(), "approvals"), { recursive: true });
   const date = (after: number) => new Date(Date.now() + after).toISOString();
-  const whole = { asked: date(-1000), lapses: date(QUARTER), card: "a-card", label: "a-card", title: "A card", worktree: homedir(), key: "a key", text: "The plan.", issue: null, pull: null };
+  const folder = gatedCard(checkout, "A card");
+  // Each is of the gate that the card waits at, so one that counted would keep the card from being asked about.
+  const key = [folder, readRun(folder)!.started, 1, 0].join(" ");
+  const whole = { asked: date(-1000), lapses: date(QUARTER), card: "a-card", label: "a-card", title: "A card", worktree: folder, key, text: "The plan.", issue: null, pull: null };
   const files = {
     half: '{"id":"half","asked":',
     other: '{"id":"other"}',
@@ -610,8 +634,8 @@ test("a file among the requests that is none is passed over", async (t) => {
   };
   for (const [name, text] of Object.entries(files)) writeFileSync(requestFile(name), text);
   await startNotifier(t, telegram);
-  gatedCard(checkout, "A card");
   const id = await ask(remote, "a-card");
+  assert.equal(JSON.parse(readFileSync(requestFile(id), "utf8")).key, key);
   await message(telegram);
   await wait(1500); // The notifier looks at the requests every half a second.
   assert.equal(sentOf(telegram).length, 1);

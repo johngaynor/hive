@@ -29,6 +29,9 @@ const LAPSED = `Not approved: nobody confirmed it within ${MINUTES} minutes.`;
 /** What a tap on Confirm gets once the request has lapsed. It may have been in time, since Telegram doesn't say when it was, and keeps it while the notifier is off. */
 const LATE = `Not approved: the ${MINUTES} minutes were over before hive could see to your tap.`;
 
+/** What a request gets that has lapsed while the run that it is of is gone, as once the card was broken down, or can't be read. */
+const UNSURE = `Not approved here: the ${MINUTES} minutes are over, and hive can't tell whether the gate was answered another way.`;
+
 /** The requests that a tap or the loop is ending now, each with what settles once it has tried to, so that only one of them does at a time. */
 const ending = new Map<string, Promise<void>>();
 
@@ -155,14 +158,15 @@ interface Came {
 
 const APPROVED: Came = { said: "Approved.", outcome: { did: "approved" } };
 
-/** The answer that the gate of the request has by now, from wherever it was given, or null when it has none, or the run can't be read or is gone, so that nothing shows one. The request's key ends with when the run started, how many hand-offs it had, and how many answers the last of those had. */
-function answerIn({ worktree, key }: Approval): string | null {
+/** The answer that the gate of the request has by now, from wherever it was given, or null when it has none. It is undefined when hive can't tell, since the run is gone, is another one or can't be read. The request's key ends with when the run started, how many hand-offs it had, and how many answers the last of those had. */
+function answerIn({ worktree, key }: Approval): string | null | undefined {
   const [started, handoffs, answers] = key.slice(worktree.length + 1).split(" ");
   try {
     const run = readRun(worktree);
-    return run?.started === started ? (run?.handoffs[Number(handoffs) - 1]?.answers[Number(answers)] ?? null) : null;
+    const handoff = run?.started === started ? run?.handoffs[Number(handoffs) - 1] : undefined;
+    return handoff && (handoff.answers[Number(answers)] ?? null);
   } catch {
-    return null;
+    return undefined;
   }
 }
 
@@ -174,10 +178,13 @@ async function wayTo({ worktree, key }: Approval): Promise<Exclude<ReturnType<ty
   return "not" in way ? { not: cutTo(`Not approved: ${way.not.replace(/^Not sent: /, "")}`, LONGEST_OUTCOME) } : way;
 }
 
-/** What came of a request that has lapsed: `said`, unless its gate was answered another way meanwhile, as in Herdr. The message then says that, since the card may well have been approved. */
+/** What came of a request that has lapsed: `said`, unless its gate was answered another way meanwhile, as in Herdr, or hive can't tell. The message then says that, since the card may well have been approved. */
 async function lapsed(approval: Approval, said: string): Promise<Came> {
-  const way = answerIn(approval) === null ? null : await wayTo(approval);
-  return { said: way !== null && "not" in way ? way.not : said, outcome: { did: "lapsed" } };
+  const outcome = { did: "lapsed" } as const;
+  const answer = answerIn(approval);
+  if (answer === undefined) return { said: UNSURE, outcome };
+  const way = answer === null ? null : await wayTo(approval);
+  return { said: way !== null && "not" in way ? way.not : said, outcome };
 }
 
 /** Runs what the tap asks for, and gives what came of it. */
