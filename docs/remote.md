@@ -323,7 +323,7 @@ What came of a request has a line of its own, which `hive notifier` writes once 
 { "time": "2026-01-05T09:25:02.000Z", "tool": "approve_card", "card": "lab-12-export-orders", "request": "5b1f0c1e-7d0e-4a53-9a52-1f3f6f6b2c11", "did": "approved" }
 ```
 
-There, `did` is `approved`, `refused by you`, `lapsed`, or `not approved` when you confirmed it and hive didn't approve the card. Then `why` is what the message in Telegram says. An `approved` one has a `why` too when the approval was saved but the command failed after that, such as when the card couldn't be broken down.
+There, `did` is `approved`, `refused by you`, `lapsed`, or `not approved` when you confirmed it in time and hive didn't approve the card. Then `why` is what the message in Telegram says. An `approved` one has a `why` too when the approval was saved but the command failed after that, such as when the card couldn't be broken down.
 
 hive's own tokens show as `<token>` in the record. While hive can't read one of these, `card`, `given` and the `why` of what came of a request are `null`. The line is written as the call ends, so a call that is under way when `hive remote` is killed has none. hive never shortens the file, so remove it when you no longer need it.
 
