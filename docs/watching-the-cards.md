@@ -116,7 +116,7 @@ A watch that runs goes on after either command.
 - **It starts only at login.** Once it has ended, also by a crash, it stays off until the next login or until you start it.
 - **Stop it from [Herdr](your-cards-in-herdr.md#the-issues-the-settings-and-the-chat),** with Stop in the bottom bar's **Services** widget, at the size Regular, in a Herdr space whose folder is that repo's. The button says Stop there only once the dispatcher runs too, or when the panel can't read whether it does. While the dispatcher is off it says Start, so press that first, which starts the dispatcher, and then Stop, which ends the dispatcher and the notifier as well, if they run. The watch's steps stop with it, as with Ctrl-C.
 - **It reads Linear's key from the keychain,** unless your login shell sets `LINEAR_API_KEY`, so save the key there first, as shown further up. hive puts no key in the file that launchd reads.
-- **`node`, `claude`, `gh` and `git` have to be on the `PATH` of a login shell,** which on a Mac is set in `~/.zprofile`, not in `~/.zshrc`. The install checks only `node`, and says so when it isn't there.
+- **`node`, `claude`, `gh` and `git` have to be on the `PATH` of a login shell,** which on a Mac is set in `~/.zprofile`, not in `~/.zshrc`. The install checks only `node` and `claude`. When one of them isn't there, it installs nothing and says so.
 - **The repo and the checkout of hive have to stay where they are.** Once you have moved the repo, uninstall its watch by the old folder and install it by the new one. Once you have moved hive, install the watches again.
 
 What a watch prints goes to a file of its own in `~/.hive`, such as `~/.hive/watch.api-1a2b3c4d.log`, which only you can read. The install says which file is whose.

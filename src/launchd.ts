@@ -50,7 +50,7 @@ export const ENDS = 30;
 /** How long hive waits until an agent that is stopped is gone, in milliseconds. */
 const GONE = (ENDS + 10) * 1000;
 
-/** How long a login shell has to say whether it finds node, in milliseconds. */
+/** How long a login shell has to say whether it finds a program, in milliseconds. */
 const CHECK_LIMIT = 30_000;
 
 /** The PATH that launchd gives what it starts. */
@@ -80,7 +80,7 @@ const watchNameOf = (repo: string): Name => `${WATCH}${path.basename(repo)}-${cr
 /** Installs the agent of this kind in place of the one before, if any, and starts it, with `args` after its command, which is its name. Gives back whether it runs now or only from the next login, and the file that gets its output. When it throws, nothing is installed, unless it is the one before that can't be stopped. */
 export async function installKind(name: Kind, args: string[], again: "always" | "after an error"): Promise<{ starts: "now" | "at login"; log: string }> {
   removeOldWeb();
-  const shell = loginShell();
+  const shell = loginShell(["node"]);
   await stop(name, GONE); // First, since it also says when there is no launchctl.
   const { plist, log } = write({ name, args: [name, ...args], folder: homedir(), again }, shell);
   const failed = launchctl("bootstrap", domain(), plist);
@@ -106,7 +106,7 @@ export async function uninstallKind(name: Kind, limit = GONE): Promise<void> {
  */
 export function installWatches(repos: string[]): string[] {
   removeOldWeb();
-  const shell = loginShell();
+  const shell = loginShell(["node", "claude"]); // A watch starts each card's agent with claude.
   launchctl("print", domain()); // Only to say when there is no launchctl.
   return repos.map((repo) => write({ name: watchNameOf(repo), args: ["watch"], folder: repo, again: "never" }, shell).log);
 }
@@ -160,16 +160,20 @@ function launchctl(...args: string[]): string | null {
   return status === 0 ? null : stderr.trim() || `launchctl ${args[0]} ended with ${status}`;
 }
 
-/** The user's login shell. Throws a HiveError when that wouldn't find node once launchd, or systemd, starts it. It has none of this terminal's environment then, whose PATH may have more. `where` is where a login shell's PATH is set, and `bare` the one that it starts with. */
-export function loginShell(where = "on a Mac is set in ~/.zprofile", bare = BARE_PATH): string {
+/** The user's login shell. Throws a HiveError that names the first of `programs`, which are words that need no quotes, that it wouldn't find once launchd, or systemd, starts it. It has none of this terminal's environment then, whose PATH may have more. `where` is where a login shell's PATH is set, and `bare` the one that it starts with. */
+export function loginShell(programs: string[], where = "on a Mac is set in ~/.zprofile", bare = BARE_PATH): string {
   const shell = process.env.SHELL || userInfo().shell || "/bin/sh";
-  const { status, error } = inLoginShell(shell, "command -v node", bare);
-  if (status === 0) return shell;
-  const why =
-    error === undefined ? `node isn't installed, or isn't on the PATH of a login shell, which ${where}`
-    : (error as NodeJS.ErrnoException).code === "ETIMEDOUT" ? `the login shell ${shell} didn't say in ${CHECK_LIMIT / 1000} seconds whether it finds node`
-    : `the login shell ${shell} can't be run: ${error.message}`;
-  throw new HiveError(`Nothing is installed, since ${why}.`);
+  for (const program of programs) {
+    // An alias or a function starts nothing for hive. So sh looks, which gets the login shell's PATH but not its aliases, and of its functions at most those that a bash exports, which unset takes away.
+    const { status, error } = inLoginShell(shell, `exec /bin/sh -c 'unset -f ${program}; command -v ${program}'`, bare);
+    if (status === 0) continue;
+    const why =
+      error === undefined ? `${program} isn't installed, or isn't on the PATH of a login shell, which ${where}`
+      : (error as NodeJS.ErrnoException).code === "ETIMEDOUT" ? `the login shell ${shell} didn't say in ${CHECK_LIMIT / 1000} seconds whether it finds ${program}`
+      : `the login shell ${shell} can't be run: ${error.message}`;
+    throw new HiveError(`Nothing is installed, since ${why}.`);
+  }
+  return shell;
 }
 
 /** Has the login shell do `command` with the environment that launchd gives it, but with `bare` as its PATH. What it prints isn't read, since what a profile leaves running can hold that open. */
