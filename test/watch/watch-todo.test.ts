@@ -526,6 +526,37 @@ test("the first pass once claude can be started again starts the issues in Todo,
   assert.deepEqual([foldersOf(checkout), told()], [started, [2, 2, 2]]);
 });
 
+test("when claude can't be started for one reason and then, before it ever starts, for another, the watch says the new reason too, but writes no second event", async (t) => {
+  const { checkout, watch, said } = todoRepo(t);
+  const events = freshEvents(t);
+  fakeTodo(t, [freeOne(5)]);
+  const file = loseClaude(t);
+  await pass(watch);
+  const [, make, whyOf] = CANT[1]!;
+  make(file);
+  await pass(watch);
+  await pass(watch);
+  const whys = [NOT_THERE, whyOf(file)];
+  assert.deepEqual(said, whys.map(CANT_START));
+  assert.deepEqual(didFor(checkout, "LAB").sort(), whys.map(CANT_START_DID).sort());
+  assert.deepEqual(events(), [{ event: "cant-start", repo: checkout, summary: `No issue in Todo is started: ${NOT_THERE}` }]);
+  assert.deepEqual(foldersOf(checkout), []);
+});
+
+test("a claude that starts, but ends at once with an error when it is asked for its version, holds no issue in Todo back", async (t) => {
+  const { checkout, watch, said } = todoRepo(t);
+  const events = freshEvents(t);
+  fakeTodo(t, [freeOne(5)]);
+  // 127 is how a script with `#!/usr/bin/env node` ends where there is no node.
+  const folder = commands(t, { claude: `if [ "$1" = --version ]; then echo asked >> "$0-asked"; exit 127; fi\nPATH="${process.env.PATH}" exec claude "$@"` });
+  await pass(watch);
+  await idle(watch);
+  assert.ok(existsSync(path.join(folder, "claude-asked")), "this claude is the one that was asked");
+  assert.deepEqual(foldersOf(checkout), [folderOfOne(checkout, 5)]);
+  assert.ok(!said.some((line) => line.startsWith("hive starts none")), said.join("\n"));
+  assert.ok(!events().some(({ event }) => event === "cant-start"));
+});
+
 /** Puts a claude first on the PATH that never answers what its version is, and goes on to the one behind it with all else. Gives back the process of each that was asked that. */
 function silentClaude(t: TestContext): () => number[] {
   const folder = commands(t, { claude: `if [ "$1" = --version ]; then echo $$ >> "$0-asked"; exec sleep 1000; fi\nPATH="${process.env.PATH}" exec claude "$@"` });
@@ -547,10 +578,15 @@ test("a claude that hasn't said its version after 10 seconds counts as started, 
   const { checkout, watch, said } = todoRepo(t);
   fakeTodo(t, [5, 6].map(freeOne));
   const asked = silentClaude(t);
-  await pass(watch);
+  const began = performance.now();
+  const passing = pass(watch);
+  await until("claude is asked", () => asked().length === 1, 30);
+  await until("the claude that was asked has ended", () => hasEnded(asked()[0]!), 60); // Far more than the 10 seconds, for a machine that stalls.
+  const took = performance.now() - began;
+  assert.ok(took >= 9_900, `it was ended after only ${took} ms`); // A timer may fire a little early.
+  await passing;
   await idle(watch);
   assert.equal(asked().length, 1);
-  await until("the claude that was asked has ended", () => hasEnded(asked()[0]!));
   assert.deepEqual(foldersOf(checkout), [5, 6].map((number) => folderOfOne(checkout, number)));
   assert.ok(!said.some((line) => line.startsWith("hive starts none")), said.join("\n"));
 });
