@@ -55,6 +55,10 @@ export interface Entry {
   limit?: "usage" | "credits" | undefined;
   /** When that usage limit resets, where Claude Code said so, in UTC. */
   resets?: string | undefined;
+  /** When it crashed since claude couldn't be started, the system's code for that, such as ENOENT. */
+  code?: string | undefined;
+  /** The PATH that hive looked for claude on then, whole, which begins with the folder of hive's own `hive`. */
+  path?: string | undefined;
   /** The machine that the tests ran on. With none, they ran here, and this computer had no name then. */
   on?: string | undefined;
   /** How many tests there were, when they report it. */
@@ -174,9 +178,9 @@ export function logTaken(run: Run, step: string, session: string): { ended: () =
   };
 }
 
-/** What the line of a session that crashed with `error` has of why. */
-function crashOf(file: string, { message, session, limit }: SessionError): Partial<Entry> {
-  return { cost: stepCost(file, session?.id, session?.cost), session: session?.id, why: message, limit: limit?.kind, resets: limit?.resets?.toISOString() };
+/** What the line of a session that crashed with `error` has of why. Any error can come here, so the code and the path are only those in `unstarted`, and not those that an error of a file has of its own. */
+function crashOf(file: string, { message, session, limit, unstarted }: SessionError): Partial<Entry> {
+  return { cost: stepCost(file, session?.id, session?.cost), session: session?.id, why: message, limit: limit?.kind, resets: limit?.resets?.toISOString(), code: unstarted?.code, path: unstarted?.path };
 }
 
 /** How a run of the tests ended. */
