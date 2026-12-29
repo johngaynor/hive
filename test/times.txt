@@ -5,6 +5,7 @@
 4.4 test/agent/subagents.test.ts
 36.1 test/bench/add.test.ts
 28.7 test/bench/bench-ended.test.ts
+27.8 test/bench/bench-judged.test.ts
 21.3 test/bench/bench-refused.test.ts
 12.4 test/bench/bench-starts.test.ts
 17.4 test/bench/bench-stopped.test.ts

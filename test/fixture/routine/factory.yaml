@@ -1,0 +1,19 @@
+schemaVersion: "0.2.0"
+name: Routine
+description: Finds what the repo no longer uses, for hive's own tests
+repositories: []                # none, since a routine works in the repo that it is started in
+workerDefaults:
+  harness: { type: claude-code, model: "" }
+blueprint:
+  worker: finder
+  start: { to: find }
+  stages:
+    find:
+      worker: finder
+      x-hive:
+        model: opus
+        subagents: true
+        card: Flow/research
+      prompt: { file: stages/find.md }
+      outputs: Each finding, with its place.
+      to: end

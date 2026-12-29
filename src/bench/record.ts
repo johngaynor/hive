@@ -3,8 +3,8 @@
 // starts and one as it ends, and hive-bench/<id>/ for each of them, with
 // trials.jsonl, which has a line for each trial that ended, beside a folder for
 // what the trial did, and starts.jsonl, which has one for the tests at the commit
-// that each task starts from. It writes these, and reads all but the last for hive
-// bench show. It also reads what the repo's log says of steps and costs.
+// that each task starts from. It writes these, and reads them for hive bench show.
+// It also reads what the repo's log says of steps and costs.
 
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -53,7 +53,14 @@ export interface TrialLine extends Went {
   why?: string;
   /** Whether all the tests passed on what it left, or null when they weren't run, as when it couldn't start. */
   testsPassed: boolean | null;
+  /** The label that a judge gave it, or null when it wasn't judged, as when it didn't end done. Not there when the suite has no correctnessScorer. */
+  correct?: Correct | null;
+  /** What that judge cost, in US dollars, which `cost` doesn't have in it. It is there whenever `correct` is. */
+  judgeCost?: number;
 }
+
+/** Whether a trial did its task: it meets each item of the task's success criteria, or all but one and at least one, or fewer. */
+export type Correct = "right" | "partly" | "wrong";
 
 /** A line of starts.jsonl, on the tests at the commit that a task starts from, before a trial changes anything. */
 export interface StartLine {
@@ -89,6 +96,8 @@ export interface Kept extends Benchmark {
   skipped: number;
   /** The text of its trials.jsonl, which is empty when it has none. */
   trials: string;
+  /** The text of its starts.jsonl, which is empty when it has none, as for a benchmark from before hive kept one. */
+  starts: string;
   /** How often the step review sent that trial back to an earlier one, by the log that hive kept of the trial, or null when that is gone, can't be read, or doesn't agree with the trial's line on what each step took and how often one sent it back. It is 0 for a trial whose card couldn't start, which has no log. */
   sentBackByReview: (trial: TrialLine) => number | null;
 }
@@ -105,6 +114,9 @@ const folderOf = (list: string, id: string): string => path.join(path.dirname(li
 /** The file in the folder of a benchmark with a line for each trial that ended. */
 const trialsIn = (folder: string): string => path.join(folder, "trials.jsonl");
 
+/** The one there with a line for the tests at the commit that each task starts from. */
+const startsIn = (folder: string): string => path.join(folder, "starts.jsonl");
+
 /** What a trial's folders are called, such as `lab-123-as-is-1`, which no other trial of its benchmark has. */
 export const nameOf = ({ task, side, n }: Which): string => `${task}-${side}-${n}`;
 
@@ -118,7 +130,7 @@ export function recordIn(real: string, id: string) {
     started: (benchmark: Benchmark) => add(list, { time: new Date().toISOString(), id, ...benchmark }),
     ended: (ended: How) => add(list, { time: new Date().toISOString(), id, ended }),
     trial: (line: TrialLine) => add(trialsIn(folder), line),
-    start: (line: StartLine) => add(path.join(folder, "starts.jsonl"), line),
+    start: (line: StartLine) => add(startsIn(folder), line),
   };
 }
 
@@ -152,7 +164,7 @@ export function keptBench(checkout: string, id?: string): Kept {
       return null;
     }
   };
-  return { id: start.id, time, suite, factories, tasks, runs, end: good.filter(isEnd).findLast((one) => one.id === start.id) ?? null, skipped, trials: textOf(trialsIn(folder)), sentBackByReview };
+  return { id: start.id, time, suite, factories, tasks, runs, end: good.filter(isEnd).findLast((one) => one.id === start.id) ?? null, skipped, trials: textOf(trialsIn(folder)), starts: textOf(startsIn(folder)), sentBackByReview };
 }
 
 /** The lines in the `text` of a file that hive keeps which `isGood` takes, and how many others that aren't blank it has, such as one that was cut off when the disk was full, with the next one behind it. */
