@@ -105,7 +105,7 @@ export function importsIn(written: string): NonNullable<Run["imports"]> {
 }
 
 /** Throws a HiveError when the `Repo/` label among `labels`, those of the issue that `card` came from, names another repo than `repo`, or none of its space. An issue with no such label is for the repo that it is started in. */
-function refuseOthers(repo: RepoInSpace, card: string, labels: string[]): void {
+export function refuseOthers(repo: RepoInSpace, card: string, labels: string[]): void {
   const whose = repoOfIssue(labels, repo);
   if (whose.is === "own" || whose.is === "unlabelled") return;
   const has = `${headOf(card).id ?? "The card"} has the label ${whose.label}`;

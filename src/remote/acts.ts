@@ -1,13 +1,13 @@
 // The record of what the tools of hive remote that act did, for the human to see
 // afterwards what an app did: a line of JSON for each call, also for one that was
-// refused, in a file that only the user can read. What came of an approval that an app
-// asked for has a line of its own, which the notifier writes. None of hive's own
-// tokens is in it.
+// refused, in a file that only the user can read. What came of an approval or a start
+// that an app asked for has a line of its own, which the notifier writes. None of
+// hive's own tokens is in it.
 
 import { closeSync, writeFileSync } from "node:fs";
 import { saidBy } from "../error.ts";
 import { openOwn, writeOwn } from "../files.ts";
-import type { Approval } from "./approvals.ts";
+import type { Request } from "./approvals.ts";
 import { remoteFile } from "./files.ts";
 import { ToolFailed, cut, ownTokens, withoutTokens } from "./texts.ts";
 
@@ -16,7 +16,7 @@ export class DoneAnyway extends ToolFailed {}
 
 /** The line of one call, until it is written. */
 export interface Act {
-  /** Notes the name of the card's worktree, once the card is found. */
+  /** Notes the name of the card's worktree, or of the issue that is to start, once that is found. */
   of: (card: string) => void;
   /** Notes the id of the request that the call made, so that the line says that it asked. */
   asks: (request: string) => void;
@@ -34,7 +34,7 @@ export function actOf(tool: string, given: unknown, says: (text: string) => void
     says(`hive remote can't write to ${file}, so ${tool} did nothing: ${saidBy(error)}`);
     throw new ToolFailed(`hive can't write down what ${tool} does, so it did nothing. What hive remote prints says why.`);
   }
-  const asked = Object(given).card as unknown;
+  const asked = Object(given)[tool === "start_card" ? "issue" : "card"] as unknown;
   let card = typeof asked === "string" ? asked : null;
   let request: string | null = null;
   const ends = (why: string | null) => {
@@ -51,19 +51,21 @@ export function actOf(tool: string, given: unknown, says: (text: string) => void
   return { of: (name) => (card = name), asks: (id) => (request = id), ends };
 }
 
-/** What came of an approval that approve_card asked for, when the human confirmed it: `why` says why hive didn't approve it, or what failed once it had. */
-export type Outcome = { did: "refused by you" | "lapsed" } | { did: "approved"; why?: string } | { did: "not approved"; why: string };
+/** What came of what approve_card or start_card asked for. When the human confirmed it, `why` says why hive didn't do it, or what failed once it had. */
+export type Outcome = { did: "refused by you" | "lapsed" } | { did: "approved" | "started"; why?: string } | { did: "not approved" | "not started"; why: string };
 
-/** Writes the line of what came of the request `approval`. It never throws, and `says` is told when it can't be written, since what was done counts for more. While hive can't read one of its tokens, `card` and `why` are null, since that may be in them. */
-export function noteOutcome({ id, card }: Approval, outcome: Outcome, says: (text: string) => void): void {
+/** Writes the line of what came of the request, where `card` is the issue of one to start a card. It never throws, and `says` is told when it can't be written, since what was done counts for more. While hive can't read one of its tokens, `card` and `why` are null, since that may be in them. */
+export function noteOutcome(request: Request, outcome: Outcome, says: (text: string) => void): void {
   const file = remoteFile("acts.jsonl");
+  const { id } = request;
+  const [tool, card, what] = request.tool === "start_card" ? [request.tool, request.issue, "start"] : ["approve_card", request.card, "approval"];
   try {
     const tokens = tokensOrNull();
     const clean = (text: string) => (tokens === null ? null : cut(withoutTokens(text, tokens)));
-    const line = { time: new Date().toISOString(), tool: "approve_card", card: clean(card), request: id, did: outcome.did, ...("why" in outcome && outcome.why !== undefined && { why: clean(outcome.why) }) };
+    const line = { time: new Date().toISOString(), tool, card: clean(card), request: id, did: outcome.did, ...("why" in outcome && outcome.why !== undefined && { why: clean(outcome.why) }) };
     writeOwn(file, `${JSON.stringify(line)}\n`, "a"); // In one write, since hive remote may be at it too.
   } catch (error) {
-    says(`The notifier couldn't write to ${file} what came of the approval of ${card}: ${saidBy(error)}`);
+    says(`The notifier couldn't write to ${file} what came of the ${what} of ${card}: ${saidBy(error)}`);
   }
 }
 

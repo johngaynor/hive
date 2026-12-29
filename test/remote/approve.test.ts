@@ -6,105 +6,29 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import type { TestContext } from "node:test";
-import { lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
-import type { Run } from "../../src/card/run-types.ts";
+import { lockRun, readRun } from "../../src/card/run-file.ts";
 import { END } from "../../src/factory/factory.ts";
 import { save } from "../../src/files.ts";
 import { fileOf } from "../../src/git/git.ts";
 import { noteOutcome } from "../../src/remote/acts.ts";
 import type { Approval } from "../../src/remote/approvals.ts";
 import { CLI, LIMIT, test, until } from "../dispatching.ts";
-import { fakeClaude, fakeGhIssue, inSpace, modeOf } from "../fake-claude.ts";
+import { fakeClaude, fakeGhIssue } from "../fake-claude.ts";
 import { asks } from "../fake-cli.ts";
-import type { FakeTelegram } from "../fake-telegram.ts";
-import { PAIRED, buttonsOf, fresh, kept, notifierFile, sentOf, startNotifier, taken, textOf } from "../notify/notifier-shared.ts";
-import { aRepo, acting, actsIn, approveCard, getCard, handedOff, newCard, remoteFileIn, startRemote } from "./remote-shared.ts";
+import { PAIRED, buttonsOf, notifierFile, sentOf, startNotifier, taken, textOf } from "../notify/notifier-shared.ts";
+import { GROUP, NOBODY, QUARTER, ask, begin, editsOf, gatedCard, lapse, lines, message, noteSent, prints, requestFile, requests, sentAt } from "./asks-shared.ts";
+import { acting, approveCard, change, getCard, handedOff, remoteFileIn, standsOf } from "./remote-shared.ts";
 import type { Remote } from "./remote-shared.ts";
 
-const ASKED = "Asked. The approval waits for you to confirm it in Telegram, for 15 minutes.";
 const LAPSED = "Not approved: nobody confirmed it within 15 minutes.";
 const LATE = "Not approved: the 15 minutes were over before hive could see to your tap.";
-const QUARTER = 15 * 60 * 1000;
 
-const change = (folder: string, more: Partial<Run>) => saveRun({ ...readRun(folder)!, ...more });
-const AT_GATE: Partial<Run> = { handoffs: [handedOff("plan", "The plan.", "build")], labels: ["Flow/approve-plan"] };
-
-/** A card that waits at the gate after its plan, and what the plan says. Gives back its worktree. */
-function gatedCard(checkout: string, name: string, { text = name, plan = "The plan." } = {}): string {
-  const folder = newCard(checkout, name, text);
-  change(folder, { ...AT_GATE, handoffs: [handedOff("plan", plan, "build")] });
-  return folder;
-}
-
-/** What hive remote keeps for the notifier, each file by its name. */
-const requests = () => (existsSync(remoteFileIn(homedir(), "approvals")) ? readdirSync(remoteFileIn(homedir(), "approvals")).filter((name) => name.endsWith(".json")) : []);
-const requestFile = (id: string) => remoteFileIn(homedir(), `approvals/${id}.json`);
-/** Has the request have been asked so long ago that it has lapsed. */
-const lapse = (id: string) => save(requestFile(id), JSON.stringify({ ...JSON.parse(readFileSync(requestFile(id), "utf8")), lapses: new Date(Date.now() - 1000).toISOString() }));
-
-/** A hive remote in a home folder where nothing was asked before, a repo in the space acme, and a fake Telegram, with a chat paired unless `paired` is false. Every event is switched off. */
-async function begin(t: TestContext, { paired = true, group = false } = {}) {
-  const clear = () => ["approvals", "acts.jsonl"].forEach((name) => rmSync(remoteFileIn(homedir(), name), { recursive: true, force: true }));
-  clear();
-  t.after(clear);
-  const { checkout } = aRepo(t);
-  inSpace(t, checkout, { name: "acme" });
-  const { telegram, saved } = fresh(t, { paired, notify: "", ...(group && { pairing: { chat: GROUP, user: PAIRED } }) });
-  return { checkout, telegram, saved, remote: await startRemote(t) };
-}
-
-const GROUP = -500;
-
-const standsOf = async (remote: Remote, card: string): Promise<string> => (await getCard(remote, { card })).found.stands;
 const waitsOf = async (remote: Remote, card: string) => (await getCard(remote, { card })).found.waits_for_you;
-
-/** The lines of the record, without their times, once each time is seen to be in UTC. */
-const lines = () =>
-  actsIn(homedir()).map(({ time, ...line }) => {
-    assert.equal(new Date(time).toISOString(), time);
-    return line;
-  });
-
-/** Asks to approve the card, and gives the id of the request, once it is seen to be asked. */
-async function ask(remote: Remote, card: string): Promise<string> {
-  const given = { card, stands: await standsOf(remote, card) };
-  assert.deepEqual(await approveCard(acting(remote), given), { isError: false, text: ASKED, found: null });
-  const { request, ...line } = lines().at(-1);
-  assert.deepEqual(line, { tool: "approve_card", card, given, did: "asked" });
-  assert.equal(modeOf(requestFile(request)), 0o600);
-  return request;
-}
-
-/** The message with that number, once it was sent and the notifier has kept it. */
-async function message(telegram: FakeTelegram, number = 1) {
-  await until("the message is sent", () => sentOf(telegram).length >= number);
-  await kept(number);
-  const sent = sentOf(telegram)[number - 1]!;
-  const data = (name: string) => buttonsOf(sent).find(({ text }) => text === name)?.callback_data ?? assert.fail(`no ${name}`);
-  const edits = () => editsOf(telegram).filter(({ body }) => body.chat_id === sent.body.chat_id && body.message_id === number);
-  return {
-    sent,
-    text: textOf(sent),
-    tap: (name: string, sender?: number) => telegram.press(sent.body.chat_id as number, number, data(name), sender),
-    /** The last edit of this very message, once there are that many. */
-    edited: async (count = 1) => {
-      await until("the message is edited", () => edits().length >= count);
-      return edits().at(-1)!;
-    },
-    /** Waits until this very message says that under its text. */
-    says: (outcome: string) => until(`the message says ${outcome}`, () => edits().length > 0 && textOf(edits().at(-1)!) === `${textOf(sent)}\n\n${outcome}`),
-  };
-}
-
-const editsOf = (telegram: FakeTelegram) => telegram.asked().filter(({ method }) => method === "editMessageText");
-
-/** Waits until what a process has printed, which comes through a pipe, has that. */
-const prints = ({ said }: { said: () => string }, what: RegExp) => until(`it prints ${what}`, () => what.test(said()));
 
 test("an approval that an app asks for is sent to the paired chat, and only a tap on Confirm there approves the card", async (t) => {
   fakeClaude(t, [asks]);
@@ -132,7 +56,7 @@ test("an approval that an app asks for is sent to the paired chat, and only a ta
   assert.deepEqual(await waitsOf(remote, card), { lapses });
 
   const { sent, text, tap, edited } = await message(telegram);
-  const at =telegram.times()[telegram.tried().findIndex(({ method }) => method === "sendMessage")]!;
+  const at = sentAt(telegram);
   assert.ok(at - Date.parse(asked) <= 5000, `it was sent after ${at - Date.parse(asked)} ms`);
   assert.deepEqual([sent.body.chat_id, sent.body.disable_notification, text], [PAIRED, undefined, `An AI app asks to approve LAB-12: Export orders\n\n${plan}`]);
   const links = [{ text: "Open PR", url: "https://github.com/acme/api/pull/7" }, { text: "Open in Linear", url: link }];
@@ -243,8 +167,7 @@ for (const [when, noted, then, isLeft] of KILLED) {
     const id = await ask(remote, "a-card");
     const { tap, says } = await message(telegram);
     assert.equal(await first.stop(), 130);
-    const all = JSON.parse(readFileSync(notifierFile("sent"), "utf8"));
-    save(notifierFile("sent"), JSON.stringify({ ...all, sent: all.sent.map((one: object) => ({ ...one, ...noted })) }));
+    noteSent(noted);
     change(folder, { handoffs: APPROVED });
     then(id, tap);
     await startNotifier(t, telegram);
@@ -552,19 +475,9 @@ test("the line of what came of a request has none of hive's tokens, is cut, and 
   assert.deepEqual(wrote("a-card", `Not approved: ${remote.token}.`), { ...line, card: null, why: null });
 });
 
-const NO_PERSON = "Not asked: hive doesn't know who paired its Telegram chat, so nobody can confirm it there. Pair the chat again with hive notifier unpair and hive notifier pair.";
-
-/** Each row is why nobody could confirm a request, what makes it so in the notifier's files, whether the notifier runs, and what is said. */
-const NOBODY: [why: string, make: () => void, runs: boolean, says: string][] = [
-  ["no chat is paired", () => rmSync(notifierFile("chat")), true, "Not asked: no Telegram chat is paired with hive."],
-  ["the notifier doesn't run", () => {}, false, "Not asked: hive's notifier doesn't run."],
-  ["a group is paired, and hive doesn't know by whom", () => writeFileSync(notifierFile("chat"), `${GROUP}\n`), true, NO_PERSON],
-  ["who paired the chat can't be read", () => mkdirSync(notifierFile("user")), true, NO_PERSON],
-  ["who paired the chat is empty", () => writeFileSync(notifierFile("user"), ""), true, NO_PERSON],
-  ["hive can't read which chat is paired", () => (rmSync(notifierFile("chat")), mkdirSync(notifierFile("chat"))), true, "hive couldn't ask to approve the card. What hive remote prints says why."],
-];
-for (const [what, make, runs, why] of NOBODY) {
+for (const [what, make, runs, says] of NOBODY) {
   test(`approve_card asks nothing when ${what}, and says so`, async (t) => {
+    const why = says("approve the card");
     const { checkout, telegram, remote } = await begin(t);
     if (runs) await startNotifier(t, telegram);
     make();

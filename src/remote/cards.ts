@@ -148,7 +148,7 @@ export function saidIn({ card, last }: FoundCard): string | null {
 }
 
 /** Throws a ToolFailed that names the spaces when `asked` is no name of one of them. */
-function refuseOther(asked: unknown, spaces: ReturnType<typeof spacesOrFail>, tokens: string[]): void {
+export function refuseOther(asked: unknown, spaces: ReturnType<typeof spacesOrFail>, tokens: string[]): void {
   if (spaces.some(({ name }) => name === asked)) return;
   const hidden = hiding(tokens, spaces.map(({ folder }) => folder));
   const wrong = typeof asked === "string" ? `There is no space "${shown(asked, hidden)}".` : "space is to be the name of a space, as text.";

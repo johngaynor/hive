@@ -2,8 +2,8 @@
 // server with no session and no stream needs: each POST has one message, and the
 // answer to a request is one JSON object. Who may ask is checked before anything
 // else of a request counts. The tools only read, but for those that need the act
-// token, which stop, answer or resume a card or ask the human to approve one, and each
-// call of which is recorded.
+// token, which stop, answer or resume a card or ask the human to approve or start one,
+// and each call of which is recorded.
 
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
@@ -22,6 +22,7 @@ import { listCards } from "./cards.ts";
 import { answerCard, resumeCard } from "./go-on.ts";
 import { getCardLog } from "./log.ts";
 import { listSpaces } from "./spaces.ts";
+import { askStart } from "./start.ts";
 import { stopCard } from "./stop.ts";
 import { ToolFailed, hiding, ownTokens, shown } from "./texts.ts";
 
@@ -43,7 +44,7 @@ interface Definition {
 }
 
 /** A tool: its definition, what it does, to follow "couldn't" in a text that says that it couldn't, and what gives that by its arguments. One that acts on a card, or asks the human to, needs the act token, and each call of it is recorded. It may also answer with a text alone. */
-type Tool = { definition: Definition; does: string } & ({ needs?: undefined; call: (given: Record<string, unknown>) => object } | { needs: "act"; call: (given: Record<string, unknown>, on: Acting & Pick<Act, "asks">) => Promise<object> | string });
+type Tool = { definition: Definition; does: string } & ({ needs?: undefined; call: (given: Record<string, unknown>) => object } | { needs: "act"; call: (given: Record<string, unknown>, on: Acting & Pick<Act, "asks">) => Promise<object | string> | string });
 
 /** What a client is told of the argument that names a card. */
 const CARD = { type: "string", description: "The card's issue, such as LAB-123 or #12, or the name of its worktree, as list_cards gives it." };
@@ -177,6 +178,26 @@ const TOOLS: Tool[] = [
     does: "ask to approve the card",
     needs: "act",
     call: ({ card, stands }, on) => approveCard(cardNamed("approve_card", card), standsGiven("approve_card", stands), on),
+  },
+  {
+    definition: {
+      name: "start_card",
+      description:
+        `Asks the human to start a hive card for an issue that is there already, as hive run does. It starts nothing itself: the human confirms or refuses in Telegram, within ${MINUTES} minutes. Use it only when the human asks to start that issue. It takes no text of a card, so make the issue in its tracker first when there is none. In a space with several repos, the issue's label Repo/<name> says which one it is for. When the card can't start, nothing is asked, and the answer says why. To see what came of it, call list_cards: the card is there once it has started.`,
+      inputSchema: {
+        type: "object",
+        properties: {
+          issue: { type: "string", description: "The issue's name, such as LAB-123 or #12." },
+          space: { type: "string", description: "The name of the space to start it in, as list_spaces gives it." },
+        },
+        required: ["issue", "space"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false },
+    },
+    does: "ask to start the card",
+    needs: "act",
+    call: ({ issue, space }, on) => askStart(issue, space, on),
   },
 ];
 

@@ -68,6 +68,8 @@ export interface Sent {
   started?: string;
   /** Of an approval that an app asks for: the id of the request, which its two buttons answer. Its `keys` are empty, since the request has the key of its gate. */
   approval?: string;
+  /** Of what an app asks for: set when that is to start a card, and not an approval. All else that is said of an approval here is so for a start too, but that it has no worktree. */
+  tool?: "start_card";
   /** Of that approval: set as a tap on its Confirm is about to approve the card, so that the tap, when it comes again since the notifier was killed right then, finds that it did. */
   confirmed?: true;
   /** Of that approval: what came of it, once it was answered or has lapsed, so that another tap only has the message say so again. */

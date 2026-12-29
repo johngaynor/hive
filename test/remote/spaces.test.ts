@@ -7,18 +7,11 @@ import { chmodSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "nod
 import { homedir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
-import { git } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { test } from "../dispatching.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
 import { inSpace, linkSecondRepo, swap } from "../fake-claude.ts";
-import { aRepo, listSpaces, remoteFileIn, spaced, startRemote } from "./remote-shared.ts";
-
-/** Has the space's own factory small be for the repo acme/`name` alone. */
-const smallIsFor = (space: string, name: string) => swap(path.join(space, "factories/small"), "factory.yaml", "repositories: []", `repositories: [{ owner: acme, name: ${name} }]`);
-
-/** Has the repo in `checkout` be acme/`name` on GitHub. */
-const onGitHub = (checkout: string, name: string) => void git(checkout, "remote", "add", "upstream", `https://github.com/acme/${name}.git`);
+import { aRepo, listSpaces, onGitHub, remoteFileIn, smallIsFor, spaced, startRemote } from "./remote-shared.ts";
 
 test("list_spaces gives each space by name with its repos, and no why where all of them work", async (t) => {
   const [one, two] = [aRepo(t), aRepo(t)];
