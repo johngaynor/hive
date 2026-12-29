@@ -116,8 +116,9 @@ const MOST_STARTS = 5;
  * by something that is starting it itself, such as a routine: the one that comes
  * first starts it, and the watch says nothing when that is the other.
  * Once MOST_STARTS have started, it looks at no more of the list and says nothing
- * of the rest, which the next passes come to. One that it leaves alone doesn't
- * count, but one that something else gave a card meanwhile does.
+ * of the rest, which the next passes come to. What counts is
+ * what startIssue gives back as started, so one that it leaves alone doesn't, but
+ * one that it finds a card of by then, which something else started, does.
  * It comes after the cards are looked at, so that what a merge started has a card
  * by then.
  */
