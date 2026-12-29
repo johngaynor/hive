@@ -293,7 +293,7 @@ It answers the card only while that still stands as `stands` says. The card may 
 
 Otherwise the tool fails, says why, and changes nothing. Each of these texts but that of a gate goes on with how the card stands now, as in `It is now Working: build.`:
 
-- **`Not answered: the card waits at a gate, and answer_card approves none.`**
+- **`Not answered: the card waits at a gate, and answer_card approves none. Ask for the approval with approve_card.`** [`approve_card`](#the-tool-approve_card) asks you to approve it.
 - **`Not answered: the human has the card's step.`** You took the step over with `hive take`, and still have it.
 - **`Not answered: this was already answered.`** The question that the app read has its answer by now, from you or from an app.
 - **`Not answered: the card no longer stands as it did.`** `stands` is of another moment.

@@ -137,7 +137,7 @@ const TOOLS: Tool[] = [
     definition: {
       name: "answer_card",
       description:
-        "Answers what one hive card asks, or tells a card that is stuck what to do differently, as hive answer does, and has it go on. Use it only when the human asked for that answer, or left it to you. It is for a card whose status is Asking or Stuck. It approves no gate, whatever the text is: a card whose status is Approve? is the human's to answer. Call get_card first, and give the stands that it gave. The card gets the text only while it still stands as it did then. Otherwise nothing changes, and the answer says why and how the card stands now. Once it is under way, the card runs on by itself. Gives the card as get_card does.",
+        "Answers what one hive card asks, or tells a card that is stuck what to do differently, as hive answer does, and has it go on. Use it only when the human asked for that answer, or left it to you. It is for a card whose status is Asking or Stuck. It approves no gate, whatever the text is: a card whose status is Approve? is the human's to answer, whom approve_card asks. Call get_card first, and give the stands that it gave. The card gets the text only while it still stands as it did then. Otherwise nothing changes, and the answer says why and how the card stands now. Once it is under way, the card runs on by itself. Gives the card as get_card does.",
       inputSchema: {
         type: "object",
         properties: {
