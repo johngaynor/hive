@@ -29,7 +29,7 @@ import type { Handoff, Taken } from "../../src/card/run-types.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { lock, thisProcess } from "../../src/lock.ts";
 import { agentNote, lockRun, lockStart, readRun, recordOf as savedRecordOf, saveRun } from "../../src/card/run-file.ts";
-import { lockTests, noteTests, reportTests, testsReport } from "../../src/runner/tests-report.ts";
+import { lockTests, noteTests, noteWait, reportTests, testsReport } from "../../src/runner/tests-report.ts";
 import { lockRoutine } from "../../src/routine/routine-note.ts";
 import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { underWayThrough } from "../../src/space/edit.ts";
@@ -1380,11 +1380,14 @@ test("the panel has each of two routines that run at once, until its hive is kil
   assert.deepEqual((await routinesOf(checkout)).running.map(({ pid }) => pid), [process.pid]);
 });
 
-/** Each row is the workers of the dispatcher, given the routine's checkout, or null when it can't say, how many runs of that there are, whether one of them runs here without the dispatcher, and how many wait. */
-const WAITING: [what: string, workers: ((checkout: string) => WorkerState[]) | null, runs: number, here: boolean, waiting: number | null][] = [
+/** Each row is the workers of the dispatcher, given the routine's checkout, or null when it can't say, how many runs of that there are, whether one of them runs here without the dispatcher, or waits for its turn to, or runs where one was killed as it waited, and how many wait. */
+const WAITING: [what: string, workers: ((checkout: string) => WorkerState[]) | null, runs: number, here: boolean | "waits" | "after one killed", waiting: number | null][] = [
   ["several machines have one, with two workers on this computer", (checkout) => [OWN, hostname(), "mini"].map((name) => worker(name, checkout)), 5, false, 2],
   ["a machine has a run of another checkout", () => [worker(OWN, null), worker("mini", "/code/other")], 2, false, 2],
   ["one began here before the dispatcher did", () => [worker(OWN, null)], 3, true, 2],
+  ["one waits here for the run of another checkout to end, and this computer's worker has had one of them since", () => [worker(OWN, null)], 3, "waits", 3],
+  ["one waits here for the run of another checkout to end, and this computer's worker has one of them", (checkout) => [worker(OWN, checkout)], 3, "waits", 2],
+  ["one began here after another was killed as it waited for its turn", () => [worker(OWN, null)], 3, "after one killed", 2],
   ["a machine still has one whose hive test was killed", (checkout) => [worker("mini", checkout)], 0, false, 0],
   ["the dispatcher can't say which go on", null, 3, false, null],
 ];
@@ -1394,7 +1397,12 @@ for (const [what, workers, runs, here, waiting] of WAITING) {
     const folder = routineAt(checkout, "flaky-tests-1");
     await fakeDispatcher(t, (to) => void (workers === null ? to.writeHead(401).end() : to.writeHead(200).end(JSON.stringify({ workers: workers(folder), waiting: [] }))));
     t.after(lockRoutine(folder));
-    if (here) t.after(lockTests(folder)!);
+    if (here !== false) {
+      t.after(lockTests(folder)!);
+      if (here !== true) noteWait(folder, true);
+      if (here === "after one killed") writeFileSync(fileOf(folder, "hive-tests-wait.txt"), "1"); // Another process than the one that has the lock.
+      noteTests(folder, "running the tests"); // Also where one waits, as a run that this computer's worker has notes it over what that one noted.
+    }
     for (let i = 0; i < runs; i++) holding(t, folder, (pid) => `hive-tests-${pid}.lock`);
     assert.deepEqual((await routinesOf(checkout)).running.map(({ name, waiting }) => [name, waiting]), [["flaky-tests", waiting]]);
   });

@@ -47,8 +47,9 @@ import { isLocked, readRun } from "../card/run-file.ts";
 import { readTestRules } from "../repo/commands.ts";
 import { standsHere } from "./stands.ts";
 import type { Stand, Stands } from "./stands.ts";
-import { TO_RUN, countTests, lockTests, noteTester, noteTests, readReport, reportTests, testsReport } from "./tests-report.ts";
+import { TO_RUN, countTests, lockTests, noteTester, noteTests, noteWait, readReport, reportTests, testsReport } from "./tests-report.ts";
 import { TIMES, inArea, readTimes } from "./times.ts";
+import { takeTurn } from "./turn.ts";
 
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
@@ -91,7 +92,7 @@ exit $code`;
  * could take them, also ones that the dispatcher may still rent, as shardsNow says. A number of hive rent
  * shards is the most that they go as, and while that is off, they go as one, as neverSplit says. Each area of the
  * run that test-on there pins goes as a run of its own, only to the machine that it is pinned to, and the rest leaves it out, as
- * partsOf says. Otherwise they run here at once, on a Mac in
+ * partsOf says. Otherwise they run here, one run of all the tests at a time, on a Mac in
  * hive's sandbox, as on a worker, and in the checkout of hive that runs this
  * not at all. Where there is no sandbox-exec, they run here only once the owner has let them, as sandboxed says. However long a run takes, it goes on while its tests report, since
  * a busy machine can make any run a long one. It is ended, as failed, when no test has reported for 5
@@ -128,7 +129,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
     const dispatcher = dispatcherHere();
     const sayNone = () => console.error("No dispatcher is running, so the tests run here.");
     if (dispatcher === null) sayNone();
-    const test = async () => {
+    const test = async (waited?: () => void) => {
       const queue = `${inStep ? "card" : "checkout"} ${checkout}`;
       if (dispatcher !== null) {
         const { shards, pins, pinned } = rulesFor(checkout, areas);
@@ -152,7 +153,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
         sandboxed(checkout).done(); // For why they can't run here, before it says that they do.
         sayNone(); // It has just ended.
       }
-      return counted(checkout, await testNoted(checkout, { areas }), { card, areas: some });
+      return counted(checkout, await testNoted(checkout, { areas, waited }), { card, areas: some });
     };
     tested = await (step !== undefined ? logTests(checkout, run!, step, test, some) : test());
   } finally {
@@ -677,7 +678,7 @@ const NO_JUST = "just isn't installed, or isn't on your PATH";
  * Runs the tests in a routine's checkout, as runTests does elsewhere. Its agent
  * can start several runs at once. While a dispatcher runs, they all go to it, in
  * a queue of the routine's own, and otherwise they go one after another, always
- * here. Each is logged as the routine's and has its output kept, with one line
+ * here, and take turns with all other runs of all the tests here. Each is logged as the routine's and has its output kept, with one line
  * printed that says how it ended and where that is. With no dispatcher, and when
  * they can't run here, it throws why. keepRun notes that for the routine, but for
  * that it takes a lock, which needs ps. Where the sandbox can't start, ps may not
@@ -707,13 +708,13 @@ async function testKept(checkout: string, { name, kept }: RoutineNote): Promise<
     const free = dispatcher === null ? await whenFree(() => lockTests(checkout), LOOK) : null;
     try {
       const { tested, run } = await keepRun(checkout, kept, (out, load, filesRan) =>
-        logTests(checkout, null, name, async () => {
+        logTests(checkout, null, name, async (waited) => {
           const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `routine ${name}`, { out, load, filesRan, queued: { split: randomUUID(), wanted: 1 } });
           if (through !== null) return counted(checkout, through);
           // With no dispatcher, or when it ended before it had the run.
           const own = free ?? (await whenFree(() => lockTests(checkout), LOOK));
           try {
-            return counted(checkout, await testNoted(checkout, { out, load, filesRan }));
+            return counted(checkout, await testNoted(checkout, { out, load, filesRan, waited }));
           } finally {
             if (free === null) own?.();
           }
@@ -977,6 +978,15 @@ function noteIfPossible(folder: string, doing: string, areas: string[] = []): vo
   }
 }
 
+/** Notes it as noteWait does, when that can be, since the tests count for more here too. When it can't, the panel can count one of a routine's runs too few or too many as waiting. */
+function noteWaitIfPossible(folder: string, waits: boolean): void {
+  try {
+    noteWait(folder, waits);
+  } catch {
+    // Such as a disk that is full.
+  }
+}
+
 /** What a run can have of its own: an open file for what it prints, and the areas that it runs, when that isn't all of them. */
 interface Own {
   out?: number | undefined;
@@ -997,11 +1007,32 @@ interface Own {
   load?: ((lines: string) => void) | undefined;
   /** For a routine's run too: is told when each test file that ended ran, as markReader gives it, once the run has ended, when the tests report their files. */
   filesRan?: ((lines: string) => void) | undefined;
+  /** For a run here with no dispatcher that is logged: is called right before its tests start, when it had to wait for its turn, as logTests has it. */
+  waited?: (() => void) | undefined;
 }
 
-/** Runs them here at once, with no dispatcher to wait for. */
+/**
+ * Runs them here, with no dispatcher to wait for: those of some areas at once, and
+ * all of them once it is their turn on this computer, as takeTurn says. Whoever
+ * calls it has the checkout's own lock by then, so that no two runs wait for each
+ * other. A run that waits says so, unless it is a routine's, and isn't noted as in
+ * use.
+ */
 async function testNoted(folder: string, own: Own): Promise<Tested> {
-  return noting(folder, () => testHere(folder, own));
+  const run = () => noting(folder, () => testHere(folder, own));
+  if (own.areas !== undefined && own.areas.length > 0) return run();
+  const { free, turn } = await takeTurn((text) => {
+    noteIfPossible(folder, TO_RUN); // In place of what the run before it, or the dispatcher that ended, has left there.
+    noteWaitIfPossible(folder, true);
+    if (own.out === undefined) console.error(plain(text));
+  });
+  try {
+    noteWaitIfPossible(folder, false);
+    if (turn !== undefined) own.waited?.();
+    return { ...(await run()), turn };
+  } finally {
+    free();
+  }
 }
 
 /**

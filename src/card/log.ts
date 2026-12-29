@@ -63,8 +63,10 @@ export interface Entry {
   on?: string | undefined;
   /** How many tests there were, when they report it. */
   tests?: number | undefined;
-  /** How many whole seconds the tests waited in line for a machine, which seconds counts too. Only a run that went through the dispatcher can wait, so one that ran here with none has no wait, and lines from before hive kept it have none either. */
+  /** How many whole seconds the tests waited in line for a machine, which seconds counts too. Only a run that went through the dispatcher has it, so one that ran here with none has none, and lines from before hive kept it have none either. */
   waited?: number | undefined;
+  /** How many whole seconds a run of all the tests that no dispatcher had waited until no other such run went on on this computer, which seconds counts too. With none, it didn't have to wait so. */
+  turn?: number | undefined;
   /** The processor time that the tests took, with all that they started, in seconds, when it is known. */
   cpu?: number | undefined;
   /** The full hash of the commit that the checkout was on when the tests started. */
@@ -195,21 +197,24 @@ export interface Tested {
   seconds: number;
   /** How many tests ended, when they went through the dispatcher. Otherwise the report in their checkout says it, which is of one run at a time. */
   tests?: number;
-  /** How long passed from when the run was started until it had the machine that ran them to their end, in whole seconds, rounded down. With none, no dispatcher had the run, and they ran here at once. */
+  /** How long passed from when the run was started until it had the machine that ran them to their end, in whole seconds, rounded down. With none, no dispatcher had the run, and they ran here. */
   waited?: number;
+  /** How many whole seconds a run here with no dispatcher waited for another run of all the tests to end. With none, it didn't have to. */
+  turn?: number | undefined;
   /** The processor time they took, with all that they started, in seconds. It may not be known when they were stopped. */
   cpu?: number | undefined;
   /** The report of the tests, or its part on those that failed, as hive prints them at the end of a run that failed. */
   report?: string;
 }
 
-/** Does `work`, which runs the tests in `checkout`, and logs when it starts and how it ends. They are run by `name`, which is a step of the card in `run`, or a routine when that is null. `areas` has those that run, when that isn't all of them. */
-export async function logTests(checkout: string, run: Run | null, name: string, work: () => Promise<Tested>, areas?: string[]): Promise<Tested> {
-  const { write, seconds } = begin(checkout, run, `${name}/tests`, { ...codeIn(checkout), areas });
-  const tested = await work();
+/** Does `work`, which runs the tests in `checkout`, and logs when it starts and how it ends. They are run by `name`, which is a step of the card in `run`, or a routine when that is null. `areas` has those that run, when that isn't all of them. `work` calls what it is given right before the tests start, when they had to wait and so may run on other code than the checkout had then: the line on how they ended has that code. */
+export async function logTests(checkout: string, run: Run | null, name: string, work: (waited: () => void) => Promise<Tested>, areas?: string[]): Promise<Tested> {
+  let code = codeIn(checkout);
+  const { write, seconds } = begin(checkout, run, `${name}/tests`, { ...code, areas });
+  const tested = await work(() => (code = codeIn(checkout)));
   if (tested.stopped) return tested;
   const passed = tested.code === 0;
-  write({ event: passed ? "passed" : "failed", seconds: seconds(), on: tested.on ?? ownName() ?? undefined, tests: endedIn(checkout, tested), waited: tested.waited, cpu: tested.cpu, failedTests: passed ? undefined : failedIn(tested.report ?? "") });
+  write({ ...code, event: passed ? "passed" : "failed", seconds: seconds(), on: tested.on ?? ownName() ?? undefined, tests: endedIn(checkout, tested), waited: tested.waited, turn: tested.turn, cpu: tested.cpu, failedTests: passed ? undefined : failedIn(tested.report ?? "") });
   return tested;
 }
 

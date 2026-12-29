@@ -936,7 +936,7 @@ test("a flaky test's new issue on GitHub, which has no such labels, is made with
 });
 
 /** What the tests below give of a line of the log for a run of all the tests. The rest is the same for each, also the code that it ran on, unless the line has a `tree` or a `commit` of its own. */
-type RanLine = Pick<Entry, "step" | "event"> & Partial<Pick<Entry, "seconds" | "waited" | "failedTests" | "uncommitted" | "tree" | "commit">>;
+type RanLine = Pick<Entry, "step" | "event"> & Partial<Pick<Entry, "seconds" | "waited" | "turn" | "failedTests" | "uncommitted" | "tree" | "commit">>;
 const COMMIT = "1895e6191c2f35ee86f96823770ed2261b6c9eb9";
 const LATER_COMMIT = "5fda31da0c2f35ee86f96823770ed2261b6c9eb9";
 
@@ -988,15 +988,15 @@ for (const [what, lines, commit] of OF_ONE) {
 /** The failed tests with the numbers from `first` to `last`, as a line of the log has them, and the case of each. */
 const numbered = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, i) => ({ name: `test ${first + i}`, file: "test/a.test.ts" }));
 const casesOf = (first: number, last: number) => numbered(first, last).map(({ name, file }) => `${file} > ${name}`).join("\n");
-const TOOK = "How long each run took, without its wait for a machine, which for a run in shards is the shortest wait of a shard:";
+const TOOK = "How long each run took, without its wait for a machine, or for its turn when it had no dispatcher. The wait of a run in shards is the shortest wait of a shard:";
 
 /** Each row is a card, the lines of the log for its runs of all the tests, and the title and the text of the one issue that hive makes of them. */
 const OF_MANY: [what: string, card: string, lines: RanLine[], title: string, text: string[]][] = [
   [
-    "two failed runs with 103 cases between them, one with no dispatcher, and a pass in another step",
+    "two failed runs with 103 cases between them, one with no dispatcher that waited for its turn, and a pass in another step",
     LINEAR_CARD,
     [
-      { step: "build/tests", event: "failed", seconds: 2733, failedTests: numbered(1, 60) },
+      { step: "build/tests", event: "failed", seconds: 2733, turn: 400, failedTests: numbered(1, 60) },
       { step: "build/tests", event: "failed", seconds: 340, waited: 40, failedTests: numbered(50, 103) },
       { step: "review/tests", event: "passed", seconds: 281, waited: 12, uncommitted: true },
     ],
@@ -1007,7 +1007,7 @@ const OF_MANY: [what: string, card: string, lines: RanLine[], title: string, tex
       "And 3 more.",
       `The run that passed was on the commit ${COMMIT}, with changes that weren't committed yet.`,
       TOOK,
-      "- Failed run 1, in the build step: 2733 seconds, with no dispatcher\n- Failed run 2, in the build step: 300 seconds, through the dispatcher\n- The run that passed, in the review step: 269 seconds",
+      "- Failed run 1, in the build step: 2333 seconds, with no dispatcher\n- Failed run 2, in the build step: 300 seconds, through the dispatcher\n- The run that passed, in the review step: 269 seconds",
     ],
   ],
   [

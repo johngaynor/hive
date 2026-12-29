@@ -297,8 +297,8 @@ async function startIssue(watch: Watch, { factory, from, imports }: Pick<Run, "f
         const byText = asked.goesBy === "text";
         const did = (it: string) => (byText ? `wrote and last changed ${it} and any issue that it is part of` : `moved ${it} to its status or made it there, and who changed its text or any issue that it is part of since`);
         const text = `Who ${did("it")} couldn't be read, so it wasn't started: ${firstLine(why)}`;
-        // Only Todo finds an issue again on the next pass. What else leads to one tries once.
-        const then = once ? ", and tries again on the next pass:" : `. Once you have checked who did, start it with${byText ? ": hive run" : " hive run:"} ${issue.link}`;
+        // Only Todo finds an issue again, on a later pass when the next one starts its most before it. What else leads to one tries once.
+        const then = once ? ", and tries again on a later pass:" : `. Once you have checked who did, start it with${byText ? ": hive run" : " hive run:"} ${issue.link}`;
         tell(watch, issue.name, text, `hive couldn't read who ${did(issue.name)}, so it didn't start it${then}\n${why}`, true);
         return "left";
       }
@@ -310,7 +310,7 @@ async function startIssue(watch: Watch, { factory, from, imports }: Pick<Run, "f
       return "started";
     }
     if (had) {
-      if (!once) leaveIssue(watch, issue, cause, "the card that it had went just now, so start it with hive run"); // From Todo, the next pass looks at it anew.
+      if (!once) leaveIssue(watch, issue, cause, "the card that it had went just now, so start it with hive run"); // From Todo, a later pass looks at it anew.
       return "left";
     }
     if ((issue.parked ?? null) !== null) {
@@ -328,7 +328,7 @@ async function startIssue(watch: Watch, { factory, from, imports }: Pick<Run, "f
     }
     // The parent that was looked at may not be the one whose text is in the card, when the issue was moved in between.
     if (put.parent === undefined && put.partOf !== card.partOf) {
-      if (!once) leaveIssue(watch, issue, cause, "what it is part of changed just now, so start it with hive run once you trust the text of any issue that it is part of"); // From Todo, the next pass looks at it anew.
+      if (!once) leaveIssue(watch, issue, cause, "what it is part of changed just now, so start it with hive run once you trust the text of any issue that it is part of"); // From Todo, a later pass looks at it anew.
       return "left";
     }
     const started = startCard(watch.repo, factory, card, true, from, imports);
