@@ -17,7 +17,7 @@ const HASH = "0a1b".repeat(10);
 const ONLY = "hive bench runs only a suite with scopeMode: task and no configurations yet\n";
 const NO_STOP = "the suite has no x-hive.stop-before, and a trial has to stop before the step that opens the pull request\n";
 
-const UNMERGED = /^The task one starts from [0-9a-f]{40}, which isn't on origin's default branch, main\. A trial takes the repo's hooks and commands from that commit, so it has to be merged\.\n$/;
+const UNMERGED = /^The task one starts from [0-9a-f]{40}, which isn't on origin's default branch, main\. A trial takes the repo's settings and commands from that commit, so it has to be merged\.\n$/;
 const SHALLOW = /^hive can't tell whether the commit that the task one starts from, [0-9a-f]{40}, is on origin's default branch, main, since this repo is a shallow clone\. To bring in the rest of its history:\n {2}git fetch --unshallow origin\n$/;
 const UNTOLD = /^git can't tell whether the commit that the task one starts from, [0-9a-f]{40}, is on origin's default branch, main: fatal: bad object\n$/;
 

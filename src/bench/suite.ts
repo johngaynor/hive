@@ -104,7 +104,7 @@ function fetchStart(real: string, { slug, repo: { commit } }: Task): void {
  * Throws a HiveError when the commit that the task starts from isn't part of
  * `latest`, the newest of origin's default branch, or when that can't be told.
  * In a trial's repo the task's commit is the default branch, which hive takes the
- * repo's hooks and the commands of its hive.yaml from, and nobody may have looked
+ * repo's settings and the commands of its hive.yaml from, and nobody may have looked
  * at those of a commit that isn't merged. The real repo has both commits.
  */
 function refuseUnmerged(real: string, { slug, repo: { commit } }: Task, latest: Latest): void {
@@ -117,5 +117,5 @@ function refuseUnmerged(real: string, { slug, repo: { commit } }: Task, latest: 
     if ((error as { status?: number | null }).status !== 1) throw new HiveError(`git ${untold}: ${saidBy(error)}`); // Any other status is a failure.
   }
   if (git(real, "rev-parse", "--is-shallow-repository") === "true") throw new HiveError(`hive ${untold}, since this repo is a shallow clone. To bring in the rest of its history:\n  git fetch --unshallow origin`);
-  throw new HiveError(`The task ${task} starts from ${commit}, which isn't on ${branch}. A trial takes the repo's hooks and commands from that commit, so it has to be merged.`);
+  throw new HiveError(`The task ${task} starts from ${commit}, which isn't on ${branch}. A trial takes the repo's settings and commands from that commit, so it has to be merged.`);
 }
