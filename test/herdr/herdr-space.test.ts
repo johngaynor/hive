@@ -7,6 +7,7 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { startRows } from "../../herdr/mods/hive/routines.js";
 import { spaceWatch } from "../../herdr/mods/hive/watching.js";
 import { cardsOf, routinesHere } from "../../src/card/overview.ts";
 import type { RoutinesHere, UnreadRepo } from "../../src/card/overview.ts";
@@ -15,6 +16,7 @@ import { fileOf, git } from "../../src/git/git.ts";
 import { lockRoutine } from "../../src/routine/routine-note.ts";
 import { lockWatch, watchOf } from "../../src/watch/file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
+import { sharedRoutine } from "../factory/imports-shared.ts";
 import { clonedRepo, commands, inSpace, linkSecondRepo, ownSpaceFolder } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { BROKEN, CAN, DO, HUNDRED, cardAt, closed, ends, folderAt, handoff, holding, printed, record, recordOf, routineAt, runsIn, worker } from "./herdr-shared.ts";
@@ -748,6 +750,22 @@ test("from the folder of a space with several repos, the panel has where a routi
   assert.deepEqual(places, { api: "github", docs: null, [path.basename(path.dirname(own.checkout))]: "LAB", web: null });
   assert.equal(can.length, 4 * CAN.length);
   assert.equal(issues, null, "there is no one place for all");
+});
+
+test("in the folder of a space with several repos, a routine whose import isn't fetched has a row on each, which says where its card goes by that repo's own hive.yaml", async (t) => {
+  const repos = [["api", "LAB"], ["web", "github"]].map(([name, issues]) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin("hive.yaml", `issues: ${issues}\n`);
+    git(checkout, "fetch", "--quiet", "origin");
+    return { name: name!, folder: checkout };
+  });
+  const { folder } = sharedRoutine(t);
+  const routines = await routinesHere({ repo: null, repos, unread: [] }, [folder]);
+  const rows = startRows({ repo: null, repos, across: { folder: "/s" }, routines }, new Map(), null);
+  assert.deepEqual(rows.map(({ id, repo, line, can }: any) => [id, repo, line, can]), [
+    ["api my-dead-code", "api", "Its import isn't fetched yet, and Start fetches it. If the routine gives a card, it is made in LAB and started, or added to its open issue.", true],
+    ["web my-dead-code", "web", "Its import isn't fetched yet, and Start fetches it. If the routine gives a card, it is made on GitHub and started, or added to its open issue.", true],
+  ]);
 });
 
 test("the panel asks the dispatcher once which runs go on, for the routines of all of a space's repos", async (t) => {

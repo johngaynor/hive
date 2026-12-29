@@ -19,6 +19,7 @@ const DEFAULTS: Record<EventName, boolean> = {
   "waiting-on-you": true,
   "limit-wait": true,
   "cant-rent": true,
+  "cant-start": true,
   "merged": false,
   "routine-ended": false,
 };

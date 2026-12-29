@@ -445,6 +445,11 @@ export function fetchImport({ file, host, owner, repo, commit, path: wanted }: I
   }
 }
 
+/** Whether `problem`, one of a factory or a routine, is only that an import isn't fetched yet, as fetchImport words it without a fetch. It goes by the end, since that of an import's own import has the chain that leads to it first. */
+export function isNotFetched(problem: string): boolean {
+  return / [0-9a-f]{40} of [A-Za-z0-9_-]+\/[A-Za-z0-9._-]+ isn't fetched yet$/.test(problem);
+}
+
 /** Puts the files of `commit` in the folder of that name in `all`, whole or not at all. Gives the last line that git said when it failed, or that GitHub gave no answer, or else null. */
 function fetchInto(all: string, commit: string, url: string): string | null {
   const partial = mkdtempSync(path.join(all, `${commit}.`));
