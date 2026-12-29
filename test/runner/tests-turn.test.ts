@@ -11,7 +11,7 @@ import { runRoutine } from "../../src/routine/routine.ts";
 import { TURN_TAKEN, takeTurn } from "../../src/runner/turn.ts";
 import { treeOf } from "../../src/card/log.ts";
 import { git } from "../../src/git/git.ts";
-import { TO_RUN, readTests } from "../../src/runner/tests-report.ts";
+import { TO_RUN, readTests, runsHere } from "../../src/runner/tests-report.ts";
 import { HERE, RUNS_HERE, cardAt, dispatcherIn, hasBegun, letEnd, logOf, ownHome, repoWithFile, startTest, test, until } from "../dispatching.ts";
 import type { Started } from "../dispatching.ts";
 import { answered, commands } from "../fake-claude.ts";
@@ -30,6 +30,8 @@ until [ -e "$HOME/go-$n" ]; do sleep 0.05; done`;
 /** A run that a test has started. */
 interface Turn {
   name: string;
+  /** Its checkout, once it waits or runs. */
+  folder: () => string;
   /** Whether it waits for its turn, by what hive has noted or said. */
   waits: () => boolean;
   /** Waits until it has passed. */
@@ -43,8 +45,9 @@ interface Turn {
 }
 
 /** What the run called `name` says and how it ended, for one that a test started itself. */
-const own = (name: string, { said, ended, doing }: Started, logs: string | null): Turn => ({
+const own = (name: string, { checkout, said, ended, doing }: Started, logs: string | null): Turn => ({
   name,
+  folder: () => checkout,
   waits: () => doing() === TO_RUN && said() === TAKEN,
   passed: async () => assert.equal(await ended, 0, said()),
   said,
@@ -70,9 +73,15 @@ const START: Record<Who, (t: TestContext) => Turn> = {
     const { checkout } = repoWithFile(t);
     const report = runRoutine(FLAKY, checkout);
     const said = () => readFileSync(path.join(folder, "said"), "utf8");
+    /** The routine has a worktree of its own, beside the main folder, or none yet. */
+    const own = () => git(checkout, "worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length))[1];
     return {
       name: "routine",
-      waits: () => git(checkout, "worktree", "list", "--porcelain").split("\n").some((line) => line.startsWith("worktree ") && readTests(line.slice("worktree ".length))?.doing === TO_RUN), // The routine has a worktree of its own.
+      folder: () => own()!,
+      waits: () => {
+        const at = own();
+        return at !== undefined && readTests(at)?.doing === TO_RUN && !runsHere(at);
+      },
       passed: async () => {
         assert.match((await report)!.text, /^1 run on \w+: 1 passed, 0 failed\./);
         assert.equal(readFileSync(path.join(folder, "given/run-1.txt"), "utf8"), "", "what it keeps doesn't say it either");
@@ -103,6 +112,7 @@ for (const [first, second] of PAIRS) {
     letEnd(home, has.name);
     await has.passed();
     await until("the second runs", () => hasBegun(home, other.name));
+    assert.ok(runsHere(other.folder()), "hive no longer has it noted as one that waits");
     letEnd(home, other.name);
     await other.passed();
     assert.equal(has.said(), has.says(RUNS_HERE));
@@ -118,22 +128,41 @@ for (const [first, second] of PAIRS) {
   });
 }
 
-test("the log has the code that the tests ran on as how a run ended that waited for its turn, also when that changed while it waited", async (t) => {
-  const home = ownHome(t, NAMED);
-  const { free } = await takeTurn(assert.fail);
-  t.after(free);
-  const { repo, folder } = cardAt(t, "card");
-  const run = startTest(t, folder);
-  await until("it waits", () => run.said() === TAKEN);
-  const before = treeOf(folder);
+/** Commits all that `folder` has, with a new file. */
+function commitAll(folder: string): void {
   writeFileSync(path.join(folder, "fix"), "");
-  free();
-  letEnd(home, "card");
-  assert.equal(await run.ended, 0, run.said());
-  const after = treeOf(folder);
-  assert.notEqual(after, before);
-  assert.deepEqual(logOf(repo).map(({ event, tree }) => [event, tree]), [["started", before], ["passed", after]]);
-});
+  git(folder, "add", "--all");
+  git(folder, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "--message=A fix");
+}
+
+/** Each row is who started the run that waits, whether its checkout has changes that aren't committed then, and what changes there while it waits, after which that is the other way round. */
+const CHANGED: [who: Who, uncommitted: true | undefined, change: (folder: string) => void][] = [
+  ["by a card's step", true, commitAll],
+  ["by a routine", undefined, (folder) => {
+    commitAll(folder);
+    writeFileSync(path.join(folder, "more"), "");
+  }],
+];
+
+for (const [who, uncommitted, change] of CHANGED) {
+  test(`the log has the commit, the uncommitted changes and the tree that the tests ran on as how a run ${who} ended that waited for its turn, when all three changed while it waited`, async (t) => {
+    const home = ownHome(t, NAMED);
+    const { free } = await takeTurn(assert.fail);
+    t.after(free);
+    const run = START[who](t);
+    await until("it waits", run.waits);
+    const folder = run.folder();
+    const code = () => [git(folder, "rev-parse", "HEAD"), treeOf(folder)];
+    const before = code();
+    change(folder);
+    const after = code();
+    assert.ok(before.every((one, i) => one !== after[i]), "the commit and the tree changed");
+    free();
+    letEnd(home, run.name);
+    await run.passed();
+    assert.deepEqual(logOf(run.logs!).map((line) => [line.event, line.uncommitted, line.commit, line.tree]), [["started", uncommitted, ...before], ["passed", uncommitted ? undefined : true, ...after]]);
+  });
+}
 
 /** A run of the tests called `name`, by hand in a repo of its own. */
 function startOwn(t: TestContext, name: string, ...areas: string[]): Started {

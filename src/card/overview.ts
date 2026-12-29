@@ -51,7 +51,7 @@ import type { Had } from "./taken.ts";
 import { limitWaitText, readLimitWait } from "../agent/limit-wait.ts";
 import { readSubagents, subagentsCount, subagentsText } from "../agent/subagents.ts";
 import type { OpenSubagents } from "../agent/subagents.ts";
-import { TO_RUN, isTesting, readTests, testersIn } from "../runner/tests-report.ts";
+import { TO_RUN, readTests, runsHere, testersIn } from "../runner/tests-report.ts";
 import { readLook, readSeen, watchOf } from "../watch/file.ts";
 import type { Need } from "../watch/file.ts";
 import { cutOffStart, hasGone, offBranch, worktreesOf } from "../git/worktree.ts";
@@ -642,8 +642,7 @@ function issuesOf(repo: string): string | null {
 
 /** How many runs of the tests in a routine's checkout wait, when the dispatcher's workers have those of the checkouts in `testing`. One that began before the dispatcher did goes on here without it, unless it still waits for its turn on this computer. */
 function waitingIn(folder: string, testing: string[]): number {
-  const here = isTesting(folder) && !readTests(folder)?.doing.startsWith(TO_RUN);
-  const going = testing.filter((checkout) => checkout === folder).length + (here ? 1 : 0);
+  const going = testing.filter((checkout) => checkout === folder).length + (runsHere(folder) ? 1 : 0);
   return Math.max(0, testersIn(folder).length - going); // A worker can still be at one whose hive test was killed.
 }
 

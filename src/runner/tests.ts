@@ -47,7 +47,7 @@ import { isLocked, readRun } from "../card/run-file.ts";
 import { readTestRules } from "../repo/commands.ts";
 import { standsHere } from "./stands.ts";
 import type { Stand, Stands } from "./stands.ts";
-import { TO_RUN, countTests, lockTests, noteTester, noteTests, readReport, reportTests, testsReport } from "./tests-report.ts";
+import { TO_RUN, countTests, lockTests, noteTester, noteTests, noteWait, readReport, reportTests, testsReport } from "./tests-report.ts";
 import { TIMES, inArea, readTimes } from "./times.ts";
 import { takeTurn } from "./turn.ts";
 
@@ -971,6 +971,15 @@ function noteIfPossible(folder: string, doing: string, areas: string[] = []): vo
   }
 }
 
+/** Notes it as noteWait does, when that can be, since the tests count for more here too. */
+function noteWaitIfPossible(folder: string, waits: boolean): void {
+  try {
+    noteWait(folder, waits);
+  } catch {
+    // Such as a disk that is full.
+  }
+}
+
 /** What a run can have of its own: an open file for what it prints, and the areas that it runs, when that isn't all of them. */
 interface Own {
   out?: number | undefined;
@@ -1007,9 +1016,11 @@ async function testNoted(folder: string, own: Own): Promise<Tested> {
   if (own.areas !== undefined && own.areas.length > 0) return run();
   const { free, turn } = await takeTurn((text) => {
     noteIfPossible(folder, TO_RUN); // In place of what the run before it, or the dispatcher that ended, has left there.
+    noteWaitIfPossible(folder, true);
     if (own.out === undefined) console.error(plain(text));
   });
   try {
+    noteWaitIfPossible(folder, false);
     if (turn !== undefined) own.waited?.();
     return { ...(await run()), turn };
   } finally {
