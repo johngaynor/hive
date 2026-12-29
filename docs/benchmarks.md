@@ -162,7 +162,7 @@ When the suite has a `correctnessScorer`, each trial that ended `done` gets one 
 - **hive doesn't tell the judge which factory the trial went through.** But the path of the folder that it works in has `as-is` or `candidate` in it.
 - **What it costs and how long it takes are no part of the trial's cost and time.** The trial's line has its cost apart.
 - **A trial that ended `failed` or `asked` gets no judge,** and its printed line says `not judged`.
-- **A trial that hive couldn't have judged says `not judged` too,** and the benchmark goes on. hive says why, as in `hive couldn't judge lab-123-as-is-1: its change couldn't be kept`. That is so when the judge's session fails, as when the patch and what the merged commit changed are more than the model takes, when it gives no answer or another label, and when it can't be started. It is also so when the real repo has the merged commit and git can't say what it changed, as for one whose first parent isn't there, such as the oldest in a shallow clone. hive doesn't try it again.
+- **A trial that hive couldn't have judged says `not judged` too,** and the benchmark goes on. hive says why, as in `hive couldn't judge lab-123-as-is-1: its change couldn't be kept`. That is so when the judge's session fails, as when the patch and what the merged commit changed are more than the model takes, when it gives no answer or another label, and when it can't be started. It is also so when the real repo has the merged commit and git can't say what it changed, as for the repo's first commit, which has no parent. hive doesn't try it again.
 - **With no `correctnessScorer`,** there is no judge, and the printed line says nothing of one.
 
 ### What hive keeps of a benchmark
