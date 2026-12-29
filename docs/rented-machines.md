@@ -35,6 +35,12 @@ git clone https://github.com/johngaynor/hive.git ~/projects/hive
 
 The script installs Node 26 and `just` 1.60.0, since Ubuntu's own `just` is too old to read hive's `justfile`. It also installs hive's packages, and makes `~/.hive/dispatcher`, where the workers' token goes. Last, it runs a few of hive's tests. Go on only when it says `This machine can run hive's tests.` You can run it again at any time.
 
+**When it says `Node isn't installed: the SHA-256 sum of NodeSource's script is …`,** the script that it downloaded from NodeSource, which it would run as root, isn't the one whose sum `rent/setup.sh` holds. It has run nothing of it. NodeSource changes its script now and then, and the setup then stops here each time, until `node_sum` in `rent/setup.sh` is updated. Read what changed in the script before you take the new sum, since someone else may have changed it. This prints the new sum:
+
+```sh
+curl --fail --silent --show-error --location https://deb.nodesource.com/setup_26.x | sha256sum
+```
+
 The next sections go on by hand, for one machine. To launch machines that do all of that by themselves, make an image of this one instead.
 
 ## Make an image
