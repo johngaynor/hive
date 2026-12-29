@@ -3,11 +3,17 @@
 // itself saves on this computer. All of that is done with this computer's own
 // sign-in, whichever profile is set. hive never deletes a user or a key at AWS,
 // but a profile hive-rent that doesn't work gets the new key in place of its own.
+// When the profile works, the user only gets the policy again, which may have
+// been a wider one.
 
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { HiveError } from "../error.ts";
 import { AwsError, LIMIT, SILENT, aws, awsText } from "./aws.ts";
-import { setProfile } from "./profile.ts";
+import { rentedInstances } from "./instances.ts";
+import { saveProfile, setProfile } from "./profile.ts";
 
 /** What the user, its policy and the profile are each called. */
 const NAME = "hive-rent";
@@ -16,7 +22,11 @@ const NAME = "hive-rent";
 const POLICY = `{
   "Version": "2012-10-17",
   "Statement": [
-    {"Effect": "Allow", "Action": ["ec2:DescribeInstances", "ec2:RunInstances", "ec2:CreateTags", "ec2:TerminateInstances"], "Resource": "*"},
+    {"Effect": "Allow", "Action": "ec2:DescribeInstances", "Resource": "*"},
+    {"Effect": "Allow", "Action": "ec2:RunInstances", "Resource": "arn:aws:ec2:*:*:instance/*", "Condition": {"StringEquals": {"aws:RequestTag/hive-rent": "yes"}}},
+    {"Effect": "Allow", "Action": "ec2:RunInstances", "Resource": ["arn:aws:ec2:*:*:launch-template/*", "arn:aws:ec2:*::image/*", "arn:aws:ec2:*:*:subnet/*", "arn:aws:ec2:*:*:network-interface/*", "arn:aws:ec2:*:*:security-group/*", "arn:aws:ec2:*:*:volume/*", "arn:aws:ec2:*:*:key-pair/*", "arn:aws:ec2:*:*:spot-instances-request/*"]},
+    {"Effect": "Allow", "Action": "ec2:CreateTags", "Resource": "arn:aws:ec2:*:*:instance/*", "Condition": {"StringEquals": {"ec2:CreateAction": "RunInstances"}}},
+    {"Effect": "Allow", "Action": "ec2:TerminateInstances", "Resource": "arn:aws:ec2:*:*:instance/*", "Condition": {"StringEquals": {"aws:ResourceTag/hive-rent": "yes"}}},
     {"Effect": "Allow", "Action": "iam:PassRole", "Resource": "arn:aws:iam::*:role/hive-rent"}
   ]
 }`;
@@ -34,19 +44,22 @@ export const WAITS = {
 /**
  * Has hive ask AWS with the profile hive-rent from now on, and tells `say` each
  * line on how it goes. When that profile doesn't work, it makes the user, its
- * policy and its key first, or with `isSure` false only says what it would make.
- * It throws a HiveError when something fails, and what was made by then stays,
+ * policy and its key first, and when it works, it gives the user its policy again
+ * first. With `isSure` false it only says what it would do. It throws a HiveError when something fails, and what was made by then stays,
  * so that the next run goes on from there. A first check that gets no answer is
  * a failure too, since the profile may be fine then and would get another key.
  */
 export async function makeProfile(isSure: boolean, say: (line: string) => void, waits = WAITS): Promise<void> {
-  const works = await setProfile(NAME, waits.answers, true).catch((error: unknown) => {
+  const instances = await rentedInstances(waits.answers, undefined, NAME, true).catch((error: unknown) => {
     if (error instanceof AwsError && !error.isUnanswered) return null;
     throw error;
   });
-  if (works !== null) {
-    say(`The profile ${NAME} works already, so nothing was made.`);
-    return say(works);
+  if (instances !== null) {
+    if (!isSure) return say(`The profile ${NAME} works already, so no user or key would be made. This would give the IAM user ${NAME} the policy ${NAME} again. To give it, run hive rent profile --make --yes.`);
+    await givePolicy(say);
+    const asks = saveProfile(NAME);
+    say(`The profile ${NAME} works already, so no user or key was made.`);
+    return say(asks);
   }
   const region = await ownRegion();
   const { Account, Arn } = (await aws(["sts", "get-caller-identity"], LIMIT, undefined, null)) as { Account: string; Arn: string };
@@ -54,8 +67,7 @@ export async function makeProfile(isSure: boolean, say: (line: string) => void, 
 
   const isNew = await makeUser();
   say(isNew ? `Made the IAM user ${NAME}.` : `The IAM user ${NAME} is there already.`);
-  await making(`make the policy ${NAME}`, awsText(["iam", "put-user-policy", "--user-name", NAME, "--policy-name", NAME, "--policy-document", POLICY], LIMIT, undefined, null));
-  say(`Gave it the policy ${NAME}.`);
+  await givePolicy(say);
   const keys = isNew ? [] : await keysOfUser();
   if (keys.length > 0) return say(await withKeyThere(keys, region, waits));
   await makeKey(region);
@@ -105,7 +117,13 @@ async function makeUser(): Promise<boolean> {
   }
 }
 
-const MAKE_KEY = `make the access key of ${NAME}`;
+/** Gives the user the policy, in place of the one of that name that it may have, and says so. */
+async function givePolicy(say: (line: string) => void): Promise<void> {
+  await making(`make the policy ${NAME}`, awsText(["iam", "put-user-policy", "--user-name", NAME, "--policy-name", NAME, "--policy-document", POLICY], LIMIT, undefined, null));
+  say(`Gave it the policy ${NAME}.`);
+}
+
+const MAKE_KEY =`make the access key of ${NAME}`;
 
 /** The IDs of the access keys that the user has. */
 async function keysOfUser(): Promise<string[]> {
@@ -113,17 +131,31 @@ async function keysOfUser(): Promise<string[]> {
   return AccessKeyMetadata.map(({ AccessKeyId }) => AccessKeyId);
 }
 
-/** Has aws save that setting in the profile. `secret` is left out of what hive says when it can't. */
-const saveSetting = (setting: string, value: string, secret?: string) =>
-  making(`save the ${setting === "region" ? "region" : "access key"} in the profile ${NAME}`, awsText(["configure", "set", setting, value, "--profile", NAME], LIMIT, undefined, null), secret);
+/** Has aws save that region in the profile. */
+const saveRegion = (region: string) =>
+  making(`save the region in the profile ${NAME}`, awsText(["configure", "set", "region", region, "--profile", NAME], LIMIT, undefined, null));
+
+/** Has aws save the access key in the profile, which it names after the user in the file. The secret goes in a file that only this user can read, since any process can read the arguments of another, and the file is gone once aws has ended. */
+async function saveKey(id: string, secret: string): Promise<void> {
+  const what = `save the access key in the profile ${NAME}`;
+  let folder: string | null = null;
+  try {
+    folder = mkdtempSync(path.join(tmpdir(), "hive-key-"));
+    const file = path.join(folder, "key.csv");
+    writeFileSync(file, `User Name,Access key ID,Secret access key\n${NAME},${id},${secret}\n`, { mode: 0o600, flag: "wx" });
+    await making(what, awsText(["configure", "import", "--csv", `file://${file}`], LIMIT, undefined, null), secret); // Not as a URL is written, since aws takes the path as it is.
+  } catch (error) {
+    throw error instanceof HiveError ? error : new HiveError(`hive couldn't ${what}: ${(error as Error).message}.`);
+  } finally {
+    if (folder !== null) rmSync(folder, { recursive: true, force: true });
+  }
+}
 
 /** Makes an access key for the user and has aws save it in the profile, with that region. */
 async function makeKey(region: string): Promise<void> {
   const { AccessKey } = (await making(MAKE_KEY, aws(["iam", "create-access-key", "--user-name", NAME], LIMIT, undefined, null))) as { AccessKey: { AccessKeyId: string; SecretAccessKey: string } };
-  const { AccessKeyId, SecretAccessKey } = AccessKey;
-  await saveSetting("aws_access_key_id", AccessKeyId, SecretAccessKey);
-  await saveSetting("aws_secret_access_key", SecretAccessKey, SecretAccessKey);
-  await saveSetting("region", region, SecretAccessKey);
+  await saveKey(AccessKey.AccessKeyId, AccessKey.SecretAccessKey);
+  await saveRegion(region);
 }
 
 /**
@@ -141,7 +173,7 @@ async function withKeyThere(keys: string[], region: string, waits: typeof WAITS)
   const id = isSaved ? saved : keys[0]!;
   const advice = `The IAM user ${NAME} has the access key ${id} already, and the profile ${NAME} on this computer doesn't work with it. Delete it with aws iam delete-access-key --user-name ${NAME} --access-key-id ${id}, and run this again.`;
   if (!isSaved) throw new HiveError(advice);
-  if ((await settingOf("region", true)) === "") await saveSetting("region", region);
+  if ((await settingOf("region", true)) === "") await saveRegion(region);
   const tried = await untilItWorks(waits, ({ code, isUnanswered }) => code !== null || isUnanswered); // With no code, aws itself can't use the profile, as when it has no secret key, and waiting changes nothing.
   if (tried.why === null) return tried.works;
   throw tried.why.isUnanswered ? tried.why : new HiveError(`${tried.why.message}\n${advice}`);

@@ -19,6 +19,11 @@ export const profileText = (): string => asksWith(profileSet());
 export async function setProfile(name: string, limit?: number, isAlone = false): Promise<string> {
   if (!isProfileName(name)) throw new HiveError("An AWS profile's name has no spaces.");
   await rentedInstances(limit, undefined, name, isAlone);
+  return saveProfile(name);
+}
+
+/** Has hive ask AWS with the profile of that name from now on, which is one that AWS has answered with, and says so. It throws a HiveError when the file can't be saved. */
+export function saveProfile(name: string): string {
   const file = dispatcherFile("aws-profile");
   try {
     hiveFolder("dispatcher");

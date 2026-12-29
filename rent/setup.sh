@@ -9,6 +9,9 @@
 set -euo pipefail
 
 node_major=26
+# The SHA-256 sum of NodeSource's script for node_major. A new node_major needs a
+# new one, and so does a change that NodeSource makes to the script.
+node_sum=4b735bb6ffba89e2965fa4219ec24c598b19d7ca63796ff6afaa324583333384
 just_version=1.60.0
 
 refuse() {
@@ -91,6 +94,12 @@ add_nodesource() {
 
 if [[ $(state_of nodejs) != "installed $node_major."* ]]; then
   download "https://deb.nodesource.com/setup_$node_major.x" "$work/nodesource.sh"
+  sum=$(sha256sum < "$work/nodesource.sh")
+  sum=${sum%% *}
+  if [ "$sum" != "$node_sum" ]; then
+    echo "Node isn't installed: the SHA-256 sum of NodeSource's script is $sum, and not $node_sum." >&2
+    exit 1
+  fi
   patiently add_nodesource
   patiently apt_get install nodejs
 fi
