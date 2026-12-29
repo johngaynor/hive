@@ -112,6 +112,7 @@ hive bench ~/factories/shop/benchmarks/speed --candidate ~/factories/shop-cheap 
 
 ```
 2 tasks, 2 runs each, 2 factories: 8 trials, about $86.40 by the mean of this repo's 12 runs of cards.
+lab-123, at its start: tests passed
 lab-123, as it is, run 1 of 2: done, $10.80, 41 minutes, tests passed
 lab-123, candidate, run 1 of 2: asked, $4.05, 18 minutes, tests failed
 ```
@@ -131,6 +132,19 @@ Each trial works in [a repo of its own](#a-trials-repo), in `~/hive-bench/<id>/<
 **A trial that can't start, or that stops with no end, counts as `failed`, and the others go on.** So does one at a step that crashed. The line says why.
 
 **A session that reaches a usage limit waits until that resets,** [as a card's does](what-an-agent-can-do.md#what-an-agent-can-do), and its trial waits with it, which can be days at a weekly limit. `hive bench` prints nothing of the wait.
+
+**Beside the trials, hive runs all the tests once at the commit that each task starts from, with nothing changed,** as `hive test` does with no areas. With `--task`, it does so only for the tasks named. So you see which failures were there before any trial, and don't take them for a factory's. For each task it prints one of these:
+
+```
+lab-123, at its start: tests passed
+lab-123, at its start: tests failed, so its trials' tests say nothing of the factories
+lab-123, at its start: tests not run. <why>
+```
+
+- **Each run is in a repo of its own,** `~/hive-bench/<id>/<task>-start`, which hive makes as it does [a trial's](#a-trials-repo), and removes once the tests have ended.
+- **No trial waits for them.** They run one at a time, in the order of the tasks, and don't count for `--at-once`. So a task's line can come before or after those of its trials. The benchmark ends once both the trials and these have ended.
+- **They are in no trial's cost or time.** But a trial's minutes are elapsed time, so one that shares the computer, or the dispatcher's machines, with such a run can take longer.
+- **`hive compute` counts them as a trial's,** in the real repo's row.
 
 ### What hive keeps of a benchmark
 
@@ -162,12 +176,22 @@ The cost and the time of the factory's scorers aren't in these.
 | `change.patch` | All that it changed since the task's commit, committed or not, but what git ignores. `git apply` makes the same change in a checkout of that commit |
 | `tests.txt` | What the tests printed |
 
-When hive can't keep one of these or the line, it says so and goes on. When it can't read the trial's log, the line has no `steps`, and 0 for `cost`, `seconds`, `sentBack` and `asks`.
+**`hive-bench/<id>/starts.jsonl` has a line for each task whose tests hive ran [at the commit that it starts from](#running-a-suite),** or tried to:
+
+| Key | What it is |
+| -- | -- |
+| `task` | The task |
+| `testsPassed` | Whether the tests passed there, or `null` when they couldn't be run |
+
+**`hive-bench/<id>/<task>-start/tests.txt` has what those tests printed,** or why they couldn't be run, as when the dispatcher refused them. When hive couldn't make their repo or this folder, there is no such file, and only the line that `hive bench` printed says why.
+
+When hive can't keep one of a trial's files, its line or a line of `starts.jsonl`, it says so and goes on. When it can't read the trial's log, the line has no `steps`, and 0 for `cost`, `seconds`, `sentBack` and `asks`.
 
 ### Stopping a benchmark
 
-**Ctrl-C stops all of it.** No other trial starts, and no other step. The agents and the tests at work hear it too, and once they have ended, hive removes their trials' repos and keeps nothing of them. What the trials before them did stays. It exits with 130, and with 0 when all had ended by then. No command goes on with a benchmark that was stopped.
+**Ctrl-C stops all of it.** No other trial starts, and no other step. The agents and the tests at work hear it too, and once they have ended, hive removes their trials' repos and keeps nothing of them. The same goes for the tests that run [at the commit that a task starts from](#running-a-suite): their repo goes, and they get no line in `starts.jsonl`. What had ended before stays. It exits with 130, and with 0 when all trials had ended by then. No command goes on with a benchmark that was stopped.
 
+- **Once all trials have ended, Ctrl-C stops only the tests at the tasks' starts that are left.** The benchmark still counts as `done`. hive says how many tasks have no line in `starts.jsonl` for that, as in `hive was stopped before it had run the tests at the start of 2 tasks, which have no line in starts.jsonl.`
 - **`hive stop` in the worktree of a trial that is at one of its steps does the same,** and not only for that trial, since one hive runs them all. Once a trial has ended, as while hive runs the tests on what it left, `hive stop` there only says that there is nothing to stop, and the benchmark goes on. `hive stop` looks at that right before it interrupts the benchmark, so only a trial that ends in that very moment has all of it stopped.
 - **After a second Ctrl-C, or a `kill`, hive ends at once** and removes nothing. Then `~/hive-bench/<id>` is yours to remove. Look first whether an agent is still at work in it.
 
