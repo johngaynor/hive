@@ -1,15 +1,16 @@
 // Starts hive: none
-// Checks the test factory, test/fixture/factory, and that no file under test/ but
-// those on the list here names a factory that hive ships in its text. A test can
-// still reach a shipped one without naming it, as one whose card starts through a
-// space's `factory: default` does, and that isn't checked here.
+// Checks the test factory, test/fixture/factory, and the test routine,
+// test/fixture/routine, and that no file under test/ but those on the list here
+// names a factory that hive ships in its text. A test can still reach a shipped one
+// without naming it, as one whose card starts through a space's `factory: default`
+// does, and that isn't checked here.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { readFactory } from "../src/factory/factory.ts";
-import { FACTORY } from "./fake-claude.ts";
+import { readFactory, readRoutine } from "../src/factory/factory.ts";
+import { FACTORY, ROUTINE } from "./fake-claude.ts";
 
 /** Each file under test/ that names a factory that hive ships, by its path from there, and why it does. */
 const NAMES_SHIPPED: Record<string, string> = {
@@ -79,9 +80,18 @@ for (const [what, files, list, wrong] of MADE_UP) {
   });
 }
 
-test("the test factory has each of hive's keys under x-hive, and none flat", () => {
-  const keys = readFileSync(path.join(FACTORY, "factory.yaml"), "utf8").match(/(?<![\w-])x-[\w-]+(?=["']?\s*:)/g) ?? [];
-  assert.deepEqual(keys.filter((key) => key !== "x-hive"), []);
+for (const [what, folder] of [["factory", FACTORY], ["routine", ROUTINE]] as const) {
+  test(`the test ${what} has each of hive's keys under x-hive, and none flat`, () => {
+    const keys = readFileSync(path.join(folder, "factory.yaml"), "utf8").match(/(?<![\w-])x-[\w-]+(?=["']?\s*:)/g) ?? [];
+    assert.deepEqual([...new Set(keys)], ["x-hive"]);
+  });
+}
+
+test("the test routine can be used, imports nothing, and has the step, the worker and hive's own keys that hive's tests count on", () => {
+  assert.deepEqual(readdirSync(ROUTINE, { recursive: true }).sort(), ["factory.yaml", "stages", "stages/find.md", "workers", "workers/finder", "workers/finder/worker.md"]);
+  const { step, agent, pulls, uses } = readRoutine(ROUTINE);
+  assert.deepEqual([step.name, step.agent, step.model, step.subagents, step.card, step.web], ["find", "finder", "opus", true, "Flow/research", false]);
+  assert.deepEqual([agent.name, agent.role, pulls, uses], ["finder", "foreman", 0, 0]);
 });
 
 test("the test factory can be used, and has the steps, workers, gates, starts and edges that hive's tests count on", () => {

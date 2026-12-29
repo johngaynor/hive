@@ -6,11 +6,14 @@ import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { parse } from "yaml";
 import { routinesOf } from "../../src/card/overview.ts";
 import { listRoutines } from "../../src/cli/cards.ts";
-import { DEAD_CODE, importing, sharedRoutine, withImports } from "../factory/imports-shared.ts";
+import { readImports } from "../../src/factory/imports.ts";
+import { importing, sharedRoutine, withImports } from "../factory/imports-shared.ts";
+import { fetchShipped, unfetchShipped } from "../factory/shipped-shared.ts";
 import { isGoing, rowsIn, startDispatcher } from "../dispatching.ts";
-import { answered, clonedRepo, commands, holdWorktrees, letTestsRun, setEnv, until } from "../fake-claude.ts";
+import { ROUTINE, answered, clonedRepo, commands, holdWorktrees, letTestsRun, setEnv, until } from "../fake-claude.ts";
 import { STOP } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
 import { HAS_SANDBOX, whereNoSandboxStarts } from "../mac-sandbox.ts";
@@ -69,6 +72,7 @@ for (const [how, when, stop, listed] of STOPS) {
     });
     writeFileSync(path.join(folder, "testing.cjs"), TESTING);
     const dispatching = when === QUEUED ? await startDispatcher(t, `exec "${folder}/just"`) : null;
+    if (dispatching !== null) fetchShipped(dispatching.home); // It has a home of its own.
     const { checkout, commitToOrigin } = clonedRepo(t);
     if (dispatching !== null) commitToOrigin("justfile");
     const [ran, atOnce] = [when !== AGENT, DOES[when] === "once"];
@@ -216,14 +220,43 @@ for (const [what, isThere, ends] of IMPORTING) {
   test(`the list of hive do with a routine ${what}`, (t) => {
     const { folder, sha, kept } = sharedRoutine(t);
     if (!isThere) withImports(folder, { "base.yaml": importing("1".repeat(40), "dead-code", "finder", "routines/dead-code") });
-    const [head, other, ...rest] = listRoutines(isThere ? [DEAD_CODE, folder] : [folder, DEAD_CODE]).split("\n");
+    const [head, other, ...rest] = listRoutines(isThere ? [ROUTINE, folder] : [folder, ROUTINE]).split("\n");
     assert.match(head!, /^The routines, each run with .* do <routine>:$/);
-    assert.match(other!, /^ {2}dead-code +Finds the code, /);
+    assert.match(other!, /^ {2}routine +Finds what the repo no longer uses, /);
     const [said, expected] = [rest.join("\n"), ends(folder)];
     assert.equal(isThere ? said : said.slice(0, expected.length), expected);
     assert.deepEqual(kept(), isThere ? [sha] : []);
   });
 }
+
+/** The routines that hive ships, in the order that hive do lists them. */
+const SHIPPED = ["dead-code", "doc-promises", "flaky-tests", "guard", "lessons", "promises", "security", "test-analysis"];
+const shipped = (name: string) => path.join(import.meta.dirname, "../../routines", name);
+/** What hive says of a routine that it ships whose import can't be fetched, up to why git couldn't. */
+const unfetched = (name: string) => `${shipped(name)} can't be used:\n- imports/base.yaml: git couldn't fetch ${readImports(shipped(name)).imports[0]!.commit} of johngaynor/hive-factories: `;
+
+test("while what hive's own routines import can't be fetched, hive do of one says so and fails, starts no agent, and leaves nothing", (t) => {
+  const { checkout } = clonedRepo(t);
+  const here = commands(t, { claude: 'touch "$(dirname "$0")/started"' });
+  const before = stateOf(checkout);
+  unfetchShipped(t);
+  const { status, stdout, stderr } = hive(checkout, "do", "flaky-tests");
+  assert.deepEqual([status, stdout], [1, ""]);
+  assert.ok(stderr.startsWith(unfetched("flaky-tests")), stderr);
+  assert.ok(!existsSync(path.join(here, "started")), "no agent starts");
+  assert.deepEqual(stateOf(checkout), before);
+  assert.deepEqual(readdirSync(path.join(checkout, ".git")).filter((name) => /^hive-(reports|routines)/.test(name)), [], "no report, and no line in the record");
+});
+
+test("while what hive's own routines import can't be fetched, hive do lists none of them, and says why of each, in their order", (t) => {
+  unfetchShipped(t);
+  const { status, stdout, stderr } = hive(tmpdir(), "do");
+  assert.deepEqual([status, stderr], [0, ""]);
+  const [head, ...reasons] = stdout.trimEnd().split("\n\n");
+  assert.equal(head, `The routines, each run with node ${CLI} do <routine>:`);
+  assert.equal(reasons.length, SHIPPED.length, stdout);
+  for (const [i, name] of SHIPPED.entries()) assert.ok(reasons[i]!.startsWith(unfetched(name)), reasons[i]);
+});
 
 /** Each row is what hive do is given that is no routine, how it ends, and what it says before the list. */
 const LISTED: [args: string[], status: number, says: string][] = [
@@ -237,7 +270,11 @@ for (const [args, expected, says] of LISTED) {
     const { status, stdout, stderr } = hive(tmpdir(), "do", ...args); // In no checkout, so that there is nothing to say of automations.
     const [said, other] = expected === 0 ? [stdout, stderr] : [stderr, stdout];
     assert.deepEqual([status, other], [expected, ""]);
-    assert.ok(said.startsWith(`${says}The routines, each run with node ${CLI} do <routine>:\n`), said);
-    for (const name of ["dead-code", "doc-promises", "flaky-tests", "guard", "lessons", "promises", "security", "test-analysis"]) assert.match(said, new RegExp(`^  ${name} +\\S`, "m"));
+    const lines = SHIPPED.map((name) => {
+      const { description } = parse(readFileSync(path.join(shipped(name), "factory.yaml"), "utf8"));
+      assert.match(description, /\w/);
+      return `  ${name.padEnd("test-analysis".length)}   ${description}\n`;
+    });
+    assert.equal(said, `${says}The routines, each run with node ${CLI} do <routine>:\n${lines.join("")}`);
   });
 }

@@ -1,0 +1,3 @@
+source: johngaynor/hive-factories@4a978b32279075ccfefba378d091ff8487add1ec
+path: routines/security
+bundles: [security]

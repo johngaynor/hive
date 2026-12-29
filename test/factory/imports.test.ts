@@ -10,7 +10,7 @@ import { fetchImport, readImports, withBundles } from "../../src/factory/imports
 import type { Import } from "../../src/factory/imports.ts";
 import { skillsOf } from "../../src/factory/skills.ts";
 import { readOwnRoutine } from "../../src/routine/routine.ts";
-import { copyOfFactory, setEnv, swap, waitLess } from "../fake-claude.ts";
+import { ROUTINE, copyOfFactory, setEnv, swap, waitLess } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 import { sharedDefault, sharedRepo, sharedRoutine, skillsWith, strict, tempFolder, withImports, withManifest, withSkills, writeWorker } from "./imports-shared.ts";
 
@@ -132,8 +132,8 @@ for (const [what, read, from, text, spec, problems] of REFUSED) {
   test(`${what} is refused`, (t) => {
     let folder = from === "factory" ? copyOfFactory(t) : tempFolder(t);
     if (from === "routine") {
-      folder = path.join(folder, "lessons");
-      cpSync(path.join(import.meta.dirname, "../../routines/lessons"), folder, { recursive: true });
+      folder = path.join(folder, "routine");
+      cpSync(ROUTINE, folder, { recursive: true });
     }
     read(folder); // Without the import, it can be used.
     const file = path.join(folder, "factory.yaml");

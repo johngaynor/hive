@@ -14,9 +14,9 @@ import type { Factory } from "../../src/factory/factory.ts";
 import { fetchImport, readImports } from "../../src/factory/imports.ts";
 import { skillsOf } from "../../src/factory/skills.ts";
 import { readOwnRoutine } from "../../src/routine/routine.ts";
-import { copyOfFactory, flatten, setEnv, swap } from "../fake-claude.ts";
+import { ROUTINE, copyOfFactory, flatten, setEnv, swap } from "../fake-claude.ts";
 import { FACTORY, hive } from "../fake-cli.ts";
-import { DEAD_CODE, DESCRIBED, extending, importing, sharedDefault, sharedRepo, sharedRoutine, skillFile, skillWith, skillsWith, strict, tempFolder, withImports, withManifest, withSkills, writeWorker } from "./imports-shared.ts";
+import { DESCRIBED, extending, importing, sharedDefault, sharedRepo, sharedRoutine, skillFile, skillWith, skillsWith, strict, tempFolder, withImports, withManifest, withSkills, writeWorker } from "./imports-shared.ts";
 import { DEEP, NESTED, nested } from "./nested-shared.ts";
 
 /** The folders in ~/.hive/expanded, those that a factory is being written into too. */
@@ -137,16 +137,15 @@ const FACTORIES: [what: string, make: (t: TestContext) => string][] = [
   ["a factory that imports nothing", copyOfFactory],
   ["a factory that imports", (t) => strictOf(t).folder],
 ];
-/** A copy of the routine dead-code without its automation, which names its step. */
-function withoutAutomation(t: TestContext): string {
+/** A copy of the test routine. */
+function copyOfRoutine(t: TestContext): string {
   const folder = path.join(tempFolder(t), "own");
-  cpSync(DEAD_CODE, folder, { recursive: true });
-  rmSync(path.join(folder, "automations"), { recursive: true });
+  cpSync(ROUTINE, folder, { recursive: true });
   return folder;
 }
 /** Each row is a routine that can be used, whose one step is find, and which has no automation. */
 const ROUTINES: [what: string, make: (t: TestContext) => string][] = [
-  ["a routine that imports nothing", withoutAutomation],
+  ["a routine that imports nothing", copyOfRoutine],
   ["a routine that imports", (t) => sharedRoutine(t).folder],
 ];
 /** Each of both, with how hive reads it. */
@@ -811,7 +810,7 @@ const INSIDE_ROUTINE: [what: string, worker: string, keys: string, start: string
 const looking = (worker: string, keys: string, start: string) => `blueprint: { worker: finder, start: { to: look }, stages: { look: { worker: ${worker}, to: end${keys}, start: { to: ${start} }, stages: { read: { worker: finder, prompt: Read., to: end } } } } }\n`;
 for (const [what, worker, keys, start, ...problems] of INSIDE_ROUTINE) {
   test(`a routine that imports nothing, with an automation with a schedule and steps inside its step, which has ${what}, gets no advice on those steps`, (t) => {
-    const folder = withoutAutomation(t);
+    const folder = copyOfRoutine(t);
     writeWorker(folder, "other", "description: Helps.", "You help.");
     writeFileSync(path.join(folder, "factory.yaml"), `schemaVersion: "0.2.0"\nname: Own\nrepositories: []\nworkerDefaults: { model: opus }\n${looking(worker, keys, start)}`);
     automation("nightly", SCHEDULE)(folder);
@@ -2663,7 +2662,7 @@ const LET_BE = { harness: { ...HIGH.harness, auth: null }, runner: null, secrets
 /** Each row is a factory or a routine that imports, how it is made with its import changed, the folder of that import, one with a blueprint of its own that is like the import's, and how hive reads its agents. */
 const EXTENDERS: [owner: string, make: (t: TestContext, change: (shared: string) => void) => { folder: string; sha: string }, at: string, own: string, agents: (folder: string) => Factory["agents"][string][]][] = [
   ["a factory", strictOf, IN, FACTORY, (folder) => Object.values(readFactory(expanded(folder)).agents)],
-  ["a routine", sharedRoutine, "routines/dead-code", DEAD_CODE, (folder) => [readOwnRoutine(folder).agent]],
+  ["a routine", sharedRoutine, "routines/dead-code", ROUTINE, (folder) => [readOwnRoutine(folder).agent]],
 ];
 
 /** Each row is what a factory or a routine has at the top of its factory.yaml, how its import gets the block, the workerDefaults that it then has, what else is changed in its own folder, and the settings that its import selects, where that isn't only strict. */
@@ -2678,7 +2677,6 @@ const SETTLED_BY: [what: string, top: object, shared: (folder: string) => void, 
     HIGH,
     (folder, sha, own) => {
       cpSync(own, folder, { recursive: true });
-      rmSync(path.join(folder, "automations"), { recursive: true, force: true }); // The routine has one, which names a step of its own.
       withImports(folder, { "base.yaml": `source: acme/parts@${sha}\n` });
     },
   ],
@@ -3271,7 +3269,7 @@ test("a routine with a skill can't be used, whether it imports something or not,
   const { folder } = sharedRoutine(t, withSkills("skills/tidy", "workers/finder/skills/look"));
   assert.equal(readOwnRoutine(folder).name, "my-dead-code");
   const own = path.join(tempFolder(t), "dead-code");
-  cpSync(DEAD_CODE, own, { recursive: true });
+  cpSync(ROUTINE, own, { recursive: true });
   for (const each of [folder, own]) {
     withSkills("skills/tidy")(each);
     skillsWith(["workers/finder/skills/look"], "allowed-tools: Bash")(each);
@@ -3286,7 +3284,7 @@ test("a routine with a skill can't be used, whether it imports something or not,
 test("a routine whose skills have nothing wrong in them can't be used either, also once its folder was expanded as a factory's", (t) => {
   const { folder } = sharedRoutine(t);
   const own = path.join(tempFolder(t), "dead-code");
-  cpSync(DEAD_CODE, own, { recursive: true });
+  cpSync(ROUTINE, own, { recursive: true });
   for (const each of [folder, own]) {
     withSkills("skills/tidy", "workers/finder/skills/look")(each);
     assert.notEqual(expanded(each), each); // As hive expand does, so that a record of its files is there.
@@ -3567,7 +3565,7 @@ test("a worker's set has no skill that has no right name, is a link or behind on
 test("a routine that overrides an imported worker or automation in place can't be used, whether it imports something or not", (t) => {
   const { folder } = sharedRoutine(t);
   const own = path.join(tempFolder(t), "dead-code");
-  cpSync(DEAD_CODE, own, { recursive: true });
+  cpSync(ROUTINE, own, { recursive: true });
   for (const each of [folder, own]) {
     for (const [at, problems] of [["workers/@base/finder", noOverride("finder")], ["automations/@base/nightly", [`automations/@base/nightly: ${overrides("automation")}`]]] as const) {
       assert.equal(readOwnRoutine(each).name, path.basename(each));
@@ -3590,7 +3588,7 @@ const BESIDE_SKILLS: [key: string, told: string[]][] = [
 for (const [key, told] of BESIDE_SKILLS) {
   test(`a routine with ${key} on its step isn't told that the key does nothing while it has a skill, a skills that can't be read, an automation with a schedule or a runner that breaks its schema, and is with an automation that hive do starts`, (t) => {
     const own = path.join(tempFolder(t), "dead-code");
-    cpSync(DEAD_CODE, own, { recursive: true });
+    cpSync(ROUTINE, own, { recursive: true });
     swap(own, "factory.yaml", "to: end", `to: end\n      ${key}`);
     const problems = (): string[] => {
       try {
@@ -4115,11 +4113,10 @@ for (const [where, make, key] of NOT_FOR_CARDS) {
 /** Each row is a routine that hive ships with a key that only a routine has. */
 for (const [name, key] of [["lessons", "x-pulls"], ["test-analysis", "x-uses"]] as const) {
   test(`hive show prints the step of the routine ${name}, which has ${key}`, (t) => {
-    const folder = path.join(DEAD_CODE, "..", name);
-    const [step] = Object.keys(parse(readFileSync(path.join(folder, "factory.yaml"), "utf8")).blueprint.stages);
+    const folder = path.join(import.meta.dirname, "../../routines", name);
     const { status, stdout, stderr } = hive(tempFolder(t), "show", folder);
     assert.deepEqual([status, stderr], [0, ""]);
-    assert.ok(stdout.includes(`\nStarts at ${step}\n`), stdout);
+    assert.ok(stdout.includes(`\nStarts at ${readOwnRoutine(folder).step.name}\n`), stdout);
   });
 }
 
@@ -4420,6 +4417,7 @@ test("hive expand and hive imports print for a routine what they print for a fac
   const { folder, sha, fetched } = sharedRoutine(t, (routine) => {
     slotted("finder")(routine);
     withKeys("x-pulls: 3")(routine);
+    automation("nightly", `stage: find\ntriggers: [${DO}]`)(routine); // It doesn't come with the blueprint.
     swap(routine, "factory.yaml", "to: end", "gates: { ok: { prompt: OK?, outputs: A yes. } }\n      to: end");
   });
   writeWorker(folder, "my-finder", "extends: base/finder\ndescription: Finds less.\nworkerRole: custom", "Leave out the tests.");
@@ -4434,7 +4432,7 @@ test("hive expand and hive imports print for a routine what they print for a fac
   const printed = readFileSync(path.join(plain, "factory.yaml"), "utf8");
   assert.equal(stdout, `${folder} expands to ${plain}, with these files:\n${files.map((file) => `  ${file}\n`).join("")}\n${printed}`);
   assert.match(printed, /^x-pulls: 3\nblueprint:$/m, "above the blueprint, which can be long");
-  const { find } = parse(readFileSync(path.join(DEAD_CODE, "factory.yaml"), "utf8")).blueprint.stages;
+  const { find } = parse(readFileSync(path.join(ROUTINE, "factory.yaml"), "utf8")).blueprint.stages;
   assert.deepEqual(parse(printed).blueprint, { worker: "lead", start: { to: "find" }, stages: { find: { ...find, worker: "my-finder" } } });
   const imports = hive(folder, "imports", folder);
   assert.deepEqual([imports.status, imports.stdout, imports.stderr], [0, `${BASE}: acme/parts at ${sha}, its folder routines/dead-code, in ${fetched}/${sha}\n`, ""]);
