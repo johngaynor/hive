@@ -103,19 +103,41 @@ async function score(scorers: Scorer[], run: Run, graded: Graded, called: string
 async function judge({ rubric, labels, model }: Scorer, run: Run, scope: Graded["scope"], workOf: (latest: Latest | undefined) => Work, { doing, waiting }: On) {
   const { folder, trial } = run;
   const latest = hasOrigin(folder) ? latestOf(folder) : undefined;
+  return await judgeSession({ folder, real: trial?.repo, latest, model, prompt: judgePrompt(scope), message: judgeMessage(rubric, labels, run, workOf(latest)), labels: labels.map(({ value }) => value), doing, waiting });
+}
+
+/** What a judge's session is given. */
+interface JudgeSpec extends On {
+  /** The worktree that it works in. */
+  folder: string;
+  /** The main folder of the real repo, when what it grades is a benchmark's trial. */
+  real: string | undefined;
+  /** The newest commit of origin's default branch, if there is an origin. */
+  latest: Latest | undefined;
+  /** Empty leaves the choice to Claude Code. */
+  model: string;
+  /** Who the judge is, as judgePrompt says it. */
+  prompt: string;
+  message: string;
+  /** What it chooses its label from. */
+  labels: string[];
+}
+
+/** Runs a fresh session that only reads and answers with a label and why, for a scorer's judge and for that of a benchmark. Its answer can have a label that is none of `labels`, which is for the caller to see. Throws as runSession does, and a HiveError when hive can't find out what the session needs. */
+export async function judgeSession({ folder, real, latest, model, prompt, message, labels, doing, waiting }: JudgeSpec): ReturnType<typeof runSession> {
   const { settings } = readRepo(folder, latest);
   return await runSession({
     folder,
     model,
     effort: "",
-    prompt: judgePrompt(scope),
-    message: judgeMessage(rubric, labels, run, workOf(latest)),
-    answer: { type: "object", properties: { label: { enum: labels.map(({ value }) => value) }, why: { type: "string" } }, required: ["label", "why"], additionalProperties: false },
+    prompt,
+    message,
+    answer: { type: "object", properties: { label: { enum: labels }, why: { type: "string" } }, required: ["label", "why"], additionalProperties: false },
     may: "read",
     web: false,
     subagents: false,
     commands: [], // One that hive.yaml names may change files.
-    trial: trial && { hidden: hiddenFrom(folder, trial.repo) },
+    trial: real === undefined ? undefined : { hidden: hiddenFrom(folder, real) },
     settings,
     doing,
     waiting,

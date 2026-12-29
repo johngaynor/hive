@@ -36,7 +36,7 @@ export function letTestsRun(home: string): void {
 }
 letTestsRun(home);
 
-// hive's own factories import a repo on GitHub, so what they import is there as if hive had fetched it before.
+// hive's own factories and routines import a repo on GitHub, so what they import is there as if hive had fetched it before.
 fetchShipped(home);
 process.env.GIT_ALLOW_PROTOCOL = "file:ext"; // So that a test that would fetch over the network all the same fails, rather than reach it. A few tests stand in for a remote with git's ext.
 
@@ -1083,6 +1083,9 @@ export function subagentEvent(id: string, description: string | undefined, type:
 
 /** The test factory, for a test that needs some factory to run a card through, so that a change to one that hive ships doesn't break it. A card that starts through a space's `factory: default` goes through what DEFAULT expands to instead, which here has the same steps, workers and prompts. */
 export const FACTORY = path.join(import.meta.dirname, "fixture/factory");
+
+/** The test routine, which imports nothing, for a test that needs some routine to change a copy of, or one that has all of its own files. Its one step is `find`, and its worker `finder`. */
+export const ROUTINE = path.join(import.meta.dirname, "fixture/routine");
 
 /** A copy of the test factory, for a test to change. */
 export function copyOfFactory(t: TestContext): string {

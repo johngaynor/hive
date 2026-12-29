@@ -41,8 +41,8 @@ export interface Suite {
   name: string;
   /** What it measures: one agent, one step, which may have steps inside it, or a whole card. */
   target: { worker: string } | { stage: string } | { scopeMode: "task" };
-  /** The model that judges whether a trial, one run of a task, is right. Empty when the suite doesn't say. */
-  scorerModel: string;
+  /** The model that judges whether a trial, one run of a task, is right. Empty when the suite's correctnessScorer names none, which leaves the choice to Claude Code, and null when the suite has no correctnessScorer, so that no trial is judged. */
+  scorerModel: string | null;
   configurations: Configuration[];
   /** The steps that a trial stops before, or null when the suite doesn't say. */
   stopBefore: string[] | null;
@@ -466,7 +466,7 @@ function suiteOf({ slug, settings, tasks: files }: SuiteFile): Suite {
     slug,
     name,
     target: worker !== undefined ? { worker } : stage !== undefined ? { stage } : { scopeMode: "task" },
-    scorerModel: correctnessScorer?.model ?? "",
+    scorerModel: correctnessScorer === undefined ? null : (correctnessScorer.model ?? ""),
     configurations: configurations.map(({ name, workers = [] }) => ({
       name,
       workers: workers.map(({ worker, model, harness }) => ({ worker, harness: harness?.type ?? HARNESS, model: harness?.model ?? model! })),

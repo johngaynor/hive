@@ -18,6 +18,7 @@ import { newWatch, pass } from "../src/watch/watch.ts";
 import { makeWorktree } from "../src/git/worktree.ts";
 import { runRoutine } from "../src/routine/routine.ts";
 import { CLI, hiveTest, isGoing, logOf, repoWithFile, startDispatcher, startTest, uses } from "./dispatching.ts";
+import { fetchShipped } from "./factory/shipped-shared.ts";
 import { TAKES_AREAS, answered, clonedRepo, commands, fakeGh, newRun, setEnv, until } from "./fake-claude.ts";
 
 const FLAKY = path.join(import.meta.dirname, "../routines/flaky-tests");
@@ -273,6 +274,7 @@ export function overdueLoad([where, set]: Where): void {
     setEnv(t, "HIVE_LOAD_EVERY", "1");
     const setAhead = clock(t); // First, so that a dispatcher has it too.
     const home = await set(t, 'printf "total 2\\npassed one\\npassed two\\n" >> "$HIVE_TESTS_REPORT"; touch "$HOME/waits"; while :; do sleep 0.05; done');
+    if (set === DISPATCHED[1]) fetchShipped(home); // Only a dispatcher has a home of its own.
     const folder = commands(t, { claude: `here=$(dirname "$0"); hive test > "$here/said" 2>&1; cp -R .hive-runs "$here/given"; printf '%s' '${answered("s1", { report: "None is flaky.", card: null })}'` });
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("justfile");

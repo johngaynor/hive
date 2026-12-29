@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
@@ -14,6 +15,7 @@ import { git } from "../../src/git/git.ts";
 import { TO_RUN, readTests, runsHere } from "../../src/runner/tests-report.ts";
 import { HERE, RUNS_HERE, cardAt, dispatcherIn, hasBegun, letEnd, logOf, ownHome, repoWithFile, startTest, test, until } from "../dispatching.ts";
 import type { Started } from "../dispatching.ts";
+import { fetchShipped } from "../factory/shipped-shared.ts";
 import { answered, commands } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
 
@@ -69,6 +71,7 @@ const START: Record<Who, (t: TestContext) => Turn> = {
     return own("card", startTest(t, folder), repo);
   },
   "by a routine": (t) => {
+    fetchShipped(homedir()); // The test has a home of its own.
     const folder = commands(t, { claude: `here=$(dirname "$0"); hive test > "$here/said" 2>&1; cp -R .hive-runs "$here/given"; printf '%s' '${answered("s1", { report: "None is flaky.", card: null })}'` });
     const { checkout } = repoWithFile(t);
     const report = runRoutine(FLAKY, checkout);

@@ -26,6 +26,8 @@ export interface Ready {
   tasks: Task[];
   /** The steps that each trial ends before. */
   stopBefore: string[];
+  /** The model that judges each trial that ended done, as a Suite has it. */
+  scorerModel: string | null;
   factories: Benchmark["factories"];
 }
 
@@ -69,7 +71,7 @@ export function readyToRun(real: string, folder: string, only: string[], candida
     fetchStart(real, task);
     refuseUnmerged(real, task, latest);
   }
-  return { slug, folder: own, tasks, stopBefore, factories: { "as-is": asIs, ...(other !== undefined && { candidate: other }) } };
+  return { slug, folder: own, tasks, stopBefore, scorerModel: suite.scorerModel, factories: { "as-is": asIs, ...(other !== undefined && { candidate: other }) } };
 }
 
 /** Throws a HiveError when the task is of another repo than the one that origin of the real repo leads to. GitHub takes a name in other capitals as the same repo, and so does this. */

@@ -1,10 +1,11 @@
 // Runs the tasks of a suite as trials for hive bench, each in a repo of its own
 // under ~/hive-bench, all in this one process, and keeps what each did in git's
-// folder of the real repo. Beside the trials, it runs the tests once at the commit
-// that each task starts from, its start, so that failures which were there already
-// show. The agents and the tests are in this process's group, so that a Ctrl-C
-// reaches them all, and then nothing more starts, what was under way is thrown
-// away, and no repo of it is left.
+// folder of the real repo, with what a judge says of it when the suite has one.
+// Beside the trials, it runs the tests once at the commit that each task starts
+// from, its start, so that failures which were there already show. The agents, the
+// tests and the judges are in this process's group, so that a Ctrl-C reaches them
+// all, and then nothing more starts, what was under way is thrown away, and no
+// repo of it is left.
 
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -28,8 +29,9 @@ import { wrongWith } from "../git/worktree.ts";
 import { inOneLine } from "../plain.ts";
 import { count } from "../runner/runs.ts";
 import { benchesFolder } from "./folder.ts";
+import { judgeTrial } from "./judge.ts";
 import { nameOf, recordIn, wentBy } from "./record.ts";
-import type { Side, StartLine, TrialLine } from "./record.ts";
+import type { Correct, Side, StartLine, TrialLine } from "./record.ts";
 import type { Ready } from "./suite.ts";
 import { makeTrialRepo, removeTrialRepo } from "./trial-repo.ts";
 
@@ -113,7 +115,7 @@ export async function runBench(real: string, ready: Ready, { runs, atOnce }: { r
       for (let trial = stop.signal.aborted ? undefined : left.shift(); trial !== undefined; trial = stop.signal.aborted ? undefined : left.shift()) {
         const here: UnderWay = { folder: path.join(repos, trial.name), isTested: false };
         underWay.add(here);
-        const line = await runTrial(real, trial, ready.stopBefore, here, path.join(record.folder, trial.name), stop, on.trouble);
+        const line = await runTrial(real, trial, ready, here, path.join(record.folder, trial.name), stop, on.trouble);
         clear(here);
         underWay.delete(here);
         if (line === null) break;
@@ -217,12 +219,13 @@ function attempt(trouble: (text: string) => void, act: () => void): void {
 
 /**
  * Runs the trial in the folder of `here` until it stops, keeps what it did in
- * `kept`, and runs the tests on what it left. Gives its line, or null when the
- * benchmark was stopped meanwhile, and then nothing of it is kept. A `hive stop`
- * in its worktree aborts `stop`, as Ctrl-C does. It never throws, and leaves the
- * trial's repo there.
+ * `kept`, and runs the tests on what it left. When the suite has a scorerModel, a
+ * judge then says whether a trial that ended done did its task. Gives its line,
+ * or null when the benchmark was stopped meanwhile, and then nothing of it is
+ * kept. A `hive stop` in its worktree aborts `stop`, as Ctrl-C does, until the
+ * trial has ended. It never throws, and leaves the trial's repo there.
  */
-async function runTrial(real: string, { task, side, factory, n, name }: Trial, stopBefore: string[], here: UnderWay, kept: string, stop: AbortController, trouble: (text: string) => void): Promise<TrialLine | null> {
+async function runTrial(real: string, { task, side, factory, n, name }: Trial, { stopBefore, scorerModel }: Pick<Ready, "stopBefore" | "scorerModel">, here: UnderWay, kept: string, stop: AbortController, trouble: (text: string) => void): Promise<TrialLine | null> {
   let why: string | undefined;
   let log: string | undefined;
   try {
@@ -247,11 +250,16 @@ async function runTrial(real: string, { task, side, factory, n, name }: Trial, s
   const { card } = here;
   let text = "";
   let testsPassed: boolean | null = null;
+  let correct: Correct | null = null;
+  let judgeCost = 0;
+  const ended = why === undefined ? card!.run.trial!.ended! : "failed";
   if (card !== undefined) {
     const troubles: string[] = [];
     const { run } = card;
+    const unkept = (what: string, error: unknown) => inOneLine(`hive couldn't keep ${what} of ${name} (${saidBy(error)})`);
     card.free(); // First, so that the tests are no step's, and hive test logs nothing of them.
-    text = keep(kept, run, log!, task.repo.commit, (what, error) => troubles.push(inOneLine(`hive couldn't keep ${what} of ${name} (${saidBy(error)})`)));
+    const { patch, ...of } = keep(kept, run, log!, task.repo.commit, (what, error) => troubles.push(unkept(what, error)));
+    text = of.text;
     if (await isStopped(stop.signal)) return dropped(kept); // An interrupt can be all that went wrong until here.
     for (const one of troubles) trouble(one);
     let untested: string | undefined;
@@ -265,8 +273,22 @@ async function runTrial(real: string, { task, side, factory, n, name }: Trial, s
     }
     if (await isStopped(stop.signal)) return dropped(kept);
     if (untested !== undefined) trouble(untested);
+    if (scorerModel !== null && ended === "done") {
+      const judged = await judgeTrial(run, task, scorerModel, patch);
+      if (await isStopped(stop.signal)) return dropped(kept); // The judge has heard the interrupt too, so whatever it gave counts for nothing.
+      judgeCost = judged.cost;
+      if ("failed" in judged) trouble(inOneLine(`hive couldn't judge ${name}: ${judged.failed}`));
+      else {
+        correct = judged.label;
+        try {
+          writeOwn(path.join(kept, "judge.txt"), `${judged.label}\n\n${judged.why}\n`);
+        } catch (error) {
+          trouble(unkept("the judge's answer", error));
+        }
+      }
+    }
   }
-  return { task: task.slug, side, factory, n, ended: why === undefined ? card!.run.trial!.ended! : "failed", ...(why !== undefined && { why }), ...wentBy(text), testsPassed };
+  return { task: task.slug, side, factory, n, ended, ...(why !== undefined && { why }), ...wentBy(text), testsPassed, ...(scorerModel !== null && { correct, judgeCost }) };
 }
 
 /** Whether the benchmark was stopped, also by an interrupt that hive is about to hear, which may have ended a git, an agent or tests. The wait can be over before hive has looked for one, when another trial or start held hive up with a git of its own meanwhile, so hive looks once more after it. */
@@ -285,10 +307,11 @@ function dropped(kept: string): null {
 /**
  * Keeps in the folder `kept` what the trial of `run` did: its log, the run
  * itself, and all that it changed since `commit`, committed or not, but what git
- * ignores. Gives the text of the log. When one of them fails, it tells `failed`
- * which, with why, and keeps the others.
+ * ignores. Gives the text of the log, and the file with the change, or null when
+ * that couldn't be kept whole, whatever is in its place then. When one of them
+ * fails, it tells `failed` which, with why, and keeps the others.
  */
-function keep(kept: string, run: Run, log: string, commit: string, failed: (what: string, error: unknown) => void): string {
+function keep(kept: string, run: Run, log: string, commit: string, failed: (what: string, error: unknown) => void): { text: string; patch: string | null } {
   const part = (what: string, act: () => void) => {
     try {
       act();
@@ -296,20 +319,21 @@ function keep(kept: string, run: Run, log: string, commit: string, failed: (what
       failed(what, error);
     }
   };
-  let text = "";
+  const patch = path.join(kept, "change.patch");
+  let [text, isWhole] = ["", false];
   part("the folder", () => mkdirSync(kept, { mode: 0o700 }));
   part("the change", () => {
-    const patch = path.join(kept, "change.patch");
     const tree = treeOf(run.folder);
     writeOwn(patch, ""); // Here first, so that only the user can read it. git writes it itself, since not all that it writes is UTF-8, and there is no most that it can.
     gitRaw(run.folder, {}, "diff-tree", "-p", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", `--output=${patch}`, commit, tree);
+    isWhole = true;
   });
   part("the log", () => {
     text = read(log) ?? ""; // With no step started, there is none.
     writeOwn(path.join(kept, "hive-log.jsonl"), text);
   });
   part("the run", () => writeOwn(path.join(kept, "hive-run.json"), `${JSON.stringify(run, null, 2)}\n`));
-  return text;
+  return { text, patch: isWhole ? patch : null };
 }
 
 /** Runs all the tests in `folder` once, as hive test does there, with what they print in the file `output`, and gives back whether they passed. Throws a HiveError when they couldn't be run, as when the dispatcher refuses them. They run in this process's group, so an interrupt reaches them, and they end when hive is killed. */
