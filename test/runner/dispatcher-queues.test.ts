@@ -59,7 +59,7 @@ test("with a dispatcher running, hive test has its worker run the tests in a fre
     for (const token of [tokenOf(home), ownTokenOf(home)]) assert.ok(!text.includes(token), `${what} has no token`);
     assert.doesNotMatch(text, /Warning/);
   }
-  assert.doesNotMatch(environment, /LINEAR_API_KEY/, "nor a key that no agent is given");
+  assert.doesNotMatch(environment, /^LINEAR_API_KEY=/m, "nor a key that no agent is given"); // On a rented machine, sudo's SUDO_COMMAND has the name, as one that is left out.
 
   const second = spawnSync(process.execPath, [CLI, "dispatcher"], { cwd: home, encoding: "utf8", timeout: LIMIT, killSignal: "SIGKILL" });
   assert.equal(second.status, 1);

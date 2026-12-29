@@ -63,7 +63,7 @@ test("only the user can read what hive keeps of a run of the tests in git's fold
   const own = path.join(home, ".hive");
   mkdirSync(own);
   chmodSync(own, 0o755);
-  commands(t, { just: 'cd "$(dirname "$HIVE_TESTS_REPORT")" && ls -l | grep hive-' });
+  commands(t, { just: 'cd "$(dirname "$HIVE_TESTS_REPORT")" && ls -l | grep " hive-[^ ]*$"' }); // Only by the name of the file, since on a rented machine its owner is called hive-tests.
   const { checkout } = clonedRepo(t);
   const { status, stdout, stderr } = hiveTest(checkout);
   assert.equal(status, 0, stderr);
