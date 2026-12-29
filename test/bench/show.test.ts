@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import type { Kept, TrialLine } from "../../src/bench/record.ts";
+import type { Correct, Kept, TrialLine } from "../../src/bench/record.ts";
 import { figuresOf, table } from "../../src/bench/show.ts";
 import type { Figures } from "../../src/bench/show.ts";
 import { DEFAULT } from "../fake-claude.ts";
@@ -217,6 +217,57 @@ test("a task is better or worse by the share of its runs, and not by any one of 
   assert.deepEqual(rows.asked, { "as-is": 0.75, candidate: 0.5, tasks: 2, difference: -0.25, better: 1, worse: 0, same: 1, p: 1 });
 });
 
+test("how right the trials were judged is a mean of each task's runs, without a trial that has no label", () => {
+  const [judged, failed]: Partial<TrialLine>[] = [{ correct: "wrong" }, { correct: null, ended: "failed" }];
+  const asIs = [
+    trialOf("one", "as-is", 1, { correct: "right" }), trialOf("one", "as-is", 2, judged),
+    trialOf("two", "as-is", 1, { correct: "right" }), trialOf("two", "as-is", 2),
+    trialOf("three", "as-is", 1, { correct: "partly" }), trialOf("three", "as-is", 2, judged),
+  ];
+  const candidate = [
+    trialOf("one", "candidate", 1, { correct: "right" }), trialOf("one", "candidate", 2, failed),
+    trialOf("two", "candidate", 1, judged), trialOf("two", "candidate", 2, judged),
+    trialOf("three", "candidate", 1, failed), trialOf("three", "candidate", 2, failed),
+  ];
+  const tasks = ["one", "two", "three"];
+  const shown = figures([...asIs, ...candidate], tasks, { runs: 2 });
+  assert.deepEqual(shown.rows.judgedRight, { "as-is": 0.583333333, candidate: 0.5, tasks: 2, difference: -0.25, range: [-1, 0.5] });
+  assert.equal(lineOf(shown, "Judged"), "Judged right                58%        50%     -25 points (-100 to +50), over 2 tasks");
+  assert.deepEqual(figures(asIs, tasks, { ...NO_CANDIDATE, runs: 2 }).rows.judgedRight, { "as-is": 0.583333333 });
+});
+
+/** Each row is how many tasks were run, the label of the first of them on each side, where all the others are right on both, and what the difference says. */
+const POINTS: [tasks: number, asIs: Correct, candidate: Correct, says: string][] = [
+  [50, "right", "partly", "-1 points (-3 to 0)"],
+  [200, "right", "partly", "-0 points (-1 to 0)"],
+  [1, "right", "right", "0 points (0 to 0)"],
+  [1, "wrong", "partly", "+50 points (+50 to +50)"],
+];
+for (const [n, asIs, candidate, says] of POINTS) {
+  test(`with the first of ${n} tasks judged ${asIs} as it is and ${candidate} through the candidate, the difference is ${says}`, () => {
+    const tasks = named(n);
+    const shown = figures(both(tasks, (i) => ({ correct: i === 0 ? asIs : "right" }), (i) => ({ correct: i === 0 ? candidate : "right" })), tasks);
+    assert.ok(lineOf(shown, "Judged").endsWith(`%     ${says}`), lineOf(shown, "Judged"));
+  });
+}
+
+/** Each row is what the two trials' lines have of a judge, what all the judges cost, and how that is shown. */
+const JUDGES: [what: string, asIs: Partial<TrialLine>, candidate: Partial<TrialLine>, cost: number, shown: string][] = [
+  ["under $100", { correct: "right", judgeCost: 0.1 }, { correct: "wrong", judgeCost: 0.2 }, 0.3, "$0.30"],
+  ["$100 or more", { correct: "right", judgeCost: 60 }, { correct: "wrong", judgeCost: 40.4 }, 100.4, "$100"],
+  ["something for only one of the trials", { correct: "right", judgeCost: 12.4 }, {}, 12.4, "$12.40"],
+  ["nothing, since no trial was judged", { correct: null, judgeCost: 0 }, { correct: null, judgeCost: 0 }, 0, "$0.00"],
+];
+for (const [what, asIs, candidate, cost, says] of JUDGES) {
+  test(`a line under that of the trials' dollars, which stay as they are, has what the judges cost when that is ${what}`, () => {
+    const trials = both(["one"], () => asIs, () => candidate);
+    const shown = figures([], ["one"], { trials: `${asLines(trials)}null\n` });
+    assert.deepEqual(under(shown).slice(-3), ["$20.00 for the trials. 1.3 hours of steps, 15 hours from start to end.", `${says} for the judges, which is in none of the figures above.`, "1 line of trials.jsonl couldn't be read, and was skipped."]);
+    assert.deepEqual([shown.cost, shown.judgeCost], [20, cost]);
+    assert.equal("judgedRight" in shown.rows, asIs.correct !== null, "the row is there only with a label");
+  });
+}
+
 const SHOWS = "A difference shows where its range leaves out 0.";
 /** Each row is how many tasks were run, how often each, and what hive says that the set could show. */
 const COULD_SHOW: [tasks: number, runs: number, points: number, enough: boolean, says: string][] = [
@@ -315,8 +366,9 @@ for (const [what, folder, says] of FACTORIES) {
 test("a line of trials.jsonl that is damaged, or that has not all of a trial, is left out, and hive says how many are", () => {
   const [good, other] = [trialOf("one", "as-is"), trialOf("two", "as-is", 1, { cost: 30 })];
   const { testsPassed: _, ...without } = other;
-  const text = [JSON.stringify(good), JSON.stringify(other).slice(0, -9), "null", "7", JSON.stringify({ ...other, cost: "30" }), JSON.stringify(without), JSON.stringify({ ...other, side: "neither" }), JSON.stringify({ ...other, steps: { review: null } })].join("\n");
+  const judged = [{ correct: "maybe" }, { correct: 1 }, { correct: ["right"] }, { judgeCost: "0.25" }, { judgeCost: null }].map((wrong) => JSON.stringify({ ...other, correct: "right", judgeCost: 0.25, ...wrong }));
+  const text = [JSON.stringify(good), JSON.stringify(other).slice(0, -9), "null", "7", JSON.stringify({ ...other, cost: "30" }), JSON.stringify(without), JSON.stringify({ ...other, side: "neither" }), JSON.stringify({ ...other, steps: { review: null } }), ...judged].join("\n");
   const shown = figures([], ["one", "two"], { ...NO_CANDIDATE, trials: `${text}\n\n`, skipped: 1 });
-  assert.deepEqual([shown.trials, shown.rows.dollars, shown.skipped], [{ "as-is": 1 }, { "as-is": 10 }, { benchmarks: 1, trials: 7 }]);
-  assert.deepEqual(under(shown).slice(-2), ["1 line of hive-bench.jsonl couldn't be read, and was skipped.", "7 lines of trials.jsonl couldn't be read, and were skipped."]);
+  assert.deepEqual([shown.trials, shown.rows.dollars, shown.skipped], [{ "as-is": 1 }, { "as-is": 10 }, { benchmarks: 1, trials: 12 }]);
+  assert.deepEqual(under(shown).slice(-2), ["1 line of hive-bench.jsonl couldn't be read, and was skipped.", "12 lines of trials.jsonl couldn't be read, and were skipped."]);
 });

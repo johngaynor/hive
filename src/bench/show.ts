@@ -11,7 +11,7 @@ import { HIVE } from "../git/code.ts";
 import { inOneLine } from "../plain.ts";
 import { count } from "../runner/runs.ts";
 import { goodIn, skippedShown } from "./record.ts";
-import type { Benchmark, Kept, Side, TrialLine } from "./record.ts";
+import type { Benchmark, Correct, Kept, Side, TrialLine } from "./record.ts";
 
 /** A number for each side, the candidate's only when there is one. */
 interface BySide {
@@ -48,7 +48,7 @@ export interface Counted extends Compared {
 
 export type Row = Alone | Ranged | Counted;
 
-export type RowName = "dollars" | "reviewDollars" | "minutes" | "sentBackByReview" | "asked" | "testsPassed";
+export type RowName = "dollars" | "reviewDollars" | "minutes" | "sentBackByReview" | "asked" | "testsPassed" | "judgedRight";
 
 /** The figures of a benchmark, as hive bench show --json prints them. */
 export interface Figures extends Benchmark {
@@ -65,12 +65,14 @@ export interface Figures extends Benchmark {
   leftOut: number;
   /** How many lines of hive-bench.jsonl and of trials.jsonl couldn't be read. */
   skipped: { benchmarks: number; trials: number };
-  /** Without reviewDollars when no trial has a step called review. */
+  /** Without reviewDollars when no trial has a step called review, and without judgedRight when a judge gave none a label. */
   rows: Partial<Record<RowName, Row>>;
   /** How many tasks have a trial on both sides, the fewest runs that one of them has on a side, about how large a change in a rate so many can show, in points as couldShow works them out, and whether there are enough of them to show any difference. Null with no candidate or no such task. */
   couldShow: { tasks: number; runs: number; points: number; enough: boolean } | null;
-  /** What all the trials cost, in US dollars. */
+  /** What all the trials cost, in US dollars, without their judges. */
   cost: number;
+  /** What all their judges cost, or null when no trial's line says what one did. */
+  judgeCost: number | null;
   /** How long all their steps took. */
   stepHours: number;
   /** How long it took from its start to its end, or null when it has no end. */
@@ -83,13 +85,17 @@ interface Spec {
   label: string;
   /** What a trial that review sent back so often counts for, or null when it has no such figure and is left out of the row. */
   of: (trial: TrialLine, byReview: number | null) => number | null;
-  /** What its difference is: a percentage, how much more or less it is a trial, or on how many tasks the candidate is better, where fewer or more are. */
-  by: "percent" | "trial" | "fewer" | "more";
+  /** What its difference is: a percentage, how much more or less it is a trial, the same in points of a percentage, or on how many tasks the candidate is better, where fewer or more are. */
+  by: "percent" | "trial" | "points" | "fewer" | "more";
   shown: (value: number) => string;
 }
 
 const dollars = (value: number): string => `$${value.toFixed(2)}`;
-const percent = (value: number): string => `${rounded(value * 100).toFixed(0)}%`;
+const points = (value: number): string => rounded(value * 100).toFixed(0);
+const percent = (value: number): string => `${points(value)}%`;
+
+/** What a trial counts for by the label that its judge gave it. */
+const SCORES: Record<Correct, number> = { right: 1, partly: 0.5, wrong: 0 };
 
 const ROWS: Record<RowName, Spec> = {
   dollars: { label: "Dollars a trial", of: ({ cost }) => cost, by: "percent", shown: dollars },
@@ -98,7 +104,11 @@ const ROWS: Record<RowName, Spec> = {
   sentBackByReview: { label: "Sent back by review", of: (_, byReview) => byReview, by: "trial", shown: (value) => value.toFixed(2) }, // Not the trial's sentBack, which counts what every step sent back.
   asked: { label: "Asked you", of: ({ asks, ended }) => (asks > 0 || ended === "asked" ? 1 : 0), by: "fewer", shown: percent }, // A gate that asks is in no line of the log, so asks doesn't count it.
   testsPassed: { label: "Tests passed at the end", of: ({ testsPassed }) => (testsPassed === null ? null : testsPassed ? 1 : 0), by: "more", shown: percent },
+  judgedRight: { label: "Judged right", of: ({ correct }) => (correct ? SCORES[correct] : null), by: "points", shown: percent },
 };
+
+/** The rows that aren't there when no trial has a figure for them. */
+const LEFT_OUT: RowName[] = ["reviewDollars", "judgedRight"];
 
 /** How often the tasks are drawn again for a range. */
 const RESAMPLES = 2000;
@@ -127,6 +137,7 @@ export function figuresOf(kept: Kept): Figures {
   const ran = (side: Side) => byTask(trials, side, (own) => own.length);
   const onBoth = compares ? pairsOf(ran("as-is"), ran("candidate")) : [];
   const rows = (Object.keys(ROWS) as RowName[]).map((name) => [name, rowOf(ROWS[name], trials, byReview, compares)] as const);
+  const judges = trials.flatMap(({ judgeCost }) => judgeCost ?? []);
   return {
     id,
     suite,
@@ -140,9 +151,10 @@ export function figuresOf(kept: Kept): Figures {
     planned: tasks.length * runs * (compares ? 2 : 1),
     leftOut: compares ? tasks.length - onBoth.length : 0,
     skipped: skips,
-    rows: Object.fromEntries(rows.filter(([name, row]) => name !== "reviewDollars" || row["as-is"] !== null || ("candidate" in row && row.candidate !== null))),
+    rows: Object.fromEntries(rows.filter(([name, row]) => !LEFT_OUT.includes(name) || row["as-is"] !== null || ("candidate" in row && row.candidate !== null))),
     couldShow: onBoth.length === 0 ? null : couldShow(onBoth.length, Math.min(...onBoth.flat())),
     cost: rounded(sum(trials.map(({ cost }) => cost))),
+    judgeCost: judges.length === 0 ? null : rounded(sum(judges)),
     stepHours: rounded(sum(trials.map(({ seconds }) => seconds)) / 3600),
     hours: end === null ? null : rounded((Date.parse(end.time) - Date.parse(time)) / 3_600_000),
     ended: end?.ended ?? null,
@@ -151,9 +163,10 @@ export function figuresOf(kept: Kept): Figures {
 
 /** Whether a line has all of a trial that the figures go by, each of the right kind. A damaged one can still be JSON. */
 function isTrial(line: unknown): line is TrialLine {
-  const { task, side, n, ended, cost, seconds, steps, sentBack, asks, testsPassed } = (line ?? {}) as Partial<Record<keyof TrialLine, unknown>>;
+  const { task, side, n, ended, cost, seconds, steps, sentBack, asks, testsPassed, correct, judgeCost } = (line ?? {}) as Partial<Record<keyof TrialLine, unknown>>;
   return typeof task === "string" && (side === "as-is" || side === "candidate") && (ended === "done" || ended === "asked" || ended === "failed")
     && [n, cost, seconds, sentBack, asks].every(Number.isFinite) && (testsPassed === null || typeof testsPassed === "boolean")
+    && (correct === undefined || correct === null || (typeof correct === "string" && Object.hasOwn(SCORES, correct))) && (judgeCost === undefined || Number.isFinite(judgeCost))
     && typeof steps === "object" && steps !== null && Object.values(steps).every((took) => Number.isFinite((took as { cost?: unknown } | null)?.cost));
 }
 
@@ -173,7 +186,7 @@ function rowOf({ of, by }: Spec, trials: TrialLine[], byReview: Map<TrialLine, n
   const none = pairs.length === 0;
   const change = by === "percent" ? fractionOf : moreIn;
   const compared: Compared = { "as-is": over(asIs), candidate: over(candidate), tasks: pairs.length, difference: none ? null : change(pairs) };
-  if (by === "percent" || by === "trial") return { ...compared, range: compared.difference === null ? null : rangeOf(pairs, change) };
+  if (by === "percent" || by === "trial" || by === "points") return { ...compared, range: compared.difference === null ? null : rangeOf(pairs, change) };
   if (none) return { ...compared, better: null, worse: null, same: null, p: null };
   const fewer = pairs.filter(([before, after]) => after < before).length;
   const more = pairs.filter(([before, after]) => after > before).length;
@@ -278,6 +291,7 @@ export function table(figures: Figures): string {
     ...withoutLogShown(figures),
     ...couldShowShown(figures),
     tookShown(figures),
+    ...judgesShown(figures),
     ...skipsShown(figures.skipped),
   ].join("\n");
 }
@@ -299,13 +313,14 @@ function rowShown(row: Row, { label, shown, by }: Spec, onBoth: number): string 
   return `${start}${cell(row.candidate).padStart(11)}     ${differenceShown(row, by)}${over}`;
 }
 
-/** The difference of a row, such as `-16% (-27% to -3%)`, `-0.25 a trial (-0.45 to -0.05)` or `2 tasks better, 1 worse, 17 the same, p = 1.00`. */
+/** The difference of a row, such as `-16% (-27% to -3%)`, `-0.25 a trial (-0.45 to -0.05)`, `-15 points (-30 to -2)` or `2 tasks better, 1 worse, 17 the same, p = 1.00`. */
 function differenceShown(row: Ranged | Counted, by: Spec["by"]): string {
   if (row.tasks === 0) return "no task with a figure on both sides";
   if ("p" in row) return `${by === "fewer" ? count(row.better!, "task") : row.better} better, ${row.worse} worse, ${row.same} the same, p = ${row.p!.toFixed(2)}`;
   if (row.difference === null || row.range === null) return "no percentage, since the tasks on both sides have 0 as it is";
-  const signed = (value: number) => `${value < 0 ? "-" : value > 0 ? "+" : ""}${by === "percent" ? percent(Math.abs(value)) : Math.abs(value).toFixed(2)}`;
-  return `${signed(row.difference)}${by === "trial" ? " a trial" : ""} (${signed(row.range[0])} to ${signed(row.range[1])})`;
+  const size = (value: number) => (by === "percent" ? percent(value) : by === "points" ? points(value) : value.toFixed(2));
+  const signed = (value: number) => `${value < 0 ? "-" : value > 0 ? "+" : ""}${size(Math.abs(value))}`;
+  return `${signed(row.difference)}${by === "trial" ? " a trial" : by === "points" ? " points" : ""} (${signed(row.range[0])} to ${signed(row.range[1])})`;
 }
 
 /** A line on how many trials failed, and one on how many ended at a question, each when any did, since these can make their side look better than it is. */
@@ -345,10 +360,18 @@ function couldShowShown({ factories, leftOut, couldShow }: Figures): string[] {
   ];
 }
 
+/** A sum of dollars, with its cents only when it is under $100. */
+const inAll = (cost: number): string => `$${cost.toFixed(cost < 99.995 ? 2 : 0)}`;
+
+/** A line on what the judges cost, when any trial's line says so, also when that is nothing. */
+function judgesShown({ judgeCost }: Figures): string[] {
+  return judgeCost === null ? [] : [`${inAll(judgeCost)} for the judges, which is in none of the figures above.`];
+}
+
 /** What the trials cost, and how long they and the whole benchmark took. */
 function tookShown({ cost, stepHours, hours, ended }: Figures): string {
   const long = (of: number) => `${of.toFixed(of < 9.95 ? 1 : 0)} hours`;
-  const start = `$${cost.toFixed(cost < 99.995 ? 2 : 0)} for the trials. ${long(stepHours)} of steps`;
+  const start = `${inAll(cost)} for the trials. ${long(stepHours)} of steps`;
   if (hours === null) return `${start}. hive finds no line of its end: it still runs, its hive was killed, or that line couldn't be written or read.`;
   return `${start}, ${long(hours)} ${ended === "done" ? "from start to end" : "until it was stopped"}.`;
 }

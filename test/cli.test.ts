@@ -991,7 +991,7 @@ test("hive with no command lists hive stop, hive follow, hive run with and witho
   const { status, stderr } = hive(import.meta.dirname);
   assert.equal(status, 2);
   assert.ok(stderr.includes("\n  hive bench <suite folder> [--candidate <factory>] [--runs <n>] [--task <slug>]... [--at-once <n>]\n"), stderr);
-  assert.match(stderr, /\n  hive bench show \[<id>\] \[--json\]\s+\S/);
+  assert.match(stderr, /\n  hive bench show \[<id>\] \[--json\]\n(?: {30}.*\n)*? {30}.*judged right/, "its help names the row of the judges");
   for (const form of [/\n  hive stop +\S/, /\n  hive follow +\S/, /\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/, /\n  hive run --repo <name> <card>\s+\S/, /\n  hive do <routine> +\S/, /\n  hive do --repo <name> <routine>\s+\S/, /\n  hive log +[^\s-]/, /\n  hive log --repo <name>\s+\S/, /\n  hive log --missed \[<first day> \[<last day>\]\]\s+\S/, /\n  hive design +\S/, /\n  hive design saved <system\|prototypes>\s+\S/, /\n  hive design card <issue> +\S/, /\n  hive design card --repo <name> <issue>\s+\S/]) assert.match(stderr, form);
   assert.doesNotMatch(stderr, /prints only there/, "hive follow works for a card in a terminal too");
 });
@@ -1146,6 +1146,7 @@ const OLDER_JSON = {
   stepHours: 20.266666667,
   hours: 15,
   ended: "done",
+  judgeCost: null,
 };
 const NEWER_JSON = {
   id: NEWER,
@@ -1166,7 +1167,17 @@ const NEWER_JSON = {
   stepHours: 1,
   hours: 1.5,
   ended: "stopped",
+  judgeCost: null,
 };
+
+/** Has each trial of the older one be judged, for 25 cents. In the half of its tasks where the candidate costs less it is judged wrong, where the other is right, and all the others are partly right. */
+const judgeOlder = (git: string) => {
+  keepBenches(git);
+  const isBetter = new Set(OLDER_START.tasks.slice(0, 8));
+  writeFileSync(path.join(git, "hive-bench", OLDER, "trials.jsonl"), asLines(OLDER_TRIALS.map((trial) => ({ ...trial, correct: !isBetter.has(trial.task) ? "partly" : trial.side === "as-is" ? "right" : "wrong", judgeCost: 0.25 }))));
+};
+const JUDGED_TABLE = `${OLDER_TABLE.replace("\n\nA difference", "\nJudged right                75%        25%     -50 points (-75 to -25)\n\nA difference")}$8.00 for the judges, which is in none of the figures above.\n`;
+const JUDGED_JSON = { ...OLDER_JSON, rows: { ...OLDER_JSON.rows, judgedRight: { "as-is": 0.75, candidate: 0.25, tasks: 16, difference: -0.5, range: [-0.75, -0.25] } }, judgeCost: 8 };
 
 /** Puts a folder in place of the file, so that it can't be read, by root neither. */
 const inPlaceOf = (file: string) => (rmSync(file), mkdirSync(file));
@@ -1198,7 +1209,9 @@ const SHOWN: [what: string, keep: (git: string) => void, args: string[], says: {
   ["the send-backs without a trial that hive couldn't keep the log of, though its line has no steps then", (git) => (keepBenches(git), mkdirSync(path.join(git, "hive-bench", NEWER, "lab-1-as-is-1"))), [], { stdout: NEWER_TABLE.replace("quick.\n", "quick.\nSent back by review is without 1 trial, since hive finds no log of it that agrees with trials.jsonl.\n") }],
   ["how many lines of the list of benchmarks it can't read",(git) => (keepBenches(git), damageList(git)), [], { stdout: `${NEWER_TABLE}4 lines of hive-bench.jsonl couldn't be read, and were skipped.\n` }],
   ["the figures of a benchmark with a candidate for a program", keepBenches, [OLDER, "--json"], { json: OLDER_JSON }],
-  ["the figures of the newest one for a program", keepBenches, ["--json"], { json: NEWER_JSON }],
+  ["how right the trials of each side were judged, and what the judges cost", judgeOlder, [OLDER], { stdout: JUDGED_TABLE }],
+  ["how right they were judged and what the judges cost for a program", judgeOlder, [OLDER, "--json"], { json: JUDGED_JSON }],
+  ["the figures of the newest one for a program",keepBenches, ["--json"], { json: NEWER_JSON }],
   ["how many lines of the list it can't read for a program", (git) => (keepBenches(git), damageList(git)), ["--json"], { json: { ...NEWER_JSON, skipped: { benchmarks: 4, trials: 0 } } }],
   ["that there is no benchmark with the id, on one line whatever that holds", keepBenches, ["20261219T000000Z\n-gone"], { stderr: `This repo has no benchmark 20261219T000000Z␊-gone. The newest is ${NEWER}.\n` }],
   ["that it finds none with the id, and how many lines of the list it can't read", (git) => (keepBenches(git), damageList(git)), ["newest"], { stderr: `hive finds no benchmark newest in this repo. The newest that it finds is ${NEWER}. 4 lines of hive-bench.jsonl couldn't be read, and were skipped.\n` }],
