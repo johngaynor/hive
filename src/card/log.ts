@@ -203,13 +203,14 @@ export interface Tested {
   report?: string;
 }
 
-/** Does `work`, which runs the tests in `checkout`, and logs when it starts and how it ends. They are run by `name`, which is a step of the card in `run`, or a routine when that is null. `areas` has those that run, when that isn't all of them. */
-export async function logTests(checkout: string, run: Run | null, name: string, work: () => Promise<Tested>, areas?: string[]): Promise<Tested> {
-  const { write, seconds } = begin(checkout, run, `${name}/tests`, { ...codeIn(checkout), areas });
-  const tested = await work();
+/** Does `work`, which runs the tests in `checkout`, and logs when it starts and how it ends. They are run by `name`, which is a step of the card in `run`, or a routine when that is null. `areas` has those that run, when that isn't all of them. `work` calls what it is given right before the tests start, when they had to wait and so may run on other code than the checkout had then: the line on how they ended has that code. */
+export async function logTests(checkout: string, run: Run | null, name: string, work: (waited: () => void) => Promise<Tested>, areas?: string[]): Promise<Tested> {
+  let code = codeIn(checkout);
+  const { write, seconds } = begin(checkout, run, `${name}/tests`, { ...code, areas });
+  const tested = await work(() => (code = codeIn(checkout)));
   if (tested.stopped) return tested;
   const passed = tested.code === 0;
-  write({ event: passed ? "passed" : "failed", seconds: seconds(), on: tested.on ?? ownName() ?? undefined, tests: endedIn(checkout, tested), waited: tested.waited, turn: tested.turn, cpu: tested.cpu, failedTests: passed ? undefined : failedIn(tested.report ?? "") });
+  write({ ...code, event: passed ? "passed" : "failed", seconds: seconds(), on: tested.on ?? ownName() ?? undefined, tests: endedIn(checkout, tested), waited: tested.waited, turn: tested.turn, cpu: tested.cpu, failedTests: passed ? undefined : failedIn(tested.report ?? "") });
   return tested;
 }
 

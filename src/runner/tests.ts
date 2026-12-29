@@ -129,7 +129,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
     const dispatcher = dispatcherHere();
     const sayNone = () => console.error("No dispatcher is running, so the tests run here.");
     if (dispatcher === null) sayNone();
-    const test = async () => {
+    const test = async (waited?: () => void) => {
       const queue = `${inStep ? "card" : "checkout"} ${checkout}`;
       if (dispatcher !== null) {
         const { shards, pins, pinned } = rulesFor(checkout, areas);
@@ -152,7 +152,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
         }
         sayNone(); // It has just ended.
       }
-      return counted(checkout, await testNoted(checkout, { areas }), { card, areas: some });
+      return counted(checkout, await testNoted(checkout, { areas, waited }), { card, areas: some });
     };
     tested = await (step !== undefined ? logTests(checkout, run!, step, test, some) : test());
   } finally {
@@ -701,13 +701,13 @@ async function testKept(checkout: string, { name, kept }: RoutineNote): Promise<
     const free = dispatcher === null ? await whenFree(() => lockTests(checkout), LOOK) : null;
     try {
       const { tested, run } = await keepRun(checkout, kept, (out, load, filesRan) =>
-        logTests(checkout, null, name, async () => {
+        logTests(checkout, null, name, async (waited) => {
           const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `routine ${name}`, { out, load, filesRan, queued: { split: randomUUID(), wanted: 1 } });
           if (through !== null) return counted(checkout, through);
           // With no dispatcher, or when it ended before it had the run.
           const own = free ?? (await whenFree(() => lockTests(checkout), LOOK));
           try {
-            return counted(checkout, await testNoted(checkout, { out, load, filesRan }));
+            return counted(checkout, await testNoted(checkout, { out, load, filesRan, waited }));
           } finally {
             if (free === null) own?.();
           }
@@ -991,6 +991,8 @@ interface Own {
   load?: ((lines: string) => void) | undefined;
   /** For a routine's run too: is told when each test file that ended ran, as markReader gives it, once the run has ended, when the tests report their files. */
   filesRan?: ((lines: string) => void) | undefined;
+  /** For a run here with no dispatcher that is logged: is called right before its tests start, when it had to wait for its turn, as logTests has it. */
+  waited?: (() => void) | undefined;
 }
 
 /**
@@ -1008,6 +1010,7 @@ async function testNoted(folder: string, own: Own): Promise<Tested> {
     if (own.out === undefined) console.error(plain(text));
   });
   try {
+    if (turn !== undefined) own.waited?.();
     return { ...(await run()), turn };
   } finally {
     free();

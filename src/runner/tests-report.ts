@@ -13,7 +13,7 @@ export function lockTests(checkout: string): (() => void) | null {
   return lock(fileOf(checkout, TESTS_LOCK), TESTING);
 }
 
-/** Whether a hive that is still going has locked the tests in `checkout`. In a routine's, it runs them here, with no dispatcher. */
+/** Whether a hive that is still going has locked the tests in `checkout`. In a routine's, it runs them here, with no dispatcher, or waits for its turn to. */
 export function isTesting(checkout: string): boolean {
   return isHeld(fileOf(checkout, TESTS_LOCK), TESTING);
 }

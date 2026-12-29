@@ -9,6 +9,7 @@ import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { TURN_TAKEN, takeTurn } from "../../src/runner/turn.ts";
+import { treeOf } from "../../src/card/log.ts";
 import { git } from "../../src/git/git.ts";
 import { TO_RUN, readTests } from "../../src/runner/tests-report.ts";
 import { HERE, RUNS_HERE, cardAt, dispatcherIn, hasBegun, letEnd, logOf, ownHome, repoWithFile, startTest, test, until } from "../dispatching.ts";
@@ -116,6 +117,23 @@ for (const [first, second] of PAIRS) {
     }
   });
 }
+
+test("the log has the code that the tests ran on as how a run ended that waited for its turn, also when that changed while it waited", async (t) => {
+  const home = ownHome(t, NAMED);
+  const { free } = await takeTurn(assert.fail);
+  t.after(free);
+  const { repo, folder } = cardAt(t, "card");
+  const run = startTest(t, folder);
+  await until("it waits", () => run.said() === TAKEN);
+  const before = treeOf(folder);
+  writeFileSync(path.join(folder, "fix"), "");
+  free();
+  letEnd(home, "card");
+  assert.equal(await run.ended, 0, run.said());
+  const after = treeOf(folder);
+  assert.notEqual(after, before);
+  assert.deepEqual(logOf(repo).map(({ event, tree }) => [event, tree]), [["started", before], ["passed", after]]);
+});
 
 /** A run of the tests called `name`, by hand in a repo of its own. */
 function startOwn(t: TestContext, name: string, ...areas: string[]): Started {

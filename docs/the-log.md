@@ -34,6 +34,8 @@ Both lines of a run of the tests have `commit`, the full hash of the commit that
 
 Both lines also have `tree`, the hash of the git tree of all that the checkout had as the run started: its commit, with the changes that weren't committed and the new files, but not the files that git ignores. It is the tree that a commit of all of that would have, so two runs on the same content have the same `tree`, whether it was committed or not. hive makes it in a copy of the checkout's index, which leaves the checkout's own index and files alone. Lines from before hive kept it have none, and so does a line where git couldn't make it.
 
+When a run has `turn`, its last line has `commit`, `uncommitted` and `tree` as they were once its turn had come, right before its tests started. So they differ from those of its `started` line when the checkout changed while the run waited.
+
 The `failed` line of a run has `failedTests` when the tests report which failed, as [the tests](tests.md#the-tests) can. Each has the test's full `name`, as hive prints it at the end of a run that failed, and its `file` from the repo's root, when the report has it on the first line below the test's, with its line number, which `failedTests` leaves out:
 
 ```json

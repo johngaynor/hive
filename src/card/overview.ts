@@ -640,9 +640,10 @@ function issuesOf(repo: string): string | null {
   return unlessGone(() => placeOf(repo));
 }
 
-/** How many runs of the tests in a routine's checkout wait, when the dispatcher's workers have those of the checkouts in `testing`. One that began before the dispatcher did goes on here without it. */
+/** How many runs of the tests in a routine's checkout wait, when the dispatcher's workers have those of the checkouts in `testing`. One that began before the dispatcher did goes on here without it, unless it still waits for its turn on this computer. */
 function waitingIn(folder: string, testing: string[]): number {
-  const going = testing.filter((checkout) => checkout === folder).length + (isTesting(folder) ? 1 : 0);
+  const here = isTesting(folder) && !readTests(folder)?.doing.startsWith(TO_RUN);
+  const going = testing.filter((checkout) => checkout === folder).length + (here ? 1 : 0);
   return Math.max(0, testersIn(folder).length - going); // A worker can still be at one whose hive test was killed.
 }
 
