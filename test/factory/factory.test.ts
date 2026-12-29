@@ -371,7 +371,8 @@ for (const [routine, step, agent, pulls, uses, mayStart] of ROUTINES) {
     assert.deepEqual([DEFAULT, DOCS].map((factory) => readImports(factory).imports[0]!.commit), [commit, commit], "hive has one version of hive-factories");
   });
 
-  test(`the ${routine} routine has the step, the worker and hive's own keys of its import, and one automation, which names that step and hive do`, () => {
+  // hive-factories itself is never asked, so a step that is renamed there shows only in hive do.
+  test(`the ${routine} routine has the step, the worker and hive's own keys of the stand-in for its import, and one automation, which names that step and hive do`, () => {
     const read = readOwnRoutine(folder);
     assert.deepEqual([read.name, read.pulls, read.uses], [routine, pulls, uses]);
     const { name, model, card, web, subagents, prompt } = read.step;
