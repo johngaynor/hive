@@ -40,6 +40,10 @@ test("rent/setup.sh pins the SHA-256 sum of NodeSource's script for its version 
   assert.match(text, /^node_sum=4b735bb6ffba89e2965fa4219ec24c598b19d7ca63796ff6afaa324583333384$/m);
 });
 
+test("rent/image.sh pins the SHA-256 sum of Tailscale's install script", () => {
+  assert.match(readFileSync(path.join(RENT, "image.sh"), "utf8"), /^tailscale_sum=361bef21cb4bd5d6a5d09d00863231dec9da07a0d17a8cd9f39bc55e62628558$/m);
+});
+
 /**
  * Stand-ins for what the part of the script that installs packages calls, on a
  * machine that has all but Node, or Node too when $node_state says so.
@@ -113,13 +117,16 @@ const ASKED = "?ephemeral=true&preauthorized=true";
 const TOKEN = "t0ken\\with&all?";
 /** What the clock says, in seconds since 1970. */
 const NOW = 1_798_000_000;
+/** What Tailscale's install script holds here, unless a test has another in its place. The download ends it with a line break. */
+const INSTALLER = "the install script";
 
 /**
  * The stand-in for each command, which goes by the name that it is called by.
  * It adds what it is given to the file calls. A call that fits the pattern
  * $FAILS fails $TIMES times, and says $SAYS. Before that, aws shows the value
  * that it was asked for, and tailscale up what its key file holds. One that fits
- * $ANSWERS works and prints $ANSWER. sudo runs only other stand-ins.
+ * $ANSWERS works and prints $ANSWER. The download of Tailscale's install script
+ * holds $INSTALLER. sudo runs only other stand-ins.
  */
 const STAND_IN = `#!/bin/bash
 me=\${0##*/} call="\${0##*/} $*"
@@ -155,7 +162,7 @@ case $call in
   curl*/api/token) echo a-session ;;
   curl*/tags/instance/Name) if [ -n "$NAME" ]; then printf '%s\\n200' "$NAME"; else printf 'Not Found\\n404'; fi ;;
   curl*/placement/region) printf 'us-east-2\\n200' ;;
-  curl*/install.sh) while [ "$1" != --output ]; do shift; done; echo "the install script" > "$2" ;;
+  curl*/install.sh) while [ "$1" != --output ]; do shift; done; echo "$INSTALLER" > "$2" ;;
   aws*) echo "$value" ;;
   "sudo sh "*) [ "$(cat "$2")" = "the install script" ] && ln -s "$BOX/stand-in" "$BOX/bin/tailscale" ;;
   "sudo test -e /var/lib/tailscale/tailscaled.state") [ -e "$BOX/state" ] ;;
@@ -186,7 +193,7 @@ function machine(t: TestContext, missing: string[] = []) {
   writeFileSync(at("stand-in"), STAND_IN, { mode: 0o755 });
   writeFileSync(at("os-release"), UBUNTU);
   const image = at("100% hive/rent/image.sh");
-  writeFileSync(image, readFileSync(image, "utf8").replace("/etc/os-release", at("os-release")));
+  writeFileSync(image, readFileSync(image, "utf8").replace("/etc/os-release", at("os-release")).replace(/^tailscale_sum=.*$/m, `tailscale_sum=${sumOf(`${INSTALLER}\n`)}`));
   const boot = at("100% hive/rent/boot.sh");
   writeFileSync(boot, readFileSync(boot, "utf8").replace("/etc/hive-tests-user", at("etc/hive-tests-user")));
   const end = at("100% hive/rent/end.sh");
@@ -200,13 +207,16 @@ function machine(t: TestContext, missing: string[] = []) {
     assert.ok(real !== undefined, `${tool} is on this computer`);
     writeFileSync(at("bin", tool), `#!/bin/bash\nexec ${real} "$@"\n`, { mode: 0o755 }); // No link, since a Mac's perl looks for the rest of itself beside it.
   }
+  // A Mac may have no sha256sum, so this one works out the sum of its input with Node.
+  const sums = 'process.stdout.write(crypto.createHash("sha256").update(fs.readFileSync(0)).digest("hex") + "  -\\n")';
+  writeFileSync(at("bin/sha256sum"), `#!/bin/bash\nexec "${process.execPath}" -e '${sums}'\n`, { mode: 0o755 });
   /** Runs a script of rent/ whole. A sleep only moves the clock on, and is in the calls too. */
   function run(script: string, env: Record<string, string> = {}, ...args: string[]) {
     rmSync(at("calls"), { force: true });
     const start = `export SCRIPT=$$; sleep() { echo "sleep $1" >> "$BOX/calls"; SECONDS=$((SECONDS + $1)); }; script=$1; shift; . "$script"`; // Without the shift, the script would have its own path as its first argument.
     const { status, stdout, stderr } = spawnSync("/bin/bash", ["-c", start, "bash", at("100% hive/rent", script), ...args], {
       encoding: "utf8",
-      env: { BOX: box, HOME: at("home"), XDG_RUNTIME_DIR: at("run"), TMPDIR: at("run"), PATH: at("bin"), KEY, TOKEN, NAME: "rent-7", KILLS: "", FAILS: "", TIMES: "1000", SAYS: "", ANSWERS: "", ANSWER: "", STATUS: "", USER_ID: "1000", PROCESSOR: "aarch64", NOW: String(NOW), ...env },
+      env: { BOX: box, HOME: at("home"), XDG_RUNTIME_DIR: at("run"), TMPDIR: at("run"), PATH: at("bin"), KEY, TOKEN, NAME: "rent-7", KILLS: "", FAILS: "", TIMES: "1000", SAYS: "", ANSWERS: "", ANSWER: "", STATUS: "", USER_ID: "1000", PROCESSOR: "aarch64", NOW: String(NOW), INSTALLER, ...env },
     });
     const all = existsSync(at("calls")) ? readFileSync(at("calls"), "utf8") : "";
     for (const secret of [env["KEY"] ?? KEY, TOKEN]) assert.ok(!`${stdout}${stderr}${all}`.includes(secret), plain(`a secret is shown, or given to a command: ${stdout}${stderr}${all}`));
@@ -443,6 +453,7 @@ test("rent/boot.sh removes the file with the key also when it is stopped, and in
 
 const TESTS_STATE = "sudo test -e /var/lib/tailscale/tailscaled.state";
 const ASKS_STATUS = "tailscale status --json";
+const DOWNLOADS_INSTALLER = "curl --fail --silent --show-error --location --retry 3 --output <file> https://tailscale.com/install.sh";
 const MAKES_USER = "sudo useradd --create-home --user-group --shell /bin/bash hive-tests";
 const DENIES = ["/etc/cron.deny", "/etc/at.deny"].map((file) => [`sudo grep -qxF hive-tests ${file}`, `sudo tee -a ${file}`] as const);
 /** What the script calls for the tests' user, up to where it asks whether that one can use sudo, when `isNew` says that the user isn't there yet. */
@@ -479,7 +490,7 @@ test("rent/image.sh installs what is missing and has rent/boot.sh run at each bo
   assert.deepEqual([first.status, first.stdout, first.stderr], [0, done, ""]);
   assert.deepEqual(first.calls.map((call) => call.replace(/\S+\/tailscale\.sh/, "<file>")), [
     "sudo true",
-    "curl --fail --silent --show-error --location --retry 3 --output <file> https://tailscale.com/install.sh",
+    DOWNLOADS_INSTALLER,
     "sudo sh <file>",
     "sudo snap install aws-cli --classic",
     "snap install aws-cli --classic",
@@ -511,6 +522,14 @@ WantedBy=default.target
   assert.deepEqual(second.calls, ["sudo true", TESTS_STATE, ASKS_STATUS, ...ready(false)]);
   assert.deepEqual(inEtc(), Array(3).fill("hive-tests\n"));
   assert.deepEqual([existsSync(at("state")), mode(log)], [false, 0o600]);
+});
+
+test("rent/image.sh runs nothing of an install script of Tailscale's with another sum, and does nothing after it", (t) => {
+  const { at, run } = machine(t, ["aws", "iptables", "tailscale"]);
+  const { status, stdout, stderr, calls } = run("image.sh", { INSTALLER: "another script" });
+  assert.deepEqual(calls.map((call) => call.replace(/\S+\/tailscale\.sh/, "<file>")), ["sudo true", DOWNLOADS_INSTALLER]);
+  assert.deepEqual([status, stdout, stderr], [1, "", `Tailscale isn't installed: the SHA-256 sum of its install script is ${sumOf("another script\n")}, and not ${sumOf(`${INSTALLER}\n`)}.\n`]);
+  assert.deepEqual(readdirSync(at("home")), []);
 });
 
 test("rent/image.sh refuses when the tests' user can use sudo after all, and leaves no mark, also none from before", (t) => {
