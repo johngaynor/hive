@@ -36,10 +36,17 @@ start();
 writeFileSync("keeper", String(process.pid));
 `;
 
-/** Has the worker's bash read that script before its own, such as for a kill of the test's. */
+/**
+ * Has the worker's bash read that script before its own, such as for a kill of the
+ * test's. A bash whose stdin is a socket, as Node's pipes are, and whose SHLVL is
+ * below 2 can take itself to be started over the network. It then reads ~/.bashrc in
+ * place of BASH_ENV. On a rented machine, where sudo starts the tests, SHLVL would be 1
+ * there. So this sets it to 1 for the worker, and its bash makes that 2.
+ */
 export function putInBash(t: TestContext, home: string, script: string): void {
   writeFileSync(path.join(home, "before.sh"), script);
   setEnv(t, "BASH_ENV", path.join(home, "before.sh"));
+  setEnv(t, "SHLVL", "1");
 }
 
 /** Starts a process that the tests leave at once, in a session of its own, from the script of that name in the home folder. */
