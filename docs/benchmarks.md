@@ -179,7 +179,7 @@ It makes these checks first, and a refusal starts no trial, makes nothing and ex
 - a suite with `worker`, `stage` or `configurations`, one with no tasks, and one with no `stop-before`, since a trial would then go on to the step that opens the pull request
 - a `--task` that the suite doesn't have
 - a task of another repo than the one on GitHub that `origin` leads to, or one whose commit isn't there after the fetch either
-- a task whose commit isn't on the default branch of `origin`, such as one of a pull request that is still open. A trial takes the repo's hooks and the `commands` in its `hive.yaml` [from its own default branch](#a-trials-repo), which is that commit, so they have to be ones that were merged. It also refuses one when it can't tell, as when git fails, or in a shallow clone, whose history ends early. There it says how to bring in the rest
+- a task whose commit isn't on the default branch of `origin`, such as one of a pull request that is still open. A trial takes the repo's settings and the `commands` in its `hive.yaml` [from its own default branch](#a-trials-repo), which is that commit, so they have to be ones that were merged. It also refuses one when it can't tell, as when git fails, or in a shallow clone, whose history ends early. There it says how to bring in the rest
 - a repo that [no card would start in](spaces.md#spaces), such as one in no space
 - a candidate that cards couldn't go through, or that is [for other repos](the-factory-spec.md#the-repos-that-a-factory-and-its-workers-name)
 - a factory, as it is or the candidate, that has none of the steps in `stop-before`. One that has some of them is enough
