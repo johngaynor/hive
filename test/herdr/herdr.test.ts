@@ -18,6 +18,7 @@ import { clearLimitWait, limitWaitOf, noteLimitWait } from "../../src/agent/limi
 import { clock } from "../../src/agent/resets.ts";
 import { expanded } from "../../src/factory/expand.ts";
 import { END } from "../../src/factory/factory.ts";
+import { fetchImport, readImports } from "../../src/factory/imports.ts";
 import { appendLine, logStep, logTests } from "../../src/card/log.ts";
 import type { Entry } from "../../src/card/log.ts";
 import { DISPATCHING, NOTIFYING, OWN, dispatcherFile, notifierFile } from "../../src/runner/reach.ts";
@@ -33,9 +34,9 @@ import { lockRoutine } from "../../src/routine/routine-note.ts";
 import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { underWayThrough } from "../../src/space/edit.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
-import { sharedDefault, sharedRoutine, strict } from "../factory/imports-shared.ts";
+import { DEAD_CODE, sharedDefault, sharedRoutine, strict, withImports } from "../factory/imports-shared.ts";
 import { BY_LABEL, nested } from "../factory/nested-shared.ts";
-import { PLAN_GATE, TAKE_OVERS, all, clockOf, clonedRepo, commands, copyOfFactory, fakeGh, fakeLinear, ghLink, ghPull, gotAnHourAgo, inSpace, leaveSpace, setEnv, spoilRecords, takenOver, whyRefused } from "../fake-claude.ts";
+import { PLAN_GATE, TAKE_OVERS, all, clockOf, clonedRepo, commands, copyOfFactory, fakeGh, fakeLinear, ghLink, ghPull, gotAnHourAgo, inSpace, leaveSpace, setEnv, spoilRecords, swap, takenOver, whyRefused } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { BROKEN, CAN, DO, HUNDRED, cardAt, closed, ends, handoff, holding, printed, record, routineAt, worker } from "./herdr-shared.ts";
 
@@ -1291,12 +1292,55 @@ test("in a repo, the panel lists each routine that hive do lists, in its order, 
   assert.deepEqual(await routinesOf(null), { running: [], ended: [], can: [], start: null, issues: null });
 });
 
-test("the panel fetches nothing for a routine that extends an import, leaves it out until that is fetched, and then lists it under its own name", (t) => {
-  const { folder, kept } = sharedRoutine(t);
-  assert.deepEqual([routinesToStart([folder]), kept()], [[], []]);
-  expanded(folder);
-  assert.deepEqual(routinesToStart([folder]), [{ name: "my-dead-code", description: "", card: true }]);
+test("the panel fetches nothing for a routine that extends an import, lists it as not fetched until that is, and then as any other, under its own name", (t) => {
+  const { folder, sha, repo, kept } = sharedRoutine(t);
+  assert.deepEqual([routinesToStart([folder]), kept()], [[{ name: "my-dead-code", description: "", fetched: false }], []]);
+  fetchImport(readImports(folder).imports[0]!);
+  rmSync(repo, { recursive: true });
+  assert.deepEqual([routinesToStart([folder]), kept()], [[{ name: "my-dead-code", description: "", card: true }], [sha]]);
 });
+
+const NOT_THERE = "1".repeat(40);
+/** Puts `lines` at the top of the factory.yaml of the routine in `folder`. */
+const topped = (lines: string) => (folder: string) => swap(folder, "factory.yaml", "repositories: []", `repositories: []\n${lines}`);
+
+/** Each row is a routine whose only problem that hive finds with no fetch is an import that isn't fetched, what makes it so in the import's repo and in the routine's own folder, given the import's commit, and its description. */
+const UNFETCHED: [what: string, change: { shared?: (routine: string) => void; own?: (folder: string, sha: string) => void }, description: string][] = [
+  ["with no description", {}, ""],
+  ["with a description", { own: topped('description: " Finds what is unused "') }, "Finds what is unused"],
+  ["whose import is by a bundle", { own: (folder, sha) => withImports(folder, { "base.yaml": `source: acme/parts@${sha}\npath: routines/dead-code\nbundles: [all]\n` }) }, ""],
+  [
+    "whose import is fetched, and has one that isn't",
+    { shared: (routine) => withImports(routine, { "more.yaml": `source: acme/parts@${NOT_THERE}\n` }), own: (folder) => fetchImport(readImports(folder).imports[0]!) },
+    "",
+  ],
+  ["with an x-pulls that hive refuses only once the import is fetched", { own: topped("x-pulls: 0") }, ""],
+];
+for (const [what, { shared, own }, description] of UNFETCHED) {
+  test(`the panel lists a routine whose import isn't fetched at its place among the others, by its own folder and factory.yaml, ${what}`, (t) => {
+    const { folder, sha, kept } = sharedRoutine(t, shared);
+    own?.(folder, sha);
+    const before = kept();
+    const of = (name: string) => CAN.find((routine) => routine.name === name);
+    assert.deepEqual(routinesToStart([DEAD_CODE, folder, path.join(DEAD_CODE, "../security")]), [of("dead-code"), { name: "my-dead-code", description, fetched: false }, of("security")]);
+    assert.deepEqual(kept(), before, "nothing was fetched");
+  });
+}
+
+/** Each row is what is wrong with a routine whose import isn't fetched either, and what makes it so in its folder. */
+const LEFT_OUT: [what: string, make: (folder: string) => void][] = [
+  ["a factory.yaml that isn't YAML", (folder) => writeFileSync(path.join(folder, "factory.yaml"), "name: 'My")],
+  ["an import file that names no commit", (folder) => withImports(folder, { "base.yaml": "source: acme/parts\n" })],
+  ["a key that the spec doesn't have", topped("more: true")],
+  ["a second import file that can't be used", (folder) => withImports(folder, { "more.yaml": "source: acme/parts\n" })],
+];
+for (const [what, make] of LEFT_OUT) {
+  test(`the panel leaves out a routine whose import isn't fetched, with ${what}`, (t) => {
+    const { folder } = sharedRoutine(t);
+    make(folder);
+    assert.deepEqual(routinesToStart([folder]), []);
+  });
+}
 
 /** Each row is the hive.yaml on origin's default branch, or null for none, and where the panel says that a routine's card goes. */
 const ISSUES: [what: string, file: string | null, issues: string | null][] = [
