@@ -142,8 +142,8 @@ lab-123, at its start: tests not run. <why>
 ```
 
 - **Each run is in a repo of its own,** `~/hive-bench/<id>/<task>-start`, which hive makes as it does [a trial's](#a-trials-repo), and removes once the tests have ended.
-- **No trial waits for them.** They run one at a time, in the order of the tasks, and don't count for `--at-once`. So a task's line can come before or after those of its trials. The benchmark ends once both the trials and these have ended.
-- **They are in no trial's cost or time.** But a trial's minutes are elapsed time, so one that shares the computer, or the dispatcher's machines, with such a run can take longer.
+- **No trial waits for them to start.** They run one at a time, in the order of the tasks, and don't count for `--at-once`. So a task's line can come before or after those of its trials. The benchmark ends once both the trials and these have ended.
+- **They are in no trial's cost or time.** But a trial's minutes are elapsed time, so one that shares the computer, or the dispatcher's machines, with such a run can take longer. When a trial runs all the tests itself, that run can also have to wait for such a one to end, since [runs take turns](tests.md#taking-turns-with-the-tests), with a dispatcher and without.
 - **`hive compute` counts them as a trial's,** in the real repo's row.
 
 ### What hive keeps of a benchmark

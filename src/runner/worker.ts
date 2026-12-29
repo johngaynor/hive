@@ -15,7 +15,6 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
 import type { ClientRequest, IncomingMessage } from "node:http";
-import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -31,7 +30,7 @@ import type { Dispatcher, Line } from "./reach.ts";
 import { git } from "../git/git.ts";
 import { quoted } from "../plain.ts";
 import { toolsIn } from "./shown.ts";
-import { noting, sandboxSettings, scriptText } from "./tests.ts";
+import { noting, sandboxSettings, scriptText, unsandboxedFile } from "./tests.ts";
 import { pullDefaultBranch, wrongWith } from "../git/worktree.ts";
 
 /** How long worker.sh has to say whether this machine can take a run, in milliseconds. It is never a limit on a run. */
@@ -357,7 +356,7 @@ interface Places {
   file: string;
 }
 
-const placesHere = (): Places => ({ sandbox: "/usr/bin/sandbox-exec", mark: "/etc/hive-tests-user", file: path.join(homedir(), ".hive/unsandboxed-tests") });
+const placesHere = (): Places => ({ sandbox: "/usr/bin/sandbox-exec", mark: "/etc/hive-tests-user", file: unsandboxedFile() });
 
 /** What a worker says at its start when only the owner's file lets its tests run, with all of its user's rights, and otherwise nothing. That is also nothing where the mark names the worker's own user, as in the runs of hive's own tests, though they have that user's rights then too. */
 export function sandboxNote({ sandbox, mark, file }: Places = placesHere()): string {

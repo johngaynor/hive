@@ -6,7 +6,7 @@ import { git } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { hiveTest, test } from "../dispatching.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
-import { FACTORY, clonedRepo, commands, copyOfFactory, fakeGhIssues, ghLink, newRun } from "../fake-claude.ts";
+import { FACTORY, clonedRepo, commands, copyOfFactory, fakeGhIssues, ghLink, letTestsRun, newRun } from "../fake-claude.ts";
 
 /** A just whose tests fail with the test of each of `letters` on their first run, and pass on each after it, with nothing changed in between. */
 const failsOnce = (letters: string[]) => `ran="$(dirname "$0")/ran"
@@ -28,7 +28,11 @@ const SAYS_MADE_OF_MANY = new RegExp(`^The tests failed on this same code in an 
 
 const plain = () => FACTORY;
 /** A factory that has come to extend an import since the card started, so its label is the import's. */
-const extended = (t: TestContext) => strict(copyOfFactory(t), sharedDefault(t).sha);
+function extended(t: TestContext): string {
+  const { sha } = sharedDefault(t);
+  letTestsRun(process.env.HOME!); // It has given the test a home of its own.
+  return strict(copyOfFactory(t), sha);
+}
 
 /** Each row is the tests that fail, what gh does, what the second run of the tests says of them on stderr, with a sign for each control character that others wrote, and the factory of the card. */
 const FILED: [what: string, letters: string[], gh: (string | Error)[], said: RegExp, factoryOf: (t: TestContext) => string][] = [

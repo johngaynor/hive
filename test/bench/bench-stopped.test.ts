@@ -132,9 +132,8 @@ for (const [at, before, says] of ONLY_STARTS) {
   test(`Ctrl-C once all trials have ended, while the tests at the commit of the task ${at} run, stops only those, and the benchmark is done`, async (t) => {
     const { checkout, commitToOrigin, suite } = benchRepo(t);
     const box = path.dirname(checkout);
-    const commit = commitToOrigin();
+    const commit = commitToOrigin("hive.yaml", "commands: 5\n"); // hive starts no card there, so that each trial ends at once and runs no tests, which would wait until those at the start have ended.
     writeSuite(suite, { one: { commit }, two: { commit } });
-    fakeClaude(t, [done(1)]);
     commands(t, { just: `${TAKES_AREAS}case "$PWD" in *"/${at}-start/repo") ;; *) exit 0 ;; esac\n${goesOn(box)}` });
     const { pid, said, endsBy } = running(checkout, suite);
     const lines = (file: string) => linesIn(checkout, "hive-bench", keptIn(checkout)[0] ?? "none", file);
@@ -144,12 +143,12 @@ for (const [at, before, says] of ONLY_STARTS) {
     assert.equal(code, 0);
     const [id] = keptIn(checkout);
     assert.deepEqual(lines("starts.jsonl"), before.map((task) => ({ task, testsPassed: true })));
-    assert.deepEqual(lines("trials.jsonl").map(({ task, ended }) => [task, ended]), [["one", "done"], ["two", "done"]]);
+    assert.deepEqual(lines("trials.jsonl").map(({ task, ended }) => [task, ended]), [["one", "failed"], ["two", "failed"]]);
     const { starts, others } = printedIn(said.out);
     assert.deepEqual(starts, before.map((task) => `${task}, at its start: tests passed`));
     assert.ok(others.at(-2)!.startsWith(`${id} has ended. `), said.out);
     const names = readdirSync(path.join(checkout, ".git/hive-bench", id!)).filter((name) => !name.endsWith(".jsonl"));
-    assert.deepEqual(names.sort(), ["one-as-is-1", ...before.map((task) => `${task}-start`), "two-as-is-1"]);
+    assert.deepEqual(names, before.map((task) => `${task}-start`));
     assert.deepEqual(linesIn(checkout, "hive-bench.jsonl").map(({ ended }) => ended), [undefined, "done"]);
     assert.deepEqual(inBenches(), []);
   });

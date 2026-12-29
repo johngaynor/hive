@@ -119,7 +119,7 @@ function textOfMany({ card, cases, failed, passed }: { card: string | null; case
     `The ${cases.length} different cases that failed:\n\n\`\`\`\n${cases.slice(0, MOST_LISTED).join("\n")}\n\`\`\``,
     ...(more > 0 ? [`And ${more} more.`] : []),
     ...(passed.commit === undefined ? [] : [`The run that passed was on the commit ${passed.commit}${uncommitted}.`]),
-    "How long each run took, without its wait for a machine, which for a run in shards is the shortest wait of a shard:",
+    "How long each run took, without its wait for a machine, or for its turn when it had no dispatcher. The wait of a run in shards is the shortest wait of a shard:",
     [
       ...failed.map((line, i) => `- Failed run ${i + 1}, ${tookOf(line)}, ${line.waited === undefined ? "with no dispatcher" : "through the dispatcher"}${line.failedTests === undefined ? ", and hive's log doesn't say which tests failed in it" : ""}`),
       `- The run that passed, ${tookOf(passed)}`,
@@ -129,8 +129,8 @@ function textOfMany({ card, cases, failed, passed }: { card: string | null; case
 
 /** The step of a run of the tests, by its line in the log, and how long the run took without its wait, as in `in the build step: 48 seconds`. */
 function tookOf(line: Entry): string {
-  const { seconds = 0, waited = 0 } = line;
-  const took = Math.max(0, seconds - waited);
+  const { seconds = 0, waited = 0, turn = 0 } = line;
+  const took = Math.max(0, seconds - waited - turn);
   return `in the ${stepOf(line)} step: ${took} ${took === 1 ? "second" : "seconds"}`;
 }
 

@@ -10,6 +10,7 @@ import path from "node:path";
 import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
 import { text } from "node:stream/consumers";
+import { pathToFileURL } from "node:url";
 import { HiveError } from "../src/error.ts";
 import { END } from "../src/factory/factory.ts";
 import { uninstallKind } from "../src/launchd.ts";
@@ -84,14 +85,22 @@ interface Mac extends Computer {
   login: string;
 }
 
-/** A Mac with a launchctl, and a login shell that alone sets the PATH on which node is, and the dispatcher's port, which is any that is free. */
+/** The PATH that a computer's login shell sets: node's folder, the computer's own PATH, and last a folder with a stand-in for claude, since CI has none. A claude that a test puts on the PATH comes before that one. */
+function loginPath({ home, env }: Computer): string {
+  const last = path.join(home, "last");
+  mkdirSync(last);
+  writeFileSync(path.join(last, "claude"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  return [path.dirname(process.execPath), env.PATH, last].join(":");
+}
+
+/** A Mac with a launchctl, and a login shell that alone sets the PATH on which node and claude are, and the dispatcher's port, which is any that is free. */
 function mac(t: TestContext, kind: Kind = "worker", token?: string): Mac {
   const computer = otherComputer(t, token);
   const { home, env, put } = computer;
   const folder = path.join(home, "launchd");
   mkdirSync(folder);
   put("launchctl", launchctlOf(kind));
-  put("login", `HIVE_DISPATCHER_PORT=0 PATH='${path.dirname(process.execPath)}:${env.PATH}' exec sh -c "$2"`);
+  put("login", `HIVE_DISPATCHER_PORT=0 PATH='${loginPath(computer)}' exec sh -c "$2"`);
   const login = path.join(home, "bin/login");
   env.SHELL = login;
   env.HIVE_SYSTEM = "darwin"; // CI runs these on Linux too.
@@ -177,7 +186,7 @@ function linux(t: TestContext, token?: string): Linux {
   mkdirSync(folder);
   put("systemctl", SYSTEMCTL);
   put("loginctl", LOGINCTL);
-  put("login", `PATH='${path.dirname(process.execPath)}:${env.PATH}' exec sh -c "$2"`);
+  put("login", `PATH='${loginPath(computer)}' exec sh -c "$2"`);
   const login = path.join(home, "bin/login");
   env.SHELL = login;
   env.HIVE_SYSTEM = "linux";
@@ -368,6 +377,30 @@ const withRepo = ({ home }: Computer) => void git(home, "init", "--quiet", "repo
 
 const noNode = ({ put }: Computer) => put("login", 'PATH=/nowhere; eval "$2"');
 
+/** Has the login shell find node and no claude, also where this computer has one, after it does `first`. */
+function noClaude({ home, put }: Computer, first = ":"): void {
+  const only = path.join(home, "only-node");
+  mkdirSync(only);
+  symlinkSync(process.execPath, path.join(only, "node"));
+  put("login", `${first}; PATH='${only}'; eval "$2"`);
+}
+
+/** What noClaude's login shell does first to become a bash whose profile exports a function claude. A bash that it starts by the name sh gets that function too, as on a Mac. CI's sh is dash, which takes in no function. */
+const EXPORTS = `exec bash -c 'claude() { :; }; export -f claude; PATH="$HOME/only-node"; eval "$0"' "$2"`;
+
+/** Has the login shell find node, and never answer whether it finds claude. hive waits a twentieth of its limit for that answer alone. */
+function hangsOnClaude({ home, env, put }: Computer): void {
+  put("login", `case "$2" in *claude*) exec sleep 120 ;; esac; PATH='${path.dirname(process.execPath)}'; eval "$2"`);
+  const module = path.join(home, "sooner.mjs");
+  writeFileSync(module, `import child from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+const { spawnSync } = child;
+child.spawnSync = (file, args, options) => spawnSync(file, args, args?.[0] === "-lc" && args[1].includes("claude") ? { ...options, timeout: options.timeout / 20 } : options);
+syncBuiltinESMExports();
+`);
+  env.NODE_OPTIONS = `--import=${pathToFileURL(module)}`;
+}
+
 /** Has only git and the computer's own stand-ins on the PATH, without the one for `command`. */
 function without(command: "launchctl" | "systemctl" | "loginctl",{ home, env, put }: Computer): void {
   rmSync(path.join(home, "bin", command), { force: true });
@@ -409,6 +442,11 @@ const REFUSED: [kind: "worker" | "remote" | "watch", why: string, set: (mini: Ma
   ["watch", "a folder doesn't exist", withRepo, ["repo", "gone"], "gone is in no git checkout", () => []],
   ["watch", "a repo's main folder is bare", ({ home }, t) => void git(clonedRepo(t).origin, "worktree", "add", "--quiet", "--detach", path.join(home, "tree")), ["tree"], "origin.git, is no checkout", () => []],
   ["watch", "a login shell finds no node, though this terminal does", (mini) => (withRepo(mini), noNode(mini)), ["repo"], "node isn't installed, or isn't on the PATH of a login shell", () => []],
+  ["watch", "a login shell finds node but no claude", (mini) => (withRepo(mini), noClaude(mini)), ["repo"], "Nothing is installed, since claude isn't installed, or isn't on the PATH of a login shell, which on a Mac is set in ~/.zprofile.\n", () => []],
+  ["watch", "a login shell has claude only as a function of its own, which no other program can start", (mini) => (withRepo(mini), noClaude(mini, "claude() { :; }")), ["repo"], "Nothing is installed, since claude isn't installed, or isn't on the PATH of a login shell, which on a Mac is set in ~/.zprofile.\n", () => []],
+  ["watch", "a login shell has claude only as a function that it exports", (mini) => (withRepo(mini), noClaude(mini, EXPORTS)), ["repo"], "Nothing is installed, since claude isn't installed, or isn't on the PATH of a login shell, which on a Mac is set in ~/.zprofile.\n", () => []],
+  ["watch", "a login shell finds node and then hangs when it is asked for claude", (mini) => (withRepo(mini), hangsOnClaude(mini)), ["repo"], ({ login }) => `Nothing is installed, since the login shell ${login} didn't say in 30 seconds whether it finds claude.\n`, () => []],
+  ["watch", "the login shell isn't there", (mini) => (withRepo(mini), rmSync(mini.login)), ["repo"], ({ login }) => `Nothing is installed, since the login shell ${login} can't be run: spawnSync ${login} ENOENT.\n`, () => []],
   ["watch", "there is no launchctl", (mini) => (withRepo(mini), noLaunchctl(mini)), ["repo"], "there is no launchctl here", () => []],
   ["watch", "a space after a good folder has no repo", (mini) => (withRepo(mini), withSpace(mini, {})), ["repo", ".hive/spaces/acme"], noRepoIn, () => []],
   ["watch", "a space's only link leads to no checkout", (mini) => (withRepo(mini), withSpace(mini, { web: path.join(mini.home, "launchd") })), ["repo", ".hive/spaces/acme"], noRepoIn, () => []],
@@ -428,6 +466,25 @@ for (const [kind, why, set, args, says, changes] of REFUSED) {
     assert.ok(stderr.includes(typeof says === "string" ? says : says(mini)) && !stderr.includes("    at "), stderr);
     assert.deepEqual(installedOn(mini), []);
     assert.deepEqual(mini.changes(), changes(mini));
+  });
+}
+
+/** Each row is what is installed where a login shell finds no claude, on which computer, and what it is given. */
+const NEEDS_NO_CLAUDE: [kind: Kind, on: "a Mac" | "Linux", args: string[]][] = [
+  ["worker", "a Mac", ["100.64.0.1", "mini"]],
+  ["dispatcher", "a Mac", []],
+  ["notifier", "a Mac", []],
+  ["remote", "a Mac", []],
+  ["worker", "Linux", ["100.64.0.1", "box"]],
+];
+
+for (const [kind, on, args] of NEEDS_NO_CLAUDE) {
+  test(`on ${on}, hive install ${kind} installs it also when a login shell finds no claude`, async (t) => {
+    const computer = on === "Linux" ? linux(t) : mac(t, kind);
+    noClaude(computer);
+    const { status, stderr } = computer.hive("install", kind, ...args);
+    assert.deepEqual([status, stderr], [0, ""]);
+    assert.ok(existsSync("unit" in computer ? computer.unit : computer.plist));
   });
 }
 

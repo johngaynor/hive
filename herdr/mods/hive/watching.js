@@ -162,12 +162,12 @@ export function tipOf(at) {
   return `The pull requests of ${name} wait until it runs.`;
 }
 
-/** What hovering the dispatcher's icon says after how it stands: since when it runs, or what `hive test` does while it doesn't, with why it can't be started from here if so, or why that isn't known. `name` is the one that this computer was given, if any. Empty before the first look. */
+/** What hovering the dispatcher's icon says after how it stands: since when it runs, or where alone `hive test` can run the tests while it doesn't, with why it can't be started from here if so, or why that isn't known. `name` is the one that this computer was given, if any. Empty before the first look. */
 export function dispatcherTip(at, name) {
   if (at === null) return "";
   if (at.problem) return at.problem;
   if (at.running) return `Since ${startOf(at)}`;
-  return `hive test runs the tests at once on ${name ?? "this Mac"} until it runs.${at.cant ? ` ${at.cant}` : ""}`;
+  return `hive test can run the tests only on ${name ?? "this Mac"} until it runs.${at.cant ? ` ${at.cant}` : ""}`;
 }
 
 /** What hovering the notifier's icon says after how it stands, as dispatcherTip does. */

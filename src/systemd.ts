@@ -40,7 +40,7 @@ const PATH_IS_SET = "for bash is set in ~/.profile, or in ~/.bash_profile or ~/.
  * for one that hive can't replace or remove, which stays and which the error names.
  */
 export function installWorker(args: string[]): { log: string; atBoot: boolean } {
-  const shell = loginShell(PATH_IS_SET, BARE_PATH);
+  const shell = loginShell(["node"], PATH_IS_SET, BARE_PATH);
   const before = installed("Nothing is installed");
   const unit = unitFile();
   const log = path.join(homedir(), ".hive/worker.log");
