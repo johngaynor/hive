@@ -9,7 +9,7 @@ import { lineNow } from "../../herdr/mods/hive/tests.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { startTest, uses } from "../dispatching.ts";
 import type { Started } from "../dispatching.ts";
-import { commands, fakeGh, setEnv, until } from "../fake-claude.ts";
+import { commands, fakeGh, letTestsRun, setEnv, until } from "../fake-claude.ts";
 import "../leftovers.ts";
 
 /** Each row is what ~/.hive/name has, or null when it isn't there, and the name that the panel then gets, with the one on the row. */
@@ -32,6 +32,7 @@ for (const [text, name, onRow] of NAMES) {
 test("with no dispatcher, the panel has this computer alone, in use while tests run here, the watch lists no machine, and the runs go at once", async (t) => {
   const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));
   t.after(() => rmSync(home, { recursive: true }));
+  letTestsRun(home);
   setEnv(t, "HOME", home);
   commands(t, { just: "touch began; until [ -e go ]; do sleep 0.05; done" });
   fakeGh(t);

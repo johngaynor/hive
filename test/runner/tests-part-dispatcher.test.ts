@@ -9,7 +9,7 @@ import { git } from "../../src/git/git.ts";
 import { AREAS, OWN, PINNED, SHARDS as TAKES_SHARDS, WITHOUT, asText } from "../../src/runner/reach.ts";
 import { HERE, PINNED_AREA, RUNS_HERE, TAKES, WAITS, cardAt, countedBefore, hiveTest, logOf, otherComputer, ownHome, pinsTo, portOf, runsOn, startDispatcher, startTest, startWorker, test, tokenOf, until, uses } from "../dispatching.ts";
 import type { Started } from "../dispatching.ts";
-import { clonedRepo, setEnv } from "../fake-claude.ts";
+import { clonedRepo, letTestsRun, setEnv } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { DISPATCHED } from "../fake-machines.ts";
 import { HEADING, lists, prints } from "../last-part.ts";
@@ -110,6 +110,7 @@ async function handsIn(t: TestContext, pins: string[], isSplit: boolean, areas: 
     else if (pathname === "/state") to.writeHead(200).end(JSON.stringify({ workers: [OWN, "mini"].map((name) => ({ name, state: "idle", why: null, since: 5, checkout: null })), waiting: [] }));
     else to.writeHead(204).end(); // Any other request, such as one that cancels a run.
   });
+  letTestsRun(process.env.HOME!); // For a run that the fake doesn't take, which goes on here.
   const rest = areas.filter((area) => !pins.includes(area));
   countedBefore(600, rest, pins);
   const { checkout, commitToOrigin } = clonedRepo(t);

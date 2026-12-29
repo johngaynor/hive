@@ -174,7 +174,7 @@ test("hovering the icon of a dispatcher that is off says where the tests run, by
   const { icon } = await services({ repo: null, dispatcher: dispatcher(null) });
   for (const [name, where] of [[undefined, "this Mac"], ["john-ms-m5m", "john-ms-m5m"], [null, "this Mac"]] as const) {
     world.kept["hive-name"] = name;
-    assert.equal(icon("dispatcher").tip, `Dispatcher: Off. hive test runs the tests at once on ${where} until it runs.`);
+    assert.equal(icon("dispatcher").tip, `Dispatcher: Off. hive test can run the tests only on ${where} until it runs.`);
   }
 });
 
@@ -314,8 +314,8 @@ const LOOKS: [file: "dispatcher" | "watch" | "notifier", how: string, seen: obje
   ["watch", "is in a space on another computer", THERE, "dim", "Watch: Unknown. this space is on another computer"],
   ["dispatcher", "runs", { dispatcher: dispatcher(RUNNING) }, "ansi2", "Dispatcher: Running. Since 14:02"],
   ["dispatcher", "runs while the space is on another computer", { ...THERE, dispatcher: dispatcher(RUNNING) }, "ansi2", "Dispatcher: Running. Since 14:02", { ...IN_TAB, spaces: [AWAY] }],
-  ["dispatcher", "is off", { dispatcher: dispatcher(null) }, "dim", "Dispatcher: Off. hive test runs the tests at once on this Mac until it runs."],
-  ["dispatcher", "can't be started", { ...THERE, dispatcher: dispatcher(null) }, "dim", "Dispatcher: Off. hive test runs the tests at once on this Mac until it runs. Open a space on this computer to start it in.", { spaces: [AWAY] }],
+  ["dispatcher", "is off", { dispatcher: dispatcher(null) }, "dim", "Dispatcher: Off. hive test can run the tests only on this Mac until it runs."],
+  ["dispatcher", "can't be started", { ...THERE, dispatcher: dispatcher(null) }, "dim", "Dispatcher: Off. hive test can run the tests only on this Mac until it runs. Open a space on this computer to start it in.", { spaces: [AWAY] }],
   ["dispatcher", "hasn't been looked at", {}, "dim", "Dispatcher: Looking…. "],
   ["dispatcher", "can't be read from a space on another computer", { ...THERE, dispatcher: BROKEN }, "ansi1", "Dispatcher: Unknown. Error: broken"],
   ["notifier", "runs", { notifier: notifier(NOTIFYING) }, "ansi2", "Notifier: Running. Since 14:02, outside Herdr"],
