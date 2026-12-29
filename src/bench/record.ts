@@ -58,7 +58,7 @@ export interface TrialLine extends Went {
   judgeCost?: number;
 }
 
-/** Whether a trial did its task: it meets each item of the task's success criteria, all but one, or fewer. */
+/** Whether a trial did its task: it meets each item of the task's success criteria, or all but one and at least one, or fewer. */
 export type Correct = "right" | "partly" | "wrong";
 
 /** What the line of a benchmark's start has beside its time and its id. */

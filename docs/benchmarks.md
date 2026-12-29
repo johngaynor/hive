@@ -140,8 +140,8 @@ When the suite has a `correctnessScorer`, each trial that ended `done` gets one 
 | Label | When |
 | -- | -- |
 | `right` | The change meets every item of the success criteria |
-| `partly` | Exactly one item isn't met |
-| `wrong` | More than one item isn't met |
+| `partly` | Exactly one item isn't met, and at least one is |
+| `wrong` | More than one item isn't met, or no item is met. So a trial of a task with only one item is `right` or `wrong` |
 
 - **The patch is what counts as the change,** since the tests may have left files in the worktree. The judge is told so, and also when the patch is empty.
 - **hive doesn't tell the judge which factory the trial went through.** But the path of the folder that it works in has `as-is` or `candidate` in it.

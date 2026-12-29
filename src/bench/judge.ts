@@ -19,8 +19,8 @@ import type { Correct } from "./record.ts";
 /** The labels that a judge chooses from, each with what it means. */
 const LABELS: Record<Correct, string> = {
   right: "The change meets every item of the success criteria.",
-  partly: "Exactly one item isn't met.",
-  wrong: "More than one item isn't met.",
+  partly: "Exactly one item isn't met, and at least one is.",
+  wrong: "More than one item isn't met, or no item is met, also when there is only one.",
 };
 
 /** What came of a judge: its label and why, or why the trial isn't judged, and what the session cost in US dollars, as far as hive knows. */
@@ -68,7 +68,7 @@ ${successCriteria}
 
 # The labels
 
-Look at each item of the success criteria by itself, and count those that the change doesn't meet. Then give the label that says so:
+Look at each item of the success criteria by itself, and count those that the change meets and those that it doesn't. Then give the label that says so:
 
 ${Object.entries(LABELS).map(([label, means]) => `- \`${label}\`: ${means}`).join("\n")}
 

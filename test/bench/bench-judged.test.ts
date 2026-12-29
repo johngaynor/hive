@@ -83,7 +83,7 @@ for (const { label, scorer, model, agent, after, judge, tests, testsPassed, orde
     const patch = readFileSync(path.join(kept, "change.patch"), "utf8");
     assert.equal(patch === "", agent === ":");
     const change = patch === "" ? "Nothing was changed." : patch;
-    const told = ["Its own title", promptOf("one"), "It is done.", "- `right`: The change meets every item of the success criteria.", "- `partly`: Exactly one item isn't met.", "- `wrong`: More than one item isn't met.", change];
+    const told = ["Its own title", promptOf("one"), "It is done.", "- `right`: The change meets every item of the success criteria.", "- `partly`: Exactly one item isn't met, and at least one is.\n", "- `wrong`: More than one item isn't met, or no item is met, also when there is only one.\n", change];
     for (const part of told) assert.ok(message.includes(part), `${part} is in:\n${message}`);
     assert.equal(message.includes("Nothing was changed."), patch === "");
     assert.doesNotMatch(message, /as-is|as it is|candidate|0\.5/, "it is told neither the side nor the scores");
