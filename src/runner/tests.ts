@@ -971,7 +971,7 @@ function noteIfPossible(folder: string, doing: string, areas: string[] = []): vo
   }
 }
 
-/** Notes it as noteWait does, when that can be, since the tests count for more here too. */
+/** Notes it as noteWait does, when that can be, since the tests count for more here too. When it can't, the panel can count one of a routine's runs too few or too many as waiting. */
 function noteWaitIfPossible(folder: string, waits: boolean): void {
   try {
     noteWait(folder, waits);
