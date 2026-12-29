@@ -158,10 +158,11 @@ When the suite has a `correctnessScorer`, each trial that ended `done` gets one 
 | `wrong` | More than one item isn't met, or no item is met. So a trial of a task with only one item is `right` or `wrong` |
 
 - **The patch is what counts as the change,** since the tests may have left files in the worktree. The judge is told so, and also when the patch is empty.
+- **When the task has [`x-hive.merged`](#hives-own-keys) and the real repo has that commit, the judge is also given what it changed,** against its first parent, so that it can tell what the task means where the success criteria are short. The judge is told that this is one right way to do the task and not the only one, so that other names, other wording and other files don't count against the trial, and that the success criteria alone decide. With no `merged`, or when the real repo doesn't have the commit, the judge is told nothing of it, and hive says nothing either. hive doesn't fetch the commit for this.
 - **hive doesn't tell the judge which factory the trial went through.** But the path of the folder that it works in has `as-is` or `candidate` in it.
 - **What it costs and how long it takes are no part of the trial's cost and time.** The trial's line has its cost apart.
 - **A trial that ended `failed` or `asked` gets no judge,** and its printed line says `not judged`.
-- **A trial that hive couldn't have judged says `not judged` too,** and the benchmark goes on. hive says why, as in `hive couldn't judge lab-123-as-is-1: its change couldn't be kept`. That is so when the judge's session fails, as on a patch that is more than the model takes, when it gives no answer or another label, and when it can't be started. hive doesn't try it again.
+- **A trial that hive couldn't have judged says `not judged` too,** and the benchmark goes on. hive says why, as in `hive couldn't judge lab-123-as-is-1: its change couldn't be kept`. That is so when the judge's session fails, as when the patch and what the merged commit changed are more than the model takes, when it gives no answer or another label, and when it can't be started. It is also so when the real repo has the merged commit and git can't say what it changed, as for the repo's first commit, which has no parent. hive doesn't try it again.
 - **With no `correctnessScorer`,** there is no judge, and the printed line says nothing of one.
 
 ### What hive keeps of a benchmark
@@ -303,7 +304,7 @@ These are under `x-hive`, which the spec leaves to each runtime. None of them ha
 | A suite | `stop-before` | A list of steps, by their names, that a trial stops before |
 | A task | `card` | The name of the issue that the task was made from, such as `LAB-123` |
 | A task | `run` | When the card's run began: a date and a time in ISO 8601, with `Z` or an offset |
-| A task | `merged` | The commit that the card was merged as, in its 40 characters. Put one that has only digits in quotes, or YAML reads it as a number |
+| A task | `merged` | The commit that the card was merged as, in its 40 characters. A trial's judge [is shown what it changed](#judging-whether-a-trial-did-its-task). Put one that has only digits in quotes, or YAML reads it as a number |
 | A task | `labels` | The labels that the card had, as a list of strings |
 
 hive looks at no `x-hive` anywhere else in these files, such as on a configuration, nor at a flat `x-` key.
