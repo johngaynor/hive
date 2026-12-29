@@ -356,8 +356,8 @@ function leftOf(agentLock: string, runLock: string): number | null {
   return agent !== null && !isHeld(runLock, RUNNING) ? agent : null;
 }
 
-/** Where the stop of a card came from: the human here, with hive stop or in Herdr, or a move of its issue to Canceled in Linear. */
-export type StoppedBy = "you" | "Linear";
+/** Where the stop of a card came from: the human, with hive stop, in Herdr or in Telegram, an AI app that hive remote answers, or a move of its issue to Canceled in Linear. */
+export type StoppedBy = "you" | "app" | "Linear";
 
 /**
  * The hold on the card in `checkout`, which is on from when the card is stopped
@@ -370,17 +370,17 @@ export function holdOf(checkout: string): {
   isOn: () => boolean;
   /** Where the stop came from, or null when the hold is off. */
   by: () => StoppedBy | null;
-  /** Puts the hold on, and gives back whether it did. One from Linear never takes the place of a hold that is on, and the human's does. */
+  /** Puts the hold on, and gives back whether it did. One from Linear or an app never takes the place of a hold that is on, and the human's does. */
   put: (by?: StoppedBy) => boolean;
   lift: () => void;
 } {
   const file = fileOf(checkout, HOLD);
   const by = () => {
     const held = read(file);
-    return held === null ? null : held === "Linear" ? "Linear" : "you"; // The human's is empty, as it was before hive kept this.
+    return held === null ? null : held === "Linear" || held === "app" ? held : "you"; // The human's is empty, as it was before hive kept this.
   };
   const put = (by: StoppedBy = "you") => {
-    if (by === "Linear") return writeNew(file, by);
+    if (by !== "you") return writeNew(file, by);
     writeOwn(file, "");
     return true;
   };

@@ -48,7 +48,8 @@ async function mergeItself(watch: Watch, card: Worktree, run: Run, pull: Pull, s
   }
   if (pull.held !== null) return needsYou(`ready to merge, ${pull.url}, but ${whyHeld(pull)}`);
   if (soon) return inHand(`waits ${CHECKS_START / MINUTE} minutes after ${last.step} before it merges it, so that a slower check can show, ${pull.url}`);
-  if (holdOf(card.folder).isOn()) return needsYou(`${JUST_STOPPED}, ${pull.url}`); // It may have been stopped since this pass looked.
+  const by = holdOf(card.folder).by(); // It may have been stopped since this pass looked.
+  if (by !== null) return needsYou(`${JUST_STOPPED[by]}, ${pull.url}`);
   try {
     await mergePull(card, pull);
   } catch (error) {
@@ -142,11 +143,13 @@ async function seeToAutoMerge({ repo }: Watch, card: Worktree, run: Run, pull: P
   let merges = false;
   try {
     why = whyYours(repo, run, pull, asks.latest, asks.except);
-    const isHeld = () => holdOf(card.folder).isOn();
-    if (isHeld()) why = JUST_STOPPED;
+    const heldBy = () => holdOf(card.folder).by();
+    const by = heldBy();
+    if (by !== null) why = JUST_STOPPED[by];
     if (why === "" && holds === null) {
       const checked = await required(asks.latest.branch);
-      if (isHeld()) why = JUST_STOPPED; // It may have been stopped while GitHub was asked.
+      const by = heldBy();
+      if (by !== null) why = JUST_STOPPED[by]; // It may have been stopped while GitHub was asked.
       else if (checked === "none") merges = true;
       else why = whyUnchecked(checked);
       if (why === "" && checked === "stopped") return { on: pull.autoMerge, why };

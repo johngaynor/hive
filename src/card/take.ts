@@ -68,7 +68,7 @@ export async function takeStep(factory: Factory, run: Run, tell: Pick<Tell, "say
     }
     // Nothing has run, so the card is as it was before.
     if (heldBy !== "you") hold.lift();
-    if (heldBy === "Linear") hold.put("Linear");
+    if (heldBy !== null) hold.put(heldBy);
     if (note !== null) carried.tell(note);
     throw error;
   }

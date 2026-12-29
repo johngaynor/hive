@@ -74,8 +74,10 @@ function changeRun(card: Worktree, run: Run, change: () => void, save = saveRun)
   }
 }
 
-/** How a card stands that the human stopped after this pass had seen that it wasn't. The next pass lists it as stopped. */
-const JUST_STOPPED = "you have just stopped it";
+/** How a card stands that was stopped after this pass had seen that it wasn't, by where that came from. The next pass lists it as stopped. */
+const JUST_STOPPED: Record<StoppedBy, string> = { you: "you have just stopped it", app: "an app has just stopped it", Linear: "it was just stopped from Linear" };
+/** How the watch lists one that was stopped, by the same. */
+const STOPPED: Record<StoppedBy, string> = { you: "stopped by you", app: "stopped by an app", Linear: "stopped from Linear" };
 
 /** Keeps the run that this pass has seen to this process, until the function it gives back is called, or gives back how the card stands when that can't be. `heldBy` is whose hold the card is to have, where null is none. */
 function takeRun(card: Worktree, seen: Run, heldBy: StoppedBy | null = null): (() => void) | string {
@@ -85,7 +87,7 @@ function takeRun(card: Worktree, seen: Run, heldBy: StoppedBy | null = null): ((
     const by = holdOf(card.folder).by();
     if (by !== null && by !== heldBy) {
       free();
-      return JUST_STOPPED; // Looked at under the lock, since hive stop looks for that once the hold is on.
+      return JUST_STOPPED[by]; // Looked at under the lock, since hive stop looks for that once the hold is on.
     }
     if (by !== heldBy || !isDeepStrictEqual(readRun(card.folder), seen)) {
       free();
@@ -164,7 +166,7 @@ function firstLine(text: string): string {
   return text.split("\n")[0]!;
 }
 
-/** Where a card that isn't running has stopped. `waits` is how it stands when it waits for the human whatever its pull request says, `held` whether that is since it was stopped, here or from Linear, `breaks` whether that is only for its breakdown to be finished, `killed` says so when its hive was killed during the step it is at, and `failed` is what its last step said when that failed, which may be before that. */
+/** Where a card that isn't running has stopped. `waits` is how it stands when it waits for the human whatever its pull request says, `held` whether that is since it was stopped, here, by an app or from Linear,`breaks` whether that is only for its breakdown to be finished, `killed` says so when its hive was killed during the step it is at, and `failed` is what its last step said when that failed, which may be before that. */
 function stopOf(watch: Watch, card: Worktree | OffBranch, run: Run) {
   const { needsResume, stuck } = standsOf(card);
   const { next, gate, slices } = position(factoryFor(run), run);
@@ -172,8 +174,7 @@ function stopOf(watch: Watch, card: Worktree | OffBranch, run: Run) {
   const by = holdOf(card.folder).by();
   const held = by !== null;
   const waits = () => {
-    const stopped = by === "Linear" ? "stopped from Linear" : "stopped by you";
-    if (held) return next === END ? needsResume(`${stopped} after ${last!.step} was done`) : stuck(`${stopped} before ${next} was done`);
+    if (by !== null) return next === END ? needsResume(`${STOPPED[by]} after ${last!.step} was done`) : stuck(`${STOPPED[by]} before ${next} was done`);
     if (gate !== undefined) return needsResume(last?.needsHuman ? `${last.step} asks you: ${firstLine(last.text)}` : `asks you: ${gate.prompt}`);
     if (slices !== undefined) {
       const why = watch.stuck.get(card.folder);
