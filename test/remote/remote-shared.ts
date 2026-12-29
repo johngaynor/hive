@@ -44,14 +44,14 @@ export interface Remote {
   /** Its token for tools that act. */
   act: string;
   said: () => string;
-  /** Stops it as Ctrl-C does, and gives back what it ended with. */
+  /** Stops it as Ctrl-C in its terminal does, which reaches all of its process group, and gives back what it ended with. */
   stop: () => Promise<number | null>;
 }
 
 /** Starts hive remote in `home`, on a free port, and waits until it answers there. With a `checkout` of hive, it is that hive's. */
 export async function startRemote(t: TestContext, home = process.env.HOME!, checkout?: string): Promise<Remote> {
   const env = { ...process.env, HOME: home, HIVE_REMOTE_PORT: "0" };
-  const running = spawn(process.execPath, [checkout === undefined ? CLI : "src/cli.ts", "remote"], { cwd: checkout ?? home, env, stdio: ["ignore", "pipe", "pipe"] });
+  const running = spawn(process.execPath, [checkout === undefined ? CLI : "src/cli.ts", "remote"], { cwd: checkout ?? home, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
   const { said, has } = heard("hive remote", running);
   const ended = once(running, "close").then(([code]) => code as number | null);
   t.after(async () => {
@@ -61,7 +61,7 @@ export async function startRemote(t: TestContext, home = process.env.HOME!, chec
   await has("Ctrl-C", 30);
   const url = /http:\S+\/mcp/.exec(said())?.[0] ?? assert.fail(said());
   const [token, act] = ["token", "act-token"].map((name) => (existsSync(remoteFileIn(home, name)) ? readFileSync(remoteFileIn(home, name), "utf8") : assert.fail(`it made no ${name}`))) as [string, string];
-  return { process: running, home, url, token, act, said, stop: () => (running.kill("SIGINT"), ended) };
+  return { process: running, home, url, token, act, said, stop: () => (process.kill(-running.pid!, "SIGINT"), ended) };
 }
 
 /** The same hive remote, asked with its act token. */

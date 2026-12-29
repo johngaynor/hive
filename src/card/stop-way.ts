@@ -4,7 +4,7 @@
 // Each has its own way to tell whether the card is still where it was, and its own
 // words for why it isn't stopped.
 
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { NOTIFIERS } from "../notify/index.ts";
 import type { Card } from "./overview.ts";
 
@@ -22,16 +22,30 @@ const PATIENCE = 120_000;
  * Runs `command` in `folder`, as the Dashboard does, and gives back what it
  * printed and whether it ended well. It is run as from a chat, so that a card
  * that it goes on with runs on by itself, and the command ends once that is
- * under way. It is given no notifier's token, which it has no need of.
+ * under way. It is given no notifier's token, which it has no need of. It has a
+ * session of its own, so that a Ctrl-C in the terminal of the hive that runs it
+ * doesn't cut it off partway, such as once the card is held and before its agent
+ * is interrupted.
  */
 export async function runIn(folder: string, command: string[]): Promise<{ ok: boolean; said: string }> {
   const [program, ...args] = command;
   const env: NodeJS.ProcessEnv = { ...process.env, HIVE_CHAT: "1" };
   for (const key of NOTIFIERS.flatMap(({ keys }) => keys)) delete env[key];
   return new Promise((resolve) => {
-    execFile(program === "node" ? process.execPath : program!, args, { cwd: folder, env, encoding: "utf8", timeout: PATIENCE }, (error, stdout, stderr) => {
+    const running = spawn(program === "node" ? process.execPath : program!, args, { cwd: folder, env, detached: true }); // execFile takes no detached.
+    let [stdout, stderr] = ["", ""];
+    running.stdout.setEncoding("utf8").on("data", (text: string) => (stdout += text));
+    running.stderr.setEncoding("utf8").on("data", (text: string) => (stderr += text));
+    const ends = (why: string | null) => {
+      clearTimeout(timer);
       const said = `${stderr.trim()}\n${stdout.trim()}`.trim();
-      resolve({ ok: error === null, said: error !== null && said === "" ? error.message : said });
-    });
+      resolve({ ok: why === null, said: why !== null && said === "" ? why : said });
+    };
+    const timer = setTimeout(() => {
+      running.kill();
+      for (const stream of [running.stdout, running.stderr]) stream.destroy(); // Something that it started may keep them open.
+    }, PATIENCE);
+    running.on("error", (error) => ends(error.message)); // Such as when the folder has gone.
+    running.on("close", (code, signal) => ends(code === 0 ? null : `Command failed: ${command.join(" ")} (${signal ?? `exit code ${code}`})`));
   });
 }

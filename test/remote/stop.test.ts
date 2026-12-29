@@ -190,8 +190,9 @@ test("the record has none of hive's tokens, has what is long cut, and names noth
   assert.deepEqual(line, { tool: "stop_card", card: null, given: null, did: "refused", why: "hive can't read one of its own tokens, so it can't keep it out of an answer." });
 });
 
-test("hive remote that is stopped while it stops a card answers and writes that down first", async (t) => {
-  const { started, ended } = workingClaude(t); // It takes half a second to end.
+test("hive remote that is stopped with Ctrl-C while it stops a card answers and writes that down first", async (t) => {
+  const { started, linger } = workingClaude(t);
+  const letEnd = linger();
   const { checkout } = aRepo(t);
   inSpace(t, checkout, { name: "acme" });
   const remote = await startRemote(t);
@@ -199,10 +200,11 @@ test("hive remote that is stopped while it stops a card answers and writes that 
   const stopping = stop(remote, { card: "a-card", stands: await standsOf(remote, "a-card") });
   stopping.catch(() => {}); // What fails before it is awaited is what there is to say.
   await until("hive stop is at work", () => holdOf(folder).isOn(), 30);
-  assert.equal(existsSync(ended), false);
   const stopped = remote.stop();
-  const { found, line } = await stopping;
-  assert.deepEqual([found.status, line.did], ["Stuck", "done"]);
+  await until("hive remote takes no more requests", () => fetch(remote.url).then(() => false, () => true), 30);
+  letEnd();
+  const { text, found, line } = await stopping;
+  assert.deepEqual([found?.status, line.did], ["Stuck", "done"], text);
   assert.equal(await stopped, 130);
 });
 

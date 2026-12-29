@@ -12,7 +12,7 @@ It says at which URL it answers, which is `http://127.0.0.1:4484/mcp`, and which
 - **`HIVE_REMOTE_PORT` sets another port,** and `0` takes any that is free.
 - **One runs on a computer at most.** A second one says that one runs already, and ends with 1, or with 0 when launchd started it.
 - **When hive itself has changed, it starts again** with the new code, at the same URL and with the same tokens.
-- **While it stops a card for an app, it doesn't end at once.** When you stop it then, or it starts again, it first waits until that has ended and the app has its answer. A second Ctrl-C ends it without that wait.
+- **While it stops a card for an app, it doesn't end at once.** When you stop it then, or it starts again, it first waits until that has ended and the app has its answer. A second Ctrl-C ends it without that wait. The card is then still stopped, but the app gets no answer, and [the record](#the-record-of-what-apps-did) no line.
 
 ## Starting it at login
 
