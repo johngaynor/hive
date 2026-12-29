@@ -116,7 +116,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
   const inStep = run !== null;
   const factory = inStep ? factoryFor(run) : undefined;
   const step = inStep ? position(factory!, run).next : undefined;
-  if (dispatcherHere() === null) sandboxed(checkout).done(); // For why it can't run them, before it notes or logs a run.
+  refuseIfNotHere(checkout); // Before it notes or logs a run.
   const free = lockTests(checkout);
   if (free === null) throw new HiveError("The tests are running in this checkout already. Wait until they end.");
   let tested: Tested;
@@ -149,6 +149,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
           const through = await testThrough(dispatcher, checkout, queue, { ...part, first, queued });
           if (through !== null) return counted(checkout, through, { card, areas: part.areas });
         }
+        sandboxed(checkout).done(); // For why they can't run here, before it says that they do.
         sayNone(); // It has just ended.
       }
       return counted(checkout, await testNoted(checkout, { areas }), { card, areas: some });
@@ -161,6 +162,11 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
   if (step !== undefined && tested.code === 0 && !tested.stopped && areas.length === 0) await fileFlaky(checkout, run!);
   if (process.connected && !tested.stopped) process.send!("ran"); // For a hive bench that started this, since tests that couldn't run have the exit code of tests that failed.
   return tested.code;
+}
+
+/** With no dispatcher to take the tests of `checkout`, throws why they can't run there, as sandboxed says, when they can't. */
+export function refuseIfNotHere(checkout: string): void {
+  if (dispatcherHere() === null) sandboxed(checkout).done();
 }
 
 /** A test area that the repo's hive.yaml pins, and the machine, as it names that. */
@@ -680,7 +686,7 @@ const NO_JUST = "just isn't installed, or isn't on your PATH";
 async function testForRoutine(checkout: string, routine: RoutineNote): Promise<number> {
   let why: unknown = null;
   try {
-    if (dispatcherHere() === null) sandboxed(checkout).done();
+    refuseIfNotHere(checkout);
   } catch (error) {
     why = error;
   }

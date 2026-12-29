@@ -407,16 +407,19 @@ if (!HAS_SANDBOX) {
   for (const [whose, make] of STARTS_AND_STEP) {
     test(`with no dispatcher on a computer with no sandbox, hive test of ${whose} runs no tests and says why, until there is the file that lets them`, (t) => {
       const home = homeWithKeys(t);
-      const here = commands(t, { just: 'touch "$(dirname "$0")/ran"' });
+      const here = commands(t, { just: `${TAKES_AREAS}touch "$(dirname "$0")/ran"` });
       const { checkout } = clonedRepo(t);
       const folder = make(t, checkout);
+      const isRoutines = whose === "a routine's";
 
-      const refused = hiveTest(folder);
-      assert.equal(refused.status, 1, refused.stderr);
-      assert.ok(refused.stderr.endsWith(NO_SANDBOX), refused.stderr);
-      assert.equal(existsSync(path.join(here, "ran")), false);
-      if (whose !== "a routine's") assert.deepEqual([refused.stderr, logOf(checkout)], [NO_SANDBOX, []]);
-      assert.deepEqual(uses(), []);
+      for (const args of isRoutines ? [[]] : [[], ["tests"], ["--changed"]]) { // A routine's tests can't be run by area.
+        const refused = hiveTest(folder, ...args);
+        assert.equal(refused.status, 1, refused.stderr);
+        assert.ok(refused.stderr.endsWith(NO_SANDBOX), refused.stderr);
+        assert.equal(existsSync(path.join(here, "ran")), false);
+        if (!isRoutines) assert.deepEqual([refused.stderr, logOf(checkout)], [NO_SANDBOX, []], "it says nothing of tests that run");
+        assert.deepEqual(uses(), []);
+      }
 
       letTestsRun(home);
       const { status, stderr } = hiveTest(folder);
@@ -450,7 +453,7 @@ if (!HAS_SANDBOX) {
     await fakeDispatcher(t, (to) => void to.destroy());
     const here = commands(t, { just: 'touch "$(dirname "$0")/ran"' });
     const { status, stderr } = await hiveTestBeside(clonedRepo(t).checkout);
-    assert.deepEqual([status, stderr], [1, `${RUNS_HERE}${NO_SANDBOX}`]);
+    assert.deepEqual([status, stderr], [1, NO_SANDBOX]);
     assert.equal(existsSync(path.join(here, "ran")), false);
   });
 }
