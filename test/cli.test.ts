@@ -1193,6 +1193,11 @@ const spoilLogs = (git: string) => {
 };
 const OLDER_SPOILED = OLDER_TABLE.replace("(-0.75 to -0.25)", "(-0.83 to -0.17), over 6 tasks").replace("\n\nA difference", "\n\nSent back by review is without 10 trials, since hive finds no log of them that agrees with trials.jsonl.\nA difference");
 
+/** Keeps the benchmarks, and that the tests fail where one task of the older one starts, which only the candidate gets to pass. */
+const failAtStart = (git: string) => (keepBenches(git), writeFileSync(path.join(git, "hive-bench", OLDER, "starts.jsonl"), asLines([{ task: "lab-13", testsPassed: false }])));
+const OLDER_WITHOUT = OLDER_TABLE.replace("75%        50%     1 better, 5 worse, 10 the same, p = 0.22\n\n", "80%        47%     0 better, 5 worse, 10 the same, p = 0.06, over 15 tasks\n\n1 task is left out of Tests passed at the end, since its tests fail at the commit it starts from.\n");
+const OLDER_WITHOUT_ROWS = { ...OLDER_JSON.rows, testsPassed: { "as-is": 0.8, candidate: 0.466666667, tasks: 15, difference: -0.333333333, better: 0, worse: 5, same: 10, p: 0.0625 } };
+
 /** Has the newest benchmark be one with a line break in its id, whose trials.jsonl is a link to itself, so that node says its path too as it can't be read. */
 const breakId = (git: string) => {
   keepBenches(git, [{ ...NEWER_START, id: "my\nbench" }]);
@@ -1213,6 +1218,9 @@ const SHOWN: [what: string, keep: (git: string) => void, args: string[], says: {
   ["how right they were judged and what the judges cost for a program", judgeOlder, [OLDER, "--json"], { json: JUDGED_JSON }],
   ["the figures of the newest one for a program",keepBenches, ["--json"], { json: NEWER_JSON }],
   ["how many lines of the list it can't read for a program", (git) => (keepBenches(git), damageList(git)), ["--json"], { json: { ...NEWER_JSON, skipped: { benchmarks: 4, trials: 0 } } }],
+  ["the tests without a task whose tests fail at its start, and how many those are", failAtStart, [OLDER], { stdout: OLDER_WITHOUT }],
+  ["the tests without such a task for a program", failAtStart, [OLDER, "--json"], { json: { ...OLDER_JSON, testsFailAtStart: 1, rows: OLDER_WITHOUT_ROWS } }],
+  ["why it can't read how the tests went at the tasks' starts", (git) => (keepBenches(git), mkdirSync(path.join(git, "hive-bench", NEWER, "starts.jsonl"))), [], { stderr: /^hive can't read \S+\/starts\.jsonl: EISDIR/ }],
   ["that there is no benchmark with the id, on one line whatever that holds", keepBenches, ["20261219T000000Z\n-gone"], { stderr: `This repo has no benchmark 20261219T000000Z␊-gone. The newest is ${NEWER}.\n` }],
   ["that it finds none with the id, and how many lines of the list it can't read", (git) => (keepBenches(git), damageList(git)), ["newest"], { stderr: `hive finds no benchmark newest in this repo. The newest that it finds is ${NEWER}. 4 lines of hive-bench.jsonl couldn't be read, and were skipped.\n` }],
   ["that no benchmark has run", () => {}, [], { stderr: "No benchmark has run in this repo yet. hive bench <suite folder> runs one.\n" }],

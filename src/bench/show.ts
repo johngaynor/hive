@@ -1,8 +1,9 @@
 // Compares the two sides of a benchmark for hive bench show: works out the
-// figures from the text of its trials.jsonl, which are also what --json prints,
-// and lays them out as a table. A difference goes by task, since the tasks differ
-// far more from each other than the runs of one do, and says with a range or a
-// sign test whether it is more than chance. It reads no file itself.
+// figures from the text of its trials.jsonl and its starts.jsonl, which are also
+// what --json prints, and lays them out as a table. A difference goes by task,
+// since the tasks differ far more from each other than the runs of one do, and
+// says with a range or a sign test whether it is more than chance. It reads no
+// file itself.
 
 import { homedir } from "node:os";
 import path from "node:path";
@@ -11,7 +12,7 @@ import { HIVE } from "../git/code.ts";
 import { inOneLine } from "../plain.ts";
 import { count } from "../runner/runs.ts";
 import { goodIn, skippedShown } from "./record.ts";
-import type { Benchmark, Correct, Kept, Side, TrialLine } from "./record.ts";
+import type { Benchmark, Correct, Kept, Side, StartLine, TrialLine } from "./record.ts";
 
 /** A number for each side, the candidate's only when there is one. */
 interface BySide {
@@ -63,8 +64,10 @@ export interface Figures extends Benchmark {
   planned: number;
   /** How many of the tasks hive finds no trial of on one side or both, or 0 with no candidate. */
   leftOut: number;
-  /** How many lines of hive-bench.jsonl and of trials.jsonl couldn't be read. */
-  skipped: { benchmarks: number; trials: number };
+  /** How many tasks with a trial aren't in testsPassed, since their tests fail at the commit they start from. Only there when any do. */
+  testsFailAtStart?: number;
+  /** How many lines of hive-bench.jsonl, of trials.jsonl and of starts.jsonl couldn't be read, the last only there when any couldn't. */
+  skipped: { benchmarks: number; trials: number; starts?: number };
   /** Without reviewDollars when no trial has a step called review, and without judgedRight when a judge gave none a label. */
   rows: Partial<Record<RowName, Row>>;
   /** How many tasks have a trial on both sides, the fewest runs that one of them has on a side, about how large a change in a rate so many can show, in points as couldShow works them out, and whether there are enough of them to show any difference. Null with no candidate or no such task. */
@@ -123,9 +126,14 @@ const FEWEST = 6;
 export function figuresOf(kept: Kept): Figures {
   const { id, time, suite, factories, tasks, runs, end } = kept;
   const { good, skipped } = goodIn(kept.trials, isTrial);
+  const starts = goodIn(kept.starts, isStartLine);
+  const failAtStart = new Set(starts.good.filter(({ testsPassed }) => testsPassed === false).map(({ task }) => task));
   // In one order, however they ended, so that adding them up always gives the same.
-  const trials = good.sort((a, b) => (a.task < b.task ? -1 : a.task > b.task ? 1 : a.n - b.n));
-  const skips = { benchmarks: kept.skipped, trials: skipped };
+  const sorted = good.sort((a, b) => (a.task < b.task ? -1 : a.task > b.task ? 1 : a.n - b.n));
+  // Tests that failed before the trial changed anything say nothing of it, so it counts as one whose tests weren't run.
+  const trials = sorted.map((trial) => (failAtStart.has(trial.task) ? { ...trial, testsPassed: null } : trial));
+  const testsFailAtStart = [...failAtStart].filter((task) => trials.some((trial) => trial.task === task)).length;
+  const skips = { benchmarks: kept.skipped, trials: skipped, ...(starts.skipped > 0 && { starts: starts.skipped }) };
   if (trials.length === 0) throw new HiveError([`hive finds no trial of ${inOneLine(id)} that ended, so there is nothing to show.`, ...skipsShown(skips)].join(" "));
   // By the log also when no step sent the trial back. Otherwise, only trials that were sent back would be missing where logs are gone or damaged, and the mean would be too low.
   const byReview = new Map(trials.map((trial) => [trial, kept.sentBackByReview(trial)]));
@@ -150,6 +158,7 @@ export function figuresOf(kept: Kept): Figures {
     withoutLog: bySide(trials.filter((trial) => byReview.get(trial) === null)),
     planned: tasks.length * runs * (compares ? 2 : 1),
     leftOut: compares ? tasks.length - onBoth.length : 0,
+    ...(testsFailAtStart > 0 && { testsFailAtStart }),
     skipped: skips,
     rows: Object.fromEntries(rows.filter(([name, row]) => !LEFT_OUT.includes(name) || row["as-is"] !== null || ("candidate" in row && row.candidate !== null))),
     couldShow: onBoth.length === 0 ? null : couldShow(onBoth.length, Math.min(...onBoth.flat())),
@@ -168,6 +177,12 @@ function isTrial(line: unknown): line is TrialLine {
     && [n, cost, seconds, sentBack, asks].every(Number.isFinite) && (testsPassed === null || typeof testsPassed === "boolean")
     && (correct === undefined || correct === null || (typeof correct === "string" && Object.hasOwn(SCORES, correct))) && (judgeCost === undefined || Number.isFinite(judgeCost))
     && typeof steps === "object" && steps !== null && Object.values(steps).every((took) => Number.isFinite((took as { cost?: unknown } | null)?.cost));
+}
+
+/** The same for a line on the tests at a task's start. */
+function isStartLine(line: unknown): line is StartLine {
+  const { task, testsPassed } = (line ?? {}) as Partial<Record<keyof StartLine, unknown>>;
+  return typeof task === "string" && (testsPassed === null || typeof testsPassed === "boolean");
 }
 
 /** The row that `spec` makes of `trials`, which are all of the benchmark's, with how often review sent each back, and whether there is a candidate to compare. */
@@ -289,6 +304,7 @@ export function table(figures: Figures): string {
     "",
     ...endedShown(figures),
     ...withoutLogShown(figures),
+    ...failAtStartShown(figures),
     ...couldShowShown(figures),
     tookShown(figures),
     ...judgesShown(figures),
@@ -342,9 +358,15 @@ function withoutLogShown({ withoutLog }: Figures): string[] {
   return without === 0 ? [] : [`${ROWS.sentBackByReview.label} is without ${count(without, "trial")}, since hive finds no log of ${without === 1 ? "it" : "them"} that agrees with trials.jsonl.`];
 }
 
+/** A line on how many tasks aren't in the row of the tests, when any aren't, since their tests failed before a trial changed anything. */
+function failAtStartShown({ testsFailAtStart: tasks = 0 }: Figures): string[] {
+  const [are, why] = tasks === 1 ? ["is", "its tests fail at the commit it starts from"] : ["are", "their tests fail at the commits they start from"];
+  return tasks === 0 ? [] : [`${count(tasks, "task")} ${are} left out of ${ROWS.testsPassed.label}, since ${why}.`];
+}
+
 /** A line for each file that hive skipped lines of. */
-function skipsShown({ benchmarks, trials }: Figures["skipped"]): string[] {
-  return [...skippedShown(benchmarks, "hive-bench.jsonl"), ...skippedShown(trials, "trials.jsonl")];
+function skipsShown({ benchmarks, trials, starts = 0 }: Figures["skipped"]): string[] {
+  return [...skippedShown(benchmarks, "hive-bench.jsonl"), ...skippedShown(trials, "trials.jsonl"), ...skippedShown(starts, "starts.jsonl")];
 }
 
 /** The lines on which tasks are in no difference, and on what the others could show. They say only what hive finds, since a trial that ran may have no line that can be read. */

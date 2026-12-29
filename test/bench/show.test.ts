@@ -19,7 +19,7 @@ const named = (n: number): string[] => Array.from({ length: n }, (_, i) => `t${S
 /** The figures of a benchmark with a candidate that ran each of `tasks` once and ended after 15 hours, whose review sent nothing back, but for what `more` says. */
 function figures(trials: TrialLine[], tasks: string[], more: Partial<Kept> = {}): Figures {
   const factories = { "as-is": "/factories/as-is", candidate: "/factories/candidate" };
-  return figuresOf({ id: "a-bench", time: START, suite: "/suites/try-it", factories, tasks, runs: 1, end: { ended: "done", time: END }, skipped: 0, trials: asLines(trials), sentBackByReview: () => 0, ...more });
+  return figuresOf({ id: "a-bench", time: START, suite: "/suites/try-it", factories, tasks, runs: 1, end: { ended: "done", time: END }, skipped: 0, trials: asLines(trials), starts: "", sentBackByReview: () => 0, ...more });
 }
 
 /** The steps of a trial that had one, so that hive kept a log of it, and those of one whose review cost `cost`. */
@@ -80,6 +80,36 @@ test("a trial whose tests weren't run, or whose log can't be read, is left out o
   const one = figures(trials, tasks, { sentBackByReview: ({ task, side }) => (side === "candidate" && task === "two" ? null : 0) });
   assert.equal(under(one)[0], "Sent back by review is without 1 trial, since hive finds no log of it that agrees with trials.jsonl.");
 });
+
+const startsOf = (passed: Record<string, boolean | null>): string => asLines(Object.entries(passed).map(([task, testsPassed]) => ({ task, testsPassed })));
+const [ONE_FAILS, TWO_FAIL] = ["1 task is left out of Tests passed at the end, since its tests fail at the commit it starts from.", "2 tasks are left out of Tests passed at the end, since their tests fail at the commits they start from."];
+/** Each row is how the tests went where the tasks one, two and three start, whether there is a candidate, and what leaves tasks out: how many, the line under the table and the row of the tests, or null when none is left out. */
+const STARTS: [what: string, starts: string, compares: boolean, leaves: { count: number; says: string; row: object } | null][] = [
+  ["one task whose tests fail at its start", startsOf({ one: false, two: true, three: true }), true, { count: 1, says: ONE_FAILS, row: { "as-is": 0.5, candidate: 1, tasks: 2, difference: 0.5, better: 1, worse: 0, same: 1, p: 1 } }],
+  ["two tasks whose tests fail at their start", startsOf({ one: false, two: false, three: true }), true, { count: 2, says: TWO_FAIL, row: { "as-is": 1, candidate: 1, tasks: 1, difference: 0, better: 0, worse: 0, same: 1, p: 1 } }],
+  ["one such task with no candidate, and does not count another that has no trial", startsOf({ one: false, four: false }), false, { count: 1, says: ONE_FAILS, row: { "as-is": 0.5 } }],
+  ["no task whose tests couldn't be run at its start, or that has no line of them", startsOf({ one: null, three: true }), true, null],
+  ["no task of a benchmark with no starts.jsonl", "", true, null],
+];
+for (const [what, starts, compares, leaves] of STARTS) {
+  test(`the row of the tests leaves out ${what}, and the other rows are as they were`, () => {
+    const passes = both(["one", "two", "three"], (i) => ({ cost: 10 + i, steps: reviewed(1 + i), testsPassed: i === 2 }), (i) => ({ cost: 5 + i, steps: reviewed(2 + i), asks: i, testsPassed: i > 0 }));
+    const trials = passes.filter(({ side }) => compares || side === "as-is");
+    const more: Partial<Kept> = { ...(!compares && NO_CANDIDATE), sentBackByReview: ({ task, side, n }) => (task === "three" && side === "as-is" ? null : n) };
+    const before = figures(trials, ["one", "two", "three", "four"], more);
+    const shown = figures(trials, ["one", "two", "three", "four"], { ...more, starts });
+    if (leaves === null) {
+      assert.deepEqual(shown.rows.testsPassed, { "as-is": 0.333333333, candidate: 0.666666667, tasks: 3, difference: 0.333333334, better: 1, worse: 0, same: 2, p: 1 }); // Fixed, since with no starts.jsonl the two are made of the same.
+      assert.deepEqual(shown, before);
+      assert.deepEqual(["testsFailAtStart" in shown, shown.skipped], [false, { benchmarks: 0, trials: 0 }]);
+      assert.doesNotMatch(table(shown), /left out of Tests/);
+      return;
+    }
+    assert.deepEqual(shown, { ...before, testsFailAtStart: leaves.count, rows: { ...before.rows, testsPassed: leaves.row } });
+    assert.match(under(shown)[0]!, /^Sent back by review is without 1 trial, /);
+    assert.equal(under(shown)[1], leaves.says);
+  });
+}
 
 /** Each row is on how many of 7 tasks both sides had a review, where only the factory as it is had one on the others, and what the row's difference says. */
 const REVIEWED: [n: number, says: RegExp][] = [
@@ -371,4 +401,11 @@ test("a line of trials.jsonl that is damaged, or that has not all of a trial, is
   const shown = figures([], ["one", "two"], { ...NO_CANDIDATE, trials: `${text}\n\n`, skipped: 1 });
   assert.deepEqual([shown.trials, shown.rows.dollars, shown.skipped], [{ "as-is": 1 }, { "as-is": 10 }, { benchmarks: 1, trials: 12 }]);
   assert.deepEqual(under(shown).slice(-2), ["1 line of hive-bench.jsonl couldn't be read, and was skipped.", "12 lines of trials.jsonl couldn't be read, and were skipped."]);
+});
+
+test("a line of starts.jsonl that is damaged, or that has not all of one, is skipped, and hive says how many are", () => {
+  const damaged = ['{"task":"two","testsPas', "null", "7", '{"testsPassed":false}', '{"task":"two"}', '{"task":"two","testsPassed":"false"}'].join("\n");
+  const shown = figures([trialOf("one", "as-is"), trialOf("two", "as-is")], ["one", "two"], { ...NO_CANDIDATE, starts: `${startsOf({ one: false })}${damaged}\n\n` });
+  assert.deepEqual([shown.testsFailAtStart, shown.skipped], [1, { benchmarks: 0, trials: 0, starts: 6 }]);
+  assert.equal(under(shown).at(-1), "6 lines of starts.jsonl couldn't be read, and were skipped.");
 });
