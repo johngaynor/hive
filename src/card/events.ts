@@ -108,7 +108,7 @@ function cardFields(run: Run): Omit<EventFields, "summary"> {
 }
 
 /** The pull request that the run's steps last handed off with, or else the one that the watch last saw, or null when neither is known. */
-function pullOf({ folder, handoffs }: Run): string | null {
+export function pullOf({ folder, handoffs }: Pick<Run, "folder" | "handoffs">): string | null {
   for (const handoff of handoffs.toReversed()) {
     const link = pullIn(handoff.text);
     if (handoff.next !== null && !handoff.needsHuman && link !== null) return link;

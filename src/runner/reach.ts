@@ -15,7 +15,8 @@ import type { ClientRequest } from "node:http";
 import { BlockList, isIP, isIPv6 } from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
-import { HiveError } from "../error.ts";
+import { HiveError, saidBy } from "../error.ts";
+import { read } from "../files.ts";
 import { heldSince, isHeld } from "../lock.ts";
 
 /** Where what runs on the dispatcher's own computer reaches it. */
@@ -116,6 +117,38 @@ export function notifierFile(name: "lock" | "chat" | "user" | "code" | "offset" 
 /** The process of the notifier that runs on this computer, and since when, or null when none does. */
 export function notifierOf(): { pid: number; since: Date } | null {
   return heldSince(notifierFile("lock"), NOTIFYING);
+}
+
+/** The chat that is paired, or null when none is. Throws a HiveError when that can't be read. */
+export function pairedChat(): string | null {
+  const file = notifierFile("chat");
+  try {
+    return read(file)?.trim() || null;
+  } catch (error) {
+    throw new HiveError(`${file} can't be read: ${saidBy(error)}`);
+  }
+}
+
+/** Whether `chat` is a private chat, whose id is its person's. A group's is negative. */
+export const isPrivate = (chat: string): boolean => /^\d+$/.test(chat);
+
+/**
+ * The one person whom the paired `chat` acts for: the user kept in `user`, or,
+ * with no such file, as a hive pairs that kept none, the chat's own id when it
+ * is a private chat's, which is its person's. Else why it acts for no one: a
+ * group paired so, or a `user` file that can't be read or is empty.
+ */
+export function pairedPerson(chat: string): { person: string } | { not: string } {
+  const unread = { not: "since who paired it can't be read from ~/.hive/notifier/user." };
+  let user: string | null;
+  try {
+    user = read(notifierFile("user"));
+  } catch {
+    return unread;
+  }
+  if (user !== null) return user.trim() === "" ? unread : { person: user.trim() };
+  if (isPrivate(chat)) return { person: chat };
+  return { not: "which an older hive paired without keeping who paired it." };
 }
 
 /** What it takes to reach a dispatcher. With no token here, that is empty. */

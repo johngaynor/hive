@@ -15,9 +15,9 @@ import { chatFolder } from "../agent/billing.ts";
 import { isIn } from "../agent/claude.ts";
 import { hiveApart } from "../card/detach.ts";
 import { HiveError, saidBy } from "../error.ts";
-import { openOwn, read, save } from "../files.ts";
+import { openOwn, save } from "../files.ts";
 import { inOneLine } from "../plain.ts";
-import { notifierFile } from "../runner/reach.ts";
+import { notifierFile, pairedChat } from "../runner/reach.ts";
 import { SpacesUnread, eachLink, listSpaces } from "../space/space.ts";
 import type { SpaceListing } from "../space/space.ts";
 import { ASKED, OUTPUT, UNREAD, askedIn, chatsIn, dropAsked, dropMessage, dropMessages, dropTap, endBy, fileOf, forgetChat, forgetStop, hasEnded, isAnswered, isChats, isDue, isEndedBy, isStopped, keepMessage, noteStop, readChat, saveChat, saveTap, signalTo, standOf, tapOn, turnOf } from "./chat-files.ts";
@@ -303,7 +303,7 @@ export async function lookAtChats(service: Notifier, token: string, says: (line:
   };
   let last: string | null = null;
   while (!stop.aborted) {
-    const chat = pairedChat();
+    const chat = pairedOrNull();
     if (chat !== last) stood.clear(); // What kept a hive from going on may have been that its chat wasn't paired.
     last = chat;
     let ids: string[] = [];
@@ -337,9 +337,9 @@ async function goOn(service: Notifier, token: string, chat: string, id: string, 
 }
 
 /** The chat that is paired, or null when none is, or that can't be read. */
-function pairedChat(): string | null {
+function pairedOrNull(): string | null {
   try {
-    return read(notifierFile("chat"))?.trim() || null;
+    return pairedChat();
   } catch {
     return null;
   }
@@ -347,14 +347,7 @@ function pairedChat(): string | null {
 
 /** Throws a HiveError when `chat` isn't the one that is paired, as once the human has run hive notifier unpair since hive last looked, or when that can't be read. */
 export function checkPaired(chat: string): void {
-  const file = notifierFile("chat");
-  let paired: string | undefined;
-  try {
-    paired = read(file)?.trim();
-  } catch (error) {
-    throw new HiveError(`${file} can't be read: ${saidBy(error)}`);
-  }
-  if (paired !== chat) throw new HiveError(`The chat ${chat} isn't paired any more, so hive sends it nothing.`);
+  if (pairedChat() !== chat) throw new HiveError(`The chat ${chat} isn't paired any more, so hive sends it nothing.`);
 }
 
 /** Starts the hive of the chat called `id` for the message of `update`, and gives back its process. When it can't, that message waits no more, since the thread is told that Claude couldn't be started. */
@@ -390,7 +383,7 @@ export async function tell(service: Notifier, token: string, chat: string, threa
 
 /** Sends `text` as tell does, unless `chat` isn't paired any more: it may have been unpaired while hive waited for the token or for the service, and is told nothing then. */
 async function tellPaired(service: Notifier, token: string, chat: string, thread: number | null, text: string, says: (line: string) => void): Promise<void> {
-  if (pairedChat() === chat) await tell(service, token, chat, thread, text, says);
+  if (pairedOrNull() === chat) await tell(service, token, chat, thread, text, says);
 }
 
 /** The last /new, or null when there was none yet, or what was kept of it can't be read, as after a power cut: that is no reason to refuse every /new from then on. */

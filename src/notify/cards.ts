@@ -15,8 +15,8 @@ import type { Button, Sending } from "./notifier.ts";
 /** The events that the human is pinged for, with sound. The others come with none. */
 const PINGS: EventName[] = ["needs-human", "failed", "waiting-on-you", "cant-rent", "cant-start"];
 
-/** What a button does, by the letter that its data ends with. No button of an event's message is made with `g` or `x` any more: they are the Merge and Cancel under the question that Merge asked before it merged in one tap, which older messages may still show. The brief's Help all is `h`, which asks first, and the Help all under that question is `d`, beside its Cancel, `x`. */
-const ACTIONS = { y: "Yes", a: "Approve", r: "Resume", s: "Stop", m: "Merge", g: "Merge", x: "Cancel", h: "Help all", d: "Help all" } as const;
+/** What a button does, by the letter that its data ends with. No button of an event's message is made with `g` or `x` any more: they are the Merge and Cancel under the question that Merge asked before it merged in one tap, which older messages may still show. The brief's Help all is `h`, which asks first, and the Help all under that question is `d`, beside its Cancel, `x`. An approval that an app asks for has `o` and `n`, which approvals.ts sees to. */
+const ACTIONS = { y: "Yes", a: "Approve", r: "Resume", s: "Stop", m: "Merge", g: "Merge", x: "Cancel", h: "Help all", d: "Help all", o: "Confirm", n: "Refuse" } as const;
 export type Letter = keyof typeof ACTIONS;
 
 /** The letters of the buttons that merge, or of an older message's Cancel, which act on the pull request and run no command. */
@@ -66,6 +66,12 @@ export interface Sent {
   question?: Question;
   /** Of that question: the space that a tap has started the chat in, so that another tap starts none. */
   started?: string;
+  /** Of an approval that an app asks for: the id of the request, which its two buttons answer. Its `keys` are empty, since the request has the key of its gate. */
+  approval?: string;
+  /** Of that approval: set as a tap on its Confirm is about to approve the card, so that the tap, when it comes again since the notifier was killed right then, finds that it did. */
+  confirmed?: true;
+  /** Of that approval: what came of it, once it was answered or has lapsed, so that another tap only has the message say so again. */
+  ended?: string;
 }
 
 /** What is kept of the question which space a /new is for. */
@@ -115,14 +121,19 @@ function headOf(event: Event): string {
   return repo;
 }
 
+/** The buttons that open a card's pull request and its issue, where it has them. */
+export function linksOf({ pull, issue }: { pull: string | null; issue: string | null }): Button[] {
+  return [
+    ...(pull === null ? [] : [{ text: "Open PR", url: pull }]),
+    ...(issue === null ? [] : [{ text: /^https:\/\/linear\.app\//.test(issue) ? "Open in Linear" : "Open issue", url: issue }]),
+  ];
+}
+
 /** What is sent of `event`, given how its card stands now and what it offers to merge, as the message with number `n`: its text, how it is sent, its links, its keys and its buttons that act. Only a message of a pull request that waits for the human offers a merge. */
 export function messageOf(event: Event, card: Card | null, n: number, offer: Offer | null = null): { text: string; sending: Sending; links: Button[]; keys: Keys; actions: Letter[]; merge?: Omit<Offer, "held"> } {
   const merges = event.event === "waiting-on-you" ? offer : null;
   const text = `${headOf(event)}\n${event.summary}${merges === null ? "" : `\n\n${heldLines(merges)}`}`;
-  const links: Button[] = [
-    ...(event.pull === undefined ? [] : [{ text: "Open PR", url: event.pull }]),
-    ...(event.issue === undefined ? [] : [{ text: /^https:\/\/linear\.app\//.test(event.issue) ? "Open in Linear" : "Open issue", url: event.issue }]),
-  ];
+  const links = linksOf({ pull: event.pull ?? null, issue: event.issue ?? null });
   const keys: Keys = {};
   const actions: Letter[] = [];
   if (card !== null) {
@@ -156,7 +167,7 @@ export const spaceDataOf = (n: number, index: number): string => `${n}:p${index}
 
 /** What a press's data asks of which message: a button that acts, one of the brief's, by the index of its card, or one that picks a space, by its index. Null when it is no such data. */
 export function pressOf(data: string): { n: number; letter: Letter } | { n: number; card: number } | { n: number; space: number } | null {
-  const [, n, letter] = /^(\d+):([yarsmgxhd])$/.exec(data) ?? [];
+  const [, n, letter] = /^(\d+):([yarsmgxhdon])$/.exec(data) ?? [];
   if (n !== undefined) return { n: Number(n), letter: letter as Letter };
   const [, of, kind, index] = /^(\d+):([cp])(\d+)$/.exec(data) ?? [];
   if (of === undefined) return null;

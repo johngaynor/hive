@@ -6,7 +6,7 @@
 // The bot's menu of commands goes with the pairing: only the paired chat has it.
 
 import { randomInt, randomUUID } from "node:crypto";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { AlreadyRuns } from "../runner/dispatcher.ts";
@@ -17,12 +17,13 @@ import type { Card } from "../card/overview.ts";
 import { readRun } from "../card/run-file.ts";
 import { readLines } from "../card/log.ts";
 import { runIn } from "../card/stop-way.ts";
-import { NOTIFYING, notifierFile } from "../runner/reach.ts";
+import { NOTIFYING, isPrivate, notifierFile, pairedPerson } from "../runner/reach.ts";
 import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
 import { inOneLine } from "../plain.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
 import { reposOfSpaces } from "../space/space.ts";
+import { answerApproval, sendApprovals } from "./approvals.ts";
 import { accountsOf, briefOf, cardsOfRepos, isBrief, neededOf, testsOf } from "./brief.ts";
 import { HELPING, MERGING, buttonsOf, cardDataOf, helpingOf, messageOf, pressOf, spaceDataOf, standOf, wayOf } from "./cards.ts";
 import type { Asked, Letter, Listed, Sent } from "./cards.ts";
@@ -30,8 +31,9 @@ import { isChats } from "./chat-files.ts";
 import { chatPressOf, endChat, isEnd, lookAtChats, newChat, newIn, pressInChat, sayInChat, stopReply, tell } from "./chats.ts";
 import { NOTIFIERS } from "./index.ts";
 import { mergeOffered, offerOf } from "./merge.ts";
-import { Refused, findToken, sentence } from "./notifier.ts";
+import { AGAIN, LOOK, Refused, findToken, sentence } from "./notifier.ts";
 import type { Button, Command, Notifier, Update } from "./notifier.ts";
+import { editSent, keep, readSent, reserve, saveSent } from "./sent.ts";
 import { readSwitches } from "./switches.ts";
 
 /** The letters of the brief's Help all, of the Help all under its question, and of its Cancel. */
@@ -54,9 +56,6 @@ const COMMANDS: Command[] = [
 const CODE_CHARACTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CODE_LENGTH = 8;
 
-/** How long the notifier waits after it couldn't read the updates, before it tries again, in milliseconds. */
-const AGAIN = 5000;
-
 /** What is told of a notifier while it runs. */
 interface Told {
   /** It reads the updates of the bot called `bot`. */
@@ -68,17 +67,10 @@ interface Told {
 /** The service that hive tells the human through. There is only Telegram yet. */
 const notifier = (): Notifier => NOTIFIERS[0]!;
 
-/** How often the notifier looks for new events, in milliseconds. */
-const LOOK = 500;
-
 /** How long a card that an event says has stopped may still show as running, as its hive ends, in milliseconds. */
 const SETTLE = 10_000;
 
-/** How long a message's buttons and replies are kept, in days, as long as the events file keeps its lines. */
-const KEPT_DAYS = 8;
-const DAY = 24 * 60 * 60 * 1000;
-
-/** Reads the bot's updates until `stop`, pairs the first chat that sends the code, and sends the paired chat each new event, with buttons that act on its card. Throws AlreadyRuns when another notifier runs on this computer. */
+/** Reads the bot's updates until `stop`, pairs the first chat that sends the code, and sends the paired chat each new event, with buttons that act on its card, and each approval that an app asks for. Throws AlreadyRuns when another notifier runs on this computer. */
 export async function notify(on: Told, stop: AbortSignal): Promise<void> {
   hiveFolder("notifier");
   const free = lock(notifierFile("lock"), NOTIFYING);
@@ -93,16 +85,13 @@ export async function notify(on: Told, stop: AbortSignal): Promise<void> {
     // Each goes on by itself, so that none waits while another tries again, and all end when one fails.
     const ended = new AbortController();
     const any = AbortSignal.any([stop, ended.signal]);
-    const loops = [readUpdates(service, token, on, any), sendEvents(service, token, on, any), lookAtChats(service, token, on.says, any)].map((loop) => loop.catch((error: unknown) => (ended.abort(), Promise.reject(error))));
+    const loops = [readUpdates(service, token, on, any), sendEvents(service, token, on, any), sendApprovals(service, token, on.says, any), lookAtChats(service, token, on.says, any)].map((loop) => loop.catch((error: unknown) => (ended.abort(), Promise.reject(error))));
     const [failed] = (await Promise.allSettled(loops)).flatMap((result) => (result.status === "rejected" ? [result.reason as unknown] : []));
     if (failed !== undefined) throw failed;
   } finally {
     free();
   }
 }
-
-/** Whether `chat` is a private chat, whose id is its person's. A group's is negative. */
-const isPrivate = (chat: string): boolean => /^\d+$/.test(chat);
 
 /** Has the bot's menu list its commands in the paired chat, when that is a private one. When the chat isn't paired any more once that is done, the menu is taken away again: hive notifier unpair first forgets the chat and then takes the menu away, so one of the two comes after the menu was set. When it can't be set, the notifier says why, and goes on. */
 async function showMenu(service: Notifier, token: string, on: Told): Promise<void> {
@@ -235,26 +224,6 @@ async function sendCard(service: Notifier, token: string, chat: string, event: E
   if (event.event !== "cant-rent" && event.event !== "cant-start") keep({ n, chat, message, at: Date.now(), text, links, worktree: event.worktree ?? null, keys, actions, ...(merge !== undefined && { merge }) });
 }
 
-/**
- * Takes the number of the next message that is kept, and saves the one after
- * it as the next, at once, with no wait in between. The events and the updates
- * are seen to side by side, so one message may be sent while another is, and
- * each has to have a number of its own before it waits for Telegram: a press
- * finds its message by that number alone.
- */
-function reserve(): number {
-  const all = readSent();
-  saveSent({ ...all, next: all.next + 1 });
-  return all.next;
-}
-
-/** Keeps `sent` with the messages sent, whose number `reserve` gave, and forgets those older than KEPT_DAYS. */
-function keep(sent: Sent): void {
-  // Read again, since another message may have been kept, or a tap that merged may have marked one, while this one was sent.
-  const all = readSent();
-  saveSent({ next: Math.max(all.next, sent.n + 1), sent: [...all.sent.filter(({ at }) => at > sent.at - KEPT_DAYS * DAY), sent] });
-}
-
 /** The event that a card's message is sent as, when the brief's button of it is tapped: what an event of it would be, as it stands now. */
 function eventOf(card: Card): Event {
   const event: EventName = card.status === "Asking" || card.status === "Approve?" ? "needs-human" : card.status === "Stuck" || card.status === "No PR" ? "failed" : card.status === "See PR" ? "waiting-on-you" : "started";
@@ -293,27 +262,7 @@ async function sendListed(service: Notifier, token: string, chat: string, sent: 
   }
 }
 
-/** The messages sent of events, and the number of the next. */
-interface AllSent {
-  next: number;
-  sent: Sent[];
-}
-
-function readSent(): AllSent {
-  try {
-    const all = JSON.parse(readFileSync(notifierFile("sent"), "utf8")) as AllSent;
-    if (Number.isInteger(all.next) && Array.isArray(all.sent)) return all;
-  } catch {
-    // None was sent yet, or what was kept can't be read, so a press of an old button finds nothing.
-  }
-  return { next: 1, sent: [] };
-}
-
-function saveSent(all: AllSent): void {
-  save(notifierFile("sent"), `${JSON.stringify(all)}\n`);
-}
-
-/** Does what the person who paired the chat asked there: a press of one of a message's buttons, of the brief's, of a space under the question which one a /new is for, or of those under a command that Claude asks for in a chat, a reply to a message, the brief, by /brief or /executive_brief, or a chat with Claude, by /new. The brief and /new are taken from any thread, and a /new also as a reply, but for one to a message of a card or a routine that is still kept, which is taken as any reply to that is. In the thread of a chat with Claude, /end ends that chat, and any other text there, a reply too, is its next message. A Stop under a reply that is being written there ends that reply. An /end anywhere else, whatever it replies to, is only told where to send it. What becomes of a chat is told in its own thread, and all else is answered in the main one. Any other reply to the brief or to the question which space a /new is for, and anything else from that chat, is passed over. */
+/** Does what the person who paired the chat asked there: a press of one of a message's buttons, of the brief's, of a space under the question which one a /new is for, or of those under a command that Claude asks for in a chat, a reply to a message, the brief, by /brief or /executive_brief, or a chat with Claude, by /new. The brief and /new are taken from any thread, and a /new also as a reply, but for one to a message of a card or a routine that is still kept, which is taken as any reply to that is. In the thread of a chat with Claude, /end ends that chat, and any other text there, a reply too, is its next message. A Stop under a reply that is being written there ends that reply. An /end anywhere else, whatever it replies to, is only told where to send it. What becomes of a chat is told in its own thread, and all else is answered in the main one. Any other reply to the brief, to the question which space a /new is for or to an approval that an app asks for, and anything else from that chat, is passed over. */
 async function fromPaired(service: Notifier, token: string, chat: string, update: Update, on: Told): Promise<void> {
   if (update.stopped !== null) return update.thread === null ? undefined : stopReply(chat, update.thread, update.stopped, on.says);
   const all = readSent().sent.filter((sent) => sent.chat === chat);
@@ -326,7 +275,7 @@ async function fromPaired(service: Notifier, token: string, chat: string, update
     }
     if (!isReply && isBrief(update.text)) return sendBrief(service, token, chat, on);
     const asked = newIn(update.text);
-    const isCards = isReply && all.some(({ message, cards, question }) => message === update.replyTo && cards === undefined && question === undefined);
+    const isCards = isReply && all.some(({ message, cards, question, approval }) => message === update.replyTo && cards === undefined && question === undefined && approval === undefined);
     if (asked !== null && !isCards) {
       const spaces = await newChat(service, token, chat, update, asked, on.says);
       return Array.isArray(spaces) ? askSpace(service, token, chat, { update: update.id, message: asked, spaces }, on) : undefined;
@@ -351,6 +300,7 @@ async function fromPaired(service: Notifier, token: string, chat: string, update
     if ("card" in press) return sent === undefined ? undefined : sendListed(service, token, chat, sent, press.card, on);
     if ("space" in press) return sent === undefined ? undefined : startIn(service, token, sent, press.space, update, on);
     if (sent?.question !== undefined) return; // It has no buttons but its spaces.
+    if (sent?.approval !== undefined) return answerApproval(service, token, sent, press.letter, on.says);
     if (sent?.cards !== undefined && HELPS.includes(press.letter)) return helpAll(service, token, sent, press.letter, on);
     if (sent !== undefined && MERGING.includes(press.letter)) return seeToMerge(service, token, sent, press.letter, on);
     asked = { letter: press.letter };
@@ -358,7 +308,7 @@ async function fromPaired(service: Notifier, token: string, chat: string, update
     sent = all.find(({ message }) => message === update.replyTo);
     asked = { reply: update.text.trim() };
   } else return;
-  if (sent === undefined || sent.cards !== undefined || sent.question !== undefined) return; // A message from before what is kept, or of no event, or the brief, or the question which space a /new is for.
+  if (sent === undefined || sent.cards !== undefined || sent.question !== undefined || sent.approval !== undefined) return; // A message from before what is kept, or of no event, or the brief, or the question which space a /new is for, or an approval that an app asks for, which only its buttons answer.
   const outcome = await doneBy(sent, asked, on);
   await editSent(service, token, sent, `${sent.text}\n\n${outcome}`, [sent.links], on);
 }
@@ -475,16 +425,6 @@ async function sendBrief(service: Notifier, token: string, chat: string, on: Tol
   }
 }
 
-/** Puts `text` and `buttons` in place of what the message `sent` had. When it can't, the notifier says why, and goes on. */
-async function editSent(service: Notifier, token: string, sent: Sent, text: string, buttons: Button[][], on: Told): Promise<void> {
-  try {
-    await service.edit(token, sent.chat, sent.message, text.slice(0, 4096), buttons);
-  } catch (error) {
-    if (!(error instanceof HiveError)) throw error;
-    on.says(error.message);
-  }
-}
-
 /**
  * Does what a button that merges asks of the message `sent`. Merge reads the
  * pull request again, merges it only when it is still as the message showed
@@ -546,20 +486,6 @@ async function take(service: Notifier, token: string, update: Update, on: Told):
     return showMenu(service, token, on);
   }
   on.says(`Ignored an update from chat ${update.chat}, which isn't paired.`);
-}
-
-/**
- * The one person whom the paired `chat` acts for: the user kept in `user`, or,
- * with no such file, as a hive pairs that kept none, the chat's own id when it
- * is a private chat's, which is its person's. Else why it acts for no one: a
- * group paired so, or a `user` file that can't be read or is empty.
- */
-function pairedPerson(chat: string): { person: string } | { not: string } {
-  const user = read("user");
-  if (user !== null) return { person: user };
-  if (existsSync(notifierFile("user"))) return { not: `since who paired it can't be read from ~/.hive/notifier/user.` };
-  if (isPrivate(chat)) return { person: chat };
-  return { not: "which an older hive paired without keeping who paired it." };
 }
 
 /** Makes the code that pairs a chat, in place of any before, and gives it back. Throws when a chat is paired already. */

@@ -32,7 +32,7 @@ const ON_PR = [handedOff("pr", "Opened.", END)];
 /** Of a card that waits at the gate after plan. */
 const AT_GATE: Partial<Run> = { handoffs: TO_BUILD, labels: ["Flow/approve-plan"] };
 
-const GATE = "Not answered: the card waits at a gate, and answer_card approves none.";
+const GATE = "Not answered: the card waits at a gate, and answer_card approves none. Ask for the approval with approve_card.";
 const ANSWERED = "Not answered: this was already answered.";
 const OTHER = "Not answered: the card no longer stands as it did.";
 const TAKES_NONE = "Not answered: the card takes no answer as it stands.";

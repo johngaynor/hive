@@ -6,6 +6,8 @@
 import { createHash } from "node:crypto";
 import { askKey } from "../card/overview.ts";
 import type { Card } from "../card/overview.ts";
+import { HiveError } from "../error.ts";
+import { waitingApprovals } from "./approvals.ts";
 import { asListed, readCards, saidIn, shownOrNull } from "./cards.ts";
 import type { FoundCard, ListedCard } from "./cards.ts";
 import { withoutCommands } from "./handoff.ts";
@@ -26,11 +28,13 @@ export interface WholeCard extends ListedCard {
   issueLink: string | null;
   /** Only of a card that waits on its pull request, and that a watch which runs now has seen. Null also when a card that went back to a step has one. */
   pullLink: string | null;
+  /** While an approval that approve_card asked for waits for the human: when that lapses, in UTC. */
+  waits_for_you: { lapses: string } | null;
   /** Another text once the card has moved on, as standsOf says, which a tool that acts on the card is given back. */
   stands: string;
 }
 
-/** The one card that `asked` names, as the tool gives it. `read` is what readCards gives, and nothing is read after it, so all of the answer is of one moment. Throws a ToolFailed as findCard and readCards do. */
+/** The one card that `asked` names, as the tool gives it. `read` is what readCards gives, and nothing of the card is read after it, so all of the answer is of one moment, but for whether an approval waits. Throws a ToolFailed as findCard and readCards do. */
 export function getCard(asked: string, read = readCards()): WholeCard {
   return wholeOf(findCard(asked, read), read.hidden);
 }
@@ -48,6 +52,7 @@ export function wholeOf(one: FoundCard, hidden: Hidden): WholeCard {
     cost: card.cost,
     issueLink: shownOrNull(card.issue, hidden),
     pullLink: shownOrNull(card.link, hidden),
+    waits_for_you: waitsOf(card),
     stands: standsOf(one),
   };
 }
@@ -72,6 +77,17 @@ export function wasAnswered({ card: { folder }, run }: FoundCard, stands: string
 function hashOf({ folder, started, status, step, asks, handoffs, stop }: { folder: string; started: string | null; status: Card["status"]; step: unknown; asks: Pick<NonNullable<Card["asks"]>, "key" | "text"> | null; handoffs: number | null; stop: string | null }): string {
   const parts = [folder, started, status, step, asks?.key ?? null, asks?.text ?? null, handoffs, stop];
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
+}
+
+/** When the approval that waits for the human lapses, of the gate that the card is at, or null when none waits, or what waits can't be read. */
+function waitsOf(card: Card): WholeCard["waits_for_you"] {
+  try {
+    const one = waitingApprovals([card]).find(({ worktree }) => worktree === card.folder);
+    return one === undefined ? null : { lapses: one.lapses };
+  } catch (error) {
+    if (error instanceof HiveError) return null; // The rest of how it stands counts all the same, also to stop it.
+    throw error;
+  }
 }
 
 /** Whether hive can tell which step the card is on, if any. It can't while it can't read the card's run or factory, and the card has no steps then. */

@@ -116,13 +116,16 @@ export const resumeCard = (remote: Pick<Remote, "url" | "token">, args: unknown)
 /** What a test of the tools that act asks: a hive remote, or a server of the test's own. */
 export type Asked = Pick<Remote, "url" | "token" | "act" | "home">;
 
-/** The lines of the record in that home folder. */
+/** The result of a call of approve_card, as call gives it, with whichever token `remote` has. */
+export const approveCard = (remote: Pick<Remote, "url" | "token">, args: unknown) => call<never>(remote, "approve_card", args);
+
+/** The lines of the record in that home folder of what apps did. */
 export function actsIn(home: string): any[] {
   const file = remoteFileIn(home, "acts.jsonl");
   return existsSync(file) ? readFileSync(file, "utf8").split("\n").slice(0, -1).map((line) => JSON.parse(line)) : [];
 }
 
-/** Each tool that acts, by its name. */
+/** Each tool that acts on a card by itself, by its name. */
 const ACTS = { stop_card: stopCard, answer_card: answerCard, resume_card: resumeCard };
 
 /** The result of a call of `tool` with the act token, or with the one that `remote` has when `token` says so, once it is seen that the answer has nothing that it is to leave out, nor any of `pids`, and that the call added one line to the record, which only the user can read. Gives that line too, without its time. */

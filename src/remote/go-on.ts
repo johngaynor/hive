@@ -17,7 +17,7 @@ import { readCards } from "./cards.ts";
 import type { FoundCard } from "./cards.ts";
 import { ToolFailed } from "./texts.ts";
 
-const GATE = "Not answered: the card waits at a gate, and answer_card approves none.";
+const GATE = "Not answered: the card waits at a gate, and answer_card approves none. Ask for the approval with approve_card.";
 
 /** One of the two ways to have a card go on. */
 interface Way {

@@ -105,6 +105,12 @@ export class Refused extends HiveError {}
 /** A refusal of the token, which lasts until the human has saved another one. */
 export class TokenRefused extends HiveError {}
 
+/** How often the notifier looks for what is new to send, in milliseconds. */
+export const LOOK = 500;
+
+/** How long the notifier waits after the service couldn't be asked, before it tries again, in milliseconds. */
+export const AGAIN = 5000;
+
 /** The start of `text`, of at most `longest` characters as its `length` counts them, with no emoji or other character cut in half. */
 export function cutTo(text: string, longest: number): string {
   if (text.length <= longest) return text;
