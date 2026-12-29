@@ -471,7 +471,7 @@ test("an expanded factory has its own suites with their tasks, and none of its i
   const { plain, factory } = readForCards(folder);
   assert.notEqual(plain, folder);
   const task = { slug: "tidy", title: "Tidy", prompt: "Tidy it.", successCriteria: "It is tidy.", tags: [], repo: { owner: "acme", repo: "api", commit: COMMIT }, card: "", run: "", merged: "", labels: [] };
-  assert.deepEqual(factory.suites, [{ slug: "speed", name: "Speed", target: { scopeMode: "task" }, scorerModel: "", configurations: [], stopBefore: ["plan"], tasks: [task] }]);
+  assert.deepEqual(factory.suites, [{ slug: "speed", name: "Speed", target: { scopeMode: "task" }, scorerModel: null, configurations: [], stopBefore: ["plan"], tasks: [task] }]);
   withSettings(TASK_FILE, `${WHOLE_TASK}\nx-hive: { card: LAB-1 }`)(folder);
   assert.deepEqual(readForCards(folder).factory.suites[0]!.tasks, [{ ...task, card: "LAB-1" }], "a change to a task counts, though the factory is on record");
 });

@@ -52,7 +52,14 @@ export interface TrialLine extends Went {
   why?: string;
   /** Whether all the tests passed on what it left, or null when they weren't run, as when it couldn't start. */
   testsPassed: boolean | null;
+  /** The label that a judge gave it, or null when it wasn't judged, as when it didn't end done. Not there when the suite has no correctnessScorer. */
+  correct?: Correct | null;
+  /** What that judge cost, in US dollars, which `cost` doesn't have in it. It is there whenever `correct` is. */
+  judgeCost?: number;
 }
+
+/** Whether a trial did its task: it meets each item of the task's success criteria, all but one, or fewer. */
+export type Correct = "right" | "partly" | "wrong";
 
 /** What the line of a benchmark's start has beside its time and its id. */
 export interface Benchmark {

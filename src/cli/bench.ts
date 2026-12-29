@@ -105,10 +105,11 @@ function ahead(real: string, { tasks, factories }: Ready, runs: number): string 
   return `${all}, about $${(trials * past.mean).toFixed(2)} by the mean of this repo's ${past.runs === 1 ? "1 run of a card" : `${past.runs} runs of cards`}.`;
 }
 
-/** Such as `lab-123, as it is, run 1 of 2: done, $10.80, 41 minutes, tests passed`, and why it failed when that was no step that said so. */
-function trialShown({ task, side, n, ended, cost, seconds, testsPassed, why }: TrialLine, runs: number): string {
+/** Such as `lab-123, as it is, run 1 of 2: done, $10.80, 41 minutes, tests passed, judged right`, with nothing of a judge when the suite has none, and why it failed when that was no step that said so. */
+function trialShown({ task, side, n, ended, cost, seconds, testsPassed, correct, why }: TrialLine, runs: number): string {
   const took = seconds < 60 ? "under 1 minute" : count(Math.round(seconds / 60), "minute");
   const tests = testsPassed === null ? "tests not run" : testsPassed ? "tests passed" : "tests failed";
-  const shown = `${inOneLine(task)}, ${side === "as-is" ? "as it is" : side}, run ${n} of ${runs}: ${ended}, $${cost.toFixed(2)}, ${took}, ${tests}`;
+  const judged = correct === undefined ? "" : correct === null ? ", not judged" : `, judged ${correct}`;
+  const shown = `${inOneLine(task)}, ${side === "as-is" ? "as it is" : side}, run ${n} of ${runs}: ${ended}, $${cost.toFixed(2)}, ${took}, ${tests}${judged}`;
   return why === undefined ? shown : `${shown}. ${why.trim().replace(/\s*\n\s*/g, " ")}`;
 }
