@@ -293,17 +293,25 @@ hive rent profile --make
 hive rent profile --make --yes
 ```
 
-The first makes nothing. It says in which AWS account, with which sign-in and with which region the second would make the profile. The second goes by the sign-in and the region that hold when you run it, and doesn't say them again. It makes the IAM user `hive-rent`, gives it only the policy at the end of this section, which is called `hive-rent` too, and makes an access key for it. It saves the key in the profile `hive-rent` on this computer, and then does what `hive rent profile hive-rent` does. So run it on the dispatcher's computer.
+The first makes nothing. It says in which AWS account, with which sign-in and with which region the second would make the profile. The second goes by the sign-in and the region that hold when you run it, and doesn't say them again. It makes the IAM user `hive-rent`, gives it only the policy at the end of this section, which is called `hive-rent` too, and makes an access key for it. It saves the key in the profile `hive-rent` on this computer, and then does what `hive rent profile hive-rent` does. So run it on the dispatcher's computer. When the profile `hive-rent` works already, the two do less than that, as said after this list.
 
 - **It needs a sign-in that may make IAM users.** It uses this computer's own, also when you have named a profile. That sign-in can end afterwards, since hive then asks AWS with the new profile.
-- **The key is kept in `~/.aws/credentials`,** as any key of `aws configure` is. hive never prints the secret key, and keeps it in no file of its own. The key doesn't expire, so anyone who can read that file can rent machines on your account.
+- **It needs an `aws` that has `aws configure import`,** as version 2 has. With one that lacks it, the key is made at AWS but can't be saved, and the command says so.
+- **The key is kept in `~/.aws/credentials`,** as any key of `aws configure` is. hive never prints the secret key, and gives it to no command as an argument, where other programs could read it. It writes the key to a file that only you can read, in a new folder `hive-key-…` of the computer's temporary folder, has `aws` import it from there, and removes the folder once `aws` has ended. When hive itself is stopped just then, such as with Ctrl-C, the folder can stay, so remove it yourself. The key doesn't expire, so anyone who can read that file can rent machines on your account.
 - **The profile gets the region of your own sign-in:** the one in `AWS_REGION`, or else in `AWS_DEFAULT_REGION`, or else the one that `aws configure get region` prints. It has to be the one that has your launch templates. With none, the command makes nothing and says how to set one.
 - **A new key takes some seconds to work,** so hive tries it for up to 30 seconds. When it still doesn't work, the user and the key stay, and the command ends with 1 and says to run `hive rent profile hive-rent` in a minute.
 - **It writes over a profile `hive-rent` that doesn't work,** such as one that you made by hand for an IAM user with another name. The new key and region go in place of the old ones, and AWS doesn't give out the secret of the old key again. Copy that key first if you still need it. Other settings of the profile stay, and some, such as `aws_session_token` or `role_arn`, can keep the new key from working, so remove those first.
-- **You can run it again.** When the profile `hive-rent` works already, it only names it, also without `--yes`. Otherwise it goes on from what is there. It never deletes a user or a key at AWS. A user that has an access key gets no other. When that is the key of this computer's profile, hive tries it for up to 30 seconds with the policy in place, and with the region when the profile had none. When the profile doesn't work with it, or has another key, hive says how to delete the user's key.
+- **You can run it again.** It goes on from what is there. It never deletes a user or a key at AWS. A user that has an access key gets no other. When that is the key of this computer's profile, hive tries it for up to 30 seconds with the policy in place, and with the region when the profile had none. When the profile doesn't work with it, or has another key, hive says how to delete the user's key.
 - **A user `hive-rent` that was there before keeps all its rights.** hive only adds the policy, or puts it back as it is below. So look at what else such a user may do, since its new key doesn't expire either.
 - **It checks the profile by its own key.** An access key in `AWS_ACCESS_KEY_ID` is part of your own sign-in, and `aws` takes it before a profile's key, so hive leaves it out of that check. A region in `AWS_REGION` or `AWS_DEFAULT_REGION` still counts there, so a profile that you made by hand needs a region of its own for the dispatcher.
 - **When AWS refuses a step,** such as for want of `iam:CreateUser`, the command ends with 1 and says why, as in `hive couldn't make the IAM user hive-rent: <what aws said, in one line>.` What it made before stays. When `aws` gave no answer in 30 seconds, AWS may have done that step all the same, and a second run goes on from there. With no answer to the first check of the profile, it makes nothing, since the profile may be fine.
+
+**If hive made the user `hive-rent` for you before its policy covered only hive's machines, run `hive rent profile --make --yes` once.** Until then, its key can start and terminate any EC2 machine of the account. When the profile `hive-rent` works already, the two commands do only this:
+
+- **`hive rent profile --make --yes` gives the user the policy again,** as it is at the end of this section, in place of the one called `hive-rent` that it has. It makes no user and no key, and then has hive ask AWS with the profile.
+- **`hive rent profile --make` changes nothing,** and says that the other would give the policy again.
+- **It needs a sign-in that may change the policy of an IAM user,** and uses this computer's own. When AWS refuses that, the command ends with 1, says `hive couldn't make the policy hive-rent: <what aws said, in one line>.`, and hive goes on asking AWS as before. To only have hive use the profile, run `hive rent profile hive-rent`, which needs no such sign-in.
+- **For a profile that you made by hand for an IAM user with another name,** put the policy on that user yourself. The command gives it only to a user called `hive-rent`.
 
 To take it all back, delete the key, the policy and the user with a sign-in that may, and have hive use this computer's own sign-in again. The profile `hive-rent` stays in `~/.aws/credentials` and `~/.aws/config` with the deleted key, until you remove it there. `aws iam list-access-keys --user-name hive-rent` says the key's ID:
 
@@ -335,13 +343,24 @@ Or make such a profile by hand:
 
 A launch that AWS refuses, such as for want of `ec2:RunInstances`, `ec2:CreateTags` or `iam:PassRole`, is said as `No machine was rented as rent-48213. AWS said:`, with a line for each template that was tried. A termination that AWS refuses, such as for want of `ec2:TerminateInstances`, is said in the words above for when `aws` fails, and then `rent-48213 wasn't given back.`
 
-The sign-in, or the profile's user, needs these permissions, as a policy. The last lets it give the machines [their role](#make-an-image), `hive-rent`, and no other:
+The sign-in, or the profile's user, needs the permissions of the policy below. With it, hive can launch and terminate only machines with the tag `hive-rent=yes`, which it gives each one in its launch. The statements, in their order:
+
+1. **`ec2:DescribeInstances`** lets hive list the machines. AWS can't narrow this one to some machines, so it covers all of them.
+2. **`ec2:RunInstances` on an instance** lets hive launch a machine, only with the tag `hive-rent=yes` in the launch itself.
+3. **`ec2:RunInstances` on the rest** covers what else a launch uses or makes, since AWS checks each of these too: the launch template, the image, the network, the disk, a key pair, and the request for a spot instance. They don't have the tag, so nothing is asked of them.
+4. **`ec2:CreateTags`** lets hive set tags in a launch alone. So the key can't put the tag on a machine that is there already, and then terminate that one.
+5. **`ec2:TerminateInstances`** lets hive give back a machine that has the tag, and no other.
+6. **`iam:PassRole`** lets hive give the machines [their role](#make-an-image), `hive-rent`, and no other.
 
 ```json
 {
   "Version": "2012-10-17",
   "Statement": [
-    {"Effect": "Allow", "Action": ["ec2:DescribeInstances", "ec2:RunInstances", "ec2:CreateTags", "ec2:TerminateInstances"], "Resource": "*"},
+    {"Effect": "Allow", "Action": "ec2:DescribeInstances", "Resource": "*"},
+    {"Effect": "Allow", "Action": "ec2:RunInstances", "Resource": "arn:aws:ec2:*:*:instance/*", "Condition": {"StringEquals": {"aws:RequestTag/hive-rent": "yes"}}},
+    {"Effect": "Allow", "Action": "ec2:RunInstances", "Resource": ["arn:aws:ec2:*:*:launch-template/*", "arn:aws:ec2:*::image/*", "arn:aws:ec2:*:*:subnet/*", "arn:aws:ec2:*:*:network-interface/*", "arn:aws:ec2:*:*:security-group/*", "arn:aws:ec2:*:*:volume/*", "arn:aws:ec2:*:*:key-pair/*", "arn:aws:ec2:*:*:spot-instances-request/*"]},
+    {"Effect": "Allow", "Action": "ec2:CreateTags", "Resource": "arn:aws:ec2:*:*:instance/*", "Condition": {"StringEquals": {"ec2:CreateAction": "RunInstances"}}},
+    {"Effect": "Allow", "Action": "ec2:TerminateInstances", "Resource": "arn:aws:ec2:*:*:instance/*", "Condition": {"StringEquals": {"aws:ResourceTag/hive-rent": "yes"}}},
     {"Effect": "Allow", "Action": "iam:PassRole", "Resource": "arn:aws:iam::*:role/hive-rent"}
   ]
 }
