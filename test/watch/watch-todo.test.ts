@@ -718,6 +718,39 @@ for (const [what, again] of [["the name of its link", false], ["the name of a se
   });
 }
 
+test("of 7 free issues in Todo, a pass starts 5 and the next one the other 2, and those that the watch leaves alone don't count", async (t) => {
+  const [other, { checkout, watch, said }] = twoRepos(t);
+  const labelsOf = (repo: string) => [SPACE, { name: linkName(repo), group: "Repo" }];
+  const own = (number: number): Told => ({ number, title: "Free card", state: "unstarted", labels: labelsOf(checkout) });
+  const free = [11, 12, 13, 14, 15, 16, 17];
+  const left: Told[] = [
+    { ...own(5), moves: [["backlog", ME], ["unstarted", SOMEONE]] },
+    { ...own(6), labels: labelsOf(other.checkout) },
+  ];
+  const { asked, changes } = fakeTodo(t, [...left, ...free.map(own)].map((told) => ({ told })), false, { labels: REPO_LABELLED(other.checkout, checkout), refuses: null });
+  const worktrees = () => worktreesOf(checkout).worktrees.map(({ folder }) => folder).sort();
+  const foldersOf = (numbers: number[]) => numbers.map((number) => folderOf(checkout, cardName(`LAB-${number} Free card`)));
+  const started = () => said.flatMap((line) => /^(\S+) has started, since it is in Todo/.exec(line)?.[1] ?? []);
+  const names = (numbers: number[]) => numbers.map((number) => `LAB-${number}`);
+
+  await pass(watch);
+  await idle(watch);
+  assert.deepEqual(started(), names(free.slice(0, 5)));
+  assert.deepEqual(worktrees(), foldersOf(free.slice(0, 5)));
+  for (const number of free.slice(5)) {
+    const name = `LAB-${number}`;
+    assert.deepEqual([said.filter((line) => line.includes(name)), didFor(checkout, name)], [[], []], `it says nothing of ${name}`);
+    assert.ok(!changes().some(({ issue }) => issue === `id-${number}`), `${name} stays in Todo`);
+    assert.ok(!asked().some(({ variables }) => variables.id === name), `${name} isn't read in full`);
+  }
+
+  await pass(watch);
+  await idle(watch);
+  assert.deepEqual(started(), names(free));
+  assert.deepEqual(worktrees(), foldersOf(free));
+  assert.equal(said.filter((line) => line.startsWith("hive didn't start")).length, 1, "it says so only of the one that someone else moved");
+});
+
 /** Each row is an issue in Todo whose Repo label, or lack of one, has no watch of the space start it, whether the space has two repos, and why, by the name of the repo whose watch says it. */
 const NO_REPO: [what: string, repo: string | null, two: boolean, why: (name: string) => string][] = [
   ["no Repo label, in a space with two repos", null, true, (name) => `it has no Repo label, and the space acme has several repos: give it Repo/${name} to start it here`],
