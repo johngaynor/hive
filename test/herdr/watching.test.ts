@@ -7,8 +7,8 @@ const SINCE = new Date(2026, 0, 5, 14, 2).getTime();
 const running = { since: SINCE };
 
 /** How a dispatcher can stand, and what hovering its icon says in each. */
-const UNTIL = "hive test runs the tests at once on this Mac until it runs.";
-const UNTIL_NAMED = "hive test runs the tests at once on john-ms-m5m until it runs.";
+const UNTIL = "hive test can run the tests only on this Mac until it runs.";
+const UNTIL_NAMED = "hive test can run the tests only on john-ms-m5m until it runs.";
 const DISPATCHER: [what: string, at: object | null, tip: string, name?: string][] = [
   ["is not known yet", null, ""],
   ["is unknown", { problem: "node ended with 1" }, "node ended with 1"],

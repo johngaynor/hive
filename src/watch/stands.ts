@@ -40,7 +40,7 @@ interface Runner {
   why: string | null;
 }
 
-/** The machines of the dispatcher, which run the tests. There are none while none runs, as hive test then runs them here. When the dispatcher can't say, there are none either, and `problem` says why. It never fails. */
+/** The machines of the dispatcher, which run the tests. There are none while none runs, as hive test can then run them only here. When the dispatcher can't say, there are none either, and `problem` says why. It never fails. */
 async function machinesNow({ repo }: Watch): Promise<{ asked: Runner[]; problem: Status | null }> {
   try {
     const stands = await standsHere();
