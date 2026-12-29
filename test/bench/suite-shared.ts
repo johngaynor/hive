@@ -25,6 +25,8 @@ export interface Told {
   labels?: string[];
   /** The repo that it is of, as owner/name. */
   repo?: string;
+  /** The commit that its card was merged as, when it says one. */
+  merged?: string;
 }
 
 /** The card's text of the task called `slug`, when a test doesn't say another. */
@@ -37,8 +39,8 @@ export const SUITE = "name: Try\nscopeMode: task\nx-hive: { stop-before: [pr] }\
 export function writeSuite(folder: string, tasks: Record<string, Told>, suite = SUITE): void {
   mkdirSync(path.join(folder, "tasks"), { recursive: true });
   writeFileSync(path.join(folder, "suite.yaml"), `${suite}tasks: ${JSON.stringify(Object.keys(tasks))}\n`);
-  for (const [slug, { commit, title = slug, prompt = promptOf(slug), labels = ["Flow/fast"], repo = "acme/shop" }] of Object.entries(tasks)) {
-    const task = { title, prompt, successCriteria: "It is done.", startingRepoRefs: [`github.com:${repo}@${commit}`], "x-hive": { labels } };
+  for (const [slug, { commit, title = slug, prompt = promptOf(slug), labels = ["Flow/fast"], repo = "acme/shop", merged }] of Object.entries(tasks)) {
+    const task = { title, prompt, successCriteria: "It is done.", startingRepoRefs: [`github.com:${repo}@${commit}`], "x-hive": { labels, merged } }; // JSON leaves out one that is undefined.
     writeFileSync(path.join(folder, "tasks", `${slug}.yaml`), JSON.stringify(task));
   }
 }
