@@ -90,8 +90,8 @@ function askedIn(args: string[]): Asked | null {
   return { folder: positionals[0]!, ...(candidate.length > 0 && { candidate: candidate[0]! }), runs: Number(runs[0]), atOnce: Number(atOnce[0]), tasks };
 }
 
-/** How many trials there are to run, and about what they cost, by what a run of a card did before in the real repo. */
-function ahead(real: string, { tasks, factories }: Ready, runs: number): string {
+/** How many trials there are to run, and about what they cost, by what a run of a card did before in the real repo. That leaves out the judges of the suite's correctnessScorer, so with one, it says after a cost that they come on top. */
+function ahead(real: string, { tasks, factories, scorerModel }: Ready, runs: number): string {
   const sides = Object.keys(factories).length;
   const trials = tasks.length * runs * sides;
   const all = `${count(tasks.length, "task")}, ${count(runs, "run")}${tasks.length > 1 ? " each" : ""}, ${sides} ${sides === 1 ? "factory" : "factories"}: ${count(trials, "trial")}`;
@@ -102,7 +102,8 @@ function ahead(real: string, { tasks, factories }: Ready, runs: number): string 
     return `${all}. This repo's log can't be read, so hive can't say what they cost: ${saidBy(error)}`;
   }
   if (past.runs === 0) return `${all}. This repo's log has no run of a card with a cost, so hive can't say what they cost.`;
-  return `${all}, about $${(trials * past.mean).toFixed(2)} by the mean of this repo's ${past.runs === 1 ? "1 run of a card" : `${past.runs} runs of cards`}.`;
+  const judges = scorerModel === null ? "" : " The judges of the suite's correctnessScorer come on top."; // A scorer that names no model has an empty one.
+  return `${all}, about $${(trials * past.mean).toFixed(2)} by the mean of this repo's ${past.runs === 1 ? "1 run of a card" : `${past.runs} runs of cards`}.${judges}`;
 }
 
 /** How the tests went at the commit that a task starts from, such as `lab-123, at its start: tests passed`, or `why` they weren't run, which is on one line. */
