@@ -1,7 +1,7 @@
 // The Services tile of the layout hive-v3, at the bottom right: an icon each for
-// the watch, the dispatcher and the notifier, over one list of what the watch and the dispatcher did, the newest
+// the watch, the dispatcher, the notifier and hive remote, over one list of what the watch and the dispatcher did, the newest
 // first. In the folder of a space with several repos, that is what the watches of
-// all of them did. cards.ts reads no list of what the notifier did. It starts and
+// all of them did. cards.ts reads no list of what the notifier or hive remote did. It starts and
 // stops nothing.
 //
 // Four pills pick which lines the list has: All, Watch, Dispatcher, or Tests, which
@@ -17,7 +17,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { pill } from "./boxes.js";
 import { MONO } from "./issues.js";
 import { seen } from "./seen.js";
-import { DISPATCHER, NOTIFIER, ServicesSwitch, WATCH } from "./services.js";
+import { DISPATCHER, NOTIFIER, REMOTE, ServicesSwitch, WATCH, remoteService } from "./services.js";
 import { small, statusIcon } from "./switch.js";
 import { frame } from "./tile.js";
 import { NO_REPO } from "./watching.js";
@@ -36,7 +36,7 @@ export class ServicesTile {
 
   draw(t) {
     const looking = kept.paused === null && isUnread(seen());
-    return tile(t, this.switch.marked(), kept.paused ?? listOf(seen()), kept.shows, kept.paused !== null, looking, {
+    return tile(t, [...this.switch.marked(), remoteService()], kept.paused ?? listOf(seen()), kept.shows, kept.paused !== null, looking, {
       pick: (shows, cx) => {
         kept.shows = shows;
         cx.notify();
@@ -79,7 +79,7 @@ function unreadOf({ repo, noRepo, watches, problem, away, watch, didUnread, disp
   ];
 }
 
-/** The tile, with the `services` as ServicesSwitch's `marked` gives them, and what the pill `shows` keeps of the list. While `looking`, nothing has been read yet, so there is nothing to pause either. */
+/** The tile, with the `services` as ServicesSwitch's `marked` and remoteService give them, and what the pill `shows` keeps of the list. While `looking`, nothing has been read yet, so there is nothing to pause either. */
 function tile(t, services, { did, unread }, shows, paused, looking, clicks = {}) {
   const keeps = ({ icon }) => PILLS[shows] === null || PILLS[shows] === icon;
   const lines = did.filter((line) => keeps(line) && (shows !== TESTS || line.tests === true)).slice(0, MOST);
@@ -151,6 +151,6 @@ const SAMPLES = [
 
 export function samples(t) {
   const on = { repo: "/code/api", running: RUNS, tab: null };
-  const services = [{ words: WATCH, at: on }, { words: DISPATCHER, at: { problem: "node ended with 1" } }, { words: NOTIFIER, at: null }];
+  const services = [{ words: WATCH, at: on }, { words: DISPATCHER, at: { problem: "node ended with 1" } }, { words: NOTIFIER, at: null }, { words: REMOTE, at: { running: RUNS, tab: null } }];
   return SAMPLES.map(([at, shows, paused], i) => div().id(`services-tile-sample-${i}`).w(420).h(300).flex_none().child(tile(t, services, listOf(at), shows, paused, isUnread(at) && !paused)));
 }

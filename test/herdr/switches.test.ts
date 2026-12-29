@@ -23,6 +23,9 @@ const NOTIFY = ["node", "cli.ts", "notifier"];
 const notifier = (running: object | null) => ({ running, start: NOTIFY, folder: "/home" });
 /** The same as `both`, with the notifier too. */
 const all = (watch: object | null, running: object | null, notifying: object | null) => ({ ...both(watch, running), notifier: notifier(notifying) });
+/** What the panel read of a hive remote that runs, and of none. */
+const REMOTE_RUNS = { remote: { running: { pid: 10, since: SINCE } } };
+const REMOTE_OFF = { remote: { running: null } };
 const notifierIn = (space: string | undefined) => ({ name: "hive notifier", space, folder: "/home", argv: NOTIFY, focus: false });
 
 /** A ServicesSwitch, which has what the button of the bar's Services widget does, with `seen` as what the panel last read, and what a person does to it, and the icons of the tile Services beside it. */
@@ -137,6 +140,10 @@ const BUTTONS: [what: string, seen: object, spaces: object[], word: "Start" | "S
   ["only the notifier runs", all(null, null, NOTIFYING), [HERE], "Start", "Run hive watch and hive dispatcher, each in a tab of its own", [WATCH_TAB, tabIn("s1")]],
   ["the notifier can't be read and the others run", { ...both(WATCHING, RUNNING), notifier: BROKEN }, [HERE], "Stop", "Interrupt hive watch and hive dispatcher, as Ctrl-C does", [8, 7]],
   ["the dispatcher runs, the notifier is off and every space is on another computer", { ...THERE, dispatcher: dispatcher(RUNNING), notifier: notifier(null) }, [AWAY], "Stop", "Interrupt hive dispatcher, as Ctrl-C does", [7]],
+  // The button leaves hive remote alone, which only the tile shows.
+  ["all three run and hive remote is off", { ...all(WATCHING, RUNNING, NOTIFYING), ...REMOTE_OFF }, [HERE], "Stop", "Interrupt hive watch, hive dispatcher and hive notifier, as Ctrl-C does", [8, 7, 9]],
+  ["all three are off and hive remote runs", { ...all(null, null, null), ...REMOTE_RUNS }, [HERE], "Start", "Run hive watch, hive dispatcher and hive notifier, each in a tab of its own", [WATCH_TAB, tabIn("s1"), notifierIn("s1")]],
+  ["all three and hive remote run", { ...all(WATCHING, RUNNING, NOTIFYING), ...REMOTE_RUNS }, [HERE], "Stop", "Interrupt hive watch, hive dispatcher and hive notifier, as Ctrl-C does", [8, 7, 9]],
 ];
 for (const [what, seen, spaces, word, tip, does] of BUTTONS) {
   test(`the services' button is ${does === undefined ? "a dimmed " : ""}${word} while ${what}`, async () => {
@@ -294,12 +301,13 @@ for (const [what, pids, ended] of BOTH_REFUSED) {
   });
 }
 
-const ICONS = { watch: "mods/hive/eye.svg", dispatcher: "mods/hive/queue.svg", notifier: "mods/hive/bell.svg" };
+const ICONS = { watch: "mods/hive/eye.svg", dispatcher: "mods/hive/queue.svg", notifier: "mods/hive/bell.svg", remote: "mods/hive/plug.svg" };
+const UNREACHED = "Remote: Off. AI apps can't reach your cards until it runs.";
 const UNREAD_CHATS = "The bot's chats are read by nothing until it runs.";
 const WATCH_OFF = { repo: "/code/api", watch: { running: null, start: WATCH } };
 const WATCH_RUNS = { repo: "/code/api", watch: { running: RUNNING } };
 /** Each row is a service, how it stands, what the panel read, the colour and the tip of its icon in the tile, and what differs in Herdr. */
-const LOOKS: [file: "dispatcher" | "watch" | "notifier", how: string, seen: object, color: string, tip: string, more?: object][] = [
+const LOOKS: [file: "dispatcher" | "watch" | "notifier" | "remote",how: string, seen: object, color: string, tip: string, more?: object][] = [
   ["watch", "runs", WATCH_RUNS, "ansi2", "Watch: Running. api, since 14:02"],
   ["watch", "runs outside Herdr", WATCH_RUNS, "ansi2", "Watch: Running. api, since 14:02, outside Herdr", ELSEWHERE],
   ["watch", "is off", WATCH_OFF, "dim", "Watch: Off. The pull requests of api wait until it runs."],
@@ -324,6 +332,12 @@ const LOOKS: [file: "dispatcher" | "watch" | "notifier", how: string, seen: obje
   ["notifier", "can't be started", { ...THERE, notifier: notifier(null) }, "dim", `Notifier: Off. ${UNREAD_CHATS} Open a space on this computer to start it in.`, { spaces: [AWAY] }],
   ["notifier", "hasn't been looked at", {}, "dim", "Notifier: Looking…. "],
   ["notifier", "can't be read", { notifier: BROKEN }, "ansi1", "Notifier: Unknown. Error: broken"],
+  ["remote", "runs outside Herdr", REMOTE_RUNS, "ansi2", "Remote: Running. Since 14:02, outside Herdr"],
+  ["remote", "runs in a tab", REMOTE_RUNS, "ansi2", "Remote: Running. Since 14:02", { panes: [{ tab: "t1", terminal: "a1" }], terminals: [{ address: "a1", foreground: { pid: 10 } }] }],
+  ["remote", "is off", REMOTE_OFF, "dim", UNREACHED],
+  ["remote", "is off while every space is on another computer", { ...THERE, ...REMOTE_OFF }, "dim", UNREACHED, { spaces: [AWAY] }], // Herdr doesn't start it anywhere.
+  ["remote", "hasn't been looked at", {}, "dim", "Remote: Looking…. "],
+  ["remote", "can't be read", { remote: BROKEN }, "ansi1", "Remote: Unknown. Error: broken"],
 ];
 for (const [file, how, seen, color, tip, more = IN_TAB] of LOOKS) {
   test(`a ${file} that ${how} has an icon in the tile Services with the colour ${color} and a tip that says so`, async () => {
@@ -335,7 +349,7 @@ for (const [file, how, seen, color, tip, more = IN_TAB] of LOOKS) {
 }
 
 const FAILS = { code: 1, stdout: "", stderr: "Error: broken\n" };
-const FOUND = { code: 0, stdout: JSON.stringify({ repo: null, cards: [], watch: null, dispatcher: dispatcher(RUNNING), notifier: notifier(NOTIFYING), version: "1.2.3" }), stderr: "" };
+const FOUND = { code: 0, stdout: JSON.stringify({ repo: null, cards: [], watch: null, dispatcher: dispatcher(RUNNING), notifier: notifier(NOTIFYING), ...REMOTE_RUNS, version: "1.2.3" }), stderr: "" };
 
 test("the panel says which of hive's spaces it read the cards for, apart from Herdr's, also after a look that fails", async () => {
   newWorld({ spaces: [{ ...HERE, folder: "/s" }] });
@@ -362,15 +376,15 @@ test("the panel says which of hive's spaces it read the cards for, apart from He
   assert.deepEqual(await looks((cx) => hive.look(cx), [unsure]), [HERE.id, null, [], false, {}, undefined],"a folder that hive can't tell to be a space's is none");
 });
 
-/** Each row is the space you are in, how each read of it ends, the folders that each is given, what the panel then says of the cards, and the dispatcher, and the notifier. */
-const READS: [what: string, space: object, ends: object[], folders: string[][], problem: string | undefined, found: object, notifies: object][] = [
-  ["in a space with no repo", { ...HERE, folder: "/home" }, [FOUND], [["/home"]], undefined, dispatcher(RUNNING), notifier(NOTIFYING)],
-  ["in a space on another computer", { ...AWAY, folder: "/home" }, [FOUND], [[]], "this space is on another computer", dispatcher(RUNNING), notifier(NOTIFYING)],
-  ["in a repo whose cards can't be read", { ...HERE, folder: "/code/api" }, [FAILS, FOUND], [["/code/api"], []], "Error: broken", dispatcher(RUNNING), notifier(NOTIFYING)],
-  ["where nothing can be read", { ...AWAY, folder: "/home" }, [FAILS], [[]], "this space is on another computer", { problem: "Error: broken" }, { problem: "Error: broken" }],
+/** Each row is the space you are in, how each read of it ends, the folders that each is given, what the panel then says of the cards, and the dispatcher, the notifier and hive remote. */
+const READS: [what: string, space: object, ends: object[], folders: string[][], problem: string | undefined, found: object, notifies: object, serves: object][] = [
+  ["in a space with no repo", { ...HERE, folder: "/home" }, [FOUND], [["/home"]], undefined, dispatcher(RUNNING), notifier(NOTIFYING), REMOTE_RUNS.remote],
+  ["in a space on another computer", { ...AWAY, folder: "/home" }, [FOUND], [[]], "this space is on another computer", dispatcher(RUNNING), notifier(NOTIFYING), REMOTE_RUNS.remote],
+  ["in a repo whose cards can't be read", { ...HERE, folder: "/code/api" }, [FAILS, FOUND], [["/code/api"], []], "Error: broken", dispatcher(RUNNING), notifier(NOTIFYING), REMOTE_RUNS.remote],
+  ["where nothing can be read", { ...AWAY, folder: "/home" }, [FAILS], [[]], "this space is on another computer", BROKEN, BROKEN, BROKEN],
 ];
-for (const [what, space, ends, folders, problem, found, notifies] of READS) {
-  test(`the panel reads the dispatcher and the notifier ${what}`, async () => {
+for (const [what, space, ends, folders, problem, found, notifies, serves] of READS) {
+  test(`the panel reads the dispatcher, the notifier and hive remote ${what}`, async () => {
     newWorld({ spaces: [space] });
     fakeHerdr();
     const Hive = (await import("../../herdr/mods/hive/main.js")).default;
@@ -388,7 +402,7 @@ for (const [what, space, ends, folders, problem, found, notifies] of READS) {
     assert.equal(seen.problem, problem);
     assert.equal(seen.space, (space as { id: string }).id, "the other sections can tell which space it is of");
     assert.equal(Boolean(seen.away), "machine" in space);
-    assert.deepEqual([seen.dispatcher, seen.notifier], [found, notifies]);
+    assert.deepEqual([seen.dispatcher, seen.notifier, seen.remote], [found, notifies, serves]);
     assert.equal(Object.hasOwn(seen, "web"), false, "nothing of hive web");
   });
 }

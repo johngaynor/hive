@@ -178,6 +178,14 @@ export function notifierTip(at) {
   return `The bot's chats are read by nothing until it runs.${at.cant ? ` ${at.cant}` : ""}`;
 }
 
+/** What hovering the icon of hive remote says after how it stands, as notifierTip does, but never why it can't be started from here, since the panel starts none. */
+export function remoteTip(at) {
+  if (at === null) return "";
+  if (at.problem) return at.problem;
+  if (at.running) return `Since ${startOf(at)}`;
+  return "AI apps can't reach your cards until it runs.";
+}
+
 /** When what runs was started, such as 14:02, and whether that was outside Herdr. */
 function startOf({ running, tab }) {
   return `${new Date(running.since).toTimeString().slice(0, 5)}${tab === null ? ", outside Herdr" : ""}`;

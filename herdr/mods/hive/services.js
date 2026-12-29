@@ -9,6 +9,9 @@
 // the services stand from a ServicesSwitch of its own. watching.js has what the tile's
 // icons say, and switch.js draws them.
 //
+// The tile has a fourth icon, for `hive remote`. remoteService() gives it apart from the
+// three, so that the button neither starts nor stops it, nor goes by how it stands.
+//
 // main.js reads them along with the cards. A ServicesSwitch goes only by the clicks on
 // its own button, but for the watches of a space with several repos, for which it goes
 // by the presses that seen.js keeps, so that the button is also dimmed in a bar that
@@ -18,7 +21,7 @@ import { startNotifier, stopNotifier } from "./notifier.js";
 import { presses, seen, tabOf } from "./seen.js";
 import { hereName } from "./tests.js";
 import { startWatch, stopWatch, stopWatches } from "./watch.js";
-import { STARTS_MS, dispatcherTip, keyOf, listed, notifierTip, tipOf, watchLine } from "./watching.js";
+import { STARTS_MS, dispatcherTip, keyOf, listed, notifierTip, remoteTip, tipOf, watchLine } from "./watching.js";
 
 /**
  * Each service has its `title`, its `icon`, as the name of its file without .svg, the `tip` of how it stands, and the `command` that runs it.
@@ -27,6 +30,7 @@ import { STARTS_MS, dispatcherTip, keyOf, listed, notifierTip, tipOf, watchLine 
 export const WATCH = { title: "Watch", icon: "eye", tip: tipOf, command: "hive watch" };
 export const DISPATCHER = { title: "Dispatcher", icon: "queue", tip: (at) => dispatcherTip(at, hereName()), command: "hive dispatcher" };
 export const NOTIFIER = { title: "Notifier", icon: "bell", tip: notifierTip, command: "hive notifier", optional: true };
+export const REMOTE = { title: "Remote", icon: "plug", tip: remoteTip, command: "hive remote" };
 
 /**
  * The services, the watch first. `at` is what was last read of it: null before
@@ -63,6 +67,14 @@ function services() {
       stop: one(stopNotifier),
     },
   ];
+}
+
+/** This computer's hive remote for its icon in the tile, with `words` and `at` as marked() gives those of a service, and nothing to start or stop it with. */
+export function remoteService() {
+  const { remote } = seen();
+  if (remote === undefined) return { words: REMOTE, at: null };
+  const { running, problem } = remote;
+  return { words: REMOTE, at: { running, problem, tab: running && tabOf(running.pid) } };
 }
 
 /** The `stop` of a service that has one process, from what interrupts that and gives back why it couldn't, or null. */

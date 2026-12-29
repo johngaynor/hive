@@ -2,7 +2,7 @@
 // which routines run on it and which ended,
 // which can be started there, whether each gives a card, where its hive.yaml
 // says such a card goes, and the command that starts one, this computer's
-// dispatcher and what it did, its notifier, and the version of this hive. The
+// dispatcher and what it did, its notifier, its hive remote, and the version of this hive. The
 // panel draws it, from what herdr/mods/hive/cards.ts prints, and the notifier
 // goes by the cards. overviewOf also has what a chat is told of its space. It is
 // given folders, and the repo is that of the
@@ -11,7 +11,7 @@
 // opens at least two, that space decides, whatever the others are. It doesn't when
 // that folder is in a checkout itself, or when a link in the space can't be
 // followed or its repos/ can't be read, so that hive can't use the space.
-// When the space that decides has several repos, it gives the cards of all of them, why for each repo whose cards it can't read, the teams whose issues are theirs, which of them have a watch, what their watches did, or why that can't be read, and the routines that run, ended and can be started on each, with why for each repo of which it can't read one, and where each repo's hive.yaml says a routine's card goes. With no repo, it still gives the dispatcher, the notifier and the version. Of the
+// When the space that decides has several repos, it gives the cards of all of them, why for each repo whose cards it can't read, the teams whose issues are theirs, which of them have a watch, what their watches did, or why that can't be read, and the routines that run, ended and can be started on each, with why for each repo of which it can't read one, and where each repo's hive.yaml says a routine's card goes. With no repo, it still gives the dispatcher, the notifier, hive remote and the version. Of the
 // dispatcher it asks which runs of a routine go on. It changes no card, and asks
 // GitHub nothing, so the panel can have it read all the time.
 
@@ -33,6 +33,7 @@ import { hasOrigin, readAt } from "../git/origin.ts";
 import { NoGitInMain, NoGitThere } from "../git/place.ts";
 import { countOf, saidOf } from "../runner/progress.ts";
 import { dispatcherOf, notifierOf } from "../runner/reach.ts";
+import { remoteOf } from "../remote/files.ts";
 import { MOST_TIMES, atEnd, isFinished, issuesShown, nextOf, position, ranTooOften, sentFor, waitsFor } from "./position.ts";
 import { routineToStart, routines } from "../routine/routine.ts";
 import type { ToStart } from "../routine/routine.ts";
@@ -693,6 +694,20 @@ function readNotifier(): Notifier | { problem: string } {
   }
 }
 
+export interface Remote {
+  /** The process of the hive remote that runs on this computer, and since when, in milliseconds since 1970, or null when none does. */
+  running: Watch["running"];
+}
+
+/** This computer's hive remote, whatever repo you are in, or why it can't be read, which leaves the repo's cards as they are. The panel starts none, so there is no command. */
+function readRemote(): Remote | { problem: string } {
+  try {
+    return { running: inMilliseconds(remoteOf()) };
+  } catch (error) {
+    return { problem: firstLine(plain((error as Error).message)) };
+  }
+}
+
 /** This computer's dispatcher, whatever repo you are in, or why it can't be read, which leaves the repo's cards as they are. */
 function readDispatcher(): Dispatcher | { problem: string } {
   try {
@@ -885,10 +900,10 @@ export function hiveVersion(): string {
 }
 
 /**
- * All that the panel draws of the folders, which cardsOf says how to give: what cardsOf gives, the routines there, this computer's dispatcher and notifier, the version of this hive, and as `about` what a chat is told of the space, or null when it is told nothing.
+ * All that the panel draws of the folders, which cardsOf says how to give: what cardsOf gives, the routines there, this computer's dispatcher, notifier and hive remote, the version of this hive, and as `about` what a chat is told of the space, or null when it is told nothing.
  * `about` is right only for one folder, as the panel gives it before a chat. With several, `repo` and `space` can be of different ones, and it would still call that repo the space's.
  */
 export async function overviewOf(folders: string[]) {
   const read = cardsOf(folders);
-  return { ...read, routines: await routinesHere(read), dispatcher: readDispatcher(), notifier: readNotifier(), version: hiveVersion(), about: aboutSpace(read) };
+  return { ...read, routines: await routinesHere(read), dispatcher: readDispatcher(), notifier: readNotifier(), remote: readRemote(), version: hiveVersion(), about: aboutSpace(read) };
 }
