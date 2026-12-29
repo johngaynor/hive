@@ -102,6 +102,7 @@ test("the log and the count of use have the areas of a run that had some, each o
 const UNSAVED: [what: string, block: (folder: string) => void][] = [
   ["use can't be saved", (folder) => mkdirSync(path.join(folder, "compute.jsonl"))],
   ["note for the panel can't be saved", (folder) => writeFileSync(path.join(folder, "tests"), "")],
+  ["turn on the computer can't be saved", (folder) => mkdirSync(path.join(folder, "all-tests.lock"))],
 ];
 
 for (const [what, block] of UNSAVED) {

@@ -14,6 +14,7 @@ import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { dispatch } from "../../src/runner/dispatcher.ts";
 import { DISPATCHING, HOST, OWN, asText, dispatcherFile } from "../../src/runner/reach.ts";
+import { TURN_TAKEN, takeTurn } from "../../src/runner/turn.ts";
 import { hiveFolder, save } from "../../src/files.ts";
 import { git } from "../../src/git/git.ts";
 import { lock } from "../../src/lock.ts";
@@ -167,19 +168,27 @@ async function standIn(t: TestContext, begins: string | null, then: (answer: Ser
   writeFileSync(dispatcherFile("port"), String((server.address() as AddressInfo).port));
 }
 
-/** Each row is when the connection to the dispatcher is reset, what that has answered by then, what hive test then says, and its exit code. */
-const RESETS: [when: string, begins: string | null, says: string, code: number][] = [
-  ["before it has answered that it has the run, so the tests run here", null, RUNS_HERE, 0],
-  ["once an older one, which can't go on with a run, has it", asText({ waiting: true }), `${WAITS}The dispatcher has ended, and so the tests were stopped. Run them again.\n`, 1],
+/** Each row is when the connection to the dispatcher is reset, what that has answered by then, whether another run of all the tests goes on here meanwhile with no dispatcher, what hive test then says, and its exit code. */
+const RESETS: [when: string, begins: string | null, isTaken: boolean, says: string, code: number][] = [
+  ["before it has answered that it has the run, so the tests run here", null, false, RUNS_HERE, 0],
+  ["before it has answered that it has the run, so the tests run here once another run of all the tests has ended", null, true, `${RUNS_HERE}${TURN_TAKEN}\n`, 0],
+  ["once an older one, which can't go on with a run, has it", asText({ waiting: true }), false, `${WAITS}The dispatcher has ended, and so the tests were stopped. Run them again.\n`, 1],
 ];
 
-for (const [when, begins, says, code] of RESETS) {
+for (const [when, begins, isTaken, says, code] of RESETS) {
   test(`the connection to the dispatcher is reset ${when}`, async (t) => {
     let reset: (() => void) | undefined;
     await standIn(t, begins, (answer) => (reset = () => void answer.socket!.resetAndDestroy()));
-    const { said, ended } = startTest(t);
+    const other = isTaken ? await takeTurn(assert.fail) : null;
+    const { process: running, said, ended } = startTest(t);
     await until("it has heard what there is", () => reset !== undefined && said() === (begins === null ? "" : WAITS));
     reset!();
+    if (other !== null) {
+      await until("it waits for its turn", () => said() === says);
+      await setTimeout(1500); // It has looked again.
+      assert.equal(running.exitCode, null, "it still waits");
+      other.free();
+    }
     assert.equal(await ended, code);
     assert.equal(said(), says);
   });

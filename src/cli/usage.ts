@@ -88,7 +88,7 @@ export const USAGE = `Usage:
                               until none runs it, and then how the card stands. Ctrl-C ends only this, and the card goes on
   hive test [<area>...]       Run all the tests of the checkout you are in with just test, as a card's agents do.
                               They run through hive dispatcher while that runs, also on each machine with a hive worker.
-                              Otherwise they run here, at once.
+                              Otherwise they run here, one run of all the tests at a time.
                               With areas, run only those, wherever that is, when just test takes them
   hive test --changed         Run only the areas of what changed against origin's default branch, committed or not, after saying which and why.
                               A file that it can't place by its path runs all the tests

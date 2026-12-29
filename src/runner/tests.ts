@@ -49,6 +49,7 @@ import { standsHere } from "./stands.ts";
 import type { Stand, Stands } from "./stands.ts";
 import { TO_RUN, countTests, lockTests, noteTester, noteTests, readReport, reportTests, testsReport } from "./tests-report.ts";
 import { TIMES, inArea, readTimes } from "./times.ts";
+import { takeTurn } from "./turn.ts";
 
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
@@ -91,7 +92,7 @@ exit $code`;
  * could take them, also ones that the dispatcher may still rent, as shardsNow says. A number of hive rent
  * shards is the most that they go as, and while that is off, they go as one, as neverSplit says. Each area of the
  * run that test-on there pins goes as a run of its own, only to the machine that it is pinned to, and the rest leaves it out, as
- * partsOf says. Otherwise they run here at once, on a Mac in
+ * partsOf says. Otherwise they run here, one run of all the tests at a time, on a Mac in
  * hive's sandbox, as on a worker, and in the checkout of hive that runs this
  * not at all. However long a run takes, it goes on while its tests report, since
  * a busy machine can make any run a long one. It is ended, as failed, when no test has reported for 5
@@ -670,7 +671,7 @@ const NO_JUST = "just isn't installed, or isn't on your PATH";
  * Runs the tests in a routine's checkout, as runTests does elsewhere. Its agent
  * can start several runs at once. While a dispatcher runs, they all go to it, in
  * a queue of the routine's own, and otherwise they go one after another, always
- * here. Each is logged as the routine's and has its output kept, with one line
+ * here, and take turns with all other runs of all the tests here. Each is logged as the routine's and has its output kept, with one line
  * printed that says how it ended and where that is. With no dispatcher, and when
  * they can't run here, it throws why. keepRun notes that for the routine, but for
  * that it takes a lock, which needs ps. Where the sandbox can't start, ps may not
@@ -992,9 +993,25 @@ interface Own {
   filesRan?: ((lines: string) => void) | undefined;
 }
 
-/** Runs them here at once, with no dispatcher to wait for. */
+/**
+ * Runs them here, with no dispatcher to wait for: those of some areas at once, and
+ * all of them once it is their turn on this computer, as takeTurn says. Whoever
+ * calls it has the checkout's own lock by then, so that no two runs wait for each
+ * other. A run that waits says so, unless it is a routine's, and isn't noted as in
+ * use.
+ */
 async function testNoted(folder: string, own: Own): Promise<Tested> {
-  return noting(folder, () => testHere(folder, own));
+  const run = () => noting(folder, () => testHere(folder, own));
+  if (own.areas !== undefined && own.areas.length > 0) return run();
+  const { free, turn } = await takeTurn((text) => {
+    noteIfPossible(folder, TO_RUN); // In place of what the run before it, or the dispatcher that ended, has left there.
+    if (own.out === undefined) console.error(plain(text));
+  });
+  try {
+    return { ...(await run()), turn };
+  } finally {
+    free();
+  }
 }
 
 /**
