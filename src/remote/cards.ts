@@ -10,7 +10,8 @@
 import path from "node:path";
 import { byNeed, cardsOf, oneRepoOf } from "../card/overview.ts";
 import type { Card } from "../card/overview.ts";
-import type { Handoff } from "../card/run-types.ts";
+import { unprovenRun } from "../card/run-file.ts";
+import type { Handoff, Run } from "../card/run-types.ts";
 import { saidBy } from "../error.ts";
 import { SpacesUnread, eachLink } from "../space/space.ts";
 import { foldersAt, foldersOf, linksOf, spacesOrFail } from "./spaces.ts";
@@ -46,6 +47,8 @@ export interface FoundCard {
   space: string;
   /** The last hand-off of its run, from the same reading as the card, or null when it has none, or its run couldn't be read. */
   last: Handoff | null;
+  /** What its run says of where it is, from that reading too. One that hive couldn't read as it saved it, but that is there, is read right after it. Null when that can't be read either, or there is none. */
+  run: Pick<Run, "started" | "handoffs"> | null;
 }
 
 /** The cards of all spaces, or of the one that is called `asked` when it is given, and what couldn't be read, as list_cards gives them. Throws as readCards does. */
@@ -87,13 +90,13 @@ export function readCards(asked?: unknown): { found: FoundCard[]; unread: Unread
         const { main } = link;
         if (!isNewTo(read, main)) continue;
         try {
-          const lasts = new Map<string, Handoff>();
-          const its = cardsOf([main], lasts);
+          const runs = new Map<string, Run>();
+          const its = cardsOf([main], runs);
           if (its.repo === null) {
             miss(its.noRepo ?? "git finds no checkout there any more", name); // It has changed since eachLink looked.
             continue;
           }
-          found.push(...its.cards.filter((card) => isNewTo(listed, card.folder)).map((card) => ({ card, repo: name, space, last: lasts.get(card.folder) ?? null })));
+          found.push(...its.cards.filter((card) => isNewTo(listed, card.folder)).map((card) => ({ card, repo: name, space, last: runs.get(card.folder)?.handoffs.at(-1) ?? null, run: runs.get(card.folder) ?? unprovenRun(card.folder) })));
           for (const worktree of its.closed) if (isNewTo(listed, worktree)) miss("its worktree can't be opened", name, path.basename(worktree));
         } catch (error) {
           miss(saidBy(error), name); // Any error, as one from git, which isn't a HiveError.

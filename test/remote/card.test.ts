@@ -19,7 +19,7 @@ import { readCards } from "../../src/remote/cards.ts";
 import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { test } from "../dispatching.ts";
 import { inSpace } from "../fake-claude.ts";
-import { aRepo, getCard, handedOff, logs, newCard, shutter, startRemote } from "./remote-shared.ts";
+import { aRepo, acting, getCard, handedOff, logs, newCard, shutter, startRemote } from "./remote-shared.ts";
 
 /** Adds to the run that is saved in `folder`. */
 const change = (folder: string, more: Partial<Run>) => saveRun({ ...readRun(folder)!, ...more });
@@ -108,6 +108,16 @@ const CARDS: [what: string, make: (checkout: string, t: TestContext) => void, by
     { ...NOTHING, issue: "LAB-14", name: "lab-14-old-ways", title: "Old ways", status: "Stuck", line: "<path> can't be used: factory.yaml: there isn't one in <path>", stuck: "<path> can't be used: factory.yaml: there isn't one in <path>", cost: 0.5, issueLink: "https://linear.app/acme/issue/LAB-14" },
   ],
   [
+    "that works, and whose factory can't be read",
+    (checkout, t) => {
+      const folder = newCard(checkout, "Works on", "Works on", [handedOff("plan", "The plan.", "build")]);
+      change(folder, { factory: path.join(checkout, "gone") });
+      t.after(lockRun(folder) ?? assert.fail("it is locked already"));
+    },
+    "works-on",
+    { ...NOTHING, name: "works-on", title: "Works on", status: "Working", line: "<path> can't be used: factory.yaml: there isn't one in <path>" },
+  ],
+  [
     "that ended with no pull request",
     (checkout) => saveSeen(newCard(checkout, "Never opened", "Never opened", [handedOff("pr", "Done.", END)]), { pull: "none", text: "ended after pr, with no pull request", needsYou: true, handoffs: 1, url: null }),
     "never-opened",
@@ -135,9 +145,43 @@ test("get_card gives all of how one card stands, and nothing else", async (t) =>
   const remote = await startRemote(t);
   for (const [what, , by, given] of CARDS) {
     for (const card of [by].flat()) {
-      const { isError, found } = await getCard(remote, { card });
-      assert.deepEqual([isError, found], [false, { ...given, repo: link, space: "acme" }], `a card ${what}, by ${card}`);
+      const answer = await getCard(remote, { card });
+      const { stands, ...found } = answer.found;
+      assert.deepEqual([answer.isError, found], [false, { ...given, repo: link, space: "acme" }], `a card ${what}, by ${card}`);
+      assert.match(stands, STANDS, what);
+      assert.deepEqual(await getCard(acting(remote), { card }), answer, `a card ${what}, with the act token`);
     }
+  }
+});
+
+/** What `stands` is, which has room for no path, command or process. */
+const STANDS = /^[\da-f]{16}$/;
+
+const AT_BUILD = [handedOff("plan", "The plan.", "build")];
+
+/** Each row is what changes of a card, the hand-offs that it has before, what changes it, and the one field of status, step and asks that is another one then, or null when none of them is. */
+const MOVES: [what: string, handoffs: Run["handoffs"], move: (folder: string, t: TestContext) => void, field: "status" | "step" | "asks" | null, isSame?: true][] = [
+  ["its status", AT_BUILD, (folder, t) => t.after(lockRun(folder) ?? assert.fail("it is locked already")), "status"],
+  ["its step", AT_BUILD, (folder) => change(folder, { handoffs: [handedOff("plan", "The plan.", "review")] }), "step"],
+  ["what it asks", [asked("Which?")], (folder) => change(folder, { handoffs: [asked("Which one?")] }), "asks"],
+  ["how many hand-offs its run has", AT_BUILD, (folder) => change(folder, { handoffs: [...AT_BUILD, handedOff("build", "Built.", "review"), handedOff("review", "Not yet.", "build")] }), null],
+  ["only its cost", AT_BUILD, (folder) => logs(folder, "plan", "done", { cost: 0.5 }), null, true],
+];
+
+test("get_card gives another stands once the card's status, its step, what it asks or how many hand-offs it has is another, and the same one otherwise", async (t) => {
+  const { checkout } = aRepo(t);
+  inSpace(t, checkout, { name: "acme" });
+  const remote = await startRemote(t);
+  for (const [i, [what, handoffs, move, field, isSame = false]] of MOVES.entries()) {
+    const folder = newCard(checkout, `Card ${i}`, `Card ${i}`, handoffs);
+    const given = async () => (await getCard(remote, { card: `card-${i}` })).found;
+    const before = await given();
+    assert.equal((await given()).stands, before.stands, "it is the same while nothing changes");
+    move(folder, t);
+    const after = await given();
+    assert.deepEqual((["status", "step", "asks"] as const).filter((one) => after[one] !== before[one]), field === null ? [] : [field], what);
+    if (isSame) assert.notEqual(after.cost, before.cost);
+    assert.equal(after.stands === before.stands, isSame, what);
   }
 });
 
@@ -297,6 +341,7 @@ for (const [why, make, stands] of NO_ISSUE) {
     const remote = await startRemote(t);
     const { found } = await getCard(remote, { card: "lab-12-export-orders" });
     assert.match(found.line, stands);
+    assert.match(found.stands, STANDS);
     assert.deepEqual([found.issue, found.step, found.stuck], [null, null, found.line]);
     const text = `${NONE}\nIt may be in what hive can't read:\n- the card lab-12-export-orders in the repo ${link} of the space acme: ${found.line}`;
     assert.deepEqual(await getCard(remote, { card: "LAB-12" }), { isError: true, text, found: null });

@@ -9,6 +9,7 @@ import { MOST_TIMES } from "../../src/card/position.ts";
 import type { Handoff } from "../../src/card/run-types.ts";
 import { holdOf, lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
 import { git } from "../../src/git/git.ts";
+import { takeRun } from "../../src/watch/common.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { didOf, ghPull, noteDocker } from "../fake-claude.ts";
 import { BRANCH, CONFLICT, FAILED, NOTE, SLICE, URL, detach, handoff, idle, opened, sentBack, watched } from "../fake-watch.ts";
@@ -118,23 +119,38 @@ for (const [where, handoffs, step, onBranch, text] of KILLED) {
   });
 }
 
-/** Each row is where a card had got to that the human has stopped, what is wrong with its pull request, whether it is on its branch, how it stands, and whether `hive answer` goes on with it too. */
-const HELD: [where: string, handoffs: Handoff[], problem: object, onBranch: boolean, text: string, answer: boolean][] = [
+/** Each row is where a card had got to that the human has stopped, or that an app has, what is wrong with its pull request, whether it is on its branch, how it stands, and whether `hive answer` goes on with it too. */
+const HELD: [where: string, handoffs: Handoff[], problem: object, onBranch: boolean, text: string, answer: boolean, by?: "app"][] = [
   ["partway through a fix", [...sentBack(1), handoff("pr", "review")], CONFLICT, true, `stopped by you before review was done, ${URL}`, true],
   ["at its end, with a conflict", [opened], CONFLICT, true, `stopped by you after pr was done, ${URL}`, false],
   ["at its end, with a failed check", [opened], FAILED, true, `stopped by you after pr was done, ${URL}`, false],
   ["partway through a fix, on no branch", [...sentBack(1), handoff("pr", "review")], CONFLICT, false, `stopped by you before review was done ${NOTE}`, true],
+  ["partway through a fix", [...sentBack(1), handoff("pr", "review")], CONFLICT, true, `stopped by an app before review was done, ${URL}`, true, "app"],
+  ["at its end, with a conflict", [opened], CONFLICT, true, `stopped by an app after pr was done, ${URL}`, false, "app"],
 ];
 
-for (const [where, handoffs, problem, onBranch, text, answer] of HELD) {
-  test(`a card that the human stopped ${where} is left stopped`, async (t) => {
+for (const [where, handoffs, problem, onBranch, text, answer, by] of HELD) {
+  test(`a card that ${by === undefined ? "the human" : "an app"} stopped ${where} is left stopped`, async (t) => {
     const { folder, gh, calls, watch } = watched(t, handoffs);
     gh.set({ [BRANCH]: ghPull(problem) });
     if (!onBranch) detach(folder);
-    holdOf(folder).put();
+    holdOf(folder).put(by);
     const stands = await pass(watch);
     await idle(watch);
     assert.deepEqual(stands, [{ card: "a-card", folder, text, needsYou: true, resume: true, answer }]);
     assert.equal(calls().length, 0);
   });
 }
+
+test("a card that was stopped since the pass looked isn't taken up, and the watch says who stopped it", (t) => {
+  const { folder } = watched(t, [handoff("build", "review")]);
+  const card = { folder, branch: BRANCH };
+  for (const [by, says] of [["you", "you have just stopped it"], ["app", "an app has just stopped it"], ["Linear", "it was just stopped from Linear"]] as const) {
+    holdOf(folder).put(by);
+    assert.equal(takeRun(card, readRun(folder)!), says);
+    holdOf(folder).lift();
+  }
+  const free = takeRun(card, readRun(folder)!);
+  assert.ok(typeof free === "function", "each let go of the run");
+  free();
+});

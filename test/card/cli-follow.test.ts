@@ -254,7 +254,7 @@ for (const [why, put, error, left] of NOT_KEPT) {
 }
 
 /** Each row is how a card's hive ends while hive follow follows it. `start` starts the card, and gives back what ends that hive. Then comes how the card stands. */
-const ENDS: [how: string, start: (t: TestContext) => Promise<{ checkout: string; folder: string; end: () => void }>, stands: string][] = [
+const ENDS: [how: string, start: (t: TestContext) => Promise<{ checkout: string; folder: string; end: () => void }>, stands: string | RegExp][] = [
   [
     "a watch started the card's hive and its session gives no answer",
     async (t) => {
@@ -276,6 +276,22 @@ const ENDS: [how: string, start: (t: TestContext) => Promise<{ checkout: string;
       return { checkout, folder, end: () => assert.match(hive(folder, "stop").stdout, /^The card has stopped\./) };
     },
     "Stuck: stopped before plan was done",
+  ],
+  [
+    "hive stop stops it, with a run that can't be read since before hive follow began and that hive has no record of",
+    async (t) => {
+      const { started } = workingClaude(t);
+      const { checkout } = clonedRepo(t);
+      const folder = path.join(`${checkout}-worktrees`, "a-card");
+      const { printed } = await fromChat(checkout, "run", FACTORY, "A card");
+      remember(runnerOf(folder) ?? assert.fail(`no hive runs the card: ${printed}`));
+      await until("the agent is at work", () => existsSync(started) && agentIn(folder) !== null);
+      remember();
+      recordOf(folder).drop();
+      writeFileSync(fileOf(folder), "{");
+      return { checkout, folder, end: () => assert.match(hive(folder, "stop").stdout, /^The card has stopped\./) };
+    },
+    /^Stuck: The run in \S+hive-run\.json can't be read, so this card can't go on\. /,
   ],
   [
     "hive run started it in a terminal and Ctrl-C stops it there",
@@ -678,6 +694,11 @@ const IN_TRIAL = "This is a benchmark's trial, and hive keeps nothing of what it
 /** Each row is where hive follow is refused, given a repo's main folder and a card's worktree, and what it says. */
 const REFUSED: [where: string, folderOf: (checkout: string, folder: string) => string, says: (checkout: string) => string][] = [
   ["a checkout with no run, as hive stop is", (checkout) => checkout, (checkout) => hive(checkout, "stop").stderr],
+  [
+    "the worktree of a card that isn't running, whose run can't be read and that hive has no record of, as hive stop is",
+    (_, folder) => (recordOf(folder).drop(), writeFileSync(fileOf(folder), "{"), folder),
+    (checkout) => hive(path.join(`${checkout}-worktrees`, "a-card"), "stop").stderr,
+  ],
   ["a benchmark's trial", (_, folder) => (asTrial(folder), folder), () => IN_TRIAL],
   [
     "a benchmark's trial whose run something else changed",

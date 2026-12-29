@@ -712,6 +712,7 @@ const NOT_BEGUN: [what: string, notBegun: NotBegun][] = [
   ["its process can't be noted", { scripts: noPs, says: NOT_NOTED }],
   ["its process can't be noted", { before: "Linear", scripts: noPs, says: NOT_NOTED }],
   ["its process can't be noted", { before: "you", scripts: noPs, says: NOT_NOTED }],
+  ["its process can't be noted", { before: "app", scripts: noPs, says: NOT_NOTED }],
   [
     "its process can't be noted, and a watch told of the last hand-offs and stopped the card from Linear while GitHub was asked",
     { scripts: (on, _, { hold, note }) => ({ ...noPs(on), gh: `rm -f "${note}"\nprintf Linear > "${hold}"\n${really("gh")}` }), says: NOT_NOTED, meanwhile: { hold: "Linear", note: null } },
@@ -740,7 +741,7 @@ const NOT_BEGUN: [what: string, notBegun: NotBegun][] = [
   ["Ctrl-C or hive stop comes as its process is noted", { before: "Linear", scripts: (on, interrupt) => ({ ps: `if ${on}; then ${interrupt("0")}; fi\n${really("ps")}` }), says: STAYS, stays: true }],
 ];
 for (const [what, { before, set, scripts, says, stays = false, meanwhile }] of NOT_BEGUN) {
-  const was = before === undefined ? "wasn't held" : before === "you" ? "the human had stopped" : "was stopped from Linear";
+  const was = before === undefined ? "wasn't held" : { you: "the human had stopped", Linear: "was stopped from Linear", app: "an app had stopped" }[before];
   test(`when ${what}, hive take says so, and ${stays ? "holds" : "leaves"} a card that ${was}${stays ? ", with auto-merge off" : " as it was, but for auto-merge, which stays off"}`, async (t) => {
     const { started } = workingClaude(t);
     const gh = fakeGh(t);
