@@ -110,6 +110,12 @@ aws iam add-role-to-instance-profile --instance-profile-name hive-rent --role-na
 
 The script installs Tailscale, the AWS CLI and, where it is missing, `iptables`, makes [the user that the tests run as](#the-user-that-the-tests-run-as), and has `rent/boot.sh` run at each boot from then on. It refuses a machine that has the workers' token, is joined to Tailscale or has a worker, since an image would hold that too. It also removes the key by which Tailscale knows this machine, so that each machine from the image gets one of its own.
 
+**When it says `Tailscale isn't installed:` and two SHA-256 sums,** the install script that it downloaded from Tailscale isn't the one whose sum `rent/image.sh` holds, and it ran nothing of it. That is so whenever Tailscale has changed its script, and `rent/image.sh` then stops there until `tailscale_sum` in it is updated. First read what changed in Tailscale's script, since `rent/image.sh` runs it as root. Then take the new sum, which this prints on the machine:
+
+```sh
+curl --fail --silent --show-error --location https://tailscale.com/install.sh | sha256sum
+```
+
 **Stop it, and make the image.** `create-image` prints the image's ID, which the commands after it need. The machine has done its work then, so terminate it:
 
 ```sh
