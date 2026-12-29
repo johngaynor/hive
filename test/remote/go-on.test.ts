@@ -211,7 +211,8 @@ const KEPT = "The card was given the answer, but couldn't go on. What hive remot
 const UNREAD = (does: string) => `hive was told to ${does} the card, which ended with an error, and hive can't give how the card stands now.`;
 const TOLD = "The card was told to go on, but couldn't. What hive remote prints says why.";
 const STILL = (does: string) => `hive was told to ${does} the card, but didn't say within 2 minutes that it goes on. It may still.`;
-const STILL_UNREAD = (does: string) => `hive was told to ${does} the card, but didn't say within 2 minutes that it goes on, and hive can't give how the card stands now. It may still go on.`;
+const UNSURE = (does: string) => `hive was told to ${does} the card, which ended with an error, and hive can't read the card's run, so it can't tell what came of that.`;
+const STILL_UNREAD =(does: string) => `hive was told to ${does} the card, but didn't say within 2 minutes that it goes on, and hive can't give how the card stands now. It may still go on.`;
 const FAILS = { answer_card: "Not answered: hive couldn't answer the card. What hive remote prints says why.", resume_card: "Not resumed: hive couldn't resume the card. What hive remote prints says why." };
 
 /** Each row is a tool, how the command ends that it has run, the card's hand-offs before that, what has happened to the card by then, what is answered, or null when the card is given, and what the record says that the call did. */
@@ -224,7 +225,8 @@ const ENDS: [tool: Tool, how: string, ended: Ended, handoffs: Handoff[], happens
   ["answer_card", "late", LATE!, ASKS, () => {}, `${STILL("answer")} It is now Asking: plan.`, "done"],
   ["answer_card", "late, with the card gone", LATE!, ASKS, (folder) => rmSync(folder, { recursive: true }), `${STILL_UNREAD("answer")} ${NONE}`, "done"],
   ["answer_card", "late, with a token that can't be read", LATE!, ASKS, (_, t) => spoilToken(t), `${STILL_UNREAD("answer")} ${NO_TOKEN}`, "done"],
-  ["answer_card", "with an error, with a run that can't be read", ERROR!, ASKS, spoilRun, `${OTHER} It is now Stuck.`, "refused"],
+  ["answer_card", "with an error, with a run that can't be read", ERROR!, ASKS, spoilRun, `${UNSURE("answer")} It is now Stuck.`, "done"],
+  ["answer_card", "with an error, with a run that something other than hive changed", ERROR!, ASKS, (folder) => writeFileSync(fileOf(folder), `${readFileSync(fileOf(folder), "utf8")}\n`), `${UNSURE("answer")} It is now Stuck.`, "done"],
   ["answer_card", "with an error, once a question had the answer",ERROR!, ASKS, (folder) => change(folder, { handoffs: [asked("Which?", "A number.")] }), `${KEPT} It is now Stuck: plan.`, "done"],
   ["answer_card", "with an error, once a stuck step had the text", ERROR!, FAILED, (folder) => change(folder, { told: [{ text: "A number.", after: 1 }] }), `${KEPT} It is now Stuck: plan.`, "done"],
   ["answer_card", "with an error, after the human's own answer", ERROR!, ASKS, (folder) => change(folder, { handoffs: [asked("Which?", "A letter.")] }), `${ANSWERED} It is now Stuck: plan.`, "refused"],
@@ -237,7 +239,7 @@ const ENDS: [tool: Tool, how: string, ended: Ended, handoffs: Handoff[], happens
   ["resume_card", "with an error, with the card gone", ERROR!, FAILED, (folder) => rmSync(folder, { recursive: true }), `${UNREAD("resume")} ${NONE}`, "done"],
   ["resume_card", "late", LATE!, FAILED, () => {}, `${STILL("resume")} It is now Stuck: plan.`, "done"],
   ["resume_card", "late, with the card gone", LATE!, FAILED, (folder) => rmSync(folder, { recursive: true }), `${STILL_UNREAD("resume")} ${NONE}`, "done"],
-  ["resume_card", "with an error, with a run that can't be read", ERROR!, FAILED, spoilRun, `${MOVED} It is now Stuck.`, "refused"],
+  ["resume_card", "with an error, with a run that can't be read", ERROR!, FAILED, spoilRun, `${UNSURE("resume")} It is now Stuck.`, "done"],
   ["resume_card", "with an error, as the watch has the card by then",ERROR!, FAILED, (folder, t) => works(t, folder), `${MOVED} It is now Working: plan.`, "refused"],
   ["resume_card", "with an error, once the card was told to go on", ERROR!, FAILED, (folder) => change(folder, { handoffs: RESUMED }), `${TOLD} It is now Stuck: plan.`, "done"],
   ["resume_card", "with an error, once a sub-issue was made of a card that was resumed before", ERROR!, sliced(), (folder) => change(folder, { handoffs: sliced({ id: "1", name: "LAB-1", title: "First part", link: "https://linear.app/acme/issue/LAB-1" }) }), `${TOLD} It is now Stuck.`, "done"],

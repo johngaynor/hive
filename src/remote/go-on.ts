@@ -86,26 +86,28 @@ async function goOn(asked: string, { does, done, command, refusal, text }: Way, 
   }
   if (ok) return after.whole;
   if (isLate) throw new DoneAnyway(withNow(`${late}. It may still.`, after.whole));
+  const told = wasTold();
+  if (told === null) throw new DoneAnyway(withNow(`hive was told to ${does} the card, which ended with an error, and hive can't read the card's run, so it can't tell what came of that.`, after.whole));
   // While the card works, another hive has it, such as that of the same call made twice, and what it was told is from there.
-  if (after.whole.status !== "Working" && wasTold()) throw new DoneAnyway(withNow(`The card was ${text === undefined ? "told to go on, but couldn't" : "given the answer, but couldn't go on"}. What hive remote prints says why.`, after.whole));
+  if (after.whole.status !== "Working" && told) throw new DoneAnyway(withNow(`The card was ${text === undefined ? "told to go on, but couldn't" : "given the answer, but couldn't go on"}. What hive remote prints says why.`, after.whole));
   throw new ToolFailed(refusal(after.one, after.whole) ?? withNow(`Not ${done}: hive couldn't ${does} the card. What hive remote prints says why.`, after.whole));
 }
 
-/** Looks at the card in `folder`, and gives back what tells whether hive resume has changed it since. */
-function watchMarks(folder: string): () => boolean {
+/** Looks at the card in `folder`, and gives back what tells whether hive resume has changed it since, or null when its run couldn't be read one of the two times. */
+function watchMarks(folder: string): () => boolean | null {
   const before = marksOf(folder);
   return () => {
     const now = marksOf(folder);
-    return before !== null && now !== null && now !== before;
+    return before === null || now === null ? null : now !== before;
   };
 }
 
-/** Looks at the run in `folder`, and gives back what tells whether it was given `text` since. */
-function watchText(folder: string, text: string): () => boolean {
+/** Looks at the run in `folder`, and gives back what tells whether it was given `text` since, or null when it couldn't be read one of the two times. */
+function watchText(folder: string, text: string): () => boolean | null {
   const before = timesTold(folder, text);
   return () => {
     const now = timesTold(folder, text);
-    return before !== null && now !== null && now > before;
+    return before === null || now === null ? null : now > before;
   };
 }
 

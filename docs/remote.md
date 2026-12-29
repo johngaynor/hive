@@ -300,6 +300,7 @@ Otherwise the tool fails, says why, and changes nothing. Each of these texts but
 When `hive answer` was run but ended with an error or took too long, what it said is only in what `hive remote` prints, since it names folders and commands on this computer. The tool then gives the first of these that is so, or one of the texts above when the card has moved on:
 
 - **`hive was told to answer the card, but didn't say within 2 minutes that it goes on. It may still.`** `hive remote` then ended `hive answer`, but what that started may go on.
+- **`hive was told to answer the card, which ended with an error, and hive can't read the card's run, so it can't tell what came of that.`** The answer may be kept or not.
 - **`The card was given the answer, but couldn't go on. What hive remote prints says why.`** The answer is kept, so once what is wrong is put right, `resume_card` or `hive resume` goes on with it.
 - **`Not answered: hive couldn't answer the card. What hive remote prints says why.`**
 
