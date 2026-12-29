@@ -24,6 +24,7 @@ const EVENTS: [event: EventName, fields: EventFields, head: string, silent: bool
   ["waiting-on-you", { ...CARD, summary: "Needs you: held back", pull: PULL, issue: LINEAR }, "lab-12-a-card: A card", false, [["Open PR", PULL], ["Open in Linear", LINEAR]]],
   ["limit-wait", { ...CARD, summary: "build waits for the weekly limit, until Mon 6am", issue: LINEAR }, "lab-12-a-card: A card", true, [["Open in Linear", LINEAR]]],
   ["cant-rent", { summary: "hive can't reach AWS with this computer's sign-in: Unable to locate credentials. Sign in, such as with aws sso login or aws configure, and run this again. 10 runs wait." }, "The dispatcher can't rent", false, []],
+  ["cant-start", { repo: "/code/api", summary: "No issue in Todo is started: claude isn't installed, or isn't on your PATH" }, "The watch of api can't start claude", false, []],
   ["started", { ...CARD, summary: "Started, at plan" }, "lab-12-a-card: A card", true, []],
   ["pr-opened", { ...CARD, summary: `pr opened its pull request, ${PULL}`, pull: PULL }, "lab-12-a-card: A card", true, [["Open PR", PULL]]],
   ["merged", { ...CARD, summary: `Merged, ${PULL}`, pull: PULL }, "lab-12-a-card: A card", true, [["Open PR", PULL]]],
@@ -54,7 +55,7 @@ async function seenToLast(saved: (name: string) => string | null) {
   await wait(1200); // Several passes, so that nothing more is sent, and nothing is said again.
 }
 
-const DEFAULTS = ["needs-human", "failed", "waiting-on-you", "limit-wait", "cant-rent"];
+const DEFAULTS = ["needs-human", "failed", "waiting-on-you", "limit-wait", "cant-rent", "cant-start"];
 
 /** Each row is how `~/.hive/notify` is, the events that are then sent, and what the notifier's output says once of it, if anything. */
 const SWITCHES: [name: string, notify: string | null | { folder: true }, sent: string[], says: RegExp | null][] = [
@@ -77,7 +78,7 @@ for (const [name, notify, sent, says] of SWITCHES) {
     else {
       assert.equal(problems.length, 1, notifier.said());
       assert.match(problems[0]!, says);
-      assert.match(problems[0]!, /so the notifier sends the defaults: needs-human, failed, waiting-on-you, limit-wait, cant-rent\./);
+      assert.match(problems[0]!, /so the notifier sends the defaults: needs-human, failed, waiting-on-you, limit-wait, cant-rent, cant-start\./);
       for (const event of ALL) assert.ok(problems[0]!.includes(event), `${event} isn't in ${problems[0]}`);
     }
     assert.equal(await notifier.stop(), 130);

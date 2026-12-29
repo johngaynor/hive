@@ -41,6 +41,8 @@ export interface Watch {
   foundParents: Map<string, Closing["closed"]>;
   /** What was said last of each issue in Todo that couldn't be started, and of the team when its issues there couldn't be read or the factory for them couldn't be told, by its name, so that it isn't said again on every pass. */
   todoSaid: Map<string, string>;
+  /** Why claude couldn't be started last, for an issue in Todo, so that it isn't said again on every pass, or null once it can be. */
+  claudeSaid: string | null;
   /** When it last tried to archive the team's closed issues, in milliseconds, or null when it hasn't yet. */
   archiveTried: number | null;
   /** Why they couldn't all be archived last, so that it isn't said again on every try, or null once they can be. */
