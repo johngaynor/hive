@@ -44,7 +44,7 @@ const NONE = "No machine has a price, so none counts as rented. Set one with hiv
 
 test("hive machine price takes a machine by the name that Tests shows, or one that isn't connected, says what it did, and refuses a price or a name that can't be one, and this computer", async (t) => {
   const home = ownHome(t, "exit 0");
-  mkdirSync(path.join(home, ".hive"));
+  mkdirSync(path.join(home, ".hive"), { recursive: true });
   writeFileSync(path.join(home, ".hive/name"), "john\n");
   const { process: dispatcher, said } = await dispatcherIn(home);
   startWorker(otherComputer(t, tokenOf(home)), portOf(home), "you@mini");

@@ -180,7 +180,7 @@ test("the name of the dispatcher's own worker is heard from this computer alone,
 
 /** Puts `text` in the file with the name of the computer that has that home folder, or in the one with the address that its dispatcher listens on. */
 function setIn(home: string, file: "name" | "address", text: string): void {
-  mkdirSync(path.join(home, ".hive"));
+  mkdirSync(path.join(home, ".hive"), { recursive: true });
   writeFileSync(path.join(home, ".hive", file), text);
 }
 

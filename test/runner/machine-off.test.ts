@@ -93,7 +93,7 @@ test("a machine that is switched off gets no new runs while the other takes them
 
 test("hive machine takes a machine by the name that Tests shows, says what it did or that it was so already, and refuses one that the dispatcher doesn't list", async (t) => {
   const home = ownHome(t, "exit 0");
-  mkdirSync(path.join(home, ".hive"));
+  mkdirSync(path.join(home, ".hive"), { recursive: true });
   writeFileSync(path.join(home, ".hive/name"), "john\n");
   const { process: dispatcher, said } = await dispatcherIn(home);
   const mini = otherComputer(t, tokenOf(home));

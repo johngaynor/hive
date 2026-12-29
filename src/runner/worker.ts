@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
 import type { ClientRequest, IncomingMessage } from "node:http";
+import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -346,12 +347,21 @@ export function runScript(): string {
   return keyless + sandboxSettings() + scriptText("overdue.sh") + scriptText("sandbox.sh") + scriptText("worker.sh");
 }
 
-/** What worker.sh runs the tests in on a Mac. */
-const SANDBOX = "/usr/bin/sandbox-exec";
+/** The three places by which worker.sh tells how the tests run here. */
+interface Places {
+  /** What it runs them in on a Mac. */
+  sandbox: string;
+  /** The mark that rent/image.sh leaves, with the name of the tests' user. */
+  mark: string;
+  /** The file with which the owner lets them run where there is neither. */
+  file: string;
+}
 
-/** What a worker says at its start of how its tests are sandboxed: nothing where they are, as on a Mac. */
-export function sandboxNote(): string {
-  return existsSync(SANDBOX) ? "" : " Its tests aren't sandboxed, since this computer has no sandbox-exec.";
+const placesHere = (): Places => ({ sandbox: "/usr/bin/sandbox-exec", mark: "/etc/hive-tests-user", file: path.join(homedir(), ".hive/unsandboxed-tests") });
+
+/** What a worker says at its start when only the owner's file lets its tests run, with all of its user's rights, and otherwise nothing. That is also nothing where the mark names the worker's own user, as in the runs of hive's own tests, though they have that user's rights then too. */
+export function sandboxNote({ sandbox, mark, file }: Places = placesHere()): string {
+  return existsSync(sandbox) || existsSync(mark) || !existsSync(file) ? "" : " Its tests aren't sandboxed, since this computer has no sandbox-exec and has the file ~/.hive/unsandboxed-tests.";
 }
 
 /** What the tests and npm get of this process's environment. They get none of hive's keys and no secret for agents, since they could print them, nor what reaches GitHub. AWAKE is for this process alone. */

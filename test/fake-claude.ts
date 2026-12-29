@@ -29,6 +29,13 @@ const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));
 process.env.HOME = home;
 process.on("exit", () => rmSync(home, { recursive: true }));
 
+/** Lets a worker with that home folder run tests on a computer with no sandbox for them, as Linux is, by the file with which its owner says so. ~/.hive gets the usual mode, so that a test still sees that hive closes it to others. */
+export function letTestsRun(home: string): void {
+  mkdirSync(path.join(home, ".hive"), { recursive: true });
+  writeFileSync(path.join(home, ".hive/unsandboxed-tests"), "");
+}
+letTestsRun(home);
+
 // hive's own factories import a repo on GitHub, so what they import is there as if hive had fetched it before.
 fetchShipped(home);
 process.env.GIT_ALLOW_PROTOCOL = "file:ext"; // So that a test that would fetch over the network all the same fails, rather than reach it. A few tests stand in for a remote with git's ext.

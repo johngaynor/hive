@@ -88,7 +88,7 @@ test("initialize gives back a version that hive remote knows, and otherwise the 
 
 /** Puts `text` in the file with the address that servers listen on, on the computer that has that home folder. */
 function setAddress(home: string, text: string): void {
-  mkdirSync(path.join(home, ".hive"));
+  mkdirSync(path.join(home, ".hive"), { recursive: true });
   writeFileSync(path.join(home, ".hive/address"), text);
 }
 

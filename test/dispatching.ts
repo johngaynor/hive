@@ -26,7 +26,7 @@ import { git } from "../src/git/git.ts";
 import { lockRun, saveRun } from "../src/card/run-file.ts";
 import { readTests } from "../src/runner/tests-report.ts";
 import { makeWorktree } from "../src/git/worktree.ts";
-import { TAKES_AREAS, clonedRepo, commands, newRun, setEnv, until as untilIn } from "./fake-claude.ts";
+import { TAKES_AREAS, clonedRepo, commands, letTestsRun, newRun, setEnv, until as untilIn } from "./fake-claude.ts";
 import { heard } from "./heard.ts";
 
 export const CLI = path.join(import.meta.dirname, "../src/cli.ts");
@@ -151,10 +151,11 @@ export function sandboxMark(): NodeJS.ProcessEnv {
   return mark === undefined ? {} : { HIVE_SANDBOX: mark };
 }
 
-/** Gives the test a home folder of its own, and a login shell that leaves the PATH as the test has it. */
+/** Gives the test a home folder of its own, where workers may run tests, and a login shell that leaves the PATH as the test has it. */
 export function ownHome(t: TestContext, just: string): string {
   const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));
   t.after(() => rmSync(home, { recursive: true }));
+  letTestsRun(home);
   setEnv(t, "HOME", home);
   setEnv(t, "SHELL", path.join(commands(t, { just: TAKES_AREAS + just, shell: 'exec sh -c "$2"' }), "shell"));
   return home;
@@ -357,10 +358,11 @@ export interface Computer {
   cli?: string;
 }
 
-/** Another computer, as far as hive can tell: a home folder of its own, with the token in it when there is one. */
+/** Another computer, as far as hive can tell: a home folder of its own, where workers may run tests, with the token in it when there is one. */
 export function otherComputer(t: TestContext, token?: string): Computer {
   const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-other-")));
   t.after(() => rmSync(home, { recursive: true }));
+  letTestsRun(home);
   const bin = path.join(home, "bin");
   mkdirSync(bin);
   if (token !== undefined) {

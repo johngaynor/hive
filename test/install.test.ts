@@ -292,7 +292,7 @@ function launch(mini: Mac): Launched {
 test("hive install worker has launchd start the worker now, at login and each time that it ends, and one with another address and name takes its place", async (t) => {
   const mini = mac(t, "worker");
   const log = path.join(mini.home, ".hive/worker.log");
-  mkdirSync(path.dirname(log));
+  mkdirSync(path.dirname(log), { recursive: true });
   writeFileSync(log, "from before\n", { mode: 0o644 });
   const first = mini.hive("install", "worker", "100.64.0.1", "mini");
   assert.deepEqual([first.status, first.stderr], [0, ""]);
@@ -1008,7 +1008,7 @@ const leftOn = ({ unit, log }: Linux) => [...(existsSync(path.dirname(unit)) ? r
 
 test("on Linux, hive install worker has systemd start the worker now, at boot and each time that it ends, one with another address and name takes its place, and one that systemd refuses leaves only the log from before", async (t) => {
   const box = linux(t);
-  mkdirSync(path.dirname(box.log));
+  mkdirSync(path.dirname(box.log), { recursive: true });
   writeFileSync(box.log, "from before\n", { mode: 0o644 });
   const first = box.hive("install", "worker", "100.64.0.1", "box");
   assert.deepEqual([first.status, first.stdout, first.stderr], [0, startedOnLinux(box, "box"), ""]);
