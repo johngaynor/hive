@@ -41,6 +41,8 @@ export interface Remote {
   home: string;
   url: string;
   token: string;
+  /** Its token for tools that act. */
+  act: string;
   said: () => string;
   /** Stops it as Ctrl-C does, and gives back what it ended with. */
   stop: () => Promise<number | null>;
@@ -58,9 +60,12 @@ export async function startRemote(t: TestContext, home = process.env.HOME!, chec
   });
   await has("Ctrl-C", 30);
   const url = /http:\S+\/mcp/.exec(said())?.[0] ?? assert.fail(said());
-  const token = existsSync(remoteFileIn(home, "token")) ? readFileSync(remoteFileIn(home, "token"), "utf8") : assert.fail("it made no token");
-  return { process: running, home, url, token, said, stop: () => (running.kill("SIGINT"), ended) };
+  const [token, act] = ["token", "act-token"].map((name) => (existsSync(remoteFileIn(home, name)) ? readFileSync(remoteFileIn(home, name), "utf8") : assert.fail(`it made no ${name}`))) as [string, string];
+  return { process: running, home, url, token, act, said, stop: () => (running.kill("SIGINT"), ended) };
 }
+
+/** The same hive remote, asked with its act token. */
+export const acting = <Asked extends Pick<Remote, "act">>(remote: Asked): Asked & { token: string } => ({ ...remote, token: remote.act });
 
 /** Sends `body` to a hive remote, with its token unless `headers` says otherwise, where null leaves a header out. A body that is no text is sent as JSON. */
 export async function send({ url, token }: Pick<Remote, "url" | "token">, body: unknown, { headers = {}, method = "POST" }: { headers?: Record<string, string | null>; method?: string } = {}) {
@@ -76,7 +81,7 @@ export async function send({ url, token }: Pick<Remote, "url" | "token">, body: 
 }
 
 /** The result of a call of the tool `name`, once the text in it is seen to have the same as its structuredContent, when it has that. */
-async function call<Found>(remote: Remote, name: string, args: unknown) {
+async function call<Found>(remote: Pick<Remote, "url" | "token">, name: string, args: unknown) {
   const { status, json } = await send(remote, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
   assert.equal(status, 200);
   const { content, structuredContent, isError } = json.result as { content: { type: string; text: string }[]; structuredContent?: Found; isError?: boolean };
@@ -92,12 +97,15 @@ export const listCards = (remote: Remote, args: unknown = {}) => call<{ cards: a
 export const listSpaces = (remote: Remote, args: unknown = {}) => call<{ spaces: { name: string; why: string | null; repos: { name: string; why: string | null }[] }[] }>(remote, "list_spaces", args);
 
 /** The result of a call of get_card, as call gives it. */
-export const getCard = (remote: Remote, args: unknown) => call<any>(remote, "get_card", args);
+export const getCard = (remote: Pick<Remote, "url" | "token">, args: unknown) => call<any>(remote, "get_card", args);
+
+/** The result of a call of stop_card, as call gives it, with whichever token `remote` has. */
+export const stopCard = (remote: Pick<Remote, "url" | "token">, args: unknown) => call<any>(remote, "stop_card", args);
 
 /** The result of a call of get_card_log, as call gives it. */
 export const getCardLog = (remote: Remote, args: unknown) => call<{ lines: any[] }>(remote, "get_card_log", args);
 
-/** The result of a call of each tool, in the order of tools/list, with arguments that it takes. */
+/** The result of a call of each tool that reads, in the order of tools/list, with arguments that it takes. */
 export const callEach = async (remote: Remote) => [await listSpaces(remote), await listCards(remote), await getCard(remote, { card: "a-card" }), await getCardLog(remote, { card: "a-card" })];
 
 /** What callEach gives where there are no spaces, and nothing that hive can't read. */

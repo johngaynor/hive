@@ -4,11 +4,10 @@
 // button does here only what it would do there, and only while the card still
 // stands as it did when the message was sent.
 
-import { execFile } from "node:child_process";
 import type { Event, EventName } from "../card/events.ts";
 import type { Card } from "../card/overview.ts";
 import { unprovenRun } from "../card/run-file.ts";
-import { NOTIFIERS } from "./index.ts";
+import { stopWay } from "../card/stop-way.ts";
 import { heldLines } from "./merge.ts";
 import type { Offer } from "./merge.ts";
 import type { Button, Sending } from "./notifier.ts";
@@ -188,10 +187,11 @@ export function wayOf(sent: Pick<Sent, "worktree" | "keys">, asked: Asked, card:
     }
     case "r":
       return sent.keys.resume !== undefined && card.resume?.key === sent.keys.resume ? way(card.resume.command, "hive resume") : stale("the card is no longer stuck where it was");
-    case "s":
-      // It has no way to stop while the human has its step, and still works, so what is said of any other card wouldn't be true.
-      if (card.yours) return stale(`you have its step, so there is nothing to stop. Leave its session with /exit${card.pid === null ? "" : `, or end it with: kill ${card.pid}`}`);
-      return sent.keys.stop !== undefined && card.stop !== null && stopKeyOf(card) === sent.keys.stop ? way(card.stop.command, "hive stop") : stale("the card is no longer working where it was");
+    case "s": {
+      const stop = stopWay(card, sent.keys.stop !== undefined && stopKeyOf(card) === sent.keys.stop);
+      if (stop === "theirs") return stale(`you have its step, so there is nothing to stop. Leave its session with /exit${card.pid === null ? "" : `, or end it with: kill ${card.pid}`}`);
+      return stop === "moved" ? stale("the card is no longer working where it was") : way(stop.command, "hive stop");
+    }
     default:
       return { not: "Not sent: this button runs no command." }; // Those that merge are seen to by themselves.
   }
@@ -209,25 +209,4 @@ export function wayOf(sent: Pick<Sent, "worktree" | "keys">, asked: Asked, card:
 function stopKeyOf(card: Card): string | null {
   const run = card.stop === null ? null : unprovenRun(card.folder);
   return run === null ? null : [card.stop!.key, run.started, run.handoffs.length].join(" ");
-}
-
-/** How long a command may take, in milliseconds. hive stop waits for the card's agent to end. */
-const PATIENCE = 120_000;
-
-/**
- * Runs `command` in `folder`, as the Dashboard does, and gives back what it
- * printed and whether it ended well. It is run as from a chat, so that a card
- * that it goes on with runs on by itself, and the command ends once that is
- * under way. It is given no notifier's token, which it has no need of.
- */
-export async function runIn(folder: string, command: string[]): Promise<{ ok: boolean; said: string }> {
-  const [program, ...args] = command;
-  const env: NodeJS.ProcessEnv = { ...process.env, HIVE_CHAT: "1" };
-  for (const key of NOTIFIERS.flatMap(({ keys }) => keys)) delete env[key];
-  return new Promise((resolve) => {
-    execFile(program === "node" ? process.execPath : program!, args, { cwd: folder, env, encoding: "utf8", timeout: PATIENCE }, (error, stdout, stderr) => {
-      const said = `${stderr.trim()}\n${stdout.trim()}`.trim();
-      resolve({ ok: error === null, said: error !== null && said === "" ? error.message : said });
-    });
-  });
 }

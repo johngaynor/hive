@@ -1,7 +1,8 @@
 // What the tool get_card of hive remote gives: all of how one card stands, with
 // what it asks or why it is stuck. The card is one of those that list_cards gives,
-// and each field is picked by itself here too.
+// and each field is picked by itself here too. stop_card gives a card so as well.
 
+import { createHash } from "node:crypto";
 import type { Card } from "../card/overview.ts";
 import { asListed, readCards, saidIn, shownOrNull } from "./cards.ts";
 import type { FoundCard, ListedCard } from "./cards.ts";
@@ -10,7 +11,7 @@ import { ToolFailed, cut, ownLineAnd, shown } from "./texts.ts";
 import type { Hidden } from "./texts.ts";
 
 /** A card, as the tool gives it. */
-interface WholeCard extends ListedCard {
+export interface WholeCard extends ListedCard {
   /** The step that it stands on, or null when it stands on none, or hive can't tell. */
   step: string | null;
   /** All that it asks, or null when it waits for no answer. */
@@ -23,12 +24,17 @@ interface WholeCard extends ListedCard {
   issueLink: string | null;
   /** Only of a card that waits on its pull request, and that a watch which runs now has seen. Null also when a card that went back to a step has one. */
   pullLink: string | null;
+  /** Another text once the card has moved on, as standsOf says, which a tool that acts on the card is given back. */
+  stands: string;
 }
 
 /** The one card that `asked` names, as the tool gives it. `read` is what readCards gives, and nothing is read after it, so all of the answer is of one moment. Throws a ToolFailed as findCard and readCards do. */
 export function getCard(asked: string, read = readCards()): WholeCard {
-  const { hidden } = read;
-  const one = findCard(asked, read);
+  return wholeOf(findCard(asked, read), read.hidden);
+}
+
+/** The card as the tool gives it. */
+export function wholeOf(one: FoundCard, hidden: Hidden): WholeCard {
   const { card, last } = one;
   const shownCard = asListed(one, hidden);
   return {
@@ -40,21 +46,32 @@ export function getCard(asked: string, read = readCards()): WholeCard {
     cost: card.cost,
     issueLink: shownOrNull(card.issue, hidden),
     pullLink: shownOrNull(card.link, hidden),
+    stands: standsOf(one),
   };
 }
 
+/** What tells whether the card still stands as it did: another text once its status, its step, what it asks or how many hand-offs it has is another, and also when another run is in its worktree. It is a hash, since what it asks can be long, and its key has the worktree's path. */
+function standsOf({ card, run }: FoundCard): string {
+  const parts = [card.folder, run?.started ?? null, card.status, stepOf(card), card.asks?.key ?? null, card.asks?.text ?? null, run?.handoffs.length ?? null];
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
+}
+
 /** The one card of those in `read` whose issue is `asked`, in capitals or not, or whose worktree has that name. Throws a ToolFailed when there is none, or several. */
-export function findCard(asked: string, { found, unread, hidden }: ReturnType<typeof readCards>): FoundCard {
+export function findCard(asked: string, read: ReturnType<typeof readCards>): FoundCard {
+  const { found, hidden } = read;
   const matching = found.filter(({ card }) => card.name === asked || card.id?.toLowerCase() === asked.toLowerCase());
   if (matching.length > 1) throw new ToolFailed(cut([`${matching.length} cards have that issue or worktree name:`, ...matching.map((one) => nameOf(one, hidden))].join("\n")));
   const [one] = matching;
-  if (one === undefined) {
-    // A card with no factory is one whose run couldn't be read, or that has none, so its issue may be the one that is asked for.
-    const unsure = found.filter(({ card }) => card.factory === null).map((one) => asListed(one, hidden)).map(({ space, repo, name, line }) => ({ space, repo, card: name, why: line }));
-    const missed = [...unsure, ...unread].map(({ space, repo, card, why }) => `- the ${card === null ? "" : `card ${card} in the `}${repo === null ? "" : `repo ${repo} of the `}space ${space}: ${why}`);
-    throw new ToolFailed(cut(["No card has that issue or worktree name.", ...(missed.length === 0 ? [] : ["It may be in what hive can't read:", ...missed])].join("\n")));
-  }
+  if (one === undefined) throw noCard(read);
   return one;
+}
+
+/** Says that no card of those in `read` is the one that is asked for, and what couldn't be read, where it may be. */
+export function noCard({ found, unread, hidden }: ReturnType<typeof readCards>): ToolFailed {
+  // A card with no factory is one whose run couldn't be read, or that has none, so its issue may be the one that is asked for.
+  const unsure = found.filter(({ card }) => card.factory === null).map((one) => asListed(one, hidden)).map(({ space, repo, name, line }) => ({ space, repo, card: name, why: line }));
+  const missed = [...unsure, ...unread].map(({ space, repo, card, why }) => `- the ${card === null ? "" : `card ${card} in the `}${repo === null ? "" : `repo ${repo} of the `}space ${space}: ${why}`);
+  return new ToolFailed(cut(["No card has that issue or worktree name.", ...(missed.length === 0 ? [] : ["It may be in what hive can't read:", ...missed])].join("\n")));
 }
 
 /** The card in the list of those that `asked` could mean. */

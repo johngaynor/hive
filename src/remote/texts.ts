@@ -38,9 +38,9 @@ const PATH = new RegExp(`(?:(?<=^|[${BEFORE}:]|file://)~?/|(?<=^|[${BEFORE}])//)
 /** A link, up to the next space or quote, or to an angle bracket. */
 const LINK = new RegExp(`(https?://[^\\s<>${QUOTES}]+)`, "giu");
 
-/** hive's own tokens that are on this computer: hive remote's and the dispatcher's two. Throws a ToolFailed when one is there and can't be read. */
+/** hive's own tokens that are on this computer: hive remote's two and the dispatcher's two. Throws a ToolFailed when one is there and can't be read. */
 export function ownTokens(): string[] {
-  return [remoteFile("token"), dispatcherFile("token"), dispatcherFile("own-token")].flatMap((file) => {
+  return [remoteFile("token"), remoteFile("act-token"),dispatcherFile("token"), dispatcherFile("own-token")].flatMap((file) => {
     try {
       const token = readFileSync(file, "utf8").trim();
       return token === "" ? [] : [token];
@@ -118,9 +118,13 @@ function unnamed(text: string): string {
 
 const lineOf = (text: string) => text.split("\n", 1)[0]!;
 
+/** The text with `<token>` in place of each of `tokens`, and all else as it is. */
+export function withoutTokens(text: string, tokens: string[]): string {
+  return tokens.reduce((left, token) => left.replaceAll(token, "<token>"), text);
+}
+
 function clean(text: string, { tokens, folders }: Hidden): string {
-  const without = tokens.reduce((left, token) => left.replaceAll(token, "<token>"), plain(text));
-  return without.split(LINK).map((part, i) => (i % 2 === 1 ? part : part.replace(folders, asPath).replace(PATH, (word) => (hasTwoParts(word) ? asPath(word) : word)))).join(""); // Every second part is a link.
+  return withoutTokens(plain(text), tokens).split(LINK).map((part, i) => (i % 2 === 1 ? part : part.replace(folders, asPath).replace(PATH, (word) => (hasTwoParts(word) ? asPath(word) : word)))).join(""); // Every second part is a link.
 }
 
 /** `<path>` in place of a path, with the marks at its end that are the sentence's and not the path's. */
