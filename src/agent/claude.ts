@@ -102,7 +102,7 @@ export class SessionError extends HiveError {
   session: (Pick<Session, "id"> & Partial<Session>) | undefined;
   /** The limit that it stopped at, when that is why. */
   limit: Limit | undefined;
-  /** What the log is to have when the system refused to start claude, when that is why. */
+  /** The code and the PATH that claude couldn't be started with, when that is why. */
   unstarted: Unstarted | undefined;
 
   constructor(message: string, session?: SessionError["session"], limit?: Limit, unstarted?: Unstarted) {
@@ -113,7 +113,7 @@ export class SessionError extends HiveError {
   }
 }
 
-/** The system's code for why it refused to start claude, such as ENOENT, and the whole PATH that it was looked for on. */
+/** The code for why claude couldn't be started, such as ENOENT, and the whole PATH that it was looked for on. From runSession, which is all that the log has, the code is always the system's. For a session that the human opens, it can also be Node's, or the ENOENT that readyToOpen gives when it finds no claude. */
 interface Unstarted {
   code: string | undefined;
   path: string | undefined;
@@ -288,7 +288,7 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
 
 // Why a session hasn't begun, in the same words for one that runs by itself and one that the human opens.
 
-/** Why no claude was started in `folder` with `env`, when the system gave `code` for that, such as ENOENT, which it also gives for a script whose interpreter is gone. */
+/** Why no claude was started in `folder` with `env`, by the `code` for that, such as ENOENT, which the system also gives for a script whose interpreter is gone. */
 function notStarted(code: string | undefined, folder: string, env: NodeJS.ProcessEnv): SessionError {
   const because = (why: string) => new SessionError(why, undefined, undefined, { code, path: env.PATH });
   const there = claudesOn(folder, env);
