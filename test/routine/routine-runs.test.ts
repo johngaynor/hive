@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { plain } from "../../src/plain.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { LIMIT, otherComputer, portOf, rowsIn, startDispatcher, startWorker, tokenOf } from "../dispatching.ts";
+import { fetchShipped } from "../factory/shipped-shared.ts";
 import { SAYS_VERSION, answered, clonedRepo, commands, modeOf, until } from "../fake-claude.ts";
 import { FLAKY, endedIn, hive, logOf, numbered, stateOf, testing, uses } from "./routine-shared.ts";
 
@@ -88,6 +89,7 @@ test("with a dispatcher running, the runs that a routine's agent starts at once 
   // The first run on each computer goes on until the other has one too, so that both are sure to have some.
   const both = (other: string) => `touch "$HOME/begun"; until [ -e "${other}/begun" ]; do sleep 0.05; done`;
   const { home, said: dispatcherSaid } = await startDispatcher(t, `${both('$(cat "$HOME/other")')}; echo "run $$"; printf "passed\\npassed\\n" >> "$HIVE_TESTS_REPORT"`);
+  fetchShipped(home); // The dispatcher's home is one of its own.
   const computer = otherComputer(t, tokenOf(home));
   writeFileSync(path.join(home, "other"), computer.home);
   computer.put("just", `${SAYS_VERSION}${both(home)}; echo "from mini $$"; printf "passed\\npassed\\npassed\\n" >> "$HIVE_TESTS_REPORT"`);

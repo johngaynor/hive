@@ -1,7 +1,7 @@
 // Gives the tests the repo that hive's own factories, factories/default and
-// factories/docs, import, so that no test asks GitHub for it. It calls no test(),
-// since test/count.ts loads it only once, and it doesn't import fake-claude.ts,
-// which calls it.
+// factories/docs, and its routines, in routines/, import, so that no test asks
+// GitHub for it. It calls no test(), since test/count.ts loads it only once, and it
+// doesn't import fake-claude.ts, which calls it.
 
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -51,18 +51,63 @@ const SHIPPED: Record<string, { workers: Record<string, string>; skills: Record<
 };
 
 /**
- * Puts what hive's own factories import in `home`, where hive keeps what it has
- * fetched, at the commit that their import files name. Each is a copy of the
- * test factory, with its workers renamed as SHIPPED says, with the skills, the
- * automations and the scorers there, each with a line of text, and with the export
- * manifest that has the one bundle that the import selects by.
+ * Each routine that hive ships, whose blueprint and bundle in hive-factories have
+ * its name too, with the name there of its step and of its worker, whether the step
+ * lets its agent start subagents, and what `x-hive` has at the top, if anything.
+ * They are written out here, and not taken from the folders in routines/, which
+ * name none of it but the step, in the automation.
+ */
+const ROUTINES: Record<string, { step: string; worker: string; subagents?: true; top?: string }> = {
+  "dead-code": { step: "find", worker: "finder", subagents: true },
+  "doc-promises": { step: "map", worker: "mapper", subagents: true },
+  "flaky-tests": { step: "judge", worker: "judge" },
+  guard: { step: "check", worker: "checker" },
+  lessons: { step: "read", worker: "reader", top: "{ pulls: 100 }" },
+  promises: { step: "verify", worker: "verifier" },
+  security: { step: "audit", worker: "auditor" },
+  "test-analysis": { step: "analyse", worker: "analyst", top: "{ uses: 30 }" },
+};
+
+/** Where hive keeps what the one import of hive's own folder `own`, such as factories/docs, gives, once it has fetched that, in `home`. */
+function importOf(home: string, own: string): string {
+  const { imports, problems } = readImports(path.join(import.meta.dirname, "../..", own));
+  if (imports.length !== 1) throw new Error(`${own} has to have one import: ${problems.join(", ")}`);
+  const { host, owner, repo, commit, path: at } = imports[0]!;
+  return path.join(home, ".hive/sources/exact", host, owner, repo, commit, at!);
+}
+
+/** Writes the export manifest in `folder` with one bundle, of the blueprint `name` and `workers`, which has its name too. */
+function writeManifest(folder: string, name: string, workers: string[]): void {
+  writeFileSync(path.join(folder, MANIFEST), `schemaVersion: "0.2.0"\nbundles:\n  ${name}:\n    blueprints: [${name}]\n    workers: [${workers.join(", ")}]\n`);
+}
+
+/**
+ * Puts what hive's own factories and routines import in `home`, where hive keeps
+ * what it has fetched, at the commit that their import files name, so only once for
+ * each home. Each factory is a copy of the test factory, with its workers renamed as
+ * SHIPPED says, and with the skills, the automations and the scorers there, each
+ * with a line of text. Each routine is a copy of the test routine, with its step,
+ * its worker and hive's own keys as ROUTINES says, and with a line for its prompt
+ * and one for its worker that have the routine's name. Each has the export manifest
+ * with the one bundle that the import selects by.
  */
 export function fetchShipped(home: string): void {
+  for (const [name, { step, worker, subagents, top }] of Object.entries(ROUTINES)) {
+    const routine = importOf(home, `routines/${name}`);
+    cpSync(path.join(import.meta.dirname, "../fixture/routine"), routine, { recursive: true });
+    const spec = path.join(routine, "factory.yaml");
+    let text = readFileSync(spec, "utf8").replace(/\bfind\b/g, step).replace(/\bfinder\b/g, worker);
+    if (subagents === undefined) text = text.replace(/^ +subagents: true\n/m, "");
+    if (top !== undefined) text = text.replace(/^repositories:/m, `x-hive: ${top}\n$&`);
+    writeFileSync(spec, text);
+    rmSync(path.join(routine, "stages/find.md"));
+    writeFileSync(path.join(routine, "stages", `${step}.md`), `The prompt of ${name}.\n`);
+    if (worker !== "finder") renameSync(path.join(routine, "workers/finder"), path.join(routine, "workers", worker));
+    writeFileSync(path.join(routine, "workers", worker, "worker.md"), `---\ndescription: Does ${name}.\nworkerRole: foreman\n---\nThe worker of ${name}.\n`);
+    writeManifest(routine, name, [worker]);
+  }
   for (const [name, { workers, skills, automations, scorers }] of Object.entries(SHIPPED)) {
-    const { imports, problems } = readImports(path.join(import.meta.dirname, "../../factories", name));
-    if (imports.length !== 1) throw new Error(`factories/${name} has to have one import: ${problems.join(", ")}`);
-    const { host, owner, repo, commit, path: at } = imports[0]!;
-    const factory = path.join(home, ".hive/sources/exact", host, owner, repo, commit, at!);
+    const factory = importOf(home, `factories/${name}`);
     cpSync(path.join(import.meta.dirname, "../fixture/factory"), factory, { recursive: true });
     const spec = path.join(factory, "factory.yaml");
     for (const [from, to] of Object.entries(workers)) {
@@ -82,7 +127,7 @@ export function fetchShipped(home: string): void {
       mkdirSync(path.join(factory, "scorers", scorer), { recursive: true });
       writeFileSync(path.join(factory, "scorers", scorer, "scorer.md"), `---\n${settings}\n---\nThe rubric of ${scorer}.\n`);
     }
-    writeFileSync(path.join(factory, MANIFEST), `schemaVersion: "0.2.0"\nbundles:\n  ${name}:\n    blueprints: [${name}]\n    workers: [${Object.values(workers).join(", ")}]\n`);
+    writeManifest(factory, name, Object.values(workers));
   }
 }
 

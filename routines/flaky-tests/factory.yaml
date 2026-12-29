@@ -5,13 +5,4 @@ repositories: []                # none, since it works in any repo
 workerDefaults:
   harness: { type: claude-code, model: "" }
 blueprint:
-  worker: judge
-  start: { to: judge }
-  stages:
-    judge:
-      worker: judge
-      x-model: opus
-      x-card: Flow/research      # its research step looks for the causes, so the routine doesn't
-      prompt: { file: stages/judge.md }
-      outputs: Each flaky test, with how often it failed and what went wrong, and each test that fails in every run.
-      to: end
+  extends: base/flaky-tests     # its step, worker and prompt are in hive-factories, at the commit in imports/base.yaml

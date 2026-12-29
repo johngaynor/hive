@@ -10,8 +10,8 @@ import { fileOf, git } from "../../src/git/git.ts";
 import { makeWorktree, throwawayOf } from "../../src/git/worktree.ts";
 import { readEnded } from "../../src/routine/ended.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
-import { DEAD_CODE, sharedRoutine } from "../factory/imports-shared.ts";
-import { API_KEY, answered, clonedRepo, commands, event, fakeClaude, fakeGhIssue, fakeKeychain, inSpace, linkSecondRepo, ownSpaceFolder, setAccount, setBilling, setEnv, subagentEvent, subagentStarted, swap } from "../fake-claude.ts";
+import { sharedRoutine } from "../factory/imports-shared.ts";
+import { API_KEY, ROUTINE, answered, clonedRepo, commands, event, fakeClaude, fakeGhIssue, fakeKeychain, inSpace, linkSecondRepo, ownSpaceFolder, setAccount, setBilling, setEnv, subagentEvent, subagentStarted, swap } from "../fake-claude.ts";
 import { FACTORY, asks } from "../fake-cli.ts";
 import { CLI, FLAKY, cutShortIn, endedIn, hive, numbered, stateOf, testing } from "./routine-shared.ts";
 
@@ -255,8 +255,8 @@ test("a routine's agent runs on the account that ~/.hive/account names", (t) => 
 test("only the agent of a routine with x-card is asked for a card, and told of it", async (t) => {
   const own = mkdtempSync(path.join(tmpdir(), "hive-"));
   t.after(() => rmSync(own, { recursive: true }));
-  cpSync(FLAKY, own, { recursive: true });
-  writeFileSync(path.join(own, "stages/judge.md"), "Look."); // The routine's own prompt has much to say of its card.
+  cpSync(ROUTINE, own, { recursive: true });
+  writeFileSync(path.join(own, "stages/find.md"), "Look.");
   const { checkout } = clonedRepo(t);
   const card = { title: "A title", text: "A text" };
   /** Does the routine as it is now, with an agent that answers with `answer`. */
@@ -273,7 +273,7 @@ test("only the agent of a routine with x-card is asked for a card, and told of i
   assert.deepEqual(["A title", " ", "Two\nlines"].map((text) => title.test(text)), [true, false, false], "a title is one line");
   assert.deepEqual([labelled.report.card?.title, labelled.report.card?.label], ["A title", "Flow/research"]);
 
-  swap(own, "factory.yaml", "x-card: Flow/research", "");
+  swap(own, "factory.yaml", "        card: Flow/research\n", "");
   const without = await ask({ report: "Found." });
   assert.deepEqual([without.schema.required, Object.keys(without.schema.properties)], [["report"], ["report"]]);
   assert.equal(without.report.card, undefined);
@@ -281,18 +281,18 @@ test("only the agent of a routine with x-card is asked for a card, and told of i
   assert.ok(labelled.message.startsWith(without.message) && /card/.test(labelled.message.slice(without.message.length)), labelled.message);
 });
 
-/** Each row is what a routine's step has of x-subagents, and the tools that Claude Code is then told to refuse its agent. The web tools are always among them. */
+/** Each row is what a routine's step has of subagents under x-hive, and the tools that Claude Code is then told to refuse its agent. The web tools are always among them. */
 const SUBAGENTS: [key: string, refused: string][] = [
-  ["x-subagents: true", "Edit,Write,NotebookEdit,ScheduleWakeup,Grep,Glob,WebSearch,WebFetch"],
+  ["subagents: true", "Edit,Write,NotebookEdit,ScheduleWakeup,Grep,Glob,WebSearch,WebFetch"],
   ["", "Edit,Write,NotebookEdit,ScheduleWakeup,Grep,Glob,Agent,Workflow,Skill,WebSearch,WebFetch"],
 ];
 
 for (const [key, refused] of SUBAGENTS) {
-  test(`the agent of a routine whose step has ${key || "no x-subagents"} is started with ${refused} refused`, async (t) => {
+  test(`the agent of a routine whose step has ${key || "no subagents"} under x-hive is started with ${refused} refused`, async (t) => {
     const own = mkdtempSync(path.join(tmpdir(), "hive-"));
     t.after(() => rmSync(own, { recursive: true }));
-    cpSync(FLAKY, own, { recursive: true });
-    if (key !== "") swap(own, "factory.yaml", "x-model: opus", `x-model: opus\n      ${key}`);
+    cpSync(ROUTINE, own, { recursive: true });
+    swap(own, "factory.yaml", "        subagents: true\n", key === "" ? "" : `        ${key}\n`);
     const folder = commands(t, { claude: `printf '%s\\n' "$@" > "$(dirname "$0")/args"; printf '%s' '${answered("s1", { report: "Found.", card: null })}'` });
     const report = await runRoutine(own, clonedRepo(t).checkout);
     assert.equal(report?.problem, null);
@@ -314,7 +314,7 @@ test("a routine that extends an import has its agent do the import's step, with 
   });
   assert.equal(report?.problem, null);
   const message = readFileSync(path.join(folder, "message"), "utf8");
-  assert.ok(message.includes(readFileSync(path.join(DEAD_CODE, "stages/find.md"), "utf8").trim()), message);
+  assert.ok(message.includes(readFileSync(path.join(ROUTINE, "stages/find.md"), "utf8").trim()), message);
   const args = readFileSync(path.join(folder, "args"), "utf8");
   assert.ok(args.includes("You find what a repo no longer uses"), "the agent is the import's worker");
   assert.deepEqual(args.split("\n").filter((arg) => /^--(model|disallowedTools)=/.test(arg)).sort(), ["--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,Grep,Glob,WebSearch,WebFetch", "--model=opus"]);
@@ -326,7 +326,7 @@ test("a routine that extends an import has its agent do the import's step, with 
 test("a routine's agent works at the effort that its spec gives",async (t) => {
   const own = mkdtempSync(path.join(tmpdir(), "hive-"));
   t.after(() => rmSync(own, { recursive: true }));
-  cpSync(FLAKY, own, { recursive: true });
+  cpSync(ROUTINE, own, { recursive: true });
   swap(own, "factory.yaml", 'model: ""', 'model: "", reasoningLevel: low');
   const folder = commands(t, { claude: `printf '%s\\n' "$@" > "$(dirname "$0")/args"; printf '%s' '${answered("s1", { report: "Found.", card: null })}'` });
   const report = await runRoutine(own, clonedRepo(t).checkout);
@@ -356,8 +356,8 @@ test("a line on what a subagent of a routine's agent does starts with its descri
 test("the agent of a routine with x-pulls is given that many merged pull requests, which hive reads with gh before it starts, a file each that git ignores, and told where they are", async (t) => {
   const own = mkdtempSync(path.join(tmpdir(), "hive-"));
   t.after(() => rmSync(own, { recursive: true }));
-  cpSync(FLAKY, own, { recursive: true });
-  writeFileSync(path.join(own, "stages/judge.md"), "Look.");
+  cpSync(ROUTINE, own, { recursive: true });
+  writeFileSync(path.join(own, "stages/find.md"), "Look.");
   swap(own, "factory.yaml", "repositories: []", "repositories: []\nx-pulls: 3");
   const merged = [
     { number: 12, title: "Fix the timer", mergedAt: "2026-12-13T10:00:00Z", body: "Left to the human: run `herdr-app check`.\n" },
@@ -430,8 +430,8 @@ for (const [what, lines, given] of HISTORY) {
   test(`the agent of a routine with x-uses is given the repo's runs of the tests over that many days, oldest first and without their card, in a file that git ignores, and told what it holds: ${what}`, async (t) => {
     const own = mkdtempSync(path.join(tmpdir(), "hive-"));
     t.after(() => rmSync(own, { recursive: true }));
-    cpSync(FLAKY, own, { recursive: true });
-    writeFileSync(path.join(own, "stages/judge.md"), "Look.");
+    cpSync(ROUTINE, own, { recursive: true });
+    writeFileSync(path.join(own, "stages/find.md"), "Look.");
     swap(own, "factory.yaml", "repositories: []", "repositories: []\nx-uses: 2");
     const compute = restoreHiveFile(t, "compute.jsonl");
     writeFileSync(restoreHiveFile(t, "name"), `${OWN_NAME}\n`);

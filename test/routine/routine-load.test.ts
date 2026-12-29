@@ -14,6 +14,7 @@ import { keepRun } from "../../src/runner/runs.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { git } from "../../src/git/git.ts";
 import { LIMIT, startDispatcher } from "../dispatching.ts";
+import { fetchShipped } from "../factory/shipped-shared.ts";
 import { answered, clonedRepo, commands, setEnv } from "../fake-claude.ts";
 
 const CLI = path.join(import.meta.dirname, "../../src/cli.ts");
@@ -46,7 +47,7 @@ function notedIn(t: TestContext): string {
 /** Each row is where the tests run, and what has them run there, with `just` as the tests. */
 const WHERE: [where: string, start: (t: TestContext, just: string) => Promise<unknown>][] = [
   ["with no dispatcher", async () => {}],
-  ["through the dispatcher", (t, just) => startDispatcher(t, just)],
+  ["through the dispatcher", async (t, just) => fetchShipped((await startDispatcher(t, just)).home)], // It has a home of its own.
 ];
 
 /** What the answer of a routine's agent that finds nothing says. */
