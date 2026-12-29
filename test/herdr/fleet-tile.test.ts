@@ -1,13 +1,14 @@
 // Starts hive: none
 // The tile Fleet of the layout hive-v3, drawn from what the tile Test runs reads and
-// shares, and from its own reads of how busy the machines are. What its rows say is in
-// fleet.test.ts.
+// shares, and from its own reads of how busy the machines are, and the chat that the
+// icon on the row of a lost machine starts. What its rows say is in fleet.test.ts.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, test } from "node:test";
 import type { TestContext } from "node:test";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
+import { API, endReads, lookOf as iconLook } from "./chat-icon.ts";
 
 const HERDR = path.join(import.meta.dirname, "../../herdr");
 const V3 = readFileSync(path.join(HERDR, "layouts/hive-v3.json"), "utf8");
@@ -122,6 +123,21 @@ async function fleet(t: TestContext, said: object | null, { view = "compute", ke
 function lookOf(made: any, cx: any): number {
   made.timers.find(({ ms }: { ms: number }) => ms === 2000).tick(cx);
   return cx.notified;
+}
+/** `part` and all that it is in, from it up to `el`, or nothing when it isn't in there. */
+function wayUp(el: any, part: any): any[] {
+  if (el === part) return [el];
+  const up = typeof el === "string" ? [] : (el.kids.map((kid: any) => wayUp(kid, part)).find((up: any[]) => up.length > 0) ?? []);
+  return up.length > 0 ? [...up, el] : [];
+}
+/** A click on a part of a machine's row, which goes on to each element that it is in, up to the row, until something stops it, as Herdr's does. */
+function pressIn(row: any, part: any): any {
+  const elements = wayUp(row, part);
+  assert.ok(elements.length > 1, "it is in the row");
+  const cx = context();
+  for (const el of elements) if (!cx.stopped && "click" in el) el.click({}, cx);
+  cx.open = false;
+  return cx;
 }
 /** What fleet-reads.js keeps of the machines. It outlives a tile, and so a test. */
 const kept = async () => ((await import("../../herdr/mods/hive/fleet-reads.js")) as any).fleetHistory();
@@ -954,15 +970,18 @@ const STATES = ["busy", "idle", "unreachable", "off"];
 /** What the pane's button says for a rented machine in each state that has one. */
 const OFFERS: Record<string, string> = { busy: "Give back when done", idle: "Give back" };
 for (const state of STATES) {
-  test(`of a machine of yours and a rented one that are ${state}, ${state === "idle" ? "only the rented one" : "neither"} has Give back in its row, and ${state in OFFERS ? `only the rented one has ${OFFERS[state]}` : "neither has a button"} in the pane`, async (t) => {
+  test(`of a machine of yours and a rented one that are ${state}, ${state === "idle" ? "only the rented one" : "neither"} has Give back in its row, and ${state in OFFERS ? `only the rented one has ${OFFERS[state]}` : "neither has a button"} in the pane, and ${state === "unreachable" ? "each has a chat icon in its row alone" : "none has a chat icon"}`, async (t) => {
     // Names of its own for each state, since the pick outlasts a test.
     const { draw } = await fleet(t, says([row("this Mac", state), row(`mini-${state}`, state), row(`rent-${state}`, state, rented(0.17))]));
     const { ids } = draw();
     const MACHINES = ["yours-0", "yours-1", "rented-0"];
     assert.deepEqual(MACHINES.map((id) => words(ids.get(`fleet-${id}`)).includes("Give back:foreground")), [false, false, state === "idle"]);
     assert.deepEqual([...ids.keys()].filter((id) => /-back$/.test(id)), state === "idle" ? ["fleet-rented-0-back"] : []);
+    const hasIcons = () => assert.deepEqual([...draw().ids.keys()].filter((id) => /-chat$/.test(id)), state === "unreachable" ? MACHINES.map((id) => `fleet-${id}-chat`) : []);
+    hasIcons();
     const offered = MACHINES.map((id) => {
       draw().ids.get(`fleet-${id}`).click({}, context());
+      hasIcons();
       const back = draw().ids.get("fleet-picked-back");
       return back === undefined ? null : words(back).join(" ");
     });
@@ -1002,22 +1021,10 @@ async function giving(t: TestContext) {
     cx.open = false; // The call has returned, as it does before the command ends.
     return cx;
   };
-  /** A click on a part of a machine's row, by the end of its id, which goes on to each element that it is in, up to the row, until something stops it, as Herdr's does. */
+  /** A click on a part of a machine's row, by the end of its id. */
   const press = (what: string, which = aws) => {
     const found = its(which);
-    const part = found(what);
-    /** The part and all that it is in, from the part up to `el`, or nothing when it isn't in there. */
-    const way = (el: any): any[] => {
-      if (el === part) return [el];
-      const up = typeof el === "string" ? [] : (el.kids.map(way).find((up: any[]) => up.length > 0) ?? []);
-      return up.length > 0 ? [...up, el] : [];
-    };
-    const elements = way(found(""));
-    assert.ok(elements.length > 1, `${what} is in the row`);
-    const cx = context();
-    for (const el of elements) if (!cx.stopped && "click" in el) el.click({}, cx);
-    cx.open = false;
-    return cx;
+    return pressIn(found(""), found(what));
   };
   /** What the pane says first, and the names of the machines whose rows are marked. */
   const picked = () => {
@@ -1067,20 +1074,132 @@ test("a click on Give back runs give-back.ts for that machine by the name that A
   assert.equal(it.given().length, 1);
 });
 
-test("Giving back… stays and takes no click whatever state the machine has meanwhile, also in a tile that is made anew", async (t) => {
+test("Giving back… stays and takes no click whatever state the machine has meanwhile, with no chat icon until that has ended, also in a tile that is made anew", async (t) => {
   const it = await giving(t);
   it.click();
   assert.deepEqual(it.button(), AT_WORK);
   for (const said of [...STATES.map((state) => it.saying(state)), it.saying("unreachable", {})]) {
     await it.readAgain(said);
-    assert.deepEqual(it.button(), AT_WORK);
+    assert.deepEqual([it.button(), it.its()("chat")], [AT_WORK, undefined]);
   }
   it.remake();
-  assert.deepEqual(it.button(), AT_WORK);
+  assert.deepEqual([it.button(), it.its()("chat")], [AT_WORK, undefined]);
   assert.equal(it.tick(), 0);
   await it.end(DONE);
   assert.equal(it.tick(), 1, "the new tile, which wasn't clicked, sees that it has ended");
   assert.equal(it.button(), null);
+  assert.equal(it.its()("chat").color, "ansi1", "it is still lost");
+});
+
+const LOOK = "Look into this machine in a chat";
+/** The ids of the rows that are marked. */
+const markedIn = ({ ids }: ReturnType<typeof drawn>) => [...ids].filter(([id, el]) => /^fleet-(yours|rented)-\d+$/.test(id) && "fill" in el).map(([id]) => id);
+/** Each row is a lost machine, the id of its row, and the first message of the chat about it. */
+const CHATS: [what: string, machine: object, id: string, first: string][] = [
+  ["a rented machine", row("ubuntu@rent-12037", "unreachable", { more: WHY, ...rented(0.17) }), "rented-0", `Look into the machine ubuntu@rent-12037, which is rented and lost: ${WHY}.`],
+  ["one of yours", row("you@mini-7", "unreachable", { more: WHY }), "yours-1", `Look into the machine you@mini-7, which is yours and lost: ${WHY}.`],
+  ["one whose reason has several lines", row("mini-8", "unreachable", { more: "can't run the tests: it broke.\nNo one\nknows why\n" }), "yours-1", "Look into the machine mini-8, which is yours and lost: can't run the tests: it broke. No one knows why."],
+  ["one whose reason ends in a full stop", row("rent-9", "unreachable", { more: "can't run the tests: It has gone.", ...rented(0.2, null) }), "rented-0", "Look into the machine rent-9, which is rented and lost: can't run the tests: It has gone."],
+];
+for (const [what, machine, id, first] of CHATS) {
+  test(`a click on the red chat icon in the row of ${what} that is lost starts one chat in the folder of the Herdr space, whose first message has the machine and the whole reason on one line, and doesn't pick the row`, async (t) => {
+    const { draw } = await fleet(t, says([row("this Mac", "idle"), machine]));
+    world.spaces = [API];
+    const part = (what = "") => draw().ids.get(`fleet-${id}${what}`);
+    assert.deepEqual(iconLook(part("-chat")), ["ansi1", "foreground", true, true, LOOK]);
+    /** A click on the icon as it is drawn now, and the widths of what it is in, under the row. */
+    const press = () => {
+      const { ids } = draw();
+      const [its, icon] = [ids.get(`fleet-${id}`), ids.get(`fleet-${id}-chat`)];
+      pressIn(its, icon);
+      return wayUp(its, icon).slice(0, -1).flatMap((el) => ("wide" in el ? [el.wide] : []));
+    };
+    const from = world.asked.length;
+    assert.deepEqual(press(), [104], "it is in the box of Give back");
+    press();
+    assert.deepEqual(scripts().slice(from), ["cards.ts", "chat-account.ts"], "the second click, while the chat starts, starts none, and no runs are read as for a pick");
+    await endReads(from);
+    assert.equal(world.hcs.length, 1);
+    const [args] = world.hcs[0];
+    assert.deepEqual(args.slice(4, 8), ["--cwd", "/code/api", "--label", "hive.chat=/code/api"]);
+    assert.equal(args.at(-2), first);
+    assert.deepEqual(world.kept["hive-chats"], { "/code/api": "t1" }, "it is picked in the Chat section");
+    assert.deepEqual(markedIn(draw()), []);
+    assert.ok(!draw().ids.has("fleet-chat-why"));
+  });
+}
+
+// Each row is why no chat can start, the Herdr spaces that there are then, and what the icon says.
+for (const [what, spaces, why] of [
+  ["with no Herdr space open", [{ ...API, active: false }], "Open a space to chat in it."],
+  ["in a Herdr space on another computer", [{ ...API, machine: "you@mini-1" }], "Chats run only on this computer, and this space is on another one."],
+] as [string, object[], string][]) {
+  test(`${what}, the chat icon of a lost machine is dimmed, says why when you point at it, and a click on it starts no chat and doesn't pick the row`, async (t) => {
+    const { draw } = await fleet(t, says([row("this Mac", "idle"), row("mini-dim", "unreachable", { more: WHY })]));
+    world.spaces = spaces;
+    const { ids } = draw();
+    const icon = ids.get("fleet-yours-1-chat");
+    assert.deepEqual(iconLook(icon), ["dim", null, false, false, why]);
+    const asked = world.asked.length;
+    pressIn(ids.get("fleet-yours-1"), icon);
+    assert.deepEqual([markedIn(draw()), world.hcs.length, world.asked.length], [[], 0, asked]);
+  });
+}
+
+test("when the chat about a lost machine can't start, the Fleet tile says why in red between the column heads and the list, while a row there has the icon, until a chat starts", async (t) => {
+  const { draw, pick } = await fleet(t, says([row("this Mac", "idle"), row("mini-stuck", "unreachable", { more: WHY })]));
+  world.spaces = [API];
+  const click = async () => {
+    const from = world.asked.length;
+    draw().ids.get("fleet-yours-1-chat").click({}, context());
+    await endReads(from);
+  };
+  /** What is between the column heads and the list, each as its id and its words. */
+  const between = () => {
+    const { kids } = draw().ids.get("tile");
+    const at = (id: string) => kids.findIndex((kid: any) => kid.elementId === id);
+    return kids.slice(at("fleet-columns") + 1, at("fleet-list")).map((kid: any) => [kid.elementId, ...words(kid)]);
+  };
+  assert.deepEqual(between(), []);
+  world.hcEnds = { code: 1, stdout: "", stderr: "no room\n" };
+  await click();
+  const failed = [["fleet-chat-why", "Couldn't start a chat: no room:ansi1"]];
+  assert.deepEqual(between(), failed);
+  pick("Idle");
+  assert.deepEqual(between(), [], "no row has an icon that could start the next chat");
+  pick("All");
+  assert.deepEqual(between(), failed);
+  world.hcEnds = null;
+  await click();
+  assert.equal(world.hcs.length, 2);
+  assert.deepEqual(between(), []);
+});
+
+test("why a chat couldn't start isn't in the Fleet tile while the only lost machine is on its way back, and so has no icon, and is there again once that has ended", async (t) => {
+  const it = await giving(t);
+  world.spaces = [API];
+  const why = () => it.draw().ids.has("fleet-chat-why");
+  await it.readAgain(it.saying("unreachable"));
+  world.hcEnds = { code: 1, stdout: "", stderr: "no room\n" };
+  const from = world.asked.length;
+  it.press("chat");
+  await endReads(from);
+  assert.equal(why(), true);
+  await it.readAgain(it.saying("idle")); // Only then does its row have Give back.
+  it.click();
+  await it.readAgain(it.saying("unreachable"));
+  assert.deepEqual([it.button(), it.its()("chat"), why()], [AT_WORK, undefined, false]);
+  await it.end(DONE);
+  assert.deepEqual([it.button(), it.its()("chat").color, why()], [null, "ansi1", true]);
+});
+
+test("the samples of the Fleet tile have lost machines with their chat icon, with a dimmed one and with one whose chat couldn't start", async (t) => {
+  await fleet(t, says(TWO)); // main.js goes first, as in Herdr, since its files import each other.
+  const { samples } = await import("../../herdr/mods/hive/fleet-tile.js");
+  /** The colours of the icons, and whether it says why a chat couldn't start, of each sample that has an icon. */
+  const icons = samples(THEME).map((sample: any) => drawn(sample).ids).map((ids: Map<string, any>) => [[...ids].filter(([id]) => /-chat$/.test(id)).map(([, { color }]) => color), ids.has("fleet-chat-why")]).filter(([colors]: any) => colors.length > 0);
+  const RED = ["ansi1", "ansi1"];
+  assert.deepEqual(icons, [[RED, false], [RED, false], [["ansi1"], false], [["ansi1"], false], [["dim", "dim"], false], [RED, true]]);
 });
 
 for (const [state, label] of Object.entries(OFFERS)) {

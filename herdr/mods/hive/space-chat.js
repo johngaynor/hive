@@ -10,9 +10,9 @@
 // new.
 //
 // ChatStarter starts these chats, those of the chat icons of the tiles This Mac, Needs
-// you and Autoscaler, which mac-tile.js, needs.js and autoscaler-tile.js have, and
-// chatIcon here draws, and those about a run of the tile Test runs, whose icon
-// runs-tile.js draws itself.
+// you, Autoscaler and Fleet, which mac-tile.js, needs.js, autoscaler-tile.js and
+// fleet-tile.js have, and chatIcon here draws, and those about a run of the tile Test
+// runs, whose icon runs-tile.js draws itself.
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { ELSEWHERE, NO_SPACE, here as chatHere, startChat } from "./chat.js";
@@ -31,7 +31,7 @@ export function current() {
   return typeof label === "string" && label.startsWith(SPACE) ? label.slice(SPACE.length) : null;
 }
 
-/** Starts the chats of a tile, one at a time: those of Change…, Fix in chat and New space… in the tile Space, that of the chat icon in the tile This Mac, those of the chat icons of the rows in the tile Needs you, those of the chat icons of the refused rents in the tile Autoscaler, and those of the chat icons on the runs in the tile Test runs. Each of the five tiles has its own. */
+/** Starts the chats of a tile, one at a time: those of Change…, Fix in chat and New space… in the tile Space, that of the chat icon in the tile This Mac, those of the chat icons of the rows in the tile Needs you, those of the chat icons of the refused rents in the tile Autoscaler, those of the chat icons of the lost machines in the tile Fleet, and those of the chat icons on the runs in the tile Test runs. Each of the six tiles has its own. */
 export class ChatStarter {
   /** Whether a chat is starting, and why the last one couldn't, or null. */
   starting = false;
@@ -43,7 +43,7 @@ export class ChatStarter {
     return { folder, away, problem: this.problem, change: (space, cx, first) => this.start(folder, space, cx, first) };
   }
 
-  /** Starts a chat in the folder `space`, of a hive space, or for New space… and the chat icons of This Mac, Needs you and Autoscaler the Herdr space's own, picked in the Chat section of the Herdr space whose folder is `at`, with `first` as its first message, if any. `space` can also be a function that reads which folder that is, and throws an Error with why no chat can start. A click while one starts, or while that is read, does nothing. */
+  /** Starts a chat in the folder `space`, of a hive space, or for New space… and the chat icons of This Mac, Needs you, Autoscaler and Fleet the Herdr space's own, picked in the Chat section of the Herdr space whose folder is `at`, with `first` as its first message, if any. `space` can also be a function that reads which folder that is, and throws an Error with why no chat can start. A click while one starts, or while that is read, does nothing. */
   start(at, space, cx, first) {
     if (this.starting) return;
     this.starting = true;
@@ -78,7 +78,7 @@ function change(t, id, folder, { folder: at, away, change }, label, tip, first) 
   return button.text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(tip).on_click((_event, cx) => change(folder, cx, first)).child(label);
 }
 
-/** The chat icon of the tile This Mac, of a row in the tile Needs you, or of a refused rent in the tile Autoscaler, in its row or in the list, in the colour `ink`. A click starts a chat in the Herdr space's folder with `first` as its first message. `chat` is what ChatStarter's `here` gives. Pointed at, it says `before`, if anything, and then `tip`, which is what a click does. With no Herdr space here to show the chat in, it is dimmed, says why in place of `tip`, and a click does nothing. A press on it, and a click that starts a chat, are kept from what is around it. */
+/** The chat icon of the tile This Mac, of a row in the tile Needs you, of a refused rent in the tile Autoscaler, in its row or in the list, or of a lost machine in the tile Fleet, in the colour `ink`. A click starts a chat in the Herdr space's folder with `first` as its first message. `chat` is what ChatStarter's `here` gives. Pointed at, it says `before`, if anything, and then `tip`, which is what a click does. With no Herdr space here to show the chat in, it is dimmed, says why in place of `tip`, and a click does nothing. A press on it, and a click that starts a chat, are kept from what is around it. */
 export function chatIcon(t, id, ink, { folder, away, change }, first, tip, before = "") {
   const icon = div().id(id).flex_none()
     .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
