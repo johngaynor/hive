@@ -376,8 +376,13 @@ const withRepo = ({ home }: Computer) => void git(home, "init", "--quiet", "repo
 
 const noNode = ({ put }: Computer) => put("login", 'PATH=/nowhere; eval "$2"');
 
-/** Has the login shell find node, as a function of its own, and no claude, also where this computer has one. */
-const noClaude = ({ put }: Computer) => put("login", 'node() { :; }; PATH=/nowhere; eval "$2"');
+/** Has the login shell find node and no claude, also where this computer has one, after it does `first`. */
+function noClaude({ home, put }: Computer, first = ":"): void {
+  const only = path.join(home, "only-node");
+  mkdirSync(only);
+  symlinkSync(process.execPath, path.join(only, "node"));
+  put("login", `${first}; PATH='${only}'; eval "$2"`);
+}
 
 /** Has only git and the computer's own stand-ins on the PATH, without the one for `command`. */
 function without(command: "launchctl" | "systemctl" | "loginctl",{ home, env, put }: Computer): void {
@@ -421,6 +426,7 @@ const REFUSED: [kind: "worker" | "remote" | "watch", why: string, set: (mini: Ma
   ["watch", "a repo's main folder is bare", ({ home }, t) => void git(clonedRepo(t).origin, "worktree", "add", "--quiet", "--detach", path.join(home, "tree")), ["tree"], "origin.git, is no checkout", () => []],
   ["watch", "a login shell finds no node, though this terminal does", (mini) => (withRepo(mini), noNode(mini)), ["repo"], "node isn't installed, or isn't on the PATH of a login shell", () => []],
   ["watch", "a login shell finds node but no claude", (mini) => (withRepo(mini), noClaude(mini)), ["repo"], "Nothing is installed, since claude isn't installed, or isn't on the PATH of a login shell, which on a Mac is set in ~/.zprofile.\n", () => []],
+  ["watch", "a login shell has claude only as a function of its own, which no other program can start", (mini) => (withRepo(mini), noClaude(mini, "claude() { :; }")), ["repo"], "Nothing is installed, since claude isn't installed, or isn't on the PATH of a login shell, which on a Mac is set in ~/.zprofile.\n", () => []],
   ["watch", "there is no launchctl", (mini) => (withRepo(mini), noLaunchctl(mini)), ["repo"], "there is no launchctl here", () => []],
   ["watch", "a space after a good folder has no repo", (mini) => (withRepo(mini), withSpace(mini, {})), ["repo", ".hive/spaces/acme"], noRepoIn, () => []],
   ["watch", "a space's only link leads to no checkout", (mini) => (withRepo(mini), withSpace(mini, { web: path.join(mini.home, "launchd") })), ["repo", ".hive/spaces/acme"], noRepoIn, () => []],
