@@ -32,7 +32,7 @@ test("a worker from before an update, which gives worker.sh only the machine's n
 
 /** Each row is which of hive's folders there are in the home folder before a run, which all can open. */
 const OPEN: [what: string, before: string[]][] = [
-  ["is there yet", []],
+  ["is there yet but ~/.hive", []], // Which ownHome makes, for the file that lets the tests run on Linux.
   ["was closed to others", ["hive-tests", ".hive"]],
 ];
 
@@ -40,7 +40,7 @@ for (const [what, before] of OPEN) {
   test(`only the user can open hive's folders on the machine of a run when none ${what}, and the tests have the umask and the files that they would have`, async (t) => {
     const home = ownHome(t, 'umask > "$HOME/umask"; ls -ld plain script | cut -c 1-10 > "$HOME/files"; ls -ldn "$HOME/hive-tests" | cut -c 1-10 > "$HOME/folder"');
     for (const name of before) {
-      mkdirSync(path.join(home, name));
+      mkdirSync(path.join(home, name), { recursive: true });
       chmodSync(path.join(home, name), 0o755);
     }
     const { checkout } = repoWithFile(t);

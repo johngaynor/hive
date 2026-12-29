@@ -86,9 +86,11 @@
 # run that can't start a sandbox goes on in the one it is in, but only when that
 # file can't be read. Anywhere else, the mark changes nothing. When the sandbox
 # can't start otherwise, the machine can't take runs, and says why. A computer
-# without sandbox-exec, such as one with Linux, runs the tests with no sandbox.
-# On a rented machine whose image has a user for the tests, as rent/image.sh made
-# it and left a mark of, they run as that user, by sudo, in a folder outside the
+# without sandbox-exec, such as one with Linux, can't take runs either, and says why,
+# unless it has a user for the tests or its owner made the file ~/.hive/unsandboxed-tests.
+# With that file and no such user, the tests run with no sandbox, as this user.
+# On any computer without sandbox-exec that has a user for the tests, as rent/image.sh
+# makes it and leaves a mark of, they run as that user, by sudo, in a folder outside the
 # home folder of this one, which they can't enter. When they can't run so, the
 # machine can't take runs, and says why: they never run as this user instead. Before
 # anything of theirs starts, this also sees to it that the firewall keeps that user from
@@ -135,7 +137,11 @@ sandboxing=
 # which is empty when the tests run as the user of this script.
 tester_mark=/etc/hive-tests-user
 tester_runs=/var/lib/hive-tests
+# The file with which the owner of a computer that has neither a sandbox nor that user lets
+# the tests run with all of this user's rights. What it holds doesn't count.
+unsandboxed=$HOME/.hive/unsandboxed-tests
 tester=
+is_tester= # Whether the user of this script is the tests' user already.
 tester_home=
 turn= # Whether this run's turn has come, so that all that runs as $tester is its own.
 
@@ -635,11 +641,21 @@ just_test() {
   return "$code"
 }
 
+# Fails unless the tests may run with no sandbox: as a user of their own, which choose_tester
+# has found by now, also when this is that user, or by the file with which the owner lets them.
+# A run that it ends first stops what those that were cut off have left, as a check has by now.
+may_go_without() {
+  [ -z "$tester$is_tester" ] && [ ! -e "$unsandboxed" ] || return 0
+  [ "$what" = check ] || ahead > /dev/null
+  fail "this computer has no sandbox for them, so they would run with all your rights. To let them, make the file ~/.hive/unsandboxed-tests on it"
+}
+
 # Sets how the tests are sandboxed here, or fails with why they can't be. A worker that
 # started before an update of hive gives no sandbox, or none with the functions of sandbox.sh.
 choose_sandbox() {
   local said
   if [ ! -e "$sandbox" ]; then
+    may_go_without
     sandboxing=none
     return
   fi
@@ -657,7 +673,10 @@ choose_tester() {
   [ ! -e "$sandbox" ] && [ -e "$tester_mark" ] || return 0
   said=$(cat "$tester_mark" 2>&1) || fail "$cant: $said"
   [[ $said =~ ^[a-z_][a-z0-9_-]*$ ]] || fail "$cant: $tester_mark doesn't have the name of a user"
-  [ "$said" != "$(id -un)" ] || return 0
+  if [ "$said" = "$(id -un)" ]; then
+    is_tester=yes
+    return
+  fi
   tester=$said
   cd / # $tester may not be able to enter the folder that this was started in.
   tester_home=$(sudo -n -H -u "$tester" printenv HOME 2>&1) || fail "$cant: ${tester_home%%$'\n'*}"
@@ -691,13 +710,11 @@ if [ "$what" = tools ]; then
   exit
 fi
 
+[ "$what" != check ] || ahead > /dev/null # For what it clears away, also when what follows says that the machine can't take runs.
 login "command -v just" > /dev/null 2>&1 || fail "just isn't installed, or isn't on the PATH of a login shell"
 said=$(git --version 2>&1) || fail "git doesn't work: $said" # As after an update of macOS, which can take away its tools.
 choose_sandbox
-if [ "$what" = check ]; then
-  ahead > /dev/null # For what it clears away.
-  exit 0
-fi
+[ "$what" != check ] || exit 0
 
 trap finish EXIT
 trap "stopped=yes; exit 143" TERM INT HUP
@@ -749,6 +766,7 @@ run unpack > "$book/said" 2>&1 || fail "couldn't unpack the checkout: $(cat "$bo
 report=$own/report
 : > "$report"
 [ -z "$tester" ] || chmod 666 "$report"
+[ "$sandboxing" != none ] || may_go_without # Again, since the owner may have removed the file while this run waited.
 start keep_counting
 counter=$!
 disown "$counter" # Or a newer bash says that it was killed, in what hive shows.

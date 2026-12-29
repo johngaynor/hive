@@ -121,7 +121,7 @@ test("a tier counts within 2 seconds while the dispatcher runs, GET /state gives
 
 test("hive machine tier takes a machine by the name that Tests shows, or one that isn't connected, says what it did or that it was so already, and refuses a tier or a name that can't be one", async (t) => {
   const home = ownHome(t, "exit 0");
-  mkdirSync(path.join(home, ".hive"));
+  mkdirSync(path.join(home, ".hive"), { recursive: true });
   writeFileSync(path.join(home, ".hive/name"), "john\n");
   const { process: dispatcher, said } = await dispatcherIn(home);
   const mini = otherComputer(t, tokenOf(home));
