@@ -28,7 +28,7 @@ export function approveCard(asked: string, stands: string, { of, asks }: Pick<Ac
   if (chat === null) throw new ToolFailed("Not asked: no Telegram chat is paired with hive.");
   if ("not" in pairedPerson(chat)) throw new ToolFailed("Not asked: hive doesn't know who paired its Telegram chat, so nobody can confirm it there. Pair the chat again with hive notifier unpair and hive notifier pair.");
   if (notifierOf() === null) throw new ToolFailed("Not asked: hive's notifier doesn't run.");
-  const waiting = waitingApprovals();
+  const waiting = waitingApprovals(read.found.map(({ card }) => card));
   if (waiting.some(({ worktree }) => worktree === card.folder)) throw new ToolFailed("Not asked: an approval of this card already waits for you.");
   if (waiting.length >= MOST) throw new ToolFailed(`Not asked: ${MOST} requests already wait for you.`);
 

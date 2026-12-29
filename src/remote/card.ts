@@ -50,7 +50,7 @@ export function wholeOf(one: FoundCard, hidden: Hidden): WholeCard {
     cost: card.cost,
     issueLink: shownOrNull(card.issue, hidden),
     pullLink: shownOrNull(card.link, hidden),
-    waits_for_you: waitsIn(card.folder),
+    waits_for_you: waitsOf(card),
     stands: standsOf(one),
   };
 }
@@ -68,10 +68,10 @@ export function withNow(text: string, { status, step }: WholeCard): string {
   return `${text} It is now ${status}${step === null ? "" : `: ${step}`}.`;
 }
 
-/** When the approval that waits for the human lapses, of the card in `folder`, or null when none waits, or what waits can't be read. */
-function waitsIn(folder: string): WholeCard["waits_for_you"] {
+/** When the approval that waits for the human lapses, of the gate that the card is at, or null when none waits, or what waits can't be read. */
+function waitsOf(card: Card): WholeCard["waits_for_you"] {
   try {
-    const one = waitingApprovals().find(({ worktree }) => worktree === folder);
+    const one = waitingApprovals([card]).find(({ worktree }) => worktree === card.folder);
     return one === undefined ? null : { lapses: one.lapses };
   } catch (error) {
     if (error instanceof HiveError) return null; // The rest of how it stands counts all the same, also to stop it.

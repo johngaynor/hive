@@ -51,8 +51,8 @@ export function actOf(tool: string, given: unknown, says: (text: string) => void
   return { of: (name) => (card = name), asks: (id) => (request = id), ends };
 }
 
-/** What came of an approval that approve_card asked for: `why` says why hive didn't approve it, when the human confirmed it. */
-export type Outcome = { did: "approved" | "refused by you" | "lapsed" } | { did: "not approved"; why: string };
+/** What came of an approval that approve_card asked for, when the human confirmed it: `why` says why hive didn't approve it, or what failed once it had. */
+export type Outcome = { did: "refused by you" | "lapsed" } | { did: "approved"; why?: string } | { did: "not approved"; why: string };
 
 /** Writes the line of what came of the request `approval`. It never throws, and `says` is told when it can't be written, since what was done counts for more. While hive can't read one of its tokens, `card` and `why` are null, since that may be in them. */
 export function noteOutcome({ id, card }: Approval, outcome: Outcome, says: (text: string) => void): void {
@@ -60,7 +60,7 @@ export function noteOutcome({ id, card }: Approval, outcome: Outcome, says: (tex
   try {
     const tokens = tokensOrNull();
     const clean = (text: string) => (tokens === null ? null : cut(withoutTokens(text, tokens)));
-    const line = { time: new Date().toISOString(), tool: "approve_card", card: clean(card), request: id, did: outcome.did, ...("why" in outcome && { why: clean(outcome.why) }) };
+    const line = { time: new Date().toISOString(), tool: "approve_card", card: clean(card), request: id, did: outcome.did, ...("why" in outcome && outcome.why !== undefined && { why: clean(outcome.why) }) };
     writeOwn(file, `${JSON.stringify(line)}\n`, "a"); // In one write, since hive remote may be at it too.
   } catch (error) {
     says(`The notifier couldn't write to ${file} what came of the approval of ${card}: ${saidBy(error)}`);

@@ -9,13 +9,15 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import type { TestContext } from "node:test";
 import { lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
 import type { Run } from "../../src/card/run-types.ts";
+import { END } from "../../src/factory/factory.ts";
 import { save } from "../../src/files.ts";
 import { fileOf } from "../../src/git/git.ts";
 import { CLI, LIMIT, test, until } from "../dispatching.ts";
-import { fakeClaude, inSpace, modeOf } from "../fake-claude.ts";
+import { fakeClaude, fakeGhIssue, inSpace, modeOf } from "../fake-claude.ts";
 import { asks } from "../fake-cli.ts";
 import type { FakeTelegram } from "../fake-telegram.ts";
 import { PAIRED, buttonsOf, fresh, kept, notifierFile, sentOf, startNotifier, taken, textOf } from "../notify/notifier-shared.ts";
@@ -24,6 +26,7 @@ import type { Remote } from "./remote-shared.ts";
 
 const ASKED = "Asked. The approval waits for you to confirm it in Telegram, for 15 minutes.";
 const LAPSED = "Not approved: nobody confirmed it within 15 minutes.";
+const LATE = "Not approved: the 15 minutes were over before hive could see to your tap.";
 const QUARTER = 15 * 60 * 1000;
 
 const change = (folder: string, more: Partial<Run>) => saveRun({ ...readRun(folder)!, ...more });
@@ -200,6 +203,71 @@ for (const [why, make, says] of NOT_APPROVED) {
   });
 }
 
+test("a tap on Confirm says that the card is approved, and why the command failed, when that fails once the approval is saved", async (t) => {
+  fakeGhIssue(t, "", 1, "No access."); // So the card can't be broken down, which comes right after the gate.
+  const { checkout, telegram, remote } = await begin(t);
+  await startNotifier(t, telegram);
+  const folder = gatedCard(checkout, "A card");
+  change(folder, { issue: "https://github.com/acme/api/issues/12", handoffs: [{ ...handedOff("plan", "In parts.", END), slices: [{ title: "First part", text: "Do it.", needs: [] }] }] });
+  const id = await ask(remote, "a-card");
+  const { text, tap } = await message(telegram);
+  tap("Confirm");
+  const outcome = textOf(await edited(telegram)).slice(text.length + 2);
+  assert.match(outcome, /^Approved, but hive answer approve failed: [^]*The breakdown isn't finished\./);
+  assert.deepEqual(readRun(folder)!.handoffs[0]!.answers, ["approve"]);
+  assert.deepEqual(lines().slice(1), [{ tool: "approve_card", card: "a-card", request: id, did: "approved", why: outcome }]);
+});
+
+test("a tap that comes again, since the notifier was killed right after it had approved the card, says that it is approved", async (t) => {
+  const { checkout, telegram, remote } = await begin(t);
+  const first = await startNotifier(t, telegram);
+  const folder = gatedCard(checkout, "A card");
+  const id = await ask(remote, "a-card");
+  const { text, tap } = await message(telegram);
+  assert.equal(await first.stop(), 130);
+  // As the notifier leaves it: the tap is noted, the command has run, and what came of it isn't noted yet.
+  const all = JSON.parse(readFileSync(notifierFile("sent"), "utf8"));
+  save(notifierFile("sent"), JSON.stringify({ ...all, sent: all.sent.map((one: object) => ({ ...one, confirmed: true })) }));
+  change(folder, { handoffs: [{ ...handedOff("plan", "The plan.", "build"), answers: ["approve"] }] });
+  tap("Confirm");
+  await startNotifier(t, telegram);
+  assert.equal(textOf(await edited(telegram)), `${text}\n\nApproved.`);
+  await until("the request has gone", () => requests().length === 0);
+  assert.deepEqual(lines().slice(1), [{ tool: "approve_card", card: "a-card", request: id, did: "approved" }]);
+});
+
+test("a request whose gate was answered another way waits no more, so that the card's next gate can be asked about", async (t) => {
+  const { checkout, telegram, remote } = await begin(t);
+  await startNotifier(t, telegram);
+  const folder = gatedCard(checkout, "A card");
+  await ask(remote, "a-card");
+  await message(telegram);
+  change(folder, { handoffs: [{ ...handedOff("plan", "The plan.", "build"), answers: ["approve"] }] });
+  assert.equal(await waitsOf(remote, "a-card"), null);
+  change(folder, { handoffs: [{ ...handedOff("plan", "The plan.", "build"), answers: ["approve"] }, handedOff("plan", "Another plan.", "build")] });
+  assert.equal(await waitsOf(remote, "a-card"), null);
+
+  await ask(remote, "a-card");
+  assert.notEqual(await waitsOf(remote, "a-card"), null);
+  const { text, tap } = await message(telegram, 2);
+  assert.ok(text.endsWith("Another plan."), text);
+  tap("Refuse");
+  assert.equal(textOf(await edited(telegram)), `${text}\n\nRefused.`);
+});
+
+test("a request that waits is sent to the chat that is paired meanwhile too, and can be answered there", async (t) => {
+  const { checkout, telegram, remote } = await begin(t);
+  await startNotifier(t, telegram);
+  gatedCard(checkout, "A card");
+  await ask(remote, "a-card");
+  await message(telegram);
+  save(notifierFile("chat"), "333\n");
+  const { sent, text, tap } = await message(telegram, 2);
+  assert.equal(sent.body.chat_id, 333);
+  tap("Refuse");
+  assert.equal(textOf(await edited(telegram)), `${text}\n\nRefused.`);
+});
+
 test("a request that nobody answers lapses, and its message says so once Telegram can be reached", async (t) => {
   const { checkout, telegram, remote } = await begin(t);
   await startNotifier(t, telegram);
@@ -234,7 +302,9 @@ test("a tap on Confirm that comes once the request has lapsed runs nothing, also
   await startNotifier(t, telegram);
   await taken({ telegram, saved });
   await until("the request has gone", () => requests().length === 0);
-  assert.equal(textOf(await edited(telegram)), `${text}\n\n${LAPSED}`);
+  // The tap may have been in time, so the message doesn't say that nobody confirmed it, also when it had said so before the tap was read.
+  await until("the message says so", () => editsOf(telegram).some((edit) => textOf(edit) === `${text}\n\n${LATE}`));
+  assert.equal(textOf(editsOf(telegram).at(-1)!), `${text}\n\n${LATE}`);
   assert.equal(JSON.stringify(readRun(folder)), before);
   assert.deepEqual(lines().slice(1), [{ tool: "approve_card", card: "a-card", request: id, did: "lapsed" }]);
 });
@@ -247,6 +317,7 @@ test("a request that Telegram refuses to send isn't sent again, and lapses with 
   const id = await ask(remote, "a-card");
   await until("the notifier says so", () => notifier.said().includes("isn't sent"));
   telegram.fail(null);
+  await wait(2000); // The notifier looks at the requests every half a second.
   lapse(id);
   await until("the request has gone", () => requests().length === 0);
   assert.equal(telegram.tried().filter(({ method }) => method === "sendMessage").length, 1);
@@ -274,16 +345,67 @@ test("at most one request waits for a card, and 10 in all, until one lapses", as
   await ask(remote, "card-10");
 });
 
+/** Each row is what of the requests hive can't read, and what makes it so. */
+const UNREAD: [what: string, make: () => void][] = [
+  ["their folder, since a file is in its place", () => writeFileSync(remoteFileIn(homedir(), "approvals"), "")],
+  ["one of them, since a folder is in its place", () => mkdirSync(requestFile("one"), { recursive: true })],
+];
+for (const [what, make] of UNREAD) {
+  test(`while hive can't read ${what}, approve_card asks nothing, get_card says that none waits, and the notifier says why and goes on`, async (t) => {
+    const { checkout, telegram, remote } = await begin(t);
+    make();
+    gatedCard(checkout, "A card");
+    const notifier = await startNotifier(t, telegram);
+    await until("the notifier says so", () => /approvals\S* can't be read: .*\nThe approvals that apps ask for are looked at again every 5 seconds\./.test(notifier.said()));
+    const given = { card: "a-card", stands: await standsOf(remote, "a-card") };
+    assert.equal(await waitsOf(remote, "a-card"), null);
+    assert.deepEqual(await approveCard(acting(remote), given), { isError: true, text: "hive couldn't ask to approve the card. What hive remote prints says why.", found: null });
+    assert.match(remote.said(), /approvals\S* can't be read: /);
+    rmSync(remoteFileIn(homedir(), "approvals"), { recursive: true });
+    await ask(remote, "a-card");
+    await message(telegram);
+  });
+}
+
+test("a tap on a request that hive can't read any more approves nothing, and the message and the notifier say so", async (t) => {
+  const { checkout, telegram, remote } = await begin(t);
+  const notifier = await startNotifier(t, telegram);
+  const folder = gatedCard(checkout, "A card");
+  const id = await ask(remote, "a-card");
+  const { text, tap } = await message(telegram);
+  const before = JSON.stringify(readRun(folder));
+  rmSync(requestFile(id));
+  mkdirSync(requestFile(id));
+  tap("Confirm");
+  assert.equal(textOf(await edited(telegram)), `${text}\n\nNot approved: hive can't read the request. What hive notifier prints says why.`);
+  assert.match(notifier.said(), /\.json can't be read: /);
+  assert.equal(JSON.stringify(readRun(folder)), before);
+});
+
+test("a tap is seen to also when what came of it can't be written down, and the notifier says so", async (t) => {
+  const { checkout, telegram, remote } = await begin(t);
+  const notifier = await startNotifier(t, telegram);
+  gatedCard(checkout, "A card");
+  await ask(remote, "a-card");
+  const { text, tap } = await message(telegram);
+  const record = remoteFileIn(homedir(), "acts.jsonl");
+  rmSync(record);
+  mkdirSync(record);
+  tap("Refuse");
+  assert.equal(textOf(await edited(telegram)), `${text}\n\nRefused.`);
+  assert.match(notifier.said(), /The notifier couldn't write to \S+acts\.jsonl what came of the approval of a-card: /);
+  assert.deepEqual(requests(), []);
+});
+
+const NO_PERSON = "Not asked: hive doesn't know who paired its Telegram chat, so nobody can confirm it there. Pair the chat again with hive notifier unpair and hive notifier pair.";
+
 /** Each row is why nobody could confirm a request, what makes it so in the notifier's files, whether the notifier runs, and what is said. */
 const NOBODY: [why: string, make: () => void, runs: boolean, says: string][] = [
   ["no chat is paired", () => rmSync(notifierFile("chat")), true, "Not asked: no Telegram chat is paired with hive."],
   ["the notifier doesn't run", () => {}, false, "Not asked: hive's notifier doesn't run."],
-  [
-    "a group is paired, and hive doesn't know by whom",
-    () => writeFileSync(notifierFile("chat"), `${GROUP}\n`),
-    true,
-    "Not asked: hive doesn't know who paired its Telegram chat, so nobody can confirm it there. Pair the chat again with hive notifier unpair and hive notifier pair.",
-  ],
+  ["a group is paired, and hive doesn't know by whom", () => writeFileSync(notifierFile("chat"), `${GROUP}\n`), true, NO_PERSON],
+  ["who paired the chat can't be read", () => mkdirSync(notifierFile("user")), true, NO_PERSON],
+  ["who paired the chat is empty", () => writeFileSync(notifierFile("user"), ""), true, NO_PERSON],
   ["hive can't read which chat is paired", () => (rmSync(notifierFile("chat")), mkdirSync(notifierFile("chat"))), true, "hive couldn't ask to approve the card. What hive remote prints says why."],
 ];
 for (const [what, make, runs, why] of NOBODY) {
