@@ -286,6 +286,40 @@ function notStarted(code: string | undefined, folder: string, env: NodeJS.Proces
   return new SessionError(`claude can't be started: ${code}`);
 }
 
+/** How long claude may take to say its version, in milliseconds. One that is still at it then did start. */
+const VERSION_PATIENCE = 10_000;
+
+/** Whether a claude can be started in `folder`, with the PATH that a session gets, found out by asking one for its version: `why` not, in the words of runSession, or null when one started, however it ended. `slow` says that it was still running after VERSION_PATIENCE, and so was killed. `stop` kills it too, and then it counts as started. */
+export async function claudeStarts(folder: string, stop?: AbortSignal): Promise<{ why: string | null; slow: boolean }> {
+  const env = { ...keylessEnv(), PATH: withOwnHive() };
+  const cant = (error: unknown) => ({ why: notStarted((error as NodeJS.ErrnoException).code, folder, env).message, slow: false });
+  let child: ReturnType<typeof spawn>;
+  try {
+    child = spawn("claude", ["--version"], { cwd: folder, env, stdio: "ignore" });
+  } catch (error) {
+    return cant(error);
+  }
+  const kill = () => void child.kill("SIGKILL");
+  const over = whenKilled(kill);
+  stop?.addEventListener("abort", kill);
+  if (stop?.aborted) kill();
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await new Promise((resolve) => {
+      child.on("exit", () => resolve({ why: null, slow: false }));
+      child.on("error", (error) => resolve(cant(error)));
+      timer = setTimeout(() => {
+        kill();
+        resolve({ why: null, slow: true });
+      }, VERSION_PATIENCE);
+    });
+  } finally {
+    clearTimeout(timer);
+    over();
+    stop?.removeEventListener("abort", kill);
+  }
+}
+
 const notBegun = () => new NotBegun("the session was stopped before it began");
 const notNoted = (error: unknown) => new SessionError(`the session was stopped before it began, since hive couldn't note its process: ${(error as Error).message}`);
 
