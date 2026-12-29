@@ -12,7 +12,7 @@ import type { Card as DashboardCard } from "../../src/card/overview.ts";
 import { messageOf, wayOf } from "../../src/notify/cards.ts";
 import type { Sent } from "../../src/notify/cards.ts";
 import { noteEvent } from "../../src/card/events.ts";
-import type { EventName } from "../../src/card/events.ts";
+import type { EventFields, EventName } from "../../src/card/events.ts";
 import { holdOf, outputOf, readRun, saveRun } from "../../src/card/run-file.ts";
 import type { Run } from "../../src/card/run-types.ts";
 import { fileOf } from "../../src/git/git.ts";
@@ -321,18 +321,25 @@ test("a press and a reply from a chat that isn't paired do nothing, and only tha
   assert.equal(await notifier.stop(), 130);
 });
 
-test("a reply to the message that the dispatcher can't rent does nothing: the message isn't edited, and nothing more is sent", async (t) => {
-  const { telegram, saved } = fresh(t);
-  const notifier = await startNotifier(t, telegram);
-  const before = saved("events");
-  noteEvent("cant-rent", () => ({ summary: "hive can't reach AWS. 1 run waits." }));
-  await until("the message is sent, and the event is seen to", () => sentOf(telegram).length === 1 && saved("events") !== before);
-  telegram.reply(PAIRED, 1, "yes");
-  await until("the reply is seen to", () => saved("offset") !== null);
-  await wait(500);
-  assert.deepEqual(telegram.asked().map(({ method }) => method).filter((method) => method !== "getMe" && method !== "setMyCommands"), ["sendMessage"]);
-  assert.equal(await notifier.stop(), 130);
-});
+/** Each row is an event of no card that comes with no button, what its message says, and its fields. */
+const OF_NO_CARD: [event: EventName, what: string, fields: EventFields][] = [
+  ["cant-rent", "the dispatcher can't rent", { summary: "hive can't reach AWS. 1 run waits." }],
+  ["cant-start", "a watch can't start claude", { repo: "/repo", summary: "No issue in Todo is started: claude isn't installed, or isn't on your PATH" }],
+];
+for (const [event, what, fields] of OF_NO_CARD) {
+  test(`a reply to the message that ${what} does nothing: the message isn't edited, and nothing more is sent`, async (t) => {
+    const { telegram, saved } = fresh(t);
+    const notifier = await startNotifier(t, telegram);
+    const before = saved("events");
+    noteEvent(event, () => fields);
+    await until("the message is sent, and the event is seen to", () => sentOf(telegram).length === 1 && saved("events") !== before);
+    telegram.reply(PAIRED, 1, "yes");
+    await until("the reply is seen to", () => saved("offset") !== null);
+    await wait(500);
+    assert.deepEqual(telegram.asked().map(({ method }) => method).filter((method) => method !== "getMe" && method !== "setMyCommands"), ["sendMessage"]);
+    assert.equal(await notifier.stop(), 130);
+  });
+}
 
 /** A group, whose ids Telegram makes negative, and a member of it who didn't pair it. */
 const GROUP = -1001234567890;

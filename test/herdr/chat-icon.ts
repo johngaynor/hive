@@ -1,7 +1,7 @@
 // What the tests of the tiles with a chat icon, in mac-tile.test.ts,
-// needs.test.ts and autoscaler-tile.test.ts, share: how the icon is drawn, the
-// Herdr space that its chats start in, and the end of what a chat reads before it
-// starts. It calls no test(), since test/count.ts loads it only once.
+// needs.test.ts, autoscaler-tile.test.ts and fleet-tile.test.ts, share: how the icon
+// is drawn, the Herdr space that its chats start in, and the end of what a chat reads
+// before it starts. It calls no test(), since test/count.ts loads it only once.
 
 import { world } from "../fake-herdr.ts";
 
