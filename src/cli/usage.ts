@@ -212,10 +212,11 @@ export const USAGE = `Usage:
   hive install notifier       On a Mac, have the notifier start now, at each login and again when it crashes or ends with an error.
                               One that runs already goes on, and once you stop it, it stays off until the next login
   hive uninstall notifier     Stop the notifier that was installed, and have it start no more
-  hive remote                 Answer AI apps over MCP how the cards of every space stand, and stop a card for one that has the
-                              act token, until you stop it. It prints where, and which files have the two tokens, of which each
-                              request needs one. It listens on port 4484, or on HIVE_REMOTE_PORT, for this computer alone, and
-                              for others too on the IP address of this one in ~/.hive/address. One runs on a computer at most
+  hive remote                 Answer AI apps over MCP how the cards of every space stand, and for one that has the act token stop
+                              a card or ask you in Telegram to approve one, until you stop it. It prints where, and which files
+                              have the two tokens, of which each request needs one. It listens on port 4484, or on
+                              HIVE_REMOTE_PORT, for this computer alone, and for others too on the IP address of this one in
+                              ~/.hive/address. One runs on a computer at most
   hive install remote         On a Mac, have hive remote start now, at each login and again when it crashes or ends with an error.
                               One that runs already goes on, and once you stop it, it stays off until the next login
   hive uninstall remote       Stop the hive remote that was installed, and have it start no more

@@ -1,4 +1,4 @@
-// The tool stop_card of hive remote, and the record of its calls.
+// The tool stop_card of hive remote, and the record of its calls. approve.test.ts has the other tool that needs the act token.
 // Starts hive: remote, run, stop
 // Each test here has spaces in the tests' own home folder, which go when it ends,
 // and starts a hive remote there, but for the one that gives the server a hive stop
@@ -22,17 +22,11 @@ import { CLI, otherComputer, test, until } from "../dispatching.ts";
 import { FACTORY, inSpace, modeOf, takenOver } from "../fake-claude.ts";
 import { workingClaude } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
-import { aRepo, acting, getCard, handedOff, newCard, remoteFileIn, startRemote, stopCard } from "./remote-shared.ts";
+import { aRepo, acting, actsIn, getCard, handedOff, newCard, remoteFileIn, startRemote, stopCard } from "./remote-shared.ts";
 import type { Remote } from "./remote-shared.ts";
 
 /** What a test asks: a hive remote, or a server of the test's own. */
 type Asked = Pick<Remote, "url" | "token" | "act" | "home">;
-
-/** The lines of the record in that home folder. */
-function actsIn(home: string): any[] {
-  const file = remoteFileIn(home, "acts.jsonl");
-  return existsSync(file) ? readFileSync(file, "utf8").split("\n").slice(0, -1).map((line) => JSON.parse(line)) : [];
-}
 
 /** The result of a call of stop_card with the act token, or with the one that `remote` has when `token` says so, once it is seen that the answer has nothing that it is to leave out, nor any of `pids`, and that the call added one line to the record, which only the user can read. Gives that line too, without its time. */
 async function stop(remote: Asked, args: unknown, { token = "act", pids = [] }: { token?: "act" | "first"; pids?: number[] } = {}) {

@@ -1,10 +1,13 @@
 // The record of what the tools of hive remote that act did, for the human to see
 // afterwards what an app did: a line of JSON for each call, also for one that was
-// refused, in a file that only the user can read. None of hive's own tokens is in it.
+// refused, in a file that only the user can read. What came of an approval that an app
+// asked for has a line of its own, which the notifier writes. None of hive's own
+// tokens is in it.
 
 import { closeSync, writeFileSync } from "node:fs";
 import { saidBy } from "../error.ts";
-import { openOwn } from "../files.ts";
+import { openOwn, writeOwn } from "../files.ts";
+import type { Approval } from "./approvals.ts";
 import { remoteFile } from "./files.ts";
 import { ToolFailed, cut, ownTokens, withoutTokens } from "./texts.ts";
 
@@ -15,6 +18,8 @@ export class DoneAnyway extends ToolFailed {}
 export interface Act {
   /** Notes the name of the card's worktree, once the card is found. */
   of: (card: string) => void;
+  /** Notes the id of the request that the call made, so that the line says that it asked. */
+  asks: (request: string) => void;
   /** Writes the line, which says that the call was refused when `why` says why, in the words of the answer, which has no token. It never throws, since what was done counts for more. */
   ends: (why: string | null) => void;
 }
@@ -31,9 +36,11 @@ export function actOf(tool: string, given: unknown, says: (text: string) => void
   }
   const asked = Object(given).card as unknown;
   let card = typeof asked === "string" ? asked : null;
+  let request: string | null = null;
   const ends = (why: string | null) => {
     try {
-      const line = { time: new Date().toISOString(), tool, ...fit(card, given), did: why === null ? "done" : "refused", ...(why !== null && { why }) };
+      const did = why !== null ? { did: "refused", why } : request !== null ? { did: "asked", request } : { did: "done" };
+      const line = { time: new Date().toISOString(), tool, ...fit(card, given), ...did };
       writeFileSync(opened, `${JSON.stringify(line)}\n`); // In one write, since several calls may be at it at once.
     } catch (error) {
       says(`hive remote couldn't write to ${file} what ${tool} did: ${saidBy(error)}`);
@@ -41,21 +48,42 @@ export function actOf(tool: string, given: unknown, says: (text: string) => void
       closeSync(opened);
     }
   };
-  return { of: (name) => (card = name), ends };
+  return { of: (name) => (card = name), asks: (id) => (request = id), ends };
+}
+
+/** What came of an approval that approve_card asked for: `why` says why hive didn't approve it, when the human confirmed it. */
+export type Outcome = { did: "approved" | "refused by you" | "lapsed" } | { did: "not approved"; why: string };
+
+/** Writes the line of what came of the request `approval`. It never throws, and `says` is told when it can't be written, since what was done counts for more. While hive can't read one of its tokens, `card` and `why` are null, since that may be in them. */
+export function noteOutcome({ id, card }: Approval, outcome: Outcome, says: (text: string) => void): void {
+  const file = remoteFile("acts.jsonl");
+  try {
+    const tokens = tokensOrNull();
+    const clean = (text: string) => (tokens === null ? null : cut(withoutTokens(text, tokens)));
+    const line = { time: new Date().toISOString(), tool: "approve_card", card: clean(card), request: id, did: outcome.did, ...("why" in outcome && { why: clean(outcome.why) }) };
+    writeOwn(file, `${JSON.stringify(line)}\n`, "a"); // In one write, since hive remote may be at it too.
+  } catch (error) {
+    says(`The notifier couldn't write to ${file} what came of the approval of ${card}: ${saidBy(error)}`);
+  }
 }
 
 /** The card and what was given, as the record has them: with no token of hive's, and cut. Both are null while hive can't read one of its tokens, since that may be in them. */
 function fit(card: string | null, given: unknown): { card: string | null; given: unknown } {
-  let tokens: string[];
-  try {
-    tokens = ownTokens();
-  } catch (error) {
-    if (error instanceof ToolFailed) return { card: null, given: null };
-    throw error;
-  }
+  const tokens = tokensOrNull();
+  if (tokens === null) return { card: null, given: null };
   const text = withoutTokens(jsonOf(given), tokens.map((token) => JSON.stringify(token).slice(1, -1))); // As JSON writes a token.
   const short = cut(text);
   return { card: card === null ? null : cut(withoutTokens(card, tokens)), given: short === text ? JSON.parse(text) : short };
+}
+
+/** hive's own tokens, or null while it can't read one of them. */
+function tokensOrNull(): string[] | null {
+  try {
+    return ownTokens();
+  } catch (error) {
+    if (error instanceof ToolFailed) return null;
+    throw error;
+  }
 }
 
 /** What was given, as JSON, or that it is nested too deeply for that. */

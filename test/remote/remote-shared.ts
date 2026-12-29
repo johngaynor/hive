@@ -102,6 +102,15 @@ export const getCard = (remote: Pick<Remote, "url" | "token">, args: unknown) =>
 /** The result of a call of stop_card, as call gives it, with whichever token `remote` has. */
 export const stopCard = (remote: Pick<Remote, "url" | "token">, args: unknown) => call<any>(remote, "stop_card", args);
 
+/** The result of a call of approve_card, as call gives it, with whichever token `remote` has. */
+export const approveCard = (remote: Pick<Remote, "url" | "token">, args: unknown) => call<never>(remote, "approve_card", args);
+
+/** The lines of the record in that home folder of what apps did. */
+export function actsIn(home: string): any[] {
+  const file = remoteFileIn(home, "acts.jsonl");
+  return existsSync(file) ? readFileSync(file, "utf8").split("\n").slice(0, -1).map((line) => JSON.parse(line)) : [];
+}
+
 /** The result of a call of get_card_log, as call gives it. */
 export const getCardLog = (remote: Remote, args: unknown) => call<{ lines: any[] }>(remote, "get_card_log", args);
 

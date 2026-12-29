@@ -40,11 +40,12 @@ test("a client can start a session with hive remote, ping it, list the tools tha
 
   const { tools } = (await send(remote, says(2, "tools/list"), { headers })).json.result;
   const card = { type: "string", description: "The card's issue, such as LAB-123 or #12, or the name of its worktree, as list_cards gives it." };
-  const [stop, ...others] = (await send(acting(remote), says(2, "tools/list"), { headers })).json.result.tools.toReversed();
+  const [approve, stop, ...others] =(await send(acting(remote), says(2, "tools/list"), { headers })).json.result.tools.toReversed();
   assert.deepEqual(others.toReversed(), tools, "the act token gives the same tools that read");
   assert.match(stop.description, /^Stops one hive card that is working, as hive stop does\. Use it only when the human asks to stop that card\. Call get_card first, /);
   const stands = { type: "string", description: "What get_card gave as stands of the card, which tells whether it still stands as it did then." };
-  assert.deepEqual([stop.name, stop.annotations, stop.inputSchema], ["stop_card", { readOnlyHint: false }, { type: "object", properties: { card, stands }, required: ["card", "stands"], additionalProperties: false }]);
+  assert.match(approve.description, /^Asks the human to approve one hive card that waits at a gate, .+ It approves nothing itself: the human confirms or refuses in Telegram, within 15 minutes\. /);
+  for (const [tool, name] of [[stop, "stop_card"], [approve, "approve_card"]]) assert.deepEqual([tool.name, tool.annotations, tool.inputSchema], [name, { readOnlyHint: false }, { type: "object", properties: { card, stands }, required: ["card", "stands"], additionalProperties: false }]);
   assert.deepEqual(tools.map(({ name, annotations, inputSchema }: any) => ({ name, annotations, inputSchema })), [
     { name: "list_spaces", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: {}, additionalProperties: false } },
     {
@@ -125,7 +126,7 @@ for (const [text, also, saysHow] of ANSWERS) {
     const warning = other !== network ? "" : `Warning: hive remote's tokens and what it says of your cards cross the network of ${network} unencrypted, unless something else encrypts it, such as a VPN. Others on that network may read them. Put this computer's Tailscale address in ${file} instead, and start hive remote again.\n`;
     const where = other === null ? `for AI apps on this computer alone, at ${at}` : `for AI apps, at ${at} on this computer and at ${urlAt(other, port)}, and at no other address`;
     const how = saysHow ? ` For AI apps on other computers too, put an IP address of this one, such as its Tailscale address, in ${file}, and start hive remote again.` : "";
-    assert.equal(remote.said(), `${warning}Serving how your cards stand, ${where}. Each request needs the token in ${home}/.hive/remote/token. One that is to stop a card needs the one in ${home}/.hive/remote/act-token instead.${how} Stop it with Ctrl-C.\n`);
+    assert.equal(remote.said(), `${warning}Serving how your cards stand, ${where}. Each request needs the token in ${home}/.hive/remote/token. One that is to stop a card, or to ask to approve one, needs the one in ${home}/.hive/remote/act-token instead.${how} Stop it with Ctrl-C.\n`);
   });
 }
 
@@ -244,7 +245,7 @@ const REFUSED: Refusal[] = [
   ["a request whose id is null", { ...PING, id: null }, plainly, 400, [null, -32600, NO_REQUEST]],
   ["an unknown method", says(3, "resources/list"), plainly, 200, [3, -32601, "hive remote has no such method."]],
   ["an unknown tool", says(4, "tools/call", { name: "start_card" }), plainly, 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card and get_card_log."]],
-  ["an unknown tool with the act token", says(4, "tools/call", { name: "start_card" }), ({ act }) => bearer(act)(), 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log and stop_card."]],
+  ["an unknown tool with the act token", says(4, "tools/call", { name: "start_card" }), ({ act }) => bearer(act)(), 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, stop_card and approve_card."]],
   ["a tool's call with no params", says(5, "tools/call"), plainly, 200, [5, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card and get_card_log."]],
 ];
 

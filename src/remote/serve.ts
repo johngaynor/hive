@@ -2,7 +2,8 @@
 // server with no session and no stream needs: each POST has one message, and the
 // answer to a request is one JSON object. Who may ask is checked before anything
 // else of a request counts. The tools only read, but for those that need the act
-// token, each call of which is recorded.
+// token, which stop a card or ask the human to approve one, and each call of which
+// is recorded.
 
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
@@ -13,6 +14,8 @@ import { hasToken } from "../runner/serving.ts";
 import { runIn } from "../card/stop-way.ts";
 import { DoneAnyway, actOf } from "./acts.ts";
 import type { Act } from "./acts.ts";
+import { MINUTES } from "./approvals.ts";
+import { approveCard } from "./approve.ts";
 import { getCard } from "./card.ts";
 import { listCards } from "./cards.ts";
 import { getCardLog } from "./log.ts";
@@ -38,11 +41,14 @@ interface Definition {
   annotations: { readOnlyHint: boolean };
 }
 
-/** A tool: its definition, what it does, to follow "couldn't" in a text that says that it couldn't, and what gives that by its arguments. One that acts on a card needs the act token, and each call of it is recorded. */
-type Tool = { definition: Definition; does: string } & ({ needs?: undefined; call: (given: Record<string, unknown>) => object } | { needs: "act"; call: (given: Record<string, unknown>, on: Stopping) => Promise<object> });
+/** A tool: its definition, what it does, to follow "couldn't" in a text that says that it couldn't, and what gives that by its arguments. One that acts on a card, or asks the human to, needs the act token, and each call of it is recorded. It may also answer with a text alone. */
+type Tool = { definition: Definition; does: string } & ({ needs?: undefined; call: (given: Record<string, unknown>) => object } | { needs: "act"; call: (given: Record<string, unknown>, on: Stopping & Pick<Act, "asks">) => Promise<object> | string });
 
 /** What a client is told of the argument that names a card. */
 const CARD = { type: "string", description: "The card's issue, such as LAB-123 or #12, or the name of its worktree, as list_cards gives it." };
+
+/** What a client is told of the argument that says how the card stood. */
+const STANDS = { type: "string", description: "What get_card gave as stands of the card, which tells whether it still stands as it did then." };
 
 /** The most lines of a card's log that are given. */
 const MOST_LINES = 100;
@@ -78,7 +84,7 @@ const TOOLS: Tool[] = [
     definition: {
       name: "get_card",
       description:
-        "Gives how one hive card stands, with all that it asks the human or why it is stuck. Use it once you know which card is meant, such as from list_cards. It has what list_cards gives of the card, and: step, the step that it stands on; asks, all that it asks when its status is Asking or Approve?; stuck, why it is stuck, when its status is Stuck or No PR, and when it is Stuck at a step that didn't crash, also what its last step said; cost, what it has cost so far in US dollars; issueLink; and pullLink, which is there only while the card waits on its pull request and hive watches the repo, so a card with none can still have a pull request. It also has stands, a short text that is another one once the card has moved on, for a tool that acts on the card. Each of the others is null when there is none, or when hive can't read what tells it. When several cards have the same issue, the name of its worktree can tell them apart, unless that is the same too.",
+        "Gives how one hive card stands, with all that it asks the human or why it is stuck. Use it once you know which card is meant, such as from list_cards. It has what list_cards gives of the card, and: step, the step that it stands on; asks, all that it asks when its status is Asking or Approve?; stuck, why it is stuck, when its status is Stuck or No PR, and when it is Stuck at a step that didn't crash, also what its last step said; cost, what it has cost so far in US dollars; issueLink; and pullLink, which is there only while the card waits on its pull request and hive watches the repo, so a card with none can still have a pull request. It has waits_for_you, which is there while an approval that approve_card asked for waits for the human, with lapses, when that ends, in UTC. It also has stands, a short text that is another one once the card has moved on, for a tool that acts on the card. Each of the others is null when there is none, or when hive can't read what tells it. When several cards have the same issue, the name of its worktree can tell them apart, unless that is the same too.",
       inputSchema: {
         type: "object",
         properties: { card: CARD },
@@ -113,7 +119,7 @@ const TOOLS: Tool[] = [
         "Stops one hive card that is working, as hive stop does. Use it only when the human asks to stop that card. Call get_card first, and give the stands that it gave. The card is stopped only while it still works where it was then. Otherwise nothing changes, and the answer says why and how the card stands now. A stopped card stays stopped until the human goes on with it. Gives the card as get_card does.",
       inputSchema: {
         type: "object",
-        properties: { card: CARD, stands: { type: "string", description: "What get_card gave as stands of the card, which tells whether it still stands as it did then." } },
+        properties: { card: CARD, stands: STANDS },
         required: ["card", "stands"],
         additionalProperties: false,
       },
@@ -121,7 +127,24 @@ const TOOLS: Tool[] = [
     },
     does: "stop the card",
     needs: "act",
-    call: ({ card, stands }, on) => stopCard(cardNamed("stop_card", card), standsGiven(stands), on),
+    call: ({ card, stands }, on) => stopCard(cardNamed("stop_card", card), standsGiven("stop_card", stands), on),
+  },
+  {
+    definition: {
+      name: "approve_card",
+      description:
+        `Asks the human to approve one hive card that waits at a gate, whose status is Approve?. It approves nothing itself: the human confirms or refuses in Telegram, within ${MINUTES} minutes. Use it only when the human asks to approve that card. Call get_card first, and give the stands that it gave. Otherwise nothing is asked, and the answer says why. To see what came of it, call get_card again: waits_for_you is null once nothing waits any more.`,
+      inputSchema: {
+        type: "object",
+        properties: { card: CARD, stands: STANDS },
+        required: ["card", "stands"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false },
+    },
+    does: "ask to approve the card",
+    needs: "act",
+    call: ({ card, stands }, on) => approveCard(cardNamed("approve_card", card), standsGiven("approve_card", stands), on),
   },
 ];
 
@@ -252,15 +275,16 @@ function namesOf(tools: Definition[]): string {
 async function called(tool: Tool, given: unknown, { mayAct, says, run }: Asking): Promise<object> {
   let act: Act | undefined;
   try {
-    let found: object;
+    let found: object | string;
     if (tool.needs === undefined) found = tool.call(argumentsOf(tool, given));
     else {
       const { name } = tool.definition;
       act = actOf(name, given, says);
       if (!mayAct) throw new ToolFailed(`${name} needs the act token.`);
-      found = await tool.call(argumentsOf(tool, given), { of: act.of, says, run });
+      found = await tool.call(argumentsOf(tool, given), { of: act.of, asks: act.asks, says, run });
     }
     act?.ends(null);
+    if (typeof found === "string") return { content: [{ type: "text", text: found }] };
     return { content: [{ type: "text", text: JSON.stringify(found) }], structuredContent: found };
   } catch (error) {
     if (!(error instanceof ToolFailed)) says(`hive remote couldn't ${tool.does}: ${inspect(error)}`);
@@ -287,9 +311,9 @@ function cardNamed(tool: string, card: unknown): string {
   return card;
 }
 
-/** How the card stood that stop_card is given. Throws a ToolFailed when that is no text. */
-function standsGiven(stands: unknown): string {
-  if (typeof stands !== "string") throw new ToolFailed("stop_card needs stands as text: what get_card gave as stands of the card.");
+/** How the card stood that `tool` is given. Throws a ToolFailed when that is no text. */
+function standsGiven(tool: string, stands: unknown): string {
+  if (typeof stands !== "string") throw new ToolFailed(`${tool} needs stands as text: what get_card gave as stands of the card.`);
   return stands;
 }
 

@@ -7,7 +7,7 @@ import { holdOf } from "../card/run-file.ts";
 import { stopWay } from "../card/stop-way.ts";
 import type { runIn } from "../card/stop-way.ts";
 import { DoneAnyway } from "./acts.ts";
-import { findCard, knowsStep, noCard, standsOf, wholeOf } from "./card.ts";
+import { findCard, knowsStep, noCard, standsOf, wholeOf, withNow } from "./card.ts";
 import type { WholeCard } from "./card.ts";
 import { readCards } from "./cards.ts";
 import type { FoundCard } from "./cards.ts";
@@ -73,9 +73,4 @@ function again(folder: string): { one: FoundCard; whole: WholeCard } {
   const one = read.found.find(({ card }) => card.folder === folder);
   if (one === undefined) throw noCard(read);
   return { one, whole: wholeOf(one, read.hidden) };
-}
-
-/** The text, and how the card stands now. */
-function withNow(text: string, { status, step }: WholeCard): string {
-  return `${text} It is now ${status}${step === null ? "" : `: ${step}`}.`;
 }

@@ -27,7 +27,7 @@ const change = (folder: string, more: Partial<Run>) => saveRun({ ...readRun(fold
 const asked = (text: string) => ({ ...handedOff("plan", text, null), needsHuman: true });
 
 const PULL = "https://github.com/acme/api/pull/1";
-const NOTHING = { issue: null, step: null, asks: null, stuck: null, cost: null, issueLink: null, pullLink: null };
+const NOTHING = { issue: null, step: null, asks: null, stuck: null, cost: null, issueLink: null, pullLink: null, waits_for_you: null };
 
 /** A card of the issue LAB-14 whose factory isn't there any more. */
 function withNoFactory(checkout: string): string {
