@@ -3,10 +3,11 @@
 // the card, as hive log counts it, each test that failed goes to the repo's
 // place for issues, as the pr step's cards for a case that the change doesn't
 // explain do. Each is a case of its own, so the open issue for it gets a comment.
+// When they are many, they likely share a cause, so all of them go to one issue.
 
 import path from "node:path";
-import { fromOfCase, headOf, putInIssue } from "./card.ts";
-import type { FailedTest } from "./log.ts";
+import { fromOfCase, fromOfMany, headOf, putInIssue } from "./card.ts";
+import type { Entry, FailedTest } from "./log.ts";
 import { linesOf, logOf, readLog } from "./log.ts";
 import { flakyPairs } from "./log-summary.ts";
 import type { Run } from "./run-types.ts";
@@ -17,9 +18,17 @@ import { HiveError } from "../error.ts";
 import { plain } from "../plain.ts";
 import { SpacesUnread, issueLabels } from "../space/space.ts";
 
+/** How many different cases get an issue each. With more, there is one issue for all of them. */
+const MOST_ISSUES = 3;
+
+/** How many cases that one issue lists. */
+const MOST_LISTED = 100;
+
 /**
  * Files each test that failed in the runs that the newest passed run of all the
  * tests of `run`, in `checkout`, makes flaky, and says on stderr where each went.
+ * More than MOST_ISSUES go to one issue, which is the open one that hive made for
+ * such runs of the repo, as a comment, when there is one.
  * A new issue gets those of the labels that issueLabels gives that the tracker
  * has, where hive reads its labels, since the repo's watch starts it from Todo by
  * them. It gets none of them when the repo is in no space or in more than one,
@@ -54,14 +63,24 @@ export async function fileFlaky(checkout: string, run: Run): Promise<void> {
       if (error instanceof SpacesUnread) unread = error.why;
       else if (!(error instanceof HiveError)) unread = wrongWith(error);
     }
-    for (const [testCase, { name }] of tests) {
-      const title = `Fix the flaky test: ${name}`;
-      const text = cardText({ step, card: id, testCase, commit: last.commit, uncommitted: last.uncommitted === true });
-      const put = await putInIssue(place, { title, text, label, from: fromOfCase(repo, testCase) }, labels);
-      const { name: issue, title: its, link } = put.issue;
-      const how = put.isNew ? "hive made it an issue" : "hive added it as a comment to the open issue for its case";
-      say(`The tests failed on this same code in an earlier run, so ${testCase} is flaky, and ${how}: ${issue} ${its}, ${link}`);
+    /** Puts a card in an issue, and says where it went: `made` when that is a new one, or else `added`. */
+    const file = async (card: { title: string; text: string; from: string }, made: string, added: string) => {
+      const put = await putInIssue(place, { ...card, label }, labels);
+      const { name: issue, title, link } = put.issue;
+      say(`The tests failed on this same code in an earlier run, ${put.isNew ? made : added}: ${issue} ${title}, ${link}`);
       if (unread !== null && put.isNew && put.readsLabels) say(`${issue} has no Space/ or Repo/ label, so no watch starts it from Todo until you give it those that it needs. hive couldn't tell which space this repo is in: ${unread}`);
+    };
+    if (tests.size > MOST_ISSUES) {
+      const title = `Find why ${tests.size} tests failed at once and then passed on the same code`;
+      const text = textOfMany({ card: id, cases: [...tests.keys()], failed: pair.failed, passed: last });
+      const so = `with ${tests.size} failed cases, so hive`;
+      await file({ title, text, from: fromOfMany(repo) }, `${so} made one issue for the run`, `${so} added it as a comment to the open issue for such runs`);
+      return;
+    }
+    for (const [testCase, { name }] of tests) {
+      const text = cardText({ step, card: id, testCase, commit: last.commit, uncommitted: last.uncommitted === true });
+      const so = `so ${testCase} is flaky, and hive`;
+      await file({ title: `Fix the flaky test: ${name}`, text, from: fromOfCase(repo, testCase) }, `${so} made it an issue`, `${so} added it as a comment to the open issue for its case`);
     }
   } catch (error) {
     say(`hive couldn't file the tests that failed on this same code in an earlier run as cards: ${wrongWith(error)}`);
@@ -87,4 +106,28 @@ function cardText({ step, card, testCase, commit, uncommitted }: { step: string;
     `The case:\n\n\`\`\`\n${testCase}\n\`\`\``,
     `${on}The same code passed in the next run, with nothing changed in between, so the card's change doesn't explain the failure.`,
   ].join("\n\n");
+}
+
+/** The text of the one card for the `failed` runs of all the tests of the card called `card`, which `passed` makes flaky, and whose different cases are `cases`. As cardText, it names no folder or machine, only whether a failed run had a dispatcher. */
+function textOfMany({ card, cases, failed, passed }: { card: string | null; cases: string[]; failed: Entry[]; passed: Entry }): string {
+  const runs = failed.length === 1 ? "A run" : `${failed.length} runs`;
+  const more = cases.length - MOST_LISTED;
+  const uncommitted = passed.uncommitted === true ? ", with changes that weren't committed yet" : "";
+  return [
+    `${runs} of all the tests of ${card === null ? "a card" : `the card ${card}`} failed, and the next run of all of them passed on the same code, with nothing changed in between. So the card's change doesn't explain the failures, which may have one cause.`,
+    `The ${cases.length} different cases that failed:\n\n\`\`\`\n${cases.slice(0, MOST_LISTED).join("\n")}\n\`\`\``,
+    ...(more > 0 ? [`And ${more} more.`] : []),
+    ...(passed.commit === undefined ? [] : [`The run that passed was on the commit ${passed.commit}${uncommitted}.`]),
+    "How long each run took, without its wait for a machine:",
+    [
+      ...failed.map((line, i) => `- Failed run ${i + 1}, ${tookOf(line)}, ${line.waited === undefined ? "with no dispatcher" : "through the dispatcher"}`),
+      `- The run that passed, ${tookOf(passed)}`,
+    ].join("\n"),
+  ].join("\n\n");
+}
+
+/** The step of a run of the tests, by its line in the log, and how long the run took without its wait, as in `in the build step: 48 seconds`. */
+function tookOf({ step, seconds = 0, waited = 0 }: Entry): string {
+  const took = Math.max(0, seconds - waited);
+  return `in the ${step.slice(0, -"/tests".length)} step: ${took} ${took === 1 ? "second" : "seconds"}`;
 }

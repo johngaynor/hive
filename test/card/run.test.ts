@@ -10,8 +10,10 @@ import { fromOfCase } from "../../src/card/card.ts";
 import { fileFlaky } from "../../src/card/flaky.ts";
 import { goOn } from "../../src/card/go-on.ts";
 import type { Tell } from "../../src/card/go-on.ts";
-import { logTests } from "../../src/card/log.ts";
+import { appendLine, logOf, logTests } from "../../src/card/log.ts";
+import type { Entry } from "../../src/card/log.ts";
 import { git } from "../../src/git/git.ts";
+import { makeWorktree } from "../../src/git/worktree.ts";
 import { END, readFactory } from "../../src/factory/factory.ts";
 import { answerGate, runCard } from "../../src/card/run.ts";
 import { MOST_TIMES, approves, position, ranTooOften } from "../../src/card/position.ts";
@@ -801,8 +803,12 @@ interface Ran {
 
 const FAILED_A = "passed one\nfailed a test\n  test/a.test.ts:12:3\n  it broke\n";
 const FAILED_AB = `${FAILED_A}failed b test\n  test/b.test.ts:4\n  it timed out\n`;
+/** What the report of a run says in which the test of each of `letters` failed, as FAILED_AB does for a and b. */
+const failedOf = (...letters: string[]) => letters.map((letter) => `failed ${letter} test\n  test/${letter}.test.ts:4\n  it timed out\n`).join("");
 const PASS: Ran = { code: 0 };
-const made = (letter: string) => `issueCreate Fix the flaky test: ${letter} test`;
+const MADE_OF_MANY = "issueCreate Find why 4 tests failed at once and then passed on the same code";
+const SAID_OF_MANY = new RegExp(`^The tests failed on this same code in an earlier run, with 4 failed cases, so hive made one issue for the run: LAB-21 Find why 4 tests failed at once and then passed on the same code, ${linearLink(21)}$`);
+const made =(letter: string) => `issueCreate Fix the flaky test: ${letter} test`;
 const MADE = (number: number) => new RegExp(`is flaky, and hive made it an issue: LAB-${number} .*, ${linearLink(number)}$`);
 
 /**
@@ -814,6 +820,19 @@ const FLAKY: [what: string, file: string | null, open: Open[], key: string | nul
   ["a failed run, and a pass on the same code, and another", "issues: LAB\n", [], KEY, [{ code: 1, report: FAILED_A }, PASS, PASS], [made("a")], [MADE(21)]],
   ["a failed run of two tests, and a pass", "issues: LAB\n", [], KEY, [{ code: 1, report: FAILED_AB }, PASS], [made("a"), made("b")], [MADE(21), MADE(22)]],
   ["two failed runs before one pass, with a test that failed in both", "issues: LAB\n", [], KEY, [{ code: 1, report: FAILED_A }, { code: 1, report: FAILED_AB }, PASS], [made("a"), made("b")], [MADE(21), MADE(22)]],
+  ["a failed run of three tests, and a pass", "issues: LAB\n", [], KEY, [{ code: 1, report: failedOf("a", "b", "c") }, PASS], [made("a"), made("b"), made("c")], [MADE(21), MADE(22), MADE(23)]],
+  ["two failed runs of the same three tests before one pass", "issues: LAB\n", [], KEY, [{ code: 1, report: failedOf("a", "b", "c") }, { code: 1, report: failedOf("a", "b", "c") }, PASS], [made("a"), made("b"), made("c")], [MADE(21), MADE(22), MADE(23)]],
+  ["a failed run of four tests, and a pass", "issues: LAB\n", [], KEY, [{ code: 1, report: failedOf("a", "b", "c", "d") }, PASS], [MADE_OF_MANY], [SAID_OF_MANY]],
+  ["two failed runs of two other tests each before one pass", "issues: LAB\n", [], KEY, [{ code: 1, report: failedOf("a", "b") }, { code: 1, report: failedOf("c", "d") }, PASS], [MADE_OF_MANY], [SAID_OF_MANY]],
+  [
+    "a failed run of four tests and a pass, where one test has an open issue that hive made",
+    "issues: LAB\n",
+    [{ number: 7, text: `It failed before.\n\n${fromOfCase("repo", "test/a.test.ts > a test")}` }],
+    KEY,
+    [{ code: 1, report: failedOf("a", "b", "c", "d") }, PASS],
+    [MADE_OF_MANY],
+    [SAID_OF_MANY],
+  ],
   [
     "a failed run and a pass, where the test has an open issue that hive made, with its case's spaces made otherwise",
     "issues: LAB\n",
@@ -842,7 +861,7 @@ const FLAKY: [what: string, file: string | null, open: Open[], key: string | nul
 ];
 
 for (const [what, file, open, key, runs, changed, said] of FLAKY) {
-  test(`with ${what}, the tests of a flaky run of a card's tests are filed where hive.yaml says, once each, and filing never throws`, async (t) => {
+  test(`with ${what}, the tests of a flaky run of a card's tests are filed where hive.yaml says, once each or as one issue when they are more than 3, and filing never throws`, async (t) => {
     const checkout = repoWith(t, file);
     const changes = trackerLinear(t, open, key);
     const run = newRun(LINEAR_CARD, checkout);
@@ -865,10 +884,11 @@ function unreadSpace(t: TestContext, checkout: string): void {
 }
 /** The open issue that hive made for the test that FAILED_A has. */
 const OPEN_A: Open[] = [{ number: 7, text: `It failed before.\n\n${fromOfCase("repo", "test/a.test.ts > a test")}` }];
+const UNLABELLED = /^LAB-21 has no Space\/ or Repo\/ label, so no watch starts it from Todo until you give it those that it needs\. hive couldn't tell which space this repo is in: ELOOP: .*\/acme\/repos\/loop'$/;
 const COMMENTED = /is flaky, and hive added it as a comment to the open issue for its case: LAB-7 /;
 
-/** Each row is the spaces that a card's repo is put in, the open issues of LAB, and the one change that LAB is asked for once a test of the card is flaky, with the ids of the labels that it gives, if any, and each line said on stderr. `link` is the name of the repo's link in its space. */
-const FLAKY_SPACED: [what: string, put: (t: TestContext, checkout: string) => void, open: Open[], changed: (link: string) => [name: string, labels: string[] | undefined], said: RegExp[]][] = [
+/** Each row is the spaces that a card's repo is put in, the open issues of LAB, and the one change that LAB is asked for once a test of the card is flaky, with the ids of the labels that it gives, if any, each line said on stderr, and what the report of the failed run says, when that isn't FAILED_A. `link` is the name of the repo's link in its space. */
+const FLAKY_SPACED: [what: string, put: (t: TestContext, checkout: string) => void, open: Open[], changed: (link: string) => [name: string, labels: string[] | undefined], said: RegExp[], report?: string][] = [
   ["a space of one repo", (t, checkout) => void inSpace(t, checkout), [], () => ["issueCreate", ["fast", "label-acme"]], [MADE(21)]],
   ["a space of two repos", (t, checkout) => void linkSecondRepo(t, inSpace(t, checkout), checkout), [], (link) => ["issueCreate", ["fast", "label-acme", `repo-${link}`]], [MADE(21)]],
   ["no space", () => {}, [], () => ["issueCreate", ["fast"]], [MADE(21)]],
@@ -878,20 +898,22 @@ const FLAKY_SPACED: [what: string, put: (t: TestContext, checkout: string) => vo
     unreadSpace,
     [],
     () => ["issueCreate", ["fast"]],
-    [MADE(21), /^LAB-21 has no Space\/ or Repo\/ label, so no watch starts it from Todo until you give it those that it needs\. hive couldn't tell which space this repo is in: ELOOP: .*\/acme\/repos\/loop'$/],
+    [MADE(21), UNLABELLED],
   ],
+  ["a space whose links can't be read, where four tests failed", unreadSpace, [], () => ["issueCreate", ["fast"]], [SAID_OF_MANY, UNLABELLED], failedOf("a", "b", "c", "d")],
+  ["a space of one repo, where four tests failed", (t, checkout) => void inSpace(t, checkout), [], () => ["issueCreate", ["fast", "label-acme"]], [SAID_OF_MANY], failedOf("a", "b", "c", "d")],
   ["a space of one repo, where the test has an open issue that hive made", (t, checkout) => void inSpace(t, checkout), OPEN_A, () => ["commentCreate", undefined], [COMMENTED]],
   ["a space whose links can't be read, where the test has an open issue that hive made", unreadSpace, OPEN_A, () => ["commentCreate", undefined], [COMMENTED]],
 ];
 
-for (const [what, put, open, changed, said] of FLAKY_SPACED) {
+for (const [what, put, open, changed, said, report = FAILED_A] of FLAKY_SPACED) {
   test(`with the repo in ${what}, only a new issue of a flaky test gets the labels that the repo's watch starts it by, where hive can tell them`, async (t) => {
     const checkout = repoWith(t, "issues: LAB\n");
     put(t, checkout);
     const changes = trackerLinear(t, open);
     const run = newRun(LINEAR_CARD, checkout);
     const errors = t.mock.method(console, "error", () => {});
-    for (const code of [1, 0]) await logTests(checkout, run, "build", async () => ({ code, stopped: false, seconds: 1, tests: 1, report: FAILED_A }));
+    for (const code of [1, 0]) await logTests(checkout, run, "build", async () => ({ code, stopped: false, seconds: 1, tests: 1, report }));
     await fileFlaky(checkout, run);
     assert.deepEqual(changes().map(([name, { labels }]) => [name, labels]), [changed(path.basename(path.dirname(checkout)))]);
     const lines = errors.mock.calls.map(({ arguments: [line] }) => String(line));
@@ -937,6 +959,85 @@ test("the issue that hive makes of a flaky test names its case, the step and the
     ].join("\n\n"),
   );
   for (const private_ of [path.dirname(checkout), "johns-mac-mini", userInfo().username]) assert.ok(!text!.includes(private_), `it doesn't have ${private_}`);
+});
+
+/** The failed tests with the numbers from `first` to `last`, as a line of the log has them, and the case of each. */
+const numbered = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, i) => ({ name: `test ${first + i}`, file: "test/a.test.ts" }));
+const casesOf = (first: number, last: number) => numbered(first, last).map(({ name, file }) => `${file} > ${name}`).join("\n");
+const COMMIT = "1895e6191c2f35ee86f96823770ed2261b6c9eb9";
+
+/** Each row is a card, the lines of the log for its runs of all the tests, which are on the same code, and the title and the text of the one issue that hive makes of them. */
+const OF_MANY: [what: string, card: string, lines: Pick<Entry, "step" | "event" | "seconds" | "waited" | "failedTests" | "uncommitted">[], title: string, text: string[]][] = [
+  [
+    "two failed runs with 103 cases between them, one with no dispatcher, and a pass in another step",
+    LINEAR_CARD,
+    [
+      { step: "build/tests", event: "failed", seconds: 2733, failedTests: numbered(1, 60) },
+      { step: "build/tests", event: "failed", seconds: 340, waited: 40, failedTests: numbered(50, 103) },
+      { step: "review/tests", event: "passed", seconds: 281, waited: 12, uncommitted: true },
+    ],
+    "Find why 103 tests failed at once and then passed on the same code",
+    [
+      "2 runs of all the tests of the card LAB-12 failed, and the next run of all of them passed on the same code, with nothing changed in between. So the card's change doesn't explain the failures, which may have one cause.",
+      `The 103 different cases that failed:\n\n\`\`\`\n${casesOf(1, 100)}\n\`\`\``,
+      "And 3 more.",
+      `The run that passed was on the commit ${COMMIT}, with changes that weren't committed yet.`,
+      "How long each run took, without its wait for a machine:",
+      "- Failed run 1, in the build step: 2733 seconds, with no dispatcher\n- Failed run 2, in the build step: 300 seconds, through the dispatcher\n- The run that passed, in the review step: 269 seconds",
+    ],
+  ],
+  [
+    "a failed run with 100 cases, and a pass, of a card that came from no issue",
+    "Fix a typo",
+    [
+      { step: "build/tests", event: "failed", seconds: 9, waited: 0, failedTests: numbered(1, 100) },
+      { step: "build/tests", event: "passed", seconds: 1 },
+    ],
+    "Find why 100 tests failed at once and then passed on the same code",
+    [
+      "A run of all the tests of a card failed, and the next run of all of them passed on the same code, with nothing changed in between. So the card's change doesn't explain the failures, which may have one cause.",
+      `The 100 different cases that failed:\n\n\`\`\`\n${casesOf(1, 100)}\n\`\`\``,
+      `The run that passed was on the commit ${COMMIT}.`,
+      "How long each run took, without its wait for a machine:",
+      "- Failed run 1, in the build step: 9 seconds, through the dispatcher\n- The run that passed, in the build step: 1 second",
+    ],
+  ],
+];
+
+for (const [what, card, lines, title, text] of OF_MANY) {
+  test(`with ${what}, the one issue names the card, the cases up to 100, the commit, and the step and the time of each run, and no folder or machine`, async (t) => {
+    const checkout = repoWith(t, "issues: LAB\n");
+    const changes = trackerLinear(t);
+    const run = newRun(card, checkout);
+    t.mock.method(console, "error", () => {});
+    for (const line of lines) appendLine(logOf(checkout), { time: "2026-01-01T00:00:00.000Z", card: path.basename(checkout), run: run.started, commit: COMMIT, tree: "c0de", on: "johns-mac-mini", ...line });
+    await fileFlaky(checkout, run);
+    const [[, issue], ...more] = changes() as [Change, ...Change[]];
+    assert.equal(more.length, 0);
+    assert.equal(issue.title, title);
+    assert.equal(issue.text, [...text, "Made by hive for a run that failed many tests, in the repo repo."].join("\n\n"));
+    for (const private_ of [path.dirname(checkout), "johns-mac-mini", userInfo().username]) assert.ok(!issue.text!.includes(private_), `it doesn't have ${private_}`);
+  });
+}
+
+test("while the one issue for a run that failed many tests is open, that of another card of the repo with other tests is a comment on it", async (t) => {
+  const checkout = repoWith(t, "issues: LAB\n");
+  const changes = trackerLinear(t);
+  const errors = t.mock.method(console, "error", () => {});
+  const other = makeWorktree(checkout, "Another card").folder;
+  for (const [folder, letters] of [[checkout, ["a", "b", "c", "d"]], [other, ["e", "f", "g", "h", "i"]]] as const) {
+    const run = newRun(LINEAR_CARD, folder);
+    for (const code of [1, 0]) await logTests(folder, run, "build", async () => ({ code, stopped: false, seconds: 1, tests: 1, report: failedOf(...letters) }));
+    await fileFlaky(folder, run);
+  }
+  assert.deepEqual(changes().map(([name, { title, issue }]) => `${name} ${title ?? issue}`), [MADE_OF_MANY, "commentCreate id-21"]);
+  const { text } = changes()[1]![1];
+  assert.match(text!, /^A run of all the tests of the card LAB-12 failed, .*\n\nThe 5 different cases that failed:\n\n```\ntest\/e\.test\.ts > e test\n(.+\n){4}```\n\n/);
+  assert.match(text!, /\n- The run that passed, in the build step: \d+ seconds?$/, "it ends with the runs, and not with hive's own line");
+  const lines = errors.mock.calls.map(({ arguments: [line] }) => String(line));
+  assert.equal(lines.length, 2, lines.join("\n"));
+  assert.match(lines[0]!, SAID_OF_MANY);
+  assert.match(lines[1]!, new RegExp(`^The tests failed on this same code in an earlier run, with 5 failed cases, so hive added it as a comment to the open issue for such runs: LAB-21 .+, ${linearLink(21)}$`));
 });
 
 /** Each row is what came between two runs of the pr step that both give a card for the timer's case, and whether the second is added to its issue as a comment. */
