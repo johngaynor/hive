@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -10,7 +10,7 @@ import { routinesOf } from "../../src/card/overview.ts";
 import { listRoutines } from "../../src/cli/cards.ts";
 import { DEAD_CODE, importing, sharedRoutine, withImports } from "../factory/imports-shared.ts";
 import { isGoing, rowsIn, startDispatcher } from "../dispatching.ts";
-import { answered, clonedRepo, commands, holdWorktrees, setEnv, until } from "../fake-claude.ts";
+import { answered, clonedRepo, commands, holdWorktrees, letTestsRun, setEnv, until } from "../fake-claude.ts";
 import { STOP } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
 import { HAS_SANDBOX, whereNoSandboxStarts } from "../mac-sandbox.ts";
@@ -164,6 +164,23 @@ if (HAS_SANDBOX) {
     const { file, args, env } = whereNoSandboxStarts(t, [process.execPath, CLI, "do", "flaky-tests"], path.join(here, "just"), true);
     const { status, stdout, stderr } = spawnSync(file, args, { cwd: checkout, env, encoding: "utf8" });
     assert.deepEqual([status, stderr], [1, "The tests couldn't be run: The sandbox for the tests can't start: sandbox-exec: sandbox_apply: Operation not permitted\n"]);
+    assert.doesNotMatch(stdout, /report/);
+    assert.deepEqual(stateOf(checkout), before);
+    assert.ok(!readdirSync(path.join(checkout, ".git")).includes("hive-reports"));
+    assert.deepEqual(await cutShortIn(checkout, from), { name: "flaky-tests", how: "failed", timed: true, runs: 0, why: stderr.trim() });
+    assert.equal(existsSync(path.join(here, "ran")), false);
+  });
+} else {
+  test("when the tests can't be run on a computer with no sandbox, whose owner hasn't let them run without one, hive do says why too, with no report", async (t) => {
+    const home = process.env.HOME!; // The tests of this file share it.
+    t.after(() => letTestsRun(home));
+    rmSync(path.join(home, ".hive/unsandboxed-tests"));
+    const { checkout } = clonedRepo(t);
+    const before = stateOf(checkout);
+    const from = Date.now();
+    const here = commands(t, { just: 'touch "$(dirname "$0")/ran"', claude: `hive test; printf '%s' '${answered("s1", { report: "No tests.", card: null })}'` });
+    const { status, stdout, stderr } = hive(checkout, "do", "flaky-tests");
+    assert.deepEqual([status, stderr], [1, "The tests couldn't be run: This computer has no sandbox for the tests, so they would run with all your rights. To let them, make the file ~/.hive/unsandboxed-tests, then run them again.\n"]);
     assert.doesNotMatch(stdout, /report/);
     assert.deepEqual(stateOf(checkout), before);
     assert.ok(!readdirSync(path.join(checkout, ".git")).includes("hive-reports"));
