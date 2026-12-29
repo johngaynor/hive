@@ -7,7 +7,7 @@
 // after the look at it here.
 
 import type { Card } from "../card/overview.ts";
-import { readRun } from "../card/run-file.ts";
+import { holdOf, readRun } from "../card/run-file.ts";
 import { DoneAnyway } from "./acts.ts";
 import { again, cantGive, withNow } from "./acting.ts";
 import type { Acting } from "./acting.ts";
@@ -69,9 +69,9 @@ async function goOn(asked: string, { does, done, command, refusal, text }: Way, 
   const why = refusal(one, wholeOf(one, read.hidden));
   if (why !== null) throw new ToolFailed(why);
 
-  const before = timesTold(folder, text);
+  const wasTold = text === undefined ? watchMarks(folder) : watchText(folder, text);
   const { ok, said, isLate } = await run(folder, command(card)!, "app");
-  if (!ok) says(`hive ${does} ended with an error in ${folder}: ${said}`);
+  if (!ok) says(`hive ${does} ${isLate ? "took longer than 2 minutes, so hive remote ended it," : "ended with an error"} in ${folder}: ${said}`);
   let after: ReturnType<typeof again>;
   try {
     after = again(folder);
@@ -80,15 +80,42 @@ async function goOn(asked: string, { does, done, command, refusal, text }: Way, 
     throw cantGive(what, error, folder, `hive ${does}`, says);
   }
   if (ok) return after.whole;
-  if (isLate) throw new DoneAnyway(withNow(`hive was told to ${does} the card, but hasn't said yet that it goes on. What hive remote prints says why.`, after.whole));
-  const now = timesTold(folder, text);
-  if (before !== null && now !== null && now > before) throw new DoneAnyway(withNow("The card was given the answer, but couldn't go on. What hive remote prints says why.", after.whole));
+  if (isLate) throw new DoneAnyway(withNow(`hive was told to ${does} the card, but didn't say within 2 minutes that it goes on. It may still.`, after.whole));
+  // While the card works, another hive has it, such as that of the same call made twice, and what it was told is from there.
+  if (after.whole.status !== "Working" && wasTold()) throw new DoneAnyway(withNow(`The card was ${text === undefined ? "told to go on, but couldn't" : "given the answer, but couldn't go on"}. What hive remote prints says why.`, after.whole));
   throw new ToolFailed(refusal(after.one, after.whole) ?? withNow(`Not ${done}: hive couldn't ${does} the card. What hive remote prints says why.`, after.whole));
 }
 
-/** How often the run in `folder` has `text` as an answer, or as what a stuck step is to do differently, each without the space around it, as hive answer keeps them. Null when there is no text, or the run can't be read. */
-function timesTold(folder: string, text: string | undefined): number | null {
-  if (text === undefined) return null;
+/** Looks at the card in `folder`, and gives back what tells whether hive resume has changed it since. */
+function watchMarks(folder: string): () => boolean {
+  const before = marksOf(folder);
+  return () => {
+    const now = marksOf(folder);
+    return before !== null && now !== null && now !== before;
+  };
+}
+
+/** Looks at the run in `folder`, and gives back what tells whether it was given `text` since. */
+function watchText(folder: string, text: string): () => boolean {
+  const before = timesTold(folder, text);
+  return () => {
+    const now = timesTold(folder, text);
+    return before !== null && now !== null && now > before;
+  };
+}
+
+/** What hive resume changes of the card in `folder` before a step starts, as one text: that its last hand-off was resumed, that it is stopped no more, and which of its sub-issues are made. Null when the run can't be read. */
+function marksOf(folder: string): string | null {
+  try {
+    const { resumed = false, slices = [] } = readRun(folder)!.handoffs.at(-1) ?? {};
+    return JSON.stringify([resumed, holdOf(folder).isOn(), slices]);
+  } catch {
+    return null;
+  }
+}
+
+/** How often the run in `folder` has `text` as an answer, or as what a stuck step is to do differently, each without the space around it, as hive answer keeps them. Null when the run can't be read. */
+function timesTold(folder: string, text: string): number | null {
   try {
     const { handoffs, told = [] } = readRun(folder)!;
     return [...handoffs.flatMap(({ answers }) => answers), ...told.map(({ text }) => text)].filter((one) => one === text.trim()).length;

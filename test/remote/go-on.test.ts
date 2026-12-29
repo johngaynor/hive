@@ -8,10 +8,11 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import type { TestContext } from "node:test";
 import { END } from "../../src/factory/factory.ts";
-import { isLocked, runnerOf } from "../../src/card/run-file.ts";
+import { holdOf, isLocked, runnerOf } from "../../src/card/run-file.ts";
 import type { Handoff, Run } from "../../src/card/run-types.ts";
 import { runIn } from "../../src/card/stop-way.ts";
 import { fileOf } from "../../src/git/git.ts";
+import type { IssueName } from "../../src/trackers/tracker.ts";
 import { CLI, test, until } from "../dispatching.ts";
 import { fakeClaude, inSpace, takenOver } from "../fake-claude.ts";
 import { asks, stops, workingClaude } from "../fake-cli.ts";
@@ -23,7 +24,10 @@ type Tool = "answer_card" | "resume_card";
 const asked = (text: string, ...answers: string[]): Handoff => ({ ...handedOff("plan", text, null), needsHuman: true, answers });
 const ASKS = [asked("Which?")];
 const FAILED = [handedOff("plan", "No.", null)];
-const TO_BUILD = [handedOff("plan", "The plan.", "build")];
+const RESUMED = [{ ...FAILED[0]!, resumed: true }];
+/** Of a card that was resumed once, and whose breakdown isn't finished, with the first of its two sub-issues once that is made. */
+const sliced = (made?: IssueName): Handoff[] => [{ ...handedOff("plan", "In parts.", END), resumed: true, slices: [{ title: "First part", text: "Do it.", needs: [], ...(made && { made, linked: true }) }, { title: "Second part", text: "Do that.", needs: [] }] }];
+const TO_BUILD =[handedOff("plan", "The plan.", "build")];
 const ON_PR = [handedOff("pr", "Opened.", END)];
 /** Of a card that waits at the gate after plan. */
 const AT_GATE: Partial<Run> = { handoffs: TO_BUILD, labels: ["Flow/approve-plan"] };
@@ -193,7 +197,8 @@ const [OK, ERROR, LATE]: Ended[] = [{ ok: true }, { ok: false }, { ok: false, is
 
 const KEPT = "The card was given the answer, but couldn't go on. What hive remote prints says why.";
 const UNREAD = (does: string) => `hive was told to ${does} the card, which ended with an error, and hive can't give how the card stands now.`;
-const STILL = (does: string) => `hive was told to ${does} the card, but hasn't said yet that it goes on. What hive remote prints says why.`;
+const TOLD = "The card was told to go on, but couldn't. What hive remote prints says why.";
+const STILL = (does: string) => `hive was told to ${does} the card, but didn't say within 2 minutes that it goes on. It may still.`;
 const FAILS = { answer_card: "Not answered: hive couldn't answer the card. What hive remote prints says why.", resume_card: "Not resumed: hive couldn't resume the card. What hive remote prints says why." };
 
 /** Each row is a tool, how the command ends that it has run, the card's hand-offs before that, what has happened to the card by then, what is answered, or null when the card is given, and what the record says that the call did. */
@@ -207,13 +212,18 @@ const ENDS: [tool: Tool, how: string, ended: Ended, handoffs: Handoff[], happens
   ["answer_card", "with an error, once a question had the answer", ERROR!, ASKS, (folder) => change(folder, { handoffs: [asked("Which?", "A number.")] }), `${KEPT} It is now Stuck: plan.`, "done"],
   ["answer_card", "with an error, once a stuck step had the text", ERROR!, FAILED, (folder) => change(folder, { told: [{ text: "A number.", after: 1 }] }), `${KEPT} It is now Stuck: plan.`, "done"],
   ["answer_card", "with an error, after the human's own answer", ERROR!, ASKS, (folder) => change(folder, { handoffs: [asked("Which?", "A letter.")] }), `${ANSWERED} It is now Stuck: plan.`, "refused"],
-  ["answer_card", "with an error, as the card is at a gate by then", ERROR!, ASKS, (folder) => change(folder, AT_GATE), GATE, "refused"],
+  ["answer_card", "with an error, as a question has the same answer from another, and the card works on that", ERROR!, ASKS, (folder, t) => (change(folder, { handoffs: [asked("Which?", "A number.")] }), works(t, folder)), `${ANSWERED} It is now Working: plan.`, "refused"],
+  ["answer_card", "with an error, as a stuck step has the same text from another, and the card works on that", ERROR!, FAILED, (folder, t) => (change(folder, { told: [{ text: "A number.", after: 1 }] }), works(t, folder)), `${OTHER} It is now Working: plan.`, "refused"],
+  ["answer_card", "with an error, as the card is at a gate by then",ERROR!, ASKS, (folder) => change(folder, AT_GATE), GATE, "refused"],
   ["answer_card", "with an error, and nothing kept, though an earlier question had the same answer", ERROR!, [asked("How?", "A number."), ...ASKS], () => {}, `${FAILS.answer_card} It is now Asking: plan.`, "refused"],
   ["resume_card", "well", OK!, FAILED, (folder, t) => works(t, folder), null, "done"],
   ["resume_card", "well, with the card gone", OK!, FAILED, (folder) => rmSync(folder, { recursive: true }), `The card was resumed, but hive can't give how it stands now. ${NONE}`, "done"],
   ["resume_card", "with an error, with the card gone", ERROR!, FAILED, (folder) => rmSync(folder, { recursive: true }), `${UNREAD("resume")} ${NONE}`, "done"],
   ["resume_card", "late", LATE!, FAILED, () => {}, `${STILL("resume")} It is now Stuck: plan.`, "done"],
   ["resume_card", "with an error, as the watch has the card by then", ERROR!, FAILED, (folder, t) => works(t, folder), `${MOVED} It is now Working: plan.`, "refused"],
+  ["resume_card", "with an error, once the card was told to go on", ERROR!, FAILED, (folder) => change(folder, { handoffs: RESUMED }), `${TOLD} It is now Stuck: plan.`, "done"],
+  ["resume_card", "with an error, once a sub-issue was made of a card that was resumed before", ERROR!, sliced(), (folder) => change(folder, { handoffs: sliced({ id: "1", name: "LAB-1", title: "First part", link: "https://linear.app/acme/issue/LAB-1" }) }), `${TOLD} It is now Stuck.`, "done"],
+  ["resume_card", "with an error, and a card that was resumed before as it was", ERROR!, RESUMED, () => {}, `${FAILS.resume_card} It is now Stuck: plan.`, "refused"],
   ["resume_card", "with an error, and the card as it was", ERROR!, FAILED, () => {}, `${FAILS.resume_card} It is now Stuck: plan.`, "refused"],
 ];
 for (const [tool, how, ended, handoffs, happens, says, did] of ENDS) {
@@ -235,5 +245,19 @@ for (const [tool, how, ended, handoffs, happens, says, did] of ENDS) {
     const known = says?.endsWith(NO_TOKEN) === true ? { card: null, given: null } : { card: "a-card", given };
     assert.deepEqual(line, { tool, ...known, did, ...(did === "refused" && { why: says }) });
     assert.equal(told.some((text) => text.includes(printed)), ended.ok !== true, "what the command printed with an error is only told here");
+    assert.equal(told.some((text) => text.includes("took longer than 2 minutes")), ended.isLate === true, "and so is that hive remote ended it");
   });
 }
+
+test("resume_card says that a stopped card was told to go on when its command ends with an error once the card is stopped no more", async (t) => {
+  const { checkout } = aRepo(t);
+  inSpace(t, checkout, { name: "acme" });
+  const folder = newCard(checkout, "A card", "A card", RESUMED);
+  holdOf(folder).put("app");
+  const { remote } = await servedWith(t, async () => {
+    holdOf(folder).lift();
+    return { ok: false, said: "No." };
+  });
+  const given = givenTo("resume_card", "a-card", await standsOf(remote, "a-card"));
+  assert.deepEqual(await acted(remote, "resume_card", given), { isError: true, text: `${TOLD} It is now Stuck: plan.`, found: null, line: { tool: "resume_card", card: "a-card", given, did: "done" } });
+});

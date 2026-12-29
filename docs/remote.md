@@ -33,7 +33,7 @@ hive uninstall remote
 - **What it says goes to `~/.hive/remote.log`,** which only you can read. That has its URL, and when it doesn't run, such as when something else listens on its port, the reason.
 - **Set `HIVE_REMOTE_PORT` in the profile of your login shell,** which on a Mac is `~/.zprofile`, as in `export HIVE_REMOTE_PORT=5000`, and then install it again. It gets nothing that you set only in a terminal or in `~/.zshrc`.
 
-What `node` and the checkout of hive need for it, and what happens when nobody is signed in on the Mac's screen, is as for [the dispatcher](tests.md#a-dispatcher-that-starts-by-itself).
+What `node` and the checkout of hive need for it, and what happens when nobody is signed in on the Mac's screen, is as for [the dispatcher](tests.md#a-dispatcher-that-starts-by-itself). For [`answer_card`](#the-tool-answer_card) and [`resume_card`](#the-tool-resume_card), which start a card's agent, `claude`, `gh` and `git` have to be on the `PATH` of a login shell too, as [for the watch](watching-the-cards.md#a-watch-that-starts-at-login). The install doesn't check these, since an app that only reads needs no `claude`.
 
 ## The token
 
@@ -299,7 +299,7 @@ Otherwise the tool fails, says why, and changes nothing. Each of these texts but
 
 When `hive answer` was run but ended with an error, what it said is only in what `hive remote` prints, since it names folders and commands on this computer. The tool then gives the first of these that is so, or one of the texts above when the card has moved on:
 
-- **`hive was told to answer the card, but hasn't said yet that it goes on. What hive remote prints says why.`** It took longer than 2 minutes. The card may still go on.
+- **`hive was told to answer the card, but didn't say within 2 minutes that it goes on. It may still.`** `hive remote` then ended `hive answer`, but what that started may go on.
 - **`The card was given the answer, but couldn't go on. What hive remote prints says why.`** The answer is kept, so once what is wrong is put right, `resume_card` or `hive resume` goes on with it.
 - **`Not answered: hive couldn't answer the card. What hive remote prints says why.`**
 
@@ -322,7 +322,7 @@ Otherwise the tool fails, says why, and changes nothing. Each of these texts goe
 - **`Not resumed: the card is no longer stuck where it was.`** `stands` is of another moment.
 - **`Not resumed: the card isn't stuck where it can go on.`** It works, asks something, waits at a gate or on its pull request, or hive can't read its run or its factory.
 
-When `hive resume` ended with an error, or the card can't be read any more, it says what `answer_card` does, with `resume` and `resumed` in place of `answer` and `answered`. It fails in the same other cases too, but for those of `text`.
+When `hive resume` ended with an error, or the card can't be read any more, it says what `answer_card` does, with `resume` and `resumed` in place of `answer` and `answered`. In place of `The card was given the answer, but couldn't go on.` it says `The card was told to go on, but couldn't.` The card is then stopped no more, and some of its sub-issues may have been made. It fails in the same other cases too, but for those of `text`.
 
 ## The record of what apps did
 

@@ -117,7 +117,7 @@ const TOOLS: Tool[] = [
     definition: {
       name: "stop_card",
       description:
-        "Stops one hive card that is working, as hive stop does. Use it only when the human asks to stop that card. Call get_card first, and give the stands that it gave. The card is stopped only while it still works where it was then. Otherwise nothing changes, and the answer says why and how the card stands now. A stopped card stays stopped until the human goes on with it. Gives the card as get_card does.",
+        "Stops one hive card that is working, as hive stop does. Use it only when the human asks to stop that card. Call get_card first, and give the stands that it gave. The card is stopped only while it still works where it was then. Otherwise nothing changes, and the answer says why and how the card stands now. A stopped card stays stopped until the human goes on with it, or an app does with answer_card or resume_card. Gives the card as get_card does.",
       inputSchema: {
         type: "object",
         properties: { card: CARD, stands: STANDS },
