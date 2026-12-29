@@ -164,7 +164,8 @@ function launchctl(...args: string[]): string | null {
 export function loginShell(programs: string[], where = "on a Mac is set in ~/.zprofile", bare = BARE_PATH): string {
   const shell = process.env.SHELL || userInfo().shell || "/bin/sh";
   for (const program of programs) {
-    const { status, error } = inLoginShell(shell, `exec /bin/sh -c 'command -v ${program}'`, bare); // By sh, which gets the login shell's PATH and not its aliases and functions, since those start nothing for hive.
+    // An alias or a function starts nothing for hive. So sh looks, which gets the login shell's PATH but not its aliases, and of its functions at most those that a bash exports, which unset takes away.
+    const { status, error } = inLoginShell(shell, `exec /bin/sh -c 'unset -f ${program}; command -v ${program}'`, bare);
     if (status === 0) continue;
     const why =
       error === undefined ? `${program} isn't installed, or isn't on the PATH of a login shell, which ${where}`
