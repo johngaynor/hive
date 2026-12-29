@@ -9,6 +9,10 @@
 
 set -euo pipefail
 
+# The SHA-256 sum of https://tailscale.com/install.sh. When Tailscale changes that
+# script, this needs the new one: docs/rented-machines.md says how to get it.
+tailscale_sum=361bef21cb4bd5d6a5d09d00863231dec9da07a0d17a8cd9f39bc55e62628558
+
 refuse() {
   echo "$1" >&2
   exit 1
@@ -56,6 +60,11 @@ trap 'rm -rf -- "$work"' EXIT
 if ! command -v tailscale > /dev/null; then
   # The download is whole before any of it is run, so that one that breaks off runs nothing.
   curl --fail --silent --show-error --location --retry 3 --output "$work/tailscale.sh" https://tailscale.com/install.sh
+  sum=$(sha256sum < "$work/tailscale.sh")
+  sum=${sum%% *}
+  if [ "$sum" != "$tailscale_sum" ]; then
+    refuse "Tailscale isn't installed: the SHA-256 sum of its install script is $sum, and not $tailscale_sum."
+  fi
   sudo sh "$work/tailscale.sh"
 fi
 if ! command -v aws > /dev/null; then
