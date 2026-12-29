@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { inspect } from "node:util";
 import { SessionError } from "../src/agent/claude.ts";
+import { HiveError } from "../src/error.ts";
 import { readFactory } from "../src/factory/factory.ts";
 import type { Entry } from "../src/card/log.ts";
 import { appendLine, logStep, logTests, readLog } from "../src/card/log.ts";
@@ -13,7 +16,7 @@ import { runCard } from "../src/card/run.ts";
 import { git } from "../src/git/git.ts";
 import { readRun } from "../src/card/run-file.ts";
 import { makeWorktree } from "../src/git/worktree.ts";
-import { FACTORY, answered, clonedRepo, commitAll, event, fakeClaude, modeOf, newRun } from "./fake-claude.ts";
+import { FACTORY, answered, clonedRepo, commitAll, event, fakeClaude, loseClaude, modeOf, newRun } from "./fake-claude.ts";
 
 const factory = readFactory(FACTORY);
 
@@ -89,11 +92,57 @@ for (const [what, output, limit] of LIMITED) {
     const { folder } = makeWorktree(checkout, "A card");
     await assert.rejects(runCard(factory, newRun("A card", folder)), SessionError);
     const lines = readFileSync(path.join(checkout, ".git/hive-log.jsonl"), "utf8").trim().split("\n");
-    const { event, limit: kind, resets, why } = JSON.parse(lines.at(-1)!) as Entry;
+    const { event, limit: kind, resets, why, ...rest } = JSON.parse(lines.at(-1)!) as Entry;
     assert.deepEqual({ event, limit: kind, resets }, { event: "crashed", resets: undefined, ...limit });
     assert.match(why!, /^the session stopped/);
+    assert.deepEqual(["code", "path"].filter((key) => key in rest), [], "claude was started");
   });
 }
+
+/** Each row is why claude can't be started, what makes it so for a card in a worktree, and the system's code, or null when the system wasn't asked, and the why that the crashed line then has. */
+const UNSTARTED: [what: string, set: (t: TestContext, folder: string) => void, code: string | null, why: RegExp][] = [
+  ["there is none on the PATH", (t) => void loseClaude(t), "ENOENT", /^claude isn't installed, or isn't on your PATH$/],
+  ["it may not be run", (t) => writeFileSync(loseClaude(t), "#!/bin/sh\n", { mode: 0o644 }), "EACCES", /^\/\S+\/claude isn't a program that you may run, and there is no other claude on your PATH$/],
+  [
+    "the repo's CLAUDE.md is too long for the arguments of a command",
+    (t, folder) => (fakeClaude(t, [answered("main", { status: "done", handoff: "The plan." })]), writeFileSync(path.join(folder, "CLAUDE.md"), "x".repeat(2 * 1024 * 1024))),
+    "E2BIG",
+    /^spawn E2BIG$/,
+  ],
+  [
+    "the repo's CLAUDE.md has a NUL in it, which Node refuses before it asks the system",
+    (t, folder) => (fakeClaude(t, [answered("main", { status: "done", handoff: "The plan." })]), writeFileSync(path.join(folder, "CLAUDE.md"), "Write\0 for the beekeeper.")),
+    null,
+    /must be a string without null bytes/,
+  ],
+];
+
+for (const [what, set, code, why] of UNSTARTED) {
+  test(`a step whose claude can't be started, since ${what}, is logged as crashed, with ${code === null ? "no code and no PATH" : "the system's code and the PATH, which hive doesn't print"}`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const { folder } = makeWorktree(checkout, "A card");
+    set(t, folder);
+    const looked = `${path.join(import.meta.dirname, "../bin")}${path.delimiter}${process.env.PATH}`;
+    await assert.rejects(runCard(factory, newRun("A card", folder)), (error: Error) => {
+      const printed = error instanceof HiveError ? error.message : inspect(error); // As src/cli.ts prints it.
+      assert.ok(!printed.includes(looked), printed);
+      return true;
+    });
+    const { time, card, run, seconds, why: said, ...rest } = readLog(path.join(checkout, ".git/hive-log.jsonl")).at(-1)!;
+    assert.deepEqual(rest, { step: "plan", event: "crashed", ...(code !== null && { code, path: looked }) });
+    assert.match(said!, why);
+  });
+}
+
+test("a step that crashed on a file has neither the code nor the path of that error on its line", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder } = makeWorktree(checkout, "A card");
+  const gone = path.join(folder, "gone.txt");
+  await assert.rejects(logStep(newRun("A card", folder), "plan", async () => readFileSync(gone) as never), { code: "ENOENT", path: gone });
+  const { time, card, run, seconds, why, ...rest } = readLog(path.join(checkout, ".git/hive-log.jsonl")).at(-1)!;
+  assert.deepEqual(rest, { step: "plan", event: "crashed" });
+  assert.match(why!, /^ENOENT/);
+});
 
 /** Each row is the log before a step, which an older hive has written so that all can read it. */
 const BEFORE: [what: string, text: string | null][] = [

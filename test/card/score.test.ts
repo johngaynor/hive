@@ -21,7 +21,7 @@ import { startCard } from "../../src/card/start.ts";
 import { END, readFactory } from "../../src/factory/factory.ts";
 import { git } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { PLAN_GATE, REAL_COMMANDS, answered, clonedRepo, commands, commitAll, copyOfFactory, event, fakeClaude, fakeGh, newRun, setEnv, swap, until } from "../fake-claude.ts";
+import { PLAN_GATE, REAL_COMMANDS, answered, clonedRepo, commands, commitAll, copyOfFactory, event, fakeClaude, fakeGh, loseClaude, newRun, setEnv, swap, until } from "../fake-claude.ts";
 import { CLI, asks, hive } from "../fake-cli.ts";
 import { drawing } from "../fake-random.ts";
 import { TASK, judged, withTarget } from "../fake-scorer.ts";
@@ -465,6 +465,27 @@ test("a judge that can't start, since hive.yaml on origin can't be used just the
   const { why, ...line } = crashed!;
   assert.deepEqual(line, { ...started, event: "crashed" });
   assert.match(why!, /hive\.yaml/);
+  assert.deepEqual(rest, []);
+});
+
+test("a judge whose claude is gone is logged as crashed, with the system's code and the PATH, and the next step runs", async (t) => {
+  const claude = fakeClaude(t, [done("The plan."), asks]);
+  const { checkout, run, factory } = cardIn(t, withScorer(copyOfFactory(t), "plan", "plan"));
+  const { PATH } = process.env;
+  let looked: string | undefined;
+  const stop = await runCard(factory, run, {
+    handoff: ({ step }) => {
+      if (step !== "plan") return;
+      loseClaude(t);
+      looked = `${path.join(import.meta.dirname, "../../bin")}${path.delimiter}${process.env.PATH}`;
+    },
+    start: ({ name }) => name === "build" && setEnv(t, "PATH", PATH),
+  });
+  assert.equal(stop, "gate");
+  assert.deepEqual(claude.calls().map(isJudge), [false, false]);
+  assert.deepEqual(run.handoffs.map(({ step }) => step), ["plan", "build"]);
+  const [started, crashed, ...rest] = scoresIn(checkout);
+  assert.deepEqual(crashed, { ...started, event: "crashed", why: "claude isn't installed, or isn't on your PATH", code: "ENOENT", path: looked });
   assert.deepEqual(rest, []);
 });
 
