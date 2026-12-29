@@ -114,7 +114,7 @@ const FROM_TODO: Cause = { since: "it is in Todo", after: "from Todo", free: "no
  * read, it says once, until that changes. An issue may have been made just now,
  * by something that is starting it itself, such as a routine: the one that comes
  * first starts it, and the watch says nothing when that is the other.
- * Right before each start it asks whether claude can be started, as claudeStarts
+ * Before it reads each in full to start it, it asks whether claude can be started, as claudeStarts
  * does. When it can't, this pass starts none any more, and cantStart says why.
  * It comes after the cards are looked at, so that what a merge started has a card
  * by then.

@@ -526,20 +526,31 @@ test("the first pass once claude can be started again starts the issues in Todo,
   assert.deepEqual([foldersOf(checkout), told()], [started, [2, 2, 2]]);
 });
 
-/** Puts a claude first on the PATH that never answers what its version is, and goes on to the one behind it with all else. Gives back how many times it was asked that. */
-function silentClaude(t: TestContext): () => number {
-  const folder = commands(t, { claude: `if [ "$1" = --version ]; then echo >> "$0-asked"; exec sleep 1000; fi\nPATH="${process.env.PATH}" exec claude "$@"` });
+/** Puts a claude first on the PATH that never answers what its version is, and goes on to the one behind it with all else. Gives back the process of each that was asked that. */
+function silentClaude(t: TestContext): () => number[] {
+  const folder = commands(t, { claude: `if [ "$1" = --version ]; then echo $$ >> "$0-asked"; exec sleep 1000; fi\nPATH="${process.env.PATH}" exec claude "$@"` });
   const asked = path.join(folder, "claude-asked");
-  return () => (existsSync(asked) ? readFileSync(asked, "utf8").length : 0);
+  return () => (existsSync(asked) ? readFileSync(asked, "utf8").split("\n").slice(0, -1).map(Number) : []);
 }
 
-test("a claude that hasn't said its version after 10 seconds counts as started, and isn't asked again in that pass", async (t) => {
+/** Whether the process `pid` has ended. */
+function hasEnded(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+test("a claude that hasn't said its version after 10 seconds counts as started, is ended, and isn't asked again in that pass", async (t) => {
   const { checkout, watch, said } = todoRepo(t);
   fakeTodo(t, [5, 6].map(freeOne));
   const asked = silentClaude(t);
   await pass(watch);
   await idle(watch);
-  assert.equal(asked(), 1);
+  assert.equal(asked().length, 1);
+  await until("the claude that was asked has ended", () => hasEnded(asked()[0]!));
   assert.deepEqual(foldersOf(checkout), [5, 6].map((number) => folderOfOne(checkout, number)));
   assert.ok(!said.some((line) => line.startsWith("hive starts none")), said.join("\n"));
 });
@@ -551,10 +562,11 @@ test("a watch that is stopped while it asks whether claude starts ends that clau
   const asked = silentClaude(t);
   const stop = new AbortController();
   const passing = pass(watch, stop.signal);
-  await until("claude is asked", () => asked() === 1, 30);
+  await until("claude is asked", () => asked().length === 1, 30);
   stop.abort();
+  await until("the claude that was asked has ended", () => hasEnded(asked()[0]!), 5); // Well before the 10 seconds after which it is ended anyway.
   await passing;
-  assert.deepEqual([foldersOf(checkout), said, events(), asked()], [[], [], [], 1]);
+  assert.deepEqual([foldersOf(checkout), said, events(), asked().length], [[], [], [], 1]);
 });
 
 const OTHERS = "someone other than the owner of hive's Linear key moved it to Todo or made it there";
