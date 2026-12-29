@@ -96,8 +96,10 @@ ask() {
 
 # Has the firewall refuse the tests' user all connections to the service that hands
 # out this machine's role, which may read the secrets. A reboot takes the rule away.
-# Where the mark isn't there, as on a machine from an older image, or names this
-# user, src/runner/worker.sh runs the tests as this one, which needs the role itself.
+# Where the mark names this user, src/runner/worker.sh runs the tests as this one,
+# which needs the role itself. Where it isn't there, as on a machine from an older
+# image, that script runs them so only when there is a file ~/.hive/unsandboxed-tests,
+# and otherwise not at all.
 # That script sets the same rule before each run, where it is missing, and
 # test/runner/worker-user.test.ts fails when the two differ.
 refuse_role() {

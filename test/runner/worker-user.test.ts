@@ -2,7 +2,8 @@
 // How worker.sh runs the tests on a rented machine whose image has a user for
 // them, with stand-ins for sudo, id, pgrep and that user's bash. All is one user
 // here, so what only a second one shows, such as that it can't read the workers'
-// token, isn't tested.
+// token, isn't tested. Also what it does where there is neither that user nor a
+// sandbox, and what a worker says of that at its start.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
@@ -10,7 +11,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
-import { runScript } from "../../src/runner/worker.ts";
+import { runScript, sandboxNote } from "../../src/runner/worker.ts";
 import { isGoing, ownHome, repoWithFile, test, until } from "../dispatching.ts";
 import { commands, setEnv } from "../fake-claude.ts";
 import { clock } from "../fake-machines.ts";
@@ -87,6 +88,8 @@ interface Made {
   mark?: string | null;
   /** Whether it has a sandbox-exec, as only a Mac does. */
   isMac?: boolean;
+  /** Whether its owner lets the tests run with no sandbox, by the file for that. */
+  allows?: boolean;
   /** Which shard its runs are, such as 2/4. */
   shard?: string;
   /** The areas that its runs are to leave out, with a space between them. */
@@ -96,7 +99,7 @@ interface Made {
 }
 
 /** A rented machine whose tests do `just`. */
-function machine(t: TestContext, just: string, { mark = "tester\n", isMac = false, shard = "", without = "", missing = 0 }: Made = {}): Machine {
+function machine(t: TestContext, just: string, { mark = "tester\n", isMac = false, allows = false, shard = "", without = "", missing = 0 }: Made = {}): Machine {
   const box = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-box-")));
   t.after(() => rmSync(box, { recursive: true, force: true }));
   const at = (...parts: string[]) => path.join(box, ...parts);
@@ -105,6 +108,9 @@ function machine(t: TestContext, just: string, { mark = "tester\n", isMac = fals
   if (mark !== null) writeFileSync(at("mark"), mark);
   if (isMac) writeFileSync(at("sandbox-exec"), `#!/bin/sh\n${SANDBOX_EXEC}\n`, { mode: 0o755 });
   const home = ownHome(t, `BOX='${box}'\n${just}`);
+  const file = path.join(home, ".hive/unsandboxed-tests");
+  if (allows) writeFileSync(file, "no\n"); // What it holds doesn't count.
+  else rmSync(file);
   setEnv(t, "GH_TOKEN", "from-the-worker");
   commands(t, {
     sudo: `BOX='${box}'\n${SUDO}`,
@@ -143,7 +149,7 @@ exit 3`;
 /** Each row is a machine, and the user that its tests run as through sudo, or "" when they run as the script's own. */
 const MACHINES: [made: Made, user: string][] = [
   [{ mark: "tester\n" }, "tester"],
-  [{ mark: null }, ""],
+  [{ mark: null, allows: true }, ""],
   [{ mark: `${userInfo().username}\n` }, ""],
   [{ mark: "tester\n", isMac: true }, ""],
 ];
@@ -164,6 +170,35 @@ test("the tests run as the user that the image made for them, with the output, c
   assert.match(results[0]!, /\x1e1 1 2\x1e/);
   assert.match(results[0]!, /\x1efailed\nfailed two\n {2}a\.test\.ts:1\n {2}no\n\x1e/);
   assert.deepEqual(results.slice(1), [results[0], results[0], results[0]]);
+});
+
+test("a machine with no sandbox, no user for the tests and no file that lets them run without takes no runs, says why and how to let them, and never starts them", async (t) => {
+  const { at, start, calls } = machine(t, 'touch "$BOX/ran"', { mark: null });
+  for (const what of ["check", "run"]) {
+    const script = start(what);
+    assert.deepEqual([await script.ended, script.said()], [255, "mini: this computer has no sandbox for them, so they would run with all your rights. To let them, make the file ~/.hive/unsandboxed-tests on it\n"], what);
+  }
+  assert.equal(existsSync(at("ran")), false);
+  assert.deepEqual(calls(), []);
+});
+
+/** Each row is which of the three places that a worker goes by are there, and whether it says at its start that its tests aren't sandboxed. */
+const NOTED: [there: ("sandbox" | "mark" | "file")[], isSaid: boolean][] = [
+  [["sandbox"], false],
+  [["mark"], false],
+  [["file"], true],
+  [["mark", "file"], false],
+  [[], false],
+];
+
+test("a worker says at its start that its tests aren't sandboxed only where its owner's file alone lets them run", async (t) => {
+  for (const [there, isSaid] of NOTED) {
+    const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
+    t.after(() => rmSync(folder, { recursive: true }));
+    for (const name of there) writeFileSync(path.join(folder, name), "");
+    const note = sandboxNote({ sandbox: path.join(folder, "sandbox"), mark: path.join(folder, "mark"), file: path.join(folder, "file") });
+    assert.equal(note, isSaid ? " Its tests aren't sandboxed, since this computer has no sandbox-exec and has the file ~/.hive/unsandboxed-tests." : "", there.join(" and "));
+  }
 });
 
 /** The firewall's rule as rent/boot.sh sets it, here for the user tester. */

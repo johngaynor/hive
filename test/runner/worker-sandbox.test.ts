@@ -18,7 +18,7 @@ import { sandboxSettings, scriptText } from "../../src/runner/tests.ts";
 import { runScript } from "../../src/runner/worker.ts";
 import { CLI, KEY_NAMES, SAYS_KEYS, TAKES, dispatcherIn, hiveTest, otherComputer, ownHome, portOf, repoWithFile, runsOn, startDispatcher, startTest, startWorker, test, tokenOf, until } from "../dispatching.ts";
 import type { Dispatching } from "../dispatching.ts";
-import { setEnv } from "../fake-claude.ts";
+import { letTestsRun, setEnv } from "../fake-claude.ts";
 import { putMacAwk } from "../mac-awk.ts";
 import { HAS_SANDBOX, SANDBOX, isSealed } from "../mac-sandbox.ts";
 import { KEPT } from "./worker-shared.ts";
@@ -63,7 +63,7 @@ for (const [why, awk, code] of NO_AWK) {
 }
 
 /** What hive says at the start of a worker, where its tests aren't sandboxed. */
-const UNSANDBOXED = " Its tests aren't sandboxed, since this computer has no sandbox-exec.";
+const UNSANDBOXED = " Its tests aren't sandboxed, since this computer has no sandbox-exec and has the file ~/.hive/unsandboxed-tests.";
 
 /** The files of keys, sign-ins and what the user typed that a test isn't to read, from the home folder: hive's, the keychains, and some of what the agents can't read either. */
 const KEYS = [
@@ -517,16 +517,24 @@ if (HAS_SANDBOX) {
       assert.equal(existsSync(path.join(home, "ran")), false);
     });
   }
-} else {
-  test("on a computer without sandbox-exec, the tests run as ever, and the dispatcher and each worker say at the start that they aren't sandboxed", async (t) => {
+} else if (!existsSync("/etc/hive-tests-user")) { // On a rented machine, these tests run as that user, and nothing is refused.
+  test("on a computer without sandbox-exec, a worker takes no runs until its owner has made the file that lets them, and with it the tests run as ever, and the dispatcher and each worker say at the start that they aren't sandboxed", async (t) => {
     const { home, said } = await startDispatcher(t, 'touch "$HOME/ran"');
     assert.ok(said().includes(`Each hive test then waits until it runs again.${UNSANDBOXED}\n`), said());
+    const mini = otherComputer(t, tokenOf(home));
+    rmSync(path.join(mini.home, ".hive/unsandboxed-tests"));
+    const worker = startWorker(mini, portOf(home), "mini");
+    const why = "this computer has no sandbox for them, so they would run with all your rights. To let them, make the file ~/.hive/unsandboxed-tests on it";
+    const refuses = `This machine can't run the tests: ${why}\nTrying again until it works.\n`;
+    await until("both say why", () => said().includes(`mini: can't run the tests: ${why}\n`) && worker.said() === refuses);
     const run = startTest(t);
     assert.equal(await run.ended, 0, run.said());
-    assert.ok(existsSync(path.join(home, "ran")));
-    const worker = startWorker(otherComputer(t, tokenOf(home)), portOf(home), "mini");
+    assert.deepEqual([home, mini.home].map((one) => existsSync(path.join(one, "ran"))), [true, false]);
+    assert.ok(!said().includes(TAKES), said());
+
+    letTestsRun(mini.home);
     await until("it takes runs", () => said().includes(TAKES));
-    await until("the worker says it takes runs", () => worker.said().includes("Stop it with Ctrl-C"));
-    assert.match(worker.said(), new RegExp(`^Taking runs of the tests, as mini\\.${UNSANDBOXED.replace(/[.]/g, "\\.")} Stop it with Ctrl-C.*\n$`));
+    await until("the worker says it takes runs", () => worker.said().endsWith("gives its run back.\n"));
+    assert.equal(worker.said(), `${refuses}Taking runs of the tests, as mini.${UNSANDBOXED} Stop it with Ctrl-C, which stops its tests too, and gives its run back.\n`);
   });
 }

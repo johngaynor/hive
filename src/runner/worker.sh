@@ -86,9 +86,11 @@
 # run that can't start a sandbox goes on in the one it is in, but only when that
 # file can't be read. Anywhere else, the mark changes nothing. When the sandbox
 # can't start otherwise, the machine can't take runs, and says why. A computer
-# without sandbox-exec, such as one with Linux, runs the tests with no sandbox.
-# On a rented machine whose image has a user for the tests, as rent/image.sh made
-# it and left a mark of, they run as that user, by sudo, in a folder outside the
+# without sandbox-exec, such as one with Linux, can't take runs either, and says why,
+# unless it has a user for the tests or its owner made the file ~/.hive/unsandboxed-tests.
+# With that file and no such user, the tests run with no sandbox, as this user.
+# On any computer with a user for the tests, as rent/image.sh makes it
+# and leaves a mark of, they run as that user, by sudo, in a folder outside the
 # home folder of this one, which they can't enter. When they can't run so, the
 # machine can't take runs, and says why: they never run as this user instead. Before
 # anything of theirs starts, this also sees to it that the firewall keeps that user from
@@ -135,6 +137,9 @@ sandboxing=
 # which is empty when the tests run as the user of this script.
 tester_mark=/etc/hive-tests-user
 tester_runs=/var/lib/hive-tests
+# The file with which the owner of a computer that has neither a sandbox nor that user lets
+# the tests run with all of this user's rights. What it holds doesn't count.
+unsandboxed=$HOME/.hive/unsandboxed-tests
 tester=
 tester_home=
 turn= # Whether this run's turn has come, so that all that runs as $tester is its own.
@@ -637,9 +642,12 @@ just_test() {
 
 # Sets how the tests are sandboxed here, or fails with why they can't be. A worker that
 # started before an update of hive gives no sandbox, or none with the functions of sandbox.sh.
+# With no sandbox-exec, the tests run with none only where they have a user of their own, whom
+# choose_tester has set by now, or where this is that user, or where the owner's file lets them.
 choose_sandbox() {
   local said
   if [ ! -e "$sandbox" ]; then
+    [ -e "$tester_mark" ] || [ -e "$unsandboxed" ] || fail "this computer has no sandbox for them, so they would run with all your rights. To let them, make the file ~/.hive/unsandboxed-tests on it"
     sandboxing=none
     return
   fi

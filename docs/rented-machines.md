@@ -2,7 +2,7 @@
 
 A Linux machine that you rent can take test runs from [the dispatcher](tests.md#taking-turns-with-the-tests), as [any other machine](tests.md#running-the-tests-on-other-machines) can. In a higher tier than your own machines, it gets only the runs that they have no room for, and those that would otherwise go to one that is [kept for pinned runs](tests.md#a-test-area-that-runs-on-one-machine).
 
-**It costs money for as long as it runs,** also when no tests run. So [give it back](#give-it-back) when you are done. A machine [from an image](#make-an-image) that you forget [ends itself](#when-a-machine-ends-itself) after 12 hours, or after 30 minutes without the dispatcher. One that you set up by hand runs until you give it back. [What rented machines cost](tests.md#what-rented-machines-cost) says how to give it its price in hive.
+**It costs money for as long as it runs,** also when no tests run. So [give it back](#give-it-back) when you are done. A machine [from an image](#make-an-image) that you forget [ends itself](#when-a-machine-ends-itself) after 12 hours, or after 30 minutes without the dispatcher. One that you set up by hand runs until you give it back, unless you [ran `rent/image.sh` on it](#start-the-worker). [What rented machines cost](tests.md#what-rented-machines-cost) says how to give it its price in hive.
 
 In the commands below, `<name>` is the name that you choose for the machine, such as `rent-48213`, and `<user>` is your user there, which is `ubuntu` on AWS.
 
@@ -35,7 +35,7 @@ git clone https://github.com/johngaynor/hive.git ~/projects/hive
 
 The script installs Node 26 and `just` 1.60.0, since Ubuntu's own `just` is too old to read hive's `justfile`. It also installs hive's packages, and makes `~/.hive/dispatcher`, where the workers' token goes. Last, it runs a few of hive's tests. Go on only when it says `This machine can run hive's tests.` You can run it again at any time.
 
-The next sections go on by hand, for one machine. To launch machines that do all of that by themselves, make an image of this one instead.
+To launch machines that do all the rest by themselves, make an image of this one, as the next section says. To go on by hand, for this one machine, go to [Join it to Tailscale](#join-it-to-tailscale). Before you do, choose how its tests are to run, since it takes no runs otherwise: [Start the worker](#start-the-worker) has the two ways, and one of them has to come before you join it.
 
 ## Make an image
 
@@ -85,8 +85,10 @@ aws iam add-role-to-instance-profile --instance-profile-name hive-rent --role-na
 **The tests run as a user of their own there,** `hive-tests`, which [`rent/image.sh`](#the-user-that-the-tests-run-as) makes. That user can't use `sudo`, and can't read the workers' token in `~/.hive/dispatcher/token` or anything else in the home folder of the machine's own user. A firewall rule also keeps it from the address that hands out the machine's role, so the tests can't read these parameters while the rule is there.
 
 - **On a machine from an image that was made before `rent/boot.sh` set that rule, the worker of an updated hive sets it,** where the image made that user. Where it can't, such as with no `iptables`, the machine takes no runs. Without the rule, tests can read these parameters, the OAuth client's secret or the auth key among them. Whoever has it can join machines of their own to your Tailscale. So still make a new image, as below.
-- **A machine from an image that was made before `rent/image.sh` made that user** still runs its tests as its own user, who can use `sudo` with no password, so they can do anything on that machine. An update of hive doesn't change that. Make a new image, as below, and [a launch template](#make-an-image) that uses it.
-- **The same goes for a machine that you set up by hand,** without `rent/image.sh`.
+- **A machine from an image that was made before `rent/image.sh` made that user** takes no runs once its hive is updated, which `rent/boot.sh` does at its first boot. It says `can't run the tests: this computer has no sandbox for them, so they would run with all your rights.` and how to let them.
+  - Before you update hive on the dispatcher's computer, make a new image, as below, and [a launch template](#make-an-image) that uses it. Or make an image that has the file `~/.hive/unsandboxed-tests`. The tests then run as the machine's own user, who can use `sudo` with no password, so they can do anything on that machine, and read these parameters.
+  - With the old image, [hive rents others](#let-hive-rent-by-itself) in the place of such a machine while a run waits, up to the level's most, and these take no runs either. It gives each back as any machine that can't run tests: by the level's time, with a minute at least while a run waits, and never at `max`.
+- **A machine that you set up by hand,** without `rent/image.sh`, takes no runs either, until you make that file, as [below](#start-the-worker).
 
 **So have your access rules in Tailscale let `tag:rent` reach only the dispatcher's port on the dispatcher's computer,** and give an auth key that tag too when you make it. The port is 4483, unless `HIVE_DISPATCHER_PORT` says another. The second of these rules does that, and the first has your own machines reach everything, `tag:rent` among it, as for `ssh`:
 
@@ -120,7 +122,7 @@ aws ec2 wait image-available --image-ids <image>
 aws ec2 terminate-instances --instance-ids <instance>
 ```
 
-**Each kind of processor needs an image of its own:** one made on an arm64 machine, such as a `c8g.2xlarge`, and one made on an x86_64 machine, such as a `c7i.2xlarge`. Each needs a launch template too. An image costs a little for its storage for as long as you keep it. Make a new one when a file in `rent/` has changed: at its first boot, a machine runs the `rent/boot.sh` that the image has, and one that is out of date may fail before it updates hive. The image stays good when anything else in hive changes, since that script updates it before the worker starts. A machine [ends itself](#when-a-machine-ends-itself) also when its image was made before there was a `rent/end.sh`, since the install of the worker sets it up at the first boot. If that boot fails before the install, nothing ends such a machine. Only a new image gives the tests [a user of their own](#the-user-that-the-tests-run-as) when the one that you have was made without it, and without that user, nothing keeps them from the machine's role.
+**Each kind of processor needs an image of its own:** one made on an arm64 machine, such as a `c8g.2xlarge`, and one made on an x86_64 machine, such as a `c7i.2xlarge`. Each needs a launch template too. An image costs a little for its storage for as long as you keep it. Make a new one when a file in `rent/` has changed: at its first boot, a machine runs the `rent/boot.sh` that the image has, and one that is out of date may fail before it updates hive. The image stays good when anything else in hive changes, since that script updates it before the worker starts. A machine [ends itself](#when-a-machine-ends-itself) also when its image was made before there was a `rent/end.sh`, since the install of the worker sets it up at the first boot. If that boot fails before the install, nothing ends such a machine. Only a new image gives the tests [a user of their own](#the-user-that-the-tests-run-as) when the one that you have was made without it. Without that user, the machine takes no runs, unless it has the file `~/.hive/unsandboxed-tests`, and then nothing keeps the tests from the machine's role.
 
 **Make a launch template,** with a security group that lets nothing in but SSH from your own address:
 
@@ -162,7 +164,7 @@ aws ec2 run-instances --launch-template LaunchTemplateName=hive-rent-arm64 --tag
 
 `rent/image.sh` makes the user `hive-tests`, who is in no group but its own, and closes the home folder of the machine's own user to it. The worker runs on as the machine's own user, and starts `just test` as `hive-tests`, with `sudo -u`:
 
-- **The mark `/etc/hive-tests-user` has the worker do so.** It holds the user's name, and only root can write it. The script leaves it last, and refuses the machine when `hive-tests` can use `sudo` after all.
+- **The mark `/etc/hive-tests-user` has the worker do so,** on any computer without `sandbox-exec` that has it, not only a rented one. It holds the user's name, and only root can write it. The script leaves it last, and refuses the machine when `hive-tests` can use `sudo` after all.
 - **The runs have their folders in `/var/lib/hive-tests`,** not in `~/hive-tests`. In a run's folder, the tests own only the checkout. They can add to their report beside it, but can't put a link in its place.
 - **They get the environment of a login shell that reads only the system's profile,** and none of the worker's. Tests can write a profile in the home folder of `hive-tests`, so the shells that the worker starts as that user don't read it.
 - **When a run ends or is stopped, all that `hive-tests` still runs is stopped,** and the run's folder goes. When something can't be stopped, such as what starts new processes faster than they can be killed, the run says so. The next run stops it first, and when it can't, doesn't start and says why.
@@ -221,7 +223,15 @@ Any [tier](tests.md#running-the-tests-on-other-machines) above those of your own
 
 ## Start the worker
 
-A machine [from an image](#make-an-image) does this by itself. On any other machine, with the Tailscale address of the dispatcher's computer:
+A machine [from an image](#make-an-image) does this by itself. Any other machine, which only `rent/setup.sh` has set up, takes no runs until you have done one of these there:
+
+- **Run `~/projects/hive/rent/image.sh`,** also when you make no image. The tests then run as [a user of their own](#the-user-that-the-tests-run-as). Three things come with it:
+  - Run it before you [join the machine to Tailscale](#join-it-to-tailscale), since it refuses one that is joined, has the workers' token or has a worker. It says what to undo first. Join the machine and copy the token after that.
+  - It stops Tailscale's service, so run `sudo systemctl start tailscaled` before `sudo tailscale up`.
+  - The machine then [ends itself](#when-a-machine-ends-itself) as one from an image does, from when you install the worker or from its next boot. Install the worker before the machine has been up for 30 minutes, or it can end before its worker has reached the dispatcher.
+- **Make the file `~/.hive/unsandboxed-tests`,** with `touch ~/.hive/unsandboxed-tests`. The tests then run as the machine's own user, and can do anything there that this user can.
+
+Then, with the Tailscale address of the dispatcher's computer:
 
 ```sh
 ~/projects/hive/bin/hive install worker <the dispatcher's Tailscale address> <user>@<name>
