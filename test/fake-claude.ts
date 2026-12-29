@@ -29,7 +29,7 @@ const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));
 process.env.HOME = home;
 process.on("exit", () => rmSync(home, { recursive: true }));
 
-/** Lets a worker with that home folder run tests on a computer with no sandbox for them, as Linux is, by the file with which its owner says so. ~/.hive gets the usual mode, so that a test still sees that hive closes it to others. */
+/** Lets a worker with that home folder, and hive test with no dispatcher, run tests on a computer with no sandbox for them, as Linux is, by the file with which its owner says so. ~/.hive gets the usual mode, so that a test still sees that hive closes it to others. */
 export function letTestsRun(home: string): void {
   mkdirSync(path.join(home, ".hive"), { recursive: true });
   writeFileSync(path.join(home, ".hive/unsandboxed-tests"), "");

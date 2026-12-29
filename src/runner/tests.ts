@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { closeSync, existsSync, ftruncateSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import type { Readable } from "node:stream";
@@ -93,7 +93,7 @@ exit $code`;
  * run that test-on there pins goes as a run of its own, only to the machine that it is pinned to, and the rest leaves it out, as
  * partsOf says. Otherwise they run here at once, on a Mac in
  * hive's sandbox, as on a worker, and in the checkout of hive that runs this
- * not at all. However long a run takes, it goes on while its tests report, since
+ * not at all. Where there is no sandbox-exec, they run here only once the owner has let them, as sandboxed says. However long a run takes, it goes on while its tests report, since
  * a busy machine can make any run a long one. It is ended, as failed, when no test has reported for 5
  * minutes, or when it hasn't ended a minute after its last test did. The
  * dispatcher also ends one, as failed, once its worker has had it for 1 hour.
@@ -641,7 +641,8 @@ exec just --dump --dump-format json`;
  * arguments. A justfile can import any file, and just quotes the line that it
  * can't read. So on a Mac just runs in the tests' sandbox, which hides the user's
  * keys, and an agent is told nothing of what just said, only that it can't read
- * the justfile, or that it was ended or couldn't start. Throws why when just can't
+ * the justfile, or that it was ended or couldn't start. Where there is no
+ * sandbox-exec, just runs with none, also when the tests may not. Throws why when just can't
  * say, when there is none, or when the sandbox can't start.
  */
 export function takesAreas(checkout: string): boolean {
@@ -1170,6 +1171,12 @@ export function sandboxSettings(): string {
 const OWN_CHECKOUT =
   "With no dispatcher, hive test can't run the tests of the checkout of hive that it runs from, since they would write its node_modules, which hive runs outside the sandbox. Start hive dispatcher, or run just test yourself.";
 
+/** The file with which the owner of this computer lets the tests run where there is no sandbox for them. What it holds doesn't count. worker.sh names it too. */
+export const unsandboxedFile = () => path.join(homedir(), ".hive/unsandboxed-tests");
+
+/** Why hive test doesn't run the tests in the checkout where there is no sandbox for them, nor that file. */
+const NO_SANDBOX = "This computer has no sandbox for the tests, so they would run with all your rights. To let them, make the file ~/.hive/unsandboxed-tests, then run them again.";
+
 /** How a script that runs just in the checkout starts: with which shell and script, and what to call once it has ended. */
 interface Sandboxed {
   shell: string;
@@ -1184,16 +1191,22 @@ interface Sandboxed {
  * as sandbox.sh has them, and where they also can't write what of
  * git's folders could have git run a program, or that hive keeps, but for their
  * report; in the sandbox that this is in already, where no other can start; or
- * with none where there is no sandbox-exec. Throws why when the sandbox can't
+ * with none where there is no sandbox-exec and the owner has made unsandboxedFile.
+ * Throws why where there is neither, when the sandbox can't
  * start otherwise, and in the checkout of hive that runs this, whose
  * node_modules hive's tests write. In its own, HIVE_SANDBOX names a file that it
  * hides, in a folder of its own until the run is done, as worker.sh has it. With
- * `onlyReads`, the script can write nothing in the checkout, also when that is in
+ * `onlyReads`, for a script that runs nothing of the repo, it needs no such file where
+ * there is no sandbox-exec. On a Mac, the script can then write nothing in the
+ * checkout, also when that is in
  * a temporary folder. So it runs in the checkout of hive that runs this too.
  */
 function sandboxed(folder: string, { script = MEASURED, onlyReads = false }: { script?: string; onlyReads?: boolean } = {}): Sandboxed {
   const unsandboxed = { shell: "/bin/sh", script, done: () => {} };
-  if (!existsSync(SANDBOX)) return unsandboxed;
+  if (!existsSync(SANDBOX)) {
+    if (!onlyReads && !existsSync(unsandboxedFile())) throw new HiveError(NO_SANDBOX);
+    return unsandboxed;
+  }
   const marks = mkdtempSync(path.join(tmpdir(), "hive-sandbox-"));
   const done = () => rmSync(marks, { recursive: true, force: true });
   try {

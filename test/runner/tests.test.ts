@@ -18,7 +18,7 @@ import { newWatch, pass } from "../../src/watch/watch.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { CLI, KEY_NAMES, RUNS_HERE, SAYS_KEYS, cardAt, hiveTest, logOf, uses } from "../dispatching.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
-import { FACTORY, answered, clonedRepo, commands, copyOfFactory, fakeGh, modeOf, newRun, setEnv, swap, until } from "../fake-claude.ts";
+import { FACTORY, TAKES_AREAS, answered, clonedRepo, commands, copyOfFactory, fakeGh, letTestsRun, modeOf, newRun, setEnv, swap, until } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { HEADING } from "../last-part.ts";
 import { remember } from "../leftovers.ts";
@@ -61,7 +61,7 @@ test("only the user can read what hive keeps of a run of the tests in git's fold
   setEnv(t, "HOME", home);
   setEnv(t, "HIVE_FOR_AGENT", "yes");
   const own = path.join(home, ".hive");
-  mkdirSync(own);
+  letTestsRun(home);
   chmodSync(own, 0o755);
   commands(t, { just: 'cd "$(dirname "$HIVE_TESTS_REPORT")" && ls -l | grep hive-' });
   const { checkout } = clonedRepo(t);
@@ -370,6 +370,91 @@ if (HAS_SANDBOX) {
   });
 }
 
+/** The hand-offs after which the card is at build. */
+const AT_BUILD: Run["handoffs"] = [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }];
+
+/** What hive test says where no sandbox is there for the tests and the owner hasn't let them run without one. */
+const NO_SANDBOX = "This computer has no sandbox for the tests, so they would run with all your rights. To let them, make the file ~/.hive/unsandboxed-tests, then run them again.\n";
+
+/** The rows of STARTS, and one of a run that a card's step makes. */
+const STARTS_AND_STEP: typeof STARTS = [
+  ...STARTS,
+  [
+    "a card's step",
+    (t, checkout) => {
+      const { folder } = makeWorktree(checkout, "A card");
+      saveRun({ ...newRun("A card", folder), handoffs: AT_BUILD });
+      t.after(lockRun(folder)!);
+      return folder;
+    },
+  ],
+];
+
+/** Each row is whose run of the tests is handed in, what makes the checkout, what hive test is given, and the areas that the dispatcher is asked for. */
+const HANDS_IN: [what: string, make: (typeof STARTS)[number][1], args: string[], areas: string][] = [
+  ...STARTS_AND_STEP.map(([whose, make]): [string, typeof make, string[], string] => [whose, make, [], "all"]),
+  [`${STARTS[0]![0]}, with an area,`, STARTS[0]![1], ["tests"], "tests"],
+  [`${STARTS[0]![0]}, with --changed,`, STARTS[0]![1], ["--changed"], "tests"],
+];
+
+if (!HAS_SANDBOX) {
+  /** Runs hive test while this process goes on, so that it can be the dispatcher. */
+  const hiveTestBeside = (folder: string, ...args: string[]) =>
+    new Promise<{ status: unknown; stderr: string }>((done) => {
+      execFile(process.execPath, [CLI, "test", ...args], { cwd: folder, encoding: "utf8" }, (error, _, stderr) => done({ status: error === null ? 0 : error.code, stderr }));
+    });
+
+  for (const [whose, make] of STARTS_AND_STEP) {
+    test(`with no dispatcher on a computer with no sandbox, hive test of ${whose} runs no tests and says why, until there is the file that lets them`, (t) => {
+      const home = homeWithKeys(t);
+      const here = commands(t, { just: 'touch "$(dirname "$0")/ran"' });
+      const { checkout } = clonedRepo(t);
+      const folder = make(t, checkout);
+
+      const refused = hiveTest(folder);
+      assert.equal(refused.status, 1, refused.stderr);
+      assert.ok(refused.stderr.endsWith(NO_SANDBOX), refused.stderr);
+      assert.equal(existsSync(path.join(here, "ran")), false);
+      if (whose !== "a routine's") assert.deepEqual([refused.stderr, logOf(checkout)], [NO_SANDBOX, []]);
+      assert.deepEqual(uses(), []);
+
+      letTestsRun(home);
+      const { status, stderr } = hiveTest(folder);
+      assert.equal(status, 0, stderr);
+      assert.ok(existsSync(path.join(here, "ran")));
+    });
+  }
+
+  for (const [what, make, args, areas] of HANDS_IN) {
+    test(`while a dispatcher runs, on a computer with no sandbox, hive test of ${what} still goes to the dispatcher`, async (t) => {
+      const asked: string[] = [];
+      await fakeDispatcher(t, (to) => {
+        if (to.req.method === "POST") asked.push(new URL(to.req.url!, "http://dispatcher").searchParams.get("areas") ?? "all");
+        to.writeHead(500).end("Not now.");
+      });
+      const here = commands(t, { just: `${TAKES_AREAS}touch "$(dirname "$0")/ran"` });
+      const { checkout, commitToOrigin } = clonedRepo(t);
+      commitToOrigin("test/changed.yaml", "all: []\n");
+      git(checkout, "pull", "--quiet");
+      const folder = make(t, checkout);
+      writeFileSync(path.join(folder, "test/tests.test.ts"), ""); // The one file that has changed.
+      const { status, stderr } = await hiveTestBeside(folder, ...args);
+      assert.deepEqual([status, asked], [1, [areas]], stderr);
+      assert.match(stderr, /^The dispatcher didn't take the tests\./m);
+      assert.doesNotMatch(stderr, /no sandbox/);
+      assert.equal(existsSync(path.join(here, "ran")), false);
+    });
+  }
+
+  test("on a computer with no sandbox, hive test runs no tests and says why when the dispatcher ends before it has the run", async (t) => {
+    await fakeDispatcher(t, (to) => void to.destroy());
+    const here = commands(t, { just: 'touch "$(dirname "$0")/ran"' });
+    const { status, stderr } = await hiveTestBeside(clonedRepo(t).checkout);
+    assert.deepEqual([status, stderr], [1, `${RUNS_HERE}${NO_SANDBOX}`]);
+    assert.equal(existsSync(path.join(here, "ran")), false);
+  });
+}
+
 if (HAS_SANDBOX && !isSealed()) {
   test("on a Mac, hive test with an area gives nothing of a file that the sandbox hides and the justfile imports, also by hand", (t) => {
     const dummy = path.join(homeWithKeys(t), ".hive/dummy");
@@ -468,9 +553,6 @@ test("while a step runs the tests, the watch says so, and the log has when they 
   );
 });
 
-/** The hand-offs after which the card is at build. */
-const AT_BUILD: Run["handoffs"] = [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }];
-
 /** Has the step `name` of the factory in `folder` ask for the services `wanted`. */
 const wantServices = (folder: string, name: string, wanted: string) => swap(folder, "factory.yaml", `      prompt: { file: stages/${name}.md }`, `        services: ${wanted}\n      prompt: { file: stages/${name}.md }`);
 
@@ -527,6 +609,7 @@ const EXTENDED: [what: string, commitOf: (shared: ReturnType<typeof sharedDefaul
 for (const [what, commitOf, status, stdout, stderr] of EXTENDED) {
   test(`hive test at a step of a card whose factory has come to extend an import ${what}, and leaves the run as it was`, (t) => {
     const shared = sharedDefault(t);
+    letTestsRun(process.env.HOME!); // It has given the test a home of its own.
     commands(t, { just: 'echo "$DB_HOST:$DB_PORT"' });
     const { checkout } = clonedRepo(t);
     const { folder } = makeWorktree(checkout, "A card");

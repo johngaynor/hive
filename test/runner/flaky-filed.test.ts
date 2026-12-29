@@ -6,7 +6,7 @@ import { git } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { hiveTest, test } from "../dispatching.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
-import { FACTORY, clonedRepo, commands, copyOfFactory, fakeGhIssues, ghLink, newRun } from "../fake-claude.ts";
+import { FACTORY, clonedRepo, commands, copyOfFactory, fakeGhIssues, ghLink, letTestsRun, newRun } from "../fake-claude.ts";
 
 /** A just whose tests fail with one test on their first run, and pass on each after it, with nothing changed in between. */
 const FAILS_ONCE = `ran="$(dirname "$0")/ran"
@@ -25,7 +25,11 @@ const SAYS_MADE = new RegExp(`^The tests failed on this same code in an earlier 
 
 const plain = () => FACTORY;
 /** A factory that has come to extend an import since the card started, so its label is the import's. */
-const extended = (t: TestContext) => strict(copyOfFactory(t), sharedDefault(t).sha);
+function extended(t: TestContext): string {
+  const { sha } = sharedDefault(t);
+  letTestsRun(process.env.HOME!); // It has given the test a home of its own.
+  return strict(copyOfFactory(t), sha);
+}
 
 /** Each row is what gh does, what the second run of the tests says of the flaky test on stderr, with a sign for each control character that others wrote, and the factory of the card. */
 const FILED: [what: string, gh: (string | Error)[], said: RegExp, factoryOf: (t: TestContext) => string][] = [
