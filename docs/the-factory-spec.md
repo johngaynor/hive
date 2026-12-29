@@ -291,7 +291,7 @@ Until then, a rule for an agent goes in one of these, and no real need has turne
 
 - **A step's `x-` keys,** such as [`x-may`](step-keys.md#what-a-steps-agent-may-do), for what the agent of that step may do.
 - **hive's guard,** `src/agent/guard.ts`, which checks the commands of every agent. A new rule there is a change to hive.
-- **The repo's own `.claude/settings.json`,** from the default branch on GitHub, for its `deny` and `ask` rules. Its hooks don't run in hive's sessions, as [What an agent can do](what-an-agent-can-do.md#what-an-agent-can-do) says.
+- **The repo's own `.claude/settings.json`,** from the default branch on GitHub, for its `deny` and `ask` rules. Its hooks don't run in the sessions of hive's agents, as [What an agent can do](what-an-agent-can-do.md#what-an-agent-can-do) says.
 
 **hive refuses `cloudProviders` by decision too,** and not because the work is still to be done. The key is identity federation: the runtime issues a short-lived OIDC token for each run, and an AWS role or a GCP pool that trusts that issuer takes the token as a sign-in. hive is a program on your computer and issues nothing, so there is no issuer for a cloud to trust. `cloudProviders: {}` names no cloud, so it passes.
 
