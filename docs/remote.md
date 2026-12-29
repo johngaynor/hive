@@ -210,7 +210,7 @@ The first seven are those of `list_cards`. `stands` is always there, and each of
 - **`cost`** is what the card's steps have cost so far, in US dollars. It is `null` when hive's log doesn't say.
 - **`issueLink`** is `null` for a card that came from no issue.
 - **`pullLink`** is there only for a card that has been through its steps and waits on its pull request, whose status is `On PR` or `See PR`, and only while a watch runs on the repo and has seen the pull request. So `null` doesn't say that there is none. A card that went back to a step, as for a failed check, may have one, and so may one that has merged, or whose worktree is on no branch.
-- **`stands`** tells whether the card still stands as it did. It is another text once the card's status, its step, what it asks or how many hand-offs its run has is another, or once another run is in its worktree, and the same one until then. It says nothing else, and is only for giving back to [`stop_card`](#the-tool-stop_card).
+- **`stands`** tells whether the card still stands as it did. It is another text once the card's status, its step, what it asks or how many hand-offs its run has is another, once another run is in its worktree, or once hive can't tell the step any more or can tell it again, and the same one until then. It says nothing else, and is only for giving back to [`stop_card`](#the-tool-stop_card).
 
 When hive can't read a card's run, or there is none, it can't tell its issue, step, cost or links, nor what it asks, so these are `null` too, and `line` says why. When it can't read the card's factory, `step`, `asks` and `pullLink` are.
 

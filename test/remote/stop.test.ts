@@ -147,6 +147,12 @@ const REFUSED: [what: string, make: (folder: string, t: TestContext) => (() => v
     (folder) => change(folder, { ...SENT_BACK, factory: FACTORY }),
     `${MOVED} It is now Working: build.`,
   ],
+  [
+    "whose factory can be read again, and whose gate the human has approved since",
+    (folder, t) => (change(folder, { ...TO_BUILD, labels: ["Flow/approve-plan"] }), loseFactory(folder), works(t, folder)),
+    (folder) => change(folder, { handoffs: [{ ...TO_BUILD.handoffs[0]!, answers: ["approve"] }], factory: FACTORY }),
+    `${MOVED} It is now Working: build.`,
+  ],
 ];
 
 /** Each row is what stop_card is given that it can't take, what it says, and the card that the record names. */
