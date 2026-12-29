@@ -30,6 +30,12 @@
 // pane both go by that. The pane's button is at the right end of its first line. Why it
 // failed is under the row, and under the machine's lines in the middle of the pane, which
 // scroll with it.
+//
+// The row of a machine that is lost has a chat icon in the place of that button, but
+// not while the machine is on its way back. A click on it starts a chat in the Herdr
+// space you are in, through space-chat.js, whose first message has the machine and the
+// whole reason, so that it can look into it. When the chat can't start, a line over the
+// list says why, until one does.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
@@ -41,6 +47,7 @@ import { BARS, FILTERS, fleetOf, pickedOf, ranOf } from "./fleet.js";
 import { forgetGone, giveBack, givingNow, givingOf } from "./giving.js";
 import { chart, under } from "./mac-tile.js";
 import { figure, ranFor } from "./runs-tile.js";
+import { ChatStarter, chatIcon } from "./space-chat.js";
 import { small, smallAtWork } from "./switch.js";
 import { ALONE, hereName, light, machines, standing } from "./tests.js";
 import { frame } from "./tile.js";
@@ -110,6 +117,8 @@ export class FleetTile {
   reads = new FleetReads((cx) => this.redraw(cx));
   /** Whether the square of each Giving back… is faint now. */
   faint = false;
+  /** Starts the chat of a click on the chat icon of a lost machine. */
+  chats = new ChatStarter();
 
   constructor(cx) {
     if (checking()) return;
@@ -160,7 +169,7 @@ export class FleetTile {
       picked = filter;
       cx.notify();
     };
-    return tile(t, standing(), fleet, picked, pick, { givingOf, giveBack, faint: this.faint }, its, runsOf(its?.full), width);
+    return tile(t, standing(), fleet, picked, pick, { givingOf, giveBack, faint: this.faint }, its, runsOf(its?.full), width, this.chats.here());
   }
 }
 
@@ -169,8 +178,9 @@ const isSeen = () => v3View() === "compute" && window()?.visible !== false;
 /** All in the rows and the pane that changes without tests.js having Herdr draw again: as time goes by, with the figures that the tile reads and the bars of them, which move on, and as one is given back and as the runs of the picked one are read, which a tile made anew meanwhile isn't told of. The pane's machine can be one that the filter leaves out of the rows. */
 const changing = ({ sections }, its) => JSON.stringify([sections.map(({ rows }) => rows.map(({ runs, up, cpu, memory }) => [runs, up, cpu.text, memory.text])), givingNow(), its?.lines, its?.cpu.text, its?.memory.text, its?.bars, runsOf(its?.full)]);
 
-/** The tile, for how the dispatcher stands, as `standing` of tests.js has it, what fleetOf gives for the filter `shows`, what pickedOf gives, and the `runs` of that machine, as runsOf of fleet-runs.js has them. A click on a filter gives it to `pick`. `giving` has how it stands with giving a machine back, as `givingOf` of giving.js, what a click on Give back does, as `giveBack`, and whether the squares are `faint`. `width` is how wide the tile is. */
-function tile(t, stands, { counts, filters, sections }, shows, pick, giving, its, runs, width) {
+/** The tile, for how the dispatcher stands, as `standing` of tests.js has it, what fleetOf gives for the filter `shows`, what pickedOf gives, and the `runs` of that machine, as runsOf of fleet-runs.js has them. A click on a filter gives it to `pick`. `giving` has how it stands with giving a machine back, as `givingOf` of giving.js, what a click on Give back does, as `giveBack`, and whether the squares are `faint`. `width` is how wide the tile is, and `chat` what ChatStarter's `here` gives. Why the last chat couldn't start is there only while a row has a chat icon, which can start the next one. */
+function tile(t, stands, { counts, filters, sections }, shows, pick, giving, its, runs, width, chat) {
+  const hasIcon = sections.some(({ rows }) => rows.some((row) => canLook(row, giving)));
   const hasAll = width >= ALL_COLUMNS;
   const loadWidth = hasAll ? LOAD : SHORT_LOAD;
   // In trouble has the light of a machine that is lost, while there is one.
@@ -202,8 +212,9 @@ function tile(t, stands, { counts, filters, sections }, shows, pick, giving, its
       .child(div().flex_1().min_w(0).child("Running"))
       .child(atRight(BUTTON))
       .when(hasAll, (el) => el.child(atRight(UP).child("Up")).child(atRight(PRICE).child("Per hour"))))
+    .when(hasIcon && chat.problem !== null, (el) => el.child(div().id("fleet-chat-why").flex_none().w_full().text_color(t.ansi1).child(chat.problem)))
     .child(v_flex().id("fleet-list").flex_1().min_h(0).w_full().pr(BAR).overflow_y_scrollbar()
-      .children(sections.flatMap(({ key, title, note, rows }) => [head(t, key, title, note), ...rows.flatMap((row, i) => machine(t, `fleet-${key}-${i}`, key === "rented", row, giving, row.full === its?.full, hasAll))])))
+      .children(sections.flatMap(({ key, title, note, rows }) => [head(t, key, title, note), ...rows.flatMap((row, i) => machine(t, `fleet-${key}-${i}`, key === "rented", row, giving, row.full === its?.full, hasAll, chat))])))
     .child(pane(t, its, giving, runs, width))
     .when(!stands.dispatcher, (el) => el.child(div().id("fleet-alone").flex_none().child(`No dispatcher is running. ${ALONE}`)));
 }
@@ -321,8 +332,20 @@ function ran(t, id, run) {
     .child(h_flex().flex_none().min_w(TOOK).justify_end().font_family(MONO).text_color(t.dim).child(ranFor(0, run.seconds * 1000)));
 }
 
-/** A machine's row, as fleetOf gives it, marked when it is the picked one, and under it why it couldn't be given back, if it couldn't. All of one that is off is greyed, but for a CPU or memory past a limit and the price of a rented one, which it still costs. Up and Per hour are there only when `hasAll` says that the tile has room for all the columns. */
-function machine(t, id, isRented, { name, full, state, word, cpu, memory, runs, shard, tip, up, price, canGiveBack }, giving, isPicked, hasAll) {
+/** What the chat icon of a lost machine says that a click does. */
+const LOOK = "Look into this machine in a chat";
+
+/** Whether a machine's row has the chat icon: it is lost, and not on its way back, since Giving back… has the place then. */
+const canLook = ({ full, state }, { givingOf }) => state === "unreachable" && !givingOf(full).busy;
+
+/** The first message of the chat about a lost machine, on one line, with its full name and `runs`, which is the whole reason that its row has. */
+function lookInto(full, isRented, runs) {
+  const reason = runs.trimEnd().replace(/\r?\n/g, " ");
+  return `Look into the machine ${full}, which is ${isRented ? "rented" : "yours"} and lost: ${reason}${reason.endsWith(".") ? "" : "."}`;
+}
+
+/** A machine's row, as fleetOf gives it, marked when it is the picked one, and under it why it couldn't be given back, if it couldn't. One that is lost has the chat icon, with `chat` as `tile` has it. All of one that is off is greyed, but for a CPU or memory past a limit and the price of a rented one, which it still costs. Up and Per hour are there only when `hasAll` says that the tile has room for all the columns. */
+function machine(t, id, isRented, { name, full, state, word, cpu, memory, runs, shard, tip, up, price, canGiveBack }, giving, isPicked, hasAll, chat) {
   const { busy, why } = giving.givingOf(full);
   const isOff = state === "off";
   const its = div().id(`${id}-runs`).min_w(0).truncate().tooltip(tip).text_color({ busy: t.foreground, idle: t.muted, unreachable: t.ansi1, off: t.dim }[state]);
@@ -339,14 +362,16 @@ function machine(t, id, isRented, { name, full, state, word, cpu, memory, runs, 
     .child(h_flex().flex_1().min_w(0).gap(8).items_center()
       .child(state === "busy" ? its.font_semibold().child(runs) : its.text_size(11).child(runs))
       .when(shard !== "", (el) => el.child(div().id(`${id}-shard`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).tooltip(`Shard ${shard.replace("/", " of ")}`).child(shard))))
-    // The box keeps a click from the row, also one on the button at work, such as the second of a double click.
-    .child(atRight(BUTTON).when(busy || canGiveBack, (el) => el.child(div().id(`${id}-back-box`).text_size(11).font_medium().on_click((_event, cx) => cx.stop_propagation()).child(backButton(t, `${id}-back`, full, "Give back", BACK_TIP, giving)))))
+    // Each box keeps a click from the row, also one on the button at work, such as the second of a double click, and one on a dimmed chat icon.
+    .child(atRight(BUTTON)
+      .when(busy || canGiveBack, (el) => el.child(div().id(`${id}-back-box`).text_size(11).font_medium().on_click((_event, cx) => cx.stop_propagation()).child(backButton(t, `${id}-back`, full, "Give back", BACK_TIP, giving))))
+      .when(canLook({ full, state }, giving), (el) => el.child(div().id(`${id}-chat-box`).on_click((_event, cx) => cx.stop_propagation()).child(chatIcon(t, `${id}-chat`, t.ansi1, chat, lookInto(full, isRented, runs), LOOK)))))
     .when(hasAll, (el) => el.child(figure(UP, up, isOff ? t.dim : t.muted)).child(figure(PRICE, price, t.accent)));
   if (why === null) return [row];
   return [row, div().id(`${id}-failed`).flex_none().w_full().pl(ICON + GAP).pb(6).truncate().text_size(11).text_color(t.ansi1).tooltip(why).child(why.replaceAll("\n", " "))];
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: nothing read, a problem, no dispatcher, a machine in each state, yours and rented, with a CPU and a memory at each level and with no reading, the idle rented one of which has Give back, and those with a filter picked. Then one that couldn't be given back and one on its way, and one on its way with its square faint, all with no machine picked. Then, each picked: one that runs, with full charts and a run of each kind in its list, a rented one that runs, with gaps in its charts, a CPU that is high and Give back when done, with no runs yet, a rented one that is lost, with empty charts, whose runs couldn't be read, a rented one that is idle, which has Give back, whose runs aren't read yet, and that one when it couldn't be given back, also with a reason too long for the pane, and when it is on its way, each with its runs. Last, a tile too narrow for all the columns, with the first of those picked. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: nothing read, a problem, no dispatcher, a machine in each state, yours and rented, with a CPU and a memory at each level and with no reading, the idle rented one of which has Give back and the lost ones the chat icon, and those with a filter picked. Then one that couldn't be given back and one on its way, and one on its way with its square faint, all with no machine picked. Then, each picked: one that runs, with full charts and a run of each kind in its list, a rented one that runs, with gaps in its charts, a CPU that is high and Give back when done, with no runs yet, a rented one that is lost, with empty charts, whose runs couldn't be read, a rented one that is idle, which has Give back, whose runs aren't read yet, and that one when it couldn't be given back, also with a reason too long for the pane, and when it is on its way, each with its runs. Then a tile too narrow for all the columns, with the first of those picked. Last, the lost machines alone, with their chat icons dimmed, and with a chat that couldn't start. */
 const NOW = 1_000_000_000;
 const row = (name, state, more = {}) => ({ name, state, text: state, more: null, since: NOW - 360_000, ...more });
 const EACH = [
@@ -374,7 +399,9 @@ const RUNS = [
   { repo: "web", seconds: 60 },
 ];
 const REFUSED = "hive can't reach AWS with this computer's sign-in: Unable to locate credentials. Sign in, such as with aws sso login or aws configure, and run this again.\nrent-9 wasn't given back. It gets test runs again.";
-/** Each is how the dispatcher stands, the machines, the filter that is picked and how high the tile is. Then, where there is more to it, the name of the picked machine as `name`, its `runs` as machine-runs.ts gives them, or null before that, what `whys` of giving.js has where some are given back, whether the squares are `faint`, and how wide the tile is as `width`, where that isn't all of the room. */
+/** What ChatStarter's `here` gives in the samples. */
+const CHAT = { folder: "/code/api", away: false, problem: null, change: () => {} };
+/** Each is how the dispatcher stands, the machines, the filter that is picked and how high the tile is. Then, where there is more to it, the name of the picked machine as `name`, its `runs` as machine-runs.ts gives them, or null before that, what `whys` of giving.js has where some are given back, whether the squares are `faint`, how wide the tile is as `width`, where that isn't all of the room, and `chat`, where that isn't CHAT. */
 const SAMPLES = [
   [null, [], "all", 160],
   [{ problem: "The dispatcher gave no answer in 5 seconds." }, [], "all", 160],
@@ -386,12 +413,13 @@ const SAMPLES = [
   ...[[mine, { runs: RUNS }], [rented[0], { runs: [] }], [rented[2], { problem: "EACCES: permission denied, open '/Users/you/.hive/compute.jsonl'" }], [rented[1], null]].map(([one, runs]) => [{ dispatcher: true }, one === mine ? [mine] : [mine, one], "all", 375, { name: one.name, runs }]),
   ...[REFUSED, REFUSED.repeat(5), null].map((why) => [{ dispatcher: true }, [mine, rented[1]], "all", 395, { name: "you@rent-9", runs: { runs: RUNS }, whys: { "you@rent-9": why } }]),
   [{ dispatcher: true }, [mine, rented[1]], "all", 375, { name: mine.name, runs: { runs: RUNS }, width: 740 }], // Too narrow for Up and Per hour.
+  ...[{ folder: null }, { problem: "Couldn't start a chat: no room" }].map((more) => [{ dispatcher: true }, ALL, "trouble", 245, { chat: { ...CHAT, ...more } }]),
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([stands, rows, shows, height, { name = null, runs = null, whys = {}, faint = false, width = Infinity } = {}], i) => {
+  return SAMPLES.map(([stands, rows, shows, height, { name = null, runs = null, whys = {}, faint = false, width = Infinity, chat = CHAT } = {}], i) => {
     const giving = { givingOf: (name) => ({ busy: whys[name] === null, why: whys[name] ?? null }), giveBack: () => {}, faint };
     return div().id(`fleet-tile-sample-${i}`).h(height).flex_none().when(width !== Infinity, (el) => el.w(width))
-      .child(tile(t, stands, fleetOf(rows, null, NOW, shows, READINGS), shows, () => {}, giving, pickedOf(rows, name, null, NOW, READINGS, HISTORY), runs, width));
+      .child(tile(t, stands, fleetOf(rows, null, NOW, shows, READINGS), shows, () => {}, giving, pickedOf(rows, name, null, NOW, READINGS, HISTORY), runs, width, chat));
   });
 }
