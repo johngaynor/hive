@@ -17,7 +17,7 @@ import { moveRun } from "../card/run-factory.ts";
 import { agentIn, noteTrial, recordOf } from "../card/run-file.ts";
 import type { Run } from "../card/run-types.ts";
 import { runCard } from "../card/run.ts";
-import { hearInterrupt, whenKilled } from "../card/stop.ts";
+import { hearInterrupt, hearNow, whenKilled } from "../card/stop.ts";
 import { startTrial } from "../card/trial.ts";
 import { HiveError, saidBy } from "../error.ts";
 import type { Task } from "../factory/factory.ts";
@@ -191,6 +191,7 @@ async function testStart(real: string, task: Task, here: UnderWay, kept: string,
       here.drop = recordOf(repo).drop;
       noteTrial(repo, real); // Or hive compute would have these tests under the name of this repo, and hive test would find no earlier run of them.
     });
+    if (await isStopped(stopped)) return dropped(kept); // An interrupt that came until here never reaches tests that start now.
     here.isTested = true;
     testsPassed = await testsPass(repo, path.join(kept, "tests.txt")).catch((error: unknown) => {
       why = error instanceof HiveError ? error.message : saidBy(error);
@@ -201,8 +202,7 @@ async function testStart(real: string, task: Task, here: UnderWay, kept: string,
   } finally {
     here.isTested = false;
   }
-  await hearInterrupt(); // One can have ended a git or the tests.
-  if (stopped.aborted) return dropped(kept);
+  if (await isStopped(stopped)) return dropped(kept);
   return { line: { task: task.slug, testsPassed }, ...(why !== undefined && { why: inOneLine(why) }) };
 }
 
@@ -223,11 +223,6 @@ function attempt(trouble: (text: string) => void, act: () => void): void {
  * trial's repo there.
  */
 async function runTrial(real: string, { task, side, factory, n, name }: Trial, stopBefore: string[], here: UnderWay, kept: string, stop: AbortController, trouble: (text: string) => void): Promise<TrialLine | null> {
-  /** Whether the benchmark was stopped, also by an interrupt that hive is about to hear, which ended a git or an agent of the trial's. */
-  const isStopped = async () => {
-    await hearInterrupt();
-    return stop.signal.aborted;
-  };
   let why: string | undefined;
   let log: string | undefined;
   try {
@@ -247,7 +242,7 @@ async function runTrial(real: string, { task, side, factory, n, name }: Trial, s
   } catch (error) {
     why = wrongWith(error);
   }
-  if (await isStopped()) return null;
+  if (await isStopped(stop.signal)) return null;
 
   const { card } = here;
   let text = "";
@@ -257,7 +252,7 @@ async function runTrial(real: string, { task, side, factory, n, name }: Trial, s
     const { run } = card;
     card.free(); // First, so that the tests are no step's, and hive test logs nothing of them.
     text = keep(kept, run, log!, task.repo.commit, (what, error) => troubles.push(inOneLine(`hive couldn't keep ${what} of ${name} (${saidBy(error)})`)));
-    if (await isStopped()) return dropped(kept); // An interrupt can be all that went wrong until here.
+    if (await isStopped(stop.signal)) return dropped(kept); // An interrupt can be all that went wrong until here.
     for (const one of troubles) trouble(one);
     let untested: string | undefined;
     try {
@@ -268,10 +263,17 @@ async function runTrial(real: string, { task, side, factory, n, name }: Trial, s
     } finally {
       here.isTested = false;
     }
-    if (await isStopped()) return dropped(kept);
+    if (await isStopped(stop.signal)) return dropped(kept);
     if (untested !== undefined) trouble(untested);
   }
   return { task: task.slug, side, factory, n, ended: why === undefined ? card!.run.trial!.ended! : "failed", ...(why !== undefined && { why }), ...wentBy(text), testsPassed };
+}
+
+/** Whether the benchmark was stopped, also by an interrupt that hive is about to hear, which may have ended a git, an agent or tests. The wait can be over before hive has looked for one, when another trial or start held hive up with a git of its own meanwhile, so hive looks once more after it. */
+async function isStopped(stopped: AbortSignal): Promise<boolean> {
+  await hearInterrupt();
+  await hearNow();
+  return stopped.aborted;
 }
 
 /** Takes away what was kept of a trial, or of the tests at a task's start, whose benchmark was stopped. */

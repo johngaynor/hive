@@ -80,6 +80,19 @@ const STOPPING: Stopping[] = [
     nth: 1,
     atStart: true,
   },
+  {
+    // The clone is made all the same, so that only the interrupt itself says that the tests aren't to run. Those would go on, since they never got it.
+    what: "Ctrl-C while the repo for the tests at a task's commit is made",
+    set: (t, box) => {
+      fakeClaude(t, [done(1)]);
+      const git = `PATH="${process.env.PATH}"\ncase "$*" in *clone*-start/repo) git "$@" || exit\ntrap 'exit 0' INT\ntouch "${box}/cloned"\nwhile [ -d "${box}" ]; do sleep 0.05; done ;; esac\nexec git "$@"`;
+      commands(t, { git, just: `${TAKES_AREAS}${atStart(goesOn(box))}` });
+      return () => existsSync(path.join(box, "cloned"));
+    },
+    stop: CTRL_C,
+    nth: 1,
+    atStart: true,
+  },
 ];
 for (const { what, set, stop, nth, atStart: isAtStart = false } of STOPPING) {
   test(`${what} stops the whole benchmark: no other trial starts, what is under way gets no line, and no repo of it is left`, async (t) => {
