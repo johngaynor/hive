@@ -50,9 +50,9 @@ export function wholeOf(one: FoundCard, hidden: Hidden): WholeCard {
   };
 }
 
-/** What tells whether the card still stands as it did: another text once its status, its step, what it asks or how many hand-offs it has is another, and also when another run is in its worktree. It is a hash, since what it asks can be long, and its key has the worktree's path. */
-function standsOf({ card, run }: FoundCard): string {
-  const parts = [card.folder, run?.started ?? null, card.status, stepOf(card), card.asks?.key ?? null, card.asks?.text ?? null, run?.handoffs.length ?? null];
+/** What tells whether the card still stands as it did: another text once its status, its step, what it asks or how many hand-offs it has is another, and also when another run is in its worktree. It is a hash, since what it asks can be long, and its key has the worktree's path. With `step` null, it is what it would be while hive can't tell the step. */
+export function standsOf({ card, run }: FoundCard, step = stepOf(card)): string {
+  const parts = [card.folder, run?.started ?? null, card.status, step,card.asks?.key ?? null, card.asks?.text ?? null, run?.handoffs.length ?? null];
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
 }
 

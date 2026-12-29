@@ -15,6 +15,14 @@ export function stopWay(card: Card, isWhereItWas: boolean): { command: string[] 
   return card.stop !== null && isWhereItWas ? { command: card.stop.command } : "moved";
 }
 
+/** The variable that tells a command that runIn runs who asked for it. */
+const ASKED_BY = "HIVE_ASKED_BY";
+
+/** Who asked for the command that this process is: an AI app when hive remote runs it for one, and otherwise the human. */
+export function askedBy(): "you" | "app" {
+  return process.env[ASKED_BY] === "app" ? "app" : "you";
+}
+
 /** How long a command may take, in milliseconds. hive stop waits for the card's agent to end. */
 const PATIENCE = 120_000;
 
@@ -25,11 +33,11 @@ const PATIENCE = 120_000;
  * under way. It is given no notifier's token, which it has no need of. It has a
  * session of its own, so that a Ctrl-C in the terminal of the hive that runs it
  * doesn't cut it off partway, such as once the card is held and before its agent
- * is interrupted.
+ * is interrupted. `by` is who asks for it, which hive stop notes with the hold.
  */
-export async function runIn(folder: string, command: string[]): Promise<{ ok: boolean; said: string }> {
+export async function runIn(folder: string, command: string[], by: "you" | "app" = "you"): Promise<{ ok: boolean; said: string }> {
   const [program, ...args] = command;
-  const env: NodeJS.ProcessEnv = { ...process.env, HIVE_CHAT: "1" };
+  const env: NodeJS.ProcessEnv = { ...process.env, HIVE_CHAT: "1", [ASKED_BY]: by };
   for (const key of NOTIFIERS.flatMap(({ keys }) => keys)) delete env[key];
   return new Promise((resolve) => {
     const running = spawn(program === "node" ? process.execPath : program!, args, { cwd: folder, env, detached: true }); // execFile takes no detached.

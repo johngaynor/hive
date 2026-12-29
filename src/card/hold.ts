@@ -15,6 +15,7 @@ import { endsTrial, position } from "./position.ts";
 import { IsTheirs, stopRun } from "./stop.ts";
 import { factoryFor } from "./run-factory.ts";
 import { ChangedRun, cancellationOf, holdOf, isLocked, isTrialByRecord, readRun, runnerOf } from "./run-file.ts";
+import type { StoppedBy } from "./run-file.ts";
 import type { Run, Trial } from "./run-types.ts";
 import { haveIt, timeOf } from "./taken.ts";
 import { hasOwnBranch, offBranch, ownBranch, worktreesOf, wrongWith } from "../git/worktree.ts";
@@ -38,8 +39,8 @@ interface Stopped {
   isGone: boolean;
 }
 
-/** Stops the card in `checkout`, or holds it when it is at its end. Throws a HiveError with the reason when it can do neither, as while the human has its step. One whose run something else changed is stopped too while it runs. Its pull request is kept unmerged, whether it runs or not, and when it doesn't, the reason says what is wrong. */
-export async function stopCard(checkout: string): Promise<Stopped> {
+/** Stops the card in `checkout`, or holds it when it is at its end, where `by` is where that came from. Throws a HiveError with the reason when it can do neither, as while the human has its step. One whose run something else changed is stopped too while it runs. Its pull request is kept unmerged, whether it runs or not, and when it doesn't, the reason says what is wrong. */
+export async function stopCard(checkout: string, by: StoppedBy = "you"): Promise<Stopped> {
   refuseTheirs(checkout);
   if (!isLocked(checkout)) {
     try {
@@ -48,10 +49,10 @@ export async function stopCard(checkout: string): Promise<Stopped> {
       throw error instanceof ChangedRun ? new HiveError(changedAnd(error, await findAndKeep(checkout))) : error;
     }
   }
-  if (!isWaiting(checkout) && (await stopRunning(checkout))) return { atEnd: false, asks: false, onlyResumes: false, ended: null, changed: null, mayMerge: null, isGone: true };
+  if (!isWaiting(checkout) && (await stopRunning(checkout, by))) return { atEnd: false, asks: false, onlyResumes: false, ended: null, changed: null, mayMerge: null, isGone: true };
   if (!isAtEnd(checkout)) return stoppedMidway(checkout);
-  holdOf(checkout).put();
-  if (isLocked(checkout)) await stopRunning(checkout); // The watch took it up just before the hold was there to see.
+  holdOf(checkout).put(by);
+  if (isLocked(checkout)) await stopRunning(checkout, by); // The watch took it up just before the hold was there to see.
   return isAtEnd(checkout) ? { atEnd: true, asks: false, onlyResumes: false, ended: null, changed: null, mayMerge: await findAndKeep(checkout, () => readRun(checkout)!.started), isGone: false } : stoppedMidway(checkout);
 }
 
@@ -113,9 +114,9 @@ function refuseTheirs(checkout: string): void {
 }
 
 /** Stops what runs the card, unless the human has its step by then. When that has let go of it by itself meanwhile, as the watch does after a moment, a card at its end is still there to hold, and a benchmark's trial may have ended. Gives back whether its worktree has gone with the stop, as stopRun says. */
-async function stopRunning(checkout: string): Promise<boolean> {
+async function stopRunning(checkout: string, by: StoppedBy): Promise<boolean> {
   try {
-    return await stopRun(checkout, "you", () => refuseTheirs(checkout));
+    return await stopRun(checkout, by,() => refuseTheirs(checkout));
   } catch (error) {
     if (!existsSync(checkout) || isLocked(checkout) || (!isAtEnd(checkout) && nowIn(checkout).ended === null)) throw error;
     return false;

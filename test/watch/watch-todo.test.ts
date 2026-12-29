@@ -175,6 +175,7 @@ const ROWS: [what: string, todo: InTodo, cards: string[], starts: boolean, held?
   ["one whose parent's cancelled blocker has a card held from Linear", { told: { ...FREE, parent: { ...PARENT, blockers: [CANCELED] } } }, [], false, "Linear"],
   ["one whose cancelled blocker has a card that isn't held yet", { told: { ...FREE, blockers: [CANCELED] } }, [], false, null],
   ["one whose cancelled blocker has a card that the human stopped", { told: { ...FREE, blockers: [CANCELED] } }, [], true, "you"],
+  ["one whose cancelled blocker has a card that an app stopped", { told: { ...FREE, blockers: [CANCELED] } }, [], true, "app"],
   ["one whose cancelled blocker has no card", { told: { ...FREE, blockers: [CANCELED] } }, [], true],
   ["one with the label of another space", { told: { ...FREE, labels: [{ name: "other", group: "Space" }] } }, [], false],
   ["one with an open blocker and no Space label", { told: { ...FREE, labels: [], blockers: [blocker()] } }, [], false],

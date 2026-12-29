@@ -81,7 +81,7 @@ test("stop_card stops a card that works, as hive stop does, and gives it as get_
 
   const { isError, found, line } = await stop(remote, given, { pids });
   assert.deepEqual([isError, found.status, found.step], [false, "Stuck", "plan"]);
-  assert.deepEqual([holdOf(folder).isOn(), isLocked(folder), existsSync(ended)], [true, false, true], "its hive and its agent have ended");
+  assert.deepEqual([holdOf(folder).by(), isLocked(folder), existsSync(ended)], ["app", false, true], "its hive and its agent have ended, and an app stopped it");
   assert.deepEqual(line, { tool: "stop_card", card: "a-card", given, did: "done" });
   assert.deepEqual((await getCard(remote, { card: "a-card" })).found, found);
 });
@@ -112,9 +112,16 @@ const TO_BUILD = { handoffs: [handedOff("plan", "The plan.", "build")] };
 
 const MOVED = "Not stopped: the card is no longer working where it was.";
 const THEIRS = "Not stopped: the human has the card's step, so there is nothing to stop.";
+const NO_STEP = "Not stopped: hive can't tell which step the card is on, so it can't tell whether the card is where it was.";
+const NO_RUN = "Not stopped: hive can't read the card's run, so it can't tell whether the card is where it was.";
 const NONE = "No card has that issue or worktree name.";
 const NO_STANDS = "stop_card needs stands as text: what get_card gave as stands of the card.";
 const NO_CARD = "stop_card needs card as text: an issue such as LAB-123 or #12, or the name of a card's worktree.";
+
+/** Has the card's factory not be there, so that it can't be read. */
+const loseFactory = (folder: string) => change(folder, { factory: path.join(folder, "gone") });
+/** Changes the text of the card's run, but not what it says, as something other than hive. */
+const touchRun = (folder: string) => writeFileSync(fileOf(folder), `${readFileSync(fileOf(folder), "utf8")}\n`);
 
 /** Each row is a card that isn't to be stopped: what makes it as get_card is asked, what happens to it then, and what is said. */
 const REFUSED: [what: string, make: (folder: string, t: TestContext) => (() => void) | void, move: (folder: string, free: () => void) => void, says: string][] = [
@@ -124,7 +131,11 @@ const REFUSED: [what: string, make: (folder: string, t: TestContext) => (() => v
   ["whose step the human has by now", (folder, t) => (change(folder, TO_BUILD), works(t, folder)), (folder) => change(folder, { taken: [takenOver(0)] }), `${THEIRS} It is now Working: build.`],
   ["whose step the human had already", (folder, t) => (change(folder, TO_BUILD), works(t, folder), change(folder, { taken: [takenOver(0)] })), () => {}, `${THEIRS} It is now Working: build.`],
   ["that doesn't work", () => {}, () => {}, `${MOVED} It is now Stuck: plan.`],
-  ["whose run can't be read", (folder, t) => (writeFileSync(fileOf(folder), "{"), works(t, folder)), () => {}, "Not stopped: hive can't read the card's run, so it can't tell whether the card is where it was. It is now Working."],
+  ["whose step the human has by now, and whose factory can't be read", (folder, t) => (change(folder, TO_BUILD), works(t, folder)), (folder) => (change(folder, { taken: [takenOver(0)] }), loseFactory(folder)), `${THEIRS} It is now Working.`],
+  ["whose run can't be read", (folder, t) => (writeFileSync(fileOf(folder), "{"), works(t, folder)), () => {}, `${NO_RUN} It is now Working.`],
+  ["whose run can't be read by now", (folder, t) => works(t, folder), (folder) => writeFileSync(fileOf(folder), "{"), `${NO_RUN} It is now Working.`],
+  ["whose run something other than hive has changed by now", (folder, t) => works(t, folder), touchRun, `${NO_STEP} It is now Working.`],
+  ["whose factory can't be read by now", (folder, t) => works(t, folder), loseFactory, `${NO_STEP} It is now Working.`],
 ];
 
 /** Each row is what stop_card is given that it can't take, what it says, and the card that the record names. */
@@ -234,6 +245,47 @@ function spoilToken(t: TestContext): void {
   t.after(() => rmSync(token, { recursive: true, force: true }));
 }
 
+/** A server of the test's own, for which `stops` is what hive stop does. Also what it was told that an answer doesn't say, and what it had run. */
+async function servedWith(t: TestContext, stops: () => { ok: boolean; said: string }): Promise<{ remote: Asked; told: string[]; ran: unknown[] }> {
+  const [told, ran]: [string[], unknown[]] = [[], []];
+  hiveFolder("remote");
+  const [token, act] = ["a".repeat(64), "b".repeat(64)];
+  const { server, end } = serve({ read: token, act }, (text) => told.push(text), async (...asked) => {
+    ran.push(asked);
+    return stops();
+  });
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  t.after(end);
+  return { remote: { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, token, act, home: homedir() }, told, ran };
+}
+
+/** Each row is a card at work of which hive can't read all, what makes it so before the app asks how it stands, and what happens to it after that. */
+const HALF_READ: [what: string, make: (folder: string) => void, move: (folder: string) => void][] = [
+  ["whose run something other than hive changed", touchRun, () => {}],
+  ["whose factory can't be read", loseFactory, () => {}],
+  ["whose factory can be read again since", loseFactory, (folder) => change(folder, { factory: FACTORY })],
+];
+for (const [what, make, move] of HALF_READ) {
+  test(`stop_card stops a card that works, ${what}`, async (t) => {
+    const { checkout } = aRepo(t);
+    inSpace(t, checkout, { name: "acme" });
+    const folder = newCard(checkout, "A card");
+    change(folder, TO_BUILD);
+    make(folder);
+    const free = works(t, folder);
+    const { remote, ran } = await servedWith(t, () => (holdOf(folder).put("app"), free(), { ok: true, said: "" }));
+    const { found: before } = await getCard(remote, { card: "a-card" });
+    assert.deepEqual([before.status, before.step], ["Working", null]);
+    move(folder);
+
+    const given = { card: "a-card", stands: before.stands };
+    const { isError, text, found, line } = await stop(remote, given);
+    assert.deepEqual([isError, found?.status], [false, "Stuck"], text);
+    assert.deepEqual(ran, [[folder, ["node", CLI, "stop"], "app"]]);
+    assert.deepEqual(line, { tool: "stop_card", card: "a-card", given, did: "done" });
+  });
+}
+
 /** Each row is how hive stop ends, whether that is well, what has happened to the card by then, what is answered, or the status of the card that is given, and what the record says that the call did. */
 const ENDS: [how: string, ok: boolean, happens: (folder: string, free: () => void, t: TestContext) => void, says: string, did: "done" | "refused"][] = [
   ["well", true, (folder, free) => (holdOf(folder).put(), free()), "Stuck", "done"],
@@ -251,6 +303,8 @@ const ENDS: [how: string, ok: boolean, happens: (folder: string, free: () => voi
   ["with an error, as the human has the step", false, (folder) => change(folder, { taken: [takenOver(0)] }), `${THEIRS} It is now Working: build.`, "refused"],
   ["with an error, as GitHub may still merge the pull request of the card that it stopped", false, (folder, free) => (holdOf(folder).put(), free()), "Stuck", "done"],
   ["with an error, as the agent hasn't ended", false, (folder) => holdOf(folder).put(), "The card was told to stop, but it hasn't ended yet. It is now Working: build.", "done"],
+  ["with an error, as the agent hasn't ended, with a factory that can't be read", false, (folder) => (holdOf(folder).put(), loseFactory(folder)), "The card was told to stop, but it hasn't ended yet. It is now Working.", "done"],
+  ["with an error, and the card works on, with a factory that can't be read", false, loseFactory, `${NO_STEP} It is now Working.`, "refused"],
   [
     "with an error, once it had told the card to stop, with a token that can't be read",
     false,
@@ -273,21 +327,14 @@ for (const [how, ok, happens, says, did] of ENDS) {
     change(folder, TO_BUILD);
     const free = works(t, folder);
     const printed = `Wait until it does, or stop it with:\n  kill ${process.pid}\nin ${folder}`;
-    const [told, ran]: [string[], unknown[]] = [[], []];
-    hiveFolder("remote");
-    const [token, act] = ["a".repeat(64), "b".repeat(64)];
-    const { server, end } = serve({ read: token, act }, (text) => told.push(text), async (...asked) => {
-      ran.push(asked);
+    const { remote, told, ran } = await servedWith(t, () => {
       happens(folder, free, t);
       return { ok, said: printed };
     });
-    await once(server.listen(0, "127.0.0.1"), "listening");
-    t.after(end);
-    const remote = { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, token, act, home: homedir() };
     const given = { card: "a-card", stands: await standsOf(remote, "a-card") };
 
     const { isError, text, found, line } = await stop(remote, given, { pids: [process.pid] });
-    assert.deepEqual(ran, [[folder, ["node", CLI, "stop"]]]);
+    assert.deepEqual(ran, [[folder, ["node", CLI, "stop"], "app"]]);
     if (says === "Stuck") assert.deepEqual([isError, found.status, found.step], [false, "Stuck", "build"]);
     else assert.deepEqual([isError, text], [true, says]);
     const known = says.endsWith(NO_TOKEN) ? { card: null, given: null } : { card: "a-card", given };

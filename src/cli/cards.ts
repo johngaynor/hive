@@ -25,6 +25,7 @@ import { moveRun } from "../card/run-factory.ts";
 import type { Handoff, Run } from "../card/run-types.ts";
 import { answerGate, resumeRun } from "../card/run.ts";
 import { holdRun, importsIn } from "../card/start.ts";
+import { askedBy } from "../card/stop-way.ts";
 import { hearInterrupt, trialOver } from "../card/stop.ts";
 import { takeStep } from "../card/take.ts";
 import { HiveError } from "../error.ts";
@@ -159,7 +160,7 @@ export async function stop(): Promise<void> {
   } catch (error) {
     if (!(error instanceof ChangedRun)) throw error; // What runs such a card is stopped all the same.
   }
-  const { atEnd, asks, onlyResumes, ended, changed, mayMerge, isGone } = await stopCard(folder);
+  const { atEnd, asks, onlyResumes, ended, changed, mayMerge, isGone } = await stopCard(folder, askedBy());
   if (isGone) say("The whole benchmark that this trial is of was stopped with it. Its hive bench removes the trials' repos, and says so when it can't.");
   else if (atEnd) say(`The card is held. No hive watch sends it back to a step or has GitHub merge it until you go on with it:\n${commands(folder, "resume")}`);
   else if (changed !== null) say(`The card has stopped. ${changed}`);

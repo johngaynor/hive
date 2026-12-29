@@ -44,7 +44,7 @@ import { SpacesUnread, asOnDisk, linkedRepos, openedRepos, repoOfSpace, spaceAt,
 import type { LinkedRepo, OtherRepo } from "../space/space.ts";
 import { checkoutOf, git, neverStarted, works, worksOnceStarted } from "../git/git.ts";
 import { routineRunning } from "../routine/routine-note.ts";
-import { ChangedRun, isLocked, readRun, runnerOf, savedAt } from "./run-file.ts";
+import { isLocked, readRun, runnerOf, savedAt } from "./run-file.ts";
 import type { Run } from "./run-types.ts";
 import { hadIt, haveIt, haveItText, sessionToTake } from "./taken.ts";
 import type { Had } from "./taken.ts";
@@ -709,16 +709,17 @@ function inMilliseconds(running: { pid: number; since: Date } | null): Watch["ru
   return running && { pid: running.pid, since: running.since.getTime() };
 }
 
-/** How the card in the worktree stands, or null when there is none, or it is only being started, or its worktree is being removed. When something fails, the card is stuck on that, or with `failsForNow`, it throws an error that isForNow says yes to. `log` is as logIn gives it, and `runs` as cardsOf has it. */
+/** How the card in the worktree stands, or null when there is none, or it is only being started, or its worktree is being removed. When something fails, the card is stuck on that, or still works when a hive has it, or with `failsForNow`, it throws an error that isForNow says yes to. `log` is as logIn gives it, and `runs` as cardsOf has it. */
 function look(repo: string, worktree: Worktree | OffBranch, log: Entry[] | null, watch: Watch["running"], { failsForNow = false, runs }: { failsForNow?: boolean; runs?: Runs } = {}): Card | null {
   const { folder, branch } = worktree;
   const name = path.basename(folder);
-  // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that.
+  // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that, unless a hive has it.
   const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, factory: null, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, take: null, noTake: null, stop: null, follow: null, yours: false, had: null, said: null, clear: null, subagents: 0, tests: null, repo: null };
   // What a running card can be given, unless the human has its step. With no hive, it is an agent whose hive was killed: hive stop says how to end that, and hive follow says so too.
   const ways = { stop: { key: folder, command: [...HIVE, "stop"] }, follow: [...HIVE, "follow"] };
   const ask = failsForNow ? worksOnceStarted : works;
   let running = false;
+  let theirs: ReturnType<typeof haveIt> = null;
   try {
     running = isLocked(folder); // Asked first, since a hive saves its run before it lets go of it.
     card.pid = runnerOf(folder);
@@ -734,7 +735,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[] | null,
     const lines = linesOf(run, log ?? []);
     const entries = stepsIn(lines);
     const entry = entries.at(-1);
-    const theirs = running ? haveIt(run) : null;
+    theirs = running ? haveIt(run) : null;
     card.since = theirs !== null ? theirs.since.getTime() : entry === undefined ? savedAt(folder).getTime() : Date.parse(entry.time);
     const costs = entries.flatMap(({ cost }) => cost ?? []);
     if (costs.length > 0) card.cost = costs.reduce((sum, cost) => sum + cost);
@@ -762,7 +763,8 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[] | null,
     const made = statSync(path.join(folder, ".git"), { throwIfNoEntry: false });
     if (made === undefined) return null; // No git can be started in a folder that is gone either.
     if (failsForNow && isForNow(error)) throw error;
-    const stand = error instanceof ChangedRun && running ? { status: "Working" as const, ...ways } : {}; // Its agent goes on all the same, so it can be stopped and followed.
+    // Its agent goes on all the same, whatever can't be read, such as its run or its factory, so it can be stopped and followed.
+    const stand = running ? { status: "Working" as const, ...(theirs === null ? ways : { yours: true }) } : {};
     return { ...card, ...stand, since: card.since || made.mtimeMs, text: error instanceof FactoryError ? error.inOneLine : firstLine((error as Error).message) };
   }
 }

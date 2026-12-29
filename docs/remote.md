@@ -257,13 +257,14 @@ The tool fails, and says why, in these cases:
 
 ## The tool `stop_card`
 
-It stops a card that is working, as `hive stop` does in the card's worktree, and needs [the act token](#the-act-token). It takes `card` as `get_card` does, and `stands`, which is what `get_card` gave as `stands` of the card. In the `curl` above, with `act-token` in place of `token`, the `params` are then `{"name":"stop_card","arguments":{"card":"LAB-12","stands":"9f2c41d07ab35e68"}}`. It answers once the card's agent has ended, with the card as `get_card` then gives it. A card that was stopped stays so until you go on with it, such as with `hive resume`.
+It stops a card that is working, as `hive stop` does in the card's worktree, and needs [the act token](#the-act-token). It takes `card` as `get_card` does, and `stands`, which is what `get_card` gave as `stands` of the card. In the `curl` above, with `act-token` in place of `token`, the `params` are then `{"name":"stop_card","arguments":{"card":"LAB-12","stands":"9f2c41d07ab35e68"}}`. It answers once the card's agent has ended, with the card as `get_card` then gives it. A card that was stopped stays so until you go on with it, such as with `hive resume`. Until then, `hive watch` lists it as `stopped by an app`. But when it was held already as it worked, as when you were just stopping it too, it is listed as stopped by whoever did that.
 
 It stops the card only while that is working and still stands as `stands` says. So an app can't stop a card that has moved on since the app read it. The card may still move on in the moment between that check and the stop, and is then stopped where it has got to.
 
 Otherwise the tool fails, and says why. Each of these texts goes on with how the card stands now, as in `It is now Asking: plan.`:
 
 - **`Not stopped: the card is no longer working where it was.`** It isn't working, or `stands` is of another moment.
+- **`Not stopped: hive can't tell which step the card is on, so it can't tell whether the card is where it was.`** The card works, but its factory can't be read by now, or something other than hive has changed its run. The app can ask `get_card` again and give the `stands` of now, which has no step in it, and `stop_card` then stops the card.
 - **`Not stopped: the human has the card's step, so there is nothing to stop.`** You took the step over with `hive take`, and still have it.
 - **`Not stopped: hive can't read the card's run, so it can't tell whether the card is where it was.`** Stop such a card with `hive stop` in its worktree.
 - **`Not stopped: hive couldn't stop the card. What hive remote prints says why.`** `hive stop` failed, and the card works on. What it said is only in what `hive remote` prints, since it names folders and commands on this computer.

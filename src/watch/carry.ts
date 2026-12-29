@@ -231,14 +231,14 @@ interface Cause {
 /**
  * Whether the cancelled issue called `name` still blocks what waits for it,
  * since the repo has a card of it that was stopped from Linear, or that no pass
- * has stopped yet. One that the human stopped doesn't count. Nor does one that
+ * has stopped yet. One that the human or an app stopped doesn't count. Nor does one that
  * has merged, whose worktree is still there while what it blocked is started.
  * One that can't be read does, for as long as its worktree is there.
  */
 function stillBlocks({ repo }: Watch, name: string): boolean {
   return cardsFrom(repo, name).some((folder) => {
     try {
-      return holdOf(folder).by() !== "you" && readSeen(folder)?.pull !== "merged";
+      return [null, "Linear"].includes(holdOf(folder).by()) && readSeen(folder)?.pull !== "merged";
     } catch {
       return isWorktree(folder);
     }

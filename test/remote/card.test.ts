@@ -108,6 +108,16 @@ const CARDS: [what: string, make: (checkout: string, t: TestContext) => void, by
     { ...NOTHING, issue: "LAB-14", name: "lab-14-old-ways", title: "Old ways", status: "Stuck", line: "<path> can't be used: factory.yaml: there isn't one in <path>", stuck: "<path> can't be used: factory.yaml: there isn't one in <path>", cost: 0.5, issueLink: "https://linear.app/acme/issue/LAB-14" },
   ],
   [
+    "that works, and whose factory can't be read",
+    (checkout, t) => {
+      const folder = newCard(checkout, "Works on", "Works on", [handedOff("plan", "The plan.", "build")]);
+      change(folder, { factory: path.join(checkout, "gone") });
+      t.after(lockRun(folder) ?? assert.fail("it is locked already"));
+    },
+    "works-on",
+    { ...NOTHING, name: "works-on", title: "Works on", status: "Working", line: "<path> can't be used: factory.yaml: there isn't one in <path>" },
+  ],
+  [
     "that ended with no pull request",
     (checkout) => saveSeen(newCard(checkout, "Never opened", "Never opened", [handedOff("pr", "Done.", END)]), { pull: "none", text: "ended after pr, with no pull request", needsYou: true, handoffs: 1, url: null }),
     "never-opened",
