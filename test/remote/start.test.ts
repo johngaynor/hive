@@ -6,14 +6,14 @@
 // tests' own home folder, which go when it ends, and starts a hive remote there.
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { lockStart, readRun, runnerOf } from "../../src/card/run-file.ts";
 import { git } from "../../src/git/git.ts";
-import { worktreesOf } from "../../src/git/worktree.ts";
+import { makeWorktree, worktreesOf } from "../../src/git/worktree.ts";
 import { cameOfRun } from "../../src/notify/approvals.ts";
 import { test, until } from "../dispatching.ts";
 import { fakeClaude, fakeGhIssue, fakeGhIssues, ghIssue, ghLink, inSpace, linearIssue, linkSecondRepo, setEnv, standInForLinear } from "../fake-claude.ts";
@@ -393,6 +393,55 @@ const NOT_STARTABLE: [why: string, issue: string, make: (t: TestContext, made: I
       labelled(t, checkout, "api");
     },
     "No card starts in the repo api of the space acme: <path> is in more than one space, so hive can't tell which factory its cards go through.",
+  ],
+  [
+    "the space's factory can't be found, and its hive.yaml names another for a link to a worktree of its one repo, which counts for no card",
+    "#12",
+    (_, { checkout, space }) => symlinkSync(makeWorktree(checkout, "A tree").folder, path.join(space, "repos/api")),
+    "No card starts in the space acme: <path> names the factory nosuch, which neither the space nor hive has.",
+    { file: "factory: nosuch\nrepo-factories: { api: default }\n" },
+  ],
+  [
+    "the space's factory can't be found, and its hive.yaml names another for a link to a worktree of the one of two repos that the issue is for, which counts for no card",
+    "LAB-12",
+    (t, { checkout, space, link }) => {
+      const other = linkSecondRepo(t, space, checkout)[0]!;
+      const api = path.join(space, "repos/api");
+      renameSync(api, path.join(space, "repos/zeta"));
+      symlinkSync(makeWorktree(other, "A tree").folder, api);
+      writeFileSync(path.join(space, "hive.yaml"), `factory: nosuch\nrepo-factories: { api: default, ${link}: default }\n`);
+      labelled(t, checkout, "api");
+    },
+    "No card starts in the repo api of the space acme: <path> names the factory nosuch, which neither the space nor hive has.",
+  ],
+  [
+    "the space's own factory that it names can't be used",
+    "#12",
+    (_, { space }) => writeFileSync(path.join(space, "factories/small/factory.yaml"), "name: 'small"),
+    "No card starts in the space acme: Its factory small can't be used: hive's reason is about factory.yaml.",
+    { file: "factory: small\n", factories: ["small"] },
+  ],
+  [
+    "the space's own factory that it names for its one repo can't be used",
+    "#12",
+    (_, { space, link }) => {
+      writeFileSync(path.join(space, "factories/small/factory.yaml"), "name: 'small");
+      writeFileSync(path.join(space, "hive.yaml"), `factory: default\nrepo-factories: { ${link}: small }\n`);
+    },
+    "No card starts in the space acme: Its factory small can't be used: hive's reason is about factory.yaml.",
+    { file: "", factories: ["small"] },
+  ],
+  [
+    "the factory that the space names for its one repo, with a space in its name, isn't for that repo",
+    "#12",
+    (_, { checkout, space, link }) => {
+      onGitHub(checkout, "web");
+      smallIsFor(space, "app");
+      renameSync(path.join(space, "factories/small"), path.join(space, "factories/my factory"));
+      writeFileSync(path.join(space, "hive.yaml"), `factory: default\nrepo-factories: { ${link}: my factory }\n`);
+    },
+    "No card starts in the space acme: <path> is for acme/app, not for acme/web",
+    { file: "", factories: ["small"] },
   ],
   [
     "the folder of the space is in a checkout itself",

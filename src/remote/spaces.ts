@@ -13,6 +13,7 @@ import { besides, worktreesOf } from "../git/worktree.ts";
 import { SpacesUnread, eachLink, eachSpace, isMisnamed, missingFrom, listSpaces as readSpaces } from "../space/space.ts";
 import type { LinkOrWhy, SpaceListing } from "../space/space.ts";
 import { ToolFailed, hiding, ownTokens, reason, shown } from "./texts.ts";
+import type { Hidden } from "./texts.ts";
 
 /** A space or a repo of one, by name, and what hive finds wrong with it, or null when that is nothing. A repo with null may still start no card, such as when its space's factory can't be used or it is in another space too. */
 interface Told {
@@ -26,7 +27,7 @@ export function listSpaces(): { spaces: (Told & { repos: Told[] })[] } {
   const spaces = spacesOrFail(tokens);
   /** Those that are to be kept out of the texts. */
   const folders = spaces.flatMap(({ folder }) => foldersAt(folder));
-  const listings = listingsOrFail(tokens, folders);
+  const listings = listingsOrFail(hiding(tokens, folders));
   const found = spaces.map(({ name, folder, why }): Told & { repos: Told[] } => {
     if (why !== null) return { name, why, repos: [] };
     const listing = listings.find((one) => one.name === name);
@@ -47,22 +48,29 @@ export function spacesOrFail(tokens: string[]): ReturnType<typeof eachSpace> {
   try {
     return eachSpace();
   } catch (error) {
-    throw asFailed(error, tokens, [".hive", ".hive/spaces"].flatMap((name) => missingFrom(path.join(homedir(), name)) ?? []));
+    throw asFailed(error, hiding(tokens, [".hive", ".hive/spaces"].flatMap((name) => missingFrom(path.join(homedir(), name)) ?? [])));
   }
 }
 
 /** What listSpaces of space.ts gives. Throws a ToolFailed when it can't read a space at all, as one that is a link to itself. */
-function listingsOrFail(tokens: string[], folders: string[]): SpaceListing[] {
+function listingsOrFail(hidden: Hidden): SpaceListing[] {
   try {
     return readSpaces();
   } catch (error) {
-    throw asFailed(error, tokens, folders);
+    throw asFailed(error, hidden);
   }
 }
 
-/** A ToolFailed in place of a SpacesUnread, without `folders` in its text. Any other error stays as it is. */
-function asFailed(error: unknown, tokens: string[], folders: string[]): unknown {
-  return error instanceof SpacesUnread ? new ToolFailed(`hive can't read your spaces: ${reason(error.why, hiding(tokens, folders))}`) : error;
+/** A ToolFailed in place of a SpacesUnread, without what is `hidden` in its text. Any other error stays as it is. */
+function asFailed(error: unknown, hidden: Hidden): unknown {
+  return error instanceof SpacesUnread ? new ToolFailed(`hive can't read your spaces: ${reason(error.why, hidden)}`) : error;
+}
+
+/** The `problem` for which factoryOf gives no factory to a repo of the space called `space`, fit to give: as list_spaces says it when it is what that finds wrong with a factory named in the space's hive.yaml, or else in the first sentence of hive's own words, such as that the repo is in another space too. What else list_spaces says of the space or the repo may keep no card from starting, so it isn't looked at. */
+export function asListed(problem: string, space: string, hidden: Hidden): string {
+  const listing = listingsOrFail(hidden).find(({ name }) => name === space);
+  const named = listing && [listing, ...(listing.repos ?? [])].find((one) => one.problem === problem);
+  return reason((listing && named && whyOf(named, listing)) ?? unquoted(problem), hidden);
 }
 
 /** The folder of a space, and where it leads when that isn't there. */
@@ -108,7 +116,7 @@ const PLACES = /^(?:[\w@./-]*[./][\w@./-]*: )*(?:[\w@./-]*[./][\w@./-]*(?=:)|[\w
 const NO_NAME = /names the factory (?![\p{L}\p{N}_.-]+(?::[\p{L}\p{N}_.-]+)?, (?:which neither |but (?:the space has|hive ships) no |but [\p{L}\p{N}_.-]+: is no )).*/su;
 
 /** A problem with what a hive.yaml names as a factory, without why the file isn't YAML, and without what it names when that is no plain word, since each can quote a line with a command or a key in it. */
-export const unquoted = (problem: string): string => problem.replace(/(\/hive\.yaml isn't YAML): .*/s, "$1.").replace(NO_NAME, "names a factory that hive can't find.");
+const unquoted = (problem: string): string => problem.replace(/(\/hive\.yaml isn't YAML): .*/s, "$1.").replace(NO_NAME, "names a factory that hive can't find.");
 
 /** The problem of what is named for a space or a repo, or null. When it is that the factory can't be used, which hive's first sentence doesn't say, it is given as that, with the file or folder that hive's first reason starts with, which may be fine itself, as when git can't fetch what it names. The rest of the reason isn't given, since it can quote a file, and any other problem is given as unquoted has it. */
 function whyOf({ uses, problem }: Pick<SpaceListing, "uses" | "problem">, { factories }: SpaceListing): string | null {
