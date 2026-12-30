@@ -18,7 +18,7 @@ import { fileOf } from "../../src/git/git.ts";
 import { noteOutcome } from "../../src/remote/acts.ts";
 import type { Approval } from "../../src/remote/approvals.ts";
 import { CLI, LIMIT, test, until } from "../dispatching.ts";
-import { fakeClaude, fakeGhIssue } from "../fake-claude.ts";
+import { commands, fakeClaude } from "../fake-claude.ts";
 import { asks } from "../fake-cli.ts";
 import { PAIRED, buttonsOf, notifierFile, sentOf, startNotifier, taken, textOf } from "../notify/notifier-shared.ts";
 import { GROUP, NOBODY, QUARTER, ask, begin, editsOf, gatedCard, lapse, lines, message, noteSent, prints, requestFile, requests, sentAt } from "./asks-shared.ts";
@@ -139,7 +139,8 @@ for (const [why, make, says] of NOT_APPROVED) {
 }
 
 test("a tap on Confirm says that the card is approved, and why the command failed, when that fails once the approval is saved", async (t) => {
-  fakeGhIssue(t, "", 1, "No access."); // So the card can't be broken down, which comes right after the gate.
+  // So the card can't be broken down, which comes right after the gate. It keeps what the notifier had noted of the message by then.
+  const noted = path.join(commands(t, { gh: `cp "${notifierFile("sent")}" "$(dirname "$0")/noted"\necho "No access." >&2\nexit 1` }), "noted");
   const { checkout, telegram, remote } = await begin(t);
   await startNotifier(t, telegram);
   const folder = gatedCard(checkout, "A card");
@@ -149,6 +150,8 @@ test("a tap on Confirm says that the card is approved, and why the command faile
   tap("Confirm");
   const outcome = textOf(await edited()).slice(text.length + 2);
   assert.match(outcome, /^Approved, but hive answer approve failed: [^]*The breakdown isn't finished\./);
+  const [kept] = JSON.parse(readFileSync(noted, "utf8")).sent;
+  assert.deepEqual([kept.confirmed, kept.ended], [true, undefined], "the tap is noted before hive answer has ended");
   assert.deepEqual(readRun(folder)!.handoffs[0]!.answers, ["approve"]);
   assert.deepEqual(lines().slice(1), [{ tool: "approve_card", card: "a-card", request: id, did: "approved", why: outcome }]);
 });
@@ -537,7 +540,7 @@ test("a file among the requests that is none is passed over", async (t) => {
   // Each is of the gate that the card waits at, so one that counted would keep the card from being asked about.
   const key = [folder, readRun(folder)!.started, 1, 0].join(" ");
   const whole = { asked: date(-1000), lapses: date(QUARTER), card: "a-card", label: "a-card", title: "A card", worktree: folder, key, text: "The plan.", issue: null, pull: null };
-  const files = {
+  const files: Record<string, string> = {
     half: '{"id":"half","asked":',
     other: '{"id":"other"}',
     untitled: JSON.stringify({ ...whole, id: "untitled", title: undefined }),
@@ -545,6 +548,10 @@ test("a file among the requests that is none is passed over", async (t) => {
     dateless: JSON.stringify({ ...whole, id: "dateless", lapses: "soon" }),
     renamed: JSON.stringify({ ...whole, id: "another" }),
   };
+  const start = { asked: date(-1000), lapses: date(QUARTER), tool: "start_card", issue: "#12", title: "Export orders", link: "https://github.com/acme/api/issues/12", space: "acme", repo: "api", main: checkout };
+  const spoil = (kind: string, request: object, more: object) => Object.entries(more).forEach(([name, value]) => (files[`${kind}-${name}`] = JSON.stringify({ ...request, id: `${kind}-${name}`, [name]: value })));
+  spoil("approval", whole, { card: 1, label: undefined, worktree: undefined, key: undefined, issue: 1, pull: undefined });
+  spoil("start", start, { tool: "run_card", issue: undefined, title: 1, link: null, space: undefined, repo: undefined, main: undefined });
   for (const [name, text] of Object.entries(files)) writeFileSync(requestFile(name), text);
   await startNotifier(t, telegram);
   const id = await ask(remote, "a-card");

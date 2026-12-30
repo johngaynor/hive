@@ -107,11 +107,14 @@ const PLACES = /^(?:[\w@./-]*[./][\w@./-]*: )*(?:[\w@./-]*[./][\w@./-]*(?=:)|[\w
 /** Where resolveFactory quotes what a hive.yaml names as a factory, up to the end, when that isn't one plain word, maybe after a prefix. */
 const NO_NAME = /names the factory (?![\p{L}\p{N}_.-]+(?::[\p{L}\p{N}_.-]+)?, (?:which neither |but (?:the space has|hive ships) no |but [\p{L}\p{N}_.-]+: is no )).*/su;
 
-/** The problem of what is named for a space or a repo, or null. When it is that the factory can't be used, which hive's first sentence doesn't say, it is given as that, with the file or folder that hive's first reason starts with, which may be fine itself, as when git can't fetch what it names. The rest of the reason isn't given, and neither is why the space's hive.yaml isn't YAML, or what it names as a factory when that is no plain word, since each can quote a file, such as a line with a command or a key in it. */
+/** A problem with what a hive.yaml names as a factory, without why the file isn't YAML, and without what it names when that is no plain word, since each can quote a line with a command or a key in it. */
+export const unquoted = (problem: string): string => problem.replace(/(\/hive\.yaml isn't YAML): .*/s, "$1.").replace(NO_NAME, "names a factory that hive can't find.");
+
+/** The problem of what is named for a space or a repo, or null. When it is that the factory can't be used, which hive's first sentence doesn't say, it is given as that, with the file or folder that hive's first reason starts with, which may be fine itself, as when git can't fetch what it names. The rest of the reason isn't given, since it can quote a file, and any other problem is given as unquoted has it. */
 function whyOf({ uses, problem }: Pick<SpaceListing, "uses" | "problem">, { factories }: SpaceListing): string | null {
   if (problem === undefined) return null;
   const problems = factories.find(({ folder }) => folder === uses?.folder)?.problems;
-  if (uses === undefined || problems === undefined) return problem.replace(/(\/hive\.yaml isn't YAML): .*/s, "$1.").replace(NO_NAME, "names a factory that hive can't find.");
+  if (uses === undefined || problems === undefined) return unquoted(problem);
   const first = problems.find((one) => !one.endsWith(LEADS)) ?? "";
   const [places] = PLACES.exec(first) ?? [];
   if (places === undefined) return `Its factory ${uses.name} can't be used.`;

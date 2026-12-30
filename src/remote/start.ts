@@ -10,13 +10,14 @@ import type { Card } from "../card/card.ts";
 import { sourceOf } from "../card/source.ts";
 import { refuseOthers } from "../card/start.ts";
 import { HiveError, saidBy } from "../error.ts";
+import { freePlace } from "../git/worktree.ts";
 import { plain } from "../plain.ts";
-import { factoryOf, pickRepo, repoInSpace } from "../space/space.ts";
+import { factoryOf, factoryOfSpace, pickRepo, repoInSpace } from "../space/space.ts";
 import type { Act } from "./acts.ts";
 import { MINUTES, keepRequest } from "./approvals.ts";
 import { refuseUnaskable } from "./approve.ts";
 import { readCards, refuseOther } from "./cards.ts";
-import { foldersAt, foldersOf, linksOf, listSpaces, spacesOrFail } from "./spaces.ts";
+import { foldersAt, foldersOf, linksOf, listSpaces, spacesOrFail, unquoted } from "./spaces.ts";
 import { ToolFailed, hiding, ownLine, ownTokens, reason, shown } from "./texts.ts";
 import type { Hidden } from "./texts.ts";
 
@@ -33,20 +34,18 @@ export async function askStart(asked: unknown, space: unknown, { of, asks }: Pic
   const links = why === null ? linksOf(folder).links : [];
   const hidden = hiding(tokens, [...spaces.flatMap((one) => foldersAt(one.folder)), ...links.flatMap((link) => foldersOf(folder, link))]);
 
-  const problems = links.flatMap((link) => (link.why === null ? [whyNoneStarts(link.main)] : []));
-  if (problems.every((problem) => problem !== null)) {
-    const told = toldOf(name, hidden);
-    throw noneStarts(`the space ${name}`, told?.why ?? told?.repos.find((repo) => repo.why !== null)?.why ?? reason(problems[0] ?? "The space has no repo that hive can use.", hidden), hidden);
+  const tried = links.flatMap((link) => (link.why === null ? [{ name: link.name, problem: whyNoneStarts(link.main) }] : []));
+  if (tried.every(({ problem }) => problem !== null)) {
+    const [first] = tried;
+    const none = () => toldOf(name, hidden)?.why ?? "The space has no repo that hive can use.";
+    throw noneStarts(`the space ${name}`, first === undefined ? none() : whyOfRepo(first.name, first.problem!, { name, folder }, hidden), hidden);
   }
 
   const { main, card } = await readAs(asked, folder, hidden);
   const repo = links.find((link) => link.main === main)?.name;
   if (repo === undefined) throw new ToolFailed(shown(`hive run in the folder of the space ${name} takes another repo than the space's.`, hidden)); // As when that folder is in a checkout itself.
   const problem = whyNoneStarts(main);
-  if (problem !== null) {
-    const own = toldOf(name, hidden)?.repos.find((one) => one.name === shown(repo, hidden))?.why;
-    throw noneStarts(`the repo ${repo} of the space ${name}`, own ?? reason(problem, hidden), hidden);
-  }
+  if (problem !== null) throw noneStarts(`the repo ${repo} of the space ${name}`, whyOfRepo(repo, problem, { name, folder }, hidden), hidden);
   // A card's text starts with its issue, but for one of plain text, which no issue's name gives.
   const issue = sourceOf(card.card);
   if (issue === null) throw new ToolFailed(`hive can't tell which issue ${asked} is.`);
@@ -54,20 +53,32 @@ export async function askStart(asked: unknown, space: unknown, { of, asks }: Pic
   inHivesWords(hidden, () => refuseOthers(repoInSpace(main), card.card, card.labels));
   const [there] = cardsFrom(main, issue.name);
   if (there !== undefined) throw new ToolFailed(shown(`There is a card of ${issue.name} already: ${path.basename(there)}.`, hidden));
+  inHivesWords(hidden, () => freePlace(main, card.card)); // As when the worktree of a card was removed by hand, and its branch is still there.
 
   refuseUnaskable(readCards(), (request) => request.tool === "start_card" && request.link === issue.link, "a start of this issue");
   asks(keepRequest({ tool: "start_card", issue: issue.name, title: plain(headOf(card.card).title), link: issue.link, space: name, repo, main }));
   return `Asked. The start waits for you to confirm it in Telegram, for ${MINUTES} minutes.`;
 }
 
-/** Why no card starts in the repo with its main folder in `main`, or null when one does. */
-function whyNoneStarts(main: string): string | null {
+/** Why `look` fails, or null when it doesn't. */
+function whyNot(look: () => unknown): string | null {
   try {
-    factoryOf(main);
+    look();
     return null;
   } catch (error) {
     return saidBy(error); // Any error, as one from git, which isn't a HiveError.
   }
+}
+
+/** Why no card starts in the repo with its main folder in `main`, or null when one does. It is as hive says it to you, so it can quote a file. */
+const whyNoneStarts = (main: string) => whyNot(() => factoryOf(main));
+
+/** The `problem` that whyNoneStarts gives for the repo of `space` called `repo`, fit to give: as list_spaces says it of the repo, or of the space when the fault is with the factory that the space names for all its repos, or else hive's own reason, such as that the repo is in another space too. */
+function whyOfRepo(repo: string, problem: string, space: { name: string; folder: string }, hidden: Hidden): string {
+  const told = toldOf(space.name, hidden);
+  const own = told?.repos.find((one) => one.name === shown(repo, hidden))?.why;
+  const spaces = problem === whyNot(() => factoryOfSpace(space.folder)) ? told?.why : null;
+  return own ?? spaces ?? reason(unquoted(problem), hidden);
 }
 
 /** What list_spaces says of the space, or undefined when it is gone by now. */

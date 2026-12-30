@@ -10,14 +10,18 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
+import { pathToFileURL } from "node:url";
 import { lockStart, readRun, runnerOf } from "../../src/card/run-file.ts";
+import { git } from "../../src/git/git.ts";
 import { worktreesOf } from "../../src/git/worktree.ts";
 import { cameOfRun } from "../../src/notify/approvals.ts";
 import { test, until } from "../dispatching.ts";
 import { fakeClaude, fakeGhIssue, fakeGhIssues, ghIssue, ghLink, inSpace, linearIssue, linkSecondRepo, setEnv, standInForLinear } from "../fake-claude.ts";
 import { asks, workingClaude } from "../fake-cli.ts";
-import { PAIRED, buttonsOf, sentOf, startNotifier, taken, textOf } from "../notify/notifier-shared.ts";
-import { NOBODY, QUARTER, ask, askedFor, begin, editsOf, gatedCard, lapse, lines, message, noteSent, prints, requestFile, requests, sentAt } from "./asks-shared.ts";
+import type { FakeTelegram } from "../fake-telegram.ts";
+import { PAIRED, buttonsOf, notifierFile, sentOf, startNotifier, taken, textOf } from "../notify/notifier-shared.ts";
+import type { Notifier } from "../notify/notifier-shared.ts";
+import { NOBODY, QUARTER, ask, askedFor, begin, editsOf, gatedCard, lapse, lines, message, prints, requestFile, requests, sentAt } from "./asks-shared.ts";
 import type { InAcme } from "./asks-shared.ts";
 import { acting, approveCard, newCard, onGitHub, smallIsFor, standsOf, startCard } from "./remote-shared.ts";
 import type { Remote } from "./remote-shared.ts";
@@ -126,7 +130,7 @@ test("a tap on Refuse starts nothing, and a request that nobody answers lapses, 
 const LONG = "x".repeat(5000);
 
 /** Each row is why a tap on Confirm starts nothing, what gh says of the issue by then, what else makes it so once the message is there, and what the message then says came of it, with `<repo>` for the repo's name in the space. */
-const NOT_STARTED: [why: string, then: typeof ISSUE & { closed?: boolean }, make: (made: InAcme, t: TestContext) => void, outcome: string][] = [
+const NOT_STARTED: [why: string, then: typeof ISSUE & { closed?: boolean }, make: (made: InAcme, t: TestContext) => void, outcome: string | RegExp][] = [
   ["the issue was closed, whose title is so long that what hive says is cut", { ...ISSUE, title: LONG, closed: true }, () => {}, `Not started: #12 ${LONG}`.slice(0, 4000)],
   ["there is a card of the issue by now", ISSUE, ({ checkout }) => void cardOfIssue(checkout), "Not started: there is a card of #12 already: 12-export-orders."],
   [
@@ -135,24 +139,49 @@ const NOT_STARTED: [why: string, then: typeof ISSUE & { closed?: boolean }, make
     ({ checkout, link, space }, t) => (rmSync(path.join(space, "repos", link)), void inSpace(t, checkout, { name: "beta" })),
     "Not started: the repo <repo> is in the space beta by now, and no longer in acme.",
   ],
+  ["the repo is in no space by now", ISSUE, ({ link, space }) => rmSync(path.join(space, "repos", link)), /^Not started: \S+\/repo is in no space, so hive can't tell which factory its cards go through\. /],
+  ["the repo's folder is gone by now", ISSUE, ({ checkout }) => renameSync(checkout, `${checkout}-gone`), /^Not started: spawn \S+ ENOENT$/],
 ];
 for (const [why, then, make, outcome] of NOT_STARTED) {
   test(`a tap on Confirm starts nothing when ${why}, and the message and the record say so`, async (t) => {
     fakeGhIssues(t, [ghIssue(ISSUE), ghIssue(then)]);
     const claude = fakeClaude(t, [asks]);
     const { checkout, link, space, telegram, remote } = await begin(t);
-    const says = outcome.replace("<repo>", link);
     await startNotifier(t, telegram);
     const id = await askToStart(remote);
     const { text, tap, edited } = await message(telegram);
     make({ checkout, link, space }, t);
-    const before = worktreesOf(checkout).worktrees;
+    const worktrees = () => (existsSync(checkout) ? worktreesOf(checkout).worktrees : existsSync(`${checkout}-worktrees`));
+    const before = worktrees();
     tap("Confirm");
     const edit = await edited();
+    const says = typeof outcome === "string" ? outcome.replace("<repo>", link) : textOf(edit).slice(text.length + 2);
+    if (typeof outcome !== "string") assert.match(says, outcome);
     assert.deepEqual([textOf(edit), buttonsOf(edit)], [`${text.slice(0, 4096 - 2 - says.length)}\n\n${says}`, LINKS]);
-    assert.deepEqual([worktreesOf(checkout).worktrees, claude.calls(), requests()], [before, [], []]);
+    assert.deepEqual([worktrees(), claude.calls(), requests()], [before, [], []]);
     assert.deepEqual(lines().slice(1), [{ tool: "start_card", card: "#12", request: id, did: "not started", why: says }]);
   });
+}
+
+/** Puts a gh first on the PATH that reads ISSUE for whoever asks for the start, waits when the first hive run asks it, until the test has ended, when it fails, and reads the issue again for any later one. `isAsked` is whether that hive run has asked. */
+function stuckGh(t: TestContext): { isAsked: () => boolean } {
+  const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const [issue, first, second] = ["issue", "first", "second"].map((name) => path.join(folder, name)) as [string, string, string];
+  writeFileSync(issue, ghIssue(ISSUE));
+  const waits = `if [ -e "${first}" ] && [ ! -e "${second}" ]; then touch "${second}"; while [ -e "${second}" ]; do sleep 0.05; done; exit 1; fi`;
+  writeFileSync(path.join(folder, "gh"), `#!/bin/sh\n${waits}\ntouch "${first}"\ncat "${issue}"\n`, { mode: 0o755 });
+  setEnv(t, "PATH", `${folder}:${process.env.PATH}`);
+  return { isAsked: () => existsSync(second) };
+}
+
+/** Taps Confirm, and kills the notifier once the hive run that it starts is reading the issue, which has the tap noted by then. */
+async function killPartway(notifier: Notifier, { isAsked }: { isAsked: () => boolean }, tap: (name: string) => void): Promise<void> {
+  tap("Confirm");
+  await until("hive run reads the issue", isAsked);
+  const [kept] = JSON.parse(readFileSync(notifierFile("sent"), "utf8")).sent;
+  assert.deepEqual([kept.confirmed, kept.ended], [true, undefined], "the tap is noted before hive run has ended");
+  await notifier.kill();
 }
 
 const STOPPED = "Not started: the notifier stopped right after you confirmed it, and there is no card of #12.";
@@ -167,14 +196,13 @@ const KILLED: [when: string, isThere: boolean | null, then: "lapses" | "tap", sa
 ];
 for (const [when, isThere, then, says, did] of KILLED) {
   test(`the message says what came of a start when the notifier was killed right after Confirm, ${when}`, async (t) => {
-    fakeGhIssue(t, ghIssue(ISSUE));
+    const gh = stuckGh(t);
     const claude = fakeClaude(t, [asks]);
     const { checkout, telegram, remote } = await begin(t);
     const first = await startNotifier(t, telegram);
     const id = await askToStart(remote);
     const sent = await message(telegram);
-    assert.equal(await first.stop(), 130);
-    noteSent({ confirmed: true });
+    await killPartway(first, gh, sent.tap);
     if (isThere === null) renameSync(path.join(checkout, ".git"), path.join(checkout, "gone"));
     if (isThere) cardOfIssue(checkout);
     if (then === "tap") sent.tap("Confirm");
@@ -190,14 +218,13 @@ for (const [when, isThere, then, says, did] of KILLED) {
 }
 
 test("the message says that the card is started when the tap comes again while the hive run of the notifier that was killed still makes the card", async (t) => {
-  fakeGhIssue(t, ghIssue(ISSUE));
+  const gh = stuckGh(t);
   const claude = fakeClaude(t, [asks]);
   const { checkout, telegram, remote } = await begin(t);
   const first = await startNotifier(t, telegram);
   const id = await askToStart(remote);
   const { tap, says } = await message(telegram);
-  assert.equal(await first.stop(), 130);
-  noteSent({ confirmed: true });
+  await killPartway(first, gh, tap);
   const free = lockStart(checkout, "12-export-orders")!;
   t.after(free);
   tap("Confirm");
@@ -296,7 +323,9 @@ function hangingGh(t: TestContext): void {
   setEnv(t, "PATH", `${folder}:${process.env.PATH}`);
 }
 
-/** Each row is why no start of an issue is asked for, the issue, what makes it so before hive remote starts, what is said, and what the space acme has, when its hive.yaml isn't the one that inSpace writes. */
+const REWORD = "If this card was started before, carry it on from its own folder. If it is another card, start it in other words.";
+
+/** Each row is why no start of an issue is asked for, the issue, what makes it so before hive remote starts, what is said, with `<repo>` for the repo's name in the space, and what the space acme has, when its hive.yaml isn't the one that inSpace writes. */
 const NOT_STARTABLE: [why: string, issue: string, make: (t: TestContext, made: InAcme) => void, says: string, acme?: { file: string; factories?: string[] }][] = [
   ["the space's hive.yaml names a factory that nobody has", "#12", () => {}, "No card starts in the space acme: <path> names the factory nosuch, which neither the space nor hive has.", { file: "factory: nosuch\n" }],
   ["the space has no repo that hive can use", "#12", (_, { space, link }) => rmSync(path.join(space, "repos", link)), "No card starts in the space acme: The space has no repo that hive can use."],
@@ -336,11 +365,60 @@ const NOT_STARTABLE: [why: string, issue: string, make: (t: TestContext, made: I
     "LAB-12 has the label Repo/shop, and the space acme has no repo of that name.",
   ],
   ["the issue's label names another repo than the space's one", "LAB-12", (t, { checkout }) => labelled(t, checkout, "shop"), "LAB-12 has the label Repo/shop, and the space acme has no repo of that name."],
+  [
+    "the hive.yaml has a command with a key in it in place of the factory of the one of two repos that the issue is for",
+    "LAB-12",
+    (t, { checkout, space }) => (linkSecondRepo(t, space, checkout), labelled(t, checkout, path.basename(path.dirname(checkout)))),
+    "No card starts in the repo <repo> of the space acme: <path> names a factory that hive can't find.",
+    { file: "factory: deploy --key abc123\nrepo-factories: { api: default }\n" },
+  ],
+  [
+    "the space's one repo is in another space too, and the space's factory, which it doesn't use, can't be found",
+    "#12",
+    (t, { checkout, space, link }) => (writeFileSync(path.join(space, "hive.yaml"), `factory: nosuch\nrepo-factories: { ${link}: default }\n`), void inSpace(t, checkout, { name: "beta" })),
+    "No card starts in the space acme: <path> is in more than one space, so hive can't tell which factory its cards go through.",
+  ],
+  [
+    "the one of two repos that the issue is for is in another space too, and the space's factory, which it doesn't use, can't be found",
+    "LAB-12",
+    (t, { checkout, space }) => {
+      const link = path.basename(path.dirname(checkout));
+      writeFileSync(path.join(space, "hive.yaml"), `factory: nosuch\nrepo-factories: { api: default, ${link}: default }\n`);
+      void inSpace(t, linkSecondRepo(t, space, checkout)[0]!, { name: "beta" });
+      labelled(t, checkout, "api");
+    },
+    "No card starts in the repo api of the space acme: <path> is in more than one space, so hive can't tell which factory its cards go through.",
+  ],
+  [
+    "the folder of the space is in a checkout itself",
+    "#12",
+    (t, { space }) => (fakeGhIssue(t, ghIssue(ISSUE)), void git(space, "init", "--quiet")),
+    "hive run in the folder of the space acme takes another repo than the space's.",
+  ],
+  [
+    "the branch of its card is still there",
+    "#12",
+    (t, { checkout }) => (fakeGhIssue(t, ghIssue(ISSUE)), void git(checkout, "branch", "card/12-export-orders")),
+    `There is a branch card/12-export-orders already. ${REWORD}`,
+  ],
+  [
+    "a folder is where its card would be",
+    "#12",
+    (t, { checkout }) => (fakeGhIssue(t, ghIssue(ISSUE)), void mkdirSync(folderIn(checkout), { recursive: true })),
+    `There is a folder <path> already. ${REWORD}`,
+  ],
+  [
+    "the repo has no origin",
+    "#12",
+    (t, { checkout }) => (fakeGhIssue(t, ghIssue(ISSUE)), void git(checkout, "remote", "remove", "origin")),
+    "A card starts from the default branch of the repo's origin, and this repo has no remote called origin.",
+  ],
   ["a card of the issue is under way", "#12", (t, { checkout }) => (fakeGhIssue(t, ghIssue(ISSUE)), void cardOfIssue(checkout)), "There is a card of #12 already: 12-export-orders."],
 ];
-for (const [what, issue, make, why, acme = {}] of NOT_STARTABLE) {
+for (const [what, issue, make, says, acme = {}] of NOT_STARTABLE) {
   test(`start_card asks nothing when ${what}, and says so`, async (t) => {
-    const { remote } = await begin(t, { acme, before: (made) => make(t, made) });
+    const { link, remote } = await begin(t, { acme, before: (made) => make(t, made) });
+    const why = says.replace("<repo>", link);
     const given = { issue, space: "acme" };
     assert.deepEqual(await startCard(acting(remote), given), { isError: true, text: why, found: null }, remote.said());
     assert.deepEqual([requests(), lines()], [[], [{ tool: "start_card", card: issue, given, did: "refused", why }]]);
@@ -348,16 +426,43 @@ for (const [what, issue, make, why, acme = {}] of NOT_STARTABLE) {
   });
 }
 
-test("start_card asks to start an issue in the one of several repos that its label names", async (t) => {
-  const { telegram, remote } = await begin(t, { before: ({ checkout, space }) => (linkSecondRepo(t, space, checkout), labelled(t, checkout, "api")) });
-  await startNotifier(t, telegram);
-  const id = await askToStart(remote, "lab-12", "LAB-12");
-  const { issue, title, link, repo } = JSON.parse(readFileSync(requestFile(id), "utf8"));
-  assert.deepEqual({ issue, title, link, repo }, { issue: "LAB-12", title: "Export orders", link: "https://linear.app/acme/issue/LAB-12", repo: "api" });
-  const { sent, text } = await message(telegram);
-  assert.equal(text, "An AI app asks to start LAB-12 in acme: Export orders\n\nIt would start in the repo api.");
-  assert.deepEqual(buttonsOf(sent).slice(2), [{ text: "Open in Linear", url: link }]);
-});
+/** Has the hives that the notifier starts ask the stand-in for Linear that `labelled` made, beside the fake Telegram. */
+function withLinear(telegram: FakeTelegram, checkout: string): void {
+  const folder = path.dirname(checkout);
+  const both = path.join(folder, "both.mjs");
+  writeFileSync(both, `const telegram = globalThis.fetch;\nawait import(${JSON.stringify(pathToFileURL(path.join(folder, "linear.mjs")).href)});\nconst linear = globalThis.fetch;\nglobalThis.fetch = (url, init) => (String(url).startsWith("https://api.telegram.org/") ? telegram : linear)(url, init);\n`);
+  telegram.env.NODE_OPTIONS += ` --import=${pathToFileURL(both)}`;
+}
+
+/** Each row is which repo the issue's label names once the message is there, where null is the other one of the space, and what the message says came of a tap on Confirm, with `<repo>` for that other one's name and `<folder>` for its folder. */
+const LABELS: [then: string, name: string | null, outcome: string][] = [
+  ["starts it there", "api", "Started."],
+  ["starts it nowhere when the label names the other one by then", null, "Not started: LAB-12 has the label Repo/<repo>, so it is for the repo <repo> of the space acme, and not for this one. Run this from <folder>."],
+];
+for (const [then, name, outcome] of LABELS) {
+  test(`start_card asks to start an issue in the one of several repos that its label names, and a tap on Confirm ${then}`, async (t) => {
+    const claude = fakeClaude(t, [asks]);
+    let api = "";
+    const { checkout, link: other, telegram, remote } = await begin(t, { before: ({ checkout, space }) => ((api = linkSecondRepo(t, space, checkout)[0]!), labelled(t, checkout, "api")) });
+    withLinear(telegram, checkout);
+    await startNotifier(t, telegram);
+    const id = await askToStart(remote, "lab-12", "LAB-12");
+    const { issue, title, link, space, repo, main } = JSON.parse(readFileSync(requestFile(id), "utf8"));
+    assert.deepEqual({ issue, title, link, space, repo, main }, { issue: "LAB-12", title: "Export orders", link: "https://linear.app/acme/issue/LAB-12", space: "acme", repo: "api", main: api });
+    const { sent, text, tap, says } = await message(telegram);
+    assert.equal(text, "An AI app asks to start LAB-12 in acme: Export orders\n\nIt would start in the repo api.");
+    assert.deepEqual(buttonsOf(sent).slice(2), [{ text: "Open in Linear", url: link }]);
+
+    labelled(t, checkout, name ?? other);
+    tap("Confirm");
+    await says(outcome.replaceAll("<repo>", other).replace("<folder>", checkout));
+    const folder = path.join(`${api}-worktrees`, "lab-12-export-orders");
+    const starts = name !== null;
+    assert.deepEqual([worktreesOf(api).worktrees, worktreesOf(checkout).worktrees], [starts ? [{ folder, branch: "card/lab-12-export-orders" }] : [], []]);
+    if (starts) await settled(folder);
+    assert.equal(claude.calls().length, starts ? 1 : 0);
+  });
+}
 
 const NO_ISSUE = "start_card needs issue as text: the name of an issue, such as LAB-123 or #12.";
 

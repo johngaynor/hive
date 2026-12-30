@@ -183,7 +183,7 @@ const TOOLS: Tool[] = [
     definition: {
       name: "start_card",
       description:
-        `Asks the human to start a hive card for an issue that is there already, as hive run does. It starts nothing itself: the human confirms or refuses in Telegram, within ${MINUTES} minutes. Use it only when the human asks to start that issue. It takes no text of a card, so make the issue in its tracker first when there is none. In a space with several repos, the issue's label Repo/<name> says which one it is for. When the card can't start, nothing is asked, and the answer says why. To see what came of it, call list_cards: the card is there once it has started.`,
+        `Asks the human to start a hive card for an issue that is there already, as hive run does. It starts nothing itself: the human confirms or refuses in Telegram, within ${MINUTES} minutes. Use it only when the human asks to start that issue. It takes no text of a card, so make the issue in its tracker first when there is none. In a space with several repos, the issue's label Repo/<name> says which one it is for. When hive sees already that the card can't start, nothing is asked, and the answer says why. The start may still fail once it is confirmed, and then only the human is told why. To see what came of it, call list_cards: the card is there once it has started.`,
       inputSchema: {
         type: "object",
         properties: {
