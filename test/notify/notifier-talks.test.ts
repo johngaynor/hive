@@ -10,12 +10,12 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
 import { holder } from "../../src/lock.ts";
 import { isGoing, test, until } from "../dispatching.ts";
 import { commands, setAccount } from "../fake-claude.ts";
 import { FIRST_THREAD, REPLIES, RETRY_AFTER } from "../fake-telegram.ts";
 import type { Fails, FakeTelegram } from "../fake-telegram.ts";
+import { hearing } from "../hearing.ts";
 import { remember } from "../leftovers.ts";
 import { FIRST_UPDATE, PAIRED, chatFile, emptySpace, fresh, keepChatIn, messagesOf, notifierFile, sentOf, spaceFolder, startNotifier, taken, textOf } from "./notifier-shared.ts";
 
@@ -110,26 +110,10 @@ print({ type: "result", is_error: false, result: "Re: " + message });
 
 /** Has hearInterrupt wait for as long as the test runs, in each hive of a notifier that is started from now on, so that a machine that stalls can't end that wait before the test has sent the signal. What it gives back waits until the process `pid` is in that wait. */
 function hearingAllTheTime(t: TestContext, telegram: FakeTelegram): (pid: number) => Promise<void> {
-  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-hearing-")));
-  t.after(() => rmSync(folder, { recursive: true }));
-  const module = path.join(folder, "hearing.mjs");
-  writeFileSync(
-    module,
-    `import { existsSync, writeFileSync } from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
-import timers from "node:timers/promises";
-const folder = ${JSON.stringify(folder)};
-const { setTimeout } = timers;
-timers.setTimeout = async (ms, ...rest) => {
-  if (ms !== 100) return setTimeout(ms, ...rest); // hearInterrupt waits 100 ms, and nothing else that a chat's process comes to in these tests does.
-  writeFileSync(folder + "/" + process.pid, "");
-  while (existsSync(folder)) await setTimeout(20);
-};
-syncBuiltinESMExports(); // So that a module that imports it by name has it too.
-`,
-  );
-  telegram.env.NODE_OPTIONS += ` --import=${pathToFileURL(module)}`;
-  return (pid) => until("the chat's process waits to hear a signal", () => existsSync(path.join(folder, String(pid))));
+  const { option, hold, heard } = hearing(t);
+  hold(); // Nothing else that a chat's process comes to in these tests waits as long as hearInterrupt.
+  telegram.env.NODE_OPTIONS += ` ${option}`;
+  return heard;
 }
 
 /** Has a stand-in for the keychain hold the bot's token, and gives back the fake with no token in its environment. After `hold`, the next ask of the notifier, or of a chat's process, waits until `letGo`, which waits until that ask is answered. */

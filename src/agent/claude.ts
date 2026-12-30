@@ -398,6 +398,8 @@ function isProgram(file: string): boolean {
  * back the exit code of Claude Code, or the signal that ended it. Ctrl-C is
  * Claude Code's to hear while it is there, and hive goes on. One that comes
  * before that keeps the session from starting, and this then throws a NotBegun.
+ * Once the session has ended, this waits a moment before it gives back how, since a
+ * signal that ended it, as when the terminal is closed, may reach hive only then.
  * When the session can't begin for anything else, it throws a SessionError in the
  * words of runSession, or what `started` threw.
  */
@@ -443,7 +445,9 @@ export async function openSession(spec: SessionSpec, ready: Ready): Promise<{ co
       await ended;
       throw error;
     }
-    return ended;
+    const how = await ended;
+    await hearInterrupt(); // Here, where a Ctrl-C is still listened for, and not in what called this.
+    return how;
   };
   try {
     return await run();
