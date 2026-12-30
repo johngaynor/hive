@@ -359,15 +359,16 @@ interface Ends {
   /** What hands the card back. */
   back?: string[];
 }
-/** Sends `signal` to the session, and to hive only once that has seen the session end, as when the system is slow to give hive its own. A hive that has ended by then gets none. */
-async function sessionFirst(signal: NodeJS.Signals, hive: number, session: number, { hold, heard }: Hearing): Promise<void> {
+/** Sends `signal` to the session, and to hive only once that has seen the session end, as when the system is slow to give hive its own. Gives back whether hive was still there to get it. */
+async function sessionFirst(signal: NodeJS.Signals, hive: number, session: number, { hold, heard }: Hearing): Promise<boolean> {
   hold();
   process.kill(session, signal);
   await heard(hive);
   try {
-    process.kill(hive, signal);
+    return process.kill(hive, signal);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+    return false;
   }
 }
 /** How it ends by Ctrl-C, which hive outlives. */
@@ -383,7 +384,7 @@ const ENDS: [what: string, ends: Ends][] = [
     "a Ctrl-C ends it, which reaches hive only after that",
     {
       end: async (hive, session, _, hearing) => {
-        await sessionFirst("SIGINT", hive, session, hearing);
+        assert.ok(await sessionFirst("SIGINT", hive, session, hearing), "hive waits to hear the Ctrl-C once the session has ended");
         hearing.letGo();
       },
       ...BY_CTRL_C,
