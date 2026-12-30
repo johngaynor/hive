@@ -6,7 +6,7 @@
 // tests' own home folder, which go when it ends, and starts a hive remote there.
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -16,7 +16,7 @@ import { git } from "../../src/git/git.ts";
 import { makeWorktree, worktreesOf } from "../../src/git/worktree.ts";
 import { cameOfRun } from "../../src/notify/approvals.ts";
 import { test, until } from "../dispatching.ts";
-import { fakeClaude, fakeGhIssue, fakeGhIssues, ghIssue, ghLink, inSpace, linearIssue, linkSecondRepo, setEnv, standInForLinear } from "../fake-claude.ts";
+import { clonedRepo, fakeClaude, fakeGhIssue, fakeGhIssues, ghIssue, ghLink, inSpace, linearIssue, linkSecondRepo, setEnv, standInForLinear } from "../fake-claude.ts";
 import { asks, workingClaude } from "../fake-cli.ts";
 import type { FakeTelegram } from "../fake-telegram.ts";
 import { PAIRED, buttonsOf, notifierFile, sentOf, startNotifier, taken, textOf } from "../notify/notifier-shared.ts";
@@ -413,6 +413,38 @@ const NOT_STARTABLE: [why: string, issue: string, make: (t: TestContext, made: I
       labelled(t, checkout, "api");
     },
     "No card starts in the repo api of the space acme: <path> names the factory nosuch, which neither the space nor hive has.",
+  ],
+  [
+    "the space's factory can't be found, and hive can't read another space's factories, which list_spaces then says",
+    "#12",
+    (t) => {
+      const factories = path.join(homedir(), ".hive/spaces/beta/factories");
+      t.after(() => chmodSync(factories, 0o700)); // Before the space is made, since what is set first runs first, and it couldn't be removed otherwise.
+      inSpace(t, clonedRepo(t, { space: false }).checkout, { name: "beta", factories: ["small"] });
+      chmodSync(factories, 0o000);
+    },
+    "No card starts in the space acme: <path> names the factory nosuch, which neither the space nor hive has.",
+    { file: "factory: nosuch\n" },
+  ],
+  [
+    "the space has no repo that hive can use, and its factory can't be found",
+    "#12",
+    (_, { space, link }) => rmSync(path.join(space, "repos", link)),
+    "No card starts in the space acme: The space has no repo that hive can use.",
+    { file: "factory: nosuch\n" },
+  ],
+  [
+    "the space's repos can't be listed, and its factory can't be found",
+    "#12",
+    (t, { space }) => (t.after(() => rmSync(path.join(space, "repos"), { force: true })), rmSync(path.join(space, "repos"), { recursive: true }), symlinkSync("repos", path.join(space, "repos"))),
+    "No card starts in the space acme: ELOOP: too many symbolic links encountered, scandir '<path>'",
+    { file: "factory: nosuch\n" },
+  ],
+  [
+    "the space is a link to where nothing is",
+    "#12",
+    (_, { space }) => (rmSync(space, { recursive: true }), symlinkSync("/nowhere/acme", space)),
+    "No card starts in the space acme: It leads to <path>, which isn't there",
   ],
   [
     "the space's own factory that it names can't be used",

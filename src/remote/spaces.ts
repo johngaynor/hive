@@ -27,7 +27,7 @@ export function listSpaces(): { spaces: (Told & { repos: Told[] })[] } {
   const spaces = spacesOrFail(tokens);
   /** Those that are to be kept out of the texts. */
   const folders = spaces.flatMap(({ folder }) => foldersAt(folder));
-  const listings = listingsOrFail(hiding(tokens, folders));
+  const listings = listingsOrFail(tokens, folders);
   const found = spaces.map(({ name, folder, why }): Told & { repos: Told[] } => {
     if (why !== null) return { name, why, repos: [] };
     const listing = listings.find((one) => one.name === name);
@@ -48,27 +48,32 @@ export function spacesOrFail(tokens: string[]): ReturnType<typeof eachSpace> {
   try {
     return eachSpace();
   } catch (error) {
-    throw asFailed(error, hiding(tokens, [".hive", ".hive/spaces"].flatMap((name) => missingFrom(path.join(homedir(), name)) ?? [])));
+    throw asFailed(error, tokens, [".hive", ".hive/spaces"].flatMap((name) => missingFrom(path.join(homedir(), name)) ?? []));
   }
 }
 
 /** What listSpaces of space.ts gives. Throws a ToolFailed when it can't read a space at all, as one that is a link to itself. */
-function listingsOrFail(hidden: Hidden): SpaceListing[] {
+function listingsOrFail(tokens: string[], folders: string[]): SpaceListing[] {
   try {
     return readSpaces();
   } catch (error) {
-    throw asFailed(error, hidden);
+    throw asFailed(error, tokens, folders);
   }
 }
 
-/** A ToolFailed in place of a SpacesUnread, without what is `hidden` in its text. Any other error stays as it is. */
-function asFailed(error: unknown, hidden: Hidden): unknown {
-  return error instanceof SpacesUnread ? new ToolFailed(`hive can't read your spaces: ${reason(error.why, hidden)}`) : error;
+/** A ToolFailed in place of a SpacesUnread, without `folders` in its text. Any other error stays as it is. */
+function asFailed(error: unknown, tokens: string[], folders: string[]): unknown {
+  return error instanceof SpacesUnread ? new ToolFailed(`hive can't read your spaces: ${reason(error.why, hiding(tokens, folders))}`) : error;
 }
 
 /** The `problem` for which factoryOf gives no factory to a repo of the space called `space`, fit to give: as list_spaces says it when it is what that finds wrong with a factory named in the space's hive.yaml, or else in the first sentence of hive's own words, such as that the repo is in another space too. What else list_spaces says of the space or the repo may keep no card from starting, so it isn't looked at. */
 export function asListed(problem: string, space: string, hidden: Hidden): string {
-  const listing = listingsOrFail(hidden).find(({ name }) => name === space);
+  let listing: SpaceListing | undefined;
+  try {
+    listing = readSpaces().find(({ name }) => name === space);
+  } catch (error) {
+    if (!(error instanceof SpacesUnread)) throw error; // It may be of another space, which stops no card here.
+  }
   const named = listing && [listing, ...(listing.repos ?? [])].find((one) => one.problem === problem);
   return reason((listing && named && whyOf(named, listing)) ?? unquoted(problem), hidden);
 }

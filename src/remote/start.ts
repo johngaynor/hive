@@ -17,7 +17,7 @@ import type { Act } from "./acts.ts";
 import { MINUTES, keepRequest } from "./approvals.ts";
 import { refuseUnaskable } from "./approve.ts";
 import { readCards, refuseOther } from "./cards.ts";
-import { asListed, foldersAt, foldersOf, linksOf, listSpaces, spacesOrFail } from "./spaces.ts";
+import { asListed, foldersAt, foldersOf, linksOf, spacesOrFail } from "./spaces.ts";
 import { ToolFailed, hiding, ownLine, ownTokens, reason, shown } from "./texts.ts";
 import type { Hidden } from "./texts.ts";
 
@@ -31,14 +31,14 @@ export async function askStart(asked: unknown, space: unknown, { of, asks }: Pic
   const spaces = spacesOrFail(tokens);
   refuseOther(space, spaces, tokens);
   const { name, folder, why } = spaces.find((one) => one.name === space)!;
-  const links = why === null ? linksOf(folder).links : [];
+  const { links, unread } = why === null ? linksOf(folder) : { links: [], unread: why };
   const hidden = hiding(tokens, [...spaces.flatMap((one) => foldersAt(one.folder)), ...factoriesAt(folder), ...links.flatMap((link) => foldersOf(folder, link))]);
 
   const problems = links.flatMap((link) => (link.why === null ? [whyNoneStarts(link.main)] : []));
   if (problems.every((problem) => problem !== null)) {
     const [first] = problems;
-    const none = () => listSpaces().spaces.find((one) => one.name === shown(name, hidden))?.why ?? "The space has no repo that hive can use.";
-    throw noneStarts(`the space ${name}`, first === undefined ? none() : asListed(first, name, hidden), hidden);
+    // With no repo, that is what stops each card, also when the space's factory can't be used.
+    throw noneStarts(`the space ${name}`, first === undefined ? reason(unread ?? "The space has no repo that hive can use.", hidden) : asListed(first, name, hidden), hidden);
   }
 
   const { main, card } = await readAs(asked, folder, hidden);
@@ -66,7 +66,7 @@ function factoriesAt(space: string): string[] {
   try {
     return ownFactories(space).map((name) => path.join(space, "factories", name));
   } catch {
-    return []; // Then asListed can't read the spaces either, and says so.
+    return []; // Then no factory of the space's own can be used, and none is named as not for a repo.
   }
 }
 
