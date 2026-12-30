@@ -4,6 +4,7 @@
 // It approves a card as Approve under any other message does, and starts one with hive
 // run. hive remote only keeps the requests, and never talks to the chat.
 
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { cardsFrom } from "../card/breakdown.ts";
@@ -201,7 +202,7 @@ function answerIn({ worktree, key }: Approval): string | null | undefined {
 
 const isApproved = (approval: Approval): boolean => approves(answerIn(approval) ?? "");
 
-/** The name of the worktree of the card that the repo has of the issue by now, or null when it has none. It is undefined when hive can't tell, such as when the repo is gone, which hive run then says. */
+/** The name of the worktree of the card that the repo has of the issue by now, or null when it has none. It is undefined when hive can't tell, such as when the repo is gone or git can't open it, which movedTo or hive run then says. */
 function cardOf({ main, issue }: Start): string | null | undefined {
   try {
     const [folder] = cardsFrom(main, issue);
@@ -270,8 +271,9 @@ async function start(request: Start, again: boolean, says: (text: string) => voi
   return cameOfRun(ran, typeof cardOf(request) === "string");
 }
 
-/** That the repo of the request is in another space by now than the one that its message named, or null when it isn't. When hive can't tell, as when it is in none, hive run says why. */
+/** That the repo's folder is gone, where hive run couldn't be run at all, or that the repo is in another space by now than the one that the request's message named, or null when neither is so. When hive can't tell the space, as when the repo is in none, hive run says why. */
 function movedTo({ main, repo, space }: Start): string | null {
+  if (!existsSync(main)) return `hive can't find the folder of the repo ${repo} any more.`;
   try {
     const now = repoInSpace(main).space;
     return now === space ? null : `the repo ${repo} is in the space ${now} by now, and no longer in ${space}.`;

@@ -140,7 +140,7 @@ const NOT_STARTED: [why: string, then: typeof ISSUE & { closed?: boolean }, make
     "Not started: the repo <repo> is in the space beta by now, and no longer in acme.",
   ],
   ["the repo is in no space by now", ISSUE, ({ link, space }) => rmSync(path.join(space, "repos", link)), /^Not started: \S+\/repo is in no space, so hive can't tell which factory its cards go through\. /],
-  ["the repo's folder is gone by now", ISSUE, ({ checkout }) => renameSync(checkout, `${checkout}-gone`), /^Not started: spawn \S+ ENOENT$/],
+  ["the repo's folder is gone by now", ISSUE, ({ checkout }) => renameSync(checkout, `${checkout}-gone`), "Not started: hive can't find the folder of the repo <repo> any more."],
 ];
 for (const [why, then, make, outcome] of NOT_STARTED) {
   test(`a tap on Confirm starts nothing when ${why}, and the message and the record say so`, async (t) => {
@@ -323,8 +323,6 @@ function hangingGh(t: TestContext): void {
   setEnv(t, "PATH", `${folder}:${process.env.PATH}`);
 }
 
-const REWORD = "If this card was started before, carry it on from its own folder. If it is another card, start it in other words.";
-
 /** Each row is why no start of an issue is asked for, the issue, what makes it so before hive remote starts, what is said, with `<repo>` for the repo's name in the space, and what the space acme has, when its hive.yaml isn't the one that inSpace writes. */
 const NOT_STARTABLE: [why: string, issue: string, make: (t: TestContext, made: InAcme) => void, says: string, acme?: { file: string; factories?: string[] }][] = [
   ["the space's hive.yaml names a factory that nobody has", "#12", () => {}, "No card starts in the space acme: <path> names the factory nosuch, which neither the space nor hive has.", { file: "factory: nosuch\n" }],
@@ -335,6 +333,13 @@ const NOT_STARTABLE: [why: string, issue: string, make: (t: TestContext, made: I
     (_, { checkout, space }) => (onGitHub(checkout, "web"), smallIsFor(space, "app")),
     "No card starts in the space acme: <path> is for acme/app, not for acme/web",
     { file: "factory: small\n", factories: ["small"] },
+  ],
+  [
+    "the factory, whose name has a space in it, isn't for the space's one repo",
+    "#12",
+    (_, { checkout, space }) => (onGitHub(checkout, "web"), smallIsFor(space, "app"), renameSync(path.join(space, "factories/small"), path.join(space, "factories/my factory"))),
+    "No card starts in the space acme: <path> is for acme/app, not for acme/web",
+    { file: "factory: my factory\n", factories: ["small"] },
   ],
   [
     "the factory isn't for the one of two repos that the issue is for",
@@ -399,13 +404,13 @@ const NOT_STARTABLE: [why: string, issue: string, make: (t: TestContext, made: I
     "the branch of its card is still there",
     "#12",
     (t, { checkout }) => (fakeGhIssue(t, ghIssue(ISSUE)), void git(checkout, "branch", "card/12-export-orders")),
-    `There is a branch card/12-export-orders already. ${REWORD}`,
+    "There is a branch card/12-export-orders already.",
   ],
   [
     "a folder is where its card would be",
     "#12",
     (t, { checkout }) => (fakeGhIssue(t, ghIssue(ISSUE)), void mkdirSync(folderIn(checkout), { recursive: true })),
-    `There is a folder <path> already. ${REWORD}`,
+    "There is a folder <path> already.",
   ],
   [
     "the repo has no origin",

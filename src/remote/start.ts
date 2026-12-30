@@ -32,7 +32,7 @@ export async function askStart(asked: unknown, space: unknown, { of, asks }: Pic
   refuseOther(space, spaces, tokens);
   const { name, folder, why } = spaces.find((one) => one.name === space)!;
   const links = why === null ? linksOf(folder).links : [];
-  const hidden = hiding(tokens, [...spaces.flatMap((one) => foldersAt(one.folder)), ...links.flatMap((link) => foldersOf(folder, link))]);
+  const hidden = hiding(tokens, [...spaces.flatMap((one) => foldersAt(one.folder)), ...factoryAt(folder), ...links.flatMap((link) => foldersOf(folder, link))]);
 
   const tried = links.flatMap((link) => (link.why === null ? [{ name: link.name, problem: whyNoneStarts(link.main) }] : []));
   if (tried.every(({ problem }) => problem !== null)) {
@@ -53,7 +53,8 @@ export async function askStart(asked: unknown, space: unknown, { of, asks }: Pic
   inHivesWords(hidden, () => refuseOthers(repoInSpace(main), card.card, card.labels));
   const [there] = cardsFrom(main, issue.name);
   if (there !== undefined) throw new ToolFailed(shown(`There is a card of ${issue.name} already: ${path.basename(there)}.`, hidden));
-  inHivesWords(hidden, () => freePlace(main, card.card)); // As when the worktree of a card was removed by hand, and its branch is still there.
+  // Such as when the worktree of a card was removed by hand, and its branch is still there. What hive says after its first sentence is for whoever types a card's text.
+  inHivesWords(hidden, () => freePlace(main, card.card), (text) => reason(text, hidden));
 
   refuseUnaskable(readCards(), (request) => request.tool === "start_card" && request.link === issue.link, "a start of this issue");
   asks(keepRequest({ tool: "start_card", issue: issue.name, title: plain(headOf(card.card).title), link: issue.link, space: name, repo, main }));
@@ -67,6 +68,15 @@ function whyNot(look: () => unknown): string | null {
     return null;
   } catch (error) {
     return saidBy(error); // Any error, as one from git, which isn't a HiveError.
+  }
+}
+
+/** The folder of the factory that the space in `folder` names for all its repos, which hive names when it is for none of them, or none when it can't be used. */
+function factoryAt(folder: string): string[] {
+  try {
+    return [factoryOfSpace(folder).folder];
+  } catch {
+    return []; // whyOfRepo gives that as list_spaces says it.
   }
 }
 
@@ -100,9 +110,9 @@ async function readAs(asked: string, folder: string, hidden: Hidden): Promise<{ 
   });
 }
 
-/** What `work` gives. A HiveError that it throws, or that what it gives fails with, becomes a ToolFailed with its first line, since the others list folders and commands. All of that line is given, since the title of an issue that is in it may have a full stop. */
-function inHivesWords<Given>(hidden: Hidden, work: () => Given): Given {
-  const told = (error: unknown) => (error instanceof HiveError && !(error instanceof ToolFailed) ? new ToolFailed(asSentence(ownLine(error.message, null, hidden))) : error);
+/** What `work` gives. A HiveError that it throws, or that what it gives fails with, becomes a ToolFailed with its first line, since the others list folders and commands. All of that line is given, since the title of an issue that is in it may have a full stop, unless `short` gives less of it. */
+function inHivesWords<Given>(hidden: Hidden, work: () => Given, short = (text: string) => ownLine(text, null, hidden)): Given {
+  const told = (error: unknown) => (error instanceof HiveError && !(error instanceof ToolFailed) ? new ToolFailed(asSentence(short(error.message))) : error);
   try {
     const given = work();
     return given instanceof Promise ? (given.catch((error: unknown) => Promise.reject(told(error))) as Given) : given;
