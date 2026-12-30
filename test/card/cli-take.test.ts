@@ -24,6 +24,8 @@ import { AUDITED, nested } from "../factory/nested-shared.ts";
 import { API_KEY, IN_CHAT, clockOf, clonedRepo, closeRecords, commands, copyOfFactory, fakeClaude, fakeGh, fakeGhIssue, fakeKeychain, ghPull, loseClaude, minutesAgo, newRun, setAccount, setBilling, setEnv, swap, takenOver, until } from "../fake-claude.ts";
 import { CLI, asks, hive, workingClaude } from "../fake-cli.ts";
 import { heard } from "../heard.ts";
+import { hearing } from "../hearing.ts";
+import type { Hearing } from "../hearing.ts";
 import { remember } from "../leftovers.ts";
 
 /** What `step` handed on to `next` when it was done, in the session called `session`. */
@@ -346,8 +348,8 @@ const RUNNING = "This card is running already, in another terminal or in hive wa
 
 /** How a session that was taken over ends. */
 interface Ends {
-  /** Ends it, given the process of hive, that of the session, and what has the session end by itself. */
-  end: (hive: number, session: number, finish: () => void) => void;
+  /** Ends it, given the process of hive, that of the session, what has the session end by itself, and what can hold hive as it waits to hear a signal. */
+  end: (hive: number, session: number, finish: () => void, hearing: Hearing) => unknown;
   /** The exit code of hive take, and the signal that ended it, one of them null. */
   how: [number | null, NodeJS.Signals | null];
   /** What hive prints on stderr once the session has ended, when it lives on. */
@@ -357,15 +359,40 @@ interface Ends {
   /** What hands the card back. */
   back?: string[];
 }
+/** Sends `signal` to the session, and to hive only once that has seen the session end, as when the system is slow to give hive its own. A hive that has ended by then gets none. */
+async function sessionFirst(signal: NodeJS.Signals, hive: number, session: number, { hold, heard }: Hearing): Promise<void> {
+  hold();
+  process.kill(session, signal);
+  await heard(hive);
+  try {
+    process.kill(hive, signal);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+  }
+}
+/** How it ends by Ctrl-C, which hive outlives. */
+const BY_CTRL_C: Omit<Ends, "end"> = {
+  how: [1, null],
+  says: "Claude Code ended with 1. When it said that it has no such session, it has cleared that away, it is one of another account than hive's agents are on now, or the step was stopped before Claude Code had saved any of it.\n",
+  back: ["answer", "Do it differently"],
+};
 const ENDS: [what: string, ends: Ends][] = [
   ["it ends by itself", { end: (_, __, finish) => finish(), how: [0, null], says: "" }],
+  ["a Ctrl-C ends it, which reaches hive too", { end: (hive) => process.kill(-hive, "SIGINT"), ...BY_CTRL_C }],
   [
-    "a Ctrl-C ends it, which reaches hive too",
-    { end: (hive) => process.kill(-hive, "SIGINT"), how: [1, null], says: "Claude Code ended with 1. When it said that it has no such session, it has cleared that away, it is one of another account than hive's agents are on now, or the step was stopped before Claude Code had saved any of it.\n", back: ["answer", "Do it differently"] },
+    "a Ctrl-C ends it, which reaches hive only after that",
+    {
+      end: async (hive, session, _, hearing) => {
+        await sessionFirst("SIGINT", hive, session, hearing);
+        hearing.letGo();
+      },
+      ...BY_CTRL_C,
+    },
   ],
   ["it is killed", { end: (_, session) => process.kill(session, "SIGKILL"), how: [1, null], says: "Claude Code was ended by SIGKILL.\n" }],
   ["hive is ended by kill", { end: (hive) => process.kill(hive, "SIGTERM"), how: [null, "SIGTERM"] }],
   ["its terminal is closed", { end: (hive) => process.kill(-hive, "SIGHUP"), how: [null, "SIGHUP"] }],
+  ["its terminal is closed, and the session ends before hive hears of it", { end: (hive, session, _, hearing) => sessionFirst("SIGHUP", hive, session, hearing), how: [null, "SIGHUP"] }],
   ["hive is killed with no chance to end it", { end: (hive) => process.kill(hive, "SIGKILL"), how: [null, "SIGKILL"], isLeft: true }],
 ];
 for (const [what, { end, how, says, isLeft = false, back = ["resume"] }] of ENDS) {
@@ -388,9 +415,11 @@ for (const [what, { end, how, says, isLeft = false, back = ["resume"] }] of ENDS
     const asked = () => gh.merges().map(({ asked }) => asked);
     const watched = async () => (await pass(newWatch(checkout))).map(({ text, needsYou }) => [text, needsYou]);
 
+    const hears = hearing(t);
+    const env = { ...process.env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} ${hears.option}`.trim() };
     const from = new Date();
     // It has a process group of its own, as in a terminal.
-    const taking = spawn(process.execPath, [CLI, "take"], { cwd: folder, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    const taking = spawn(process.execPath, [CLI, "take"], { cwd: folder, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
     const take = heard("hive take", taking);
     await take.has(OPENING, 30);
     await until("the session is at work", () => existsSync(started), 30);
@@ -415,7 +444,7 @@ for (const [what, { end, how, says, isLeft = false, back = ["resume"] }] of ENDS
     assert.deepEqual([stop.status, stop.stdout, stop.stderr], [1, "", `You have build of this card since ${text.slice(-5)}, so there is nothing to stop. Leave its session with /exit, or end it with:\n  kill ${taking.pid}\n`]);
     assert.deepEqual([agentIn(folder), existsSync(ended), take.how(), holdOf(folder).by()], [session, false, null, "you"], "hive stop interrupts nothing");
 
-    end(taking.pid!, session, finish);
+    await end(taking.pid!, session, finish, hears);
     if (isLeft) {
       await until("hive has ended", () => taking.signalCode !== null, 30);
       for (const command of ["resume", "stop"]) assert.equal(hive(folder, command).stderr, `The hive that ran this card was stopped, but its agent is still at work. Wait until it ends, or stop it with:\n  kill ${session}\n`);
