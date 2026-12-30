@@ -6,14 +6,15 @@
 // tests' own home folder, which go when it ends, and starts a hive remote there.
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
-import { readRun, runnerOf } from "../../src/card/run-file.ts";
+import { lockStart, readRun, runnerOf } from "../../src/card/run-file.ts";
 import { worktreesOf } from "../../src/git/worktree.ts";
+import { cameOfRun } from "../../src/notify/approvals.ts";
 import { test, until } from "../dispatching.ts";
-import { fakeClaude, fakeGhIssue, fakeGhIssues, ghIssue, ghLink, linearIssue, linkSecondRepo, standInForLinear } from "../fake-claude.ts";
+import { fakeClaude, fakeGhIssue, fakeGhIssues, ghIssue, ghLink, inSpace, linearIssue, linkSecondRepo, setEnv, standInForLinear } from "../fake-claude.ts";
 import { asks, workingClaude } from "../fake-cli.ts";
 import { PAIRED, buttonsOf, sentOf, startNotifier, taken, textOf } from "../notify/notifier-shared.ts";
 import { NOBODY, QUARTER, ask, askedFor, begin, editsOf, gatedCard, lapse, lines, message, noteSent, prints, requestFile, requests, sentAt } from "./asks-shared.ts";
@@ -124,20 +125,27 @@ test("a tap on Refuse starts nothing, and a request that nobody answers lapses, 
 
 const LONG = "x".repeat(5000);
 
-/** Each row is why a tap on Confirm starts nothing, what gh says of the issue by then, what else makes it so once the message is there, and what the message then says came of it. */
-const NOT_STARTED: [why: string, then: typeof ISSUE & { closed?: boolean }, make: (checkout: string) => void, says: string][] = [
+/** Each row is why a tap on Confirm starts nothing, what gh says of the issue by then, what else makes it so once the message is there, and what the message then says came of it, with `<repo>` for the repo's name in the space. */
+const NOT_STARTED: [why: string, then: typeof ISSUE & { closed?: boolean }, make: (made: InAcme, t: TestContext) => void, outcome: string][] = [
   ["the issue was closed, whose title is so long that what hive says is cut", { ...ISSUE, title: LONG, closed: true }, () => {}, `Not started: #12 ${LONG}`.slice(0, 4000)],
-  ["there is a card of the issue by now", ISSUE, cardOfIssue, "Not started: there is a card of #12 already: 12-export-orders."],
+  ["there is a card of the issue by now", ISSUE, ({ checkout }) => void cardOfIssue(checkout), "Not started: there is a card of #12 already: 12-export-orders."],
+  [
+    "the repo is in another space by now",
+    ISSUE,
+    ({ checkout, link, space }, t) => (rmSync(path.join(space, "repos", link)), void inSpace(t, checkout, { name: "beta" })),
+    "Not started: the repo <repo> is in the space beta by now, and no longer in acme.",
+  ],
 ];
-for (const [why, then, make, says] of NOT_STARTED) {
+for (const [why, then, make, outcome] of NOT_STARTED) {
   test(`a tap on Confirm starts nothing when ${why}, and the message and the record say so`, async (t) => {
     fakeGhIssues(t, [ghIssue(ISSUE), ghIssue(then)]);
     const claude = fakeClaude(t, [asks]);
-    const { checkout, telegram, remote } = await begin(t);
+    const { checkout, link, space, telegram, remote } = await begin(t);
+    const says = outcome.replace("<repo>", link);
     await startNotifier(t, telegram);
     const id = await askToStart(remote);
     const { text, tap, edited } = await message(telegram);
-    make(checkout);
+    make({ checkout, link, space }, t);
     const before = worktreesOf(checkout).worktrees;
     tap("Confirm");
     const edit = await edited();
@@ -149,8 +157,9 @@ for (const [why, then, make, says] of NOT_STARTED) {
 
 const STOPPED = "Not started: the notifier stopped right after you confirmed it, and there is no card of #12.";
 
-/** Each row is how things stand once the notifier was killed right after a tap on Confirm: whether the card is there, and whether the request lapses or the tap comes again, and then what the message says and what the record has. */
-const KILLED: [when: string, isThere: boolean, then: "lapses" | "tap", says: string, did: object][] = [
+/** Each row is how things stand once the notifier was killed right after a tap on Confirm: whether the card is there, or null for a repo that git can't read, and whether the request lapses or the tap comes again, and then what the message says and what the record has. */
+const KILLED: [when: string, isThere: boolean | null, then: "lapses" | "tap", says: string, did: object][] = [
+  ["with a repo that can't be read, and the request has lapsed since", null, "lapses", "The notifier stopped right after you confirmed it, and hive can't tell whether there is a card of #12.", { did: "lapsed" }],
   ["with the card there, and the tap comes again", true, "tap", "Started.", { did: "started" }],
   ["with the card there, and the request has lapsed since", true, "lapses", "Started.", { did: "started" }],
   ["with no card there, and the tap comes again", false, "tap", "Started.", { did: "started" }],
@@ -166,6 +175,7 @@ for (const [when, isThere, then, says, did] of KILLED) {
     const sent = await message(telegram);
     assert.equal(await first.stop(), 130);
     noteSent({ confirmed: true });
+    if (isThere === null) renameSync(path.join(checkout, ".git"), path.join(checkout, "gone"));
     if (isThere) cardOfIssue(checkout);
     if (then === "tap") sent.tap("Confirm");
     else lapse(id);
@@ -173,9 +183,48 @@ for (const [when, isThere, then, says, did] of KILLED) {
     await sent.says(says);
     await until("the request has gone", () => requests().length === 0);
     assert.deepEqual(lines().slice(1), [{ tool: "start_card", card: "#12", request: id, ...did }]);
-    const starts = !isThere && then === "tap";
+    const starts = isThere === false && then === "tap";
     if (starts) await settled(folderIn(checkout));
     assert.equal(claude.calls().length, starts ? 1 : 0, "a card that is there isn't started again");
+  });
+}
+
+test("the message says that the card is started when the tap comes again while the hive run of the notifier that was killed still makes the card", async (t) => {
+  fakeGhIssue(t, ghIssue(ISSUE));
+  const claude = fakeClaude(t, [asks]);
+  const { checkout, telegram, remote } = await begin(t);
+  const first = await startNotifier(t, telegram);
+  const id = await askToStart(remote);
+  const { tap, says } = await message(telegram);
+  assert.equal(await first.stop(), 130);
+  noteSent({ confirmed: true });
+  const free = lockStart(checkout, "12-export-orders")!;
+  t.after(free);
+  tap("Confirm");
+  const notifier = await startNotifier(t, telegram);
+  await prints(notifier, /Couldn't run hive run in /);
+  assert.deepEqual(lines().length, 1, "it waits for the card");
+  cardOfIssue(checkout);
+  free();
+  await says("Started.");
+  await until("the request has gone", () => requests().length === 0);
+  assert.deepEqual([lines().slice(1), claude.calls()], [[{ tool: "start_card", card: "#12", request: id, did: "started" }], []]);
+});
+
+const RUNS = "The card runs in /r-worktrees/12-export-orders, on the branch card/12-export-orders, through hive's own factory.";
+
+/** Each row is how a hive run ended, whether a card of the issue is there after that, and what the message says. */
+const ENDED: [how: string, ran: Parameters<typeof cameOfRun>[0], isThere: boolean, says: string, did: string][] = [
+  ["ends well", { ok: true, said: RUNS }, true, "Started.", "started"],
+  ["fails once it has made the card", { ok: false, said: `${RUNS}\nThe disk is full.` }, true, `Started. But hive run failed: ${RUNS}\nThe disk is full.`, "started"],
+  ["fails since something else started the card meanwhile", { ok: false, said: "There is a branch already." }, true, "Not started: There is a branch already.", "not started"],
+  ["fails with no card there", { ok: false, said: "It is closed." }, false, "Not started: It is closed.", "not started"],
+  ["takes too long, with the card there", { ok: false, said: "", isLate: true }, true, "Started. But hive run didn't say within 2 minutes that the card goes on.", "started"],
+  ["takes too long, with no card there", { ok: false, said: "", isLate: true }, false, "Not started: hive run took longer than 2 minutes, so hive ended it. The card may still start.", "not started"],
+];
+for (const [how, ran, isThere, says, did] of ENDED) {
+  test(`the message says what came of a start whose hive run ${how}`, async () => {
+    assert.deepEqual(cameOfRun(ran, isThere), { said: says, outcome: { did, ...(says !== "Started." && { why: says }) } });
   });
 }
 
@@ -239,6 +288,14 @@ for (const [what, make, runs, says] of NOBODY) {
 /** Has Linear give LAB-12 with that Repo label, or with none for null. */
 const labelled = (t: TestContext, checkout: string, name: string | null) => void standInForLinear(t, checkout, linearIssue({ ...ISSUE, state: "unstarted", labels: name === null ? [] : [{ name, group: "Repo" }] }));
 
+/** Puts a gh first on the PATH that never ends by itself. */
+function hangingGh(t: TestContext): void {
+  const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  writeFileSync(path.join(folder, "gh"), "#!/bin/sh\nexec sleep 600\n", { mode: 0o755 });
+  setEnv(t, "PATH", `${folder}:${process.env.PATH}`);
+}
+
 /** Each row is why no start of an issue is asked for, the issue, what makes it so before hive remote starts, what is said, and what the space acme has, when its hive.yaml isn't the one that inSpace writes. */
 const NOT_STARTABLE: [why: string, issue: string, make: (t: TestContext, made: InAcme) => void, says: string, acme?: { file: string; factories?: string[] }][] = [
   ["the space's hive.yaml names a factory that nobody has", "#12", () => {}, "No card starts in the space acme: <path> names the factory nosuch, which neither the space nor hive has.", { file: "factory: nosuch\n" }],
@@ -263,6 +320,7 @@ const NOT_STARTABLE: [why: string, issue: string, make: (t: TestContext, made: I
     { file: "factory: small\n", factories: ["small"] },
   ],
   ["gh can't read the issue", "#12", (t) => void fakeGhIssue(t, "", 1, "No access."), "gh couldn't read the issue: No access."],
+  ["gh gives no answer", "#12", hangingGh, "gh couldn't read the issue: it gave no answer in 15 seconds."],
   ["the issue is closed", "#12", (t) => void fakeGhIssue(t, ghIssue({ number: 12, title: "Export. As a CSV", closed: true })), `#12 Export. As a CSV is closed, so hive doesn't start it: ${ghLink(12)}`],
   ["the space has several repos, and GitHub has no Repo labels", "#12", (t, { checkout, space }) => void linkSecondRepo(t, space, checkout), "The space acme has several repos, so hive can't tell which one this card is for."],
   [

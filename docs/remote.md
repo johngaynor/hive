@@ -355,7 +355,7 @@ It asks you to start a card for an issue that is there already, and starts nothi
 
 **It takes no text of a card.** An app that wants work done that has no issue makes the issue in its tracker first, where you can read it.
 
-It first reads the issue as `hive run <issue>` in the space's folder does. In a space with several repos, [the issue's label](spaces.md#spaces) `Repo/<name>` in Linear says which one it is for, and the app can't name one itself. Your message says which repo that is. **Confirm** starts the card in that one with `hive run`, which reads the issue again, so the card gets the issue's text as it is by then.
+It first reads the issue as `hive run <issue>` in the space's folder does. In a space with several repos, [the issue's label](spaces.md#spaces) `Repo/<name>` in Linear says which one it is for, and the app can't name one itself. Your message says which repo that is. **Confirm** starts the card in that one with `hive run`, which reads the issue again, so the card gets the issue's text as it is by then. For an issue on GitHub, `gh` gets 15 seconds to read it, and `hive remote` answers nothing else until then.
 
 The tool fails, and asks nothing, in these cases:
 

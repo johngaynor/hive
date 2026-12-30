@@ -281,7 +281,7 @@ async function writerOf(number: string, ...repo: string[]): Promise<PutThere> {
 }
 
 /** Reads the issue `number` of the repo that the arguments `repo` tell gh of. */
-async function readIssue(number: string, repo: string[], folder = "."): Promise<Issue> {
+async function readIssue(number: string, repo: string[], folder?: string): Promise<Issue> {
   const answer = ghIn(folder, "read the issue", CAN_SEE, ...graphql(QUERY), ...repo, "-F", `number=${number}`);
   const { data } = JSON.parse(answer) as { data: { repository: { nameWithOwner: string; issueOrPullRequest: Whole | { __typename: "PullRequest" } } } };
   const { nameWithOwner, issueOrPullRequest: issue } = data.repository;
@@ -317,17 +317,21 @@ function graphql(query: string, variables: Record<string, string | undefined> = 
 }
 
 /** Runs gh in the folder that hive is run in, as ghIn does. */
-const gh = (what: string, hint: string, ...args: string[]): string => ghIn(".", what, hint, ...args);
+const gh = (what: string, hint: string, ...args: string[]): string => ghIn(undefined, what, hint, ...args);
 
-/** Runs gh in `folder`, to do what `what` says. When it can't, the error says so, and ends with `hint`. gh may run git there, so in a worktree that no longer leads to its own git folders, or in a main folder whose git folder has a commondir, it isn't started, and checkPlace says why. */
-function ghIn(folder: string, what: string, hint: string, ...args: string[]): string {
-  checkPlace(folder);
+/** How long gh may take in a folder that it is given, in seconds. hive remote gives one, and answers nothing else while gh runs. */
+const PATIENCE = 15;
+
+/** Runs gh in `folder`, or with none, in the one that hive is run in, to do what `what` says. When it can't, the error says so, and ends with `hint`. gh may run git there, so in a worktree that no longer leads to its own git folders, or in a main folder whose git folder has a commondir, it isn't started, and checkPlace says why. */
+function ghIn(folder: string | undefined, what: string, hint: string, ...args: string[]): string {
+  checkPlace(folder ?? ".");
   try {
     // A page of issues with their text can be more than the 1 MB that Node allows by default.
-    return execFileSync("gh", args, { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: Infinity });
+    return execFileSync("gh", args, { ...(folder !== undefined && { cwd: folder, timeout: PATIENCE * 1000 }), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: Infinity });
   } catch (error) {
     const { code, status, stderr, message } = error as Error & { code?: string; status?: number; stderr?: string };
     if (code === "ENOENT") throw new HiveError("gh isn't installed, or isn't on your PATH, and hive goes to GitHub with it. Get it from https://cli.github.com");
+    if (code === "ETIMEDOUT") throw new HiveError(`gh couldn't ${what}: it gave no answer in ${PATIENCE} seconds.\n${hint}`);
     if (status === SIGNED_OUT) throw new HiveError("gh isn't signed in to GitHub. Sign in with: gh auth login");
     throw new HiveError(`gh couldn't ${what}: ${stderr?.trim() || message}\n${hint}`);
   }

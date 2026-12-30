@@ -9,6 +9,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { cardsFrom } from "../card/breakdown.ts";
 import { approves } from "../card/position.ts";
 import { readRun } from "../card/run-file.ts";
+import { BEING_STARTED } from "../card/start.ts";
 import { runIn } from "../card/stop-way.ts";
 import { HiveError } from "../error.ts";
 import { inOneLine } from "../plain.ts";
@@ -17,6 +18,7 @@ import type { Outcome } from "../remote/acts.ts";
 import { MINUTES, isWaiting, keptRequests, readRequest, removeRequest } from "../remote/approvals.ts";
 import type { Approval, Request, Start } from "../remote/approvals.ts";
 import { pairedChat } from "../runner/reach.ts";
+import { repoInSpace } from "../space/space.ts";
 import { buttonsOf, linksOf, standOf, wayOf } from "./cards.ts";
 import type { Letter, Sent } from "./cards.ts";
 import { AGAIN, LOOK, Refused, cutTo } from "./notifier.ts";
@@ -68,7 +70,7 @@ export async function sendApprovals(service: Notifier, token: string, says: (tex
     } catch (error) {
       if (stop.aborted) return;
       if (!(error instanceof HiveError)) throw error;
-      if (error.message !== said) says(`${error.message}\nThe approvals that apps ask for are looked at again every ${AGAIN / 1000} seconds.`);
+      if (error.message !== said) says(`${error.message}\nWhat apps ask you to approve or start is looked at again every ${AGAIN / 1000} seconds.`);
       said = error.message;
       pause = AGAIN;
     }
@@ -159,7 +161,7 @@ export async function answerApproval(service: Notifier, token: string, sent: Sen
   if (request === null) return tell(`${notDone(sent)}: hive has no such request any more.`); // Someone removed its file, or spoiled it.
   const asked = request;
   await alone(id, async () => {
-    const { said, outcome } = await cameOf(asked, confirmed === true, () => outcomeOf(asked, letter, says));
+    const { said, outcome } = await cameOf(asked, confirmed === true, () => outcomeOf(asked, letter, confirmed === true, says));
     end(asked, said, outcome, says);
     await tell(said);
   });
@@ -178,8 +180,11 @@ const STARTED: Came = { said: "Started.", outcome: { did: "started" } };
 async function cameOf(request: Request, confirmed: boolean, otherwise: () => Promise<Came>): Promise<Came> {
   if (!confirmed) return otherwise();
   if (request.tool === undefined) return isApproved(request) ? APPROVED : otherwise();
-  if (cardOf(request) !== null) return STARTED;
-  return isWaiting(request) ? otherwise() : notStarted(`the notifier stopped right after you confirmed it, and there is no card of ${request.issue}.`);
+  const there = cardOf(request);
+  if (typeof there === "string") return STARTED;
+  if (isWaiting(request)) return otherwise();
+  if (there === null) return notStarted(`the notifier stopped right after you confirmed it, and there is no card of ${request.issue}.`);
+  return { said: `The notifier stopped right after you confirmed it, and hive can't tell whether there is a card of ${request.issue}.`, outcome: { did: "lapsed" } };
 }
 
 /** The answer that the gate of the request has by now, from wherever it was given, or null when it has none. It is undefined when hive can't tell, since the run is gone, is another one or can't be read. The request's key ends with when the run started, how many hand-offs it had, and how many answers the last of those had. */
@@ -196,13 +201,13 @@ function answerIn({ worktree, key }: Approval): string | null | undefined {
 
 const isApproved = (approval: Approval): boolean => approves(answerIn(approval) ?? "");
 
-/** The name of the worktree of the card that the repo has of the issue by now, or null when it has none, or hive can't tell. */
-function cardOf({ main, issue }: Start): string | null {
+/** The name of the worktree of the card that the repo has of the issue by now, or null when it has none. It is undefined when hive can't tell, such as when the repo is gone, which hive run then says. */
+function cardOf({ main, issue }: Start): string | null | undefined {
   try {
     const [folder] = cardsFrom(main, issue);
     return folder === undefined ? null : path.basename(folder);
   } catch {
-    return null; // Such as when the repo is gone, which hive run then says.
+    return undefined;
   }
 }
 
@@ -222,11 +227,11 @@ async function lapsed(request: Request, said: string): Promise<Came> {
   return { said: way !== null && "not" in way ? way.not : said, outcome };
 }
 
-/** Runs what the tap asks for, and gives what came of it. */
-async function outcomeOf(request: Request, letter: "o" | "n", says: (text: string) => void): Promise<Came> {
+/** Runs what the tap asks for, and gives what came of it. `again` is whether a tap on Confirm had it run before, right before the notifier was killed. */
+async function outcomeOf(request: Request, letter: "o" | "n", again: boolean, says: (text: string) => void): Promise<Came> {
   if (!isWaiting(request)) return lapsed(request, letter === "o" ? lateText(request) : lapsedText(request));
   if (letter === "n") return { said: "Refused.", outcome: { did: "refused by you" } };
-  return request.tool === "start_card" ? start(request, says) : approve(request, says);
+  return request.tool === "start_card" ? start(request, again, says) : approve(request, says);
 }
 
 /** Approves the card at the request's gate, and gives what came of that. */
@@ -247,22 +252,44 @@ async function approve(approval: Approval, says: (text: string) => void): Promis
   return isApproved(approval) ? because("approved", `Approved, but ${way.shown} failed: ${said}`) : because("not approved", `Not approved: ${way.shown} failed: ${said}`);
 }
 
-/** Starts the card with hive run, which ends once the card is under way, and gives what came of that. It runs in the repo that the message named, so that an issue whose label names another one by now isn't started there. */
-async function start(request: Start, says: (text: string) => void): Promise<Came> {
+/** Starts the card with hive run, which ends once the card is under way, and gives what came of that. It runs in the repo that the message named, so that an issue whose label names another one by now isn't started there. The hive run of a notifier that was killed may still go on when the tap comes `again`, and the card is then the one that you confirmed. */
+async function start(request: Start, again: boolean, says: (text: string) => void): Promise<Came> {
   const { id, issue, repo, main } = request;
   const { HIVE } = await import("../card/overview.ts");
   const there = cardOf(request);
-  if (there !== null) return notStarted(`there is a card of ${issue} already: ${there}.`);
+  if (typeof there === "string") return again ? STARTED : notStarted(`there is a card of ${issue} already: ${there}.`);
+  const moved = movedTo(request);
+  if (moved !== null) return notStarted(moved);
   mark(id, { confirmed: true });
-  const { ok, said, isLate } = await runIn(main, [...HIVE, "run", "--repo", repo, issue]);
-  says(`${ok ? "Ran" : "Couldn't run"} hive run in ${main}.`);
-  if (ok) return STARTED;
-  // It makes the card before it runs the first step, and may fail at that.
-  if (cardOf(request) !== null) {
-    const but = cutTo(`Started. ${isLate ? "But hive run didn't say within 2 minutes that the card goes on." : `But hive run failed: ${said}`}`, LONGEST_START);
-    return { said: but, outcome: { did: "started", why: but } };
+  const ran = await runIn(main, [...HIVE, "run", "--repo", repo, issue]);
+  says(`${ran.ok ? "Ran" : "Couldn't run"} hive run in ${main}.`);
+  if (again && !ran.ok) {
+    for (const end = Date.now() + 30_000; ran.said.includes(BEING_STARTED) && cardOf(request) === null && Date.now() < end; ) await wait(200);
+    if (typeof cardOf(request) === "string" && !hasMade(ran.said)) return STARTED;
   }
-  return notStarted(isLate ? "hive run took longer than 2 minutes, so hive ended it. The card may still start." : said);
+  return cameOfRun(ran, typeof cardOf(request) === "string");
+}
+
+/** That the repo of the request is in another space by now than the one that its message named, or null when it isn't. When hive can't tell, as when it is in none, hive run says why. */
+function movedTo({ main, repo, space }: Start): string | null {
+  try {
+    const now = repoInSpace(main).space;
+    return now === space ? null : `the repo ${repo} is in the space ${now} by now, and no longer in ${space}.`;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether hive run made the card before it failed, by what it `said`, since it then says first where the card runs. */
+const hasMade = (said: string): boolean => /^The card runs in .+, on the branch /m.test(said);
+
+/** What came of a start by how hive run ended, and whether the card `isThere` after that. Something else, such as a watch, may have started the card while hive run read the issue, so a card that is there after a failure is only this one's when hive run says that it made it. One that was ended for its time has said nothing yet. */
+export function cameOfRun({ ok, said, isLate }: Awaited<ReturnType<typeof runIn>>, isThere: boolean): Came {
+  if (ok) return STARTED;
+  if (isLate && !isThere) return notStarted("hive run took longer than 2 minutes, so hive ended it. The card may still start.");
+  if (!isLate && !hasMade(said)) return notStarted(said);
+  const but = cutTo(`Started. ${isLate ? "But hive run didn't say within 2 minutes that the card goes on." : `But hive run failed: ${said}`}`, LONGEST_START);
+  return { said: but, outcome: { did: "started", why: but } };
 }
 
 /** That the card wasn't started, and why. */

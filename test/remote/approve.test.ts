@@ -296,7 +296,7 @@ test("while hive can't read which chat is paired, the notifier says why, and a r
   const chat = readFileSync(notifierFile("chat"), "utf8");
   rmSync(notifierFile("chat"));
   mkdirSync(notifierFile("chat"));
-  await prints(notifier, /notifier\/chat can't be read: .*\nThe approvals that apps ask for are looked at again every 5 seconds\./);
+  await prints(notifier, /notifier\/chat can't be read: .*\nWhat apps ask you to approve or start is looked at again every 5 seconds\./);
   assert.deepEqual(requests(), [`${id}.json`]);
   rmSync(notifierFile("chat"), { recursive: true });
   save(notifierFile("chat"), chat);
@@ -409,7 +409,7 @@ for (const [what, make] of UNREAD) {
     make();
     gatedCard(checkout, "A card");
     const notifier = await startNotifier(t, telegram);
-    await prints(notifier, /approvals\S* can't be read: .*\nThe approvals that apps ask for are looked at again every 5 seconds\./);
+    await prints(notifier, /approvals\S* can't be read: .*\nWhat apps ask you to approve or start is looked at again every 5 seconds\./);
     const given = { card: "a-card", stands: await standsOf(remote, "a-card") };
     assert.equal(await waitsOf(remote, "a-card"), null);
     assert.deepEqual(await approveCard(acting(remote), given), { isError: true, text: "hive couldn't ask to approve the card. What hive remote prints says why.", found: null });
