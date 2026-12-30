@@ -49,10 +49,10 @@ The cost is Claude Code's own estimate, which isn't what you pay on a subscripti
 
 The `done` line of [a step that an older hive skipped](step-keys.md#the-keys-that-asked-for-services) has `skipped`, which is `true`, and no session and no cost, since no agent ran. hive writes no such line any more, and `hive log` still counts one as a run of the step, for no dollars.
 
-The `done`, `needs-human` or `failed` line of [a step that gives its findings](step-keys.md#asking-a-step-for-its-findings) has `findings` when it gave any: one item for each, in the order given, with its `grade` and its `class`, as the step's prompt has them, and with `by`, who found it first, when the step said so. The default factory's review step gives one for each finding of its round, and one with the grade `Not met` for each Done when item that it found not met. Its `by` is `reviewer` for what the reviewer found in its own pass, and otherwise the reader that found it first: `defects`, `security` or `tests`. A line with none, a `crashed` or `killed` line, and lines from before hive kept them have no `findings`:
+The `done`, `needs-human` or `failed` line of [a step that gives its findings](step-keys.md#asking-a-step-for-its-findings) has `findings` when it gave any: one item for each, in the order given, with its `grade` and its `class`, as the step's prompt has them, and with `by`, who found it first, when the step said so. The default factory's review step gives one for each new finding of its round, with the grade `Blocks` or `Note`, and one with the grade `Not met` for each Done when item that it found not met. Its `by` is the subagent that found it first, `change`, `reach`, `tests`, `items` or `fix`, or `reviewer` for what only the reviewer saw. A line with none, a `crashed` or `killed` line, and lines from before hive kept them have no `findings`:
 
 ```json
-{"time":"2026-12-21T10:02:11.000Z","card":"lab-12-a-card","run":"2026-12-21T09:01:40.000Z","step":"review","event":"done","next":"build","seconds":412,"cost":1.84,"session":"5f0c2a9e-7d1b-4c3a-9e8f-2b6d4a1c0e7f","findings":[{"grade":"Important","class":"missing error check","by":"defects"},{"grade":"Not met","class":"test not seen to fail","by":"reviewer"}]}
+{"time":"2026-12-21T10:02:11.000Z","card":"lab-12-a-card","run":"2026-12-21T09:01:40.000Z","step":"review","event":"done","next":"build","seconds":412,"cost":1.84,"session":"5f0c2a9e-7d1b-4c3a-9e8f-2b6d4a1c0e7f","findings":[{"grade":"Blocks","class":"missing error check","by":"change"},{"grade":"Not met","class":"no test shows it","by":"items"}]}
 ```
 
 So `jq -c 'select(.findings)' .git/hive-log.jsonl` shows each such line.
@@ -72,13 +72,13 @@ Sent back from review to build: 6 times, on 5 cards
 Sent back from pr to review: 2 times, on 2 cards
 Sent back from qa to build: 1 time, on 1 card
 Findings: 7, on 4 cards
-  4 Important: missing error check
-  2 Not met: test not seen to fail
-  1 Minor: unclear name
-  Found first by defects: 2 Important, on 2 cards
-  Found first by reviewer: 2 Important, on 1 card
-  Found first by reviewer: 2 Not met, on 2 cards
-  Found first by tests: 1 Minor, on 1 card
+  4 Blocks: missing error check
+  2 Not met: no test shows it
+  1 Note: weak test row
+  Found first by change: 2 Blocks, on 2 cards
+  Found first by items: 2 Not met, on 2 cards
+  Found first by reviewer: 2 Blocks, on 1 card
+  Found first by tests: 1 Note, on 1 card
 Scores: 38, on 36 cards
   Plan quality: 31 of 38 passed, 82%, 29 of 36 in round 1
     under base 2431b93: 12 of 18 passed
@@ -213,51 +213,3 @@ The second line ends in one of these ways:
 The line doesn't say why the judge chose its label. `hive run` prints that as the judge ends, as in `Plan quality gives plan the label approve: It names who it is for.`
 
 `hive log` sums up the judges of a step in a line of their own, such as `plan/score: 12 runs, 9 minutes, $1.08`, with those that crashed or were stopped. The judges of whole cards count in the line of the step that led to the end. Their time and cost aren't in the line of the step. It also says how many scores of each scorer passed, under `Scores`, as [the log](#the-log) shows. What Herdr shows of a card, such as its cost and its timeline, leaves its judges out too.
-
-## Judging the review's readers
-
-The three readers that [the default factory](the-default-factory.md#the-default-factory)'s review step starts are on trial for 20 cards. After those, three numbers from the log say whether they are worth keeping: on how many of the cards a reader found a fault that the reviewer hadn't, and the median cost of a card's review with the readers and before them.
-
-First set two times, in UTC: `readers`, when your hive began to run with the readers, and `trial`, when it began to log who found each finding first. Each is when the checkout of hive that you run took in the change, which can be later than its merge. In that checkout, `TZ=UTC git reflog --date=iso-local main` lists when `main` moved, and to what. For `readers`, give that time itself. For `trial`, a card that a hive was running at that time went on with the older code until it stopped, such as to ask you something or with its pull request open, so give a time by which each such card had stopped. Then run this, with your own times, in the shell that you run the commands below in:
-
-```sh
-readers=2026-12-21T22:00:00Z
-trial=2026-12-22T22:00:00Z
-```
-
-Run each command from any checkout of the repo whose cards you judge.
-
-**On how many cards a reader alone found a Critical or Important fault.** This prints, such as `5 of 20`, on how many of the trial's cards a reader was first to find one, and how many cards the trial has so far. The reviewer has confirmed each finding in the log, and one that it found in its own pass too has `reviewer` as its `by`, so it doesn't count here. A card counts once, however many such findings and rounds of review it has:
-
-```sh
-jq -nrR --arg trial "${trial:?}" '[inputs | fromjson? | objects | select(.step == "review")] | group_by([.card, .run]) | map(select(any(.event | IN("done", "needs-human", "failed")))) | sort_by(.[0].time) | map(select(.[0].time >= $trial))[:20] | "\(map(select(any(.[].findings[]? | objects; (.by | IN("defects", "security", "tests")) and (.grade | IN("Critical", "Important"))))) | length) of \(length)"' "$(git rev-parse --git-common-dir)/hive-log.jsonl"
-```
-
-**The median cost of a card's review in the trial.** It prints the cost and the number of cards, such as `$4.1 over 20 cards`:
-
-```sh
-jq -nrR --arg trial "${trial:?}" '[inputs | fromjson? | objects | select(.step == "review")] | group_by([.card, .run]) | map(select(any(.event | IN("done", "needs-human", "failed")))) | sort_by(.[0].time) | map(select(.[0].time >= $trial))[:20] | map(map(.cost // 0) | add) | sort | if length == 0 then "no cards yet" else "$\((.[(length - 1) / 2 | floor] + .[length / 2 | floor]) * 50 | round / 100) over \(length) cards" end' "$(git rev-parse --git-common-dir)/hive-log.jsonl"
-```
-
-**The median cost of a card's review before the readers.** It prints the same for the 20 cards before them:
-
-```sh
-jq -nrR --arg readers "${readers:?}" '[inputs | fromjson? | objects | select(.step == "review")] | group_by([.card, .run]) | map(select(any(.event | IN("done", "needs-human", "failed")))) | sort_by(.[0].time) | map(select(.[-1].time < $readers))[-20:] | map(map(.cost // 0) | add) | sort | if length == 0 then "no cards" else "$\((.[(length - 1) / 2 | floor] + .[length / 2 | floor]) * 50 | round / 100) over \(length) cards" end' "$(git rev-parse --git-common-dir)/hive-log.jsonl"
-```
-
-What the commands count:
-
-- **A card is one run of it,** and counts once a review of it has ended `done`, `needs-human` or `failed`. Cards go in the order in which their first review started. Wait until the trial's 20 cards have merged, since a card can still get another round.
-- **A card's cost is that of all its rounds of review together,** since a round that the readers bring about is part of what they cost.
-- **The trial is the first 20 cards whose first review started after the second of `trial`,** with or without findings. The command compares the times as text, and those in the log have milliseconds, so a review that started within that second is left out.
-- **The 20 before are the last 20 whose reviews had all ended before `readers`, or within its second,** by the same comparison. A card with a review between the two times is on neither side, since it can have the readers' cost with no `by` in its findings.
-
-Then judge by these:
-
-| Result | When | What to do |
-|---|---|---|
-| It worked | Readers alone found a confirmed Critical or Important fault on at least 4 of the 20 cards, and the median cost is at most twice that of the 20 before | Keep the readers |
-| It failed | They found one on 1 card or none, whatever the cost | Take the readers out |
-| In between | Anything else, such as 2 or 3 cards, or 4 or more at over twice the cost | Run 20 more cards, and judge again |
-
-After 20 more, `[:20]` in the first two commands becomes `[20:40]`, for those cards alone.

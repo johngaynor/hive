@@ -2,8 +2,7 @@
 
 A benchmark suite says how to measure a factory: by running past cards through it again, and judging what comes out. **hive checks the suites of a factory whenever it reads the factory for cards, so a suite that is wrong is refused then, and [`hive bench`](#running-a-suite) runs the tasks of one that measures whole cards.** It keeps what each run did, cost and took, and [`hive bench show`](#reading-the-comparison) compares two factories by that. With a `correctnessScorer` in the suite, [a judge says of each trial that ended `done` whether it did its task](#judging-whether-a-trial-did-its-task), and the comparison has how right each side's trials were judged.
 
-Two words are the Open Factory Spec's. A **task** is one past card as a file. A **trial** is one run of one task through one factory. The trial that [the log](the-log.md#judging-the-reviews-readers) tells of is another thing: that of the readers of the review step.
-
+Two words are the Open Factory Spec's. A **task** is one past card as a file. A **trial** is one run of one task through one factory.
 ## A suite and its tasks
 
 A suite is a folder in the factory's `benchmarks/` with a `suite.yaml`. Its tasks are the files in its `tasks/`. This one is `benchmarks/speed/suite.yaml`, for a factory with a step `pr`:
