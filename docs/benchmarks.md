@@ -111,13 +111,13 @@ hive bench ~/factories/shop/benchmarks/speed --candidate ~/factories/shop-cheap 
 **Each trial runs the real agents, and costs about what a card does.** hive first prints how many there are and about what they cost, and starts them without asking, so stop it with Ctrl-C when that is too much:
 
 ```
-2 tasks, 2 runs each, 2 factories: 8 trials, about $86.40 by the mean of this repo's 12 runs of cards.
+2 tasks, 2 runs each, 2 factories: 8 trials, about $86.40 by the mean of this repo's 12 runs of cards. The judges of the suite's correctnessScorer come on top.
 lab-123, at its start: tests passed
 lab-123, as it is, run 1 of 2: done, $10.80, 41 minutes, tests passed, judged right
 lab-123, candidate, run 1 of 2: asked, $4.05, 18 minutes, tests failed, not judged
 ```
 
-- **The cost is a guess from [the log](the-log.md) of the real repo:** the number of trials times what a run of a card cost there on average, with the judges of the factory's [scorers](the-factory-spec.md#scorers). It leaves out the judges of the suite's `correctnessScorer`, which come on top. A run with no cost in the log doesn't count. When none has one, or the log can't be read, hive says so and gives no cost.
+- **The cost is a guess from [the log](the-log.md) of the real repo:** the number of trials times what a run of a card cost there on average, with the judges of the factory's [scorers](the-factory-spec.md#scorers). It leaves out the judges of the suite's `correctnessScorer`, which come on top. When the suite has one, hive prints that right after the cost. A run with no cost in the log doesn't count. When none has one, or the log can't be read, hive says so and gives no cost, and then says nothing of those judges.
 - **The factory as it is** is the one that the repo's space names, as for [`hive run <card>`](spaces.md#spaces). The suite can be in that one, in the candidate or in any other. The candidate needs no space.
 - **The order** is run by run, then task by task as the suite has them, and as it is before the candidate.
 - **Change neither factory until it has ended.** Each trial reads its factory anew as it starts, so the later ones would go through the changed one. The suite is read only once.

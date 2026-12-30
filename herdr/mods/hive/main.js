@@ -10,8 +10,8 @@
 // decide first, for all of them. cards.ts says when, and takes the last folder
 // that it is given as the space's own, so that one always comes last, also when
 // it is empty or there already. cards.ts works out how each card stands, with hive's own code, and reads
-// the version, and whether this computer's dispatcher and notifier run. Those
-// three are of no repo, so they are read also where the cards can't be. A new read
+// the version, and whether this computer's dispatcher, notifier and hive remote run. Those
+// four are of no repo, so they are read also where the cards can't be. A new read
 // is also what can end the pick of a card, as card-pick.js says. With each, it has
 // chat.js end the chats that came back as a bare shell.
 //
@@ -134,13 +134,14 @@ async function readCards(space) {
   return readIn(space ? folders(space) : []);
 }
 
-/** What is of no repo: the version, the dispatcher and the notifier, or why those couldn't be read. */
+/** What is of no repo: the version, the dispatcher, the notifier and hive remote, or why those couldn't be read. */
 async function readRest() {
   try {
-    const { version, dispatcher, notifier } = await readIn([]);
-    return { version, dispatcher, notifier };
+    const { version, dispatcher, notifier, remote } = await readIn([]);
+    return { version, dispatcher, notifier, remote };
   } catch (error) {
-    return { dispatcher: { problem: error.message }, notifier: { problem: error.message } };
+    const unread = { problem: error.message };
+    return { dispatcher: unread, notifier: unread, remote: unread };
   }
 }
 
@@ -178,7 +179,7 @@ export default class Hive extends View {
     }
   }
 
-  /** Has the chats that came back as a bare shell ended, reads the repo's cards and watch, and this computer's dispatcher and notifier, and tells the other parts. */
+  /** Has the chats that came back as a bare shell ended, reads the repo's cards and watch, and this computer's dispatcher, notifier and hive remote, and tells the other parts. */
   look(cx) {
     const hidden = this.told !== "" && window()?.visible === false; // The first look is never put off.
     if (hidden) return;
