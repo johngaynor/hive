@@ -9,7 +9,7 @@ import path from "node:path";
 import type { TestContext } from "node:test";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { test } from "../dispatching.ts";
-import { sharedDefault, strict } from "../factory/imports-shared.ts";
+import { failingFetches, sharedDefault, strict } from "../factory/imports-shared.ts";
 import { inSpace, linkSecondRepo, swap } from "../fake-claude.ts";
 import { aRepo, listSpaces, onGitHub, remoteFileIn, smallIsFor, spaced, startRemote } from "./remote-shared.ts";
 
@@ -100,6 +100,16 @@ const WRONG: [what: string, make: (t: TestContext) => { why: Why; repos: [name: 
       sharedDefault(t, () => {}, { ownHome: false });
       const { space, link } = twoRepos(t, "factory: small\n");
       strict(path.join(space, "factories/small"), "131a6e04ef01c287967a0470a55a9cf48b05b907"); // No commit of that repo.
+      return { why: "Its factory small can't be used: git couldn't fetch what imports/base.yaml names.", repos: [["api", null], [link, null]] };
+    },
+  ],
+  [
+    "its own factory can't be used since git can't fetch what it imports, which another fetch right after that could",
+    (t) => {
+      const { sha } = sharedDefault(t, (factory) => writeFileSync(path.join(factory, "made-for"), t.name), { ownHome: false }); // So that no other test, which shares the home, has fetched the same commit.
+      const { space, link } = twoRepos(t, "factory: small\n");
+      strict(path.join(space, "factories/small"), sha);
+      failingFetches(t, 1);
       return { why: "Its factory small can't be used: git couldn't fetch what imports/base.yaml names.", repos: [["api", null], [link, null]] };
     },
   ],

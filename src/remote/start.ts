@@ -9,7 +9,7 @@ import { headOf, readCard, readLabelled } from "../card/card.ts";
 import type { Card } from "../card/card.ts";
 import { sourceOf } from "../card/source.ts";
 import { refuseOthers } from "../card/start.ts";
-import { HiveError, saidBy } from "../error.ts";
+import { HiveError } from "../error.ts";
 import { freePlace } from "../git/worktree.ts";
 import { plain } from "../plain.ts";
 import { factoryOf, ownFactories, pickRepo, repoInSpace } from "../space/space.ts";
@@ -38,14 +38,14 @@ export async function askStart(asked: unknown, space: unknown, { of, asks }: Pic
   if (problems.every((problem) => problem !== null)) {
     const [first] = problems;
     // With no repo, that is what stops each card, also when the space's factory can't be used.
-    throw noneStarts(`the space ${name}`, first === undefined ? reason(unread ?? "The space has no repo that hive can use.", hidden) : asListed(first, name, hidden), hidden);
+    throw noneStarts(`the space ${name}`, first === undefined ? reason(unread ?? "The space has no repo that hive can use.", hidden) : asListed(first, hidden), hidden);
   }
 
   const { main, card } = await readAs(asked, folder, hidden);
   const repo = links.find((link) => link.main === main)?.name;
   if (repo === undefined) throw new ToolFailed(shown(`hive run in the folder of the space ${name} takes another repo than the space's.`, hidden)); // As when that folder is in a checkout itself.
   const problem = whyNoneStarts(main);
-  if (problem !== null) throw noneStarts(`the repo ${repo} of the space ${name}`, asListed(problem, name, hidden), hidden);
+  if (problem !== null) throw noneStarts(`the repo ${repo} of the space ${name}`, asListed(problem, hidden), hidden);
   // A card's text starts with its issue, but for one of plain text, which no issue's name gives.
   const issue = sourceOf(card.card);
   if (issue === null) throw new ToolFailed(`hive can't tell which issue ${asked} is.`);
@@ -70,13 +70,13 @@ function factoriesAt(space: string): string[] {
   }
 }
 
-/** Why no card starts in the repo with its main folder in `main`, or null when one does. It is as hive says it to you, so it can quote a file, and asListed makes it fit to give. */
-function whyNoneStarts(main: string): string | null {
+/** What factoryOf throws for the repo with its main folder in `main`, for which no card starts there, or null when one does. It can be any error, as one from git, and its message can quote a file, so asListed makes it fit to give. */
+function whyNoneStarts(main: string): unknown {
   try {
     factoryOf(main);
     return null;
   } catch (error) {
-    return saidBy(error); // Any error, as one from git, which isn't a HiveError.
+    return error;
   }
 }
 

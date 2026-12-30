@@ -1143,9 +1143,9 @@ test("hive factories --json gives a factory that imports its graph, and one whos
   assert.deepEqual(small, { name: "small", whose: "space", folder: own, called: "the space acme's factory small", used: false, graph: { ...graphOf(readFactory(FACTORY)), name: "Strict" } });
   assert.equal(gone.graph, undefined);
   assert.equal(gone.problems.length, 1);
-  const why = `imports/base.yaml: git couldn't fetch ${none} of acme/parts: `; // What git says after that can differ from one fetch to the next, and each of the two here makes its own.
+  const why = `imports/base.yaml: git couldn't fetch ${none} of acme/parts: `;
   assert.ok(gone.problems[0].startsWith(why), gone.problems[0]);
-  assert.ok(acme.problem.includes(`${space}/factories/gone can't be used:\n- ${why}`), acme.problem);
+  assert.ok(acme.problem.endsWith(`${space}/factories/gone can't be used:\n- ${gone.problems[0]}`), acme.problem); // The two are of one fetch, since what git says can differ from one to the next.
   assert.deepEqual(others, shipped(null));
   assert.deepEqual(good.factories, shipped(DEFAULT));
 });

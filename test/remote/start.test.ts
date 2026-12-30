@@ -16,6 +16,7 @@ import { git } from "../../src/git/git.ts";
 import { makeWorktree, worktreesOf } from "../../src/git/worktree.ts";
 import { cameOfRun } from "../../src/notify/approvals.ts";
 import { test, until } from "../dispatching.ts";
+import { failingFetches, strict } from "../factory/imports-shared.ts";
 import { clonedRepo, fakeClaude, fakeGhIssue, fakeGhIssues, ghIssue, ghLink, inSpace, linearIssue, linkSecondRepo, setEnv, standInForLinear } from "../fake-claude.ts";
 import { asks, workingClaude } from "../fake-cli.ts";
 import type { FakeTelegram } from "../fake-telegram.ts";
@@ -323,6 +324,20 @@ function hangingGh(t: TestContext): void {
   setEnv(t, "PATH", `${folder}:${process.env.PATH}`);
 }
 
+/** Makes the space beta, with a folder factories that can't be read. */
+function shutBeta(t: TestContext): void {
+  const factories = path.join(homedir(), ".hive/spaces/beta/factories");
+  t.after(() => chmodSync(factories, 0o700)); // Before the space is made, since what is set first runs first, and it couldn't be removed otherwise.
+  inSpace(t, clonedRepo(t, { space: false }).checkout, { name: "beta", factories: ["small"] });
+  chmodSync(factories, 0o000);
+}
+
+/** Has the factory small of the space in `space` import a commit that no fetch gets, with another reason each time. */
+function unfetched(t: TestContext, space: string): void {
+  strict(path.join(space, "factories/small"), "131a6e04ef01c287967a0470a55a9cf48b05b907"); // No commit that any test makes.
+  failingFetches(t, 1000);
+}
+
 /** Each row is why no start of an issue is asked for, the issue, what makes it so before hive remote starts, what is said, with `<repo>` for the repo's name in the space, and what the space acme has, when its hive.yaml isn't the one that inSpace writes. */
 const NOT_STARTABLE: [why: string, issue: string, make: (t: TestContext, made: InAcme) => void, says: string, acme?: { file: string; factories?: string[] }][] = [
   ["the space's hive.yaml names a factory that nobody has", "#12", () => {}, "No card starts in the space acme: <path> names the factory nosuch, which neither the space nor hive has.", { file: "factory: nosuch\n" }],
@@ -417,12 +432,7 @@ const NOT_STARTABLE: [why: string, issue: string, make: (t: TestContext, made: I
   [
     "the space's factory can't be found, and hive can't read another space's factories, which list_spaces then says",
     "#12",
-    (t) => {
-      const factories = path.join(homedir(), ".hive/spaces/beta/factories");
-      t.after(() => chmodSync(factories, 0o700)); // Before the space is made, since what is set first runs first, and it couldn't be removed otherwise.
-      inSpace(t, clonedRepo(t, { space: false }).checkout, { name: "beta", factories: ["small"] });
-      chmodSync(factories, 0o000);
-    },
+    shutBeta,
     "No card starts in the space acme: <path> names the factory nosuch, which neither the space nor hive has.",
     { file: "factory: nosuch\n" },
   ],
@@ -462,6 +472,39 @@ const NOT_STARTABLE: [why: string, issue: string, make: (t: TestContext, made: I
     },
     "No card starts in the space acme: Its factory small can't be used: hive's reason is about factory.yaml.",
     { file: "", factories: ["small"] },
+  ],
+  [
+    "git can't fetch what the space's own factory imports, and says it otherwise each time",
+    "#12",
+    (t, { space }) => unfetched(t, space),
+    "No card starts in the space acme: Its factory small can't be used: git couldn't fetch what imports/base.yaml names.",
+    { file: "factory: small\n", factories: ["small"] },
+  ],
+  [
+    "git can't fetch what the space's own factory for its one repo imports, and says it otherwise each time",
+    "#12",
+    (t, { space, link }) => (writeFileSync(path.join(space, "hive.yaml"), `factory: default\nrepo-factories: { ${link}: small }\n`), unfetched(t, space)),
+    "No card starts in the space acme: Its factory small can't be used: git couldn't fetch what imports/base.yaml names.",
+    { file: "", factories: ["small"] },
+  ],
+  [
+    "git can't fetch what the own factory of the one of two repos that the issue is for imports, and says it otherwise each time",
+    "LAB-12",
+    (t, { checkout, space }) => {
+      linkSecondRepo(t, space, checkout);
+      writeFileSync(path.join(space, "hive.yaml"), "factory: default\nrepo-factories: { api: small }\n");
+      labelled(t, checkout, "api");
+      unfetched(t, space);
+    },
+    "No card starts in the repo api of the space acme: Its factory small can't be used: git couldn't fetch what imports/base.yaml names.",
+    { file: "", factories: ["small"] },
+  ],
+  [
+    "the space's own factory can't be used, and hive can't read another space's factories",
+    "#12",
+    (t, { space }) => (writeFileSync(path.join(space, "factories/small/factory.yaml"), "name: 'small"), shutBeta(t)),
+    "No card starts in the space acme: Its factory small can't be used: hive's reason is about factory.yaml.",
+    { file: "factory: small\n", factories: ["small"] },
   ],
   [
     "the factory that the space names for its one repo, with a space in its name, isn't for that repo",

@@ -66,6 +66,15 @@ export function sharedDefault(t: TestContext, change: (factory: string) => void 
   return { ...shared, sha, commitFactory };
 }
 
+/** Puts a git first on the PATH whose first `times` fetches fail, each with a last line of its own, as when a server that can't be reached is given up after another time. Any later fetch, and all else, is git's own. */
+export function failingFetches(t: TestContext, times: number): void {
+  const folder = tempFolder(t);
+  const count = path.join(folder, "count");
+  const fails = `echo >> "${count}"; n=$(($(wc -l < "${count}"))); if [ "$n" -le ${times} ]; then echo "fatal: no answer after $n ms" >&2; exit 128; fi`;
+  writeFileSync(path.join(folder, "git"), `#!/bin/sh\nfor one in "$@"; do\n  if [ "$one" = fetch ]; then ${fails}; break; fi\ndone\nPATH="${process.env.PATH}" exec git "$@"\n`, { mode: 0o755 });
+  setEnv(t, "PATH", `${folder}:${process.env.PATH}`);
+}
+
 /** The factory.yaml of a factory whose blueprint extends `from`. */
 export const extending = (from = "base/default") => `schemaVersion: "0.2.0"\nname: Strict\nrepositories: []\nworkerDefaults: { harness: { type: claude-code, model: "" } }\nblueprint: { extends: ${from} }\n`;
 
