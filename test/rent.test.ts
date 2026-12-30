@@ -249,8 +249,8 @@ const SESSION = "curl --silent --show-error --max-time 10 --fail --request PUT -
 const NAMED = [SESSION, asks("tags/instance/Name")];
 /** What starts the timer that ends the machine. */
 const TIMED = ["systemctl --user daemon-reload", "systemctl --user enable --now hive.rent-end.timer"];
-/** The firewall's rule that keeps the tests' user from the machine's role. */
-const RULE = "OUTPUT --proto tcp --destination 169.254.169.254 --match owner --uid-owner hive-tests --jump REJECT";
+/** The firewall's rule that keeps every user but the machine's own, which is ubuntu here, from the machine's role. */
+const RULE = "OUTPUT --proto tcp --destination 169.254.169.254 --match owner ! --uid-owner ubuntu --jump REJECT";
 const ADDS_RULE = [`sudo iptables --append ${RULE}`, `iptables --append ${RULE}`];
 /** What sets that rule when it isn't there yet. */
 const RULED = [`sudo iptables --check ${RULE}`, `iptables --check ${RULE}`, ...ADDS_RULE];
