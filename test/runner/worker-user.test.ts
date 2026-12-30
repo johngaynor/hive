@@ -236,32 +236,37 @@ test("a worker says at its start that its tests aren't sandboxed only where its 
   }
 });
 
-/** The firewall's rule as rent/boot.sh sets it, here for the user tester. */
+/** The firewall's rule as rent/boot.sh sets it, here where this user is the machine's own. */
 function ruleOfBoot(): string {
   const boot = readFileSync(path.join(import.meta.dirname, "../../rent/boot.sh"), "utf8");
   const [, address] = /^metadata_address=(\S+)$/m.exec(boot) ?? [];
   const [, rule] = /^ *rule=\((.+)\)$/m.exec(boot) ?? [];
   assert.ok(address !== undefined && rule !== undefined, "rent/boot.sh has the rule and its address");
-  return rule.replace('"$metadata_address"', address).replace('"$user"', "tester");
+  return rule.replace('"$metadata_address"', address).replace('"$me"', userInfo().username);
 }
+
+/** The rule that rent/boot.sh and the worker set before, which refuses only the tests' user. */
+const OLDER_RULE = "OUTPUT --proto tcp --destination 169.254.169.254 --match owner --uid-owner tester --jump REJECT";
 
 /** Whether a call of sudo starts a shell, as all that is of the tests is started. */
 const startsShell = (call: string) => /(^| )bash /.test(call);
 
-test("a check, the tools and a run each look for the firewall's rule that rent/boot.sh sets, and set it when it is missing, before they start a shell as the tests' user", async (t) => {
+test("a check, the tools and a run each look for the firewall's rule that rent/boot.sh sets, and set it when it is missing, also beside the older one, before they start a shell as the tests' user", async (t) => {
   const rule = ruleOfBoot();
   const { at, start, calls } = machine(t, "");
   for (const what of ["check", "tools", "run"]) {
-    rmSync(at("rules"), { force: true }); // As after a reboot.
-    for (const asks of [["--check", "--append"], ["--check"]]) {
-      const before = calls().length;
-      const script = start(what);
-      assert.equal(await script.ended, 0, script.said());
-      const all = calls().slice(before);
-      const firewall = all.filter((call) => call.includes(" iptables "));
-      assert.deepEqual(firewall, asks.map((how) => `-n iptables ${how} ${rule}`), what);
-      assert.ok(all.findIndex(startsShell) > all.indexOf(firewall.at(-1)!), `${what}: ${all.join("\n")}`);
-      assert.equal(readFileSync(at("rules"), "utf8"), `${rule}\n`, "the rule is there once");
+    for (const there of [`${OLDER_RULE}\n`, ""]) { // As when an older rent/boot.sh has set its rule, and as after a reboot.
+      writeFileSync(at("rules"), there);
+      for (const asks of [["--check", "--append"], ["--check"]]) {
+        const before = calls().length;
+        const script = start(what);
+        assert.equal(await script.ended, 0, script.said());
+        const all = calls().slice(before);
+        const firewall = all.filter((call) => call.includes(" iptables "));
+        assert.deepEqual(firewall, asks.map((how) => `-n iptables ${how} ${rule}`), what);
+        assert.ok(all.findIndex(startsShell) > all.indexOf(firewall.at(-1)!), `${what}: ${all.join("\n")}`);
+        assert.equal(readFileSync(at("rules"), "utf8"), `${there}${rule}\n`, "the rule is there once");
+      }
     }
   }
 });
