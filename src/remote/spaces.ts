@@ -10,9 +10,10 @@ import path from "node:path";
 import { saidBy } from "../error.ts";
 import { LEADS } from "../factory/factory.ts";
 import { besides, worktreesOf } from "../git/worktree.ts";
-import { SpacesUnread, eachLink, eachSpace, isMisnamed, missingFrom, listSpaces as readSpaces } from "../space/space.ts";
+import { SpacesUnread, UnusableFactory, eachLink, eachSpace, isMisnamed, missingFrom, listSpaces as readSpaces } from "../space/space.ts";
 import type { LinkOrWhy, SpaceListing } from "../space/space.ts";
 import { ToolFailed, hiding, ownTokens, reason, shown } from "./texts.ts";
+import type { Hidden } from "./texts.ts";
 
 /** A space or a repo of one, by name, and what hive finds wrong with it, or null when that is nothing. A repo with null may still start no card, such as when its space's factory can't be used or it is in another space too. */
 interface Told {
@@ -65,6 +66,11 @@ function asFailed(error: unknown, tokens: string[], folders: string[]): unknown 
   return error instanceof SpacesUnread ? new ToolFailed(`hive can't read your spaces: ${reason(error.why, hiding(tokens, folders))}`) : error;
 }
 
+/** Why factoryOf threw `error` in place of giving a repo's factory, fit to give: as list_spaces says it when the factory can't be used, or else in the first sentence of hive's own words, such as that the repo is in another space too. It goes by the error alone, since a second read can find something else, as when git words a failed fetch in another way, or can fail on another space. */
+export function asListed(error: unknown, hidden: Hidden): string {
+  return reason(error instanceof UnusableFactory ? unusable(error.factory, error.problems) : unquoted(saidBy(error)), hidden);
+}
+
 /** The folder of a space, and where it leads when that isn't there. */
 export function foldersAt(space: string): string[] {
   return [space, missingFrom(space)].filter((folder) => folder !== null);
@@ -107,14 +113,21 @@ const PLACES = /^(?:[\w@./-]*[./][\w@./-]*: )*(?:[\w@./-]*[./][\w@./-]*(?=:)|[\w
 /** Where resolveFactory quotes what a hive.yaml names as a factory, up to the end, when that isn't one plain word, maybe after a prefix. */
 const NO_NAME = /names the factory (?![\p{L}\p{N}_.-]+(?::[\p{L}\p{N}_.-]+)?, (?:which neither |but (?:the space has|hive ships) no |but [\p{L}\p{N}_.-]+: is no )).*/su;
 
-/** The problem of what is named for a space or a repo, or null. When it is that the factory can't be used, which hive's first sentence doesn't say, it is given as that, with the file or folder that hive's first reason starts with, which may be fine itself, as when git can't fetch what it names. The rest of the reason isn't given, and neither is why the space's hive.yaml isn't YAML, or what it names as a factory when that is no plain word, since each can quote a file, such as a line with a command or a key in it. */
+/** A problem with what a hive.yaml names as a factory, without why the file isn't YAML, and without what it names when that is no plain word, since each can quote a line with a command or a key in it. */
+const unquoted = (problem: string): string => problem.replace(/(\/hive\.yaml isn't YAML): .*/s, "$1.").replace(NO_NAME, "names a factory that hive can't find.");
+
+/** The problem of what is named for a space or a repo, or null. When it is that the factory can't be used, which hive's first sentence doesn't say, it is given as unusable has it, and any other as unquoted does. */
 function whyOf({ uses, problem }: Pick<SpaceListing, "uses" | "problem">, { factories }: SpaceListing): string | null {
   if (problem === undefined) return null;
   const problems = factories.find(({ folder }) => folder === uses?.folder)?.problems;
-  if (uses === undefined || problems === undefined) return problem.replace(/(\/hive\.yaml isn't YAML): .*/s, "$1.").replace(NO_NAME, "names a factory that hive can't find.");
+  return uses === undefined || problems === undefined ? unquoted(problem) : unusable(uses.name, problems);
+}
+
+/** That the factory called `name` can't be used for `problems`, with the file or folder that hive's first reason starts with, which may be fine itself, as when git can't fetch what it names. The rest of the reason isn't given, since it can quote a file. */
+function unusable(name: string, problems: string[]): string {
   const first = problems.find((one) => !one.endsWith(LEADS)) ?? "";
   const [places] = PLACES.exec(first) ?? [];
-  if (places === undefined) return `Its factory ${uses.name} can't be used.`;
+  if (places === undefined) return `Its factory ${name} can't be used.`;
   const isUnfetched = first.startsWith(": git couldn't fetch ", places.length);
-  return `Its factory ${uses.name} can't be used: ${isUnfetched ? `git couldn't fetch what ${places} names` : `hive's reason is about ${places}`}.`;
+  return `Its factory ${name} can't be used: ${isUnfetched ? `git couldn't fetch what ${places} names` : `hive's reason is about ${places}`}.`;
 }

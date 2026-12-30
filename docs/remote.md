@@ -1,6 +1,6 @@
 # Your cards in an AI app
 
-`hive remote` lets an AI app, on this computer or on [another machine](#an-app-on-another-machine), ask which spaces you have, and how your cards stand, in every space at once or in one. An app to which you give [the act token](#the-act-token) can also [stop a card](#the-tool-stop_card), [answer one](#the-tool-answer_card), [resume one](#the-tool-resume_card), and [ask you to approve one](#the-tool-approve_card) that waits at a gate, which you then confirm in Telegram. It is an [MCP](https://modelcontextprotocol.io) server, which speaks Streamable HTTP. Start it in a terminal, where it runs until you stop it, or have it [start by itself](#starting-it-at-login):
+`hive remote` lets an AI app, on this computer or on [another machine](#an-app-on-another-machine), ask which spaces you have, and how your cards stand, in every space at once or in one. An app to which you give [the act token](#the-act-token) can also [stop a card](#the-tool-stop_card), [answer one](#the-tool-answer_card), [resume one](#the-tool-resume_card), and ask you to [approve one](#the-tool-approve_card) that waits at a gate or to [start one](#the-tool-start_card) for an issue, which you then confirm in Telegram. It is an [MCP](https://modelcontextprotocol.io) server, which speaks Streamable HTTP. Start it in a terminal, where it runs until you stop it, or have it [start by itself](#starting-it-at-login):
 
 ```sh
 hive remote
@@ -33,7 +33,7 @@ hive uninstall remote
 - **What it says goes to `~/.hive/remote.log`,** which only you can read. That has its URL, and when it doesn't run, such as when something else listens on its port, the reason.
 - **Set `HIVE_REMOTE_PORT` in the profile of your login shell,** which on a Mac is `~/.zprofile`, as in `export HIVE_REMOTE_PORT=5000`, and then install it again. It gets nothing that you set only in a terminal or in `~/.zshrc`.
 
-What `node` and the checkout of hive need for it, and what happens when nobody is signed in on the Mac's screen, is as for [the dispatcher](tests.md#a-dispatcher-that-starts-by-itself). For [`answer_card`](#the-tool-answer_card) and [`resume_card`](#the-tool-resume_card), which start a card's agent, `claude`, `gh` and `git` have to be on the `PATH` of a login shell too, as [for the watch](watching-the-cards.md#a-watch-that-starts-at-login). The install doesn't check these, since an app that only reads needs no `claude`.
+What `node` and the checkout of hive need for it, and what happens when nobody is signed in on the Mac's screen, is as for [the dispatcher](tests.md#a-dispatcher-that-starts-by-itself). For [`answer_card`](#the-tool-answer_card) and [`resume_card`](#the-tool-resume_card), which start a card's agent, `claude`, `gh` and `git` have to be on the `PATH` of a login shell too, as [for the watch](watching-the-cards.md#a-watch-that-starts-at-login). [`start_card`](#the-tool-start_card) reads an issue on GitHub with `gh` and one in Linear with the key in the keychain item `hive-linear`, or in `LINEAR_API_KEY`, and it is the notifier that then starts the card, so the notifier needs `claude`, `gh` and `git` for that. The install doesn't check these, since an app that only reads needs no `claude`.
 
 ## The token
 
@@ -45,12 +45,13 @@ Each request needs the header `Authorization: Bearer <token>`. The token is in `
 
 ### The act token
 
-A second token is in `~/.hive/remote/act-token`. An app that has it can do all that one with the first token can. It can also act on a card, with [`stop_card`](#the-tool-stop_card), [`answer_card`](#the-tool-answer_card) and [`resume_card`](#the-tool-resume_card), and ask you to approve one, with [`approve_card`](#the-tool-approve_card). `hive remote` makes it and keeps it as it does the first, and you get a new one in the same way.
+A second token is in `~/.hive/remote/act-token`. An app that has it can do all that one with the first token can. It can also act on a card, with [`stop_card`](#the-tool-stop_card), [`answer_card`](#the-tool-answer_card) and [`resume_card`](#the-tool-resume_card), and ask you to approve or start one, with [`approve_card`](#the-tool-approve_card) and [`start_card`](#the-tool-start_card). `hive remote` makes it and keeps it as it does the first, and you get a new one in the same way.
 
-- **Give an app the act token only when it is to act.** What an app reads, such as the text of a card, can steer its model, and with this token it can then stop your cards, answer them and resume them, and send you requests to approve them. Give every other app the first token.
+- **Give an app the act token only when it is to act.** What an app reads, such as the text of a card, can steer its model, and with this token it can then stop your cards, answer them and resume them, and send you requests to approve or start one. Give every other app the first token.
 - **What an app writes with `answer_card` reaches the card's agent as your own answer.** Nothing tells the agent that an app wrote it. So a model that something steered can have your agents do other things than you want, within [what an agent can do](what-an-agent-can-do.md#what-an-agent-can-do).
 - **It approves at no gate.** Only you do that, in the terminal, in Herdr or in Telegram. With `approve_card`, an app only asks you to.
-- **With the first token, `tools/list` names none of these four tools,** and a call of one gives an error such as `stop_card needs the act token.`
+- **It starts no card.** With `start_card`, an app only asks you to.
+- **With the first token, `tools/list` names none of these five tools,** and a call of one gives an error such as `stop_card needs the act token.`
 - **When both files have the same token, it only reads.**
 - **You can see afterwards what an app did,** in [the record](#the-record-of-what-apps-did).
 
@@ -72,7 +73,7 @@ curl -s http://127.0.0.1:4484/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_cards","arguments":{}}}'
 ```
 
-For another answer, put `{"name":"list_spaces","arguments":{}}` or `{"name":"list_cards","arguments":{"space":"acme"}}` after `"params":`. With [`get_card`](#the-tool-get_card) and [`get_card_log`](#the-tool-get_card_log), these are the four tools that read, and none of them changes a card, a repo or a space. The other tools are [`stop_card`](#the-tool-stop_card), [`answer_card`](#the-tool-answer_card), [`resume_card`](#the-tool-resume_card) and [`approve_card`](#the-tool-approve_card).
+For another answer, put `{"name":"list_spaces","arguments":{}}` or `{"name":"list_cards","arguments":{"space":"acme"}}` after `"params":`. With [`get_card`](#the-tool-get_card) and [`get_card_log`](#the-tool-get_card_log), these are the four tools that read, and none of them changes a card, a repo or a space. The other tools are [`stop_card`](#the-tool-stop_card), [`answer_card`](#the-tool-answer_card), [`resume_card`](#the-tool-resume_card), [`approve_card`](#the-tool-approve_card) and [`start_card`](#the-tool-start_card).
 
 ## An app on another machine
 
@@ -89,11 +90,11 @@ It then answers at that address and at `127.0.0.1`, on the same port and with th
 
 What to know of the address:
 
-- **Use a Tailscale address,** since Tailscale encrypts what crosses its network. `hive remote` speaks plain HTTP, so on any other network, others may read the tokens and what it says of your cards, and with the act token stop, answer and resume them, or ask you to approve them. It warns of that at each start when the address is neither Tailscale's nor the computer's own loopback, and runs all the same. It goes by the address alone, so it warns of another VPN too.
+- **Use a Tailscale address,** since Tailscale encrypts what crosses its network. `hive remote` speaks plain HTTP, so on any other network, others may read the tokens and what it says of your cards, and with the act token stop, answer and resume them, or ask you to approve or start one. It warns of that at each start when the address is neither Tailscale's nor the computer's own loopback, and runs all the same. It goes by the address alone, so it warns of another VPN too.
 - **The dispatcher listens on it too.** The file is [the same one](tests.md#listening-on-one-address), so an address that you put there for the dispatcher's workers opens `hive remote` to that network as well, and the other way round. Each goes by the file as it is when it starts. To have both listen on `127.0.0.1` alone again, remove the file or empty it, and start both again.
 - **`hive remote` doesn't start without it.** When the computer doesn't have the address just then, such as while Tailscale is off, or when the file can't be read or has something that isn't one IP address, such as a name or `0.0.0.0`, it says so and ends with 1. One that [launchd started](#starting-it-at-login) is then started again until it can listen there.
 
-**Don't give the hub an SSH key to hive's machine.** What the hub reads can steer its model, and with a key it could then run any command there as you. With the first token alone, it can only read what `hive remote` answers, and with the act token it can also stop, answer and resume a card, or ask you to approve one.
+**Don't give the hub an SSH key to hive's machine.** What the hub reads can steer its model, and with a key it could then run any command there as you. With the first token alone, it can only read what `hive remote` answers, and with the act token it can also stop, answer and resume a card, or ask you to approve or start one.
 
 ### Who reaches the port
 
@@ -344,22 +345,41 @@ The tool fails, and asks nothing, in these cases. The first three texts go on wi
 - **`Not asked: hive doesn't know who paired its Telegram chat, so nobody can confirm it there.`** The text then says how to pair the chat again. That is so for a group that an older hive paired, and when hive can't read who paired the chat.
 - **`Not asked: hive's notifier doesn't run.`** Start it with `hive notifier`.
 - **`Not asked: an approval of this card already waits for you.`** One request at most waits for a card. One whose gate was answered another way, as in Herdr, waits no more, so the card's next gate can be asked about at once.
-- **`Not asked: 10 requests already wait for you.`** That is the most that wait at once, for all cards together.
+- **`Not asked: 10 requests already wait for you.`** That is the most that wait at once, those of `approve_card` and [`start_card`](#the-tool-start_card) together.
 
 It also fails when `get_card` would fail for that `card`, when `stands` isn't there or is no text, when something else is given too, and when the call can't be [recorded](#the-record-of-what-apps-did). When hive can't read which chat is paired, whether the notifier runs or which requests wait, or can't keep the request, it says `hive couldn't ask to approve the card. What hive remote prints says why.`
 
+## The tool `start_card`
+
+It asks you to start a card for an issue that is there already, and starts nothing itself. The card starts only once you have tapped **Confirm** in the paired [Telegram chat](telegram-notifications.md#telegram-notifications), for the reason that [`approve_card`](#the-tool-approve_card) gives. It needs [the act token](#the-act-token), and takes `issue`, which is the issue's name, such as `LAB-123` or `#12`, and `space`, the name of a space as `list_spaces` gives it. In the `curl` above, with `act-token` in place of `token`, the `params` are then `{"name":"start_card","arguments":{"issue":"LAB-123","space":"acme"}}`. When it has asked, it answers `Asked. The start waits for you to confirm it in Telegram, for 15 minutes.` To see what came of it, the app asks `list_cards`: the card is there once it has started.
+
+**It takes no text of a card.** An app that wants work done that has no issue makes the issue in its tracker first, where you can read it.
+
+It first reads the issue as `hive run <issue>` in the space's folder does. In a space with several repos, [the issue's label](spaces.md#spaces) `Repo/<name>` in Linear says which one it is for, and the app can't name one itself. Your message says which repo that is. **Confirm** starts the card in that one with `hive run`, which reads the issue again, so the card gets the issue's text as it is by then. For an issue on GitHub, `gh` gets 15 seconds to read it, and `hive remote` answers nothing else until then.
+
+The tool fails, and asks nothing, in these cases:
+
+- **There is no such space.** It then names the spaces that there are.
+- **`No card starts in the space acme:`** and why, when no repo of it can start a card. That is why the first of its repos can't, as `list_spaces` says it, or in the first sentence of hive's own reason where `list_spaces` doesn't say it, such as that the repo is in another space too. For a space with no repo that hive can use, it says that, or why the repos can't be listed. When only the repo that the issue is for can't, it says `No card starts in the repo api of the space acme:` and why, in the same way.
+- **hive sees already that `hive run` would not start the issue,** such as one that can't be read, is closed, is blocked, or has no Repo label or that of another repo. The same goes for a repo that has no remote `origin`, or where the branch or the folder that the card would get is there already, as when a card's worktree was removed by hand. It says why, in hive's own words. It doesn't ask `origin` for anything, so a start can still fail once you have confirmed it, such as when the default branch can't be fetched. Your message in Telegram then says why, and the app isn't told.
+- **`There is a card of LAB-123 already: lab-123-export-orders.`** It names the card's worktree, also of a card that has been through its steps but whose worktree is still there.
+- **`Not asked: a start of this issue already waits for you.`** One request at most waits for an issue.
+- **Nobody could confirm it, or 10 requests already wait.** The texts are those of [`approve_card`](#the-tool-approve_card), from `Not asked: no Telegram chat is paired with hive.` on, and they say nothing of a card.
+
+It also fails when `issue` isn't there or is no name of an issue, such as a link or a card's text, when something else is given too, and when the call can't be [recorded](#the-record-of-what-apps-did). When hive can't read which chat is paired, whether the notifier runs or which requests wait, or can't keep the request, it says `hive couldn't ask to start the card. What hive remote prints says why.`
+
 ## The record of what apps did
 
-Each call of `stop_card`, `answer_card`, `resume_card` or `approve_card` adds a line to `~/.hive/remote/acts.jsonl`, which only you can read, also a call that was refused or that came with the first token. No answer of `hive remote` has any of it. A line is JSON, such as:
+Each call of `stop_card`, `answer_card`, `resume_card`, `approve_card` or `start_card` adds a line to `~/.hive/remote/acts.jsonl`, which only you can read, also a call that was refused or that came with the first token. No answer of `hive remote` has any of it. A line is JSON, such as:
 
 ```json
 { "time": "2026-01-05T09:21:30.000Z", "tool": "stop_card", "card": "lab-12-export-orders", "given": { "card": "LAB-12", "stands": "9f2c41d07ab35e68" }, "did": "refused", "why": "Not stopped: the card is no longer working where it was. It is now Asking: plan." }
 ```
 
 - **`time`** is when the call ended, in UTC.
-- **`card`** is the name of the card's worktree. When hive found no card, it is what the app gave as `card`, or `null` when that was no text.
+- **`card`** is the name of the card's worktree. When hive found no card, it is what the app gave as `card`, or `null` when that was no text. For `start_card`, it is the issue's name, or what the app gave as `issue` when hive found none.
 - **`given`** has the arguments, as the app gave them, so the whole `text` of an answer is there. When they have more than 30,000 characters as JSON, it is that JSON as a text, cut there.
-- **`did`** is `done` or `refused`, or `asked` for an `approve_card` that asked you. It is also `done` for a card that was stopped, answered or resumed but can't be read any more, for one that was told to stop but hasn't ended yet, and for one that was told to go on, or was given an answer, but isn't known to go on.
+- **`did`** is `done` or `refused`, or `asked` for an `approve_card` or a `start_card` that asked you. It is also `done` for a card that was stopped, answered or resumed but can't be read any more, for one that was told to stop but hasn't ended yet, and for one that was told to go on, or was given an answer, but isn't known to go on.
 - **`request`** is there only when it asked you, and is the request's own id.
 - **`why`** is there only when it was refused, and is what the app was told.
 
@@ -370,6 +390,8 @@ What came of a request has a line of its own, which `hive notifier` writes once 
 ```
 
 There, `did` is `approved`, `refused by you`, `lapsed`, or `not approved` when you confirmed it in time and hive didn't approve the card. Then `why` is what the message in Telegram says. An `approved` one has a `why` too when the approval was saved but the command failed after that, such as when the card couldn't be broken down.
+
+For a start, `did` is `started` or `not started` in place of `approved` and `not approved`. A `started` one has a `why` too when the card is there but `hive run` failed after it had made it.
 
 hive's own tokens show as `<token>` in the record. While hive can't read one of these, `card`, `given` and the `why` of what came of a request are `null`. The line is written as the call ends, so a call that is under way when `hive remote` is killed has none. hive never shortens the file, so remove it when you no longer need it.
 
@@ -387,4 +409,4 @@ What an app asks for may go to the company behind its model, so an answer has on
 
 ## What it can't do
 
-It can't start a card, approve one at a gate without you, or change a space. All that an app can do to a card is to stop, answer or resume it, or to ask you to approve it, and only with [the act token](#the-act-token), so give an app that token only when it is to act. It doesn't show what the agent said and did in a step, as `hive follow` does, nor any hand-off but the last one of a card that asks something or is stuck.
+It can't start a card, or approve one at a gate, without you. It makes no issue, runs no command that an app gives, and changes no secret, no setting, no factory and no space. All that an app can do is to stop, answer or resume a card, or to ask you to approve or start one, and only with [the act token](#the-act-token), so give an app that token only when it is to act. It doesn't show what the agent said and did in a step, as `hive follow` does, nor any hand-off but the last one of a card that asks something or is stuck.

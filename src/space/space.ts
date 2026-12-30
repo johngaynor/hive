@@ -780,13 +780,24 @@ export function factoryOfSpace(space: string): { folder: string; repos: string[]
   return usable(factoryIn(space));
 }
 
-/** The folder of a factory that a space names, and the repos that it is for. It throws when the factory can't be used, and says so when it is the space's own. */
-function usable({ name, folder, own }: ResolvedFactory): { folder: string; repos: string[] } {
+/** That the factory called `factory`, which a space names, can't be used, with all that is wrong with it, for who words that in another way than the message does. */
+export class UnusableFactory extends HiveError {
+  readonly factory: string;
+  readonly problems: string[];
+  constructor({ name, own }: ResolvedFactory, { message, problems }: FactoryError) {
+    super(own ? `The factory ${name} that the space names is the space's own, and hive uses none of its own in its place.\n${message}` : message);
+    this.factory = name;
+    this.problems = problems;
+  }
+}
+
+/** The folder of a factory that a space names, and the repos that it is for. It throws an UnusableFactory when the factory can't be used, which says so when it is the space's own. */
+function usable(named: ResolvedFactory): { folder: string; repos: string[] } {
+  const { folder } = named;
   try {
     return { folder, repos: readForCards(folder).factory.repos };
   } catch (error) {
-    if (own && error instanceof FactoryError) throw new HiveError(`The factory ${name} that the space names is the space's own, and hive uses none of its own in its place.\n${error.message}`);
-    throw error;
+    throw error instanceof FactoryError ? new UnusableFactory(named, error) : error;
   }
 }
 
@@ -825,10 +836,11 @@ interface NamedFactory {
   unsure?: true;
 }
 
-/** A NamedFactory, and when the factory can be used, its folder and the repos that it is for. */
+/** A NamedFactory, and when the factory can be used, its folder and the repos that it is for, or when it is there and can't be, all that is wrong with it. */
 interface FoundFactory {
   listing: NamedFactory;
   found?: { folder: string; repos: string[] };
+  problems?: string[];
 }
 
 /** A name under `repo-factories` of a space's hive.yaml. One that is no link to a repo's main folder, as isMisnamed tells, or to a repo that git can't open has only a problem. One that leads to where hive refuses to run git has no problem for that, though no card starts there. */
@@ -882,6 +894,9 @@ export function listSpaces(): SpaceListing[] {
       const folder = whose === "space" ? path.join(space, "factories", name) : path.join(FACTORIES, name);
       const entry: FactoryListing = { name, whose, folder, called: whoseFactory(folder), used: named.uses?.folder === folder };
       if (whose === "space" && shipped.includes(name)) entry.hides = true;
+      // Not read again, since a fetch of what it imports can go another way the next time, and the two would then not agree.
+      const failed = [own, ...byRepo].find((one) => one.problems !== undefined && one.listing.uses?.folder === folder);
+      if (failed !== undefined) return { ...entry, problems: failed.problems };
       try {
         entry.graph = graphOf(readForCards(folder).factory);
       } catch (error) {
@@ -915,7 +930,7 @@ function namedFactory(find: () => ResolvedFactory): FoundFactory {
     if (!(error instanceof HiveError)) throw error;
     listing.problem = error.message;
     if (error instanceof Untold || error instanceof SpacesUnread) listing.unsure = true;
-    return { listing };
+    return { listing, ...(error instanceof UnusableFactory && { problems: error.problems }) };
   }
 }
 

@@ -63,10 +63,11 @@ export class NotACard extends HiveError {
  * name, such as `#12`, and nothing else. An issue that was broken down into
  * others, or that is closed or blocked, isn't a card to start, and it throws a
  * NotACard. A cancelled blocker is closed, and blocks only when `stillBlocks`
- * says so of it.
+ * says so of it. A name such as `#12` is of the repo that `folder` is in, or
+ * with none, of the one that hive is run in.
  */
-export async function readCard(text: string, stillBlocks: (blocker: IssueName) => boolean = () => false): Promise<Card> {
-  const found = await findIssue(text.trim());
+export async function readCard(text: string, stillBlocks: (blocker: IssueName) => boolean = () => false, folder?: string): Promise<Card> {
+  const found = await findIssue(text.trim(), folder);
   return found === null ? { card: text, labels: [] } : cardToStart(found, stillBlocks);
 }
 
@@ -527,19 +528,19 @@ function isMadeOf(slices: Slice[], id: string): boolean {
 
 const LINK = /^https?:\/\/\S+$/i;
 
-/** The issue that has `given` as its link or its name, or null when none of `trackers` knows `given` as either. `isIssue` is as in the tracker's readNamed. */
-async function lookUp(given: string, trackers = TRACKERS, isIssue = false): Promise<{ tracker: Tracker; issue: Issue } | null> {
+/** The issue that has `given` as its link or its name, or null when none of `trackers` knows `given` as either. `isIssue` and `folder` are as in the tracker's readNamed. */
+async function lookUp(given: string, trackers = TRACKERS, isIssue = false, folder?: string): Promise<{ tracker: Tracker; issue: Issue } | null> {
   const isLink = LINK.test(given);
   for (const tracker of isLink && !URL.canParse(given) ? [] : trackers) {
-    const issue = await (isLink ? tracker.read(new URL(given)) : tracker.readNamed(given, isIssue));
+    const issue = await (isLink ? tracker.read(new URL(given)) : tracker.readNamed(given, isIssue, folder));
     if (issue !== null) return { tracker, issue };
   }
   return null;
 }
 
 /** As lookUp, but a link that isn't an issue's is an error, since no card is only that. */
-async function findIssue(given: string): Promise<{ tracker: Tracker; issue: Issue } | null> {
-  const found = await lookUp(given);
+async function findIssue(given: string, folder?: string): Promise<{ tracker: Tracker; issue: Issue } | null> {
+  const found = await lookUp(given, TRACKERS, false, folder);
   if (found !== null || !LINK.test(given)) return found;
   const examples = TRACKERS.map(({ example }) => `  ${example}`).join("\n");
   throw new HiveError(`hive can't read a card from ${given}. It can from a link to an issue, such as:\n${examples}\nFor anything else, paste the card's text in place of the link.`);

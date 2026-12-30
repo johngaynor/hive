@@ -29,6 +29,9 @@ interface Started {
 /** Another hive is starting the card. */
 class BeingStarted extends HiveError {}
 
+/** What a BeingStarted says, which the notifier finds in what hive run prints. */
+export const BEING_STARTED = "This card is being started already, in another terminal.";
+
 /** Whether `error`, which kept the card of the issue called `name` from being started in `repo`, came only since another hive started it first, or is starting it. */
 export function isStartedElsewhere(error: unknown, repo: string, name: string): boolean {
   if (error instanceof BeingStarted) return true;
@@ -71,7 +74,7 @@ export function startCard(checkout: string, factory: string, { card, labels, iss
   const kept = keptLabels(read, labels);
   // Until the run is saved, the watch and Herdr would take the worktree for one whose start was cut off.
   const started = lockStart(checkout, cardName(card));
-  if (started === null) throw new BeingStarted("This card is being started already, in another terminal.");
+  if (started === null) throw new BeingStarted(BEING_STARTED);
   try {
     const { folder, branch } = makeWorktree(checkout, card, (latest) => designsOf(checkout, latest)); // The space's designs too, which git/worktree.ts can't read itself.
     const run: Run = { factory: path.resolve(plain), ...(own === undefined ? {} : { from: path.resolve(own) }), ...(Object.keys(pins).length === 0 ? {} : { imports: pins }), card, issue, folder, started: new Date().toISOString(), start, ...(kept.length > 0 ? { labels: kept } : {}), ...(byWatch ? { byWatch } : {}), ...(trial === undefined ? {} : { trial }), handoffs: [] };
@@ -105,7 +108,7 @@ export function importsIn(written: string): NonNullable<Run["imports"]> {
 }
 
 /** Throws a HiveError when the `Repo/` label among `labels`, those of the issue that `card` came from, names another repo than `repo`, or none of its space. An issue with no such label is for the repo that it is started in. */
-function refuseOthers(repo: RepoInSpace, card: string, labels: string[]): void {
+export function refuseOthers(repo: RepoInSpace, card: string, labels: string[]): void {
   const whose = repoOfIssue(labels, repo);
   if (whose.is === "own" || whose.is === "unlabelled") return;
   const has = `${headOf(card).id ?? "The card"} has the label ${whose.label}`;

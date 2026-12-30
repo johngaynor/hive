@@ -70,6 +70,7 @@ function tellApart(apart: Apart): number {
 
 /** Starts the card in the repo that hive is run in, or from its space's folder, in the one called `name` or that the label of the card's issue names, through the factory that the space names. */
 export async function run(text: string, name?: string): Promise<void> {
+  dropAskedBy();
   let card: Card | null = null; // Kept once it is read for its label, so that its issue is read only once.
   const repo = () =>
     pickedRepo("card", name, async () => {

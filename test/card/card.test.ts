@@ -7,7 +7,7 @@ import type { Slice } from "../../src/card/run-types.ts";
 import { HiveError } from "../../src/error.ts";
 import { checkKey, openIssues, teamOf, type OpenIssue } from "../../src/trackers/linear.ts";
 import { cardName } from "../../src/git/worktree.ts";
-import { KEY, OTHER, STATES, all, closing, closingLinear, fakeGhIssue, fakeGhIssues, fakeKeychain, fakeLinear, ghIssue, ghLink, linearIssue, setEnv } from "../fake-claude.ts";
+import { KEY, OTHER, STATES, all, clonedRepo, closing, closingLinear, fakeGhIssue, fakeGhIssues, fakeKeychain, fakeLinear, ghIssue, ghLink, linearIssue, setEnv } from "../fake-claude.ts";
 import type { Told } from "../fake-claude.ts";
 
 const GITHUB = "https://github.com/acme/api/issues/12";
@@ -57,6 +57,14 @@ test("a GitHub issue's number gives the card of that issue in the repo hive is r
   const { args } = gh.calls()[1]!;
   assert.match(args.find((arg) => arg.startsWith("query="))!, /nameWithOwner[^]*fragment name on Issue \{[^}]* state \}/, "hive can say which repo that was, and which issues are closed");
   assert.deepEqual(["owner={owner}", "repo={repo}"].map((arg) => args[args.indexOf(arg) - 1]), ["-F", "-F"], "gh fills them in only after -F");
+});
+
+test("a GitHub issue's number is of the repo in the folder that readCard is given, wherever hive is run", async (t) => {
+  const gh = fakeGhIssue(t, ghIssue({ number: 12, title: "Export orders" }));
+  const { checkout } = clonedRepo(t);
+  assert.equal((await readCard("#12", undefined, checkout)).issue, GITHUB);
+  await readCard("#12");
+  assert.deepEqual(gh.calls().map(({ cwd }) => cwd), [checkout, process.cwd()]);
 });
 
 test("GitHub is asked who wrote an issue and its parent, who edited each last, who changed its title last, and when, and which account gh is signed in as", async (t) => {

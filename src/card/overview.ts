@@ -64,7 +64,7 @@ import type { OffBranch, Worktree } from "../git/worktree.ts";
 const STATUSES = ["Stuck", "No PR", "Approve?", "Asking", "See PR", "Working", "On PR", "Finished"] as const;
 
 /** This hive, which is the one that the panel is linked from when the panel reads this, for the commands that the panel runs. */
-const HIVE = ["node", path.join(import.meta.dirname, "../cli.ts")];
+export const HIVE = ["node", path.join(import.meta.dirname, "../cli.ts")];
 
 /** A status, and what there is to say about it. */
 interface Stand {

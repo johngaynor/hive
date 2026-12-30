@@ -17,10 +17,11 @@ import { lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
 import type { Handoff, Run } from "../../src/card/run-types.ts";
 import type { runIn } from "../../src/card/stop-way.ts";
 import { hiveFolder } from "../../src/files.ts";
+import { git } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { serve } from "../../src/remote/serve.ts";
 import { CLI } from "../dispatching.ts";
-import { clonedRepo, minutesAgo, modeOf, newRun } from "../fake-claude.ts";
+import { clonedRepo, minutesAgo, modeOf, newRun, swap } from "../fake-claude.ts";
 import { heard } from "../heard.ts";
 
 /** A repo in no space but those that the test puts it in, and the name of its link there. */
@@ -118,6 +119,15 @@ export type Asked = Pick<Remote, "url" | "token" | "act" | "home">;
 
 /** The result of a call of approve_card, as call gives it, with whichever token `remote` has. */
 export const approveCard = (remote: Pick<Remote, "url" | "token">, args: unknown) => call<never>(remote, "approve_card", args);
+
+/** The result of a call of start_card, as call gives it, with whichever token `remote` has. */
+export const startCard = (remote: Pick<Remote, "url" | "token">, args: unknown) => call<never>(remote, "start_card", args);
+
+/** Has the space's own factory small be for the repo acme/`name` alone. */
+export const smallIsFor = (space: string, name: string) => swap(path.join(space, "factories/small"), "factory.yaml", "repositories: []", `repositories: [{ owner: acme, name: ${name} }]`);
+
+/** Has the repo in `checkout` be acme/`name` on GitHub. */
+export const onGitHub = (checkout: string, name: string) => void git(checkout, "remote", "add", "upstream", `https://github.com/acme/${name}.git`);
 
 /** The lines of the record in that home folder of what apps did. */
 export function actsIn(home: string): any[] {

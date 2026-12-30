@@ -13,15 +13,15 @@ export const github: Tracker = {
   readsLabels: false, // GitHub has no groups of labels.
   read(link) {
     const at = partsOf(link);
-    return at && readIssue(at.number, ...at.repo);
+    return at && readIssue(at.number, at.repo);
   },
   closedAs(link) {
     const at = partsOf(link);
     return at && closedAs(at.number, ...at.repo);
   },
-  readNamed(name) {
+  readNamed(name, _, folder) {
     const [, number] = /^#(\d+)$/.exec(name) ?? [];
-    return number === undefined ? null : readIssue(number, ...HERE);
+    return number === undefined ? null : readIssue(number, HERE, folder);
   },
   /** It gets no label of a space or a repo, since hive reads none on GitHub. */
   async addSubIssue({ id, home }, title, text) {
@@ -281,8 +281,8 @@ async function writerOf(number: string, ...repo: string[]): Promise<PutThere> {
 }
 
 /** Reads the issue `number` of the repo that the arguments `repo` tell gh of. */
-async function readIssue(number: string, ...repo: string[]): Promise<Issue> {
-  const answer = gh("read the issue", CAN_SEE, ...graphql(QUERY), ...repo, "-F", `number=${number}`);
+async function readIssue(number: string, repo: string[], folder?: string): Promise<Issue> {
+  const answer = ghIn(folder, "read the issue", CAN_SEE, ...graphql(QUERY), ...repo, "-F", `number=${number}`);
   const { data } = JSON.parse(answer) as { data: { repository: { nameWithOwner: string; issueOrPullRequest: Whole | { __typename: "PullRequest" } } } };
   const { nameWithOwner, issueOrPullRequest: issue } = data.repository;
   // GitHub numbers issues and pull requests together.
@@ -316,15 +316,22 @@ function graphql(query: string, variables: Record<string, string | undefined> = 
   return ["api", "graphql", "--hostname=github.com", ...Object.entries({ query, ...variables }).flatMap(([name, value]) => (value === undefined ? [] : ["-f", `${name}=${value}`]))];
 }
 
-/** Runs gh in the folder that hive is run in, to do what `what` says. When it can't, the error says so, and ends with `hint`. gh may run git there, so in a worktree that no longer leads to its own git folders, or in a main folder whose git folder has a commondir, it isn't started, and checkPlace says why. */
-function gh(what: string, hint: string, ...args: string[]): string {
-  checkPlace(".");
+/** Runs gh in the folder that hive is run in, as ghIn does. */
+const gh = (what: string, hint: string, ...args: string[]): string => ghIn(undefined, what, hint, ...args);
+
+/** How long gh may take in a folder that it is given, in seconds. hive remote gives one, and answers nothing else while gh runs. */
+const PATIENCE = 15;
+
+/** Runs gh in `folder`, or with none, in the one that hive is run in, to do what `what` says. When it can't, the error says so, and ends with `hint`. gh may run git there, so in a worktree that no longer leads to its own git folders, or in a main folder whose git folder has a commondir, it isn't started, and checkPlace says why. */
+function ghIn(folder: string | undefined, what: string, hint: string, ...args: string[]): string {
+  checkPlace(folder ?? ".");
   try {
     // A page of issues with their text can be more than the 1 MB that Node allows by default.
-    return execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: Infinity });
+    return execFileSync("gh", args, { ...(folder !== undefined && { cwd: folder, timeout: PATIENCE * 1000 }), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: Infinity });
   } catch (error) {
     const { code, status, stderr, message } = error as Error & { code?: string; status?: number; stderr?: string };
     if (code === "ENOENT") throw new HiveError("gh isn't installed, or isn't on your PATH, and hive goes to GitHub with it. Get it from https://cli.github.com");
+    if (code === "ETIMEDOUT") throw new HiveError(`gh couldn't ${what}: it gave no answer in ${PATIENCE} seconds.\n${hint}`);
     if (status === SIGNED_OUT) throw new HiveError("gh isn't signed in to GitHub. Sign in with: gh auth login");
     throw new HiveError(`gh couldn't ${what}: ${stderr?.trim() || message}\n${hint}`);
   }

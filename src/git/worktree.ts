@@ -41,8 +41,8 @@ export function cardName(card: string): string {
   return name.slice(0, LONGEST_NAME).replace(/-$/, "") || "card";
 }
 
-/** Makes the card's worktree beside the repo that `checkout` is of, from the latest of origin's default branch, with a copy of each design that `designsOf` gives for it that is saved. Without it, those are the designs that the repo's own hive.yaml names. */
-export function makeWorktree(checkout: string, card: string, designsOf?: (latest: Latest) => NamedDesigns): Worktree {
+/** Where the card's worktree would be, beside the repo that `checkout` is of, and its branch. Throws a HiveError that says why when one can't be made there, by what is on this computer, since origin isn't asked. */
+export function freePlace(checkout: string, card: string): Worktree {
   const name = cardName(card);
   const branch = CARD_BRANCH + name;
   const { repo, worktrees } = worktreesOf(checkout);
@@ -58,6 +58,12 @@ export function makeWorktree(checkout: string, card: string, designsOf?: (latest
     throw new HiveError("A card starts from the default branch of the repo's origin, and this repo has no remote called origin.");
   }
   checkListing(checkout); // Before the branch is made, since git could then neither make the worktree nor remove the branch again.
+  return { folder, branch };
+}
+
+/** Makes the card's worktree beside the repo that `checkout` is of, from the latest of origin's default branch, with a copy of each design that `designsOf` gives for it that is saved. Without it, those are the designs that the repo's own hive.yaml names. */
+export function makeWorktree(checkout: string, card: string, designsOf?: (latest: Latest) => NamedDesigns): Worktree {
+  const { folder, branch } = freePlace(checkout, card);
 
   attempt("Couldn't fetch from origin", () => fetch(checkout)); // The agents compare their work with origin's branches as they are here.
   const latest = latestOf(checkout);

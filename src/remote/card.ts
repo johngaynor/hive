@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { askKey } from "../card/overview.ts";
 import type { Card } from "../card/overview.ts";
 import { HiveError } from "../error.ts";
-import { waitingApprovals } from "./approvals.ts";
+import { waitingRequests } from "./approvals.ts";
 import { asListed, readCards, saidIn, shownOrNull } from "./cards.ts";
 import type { FoundCard, ListedCard } from "./cards.ts";
 import { withoutCommands } from "./handoff.ts";
@@ -82,7 +82,7 @@ function hashOf({ folder, started, status, step, asks, handoffs, stop }: { folde
 /** When the approval that waits for the human lapses, of the gate that the card is at, or null when none waits, or what waits can't be read. */
 function waitsOf(card: Card): WholeCard["waits_for_you"] {
   try {
-    const one = waitingApprovals([card]).find(({ worktree }) => worktree === card.folder);
+    const one = waitingRequests([card]).find((request) => request.tool === undefined && request.worktree === card.folder);
     return one === undefined ? null : { lapses: one.lapses };
   } catch (error) {
     if (error instanceof HiveError) return null; // The rest of how it stands counts all the same, also to stop it.

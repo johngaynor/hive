@@ -85,7 +85,8 @@ export async function startNotifier(t: TestContext, telegram: FakeTelegram) {
   await has("Ctrl-C", 30);
   assert.equal(running.exitCode, null, said());
   const state = () => (running.exitCode === null && running.signalCode === null ? "it still runs" : `it has ended, with exit code ${running.exitCode} and signal ${running.signalCode}`);
-  return { said, state, stop: async () => (remember(), running.kill("SIGTERM"), await ended) }; // The hives of its chats outlive it.
+  const ends = (signal: NodeJS.Signals) => async () => (remember(), running.kill(signal), await ended); // The hives of its chats outlive it.
+  return { said, state, stop: ends("SIGTERM"), kill: ends("SIGKILL") }; // A kill cuts off what it does for a tap, which a stop waits for.
 }
 
 export type Notifier = Awaited<ReturnType<typeof startNotifier>>;
