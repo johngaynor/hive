@@ -394,7 +394,7 @@ const NO_TEMPLATE = "InvalidLaunchTemplateName.NotFoundException";
 /** What is so while the lock of rentMachines is held. */
 const RENTING = "another hive is renting machines";
 
-/** How many machines are launched at the same time at most, at a level that holds its machines and for a spike. docs/rented-machines.md names it too. */
+/** How many machines are launched at the same time at most, at a level that holds its machines. docs/rented-machines.md names it too. */
 const AT_ONCE = 8;
 
 /** How long rentMachines waits, in milliseconds. */
@@ -448,11 +448,11 @@ interface Renting {
   /** Told of each machine whose launch was begun and failed, was held back since `stop` or `goesOn` of `holds` ended it, or can't be told to have worked, and why. The names whose turn hadn't come by then aren't told. */
   onRefused?: (name: string, error: unknown) => void;
   stop?: AbortSignal;
-  /** That a level has it rent which holds its machines, or a spike. */
+  /** That a level has it rent which holds its machines. */
   holds?: Holding;
 }
 
-/** What rentLocked asks and tells while it rents for a level that holds its machines, or for a spike. */
+/** What rentLocked asks and tells while it rents for a level that holds its machines. */
 interface Holding {
   /** Whether it is still to rent for that. It is asked before each launch. */
   goesOn: () => boolean;

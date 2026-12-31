@@ -4,9 +4,8 @@
 // is a run here, but the shards of one run are one towards that number, and wait
 // from when they were handed in. It gives each machine back once it is idle, but
 // none while a run waits that it could take. At max, it rents them whether runs wait
-// or not, and gives none back for being idle. For a spike that the user asked for,
-// it rents once, up to the most of max. It rents nothing until it could read the
-// figures. The dispatcher has it look every second, and says which runs wait and how
+// or not, and gives none back for being idle. It rents nothing until it could read
+// the figures. The dispatcher has it look every second, and says which runs wait and how
 // the workers stand. It goes by the machines that AWS lists, so that a dispatcher
 // that starts again knows those of the one before. It tells the dispatcher which
 // those are, which then lists the others no more. What hive keeps for the name of a
@@ -24,11 +23,9 @@ import type { Figures, Level, LevelFigures } from "./figures.ts";
 import { NEVER_SET, levelAt, readLevels } from "./level.ts";
 import { StillKept, SwitchedOn, forgetGone, giveBack, keptByName, keptFor, mayBeRented, mayBeRenting, mayHaveRented, rentUpTo, rentedInstances, rentedNamesOf, workerOn } from "./instances.ts";
 import type { Instance } from "./instances.ts";
-import { momentOf } from "./prices.ts";
 import { bare } from "./reach.ts";
 import type { RentingState } from "./reach.ts";
 import type { GaveBack, Refused, Rented } from "./scaler-log.ts";
-import { isTooOld, removeSpike, spikeAskedAt } from "./spike.ts";
 import { isOf } from "./tiers.ts";
 
 /** How often it looks, in milliseconds. docs/rented-machines.md names this time and the next three too. */
@@ -513,94 +510,8 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     for (const [line, noted] of lines.sort(([a], [b]) => Date.parse(a.time) - Date.parse(b.time))) keep(line, noted);
   };
 
-  /** Takes the spike that was asked for away, so that no look takes it again, and gives back whether that worked. Why it didn't is said once. */
-  const dropSpike = () => {
-    try {
-      removeSpike();
-      failed.delete("spike");
-      return true;
-    } catch (error) {
-      fails("spike", error);
-      return false;
-    }
-  };
-
-  /** Whether a spike was asked for that this look is to take. One that is too old is dropped, and that is said, and so is one at a level that has no use for it, with nothing said. While the figures of the levels never could be read, any other is left for a later look. */
-  const hasSpike = () => {
-    let asked: number | null;
-    try {
-      asked = spikeAskedAt();
-    } catch (error) {
-      fails("spike", error);
-      return false;
-    }
-    if (asked === null) {
-      failed.delete("spike");
-      return false;
-    }
-    if (!takesSpikes()) {
-      dropSpike();
-      return false;
-    }
-    if (!isTooOld(asked, Date.now())) return figures !== null;
-    if (dropSpike()) says(`A spike that was asked for at ${momentOf(asked)} was too old, so nothing was rented.`);
-    return false;
-  };
-  const takesSpikes = () => levelAt(levels, Date.now()) !== "off" && !holdsNow();
-
-  /** Rents for the spike that was asked for, on spot only, until as many machines are rented as max holds, by its figure as the spike is taken. Each that can't be launched has its line and isn't tried again, and the level doesn't wait after it. While another hive rents, the spike is left for the next look. */
-  const rentSpiked = async () => {
-    /** How many machines were rented before, and how many are to be in all, once the spike is taken. */
-    let by = null as { before: number; most: number } | null;
-    let isDropped = false;
-    let hasBegun = false;
-    const launches: Launch[] = [];
-    const refusals: Refused[] = [];
-    const said = new Set<string>();
-    const sayOnce = (why: string) => {
-      const reason = reasonOf(why);
-      if (!said.has(reason)) says(why);
-      said.add(reason);
-    };
-    const many = (there: Instance[]) => {
-      isDropped = dropSpike(); // Before the first launch, so that a dispatcher that starts again doesn't rent for it too.
-      readAgain();
-      if (!isDropped || !takesSpikes()) return 0;
-      by = { before: machinesIn(there).length, most: figuresAt("max").most };
-      return Math.max(0, by.most - by.before);
-    };
-    const holds = {
-      goesOn: () => {
-        readAgain();
-        return levelAt(levels, Date.now()) !== "off"; // Which would give each back at once.
-      },
-      onMissing: sayOnce,
-    };
-    const onRefused = (name: string, error: unknown) => {
-      hasBegun = true;
-      if (signal.aborted || !holds.goesOn()) return; // The launch was held back, or what came of it isn't said, as at max.
-      refusals.push(refusedLine(name, error));
-      sayOnce(textOf(error));
-    };
-    const onLaunch = (name: string, isSure: boolean) => {
-      hasBegun = true;
-      noteLaunch(name, isSure, launches);
-    };
-    try {
-      await rentUpTo(many, { says, onLaunch, onRefused, stop: signal, holds });
-    } catch (error) {
-      if (!signal.aborted) {
-        if (!hasBegun && (isDropped || dropSpike())) refusals.push(refusedLine(null, error));
-        sayOnce(textOf(error));
-      }
-    }
-    const reason = "you spiked";
-    keepAll([...(by === null ? [] : rentedLine(launches, `${reason}, with ${by.before} of ${by.most} rented`, { count: by.before, reason })), ...refusals.map((line): Kept => [line])]);
-  };
-
   const lookNow = async () => {
     readAgain();
-    const isSpiked = hasSpike();
     if (holdsNow()) failed.delete("rent"); // What failed at another level doesn't hold this one up.
     else {
       failed.delete("hold");
@@ -617,7 +528,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       return;
     }
     const profile = profileMark(); // Read before AWS is asked, so that one that is set while aws runs counts as another.
-    if (isPaused("list") && profile === askedWith && !isSpiked) return tellOutage();
+    if (isPaused("list") && profile === askedWith) return tellOutage();
     askedWith = profile;
     const wasRenting = mayBeRenting();
     let instances: Instance[];
@@ -628,8 +539,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     } catch (error) {
       isListed = false;
       missing.clear(); // Whether a machine by one of the names was there meanwhile can't be told.
-      const isDropped = isSpiked && !signal.aborted && dropSpike();
-      if (isDropped || wouldRent()) keep(refusedLine(null, error));
+      if (wouldRent()) keep(refusedLine(null, error));
       fails("list", error);
       outage = error instanceof AwsError || error instanceof NoAws || error instanceof UnreadableProfile ? { why: error.message, isTold: outage?.isTold ?? false } : null; // Any other error is of what AWS answered.
       return tellOutage();
@@ -651,7 +561,6 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     const { rent, idle, silent } = decideNow(level, now, machines);
     for (const name of idle) startGivingBack(name, idleReason(level, figuresAt(level).idle), false);
     for (const name of silent) startGivingBack(name, `no worker was connected for ${CONNECTS / 60_000} min`, true);
-    if (isSpiked) return rentSpiked(); // The level goes on renting at the next look.
     const what = holds ? "hold" : "rent";
     if (isPaused(what) && level !== "off") return;
     if (nowOf(rent, machines, holds) <= 0) {

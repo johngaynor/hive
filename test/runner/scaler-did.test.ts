@@ -10,7 +10,6 @@ import { mkdirSync } from "node:fs";
 import { setFigure, setLevel } from "../../src/runner/level.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
 import { readScaled } from "../../src/runner/scaler-log.ts";
-import { askForSpike } from "../../src/runner/spike.ts";
 import { didFor, test, until } from "../dispatching.ts";
 import { MINUTE } from "./dispatcher-shared.ts";
 import { SECOND, busyMini, cantReach, drawn, names, sceneOf } from "./rent-level-shared.ts";
@@ -73,17 +72,17 @@ const SCENES: [what: string, level: string, play: (scene: Scene) => Promise<void
       assert.deepEqual(did(), ["Rented 26 machines, with 6 already rented: the level max holds 32"]);
     },
   ],
-  ...[true, false].map((isKept): (typeof SCENES)[number] => [
-    `a spike has a line${isKept ? "" : ", also when scaler.jsonl can't be written"}`,
-    "low",
+  [
+    "a look at max has its line also when scaler.jsonl can't be written",
+    "off",
     async ({ cloud, look }) => {
       for (const name of names(30)) cloud.add(name);
-      if (!isKept) mkdirSync(dispatcherFile("scaler.jsonl")); // Which no one can write as a file.
-      await askForSpike();
+      mkdirSync(dispatcherFile("scaler.jsonl")); // Which no one can write as a file.
+      await setLevel("max", "2h");
       await look();
-      assert.deepEqual(did(), ["Rented 2 machines, with 30 already rented: you spiked"]);
+      assert.deepEqual(did(), ["Rented 2 machines, with 30 already rented: the level max holds 32"]);
     },
-  ]),
+  ],
   ...([
     ["with no look in between", async () => {}, async () => {}],
     ["with a look before each goes", async () => {}, async ({ look }) => void (await look())],
