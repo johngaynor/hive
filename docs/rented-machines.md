@@ -523,9 +523,9 @@ It says what the level does now, in the words of `hive rent level`, also while a
 
 **When that file can't be read or has anything in it that isn't allowed,** such as 61 minutes, 33 machines, a time at `max` or [spares](#set-how-many-spare-machines-a-level-keeps) that aren't below the level's most:
 
-- **`hive rent set` and [`hive rent idle`](#set-how-long-a-machine-has-no-run-before-it-is-given-back), also alone, [`hive rent reset`](#see-the-figures-that-you-set-and-put-them-back) and [`hive rent spike`](#rent-a-spike) are refused.** They name the file, say why, end with 1 and change nothing.
+- **`hive rent set` and [`hive rent idle`](#set-how-long-a-machine-has-no-run-before-it-is-given-back), also alone, and [`hive rent reset`](#see-the-figures-that-you-set-and-put-them-back) are refused.** They name the file, say why, end with 1 and change nothing.
 - **A dispatcher that runs** says why once, and keeps the figures that it had, also the idle times.
-- **A dispatcher that has just started** says why once, and rents nothing until the file is right, at any level or for a spike. It still gives machines back, at `low`, `moderate` and `aggressive` after 1 minute with no run, whatever idle time you set, and keeps no more of them as spares than the level has by default.
+- **A dispatcher that has just started** says why once, and rents nothing until the file is right, at any level. It still gives machines back, at `low`, `moderate` and `aggressive` after 1 minute with no run, whatever idle time you set, and keeps no more of them as spares than the level has by default.
 - **`hive rent level`** says `What it does can't be told.` after the level, and why. At `off`, where only the shards can be set, it says what the level does, and then why. You can still set another level.
 - **`hive test`** splits a run as at `auto`, and says why, as [the section on shards](#set-whether-runs-go-as-shards-and-how-many-at-most) tells.
 
@@ -579,12 +579,11 @@ hive rent set low most 10
 It says what the level does now, in the words of `hive rent level`, also while another level holds: `At low, the dispatcher rents a machine for each run or shard that has waited 10 minutes, 10 at most, and gives each back after 1 minute with no run. A run or shard that no busy machine could take doesn't wait.`
 
 - **`low`, `moderate`, `aggressive` and `max` each have a number of their own.** By default, it is 5 at `low`, 8 at `moderate`, and 32 at `aggressive` and at `max`. At `max`, it is how many machines are rented at once and held. `off` rents none, and takes no number.
-- **The most of `max` is also that of [a spike](#rent-a-spike),** whatever the level that holds.
 - **The number is a whole one from 1 to 32,** which is what hive rents at most in all. Any other is refused with `hive rent set low most takes a whole number from 1 to 32, as in 10.`, and the number stays as it was.
 - **It has to be more than [the level's spares](#set-how-many-spare-machines-a-level-keeps),** or there would be no room for them beside a machine that has a run. So at `aggressive`, with its 1 spare by default, it is from 2 to 32, and any other is refused with `hive rent set aggressive most takes a whole number from 2 to 32 while the level has 1 spare, as in 10.`
-- **It counts from the dispatcher's next look,** with no restart. That is up to 15 seconds later, or once the look that goes on is over. The launches that a look has begun go on up to the number that held then, also at `max` and for a spike. To stop those two, set the level to `off`. With no dispatcher running, the number counts once one runs, and `hive rent set` says so.
+- **It counts from the dispatcher's next look,** with no restart. That is up to 15 seconds later, or once the look that goes on is over. The launches that a look has begun go on up to the number that held then, also at `max`. To stop those at `max`, set the level to `off`. With no dispatcher running, the number counts once one runs, and `hive rent set` says so.
 - **With fewer than are rented already, no run ends and no machine is given back for it.** None is rented until fewer are, also at `max`, where none then takes the place of a machine that goes. The level still gives machines back by [its own rules](#let-hive-rent-by-itself).
-- **What hive and Herdr say of a level or a spike has the number that is set,** also while more machines than that are rented. So with 32 rented and 10 set for `max`, `Max holds 10 machines, at about $1.31 an hour` is less than what is there and what it costs, since `max` gives none of the 32 back for being idle. `hive rent` lists those that are rented.
+- **What hive and Herdr say of a level has the number that is set,** also while more machines than that are rented. So with 32 rented and 10 set for `max`, `Max holds 10 machines, at about $1.31 an hour` is less than what is there and what it costs, since `max` gives none of the 32 back for being idle. `hive rent` lists those that are rented.
 - **It is kept in `~/.hive/dispatcher/rent-figures.json` too,** such as `{"low":{"most":10},"max":{"most":20}}`. What is said [above](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it) of that file holds for it as well. To go back to the default, [reset the number](#see-the-figures-that-you-set-and-put-them-back).
 
 ## See the figures that you set, and put them back
@@ -662,48 +661,9 @@ Herdr's settings set it too, at one level at a time, [as they do every figure bu
 
 - **The next command that writes `rent-figures.json` takes it over,** or the next figure that you set or put back in Herdr's settings, whichever figure that changes. It saves the time there for each level that went by `rent-idle`, together with its own change, and removes `rent-idle`. So `hive rent reset low idle` leaves `low` with 1 minute, and `moderate` and `aggressive` with the time from `rent-idle`.
 - **When `rent-idle` can't be read or has no such number in it,** `hive rent set`, also alone, and `hive rent reset` say why, end with 1 and change nothing, also when each level has an idle time in `rent-figures.json`. To put it right, remove what is there, or, unless that is a folder, run `hive rent idle 5m` with the time that you want, which doesn't need what the file has.
-- **While a level goes by such a file,** the dispatcher says why once, and that level keeps the time that it had, which is 1 minute when the dispatcher has just started. `hive rent idle` alone says why, and ends with 1. `hive rent level` and [`hive rent spike`](#rent-a-spike) still work, but at that level they say `after the idle time with no run` and why. Once each level has an idle time in `rent-figures.json`, none of these says anything of `rent-idle`.
+- **While a level goes by such a file,** the dispatcher says why once, and that level keeps the time that it had, which is 1 minute when the dispatcher has just started. `hive rent idle` alone says why, and ends with 1. `hive rent level` still works, but at that level it says `after the idle time with no run` and why. Once each level has an idle time in `rent-figures.json`, none of these says anything of `rent-idle`.
 - **When `rent-idle` can't be removed once the figures are saved,** the command ends with 1 and says `The figures were saved to`, with the path of each of the two files and why. What it changed holds then, but a level with no idle time in `rent-figures.json` still goes by `rent-idle`. Remove that by hand.
 - **With a folder in place of `rent-idle`,** `hive rent set` and `hive rent reset` save nothing until you remove the folder, since it can't be read. `hive rent idle 5m` saves the time at all three levels, and then says that the folder can't be removed.
-
-## Rent a spike
-
-`hive rent spike` gets you through a burst of test runs. It has the dispatcher rent machines once, until as many are rented in all as `max` rents at most, and leaves [the level](#let-hive-rent-by-itself) as it is. That is 32 by default, and [`hive rent set max most 10`](#set-how-many-machines-a-level-rents-at-most) makes it 10:
-
-```sh
-hive rent spike
-```
-
-By default, it says `Asked the dispatcher to rent up to 32 machines. The level stays low, which gives each back after 1 minute with no run.`, with the most of `max`, the level that holds and [its idle time](#set-how-long-a-machine-has-no-run-before-it-is-given-back). At a level with [spares](#set-how-many-spare-machines-a-level-keeps), it goes on with how many stay for longer, as in `, but for 1 spare while a run waits or a rented machine has one`.
-
-**With no run, the default of 32 machines costs about 7 cents a minute** for as long as they are up, since they are about $4.20 an hour.
-
-- **It rents what is missing to the most of `max`,** whatever the most of the level that holds, so at `low` it goes past the default of 5. It counts every machine that the level's cap counts: each with the tag `hive-rent=yes` that is pending or running. With as many or more, it rents none. So a second spike while the machines of the first are up rents only as many as have gone.
-- **It rents as `max` does:** on spot only, from `hive-rent-arm64`, then from `hive-rent-x86_64`, and never from the template on demand. It launches up to 8 machines at the same time, and runs are given out meanwhile.
-- **It begins at the dispatcher's next look,** which is up to 15 seconds later, or once the launches of the look that goes on are over. While another hive rents, such as `hive rent up`, it waits for a later look.
-- **It is one shot.** A machine that AWS refuses isn't tried again for that spike. The level doesn't wait 5 minutes after that, as it does after a launch of its own, and goes on renting for the runs that wait at the next look. A dispatcher that starts again rents no more for a spike that was taken before.
-- **Why AWS refused a machine of a spike** is in what the dispatcher prints, once for each reason, and in [`scaler.jsonl`](#see-what-the-dispatcher-rented-and-gave-back-and-why), for each machine. `hive rent level` doesn't say it, since it has only what keeps the level from renting.
-- **When you set the level to `off` while the machines are being launched,** no more are.
-
-**The level gives the machines back by [its own rules](#let-hive-rent-by-itself),** as any other rented machine. At `low`, `moderate` and `aggressive`, each goes once it has been connected with no run for the level's idle time, which is 1 minute until you set another, and none goes while a run waits that it could take. As many as the level has [spares](#set-how-many-spare-machines-a-level-keeps) stay while a run waits or a rented machine has one, and for that long after. None is given back for being over the level's most, and the level itself rents no more until fewer than that are rented. After a change of the level, each goes by the new one.
-
-**It is refused, ends with 1 and asks for nothing** in these cases:
-
-- With no dispatcher running: `No dispatcher is running, so nothing was rented. Start it, then spike again.`
-- At `off`: `The level is off, which gives each machine back as soon as it has no run, so a spike would rent for nothing. Set another level with hive rent level, then spike again.`
-- At `max`: `The level is max, which holds 32 machines already.`, or the number that is set in place of the default of 32.
-- With a dispatcher of an older hive that rents nothing by itself: `The dispatcher is of an older hive, so it can't rent a spike, and nothing was rented. Stop it, then start it again.`
-- When the dispatcher can't answer, when the file with the level can't be read or has no level in it, or when the spike can't be saved. It then says why.
-- When the file with [what you set for the levels](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it), `rent-figures.json`, can't be read or has anything in it that isn't allowed, also at `off` and with no dispatcher running. It then names the file and says why.
-- With any argument after `spike`, for which it prints the usage.
-
-**The dispatcher drops a spike that it can't take in time:**
-
-- **When it reads the spike more than 2 minutes after you asked,** it says `A spike that was asked for at 22 Dec 16:02 was too old, so nothing was rented.`
-- **When the level is `off` or `max` by then,** it says nothing.
-- **When AWS can't be reached,** the spike has [a line](#see-what-the-dispatcher-rented-and-gave-back-and-why) that says why. The dispatcher asks AWS for a spike at once, also while it would wait 5 minutes to ask again.
-
-A dispatcher that has just started and can't use the file with [what you set for the levels](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it), `rent-figures.json`, leaves the spike until the file is right. The first two rules hold meanwhile.
 
 ## Set whether runs go as shards, and how many at most
 
@@ -731,7 +691,7 @@ What you set holds for every repo until you set another or [put it back](#see-th
 
 **What it costs:** a rented machine is about 13 cents an hour on spot, so 8 of them are about $1.05 an hour while they are up. Each also costs while it starts, and until it has had no run for [the level's idle time](#set-how-long-a-machine-has-no-run-before-it-is-given-back), which is 1 minute by default. So a run in 8 shards costs more than the same run on one machine, since its tests take as long in all, and each machine has that time of its own beside them. The shorter the run, the larger the part of that time in what it costs. [`hive rent usage`](#see-how-much-of-their-time-had-a-run) says what the machines cost.
 
-**The machines that could take a run** are the connected ones and those that the dispatcher may still rent, up to the level's most, at `auto` and with a number. At the level `off`, and while the dispatcher can't rent, they are only the connected ones. It can't rent when AWS can't be reached or has just refused a launch, or when it started with [a file of the figures](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it) that it can't use. A machine that AWS refused for [a spike](#rent-a-spike) doesn't count, since the level goes on renting after that.
+**The machines that could take a run** are the connected ones and those that the dispatcher may still rent, up to the level's most, at `auto` and with a number. At the level `off`, and while the dispatcher can't rent, they are only the connected ones. It can't rent when AWS can't be reached or has just refused a launch, or when it started with [a file of the figures](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it) that it can't use.
 
 **While the dispatcher hasn't found out yet that it can't rent, a run is still split by the machines that it could rent.** Its shards then share the machines that are there. That is so in these cases:
 
@@ -753,7 +713,7 @@ When the dispatcher can't say how it stands, a run goes as one, and `hive test` 
 - **At `max`, the machines are there already,** so the shards rent no more than that level holds.
 - **After a change to the level `off`,** no more is rented for shards that wait already. They go to the machines that are there.
 
-**[A spike](#rent-a-spike) is something else:** it rents up to the most of `max` once, whatever runs wait, and changes nothing of how a run is split. A number rents nothing by itself: it only sets how many shards a run has at most. The machines of a spike take shards as any other run, and none is rented for a shard that one of them is free for.
+**A number rents nothing by itself:** it only sets how many shards a run has at most.
 
 What you set is kept in `~/.hive/dispatcher/rent-figures.json`, beside [how long a run waits](#set-how-long-a-run-waits-before-a-machine-is-rented-for-it), as a number, `"auto"` or `"off"`, such as `{"low":{"shards":8},"off":{"shards":"off"}}`. `hive test` reads it, and which level holds, only for a run that would go as 2 or more shards by how long its tests took.
 
@@ -784,12 +744,6 @@ The file `~/.hive/dispatcher/scaler.jsonl` has which machines the dispatcher [re
 
 A look that rents for runs and for spares adds a line for each of the two. The first machines that it launched count for the runs.
 
-[A spike](#rent-a-spike) has one line for all of its machines. Its `why` says how many were rented before, of the most of `max` that it rents up to, which is 32 by default:
-
-```
-{"time":"2026-12-22T17:20:09.000Z","did":"rented","machines":["rent-60417","rent-28835"],"why":"you spiked, with 30 of 32 rented"}
-```
-
 **Each try to rent that failed has a line too,** so you can count how often AWS had no machine for you, and why:
 
 ```
@@ -803,11 +757,11 @@ A look that rents for runs and for spares adds a line for each of the two. The f
 
 Which tries have a line:
 
-- **Each try has one line,** and the looks while the dispatcher [waits to try again](#let-hive-rent-by-itself) have none. At `max`, each machine that is refused has a line of its own, so one look can add 32 by default, and so can the next try a minute later. So can [a spike](#rent-a-spike), which has no next try.
-- **While AWS can't be reached,** the dispatcher asks again every 5 minutes, also at `max`, and at its next look once the profile is another. It adds a line each time that the level would rent a machine or a spike was asked for, and none otherwise, as at `low` with no run waiting.
+- **Each try has one line,** and the looks while the dispatcher [waits to try again](#let-hive-rent-by-itself) have none. At `max`, each machine that is refused has a line of its own, so one look can add 32 by default, and so can the next try a minute later.
+- **While AWS can't be reached,** the dispatcher asks again every 5 minutes, also at `max`, and at its next look once the profile is another. It adds a line each time that the level would rent a machine, and none otherwise, as at `low` with no run waiting.
 - **A machine that has gone while AWS can't be reached** still counts as on its way, since the dispatcher can't tell. That holds for each machine with no worker connected that was rented when AWS last answered, or that has [a price](tests.md#what-rented-machines-cost), also after 10 minutes. So a run that it could take adds no line, however long it waits, and the machine still counts towards the most that the level rents, such as the 32 of `max` by default.
 - **A launch for which hive can't tell whether it worked** counts as refused, and `why` says so. So does a rent that fails for a reason on this computer, such as prices that can't be read or saved.
-- **A launch that fails as the dispatcher stops, once `max` has ended, or for a spike once the level is `off`,** has no line.
+- **A launch that fails as the dispatcher stops or once `max` has ended** has no line.
 
 **A machine that you rent with `hive rent up` has no line,** also when it is refused, since that doesn't go through the dispatcher.
 

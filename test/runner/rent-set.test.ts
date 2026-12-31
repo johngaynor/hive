@@ -2,9 +2,8 @@
 // What hive rent set and hive rent reset say, how they end, what they save, and how
 // they take over the one idle time that rent-idle can still have, and the one setting
 // of the shards that rent-shards can. rent-level.test.ts, rent-level-rents.test.ts,
-// rent-level-idle.test.ts, rent-level-max.test.ts and rent-spike-rents.test.ts have how
-// the dispatcher goes by a figure that is set, and rent-shards-rents.test.ts how hive
-// test goes by the shards.
+// rent-level-idle.test.ts and rent-level-max.test.ts have how the dispatcher goes by a
+// figure that is set, and rent-shards-rents.test.ts how hive test goes by the shards.
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";

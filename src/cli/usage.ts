@@ -165,7 +165,7 @@ export const USAGE = `Usage:
   hive rent set <level> most <n>
                               Set how many machines are rented at most at low, moderate, aggressive or max, from 1 to 32 and more than the
                               level's spares, such as 10, and say what the level does then. The dispatcher goes by it from its next look.
-                              By default, it is 5 at low, 8 at moderate, and 32 at aggressive and at max, whose most a spike rents up to as well
+                              By default, it is 5 at low, 8 at moderate, and 32 at aggressive and at max
   hive rent set <level> spares <n>
                               Set how many spare machines low, moderate or aggressive has while a run waits or a rented machine has one,
                               from 0 to 8 and below the most that the level rents, such as 2, and say what the level does then.
@@ -184,10 +184,6 @@ export const USAGE = `Usage:
                               all three at once, from 1m to 60m, such as 5m. A spare stays while a run waits or a rented
                               machine has one, and for that long after. The dispatcher goes by it from its next look
   hive rent idle              Say how long that is, at each of the three when it isn't the same at all of them
-  hive rent spike             Have the dispatcher rent machines once, on spot only, until as many are rented in all as max rents at most,
-                              which is 32 by default, whatever the level's own most. The level stays, and gives each back once it is idle,
-                              but for its spares while a run waits or a rented machine has one.
-                              At off and at max it is refused
   hive rent profile <name>    Have hive ask AWS with that profile of the aws command from now on, also the dispatcher that runs,
                               once AWS has answered with it. With one whose key doesn't expire, hive still rents when your sign-in ends
   hive rent profile --make    Say what the next command would make at AWS, with which sign-in and in which region, and make nothing.

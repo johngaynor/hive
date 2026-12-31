@@ -6,7 +6,6 @@ import { figuresText, levelText, rentedByHand, resetFigure, setFigure, setLevel 
 import { makeProfile } from "../runner/make-profile.ts";
 import { profileText, removeProfile, setProfile } from "../runner/profile.ts";
 import { usageText } from "../runner/rent-usage.ts";
-import { askForSpike } from "../runner/spike.ts";
 import { say } from "./out.ts";
 
 /** hive rent: lists the machines that are rented now. */
@@ -50,11 +49,6 @@ export async function rentReset(level: string, figure?: string): Promise<void> {
 /** hive rent idle: sets how long a rented machine has no run before the dispatcher gives it back, at the three levels that have such a time, or with no `time` says how long that is. */
 export async function rentIdle(time?: string): Promise<void> {
   say(time === undefined ? idleText() : await setIdle(time));
-}
-
-/** hive rent spike: asks the dispatcher to rent machines once, until as many are rented as max holds, and leaves the level as it is. */
-export async function rentSpike(): Promise<void> {
-  say(await askForSpike());
 }
 
 /** hive rent profile: has hive ask AWS with the profile called `name` from now on, once AWS has answered with it, or with this computer's own sign-in for --none. With no `name` it says with which of them hive asks. */
