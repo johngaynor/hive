@@ -497,7 +497,7 @@ The view fetches nothing. So until [the commit that has hive's own routines](rou
 hive's routines aren't fetched yet. hive do fetches them.
 ```
 
-A `hive do` in a terminal, with or without a name, fetches them, and then each has its row. When they can't be used for another reason, such as a `routines/source.yaml` with a key that it can't have, there is no line, and `hive do` says why.
+`hive do` with no name, in a terminal, fetches them, and then each has its row. Start on a routine in `routines/` of the checkout doesn't fetch them. When they can't be used for another reason, such as a `routines/source.yaml` with a key that it can't have, there is no line, and `hive do` says why.
 
 In the same way, a routine with an import that isn't fetched yet has a row with what its own `factory.yaml` says, which is its `description`, or nothing when it has none. In place of the line on its card, the row says:
 

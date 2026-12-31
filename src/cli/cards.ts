@@ -212,11 +212,15 @@ export async function doNamed(name?: string, repo?: string): Promise<void> {
   }, picked, repo !== undefined);
 }
 
-/** Starts the card of the automation called `name`, which none of the routines `found` is called, as hive run starts a card of its text. When there is none, or hive can't tell, it says so, and lists what there is. While some routines can't be found, one of them may be called that, so it then says only why they can't. */
+/** Starts the card of the automation called `name`, which none of the routines `found` is called, as hive run starts a card of its text. When there is none, or hive can't tell, it says so, and lists what there is. While some routines can't be found, one of them may be called that, so it then says only why they can't, and why it can't tell of the automations either, if that is for another cause. */
 async function startNamed(name: string, found: Found, repo?: string): Promise<void> {
   const here = await automationsHere(repo);
   const isNone = here === null || "why" in here || cardOfAutomation(here, name) === null;
-  if (isNone && found.problem !== null) return fail(found.problem);
+  if (isNone && found.problem !== null) {
+    const causes = found.problem.split("\n- ").slice(1).map((one) => one.slice(one.indexOf(": ") + 2)); // Without the file that each is of.
+    const other = here !== null && "why" in here && !causes.every((cause) => here.why.includes(cause)) ? here.why : null; // The factory often imports the same commit.
+    return fail([found.problem, ...(other === null ? [] : [`Nor can hive tell whether an automation is called ${name}:\n${other}`])].join("\n\n"));
+  }
   if (here !== null && "why" in here && !here.unnamed) {
     fail(`There is no routine ${name}, and hive can't tell whether an automation is called that:\n${here.why}\n`);
     return complain(listRoutines(found));
@@ -281,11 +285,12 @@ function showDoing(text: string): void {
 
 /** The routines in `folders`, each with what it does, and below them why each that can't be used can't, such as one whose import can't be fetched, so that it doesn't keep the others from being listed. Last comes `problem`, once, which is why those that routines/source.yaml names can't be used. */
 export function listRoutines({ folders, problem }: Pick<Found, "folders" | "problem">): string {
-  const all: Routine[] = [];
+  const all: Pick<Routine, "name" | "description">[] = [];
   const unusable: string[] = [];
   for (const folder of folders) {
     try {
-      all.push(readOwnRoutine(folder));
+      const { name, description } = readOwnRoutine(folder);
+      all.push({ name: inOneLine(name), description: inOneLine(description) }); // They can be from a shared repo.
     } catch (error) {
       unusable.push(wrongWith(error));
     }

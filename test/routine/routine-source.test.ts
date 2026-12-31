@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { listRoutines } from "../../src/cli/cards.ts";
 import { FactoryError } from "../../src/factory/factory.ts";
 import { readOwnRoutine } from "../../src/routine/routine.ts";
 import { findRoutines, readSource } from "../../src/routine/source.ts";
@@ -116,6 +117,22 @@ test("a routine at that commit with a link in it can't be used, and one of the c
     return true;
   });
   assert.equal(path.basename(mine!), "mine");
+  assert.equal(readOwnRoutine(mine!).step.prompt, "A key.");
+});
+
+test("the list of hive do has a routine of that commit in one line each, also with a line break in its name or in what it does, and one that can't be used", (t) => {
+  const { commit } = sharedRepo(t);
+  const sha = commit((work) => {
+    const [good, bad] = ["a\nb", "c\nd"].map((name) => path.join(work, "routines", name)) as [string, string];
+    cpSync(ROUTINE, good, { recursive: true });
+    const spec = path.join(good, "factory.yaml");
+    writeFileSync(spec, readFileSync(spec, "utf8").replace(/^description: .*$/m, 'description: "One\\n  two   Looks real\\tor not"'));
+    mkdirSync(bad);
+    writeFileSync(path.join(bad, "factory.yaml"), "name: Broken\n");
+  });
+  const [, row, , unusable] = listRoutines(findRoutines({ root: pinned(t, sha) })).split("\n");
+  assert.equal(row, "  a␊b   One␊  two   Looks real␉or not");
+  assert.ok(unusable!.endsWith("/routines/c␊d can't be used:"), unusable);
 });
 
 test("a path that isn't in the commit that source.yaml names is why its routines can't be used, and not that they aren't fetched", (t) => {

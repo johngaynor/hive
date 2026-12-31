@@ -12,7 +12,7 @@ import { readEnded } from "../../src/routine/ended.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { findRoutines } from "../../src/routine/source.ts";
 import { sharedRepo, sharedRoutine, tempFolder } from "../factory/imports-shared.ts";
-import { shippedRoutine } from "../factory/shipped-shared.ts";
+import { shippedRoutine, unfetchShipped } from "../factory/shipped-shared.ts";
 import { API_KEY, ROUTINE, answered, clonedRepo, commands, event, fakeClaude, fakeGhIssue, fakeKeychain, inSpace, linkSecondRepo, ownSpaceFolder, setAccount, setBilling, setEnv, subagentEvent, subagentStarted, swap } from "../fake-claude.ts";
 import { FACTORY, asks } from "../fake-cli.ts";
 import { CLI, cutShortIn, endedIn, hive, numbered, stateOf, testing } from "./routine-shared.ts";
@@ -208,6 +208,26 @@ for (const [what, change, name, says] of NOT_STARTED) {
     else if (name === "nope") assert.ok(stderr.endsWith(`${HEAD}node ${CLI} do <automation>:\n  tidy\n`), stderr);
     assert.deepEqual(leftIn(checkout), before);
     assert.deepEqual(claude.calls(), []);
+  });
+}
+
+/** Each row is why hive can't tell the automations of `tidy`, with where hive do is run, and what it says of that. */
+const NEITHER_TOLD: [why: string, where: RunFrom, change: (factory: string) => void, says: RegExp][] = [
+  ["no repo is named", "the folder of a space with two repos", (factory) => automate(factory, "tidy"), /^The space acme has several repos, [^]*\nName the repo: hive do --repo <name> <automation>\n$/],
+  ["the factory can't be read", "the folder of a space with one repo", broken, /^The factory ours that the space names is the space's own, [^\n]*\n\S*\/ours can't be used:\n- factory\.yaml: /],
+];
+for (const [why, where, change, says] of NEITHER_TOLD) {
+  test(`while the commit of hive's own routines can't be fetched and ${why}, hive do with a name says why it can tell of neither the routines nor the automations, and makes nothing`, (t) => {
+    const claude = fakeClaude(t, []);
+    const { checkout, from } = ours(t, where, change);
+    const before = leftIn(checkout);
+    unfetchShipped(t);
+    const { status, stdout, stderr } = hive(from, "do", "tidy");
+    assert.deepEqual([status, stdout], [1, ""]);
+    const [routines, automations] = stderr.split("\n\nNor can hive tell whether an automation is called tidy:\n");
+    assert.match(routines!, /^The routines that routines\/source\.yaml names can't be used:\n- routines\/source\.yaml: git couldn't fetch [^\n]+$/);
+    assert.match(automations ?? "", says);
+    assert.deepEqual([leftIn(checkout), claude.calls()], [before, []]);
   });
 }
 

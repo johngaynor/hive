@@ -232,7 +232,7 @@ path: routines
 - **Each folder right under that `path` with a `factory.yaml` is a routine,** by the folder's name. A link there is none. hive reads its step, its worker, its prompt and hive's own keys from that folder.
 - **The file has these two keys and no other.** `source` is `<owner>/<repo>@<40-character SHA>`, for a repo on GitHub, and `path` is a folder of that repo, by its path from the root. Anything else is a problem, such as `routines/source.yaml: it has no path`, and none of the routines there can be used until it is put right.
 - **A routine there with a link in its folder can't be used,** since the link could lead out of the commit: `stages/judge.md is a link, and hive takes only files`.
-- **`hive do` fetches the commit when it isn't fetched yet,** with a routine's name or with none, into `~/.hive/sources`, as [an import is](the-factory-spec.md#fetching-them). It is fetched once for all of them, so only the first `hive do` after a new commit needs GitHub. [The view Routines in Herdr](your-cards-in-herdr.md#the-view-routines) fetches nothing, and says that they aren't fetched yet until then.
+- **`hive do` fetches the commit when it isn't fetched yet,** with no name, or with any but that of a routine in `routines/` of the checkout, into `~/.hive/sources`, as [an import is](the-factory-spec.md#fetching-them). It is fetched once for all of them, so only the first such `hive do` after a new commit needs GitHub for it. [The view Routines in Herdr](your-cards-in-herdr.md#the-view-routines) fetches nothing, and says that they aren't fetched yet until then.
 - **When it can't be fetched,** `hive do` with the name of one of them says only why and fails, before anything is made. With no name, it lists the routines in `routines/` of the checkout, and says why once, below them. Those can still be done:
 
   ```
@@ -395,6 +395,6 @@ hive starts nothing, and exits with 1, when:
 
 To tell whether both have the name, `hive do` reads the factory for a routine too, and [fetches what that imports](the-factory-spec.md#fetching-them) if it isn't fetched yet. When the factory can't be read, or the repo is in no space, the routine runs all the same.
 
-While [hive's own routines](#where-the-routines-are) can't be used, such as when their commit can't be fetched, hive can't tell whether one of them has the name. An automation of that name then starts all the same. With a name that no automation has either, `hive do` says only why the routines can't be used, and exits with 1.
+While [hive's own routines](#where-the-routines-are) can't be used, such as when their commit can't be fetched, hive can't tell whether one of them has the name. An automation of that name then starts all the same. With any other name, `hive do` says why the routines can't be used, and exits with 1. When it can't tell of the automations either, for another reason, such as that the space has several repos and none is named, it says that below.
 
 [The view Routines in Herdr](your-cards-in-herdr.md#the-view-routines) has only the routines.
