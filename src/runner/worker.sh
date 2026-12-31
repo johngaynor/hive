@@ -575,15 +575,17 @@ ahead() {
 # sandbox, and an earlier run's tests may have written a config that would have it run
 # a command of theirs, as core.fsmonitor or a hook in core.hooksPath, which --no-verify
 # doesn't skip. The tests themselves still get the config, so it isn't exported.
-# $tester does it in a folder of its own, which this user can't enter.
+# $tester does it in a folder of its own, which this user can't enter. It gets the archive
+# opened, since it can't enter the folder of that either.
 unpack() {
-  local size
-  read -r size <&4 && head -c "$size" <&4 |
-    if [ -n "$tester" ]; then
-      sudo -n -H -u "$tester" bash -c "$(declare -f untar)"'; cd -- "$1" && untar' hive "$own/repo"
-    else
-      untar
-    fi
+  local kept
+  read -r kept <&4
+  [ "$kept" = whole ] || { echo "$kept"; return 1; }
+  if [ -n "$tester" ]; then
+    sudo -n -H -u "$tester" bash -c "$(declare -f untar)"'; cd -- "$1" && untar' hive "$own/repo"
+  else
+    untar
+  fi < "$book/archive"
 }
 
 # Makes the repo of the tests in this folder, from the archive on stdin.
@@ -802,14 +804,23 @@ folders() {
 }
 folders && holder $$ > "$book/holder" && mkfifo "$book/in" && : > "$sealed" || fail "couldn't make a folder in $runs"
 
-# Passes stdin on, so that its end is seen while nothing reads it. The pipe is
-# opened to write too, or this would wait until something does read it.
+# Keeps the archive in a file until its turn to be unpacked, however long that takes, and says
+# in the pipe once it has it all, or why it can't. So all of stdin is read at once, and its
+# end is heard whatever this script does then. In a pipe, an archive that is bigger than that
+# holds would keep it from being heard. The pipe is opened to write too, or this would
+# wait until something does read it.
 exec 4<> "$book/in"
-pass_on() {
-  cat <&3 >&4
+keep_archive() {
+  local size said
+  read -r size <&3 || return
+  if said=$({ head -c "$size" <&3 > "$book/archive"; } 2>&1); then echo whole; else echo "${said%%$'\n'*}"; fi >&4
+}
+watch_stdin() {
+  keep_archive
+  cat <&3 > /dev/null
   kill -TERM $$
 }
-start pass_on > /dev/null 2>&1
+start watch_stdin > /dev/null 2>&1
 watcher=$!
 command -v caffeinate > /dev/null && caffeinate -i -w $$ > /dev/null 2>&1 & # A Mac could fall asleep partway.
 
@@ -831,6 +842,7 @@ if [ -n "$tester" ]; then
   sudo -n install -d -o "$tester" -g "$tester" -m 700 "$own/repo" || fail "couldn't make a folder in $runs"
 fi
 run unpack > "$book/said" 2>&1 || fail "couldn't unpack the checkout: $(cat "$book/said")"
+rm -f "$book/archive"
 report=$own/report
 : > "$report"
 [ -z "$tester" ] || chmod 666 "$report"

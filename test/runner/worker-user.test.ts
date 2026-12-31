@@ -6,6 +6,7 @@
 // sandbox, and what a worker says of that at its start.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
@@ -116,8 +117,8 @@ interface Machine {
 
 interface Running {
   said: () => string;
-  /** Closes stdin, with which the worker stops a run. */
-  stop: () => void;
+  /** Closes stdin as the worker does to stop a run, and gives back how the script then ended. */
+  stop: () => Promise<number | null>;
   ended: Promise<number | null>;
 }
 
@@ -136,12 +137,10 @@ interface Made {
   packages?: string;
   /** How many seconds apt-get update is tried again for, which it is at once here. */
   updateLimit?: number;
-  /** How many more bytes the archive of a run is said to have than come, for which its unpacking waits. */
-  missing?: number;
 }
 
 /** A rented machine whose tests do `just`. */
-function machine(t: TestContext, just: string, { mark = "tester\n", isMac = false, allows = false, shard = "", without = "", packages = "", updateLimit = 300, missing = 0 }: Made = {}): Machine {
+function machine(t: TestContext, just: string, { mark = "tester\n", isMac = false, allows = false, shard = "", without = "", packages = "", updateLimit = 300 }: Made = {}): Machine {
   const box = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-box-")));
   t.after(() => rmSync(box, { recursive: true, force: true }));
   const at = (...parts: string[]) => path.join(box, ...parts);
@@ -167,17 +166,25 @@ function machine(t: TestContext, just: string, { mark = "tester\n", isMac = fals
     assert.ok(text.includes(`${real}\n`), `the script has ${real}`);
     text = text.replaceAll(`${real}\n`, `${own}\n`);
   }
-  // -b 1, since a Mac's tar otherwise makes it 10 KB, which its fifo has no room for. A run that waits for its turn would then not see its stdin end.
-  const files = execFileSync("tar", ["-b", "1", "-czf", "-", "-C", repoWithFile(t).checkout, "justfile"]);
-  assert.ok(files.length <= 4096, `${files.length} bytes`);
+  // More than all pipes on the way hold, as nearly every real checkout is, so that a script that leaves some of it unread doesn't see its stdin end.
+  const { checkout } = repoWithFile(t);
+  writeFileSync(path.join(checkout, "random"), randomBytes(2 ** 20));
+  const files = execFileSync("tar", ["-czf", "-", "-C", checkout, "justfile", "random"], { maxBuffer: Infinity });
+  assert.ok(files.length > 2 ** 20, `${files.length} bytes`);
   const start = (...args: string[]) => {
     const script = spawn("bash", ["-c", text, "hive", "mini", ...args], { stdio: ["pipe", "pipe", "pipe"] });
     let said = "";
     for (const output of [script.stdout, script.stderr]) output.on("data", (chunk: Buffer) => (said += chunk));
     script.stdin.on("error", () => {}); // It may end without reading it all.
-    script.stdin.write(`${files.length + missing}\n`);
+    script.stdin.write(`${files.length}\n`);
     script.stdin.write(files); // It stays open, since the script stops the tests when it ends.
-    return { said: () => said, stop: () => script.stdin.end(), ended: once(script, "close").then(([code]) => code as number | null) };
+    const ended = once(script, "close").then(([code]) => code as number | null);
+    const stop = async () => {
+      script.stdin.destroy();
+      await until("the stopped run has ended", () => script.exitCode !== null); // Rather than wait for good for one that hasn't heard it.
+      return ended;
+    };
+    return { said: () => said, stop, ended };
   };
   return { at, home, start, calls: () => (existsSync(at("calls")) ? readFileSync(at("calls"), "utf8").trim().split("\n") : []) };
 }
@@ -257,8 +264,7 @@ test("a run that is stopped while apt-get installs ends at once, and leaves apt-
   await until("it installs", () => existsSync(at("installing")) && readFileSync(at("installing"), "utf8").endsWith("\n"));
   const apt = Number(readFileSync(at("installing"), "utf8"));
   remember(apt);
-  run.stop();
-  assert.equal(await run.ended, 143, run.said());
+  assert.equal(await run.stop(), 143, run.said());
   assert.deepEqual([isGoing(apt), existsSync(at("finished")), readdirSync(at("runs"))], [true, false, []]);
   writeFileSync(at("go"), "");
   await until("apt-get has ended", () => !isGoing(apt));
@@ -424,8 +430,7 @@ for (const [how, first, then, leaves, code, isStopped] of ENDS) {
     const left = readFileSync(at("left"), "utf8").trim().split("\n");
     assert.equal(left.length, leaves);
     remember(...left.map(Number));
-    if (isStopped) run.stop();
-    assert.equal(await run.ended, code, run.said());
+    assert.equal(await (isStopped ? run.stop() : run.ended), code, run.said());
     await until("all has stopped", () => !left.some(isGoing), 5);
     // Here, this user's own KILL reaches all of it too, so what root's has done is only seen by these.
     assert.doesNotMatch(run.said(), /can't be stopped/);
@@ -490,14 +495,25 @@ test("a run whose tests leave what can't be stopped says so after their output, 
 });
 
 test("a run that is stopped as it unpacks stops what does that", async (t) => {
-  const { at, start, calls } = machine(t, 'touch "$BOX/ran"', { missing: 1 });
+  const { at, start, calls } = machine(t, 'touch "$BOX/ran"');
+  writeFileSync(at("bin/tar"), '#!/bin/sh\necho $$ > "$BOX/unpacking"\nexec sleep 300\n', { mode: 0o755 });
   const run = start("run");
-  await until("it unpacks", () => calls().some((call) => call.startsWith("-n -H -u tester bash -c ")));
+  await until("it unpacks", () => existsSync(at("unpacking")) && readFileSync(at("unpacking"), "utf8").endsWith("\n"));
+  const tar = Number(readFileSync(at("unpacking"), "utf8"));
+  remember(tar);
   const stops = () => calls().filter((call) => call === "-n pkill -TERM -U tester").length;
   assert.equal(stops(), 1, "it has stopped what was there before");
-  run.stop();
-  assert.equal(await run.ended, 143, run.said());
+  assert.equal(await run.stop(), 143, run.said());
   assert.ok(stops() > 1, calls().join("\n"));
+  await until("tar has ended", () => !isGoing(tar));
+  assert.deepEqual([existsSync(at("ran")), readdirSync(at("runs"))], [false, []]);
+});
+
+test("a run whose archive can't be kept, as when the disk is full, doesn't start, and says why", async (t) => {
+  const { at, start } = machine(t, 'touch "$BOX/ran"');
+  commands(t, { head: '[ "$1" != -c ] || { echo "head: No space left on device" >&2; exit 1; }\nexec /usr/bin/head "$@"' });
+  const run = start("run");
+  assert.deepEqual([await run.ended, run.said()], [255, "mini: couldn't unpack the checkout: head: No space left on device\n"]);
   assert.deepEqual([existsSync(at("ran")), readdirSync(at("runs"))], [false, []]);
 });
 
@@ -507,8 +523,7 @@ test("a run that waits for its turn and is stopped stops nothing of the run ahea
   await until("the first runs", () => existsSync(at("ran")));
   const second = start("run");
   await until("the second waits", () => second.said().includes("waiting for the test runs ahead of this one: 1"));
-  second.stop();
-  assert.equal(await second.ended, 143);
+  assert.equal(await second.stop(), 143, second.said());
   writeFileSync(at("go"), "");
   assert.equal(await first.ended, 0, first.said());
 });
