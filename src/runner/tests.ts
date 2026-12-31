@@ -7,7 +7,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import type { ChildProcess, SpawnSyncReturns } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { closeSync, existsSync, ftruncateSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, ftruncateSync, lstatSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -643,16 +643,21 @@ function whyNoAreas(checkout: string, areas: string[], routine: RoutineNote | nu
 const DUMPED = `command -v just > /dev/null || exit 127
 exec just --dump --dump-format json`;
 
+/** Whether the test recipe in the justfile of `checkout` takes any number of arguments. Throws as recipesOf does. */
+export function takesAreas(checkout: string): boolean {
+  return recipesOf(checkout).takesAreas;
+}
+
 /**
- * Whether the test recipe in the justfile of `checkout` takes any number of
- * arguments. A justfile can import any file, and just quotes the line that it
+ * What the justfile of `checkout` has: whether its test recipe takes any number of
+ * arguments, and whether there is a recipe changed, which askRecipe runs. A justfile can import any file, and just quotes the line that it
  * can't read. So on a Mac just runs in the tests' sandbox, which hides the user's
  * keys, and an agent is told nothing of what just said, only that it can't read
  * the justfile, or that it was ended or couldn't start. Where there is no
  * sandbox-exec, just runs with none, also when the tests may not. Throws why when just can't
  * say, when there is none, or when the sandbox can't start.
  */
-export function takesAreas(checkout: string): boolean {
+export function recipesOf(checkout: string): { takesAreas: boolean; hasChanged: boolean } {
   const { shell, script, done } = sandboxed(checkout, { script: DUMPED, onlyReads: true });
   let ran: SpawnSyncReturns<string>;
   try {
@@ -669,10 +674,64 @@ export function takesAreas(checkout: string): boolean {
     throw new HiveError(`just can't say whether this repo's just test takes areas: ${(!isAgents && stderr?.trim()) || how}`);
   }
   const { recipes } = JSON.parse(stdout) as { recipes: Record<string, { parameters: { kind: string }[] }> };
-  return recipes.test?.parameters.some(({ kind }) => kind === "star" || kind === "plus") ?? false;
+  return { takesAreas: recipes.test?.parameters.some(({ kind }) => kind === "star" || kind === "plus") ?? false, hasChanged: recipes.changed !== undefined };
 }
 
 const NO_JUST = "just isn't installed, or isn't on your PATH";
+
+/** How long the repo's own recipe changed can take, in seconds. docs/tests.md names it too. */
+export const RECIPE_LIMIT = 60;
+
+/** Runs just changed, and starts it no more once a signal has reached it. just isn't the last command, so that no shell runs it in its own place: overdue.sh goes by what the shell started. */
+const ASKS = `stopped=
+trap stopped=yes INT TERM HUP
+command -v just > /dev/null || exit 127
+[ -z "$stopped" ] || exit 1
+just changed
+exit $?`;
+
+/** How the repo's recipe changed ended, and what it printed. */
+interface Asked {
+  code: number;
+  /** hive was stopped meanwhile, and the recipe with it. */
+  stopped: boolean;
+  /** It took longer than it may, so it was stopped. */
+  overdue: boolean;
+  out: string;
+  err: string;
+}
+
+/**
+ * Runs the recipe changed of the justfile in `checkout`, which picks the areas for
+ * hive test --changed, with `files` on its standard input, one on each line. It is
+ * the repo's own code, so it gets the environment of the tests and runs in their
+ * sandbox, but can't write the checkout or its git folders there. Where there is no
+ * sandbox-exec, it runs only once the owner has let the tests run, as sandboxed
+ * says, or this throws why not. After `limit` seconds, or when hive is stopped,
+ * overdue.sh stops it with all that it started. What it reads and prints goes
+ * through files, so that nothing that it leaves running can hold this up.
+ */
+export async function askRecipe(checkout: string, files: string[], limit: number): Promise<Asked> {
+  const { shell, script, done } = sandboxed(checkout, { script: ASKS, onlyReads: true, runsRepo: true });
+  const open: number[] = [];
+  let folder: string | undefined;
+  try {
+    folder = mkdtempSync(path.join(tmpdir(), "hive-changed-"));
+    const [input, out, err] = ["files", "out", "err"].map((name) => path.join(folder!, name)) as [string, string, string];
+    writeFileSync(input, files.map((file) => `${file}\n`).join(""), { mode: 0o600 });
+    open.push(openSync(input, "r"), openOwn(out, "a"), openOwn(err, "a"));
+    const watch = await watchRun("ignore", "watch_limit", String(limit));
+    const recipe = spawn(shell, ["-c", script, "hive"], { cwd: checkout, stdio: open, env: testsEnv() });
+    watch.begin(recipe);
+    const { code, stopped } = await end(recipe, watch.stop);
+    const overdue = await watch.end();
+    return { code, stopped, overdue, out: readFileSync(out, "utf8"), err: readFileSync(err, "utf8") };
+  } finally {
+    for (const file of open) closeSync(file);
+    if (folder !== undefined) rmSync(folder, { recursive: true, force: true });
+    done();
+  }
+}
 
 /**
  * Runs the tests in a routine's checkout, as runTests does elsewhere. Its agent
@@ -1132,7 +1191,12 @@ async function testHere(folder: string, { out, areas = [], load, filesRan }: Own
   });
 }
 
-/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. Nor do they get a TEST_SHARD or a TEST_WITHOUT, since a run here is never split. They get none of hive's keys, since they could print them, nor the tokens for GitHub and Claude, since what they run would use the human's accounts with them, though this process keeps both in its own environment, where a test that means harm may read them, nor the hooks folder that hive sets for an agent's git, since they may make repos with hooks of their own. On a Mac, they run in hive's sandbox, as sandboxed says. With `load`, overdue.sh notes the load of the run in a file of git's folder that the tests can't write, as all of hive's there start alike, and `load` is told what it says once the run has ended by itself. It notes there when each test file ran too, and `filesRan` is told that. */
+/** The environment of what hive runs of the repo here: its tests, which can report in the file `report`, and its recipe changed, which has none. It isn't told whether an agent runs it, or hive's own tests would run as if each were an agent's. Nor does it get a TEST_SHARD or a TEST_WITHOUT, since a run here is never split. It gets none of hive's keys, since it could print them, nor the tokens for GitHub and Claude, since what it runs would use the human's accounts with them, though this process keeps both in its own environment, where code that means harm may read them, nor the hooks folder that hive sets for an agent's git, since it may make repos with hooks of their own. */
+function testsEnv(report?: string): NodeJS.ProcessEnv {
+  return { ...withoutHooksEntry(keylessEnv()), GH_TOKEN: undefined, GITHUB_TOKEN: undefined, CLAUDE_CODE_OAUTH_TOKEN: undefined, ANTHROPIC_AUTH_TOKEN: undefined, HIVE_FOR_AGENT: undefined, TEST_SHARD: undefined, TEST_WITHOUT: undefined, HIVE_TESTS_REPORT: report };
+}
+
+/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. The rest of their environment is as testsEnv says. On a Mac, they run in hive's sandbox, as sandboxed says. With `load`, overdue.sh notes the load of the run in a file of git's folder that the tests can't write, as all of hive's there start alike, and `load` is told what it says once the run has ended by itself. It notes there when each test file ran too, and `filesRan` is told that. */
 async function testInto(folder: string, out: number | "inherit", areas: string[], load?: (lines: string) => void, filesRan?: (lines: string) => void): Promise<Tested> {
   const { shell, script, done } = sandboxed(folder);
   const loadFile = load === undefined ? undefined : fileOf(folder, `hive-routine-load-${process.pid}.txt`);
@@ -1140,8 +1204,8 @@ async function testInto(folder: string, out: number | "inherit", areas: string[]
     noteTests(folder, "running the tests", areas);
     const report = testsReport(folder);
     if (loadFile !== undefined) rmSync(loadFile, { force: true }); // A hive that was killed may have left it.
-    const watch = await watchRun(report, out, loadFile);
-    const tests = spawn(shell, ["-c", script, "hive", ...areas], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...withoutHooksEntry(keylessEnv()), GH_TOKEN: undefined, GITHUB_TOKEN: undefined, CLAUDE_CODE_OAUTH_TOKEN: undefined, ANTHROPIC_AUTH_TOKEN: undefined, HIVE_FOR_AGENT: undefined, TEST_SHARD: undefined, TEST_WITHOUT: undefined, HIVE_TESTS_REPORT: report } });
+    const watch = await watchRun(out, "watch_run", report, loadFile ?? "");
+    const tests = spawn(shell, ["-c", script, "hive", ...areas], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: testsEnv(report) });
     watch.begin(tests);
     let times = "";
     tests.stdio[3]!.on("data", (chunk: Buffer) => (times += chunk));
@@ -1157,15 +1221,25 @@ async function testInto(folder: string, out: number | "inherit", areas: string[]
 }
 
 /**
- * Has overdue.sh watch over a run here that is about to begin and reports in
- * `report`, from a process group of its own, so that Ctrl-C doesn't reach it.
+ * Has overdue.sh watch over a run here that is about to begin, from a process
+ * group of its own, so that Ctrl-C doesn't reach it. `how` is the function there
+ * that does, with its arguments: watch_run for the tests, with the file that they
+ * report in and one for the load of the run, or "" for none, which has its mark once
+ * this ends, and watch_limit for the repo's recipe changed, with its seconds.
  * `begin` tells it the run's shell. `end` is for when the run has ended, and
  * says whether overdue.sh ended it, once that has stopped all that was left.
- * What it says goes to `out`, beside what the tests print. With `loadFile`, it
- * notes the load of the run too, and has written its mark there once it ends.
+ * `stop` has watch_limit stop the run now.
+ * What it says goes to `out`, beside what the tests print.
  */
-async function watchRun(report: string, out: number | "inherit", loadFile = ""): Promise<{ begin: (shell: ChildProcess) => void; end: () => Promise<boolean> }> {
-  const watcher = spawn("/bin/sh", ["-c", `${scriptText("overdue.sh")}\nwatch_run "$1" "$2"`, "hive", report, loadFile], { stdio: ["pipe", "pipe", out], detached: true });
+async function watchRun(out: number | "inherit" | "ignore", how: "watch_run" | "watch_limit", ...args: string[]): Promise<{ begin: (shell: ChildProcess) => void; stop: () => void; end: () => Promise<boolean> }> {
+  const watcher = spawn("/bin/sh", ["-c", `${scriptText("overdue.sh")}\n${how} "$@"`, "hive", ...args], { stdio: ["pipe", "pipe", out], detached: true });
+  const send = (signal: NodeJS.Signals) => {
+    try {
+      process.kill(-watcher.pid!, signal);
+    } catch {
+      // It has ended already.
+    }
+  };
   const exited = once(watcher, "exit") as Promise<[number | null]>;
   const [stdin, stdout] = [watcher.stdin!, watcher.stdout!]; // Both are pipes.
   stdin.on("error", () => {}); // It may have failed. The tests run all the same.
@@ -1173,12 +1247,9 @@ async function watchRun(report: string, out: number | "inherit", loadFile = ""):
   await once(stdout, "close"); // It has seen what was there before the run.
   return {
     begin: (shell) => stdin.end(`${shell.pid}\n`),
+    stop: () => send("SIGUSR1"),
     end: async () => {
-      try {
-        process.kill(-watcher.pid!, "SIGTERM");
-      } catch {
-        // It has ended already.
-      }
+      send("SIGTERM");
       return (await exited)[0] === 1;
     },
   };
@@ -1237,11 +1308,14 @@ interface Sandboxed {
  * there is no sandbox-exec. On a Mac, the script can then write nothing in the
  * checkout, also when that is in
  * a temporary folder. So it runs in the checkout of hive that runs this too.
+ * With `runsRepo` beside that, for a script that runs the repo's code but isn't to
+ * write the checkout, it needs that file after all, and on a Mac the script can't
+ * write the checkout's git folders either, wherever they are.
  */
-function sandboxed(folder: string, { script = MEASURED, onlyReads = false }: { script?: string; onlyReads?: boolean } = {}): Sandboxed {
+function sandboxed(folder: string, { script = MEASURED, onlyReads = false, runsRepo = !onlyReads }: { script?: string; onlyReads?: boolean; runsRepo?: boolean } = {}): Sandboxed {
   const unsandboxed = { shell: "/bin/sh", script, done: () => {} };
   if (!existsSync(SANDBOX)) {
-    if (!onlyReads && !existsSync(unsandboxedFile())) throw new HiveError(NO_SANDBOX);
+    if (runsRepo && !existsSync(unsandboxedFile())) throw new HiveError(NO_SANDBOX);
     return unsandboxed;
   }
   const marks = mkdtempSync(path.join(tmpdir(), "hive-sandbox-"));
@@ -1250,10 +1324,11 @@ function sandboxed(folder: string, { script = MEASURED, onlyReads = false }: { s
     const mark = path.join(marks, "sealed");
     writeFileSync(mark, "", { mode: 0o600 });
     let [rules, writable] = [`deny ${folder}`, ""];
-    if (!onlyReads) {
+    if (runsRepo) {
       const folders = gitFolders(folder);
-      rules = gitRules(folder, folders);
-      writable = [...new Set([folders.top, folders.own, folders.shared])].join("\n");
+      const all = [...new Set([folders.top, folders.own, folders.shared])];
+      if (onlyReads) rules = all.map((one) => `deny ${one}`).join("\n");
+      else [rules, writable] = [gitRules(folder, folders), all.join("\n")];
     }
     const settings = `${sandboxSettings()}sandbox=${quoted(SANDBOX)}\nsealed=${quoted(mark)}\ngit_rules=${quoted(rules)}\nwritable=${quoted(writable)}\n${scriptText("sandbox.sh")}`;
     const chosen = spawnSync("/bin/bash", ["-c", `${settings}\nsandbox_kind && echo "$sandboxing" || { echo "$said" >&2; exit 1; }`], { cwd: folder, encoding: "utf8", env: keylessEnv() });

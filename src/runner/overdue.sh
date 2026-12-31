@@ -16,6 +16,10 @@
 # seconds, 5 when that isn't a whole number of them, and once more as it ends.
 # With it, it notes when each test file started and ended, on the same clock,
 # when the tests report those.
+#
+# watch_limit is for the repo's own recipe changed, which hive test --changed asks
+# for the areas: it stops that at its limit, or when hive is stopped, by the same
+# looks at what is the run's.
 
 # The process of the shell that runs just test, and its process group.
 shell=
@@ -31,6 +35,9 @@ since=
 # has reported for 5 minutes.
 why=
 hung=
+# Yes when stop_run is to stop what is left also once the shell has ended, as
+# watch_limit has it when hive is stopped.
+anyway=
 # What a signal to the run's processes is sent with, and the id of the user whose
 # processes alone are then said to be stopped. worker.sh sets both when the tests
 # run as another user, through a sudo of hive's own, which is among ours.
@@ -143,7 +150,7 @@ is_overdue() {
 # not while that shell still runs: whoever runs this waits for it, and nothing else would
 # end it.
 stop_run() {
-  look && kill -0 "$shell" && [ -n "$ours" ] || return 1
+  look && { [ -n "$anyway" ] || kill -0 "$shell"; } && [ -n "$ours" ] || return 1
   trap "" TERM # Whoever runs this stops it once the run has ended, which is now partway.
   files=
   [ -z "$hung" ] || files=$(unended "$1") # Before it stops any, since a file that is stopped may be reported as ended.
@@ -329,5 +336,51 @@ watch_run() {
     [ -z "$load_file" ] || { sample end; note_files "$1"; { load_mark; files_mark; } > "$load_file"; }
     exit 1
   done
+  exit 0
+}
+
+# Watches over a command on this machine that has $1 seconds, for the hive that
+# started this, which tells it the command's shell as it tells watch_run. It stops
+# the command with all that it started, and exits with 1, once that takes longer,
+# once hive sends USR1, since hive itself is stopped, and once hive is gone. hive
+# sends TERM when the command has ended, and then it exits with 0, unless USR1 came
+# too: Ctrl-C can end the command before this has stopped what it started.
+#
+# While ps fails, it can't tell what the command started. After 20 looks in a row
+# that found nothing to stop, it kills only the shell and what that started itself,
+# so that hive doesn't wait for them.
+watch_limit() {
+  ended=
+  trap 'ended=yes' TERM
+  trap 'anyway=yes' USR1
+  exec 5>&2 2> /dev/null
+  group=$(ps -o pgid= -p "$PPID" | ids)
+  there=$(processes | awk -v own="$group" '$3 == own { print $1, $5, $6, $7, $8, $9 }')
+  exec > /dev/null
+  read -r shell || read -r shell || exit 0 # A signal can end the first.
+  from=$(date +%s)
+  why="The command is stopped, with these processes:"
+  while :; do
+    look
+    kill -0 "$PPID" || anyway=yes
+    [ -z "$anyway" ] || break
+    [ -z "$ended" ] && kill -0 "$shell" || exit 0
+    [ $(($(date +%s) - from)) -le "$1" ] || break # More than that, since these are whole seconds.
+    sleep 1
+  done
+  trap "" TERM USR1
+  did=
+  missed=0
+  while :; do
+    if stop_run; then did=yes missed=0; else missed=$((missed + 1)); fi
+    kill -0 "$shell" || break
+    if [ "$missed" -ge 20 ]; then
+      did=yes
+      pkill -KILL -P "$shell"
+      kill -KILL "$shell"
+    fi
+    sleep 0.1
+  done
+  [ -z "$did" ] || exit 1
   exit 0
 }

@@ -50,9 +50,9 @@ That is so wherever hive runs the tests: in the checkout, through [the dispatche
 
 A repo takes areas when the `test` recipe in its `justfile` has a parameter for any number of them, as in `test *areas:`, and hands them on with `{{areas}}`. Its tests should then [report the total](#how-far-the-tests-are) of those areas only.
 
-hive asks `just` for that before it runs the tests, with `just --dump`, which runs nothing of the justfile. A justfile can `import` any file, and `just` quotes the line that it can't read. So on a Mac, `just` then runs in [the sandbox of the tests](#taking-turns-with-the-tests), also while a dispatcher runs, where it can't read your keys and sign-ins, nor write anything in the checkout. When `just` can't read the justfile, a run of yours prints what `just` said, and an agent is told only `just can't read this repo's justfile, so hive can't tell whether its just test takes areas`. A computer without `sandbox-exec` runs `just` with no sandbox, so there a run of yours can print a line of such a file.
+hive asks `just` for that before it runs the tests, and with `--changed` also whether there is [a recipe `changed`](#when-the-repos-own-recipe-picks-the-areas), with `just --dump`, which runs nothing of the justfile. A justfile can `import` any file, and `just` quotes the line that it can't read. So on a Mac, `just` then runs in [the sandbox of the tests](#taking-turns-with-the-tests), also while a dispatcher runs, where it can't read your keys and sign-ins, nor write anything in the checkout. When `just` can't read the justfile, a run of yours prints what `just` said, and an agent is told only `just can't read this repo's justfile, so hive can't tell whether its just test takes areas`. A computer without `sandbox-exec` runs `just` with no sandbox, so there a run of yours can print a line of such a file.
 
-**Say in the repo's `CLAUDE.md` which areas a change needs,** since [hive gives its text to each agent](what-an-agent-can-do.md#what-an-agent-can-do), or give the repo a `test/changed.yaml`, so that `hive test --changed` picks them, as below. An agent that can't tell leaves it to `hive test --changed`, which runs all the tests where it can't pick. hive's own is in [`CLAUDE.md`](../CLAUDE.md#which-test-areas-a-change-needs), which has its agents run `hive test --changed`, and lists the files that need them all.
+**Say in the repo's `CLAUDE.md` which areas a change needs,** since [hive gives its text to each agent](what-an-agent-can-do.md#what-an-agent-can-do), or have `hive test --changed` pick them: with [a `changed` recipe](#when-the-repos-own-recipe-picks-the-areas) in the `justfile`, for a repo laid out in any way, or with a `test/changed.yaml`, for one laid out as hive's own is, as below. An agent that can't tell leaves it to `hive test --changed`, which runs all the tests where it can't pick. hive's own is in [`CLAUDE.md`](../CLAUDE.md#which-test-areas-a-change-needs), which has its agents run `hive test --changed`, and lists the files that need them all.
 
 hive refuses areas before it runs anything, and says why, in these cases:
 
@@ -61,7 +61,7 @@ hive refuses areas before it runs anything, and says why, in these cases:
 - **A name has something in it other than letters, digits, `_`, `-`, `.` and `/`,** or starts with `-`.
 - **The checkout is a [routine](routines.md#routines)'s.**
 
-**To have hive pick the areas,** run `hive test --changed`. It takes the files changed from where HEAD left origin's default branch, committed or not, and those that git doesn't follow yet but doesn't ignore. It places each by its path, and [narrows what it picks so](#when-the-pick-is-more-than-half-of-the-suite) when that is more than half of the suite:
+**To have hive pick the areas,** run `hive test --changed`. It takes the files changed from where HEAD left origin's default branch, committed or not, and those that git doesn't follow yet but doesn't ignore. In a repo whose `justfile` has a recipe `changed`, [that picks the areas](#when-the-repos-own-recipe-picks-the-areas), and none of the rules below count. In any other, hive places each file by its path, and [narrows what it picks so](#when-the-pick-is-more-than-half-of-the-suite) when that is more than half of the suite:
 
 - a test file, `test/<x>.test.ts` at any depth, is the area `<x>`, its path under `test/` without `.test.ts`, and runs nothing once it is deleted;
 - a file under `src/<folder>/` runs the area `<folder>`, when `test/<folder>/` is there, but for `src/cli/`, as below;
@@ -98,6 +98,43 @@ The `all:` list has the files that need all the tests though the rules above wou
 - **Those in `src/` have one, so that area runs, with those that always run,** as [a pick of 100%](#when-the-pick-is-more-than-half-of-the-suite). They are `src/git/git.ts`, `src/git/place.ts`, `src/git/worktree.ts` and `src/git/code.ts`, which run `git`, `src/card/log.ts`, which runs `card`, and `src/runner/times.ts`, which reads `test/times.txt` for what runs the tests, and runs `runner`. Nearly all of hive uses the first five.
 
 When several cards test at once, [have them take turns](#taking-turns-with-the-tests). With no dispatcher running for that, `hive test` says so, and runs the tests in the checkout itself: those of some areas at once, and all of them once no other such run goes on on the computer. On a computer with no sandbox for them, it runs them [only once you let them](#taking-turns-with-the-tests).
+
+### When the repo's own recipe picks the areas
+
+A repo that isn't laid out as hive's own can pick the areas itself, with a recipe named `changed` in its `justfile`, beside a [`test` recipe that takes areas](#test-areas). `hive test --changed` then runs `just changed` in the checkout, before any test. For a repo with two packages, whose areas are their folders:
+
+```just
+changed:
+    @sed -nE 's#^(server|clients/athlete)/.*#\1#p' | sort -u
+```
+
+- **It gets the changed files** on its standard input, one path from the repo's root on each line: the same files as above, deleted ones too.
+- **It prints the areas to run** on its standard output, one on each line. Empty lines don't count, and a name given twice counts once. It says all of it: `test/changed.yaml` and `test/times.txt` change nothing of the pick. So a file that needs all the tests is for the recipe to see to: when it ends with another code than 0, they all run.
+- **hive runs those areas** as `hive test <area> <area>` does, and says so first:
+
+  ```
+  hive test --changed asked the repo's just changed, which picked the areas.
+  hive test --changed runs these areas:
+    server
+    clients/athlete
+  ```
+
+  An agent is told 1,000 characters of that at most, as above.
+- **It has 60 seconds.** Then hive stops it with all that it started, and so it does when you stop `hive test` meanwhile, which then runs no tests. It can miss a process that left for a group of its own and whose parent ended before hive's next look, about a second later. While `ps` fails, it stops only `just` and the shell that runs it.
+- **It runs in [the sandbox of the tests](#taking-turns-with-the-tests) on a Mac,** always on the computer that you or the agent run `hive test` on, also while a dispatcher runs. So it can't read your keys and sign-ins, and gets none of hive's keys, nor the tokens for GitHub and Claude that a run of the tests here doesn't get either. It can write only the temporary folders, `/dev` and the package caches `~/.npm`, `~/.cache` and `~/Library/Caches`, but in those not `~/.npm/_npx` and `~/.cache/node/corepack`. It can write nothing in the checkout or its git folders. It is the repo's own code, and can do no more there than the tests that hive runs right after it. On a computer without `sandbox-exec`, it runs with no sandbox, and only [once you let the tests run so](#taking-turns-with-the-tests), with the file `~/.hive/unsandboxed-tests`.
+- **It can't count on installed packages.** A card's worktree starts with none, and tests that run through the dispatcher install theirs elsewhere.
+
+It never refuses. All the tests run, and hive says why in one line, when:
+
+- the recipe ends with another code than 0. hive then gives the last line that it printed on its standard error, or the line of `just` itself when there is no other;
+- it takes longer than 60 seconds;
+- it prints no area;
+- it prints a name that has something in it other than letters, digits, `_`, `-`, `.` and `/`, or that starts with `-`;
+- the name of a changed file has a line break in it, so that it can't be given as one line;
+- the sandbox can't start on a Mac, or there is none and the tests may not run without;
+- nothing has changed, git can't tell what has, or the repo has no `origin`.
+
+The recipe isn't asked in a routine's checkout, in a repo whose `just test` takes no areas, or where hive can't tell whether it does. All the tests run there too.
 
 ### When the pick is more than half of the suite
 
