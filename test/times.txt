@@ -151,7 +151,7 @@
 0.6 test/notify/rich.test.ts
 0.1 test/plain.test.ts
 96.9 test/remote/approve.test.ts
-16.0 test/remote/card.test.ts
+57.5 test/remote/card.test.ts
 22.0 test/remote/cards.test.ts
 34.9 test/remote/go-on.test.ts
 7.3 test/remote/log.test.ts

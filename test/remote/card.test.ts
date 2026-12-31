@@ -249,11 +249,17 @@ test("get_card gives what became of the cards of a hand-off without the commands
     newCard(checkout, `Asks ${i}`, `Asks ${i}`, [handoff]);
     newCard(checkout, `Stuck ${i}`, `Stuck ${i}`, [{ ...handoff, answers: ["yes"] }]);
   }
-  const remote = await startRemote(t);
-  for (const [i, [what, , given, { own = OWN } = {}]] of GIVEN_CARDS.entries()) {
-    assert.equal((await getCard(remote, { card: `asks-${i}` })).found.asks, `${own}\n\n${given}`, what);
-    assert.equal((await getCard(remote, { card: `stuck-${i}` })).found.stuck, `stopped before pr was done\n\n${own}\n\n${given}`, what);
+  const givenOf = ([, , given, { own = OWN } = {}]: (typeof GIVEN_CARDS)[number]) => ({ asks: `${own}\n\n${given}`, stuck: `stopped before pr was done\n\n${own}\n\n${given}` });
+  const read = readCards(); // Once for all the rows, since each reading is of every card here.
+  for (const [i, row] of GIVEN_CARDS.entries()) {
+    const { asks, stuck } = givenOf(row);
+    assert.equal(cardOf(`asks-${i}`, read).asks, asks, row[0]);
+    assert.equal(cardOf(`stuck-${i}`, read).stuck, stuck, row[0]);
   }
+  const remote = await startRemote(t);
+  const { asks, stuck } = givenOf(GIVEN_CARDS[0]!);
+  assert.equal((await getCard(remote, { card: "asks-0" })).found.asks, asks, "as hive remote serves it");
+  assert.equal((await getCard(remote, { card: "stuck-0" })).found.stuck, stuck, "as hive remote serves it");
 });
 
 test("a card's whole question, and all of why it is stuck, are given as they were read, also when its run changes meanwhile", async (t) => {
