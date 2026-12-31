@@ -7,7 +7,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import type { ChildProcess, SpawnSyncReturns } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { closeSync, existsSync, ftruncateSync, lstatSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, ftruncateSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -709,28 +709,40 @@ interface Asked {
  * sandbox-exec, it runs only once the owner has let the tests run, as sandboxed
  * says, or this throws why not. After `limit` seconds, or when hive is stopped,
  * overdue.sh stops it with all that it started. What it reads and prints goes
- * through files, so that nothing that it leaves running can hold this up.
+ * through files, so that nothing that it leaves running can hold this up. They have
+ * no name once it starts, since it can write the temporary folders: a link that it
+ * put in the place of one would have hive read what the sandbox hides from it.
  */
 export async function askRecipe(checkout: string, files: string[], limit: number): Promise<Asked> {
   const { shell, script, done } = sandboxed(checkout, { script: ASKS, onlyReads: true, runsRepo: true });
   const open: number[] = [];
-  let folder: string | undefined;
   try {
-    folder = mkdtempSync(path.join(tmpdir(), "hive-changed-"));
-    const [input, out, err] = ["files", "out", "err"].map((name) => path.join(folder!, name)) as [string, string, string];
-    writeFileSync(input, files.map((file) => `${file}\n`).join(""), { mode: 0o600 });
-    open.push(openSync(input, "r"), openOwn(out, "a"), openOwn(err, "a"));
+    const folder = mkdtempSync(path.join(tmpdir(), "hive-changed-"));
+    try {
+      for (const [name, flags] of [["files", "wx+"], ["out", "ax+"], ["err", "ax+"]] as const) open.push(openSync(path.join(folder, name), flags, 0o600)); // x fails on a link too.
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+    const [input, out, err] = open as [number, number, number];
+    writeSync(input, files.map((file) => `${file}\n`).join(""), 0); // At 0, which leaves the recipe to read from there.
     const watch = await watchRun("ignore", "watch_limit", String(limit));
     const recipe = spawn(shell, ["-c", script, "hive"], { cwd: checkout, stdio: open, env: testsEnv() });
     watch.begin(recipe);
     const { code, stopped } = await end(recipe, watch.stop);
     const overdue = await watch.end();
-    return { code, stopped, overdue, out: readFileSync(out, "utf8"), err: readFileSync(err, "utf8") };
+    return { code, stopped, overdue, out: textOf(out), err: textOf(err) };
   } finally {
     for (const file of open) closeSync(file);
-    if (folder !== undefined) rmSync(folder, { recursive: true, force: true });
     done();
   }
+}
+
+/** All that an open file holds, from its start, wherever the process that wrote it has left off. */
+function textOf(file: number): string {
+  const bytes = Buffer.alloc(fstatSync(file).size);
+  let at = 0;
+  for (let read = 1; read > 0 && at < bytes.length; at += read) read = readSync(file, bytes, at, bytes.length - at, at);
+  return bytes.toString("utf8", 0, at);
 }
 
 /**

@@ -17,7 +17,7 @@ import { git } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { changedAreas } from "../../src/runner/changed.ts";
 import { CLI, KEY_NAMES, RUNS_HERE, SAYS_KEYS, hiveTest } from "../dispatching.ts";
-import { clonedRepo, setEnv, until } from "../fake-claude.ts";
+import { breakPs, clonedRepo, setEnv, until } from "../fake-claude.ts";
 import { heard } from "../heard.ts";
 import { remember } from "../leftovers.ts";
 import { HAS_SANDBOX, isSealed } from "../mac-sandbox.ts";
@@ -96,7 +96,7 @@ test("on a computer with no sandbox, hive test --changed doesn't run the repo's 
   const checkout = repoWith(t, `touch '${marks}/ran'; echo server`);
   change(checkout);
   setEnv(t, "HOME", ownFolder(t));
-  const why = "this computer has no sandbox for the tests, so they would run with all your rights. To let them, make the file ~/.hive/unsandboxed-tests, then run them again.";
+  const why = "the repo's just changed can't run here: this computer has no sandbox for the tests, so they would run with all your rights. To let them, make the file ~/.hive/unsandboxed-tests, then run them again.";
   assert.deepEqual(await changedAreas(checkout), { areas: [], says: all(why) });
   assert.equal(existsSync(path.join(marks, "ran")), false);
 });
@@ -122,6 +122,26 @@ test("the repo's just changed gets none of hive's keys, nor GitHub's or Claude's
   change(checkout);
   assert.equal((await changedAreas(checkout)).says, all("the repo's just changed ended with 1: keys: ANY_OTHER"));
 });
+
+/** Each row is which of its outputs the recipe puts a link in the place of, and how it ends, so that hive would say what that has. */
+const LINKED: [output: string, ends: string][] = [
+  ["err", "exit 1"],
+  ["out", "exit 0"],
+];
+
+for (const [output, ends] of LINKED) {
+  test(`hive reads only what the repo's just changed printed, also when that puts a link to a key at hive's own file ${output}`, async (t) => {
+    const temporary = ownFolder(t);
+    const key = path.join(ownFolder(t), "key");
+    writeFileSync(key, "a made-up key\n");
+    const checkout = repoWith(t, `for folder in "$TMPDIR"/hive-changed-*; do ln -sf '${key}' "$folder/${output}" 2> /dev/null; done; ${ends}`);
+    change(checkout);
+    setEnv(t, "TMPDIR", temporary); // So that the recipe finds no other test's files.
+    const { areas, says } = await changedAreas(checkout);
+    assert.deepEqual(areas, []);
+    assert.match(says, ends === "exit 0" ? /picked no area\.$/ : /ended with 1: error: recipe `changed` failed/i);
+  });
+}
 
 /** Each row is what the recipe tries in the sandbox, and its command. */
 const TRIES: [what: string, command: string][] = [
@@ -179,8 +199,15 @@ function runs(pid: number): boolean {
 
 const areGone = (pids: number[]) => until("all that the recipe started is gone", () => !pids.some(runs), 30);
 
-test("hive test --changed stops the repo's just changed at its limit, with all that it started, also in a group of its own, and runs all the tests", async (t) => {
+/** Each row is what ps does, and what hive then stops at the limit. */
+const AT_LIMIT: [ps: string, stops: string][] = [
+  ["works", "with all that it started, also in a group of its own,"],
+  ["fails", "though it can't tell what that started,"],
+];
+
+for (const [ps, stops] of AT_LIMIT) test(`when ps ${ps}, hive test --changed stops the repo's just changed at its limit, ${stops} and runs all the tests`, async (t) => {
   const { checkout, ids } = stays(t);
+  if (ps === "fails") breakPs(t);
   const from = pathToFileURL(path.join(import.meta.dirname, "../../src/runner/changed.ts")).href;
   const asks = `import { changedAreas } from ${JSON.stringify(from)}; console.log(JSON.stringify(await changedAreas(${JSON.stringify(checkout)}, false, 5)));`;
   const hive = spawn(process.execPath, ["--input-type=module", "--eval", asks], { cwd: checkout, stdio: ["ignore", "pipe", "pipe"], detached: true });
@@ -190,18 +217,24 @@ test("hive test --changed stops the repo's just changed at its limit, with all t
   remember();
   assert.deepEqual(await ended, [0, null], said.err());
   assert.deepEqual(JSON.parse(said.out()), { areas: [], says: all("the repo's just changed took longer than 5 seconds.") });
-  await areGone(pids);
+  if (ps === "works") await areGone(pids);
 });
 
-test("stopping hive test --changed while the repo's just changed runs stops that with all that it started, and no tests run", async (t) => {
+/** Each row is what ends hive, and how it then ends. */
+const STOPPED: [signal: "SIGTERM" | "SIGKILL", how: [code: number | null, signal: string | null]][] = [
+  ["SIGTERM", [1, null]],
+  ["SIGKILL", [null, "SIGKILL"]],
+];
+
+for (const [signal, how] of STOPPED) test(`a ${signal} to hive test --changed while the repo's just changed runs stops that with all that it started, and no tests run`, async (t) => {
   const { checkout, ids } = stays(t);
   const hive = spawn(process.execPath, [CLI, "test", "--changed"], { cwd: checkout, stdio: ["ignore", "pipe", "pipe"], detached: true });
   const said = heard("hive test --changed", hive);
   const ended = once(hive, "close");
   const pids = await ids();
   remember();
-  hive.kill("SIGTERM"); // To hive alone, so that nothing else stops the recipe.
-  assert.deepEqual(await ended, [1, null], said.err());
+  hive.kill(signal); // To hive alone, so that nothing else stops the recipe.
+  assert.deepEqual(await ended, how, said.err());
   assert.deepEqual([said.out(), said.err()], ["", ""], "the tests would have printed a line");
   await areGone(pids);
 });

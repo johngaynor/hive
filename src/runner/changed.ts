@@ -182,7 +182,7 @@ async function pickedByRecipe(checkout: string, changes: Change[], forAgent: boo
   try {
     asked = await askRecipe(checkout, files, limit);
   } catch (error) {
-    return all(`${lowered(saidBy(error))}.`);
+    return all(`the repo's just changed can't run here: ${lowered(saidBy(error))}.`);
   }
   const { code, stopped, overdue, out, err } = asked;
   if (stopped) return { areas: [], says: "", stopped };

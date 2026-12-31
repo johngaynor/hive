@@ -120,7 +120,7 @@ changed:
   ```
 
   An agent is told 1,000 characters of that at most, as above.
-- **It has 60 seconds.** Then hive stops it with all that it started, and so it does when you stop `hive test` meanwhile, which then runs no tests. It can miss a process that left for a group of its own and whose parent ended before hive's next look, about a second later. While `ps` fails, it stops only `just` and the shell that runs it.
+- **It has 60 seconds.** Then hive stops it with all that it started, and so it does when you stop `hive test` meanwhile, which then runs no tests. It can miss a process that left for a group of its own and whose parent ended before hive's next look, about a second later. When `ps` fails by then, it stops only `just` and the shell that runs it.
 - **It runs in [the sandbox of the tests](#taking-turns-with-the-tests) on a Mac,** always on the computer that you or the agent run `hive test` on, also while a dispatcher runs. So it can't read your keys and sign-ins, and gets none of hive's keys, nor the tokens for GitHub and Claude that a run of the tests here doesn't get either. It can write only the temporary folders, `/dev` and the package caches `~/.npm`, `~/.cache` and `~/Library/Caches`, but in those not `~/.npm/_npx` and `~/.cache/node/corepack`. It can write nothing in the checkout or its git folders. It is the repo's own code, and can do no more there than the tests that hive runs right after it. On a computer without `sandbox-exec`, it runs with no sandbox, and only [once you let the tests run so](#taking-turns-with-the-tests), with the file `~/.hive/unsandboxed-tests`.
 - **It can't count on installed packages.** A card's worktree starts with none, and tests that run through the dispatcher install theirs elsewhere.
 
@@ -131,10 +131,10 @@ It never refuses. All the tests run, and hive says why in one line, when:
 - it prints no area;
 - it prints a name that has something in it other than letters, digits, `_`, `-`, `.` and `/`, or that starts with `-`;
 - the name of a changed file has a line break in it, so that it can't be given as one line;
-- the sandbox can't start on a Mac, or there is none and the tests may not run without;
+- there is no `sandbox-exec` and the tests may not run without, while a dispatcher runs that takes them. With no dispatcher, `hive test` fails there and says why, as [without `--changed`](#taking-turns-with-the-tests);
 - nothing has changed, git can't tell what has, or the repo has no `origin`.
 
-The recipe isn't asked in a routine's checkout, in a repo whose `just test` takes no areas, or where hive can't tell whether it does. All the tests run there too.
+The recipe isn't asked in a routine's checkout, in a repo whose `just test` takes no areas, or where hive [can't tell whether it does](#test-areas), such as when the sandbox can't start on a Mac. All the tests run there too, where they can.
 
 ### When the pick is more than half of the suite
 
