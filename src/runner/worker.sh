@@ -813,7 +813,13 @@ exec 4<> "$book/in"
 keep_archive() {
   local size said
   read -r size <&3 || return
-  if said=$({ head -c "$size" <&3 > "$book/archive"; } 2>&1); then echo whole; else echo "${said%%$'\n'*}"; fi >&4
+  if said=$({ head -c "$size" <&3 > "$book/archive"; } 2>&1); then
+    [ "$(wc -c < "$book/archive")" -eq "$size" ] || return # stdin has ended, and watch_stdin stops the run.
+    said=whole
+  else
+    rm -f "$book/archive" # Or it could keep a disk full, on which why is to be kept too.
+  fi
+  echo "${said%%$'\n'*}" >&4
 }
 watch_stdin() {
   keep_archive

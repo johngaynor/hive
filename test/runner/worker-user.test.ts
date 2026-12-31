@@ -137,10 +137,12 @@ interface Made {
   packages?: string;
   /** How many seconds apt-get update is tried again for, which it is at once here. */
   updateLimit?: number;
+  /** Whether stdin ends after half of a run's archive, as when the worker is killed while it sends that. */
+  isCut?: boolean;
 }
 
 /** A rented machine whose tests do `just`. */
-function machine(t: TestContext, just: string, { mark = "tester\n", isMac = false, allows = false, shard = "", without = "", packages = "", updateLimit = 300 }: Made = {}): Machine {
+function machine(t: TestContext, just: string, { mark = "tester\n", isMac = false, allows = false, shard = "", without = "", packages = "", updateLimit = 300, isCut = false }: Made = {}): Machine {
   const box = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-box-")));
   t.after(() => rmSync(box, { recursive: true, force: true }));
   const at = (...parts: string[]) => path.join(box, ...parts);
@@ -177,7 +179,8 @@ function machine(t: TestContext, just: string, { mark = "tester\n", isMac = fals
     for (const output of [script.stdout, script.stderr]) output.on("data", (chunk: Buffer) => (said += chunk));
     script.stdin.on("error", () => {}); // It may end without reading it all.
     script.stdin.write(`${files.length}\n`);
-    script.stdin.write(files); // It stays open, since the script stops the tests when it ends.
+    if (isCut) script.stdin.end(files.subarray(0, files.length / 2));
+    else script.stdin.write(files); // It stays open, since the script stops the tests when it ends.
     const ended = once(script, "close").then(([code]) => code as number | null);
     const stop = async () => {
       script.stdin.destroy();
@@ -511,9 +514,22 @@ test("a run that is stopped as it unpacks stops what does that", async (t) => {
 
 test("a run whose archive can't be kept, as when the disk is full, doesn't start, and says why", async (t) => {
   const { at, start } = machine(t, 'touch "$BOX/ran"');
-  commands(t, { head: '[ "$1" != -c ] || { echo "head: No space left on device" >&2; exit 1; }\nexec /usr/bin/head "$@"' });
+  commands(t, {
+    head: '[ "$1" != -c ] || { /usr/bin/head -c 4096; echo "head: No space left on device" >&2; exit 1; }\nexec /usr/bin/head "$@"',
+    // While the part that was kept fills the disk, nothing that is said can be kept either.
+    cat: 'case ${1-} in */said) [ ! -e "${1%said}archive" ] || exit 0 ;; esac\nexec /bin/cat "$@"',
+  });
   const run = start("run");
   assert.deepEqual([await run.ended, run.said()], [255, "mini: couldn't unpack the checkout: head: No space left on device\n"]);
+  assert.deepEqual([existsSync(at("ran")), readdirSync(at("runs"))], [false, []]);
+});
+
+test("a run whose stdin ends before all of its archive has come is stopped, and unpacks nothing", async (t) => {
+  const { at, start, calls } = machine(t, 'touch "$BOX/ran"', { isCut: true });
+  commands(t, { cat: '[ $# != 0 ] || sleep 1\nexec /bin/cat "$@"' }); // So that the script would have the time to unpack it before it hears the end.
+  const run = start("run");
+  assert.equal(await run.ended, 143, run.said());
+  assert.deepEqual(calls().filter((call) => call.startsWith("-n -H -u tester bash -c ")), []);
   assert.deepEqual([existsSync(at("ran")), readdirSync(at("runs"))], [false, []]);
 });
 
