@@ -79,15 +79,20 @@ for (const [what, tamper] of TAMPERED) {
   });
 }
 
+/** 2,000 names of packages that have 8,000 characters with a space between two, which is as many as they may have. */
+const MOST_NAMES = [...Array.from({ length: 1999 }, () => "zip"), "gzip"];
+
 /** Each row is what git makes a repo's hashes with, how long they are, its hive.yaml on origin's default branch, and the rules for its tests then. */
 const TEST_RULES: [format: "sha1" | "sha256", length: number, text: string | null, rules: ReturnType<typeof readTestRules>][] = [
-  ["sha1", 40, "test-shards: 4\ntest-on: {tests: mini}\n", { shards: 4, testOn: { tests: "mini" } }],
-  ["sha256", 64, "test-shards: 4\ntest-on: {tests: mini}\n", { shards: 4, testOn: { tests: "mini" } }],
-  ["sha1", 40, null, { shards: null, testOn: {} }],
+  ["sha1", 40, "test-shards: 4\ntest-on: {tests: mini}\n", { shards: 4, testOn: { tests: "mini" }, packages: [] }],
+  ["sha256", 64, "test-shards: 4\ntest-on: {tests: mini}\n", { shards: 4, testOn: { tests: "mini" }, packages: [] }],
+  ["sha1", 40, null, { shards: null, testOn: {}, packages: [] }],
+  ["sha1", 40, "test-packages: [g++, libgtk-3-0t64, zip, zip]\n", { shards: null, testOn: {}, packages: ["g++", "libgtk-3-0t64", "zip", "zip"] }],
+  ["sha1", 40, `test-packages: [${MOST_NAMES.join(", ")}]\n`, { shards: null, testOn: {}, packages: MOST_NAMES }],
 ];
 
 for (const [format, length, text, rules] of TEST_RULES) {
-  test(`the rules for the tests are those of ${text === null ? "a repo with no hive.yaml" : "hive.yaml"} at the root of origin's newest commit, with hashes of ${format}`, (t) => {
+  test(`the rules for the tests are those of ${text === null ? "a repo with no hive.yaml" : `a hive.yaml with ${text.trim().replace("\n", " and ").slice(0, 60)}`} at the root of origin's newest commit, with hashes of ${format}`, (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t, { format });
     commitToOrigin("hive.yaml.md", "test-shards: 7\n");
     commitToOrigin("sub/hive.yaml", "test-shards: 8\n");
@@ -110,7 +115,7 @@ for (const [type, from, planted] of READ_THROUGH) {
   test(`no rules for the tests come of a ${planted} that was put in the place of the ${type} that hive.yaml is read through`, (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     const latest = commitToOrigin("hive.yaml", "test-shards: 4\n");
-    assert.deepEqual(readTestRules(checkout), { shards: 4, testOn: {} }, "the real one, which this fetches");
+    assert.deepEqual(readTestRules(checkout), { shards: 4, testOn: {}, packages: [] }, "the real one, which this fetches");
     const made = "test-shards: 9\n";
     writeFileSync(path.join(checkout, "made.yaml"), made);
     const blob = git(checkout, "hash-object", "-w", "made.yaml");
@@ -213,6 +218,8 @@ const NOT_A_PATH = "in automerge-except has to be the path of a file or folder f
 const NO_DESIGN = "design system has to be one https://claude.ai/ link with artifact in its path, not";
 const NO_SHARDS = "test-shards has to be true, false or a whole number of 2 or more, not";
 const NO_MAP = "test-on has to be a map from a test area to a machine's name, such as herdr/mod-check: this Mac, not";
+const NO_PACKAGES = "test-packages has to be a list of at least one apt package, such as [zip], not";
+const NO_NAME = "in test-packages has to be the name of an apt package: 2 characters or more, only a to z, digits, +, - and ., with a letter or digit first and no - last";
 const NO_PLACE ="issues has to be github, or a team's key, in capitals and digits, such as LAB, not";
 
 /** Each row is a file that hive can't take, and what it says is wrong. */
@@ -269,6 +276,17 @@ const BAD: [what: string, text: string, problem: string][] = [
   ["a machine that isn't text", "test-on: {tests: this Mac, herdr: 12}", `${NO_MAP} {"tests":"this Mac","herdr":12}`],
   ["a machine that no worker can have the name of", "test-on: {herdr: that Mac}", `${NO_MAP} {"herdr":"that Mac"}`],
   ["a test area that no area can have the name of", 'test-on: {"herdr/*": this Mac}', `${NO_MAP} {"herdr/*":"this Mac"}`],
+  ["a test-packages that is text", "test-packages: zip", `${NO_PACKAGES} "zip"`],
+  ["a test-packages with nothing in it", "test-packages: []", `${NO_PACKAGES} []`],
+  ["a test-packages with no value", "test-packages:", `${NO_PACKAGES} null`],
+  ["a package that is a number", "test-packages: [zip, 12]", `12 ${NO_NAME}`],
+  ["a package of one character", "test-packages: [z]", `"z" ${NO_NAME}`],
+  ["a package with a capital", "test-packages: [Zip]", `"Zip" ${NO_NAME}`],
+  ["a package with a _", "test-packages: [zip_a]", `"zip_a" ${NO_NAME}`],
+  ["a package with a + first", "test-packages: [+zip]", `"+zip" ${NO_NAME}`],
+  ["a package that apt would remove", "test-packages: [git-]", `"git-" ${NO_NAME}`],
+  ["two packages in one name", "test-packages: [zip unzip]", `"zip unzip" ${NO_NAME}`],
+  ["packages of more characters than hive takes", `test-packages: [${MOST_NAMES.join(", ")}x]`, "test-packages has to have at most 8,000 characters in all, with a space between two names, not 8001"],
 ];
 
 for (const [what, text, problem] of BAD) {

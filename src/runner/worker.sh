@@ -69,7 +69,10 @@
 # they get TEST_SHARD=2/4, and run only that shard of the files. Without it, they
 # get no TEST_SHARD, even when the worker has one. $without is set so too, to the
 # areas that they are to leave out, with a space between them, which they get as
-# TEST_WITHOUT, or don't get at all. With check as $2, it only says
+# TEST_WITHOUT, or don't get at all. $packages is set so too, to the apt packages
+# that they need. Where the tests have a user of their own, as below, root installs those
+# that are missing, before the checkout is unpacked, and a run whose packages can't be
+# installed doesn't start. Anywhere else, they count for nothing. With check as $2, it only says
 # whether this machine can take a run, by how it exits. With tools as $2, it only
 # prints what the tests run with here, such as the versions of node and just.
 # No $2 is a run of all the tests. A hive that was updated while it goes on, such
@@ -124,6 +127,11 @@ what=${2-run}
 areas=${*:3}
 shard=${shard-}
 without=${without-}
+packages=${packages-}
+# How many seconds go by before apt-get update is tried again, and for how many it is. docs/tests.md names both too.
+update_pause=10
+update_limit=300
+installing= # Whether apt-get is the last job, which finish leaves to its end.
 watcher=
 counter=
 testing=
@@ -279,6 +287,60 @@ stop_tester() {
   return 1
 }
 
+# Runs apt-get as root, which asks nothing, waits up to 5 minutes for another apt-get to
+# let go of dpkg, and doesn't have needrestart restart what runs on this machine. It starts
+# in /, and with neither of the pipes of this run, since it can outlast the run.
+apt_get() {
+  cd / && exec sudo -n env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get -o DPkg::Lock::Timeout=300 --yes "$@" 3<&- 4<&-
+}
+
+# Does that for this run, and keeps what it says. A stop of the run is heard meanwhile, and
+# then ends this script at once, but not apt-get.
+install_step() {
+  local code
+  installing=yes
+  run apt_get "$@" > "$book/said" 2>&1
+  code=$?
+  installing=
+  return "$code"
+}
+
+# Those of $packages that aren't installed, with a space after each.
+missing_packages() {
+  local name
+  for name in $packages; do
+    [[ $(dpkg-query --show --showformat='${db:Status-Status}' "$name" 2> /dev/null) == installed* ]] || printf '%s ' "$name"
+  done
+}
+
+# Installs what is missing of $packages, or fails with why it can't. The names go to root's
+# apt-get, so this checks them again, as PACKAGE in reach.ts has them.
+install_packages() {
+  local LC_ALL=C missing since one='[a-z0-9][a-z0-9+.-]*[a-z0-9+.]' cant="couldn't install the packages in test-packages"
+  [ -n "$packages" ] || return 0
+  local names="^$one( $one)*$"
+  [[ $packages =~ $names ]] || fail "$cant: a name there isn't one that a package can have"
+  missing=$(missing_packages)
+  [ -n "$missing" ] || return 0
+  # A machine that has just started may still hold the lock on apt's lists, for which apt-get doesn't wait.
+  since=$SECONDS
+  until install_step update --error-on=any; do
+    [ $((SECONDS - since)) -lt "$update_limit" ] || fail "$cant: $(last_said update)"
+    run sleep "$update_pause"
+  done
+  install_step install --no-install-recommends --no-remove $missing || fail "$cant: $(last_said install)"
+  missing=$(missing_packages)
+  [ -z "$missing" ] || fail "$cant: ${missing%% *} still isn't installed"
+}
+
+# The last line that apt-get $1 said, but for empty ones.
+last_said() {
+  local line
+  line=$(awk 'NF { line = $0 } END { print line }' "$book/said")
+  [ -n "$line" ] || line="apt-get $1 failed and didn't say why"
+  echo "$line"
+}
+
 # Whether the process group $1 has a process that hasn't ended.
 is_group() {
   processes | awk -v group="$1" '$3 == group && $4 !~ /^Z/ { found = 1 } END { exit !found }'
@@ -295,6 +357,7 @@ finish() {
   set +u # Before the first job, there is no $!.
   local job=$! # Kept by the shell itself, as a signal can come before this script could note it.
   local left
+  [ -z "$installing" ] || job= # A dpkg that is killed partway leaves apt broken for the runs after this one.
   exec 6>&2 > /dev/null 2>&1 # There may be no one left to write to.
   [ -z "$watcher" ] || kill -KILL -- "-$watcher"
   [ -z "$counter" ] || kill -KILL -- "-$counter"
@@ -762,6 +825,8 @@ if [ -n "$tester" ]; then
   # What an earlier run has left, such as one whose worker was killed. This one doesn't
   # start beside it, since it could change this one's checkout or report.
   left=$(stop_tester) || fail "$left"
+  # Now, so that no test of an earlier run goes on beside root's apt-get.
+  install_packages
   turn=yes
   sudo -n install -d -o "$tester" -g "$tester" -m 700 "$own/repo" || fail "couldn't make a folder in $runs"
 fi

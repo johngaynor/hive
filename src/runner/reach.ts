@@ -41,10 +41,11 @@ export const PORT = 4483;
  * for hive test. So one that can run only some areas of the tests says so in each
  * answer about a run, in the header AREAS, one that can run a shard of them in
  * the header SHARDS, one that can keep a run for one machine in the header
- * PINNED, and one that can have the tests of a run leave some areas out in the
- * header WITHOUT, and hive test goes by those.
+ * PINNED, one that can have the tests of a run leave some areas out in the
+ * header WITHOUT, and one that can have a machine install packages for a run in
+ * the header PACKAGES, and hive test goes by those.
  */
-export const PROTOCOL = 8; // 8 is the first whose worker takes in WITHOUT the areas that the tests are to leave out.
+export const PROTOCOL = 9; // 9 is the first whose worker takes in PACKAGES the apt packages that the tests need.
 
 /** The header that is `yes` in the dispatcher's answer to a worker whose PROTOCOL is another, and in no other answer. */
 export const OTHER_HIVE = "x-other-hive";
@@ -68,6 +69,21 @@ export const PINNED = "x-pinned";
 
 /** The header that is `yes` in what a dispatcher that knows TEST_WITHOUT answers to hive test, and that has the areas that the tests of a run are to leave out when it goes to a worker, as AREAS has those that it is of. */
 export const WITHOUT = "x-without";
+
+/** The header that has the apt packages that the tests of a run need, with a space between them, when hive test hands it in and when it goes to a worker, and that is `yes` in what a dispatcher that knows them answers to hive test. They are plain text there and in no URL, where many a + would take more room than node lets all headers have. */
+export const PACKAGES = "x-packages";
+
+/** What the name of an apt package can be. It reaches a command of root's, so it has nothing in it that means something to a shell, and can't be taken for an option. apt removes a package that is named with a - last. worker.sh checks it again. */
+export const PACKAGE = /^[a-z0-9][a-z0-9+.-]*[a-z0-9+.]$/;
+
+/** How many characters all packages of a repo can have, with a space between two, so that they fit in a header. docs/tests.md names it too. */
+export const MOST_PACKAGES = 8000;
+
+/** The packages in a text that has them with a space between, as they are sent and kept, or null when a name there can be no package's or they are too many. */
+export function packagesIn(text: string): string[] | null {
+  const packages = areasIn(text);
+  return text.length <= MOST_PACKAGES && packages.every((name) => PACKAGE.test(name)) ? packages : null;
+}
 
 /** The header that has the shard of a run that goes to a worker, such as 2/4, or nothing when it is no shard. */
 export const SHARD = "x-shard";

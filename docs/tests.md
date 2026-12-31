@@ -536,6 +536,31 @@ The machine is `this Mac` for the dispatcher's own computer, the name in its `~/
 - **When hive can't read `hive.yaml` on GitHub,** the run goes to any machine with nothing pinned, and `hive test` says `The tests run with no area pinned, since hive can't tell which are:` with why. It says so too for a run of all the tests in a repo whose `just test` takes no [areas](#test-areas), since a pinned one can't be run by itself there, or where hive can't tell whether it does. When the copy of the file in git's objects [doesn't match its hash](what-an-agent-can-do.md#what-an-agent-can-do), or git can't read it, the run also goes as one with nothing pinned, and `hive test` says so. Run `git fsck` in the repo then, which lists what is damaged.
 - **A dispatcher that still runs an older hive** would give the pinned run to any machine, or not have the rest leave it out. So `hive test` then cancels all of its runs, and says `The dispatcher runs an older hive, which can't run the tests on the machine that an area is pinned to. Start the dispatcher again, then run the tests again.`
 
+### Packages that the tests need on a rented machine
+
+A repo whose tests need programs that a rented machine doesn't have, such as `zip`, names their apt packages in its `hive.yaml`, on the default branch on GitHub:
+
+```yaml
+test-packages: [zip, libpq-dev]
+```
+
+Before a run there, root installs those that aren't installed yet, and what they depend on. With none missing, it starts no `apt-get`.
+
+- **It holds only on a machine whose tests have [a user of their own](rented-machines.md#the-user-that-the-tests-run-as),** and only for runs through the dispatcher. On a Mac, and on a Linux computer with the file `~/.hive/unsandboxed-tests`, hive installs nothing and says nothing of it, so install there yourself what the tests need. A [routine's](routines.md#routines) runs install nothing either.
+- **Each entry is the name of a package,** of 2 characters or more: only `a` to `z`, digits, `+`, `-` and `.`, with a letter or digit first and no `-` last. So it can't name a version. All names together have at most 8,000 characters, with a space between two. They come from the apt sources that the machine has, and without the packages that they only recommend. An install that would remove another package fails.
+- **The list on GitHub's default branch counts for every branch,** since root installs what it names, and an agent can change the file in its worktree. So a card whose tests need a new package has to wait until a change to `hive.yaml` that adds it is merged.
+- **None is installed when an agent could change where git reads that file from.** Git's settings say where `origin` is. The sandboxes guard those in the repo's git folder, but not a file elsewhere that they include. When git takes settings from a file that an agent can write, `hive test` says `The tests run with no packages installed for them, since an agent could change where git reads hive.yaml from: git takes settings from <file>.` Move the file, or take out the `include.path` that names it.
+  - Those are the files in the checkout, in the repo's main folder, in its git folders other than git's own `config` and `config.worktree`, in the temporary folders, and in the caches `~/.npm`, `~/.cache` and `~/Library/Caches`. A link in one of these counts, wherever it leads, and so does one that leads into them.
+  - An included file counts also while it isn't there, is empty, or has a condition that doesn't hold. An ordinary `~/.gitconfig` doesn't count.
+  - hive doesn't look at an include whose path starts with another user's home folder, such as `~name/`, or with `%(prefix)`.
+- **When hive can't read `hive.yaml` on GitHub, or finds a problem in it,** the tests run with no packages installed too, and `hive test` says `The tests run with no packages installed for them, since hive can't tell which they need:` with why.
+- **When a package can't be installed, the run couldn't start there,** and goes [to another machine](#running-the-tests-on-other-machines), of any kind. When none can take it, `hive test` fails. The output says `couldn't install the packages in test-packages:` with the last line of `apt-get`, or the name of a package that still isn't installed.
+  - `apt-get update` comes first, and is tried again every 10 seconds, for up to 5 minutes, since a machine that has just started may still be updating its own lists. Then `apt-get install` waits up to 5 minutes for another one to end.
+  - The install counts in the 1 hour that a run can take.
+  - When the run is stopped meanwhile, `apt-get` goes on to its end, since one that is killed can leave apt broken for the next run.
+- **A package stays on the machine until that is given back,** so the next run there doesn't install it again. The runs of other repos on that machine have it too, so their tests can pass there without naming a package that they need.
+- **A dispatcher that still runs an older hive** would have nothing installed. So `hive test` then cancels its run, and says `The dispatcher runs an older hive, which can't run the tests with the packages that the repo's hive.yaml names. Start the dispatcher again, then run the tests again.`
+
 ### A worker that starts by itself
 
 One command has the worker start at once, at each login, and again after it ends, such as when it crashed or was killed. On a Mac launchd starts it, with at least 10 seconds between two starts, so one that ran for longer starts again at once. On Linux systemd does, 10 seconds after it ended, and there also at boot with nobody signed in:

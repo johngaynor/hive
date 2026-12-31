@@ -4,13 +4,17 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
+import { createServer } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { save } from "../../src/files.ts";
+import { lock } from "../../src/lock.ts";
 import { noteRoutine } from "../../src/routine/routine-note.ts";
-import { OWN } from "../../src/runner/reach.ts";
-import { TAKES, finish, letEnd, otherComputer, portOf, startNamed, startWorker, tokenOf, until } from "../dispatching.ts";
+import { DISPATCHING, HOST, OWN, dispatcherFile } from "../../src/runner/reach.ts";
+import { TAKES, finish, letEnd, otherComputer, ownHome, portOf, startNamed, startWorker, tokenOf, until } from "../dispatching.ts";
 import type { Computer, Dispatching, Named } from "../dispatching.ts";
 import { SAYS_VERSION } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
@@ -22,6 +26,31 @@ export const MINUTE = 60_000;
 
 /** Starts a run for each name, and what it said without the lines on its turn: they are in test/dispatching.ts, where the purge tests use them too. */
 export { butTurns, startAll } from "../dispatching.ts";
+
+/** Says that the dispatcher's own worker and one called mini are free, and that no run waits. */
+export const TWO_FREE = (answer: ServerResponse) => answer.writeHead(200).end(JSON.stringify({ workers: [{ name: "mini", state: "idle", why: null, since: 5, checkout: null }], waiting: [] }));
+
+/** Has this process pass for the dispatcher, in a home folder of its own, where it sends `begins` as the start of each answer, when there is one, and then does `then`. `headers` has what else is in the answer to a request. A worker that only says how it stands is heard, and `state` answers who asks how the machines stand. */
+export async function standIn(t: TestContext, begins: string | null, then: (answer: ServerResponse, request: IncomingMessage) => void, headers: (request: IncomingMessage) => Record<string, string> = () => ({}), state = TWO_FREE): Promise<void> {
+  const home = ownHome(t, "exit 0");
+  mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
+  t.after(lock(dispatcherFile("lock"), DISPATCHING)!);
+  const server = createServer((request, answer) => {
+    request.resume().on("end", () => {
+      if (request.url!.startsWith("/work?") && !request.url!.includes("ready=")) return void answer.writeHead(204).end();
+      if (request.method === "GET" && request.url!.split("?")[0] === "/state") return void state(answer);
+      if (begins !== null) answer.writeHead(200, { "x-take": "1", "x-lease": "30000", "x-checkout": "here", ...headers(request) }).write(begins);
+      then(answer, request);
+    });
+  });
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  await once(server.listen(0, HOST), "listening");
+  writeFileSync(dispatcherFile("token"), "a token");
+  writeFileSync(dispatcherFile("port"), String((server.address() as AddressInfo).port));
+}
 
 /** Notes that `checkout` is of the routine flaky-tests, as hive do does, whose report is in `home`. */
 export function ofRoutine(home: string, checkout: string): void {
