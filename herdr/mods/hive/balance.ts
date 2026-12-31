@@ -10,13 +10,13 @@
 
 import { plain } from "../../../src/plain.ts";
 import { figuresNow } from "../../../src/runner/figures.ts";
-import type { Level, Shards } from "../../../src/runner/figures.ts";
+import type { Level } from "../../../src/runner/figures.ts";
 import { holdsAt, readLevels } from "../../../src/runner/level.ts";
 import { readLoads } from "../../../src/runner/load.ts";
 import { levelRows } from "./autoscaler.ts";
 import { VIEWS, balanceChart } from "./balance-chart.js";
 
-/** The level that holds, and when it ends, in milliseconds since 1970, or null when it has no end. The others are figures of it in words, each a dash when it can't be told: how many machines it rents at most and how long one has no run before it is given back, as the Autoscaler tile has them, and as how many shards a run goes at most. */
+/** The level that holds, and when it ends, in milliseconds since 1970, or null when it has no end. The others are figures of it in words, as the Autoscaler tile has them, each a dash when it can't be told: how many machines it rents at most, how long one has no run before it is given back, and as how many shards a run goes at most. */
 interface Holds {
   level: Level;
   ends: number | null;
@@ -46,15 +46,12 @@ function levelOf(now: number): Holds | null {
   try {
     const { level, ends } = holdsAt(readLevels(), now);
     const told = figuresNow();
-    const rows = told.figures === null ? levelRows(null) : levelRows(told.figures, told.noIdle);
-    const { most, idle } = rows.find((row) => row.level === level)!;
-    const shards = told.figures === null || level in told.noShards ? "–" : inWords(told.figures[level].shards);
+    const rows = told.figures === null ? levelRows(null) : levelRows(told.figures, told.noIdle, undefined, told.noShards);
+    const { most, idle, shards } = rows.find((row) => row.level === level)!;
     return { level, ends, most, idle, shards };
   } catch {
     return null;
   }
 }
-
-const inWords = (shards: Shards) => (shards === "auto" ? "Auto" : shards === "off" ? "Off" : String(shards));
 
 console.log(JSON.stringify(balanceNow()));
