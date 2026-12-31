@@ -14,8 +14,9 @@
 //
 // Under them is Holds, with a choice of how long, and the button Set, which sets
 // what is picked through level.ts, as hive rent level does. The tile then reads again
-// at once, and Set waits for that, since the old level shows until then. Why it was
-// refused shows until the next pick or Set. Only one of the two scripts runs at a time,
+// at once, and Set and the dropdowns wait for that, since the old level shows until
+// then. The dropdowns of a level that is clicked meanwhile don't. Why it was refused
+// shows until the next pick or Set. Only one of the two scripts runs at a time,
 // and nothing that starts one takes a click meanwhile. Under that, Now has how many
 // runs wait, how many of the rented machines have a run and are idle, and why a rent
 // was refused. At the bottom is a list of what the scaler did, and why.
@@ -65,13 +66,13 @@ const AT_REST = { picked: null, time: NOW_ON, busy: false, faint: false, why: nu
 /** Whether one of the two scripts that change something runs, so that no other may start. */
 const waits = ({ busy, saving }) => busy || saving;
 
-/** The level that is marked, or null for none, whether it needs a time and has none, and whether Set has something to do, by what `take` gave and how setting stands. Any time differs from what holds, and so does none from a level that was set for a while. While that is stale, the marked level can be the one from before the last Set, so there is nothing to do and nothing to say of it. */
+/** The level that is marked, or null for none, whether it needs a time and has none, and whether Set has something to do, by what `take` gave and how setting stands. Any time differs from what holds, and so does none from a level that was set for a while. While that is stale, the marked level can be the one from before the last Set, so there is nothing to do and nothing to say of it, and it `isOld` unless it was picked since. */
 function toSet({ levels, level }, { picked, time, stale }) {
   const chosen = picked ?? level.level;
-  if (stale) return { chosen, lacksTime: false, can: false };
+  if (stale) return { chosen, isOld: picked === null, lacksTime: false, can: false };
   const lacksTime = time === NOW_ON && levels.some((row) => row.level === chosen && row.needsTime);
   const differs = chosen !== level.level || time !== NOW_ON || level.until !== null;
-  return { chosen, lacksTime, can: chosen !== null && !lacksTime && differs };
+  return { chosen, isOld: false, lacksTime, can: chosen !== null && !lacksTime && differs };
 }
 
 /** Has level.ts set the level, for that time or with none from now on, and gives back why it couldn't, or null. */
@@ -150,10 +151,12 @@ export class AutoscalerTile {
     });
   }
 
-  /** Opens the menu of that figure of that level, but not while a script runs. It looks here too, since a click can come before the dropdowns are drawn as dimmed. A pick that it hasn't looked for yet is taken first, or one from this menu could take its place. */
+  /** Opens the menu of that figure of that level, but not while a script runs, nor for a level that isn't marked any more or that can be the one from before the last Set, whose figure would then be changed in place of the new level's. It looks here too, since a click can come before the dropdowns are drawn anew. A pick that it hasn't looked for yet is taken first, or one from this menu could take its place. */
   openMenu(cx, level, figure, holds) {
     this.takePick(cx);
-    if (!waits(this.set)) openFigureMenu(level, figure, holds);
+    if (waits(this.set) || this.data?.levels === undefined) return;
+    const { chosen, isOld } = toSet(this.data, this.set);
+    if (!isOld && chosen === level) openFigureMenu(level, figure, holds);
   }
 
   /** Turns the square of Set faint or back, only while level.ts runs and the tile can be seen, since a redraw draws the whole window again. */
@@ -245,7 +248,7 @@ function tile(t, data, set, on, ago, chat) {
       .child(heading(t, "Level"))
       .child(columns("Level", "Rents a machine for", "Most", "Idle for", "Shards").h(16).text_size(10).text_color(t.dim))
       .child(v_flex().flex_none().w_full().gap(1).children(levels.map((row) => choice(t, levelRow(t, row, row.level === its.chosen), row.level === its.chosen, waits(set), (cx) => on.pick({ picked: row.level }, cx)))))
-      .child(figuresRow(t, levels.find((row) => row.level === its.chosen), waits(set), on.open))
+      .child(figuresRow(t, levels.find((row) => row.level === its.chosen), waits(set) || its.isOld, on.open))
       .when(set.refusal !== null, (el) => el.child(why(set.refusal).id("autoscaler-figures-why")))
       .child(setRow(t, its, set, on))
       .when(set.why !== null, (el) => el.child(why(set.why).id("autoscaler-why")))
@@ -345,7 +348,7 @@ function figuresRow(t, row, busy, open) {
     v_flex().flex_none().w(wide).gap(3).child(words(t, word)).child(dropdown(t, figure, row.figures?.find((one) => one.figure === figure), busy, (cx, holds) => open(cx, row.level, figure, holds)))));
 }
 
-/** The dropdown of that figure, which is `its` as autoscaler.ts gives it, or undefined for a dash when it can't be told. One that the user set is in the accent colour, with hive's default in the tooltip. While a script runs, as `busy` says, it is dimmed and takes no click. */
+/** The dropdown of that figure, which is `its` as autoscaler.ts gives it, or undefined for a dash when it can't be told. One that the user set is in the accent colour, with hive's default in the tooltip. While `busy`, as a script runs or the level can be the one from before the last Set, it is dimmed and takes no click. */
 function dropdown(t, figure, its, busy, open) {
   const id = `autoscaler-figure-${figure}`;
   const isSet = its?.isSet === true;

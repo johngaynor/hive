@@ -1180,6 +1180,37 @@ test("while a figure is saved, the dropdowns, the levels, the times and Set of t
   assert.equal(it.saves().length, 1, "a pick is taken once, and one that came meanwhile is dropped");
 });
 
+/** Each row is the level that is clicked after the Set and before the read that follows has ended, or null for none. */
+for (const clicked of [null, "aggressive"]) {
+  test(`after a Set of Low that worked, and before it is read anew, the dropdowns of the Autoscaler tile ${clicked === null ? "are dimmed and open no menu for the old level" : `open the menu of ${clicked}, which was clicked`}`, async () => {
+    const it = await figuring(holding(MODERATE));
+    const { ids: ofModerate } = it.see(); // As they were drawn while they took a click.
+    const clickOld = () => it.run(ofModerate.get("autoscaler-figure-wait"));
+    const opened = () => world.overlays.map(({ props }: any) => props.level);
+    const figures = DROPDOWNS.low!.map(([word]) => `figure-${String(word).toLowerCase()}`);
+    /** Whether all of the dropdowns are lit and take a click, or null when they aren't alike. */
+    const areLit = () => {
+      const each = new Set(figures.map((id) => `${it.has(it.el(id), "alpha")} ${it.clickable().includes(id)}`));
+      return each.size > 1 ? null : { "null true": true, "0.45 false": false }[[...each][0]!];
+    };
+    it.click("level-low");
+    it.click("set");
+    await it.endLast(DONE);
+    if (clicked !== null) it.click(`level-${clicked}`);
+    assert.deepEqual([it.marked()[0], areLit()], [`level-${clicked ?? "moderate"}`, clicked !== null]);
+    clickOld();
+    assert.deepEqual(opened(), [], "a click on a dropdown that was drawn for the old level");
+    if (clicked !== null) it.click("figure-wait");
+    assert.deepEqual(opened(), clicked === null ? [] : [clicked]);
+
+    await it.endLast(holding(LOW));
+    clickOld();
+    assert.deepEqual(opened(), clicked === null ? [] : [clicked], "one that comes before the dropdowns are drawn anew");
+    it.click("figure-wait");
+    assert.deepEqual([areLit(), it.marked()[0], opened().at(-1)], [true, `level-${clicked ?? "low"}`, clicked ?? "low"]);
+  });
+}
+
 /** Each row is what is clicked right after a pick in a menu, before the tile's timer has looked for that. */
 for (const next of ["set", "figure-most"]) {
   test(`a pick in a menu of the Autoscaler tile is saved, and not lost, when ${next} is clicked before the tile has looked for it`, async () => {
