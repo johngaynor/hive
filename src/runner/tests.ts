@@ -204,10 +204,10 @@ function rulesFor(checkout: string, areas: string[]): { shards: number | null; p
   } catch (error) {
     console.error(plain(`The tests run as one, since hive can't tell whether to run them in shards: ${saidBy(error)}`));
     noPins(saidBy(error));
-    noPackages(saidBy(error));
+    noPackages(saidBy(error), sayHere);
     return { shards: null, pins: [], pinned: [], packages: [] };
   }
-  const packages = packagesFor(checkout, rules.packages);
+  const packages = packagesFor(checkout, rules.packages, sayHere);
   const all = Object.entries(rules.testOn).map(([area, machine]) => ({ area: bare(area), machine }));
   const pins = all.filter(({ area }) => isAll || areas.some((asked) => holds(bare(asked), area)));
   const pinned = all.map(({ area }) => area);
@@ -222,19 +222,37 @@ function rulesFor(checkout: string, areas: string[]): { shards: number | null; p
   return { shards, pins: [], pinned: [], packages };
 }
 
-const noPackages = (why: string) => console.error(plain(`The tests run with no packages installed for them, since hive can't tell which they need: ${why}`));
+/** Says a line on stderr, or in the open file `out` of a routine's run. */
+type Say = (text: string) => void;
+const sayHere: Say = (text) => console.error(plain(text));
+const sayIn = (out: number): Say => (text) => void writeSync(out, `${plain(text)}\n`);
 
-/** The packages that hive test hands in with a run, of those that the repo's hive.yaml names: all of them, or none when an agent could have had git read another hive.yaml, or hive can't tell whether, and then it says why. Root installs them, so none may be of an agent's choice. */
-function packagesFor(checkout: string, named: string[]): string[] {
+const noPackages = (why: string, say: Say) => say(`The tests run with no packages installed for them, since hive can't tell which they need: ${why}`);
+
+/** The packages that hive test hands in with a run, of those that the repo's hive.yaml names: all of them, or none when an agent could have had git read another hive.yaml, or hive can't tell whether, and then it tells `say` why. Root installs them, so none may be of an agent's choice. */
+function packagesFor(checkout: string, named: string[], say: Say): string[] {
   if (named.length === 0) return [];
   try {
     const file = settingsAgentsCanWrite(checkout);
     if (file === null) return named;
-    console.error(plain(`The tests run with no packages installed for them, since an agent could change where git reads hive.yaml from: git takes settings from ${file}.`));
+    say(`The tests run with no packages installed for them, since an agent could change where git reads hive.yaml from: git takes settings from ${file}.`);
   } catch (error) {
-    noPackages(saidBy(error));
+    noPackages(saidBy(error), say);
   }
   return [];
+}
+
+/** The packages that a routine's run of the tests of `checkout` takes along, by packagesFor, or none when hive can't tell which the repo's hive.yaml names. Why there are none goes to `out`, the run's own output. Nothing is said of shards or pinned areas, since such a run never has any. */
+function packagesOfRoutine(checkout: string, out: number): string[] {
+  const say = sayIn(out);
+  let named: string[];
+  try {
+    named = readTestRules(checkout).packages;
+  } catch (error) {
+    noPackages(saidBy(error), say);
+    return [];
+  }
+  return packagesFor(checkout, named, say);
 }
 
 /** What a run has beside its pinned areas. */
@@ -777,8 +795,8 @@ function textOf(file: number): string {
 /**
  * Runs the tests in a routine's checkout, as runTests does elsewhere. Its agent
  * can start several runs at once. While a dispatcher runs, they all go to it, in
- * a queue of the routine's own, and otherwise they go one after another, always
- * here, and take turns with all other runs of all the tests here. Each is logged as the routine's and has its output kept, with one line
+ * a queue of the routine's own, each as one run that takes along the packages that
+ * packagesOfRoutine gives, and otherwise they go one after another, always here, and take turns with all other runs of all the tests here. Each is logged as the routine's and has its output kept, with one line
  * printed that says how it ended and where that is. With no dispatcher, and when
  * they can't run here, it throws why. keepRun notes that for the routine, but for
  * that it takes a lock, which needs ps. Where the sandbox can't start, ps may not
@@ -809,7 +827,7 @@ async function testKept(checkout: string, { name, kept }: RoutineNote): Promise<
     try {
       const { tested, run } = await keepRun(checkout, kept, (out, load, filesRan) =>
         logTests(checkout, null, name, async (waited) => {
-          const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `routine ${name}`, { out, load, filesRan, queued: { split: randomUUID(), wanted: 1 } });
+          const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `routine ${name}`, { out, load, filesRan, packages: packagesOfRoutine(checkout, out), queued: { split: randomUUID(), wanted: 1 } });
           if (through !== null) return counted(checkout, through);
           // With no dispatcher, or when it ended before it had the run.
           const own = free ?? (await whenFree(() => lockTests(checkout), LOOK));
