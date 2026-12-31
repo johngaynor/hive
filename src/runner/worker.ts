@@ -25,7 +25,7 @@ import { hiveFolder, save } from "../files.ts";
 import { KEYS, keylessEnv } from "../agent/keys.ts";
 import { everyTick } from "./lease.ts";
 import { askOrigin } from "../git/origin.ts";
-import { AREAS, IS_SHARD, LIMIT, MOST_WAITING, NOT_RUN, OTHER_HIVE, OVERDUE, OWN, PROTOCOL, SHARD, WITHOUT, areasIn, asText, ask, shownName } from "./reach.ts";
+import { AREAS, IS_SHARD, LIMIT, MOST_WAITING, NOT_RUN, OTHER_HIVE, OVERDUE, OWN, PACKAGES, PROTOCOL, SHARD, WITHOUT, areasIn, asText, ask, shownName } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
 import { git } from "../git/git.ts";
 import { quoted } from "../plain.ts";
@@ -162,7 +162,7 @@ export async function work({ name, reach, say, stop, hive }: Worker, { again = A
       const answer = await answerTo(request);
       onAnswer(answer);
       clearTimeout(limit);
-      const { "x-take": take, "x-lease": lease, "x-checkout": checkout, [AREAS]: areas = "", [SHARD]: given = "", [WITHOUT]: without = "" } = answer.headers as Record<string, string | undefined>;
+      const { "x-take": take, "x-lease": lease, "x-checkout": checkout, [AREAS]: areas = "", [SHARD]: given = "", [WITHOUT]: without = "", [PACKAGES]: packages = "" } = answer.headers as Record<string, string | undefined>;
       const shard = IS_SHARD.test(given) ? given : ""; // The dispatcher sends no other.
       if (take === undefined) return (await refusal(answer)) === null;
       hadRun = true;
@@ -171,7 +171,7 @@ export async function work({ name, reach, say, stop, hive }: Worker, { again = A
       letGo = keepLease({ reach, take, lease: Number(lease), toTell, lost: drop, onReach, onAnswer }); // From now on, since a large checkout can take longer than the lease to get here.
       const files = Buffer.concat((await answer.toArray()) as Buffer[]);
       if (stop.aborted) return true; // The run has gone back.
-      const run = () => runTests({ name, files, areas: areasIn(decodeURIComponent(areas)), shard, without: areasIn(decodeURIComponent(without)), toTell, held, stop });
+      const run = () => runTests({ name, files, areas: areasIn(decodeURIComponent(areas)), shard, without: areasIn(decodeURIComponent(without)), packages, toTell, held, stop });
       const why = await (name === OWN ? noting(decodeURIComponent(checkout!), run) : run());
       if (why !== null) say(`A run couldn't start here: ${why}`);
       return why === null;
@@ -523,6 +523,8 @@ interface Work {
   shard: string;
   /** The areas that the tests are to leave out, or none. */
   without: string[];
+  /** The apt packages that the tests need, with a space between them, or "" for none. */
+  packages: string;
   toTell: ToTell;
   /** Aborted once the worker no longer has the run. */
   held: AbortController;
@@ -530,13 +532,13 @@ interface Work {
 }
 
 /** Runs them to their end, or until the worker no longer has the run or is stopped. Gives back why the run couldn't start, or else null. */
-async function runTests({ name, files, areas, shard, without, toTell, held, stop }: Work): Promise<string | null> {
+async function runTests({ name, files, areas, shard, without, packages, toTell, held, stop }: Work): Promise<string | null> {
   const { signal } = held;
   toTell.open();
 
   const shown = shownName(name); // Read once, as in whyUnable.
-  // Detached, so that Ctrl-C doesn't reach it. It would end then, as if the tests had failed. The shard and the areas to leave out are in the script's text, and in no variable that the tests could get.
-  const script = spawn("bash", ["-c", `shard=${shard}\nwithout=${quoted(without.join(" "))}\n${runScript()}`, "hive", shown, "run", ...areas], { stdio: ["pipe", "pipe", "pipe"], detached: true, env: environment() });
+  // Detached, so that Ctrl-C doesn't reach it. It would end then, as if the tests had failed. The shard, the areas to leave out and the packages are in the script's text, and in no variable that the tests could get.
+  const script = spawn("bash", ["-c", `shard=${shard}\nwithout=${quoted(without.join(" "))}\npackages=${quoted(packages)}\n${runScript()}`, "hive", shown, "run", ...areas], { stdio: ["pipe", "pipe", "pipe"], detached: true, env: environment() });
   const cancel = () => script.stdin.destroy(); // The script stops the tests then, as it does when this process is killed.
   script.stdin.on("error", () => {}); // It may end without reading it all. How it ended says why.
   script.stdin.write(`${files.length}\n`);

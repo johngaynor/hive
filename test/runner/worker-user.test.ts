@@ -6,6 +6,7 @@
 // sandbox, and what a worker says of that at its start.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
@@ -39,7 +40,7 @@ case $1 in
     [ ! -e "$BOX/survives" ] || exit 0
     for pid in $(${RUNNING}); do kill "$2" "$pid"; done
     exit ;;
-  rm) exec "$@" ;;
+  rm | env) exec "$@" ;;
   iptables)
     how=$2
     shift 2
@@ -64,6 +65,44 @@ const BASH = `[ "$1" = -lc ] || exec /bin/bash "$@"
 export GH_TOKEN=from-a-profile
 exec sh -c "$2"`;
 
+/**
+ * An apt-get for which the packages that are installed are the lines of
+ * $BOX/installed. update fails with what is in $BOX/down, only once when there is
+ * a file $BOX/down-once. install says that it began in $BOX/installing and, while
+ * there is a file $BOX/slow, goes on until there is one $BOX/go, and then says so
+ * in $BOX/finished. It fails with what is in $BOX/broken, and leaves out the
+ * package that $BOX/lost names, with no error.
+ */
+const APT_GET = `[ "$DEBIAN_FRONTEND $NEEDRESTART_SUSPEND" = "noninteractive 1" ] || { echo "E: it could ask or restart something" >&2; exit 100; }
+[ "$1 $2 $3" = "-o DPkg::Lock::Timeout=300 --yes" ] || { echo "E: other options" >&2; exit 100; }
+shift 3
+case $1 in
+  update)
+    [ "$*" = "update --error-on=any" ] || { echo "E: update could fetch nothing and pass" >&2; exit 100; }
+    if [ -e "$BOX/down" ]; then
+      cat "$BOX/down" >&2
+      [ ! -e "$BOX/down-once" ] || rm "$BOX/down"
+      exit 100
+    fi ;;
+  install)
+    [ "$2 $3" = "--no-install-recommends --no-remove" ] || { echo "E: install could do more" >&2; exit 100; }
+    shift 3
+    echo $$ > "$BOX/installing"
+    if [ -e "$BOX/slow" ]; then
+      until [ -e "$BOX/go" ]; do sleep 0.05; done
+      pwd > "$BOX/finished"
+    fi
+    if [ -e "$BOX/broken" ]; then cat "$BOX/broken" >&2; exit 100; fi
+    for name in "$@"; do [ "$name" = "$(cat "$BOX/lost" 2> /dev/null)" ] || echo "$name" >> "$BOX/installed"; done ;;
+esac`;
+
+/** A dpkg-query that knows those, and says of the package old that it was removed, but not its settings. */
+const DPKG_QUERY = `[ "$1 $2" = '--show --showformat=\${db:Status-Status}' ] || exit 2
+if grep -qxF -- "$3" "$BOX/installed" 2> /dev/null; then printf installed
+elif [ "$3" = old ]; then printf config-files
+else echo "dpkg-query: no packages found matching $3" >&2; exit 1
+fi`;
+
 /** A Mac's sandbox-exec, which here only runs the command after its options. */
 const SANDBOX_EXEC = `while [ "$1" = -p ] || [ "$1" = -D ]; do shift 2; done
 exec "$@"`;
@@ -78,8 +117,8 @@ interface Machine {
 
 interface Running {
   said: () => string;
-  /** Closes stdin, with which the worker stops a run. */
-  stop: () => void;
+  /** Closes stdin as the worker does to stop a run, and gives back how the script then ended. */
+  stop: () => Promise<number | null>;
   ended: Promise<number | null>;
 }
 
@@ -94,12 +133,16 @@ interface Made {
   shard?: string;
   /** The areas that its runs are to leave out, with a space between them. */
   without?: string;
-  /** How many more bytes the archive of a run is said to have than come, for which its unpacking waits. */
-  missing?: number;
+  /** The apt packages that its runs need, with a space between them. */
+  packages?: string;
+  /** How many seconds apt-get update is tried again for, which it is at once here. */
+  updateLimit?: number;
+  /** Whether stdin ends after half of a run's archive, as when the worker is killed while it sends that. */
+  isCut?: boolean;
 }
 
 /** A rented machine whose tests do `just`. */
-function machine(t: TestContext, just: string, { mark = "tester\n", isMac = false, allows = false, shard = "", without = "", missing = 0 }: Made = {}): Machine {
+function machine(t: TestContext, just: string, { mark = "tester\n", isMac = false, allows = false, shard = "", without = "", packages = "", updateLimit = 300, isCut = false }: Made = {}): Machine {
   const box = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-box-")));
   t.after(() => rmSync(box, { recursive: true, force: true }));
   const at = (...parts: string[]) => path.join(box, ...parts);
@@ -116,23 +159,35 @@ function machine(t: TestContext, just: string, { mark = "tester\n", isMac = fals
     sudo: `BOX='${box}'\n${SUDO}`,
     id: '[ "$2" != tester ] || set -- "$1"; exec /usr/bin/id "$@"',
     pgrep: `BOX='${box}'\n[ "$*" = "-U tester" ] || exit 2\nleft=$(${RUNNING})\n[ -n "$left" ] && echo "$left"`,
+    "apt-get": `BOX='${box}'\n${APT_GET}`,
+    "dpkg-query": `BOX='${box}'\n${DPKG_QUERY}`,
   });
-  let text = `shard=${shard}\nwithout='${without}'\n${runScript()}`; // As worker.ts gives it.
-  for (const [real, own] of [["/usr/bin/sandbox-exec", "sandbox-exec"],["/etc/hive-tests-user", "mark"], ["/var/lib/hive-tests", "runs"]] as const) {
-    assert.ok(text.includes(`=${real}\n`), `the script names ${real}`);
-    text = text.replaceAll(`=${real}\n`, `=${at(own)}\n`);
+  let text = `shard=${shard}\nwithout='${without}'\npackages='${packages}'\n${runScript()}`; // As worker.ts gives it.
+  const PLACES = [["=/usr/bin/sandbox-exec", `=${at("sandbox-exec")}`], ["=/etc/hive-tests-user", `=${at("mark")}`], ["=/var/lib/hive-tests", `=${at("runs")}`], ["update_pause=10", "update_pause=0"], ["update_limit=300", `update_limit=${updateLimit}`]] as const;
+  for (const [real, own] of PLACES) {
+    assert.ok(text.includes(`${real}\n`), `the script has ${real}`);
+    text = text.replaceAll(`${real}\n`, `${own}\n`);
   }
-  // -b 1, since a Mac's tar otherwise makes it 10 KB, which its fifo has no room for. A run that waits for its turn would then not see its stdin end.
-  const files = execFileSync("tar", ["-b", "1", "-czf", "-", "-C", repoWithFile(t).checkout, "justfile"]);
-  assert.ok(files.length <= 4096, `${files.length} bytes`);
+  // More than all pipes on the way hold, as nearly every real checkout is, so that a script that leaves some of it unread doesn't see its stdin end.
+  const { checkout } = repoWithFile(t);
+  writeFileSync(path.join(checkout, "random"), randomBytes(2 ** 20));
+  const files = execFileSync("tar", ["-czf", "-", "-C", checkout, "justfile", "random"], { maxBuffer: Infinity });
+  assert.ok(files.length > 2 ** 20, `${files.length} bytes`);
   const start = (...args: string[]) => {
     const script = spawn("bash", ["-c", text, "hive", "mini", ...args], { stdio: ["pipe", "pipe", "pipe"] });
     let said = "";
     for (const output of [script.stdout, script.stderr]) output.on("data", (chunk: Buffer) => (said += chunk));
     script.stdin.on("error", () => {}); // It may end without reading it all.
-    script.stdin.write(`${files.length + missing}\n`);
-    script.stdin.write(files); // It stays open, since the script stops the tests when it ends.
-    return { said: () => said, stop: () => script.stdin.end(), ended: once(script, "close").then(([code]) => code as number | null) };
+    script.stdin.write(`${files.length}\n`);
+    if (isCut) script.stdin.end(files.subarray(0, files.length / 2));
+    else script.stdin.write(files); // It stays open, since the script stops the tests when it ends.
+    const ended = once(script, "close").then(([code]) => code as number | null);
+    const stop = async () => {
+      script.stdin.destroy();
+      await until("the stopped run has ended", () => script.exitCode !== null); // Rather than wait for good for one that hasn't heard it.
+      return ended;
+    };
+    return { said: () => said, stop, ended };
   };
   return { at, home, start, calls: () => (existsSync(at("calls")) ? readFileSync(at("calls"), "utf8").trim().split("\n") : []) };
 }
@@ -155,16 +210,17 @@ const MACHINES: [made: Made, user: string][] = [
   [{ mark: "tester\n", isMac: true }, ""],
 ];
 
-test("the tests run as the user that the image made for them, with the output, count, areas, shard, areas to leave out and result that they have without one and on a Mac", async (t) => {
+test("the tests run as the user that the image made for them, with the output, count, areas, shard, areas to leave out and result that they have without one and on a Mac, where a missing package isn't installed", async (t) => {
   const results: string[] = [];
   for (const [made, user] of MACHINES) {
-    const { at, start, calls } = machine(t, REPORTS, { ...made, shard: "2/4", without: "herdr/mod-check watch/watch-main" });
+    const { at, start, calls } = machine(t, REPORTS, { ...made, shard: "2/4", without: "herdr/mod-check watch/watch-main", packages: "zip" });
     const run = start("run", "card", "watch");
     assert.equal(await run.ended, 3, run.said());
     results.push(steady(run.said()));
     assert.equal(readFileSync(at("ran-as"), "utf8").trim(), user);
     const asTester = calls().filter((call) => /^-n -H -u tester env HOME=\/ bash -lc .*just test card watch$/.test(call));
     assert.equal(asTester.length, user === "" ? 0 : 1);
+    assert.equal(existsSync(at("installed")), user !== "", "only a machine with a user for the tests installs the package");
     if (user === "") assert.deepEqual(calls(), [], "sudo isn't called, also not for the firewall, with no mark, when the script runs as that user already, or on a Mac");
   }
   assert.match(results[0]!, /given: test card watch, shard 2\/4, without herdr\/mod-check watch\/watch-main, token none\nThe checkout as it stood\njustfile\n/);
@@ -172,6 +228,75 @@ test("the tests run as the user that the image made for them, with the output, c
   assert.match(results[0]!, /\x1efailed\nfailed two\n {2}a\.test\.ts:1\n {2}no\n\x1e/);
   assert.deepEqual(results, MACHINES.map(() => results[0]));
 });
+
+/** How sudo is called for what comes after it, as APT_GET takes it. */
+const APT = "-n env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get -o DPkg::Lock::Timeout=300 --yes";
+const UPDATE = `${APT} update --error-on=any`;
+const INSTALL = `${APT} install --no-install-recommends --no-remove`;
+const aptIn = (calls: string[]) => calls.filter((call) => call.includes("apt-get"));
+
+/** Each row is how often apt-get update fails before it works, and the calls of apt-get that a run then makes. */
+const INSTALLS: [fails: "never" | "once", apt: string[]][] = [
+  ["never", [UPDATE, `${INSTALL} g++ old`]],
+  ["once", [UPDATE, UPDATE, `${INSTALL} g++ old`]],
+];
+
+for (const [fails, apt] of INSTALLS) {
+  test(`a run has root install only the packages that are missing, once nothing of an earlier run goes on and before its checkout is unpacked, and the next run calls no apt-get, when apt-get update fails ${fails}`, async (t) => {
+    const { at, start, calls } = machine(t, 'cat "$BOX/installed"', { packages: "zip g++ old" });
+    writeFileSync(at("installed"), "zip\n");
+    if (fails === "once") for (const name of ["down", "down-once"]) writeFileSync(at(name), "E: Could not get lock /var/lib/apt/lists/lock\n");
+    const first = start("run");
+    assert.equal(await first.ended, 0, first.said());
+    assert.match(first.said(), /zip\ng\+\+\nold\n/, "all are there once the tests run");
+    assert.doesNotMatch(first.said(), /mini: /, "nothing is said of the install");
+    const all = calls();
+    assert.deepEqual(aptIn(all), apt);
+    assert.ok(all.indexOf("-n pkill -TERM -U tester") < all.indexOf(UPDATE), all.join("\n"));
+    assert.ok(all.lastIndexOf(apt.at(-1)!) < all.findIndex((call) => / install -d /.test(call)), all.join("\n"));
+    const second = start("run");
+    assert.equal(await second.ended, 0, second.said());
+    assert.deepEqual(aptIn(calls().slice(all.length)), []);
+  });
+}
+
+test("a run that is stopped while apt-get installs ends at once, and leaves apt-get to its end", async (t) => {
+  const { at, start } = machine(t, 'touch "$BOX/ran"', { packages: "zip" });
+  writeFileSync(at("slow"), "");
+  const run = start("run");
+  await until("it installs", () => existsSync(at("installing")) && readFileSync(at("installing"), "utf8").endsWith("\n"));
+  const apt = Number(readFileSync(at("installing"), "utf8"));
+  remember(apt);
+  assert.equal(await run.stop(), 143, run.said());
+  assert.deepEqual([isGoing(apt), existsSync(at("finished")), readdirSync(at("runs"))], [true, false, []]);
+  writeFileSync(at("go"), "");
+  await until("apt-get has ended", () => !isGoing(apt));
+  assert.deepEqual([readFileSync(at("finished"), "utf8"), readFileSync(at("installed"), "utf8")], ["/\n", "zip\n"], "it isn't in the run's folder, which has gone");
+  assert.equal(existsSync(at("ran")), false);
+});
+
+const CANT_INSTALL = "mini: couldn't install the packages in test-packages: ";
+/** Each row is why the packages can't be installed, the packages, what is done to the machine for that, what the script says after CANT_INSTALL, and the calls of apt-get. */
+const NO_INSTALLS: [why: string, packages: string, spoil: (at: Machine["at"]) => void, says: string, apt: string[]][] = [
+  ["apt-get update never works", "zip", (at) => writeFileSync(at("down"), "Err:1 http://ports.ubuntu.com noble InRelease\nE: Some index files failed to download.\n\n"), "E: Some index files failed to download.", [UPDATE]],
+  ["apt-get install fails", "zip nosuch", (at) => writeFileSync(at("broken"), "Reading package lists...\nE: Unable to locate package nosuch\n"), "E: Unable to locate package nosuch", [UPDATE, `${INSTALL} zip nosuch`]],
+  ["apt-get says nothing of why it fails", "zip", (at) => writeFileSync(at("broken"), ""), "apt-get install failed and didn't say why", [UPDATE, `${INSTALL} zip`]],
+  ["one still isn't installed after it", "zip mail-agent", (at) => writeFileSync(at("lost"), "mail-agent"), "mail-agent still isn't installed", [UPDATE, `${INSTALL} zip mail-agent`]],
+  ["one has a name that would remove it", "zip git-", () => {}, "a name there isn't one that a package can have", []],
+  ["one has a name with a capital", "Zip", () => {}, "a name there isn't one that a package can have", []],
+  ["one is an option", "--purge", () => {}, "a name there isn't one that a package can have", []],
+];
+
+for (const [why, packages, spoil, says, apt] of NO_INSTALLS) {
+  test(`a run doesn't start, and says why, when ${why}`, async (t) => {
+    const { at, start, calls } = machine(t, 'touch "$BOX/ran"', { packages, updateLimit: 0 });
+    spoil(at);
+    const run = start("run");
+    assert.deepEqual([await run.ended, run.said()], [255, `${CANT_INSTALL}${says}\n`]);
+    assert.deepEqual(aptIn(calls()), apt);
+    assert.deepEqual([existsSync(at("ran")), readdirSync(at("runs"))], [false, []]);
+  });
+}
 
 test("a machine with no sandbox, no user for the tests and no file that lets them run without takes no runs, says why and how to let them, and never starts them", async (t) => {
   const { at, start, calls } = machine(t, 'touch "$BOX/ran"', { mark: null });
@@ -308,8 +433,7 @@ for (const [how, first, then, leaves, code, isStopped] of ENDS) {
     const left = readFileSync(at("left"), "utf8").trim().split("\n");
     assert.equal(left.length, leaves);
     remember(...left.map(Number));
-    if (isStopped) run.stop();
-    assert.equal(await run.ended, code, run.said());
+    assert.equal(await (isStopped ? run.stop() : run.ended), code, run.said());
     await until("all has stopped", () => !left.some(isGoing), 5);
     // Here, this user's own KILL reaches all of it too, so what root's has done is only seen by these.
     assert.doesNotMatch(run.said(), /can't be stopped/);
@@ -374,14 +498,38 @@ test("a run whose tests leave what can't be stopped says so after their output, 
 });
 
 test("a run that is stopped as it unpacks stops what does that", async (t) => {
-  const { at, start, calls } = machine(t, 'touch "$BOX/ran"', { missing: 1 });
+  const { at, start, calls } = machine(t, 'touch "$BOX/ran"');
+  writeFileSync(at("bin/tar"), '#!/bin/sh\necho $$ > "$BOX/unpacking"\nexec sleep 300\n', { mode: 0o755 });
   const run = start("run");
-  await until("it unpacks", () => calls().some((call) => call.startsWith("-n -H -u tester bash -c ")));
+  await until("it unpacks", () => existsSync(at("unpacking")) && readFileSync(at("unpacking"), "utf8").endsWith("\n"));
+  const tar = Number(readFileSync(at("unpacking"), "utf8"));
+  remember(tar);
   const stops = () => calls().filter((call) => call === "-n pkill -TERM -U tester").length;
   assert.equal(stops(), 1, "it has stopped what was there before");
-  run.stop();
-  assert.equal(await run.ended, 143, run.said());
+  assert.equal(await run.stop(), 143, run.said());
   assert.ok(stops() > 1, calls().join("\n"));
+  await until("tar has ended", () => !isGoing(tar));
+  assert.deepEqual([existsSync(at("ran")), readdirSync(at("runs"))], [false, []]);
+});
+
+test("a run whose archive can't be kept, as when the disk is full, doesn't start, and says why", async (t) => {
+  const { at, start } = machine(t, 'touch "$BOX/ran"');
+  commands(t, {
+    head: '[ "$1" != -c ] || { /usr/bin/head -c 4096; echo "head: No space left on device" >&2; exit 1; }\nexec /usr/bin/head "$@"',
+    // While the part that was kept fills the disk, nothing that is said can be kept either.
+    cat: 'case ${1-} in */said) [ ! -e "${1%said}archive" ] || exit 0 ;; esac\nexec /bin/cat "$@"',
+  });
+  const run = start("run");
+  assert.deepEqual([await run.ended, run.said()], [255, "mini: couldn't unpack the checkout: head: No space left on device\n"]);
+  assert.deepEqual([existsSync(at("ran")), readdirSync(at("runs"))], [false, []]);
+});
+
+test("a run whose stdin ends before all of its archive has come is stopped, and unpacks nothing", async (t) => {
+  const { at, start, calls } = machine(t, 'touch "$BOX/ran"', { isCut: true });
+  commands(t, { cat: '[ $# != 0 ] || sleep 1\nexec /bin/cat "$@"' }); // So that the script would have the time to unpack it before it hears the end.
+  const run = start("run");
+  assert.equal(await run.ended, 143, run.said());
+  assert.deepEqual(calls().filter((call) => call.startsWith("-n -H -u tester bash -c ")), []);
   assert.deepEqual([existsSync(at("ran")), readdirSync(at("runs"))], [false, []]);
 });
 
@@ -391,8 +539,7 @@ test("a run that waits for its turn and is stopped stops nothing of the run ahea
   await until("the first runs", () => existsSync(at("ran")));
   const second = start("run");
   await until("the second waits", () => second.said().includes("waiting for the test runs ahead of this one: 1"));
-  second.stop();
-  assert.equal(await second.ended, 143);
+  assert.equal(await second.stop(), 143, second.said());
   writeFileSync(at("go"), "");
   assert.equal(await first.ended, 0, first.said());
 });

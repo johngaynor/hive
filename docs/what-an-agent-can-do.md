@@ -52,7 +52,7 @@ A command can still write the rest of the card's own git folder and of the share
 
 **So a script of an agent's can put another file in the place of one in git's objects,** under the hash of the real one. hive's tests do that with the `hive.yaml` of origin's newest commit, and git gives the other one as if it were real. When it is the commit or its root tree that was replaced, git was seen to refuse it by itself.
 
-- **`hive test` checks what it reads.** It takes `test-shards` and `test-on` from `hive.yaml` only when the commit, its root tree and the file each match their hash. When one doesn't, [the tests run as one, with no area pinned](tests.md#a-test-area-that-runs-on-one-machine), and `hive test` says why. Run `git fsck` in the repo then, which lists what is damaged.
+- **`hive test` checks what it reads.** It takes `test-shards`, `test-on` and `test-packages` from `hive.yaml` only when the commit, its root tree and the file each match their hash. When one doesn't, [the tests run as one, with no area pinned](tests.md#a-test-area-that-runs-on-one-machine) and [no packages installed for them](tests.md#packages-that-the-tests-need-on-a-rented-machine), and `hive test` says why. Run `git fsck` in the repo then, which lists what is damaged.
 - **What else hive reads from that commit isn't checked so yet,** such as `commands`, `automerge` and the other keys of `hive.yaml`, and `.claude/settings.json`.
 
 **What is made after the session starts is kept only in part.** Until the session ends:
@@ -125,7 +125,7 @@ Where the hooks of the repo don't run, those for an agent's commits, such as hus
 This has six limits. In each, a script that the agent can have written or changed can run with all your rights in a push or a fetch:
 
 - **Git's config can define a hook by itself,** from Git 2.54 on, with `hook.<name>.event` and `hook.<name>.command`. Git runs it whatever `core.hooksPath` is, and hive doesn't look at it. An agent can't write the config in the git folder, but when the command is a script of the repo, it can change the script.
-- **Git's config can bring in a file of the repo,** with `include.path` or `includeIf.<condition>.path`. The agent can change such a file in its worktree while the session goes on, and define a hook there or set `core.hooksPath`. hive doesn't look for one.
+- **Git's config can bring in a file of the repo,** with `include.path` or `includeIf.<condition>.path`. The agent can change such a file in its worktree while the session goes on, and define a hook there or set `core.hooksPath`. hive looks for one only before [a rented machine installs packages](tests.md#packages-that-the-tests-need-on-a-rented-machine), and then has none installed.
 - **A hook that does run can start a script of the repo,** or be a link to one, as with a tool that puts its hooks in the git folder and reads what to run from a file in the repo.
 - **hive reads the setting only once.** A `core.hooksPath` that is set while a session goes on, such as by an `npm install` of yours that sets up husky, or by the agent in a file that the config brings in, counts for that session's git when hive had nothing to change as it started.
 - **The `env` of the repo's `.claude/settings.json`** goes before the environment that hive gives, so `GIT_CONFIG_*` variables there can set `core.hooksPath` again. A `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` there can also undo the one that hive sets in API mode, as said below. That `env` counts only from the default branch.

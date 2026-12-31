@@ -33,7 +33,7 @@ import type { Tested } from "../card/log.ts";
 import { markReader } from "./marks.ts";
 import type { Counts, Marks } from "./marks.ts";
 import { nth, plain, quoted } from "../plain.ts";
-import { AREA, AREAS, NOT_RUN, PINNED, SHARDS, WITHOUT, ask as askDispatcher, dispatcherHere, linesFrom, ownName, ownNameOrOwn } from "./reach.ts";
+import { AREA, AREAS, NOT_RUN, PACKAGES, PINNED, SHARDS, WITHOUT, ask as askDispatcher, dispatcherHere, linesFrom, ownName, ownNameOrOwn } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
 import { position } from "../card/position.ts";
 import { readFigures } from "./figures.ts";
@@ -42,6 +42,7 @@ import { levelNow } from "./level.ts";
 import { RUNS_FOLDER, howEnded, keepRun, outputOf, whenFree } from "./runs.ts";
 import { openOwn } from "../files.ts";
 import { fileOf, git, gitRaw } from "../git/git.ts";
+import { settingsAgentsCanWrite } from "../git/open-settings.ts";
 import { routineIn } from "../routine/routine-note.ts";
 import type { RoutineNote } from "../routine/routine-note.ts";
 import { isLocked, readRun } from "../card/run-file.ts";
@@ -93,7 +94,7 @@ exit $code`;
  * could take them, also ones that the dispatcher may still rent, as shardsNow says. A number that is set as the
  * shards of the rent level that holds is the most that they go as, and while those are off, they go as one, as neverSplit says. Each area of the
  * run that test-on there pins goes as a run of its own, only to the machine that it is pinned to, and the rest leaves it out, as
- * partsOf says. Otherwise they run here, one run of all the tests at a time, on a Mac in
+ * partsOf says. Each of these runs takes along the packages that test-packages there names, for a rented machine to install. Otherwise they run here, one run of all the tests at a time, on a Mac in
  * hive's sandbox, as on a worker, and in the checkout of hive that runs this
  * not at all. Where there is no sandbox-exec, they run here only once the owner has let them, as sandboxed says. However long a run takes, it goes on while its tests report, since
  * a busy machine can make any run a long one. It is ended, as failed, when no test has reported for 5
@@ -133,7 +134,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
     const test = async (waited?: () => void) => {
       const queue = `${inStep ? "card" : "checkout"} ${checkout}`;
       if (dispatcher !== null) {
-        const { shards, pins, pinned } = rulesFor(checkout, areas);
+        const { shards, pins, pinned, packages } = rulesFor(checkout, areas);
         for (const { area, machine } of pins) console.error(plain(`${area} runs on ${machine}, where the repo's hive.yaml pins it.`));
         const rest = restOf(areas, pins);
         const { wanted, estimate } = shards === null || rest === null ? AS_ONE : shardsWanted(checkout, rest, pinned);
@@ -143,11 +144,11 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
         const parts = partsOf(rest, pins, split);
         const queued: Queued = { split: randomUUID(), wanted, why: fewer };
         if (parts.length > 1) {
-          const joined = await testInParts(dispatcher, checkout, queue, parts, split, { areas, first, card, queued });
+          const joined = await testInParts(dispatcher, checkout, queue, parts, split, { areas, first, packages, card, queued });
           if (joined !== null) return joined; // Each part was counted by itself.
         } else {
           const { name, ...part } = parts[0]!;
-          const through = await testThrough(dispatcher, checkout, queue, { ...part, first, queued });
+          const through = await testThrough(dispatcher, checkout, queue, { ...part, first, packages, queued });
           if (through !== null) return counted(checkout, through, { card, areas: part.areas });
         }
         sandboxed(checkout).done(); // For why they can't run here, before it says that they do.
@@ -191,9 +192,10 @@ const holds = (outer: string, inner: string) => outer === inner || inner.startsW
  * that the repo pins, also those that the run doesn't hold, since a run of all the
  * tests leaves out each of them. When hive can't tell, or the repo's
  * just test takes no areas, so that a pinned one can't be a run of its own, there
- * are none in either, and it says why.
+ * are none in either, and it says why. `packages` has the apt packages that the
+ * tests need, by packagesFor, and none when hive can't tell, which it says too.
  */
-function rulesFor(checkout: string, areas: string[]): { shards: number | null; pins: Pin[]; pinned: string[] } {
+function rulesFor(checkout: string, areas: string[]): { shards: number | null; pins: Pin[]; pinned: string[]; packages: string[] } {
   const isAll = areas.length === 0;
   const noPins = (why: string) => console.error(plain(`The tests run with no area pinned, since hive can't tell which are: ${why}`));
   let rules: ReturnType<typeof readTestRules>;
@@ -202,20 +204,37 @@ function rulesFor(checkout: string, areas: string[]): { shards: number | null; p
   } catch (error) {
     console.error(plain(`The tests run as one, since hive can't tell whether to run them in shards: ${saidBy(error)}`));
     noPins(saidBy(error));
-    return { shards: null, pins: [], pinned: [] };
+    noPackages(saidBy(error));
+    return { shards: null, pins: [], pinned: [], packages: [] };
   }
+  const packages = packagesFor(checkout, rules.packages);
   const all = Object.entries(rules.testOn).map(([area, machine]) => ({ area: bare(area), machine }));
   const pins = all.filter(({ area }) => isAll || areas.some((asked) => holds(bare(asked), area)));
   const pinned = all.map(({ area }) => area);
   const { shards } = rules;
-  if (!isAll || pins.length === 0) return { shards, pins, pinned }; // Whether it takes the areas that were asked for is known already.
+  if (!isAll || pins.length === 0) return { shards, pins, pinned, packages }; // Whether it takes the areas that were asked for is known already.
   try {
-    if (takesAreas(checkout)) return { shards, pins, pinned };
+    if (takesAreas(checkout)) return { shards, pins, pinned, packages };
     noPins("this repo's just test takes no areas.");
   } catch (error) {
     noPins(saidBy(error));
   }
-  return { shards, pins: [], pinned: [] };
+  return { shards, pins: [], pinned: [], packages };
+}
+
+const noPackages = (why: string) => console.error(plain(`The tests run with no packages installed for them, since hive can't tell which they need: ${why}`));
+
+/** The packages that hive test hands in with a run, of those that the repo's hive.yaml names: all of them, or none when an agent could have had git read another hive.yaml, or hive can't tell whether, and then it says why. Root installs them, so none may be of an agent's choice. */
+function packagesFor(checkout: string, named: string[]): string[] {
+  if (named.length === 0) return [];
+  try {
+    const file = settingsAgentsCanWrite(checkout);
+    if (file === null) return named;
+    console.error(plain(`The tests run with no packages installed for them, since an agent could change where git reads hive.yaml from: git takes settings from ${file}.`));
+  } catch (error) {
+    noPackages(saidBy(error));
+  }
+  return [];
 }
 
 /** What a run has beside its pinned areas. */
@@ -492,7 +511,7 @@ function sayUneven(folder: string, { areas = [], without = [] }: Part): void {
  * had said that it has a part, and the others are cancelled then. `areas` has
  * those that were asked for, or none for all the tests.
  */
-async function testInParts(dispatcher: Dispatcher, folder: string, queue: string, parts: Part[], split: Split | null, { areas, first, card, queued }: { areas: string[]; first: boolean; card: Use["card"]; queued: Queued }): Promise<Tested | null> {
+async function testInParts(dispatcher: Dispatcher, folder: string, queue: string, parts: Part[], split: Split | null, { areas, first, packages, card, queued }: { areas: string[]; first: boolean; packages: string[]; card: Use["card"]; queued: Queued }): Promise<Tested | null> {
   const began = Date.now();
   const runs = parts.length === split?.n ? "shards" : "runs";
   const doing = parts.map(() => TO_RUN);
@@ -554,7 +573,7 @@ async function testInParts(dispatcher: Dispatcher, folder: string, queue: string
       parts.map(async ({ name, ...part }, i) => {
         try {
           if (part.pinned === undefined) await pinnedFirst;
-          const ran = await handIn(dispatcher, folder, queue, { ...part, out: files[i], joint: joint(i), first, queued }, { file: files[i], startAnew: () => {} });
+          const ran = await handIn(dispatcher, folder, queue, { ...part, out: files[i], joint: joint(i), first, packages, queued }, { file: files[i], startAnew: () => {} });
           doing[i] = "";
           if (ran === null) stopAll.abort();
           else {
@@ -829,15 +848,15 @@ function counted(checkout: string, tested: Tested, of: Pick<Use, "card" | "areas
  * and other runs of the same checkout may go on meanwhile. So this one then notes
  * what it does and how far it is only while it is the one on this computer, for
  * the Herdr panel. A dispatcher of an older hive would run all the tests in place
- * of `areas`, give a run that is `pinned` to any machine, or run the areas that are
- * to be left out too, so this cancels the run then, and throws why.
+ * of `areas`, give a run that is `pinned` to any machine, run the areas that are
+ * to be left out too, or have no `packages` installed, so this cancels the run then, and throws why.
  */
 async function testThrough(dispatcher: Dispatcher, folder: string, queue: string, own: Own): Promise<Tested | null> {
   return printing(folder, own.out, (output) => handIn(dispatcher, folder, queue, own, output));
 }
 
 /** Does what testThrough says, with what the tests print going to `output`. */
-async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { out, areas = [], shard, without = [], joint, first = false, pinned, load, filesRan, queued }: Own, output: Output): Promise<Ran | null> {
+async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { out, areas = [], shard, without = [], packages = [], joint, first = false, pinned, load, filesRan, queued }: Own, output: Output): Promise<Ran | null> {
   const since = Date.now();
   /** Which an older dispatcher passes over. */
   const told: Record<string, string> = queued === undefined ? {} : { split: queued.split, ...(pinned !== undefined ? {} : { wanted: String(queued.wanted), ...(queued.why === undefined ? {} : { why: queued.why }) }) };
@@ -942,8 +961,9 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
     ...(without.length > 0 ? [["on the machine that an area is pinned to", WITHOUT] as [string, string]] : []), // Each of them is pinned.
     ...(areas.length > 0 ? [["by area", AREAS] as [string, string]] : []),
     ...(shard !== undefined ? [["in shards", SHARDS] as [string, string]] : []),
+    ...(packages.length > 0 ? [["with the packages that the repo's hive.yaml names", PACKAGES] as [string, string]] : []),
   ];
-  /** Cancels the run when the dispatcher that gave this answer would run all the tests in place of the areas, or of the shard, would give a pinned run to any machine, or would leave no area out. */
+  /** Cancels the run when the dispatcher that gave this answer would run all the tests in place of the areas, or of the shard, would give a pinned run to any machine, would leave no area out, or would have no packages installed. */
   const checkAreas = async (answer: IncomingMessage) => {
     const [cant] = needs.find(([, header]) => answer.headers[header] === undefined) ?? [];
     if (cant === undefined) return;
@@ -959,6 +979,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
     let answer: IncomingMessage;
     try {
       const request = askDispatcher(dispatcher, "POST", "/runs", { queue, checkout: folder, ...(areas.length > 0 ? { areas: areas.join(" ") } : {}), ...(shard === undefined ? {} : { shard }), ...(without.length > 0 ? { without: without.join(" ") } : {}), ...(first ? { first: "yes" } : {}), ...(pinned === undefined ? {} : { pinned }), ...told }, signal);
+      if (packages.length > 0) request.setHeader(PACKAGES, packages.join(" "));
       request.end(files);
       [answer] = (await once(request, "response")) as [IncomingMessage];
     } catch {
@@ -1076,6 +1097,8 @@ interface Own {
   shard?: string | undefined;
   /** For a run through the dispatcher: the areas that its tests are to leave out, since each is pinned and is a run of its own. */
   without?: string[] | undefined;
+  /** For a run through the dispatcher: the apt packages that a rented machine is to install before its tests. */
+  packages?: string[];
   /** For one of the parts that a run goes through the dispatcher as: what it shares with the others. */
   joint?: Joint;
   /** For a run through the dispatcher: whether it goes out before every run that waits and isn't so marked, but for one that is pinned to a machine there, as at a step with `x-tests: first`. */

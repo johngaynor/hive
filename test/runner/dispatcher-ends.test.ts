@@ -6,23 +6,19 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
 import path from "node:path";
-import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { dispatch } from "../../src/runner/dispatcher.ts";
-import { DISPATCHING, HOST, OWN, asText, dispatcherFile } from "../../src/runner/reach.ts";
+import { OWN, PACKAGES, asText, dispatcherFile } from "../../src/runner/reach.ts";
 import { TURN_TAKEN, takeTurn } from "../../src/runner/turn.ts";
 import { hiveFolder, save } from "../../src/files.ts";
 import { git } from "../../src/git/git.ts";
-import { lock } from "../../src/lock.ts";
 import { HERE, LOST, NAMED, PINNED_AREA, RUNS_HERE, WAITS, cardAt, countedBefore, didFor, didIn, dispatchHere, hiveTest, isGoing, letEnd, logOf, ownHome, pinnedRepo, pinsTo, repoWithFile, rowsIn, startDispatcher, startTest, startedBy, uses } from "../dispatching.ts";
 import type { Named } from "../dispatching.ts";
 import { clonedRepo, commands, plantObject, setEnv, until } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
-import { MINUTE, butTurns, startAll, test } from "./dispatcher-shared.ts";
+import { MINUTE, TWO_FREE, butTurns, standIn, startAll, test } from "./dispatcher-shared.ts";
 
 /**
  * NAMED, where the tests called a also start a process that leaves another one,
@@ -143,31 +139,6 @@ for (const [how, end, code] of ENDS) {
   });
 }
 
-/** Says that the dispatcher's own worker and one called mini are free, and that no run waits. */
-const TWO_FREE = (answer: ServerResponse) => answer.writeHead(200).end(JSON.stringify({ workers: [{ name: "mini", state: "idle", why: null, since: 5, checkout: null }], waiting: [] }));
-
-/** Has this process pass for the dispatcher, in a home folder of its own, where it sends `begins` as the start of each answer, when there is one, and then does `then`. `headers` has what else is in the answer to a request. A worker that only says how it stands is heard, and `state` answers who asks how the machines stand. */
-async function standIn(t: TestContext, begins: string | null, then: (answer: ServerResponse, request: IncomingMessage) => void, headers: (request: IncomingMessage) => Record<string, string> = () => ({}), state = TWO_FREE): Promise<void> {
-  const home = ownHome(t, "exit 0");
-  mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
-  t.after(lock(dispatcherFile("lock"), DISPATCHING)!);
-  const server = createServer((request, answer) => {
-    request.resume().on("end", () => {
-      if (request.url!.startsWith("/work?") && !request.url!.includes("ready=")) return void answer.writeHead(204).end();
-      if (request.method === "GET" && request.url!.split("?")[0] === "/state") return void state(answer);
-      if (begins !== null) answer.writeHead(200, { "x-take": "1", "x-lease": "30000", "x-checkout": "here", ...headers(request) }).write(begins);
-      then(answer, request);
-    });
-  });
-  t.after(() => {
-    server.closeAllConnections();
-    server.close();
-  });
-  await once(server.listen(0, HOST), "listening");
-  writeFileSync(dispatcherFile("token"), "a token");
-  writeFileSync(dispatcherFile("port"), String((server.address() as AddressInfo).port));
-}
-
 /** Each row is when the connection to the dispatcher is reset, what that has answered by then, whether another run of all the tests goes on here meanwhile with no dispatcher, what hive test then says, and its exit code. */
 const RESETS: [when: string, begins: string | null, isTaken: boolean, says: string, code: number][] = [
   ["before it has answered that it has the run, so the tests run here", null, false, RUNS_HERE, 0],
@@ -198,12 +169,19 @@ const TOO_OLD = "The dispatcher runs an older hive, which can't run the tests by
 
 const TOO_OLD_TO_PIN = TOO_OLD.replace("by area", "on the machine that an area is pinned to");
 
-/** Each row is what the run is of, when the dispatcher is an older one, the headers by which each of its answers says what it knows, the requests whose answer says all that this hive needs, what hive test then says, and what it has asked for. A pinned run is of the one area that the repo's hive.yaml pins to mini. */
-const OLDER: [of: "areas" | "a pinned area", when: string, older: Record<string, string>, knows: string[], says: string, asks: string[]][] = [
+const TOO_OLD_TO_INSTALL = TOO_OLD.replace("by area", "with the packages that the repo's hive.yaml names");
+
+/** What a dispatcher of an older hive says that it knows, when that has all but packages. */
+const ALL_BUT_PACKAGES = { "x-areas": "yes", "x-shards": "yes", "x-pinned": "yes", "x-without": "yes" };
+
+/** Each row is what the run is of, when the dispatcher is an older one, the headers by which each of its answers says what it knows, the requests whose answer says all that this hive needs, what hive test then says, and what it has asked for. A pinned run is of the one area that the repo's hive.yaml pins to mini, and one with packages is of all the tests of a repo whose hive.yaml names some. */
+const OLDER: [of: "areas" | "a pinned area" | "packages", when: string, older: Record<string, string>, knows: string[], says: string, asks: string[]][] = [
   ["areas", "takes a run", {}, [], TOO_OLD, ["POST /runs", "DELETE /runs/7"]],
   ["areas", "is there after a newer one that took a run", {}, ["POST"], `${WAITS}${LOST}${TOO_OLD}`, ["POST /runs", "GET /runs/7", "DELETE /runs/7"]],
   ["a pinned area", "takes a run", { "x-areas": "yes" }, [], `${pinsTo("mini")}${TOO_OLD_TO_PIN}`, ["POST /runs", "DELETE /runs/7"]],
   ["a pinned area", "is there after a newer one that took a run", { "x-areas": "yes" }, ["POST"], `${pinsTo("mini")}${WAITS}${LOST}${TOO_OLD_TO_PIN}`, ["POST /runs", "GET /runs/7", "DELETE /runs/7"]],
+  ["packages", "takes a run", ALL_BUT_PACKAGES, [], TOO_OLD_TO_INSTALL, ["POST /runs", "DELETE /runs/7"]],
+  ["packages", "is there after a newer one that took a run", ALL_BUT_PACKAGES, ["POST"], `${WAITS}${LOST}${TOO_OLD_TO_INSTALL}`, ["POST /runs", "GET /runs/7", "DELETE /runs/7"]],
 ];
 
 for (const [of, when, older, knows, says, asks] of OLDER) {
@@ -215,8 +193,19 @@ for (const [of, when, older, knows, says, asks] of OLDER) {
       sent.add(headers.authorization);
       answer.end();
     };
-    await standIn(t, asText({ waiting: true }), answers, ({ method }) => ({ "x-run": "7", ...older, ...(knows.includes(method!) ? { "x-areas": "yes", "x-pinned": "yes" } : {}) }));
-    const { said, ended } = of === "areas" ? startTest(t, undefined, "tests", "step") : startTest(t, pinnedRepo(t, "mini").checkout, PINNED_AREA);
+    await standIn(t, asText({ waiting: true }), answers, ({ method }) => ({ "x-run": "7", ...older, ...(knows.includes(method!) ? { "x-areas": "yes", "x-pinned": "yes", [PACKAGES]: "yes" } : {}) }));
+    const starts = {
+      areas: () => startTest(t, undefined, "tests", "step"),
+      "a pinned area": () => startTest(t, pinnedRepo(t, "mini").checkout, PINNED_AREA),
+      packages: () => {
+        setEnv(t, "GIT_CONFIG_GLOBAL", "/dev/null"); // As in dispatcher-packages.test.ts.
+        const { checkout, commitToOrigin } = clonedRepo(t);
+        commitToOrigin("hive.yaml", "test-packages: [zip]\n");
+        git(checkout, "pull", "--quiet");
+        return startTest(t, checkout);
+      },
+    };
+    const { said, ended } = starts[of]();
     assert.equal(await ended, 1);
     assert.deepEqual([said(), asked], [says, asks]);
     assert.deepEqual([...sent], ["Bearer a token"], "the only token that an older dispatcher has");
@@ -447,6 +436,9 @@ for (const [of, ...areas] of NOT_PINNED) {
   });
 }
 
+/** The packages of the one repo of WIDER that names some. */
+const NEEDED = ["zip", "g++"];
+
 const PINS_ONE = `test-on:\n  ${PINNED_AREA}: mini\n`;
 
 /** A just whose test recipe takes no areas. */
@@ -484,7 +476,7 @@ const WERE_UNEVEN = "The shards of the last such run were uneven: shard 1 of 3 t
 /** Each row is what a run is of, the repo's hive.yaml, the areas that hive test is given, each run that it hands in, in no order, and what it says first: the area and machine of each pin, or the whole of it, which has all that it says of pins and of uneven shards. Then the just that it finds, when that isn't the usual one, and how the dispatcher's machines stand, when that isn't TWO_FREE. Then what makes the history that hive has of earlier runs, when it has one, the text of test/times.txt in the checkout, when there is one, and whether an agent runs hive test, which is then told nothing of what just said. */
 const WIDER: [of: string, file: string, areas: string[], runs: string[], says: [area: string, machine: string][] | string, given?: { just?: string; state?: typeof TWO_FREE; history?: () => void; times?: string; forAgent?: true }][] = [
   ["all the tests as one", PINS_ONE, [], [`${PINNED_AREA} on mini`, `all without ${PINNED_AREA}`], [[PINNED_AREA, "mini"]]],
-  ["all the tests in 2 shards", `test-shards: 2\n${PINS_ONE}`, [], [`${PINNED_AREA} on mini`, `all without ${PINNED_AREA} shard 1/2`, `all without ${PINNED_AREA} shard 2/2`], [[PINNED_AREA, "mini"]], { history: ALL_BEFORE }],
+  ["all the tests in 2 shards, each part with the repo's packages,", `test-shards: 2\ntest-packages: [${NEEDED.join(", ")}]\n${PINS_ONE}`, [], [`${PINNED_AREA} on mini`, `all without ${PINNED_AREA} shard 1/2`, `all without ${PINNED_AREA} shard 2/2`], [[PINNED_AREA, "mini"]], { history: ALL_BEFORE }],
   ["all the tests, with test-shards and no earlier run,", `test-shards: 2\n${PINS_ONE}`, [], REST_AS_ONE, restAsOne("hive has counted no run of these tests that passed, so it can't tell how long they take.")],
   ["the folder that holds the pinned area", PINS_ONE, ["herdr"], [`${PINNED_AREA} on mini`, `herdr without ${PINNED_AREA}`], [[PINNED_AREA, "mini"]]],
   ["the folder that holds the pinned area, with test-shards and no earlier run,", `test-shards: 2\n${PINS_ONE}`, ["herdr"], HERDR_AS_ONE, restAsOne("hive has counted no run of these tests that passed, so it can't tell how long they take.")],
@@ -514,16 +506,19 @@ const WIDER: [of: string, file: string, areas: string[], runs: string[], says: [
 
 for (const [of, file, areas, runs, says, { just, state, history, times, forAgent } = {}] of WIDER) {
   test(`a run of ${of} is handed in as ${runs.join(", and ")}, and hive test says first which areas are pinned, or why none is, why the rest isn't split, and whether the last shards were uneven`, async (t) => {
+    setEnv(t, "GIT_CONFIG_GLOBAL", "/dev/null"); // As in dispatcher-packages.test.ts.
     const asked: string[] = [];
-    const answers = (answer: ServerResponse, { method, url }: IncomingMessage) => {
+    const needed: unknown[] = [];
+    const answers = (answer: ServerResponse, { method, url, headers }: IncomingMessage) => {
       if (method === "POST") {
+        needed.push(headers[PACKAGES]);
         const query = new URL(url!, "http://dispatcher").searchParams;
         const parts = [["on", "pinned"], ["without", "without"], ["shard", "shard"]].map(([word, name]) => (query.has(name!) ? ` ${word} ${query.get(name!)}` : ""));
         asked.push(`${query.get("areas") ?? "all"}${parts.join("")}`);
       }
       answer.end();
     };
-    await standIn(t, `${asText({ running: true })}${asText({ code: 0 })}`, answers, () => ({ "x-run": "7", "x-areas": "yes", "x-shards": "yes", "x-pinned": "yes", "x-without": "yes" }), state);
+    await standIn(t, `${asText({ running: true })}${asText({ code: 0 })}`, answers, () => ({ "x-run": "7", "x-areas": "yes", "x-shards": "yes", "x-pinned": "yes", "x-without": "yes", [PACKAGES]: "yes" }), state);
     if (just !== undefined) commands(t, { just });
     if (forAgent) setEnv(t, "HIVE_FOR_AGENT", "yes");
     history?.(); // In the home folder that standIn made.
@@ -538,6 +533,7 @@ for (const [of, file, areas, runs, says, { just, state, history, times, forAgent
     const { said, ended } = startTest(t, checkout, ...areas);
     assert.equal(await ended, 0, said());
     assert.deepEqual(asked.sort(), [...runs].sort());
+    assert.deepEqual(needed, runs.map(() => (file.includes("test-packages") ? NEEDED.join(" ") : undefined)));
     const first = typeof says === "string" ? says : says.map(([area, machine]) => pinsTo(machine).replace(PINNED_AREA, area)).join("");
     assert.ok(said().startsWith(first), said());
     if (forAgent) assert.doesNotMatch(said(), /the justfile is broken/);
