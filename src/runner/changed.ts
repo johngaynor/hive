@@ -1,8 +1,15 @@
 // Works out which test areas cover what has changed in a checkout, for
-// hive test --changed. It goes by the paths of the files, by the relative
+// hive test --changed. In a repo whose justfile has a recipe changed, it runs that,
+// gives it the paths of the changed files and takes the areas that it prints. That is
+// the repo's own code, so it runs only in the tests' sandbox, or with none where the
+// tests may run with none, and there it can do no more than the tests that hive runs
+// right after it. Nothing else here runs any of the repo's code, and nothing below
+// counts for such a repo. When the recipe can't pick, all the tests run.
+//
+// In any other repo, it goes by the paths of the files, by the relative
 // imports that the repo's files hold, by the hive commands and the files that each
-// test file says it starts, and by test/changed.yaml. It only reads them, and never runs
-// any of the repo's code. Whatever it can't place by its path runs all the
+// test file says it starts, and by test/changed.yaml. It only reads them.
+// Whatever it can't place by its path runs all the
 // tests, and it never refuses. A file under src/cli/, where the command
 // groups are, has no area of its own: one that test/changed.yaml names for a
 // command runs the tests that start that command, and any other counts as
@@ -39,6 +46,7 @@
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { parse } from "yaml";
 import { saidBy } from "../error.ts";
 import { git, gitRaw } from "../git/git.ts";
@@ -46,7 +54,7 @@ import { hasOrigin, latestOf } from "../git/origin.ts";
 import { routineIn } from "../routine/routine-note.ts";
 import { TOLD_FIRST } from "./failed.ts";
 import { AREA } from "./reach.ts";
-import { takesAreas } from "./tests.ts";
+import { RECIPE_LIMIT, askRecipe, recipesOf } from "./tests.ts";
 import { TIMES, inArea, readTimes } from "./times.ts";
 
 /** The file that lists what needs all the tests, or is narrowed from them to its own area, the areas that always run beside a narrowed pick, the modules of each hive command and the helpers that start the CLI, by its path from the repo's root. A change to it runs the test files whose text has its name, changed.yaml. */
@@ -96,10 +104,11 @@ export interface Listed {
 /** How a command is named, in the map and in a header: one word, or two, as in install worker. */
 const COMMAND = /^[a-z][\w-]*( [a-z][\w-]*)?$/;
 
-/** What hive test --changed runs: the areas, or none for all the tests, and what it says of that before it runs them. */
+/** What hive test --changed runs: the areas, or none for all the tests, and what it says of that before it runs them. With `stopped`, hive was stopped while the repo's own recipe ran, so it is to run none. */
 interface Picked {
   areas: string[];
   says: string;
+  stopped?: boolean;
 }
 
 /** A changed file, by its path from the repo's root, and whether it is gone. */
@@ -136,16 +145,19 @@ function areasSaid(lines: string[], forAgent: boolean, first?: string): string {
   return says + more(left);
 }
 
-/** The areas that cover what has changed in `checkout` against origin's default branch, or all of them, with why, which is kept short for an agent. */
-export function changedAreas(checkout: string, forAgent = false): Picked {
+/** The areas that cover what has changed in `checkout` against origin's default branch, or all of them, with why, which is kept short for an agent. In a repo whose justfile has a recipe changed, that picks them, in `limit` seconds, and hive's own rules pick nothing. */
+export async function changedAreas(checkout: string, forAgent = false, limit = RECIPE_LIMIT): Promise<Picked> {
   const all = (why: string) => allTests(why, forAgent);
   if (routineIn(checkout) !== null) return all("the tests of a routine can't be run by area.");
+  let hasRecipe: boolean;
   try {
-    if (!takesAreas(checkout)) return all("this repo's just test takes no areas.");
+    const { takesAreas, hasChanged } = recipesOf(checkout);
+    if (!takesAreas) return all("this repo's just test takes no areas.");
+    hasRecipe = hasChanged;
   } catch (error) {
     return all(`${lowered(saidBy(error))}.`);
   }
-  const listed = readChanged(checkout);
+  const listed = hasRecipe ? null : readChanged(checkout);
   if (typeof listed === "string") return all(listed);
   if (!hasOrigin(checkout)) return all("this repo has no origin to tell what changed against.");
   let changes: Change[];
@@ -155,7 +167,36 @@ export function changedAreas(checkout: string, forAgent = false): Picked {
     return all(`git can't tell which files changed: ${saidBy(error)}`);
   }
   if (changes.length === 0) return all("no file has changed against origin's default branch.");
-  return pickedFor(checkout, changes, listed, { forAgent });
+  return listed === null ? pickedByRecipe(checkout, changes, forAgent, limit) : pickedFor(checkout, changes, listed, { forAgent });
+}
+
+/** What just itself says last of a recipe that failed, which says less than what the recipe printed. By its version, just writes recipe with a capital or not. */
+const JUSTS_OWN = /^error: recipe `[^`]*` /i;
+
+/** The areas that the repo's own just changed picks for `changes`, in its order and each once, or all of them, with why. */
+async function pickedByRecipe(checkout: string, changes: Change[], forAgent: boolean, limit: number): Promise<Picked> {
+  const all = (why: string) => allTests(why, forAgent);
+  const files = [...new Set(changes.map(({ file }) => file))];
+  if (files.some((file) => file.includes("\n"))) return all("the name of a changed file has a line break in it, so the repo's just changed can't be given it.");
+  let asked: Awaited<ReturnType<typeof askRecipe>>;
+  try {
+    asked = await askRecipe(checkout, files, limit);
+  } catch (error) {
+    return all(`the repo's just changed can't run here: ${lowered(saidBy(error))}.`);
+  }
+  const { code, stopped, overdue, out, err } = asked;
+  if (stopped) return { areas: [], says: "", stopped };
+  if (overdue) return all(`the repo's just changed took longer than ${limit} seconds.`);
+  if (code !== 0) {
+    const lines = stripVTControlCharacters(err).split("\n").map((line) => line.trim()).filter((line) => line !== "");
+    const line = lines.findLast((one) => !JUSTS_OWN.test(one)) ?? lines.at(-1);
+    return all(`the repo's just changed ended with ${code}${line === undefined ? "." : `: ${line}`}`);
+  }
+  const areas = [...new Set(out.split("\n").filter((line) => line !== ""))];
+  if (areas.length === 0) return all("the repo's just changed picked no area.");
+  const odd = areas.find((area) => !AREA.test(area));
+  if (odd !== undefined) return all(`the repo's just changed picked ${JSON.stringify(odd)}, which can't be the name of a test area.`);
+  return { areas, says: areasSaid(areas.map((area) => `  ${area}`), forAgent, "hive test --changed asked the repo's just changed, which picked the areas.") };
 }
 
 /**

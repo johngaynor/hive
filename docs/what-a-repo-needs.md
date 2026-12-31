@@ -7,7 +7,7 @@
 
 **hive's own git doesn't run the repo's git hooks,** also not a `post-checkout` that sets up a new worktree, since an agent could have changed what a hook runs. So what a worktree needs is for the `test` recipe to set up. That is so for every hook that is a file. [What an agent can do](what-an-agent-can-do.md#what-an-agent-can-do) names two rare ones, set in git's config, that can still run.
 
-That is all hive asks. The tests can also [report how far they are](tests.md#how-far-the-tests-are), and the repo can [allow its agents more commands](more-commands-for-the-agents.md#more-commands-for-the-agents). How a repo runs its tests stays in the repo, and nothing about any one repo goes in hive or in a factory.
+That is all hive asks. The tests can also [report how far they are](tests.md#how-far-the-tests-are), and the repo can have a `changed` recipe in its `justfile` that [picks the test areas of a change](tests.md#when-the-repos-own-recipe-picks-the-areas) for `hive test --changed`, and [allow its agents more commands](more-commands-for-the-agents.md#more-commands-for-the-agents). How a repo runs its tests stays in the repo, and nothing about any one repo goes in hive or in a factory.
 
 Allowing only squash merges is recommended, but not needed, since you can merge a card's pull request with any method.
 Squash merges do have to be allowed for hive to merge one, or to have GitHub do it, since it always squashes: with [`automerge`](merging-without-you.md#merging-without-you), and with [**Merge** in Telegram](telegram-notifications.md#telegram-notifications).
