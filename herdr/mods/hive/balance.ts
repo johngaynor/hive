@@ -4,9 +4,9 @@
 // that view's time. It prints null alone when none is kept of the 8 hours, which hold
 // the time of every other view, or `{ problem }` with why the lines can't be read. They
 // are the dispatcher's, which it keeps also while none runs. With the charts are the
-// level at which hive rents machines, how many are rented at most at max, and what
-// hive rent shards is set to, from the dispatcher's files alone, so that AWS isn't
-// asked once a minute. balance.js draws the chart that its switch picks.
+// level at which hive rents machines, and what hive rent shards is set to, from the
+// dispatcher's files alone, so that AWS isn't asked once a minute. balance.js draws the
+// chart that its switch picks.
 
 import { plain } from "../../../src/plain.ts";
 import { LEVELS, figuresNow } from "../../../src/runner/figures.ts";
@@ -32,8 +32,8 @@ interface Shards {
 
 type View = keyof typeof VIEWS;
 type Charts = Record<View, ReturnType<typeof balanceChart>>;
-/** `max` is how many machines are rented at most at max and by a spike, or null when that can't be told, and `shards` what hive rent shards is set to, or why that can't be told. */
-type Balance = Charts & { level: Holds | null; max: number | null; shards: Shards | { problem: string } };
+/** `shards` is what hive rent shards is set to, or why that can't be told. */
+type Balance = Charts & { level: Holds | null; shards: Shards | { problem: string } };
 
 function balanceNow(): Balance | null | { problem: string } {
   try {
@@ -42,7 +42,7 @@ function balanceNow(): Balance | null | { problem: string } {
     const charts = Object.fromEntries((Object.keys(VIEWS) as View[]).map((view) => [view, balanceChart(lines, now, view)])) as Charts;
     if (charts["8h"] === null) return null; // The 8 hours hold the time of every other view.
     const { figures } = figuresNow();
-    return { ...charts, level: levelOf(now, figures), max: mostOf("max", figures), shards: shardsOf(now) };
+    return { ...charts, level: levelOf(now, figures), shards: shardsOf(now) };
   } catch (error) {
     return { problem: plain((error as Error).message) };
   }
