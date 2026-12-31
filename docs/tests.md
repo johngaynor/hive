@@ -50,9 +50,9 @@ That is so wherever hive runs the tests: in the checkout, through [the dispatche
 
 A repo takes areas when the `test` recipe in its `justfile` has a parameter for any number of them, as in `test *areas:`, and hands them on with `{{areas}}`. Its tests should then [report the total](#how-far-the-tests-are) of those areas only.
 
-hive asks `just` for that before it runs the tests, with `just --dump`, which runs nothing of the justfile. A justfile can `import` any file, and `just` quotes the line that it can't read. So on a Mac, `just` then runs in [the sandbox of the tests](#taking-turns-with-the-tests), also while a dispatcher runs, where it can't read your keys and sign-ins, nor write anything in the checkout. When `just` can't read the justfile, a run of yours prints what `just` said, and an agent is told only `just can't read this repo's justfile, so hive can't tell whether its just test takes areas`. A computer without `sandbox-exec` runs `just` with no sandbox, so there a run of yours can print a line of such a file.
+hive asks `just` for that before it runs the tests, and with `--changed` also whether there is [a recipe `changed`](#when-the-repos-own-recipe-picks-the-areas), with `just --dump`, which runs nothing of the justfile. A justfile can `import` any file, and `just` quotes the line that it can't read. So on a Mac, `just` then runs in [the sandbox of the tests](#taking-turns-with-the-tests), also while a dispatcher runs, where it can't read your keys and sign-ins, nor write anything in the checkout. When `just` can't read the justfile, a run of yours prints what `just` said, and an agent is told only `just can't read this repo's justfile, so hive can't tell whether its just test takes areas`. A computer without `sandbox-exec` runs `just` with no sandbox, so there a run of yours can print a line of such a file.
 
-**Say in the repo's `CLAUDE.md` which areas a change needs,** since [hive gives its text to each agent](what-an-agent-can-do.md#what-an-agent-can-do), or give the repo a `test/changed.yaml`, so that `hive test --changed` picks them, as below. An agent that can't tell leaves it to `hive test --changed`, which runs all the tests where it can't pick. hive's own is in [`CLAUDE.md`](../CLAUDE.md#which-test-areas-a-change-needs), which has its agents run `hive test --changed`, and lists the files that need them all.
+**Say in the repo's `CLAUDE.md` which areas a change needs,** since [hive gives its text to each agent](what-an-agent-can-do.md#what-an-agent-can-do), or have `hive test --changed` pick them: with [a `changed` recipe](#when-the-repos-own-recipe-picks-the-areas) in the `justfile`, for a repo laid out in any way, or with a `test/changed.yaml`, for one laid out as hive's own is, as below. An agent that can't tell leaves it to `hive test --changed`, which runs all the tests where it can't pick. hive's own is in [`CLAUDE.md`](../CLAUDE.md#which-test-areas-a-change-needs), which has its agents run `hive test --changed`, and lists the files that need them all.
 
 hive refuses areas before it runs anything, and says why, in these cases:
 
@@ -61,7 +61,7 @@ hive refuses areas before it runs anything, and says why, in these cases:
 - **A name has something in it other than letters, digits, `_`, `-`, `.` and `/`,** or starts with `-`.
 - **The checkout is a [routine](routines.md#routines)'s.**
 
-**To have hive pick the areas,** run `hive test --changed`. It takes the files changed from where HEAD left origin's default branch, committed or not, and those that git doesn't follow yet but doesn't ignore. It places each by its path, and [narrows what it picks so](#when-the-pick-is-more-than-half-of-the-suite) when that is more than half of the suite:
+**To have hive pick the areas,** run `hive test --changed`. It takes the files changed from where HEAD left origin's default branch, committed or not, and those that git doesn't follow yet but doesn't ignore. In a repo whose `justfile` has a recipe `changed`, [that picks the areas](#when-the-repos-own-recipe-picks-the-areas), and none of the rules below count. In any other, hive places each file by its path, and [narrows what it picks so](#when-the-pick-is-more-than-half-of-the-suite) when that is more than half of the suite:
 
 - a test file, `test/<x>.test.ts` at any depth, is the area `<x>`, its path under `test/` without `.test.ts`, and runs nothing once it is deleted;
 - a file under `src/<folder>/` runs the area `<folder>`, when `test/<folder>/` is there, but for `src/cli/`, as below;
@@ -98,6 +98,43 @@ The `all:` list has the files that need all the tests though the rules above wou
 - **Those in `src/` have one, so that area runs, with those that always run,** as [a pick of 100%](#when-the-pick-is-more-than-half-of-the-suite). They are `src/git/git.ts`, `src/git/place.ts`, `src/git/worktree.ts` and `src/git/code.ts`, which run `git`, `src/card/log.ts`, which runs `card`, and `src/runner/times.ts`, which reads `test/times.txt` for what runs the tests, and runs `runner`. Nearly all of hive uses the first five.
 
 When several cards test at once, [have them take turns](#taking-turns-with-the-tests). With no dispatcher running for that, `hive test` says so, and runs the tests in the checkout itself: those of some areas at once, and all of them once no other such run goes on on the computer. On a computer with no sandbox for them, it runs them [only once you let them](#taking-turns-with-the-tests).
+
+### When the repo's own recipe picks the areas
+
+A repo that isn't laid out as hive's own can pick the areas itself, with a recipe named `changed` in its `justfile`, beside a [`test` recipe that takes areas](#test-areas). `hive test --changed` then runs `just changed` in the checkout, before any test. For a repo with two packages, whose areas are their folders:
+
+```just
+changed:
+    @sed -nE 's#^(server|clients/athlete)/.*#\1#p' | sort -u
+```
+
+- **It gets the changed files** on its standard input, one path from the repo's root on each line: the same files as above, deleted ones too.
+- **It prints the areas to run** on its standard output, one on each line. Empty lines don't count, and a name given twice counts once. It says all of it: `test/changed.yaml` and `test/times.txt` change nothing of the pick. So a file that needs all the tests is for the recipe to see to: when it ends with another code than 0, they all run.
+- **hive runs those areas** as `hive test <area> <area>` does, and says so first:
+
+  ```
+  hive test --changed asked the repo's just changed, which picked the areas.
+  hive test --changed runs these areas:
+    server
+    clients/athlete
+  ```
+
+  An agent is told 1,000 characters of that at most, as above.
+- **It has 60 seconds.** Then hive stops it with all that it started, and so it does when you stop `hive test` meanwhile, which then runs no tests. It can miss a process that left for a group of its own and whose parent ended before hive's next look, about a second later. When `ps` fails by then, it stops only `just` and the shell that runs it.
+- **It runs in [the sandbox of the tests](#taking-turns-with-the-tests) on a Mac,** always on the computer that you or the agent run `hive test` on, also while a dispatcher runs. So it can't read your keys and sign-ins, and gets none of hive's keys, nor the tokens for GitHub and Claude that a run of the tests here doesn't get either. It can write only the temporary folders, `/dev` and the package caches `~/.npm`, `~/.cache` and `~/Library/Caches`, but in those not `~/.npm/_npx` and `~/.cache/node/corepack`. It can write nothing in the checkout or its git folders. It is the repo's own code, and can do no more there than the tests that hive runs right after it. On a computer without `sandbox-exec`, it runs with no sandbox, and only [once you let the tests run so](#taking-turns-with-the-tests), with the file `~/.hive/unsandboxed-tests`.
+- **It can't count on installed packages.** A card's worktree starts with none, and tests that run through the dispatcher install theirs elsewhere.
+
+It never refuses. All the tests run, and hive says why in one line, when:
+
+- the recipe ends with another code than 0. hive then gives the last line that it printed on its standard error, or the line of `just` itself when there is no other;
+- it takes longer than 60 seconds;
+- it prints no area;
+- it prints a name that has something in it other than letters, digits, `_`, `-`, `.` and `/`, or that starts with `-`;
+- the name of a changed file has a line break in it, so that it can't be given as one line;
+- there is no `sandbox-exec` and the tests may not run without, while a dispatcher runs that takes them. With no dispatcher, `hive test` fails there and says why, as [without `--changed`](#taking-turns-with-the-tests);
+- nothing has changed, git can't tell what has, or the repo has no `origin`.
+
+The recipe isn't asked in a routine's checkout, in a repo whose `just test` takes no areas, or where hive [can't tell whether it does](#test-areas), such as when the sandbox can't start on a Mac. All the tests run there too, where they can.
 
 ### When the pick is more than half of the suite
 
@@ -316,7 +353,6 @@ The file `prices` there gives [what each rented machine costs](#what-rented-mach
 The file `rent-level` there has the level at which the dispatcher [rents machines by itself](rented-machines.md#let-hive-rent-by-itself), which `hive rent level`, and hive-v3's Autoscaler and Test balance in Herdr, write. A level that was set for a while has a line of its own above that one, with the moment at which it ends. The dispatcher reads the file each time that it looks whether to rent, every 15 seconds. It also reads it every second, and as a run is given or gone, to [note the level](#the-file-of-what-they-cost) for a machine that connects.
 The file `rent-figures.json` there has, for each level where you set them, [how many minutes a run waits](rented-machines.md#set-how-long-a-run-waits-before-a-machine-is-rented-for-it) before the dispatcher rents a machine for it, [from how many waiting runs on none has to](rented-machines.md#set-from-how-many-waiting-runs-on-none-has-to-wait), [how many machines are rented at most](rented-machines.md#set-how-many-machines-a-level-rents-at-most), [how many spare machines there are](rented-machines.md#set-how-many-spare-machines-a-level-keeps), and [how many minutes a rented machine has no run](rented-machines.md#set-how-long-a-machine-has-no-run-before-it-is-given-back) before the dispatcher gives it back, such as `{"low":{"wait":3,"burst":4,"most":10,"idle":5,"spares":2}}`. `hive rent set` and hive-v3's settings in Herdr write them, `hive rent idle` writes the time with no run, and [`hive rent reset`](rented-machines.md#see-the-figures-that-you-set-and-put-them-back) and a Reset in those settings take them out again. The dispatcher reads the file each time that it looks whether to rent. A level goes by its default for what the file doesn't have, but for an idle time in `rent-idle`.
 The file `rent-idle` there is from before each level had an idle time of its own. It has one time for `low`, `moderate` and `aggressive`, in minutes, such as `5`, [for each of them that has none in `rent-figures.json`](rented-machines.md#set-how-long-a-machine-has-no-run-before-it-is-given-back). The dispatcher reads it at the same looks. The next command that writes `rent-figures.json`, or the next figure set or put back in hive-v3's settings, takes the time over there, and removes `rent-idle`.
-The file `rent-spike` there has the moment at which [a spike](rented-machines.md#rent-a-spike) was asked for, which `hive rent spike` writes. The dispatcher reads it each time that it looks whether to rent, and removes it as it takes the spike or drops it.
 The file `rent-shards` there has [the most shards that a run goes as](rented-machines.md#set-whether-runs-go-as-shards-and-how-many-at-most). That is a number such as `8`. In its place, it can have `auto`, with which runs go by how long their tests took and how many machines could take them, or `off`, with which none is split. This is what `hive rent shards`, and the dropdown under Shards of hive-v3's Test balance in Herdr, write. A number that was set for a while with `--for` has a line of its own above that one, with the moment at which it ends, such as `16 until 2026-12-22T16:02:00.000Z`. A number that an older hive saved can have a time right after it, as in `8 over 10m`, which is passed over. With no such file, it is `auto`. `hive test` reads it only for a run that would go as 2 or more shards by how long its tests took, and goes by the line that holds at that moment by the clock. The dispatcher doesn't read it, and takes the shards that come of a number there as those of any other run.
 The file `aws-profile` there has the name of [the AWS profile that hive asks AWS with](rented-machines.md#rent-and-give-back-with-hive), which `hive rent profile <name>` and `hive rent profile --make --yes` write and `hive rent profile --none` removes. hive and the dispatcher read it each time that they run `aws`. With no such file, they use this computer's own sign-in.
 The file `up` there has [since when each other machine is up](#what-rented-machines-cost), which the dispatcher writes.
@@ -497,7 +533,7 @@ The machine is `this Mac` for the dispatcher's own computer, the name in its `~/
 - **It holds only for runs through the dispatcher.** With none running and for a [routine](routines.md#routines), the pin does nothing, and the tests get no `TEST_WITHOUT`.
 - **The pin on GitHub's default branch counts for every branch.** On a branch that removes or renames the pinned area, a run of all the tests still hands it in by its old name, and fails when the repo's tests fail for an area that isn't there. It does so until `test-on` changes on the default branch.
 - **It holds up no run on another machine.** While it waits, [no machine is rented](rented-machines.md#let-hive-rent-by-itself) for it, and another run still goes to the other machines, as shards by the [same rules](#taking-turns-with-the-tests) as when nothing waits. Herdr counts it as a run that waits, and hive-v3's tile [Test runs](your-cards-in-herdr.md#your-cards-in-herdr) says for which machine, as in `1 waiting for this Mac`.
-- **When hive can't read `hive.yaml` on GitHub,** the run goes to any machine with nothing pinned, and `hive test` says `The tests run with no area pinned, since hive can't tell which are:` with why. It says so too for a run of all the tests in a repo whose `just test` takes no [areas](#test-areas), since a pinned one can't be run by itself there, or where hive can't tell whether it does.
+- **When hive can't read `hive.yaml` on GitHub,** the run goes to any machine with nothing pinned, and `hive test` says `The tests run with no area pinned, since hive can't tell which are:` with why. It says so too for a run of all the tests in a repo whose `just test` takes no [areas](#test-areas), since a pinned one can't be run by itself there, or where hive can't tell whether it does. When the copy of the file in git's objects [doesn't match its hash](what-an-agent-can-do.md#what-an-agent-can-do), or git can't read it, the run also goes as one with nothing pinned, and `hive test` says so. Run `git fsck` in the repo then, which lists what is damaged.
 - **A dispatcher that still runs an older hive** would give the pinned run to any machine, or not have the rest leave it out. So `hive test` then cancels all of its runs, and says `The dispatcher runs an older hive, which can't run the tests on the machine that an area is pinned to. Start the dispatcher again, then run the tests again.`
 
 ### A worker that starts by itself

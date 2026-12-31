@@ -20,7 +20,7 @@ import { git } from "../../src/git/git.ts";
 import { lock } from "../../src/lock.ts";
 import { HERE, LOST, NAMED, PINNED_AREA, RUNS_HERE, WAITS, cardAt, countedBefore, didFor, didIn, dispatchHere, hiveTest, isGoing, letEnd, logOf, ownHome, pinnedRepo, pinsTo, repoWithFile, rowsIn, startDispatcher, startTest, startedBy, uses } from "../dispatching.ts";
 import type { Named } from "../dispatching.ts";
-import { clonedRepo, commands, setEnv, until } from "../fake-claude.ts";
+import { clonedRepo, commands, plantObject, setEnv, until } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
 import { MINUTE, butTurns, startAll, test } from "./dispatcher-shared.ts";
 
@@ -397,10 +397,11 @@ for (const [seconds, testShards, machines, n, why, { level, areas = [], tests, t
   });
 }
 
-/** Each row is why hive test can't split the tests into shards, or tell whether the one area that it runs is pinned, the repo's hive.yaml, how the dispatcher's machines stand, what hive test prints of the control characters in it, and that area. */
-const CANT_TELL: [why: string, file: string, state: typeof TWO_FREE, says: RegExp, ...area: string[]][] = [
+/** Each row is why hive test can't split the tests into shards, or tell whether the one area that it runs is pinned, the repo's hive.yaml, or the real one and what was put in its place in git's objects, how the dispatcher's machines stand, what hive test prints, with signs for the control characters in it, and that area. */
+const CANT_TELL: [why: string, file: string | { real: string; planted: string }, state: typeof TWO_FREE, says: RegExp, ...area: string[]][] = [
   ["a hive.yaml with a key that hive doesn't know, for a run of one area", '"a\\e[2Kb": 1\ntest-on: {tests: mini}\n', TWO_FREE, /^The tests run as one, since hive can't tell whether to run them in shards: .*\n- hive doesn't know the key a␛\[2Kb\n[^]*^The tests run with no area pinned, since hive can't tell which are: .*\n- hive doesn't know the key a␛\[2Kb$/m, "tests"],
   ["a hive.yaml with a key that hive doesn't know", '"a\\e[2Kb": 1\n', TWO_FREE, /^The tests run as one, since hive can't tell whether to run them in shards: .*\n- hive doesn't know the key a␛\[2Kb\n[^]*^The tests run with no area pinned, since hive can't tell which are: .*\n- hive doesn't know the key a␛\[2Kb$/m],
+  ["a hive.yaml that doesn't match its hash", { real: "test-shards: 2\n", planted: "test-shards: 9\n" }, TWO_FREE, /^The tests run as one, since hive can't tell whether to run them in shards: The content of the blob [0-9a-f]{40} in git's objects doesn't match its hash, .* Run git fsck in the repo, .*\nThe tests run with no area pinned, since hive can't tell which are: The content of the blob [0-9a-f]{40} in git's objects doesn't match its hash, .* Run git fsck in the repo, .*$/m],
   ["a dispatcher whose answer isn't JSON", "test-shards: 2\n", (answer) => answer.writeHead(200).end("\u001b[2Kb"), /^The tests run as one, since the dispatcher can't say which machines are free: .*␛\[2Kb/m],
 ];
 
@@ -415,8 +416,9 @@ for (const [why, file, state, says, ...area] of CANT_TELL) {
     countedBefore(600);
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("justfile");
-    commitToOrigin("hive.yaml", file);
+    commitToOrigin("hive.yaml", typeof file === "string" ? file : file.real);
     git(checkout, "pull", "--quiet");
+    if (typeof file !== "string") plantObject(checkout, git(checkout, "rev-parse", "HEAD:hive.yaml"), "blob", file.planted);
     const { said, ended } = startTest(t, checkout, ...area);
     assert.equal(await ended, 0, said());
     assert.match(said(), says);

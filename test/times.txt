@@ -170,6 +170,7 @@
 14.1 test/routine/routine-source.test.ts
 33.3 test/routine/routine-start.test.ts
 33.4 test/routine/routine-stop.test.ts
+19.2 test/runner/changed-recipe.test.ts
 48.1 test/runner/changed.test.ts
 8.6 test/runner/compute.test.ts
 37.9 test/runner/dispatcher-address.test.ts
@@ -224,8 +225,6 @@
 63.1 test/runner/rent-set.test.ts
 75.2 test/runner/rent-shards-rents.test.ts
 32.5 test/runner/rent-shards.test.ts
-89.8 test/runner/rent-spike-rents.test.ts
-9.1 test/runner/rent-spike.test.ts
 27.9 test/runner/rent-up.test.ts
 6.7 test/runner/rent-usage.test.ts
 70.6 test/runner/rented.test.ts

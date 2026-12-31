@@ -7,7 +7,6 @@ import { makeProfile } from "../runner/make-profile.ts";
 import { profileText, removeProfile, setProfile } from "../runner/profile.ts";
 import { rentShardsText, setRentShards } from "../runner/rent-shards-text.ts";
 import { usageText } from "../runner/rent-usage.ts";
-import { askForSpike } from "../runner/spike.ts";
 import { fail, say } from "./out.ts";
 import { USAGE } from "./usage.ts";
 
@@ -52,11 +51,6 @@ export async function rentReset(level: string, figure?: string): Promise<void> {
 /** hive rent idle: sets how long a rented machine has no run before the dispatcher gives it back, at the three levels that have such a time, or with no `time` says how long that is. */
 export async function rentIdle(time?: string): Promise<void> {
   say(time === undefined ? idleText() : await setIdle(time));
-}
-
-/** hive rent spike: asks the dispatcher to rent machines once, until as many are rented as max holds, and leaves the level as it is. */
-export async function rentSpike(): Promise<void> {
-  say(await askForSpike());
 }
 
 /** hive rent shards, with what follows `shards`: sets the most shards that a run goes as, for a while with --for, or has runs go by how long their tests took and how many machines could take them for `auto`, or never as shards for `off`, or with nothing says which of the three holds, and until when. A set of arguments that it can't take is the usage, with exit 2. parseArgs isn't for this: it would take a number such as -8 for a flag, and allow the flag before the number. */
