@@ -19,10 +19,10 @@ import { startCard } from "../../src/card/start.ts";
 import { git } from "../../src/git/git.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
+import { shippedRoutine } from "../factory/shipped-shared.ts";
 import { FACTORY, answered, clonedRepo, commands, fakeClaude, ghPull, newRun, setEnv } from "../fake-claude.ts";
 import { BRANCH, URL, commitFiles, opened, reviewAt, watched } from "../fake-watch.ts";
 
-const FLAKY = path.join(import.meta.dirname, "../../routines/flaky-tests");
 const factory = readFactory(FACTORY);
 
 const LINK = "https://linear.app/acme/issue/LAB-12/a-card";
@@ -180,9 +180,9 @@ test("a routine writes one routine-ended event when it ends with its report, and
   fresh(t);
   commands(t, { claude: `printf '%s' '${answered("s1", { report: "Nothing is flaky.", card: null })}'` });
   const { checkout } = clonedRepo(t);
-  assert.notEqual(await runRoutine(FLAKY, checkout), null);
+  assert.notEqual(await runRoutine(shippedRoutine("flaky-tests"), checkout), null);
   git(checkout, "remote", "remove", "origin");
-  await assert.rejects(runRoutine(FLAKY, checkout), /no remote called origin/);
+  await assert.rejects(runRoutine(shippedRoutine("flaky-tests"), checkout), /no remote called origin/);
   const lines = events();
   assert.deepEqual(lines.map(({ event, routine, repo }) => ({ event, routine, repo })), Array(2).fill({ event: "routine-ended", routine: "flaky-tests", repo: checkout }));
   assert.deepEqual(lines.map(({ summary }) => summary), ["flaky-tests ended: 0 of 0 runs of the tests passed, and 0 failed", "flaky-tests failed: A routine works on the default branch of the repo's origin, and this repo has no remote called origin."]);

@@ -1,8 +1,0 @@
-schemaVersion: "0.2.0"
-name: Doc promises
-description: Maps every promise in the repo's README and docs to the test that shows it, on the latest commit of the default branch, and gives one card that lists each promise that no test shows, those where the doc says more than the code first
-repositories: []                # none, since it works in any repo
-workerDefaults:
-  harness: { type: claude-code, model: "" }
-blueprint:
-  extends: base/doc-promises    # its step, worker and prompt are in hive-factories, at the commit in imports/base.yaml

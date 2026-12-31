@@ -34,7 +34,9 @@ import { checkoutOf } from "../git/git.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
 import { inOneLine, plain } from "../plain.ts";
 import { runToReport } from "../routine/report-card.ts";
-import { readOwnRoutine, routines } from "../routine/routine.ts";
+import { readOwnRoutine } from "../routine/routine.ts";
+import { findRoutines, ownRoutines } from "../routine/source.ts";
+import type { Found } from "../routine/source.ts";
 import { readRepo } from "../repo/commands.ts";
 import { readForCards } from "../factory/expand.ts";
 import type { Routine } from "../factory/factory.ts";
@@ -192,28 +194,36 @@ const AUTOMATIONS: PickedFor = { called: "the list of automations", naming: "hiv
 /** Does the routine called `name` on the repo that hive is run in, or on the one called `repo` from its space's folder, or starts the automation of that name of the factory that the repo's cards go through. With no `name`, lists both. */
 export async function doNamed(name?: string, repo?: string): Promise<void> {
   if (name === undefined) return say(listWith(await automationsHere()));
-  const folder = routines().find((folder) => path.basename(folder) === name);
-  if (folder === undefined) return startNamed(name, repo);
+  const named = (folder: string) => path.basename(folder) === name;
+  let folder = ownRoutines().find(named); // First, since these need no commit to be fetched.
+  if (folder === undefined) {
+    const found = findRoutines();
+    folder = found.folders.find(named);
+    if (folder === undefined) return startNamed(name, found, repo);
+  }
+  const routine = folder;
   const picked = () => pickedRepo("routine", repo);
   const also = automationsIn(await picked());
   if ("automations" in also && also.automations.some((one) => one.name === name)) return fail(`${name} is both a routine and an automation of the factory ${also.name}. Rename one of them.`);
   await outliving(async () => {
     const from = await picked();
     if (repo !== undefined) goToPicked(from);
-    if (await runToReport(folder, name, from, tell)) process.exitCode = 130;
+    if (await runToReport(routine, name, from, tell)) process.exitCode = 130;
   }, picked, repo !== undefined);
 }
 
-/** Starts the card of the automation called `name`, which no routine is called, as hive run starts a card of its text. When there is none, or hive can't tell, it says so, and lists what there is. */
-async function startNamed(name: string, repo?: string): Promise<void> {
+/** Starts the card of the automation called `name`, which none of the routines `found` is called, as hive run starts a card of its text. When there is none, or hive can't tell, it says so, and lists what there is. While some routines can't be found, one of them may be called that, so it then says only why they can't. */
+async function startNamed(name: string, found: Found, repo?: string): Promise<void> {
   const here = await automationsHere(repo);
+  const isNone = here === null || "why" in here || cardOfAutomation(here, name) === null;
+  if (isNone && found.problem !== null) return fail(found.problem);
   if (here !== null && "why" in here && !here.unnamed) {
     fail(`There is no routine ${name}, and hive can't tell whether an automation is called that:\n${here.why}\n`);
-    return complain(listRoutines());
+    return complain(listRoutines(found));
   }
-  if (here === null || "why" in here || cardOfAutomation(here, name) === null) {
+  if (isNone) {
     fail(`There is no routine or automation ${name}.`);
-    return complain(listWith(here));
+    return complain(listWith(here, found));
   }
   const picked = () => pickedRepo(AUTOMATIONS, repo);
   await outliving(async () => {
@@ -251,9 +261,9 @@ async function automationsHere(repo?: string): Promise<WithAutomations | Untold 
   }
 }
 
-/** The list of the routines, and below it the automations in `here` that are on, or why there are none to tell of. */
-function listWith(here: WithAutomations | Untold | null): string {
-  const listed = listRoutines();
+/** The list of the routines `found`, and below it the automations in `here` that are on, or why there are none to tell of. */
+function listWith(here: WithAutomations | Untold | null, found = findRoutines()): string {
+  const listed = listRoutines(found);
   if (here === null) return listed;
   if ("why" in here) return `${listed}\n\n${here.why}`;
   const on = here.automations.filter(({ isOn }) => isOn).map(({ name, displayName }) => ({ name: inOneLine(name), displayName: inOneLine(displayName) }));
@@ -269,8 +279,8 @@ function showDoing(text: string): void {
   copy(line);
 }
 
-/** The routines in `folders`, each with what it does, and below them why each that can't be used can't, such as one whose import can't be fetched, so that it doesn't keep the others from being listed. */
-export function listRoutines(folders = routines()): string {
+/** The routines in `folders`, each with what it does, and below them why each that can't be used can't, such as one whose import can't be fetched, so that it doesn't keep the others from being listed. Last comes `problem`, once, which is why those that routines/source.yaml names can't be used. */
+export function listRoutines({ folders, problem }: Pick<Found, "folders" | "problem">): string {
   const all: Routine[] = [];
   const unusable: string[] = [];
   for (const folder of folders) {
@@ -282,7 +292,7 @@ export function listRoutines(folders = routines()): string {
   }
   const width = Math.max(...all.map(({ name }) => name.length));
   const listed = [`The routines, each run with ${HIVE} do <routine>:`, ...all.map(({ name, description }) => `  ${name.padEnd(width)}   ${description}`.trimEnd())].join("\n");
-  return [listed, ...unusable].join("\n\n");
+  return [listed, ...unusable, ...(problem === null ? [] : [problem])].join("\n\n");
 }
 
 /** What hive log says: a summary of the log of the steps that cards ran in the repo that hive is run in, or with `repo`, in the one that --repo named. In the folder of a space with several repos, with no `repo`, that of each of them, under its name. There, a repo that can't be opened has the reason in place of its summary, and hive exits with 1. */

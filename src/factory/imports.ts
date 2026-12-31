@@ -10,6 +10,7 @@
 
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { Dirent } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { saidBy } from "../error.ts";
 import { hiveFolder } from "../files.ts";
@@ -49,6 +50,9 @@ export interface Import {
   bundles?: Bundles;
 }
 
+/** What fetchImport needs to know of a commit, and of the file that names it. */
+export type Fetchable = Pick<Import, "file" | "host" | "owner" | "repo" | "commit" | "path">;
+
 /** The lists of an Import that a bundle can add to, which are the kinds of part that hive takes from one. */
 type Listed = "blueprints" | "workers" | "settings" | "skills";
 
@@ -66,7 +70,7 @@ const FOLDER = "imports";
 export const MANIFEST = "warp-factory-component-exports.yaml";
 
 /** The one host that hive fetches from. */
-const HOST = "github.com";
+export const HOST = "github.com";
 
 /** The folder in ~/.hive/sources for commits whose files have the commit's own bytes. An older hive put them right in sources, where git's settings and filters may have changed them, so what is there isn't used. */
 const EXACT = "exact";
@@ -374,10 +378,7 @@ function readImport(folder: string, file: string, alias: string, reader: Reader,
     const { host, owner, repo, ref } = source;
     if (source.codeForge) problems.push(`${file}: its source names a codeForge, which hive can't read yet`);
     else if (host !== HOST) problems.push(`${file}: its source is on ${host}, and hive can only fetch from ${HOST}`);
-    // They become folders of hive's, so a .. in them could lead out of ~/.hive.
-    else if (!/^[A-Za-z0-9_-]+$/.test(owner) || !/^[A-Za-z0-9._-]+$/.test(repo) || repo === "." || repo === "..") {
-      problems.push(`${file}: its source names ${JSON.stringify(`${owner}/${repo}`)}, which can't be a repo of ${HOST}`);
-    }
+    else if (!canBeRepo(owner, repo)) problems.push(`${file}: its source names ${JSON.stringify(`${owner}/${repo}`)}, which can't be a repo of ${HOST}`);
     const only = "and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>";
     if (ref === null) problems.push(`${file}: its source names no commit, ${only}`);
     else if (!/^[0-9a-f]{40}$/.test(ref)) problems.push(`${file}: its source names ${JSON.stringify(ref)}, ${only}`);
@@ -390,6 +391,11 @@ function readImport(folder: string, file: string, alias: string, reader: Reader,
   const exclude = { blueprints: excluded(spec.blueprints), workers: excluded(spec.workers), settings: excluded(spec.settings), skills: excluded(spec.skills) };
   const bundles = spec.bundles === undefined ? {} : { bundles: { names: spec.bundles as string[], exclude } };
   return { found: { alias, file, host, owner, repo, commit: ref!, ...(spec.path === undefined ? {} : { path: spec.path as string }), blueprints, workers, settings, automations: selected(spec.automations), scorers: selected(spec.scorers), skills, ...bundles }, problems };
+}
+
+/** Whether HOST can have a repo `owner`/`repo`. They become folders of hive's, so a .. in them could lead out of ~/.hive. */
+export function canBeRepo(owner: string, repo: string): boolean {
+  return /^[A-Za-z0-9_-]+$/.test(owner) && /^[A-Za-z0-9._-]+$/.test(repo) && repo !== "." && repo !== "..";
 }
 
 /** The names that one kind of part's selector, once its schema has passed it, includes, also those that it excludes. */
@@ -428,7 +434,7 @@ function sourceOf(source: OfsSource): { host: string; owner: string; repo: strin
 }
 
 /** Gives the folder with the files of the import's commit, which it fetches when it isn't there yet, unless `fetch` is false, or the problem that keeps it from that. */
-export function fetchImport({ file, host, owner, repo, commit, path: wanted }: Import, fetch = true): { folder: string } | { problem: string } {
+export function fetchImport({ file, host, owner, repo, commit, path: wanted }: Fetchable, fetch = true): { folder: string } | { problem: string } {
   try {
     const all = hiveFolder("sources", EXACT, host, owner, repo);
     const folder = path.join(all, commit);
@@ -443,6 +449,11 @@ export function fetchImport({ file, host, owner, repo, commit, path: wanted }: I
     // Not git's doing: a folder of hive's can't be made, read or written, such as with a file in its place or on a full disk.
     return { problem: `${file}: hive can't keep ${owner}/${repo} in ~/.hive/sources: ${(error as Error).message}` };
   }
+}
+
+/** Whether `folder` is in a commit that fetchImport has fetched, and so is from a shared repo. */
+export function isFetched(folder: string): boolean {
+  return path.resolve(folder).startsWith(path.join(homedir(), ".hive/sources", EXACT) + path.sep);
 }
 
 /** Whether `problem`, one of a factory or a routine, is only that an import isn't fetched yet, as fetchImport words it without a fetch. It goes by the end, since that of an import's own import has the chain that leads to it first. */

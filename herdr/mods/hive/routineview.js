@@ -5,7 +5,8 @@
 // names a place for a routine's card and the routine gives one, that it can make
 // a card there and start it, or add to its open issue, and a Start. While an
 // import of the routine isn't fetched yet, the row says that in place of the card,
-// and where a card would go. Start runs
+// and where a card would go. While hive's own routines aren't fetched yet, a line
+// below says so in place of their rows. Start runs
 // `hive do <name>` in the repo's main folder as a chat does, as starting.js says,
 // so that the routine runs on by itself, also once Herdr is closed. While that
 // runs, the row says it is starting. Once it has ended well, Start can be pressed
@@ -42,6 +43,9 @@ import { NO_REPO, STOPS_MS, keyOf } from "./watching.js";
 const NONE = "No routine runs or has ended on this repo.";
 /** What it says then in the folder of a space with several repos. */
 const NONE_ACROSS = "No routine runs or has ended on any repo of this space.";
+
+/** What it says in place of the routines that routines/source.yaml of hive's checkout names, until hive has fetched them. */
+const UNFETCHED_NOTE = "hive's routines aren't fetched yet. hive do fetches them.";
 
 /** How long hive do gets to start a routine, in ms, as hive run gets to start a card. */
 const START_MS = 120_000;
@@ -96,7 +100,7 @@ const SAMPLES = [
     { ...API, routines: { running: RUNNING.slice(0, 1), ended: [], can: CAN, start: START, issues: "github" } },
     { starts: STARTS(API.repo, ["flaky-tests", { ended: NOW, why: NO_ORIGIN }], ["security", { ended: NOW, why: "Couldn't see whether it started: timed out. Look for its row among the routines that run before you start it again." }]) },
   ],
-  [{ ...API, routines: { running: [], ended: [], can: CAN, start: START } }, {}],
+  [{ ...API, routines: { running: [], ended: [], can: CAN, unfetched: true, start: START } }, {}],
   [{ ...API, routines: { running: [], ended: [], can: CAN, start: START } }, { space: "s2" }],
   [{ ...API, routines: { running: [], ended: [] } }, {}],
   [{ ...API, problem: "node ended with 1" }, {}],
@@ -218,6 +222,7 @@ function rowsIn(box, t, at, on) {
   const note = unread ?? (routines.length + ended.length + missing.length === 0 ? none : null); // A repo that couldn't be read may have some.
   return box
     .when(starts.length > 0, (el) => el.child(panel(t, "routines-can").p(6).gap(0).children(starts.map((row) => startRow(t, row, on.start)))))
+    .when(unread === null && at.routines?.unfetched === true, (el) => el.child(div().flex_none().text_color(t.muted).child(UNFETCHED_NOTE)))
     .when(note !== null, (el) => el.child(div().flex_none().text_color(at.problem ? t.ansi1 : t.muted).child(note)))
     .children(missing.map((line) => div().flex_none().text_color(t.ansi1).child(line)))
     .when(unread === null, (el) => el.children(routines.map((routine) => routineRow(t, routine)))

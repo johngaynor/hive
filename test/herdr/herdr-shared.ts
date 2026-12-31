@@ -9,7 +9,8 @@ import path from "node:path";
 import type { TestContext } from "node:test";
 import type { Dispatcher, Notifier, Remote } from "../../src/card/overview.ts";
 import type { WorkerState } from "../../src/runner/reach.ts";
-import { readOwnRoutine, routines } from "../../src/routine/routine.ts";
+import { readOwnRoutine } from "../../src/routine/routine.ts";
+import { findRoutines } from "../../src/routine/source.ts";
 import type { Handoff } from "../../src/card/run-types.ts";
 import { fileOf } from "../../src/git/git.ts";
 import { agentNote, saveRun } from "../../src/card/run-file.ts";
@@ -52,7 +53,7 @@ export function holding(t: TestContext, folder: string, name: (pid: number) => s
 }
 
 /** The routines that the panel can start in a repo, as hive do lists them, and the command that starts one. */
-export const CAN = routines().map((folder) => readOwnRoutine(folder)).map(({ name, description, step }) => ({ name, description, card: step.card !== "" }));
+export const CAN = findRoutines({ fetch: false }).folders.map((folder) => readOwnRoutine(folder)).map(({ name, description, step }) => ({ name, description, card: step.card !== "" }));
 export const DO = ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "do"];
 
 export const worker = (name: string, checkout: string | null): WorkerState => ({ name, state: checkout === null ? "idle" : "busy", why: null, since: 5, checkout });

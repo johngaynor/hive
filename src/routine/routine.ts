@@ -4,7 +4,7 @@
 // often as its prompt says, and hive counts those runs. Nothing here knows any
 // one routine.
 
-import { existsSync, mkdirSync, readdirSync, rmSync, rmdirSync } from "node:fs";
+import { mkdirSync, rmSync, rmdirSync } from "node:fs";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { TESTS, runSession } from "../agent/claude.ts";
@@ -16,7 +16,7 @@ import { firstLine, noteEvent } from "../card/events.ts";
 import { expanded, stageProblems } from "../factory/expand.ts";
 import { FactoryError, readRoutine, readSpec } from "../factory/factory.ts";
 import type { Routine, Step } from "../factory/factory.ts";
-import { isNotFetched } from "../factory/imports.ts";
+import { isFetched, isNotFetched, linksIn } from "../factory/imports.ts";
 import { hasOrigin, latestOf } from "../git/origin.ts";
 import { checkListing } from "../git/place.ts";
 import { RUNS_FOLDER, RUNS_LIST, count, filesOf, lineOf, loadOf, outputOf, readRuns } from "../runner/runs.ts";
@@ -32,26 +32,23 @@ import { testersIn } from "../runner/tests-report.ts";
 import { usesOf } from "../runner/compute.ts";
 import { makeThrowaway, removeThrowaway, throwawayOf, worktreesOf } from "../git/worktree.ts";
 
-const ROUTINES = path.join(import.meta.dirname, "../../routines");
-
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 /** How long the tests that an agent left running get to stop, in seconds. */
 const MOST_SECONDS = 20;
-
-/** The folder of each routine that hive has. */
-export function routines(): string[] {
-  return readdirSync(ROUTINES).map((name) => path.join(ROUTINES, name)).filter((folder) => existsSync(path.join(folder, "factory.yaml")));
-}
 
 /**
  * Reads the routine in `folder`, from the plain one that it expands to when it
  * imports or extends something. It has the name of `folder`, and what is wrong
  * is told of that in a FactoryError. An import that isn't fetched yet is fetched,
  * or with `fetch` false, is a problem. An automation of its own that is on has to
- * name its one step, which is known only once the plain one is read.
+ * name its one step, which is known only once the plain one is read. In a folder
+ * that is from a shared repo, a link is a problem, and then nothing there is read,
+ * since a link could have hive read a file of the user's.
  */
 export function readOwnRoutine(folder: string, { fetch = true }: { fetch?: boolean } = {}): Routine {
+  const links = isFetched(folder) ? linksIn(folder, ".") : [];
+  if (links.length > 0) throw new FactoryError(folder, links.map((link) => `${path.normalize(link)} is a link, and hive takes only files`));
   const plain = expanded(folder, { fetch, ofRoutine: true });
   let routine: Routine;
   try {

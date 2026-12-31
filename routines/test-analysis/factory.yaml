@@ -1,8 +1,0 @@
-schemaVersion: "0.2.0"
-name: Test analysis
-description: Runs the repo's tests 3 times at once on the latest commit of the default branch, reads its last 30 days of runs, and gives one card that says where the runs lose time, such as a long tail, a slow start, idle processors, a slow test file, a slow machine or a long wait in line
-repositories: []                # none, since it works in any repo
-workerDefaults:
-  harness: { type: claude-code, model: "" }
-blueprint:
-  extends: base/test-analysis   # its step, worker and prompt, and how many days of runs its agent is given, are in hive-factories, at the commit in imports/base.yaml

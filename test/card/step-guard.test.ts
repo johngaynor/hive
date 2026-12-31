@@ -19,6 +19,7 @@ import { readFactory } from "../../src/factory/factory.ts";
 import { git } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { KEY, answered, clonedRepo, commands, commitAll, copyOfFactory, fakeClaude, inSpace, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
+import { shippedRoutine } from "../factory/shipped-shared.ts";
 import { judged, withTarget } from "../fake-scorer.ts";
 import { CARD, SECRETS, allows, factory, rulesIn, settingsIn, toldAsAllowed } from "./step-shared.ts";
 
@@ -207,7 +208,7 @@ const SANDBOXES: [what: string, run: (t: TestContext, checkout: string) => Promi
     async (t, checkout) => {
       setEnv(t, "LINEAR_API_KEY", KEY);
       const claude = fakeClaude(t, [answered("s1", { report: "Nothing is flaky." })]);
-      await runRoutine(path.join(import.meta.dirname, "../../routines/flaky-tests"), checkout);
+      await runRoutine(shippedRoutine("flaky-tests"), checkout);
       return claude.calls()[0]!;
     },
     ["hive test"],
@@ -845,7 +846,7 @@ for (const [what, set, routine] of NO_OTHERS) {
     if (routine) {
       setEnv(t, "LINEAR_API_KEY", KEY);
       const claude = fakeClaude(t, [answered("s1", { report: "Nothing is flaky." })]);
-      await runRoutine(path.join(import.meta.dirname, "../../routines/flaky-tests"), checkout);
+      await runRoutine(shippedRoutine("flaky-tests"), checkout);
       args = claude.calls()[0]!.args;
     } else {
       const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);

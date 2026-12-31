@@ -37,7 +37,7 @@ import { underWayThrough } from "../../src/space/edit.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { sharedDefault, sharedRoutine, strict, withImports } from "../factory/imports-shared.ts";
 import { BY_LABEL, nested } from "../factory/nested-shared.ts";
-import { fetchShipped } from "../factory/shipped-shared.ts";
+import { fetchShipped, shippedRoutine, unfetchShipped } from "../factory/shipped-shared.ts";
 import { PLAN_GATE, TAKE_OVERS, all, clockOf, clonedRepo, commands, copyOfFactory, fakeGh, fakeLinear, ghLink, ghPull, gotAnHourAgo, inSpace, leaveSpace, setEnv, spoilRecords, swap, takenOver, whyRefused } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { BROKEN, CAN, DO, HUNDRED, cardAt, closed, ends, handoff, holding, printed, record, routineAt, worker } from "./herdr-shared.ts";
@@ -1315,6 +1315,16 @@ test("in a repo, the panel lists each routine that hive do lists, in its order, 
   assert.deepEqual(await routinesOf(null), { running: [], ended: [], can: [], start: null, issues: null });
 });
 
+test("while the commit of routines/source.yaml isn't fetched, the panel says so in place of the routines there, and fetches nothing, and once it is, it lists them", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const fetchAgain = unfetchShipped(t);
+  const { can, unfetched } = await routinesOf(checkout);
+  assert.deepEqual([can, unfetched, existsSync(shippedRoutine("flaky-tests"))], [[], true, false]);
+  fetchAgain();
+  const after = await routinesOf(checkout);
+  assert.deepEqual([after.can, "unfetched" in after], [CAN, false]);
+});
+
 test("the panel fetches nothing for a routine that extends an import, lists it as not fetched until that is, and then as any other, under its own name", (t) => {
   const { folder, sha, repo, kept } = sharedRoutine(t);
   assert.deepEqual([routinesToStart([folder]), kept()], [[{ name: "my-dead-code", description: "", fetched: false }], []]);
@@ -1346,8 +1356,7 @@ for (const [what, { shared, own }, description] of UNFETCHED) {
     own?.(folder, sha);
     const before = kept();
     const of = (name: string) => CAN.find((routine) => routine.name === name);
-    const shipped = (name: string) => path.join(import.meta.dirname, "../../routines", name);
-    assert.deepEqual(routinesToStart([shipped("dead-code"), folder, shipped("security")]), [of("dead-code"), { name: "my-dead-code", description, fetched: false }, of("security")]);
+    assert.deepEqual(routinesToStart([shippedRoutine("dead-code"), folder, shippedRoutine("security")]), [of("dead-code"), { name: "my-dead-code", description, fetched: false }, of("security")]);
     assert.deepEqual(kept(), before, "nothing was fetched");
   });
 }

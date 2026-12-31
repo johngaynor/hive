@@ -220,13 +220,36 @@ The card runs in <repo>-worktrees/lab-123-fix-the-flaky-test-of-the-timer, on th
 - **Ctrl-C stops the routine, its tests and its agent.** Those of its runs that wait for their turn are cancelled too. It then keeps no report, and no output of the runs before, only the line in the record that it was stopped, and after how many runs. Stop on the routine's row [in Herdr's view Routines](your-cards-in-herdr.md#the-view-routines) does the same, also in the folder of a space with several repos. So does `kill`, but the line then says that it was killed. `kill -9` ends only the hive that does the routine, so the routine's checkout stays, and its agent can go on.
 - **In a chat, the routine runs on by itself,** also once [the chat](your-cards-in-herdr.md#your-cards-in-herdr) is closed. `hive do` ends there with 0 once the agent has started. What it would print in a terminal goes to `hive-output-<routine>-<process>.txt` in the repo's `.git` folder, and the command prints that path. Read there or in the view Routines how the routine ended, since the exit code doesn't say. The file stays when the routine's checkout goes, and nothing clears it away. With no terminal for Ctrl-C, Stop on the routine's row in the view Routines ends it, and so does the `kill` with the routine's process that the command also prints.
 
-The eight routines above are folders in `routines/` of hive's own checkout, and each holds only three files: a `factory.yaml` that extends an import, `imports/base.yaml`, which names the import's commit, and `automations/<name>/automation.md`. The step, the worker and the prompt of each are in the folder of the same name in `routines/` of [`johngaynor/hive-factories`](https://github.com/johngaynor/hive-factories). So a change to what one does, such as how many times `flaky-tests` runs the tests, takes a pull request there and then one here that names the new commit, as [Changing hive's own factories](the-factory-spec.md#changing-hives-own-factories) says. A computer that hasn't fetched that commit yet [fetches it on the first `hive do`](#a-routine-that-extends-an-import), so that one needs GitHub.
+## Where the routines are
 
-To write one, add a folder to `routines/` in hive's own checkout. Its name is what `hive do` is given. It holds a `factory.yaml` as a factory does, in [the Open Factory Spec 0.2.0](the-factory-spec.md#the-factory-spec). One that imports nothing, and has all of its files itself, looks like this:
+The eight routines above are in [`johngaynor/hive-factories`](https://github.com/johngaynor/hive-factories), and none of them has a file here. `routines/source.yaml` in hive's own checkout names the one commit that they are read at, and the folder that they are in there:
+
+```yaml
+source: johngaynor/hive-factories@85d9df362c7c1aca93b8053f3537c044b4c4349b
+path: routines
+```
+
+- **Each folder right under that `path` with a `factory.yaml` is a routine,** by the folder's name. A link there is none. hive reads its step, its worker, its prompt and hive's own keys from that folder.
+- **The file has these two keys and no other.** `source` is `<owner>/<repo>@<40-character SHA>`, for a repo on GitHub, and `path` is a folder of that repo, by its path from the root. Anything else is a problem, such as `routines/source.yaml: it has no path`, and none of the routines there can be used until it is put right.
+- **A routine there with a link in its folder can't be used,** since the link could lead out of the commit: `stages/judge.md is a link, and hive takes only files`.
+- **`hive do` fetches the commit when it isn't fetched yet,** with a routine's name or with none, into `~/.hive/sources`, as [an import is](the-factory-spec.md#fetching-them). It is fetched once for all of them, so only the first `hive do` after a new commit needs GitHub. [The view Routines in Herdr](your-cards-in-herdr.md#the-view-routines) fetches nothing, and says that they aren't fetched yet until then.
+- **When it can't be fetched,** `hive do` with the name of one of them says only why and fails, before anything is made. With no name, it lists the routines in `routines/` of the checkout, and says why once, below them. Those can still be done:
+
+  ```
+  The routines that routines/source.yaml names can't be used:
+  - routines/source.yaml: git couldn't fetch <sha> of johngaynor/hive-factories: <why>
+  ```
+
+- **A run goes on as it began** when `routines/source.yaml` names another commit meanwhile. That counts for the next run.
+- **A change to what one does,** such as how many times `flaky-tests` runs the tests, takes a pull request there and then one here that names the new commit, as [Changing hive's own factories](the-factory-spec.md#changing-hives-own-factories) says.
+
+## Writing a routine
+
+To write one, add a folder to `routines/` in hive's own checkout. Its name is what `hive do` is given. With the name of one at [the commit that `routines/source.yaml` names](#where-the-routines-are), it is used in place of that one, also when it can't be read. It holds a `factory.yaml` as a factory does, in [the Open Factory Spec 0.2.0](the-factory-spec.md#the-factory-spec). One that imports nothing, and has all of its files itself, looks like this:
 
 ```yaml
 schemaVersion: "0.2.0"
-name: Flaky tests
+name: Flaky here
 description: What it does, for the list that hive do prints
 repositories: []
 workerDefaults:
@@ -244,11 +267,11 @@ blueprint:
       to: end
 ```
 
-Beside it, `automations/flaky-tests/automation.md` says in the spec's form which step the routine runs and what starts it:
+Beside it, `automations/flaky-here/automation.md` can say in the spec's form which step the routine runs and what starts it:
 
 ```
 ---
-displayName: Flaky tests
+displayName: Flaky here
 stage: judge
 triggers:
   - provider: hive
@@ -274,7 +297,7 @@ Find the flaky tests of this repo.
 - **`x-subagents: true`** on the step lets the agent start [subagents](step-keys.md#letting-a-step-start-subagents), as it does on a factory's step, and as [`doc-promises`](#routines) and `dead-code` have it. They can do no more than the agent: only read, and run `hive test`. With `false`, or without the key, the agent can start none, and hive refuses a routine where it is anything else.
 - **`x-pulls`** is hive's own key too, at the top of `factory.yaml`, beside `name`, as in `x-pulls: 100`. hive then gives the agent the descriptions of that many of the repo's last merged pull requests, as files, as [`lessons`](#routines) has them, and tells it where they are. It is a whole number from 1 to 1000. Leave it out for a routine that reads none.
 - **`x-uses`** is hive's own key too, beside `x-pulls`, as in `x-uses: 30`. hive then gives the agent the repo's runs of the tests that ended in that many days, but for those of a benchmark's trials, as [`test-analysis`](#routines) has them, and tells it where they are. It is a whole number of days from 1 to 365. Leave it out for a routine that reads none. Only a routine can have `x-pulls` or `x-uses`: a factory that cards go through [can't be used](the-factory-spec.md#what-hive-refuses-of-020) with either.
-- **`automations/<name>/automation.md`** makes the routine a stage and an automation of the spec. Each of hive's own routines has one, under the routine's name, but a routine can be used without. One that is on has to name the routine's one step as its `stage`, and to have hive's own trigger, `provider: hive` with `event: do`, and no other. [What hive refuses of 0.2.0](the-factory-spec.md#what-hive-refuses-of-020) has such a file, and the problem for each that hive refuses. hive only checks the file, and does nothing else with it:
+- **`automations/<name>/automation.md`** makes the routine a stage and an automation of the spec. A routine needs none, and hive's own have none. One that is on has to name the routine's one step as its `stage`, and to have hive's own trigger, `provider: hive` with `event: do`, and no other. [What hive refuses of 0.2.0](the-factory-spec.md#what-hive-refuses-of-020) has such a file, and the problem for each that hive refuses. hive only checks the file, and does nothing else with it:
   - `hive do` and the view Routines still find a routine by its folder, and go by that name, not the automation's.
   - `enabled: false` doesn't keep the routine from running. It only has hive let any trigger and any `stage` be, as long as the settings pass [the spec's schema](the-factory-spec.md#the-schemas).
   - The text below the settings isn't given to the agent, which gets the step's prompt.
@@ -319,8 +342,8 @@ bundles: [dead-code]
 - **An automation goes in the routine's own folder,** since an import's own automations don't come with its blueprint. Its `stage` names the step that comes from the import, which is `find` here. hive checks that last, once it can read the plain routine.
 - **A routine with [a skill, or an automation with any problem but the step that its `stage` names, in its own folder](the-factory-spec.md#what-hive-refuses-of-020) isn't told of such a key either,** whatever the key's value, and whether the routine imports something or not. [A file that hive only checks](the-factory-spec.md#files-that-hive-only-checks), such as a runner, does the same when it fails its schema. hive lists the skill, the automation or the file, and says that the key does nothing in a routine only once that is put right. One that imports nothing is told beside it what a factory would be, such as `its x-tests can only be first, not false`: take that key out too. But it isn't told what a factory would be of a step for having [steps inside it](the-factory-spec.md#steps-inside-a-step), such as to put its `x-tests` on one of those, since a routine can't have them. A file or folder of any of these that [can't be read](the-factory-spec.md#files-that-cant-be-read) does the same, and so does [an override in place](the-factory-spec.md#what-hive-refuses-of-020) of an automation, a runner, a scorer or a router.
 - **`x-pulls` and `x-uses` come with the blueprint,** so the agent is given the pull requests or the runs of the tests that the import's prompt counts on. A value at the top of the routine's own `factory.yaml` takes the place of the import's, also when one of the two is flat and the other [under `x-hive`](step-keys.md#the-same-keys-under-x-hive). It can only be another number, since no value turns the key off. An import that gives only workers brings neither key, and nothing else at the top of an import's `factory.yaml` comes, such as its `workerDefaults` or its `repositories`. So an import whose `repositories` has an entry on GitHub can be used, while one with an entry on another forge [can't](the-factory-spec.md#the-repos-that-a-factory-and-its-workers-name).
-- **`hive do` fetches an import that isn't fetched yet,** when it does the routine and when it lists the routines. hive's own eight name one commit of one repo, so what the first of them fetches does for all. [The view Routines in Herdr](your-cards-in-herdr.md#the-view-routines) fetches nothing. Until then, the routine's row there says that its import isn't fetched yet, and Start fetches it, since it runs `hive do`.
-- **An import that can't be fetched keeps only its own routine from running.** `hive do` still lists the others, and says below them why that one can't be used, as it does of any routine that can't be read. While GitHub gives no answer, the list can take [about a minute and a half for each such import](the-factory-spec.md#fetching-them), so about 12 minutes on a computer that hasn't fetched the commit of hive's own eight.
+- **`hive do` fetches an import that isn't fetched yet,** when it does the routine and when it lists the routines. One of the same commit as [hive's own routines](#where-the-routines-are), as here, is fetched with them. [The view Routines in Herdr](your-cards-in-herdr.md#the-view-routines) fetches nothing. Until then, the routine's row there says that its import isn't fetched yet, and Start fetches it, since it runs `hive do`.
+- **An import that can't be fetched keeps only its own routine from running.** `hive do` still lists the others, and says below them why that one can't be used, as it does of any routine that can't be read. While GitHub gives no answer, the list can take [about a minute and a half for each such import](the-factory-spec.md#fetching-them), and as long once for the commit of hive's own routines when that isn't fetched.
 - **A run goes on as it began** when the routine's files change meanwhile. The change counts for the next run.
 - **`hive expand routines/my-dead-code` prints [the plain routine](the-factory-spec.md#the-expanded-factory)** that comes of it.
 
@@ -371,5 +394,7 @@ hive starts nothing, and exits with 1, when:
 | It has nothing below its settings | `The automation tidy-notes has no text below its settings, so there is nothing to do.` |
 
 To tell whether both have the name, `hive do` reads the factory for a routine too, and [fetches what that imports](the-factory-spec.md#fetching-them) if it isn't fetched yet. When the factory can't be read, or the repo is in no space, the routine runs all the same.
+
+While [hive's own routines](#where-the-routines-are) can't be used, such as when their commit can't be fetched, hive can't tell whether one of them has the name. An automation of that name then starts all the same. With a name that no automation has either, `hive do` says only why the routines can't be used, and exits with 1.
 
 [The view Routines in Herdr](your-cards-in-herdr.md#the-view-routines) has only the routines.

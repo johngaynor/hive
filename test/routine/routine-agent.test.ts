@@ -10,10 +10,12 @@ import { fileOf, git } from "../../src/git/git.ts";
 import { makeWorktree, throwawayOf } from "../../src/git/worktree.ts";
 import { readEnded } from "../../src/routine/ended.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
-import { sharedRoutine } from "../factory/imports-shared.ts";
+import { findRoutines } from "../../src/routine/source.ts";
+import { sharedRepo, sharedRoutine, tempFolder } from "../factory/imports-shared.ts";
+import { shippedRoutine } from "../factory/shipped-shared.ts";
 import { API_KEY, ROUTINE, answered, clonedRepo, commands, event, fakeClaude, fakeGhIssue, fakeKeychain, inSpace, linkSecondRepo, ownSpaceFolder, setAccount, setBilling, setEnv, subagentEvent, subagentStarted, swap } from "../fake-claude.ts";
 import { FACTORY, asks } from "../fake-cli.ts";
-import { CLI, FLAKY, cutShortIn, endedIn, hive, numbered, stateOf, testing } from "./routine-shared.ts";
+import { CLI, cutShortIn, endedIn, hive, numbered, stateOf, testing } from "./routine-shared.ts";
 
 test("hive do from the folder of a space with one repo does the routine on that repo, as from its main folder", (t) => {
   commands(t, { just: "exit 0", claude: `${testing(1)}; printf '%s' '${answered("s1", { report: "Nothing is flaky.", card: null })}'` });
@@ -323,6 +325,25 @@ test("a routine that extends an import has its agent do the import's step, with 
   assert.equal(endedIn(checkout).name, "my-dead-code");
 });
 
+test("a routine at the commit that source.yaml names goes on as it began when that names another commit meanwhile, which the next run is of", async (t) => {
+  const { commit } = sharedRepo(t, { ownHome: false }); // As above.
+  const [first, second] = ["Look first.", "Look again."].map((prompt) => commit((work) => {
+    cpSync(ROUTINE, path.join(work, "routines/look"), { recursive: true });
+    writeFileSync(path.join(work, "routines/look/stages/find.md"), prompt);
+  })) as [string, string];
+  const root = tempFolder(t);
+  const pin = (sha: string) => writeFileSync(path.join(root, "source.yaml"), `source: acme/parts@${sha}\npath: routines\n`);
+  const found = () => findRoutines({ root }).folders;
+  pin(first);
+  const [own] = found();
+  const folder = commands(t, { claude: `cat > "$(dirname "$0")/message"; printf '%s' '${answered("s1", { report: "Found.", card: null })}'` });
+  const report = await runRoutine(own!, clonedRepo(t).checkout, { start: () => pin(second) });
+  assert.equal(report?.problem, null);
+  const message = readFileSync(path.join(folder, "message"), "utf8");
+  assert.ok(message.includes("Look first.") && !message.includes("Look again."), message);
+  assert.deepEqual(found().map((each) => readFileSync(path.join(each, "stages/find.md"), "utf8")), ["Look again."]);
+});
+
 test("a routine's agent works at the effort that its spec gives",async (t) => {
   const own = mkdtempSync(path.join(tmpdir(), "hive-"));
   t.after(() => rmSync(own, { recursive: true }));
@@ -342,7 +363,7 @@ test("a line on what a subagent of a routine's agent does starts with its descri
   const own = throwawayOf(checkout, `flaky-tests-${process.pid}`);
   const seen: string[] = [];
   const noted: boolean[] = []; // Looked at while the subagent is open, since the routine's checkout goes as it ends.
-  const report = await runRoutine(FLAKY, checkout, {
+  const report = await runRoutine(shippedRoutine("flaky-tests"), checkout, {
     doing: (line) => {
       seen.push(line);
       noted.push(existsSync(fileOf(own, "hive-subagents.txt")));
