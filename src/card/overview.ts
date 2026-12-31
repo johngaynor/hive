@@ -35,8 +35,10 @@ import { countOf, saidOf } from "../runner/progress.ts";
 import { dispatcherOf, notifierOf } from "../runner/reach.ts";
 import { remoteOf } from "../remote/files.ts";
 import { MOST_TIMES, atEnd, isFinished, issuesShown, nextOf, position, ranTooOften, sentFor, waitsFor } from "./position.ts";
-import { routineToStart, routines } from "../routine/routine.ts";
+import { routineToStart } from "../routine/routine.ts";
 import type { ToStart } from "../routine/routine.ts";
+import { findRoutines } from "../routine/source.ts";
+import type { Found } from "../routine/source.ts";
 import { readRuns } from "../runner/runs.ts";
 import { standsHere } from "../runner/stands.ts";
 import { HiveError, saidBy } from "../error.ts";
@@ -274,6 +276,8 @@ interface Routines {
   ended: (EndedRoutine & { repo?: string })[];
   /** Each routine that hive do lists, in its order, as routinesToStart gives them. None with no checkout. In a space with several repos, each is there for each repo, by repo, with the repo's name and its own `issues`. */
   can: (ToStart & { repo?: string; issues?: string | null })[];
+  /** There, and true, while the commit that routines/source.yaml names isn't fetched yet, so that `can` has none of the routines there. Not there with no checkout. */
+  unfetched?: true;
   /** The command that starts one in the repo's main folder, once its name is added at the end, or null with no checkout. In a space with several repos, it does so in the space's folder, once `--repo`, the repo's name and the routine's are added. It is of the hive that the panel is linked from. */
   start: string[] | null;
   /** Where a routine's card is made an issue, such as `github` or the key of a team, as the repo's hive.yaml says on origin's default branch as last fetched. Null when it names no place, or that can't be read or used, with no checkout, and in a space with several repos, where each of `can` has its own. */
@@ -534,25 +538,31 @@ export function standOf(repo: string, folder: string): Pick<Card, "status" | "te
 /** How long the dispatcher has to say which runs go on, in milliseconds, since the cards wait for that too. */
 const ASKS = 2000;
 
-/** The routines that run on the repo that `checkout` is of, those that ended, those that can be started there, the command that starts one, and where a routine's card goes. With no checkout, there are none. The dispatcher is asked only when one runs. `folders` are those of the routines that hive has. */
-export async function routinesOf(checkout: string | null, folders = routines()): Promise<Routines> {
+/** The routines that run on the repo that `checkout` is of, those that ended, those that can be started there, the command that starts one, and where a routine's card goes. With no checkout, there are none. The dispatcher is asked only when one runs. `found` is what findRoutines gives of the routines that hive has, with no fetch, as the panel asks no network. */
+export async function routinesOf(checkout: string | null, found: ToList = findRoutines({ fetch: false })): Promise<Routines> {
   if (checkout === null) return { running: [], ended: [], can: [], start: null, issues: null };
   const { repo, going, ended } = routinesIn(checkout);
-  return { running: await runningOf(going), ended, can: routinesToStart(folders), start: [...HIVE, "do"], issues: issuesOf(repo) };
+  return { running: await runningOf(going), ended, can: routinesToStart(found.folders), ...unfetchedIn(found), start: [...HIVE, "do"], issues: issuesOf(repo) };
 }
+
+/** What the view Routines needs of what findRoutines gives. */
+type ToList = Pick<Found, "folders" | "unfetched">;
+
+/** `unfetched` of Routines, only while it is so. */
+const unfetchedIn = ({ unfetched }: ToList): Pick<Routines, "unfetched"> => (unfetched ? { unfetched } : {});
 
 /**
  * The routines of what cardsOf `read`: those of its one repo, as routinesOf gives them, or those that run, ended and can be started on each repo of a space with several, each with its repo's name. The running ones and those to start are by repo, and the ended ones are the newest 100 of each, the newest first across them.
- * A repo of which a routine can't be read, or none can, is in `unread` once, with the first why. All that can be read is there, also of that repo, and so are those to start there, as hive do says why when it can't. `folders` is as for routinesOf.
+ * A repo of which a routine can't be read, or none can, is in `unread` once, with the first why. All that can be read is there, also of that repo, and so are those to start there, as hive do says why when it can't. `found` is as for routinesOf.
  */
-export async function routinesHere({ repo, repos, unread }: Pick<ReturnType<typeof cardsOf>, "repo" | "repos" | "unread">, folders = routines()): Promise<RoutinesHere> {
-  if (repos === null) return { ...(await routinesOf(repo, folders)), unread };
+export async function routinesHere({ repo, repos, unread }: Pick<ReturnType<typeof cardsOf>, "repo" | "repos" | "unread">, found: ToList = findRoutines({ fetch: false })): Promise<RoutinesHere> {
+  if (repos === null) return { ...(await routinesOf(repo, found)), unread };
   // The others in it are repos whose cards can't be read, though their routines may be.
   const missing = unread.filter(({ name }) => !repos.some((repo) => repo.name === name));
   const missedOn = (name: string): Missed => (error) => {
     if (!missing.some((repo) => repo.name === name)) missing.push({ name, why: whyOf(error) }); // Any error, as in cardsAcross.
   };
-  const found = repos.flatMap(({ name, folder }) => {
+  const onEach = repos.flatMap(({ name, folder }) => {
     try {
       const { going, ended } = routinesIn(folder, missedOn(name));
       return [{ going: going.map((routine) => ({ ...routine, repo: name })), ended: ended.map((routine) => ({ ...routine, repo: name })) }];
@@ -561,14 +571,14 @@ export async function routinesHere({ repo, repos, unread }: Pick<ReturnType<type
       return [];
     }
   });
-  const running = await runningOf(found.flatMap(({ going }) => going));
-  const ended = found.flatMap(({ ended }) => ended).sort((a, b) => orderedAt(b) - orderedAt(a));
-  const listed = routinesToStart(folders);
+  const running = await runningOf(onEach.flatMap(({ going }) => going));
+  const ended = onEach.flatMap(({ ended }) => ended).sort((a, b) => orderedAt(b) - orderedAt(a));
+  const listed = routinesToStart(found.folders);
   const can = repos.flatMap(({ name, folder }) => {
     const issues = issuesOf(folder);
     return listed.map((routine) => ({ ...routine, repo: name, issues }));
   });
-  return { running, ended, can, start: [...HIVE, "do"], issues: null, unread: missing };
+  return { running, ended, can, ...unfetchedIn(found), start: [...HIVE, "do"], issues: null, unread: missing };
 }
 
 /** Is told why a routine of a repo can't be read, which leaves it out. */
@@ -616,8 +626,8 @@ function inCheckout<T>(folder: string, missed: Missed, read: () => T): T | null 
   }
 }
 
-/** Each routine that hive do lists, in its order, with what it does and whether it gives a card. Of one whose import isn't fetched yet, it says that in place of the card, since the panel asks no network and a fetch can take over a minute. One that can't be read for any other reason is left out, as hive do would say why when it is started. */
-export function routinesToStart(folders = routines()): ToStart[] {
+/** Each routine in `folders`, in their order, with what it does and whether it gives a card. Of one whose import isn't fetched yet, it says that in place of the card, since the panel asks no network and a fetch can take over a minute. One that can't be read for any other reason is left out, as hive do would say why when it is started. */
+export function routinesToStart(folders: string[]): ToStart[] {
   return folders.flatMap((folder) => unlessGone(() => routineToStart(folder)) ?? []);
 }
 

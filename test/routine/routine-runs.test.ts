@@ -6,9 +6,9 @@ import { test } from "node:test";
 import { plain } from "../../src/plain.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { LIMIT, otherComputer, portOf, rowsIn, startDispatcher, startWorker, tokenOf } from "../dispatching.ts";
-import { fetchShipped } from "../factory/shipped-shared.ts";
+import { fetchShipped, shippedRoutine } from "../factory/shipped-shared.ts";
 import { SAYS_VERSION, answered, clonedRepo, commands, modeOf, until } from "../fake-claude.ts";
-import { FLAKY, endedIn, hive, logOf, numbered, stateOf, testing, uses } from "./routine-shared.ts";
+import { endedIn, hive, logOf, numbered, stateOf, testing, uses } from "./routine-shared.ts";
 
 test("hive do starts an agent on origin's newest commit, keeps what each run of the tests that it makes printed, reports how many passed and what it says, prints its card, logs and counts each run, and leaves only the report", (t) => {
   const says = "# One flaky test\n\nIt waits for a timer.\x1b[2J";
@@ -98,7 +98,7 @@ test("with a dispatcher running, the runs that a routine's agent starts at once 
   const folder = commands(t, { claude: `${atOnce(4)}; printf '%s' '${answered("s1", { report: "None is flaky.", card: null })}'` });
   const { checkout, commitToOrigin } = clonedRepo(t);
   commitToOrigin("justfile");
-  const report = (await runRoutine(FLAKY, checkout))!;
+  const report = (await runRoutine(shippedRoutine("flaky-tests"), checkout))!;
 
   assert.ok(report.text.startsWith("4 runs on "), report.text);
   const kept = path.dirname(report.file);
@@ -132,7 +132,7 @@ test("with no dispatcher, the runs that a routine's agent starts at once go one 
   const just = numbered('mkdir "$here/on" || touch "$here/beside"; sleep 0.3; rmdir "$here/on"; echo "run $n"');
   const folder = commands(t, { just, claude: `${atOnce(3)}; printf '%s' '${answered("s1", { report: "None is flaky.", card: null })}'` });
   const counted = uses().length;
-  const report = (await runRoutine(FLAKY, clonedRepo(t).checkout))!;
+  const report = (await runRoutine(shippedRoutine("flaky-tests"), clonedRepo(t).checkout))!;
   assert.ok(!existsSync(path.join(folder, "beside")), "no two run side by side");
   assert.ok(report.text.startsWith("3 runs on "), report.text);
   for (let n = 1; n <= 3; n++) assert.equal(readFileSync(path.join(path.dirname(report.file), `run-${n}.txt`), "utf8"), `run ${n}\n`);
@@ -146,7 +146,7 @@ test("once this computer has a name, a routine's report has that for each run he
   const folder = commands(t, { just: "exit 0", claude: `${testing(1)}; echo john-ms-m5m > "$HOME/.hive/name"; ${testing(1)}; cp -R .hive-runs "$here/given"; printf '%s' '${answered("s1", { report: "None is flaky.", card: null })}'` });
   const counted = uses().length;
   const { checkout } = clonedRepo(t);
-  const report = (await runRoutine(FLAKY, checkout))!;
+  const report = (await runRoutine(shippedRoutine("flaky-tests"), checkout))!;
   const onEach = (text: string) => [...text.matchAll(/^(?:- )?Run (\d) passed, in \d+ seconds?, on (.+?)(?:: |\. All)/gm)].map(([, n, on]) => [n, on]);
   const named = [["1", "john-ms-m5m"], ["2", "john-ms-m5m"]];
   assert.deepEqual(onEach(report.text), named);
@@ -168,7 +168,7 @@ for (const [what, runs, script, says, passed] of ENDS) {
   test(`the report of ${what} says so, and the record of the repo's routines has how many passed`, async (t) => {
     commands(t, { just: numbered(script), claude: `${testing(runs)}; printf '%s' '${answered("s1", { report: "7 runs, 7 failed.", card: null })}'` });
     const { checkout } = clonedRepo(t);
-    const report = await runRoutine(FLAKY, checkout);
+    const report = await runRoutine(shippedRoutine("flaky-tests"), checkout);
     assert.match(report!.text, says);
     assert.equal(report!.runs, runs);
     assert.doesNotMatch(report!.text, /flaky/i);

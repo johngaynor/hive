@@ -18,6 +18,7 @@ import { ROUTINE, copyOfFactory, flatten, setEnv, swap } from "../fake-claude.ts
 import { FACTORY, hive } from "../fake-cli.ts";
 import { DESCRIBED, extending, importing, sharedDefault, sharedRepo, sharedRoutine, skillFile, skillWith, skillsWith, strict, tempFolder, withImports, withManifest, withSkills, writeWorker } from "./imports-shared.ts";
 import { DEEP, NESTED, nested } from "./nested-shared.ts";
+import { shippedRoutine } from "./shipped-shared.ts";
 
 /** The folders in ~/.hive/expanded, those that a factory is being written into too. */
 function kept(): string[] {
@@ -4113,7 +4114,7 @@ for (const [where, make, key] of NOT_FOR_CARDS) {
 /** Each row is a routine that hive ships with a key that only a routine has. */
 for (const [name, key] of [["lessons", "x-pulls"], ["test-analysis", "x-uses"]] as const) {
   test(`hive show prints the step of the routine ${name}, which has ${key}`, (t) => {
-    const folder = path.join(import.meta.dirname, "../../routines", name);
+    const folder = shippedRoutine(name);
     const { status, stdout, stderr } = hive(tempFolder(t), "show", folder);
     assert.deepEqual([status, stderr], [0, ""]);
     assert.ok(stdout.includes(`\nStarts at ${readOwnRoutine(folder).step.name}\n`), stdout);

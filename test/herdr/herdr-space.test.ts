@@ -752,7 +752,7 @@ test("from the folder of a space with several repos, the panel has where a routi
   assert.equal(issues, null, "there is no one place for all");
 });
 
-test("in the folder of a space with several repos, a routine whose import isn't fetched has a row on each, which says where its card goes by that repo's own hive.yaml", async (t) => {
+test("in the folder of a space with several repos, a routine whose import isn't fetched has a row on each, which says where its card goes by that repo's own hive.yaml, and that hive's own routines aren't fetched is said once", async (t) => {
   const repos = [["api", "LAB"], ["web", "github"]].map(([name, issues]) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("hive.yaml", `issues: ${issues}\n`);
@@ -760,7 +760,9 @@ test("in the folder of a space with several repos, a routine whose import isn't 
     return { name: name!, folder: checkout };
   });
   const { folder } = sharedRoutine(t);
-  const routines = await routinesHere({ repo: null, repos, unread: [] }, [folder]);
+  const routines = await routinesHere({ repo: null, repos, unread: [] }, { folders: [folder], unfetched: true });
+  assert.equal(routines.unfetched, true, "once for all the repos");
+  assert.ok(!("unfetched" in (await routinesHere({ repo: null, repos, unread: [] }, { folders: [folder], unfetched: false }))));
   const rows = startRows({ repo: null, repos, across: { folder: "/s" }, routines }, new Map(), null);
   assert.deepEqual(rows.map(({ id, repo, line, can }: any) => [id, repo, line, can]), [
     ["api my-dead-code", "api", "Its import isn't fetched yet, and Start fetches it. If the routine gives a card, it is made in LAB and started, or added to its open issue.", true],

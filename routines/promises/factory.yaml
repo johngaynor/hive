@@ -1,8 +1,0 @@
-schemaVersion: "0.2.0"
-name: Promises
-description: Reads what the repo's README.md promises, on the latest commit of the default branch, and gives one card that lists each promise that the code breaks or that no test shows
-repositories: []                # none, since it works in any repo
-workerDefaults:
-  harness: { type: claude-code, model: "" }
-blueprint:
-  extends: base/promises        # its step, worker and prompt are in hive-factories, at the commit in imports/base.yaml

@@ -18,10 +18,8 @@ import { newWatch, pass } from "../src/watch/watch.ts";
 import { makeWorktree } from "../src/git/worktree.ts";
 import { runRoutine } from "../src/routine/routine.ts";
 import { CLI, hiveTest, isGoing, logOf, repoWithFile, startDispatcher, startTest, uses } from "./dispatching.ts";
-import { fetchShipped } from "./factory/shipped-shared.ts";
+import { fetchShipped, shippedRoutine } from "./factory/shipped-shared.ts";
 import { TAKES_AREAS, answered, clonedRepo, commands, fakeGh, newRun, setEnv, until } from "./fake-claude.ts";
-
-const FLAKY = path.join(import.meta.dirname, "../routines/flaky-tests");
 
 /** Where the tests run, and what puts them there. It gives back the PATH's folder or the worker's home, where `just` reads a file "totals" and waits for a file "go". */
 export type Where = [where: string, set: (t: TestContext, just: string) => string | Promise<string>];
@@ -278,7 +276,7 @@ export function overdueLoad([where, set]: Where): void {
     const folder = commands(t, { claude: `here=$(dirname "$0"); hive test > "$here/said" 2>&1; cp -R .hive-runs "$here/given"; printf '%s' '${answered("s1", { report: "None is flaky.", card: null })}'` });
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("justfile");
-    const routine = runRoutine(FLAKY, checkout);
+    const routine = runRoutine(shippedRoutine("flaky-tests"), checkout);
 
     await until("the tests wait", () => existsSync(path.join(home, "waits")));
     await setTimeout(2500); // It has noted some of the load, and looked at the tests.

@@ -1028,7 +1028,7 @@ export function clonedHive(t: TestContext): ReturnType<typeof clonedRepo> {
   const repo = clonedRepo(t);
   const root = path.join(import.meta.dirname, "..");
   const other = path.join(path.dirname(repo.checkout), "other"); // What commitToOrigin pushes from.
-  for (const name of ["src", "schemas", "bin", "factories", "test/fixture", "package.json"]) cpSync(path.join(root, name), path.join(other, name), { recursive: true, verbatimSymlinks: true });
+  for (const name of ["src", "schemas", "bin", "factories", "routines", "test/fixture", "package.json"]) cpSync(path.join(root, name), path.join(other, name), { recursive: true, verbatimSymlinks: true });
   git(other, "add", "--all");
   repo.commitToOrigin();
   git(repo.checkout, "pull", "--quiet", "--ff-only");
