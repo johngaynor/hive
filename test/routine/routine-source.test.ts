@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -208,7 +208,7 @@ test("a routine in routines/ of hive's checkout is listed by its name among thos
 
 test("while the commit that source.yaml names can't be fetched, hive do lists the checkout's own routines and says why once below them, and does one of these", (t) => {
   const { head, run } = withOwn(t, "my-own");
-  const { checkout } = clonedRepo(t);
+  const { checkout } = clonedRepo(t, { space: false }); // So that no factory is read, whose import would be fetched.
   const folder = reporting(t);
   unfetchShipped(t);
   const { status, stdout, stderr } = run(tmpdir());
@@ -217,10 +217,27 @@ test("while the commit that source.yaml names can't be fetched, hive do lists th
   assert.ok(stdout.startsWith(start), stdout);
   assert.match(stdout.slice(start.length), /^[0-9a-f]{40} of johngaynor\/hive-factories: [^\n]+\n$/);
 
+  const sources = path.join(homedir(), ".hive/sources");
+  rmSync(sources, { recursive: true }); // The fetch that failed made it, as any that is tried does.
   const done = run(checkout, "my-own");
   assert.equal(done.stderr, "");
   assert.equal(done.status, 0);
   assert.ok(readFileSync(path.join(folder, "message"), "utf8").includes("My prompt of my-own."));
+  assert.ok(!existsSync(sources), "one of the checkout's own is done with no try at a fetch");
+});
+
+test("hive do goes on as it began when source.yaml changes once its agent has started, which the next hive do goes by", (t) => {
+  const { routines, run } = withOwn(t);
+  const { checkout } = clonedRepo(t);
+  const folder = commands(t, { claude: `cat > "$(dirname "$0")/message"; echo 'path: other' > '${path.join(routines, "source.yaml")}'; printf '%s' '${answered("s1", { report: "Found one.", card: CARD })}'` });
+  const { status, stdout, stderr } = run(checkout, "flaky-tests");
+  assert.deepEqual([status, stderr], [0, ""]);
+  assert.match(stdout, /\n\nFound one\.\n\nThe report is kept in .*\/hive-reports\/flaky-tests-\d[^/]*\/report\.md\n/);
+  assert.ok(stdout.includes(`\nThe card to make, with the label Flow/research:\n\n${CARD.title}\n`), stdout);
+  assert.ok(readFileSync(path.join(folder, "message"), "utf8").includes("The prompt of flaky-tests."));
+
+  const next = run(checkout, "flaky-tests");
+  assert.deepEqual([next.status, next.stdout, next.stderr], [1, "", "The routines that routines/source.yaml names can't be used:\n- routines/source.yaml: it has no source\n"]);
 });
 
 test("while source.yaml can't be used, hive do starts the automation of a name, and with a name that is none says only what is wrong with it", (t) => {

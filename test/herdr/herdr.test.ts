@@ -1318,10 +1318,11 @@ test("in a repo, the panel lists each routine that hive do lists, in its order, 
 test("while the commit of routines/source.yaml isn't fetched, the panel says so in place of the routines there, and fetches nothing, and once it is, it lists them", async (t) => {
   const { checkout } = clonedRepo(t);
   const fetchAgain = unfetchShipped(t);
-  const { can, unfetched } = await routinesOf(checkout);
-  assert.deepEqual([can, unfetched, existsSync(shippedRoutine("flaky-tests"))], [[], true, false]);
+  const shown = () => routinesHere({ repo: checkout, repos: null, unread: [] }); // As overviewOf calls it for the panel.
+  const { can, unfetched } = await shown();
+  assert.deepEqual([can, unfetched], [[], true], "a fetch that is tried fails here, and is then another problem than that there was none");
   fetchAgain();
-  const after = await routinesOf(checkout);
+  const after = await shown();
   assert.deepEqual([after.can, "unfetched" in after], [CAN, false]);
 });
 

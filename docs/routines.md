@@ -245,7 +245,7 @@ path: routines
 
 ## Writing a routine
 
-To write one, add a folder to `routines/` in hive's own checkout. Its name is what `hive do` is given. With the name of one at [the commit that `routines/source.yaml` names](#where-the-routines-are), it is used in place of that one, also when it can't be read. It holds a `factory.yaml` as a factory does, in [the Open Factory Spec 0.2.0](the-factory-spec.md#the-factory-spec). One that imports nothing, and has all of its files itself, looks like this:
+To write one, add a folder to `routines/` in hive's own checkout. Its name is what `hive do` is given. With the name of one at [the commit that `routines/source.yaml` names](#where-the-routines-are), it is used in place of that one, also when something is wrong with it. Only when hive can't find its `factory.yaml`, as in a closed folder, is the one at the commit used. It holds a `factory.yaml` as a factory does, in [the Open Factory Spec 0.2.0](the-factory-spec.md#the-factory-spec). One that imports nothing, and has all of its files itself, looks like this:
 
 ```yaml
 schemaVersion: "0.2.0"
