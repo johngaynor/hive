@@ -8,7 +8,9 @@
 // Given a level, a figure and what was typed for it, it saves that first, as hive rent
 // set does. For the two times, a number alone, such as 3, is taken as 3m. Given --reset,
 // a level and a figure, it first puts hive's default back for that figure, as hive rent
-// reset does. The settings run this for their table of the levels.
+// reset does. The settings run this for their table of the levels, and
+// autoscaler-tile.js for a pick from the menu of a figure, which can be the shards too,
+// and of which it takes only what went wrong.
 
 import { plain } from "../../../src/plain.ts";
 import { listFigures, resetFigures, saveFigure } from "../../../src/runner/figures.ts";

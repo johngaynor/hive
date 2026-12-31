@@ -8,12 +8,13 @@
 // A new samples function goes in here, as a group of its own or in one with room.
 import { CHECKED } from "./checked.js";
 import { samples as askSamples } from "./ask-dialog.js";
-import { chatSamples as autoscalerChatSamples, samples as autoscalerTileSamples } from "./autoscaler-tile.js";
+import { chatSamples as autoscalerChatSamples, samples as autoscalerTileSamples, setSamples as autoscalerSetSamples } from "./autoscaler-tile.js";
 import { samples as balanceSamples, moreSamples as balanceMoreSamples } from "./balance.js";
 import { samples as barSamples } from "./bar.js";
 import { samples as cardTimelineTileSamples } from "./card-timeline-tile.js";
 import { samples as chatSamples } from "./chat.js";
 import { samples as factoryTileSamples } from "./factory-tile.js";
+import { samples as figureMenuSamples } from "./figure-menu.js";
 import { samples as fleetTileSamples } from "./fleet-tile.js";
 import { samples as flowTileSamples } from "./flow-tile.js";
 import {
@@ -78,6 +79,7 @@ export const GROUPS = {
   flow: flowTileSamples,
   fleet: fleetTileSamples,
   autoscaler: autoscalerTileSamples,
+  "autoscaler-set": autoscalerSetSamples,
   "autoscaler-chat": autoscalerChatSamples,
   "scaling-trends": scalingTileSamples,
   "scaling-trends-day": scalingDaySamples,
@@ -85,6 +87,7 @@ export const GROUPS = {
   views: viewsSamples,
   "space-menu": spaceMenuSamples,
   "level-menu": levelMenuSamples,
+  "figure-menu": figureMenuSamples,
   bar: barSamples,
   settings: (t, { settings }) => settings.samples(t),
   "rent-table": (t, { settings }) => rentTableSamples(t, settings.figureBoxes),

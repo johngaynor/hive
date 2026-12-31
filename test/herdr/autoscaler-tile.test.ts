@@ -46,39 +46,52 @@ const ANSWERED_404 = "The dispatcher is of an older hive, so it can't say which 
 const FOLDER = "EISDIR: illegal operation on a directory, read";
 
 const MINUTE = 60_000;
-type Row = [level: string, rents: string, most: string, idle: string];
+type Row = [level: string, rents: string, most: string, idle: string, shards: string];
 /** What each level does, as the table is to say it. */
 const TABLE: Row[] = [
-  ["off", "nothing", "0", "at once"],
-  ["low", "each run or shard that waits 10 min", "5", "1 min"],
-  ["moderate", "each run or shard that waits 5 min, or at once when 5 runs wait", "8", "1 min"],
-  ["aggressive", "each waiting run or shard, plus 1 spare", "32", "1 min"],
-  ["max", "nothing: all at once, for a set time", "32", "never"],
+  ["off", "nothing", "0", "at once", "Auto"],
+  ["low", "each run or shard that waits 10 min", "5", "1 min", "Auto"],
+  ["moderate", "each run or shard that waits 5 min, or at once when 5 runs wait", "8", "1 min", "Auto"],
+  ["aggressive", "each waiting run or shard, plus 1 spare", "32", "1 min", "Auto"],
+  ["max", "nothing: all at once, for a set time", "32", "never", "Auto"],
 ];
+/** hive's default of each figure that can be set at each level, in the order and the words of hive rent set. */
+const DEFAULTS: Record<string, Record<string, string>> = {
+  off: { shards: "auto" },
+  low: { wait: "10m", idle: "1m", burst: "never", most: "5", spares: "0", shards: "auto" },
+  moderate: { wait: "5m", idle: "1m", burst: "5", most: "8", spares: "0", shards: "auto" },
+  aggressive: { wait: "0m", idle: "1m", burst: "never", most: "32", spares: "1", shards: "auto" },
+  max: { most: "32", shards: "auto" },
+};
+/** The figures of a level as autoscaler.ts prints them, with those in `set` as the user set them. */
+const figuresOf = (level: string, set: Record<string, string> = {}) => Object.entries(DEFAULTS[level]!).map(([figure, byDefault]) => ({ figure, value: set[figure] ?? byDefault, byDefault, isSet: figure in set }));
 /** The same as autoscaler.ts prints it. */
-const ROWS = TABLE.map(([level, rents, most, idle]) => ({ level, rents, most, idle, needsTime: level === "max" }));
-/** The same with other words of the table at those levels, which are the three that go by the idle time and by how long a run waits unless others are given. */
-const rowsWith = (words: Partial<(typeof ROWS)[number]>, levels = ["low", "moderate", "aggressive"]) => ROWS.map((row) => (levels.includes(row.level) ? { ...row, ...words } : row));
+const ROWS = TABLE.map(([level, rents, most, idle, shards]) => ({ level, rents, most, idle, shards, needsTime: level === "max", figures: figuresOf(level) as ReturnType<typeof figuresOf> | null }));
+/** The same with other words of the table at those levels, which are the three that go by the idle time and by how long a run waits unless others are given, and with the figures that are set there. */
+const rowsWith = (words: Partial<(typeof ROWS)[number]>, levels = ["low", "moderate", "aggressive"], set: Record<string, string> = {}) => ROWS.map((row) => (levels.includes(row.level) ? { ...row, figures: figuresOf(row.level, set), ...words } : row));
+/** Those rows when hive can't list the figures, which it then can at no level. */
+const unlisted = (rows: typeof ROWS) => rows.map((row) => ({ ...row, figures: null }));
+const EVERY_LEVEL = TABLE.map(([level]) => level);
 /** Those rows with a dispatcher of an older hive, which doesn't rent for each shard. */
 const RUNS_ALONE = ROWS.map((row) => ({ ...row, rents: row.rents.replace("run or shard", "run") }));
 /** The same for a hive with other figures. */
 const CHANGED: Row[] = [
-  ["off", "nothing", "0", "2 min"],
-  ["low", "each waiting run or shard", "6", "at once"],
-  ["moderate", "each run or shard that waits 4 min, or at once when 7 runs wait, plus 1 spare", "9", "never"],
-  ["aggressive", "each run or shard that waits 1 min, plus 2 spares", "40", "15 min"],
-  ["max", "nothing: all at once, for a set time", "50", "20 min"],
+  ["off", "nothing", "0", "2 min", "Off"],
+  ["low", "each waiting run or shard", "6", "at once", "4"],
+  ["moderate", "each run or shard that waits 4 min, or at once when 7 runs wait, plus 1 spare", "9", "never", "Auto"],
+  ["aggressive", "each run or shard that waits 1 min, plus 2 spares", "40", "15 min", "12"],
+  ["max", "nothing: all at once, for a set time", "50", "20 min", "Off"],
 ];
 const OTHER: typeof LEVELS = {
-  low: { ...LEVELS.low, most: 6, idle: 0, wait: 0 },
+  low: { ...LEVELS.low, most: 6, idle: 0, wait: 0, shards: 4 },
   moderate: { ...LEVELS.moderate, most: 9, spares: 1, idle: Infinity, wait: 4 * MINUTE, burst: 7 },
-  aggressive: { ...LEVELS.aggressive, most: 40, spares: 2, idle: 15 * MINUTE, wait: MINUTE },
-  max: { ...LEVELS.max, most: 50, idle: 20 * MINUTE },
-  off: { ...LEVELS.off, idle: 2 * MINUTE },
+  aggressive: { ...LEVELS.aggressive, most: 40, spares: 2, idle: 15 * MINUTE, wait: MINUTE, shards: 12 },
+  max: { ...LEVELS.max, most: 50, idle: 20 * MINUTE, shards: "off" },
+  off: { ...LEVELS.off, idle: 2 * MINUTE, shards: "off" },
 };
 for (const [what, levels, rows] of [["hive's levels", LEVELS, TABLE], ["levels with other figures", OTHER, CHANGED]] as const) {
   test(`autoscaler.ts says in words what each level does, off first, from ${what}`, () => {
-    assert.deepEqual(levelRows(levels).map(({ level, rents, most, idle }) => [level, rents, most, idle]), rows);
+    assert.deepEqual(levelRows(levels).map(({ level, rents, most, idle, shards }) => [level, rents, most, idle, shards]), rows);
   });
 }
 
@@ -132,26 +145,28 @@ const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | 404
   ["a sign for each control character", "fast\n", null, { level: { level: null, problem: NO_LEVEL }, dispatcher: { state: "off" } }],
   ["what the scaler did of the four kinds, the newest first, while no dispatcher runs", "low\n", null, { level: { level: "low", until: null }, dispatcher: { state: "off" }, did: { lines: KINDS_SAID } }, KINDS],
   ["why what the scaler did can't be read, beside the level and the dispatcher", "low\n", having(0.5), { level: { level: "low", until: null }, dispatcher: running(0.5, { idle: 1 }), did: { lines: [], problem: FOLDER } }, null],
-  ["the time of rent-idle at low, moderate and aggressive", "low\n", null, { levels: rowsWith({ idle: "5 min" }), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "5\n"],
-  ["the idle time that is set at low, at low alone", "moderate\n", null, { levels: rowsWith({ idle: "5 min" }, ["low"]), level: { level: "moderate", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"idle":5}}\n'],
-  ["a dash for an idle time that can't be told, beside the level", "low\n", null, { levels: rowsWith({ idle: "–" }), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "61\n"],
-  ["a dash for an idle time that can't be told, beside the one that is set at low", "low\n", null, { levels: rowsWith({ idle: "–" }).map((row) => (row.level === "low" ? { ...row, idle: "5 min" } : row)), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "61\n", '{"low":{"idle":5}}\n'],
-  ["the 3 minutes that are set for a run to wait at low, while another level holds", "moderate\n", null, { levels: rowsWith({ rents: "each run or shard that waits 3 min" }, ["low"]), level: { level: "moderate", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":3}}\n'],
-  ["the 1 minute that is set for a run to wait at low", "low\n", null, { levels: rowsWith({ rents: "each run or shard that waits 1 min" }, ["low"]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":1}}\n'],
-  ["each waiting run or shard at low when 0 minutes are set there", "low\n", null, { levels: rowsWith({ rents: "each waiting run or shard" }, ["low"]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":0}}\n'],
+  ["the time of rent-idle at low, moderate and aggressive", "low\n", null, { levels: rowsWith({ idle: "5 min" }, undefined, { idle: "5m" }), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "5\n"],
+  ["the idle time that is set at low, at low alone", "moderate\n", null, { levels: rowsWith({ idle: "5 min" }, ["low"], { idle: "5m" }), level: { level: "moderate", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"idle":5}}\n'],
+  ["a dash for an idle time that can't be told, beside the level", "low\n", null, { levels: unlisted(rowsWith({ idle: "–" })), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "61\n"],
+  ["a dash for an idle time that can't be told, beside the one that is set at low", "low\n", null, { levels: unlisted(rowsWith({ idle: "–" }).map((row) => (row.level === "low" ? { ...row, idle: "5 min" } : row))), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "61\n", '{"low":{"idle":5}}\n'],
+  ["the 3 minutes that are set for a run to wait at low, while another level holds", "moderate\n", null, { levels: rowsWith({ rents: "each run or shard that waits 3 min" }, ["low"], { wait: "3m" }), level: { level: "moderate", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":3}}\n'],
+  ["the 1 minute that is set for a run to wait at low", "low\n", null, { levels: rowsWith({ rents: "each run or shard that waits 1 min" }, ["low"], { wait: "1m" }), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":1}}\n'],
+  ["each waiting run or shard at low when 0 minutes are set there", "low\n", null, { levels: rowsWith({ rents: "each waiting run or shard" }, ["low"], { wait: "0m" }), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"wait":0}}\n'],
   ...([
     ["the 4 runs that are set as the burst at low", "low", { burst: 4 }, "each run or shard that waits 10 min, or at once when 4 runs wait"],
     ["no burst at moderate when never is set there", "moderate", { burst: "never" }, "each run or shard that waits 5 min"],
     ["no burst at aggressive when 4 runs are set there and no run has to wait", "aggressive", { burst: 4 }, "each waiting run or shard, plus 1 spare"],
     ["the 4 runs and the 3 minutes that are set at aggressive, beside its spare", "aggressive", { burst: 4, wait: 3 }, "each run or shard that waits 3 min, or at once when 4 runs wait, plus 1 spare"],
     ["the 2 spares that are set at low", "low", { spares: 2 }, "each run or shard that waits 10 min, plus 2 spares"],
-  ] as const).map(([what, level, figures, rents]): (typeof PRINTS)[number] => [what, "low\n", null, { levels: rowsWith({ rents }, [level]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, JSON.stringify({ [level]: figures })]),
-  ["the 10 machines that are set at most at low and at max", "low\n", null, { levels: rowsWith({ most: "10" }, ["low", "max"]), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"most":10},"max":{"most":10}}\n'],
+  ] as const).map(([what, level, figures, rents]): (typeof PRINTS)[number] => [what, "low\n", null, { levels: rowsWith({ rents }, [level], Object.fromEntries(Object.entries(figures).map(([figure, value]) => [figure, figure === "wait" ? `${value}m` : String(value)]))), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, JSON.stringify({ [level]: figures })]),
+  ["the 10 machines that are set at most at low and at max", "low\n", null, { levels: rowsWith({ most: "10" }, ["low", "max"], { most: "10" }), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"most":10},"max":{"most":10}}\n'],
   ...([
     ["a figure that is set isn't allowed", '{"low":{"wait":61}}\n'],
     ["the file of the figures can't be read", "a folder"],
-  ] as const).map(([why, figures]): (typeof PRINTS)[number] => [`a dash for what a machine is rented for, for how many are at most, also at max, and for the idle time when ${why}, whatever rent-idle has`, "low\n", null, { levels: rowsWith({ rents: "–", idle: "–", most: "–" }).map((row) => (row.level === "max" ? { ...row, most: "–" } : row)), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "5\n", figures]),
-  ["the same of each level while the older rent-shards has a number, whose shards wait as any other", "low\n", having(), { levels: ROWS, level: { level: "low", until: null }, dispatcher: running(0) }, undefined, undefined, undefined, "8\n"],
+  ] as const).map(([why, figures]): (typeof PRINTS)[number] => [`a dash for what a machine is rented for, for how many are at most, also at max, for the idle time, and for the shards at every level when ${why}, whatever rent-idle has`, "low\n", null, { levels: unlisted(rowsWith({ rents: "–", idle: "–", most: "–" }).map((row) => ({ ...row, shards: "–", ...(row.level === "max" ? { most: "–" } : {}) }))), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "5\n", figures]),
+  ["that number of shards at every level while the older rent-shards has one, and else the same of each level, whose shards wait as any other", "low\n", having(), { levels: rowsWith({ shards: "8" }, EVERY_LEVEL, { shards: "8" }), level: { level: "low", until: null }, dispatcher: running(0) }, undefined, undefined, undefined, "8\n"],
+  ["the 4 shards that are set at low, and Off at off, where they are off", "low\n", null, { levels: ROWS.map((row) => (row.level === "low" ? { ...row, shards: "4", figures: figuresOf("low", { shards: "4" }) } : row.level === "off" ? { ...row, shards: "Off", figures: figuresOf("off", { shards: "off" }) } : row)), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"shards":4},"off":{"shards":"off"}}\n'],
+  ["a dash for shards that can't be told, beside the 4 that are set at low", "low\n", null, { levels: unlisted(ROWS.map((row) => ({ ...row, shards: row.level === "low" ? "4" : "–" }))), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, undefined, '{"low":{"shards":4}}\n', "soon\n"],
   ...([
     ["an older hive, which doesn't rent for each", { ...having(), rentsEachShard: undefined }, running(0)],
     ["a hive so old that it can't say how its machines stand", 404, { state: "unknown", problem: ANSWERED_404 }],
@@ -256,7 +271,7 @@ async function tile(layout: object) {
     world.reads.pop()(said);
     await new Promise(setImmediate);
   };
-  return { see, answer, endLast, timers: start.timers };
+  return { see, answer, endLast, timers: start.timers, Hive };
 }
 
 /** How autoscaler.ts ends when it prints `data` beside what each level does, in which the scaler did nothing unless it says so. */
@@ -282,14 +297,25 @@ const at = (hour: number, minute: number, second: number) => new Date(2026, 0, 5
 const SPARE = { time: at(14, 21, 2), did: "rented", what: "rent-15", why: "a spare, with 9 of 32 rented" };
 const SPARE_DRAWN: Text[] = [["14:21:02", "dim"], ["Rented", "accent"], ["rent-15", "foreground"], ["a spare, with 9 of 32 rented", "muted"]];
 
+/** The dropdowns of each level, with hive's defaults, and of none. */
+const DROPDOWNS: Record<string, [word: string, value: string][]> = {
+  off: [["Shards", "Auto"]],
+  low: [["Wait", "10 min"], ["Burst", "never"], ["Spares", "0"], ["Most", "5"], ["Idle", "1 min"], ["Shards", "Auto"]],
+  moderate: [["Wait", "5 min"], ["Burst", "5"], ["Spares", "0"], ["Most", "8"], ["Idle", "1 min"], ["Shards", "Auto"]],
+  aggressive: [["Wait", "0 min"], ["Burst", "never"], ["Spares", "1"], ["Most", "32"], ["Idle", "1 min"], ["Shards", "Auto"]],
+  max: [["Most", "32"], ["Shards", "Auto"]],
+  none: [],
+};
+
 /** All that the section Level says while no time is picked, with the row of the level `marked` in the colour of a filled one. */
 const section = (marked: string): Text[] => [
-  ...["Level", "Level", "Rents a machine for", "Most", "Idle for"].map((text): Text => [text, "dim"]),
-  ...TABLE.flatMap(([level, rents, most, idle]): Text[] => {
+  ...["Level", "Level", "Rents a machine for", "Most", "Idle for", "Shards"].map((text): Text => [text, "dim"]),
+  ...TABLE.flatMap(([level, rents, most, idle, shards]): Text[] => {
     const name = `${level[0]!.toUpperCase()}${level.slice(1)}`;
-    if (level === marked) return [name, rents, most, idle].map((text) => [text, "background"]);
-    return [[name, "foreground"], [rents, "muted"], [most, "foreground"], [idle, "muted"]];
+    if (level === marked) return [name, rents, most, idle, shards].map((text) => [text, "background"]);
+    return [[name, "foreground"], [rents, "muted"], [most, "foreground"], [idle, "muted"], [shards, "foreground"]];
   }),
+  ...DROPDOWNS[marked]!.flatMap(([word, value]): Text[] => [[word, "muted"], [value, "foreground"]]),
   ["Holds", "muted"], ["now on", "background"], ["30m", "muted"], ["1h", "muted"], ["2h", "muted"], ["4h", "muted"], ["Set", "foreground"],
 ];
 
@@ -387,7 +413,7 @@ test("the Autoscaler tile lists the newest 200 of 250 lines, the newest first wh
 test("the samples of the Autoscaler tile are as wide as the layout has it, and have a refused rent, in the row and in the list alone, with its chat icon, with a dimmed one and with one whose chat couldn't start", async () => {
   const layout = v3("compute");
   await tile(layout); // main.js goes first, as in Herdr, since its files import each other.
-  const { chatSamples, samples } = await import("../../herdr/mods/hive/autoscaler-tile.js");
+  const { chatSamples, samples, setSamples } = await import("../../herdr/mods/hive/autoscaler-tile.js");
   const { px } = nodeOf(layout, "v3-autoscaler").size;
   /** The colours of the icon of the row and of those in the list, and whether it says why a chat couldn't start, of each sample that has an icon. */
   const icons = (all: any[]) => {
@@ -397,6 +423,7 @@ test("the samples of the Autoscaler tile are as wide as the layout has it, and h
       return [ids.get("autoscaler-refused-chat")?.color ?? null, inList, ids.has("autoscaler-chat-why")];
     }).filter(([row, inList]) => row !== null || inList.length > 0);
   };
+  assert.deepEqual(setSamples(THEME).map(({ wide }: any) => wide), setSamples(THEME).map(() => px));
   const usual = icons(samples(THEME));
   assert.deepEqual(usual.filter(([row]) => row !== null), [["ansi1", [], false]]);
   assert.deepEqual(usual.find(([row]) => row === null), [null, ["muted"], false]);
@@ -618,7 +645,7 @@ test("when the chat about a refused rent can't start, the Autoscaler tile says w
 
 test("the Autoscaler tile reads as Compute comes on and then every 15 seconds,but not while Overview shows or the window is hidden", async () => {
   const { see, answer, timers } = await tile(v3("overview"));
-  assert.deepEqual(timers.map(({ ms }: { ms: number }) => ms), [15_000, 440, 2000], "the second is for the square of Set and the third only draws it again, and neither reads");
+  assert.deepEqual(timers.map(({ ms }: { ms: number }) => ms), [15_000, 440, 2000, 300], "the second is for the square of Set, the third only draws it again and the fourth looks for what was picked in a menu, and none of them reads");
   const tick = () => timers[0]!.tick(context());
   const GOOD = says({ level: MODERATE, dispatcher: running(0) });
   const asked = () => world.asked.length;
@@ -654,6 +681,8 @@ test("the Autoscaler tile reads as Compute comes on and then every 15 seconds,bu
 });
 
 const TIMES = ["now", "30m", "1h", "2h", "4h"];
+/** All that is dimmed beside Set, by the end of its id, while a level is being set or a figure of low is being saved. */
+const WAITS = [...EVERY_LEVEL.map((level) => `level-${level}`), ...["wait", "burst", "spares", "most", "idle", "shards"].map((figure) => `figure-${figure}`), ...TIMES.map((time) => `time-${time}`)];
 type Holding = { level: string; until: string | null } | null;
 /** What autoscaler.ts prints while that level holds, or with none that can be read, with a dispatcher that runs or none. */
 const holding = (level: Holding, isRunning = true) => says({ level: level ?? { level: null, problem: NO_LEVEL }, dispatcher: isRunning ? running(0.5) : { state: "off" } });
@@ -744,10 +773,9 @@ for (const isRunning of [true, false]) {
     const set = it.click("set");
     assert.equal(set.notified, 1);
     assert.deepEqual([it.texts("set"), it.clickable(), it.lit()], ["Setting…", [], null]);
-    const waits = [...TABLE.map(([level]) => `level-${level}`), ...TIMES.map((time) => `time-${time}`)];
-    assert.deepEqual(waits.map((id) => it.has(it.el(id), "alpha")), waits.map(() => 0.45));
-    for (const id of ["autoscaler-level-off", "autoscaler-time-2h", "autoscaler-set"]) it.run(before.get(id));
-    assert.deepEqual([it.sets().length, it.marked()], [1, ["level-low", "time-30m"]]);
+    assert.deepEqual(WAITS.map((id) => it.has(it.el(id), "alpha")), WAITS.map(() => 0.45));
+    for (const id of ["autoscaler-level-off", "autoscaler-time-2h", "autoscaler-set", "autoscaler-figure-wait"]) it.run(before.get(id));
+    assert.deepEqual([it.sets().length, it.marked(), world.overlays], [1, ["level-low", "time-30m"], []]);
 
     const asked = world.asked.length;
     await it.endLast(DONE);
@@ -940,3 +968,227 @@ for (const isRefused of [false, true]) {
     assert.deepEqual([it.why(), it.marked(), it.clickable().includes("set")], [isRefused ? [REFUSED, "ansi1"] : null, ["level-low", "time-30m"], true]);
   });
 }
+
+/** What autoscaler.ts prints while that level holds, with those rows of the levels. */
+const withRows = (levels: object[], level: Holding = LOW) => says({ levels, level: level ?? { level: null, problem: NO_LEVEL }, dispatcher: running(0.5) });
+
+/** The tile once it has read `said`, as `setting` gives it, with its dropdowns and a pick from the menu of one. */
+async function figuring(said: object) {
+  const it = await setting(said);
+  /** Each dropdown: its word, its value, the colour of that, and its tooltip, or null for none. */
+  const dropdowns = () => it.el("figures").kids.map((kid: any) => {
+    const { texts, ids } = drawn(kid);
+    const control = [...ids].find(([id]) => /^autoscaler-figure-[a-z]+$/.test(id))![1];
+    return [...texts.map(({ text }) => text), texts[1]!.color, it.has(control, "tip")];
+  });
+  /** Clicks the dropdown of that figure, and gives the menu as Herdr then draws it, which is the mod once more with the props that it was opened with. */
+  const open = (figure: string) => {
+    it.click(`figure-${figure}`);
+    world.props = { ...world.overlays.at(-1).props, overlay: `o${world.overlays.length}` };
+    const menu: any = new it.Hive();
+    menu.init({}, context());
+    return drawn(menu.render(context())).ids.get("figure-menu-lines").kids;
+  };
+  const wordsOf = (line: any) => drawn(line).texts.map(({ text }) => text).join(" ");
+  /** Has the tile look for a pick, as it does on its short timer. */
+  const look = () => {
+    const cx = context();
+    it.timers[3]!.tick(cx);
+    cx.open = false; // The call has returned, as it does before the script ends.
+    return cx;
+  };
+  /** Clicks the line with that word in a menu. It has to close the menu. */
+  const clickLine = (lines: any[], word: string) => {
+    const closed = world.closed.length;
+    lines.find((line) => wordsOf(line).replace("✓ ", "") === word).click({}, context());
+    assert.equal(world.closed.length, closed + 1);
+  };
+  const pick = (figure: string, word: string) => {
+    clickLine(open(figure), word);
+    return look();
+  };
+  /** What rent-figures.ts was run with, each time. */
+  const saves = () => world.asked.filter(([, [script]]: [string, string[]]) => script!.endsWith("/rent-figures.ts")).map(([, [, ...args]]: [string, string[]]) => args.join(" "));
+  /** The words in red under the row of dropdowns, or null for none. */
+  const refusal = () => (it.el("figures-why") === undefined ? null : [it.texts("figures-why"), it.el("figures-why").color]);
+  return { ...it, dropdowns, open, wordsOf, look, clickLine, pick, saves, refusal };
+}
+
+const usualOf = (level: string) => DROPDOWNS[level]!.map(([word, value]) => [word, value, "foreground", null]);
+/** Each row is the level that holds, or null for none that can be read, the one that is clicked, or null, and the level whose figures the dropdowns then have, or "none". */
+const MARKED: [holds: string | null, clicked: string | null, marked: string][] = [
+  ...EVERY_LEVEL.map((level): [string, null, string] => [level, null, level]),
+  ...EVERY_LEVEL.map((level): [string, string, string] => [level === "low" ? "off" : "low", level, level]),
+  [null, null, "none"],
+  [null, "max", "max"],
+];
+for (const [holds, clicked, marked] of MARKED) {
+  test(`the dropdowns of the Autoscaler tile are, between the levels and Holds, those of ${marked === "none" ? "no level" : marked} while ${holds ?? "no known level"} holds${clicked === null ? "" : ` and ${clicked} is clicked`}`, async () => {
+    const it = await figuring(withRows(ROWS, holds === null ? null : { level: holds, until: null }));
+    if (clicked !== null) it.click(`level-${clicked}`);
+    assert.deepEqual(it.dropdowns(), usualOf(marked));
+    const parts = it.el("body").kids;
+    const ids = parts.map((kid: any) => it.has(kid, "elementId"));
+    const place = ids.indexOf("autoscaler-figures");
+    assert.equal(ids[place + 1], "autoscaler-holds");
+    assert.ok(drawn(parts[place - 1]).ids.has("autoscaler-level-max"), "right under the rows of the levels");
+  });
+}
+
+test("the dropdowns of the Autoscaler tile have a dash each while the figures can't be told", async () => {
+  const it = await figuring(withRows(unlisted(ROWS)));
+  assert.deepEqual(it.dropdowns(), DROPDOWNS.low!.map(([word]) => [word, "–", "foreground", null]));
+});
+
+/** Each row is a figure of low, its value as hive rent set has it, or null when the figures can't be told, and the lines of its menu, with the tick. */
+const MENUS: [figure: string, value: string | null, lines: string[]][] = [
+  ["wait", "10m", ["Default", "0 min", "1 min", "2 min", "3 min", "5 min", "✓ 10 min", "15 min", "30 min"]],
+  ["burst", "never", ["Default", "✓ never", "2", "3", "5", "8", "16"]],
+  ["spares", "4", ["Default", "0", "1", "2", "✓ 4", "8"]],
+  ["most", "5", ["Default", "2", "✓ 5", "8", "16", "32"]],
+  ["idle", "1m", ["Default", "✓ 1 min", "2 min", "5 min", "10 min", "15 min", "30 min"]],
+  ["shards", "off", ["Default", "Auto", "✓ Off", "4", "8", "16", "32"]],
+  ["wait", "4m", ["Default", "0 min", "1 min", "2 min", "3 min", "✓ 4 min", "5 min", "10 min", "15 min", "30 min"]],
+  ["idle", "60m", ["Default", "1 min", "2 min", "5 min", "10 min", "15 min", "30 min", "✓ 60 min"]],
+  ["shards", "12", ["Default", "Auto", "Off", "4", "8", "✓ 12", "16", "32"]],
+  ["most", "1", ["Default", "✓ 1", "2", "5", "8", "16", "32"]],
+  ["shards", null, ["Default", "Auto", "Off", "4", "8", "16", "32"]],
+];
+for (const [figure, value, lines] of MENUS) {
+  test(`a click on the dropdown ${figure} of the Autoscaler tile opens one menu with ${lines.join(", ")}`, async () => {
+    const it = await figuring(withRows(value === null ? unlisted(ROWS) : rowsWith({}, ["low"], { [figure]: value })));
+    const asked = world.asked.length;
+    assert.deepEqual(it.open(figure).map(it.wordsOf), lines);
+    const [{ props, ...dialog }, ...others] = world.overlays;
+    assert.deepEqual([dialog, props.part, others], [{ mod: "hive", kind: "dialog", width: 160, height: 24 * lines.length + (lines.length - 1) + 6 }, "figure-menu", []], "as high as its lines");
+    assert.deepEqual([world.asked.length, world.closed], [asked, []], "it reads nothing, and nothing is picked yet");
+  });
+}
+
+/** Runs the script that the tile asked for last for real, and gives how it ended. */
+async function runReal(): Promise<object> {
+  const [, [script, ...args]] = world.asked.at(-1);
+  const { code = 0, stdout, stderr } = await promisify(execFile)(process.execPath, [path.join(ROOT, script.replace(/^\/home\//, "")), ...args], { timeout: 60_000, killSignal: "SIGKILL" }).catch((error) => error);
+  return { code, stdout, stderr };
+}
+
+/** Each row is what rent-figures.json has before, or null for no such file, the level, the figure and the line of its menu that is clicked, what the file then has, what the level's row then says, and each of its dropdowns that isn't as by default, by its word. */
+const SAVES: [before: string | null, level: string, figure: string, word: string, after: string, row: Partial<(typeof ROWS)[number]>, dropdowns: Record<string, unknown[]>][] = [
+  [null, "low", "wait", "3 min", '{"low":{"wait":3}}', { rents: "each run or shard that waits 3 min" }, { Wait: ["3 min", "accent", "Default: 10 min"] }],
+  [null, "low", "wait", "10 min", '{"low":{"wait":10}}', {}, { Wait: ["10 min", "accent", "Default: 10 min"] }],
+  [null, "moderate", "burst", "never", '{"moderate":{"burst":"never"}}', { rents: "each run or shard that waits 5 min" }, { Burst: ["never", "accent", "Default: 5"] }],
+  [null, "off", "shards", "Off", '{"off":{"shards":"off"}}', { shards: "Off" }, { Shards: ["Off", "accent", "Default: Auto"] }],
+  [null, "max", "most", "16", '{"max":{"most":16}}', { most: "16" }, { Most: ["16", "accent", "Default: 32"] }],
+  ['{"low":{"wait":3,"idle":5}}', "low", "wait", "Default", '{"low":{"idle":5}}', { idle: "5 min" }, { Idle: ["5 min", "accent", "Default: 1 min"] }],
+  ['{"low":{"wait":3}}', "low", "wait", "Default", "{}", {}, {}],
+];
+for (const [before, level, figure, word, after, row, changed] of SAVES) {
+  test(`a pick of ${word} as the ${figure} of ${level} in the Autoscaler tile, with ${before ?? "nothing"} set before, has rent-figures.json have ${after}, and the tile then shows what holds`, async (t) => {
+    homeAlone(t);
+    const file = dispatcherFile("rent-figures.json");
+    if (before !== null) writeFileSync(file, before);
+    writeFileSync(dispatcherFile("rent-level"), "aggressive\n");
+    const first = JSON.parse(await printed());
+    const it = await figuring(says(first));
+    it.click(`level-${level}`);
+    it.pick(figure, word);
+    await it.endLast(await runReal());
+    assert.equal(it.refusal(), null);
+    assert.equal(readFileSync(file, "utf8"), `${after}\n`);
+    await it.endLast(await runReal());
+    const usual = TABLE.find(([name]) => name === level)!;
+    const [, rents, most, idle, shards] = usual;
+    const { rents: r, most: m, idle: i, shards: s } = { rents, most, idle, shards, ...row };
+    assert.deepEqual(drawn(it.el(`level-${level}`)).texts.slice(1).map(({ text }) => text), [r, m, i, s]);
+    assert.deepEqual(it.dropdowns(), usualOf(level).map(([name, ...its]) => [name, ...(changed[name as string] ?? its)]));
+  });
+}
+
+const UNREADABLE = "~/.hive/dispatcher/rent-figures.json can't be used, since it isn't JSON. Put it right, or remove it for hive's own figures.";
+/** Each row is what rent-figures.json has, or null when the script is only stood in for, by `ended`, the figure of low and the line that is clicked, and why nothing is saved, with ~ for the test's home folder. */
+const REFUSALS: [what: string, file: string | null, figure: string, word: string, why: string, ended?: () => object][] = [
+  ["8 spares while the most is 5", "{}", "spares", "8", "hive rent set low spares takes a whole number from 0 to 4 while its most is 5, as in 2."],
+  ["the default most while 8 spares are set", '{"low":{"most":10,"spares":8}}', "most", "Default", "~/.hive/dispatcher/rent-figures.json can't be saved so, since it has 8 as spares at low, which takes a whole number from 0 to 4 while its most is 5. Nothing was changed."],
+  ["any value while the file isn't JSON", "{", "wait", "3 min", UNREADABLE],
+  ["a value when the script is killed", null, "wait", "3 min", "node ended with 137", () => ({ code: 137, stdout: "", stderr: "" })],
+  ["a value when the script can't be started", null, "wait", "3 min", "No such program: node", () => Promise.reject(new Error("No such program: node"))],
+];
+for (const [what, file, figure, word, why, ended] of REFUSALS) {
+  test(`the Autoscaler tile says in red right under the dropdowns why ${what} isn't saved, until the next pick or Set`, async (t) => {
+    homeAlone(t);
+    if (file !== null) writeFileSync(dispatcherFile("rent-figures.json"), file);
+    const said = withRows(JSON.parse(await printed()).levels);
+    const it = await figuring(said);
+    let real: object | null = null;
+    /** Picks it, which is refused, and has the tile read again. */
+    const fails = async () => {
+      const cx = it.pick(figure, word);
+      assert.equal(it.refusal(), null, "a new pick takes the last reason away");
+      real ??= ended === undefined ? await runReal() : null;
+      await it.endLast(ended?.() ?? real!);
+      assert.equal(cx.later.notified, 1);
+      const now = () => [it.refusal()?.[0].replaceAll(plain(process.env.HOME!), "~"), it.refusal()?.[1]];
+      assert.deepEqual(now(), [why, "ansi1"]);
+      await it.endLast(said);
+      assert.deepEqual(now(), [why, "ansi1"], "the read that follows leaves it there");
+      const ids = it.el("body").kids.map((kid: any) => it.has(kid, "elementId"));
+      assert.equal(ids.indexOf("autoscaler-figures-why"), ids.indexOf("autoscaler-figures") + 1);
+    };
+    await fails();
+    if (file !== null) assert.equal(readFileSync(dispatcherFile("rent-figures.json"), "utf8"), file);
+    await fails();
+    it.click("time-30m");
+    assert.equal(it.refusal(), null, "a pick of a time takes it away");
+    await fails();
+    it.click("level-moderate");
+    assert.equal(it.refusal(), null, "a pick of a level takes it away");
+    it.click("level-low");
+    await fails();
+    it.click("set");
+    assert.equal(it.refusal(), null, "Set takes it away");
+  });
+}
+
+test("while a figure is saved, the dropdowns, the levels, the times and Set of the Autoscaler tile are dimmed and take no click, and then the tile reads at once, drops an older read, and keeps the picks", async () => {
+  const it = await figuring(holding(MODERATE));
+  it.click("level-low");
+  it.click("time-30m");
+  const lines = it.open("most");
+  const { ids: before } = it.see(); // As they were drawn before the pick.
+  it.timers[0]!.tick(context()); // A read that began before the save.
+  const save = it.pick("wait", "3 min");
+  assert.equal(save.notified, 1);
+  assert.deepEqual([it.texts("set"), it.clickable(), it.lit()], ["Set", [], null]);
+  assert.deepEqual([...WAITS, "set"].map((id) => it.has(it.el(id), "alpha")), [...WAITS, "set"].map(() => 0.45));
+  const [asked, opened] = [world.asked.length, world.overlays.length];
+  for (const id of ["level-off", "time-2h", "set", "figure-wait"]) it.run(before.get(`autoscaler-${id}`));
+  it.clickLine(lines, "16");
+  it.look();
+  assert.deepEqual([world.asked.length, world.overlays.length, it.saves(), it.marked()], [asked, opened, ["low wait 3m"], ["level-low", "time-30m"]]);
+
+  await it.endLast({ code: 0, stdout: JSON.stringify({ figures: [], problem: null }), stderr: "" });
+  assert.deepEqual(world.asked.slice(asked), [["node", ["/home/herdr/mods/hive/autoscaler.ts"]]], "with no tick of the timer");
+  assert.equal(save.later.notified, 1);
+  assert.deepEqual([it.clickable().includes("figure-wait"), it.clickable().includes("set"), it.marked()], [true, true, ["level-low", "time-30m"]]);
+  await it.answer(withRows(rowsWith({}, ["low"], { wait: "7m" }), MODERATE));
+  assert.equal(it.dropdowns()[0][1], "10 min", "the older read isn't shown");
+  await it.endLast(withRows(rowsWith({}, ["low"], { wait: "3m" }), MODERATE));
+  assert.deepEqual([it.dropdowns()[0], it.marked()], [["Wait", "3 min", "accent", "Default: 10 min"], ["level-low", "time-30m"]]);
+  it.look();
+  assert.equal(it.saves().length, 1, "a pick is taken once, and one that came meanwhile is dropped");
+});
+
+test("a pick in a menu of the Autoscaler tile is for the level that the menu was opened for, also of the line with the tick, and one that Herdr kept from before the tile was made saves nothing", async () => {
+  const it = await figuring(holding(LOW));
+  const lines = it.open("wait");
+  it.click("level-moderate");
+  it.clickLine(lines, "10 min");
+  const kept = { ...world.kept };
+  it.look();
+  assert.deepEqual(it.saves(), ["low wait 10m"]);
+  newWorld({ layout: v3("compute"), props: { part: "autoscaler" }, kept });
+  const start = context();
+  new it.Hive().init({}, start);
+  start.timers[3]!.tick(context());
+  assert.deepEqual(world.asked, []);
+});

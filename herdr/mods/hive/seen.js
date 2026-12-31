@@ -79,6 +79,17 @@ export function tellPickedLevel(level) {
   setShared(PICKED_LEVEL, level);
 }
 
+const PICKED_FIGURE = "hive-v3-picked-figure";
+
+/** What was picked in the menu of figure-menu.js, for the tile Autoscaler to save, or null once it has taken it: the `level`, the `figure` and the `value`, as hive rent set takes them, with null as the value for hive's default. */
+export function pickedFigure() {
+  return shared(PICKED_FIGURE) ?? null;
+}
+
+export function tellPickedFigure(picked) {
+  setShared(PICKED_FIGURE, picked);
+}
+
 const PRESSES ="hive-watch-presses";
 
 /**
