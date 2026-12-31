@@ -4,12 +4,19 @@
 // ~/.hive/dispatcher/rent-figures.json has only what was set, by level and figure,
 // as in `{"low":{"wait":3,"most":10}}`, so that a default that changes later counts
 // for all who didn't set that figure. hive rent reset takes a figure out again.
-// level.ts has which level holds, and scaler.ts goes by its figures.
+// level.ts has which level holds, and scaler.ts goes by its figures, but for the
+// shards, which only hive test goes by, as tests.ts says.
 //
 // ~/.hive/dispatcher/rent-idle is from before each level had an idle time of its own.
 // It has one for low, moderate and aggressive, as a whole number of minutes, such as
 // `5`. While it is there, each of them goes by it that has none in rent-figures.json.
 // Whatever writes rent-figures.json takes that time over there, and removes rent-idle.
+//
+// ~/.hive/dispatcher/rent-shards is the same for the shards, from before each level had
+// its own, and counts for all five levels. It has them on its last line, as `8`, `auto`
+// or `off`. The lines above that are for numbers that an older hive set for a while,
+// and are passed over, and so is the time in `8 over 10m`, which a still older one
+// saved for long runs alone.
 
 import { rmSync } from "node:fs";
 import { HiveError } from "../error.ts";
@@ -22,6 +29,8 @@ const MINUTE = 60_000;
 
 export type Level = "low" | "moderate" | "aggressive" | "max" | "off";
 
+export type Shards = number | "auto" | "off";
+
 export interface Figures {
   /** How many machines are rented at most. */
   most: number;
@@ -33,6 +42,8 @@ export interface Figures {
   wait: number;
   /** From so many runs that wait at once, none of them has to. */
   burst: number;
+  /** As how many shards a run of hive test goes at most, or auto for by how long its tests took and how many machines could take it alone, or off for never as shards. */
+  shards: Shards;
   /** Whether it has all of its machines rented whether runs wait or not. Such a level is only ever set for a while. */
   holds: boolean;
 }
@@ -41,15 +52,18 @@ export type LevelFigures = Record<Level, Figures>;
 
 /** What each level does as long as the user sets none of its figures. docs/rented-machines.md and the usage have it too. */
 export const LEVELS: LevelFigures = {
-  low: { most: 5, spares: 0, idle: MINUTE, wait: 10 * MINUTE, burst: Infinity, holds: false },
-  moderate: { most: 8, spares: 0, idle: MINUTE, wait: 5 * MINUTE, burst: 5, holds: false },
-  aggressive: { most: 32, spares: 1, idle: MINUTE, wait: 0, burst: Infinity, holds: false },
-  max: { most: 32, spares: 0, idle: Infinity, wait: 0, burst: Infinity, holds: true },
-  off: { most: 0, spares: 0, idle: 0, wait: 0, burst: Infinity, holds: false },
+  low: { most: 5, spares: 0, idle: MINUTE, wait: 10 * MINUTE, burst: Infinity, shards: "auto", holds: false },
+  moderate: { most: 8, spares: 0, idle: MINUTE, wait: 5 * MINUTE, burst: 5, shards: "auto", holds: false },
+  aggressive: { most: 32, spares: 1, idle: MINUTE, wait: 0, burst: Infinity, shards: "auto", holds: false },
+  max: { most: 32, spares: 0, idle: Infinity, wait: 0, burst: Infinity, shards: "auto", holds: true },
+  off: { most: 0, spares: 0, idle: 0, wait: 0, burst: Infinity, shards: "auto", holds: false },
 };
 
 /** A figure as the file has it. */
-type SavedFigure = number | "never";
+type SavedFigure = number | "never" | "auto" | "off";
+
+/** One as Figures has it. */
+type Figure = number | Shards;
 
 /** How a figure can be set. */
 interface Settable {
@@ -64,9 +78,9 @@ interface Settable {
   savedOf: (value: string) => SavedFigure | null;
   isAllowed: (saved: unknown) => boolean;
   /** What Figures has for that. */
-  figureOf: (saved: SavedFigure) => number;
+  figureOf: (saved: SavedFigure) => Figure;
   /** How the command has what Figures has, such as 3m. */
-  written: (figure: number) => string;
+  written: (figure: Figure) => string;
 }
 
 /** How many spares can be set at most, at a level whose most allows as many. */
@@ -83,10 +97,21 @@ const minutesFrom = (least: number, example: string): Settable => ({
   savedOf: (value) => (/^(0|[1-9][0-9]*)m$/.test(value) ? Number(value.slice(0, -1)) : null),
   isAllowed: (saved) => isWhole(saved, least, 60),
   figureOf: (saved) => Number(saved) * MINUTE,
-  written: (figure) => `${figure / MINUTE}m`,
+  written: (figure) => `${Number(figure) / MINUTE}m`,
 });
 
 const IDLE = minutesFrom(1, "5m");
+
+const SHARDS: Settable = {
+  levels: ["low", "moderate", "aggressive", "max", "off"],
+  takes: () => `a whole number from 2 to ${MOST}, auto or off`, // 1 would be no split, which is off.
+  typed: "",
+  example: () => "8",
+  savedOf: (value) => (value === "auto" || value === "off" ? value : /^[1-9][0-9]*$/.test(value) ? Number(value) : null),
+  isAllowed: (saved) => saved === "auto" || saved === "off" || isWhole(saved, 2, MOST),
+  figureOf: (saved) => saved as Shards, // The file has it as it is.
+  written: String,
+};
 
 /** Each figure that can be set, by its name in Figures, which is also the one that the command and the file have for it. */
 const SETTABLE: Partial<Record<keyof Figures, Settable>> = {
@@ -123,10 +148,11 @@ const SETTABLE: Partial<Record<keyof Figures, Settable>> = {
     figureOf: Number,
     written: String,
   },
+  shards: SHARDS,
 };
 
-/** Whether a level can have those figures together, each of which is allowed by itself. Its spares are below its most, so that a machine is left for a run. */
-const goTogether = ({ most, spares }: Figures) => spares < most;
+/** Whether a level can have those figures together, each of which is allowed by itself. Its spares are below its most, so that a machine is left for a run. Off has none of either. */
+const goTogether = ({ most, spares }: Figures) => spares === 0 || spares < most;
 
 /** How each figure that can be set at that level is, by its name, with none for a level that has no such figure or that hive doesn't know. */
 const settableAt = (level: string): Map<string, Settable> => new Map(Object.entries(SETTABLE).filter(([, { levels }]) => (levels as string[]).includes(level)));
@@ -189,30 +215,57 @@ function readOldIdle(): SavedFigure | null {
   return minutes;
 }
 
-/** The levels that have no idle time of their own in what was set. */
-const withoutIdle = (saved: Saved): Level[] => IDLE_AT.filter((level) => !Object.hasOwn(saved[level] ?? {}, "idle"));
-
-/** What was set, with that idle time at each of those levels. */
-const idleAt = (saved: Saved, levels: readonly Level[], minutes: SavedFigure): Saved => ({ ...saved, ...Object.fromEntries(levels.map((level) => [level, { ...saved[level], idle: minutes }])) });
-
-/** What was set, with the time of rent-idle at each level that has none of its own, and why that file can't be used, or null when it can or isn't there. It throws a HiveError as readSaved does. */
-function readBoth(): { saved: Saved; whyNoIdle: string | null } {
-  let minutes: SavedFigure | null = null;
-  let whyNoIdle: string | null = null;
+/** The shards that rent-shards has on its last line, or null when there is no such file. It throws a HiveError when the file can't be read, or that line can't be understood. */
+function readOldShards(): SavedFigure | null {
+  const file = dispatcherFile("rent-shards");
+  let text: string | null;
   try {
-    minutes = readOldIdle(); // Before the other file, or a command that takes the time over between the two reads would have it in neither.
+    text = read(file);
   } catch (error) {
-    if (!(error instanceof HiveError)) throw error;
-    whyNoIdle = error.message;
+    throw new HiveError(`The shards can't be read from ${file}: ${(error as Error).message}`);
   }
-  const saved = readSaved();
-  return { saved: minutes === null ? saved : idleAt(saved, withoutIdle(saved), minutes), whyNoIdle };
+  if (text === null) return null;
+  const [word, ...rest] = text.trim().split("\n").at(-1)!.trim().split(" ");
+  const shards = SHARDS.savedOf(word!);
+  const isUnderstood = SHARDS.isAllowed(shards) && (rest.length === 0 || (typeof shards === "number" && isOver(rest)));
+  if (!isUnderstood) throw new HiveError(`${file} has no shards that hive knows. Put ${SHARDS.takes(LEVELS.off)} on its last line, or remove it for auto at each level where none is set.`);
+  return shards;
 }
 
-/** What was set, as readBoth has it, for what lists all of it or starts from it to change some. It throws a HiveError when either file can't be used. For rent-idle, that is so also when each of the three levels has an idle time of its own, and none goes by that file. */
+/** Whether those words are the time that an older hive saved after a number of shards, such as `over 10m`, which was from 1 to 60 minutes. */
+const isOver = ([over, time = "", ...rest]: string[]) => over === "over" && /^[1-9][0-9]*m$/.test(time) && Number(time.slice(0, -1)) <= 60 && rest.length === 0;
+
+/** Those of the levels that have no such figure of their own in what was set. */
+const without = (figure: "idle" | "shards", saved: Saved): Level[] => SETTABLE[figure]!.levels.filter((level) => !Object.hasOwn(saved[level] ?? {}, figure));
+
+/** What was set, with that figure at each of those levels. */
+const setAt = (saved: Saved, levels: readonly Level[], figure: "idle" | "shards", to: SavedFigure): Saved => ({ ...saved, ...Object.fromEntries(levels.map((level) => [level, { ...saved[level], [figure]: to }])) });
+
+/** What was set, with the time of rent-idle and the shards of rent-shards at each level that has none of its own, and why each of those two files can't be used, or null when it can or isn't there. It throws a HiveError as readSaved does. */
+function readEach(): { saved: Saved; whyNoIdle: string | null; whyNoShards: string | null } {
+  // Before rent-figures.json, or a command that takes one of them over between the reads would have it in neither.
+  const [idle, shards] = [oldOr(readOldIdle), oldOr(readOldShards)];
+  let saved = readSaved();
+  if (idle.has !== null) saved = setAt(saved, without("idle", saved), "idle", idle.has);
+  if (shards.has !== null) saved = setAt(saved, without("shards", saved), "shards", shards.has);
+  return { saved, whyNoIdle: idle.why, whyNoShards: shards.why };
+}
+
+/** What `reads` gives of an old file, or why it can't be used. */
+function oldOr(reads: () => SavedFigure | null): { has: SavedFigure | null; why: string | null } {
+  try {
+    return { has: reads(), why: null };
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    return { has: null, why: error.message };
+  }
+}
+
+/** What was set, as readEach has it, for what lists all of it or starts from it to change some. It throws a HiveError when one of the files can't be used. For rent-idle and rent-shards, that is so also when each level has a figure of its own, and none goes by that file. */
 function readAll(): Saved {
-  const { saved, whyNoIdle } = readBoth();
-  if (whyNoIdle !== null) throw new HiveError(whyNoIdle);
+  const { saved, whyNoIdle, whyNoShards } = readEach();
+  const why = whyNoIdle ?? whyNoShards;
+  if (why !== null) throw new HiveError(why);
   return saved;
 }
 
@@ -251,12 +304,15 @@ export interface FiguresNow {
   figures: LevelFigures;
   /** Why the idle time can't be told, by each level at which it can't: those that have none of their own while rent-idle can't be used. `figures` has the default there. */
   noIdle: Partial<Record<Level, string>>;
+  /** The same for the shards and rent-shards. */
+  noShards: Partial<Record<Level, string>>;
 }
 
 /** The figures of every level as they hold now. It throws a HiveError when rent-figures.json can't be read, or has anything that isn't allowed. */
 export function readFigures(): FiguresNow {
-  const { saved, whyNoIdle } = readBoth();
-  return { figures: withSaved(saved), noIdle: whyNoIdle === null ? {} : Object.fromEntries(withoutIdle(saved).map((level) => [level, whyNoIdle])) };
+  const { saved, whyNoIdle, whyNoShards } = readEach();
+  const whyAt = (figure: "idle" | "shards", why: string | null) => (why === null ? {} : Object.fromEntries(without(figure, saved).map((level) => [level, why])));
+  return { figures: withSaved(saved), noIdle: whyAt("idle", whyNoIdle), noShards: whyAt("shards", whyNoShards) };
 }
 
 /** The same, or null for the figures with why they can't be told. */
@@ -275,7 +331,7 @@ export interface ListedFigure {
   figure: string;
   value: string;
   byDefault: string;
-  /** Whether the user set it, also when it was to the default, or in rent-idle. */
+  /** Whether the user set it, also when it was to the default, or in rent-idle or rent-shards. */
   isSet: boolean;
 }
 
@@ -285,7 +341,7 @@ export function listFigures(): ListedFigure[] {
   const now = withSaved(saved);
   return SET_AT.flatMap((level) =>
     [...settableAt(level)].map(([figure, { written }]) => {
-      const [value, byDefault] = [now, LEVELS].map((all) => written(all[level][figure as keyof Figures] as number)) as [string, string];
+      const [value, byDefault] = [now, LEVELS].map((all) => written(all[level][figure as keyof Figures] as Figure)) as [string, string];
       return { level, figure, value, byDefault, isSet: Object.hasOwn(saved[level] ?? {}, figure) };
     }),
   );
@@ -304,11 +360,13 @@ export function saveFigure(level: string, figure: string, value: string): LevelF
   return saveAll(saved);
 }
 
-/** Sets the idle time of low, moderate and aggressive at once to a value as the command has it, such as 5m, and gives back the figures of every level. What rent-idle has doesn't matter then, also when it can't be used. It throws a HiveError, having saved nothing, when the value isn't allowed, or when rent-figures.json can't be used. It also does as saveAll does. */
+/** Sets the idle time of low, moderate and aggressive at once to a value as the command has it, such as 5m, and gives back the figures of every level. What rent-idle has doesn't matter then, also when it can't be used. It throws a HiveError, having saved nothing, when the value isn't allowed, or when rent-figures.json or rent-shards can't be used. It also does as saveAll does. */
 export function saveIdle(value: string): LevelFigures {
   const minutes = IDLE.savedOf(value);
   if (minutes === null || !IDLE.isAllowed(minutes)) throw refusalOf("hive rent idle", IDLE, LEVELS[IDLE_AT[0]!]);
-  return saveAll(idleAt(readSaved(), IDLE_AT, minutes));
+  const { saved, whyNoShards } = readEach();
+  if (whyNoShards !== null) throw new HiveError(whyNoShards); // Saving removes rent-shards.
+  return saveAll(setAt(saved, IDLE_AT, "idle", minutes));
 }
 
 /** Puts that figure of that level back to hive's default, or with none all that were set there, and gives back the figures of every level. When none of them was set, it writes no file. It throws a HiveError, having saved nothing, when one of the two isn't allowed, or when a file can't be used. It also does as saveAll does. */
@@ -322,7 +380,7 @@ export function resetFigures(level: string, figure?: string): LevelFigures {
   return saveAll(kept.length === 0 ? others : { ...before, [level]: Object.fromEntries(kept) });
 }
 
-/** Has rent-figures.json have that, in which the time of rent-idle is to be by then, removes rent-idle, and gives back the figures of every level. It throws a HiveError, having saved nothing, when any of it isn't allowed or the file can't be saved. It also does when rent-idle can't be removed, and has saved the figures then. */
+/** Has rent-figures.json have that, in which the time of rent-idle and the shards of rent-shards are to be by then, removes those two files, and gives back the figures of every level. It throws a HiveError, having saved nothing, when any of it isn't allowed or the file can't be saved. It also does when one of the two can't be removed, and has saved the figures then, and removed the other if that can be. */
 function saveAll(saved: Saved): LevelFigures {
   const file = dispatcherFile("rent-figures.json");
   const why = wrongIn(saved);
@@ -333,12 +391,16 @@ function saveAll(saved: Saved): LevelFigures {
   } catch (error) {
     throw new HiveError(`The figures of the rent levels can't be saved to ${file}: ${(error as Error).message}`);
   }
-  const old = dispatcherFile("rent-idle");
-  try {
-    rmSync(old, { force: true });
-  } catch (error) {
-    throw new HiveError(`The figures were saved to ${file}, but ${old} can't be removed, and a level with no idle time of its own still goes by it: ${(error as Error).message}`);
+  const left: string[] = [];
+  for (const [name, figure] of [["rent-idle", "no idle time"], ["rent-shards", "no shards"]] as const) {
+    const old = dispatcherFile(name);
+    try {
+      rmSync(old, { force: true });
+    } catch (error) {
+      left.push(`The figures were saved to ${file}, but ${old} can't be removed, and a level with ${figure} of its own still goes by it: ${(error as Error).message}`);
+    }
   }
+  if (left.length > 0) throw new HiveError(left.join("\n"));
   return withSaved(saved);
 }
 

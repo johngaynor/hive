@@ -3,37 +3,31 @@
 // views that balance-chart.js has, by its name, which is null when no line is kept of
 // that view's time. It prints null alone when none is kept of the 8 hours, which hold
 // the time of every other view, or `{ problem }` with why the lines can't be read. They
-// are the dispatcher's, which it keeps also while none runs. With the charts are the
-// level at which hive rents machines, and what hive rent shards is set to, from the
+// are the dispatcher's, which it keeps also while none runs. With the charts is the
+// level at which hive rents machines, with three of its figures in words, from the
 // dispatcher's files alone, so that AWS isn't asked once a minute. balance.js draws the
 // chart that its switch picks.
 
 import { plain } from "../../../src/plain.ts";
-import { LEVELS, figuresNow } from "../../../src/runner/figures.ts";
-import type { Level, LevelFigures } from "../../../src/runner/figures.ts";
+import { figuresNow } from "../../../src/runner/figures.ts";
+import type { Level, Shards } from "../../../src/runner/figures.ts";
 import { holdsAt, readLevels } from "../../../src/runner/level.ts";
 import { readLoads } from "../../../src/runner/load.ts";
-import { readAllShards, shardsAt } from "../../../src/runner/rent-shards.ts";
-import type { Setting } from "../../../src/runner/rent-shards.ts";
+import { levelRows } from "./autoscaler.ts";
 import { VIEWS, balanceChart } from "./balance-chart.js";
 
-/** The level that holds, how many machines it rents at most, or null when that can't be told, and when it ends, in milliseconds since 1970, or null when it has no end. */
+/** The level that holds, and when it ends, in milliseconds since 1970, or null when it has no end. The others are figures of it in words, each a dash when it can't be told: how many machines it rents at most and how long one has no run before it is given back, as the Autoscaler tile has them, and as how many shards a run goes at most. */
 interface Holds {
   level: Level;
-  most: number | null;
   ends: number | null;
-}
-
-/** The most shards that hive rent shards has a run go as, or auto or off, and when that ends, in milliseconds since 1970, or null when it has no end. */
-interface Shards {
-  number: Setting;
-  ends: number | null;
+  most: string;
+  idle: string;
+  shards: string;
 }
 
 type View = keyof typeof VIEWS;
 type Charts = Record<View, ReturnType<typeof balanceChart>>;
-/** `shards` is what hive rent shards is set to, or why that can't be told. */
-type Balance = Charts & { level: Holds | null; shards: Shards | { problem: string } };
+type Balance = Charts & { level: Holds | null };
 
 function balanceNow(): Balance | null | { problem: string } {
   try {
@@ -41,34 +35,26 @@ function balanceNow(): Balance | null | { problem: string } {
     const lines = readLoads();
     const charts = Object.fromEntries((Object.keys(VIEWS) as View[]).map((view) => [view, balanceChart(lines, now, view)])) as Charts;
     if (charts["8h"] === null) return null; // The 8 hours hold the time of every other view.
-    const { figures } = figuresNow();
-    return { ...charts, level: levelOf(now, figures), shards: shardsOf(now) };
+    return { ...charts, level: levelOf(now) };
   } catch (error) {
     return { problem: plain((error as Error).message) };
   }
 }
 
 /** The level that holds at that moment, or null when it can't be read, for whatever reason, since that must not hide the chart. */
-function levelOf(now: number, figures: LevelFigures | null): Holds | null {
+function levelOf(now: number): Holds | null {
   try {
     const { level, ends } = holdsAt(readLevels(), now);
-    return { level, most: mostOf(level, figures), ends };
+    const told = figuresNow();
+    const rows = told.figures === null ? levelRows(null) : levelRows(told.figures, told.noIdle);
+    const { most, idle } = rows.find((row) => row.level === level)!;
+    const shards = told.figures === null || level in told.noShards ? "–" : inWords(told.figures[level].shards);
+    return { level, ends, most, idle, shards };
   } catch {
     return null;
   }
 }
 
-/** What hive rent shards is set to at that moment, or why that can't be told, as the command says it, since that must hide neither the chart nor the level. */
-function shardsOf(now: number): Shards | { problem: string } {
-  try {
-    const { set, ends } = shardsAt(readAllShards(), now);
-    return { number: set, ends };
-  } catch (error) {
-    return { problem: plain((error as Error).message) };
-  }
-}
-
-/** How many machines the level rents at most, or null when the figures that the user set can't be told, but not at off, which has none that can be set. */
-const mostOf = (level: Level, figures: LevelFigures | null) => (level === "off" ? LEVELS.off.most : figures?.[level].most ?? null);
+const inWords = (shards: Shards) => (shards === "auto" ? "Auto" : shards === "off" ? "Off" : String(shards));
 
 console.log(JSON.stringify(balanceNow()));

@@ -191,6 +191,24 @@ test("in the folder of a space with two repos, the tile Routines has a row with 
   }
 });
 
+const NOT_FETCHED = "hive's routines aren't fetched yet. hive do fetches them.";
+const NONE_RUNS = "No routine runs or has ended on this repo.";
+/** Each row is what the panel read, and the last lines of the tile, from the last Start on, if any, or of the whole tile. */
+const NOT_FETCHED_IN: [what: string, seen: object, lines: string[]][] = [
+  ["the checkout's own routines", { ...SEEN, routines: { ...SEEN.routines, unfetched: true } }, ["Start", NOT_FETCHED, NONE_RUNS]],
+  ["no other routine", { ...SEEN, routines: { ...SEEN.routines, can: [], unfetched: true } }, [NOT_FETCHED, NONE_RUNS]],
+  ["the checkout's own routines on each repo of a space", { ...SEEN_ACROSS, routines: { ...SEEN_ACROSS.routines, unfetched: true } }, ["Start", NOT_FETCHED, "No routine runs or has ended on any repo of this space."]],
+  ["all routines, which are fetched", SEEN, ["Start", NONE_RUNS]],
+  ["cards that can't be read", { ...SEEN, routines: { ...SEEN.routines, unfetched: true }, problem: "node ended with 1" }, ["Couldn't read the cards: node ended with 1"]],
+];
+for (const [what, seen, lines] of NOT_FETCHED_IN) {
+  test(`with ${what}, the tile Routines ${lines.includes(NOT_FETCHED) ? "says once, below them, that hive's own aren't fetched yet" : "says nothing of a fetch"}`, async () => {
+    const { texts } = (await routinesTile(seen)).draw();
+    assert.deepEqual(texts.slice(Math.max(0, texts.findLastIndex(({ text }) => text === "Start"))).map(({ text }) => text), lines);
+    assert.deepEqual(texts.filter(({ text }) => text === NOT_FETCHED), lines.includes(NOT_FETCHED) ? [{ text: NOT_FETCHED, color: "muted" }] : []);
+  });
+}
+
 /** Each row is where a routine is started, what the panel read there, the row whose Start is clicked, what that adds to hive do, the folder it runs in, the rows that can still be started meanwhile, where its Start says that it runs, and what the panel reads in another space that has a row of the same name. */
 const START_ON: [where: string, seen: object, clicked: string, args: string[], folder: string, others: string[], on: string, elsewhere: object][] = [
   ["a repo", SEEN, "flaky-tests", ["flaky-tests"], "/code/api", ["security"], "here", { ...SEEN, repo: "/code/web", space: "s2" }],

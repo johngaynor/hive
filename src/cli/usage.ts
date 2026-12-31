@@ -170,21 +170,20 @@ export const USAGE = `Usage:
                               Set how many spare machines low, moderate or aggressive has while a run waits or a rented machine has one,
                               from 0 to 8 and below the most that the level rents, such as 2, and say what the level does then.
                               The dispatcher goes by it from its next look. By default, it is 1 at aggressive and 0 at low and moderate
+  hive rent set <level> shards <n>
+                              Set as how many shards a run goes at most while that level holds, at any of the five, off included,
+                              from 2 to 32, such as 8, or auto, by how long its tests took and how many machines could take it,
+                              or off, to split no run, and say what the level does then. It counts from the next hive test.
+                              By default, it is auto at each
   hive rent set               List every figure that hive rent set takes, level by level, with hive's default beside each one that you set
   hive rent reset <level> [<figure>]
                               Put that figure of the level, such as wait, back to hive's default, or with none given, all that you set there,
-                              and say what the level does then. The dispatcher goes by it from its next look
+                              and say what the level does then. The dispatcher goes by it from its next look, and the shards count from
+                              the next hive test
   hive rent idle <time>       Set how long a rented machine has no run before it is given back at low, moderate and aggressive,
                               all three at once, from 1m to 60m, such as 5m. A spare stays while a run waits or a rented
                               machine has one, and for that long after. The dispatcher goes by it from its next look
   hive rent idle              Say how long that is, at each of the three when it isn't the same at all of them
-  hive rent shards <n>        From now on, have no run go as more than that many shards, from 2 to 32. How long its tests took,
-                              test-shards of the repo's hive.yaml and how many machines could take it can make it fewer
-  hive rent shards <n> --for <time>
-                              The same for a while, such as 30m or 2h, after which what held before holds again
-  hive rent shards auto       Have runs go as shards by how long their tests took and how many machines could take them, as it is until you set another
-  hive rent shards off        Have no run go as shards
-  hive rent shards            Say which of the three holds, and until when if it was set for a while
   hive rent profile <name>    Have hive ask AWS with that profile of the aws command from now on, also the dispatcher that runs,
                               once AWS has answered with it. With one whose key doesn't expire, hive still rents when your sign-in ends
   hive rent profile --make    Say what the next command would make at AWS, with which sign-in and in which region, and make nothing.

@@ -189,7 +189,7 @@ const FOREMAN_ROLE = "foreman";
 /** How a problem ends that only leads to those after it, which are what is wrong with a factory that this one imports. */
 export const LEADS = "can't be used:";
 
-/** A factory that can't be used, with everything found wrong with it, each in one line, since a name in it can be from a shared repo and have a line break. */
+/** A factory that can't be used, with everything found wrong with it, each in one line, as its folder is, since a name in either can be from a shared repo and have a line break. */
 export class FactoryError extends HiveError {
   readonly problems: string[];
   /** The folder and the first problem that says what is wrong, for where there is room for one line, since the first line of the message names no problem. */
@@ -197,10 +197,11 @@ export class FactoryError extends HiveError {
 
   constructor(folder: string, found: string[]) {
     const problems = found.map(inOneLine);
-    super(`${folder} can't be used:\n${problems.map((problem) => `- ${problem}`).join("\n")}`);
+    const named = inOneLine(folder);
+    super(`${named} can't be used:\n${problems.map((problem) => `- ${problem}`).join("\n")}`);
     this.problems = problems;
     const first = problems.find((problem) => !problem.endsWith(LEADS)) ?? "";
-    this.inOneLine = `${folder} can't be used: ${first.replace(/:$/, "")}`; // What is wrong with a file's YAML ends in a colon, as readYaml gives it.
+    this.inOneLine = `${named} can't be used: ${first.replace(/:$/, "")}`; // What is wrong with a file's YAML ends in a colon, as readYaml gives it.
   }
 }
 

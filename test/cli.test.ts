@@ -996,12 +996,12 @@ test("hive with no command lists hive stop, hive follow, hive run with and witho
   assert.doesNotMatch(stderr, /prints only there/, "hive follow works for a card in a terminal too");
 });
 
-for (const command of [["web"], ["install", "web"], ["uninstall", "web"], ["services"], ["rent", "spike"], ["rent", "spike", "now"], ["rent", "spike", ""]]) {
-  test(`hive ${command.map((word) => word || '""').join(" ")} is no command, so it prints the usage, which has no hive web, hive services or hive rent spike`, () => {
+for (const command of [["web"], ["install", "web"], ["uninstall", "web"], ["services"], ["rent", "spike"], ["rent", "spike", "now"], ["rent", "spike", ""], ["rent", "shards"], ...["8", "auto", "off", ""].map((shards) => ["rent", "shards", shards]), ["rent", "shards", "8", "--for", "2h"]]) {
+  test(`hive ${command.map((word) => word || '""').join(" ")} is no command, so it prints the usage, which has no hive web, hive services, hive rent spike or hive rent shards`, () => {
     const { status, stdout, stderr } = hive(import.meta.dirname, ...command);
     assert.deepEqual([status, stdout], [2, ""]);
     assert.match(stderr, /^Usage:\n/);
-    assert.doesNotMatch(stderr, /hive (install |uninstall )?web|hive services|spike/);
+    assert.doesNotMatch(stderr, /hive (install |uninstall )?web|hive services|spike|hive rent shards/);
   });
 }
 

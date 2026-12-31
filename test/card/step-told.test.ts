@@ -14,6 +14,7 @@ import { git } from "../../src/git/git.ts";
 import { KEY, answered, clonedRepo, commitAll, copyOfFactory, fakeClaude, leaveSpace, newRun, ownSpaceFolder, setEnv, swap } from "../fake-claude.ts";
 import { sharedDefault, strict, tempFolder, writeWorker } from "../factory/imports-shared.ts";
 import { AUDITED, BY_LABEL, DEEP, NESTED, nested } from "../factory/nested-shared.ts";
+import { shippedRoutine } from "../factory/shipped-shared.ts";
 import { SECRETS, factory, toldAsAllowed } from "./step-shared.ts";
 
 /** What Claude Code is told that the main agent may run, in a repo that names no commands. */
@@ -163,7 +164,7 @@ test("a routine's agent may only read and run the tests, is told so, and gets th
   commitToOrigin("CLAUDE.md", "Indent with three spaces.");
   commitToOrigin(".claude/settings.json", JSON.stringify({ permissions: { allow: ["Bash(just deploy)"], deny: ["Read(secrets)"] } }));
   const claude = fakeClaude(t, [answered("s1", { report: "Nothing is flaky." })]);
-  await runRoutine(path.join(import.meta.dirname, "../../routines/flaky-tests"), checkout);
+  await runRoutine(shippedRoutine("flaky-tests"), checkout);
 
   const { args, message, hadKey } = claude.calls()[0]!;
   const prompt = toldAsAllowed(args);

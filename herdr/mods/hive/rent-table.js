@@ -1,6 +1,7 @@
 // The table of the rent levels' figures in the section Rented machines of the settings,
-// which settings.js has rent-figures.ts read and save. It has a row for each level that
-// has a figure that can be set, so none for off, and a column for each figure.
+// which settings.js has rent-figures.ts read and save. It has a column for each figure
+// that can be set but the shards, and a row for each level that has one of those, so
+// none for off, which has only the shards.
 //
 // Each figure that rent-figures.ts lists can be set, and is in a box to type in, which
 // settings.js makes with figureBoxes() and fills. The others are plain text. Under the
@@ -19,9 +20,9 @@
 import { div } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
 
-/** The levels, each with its name, in the order of their rows. */
+/** The levels but off, each with its name, in the order of their rows. */
 const LEVELS = [["low", "Low"], ["moderate", "Moderate"], ["aggressive", "Aggressive"], ["max", "Max"]];
-/** The figures, each by its name in rent-figures.ts with the head of its column. */
+/** The figures but the shards, each by its name in rent-figures.ts with the head of its column. */
 const FIGURES = [["most", "Most machines"], ["idle", "Idle for (min)"], ["wait", "Wait (min)"], ["burst", "Rent at once from (runs)"], ["spares", "Spares"]];
 /** Those of them that are times, in minutes. */
 const TIMES = ["idle", "wait"];

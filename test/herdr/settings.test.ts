@@ -2609,14 +2609,15 @@ for (const [what, put, args, says] of REFUSED) {
 const IDLE_FILE = path.join(HIVE, "dispatcher", "rent-idle");
 const IDLE_UNKNOWN = FAILED(`${IDLE_FILE} has no idle time that hive knows. Set one with hive rent idle <time>, as in hive rent idle 1m.`);
 const FIGURES_FILE = path.join(HIVE, "dispatcher", "rent-figures.json");
-/** What rent-figures.json and rent-idle in ~/.hive/dispatcher have, or null for one that isn't there, or "a folder" in its place. */
-type RentFiles = [figures: string | null, idle: string | null];
-/** Each row is what the two files have, what the panel's script for the levels' figures answers, and when it is given a figure to save or to put back, that and what the files then have. */
+const SHARDS_FILE = path.join(HIVE, "dispatcher", "rent-shards");
+/** What rent-figures.json, rent-idle and, where it matters, rent-shards in ~/.hive/dispatcher have, or null for one that isn't there, or "a folder" in its place. */
+type RentFiles = [figures: string | null, idle: string | null, shards?: string | null];
+/** Each row is what those files have, what the panel's script for the levels' figures answers, and when it is given a figure to save or to put back, that and what the files then have. */
 const FIGURE_RUNS: [what: string, files: RentFiles, answer: object, args?: string[], after?: RentFiles][] = [
   ["gives hive's defaults when none was set", [null, null], LEVELS_AT()],
   ["marks each figure that was set, also one that was to its default", ['{"low":{"wait":3,"idle":5,"burst":4},"moderate":{"most":10,"burst":"never"},"aggressive":{"wait":0,"spares":2},"max":{"most":20}}', null], LEVELS_AT(SOME_SET)],
   ["marks the time of rent-idle at each level that has none of its own", ['{"low":{"idle":5}}', "7\n"], LEVELS_AT({ low: { idle: "5" }, moderate: { idle: "7" }, aggressive: { idle: "7" } })],
-  ["says why rent-figures.json can't be used, with a sign for each control character", ['{"\\u001b[2Jlow":{"idle":5}}', null], FAILED(`${FIGURES_FILE} can't be used, since it has ␛[2Jlow, and only low, moderate, aggressive and max have figures that can be set. Put it right, or remove it for hive's own figures.`)],
+  ["says why rent-figures.json can't be used, with a sign for each control character", ['{"\\u001b[2Jlow":{"idle":5}}', null], FAILED(`${FIGURES_FILE} can't be used, since it has ␛[2Jlow, and only low, moderate, aggressive, max and off have figures that can be set. Put it right, or remove it for hive's own figures.`)],
   ["says why rent-figures.json can't be read", ["a folder", null], FAILED(`The figures of the rent levels can't be read from ${FIGURES_FILE}: EISDIR: illegal operation on a directory, read`)],
   ["says why rent-idle can't be understood", [null, "soon\n"], IDLE_UNKNOWN],
   ["says why rent-idle can't be read", [null, "a folder"], FAILED(`The idle time can't be read from ${IDLE_FILE}: EISDIR: illegal operation on a directory, read`)],
@@ -2636,15 +2637,18 @@ const FIGURE_RUNS: [what: string, files: RentFiles, answer: object, args?: strin
   ["puts low's wait back alone", ['{"low":{"wait":3,"idle":5},"moderate":{"wait":7}}', null], LEVELS_AT({ low: { idle: "5" }, moderate: { wait: "7" } }), ["--reset", "low", "wait"], ['{"low":{"idle":5},"moderate":{"wait":7}}\n', null]],
   ["puts low's idle back, and leaves moderate and aggressive the time of rent-idle", [null, "7\n"], LEVELS_AT({ moderate: { idle: "7" }, aggressive: { idle: "7" } }), ["--reset", "low", "idle"], ['{"moderate":{"idle":7},"aggressive":{"idle":7}}\n', null]],
   ["refuses to put back a most that has no room for the spares that are set, and says why beside the figures that hold", ['{"low":{"most":10,"spares":8}}', null], LEVELS_AT({ low: { most: "10", spares: "8" } }, `${FIGURES_FILE} can't be saved so, since it has 8 as spares at low, which takes a whole number from 0 to 4 while its most is 5. Nothing was changed.`), ["--reset", "low", "most"]],
+  ["leaves out the shards that are set, for which the table has no column, also at off", ['{"low":{"wait":3,"shards":4},"off":{"shards":"off"}}', null], LEVELS_AT({ low: { wait: "3" } })],
+  ["leaves out the shards of the older rent-shards, and takes them over for each level when it saves 20 as max's most", ['{"low":{"shards":4}}', null, "8\n"], LEVELS_AT({ max: { most: "20" } }), ["max", "most", "20"], ['{"low":{"shards":4},"moderate":{"shards":8},"aggressive":{"shards":8},"max":{"shards":8,"most":20},"off":{"shards":8}}\n', null, null]],
+  ["says why the older rent-shards can't be understood", [null, null, "soon\n"], FAILED(`${SHARDS_FILE} has no shards that hive knows. Put a whole number from 2 to 32, auto or off on its last line, or remove it for auto at each level where none is set.`)],
 ];
-/** Has rent-figures.json and rent-idle be so until the test has ended, and gives back what says how they are. */
+/** Has those files be so until the test has ended, and gives back what says how they are. */
 function putFigures(t: TestContext, files: RentFiles): () => (string | null)[] {
   t.after(() => rmSync(path.dirname(IDLE_FILE), { recursive: true, force: true }));
   mkdirSync(path.dirname(IDLE_FILE), { recursive: true });
-  const at = [FIGURES_FILE, IDLE_FILE];
+  const at = [FIGURES_FILE, IDLE_FILE, SHARDS_FILE].slice(0, files.length);
   for (const [i, file] of files.entries()) {
     if (file === "a folder") mkdirSync(at[i]!);
-    else if (file !== null) writeFileSync(at[i]!, file);
+    else if (typeof file === "string") writeFileSync(at[i]!, file);
   }
   return () => at.map((file) => (!existsSync(file) ? null : statSync(file).isDirectory() ? "a folder" : readFileSync(file, "utf8")));
 }

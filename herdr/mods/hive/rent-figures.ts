@@ -1,8 +1,9 @@
-// Prints every figure of the rent levels that can be set, as { figures, problem } in
+// Prints the figures of the rent levels that can be set, as { figures, problem } in
 // JSON: each as it holds now, with hive's default and whether the user set it, and why
 // the one that it was given wasn't saved or put back, or that it was but the older
-// rent-idle can't be removed, or null. The figures are those that hive rent set alone
-// lists, in the same order, but with the two times as minutes with no `m`, such as "3".
+// rent-idle or rent-shards can't be removed, or null. The figures are those that hive
+// rent set alone lists, in the same order, but without the shards, for which the table
+// has no column, and with the two times as minutes with no `m`, such as "3".
 //
 // Given a level, a figure and what was typed for it, it saves that first, as hive rent
 // set does. For the two times, a number alone, such as 3, is taken as 3m. Given --reset,
@@ -31,7 +32,7 @@ function change(): string | null {
 
 try {
   const problem = change();
-  const figures = listFigures().map((one) => {
+  const figures = listFigures().filter(({ figure }) => figure !== "shards").map((one) => {
     if (!TIMES.includes(one.figure)) return one;
     const [value, byDefault] = [one.value, one.byDefault].map((time) => time.replace(/m$/, ""));
     return { ...one, value, byDefault };

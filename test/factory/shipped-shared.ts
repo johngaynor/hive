@@ -1,6 +1,6 @@
 // Gives the tests the repo that hive's own factories, factories/default and
-// factories/docs, and its routines, in routines/, import, so that no test asks
-// GitHub for it. It calls no test(), since test/count.ts loads it only once, and it
+// factories/docs, import, and that routines/source.yaml has its routines in, so
+// that no test asks GitHub for it. It calls no test(), since test/count.ts loads it only once, and it
 // doesn't import fake-claude.ts, which calls it.
 
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { MANIFEST, readImports } from "../../src/factory/imports.ts";
+import { readSource } from "../../src/routine/source.ts";
 
 /** The settings that each scorer in hive-factories has the same. */
 const GRADES = `labels:
@@ -51,22 +52,66 @@ const SHIPPED: Record<string, { workers: Record<string, string>; skills: Record<
 };
 
 /**
- * Each routine that hive ships, whose blueprint and bundle in hive-factories have
- * its name too, with the name there of its step and of its worker, whether the step
- * lets its agent start subagents, and what `x-hive` has at the top, if anything.
- * They are written out here, and not taken from the folders in routines/, which
- * name none of it but the step, in the automation.
+ * Each routine in hive-factories that routines/source.yaml leads to, by name, in the
+ * order that hive do lists them, with the name there of its step and of its worker,
+ * what it does, whether the step lets its agent start subagents, and what `x-hive`
+ * has at the top, if anything. They are written out here, since no test reads
+ * hive-factories.
  */
-const ROUTINES: Record<string, { step: string; worker: string; subagents?: true; top?: string }> = {
-  "dead-code": { step: "find", worker: "finder", subagents: true },
-  "doc-promises": { step: "map", worker: "mapper", subagents: true },
-  "flaky-tests": { step: "judge", worker: "judge" },
-  guard: { step: "check", worker: "checker" },
-  lessons: { step: "read", worker: "reader", top: "{ pulls: 100 }" },
-  promises: { step: "verify", worker: "verifier" },
-  security: { step: "audit", worker: "auditor" },
-  "test-analysis": { step: "analyse", worker: "analyst", top: "{ uses: 30 }" },
+export const ROUTINES: Record<string, { step: string; worker: string; description: string; subagents?: true; top?: string }> = {
+  "dead-code": {
+    step: "find",
+    worker: "finder",
+    description: "Finds the code, tests, files and dependencies that nothing in the repo uses, on the latest commit of the default branch, and gives one card that lists them to check and clean up",
+    subagents: true,
+  },
+  "doc-promises": {
+    step: "map",
+    worker: "mapper",
+    description: "Maps every promise in the repo's README and docs to the test that shows it, on the latest commit of the default branch, and gives one card that lists each promise that no test shows, those where the doc says more than the code first",
+    subagents: true,
+  },
+  "flaky-tests": {
+    step: "judge",
+    worker: "judge",
+    description: "Runs the repo's tests many times on the latest commit of the default branch, and gives one card that lists each test that passes in some runs and fails in others",
+  },
+  guard: {
+    step: "check",
+    worker: "checker",
+    description: "Reads what keeps hive's agents in bounds, on the latest commit of the default branch, and gives one card that lists each promise of docs/what-an-agent-can-do.md that doesn't hold",
+  },
+  lessons: {
+    step: "read",
+    worker: "reader",
+    description: "Reads the repo's last 100 merged pull requests for the faults that keep coming back, and gives one card that proposes a line for REVIEW.md or a CLAUDE.md for each one seen on 3 or more",
+    top: "{ pulls: 100 }",
+  },
+  promises: {
+    step: "verify",
+    worker: "verifier",
+    description: "Reads what the repo's README.md promises, on the latest commit of the default branch, and gives one card that lists each promise that the code breaks or that no test shows",
+  },
+  security: {
+    step: "audit",
+    worker: "auditor",
+    description: "Looks through the repo for security vulnerabilities on the latest commit of the default branch, and gives one card that lists each with how it could be used and how bad it is",
+  },
+  "test-analysis": {
+    step: "analyse",
+    worker: "analyst",
+    description: "Runs the repo's tests 3 times at once on the latest commit of the default branch, reads its last 30 days of runs, and gives one card that says where the runs lose time, such as a long tail, a slow start, idle processors, a slow test file, a slow machine or a long wait in line",
+    top: "{ uses: 30 }",
+  },
 };
+
+/** The folder of the stand-in for the routine `name` of hive-factories, in `home`, that of the test unless it is given. Some tests have a home of their own, so it is asked for where it is used. */
+export function shippedRoutine(name: string, home = homedir()): string {
+  const read = readSource();
+  if ("problems" in read) throw new Error(read.problems.join("\n"));
+  const { host, owner, repo, commit, path: at } = read.source;
+  return path.join(home, ".hive/sources/exact", host, owner, repo, commit, at, name);
+}
 
 /** Where hive keeps what the one import of hive's own folder `own`, such as factories/docs, gives, once it has fetched that, in `home`. */
 function importOf(home: string, own: string): string {
@@ -82,21 +127,22 @@ function writeManifest(folder: string, name: string, workers: string[]): void {
 }
 
 /**
- * Puts what hive's own factories and routines import in `home`, where hive keeps
- * what it has fetched, at the commit that their import files name, so only once for
- * each home. Each factory is a copy of the test factory, with its workers renamed as
- * SHIPPED says, and with the skills, the automations and the scorers there, each
- * with a line of text. Each routine is a copy of the test routine, with its step,
- * its worker and hive's own keys as ROUTINES says, and with a line for its prompt
- * and one for its worker that have the routine's name. Each has the export manifest
- * with the one bundle that the import selects by.
+ * Puts hive's routines and what hive's own factories import in `home`, where hive
+ * keeps what it has fetched, at the commit that routines/source.yaml and the import
+ * files name, so only once for each home. Each factory is a copy of the test
+ * factory, with its workers renamed as SHIPPED says, and with the skills, the
+ * automations and the scorers there, each with a line of text. Each routine is a
+ * copy of the test routine, with its step, its worker, its description and hive's
+ * own keys as ROUTINES says, and with a line for its prompt and one for its worker
+ * that have the routine's name. Each has the export manifest that it has in
+ * hive-factories, with one bundle.
  */
 export function fetchShipped(home: string): void {
-  for (const [name, { step, worker, subagents, top }] of Object.entries(ROUTINES)) {
-    const routine = importOf(home, `routines/${name}`);
+  for (const [name, { step, worker, description, subagents, top }] of Object.entries(ROUTINES)) {
+    const routine = shippedRoutine(name, home);
     cpSync(path.join(import.meta.dirname, "../fixture/routine"), routine, { recursive: true });
     const spec = path.join(routine, "factory.yaml");
-    let text = readFileSync(spec, "utf8").replace(/\bfind\b/g, step).replace(/\bfinder\b/g, worker);
+    let text = readFileSync(spec, "utf8").replace(/\bfind\b/g, step).replace(/\bfinder\b/g, worker).replace(/^description: .*$/m, `description: ${description}`);
     if (subagents === undefined) text = text.replace(/^ +subagents: true\n/m, "");
     if (top !== undefined) text = text.replace(/^repositories:/m, `x-hive: ${top}\n$&`);
     writeFileSync(spec, text);

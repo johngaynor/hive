@@ -14,11 +14,10 @@ import { keepRun } from "../../src/runner/runs.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { git } from "../../src/git/git.ts";
 import { LIMIT, startDispatcher } from "../dispatching.ts";
-import { fetchShipped } from "../factory/shipped-shared.ts";
+import { fetchShipped, shippedRoutine } from "../factory/shipped-shared.ts";
 import { answered, clonedRepo, commands, setEnv } from "../fake-claude.ts";
 
 const CLI = path.join(import.meta.dirname, "../../src/cli.ts");
-const FLAKY = path.join(import.meta.dirname, "../../routines/flaky-tests");
 
 /** The runs of the tests that hive compute has counted. */
 const uses = () => readLines<Use>(path.join(process.env.HOME!, ".hive/compute.jsonl"));
@@ -63,7 +62,7 @@ for (const [where, start] of WHERE) {
     const folder = commands(t, { just: BUSY, claude: `here=$(dirname "$0"); cat > "$here/message"; hive test >> "$here/said" 2>&1; cp -R .hive-runs "$here/given"; printf '%s' '${NOTHING}'` });
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("justfile");
-    const report = (await runRoutine(FLAKY, checkout))!;
+    const report = (await runRoutine(shippedRoutine("flaky-tests"), checkout))!;
     assert.ok(report.text.startsWith("1 run on "), report.text);
 
     const kept = readFileSync(path.join(path.dirname(report.file), "run-1-load.txt"), "utf8");
@@ -99,7 +98,7 @@ for (const [where, start] of WHERE) {
     const folder = commands(t, { just, claude: `here=$(dirname "$0"); cat > "$here/message"; hive test >> "$here/said" 2>&1; cp -R .hive-runs "$here/given"; printf '%s' '${NOTHING}'` });
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("justfile");
-    const report = (await runRoutine(FLAKY, checkout))!;
+    const report = (await runRoutine(shippedRoutine("flaky-tests"), checkout))!;
     assert.ok(report.text.startsWith("1 run on "), report.text);
 
     const kept = readFileSync(path.join(path.dirname(report.file), "run-1-files.txt"), "utf8");
@@ -142,7 +141,7 @@ test("a routine's run of the tests that its agent stops keeps no load, as it kee
 until [ -e "$here/began" ]; do sleep 0.05; done; sleep 2; kill -TERM $tests; wait $tests
 ${GIT_FILES}; mkdir -p .hive-runs; ls .hive-runs > "$here/given"; printf '%s' '${NOTHING}'`,
   });
-  const report = (await runRoutine(FLAKY, clonedRepo(t).checkout))!;
+  const report = (await runRoutine(shippedRoutine("flaky-tests"), clonedRepo(t).checkout))!;
   assert.equal(report.runs, 0, report.text);
   assert.deepEqual(readdirSync(path.dirname(report.file)), ["report.md"]);
   assert.equal(readFileSync(path.join(folder, "given"), "utf8"), "");

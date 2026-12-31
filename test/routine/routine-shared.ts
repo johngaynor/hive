@@ -18,7 +18,6 @@ import { KEY, STATES, all, answered, clonedRepo, commands, fromChat, ghIssue, gh
 import { remember } from "../leftovers.ts";
 
 export const CLI = path.join(import.meta.dirname, "../../src/cli.ts");
-export const FLAKY = path.join(import.meta.dirname, "../../routines/flaky-tests");
 
 /** Runs hive in `cwd`, as a person would. */
 export function hive(cwd: string, ...args: string[]) {

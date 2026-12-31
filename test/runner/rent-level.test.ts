@@ -279,7 +279,7 @@ const TWO: AwsAnswer = { prints: { Reservations: [{ Instances: names(2).map((nam
 /** An answer of aws with none. */
 const NONE: AwsAnswer = { prints: { Reservations: [] } };
 
-/** What stands in for the rest: the file with the level, or null for none, or "a folder" in its place, the files with the idle time and with the figures that are set in the same way, the file with what hive rent shards is set to, or null for none, what the dispatcher says of how it rents, where one with `renting` also says that it rents for each shard unless it has its own `rentsEachShard`, or 500 for an error, or 404 for one of a hive so old that it can't say how its machines stand, or nothing when none runs, whether a machine has a price, or "a folder" in place of the file with the prices, and what aws answers. */
+/** What stands in for the rest: the file with the level, or null for none, or "a folder" in its place, the files with the idle time and with the figures that are set in the same way, and rent-shards, which can still have the shards of every level, also in that way, what the dispatcher says of how it rents, where one with `renting` also says that it rents for each shard unless it has its own `rentsEachShard`, or 500 for an error, or 404 for one of a hive so old that it can't say how its machines stand, or nothing when none runs, whether a machine has a price, or "a folder" in place of the file with the prices, and what aws answers. */
 interface Around {
   file?: string | null;
   idle?: string | null;
@@ -320,6 +320,12 @@ const IDLE_UNREAD = "The idle time can't be read from ~/.hive/dispatcher/rent-id
 const BAD_FIGURES = '{"low":{"wait":61}}\n';
 const NO_FIGURES = ". What it does can't be told.\n~/.hive/dispatcher/rent-figures.json can't be used, since it has 61 as wait at low, which takes a whole number of minutes from 0 to 60. Put it right, or remove it for hive's own figures.\n";
 const FIGURES_UNREAD = ". What it does can't be told.\nThe figures of the rent levels can't be read from ~/.hive/dispatcher/rent-figures.json: EISDIR: illegal operation on a directory, read\n";
+/** Why the figures can't be told, alone. */
+const [WHY_BAD, WHY_UNREAD] = [NO_FIGURES, FIGURES_UNREAD].map((said) => said.slice(said.indexOf("\n") + 1)) as [string, string];
+const NO_SHARDS = "~/.hive/dispatcher/rent-shards has no shards that hive knows. Put a whole number from 2 to 32, auto or off on its last line, or remove it for auto at each level where none is set.\n";
+const SHARDS_UNREAD = "The shards can't be read from ~/.hive/dispatcher/rent-shards: EISDIR: illegal operation on a directory, read\n";
+/** What hive says of a level with so many shards at most, or with off, from what it says of it with auto. */
+const sharded = (said: string, shards: number | "off") => said.replace(/\n$/, shards === "off" ? " No run is split into shards.\n" : ` A run goes as at most ${shards} shards.\n`);
 /** A dispatcher that has no machine rented. */
 const NONE_RENTED = { renting: { rented: 0, why: null } };
 /** The same of an older hive, which doesn't rent for each shard. */
@@ -407,10 +413,25 @@ const SAYS: [what: string, around: Around, given: string | string[] | null, ends
   ["says why what a level for a while does can't be told when the file of the figures has one that isn't allowed", { file: `low ${AT_1602}\noff\n`, figures: BAD_FIGURES, dispatcher: NONE_RENTED }, null, { status: 0, stdout: `The level is low until 22 Dec 16:02, and then off${NO_FIGURES}No machine is rented.\n`, stderr: "" }, `low ${AT_1602}\noff\n`, 0],
   ["says why what max does can't be told when the file of the figures can't be read", { file: `max ${AT_1602}\nlow\n`, figures: "a folder", dispatcher: NONE_RENTED }, null, { status: 0, stdout: `The level is max until 22 Dec 16:02, and then low${FIGURES_UNREAD}No machine is rented.\n`, stderr: "" }, `max ${AT_1602}\nlow\n`, 0],
   ["sets low while what it does can't be told, and says why", { figures: BAD_FIGURES }, "low", { status: 0, stdout: `The level is low${NO_FIGURES}${NO_DISPATCHER}`, stderr: "" }, "low\n", 0],
-  ["sets off while the figures can't be told, and says nothing of them", { file: "low\n", figures: BAD_FIGURES }, "off", { status: 0, stdout: OFF + NO_DISPATCHER, stderr: "" }, "off\n", 0],
+  ["sets off while the figures can't be told, and says what off does and why its shards can't be told", { file: "low\n", figures: BAD_FIGURES }, "off", { status: 0, stdout: OFF + WHY_BAD + NO_DISPATCHER, stderr: "" }, "off\n", 0],
+  ...([["low", "low\n", LOW], ["max", `max ${AT_1602}\nlow\n`, until1602(MAX, "low")], ["off", "off\n", OFF]] as const).flatMap(([level, file, says]) => ([
+    [4, sharded(says, 4)],
+    ["off", sharded(says, "off")],
+    ["auto", says],
+  ] as const).map(([shards, said]): (typeof SAYS)[number] => [`says the shards of ${level} last when they are ${shards}, whatever is set at another level`, { file, figures: JSON.stringify({ [level === "low" ? "moderate" : "low"]: { shards: 9 }, [level]: { shards } }), dispatcher: NONE_RENTED }, null, { status: 0, stdout: `${said}No machine is rented.\n`, stderr: "" }, file, 0])),
   ...([
-    ["says of low the same while hive rent shards has a number, whose shards wait as any other", { file: "low\n", shards: "8\n" }, LOW],
-    ["says of moderate the same while hive rent shards has a number, whose shards wait as any other", { file: "moderate\n", shards: "8\n" }, MODERATE],
+    ["low", { low: { shards: 4 } }, sharded(LOW, 4)],
+    ["off", { off: { shards: 4 } }, sharded(OFF, 4)],
+    ["off", { off: { shards: "off" } }, sharded(OFF, "off")],
+  ] as const).map(([level, figures, says]): (typeof SAYS)[number] => [`sets ${level}, and says the shards that ${JSON.stringify(figures)} has for it`, { figures: JSON.stringify(figures) }, level, { status: 0, stdout: says + NO_DISPATCHER, stderr: "" }, `${level}\n`, 0]),
+  ...([
+    ["says why the shards of off can't be told when the file of the figures can't be read", { file: "off\n", figures: "a folder" }, OFF + WHY_UNREAD],
+    ["says what rent-shards has at low", { file: "low\n", shards: "8\n" }, sharded(LOW, 8)],
+    ["says what rent-shards has at off", { file: "off\n", shards: "off\n" }, sharded(OFF, "off")],
+    ["says the shards that are set at low, whatever rent-shards has", { file: "low\n", shards: "33\n", figures: '{"low":{"shards":4}}' }, sharded(LOW, 4)],
+    ["says why the shards of low can't be told when rent-shards can't be understood", { file: "low\n", shards: "33\n" }, LOW + NO_SHARDS],
+    ["says why the shards of off can't be told when rent-shards can't be read", { file: "off\n", shards: "a folder" }, OFF + SHARDS_UNREAD],
+    ["says why neither the idle time nor the shards can be told", { file: "low\n", idle: "61\n", shards: "33\n" }, untold(LOW, NO_IDLE) + NO_SHARDS],
     ["names no shards with a dispatcher of an older hive, which doesn't rent for each", { file: "low\n", dispatcher: RENTS_NO_SHARDS }, runsAlone(LOW)],
   ] as [string, Around, string][]).map(([what, around, says]): (typeof SAYS)[number] => [what, { dispatcher: NONE_RENTED, ...around }, null, { status: 0, stdout: `${says}No machine is rented.\n`, stderr: "" }, around.file!, 0]),
   ["sets low, and names no shards, with a dispatcher of a hive so old that it can't say how its machines stand", { dispatcher: 404 }, "low", { status: 0, stdout: runsAlone(LOW) + OLDEST, stderr: "" }, "low\n", 0],
@@ -429,7 +450,8 @@ for (const [what, { file = null, idle = null, figures = null, shards = null, dis
     else if (idle !== null) writeFileSync(dispatcherFile("rent-idle"), idle);
     if (figures === "a folder") mkdirSync(dispatcherFile("rent-figures.json"));
     else if (figures !== null) writeFileSync(dispatcherFile("rent-figures.json"), figures);
-    if (shards !== null) writeFileSync(dispatcherFile("rent-shards"), shards);
+    if (shards === "a folder") mkdirSync(dispatcherFile("rent-shards"));
+    else if (shards !== null) writeFileSync(dispatcherFile("rent-shards"), shards);
     if (hasPrice === "a folder") mkdirSync(dispatcherFile("prices"));
     else if (hasPrice) writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-2\n");
     const called = fakeAws(t, aws);

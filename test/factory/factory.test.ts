@@ -8,14 +8,16 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { parse, stringify } from "yaml";
 import { expanded, readForCards } from "../../src/factory/expand.ts";
-import { FactoryError, firstStep, graphOf, mermaid, readFactory, readRoutine, splitTop } from "../../src/factory/factory.ts";
+import { FactoryError, firstStep, graphOf, mermaid, readFactory, readRoutine } from "../../src/factory/factory.ts";
 import type { Factory } from "../../src/factory/factory.ts";
 import { readImports } from "../../src/factory/imports.ts";
 import { pluginOf } from "../../src/factory/plugin.ts";
 import { settled } from "../../src/factory/servers.ts";
 import { readOwnRoutine } from "../../src/routine/routine.ts";
+import { readSource } from "../../src/routine/source.ts";
 import { DEFAULT, DOCS, FACTORY, copyOfFactory, copyOfFactoryWithNoModels, flatten, swap } from "../fake-claude.ts";
 import { nested } from "./nested-shared.ts";
+import { shippedRoutine } from "./shipped-shared.ts";
 
 /** Each row is a factory that hive ships, the folder in hive-factories of the one that it extends, the one bundle that it selects by there, and the automations and the scorers that it selects beside that. */
 const SHIPPED: [folder: string, theirs: string, bundle: string, automations: string[], scorers: string[]][] = [
@@ -342,6 +344,13 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["a slot with no name in a prompt that it holds itself", "factory.yaml", "prompt: { file: stages/pr.md }", 'prompt: "<slot/>"', "factory.yaml pr: its tag <slot/> has no name"],
 ];
 
+test("routines/ holds only source.yaml, which names the folder routines of hive-factories, at the commit that hive's factories import", () => {
+  assert.deepEqual(readdirSync(path.join(import.meta.dirname, "../../routines"), { recursive: true }), ["source.yaml"]);
+  const [ofDefault, ofDocs] = [DEFAULT, DOCS].map((factory) => readImports(factory).imports[0]!.commit);
+  assert.deepEqual(readSource(), { source: { file: "routines/source.yaml", host: "github.com", owner: "johngaynor", repo: "hive-factories", commit: ofDefault, path: "routines" } });
+  assert.equal(ofDocs, ofDefault, "hive has one version of hive-factories");
+});
+
 /** Each row is a routine that hive ships, with its one step, the agent of that, how many merged pull requests hive gives its agent, over how many days it gives the repo's runs of the tests, and whether its agent may start subagents. */
 const ROUTINES: [routine: string, step: string, agent: string, pulls: number, uses: number, subagents: boolean][] = [
   ["flaky-tests", "judge", "judge", 0, 0, false],
@@ -355,33 +364,16 @@ const ROUTINES: [routine: string, step: string, agent: string, pulls: number, us
 ];
 
 for (const [routine, step, agent, pulls, uses, mayStart] of ROUTINES) {
-  const folder = path.join(import.meta.dirname, "../../routines", routine);
-
-  test(`the ${routine} routine that hive ships is a factory.yaml that only extends, its automation, and one import of its own folder in hive-factories, at the commit that hive's factories import`, () => {
-    const own = `automations/${routine}`;
-    assert.deepEqual(readdirSync(folder, { recursive: true }).sort(), ["automations", own, `${own}/automation.md`, "factory.yaml", "imports", "imports/base.yaml"]);
-    const { blueprint, ...rest } = parse(readFileSync(path.join(folder, "factory.yaml"), "utf8"));
-    assert.deepEqual(blueprint, { extends: `base/${routine}` });
-    assert.deepEqual(Object.keys(rest), ["schemaVersion", "name", "description", "repositories", "workerDefaults"], "it has none of hive's own keys, which come with the blueprint");
-    const { imports, problems } = readImports(folder);
-    assert.deepEqual(problems, []);
-    const { commit, ...from } = imports[0]!;
-    const none = { blueprints: [], workers: [], settings: [], skills: [] };
-    assert.deepEqual(from, { alias: "base", file: "imports/base.yaml", host: "github.com", owner: "johngaynor", repo: "hive-factories", path: `routines/${routine}`, ...none, automations: [], scorers: [], bundles: { names: [routine], exclude: none } });
-    assert.deepEqual([DEFAULT, DOCS].map((factory) => readImports(factory).imports[0]!.commit), [commit, commit], "hive has one version of hive-factories");
-  });
-
   // hive-factories itself is never asked, so a step that is renamed there shows only in hive do.
-  test(`the ${routine} routine has the step, the worker and hive's own keys of the stand-in for its import, and one automation, which names that step and hive do`, () => {
+  test(`the ${routine} routine has the step, the worker and hive's own keys of its stand-in, with no automation`, () => {
+    const folder = shippedRoutine(routine);
+    assert.ok(!existsSync(path.join(folder, "automations")));
     const read = readOwnRoutine(folder);
     assert.deepEqual([read.name, read.pulls, read.uses], [routine, pulls, uses]);
     const { name, model, card, web, subagents, prompt } = read.step;
     assert.deepEqual([name, read.step.agent, model, card, web, subagents], [step, agent, "opus", "Flow/research", false, mayStart]);
     assert.deepEqual([read.agent.name, read.agent.role], [agent, "foreman"]);
     assert.deepEqual([prompt, read.agent.prompt], [`The prompt of ${routine}.`, `The worker of ${routine}.`], "as fetchShipped wrote them");
-    const { top } = splitTop(readFileSync(path.join(folder, "automations", routine, "automation.md"), "utf8"))!;
-    const { name: displayName } = parse(readFileSync(path.join(folder, "factory.yaml"), "utf8"));
-    assert.deepEqual(parse(top), { displayName, stage: step, triggers: [{ provider: "hive", event: "do" }] });
   });
 }
 

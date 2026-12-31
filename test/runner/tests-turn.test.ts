@@ -15,11 +15,9 @@ import { git } from "../../src/git/git.ts";
 import { TO_RUN, readTests, runsHere } from "../../src/runner/tests-report.ts";
 import { HERE, RUNS_HERE, cardAt, dispatcherIn, hasBegun, letEnd, logOf, ownHome, repoWithFile, startTest, test, until } from "../dispatching.ts";
 import type { Started } from "../dispatching.ts";
-import { fetchShipped } from "../factory/shipped-shared.ts";
+import { fetchShipped, shippedRoutine } from "../factory/shipped-shared.ts";
 import { answered, commands } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
-
-const FLAKY = path.join(import.meta.dirname, "../../routines/flaky-tests");
 
 /** What hive test says of a run that waits for its turn. */
 const TAKEN = `${RUNS_HERE}${TURN_TAKEN}\n`;
@@ -74,7 +72,7 @@ const START: Record<Who, (t: TestContext) => Turn> = {
     fetchShipped(homedir()); // The test has a home of its own.
     const folder = commands(t, { claude: `here=$(dirname "$0"); hive test > "$here/said" 2>&1; cp -R .hive-runs "$here/given"; printf '%s' '${answered("s1", { report: "None is flaky.", card: null })}'` });
     const { checkout } = repoWithFile(t);
-    const report = runRoutine(FLAKY, checkout);
+    const report = runRoutine(shippedRoutine("flaky-tests"), checkout);
     const said = () => readFileSync(path.join(folder, "said"), "utf8");
     /** The routine has a worktree of its own, beside the main folder, or none yet. */
     const own = () => git(checkout, "worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length))[1];

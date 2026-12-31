@@ -9,7 +9,7 @@
 import { CHECKED } from "./checked.js";
 import { samples as askSamples } from "./ask-dialog.js";
 import { chatSamples as autoscalerChatSamples, samples as autoscalerTileSamples } from "./autoscaler-tile.js";
-import { samples as balanceSamples, moreSamples as balanceMoreSamples, shardsSamples as balanceShardsSamples } from "./balance.js";
+import { samples as balanceSamples, moreSamples as balanceMoreSamples } from "./balance.js";
 import { samples as barSamples } from "./bar.js";
 import { samples as cardTimelineTileSamples } from "./card-timeline-tile.js";
 import { samples as chatSamples } from "./chat.js";
@@ -31,7 +31,6 @@ import { samples as runsTileSamples } from "./runs-tile.js";
 import { daySamples as scalingDaySamples, monthSamples as scalingMonthSamples, samples as scalingTileSamples } from "./scaling-tile.js";
 import { samples as servicesTileSamples } from "./services-tile.js";
 import { samples as settingsSpaceTileSamples } from "./settings-space-tile.js";
-import { samples as shardsMenuSamples } from "./shards-menu.js";
 import { samples as spaceMenuSamples } from "./space-menu.js";
 import { samples as standsSamples } from "./stands-dialog.js";
 import { samples as stuckSamples } from "./stuck-dialog.js";
@@ -73,7 +72,6 @@ export const GROUPS = {
   "test-runs": runsTileSamples,
   balance: balanceSamples,
   "balance-more": balanceMoreSamples,
-  "balance-shards": balanceShardsSamples,
   "mac-tile": macTileSamples,
   pipeline: pipelineTileSamples,
   "card-timeline": cardTimelineTileSamples,
@@ -87,7 +85,6 @@ export const GROUPS = {
   views: viewsSamples,
   "space-menu": spaceMenuSamples,
   "level-menu": levelMenuSamples,
-  "shards-menu": shardsMenuSamples,
   bar: barSamples,
   settings: (t, { settings }) => settings.samples(t),
   "rent-table": (t, { settings }) => rentTableSamples(t, settings.figureBoxes),
