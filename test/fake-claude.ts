@@ -9,6 +9,7 @@ import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
+import { deflateSync } from "node:zlib";
 import { readDid } from "../src/card/log.ts";
 import { PATIENCE } from "../src/git/origin.ts";
 import { fileOf, git } from "../src/git/git.ts";
@@ -894,9 +895,10 @@ export function ghPull(change: object = {}): object {
  * A checkout on main, cloned from an origin that is a folder too.
  * `commitToOrigin` puts a commit on origin's main that the checkout hasn't
  * seen, with a file in it when it is given a name, and gives back its hash.
- * The repo is in a space of its own, unless `space` is false.
+ * The repo is in a space of its own, unless `space` is false. `format` is what
+ * git makes its hashes with.
  */
-export function clonedRepo(t: TestContext, { space = true }: { space?: boolean } = {}): { origin: string; checkout: string; commitToOrigin: (file?: string, text?: string) => string } {
+export function clonedRepo(t: TestContext, { space = true, format = "sha1" }: { space?: boolean; format?: "sha1" | "sha256" } = {}): { origin: string; checkout: string; commitToOrigin: (file?: string, text?: string) => string } {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   t.after(() => rmSync(folder, { recursive: true }));
   const origin = path.join(folder, "origin.git");
@@ -907,7 +909,7 @@ export function clonedRepo(t: TestContext, { space = true }: { space?: boolean }
     git(other, ...settings, "commit", "--quiet", "--allow-empty", "--message=A commit");
     return git(other, "rev-parse", "HEAD");
   };
-  git(folder, "init", "--quiet", "--initial-branch=main", other);
+  git(folder, "init", "--quiet", "--initial-branch=main", `--object-format=${format}`, other);
   commit();
   git(folder, "clone", "--quiet", "--bare", other, origin);
   git(folder, "clone", "--quiet", origin, checkout);
@@ -923,6 +925,19 @@ export function clonedRepo(t: TestContext, { space = true }: { space?: boolean }
   };
   if (space) inSpace(t, checkout, { name: ownSpace(checkout) });
   return { origin, checkout, commitToOrigin };
+}
+
+/**
+ * Puts an object of `type` with `content` in the place of the one that has
+ * `hash` in the git folder of `checkout`, as a script of an agent could. That
+ * one has to be there in a file of its own, as git keeps what a small fetch
+ * brought. It is removed first, since a clone of a folder can share its files.
+ */
+export function plantObject(checkout: string, hash: string, type: "commit" | "tree" | "blob", content: string | Buffer): void {
+  const file = fileOf(checkout, `objects/${hash.slice(0, 2)}/${hash.slice(2)}`);
+  const bytes = Buffer.from(content);
+  rmSync(file);
+  writeFileSync(file, deflateSync(Buffer.concat([Buffer.from(`${type} ${bytes.length}\0`), bytes])));
 }
 
 /** What origin does at a call: hangs, says `said` and ends as git does when it can't go on, or answers. */

@@ -3,6 +3,7 @@
 // card in the folder that all of the repo's worktrees share.
 
 import { execFile, execFileSync } from "node:child_process";
+import type { ExecFileSyncOptionsWithBufferEncoding } from "node:child_process";
 import { accessSync, appendFileSync, constants, existsSync, mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -145,10 +146,29 @@ interface Raw {
 }
 
 /** Runs git as git does, but gives back all that it printed, with the space at its ends. */
-export function gitRaw(folder: string, { input, env, ...limits }: Raw, ...args: string[]): string {
+export function gitRaw(folder: string, raw: Raw, ...args: string[]): string {
+  const { all, options } = startOf(folder, raw, args);
+  return execFileSync("git", all, { ...options, encoding: "utf8" });
+}
+
+/** The same, but gives back the very bytes that git printed, for what may not be text, such as a tree. The error's `stderr` is text all the same. */
+export function gitBytes(folder: string, raw: Raw, ...args: string[]): Buffer {
+  const { all, options } = startOf(folder, raw, args);
+  try {
+    return execFileSync("git", all, options);
+  } catch (error) {
+    const failed = error as { stderr?: unknown };
+    if (Buffer.isBuffer(failed.stderr)) failed.stderr = failed.stderr.toString("utf8");
+    throw error;
+  }
+}
+
+/** What gitRaw and gitBytes start git with, once hive may start it in `folder`. */
+function startOf(folder: string, { input, env, ...limits }: Raw, args: string[]): { all: string[]; options: ExecFileSyncOptionsWithBufferEncoding } {
   checkPlace(folder); // First, since hooksOff starts a git too.
   if (goesThroughAll(args)) checkListing(folder);
-  return execFileSync("git", [...ALWAYS, ...hooksOff(folder, args), ...args], { ...limits, cwd: folder, encoding: "utf8", input, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], env: { ...process.env, ...env, [OFF]: "false" } });
+  const all = [...ALWAYS, ...hooksOff(folder, args), ...args];
+  return { all, options: { ...limits, cwd: folder, input, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], env: { ...process.env, ...env, [OFF]: "false" } } };
 }
 
 /** Whether a git with `args` goes through all of the repo's worktrees. A fetch does, to see which commits are here already. */
