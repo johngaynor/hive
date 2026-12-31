@@ -106,7 +106,7 @@ function read(checkout: string, { commit }: Latest, file: string): string | null
   }
 }
 
-/** As read, for a file at the repo's root, but only what matches the hashes that git has it by. What doesn't is put right here and not on origin, so that error is given as it is. */
+/** As read, for a file at the repo's root, but only what matches the hashes that git has it by. What doesn't, or what git can't read, is put right here and not on origin, so that error is given as it is. */
 function readChecked(checkout: string, { commit }: Latest, file: string): string | null {
   try {
     return readCheckedAt(checkout, commit, file);

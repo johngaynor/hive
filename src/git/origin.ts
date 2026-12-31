@@ -87,26 +87,34 @@ export function readAt(checkout: string, commit: string, file: string): string |
 /**
  * The text of a file at the repo's root, as readAt gives it, but only when it is
  * what the commit really holds: the commit, its tree and the file are each
- * checked against their hash. Throws a HiveError when one doesn't match.
+ * checked against their hash. Throws a HiveError when one doesn't match, or when
+ * git can't read it, and another error when the commit has no file by that name,
+ * but a folder or a submodule.
  */
 export function readCheckedAt(checkout: string, commit: string, file: string): string | null {
   const read = (type: "commit" | "tree" | "blob", hash: string): Buffer => {
-    const content = gitBytes(checkout, { maxBuffer: Infinity }, "cat-file", type, hash);
+    let content: Buffer;
+    try {
+      content = gitBytes(checkout, { maxBuffer: Infinity }, "cat-file", type, hash);
+    } catch (error) {
+      throw error instanceof HiveError ? error : new HiveError(`git can't read the ${type} ${hash} in its objects, which hive needs for ${file}: ${saidBy(error)}. If it is damaged, git fsck in the repo lists it.`);
+    }
     const made = createHash(hash.length === 40 ? "sha1" : "sha256").update(`${type} ${content.length}\0`).update(content).digest("hex");
     if (made !== hash) throw new HiveError(`The content of the ${type} ${hash} in git's objects doesn't match its hash, so hive doesn't go by it for ${file}. Run git fsck in the repo, which lists what is damaged.`);
     return content;
   };
   const tree = read("commit", commit).toString("latin1", "tree ".length, "tree ".length + commit.length); // Its first line is always that.
-  const blob = hashIn(read("tree", tree), file, commit.length / 2);
-  return blob === null ? null : read("blob", blob).toString("utf8").trim();
+  const entry = entryOf(read("tree", tree), file, commit.length / 2);
+  if (entry === null) return null;
+  if (!/^1[02]0/.test(entry.mode)) throw new Error("it is no file there"); // A folder is 40000, and a submodule 160000.
+  return read("blob", entry.hash).toString("utf8").trim();
 }
 
-/** The hash that a tree has for `name`, or null when it has no such entry. Each entry is its mode, a space, its name, a NUL and its hash, in `size` bytes. */
-function hashIn(tree: Buffer, name: string, size: number): string | null {
+/** What a tree has for `name`, or null when it has no such entry. Each entry is its mode, a space, its name, a NUL and its hash, in `size` bytes. */
+function entryOf(tree: Buffer, name: string, size: number): { mode: string; hash: string } | null {
   for (let at = 0; at < tree.length; ) {
-    const end = tree.indexOf(0, at);
-    const hash = tree.subarray(end + 1, end + 1 + size);
-    if (tree.subarray(tree.indexOf(" ", at) + 1, end).equals(Buffer.from(name))) return hash.toString("hex");
+    const [space, end] = [tree.indexOf(" ", at), tree.indexOf(0, at)];
+    if (tree.subarray(space + 1, end).equals(Buffer.from(name))) return { mode: tree.toString("latin1", at, space), hash: tree.toString("hex", end + 1, end + 1 + size) };
     at = end + 1 + size;
   }
   return null;

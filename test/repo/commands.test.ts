@@ -97,15 +97,17 @@ for (const [format, length, text, rules] of TEST_RULES) {
   });
 }
 
-/** Each row is an object that hive.yaml is read through, and its name for git from the commit on. */
-const READ_THROUGH: [type: "commit" | "tree" | "blob", from: string][] = [
-  ["commit", ""],
-  ["tree", "^{tree}"],
-  ["blob", ":hive.yaml"],
+/** Each row is an object that hive.yaml is read through, its name for git from the commit on, and what is put in its place. Git can't read one of another type as what it should be. */
+const READ_THROUGH: [type: "commit" | "tree" | "blob", from: string, planted: "commit" | "tree" | "blob"][] = [
+  ["commit", "", "commit"],
+  ["tree", "^{tree}", "tree"],
+  ["tree", "^{tree}", "blob"],
+  ["blob", ":hive.yaml", "blob"],
+  ["blob", ":hive.yaml", "tree"],
 ];
 
-for (const [type, from] of READ_THROUGH) {
-  test(`no rules for the tests come of a ${type} that was put in the place of the one that hive.yaml is read through`, (t) => {
+for (const [type, from, planted] of READ_THROUGH) {
+  test(`no rules for the tests come of a ${planted} that was put in the place of the ${type} that hive.yaml is read through`, (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     const latest = commitToOrigin("hive.yaml", "test-shards: 4\n");
     assert.deepEqual(readTestRules(checkout), { shards: 4, testOn: {} }, "the real one, which this fetches");
@@ -119,15 +121,30 @@ for (const [type, from] of READ_THROUGH) {
       blob: made,
     };
     const hash = git(checkout, "rev-parse", `${latest}${from}`);
-    plantObject(checkout, hash, type, content[type]);
+    plantObject(checkout, hash, planted, content[planted]);
     assert.throws(() => readTestRules(checkout), (error) => {
       assert.ok(error instanceof HiveError);
+      if (planted !== type) {
+        assert.ok(error.message.startsWith(`git can't read the ${type} ${hash} in its objects, which hive needs for hive.yaml: `), error.message);
+        assert.ok(error.message.endsWith(". If it is damaged, git fsck in the repo lists it."), error.message);
+        return true;
+      }
       // Git may refuse such a commit by itself, before hive reads it.
       if (type !== "commit") assert.equal(error.message, `The content of the ${type} ${hash} in git's objects doesn't match its hash, so hive doesn't go by it for hive.yaml. Run git fsck in the repo, which lists what is damaged.`);
       return true;
     });
   });
 }
+
+test("a hive.yaml that is a folder on origin's default branch gives no rules for the tests, and is to be put right there", (t) => {
+  const { checkout, commitToOrigin } = clonedRepo(t);
+  commitToOrigin("hive.yaml/a.txt");
+  assert.throws(() => readTestRules(checkout), (error) => {
+    assert.ok(error instanceof HiveError);
+    assert.equal(error.message, "hive.yaml on origin's default branch can't be used:\n- git can't read it: it is no file there\nPut it right there. hive reads it again each time.");
+    return true;
+  });
+});
 
 test("a repo isn't taken for one with no origin when a signal ended the git that looks for it", (t) => {
   const { checkout } = clonedRepo(t);
