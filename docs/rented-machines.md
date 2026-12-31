@@ -670,8 +670,6 @@ hive rent spike
 
 By default, it says `Asked the dispatcher to rent up to 32 machines. The level stays low, which gives each back after 1 minute with no run.`, with the most of `max`, the level that holds and [its idle time](#set-how-long-a-machine-has-no-run-before-it-is-given-back). At a level with [spares](#set-how-many-spare-machines-a-level-keeps), it goes on with how many stay for longer, as in `, but for 1 spare while a run waits or a rented machine has one`.
 
-In [Herdr](your-cards-in-herdr.md#your-cards-in-herdr), the button **Spike** of hive-v3's Test balance, under the dropdown with the level, does the same with a click.
-
 **With no run, the default of 32 machines costs about 7 cents a minute** for as long as they are up, since they are about $4.20 an hour.
 
 - **It rents what is missing to the most of `max`,** whatever the most of the level that holds, so at `low` it goes past the default of 5. It counts every machine that the level's cap counts: each with the tag `hive-rent=yes` that is pending or running. With as many or more, it rents none. So a second spike while the machines of the first are up rents only as many as have gone.
