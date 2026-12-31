@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { heldBackOf, parseHiveFile, readAutomerge, readRepo } from "../../src/repo/commands.ts";
+import { heldBackOf, parseHiveFile, readAutomerge, readRepo, readTestRules } from "../../src/repo/commands.ts";
 import { HiveError } from "../../src/error.ts";
+import { git, gitRaw } from "../../src/git/git.ts";
 import { latestOf } from "../../src/git/origin.ts";
-import { TAMPERED, clonedRepo, cutOffGit, tamperedRepo } from "../fake-claude.ts";
+import { TAMPERED, clonedRepo, cutOffGit, plantObject, tamperedRepo } from "../fake-claude.ts";
 
 test("a repo's commands are those on origin's default branch, whatever the checkout's own file says", (t) => {
   const { checkout, commitToOrigin } = clonedRepo(t);
@@ -75,6 +76,56 @@ for (const [what, tamper] of TAMPERED) {
   test(`a repo's commands are those on origin's default branch, also after ${what}`, (t) => {
     const { checkout } = tamperedRepo(t, tamper);
     assert.deepEqual(readRepo(checkout).commands, ["just lint"]);
+  });
+}
+
+/** Each row is what git makes a repo's hashes with, how long they are, its hive.yaml on origin's default branch, and the rules for its tests then. */
+const TEST_RULES: [format: "sha1" | "sha256", length: number, text: string | null, rules: ReturnType<typeof readTestRules>][] = [
+  ["sha1", 40, "test-shards: 4\ntest-on: {tests: mini}\n", { shards: 4, testOn: { tests: "mini" } }],
+  ["sha256", 64, "test-shards: 4\ntest-on: {tests: mini}\n", { shards: 4, testOn: { tests: "mini" } }],
+  ["sha1", 40, null, { shards: null, testOn: {} }],
+];
+
+for (const [format, length, text, rules] of TEST_RULES) {
+  test(`the rules for the tests are those of ${text === null ? "a repo with no hive.yaml" : "hive.yaml"} at the root of origin's newest commit, with hashes of ${format}`, (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t, { format });
+    commitToOrigin("hive.yaml.md", "test-shards: 7\n");
+    commitToOrigin("sub/hive.yaml", "test-shards: 8\n");
+    if (text !== null) commitToOrigin("hive.yaml", text);
+    assert.equal(latestOf(checkout).commit.length, length);
+    assert.deepEqual(readTestRules(checkout), rules);
+  });
+}
+
+/** Each row is an object that hive.yaml is read through, and its name for git from the commit on. */
+const READ_THROUGH: [type: "commit" | "tree" | "blob", from: string][] = [
+  ["commit", ""],
+  ["tree", "^{tree}"],
+  ["blob", ":hive.yaml"],
+];
+
+for (const [type, from] of READ_THROUGH) {
+  test(`no rules for the tests come of a ${type} that was put in the place of the one that hive.yaml is read through`, (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    const latest = commitToOrigin("hive.yaml", "test-shards: 4\n");
+    assert.deepEqual(readTestRules(checkout), { shards: 4, testOn: {} }, "the real one, which this fetches");
+    const made = "test-shards: 9\n";
+    writeFileSync(path.join(checkout, "made.yaml"), made);
+    const blob = git(checkout, "hash-object", "-w", "made.yaml");
+    const tree = gitRaw(checkout, { input: `100644 blob ${blob}\thive.yaml\n` }, "mktree").trim();
+    const content = {
+      commit: gitRaw(checkout, {}, "cat-file", "commit", latest).replace(/^tree .*/, `tree ${tree}`),
+      tree: Buffer.concat([Buffer.from("100644 hive.yaml\0"), Buffer.from(blob, "hex")]),
+      blob: made,
+    };
+    const hash = git(checkout, "rev-parse", `${latest}${from}`);
+    plantObject(checkout, hash, type, content[type]);
+    assert.throws(() => readTestRules(checkout), (error) => {
+      assert.ok(error instanceof HiveError);
+      // Git may refuse such a commit by itself, before hive reads it.
+      if (type !== "commit") assert.equal(error.message, `The content of the ${type} ${hash} in git's objects doesn't match its hash, so hive doesn't go by it for hive.yaml. Run git fsck in the repo, which lists what is damaged.`);
+      return true;
+    });
   });
 }
 

@@ -13,7 +13,7 @@ import { parse } from "yaml";
 import { parseDesigns } from "./design.ts";
 import type { Designs } from "./design.ts";
 import { HiveError, saidBy } from "../error.ts";
-import { hasOrigin, latestOf, readAt } from "../git/origin.ts";
+import { hasOrigin, latestOf, readAt, readCheckedAt } from "../git/origin.ts";
 import type { Latest } from "../git/origin.ts";
 import { AREA, OWN, isName } from "../runner/reach.ts";
 import { TRACKERS } from "../trackers/index.ts";
@@ -58,9 +58,9 @@ export function readRepo(checkout: string, latest?: Latest): Rules {
   return { commands, settings: settings === null ? {} : parseSettings(settings), issues, design, shards, testOn };
 }
 
-/** How the tests of the repo `checkout` is of run through the dispatcher, by its hive.yaml in the newest commit on origin's default branch: its test-shards, and which areas are pinned to a machine. It reads no other file. */
+/** How the tests of the repo `checkout` is of run through the dispatcher, by its hive.yaml in the newest commit on origin's default branch: its test-shards, and which areas are pinned to a machine. It reads no other file, and gives no rules but throws when git's objects don't match their hashes, since an agent can write those. */
 export function readTestRules(checkout: string): Pick<Rules, "shards" | "testOn"> {
-  const file = hasOrigin(checkout) ? read(checkout, latestOf(checkout), COMMANDS_FILE) : null;
+  const file = hasOrigin(checkout) ? readChecked(checkout, latestOf(checkout), COMMANDS_FILE) : null;
   if (file === null) return { shards: null, testOn: {} };
   const { shards, testOn } = parseHiveFile(file);
   return { shards, testOn };
@@ -103,6 +103,15 @@ function read(checkout: string, { commit }: Latest, file: string): string | null
     return readAt(checkout, commit, file);
   } catch (error) {
     throw unusable(file, [`git can't read it: ${saidBy(error)}`]);
+  }
+}
+
+/** As read, for a file at the repo's root, but only what matches the hashes that git has it by. What doesn't is put right here and not on origin, so that error is given as it is. */
+function readChecked(checkout: string, { commit }: Latest, file: string): string | null {
+  try {
+    return readCheckedAt(checkout, commit, file);
+  } catch (error) {
+    throw error instanceof HiveError ? error : unusable(file, [`git can't read it: ${saidBy(error)}`]);
   }
 }
 

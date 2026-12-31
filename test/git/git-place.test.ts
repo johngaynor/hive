@@ -7,7 +7,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { saveRun } from "../../src/card/run-file.ts";
 import { HiveError } from "../../src/error.ts";
-import { checkoutOf, git, gitAside, gitIndexed, gitRaw, gitUnasked, settingOf, works } from "../../src/git/git.ts";
+import { checkoutOf, git, gitAside, gitBytes, gitIndexed, gitRaw, gitUnasked, settingOf, works } from "../../src/git/git.ts";
 import { NoGitThere, NoListing, worktreesIn } from "../../src/git/place.ts";
 import { readPull } from "../../src/git/pulls.ts";
 import { dropWorktree, makeThrowaway, makeWorktree, removeThrowaway, removeWorktree, worktreesOf } from "../../src/git/worktree.ts";
@@ -118,6 +118,7 @@ const WAYS: [name: string, run: (folder: string) => unknown][] = [
   ["git", (folder) => git(folder, "status")],
   ["git, for a command that runs no hook", (folder) => git(folder, "rev-parse", "HEAD")],
   ["gitRaw", (folder) => gitRaw(folder, {}, "status")],
+  ["gitBytes", (folder) => gitBytes(folder, {}, "status")],
   ["gitIndexed", (folder) => gitIndexed(folder, path.join(path.dirname(folder), "index"), "write-tree")],
   ["gitUnasked", (folder) => gitUnasked(folder, 10_000, "status")],
   ["gitAside", (folder) => gitAside(folder, {}, "status")],

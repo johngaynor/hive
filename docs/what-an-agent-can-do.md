@@ -50,6 +50,11 @@ While a card's step has subagents open, hive notes them in `hive-subagents.txt` 
 
 A command can still write the rest of the card's own git folder and of the shared one, which commits need.
 
+**So a script of an agent's can put another file in the place of one in git's objects,** under the hash of the real one. hive's tests do that with the `hive.yaml` of origin's newest commit, and git gives the other one as if it were real. When it is the commit or its root tree that was replaced, git was seen to refuse it by itself.
+
+- **`hive test` checks what it reads.** It takes `test-shards` and `test-on` from `hive.yaml` only when the commit, its root tree and the file each match their hash. When one doesn't, [the tests run as one, with no area pinned](tests.md#a-test-area-that-runs-on-one-machine), and `hive test` says why. Run `git fsck` in the repo then, which lists what is damaged.
+- **What else hive reads from that commit isn't checked so yet,** such as `commands`, `automerge` and the other keys of `hive.yaml`, and `.claude/settings.json`.
+
 **What is made after the session starts is kept only in part.** Until the session ends:
 
 - **On a Mac,** a command can write the git folder of a worktree that is made after that, such as its `HEAD` and `index`, but not its `commondir`, `gitdir`, `config.worktree`, `modules` or `hive-` files, which hive gives the sandbox by wildcards.

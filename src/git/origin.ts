@@ -1,10 +1,16 @@
 // Asks a repo's origin which commit is the newest on its default branch. What
 // the repo's own refs say of that doesn't count: all of its worktrees share
 // them, so a card's agent can point them at a commit that no one has reviewed.
-// The hash of a commit can only ever mean that commit, so hive goes by that.
+// The hash of a commit can only ever mean that commit, so hive goes by that. But
+// that holds only for content that was checked against it. The worktrees share
+// the repo's objects too, where an agent can put another file in the place of
+// one. Git was seen to refuse a commit like that, and a tree in `git ls-tree`,
+// but to give such a file as if it were the real one. readCheckedAt checks all
+// that it reads. The other functions here that read a file don't.
 
+import { createHash } from "node:crypto";
 import { HiveError, saidBy } from "../error.ts";
-import { git, gitRaw, works } from "./git.ts";
+import { git, gitBytes, gitRaw, works } from "./git.ts";
 import { checkListing } from "./place.ts";
 
 /** The default branch on origin. */
@@ -78,7 +84,35 @@ export function readAt(checkout: string, commit: string, file: string): string |
   return git(checkout, "cat-file", "blob", `${commit}:${file}`);
 }
 
-/** The same, but a link is followed to the file it names in the commit. One that leads out of the repo, or to nothing, gives null. */
+/**
+ * The text of a file at the repo's root, as readAt gives it, but only when it is
+ * what the commit really holds: the commit, its tree and the file are each
+ * checked against their hash. Throws a HiveError when one doesn't match.
+ */
+export function readCheckedAt(checkout: string, commit: string, file: string): string | null {
+  const read = (type: "commit" | "tree" | "blob", hash: string): Buffer => {
+    const content = gitBytes(checkout, { maxBuffer: Infinity }, "cat-file", type, hash);
+    const made = createHash(hash.length === 40 ? "sha1" : "sha256").update(`${type} ${content.length}\0`).update(content).digest("hex");
+    if (made !== hash) throw new HiveError(`The content of the ${type} ${hash} in git's objects doesn't match its hash, so hive doesn't go by it for ${file}. Run git fsck in the repo, which lists what is damaged.`);
+    return content;
+  };
+  const tree = read("commit", commit).toString("latin1", "tree ".length, "tree ".length + commit.length); // Its first line is always that.
+  const blob = hashIn(read("tree", tree), file, commit.length / 2);
+  return blob === null ? null : read("blob", blob).toString("utf8").trim();
+}
+
+/** The hash that a tree has for `name`, or null when it has no such entry. Each entry is its mode, a space, its name, a NUL and its hash, in `size` bytes. */
+function hashIn(tree: Buffer, name: string, size: number): string | null {
+  for (let at = 0; at < tree.length; ) {
+    const end = tree.indexOf(0, at);
+    const hash = tree.subarray(end + 1, end + 1 + size);
+    if (tree.subarray(tree.indexOf(" ", at) + 1, end).equals(Buffer.from(name))) return hash.toString("hex");
+    at = end + 1 + size;
+  }
+  return null;
+}
+
+/** The same as readAt, but a link is followed to the file it names in the commit. One that leads out of the repo, or to nothing, gives null. */
 export function readLinkedAt(checkout: string, commit: string, file: string): string | null {
   const found = gitRaw(checkout, { input: `${commit}:${file}\n` }, "cat-file", "--batch-check", "--follow-symlinks");
   const blob = /^([0-9a-f]{40,64}) blob \d+\n$/.exec(found)?.[1]; // For any other, git says what it is instead, such as dangling.
