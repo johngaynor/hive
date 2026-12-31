@@ -4,8 +4,7 @@
 // ~/.hive/dispatcher/rent-figures.json has only what was set, by level and figure,
 // as in `{"low":{"wait":3,"most":10}}`, so that a default that changes later counts
 // for all who didn't set that figure. hive rent reset takes a figure out again.
-// level.ts has which level holds, and scaler.ts goes by its figures. A spike goes by
-// the most of max.
+// level.ts has which level holds, and scaler.ts goes by its figures.
 //
 // ~/.hive/dispatcher/rent-idle is from before each level had an idle time of its own.
 // It has one for low, moderate and aggressive, as a whole number of minutes, such as

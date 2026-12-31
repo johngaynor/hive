@@ -13,7 +13,7 @@ import { readScaled } from "../../src/runner/scaler-log.ts";
 import type { GaveBack } from "../../src/runner/scaler-log.ts";
 import { test, until } from "../dispatching.ts";
 import { MINUTE } from "./dispatcher-shared.ts";
-import { DAY, LOOK, SECOND, allEnded, busyMini, drawn, givenBackAtOnce, isFree, sceneOf, sorted, spiked } from "./rent-level-shared.ts";
+import { DAY, LOOK, SECOND, allEnded, busyMini, drawn, givenBackAtOnce, isFree, rentedAtMax, sceneOf, sorted } from "./rent-level-shared.ts";
 import type { Scene, Working } from "./rent-level-shared.ts";
 
 /** Each row is how things stand, the level, or null when none was set, and what happens then. */
@@ -214,11 +214,11 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     },
   ],
   [
-    "a spiked machine is given back once it has been connected with no run for a minute, and not at 59 seconds, and its line says why",
+    "a machine rented at max is given back once it has been connected with no run for a minute, and not at 59 seconds, and its line says why",
     "low",
     async (scene) => {
       const { cloud, look, pass, works } = scene;
-      await spiked(scene, 2);
+      await rentedAtMax(scene, 2);
       const first = await works("ubuntu@rent-10001");
       pass(SECOND);
       await works("ubuntu@rent-10002");
@@ -231,12 +231,12 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     },
   ],
   [
-    "a spiked machine isn't given back while a run waits that it could take, and is a minute after another one took that run",
+    "a machine rented at max isn't given back while a run waits that it could take, and is a minute after another one took that run",
     "low",
     async (scene) => {
       const { look, connects, handsIn } = scene;
       const mini = await busyMini(scene);
-      await spiked(scene, 1);
+      await rentedAtMax(scene, 1);
       await connects("ubuntu@rent-10001");
       await handsIn("a");
       assert.deepEqual(await look(5 * MINUTE), []);
@@ -247,21 +247,21 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     },
   ],
   [
-    "spiked machines that are still starting are waited for, for 10 minutes",
+    "machines rented at max that are still starting are waited for, for 10 minutes",
     "low",
     async (scene) => {
       const { look } = scene;
-      await spiked(scene, 32);
+      await rentedAtMax(scene, 32);
       assert.deepEqual(await look(10 * MINUTE - LOOK), []);
       assert.deepEqual(sorted(await look()), drawn(32));
     },
   ],
   [
-    "none of 32 spiked machines is given back for being over the cap of 5, and low rents no more until fewer than 5 are rented",
+    "at low, none of 32 machines rented at max is given back for being over the cap of 5, and low rents no more until fewer than 5 are rented",
     "low",
     async (scene) => {
       const { cloud, look, works, handsIn } = scene;
-      await spiked(scene, 32);
+      await rentedAtMax(scene, 32);
       const machines: Working[] = [];
       for (const name of drawn(5)) {
         const machine = await works(`ubuntu@${name}`);
@@ -281,11 +281,11 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     },
   ],
   [
-    "at off, a spiked machine with no run is given back at the next look, and one with a run once that has ended",
+    "at off, a machine rented at max with no run is given back at the next look, and one with a run once that has ended",
     "low",
     async (scene) => {
       const { here, cloud, look, works, handsIn } = scene;
-      await spiked(scene, 2);
+      await rentedAtMax(scene, 2);
       const busy = await works("ubuntu@rent-10001");
       const run = await handsIn("a");
       await until("it has a run", () => busy.has() !== null);
