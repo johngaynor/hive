@@ -1,15 +1,16 @@
 // Prints the level at which the dispatcher rents machines by itself, with until
 // when it holds, whether this computer's dispatcher runs, with what the rented
 // machines cost together for an hour, how many runs wait, how many rented machines
-// have a run and are idle, and why a rent was refused, what each level does, and
-// what the scaler did, with why, as JSON. autoscaler-tile.js draws it. It goes by
-// the files of the level and of what the user set of the levels' figures, the
-// dispatcher, scaler.jsonl and LEVELS alone, and never asks AWS.
+// have a run and are idle, and why a rent was refused, what each level does, with
+// each of its figures that can be set, and what the scaler did, with why, as JSON.
+// autoscaler-tile.js draws it. It goes by the files of the level and of what the
+// user set of the levels' figures, the dispatcher, scaler.jsonl and LEVELS alone,
+// and never asks AWS.
 
 import { HiveError, saidBy } from "../../../src/error.ts";
 import { plain } from "../../../src/plain.ts";
-import { LEVELS, figuresNow } from "../../../src/runner/figures.ts";
-import type { Figures, Level, LevelFigures } from "../../../src/runner/figures.ts";
+import { LEVELS, figuresNow, listFigures } from "../../../src/runner/figures.ts";
+import type { Figures, Level, LevelFigures, ListedFigure, Shards } from "../../../src/runner/figures.ts";
 import { holdsAt, readLevels } from "../../../src/runner/level.ts";
 import { momentOf } from "../../../src/runner/prices.ts";
 import { readScaled } from "../../../src/runner/scaler-log.ts";
@@ -43,13 +44,19 @@ interface Running {
 /** Whether a dispatcher runs, and how things stand there. */
 type Dispatcher = { state: "off" } | Running;
 
-/** What a level does, in words: what a machine is rented for, how many are at most, and how long one has no run before it is given back, with a dash for each of the three when it can't be told. One that `needsTime` can't be set from now on. */
+/** What a level does, in words: what a machine is rented for, how many are at most, how long one has no run before it is given back, and as how many shards a run goes at most, with a dash for each of the four when it can't be told. One that `needsTime` can't be set from now on. */
 interface LevelRow {
   level: string;
   rents: string;
   most: string;
   idle: string;
+  shards: string;
   needsTime: boolean;
+}
+
+/** That with each figure that can be set at the level, as hive rent set lists it, or null when hive can't list them. */
+interface SetLevelRow extends LevelRow {
+  figures: Omit<ListedFigure, "level">[] | null;
 }
 
 type Known = Rented | GaveBack | Refused | LevelChange;
@@ -64,19 +71,32 @@ interface Did {
 
 /** What the Autoscaler tile draws: what each level does, the level that holds, or why it can't be read, the dispatcher, or why it can't answer, and the newest lines of what the scaler did, the newest first, with why when they can't be read. */
 export interface Autoscaler {
-  levels: LevelRow[];
+  levels: SetLevelRow[];
   level: Holds | { level: null; problem: string };
   dispatcher: Dispatcher | { state: "unknown"; problem: string };
   did: { lines: Did[]; problem?: string };
 }
 
-/** What each level does, in words, with off first and the others in the order that they are given in. `levels` is null when the figures that the user set can't be told. Then the rows are those of the defaults, with a dash for what a machine is rented for and for the idle time at each level where one is for the runs that wait, and for how many are at most at each level that rents any. `noIdle` has each level whose idle time alone can't be told, which gets a dash for it. `eachShard` is whether a machine is rented for each shard that waits, as rentsForShards says, so that the words name shards beside runs. */
-export function levelRows(levels: LevelFigures | null, noIdle: Partial<Record<Level, string>> = {}, eachShard = true): LevelRow[] {
+/** What each level does, in words, with off first and the others in the order that they are given in. `levels` is null when the figures that the user set can't be told. Then the rows are those of the defaults, with a dash for what a machine is rented for and for the idle time at each level where one is for the runs that wait, for how many are at most at each level that rents any, and for the shards at every level. `noIdle` has each level whose idle time alone can't be told, which gets a dash for it, and `noShards` the same for the shards. `eachShard` is whether a machine is rented for each shard that waits, as rentsForShards says, so that the words name shards beside runs. */
+export function levelRows(levels: LevelFigures | null, noIdle: Partial<Record<Level, string>> = {}, eachShard = true, noShards: Partial<Record<Level, string>> = {}): LevelRow[] {
   const { off, ...others } = levels ?? LEVELS;
   return Object.entries({ off, ...others }).map(([level, figures]) => {
     const isUnknown = levels === null && rentsByRuns(figures);
-    return { level, rents: isUnknown ? "–" : rentsFor(figures, eachShard), most: levels === null && figures.most > 0 ? "–" : String(figures.most), idle: isUnknown || level in noIdle ? "–" : idleFor(figures.idle), needsTime: figures.holds };
+    return { level, rents: isUnknown ? "–" : rentsFor(figures, eachShard), most: levels === null && figures.most > 0 ? "–" : String(figures.most), idle: isUnknown || level in noIdle ? "–" : idleFor(figures.idle), shards: levels === null || level in noShards ? "–" : shardsAt(figures.shards), needsTime: figures.holds };
   });
+}
+
+const shardsAt = (shards: Shards) => (shards === "auto" ? "Auto" : shards === "off" ? "Off" : String(shards));
+
+/** Those rows, each with the level's figures that can be set. hive lists none when any of its files of them can't be used, also the older two alone. */
+function withFigures(rows: LevelRow[]): SetLevelRow[] {
+  let listed: ListedFigure[] | null = null;
+  try {
+    listed = listFigures();
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+  }
+  return rows.map((row) => ({ ...row, figures: listed?.filter(({ level }) => level === row.level).map(({ level: _, ...figure }) => figure) ?? null }));
 }
 
 /** Whether machines are rented for the runs that wait at a level with those figures. These are the levels at which the time that a run waits and the idle time can be set. */
@@ -147,7 +167,8 @@ async function autoscaler(): Promise<Autoscaler> {
     unless(standsHere(), (error) => error),
   ]);
   const now = figuresNow();
-  return { levels: now.figures === null ? levelRows(null) : levelRows(now.figures, now.noIdle, rentsForShards(stands)), level, dispatcher: dispatcherIn(stands), did: didHere() };
+  const rows = now.figures === null ? levelRows(null) : levelRows(now.figures, now.noIdle, rentsForShards(stands), now.noShards);
+  return { levels: withFigures(rows), level, dispatcher: dispatcherIn(stands), did: didHere() };
 }
 
 // Each text shows control characters as signs, as all that hive prints in a terminal does.
