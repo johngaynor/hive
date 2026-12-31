@@ -3,7 +3,7 @@
 // its default branch. The agents' sandbox and the tests' keep both from the
 // settings in the repo's git folder, but not from a file that those include.
 
-import { lstatSync, readlinkSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readlinkSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { git, gitRaw } from "./git.ts";
@@ -25,40 +25,56 @@ const MOST_LINKS = 40;
  * the checkout, in the repo's main folder, in either git folder, in one of the
  * `temporary` folders and in a package cache, also when only a link that leads to
  * it is there. The settings that git itself keeps in the git folders are guarded
- * by the sandboxes, so they don't count. A file that the settings include counts
- * also while it is missing or empty, or while its condition doesn't hold, since an
- * agent could fill it for just as long as hive asks origin. It throws when git
- * can't list its settings, or when a path can't be followed.
+ * by the sandboxes, so they don't count. The user's own file, and one that the
+ * settings include, count also while they are missing or empty, or while a
+ * condition doesn't hold, since an agent could fill one for just as long as hive
+ * asks origin. The system's file counts only while it has a setting, since git has
+ * said where that is only since some version. It throws when git can't list its
+ * settings, or when a path can't be followed.
  */
 export function settingsAgentsCanWrite(checkout: string, temporary: string[] = TEMPORARY): string | null {
   const [top = "", own = "", shared = ""] = git(checkout, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir").split("\n");
   const caches = CACHES.map((name) => path.join(homedir(), name));
   const open = [top, worktreesOf(checkout).repo, own, shared, ...temporary, ...caches].map((folder) => folderAt(follow(folder).real));
   const guarded = [path.join(shared, "config"), path.join(shared, "config.worktree"), path.join(own, "config.worktree")].map((file) => path.join(follow(path.dirname(file)).real, path.basename(file)));
-  const isOpen = ([file, isIncluded]: [file: string, isIncluded: boolean]) => {
+  const isOpen = (file: string, isIncluded: boolean) => {
     const { real, entered } = follow(file);
     if (!isIncluded && guarded.includes(real)) return false; // One that is included could be a link that an agent can lead elsewhere.
     return entered.some((folder) => open.some((one) => isSame(one, folderAt(folder))));
   };
-  const [found] = [...filesOf(checkout, top)].find(isOpen) ?? [];
-  return found === undefined ? null : path.normalize(found);
+  const files = new Map(ownFiles(top).map((file) => [file, false]));
+  addListed(files, checkout, top);
+  for (const [file, isIncluded] of files) { // Also goes through those that are added meanwhile.
+    if (isOpen(file, isIncluded)) return path.normalize(file);
+    // By itself, since git doesn't read a file whose condition doesn't hold, and so doesn't list what that includes.
+    if (isIncluded && existsSync(file)) addListed(files, checkout, top, "--file", file);
+  }
+  return null;
 }
 
-/** The files that git takes its settings from in `checkout`, whose top is `top`, and those that these include, each by its full path, with whether a setting includes it. */
-function filesOf(checkout: string, top: string): Map<string, boolean> {
-  const files = new Map<string, boolean>();
+/** The files that git reads a user's own settings from, also while they aren't there or are empty, when git lists nothing of them. */
+function ownFiles(top: string): string[] {
+  const { GIT_CONFIG_GLOBAL: only, XDG_CONFIG_HOME: folder } = process.env;
+  if (only !== undefined) return only === "" ? [] : [from(top, only)];
+  return [path.join(homedir(), ".gitconfig"), from(top, path.join(folder || path.join(homedir(), ".config"), "git/config"))];
+}
+
+/** Adds the files that git takes its settings from in `checkout`, whose top is `top`, or with --file only that one, and those that these include, each by its full path, with whether a setting includes it. */
+function addListed(files: Map<string, boolean>, checkout: string, top: string, ...of: string[]): void {
   // Each setting is where it comes from, a NUL, its name, a line break, its value and a NUL. One with no value has no line break.
-  const parts = gitRaw(checkout, { maxBuffer: Infinity }, "config", "--list", "--show-origin", "--null").split("\0");
+  const parts = gitRaw(checkout, { maxBuffer: Infinity }, "config", ...of, "--list", "--show-origin", "--null").split("\0");
   for (let i = 0; i + 1 < parts.length; i += 2) {
     const [origin, setting] = [parts[i]!, parts[i + 1]!];
     if (!origin.startsWith("file:")) continue; // Such as those that hive itself gives git.
     const file = from(top, origin.slice("file:".length));
-    files.set(file, files.get(file) ?? false);
+    if (!files.has(file)) files.set(file, false);
     const [, value] = /^include(?:if\.[^\n]*)?\.path\n([^]+)$/i.exec(setting) ?? [];
     if (value === undefined || /^(~[^/]|%\()/.test(value)) continue; // Where git finds another user's home folder, or its own, isn't known here.
-    files.set(value.startsWith("~") ? from(homedir(), value.replace(/^~\/*/, "")) : from(path.dirname(file), value), true);
+    const included = value.startsWith("~") ? from(homedir(), value.replace(/^~\/*/, "")) : from(path.dirname(file), value);
+    if (files.get(included) === true) continue;
+    files.delete(included); // So that it goes to the end, and is looked at as one that is included.
+    files.set(included, true);
   }
-  return files;
 }
 
 /** A path from `folder`, or the path itself when it is a full one. It keeps each .., since what that leads to depends on the links before it. */

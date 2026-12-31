@@ -13,7 +13,7 @@ import type { TestContext } from "node:test";
 import { HOST, MOST_PACKAGES, PACKAGES, ask, asText } from "../../src/runner/reach.ts";
 import { git } from "../../src/git/git.ts";
 import { bothIdle, otherComputer, ownTokenOf, portOf, rowsIn, startDispatcher, startTest, startWorker, tokenOf } from "../dispatching.ts";
-import { clonedRepo, commands, until } from "../fake-claude.ts";
+import { clonedRepo, commands, setEnv, until } from "../fake-claude.ts";
 import { standIn, test } from "./dispatcher-shared.ts";
 
 const CANT = "couldn't install the packages in test-packages: E: Unable to locate package zip";
@@ -35,8 +35,9 @@ exec /bin/bash "$@"`,
 /** The packages that the runs on the computer with that home folder were given, one line for each run. */
 const packagesIn = (home: string) => (existsSync(path.join(home, "packages")) ? readFileSync(path.join(home, "packages"), "utf8").trim().split("\n") : []);
 
-/** A checkout whose hive.yaml on origin is `text`, when it is given one. */
+/** A checkout whose hive.yaml on origin is `text`. The user's own settings of git are in no file that an agent can write, as on a real computer, since the tests' home folder is in a temporary folder. */
 function repoWith(t: TestContext, text: string): string {
+  setEnv(t, "GIT_CONFIG_GLOBAL", "/dev/null");
   const { checkout, commitToOrigin } = clonedRepo(t);
   commitToOrigin("justfile");
   commitToOrigin("hive.yaml", text);

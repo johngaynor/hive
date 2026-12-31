@@ -198,6 +198,7 @@ for (const [of, when, older, knows, says, asks] of OLDER) {
       areas: () => startTest(t, undefined, "tests", "step"),
       "a pinned area": () => startTest(t, pinnedRepo(t, "mini").checkout, PINNED_AREA),
       packages: () => {
+        setEnv(t, "GIT_CONFIG_GLOBAL", "/dev/null"); // As in dispatcher-packages.test.ts.
         const { checkout, commitToOrigin } = clonedRepo(t);
         commitToOrigin("hive.yaml", "test-packages: [zip]\n");
         git(checkout, "pull", "--quiet");
@@ -505,6 +506,7 @@ const WIDER: [of: string, file: string, areas: string[], runs: string[], says: [
 
 for (const [of, file, areas, runs, says, { just, state, history, times, forAgent } = {}] of WIDER) {
   test(`a run of ${of} is handed in as ${runs.join(", and ")}, and hive test says first which areas are pinned, or why none is, why the rest isn't split, and whether the last shards were uneven`, async (t) => {
+    setEnv(t, "GIT_CONFIG_GLOBAL", "/dev/null"); // As in dispatcher-packages.test.ts.
     const asked: string[] = [];
     const needed: unknown[] = [];
     const answers = (answer: ServerResponse, { method, url, headers }: IncomingMessage) => {

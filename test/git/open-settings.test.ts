@@ -70,7 +70,34 @@ const PLACES: [where: string, set: (at: Places) => string | null][] = [
     symlinkSync(put(path.join(checkout, "a.cfg")), path.join(home, ".gitconfig"));
     return path.join(home, ".gitconfig");
   }],
-  ["the repo's own settings, as a link to elsewhere", ({ shared, safe }) => {
+  ["a ~/.gitconfig that is a link to an empty file in the checkout", ({ home, checkout }) => {
+    symlinkSync(put(path.join(checkout, "a.cfg"), ""), path.join(home, ".gitconfig"));
+    return path.join(home, ".gitconfig");
+  }],
+  ["a ~/.config that is a link into the main folder, where nothing is yet", ({ home, main }) => {
+    symlinkSync(path.join(main, "dotfiles"), path.join(home, ".config"));
+    return path.join(home, ".config/git/config");
+  }],
+  ["an empty file in the checkout, by XDG_CONFIG_HOME", ({ checkout }) => {
+    process.env.XDG_CONFIG_HOME = path.join(checkout, "xdg");
+    return put(path.join(checkout, "xdg/git/config"), "");
+  }],
+  ["an empty file in the checkout, by GIT_CONFIG_GLOBAL, in place of the one in the home folder", ({ checkout, home }) => {
+    symlinkSync(path.join(checkout, "b.cfg"), path.join(home, ".gitconfig"));
+    process.env.GIT_CONFIG_GLOBAL = path.join(checkout, "a.cfg");
+    return put(path.join(checkout, "a.cfg"), "");
+  }],
+  ["a file that is included by one that is included only on another branch", ({ main, safe, temporary }) => {
+    const file = path.join(temporary, "b.cfg");
+    include(main, put(path.join(safe, "a.cfg"), `[include]\n\tpath = ${file}\n`), "includeIf.onbranch:none.path");
+    return file;
+  }],
+  ["a file that is included only on another branch, and includes itself and one that isn't there, where no agent can write", ({ main, safe }) => {
+    const file = path.join(safe, "a.cfg");
+    include(main, put(file, "[include]\n\tpath = a.cfg\n\tpath = b.cfg\n"), "includeIf.onbranch:none.path");
+    return null;
+  }],
+  ["the repo's own settings, as a link to elsewhere",({ shared, safe }) => {
     const file = path.join(shared, "config");
     renameSync(file, path.join(safe, "config"));
     symlinkSync(path.join(safe, "config"), file);
@@ -97,6 +124,7 @@ for (const [where, set] of PLACES) {
 
 test("the folders that count as temporary, when none are given, have the system's own among them", (t) => {
   const { checkout } = clonedRepo(t);
+  setEnv(t, "GIT_CONFIG_GLOBAL", "/dev/null"); // The tests' home folder is in a temporary folder too.
   const outside = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-outside-")));
   t.after(() => rmSync(outside, { recursive: true }));
   assert.equal(settingsAgentsCanWrite(checkout), null, "the repo is in it, but its own settings are guarded");
