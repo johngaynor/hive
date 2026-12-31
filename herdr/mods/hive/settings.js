@@ -601,7 +601,7 @@ export class Settings {
       try {
         const { figures, problem } = await runFigures(key === null ? [] : isReset ? ["--reset", ...key.split(" ")] : [...key.split(" "), sent.trim()]);
         if (key !== null) {
-          // A figure can be put back also when there is a problem, which is then that the older rent-idle can't be removed.
+          // A figure can be put back also when there is a problem, which is then that the older rent-idle or rent-shards can't be removed.
           const isDone = isReset ? !figures.find(({ level, figure }) => figureKey(level, figure) === key).isSet : problem === null;
           if (isDone && box.value() === sent) this.figureFilled[key] = sent; // So that the box gets the figure that holds.
           else if (isDone || !isReset) this.figureFilled[key] = null; // Which no box has, so that its text stays, also when the figure from before was typed again meanwhile.
@@ -987,7 +987,7 @@ async function runBilling(mode) {
   return stdout.trim();
 }
 
-/** What rent-figures.ts says of the figures of the rent levels, as `{ figures, problem }`, once it has saved one as `change` says, such as `["low", "wait", "3"]`, or put one back, as with `["--reset", "low", "wait"]`, when that isn't empty. `figures` are those that hold, each as listFigures in src/runner/figures.ts has it, but with no `m` after a time, and `problem` is why the one in `change` wasn't saved or put back, or that it was but the older rent-idle can't be removed, or null. It throws an Error that says why when the figures can't be read. */
+/** What rent-figures.ts says of the figures of the rent levels, as `{ figures, problem }`, once it has saved one as `change` says, such as `["low", "wait", "3"]`, or put one back, as with `["--reset", "low", "wait"]`, when that isn't empty. `figures` are those that hold but the shards, each as listFigures in src/runner/figures.ts has it, but with no `m` after a time, and `problem` is why the one in `change` wasn't saved or put back, or that it was but the older rent-idle or rent-shards can't be removed, or null. It throws an Error that says why when the figures can't be read. */
 async function runFigures(change) {
   const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/rent-figures.ts`, ...change]);
   if (code !== 0) throw new Error(stderr.trim() || `node ended with ${code}`);

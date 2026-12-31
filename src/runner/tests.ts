@@ -36,8 +36,9 @@ import { nth, plain, quoted } from "../plain.ts";
 import { AREA, AREAS, NOT_RUN, PINNED, SHARDS, WITHOUT, ask as askDispatcher, dispatcherHere, linesFrom, ownName, ownNameOrOwn } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
 import { position } from "../card/position.ts";
-import { readRentShards } from "./rent-shards.ts";
-import type { Setting } from "./rent-shards.ts";
+import { readFigures } from "./figures.ts";
+import type { Level, Shards } from "./figures.ts";
+import { levelNow } from "./level.ts";
 import { RUNS_FOLDER, howEnded, keepRun, outputOf, whenFree } from "./runs.ts";
 import { openOwn } from "../files.ts";
 import { fileOf, git, gitRaw } from "../git/git.ts";
@@ -89,8 +90,8 @@ exit $code`;
  * computer, they go through that, and as shards, as testInParts says, when the
  * test-shards in the repo's hive.yaml on origin's default branch is true or a
  * number, they took long enough before, or are estimated to, as shardsWanted says, and 2 or more machines
- * could take them, also ones that the dispatcher may still rent, as shardsNow says. A number of hive rent
- * shards is the most that they go as, and while that is off, they go as one, as neverSplit says. Each area of the
+ * could take them, also ones that the dispatcher may still rent, as shardsNow says. A number that is set as the
+ * shards of the rent level that holds is the most that they go as, and while those are off, they go as one, as neverSplit says. Each area of the
  * run that test-on there pins goes as a run of its own, only to the machine that it is pinned to, and the rest leaves it out, as
  * partsOf says. Otherwise they run here, one run of all the tests at a time, on a Mac in
  * hive's sandbox, as on a worker, and in the checkout of hive that runs this
@@ -136,9 +137,8 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
         for (const { area, machine } of pins) console.error(plain(`${area} runs on ${machine}, where the repo's hive.yaml pins it.`));
         const rest = restOf(areas, pins);
         const { wanted, estimate } = shards === null || rest === null ? AS_ONE : shardsWanted(checkout, rest, pinned);
-        const setting = wanted === 1 ? "auto" : rentShardsOrAuto();
         const hasPins = pins.length > 0;
-        const { split, fewer } = shards === null || wanted === 1 ? { split: null } : setting === "off" ? neverSplit(hasPins) : await shardsNow(wanted, setting === "auto" ? Infinity : setting, shards, hasPins);
+        const { split, fewer } = shards === null || wanted === 1 ? { split: null } : await splitAtLevel(wanted, shards, hasPins);
         if (split !== null && estimate !== null) console.error(`hive has counted no run of these tests that passed, so it estimates ${Math.round(estimate)} seconds, by ${TIMES}.`);
         const parts = partsOf(rest, pins, split);
         const queued: Queued = { split: randomUUID(), wanted, why: fewer };
@@ -377,14 +377,20 @@ interface Queued {
 /** What the dispatcher is told when it couldn't say how its machines stand, or had just ended. */
 const CANT_SAY = "the dispatcher couldn't say which machines are free";
 
+/** Into how many shards a run goes now, as shardsNow has it, by the shards of the rent level that holds, or as one while those are off. */
+async function splitAtLevel(wanted: number, testShards: number, hasPins: boolean): Promise<{ split: Split | null; fewer?: string }> {
+  const { level, shards } = shardsOrAuto();
+  return shards === "off" ? neverSplit(level, hasPins) : shardsNow(wanted, { level, most: shards === "auto" ? Infinity : shards }, testShards, hasPins);
+}
+
 /**
  * Into how many shards a run goes now that is best split into `wanted`, 2 or more,
- * as shardsWanted has it, when `set` is the number of hive rent shards, or Infinity
- * when that is auto, and `testShards` is the most that the repo's hive.yaml
+ * as shardsWanted has it, when `most` is the number that is set as the shards of `level`,
+ * the rent level that holds, or Infinity at auto, and `testShards` is the most that the repo's hive.yaml
  * gives, or Infinity when that sets no most. It asks the dispatcher how its
  * machines stand, just before the run is handed in. The run goes as one, and it says why, when fewer than
  * 2 machines could take it, or when the dispatcher can't say. Otherwise it goes as the
- * smallest of `wanted`, `set`, `testShards` and the number of machines that could take it,
+ * smallest of `wanted`, `most`, `testShards` and the number of machines that could take it,
  * and the first of those that is the smallest is why. It is said to be by how long
  * the tests took also when mostShards made `wanted` smaller, or when that goes by an estimate. The runs
  * that wait change nothing of it. The machines that could take it are the connected ones, as
@@ -397,7 +403,7 @@ const CANT_SAY = "the dispatcher couldn't say which machines are free";
  * for a run that goes as one, and `fewer` is why it isn't `wanted`, in the words that
  * the Services tile shows.
  */
-async function shardsNow(wanted: number, set: number, testShards: number, hasPins: boolean): Promise<{ split: Split | null; fewer?: string }> {
+async function shardsNow(wanted: number, { level, most }: { level: Level | null; most: number }, testShards: number, hasPins: boolean): Promise<{ split: Split | null; fewer?: string }> {
   const why = asOne(hasPins);
   const stands = await standsOrWhy(hasPins);
   if (stands === null) return { split: null, fewer: CANT_SAY };
@@ -407,9 +413,9 @@ async function shardsNow(wanted: number, set: number, testShards: number, hasPin
     console.error(`${why} ${fewer}.`);
     return { split: null, fewer };
   }
-  const n = Math.min(wanted, set, testShards, machines);
+  const n = Math.min(wanted, most, testShards, machines);
   if (n === wanted) return { split: { n, why: "by how long they took before" } };
-  if (n === set) return { split: { n, why: "as hive rent shards says" }, fewer: `hive rent shards is ${n}` };
+  if (n === most) return { split: { n, why: `as hive rent set ${level} shards says` }, fewer: `shards at ${level} is ${n}` };
   if (n === testShards) return { split: { n, why: "as the repo's hive.yaml says" }, fewer: `test-shards in hive.yaml is ${n}` };
   return { split: { n, why: "one for each machine that could take them" }, fewer: `only ${n} machines could take them` };
 }
@@ -428,22 +434,26 @@ async function standsOrWhy(hasPins: boolean): Promise<Stands | null> {
 }
 
 /**
- * What hive rent shards is set to, or auto when that can't be told, for which hive test
- * says why. runTests asks it only for a run that wants 2 or more shards, so that no
- * other says that the file can't be read.
+ * The rent level that holds now and its shards, or null and auto when either can't be
+ * told, for which hive test says why. runTests asks it only for a run that wants 2 or
+ * more shards, so that no other says that a file can't be read.
  */
-function rentShardsOrAuto(): Setting {
+function shardsOrAuto(): { level: Level | null; shards: Shards } {
   try {
-    return readRentShards();
+    const level = levelNow();
+    const { figures, noShards } = readFigures();
+    const why = noShards[level];
+    if (why !== undefined) throw new HiveError(why);
+    return { level, shards: figures[level].shards };
   } catch (error) {
-    console.error(plain(`The tests go as if hive rent shards were auto, since hive can't tell what it is set to: ${saidBy(error)}`));
-    return "auto";
+    console.error(plain(`The tests go as if the level's shards were auto, since hive can't tell what they are set to: ${saidBy(error)}`));
+    return { level: null, shards: "auto" };
   }
 }
 
-/** How a run that is best split into 2 or more shards goes while hive rent shards is off: as one, and hive test says why. The dispatcher isn't asked how its machines stand. */
-function neverSplit(hasPins: boolean): { split: null; fewer: string } {
-  const fewer = "hive rent shards is off";
+/** How a run that is best split into 2 or more shards goes while the shards of `level`, the rent level that holds, are off: as one, and hive test says why. The dispatcher isn't asked how its machines stand. */
+function neverSplit(level: Level | null, hasPins: boolean): { split: null; fewer: string } {
+  const fewer = `shards at ${level} is off`;
   console.error(`${asOne(hasPins)} ${fewer}.`);
   return { split: null, fewer };
 }
