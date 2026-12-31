@@ -169,6 +169,7 @@
 23.5 test/routine/routine-runs.test.ts
 33.3 test/routine/routine-start.test.ts
 33.4 test/routine/routine-stop.test.ts
+19.2 test/runner/changed-recipe.test.ts
 48.1 test/runner/changed.test.ts
 8.6 test/runner/compute.test.ts
 37.9 test/runner/dispatcher-address.test.ts

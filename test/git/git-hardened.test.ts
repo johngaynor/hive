@@ -71,7 +71,7 @@ const NESTED: [what: string, make: (worktree: string) => void, folder: string][]
 /** Each row is what hive does that has its git look at all of a card's worktree. */
 const LOOKS: [what: string, look: (worktree: Worktree, checkout: string) => unknown][] = [
   ["logs a run of the tests", ({ folder }) => logged(folder)],
-  ["picks the areas of what changed", ({ folder }) => assert.match(changedAreas(folder).says, /(nested\/?|sub) can't be placed|\.gitmodules and sub can't be placed/)],
+  ["picks the areas of what changed", async ({ folder }) => assert.match((await changedAreas(folder)).says, /(nested\/?|sub) can't be placed|\.gitmodules and sub can't be placed/)],
   ["drops an unused worktree", ({ folder }) => dropWorktree(folder)],
   ["removes the worktree of a merged card", (worktree) => removeWorktree(worktree, plain(worktree.folder, "rev-parse", "HEAD"))],
   ["tells what a start that was cut off left", (worktree, checkout) => assert.match(cutOffStart(checkout, worktree)!.text, /it has no run/)],
@@ -273,8 +273,8 @@ function withSubmodule(t: TestContext): { checkout: string; worktree: Worktree; 
 }
 
 /** Each row is what hive asks its git of a worktree whose submodule is at another commit, and what it has to find. */
-const MOVED: [what: string, finds: (worktree: Worktree, checkout: string) => void][] = [
-  ["hive test --changed", ({ folder }) => assert.equal(changedAreas(folder).says, "hive test --changed runs all the tests, since sub can't be placed by its path.")],
+const MOVED: [what: string, finds: (worktree: Worktree, checkout: string) => void | Promise<void>][] = [
+  ["hive test --changed", async ({ folder }) => assert.equal((await changedAreas(folder)).says, "hive test --changed runs all the tests, since sub can't be placed by its path.")],
   [
     "the files that a pull request changes",
     ({ folder }, checkout) => {
@@ -289,10 +289,10 @@ const MOVED: [what: string, finds: (worktree: Worktree, checkout: string) => voi
 ];
 
 for (const [what, finds] of MOVED) {
-  test(`a submodule at another commit counts as a change for ${what}, though .gitmodules has git ignore it`, (t) => {
+  test(`a submodule at another commit counts as a change for ${what}, though .gitmodules has git ignore it`, async (t) => {
     const { checkout, worktree, sub } = withSubmodule(t);
     plain(sub, "commit", "--quiet", "--allow-empty", "--message=Two");
-    finds(worktree, checkout);
+    await finds(worktree, checkout);
     assert.ok(existsSync(sub), "it is still there");
   });
 }
