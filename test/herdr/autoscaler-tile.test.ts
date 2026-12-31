@@ -117,7 +117,7 @@ const KINDS_SAID = [
   { time: "2026-12-22T14:05:41.000Z", did: "level", what: "low → moderate", why: "you set it, from now on" },
 ];
 
-/** Each row is the file with the level, or null for none, what the dispatcher answers, or 500 for an error, or 404 for one of a hive so old that it can't say how its machines stand, or null when none runs, and what autoscaler.ts prints beside what each level does, with ~ for the test's home folder. `scaler` is what scaler.jsonl has, or null for a folder in its place. With none there is no such file, and no line. `idle` is what the file of the idle time has, `figures` that of the figures that are set, or a folder in its place, and `shards` that of what hive rent shards is set to, and what each level does is in what is printed then. */
+/** Each row is the file with the level, or null for none, what the dispatcher answers, or 500 for an error, or 404 for one of a hive so old that it can't say how its machines stand, or null when none runs, and what autoscaler.ts prints beside what each level does, with ~ for the test's home folder. `scaler` is what scaler.jsonl has, or null for a folder in its place. With none there is no such file, and no line. `idle` is what the file of the idle time has, `figures` that of the figures that are set, or a folder in its place, and `shards` the older rent-shards, and what each level does is in what is printed then. */
 const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | 404 | null, prints: object, scaler?: string | null, idle?: string, figures?: string, shards?: string][] = [
   ["a level with no end, and the sum of the prices", "moderate\n", having(0.5, 0.25), { level: { level: "moderate", until: null }, dispatcher: running(0.75, { idle: 2 }) }],
   ["how many runs wait, and how many of the rented machines alone have a run and are idle", "low\n", MIXED, { level: { level: "low", until: null }, dispatcher: running(2.5, { waiting: 3, busy: 2, idle: 1 }) }],
@@ -151,7 +151,7 @@ const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | 404
     ["a figure that is set isn't allowed", '{"low":{"wait":61}}\n'],
     ["the file of the figures can't be read", "a folder"],
   ] as const).map(([why, figures]): (typeof PRINTS)[number] => [`a dash for what a machine is rented for, for how many are at most, also at max, and for the idle time when ${why}, whatever rent-idle has`, "low\n", null, { levels: rowsWith({ rents: "–", idle: "–", most: "–" }).map((row) => (row.level === "max" ? { ...row, most: "–" } : row)), level: { level: "low", until: null }, dispatcher: { state: "off" } }, undefined, "5\n", figures]),
-  ["the same of each level while hive rent shards has a number, whose shards wait as any other", "low\n", having(), { levels: ROWS, level: { level: "low", until: null }, dispatcher: running(0) }, undefined, undefined, undefined, "8\n"],
+  ["the same of each level while the older rent-shards has a number, whose shards wait as any other", "low\n", having(), { levels: ROWS, level: { level: "low", until: null }, dispatcher: running(0) }, undefined, undefined, undefined, "8\n"],
   ...([
     ["an older hive, which doesn't rent for each", { ...having(), rentsEachShard: undefined }, running(0)],
     ["a hive so old that it can't say how its machines stand", 404, { state: "unknown", problem: ANSWERED_404 }],

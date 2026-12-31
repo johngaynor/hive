@@ -35,8 +35,8 @@ interface Given {
   isPinned?: boolean;
   isRoutine?: boolean;
   areas?: string[];
-  /** What hive rent shards is set to, or none when it was never set. */
-  setting?: string;
+  /** The shards that are set at off, which is the level that holds, or none when none were ever set. */
+  setting?: number | "off";
 }
 
 const PINNED_TO_MINI = `Queued ${PINNED_AREA} for mini, where hive.yaml pins it`;
@@ -48,8 +48,8 @@ const QUEUED: [what: string, given: Given, lines: string[]][] = [
   ["in as many shards as it wanted", { shards: true, seconds: 200, mini: true }, ["Queued as 2 shards, as wanted"]],
   ["as one, since the only machine is busy, while 1 run waits,", { shards: true, seconds: 600, waiting: 1 }, ["Queued as one run of 6 wanted: only 1 machine could take them"]],
   ["as one, since only the dispatcher's own worker is there, and free,", { shards: true, seconds: 600 }, ["Queued as one run of 6 wanted: only 1 machine could take them"]],
-  ["as one, since hive rent shards is off,", { shards: true, seconds: 600, mini: true, setting: "off" }, ["Queued as one run of 6 wanted: hive rent shards is off"]],
-  ["in 2 shards, since hive rent shards is 2, though no more machines could take them,", { shards: true, seconds: 600, mini: true, setting: "2" }, ["Queued as 2 shards of 6 wanted: hive rent shards is 2"]],
+  ["as one, since the level's shards are off,", { shards: true, seconds: 600, mini: true, setting: "off" }, ["Queued as one run of 6 wanted: shards at off is off"]],
+  ["in 2 shards, since the level's shards are 2, though no more machines could take them,", { shards: true, seconds: 600, mini: true, setting: 2 }, ["Queued as 2 shards of 6 wanted: shards at off is 2"]],
   ["as one, since its tests are short",{ shards: true, seconds: 100, mini: true }, ["Queued as one run"]],
   ["as one, in a repo with no test-shards", { seconds: 600, mini: true }, ["Queued as one run"]],
   ["as one, with no earlier run", { shards: true, mini: true }, ["Queued as one run"]],
@@ -67,7 +67,7 @@ for (const [what, { shards, seconds, mini = false, waiting = 0, isPinned = false
       await until("both machines are idle", async () => (await standsHere())!.machines.filter(({ state }) => state === "idle").length === 2);
     }
     const before = waiting === 0 ? [] : await startAll(t, home, ["a", "b", "c"].slice(0, waiting + 1));
-    if (setting !== undefined) writeFileSync(dispatcherFile("rent-shards"), `${setting}\n`);
+    if (setting !== undefined) writeFileSync(dispatcherFile("rent-figures.json"), JSON.stringify({ off: { shards: setting } }));
     if (seconds !== undefined) countedBefore(seconds, [], isPinned ? [PINNED_AREA] : []);
     const { checkout } = repoWithFile(t, shards, isPinned ? "mini" : undefined);
     writeFileSync(path.join(checkout, "name"), "t");

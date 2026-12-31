@@ -23,29 +23,21 @@
 // shows when it starts.
 //
 // At the right of the chart is the Scaler column: a dropdown that says the level at
-// which hive rents machines, over how many it rents at most or until when it holds. A
+// which hive rents machines, over until when it holds, if it was set for a while. A
 // click on it opens the menu of level-menu.js, which hands a pick over through seen.js.
 // This tile, which stays, looks for one and sets that level from now on, or Max for 10
-// minutes, through level.ts, as hive rent level does. Why a set was refused shows in red
-// under the dropdown, until a later read of the level. A dash stands for how many
-// machines are rented at most when that can't be told.
+// minutes, through level.ts, as hive rent level does, and then reads again at once. Why
+// a set was refused shows in red under the dropdown, until a later read of the level.
 //
-// Under that, as wide as the Scaler column, is Shards: the word, and at the right of it
-// a dropdown that says as how many shards hive rent shards has a run go at most, or
-// Auto or Off, over until when a number that was set for a while holds. A dash
-// stands for a setting that can't be told, over why in red. A click on it opens the menu
-// of shards-menu.js, which hands a pick over as the other menu does. The tile saves that
-// from now on through rent-shards.ts. Why that couldn't be saved shows in red under the
-// dropdown, until a later read of the setting.
-//
-// Only one of level.ts and rent-shards.ts runs at a time, and the tile then reads again
-// at once. The start of either takes away what the last one left.
+// Under that, as wide, is a line for each of three figures of the level that holds: how
+// many machines it rents at most, how long one has no run before it is given back, and
+// as how many shards a run goes at most. A dash stands for one that can't be told, and
+// for all three when the level can't be read.
 //
 // balance.ts reads that from the lines that the dispatcher keeps, a line a minute, and
-// from its files of the level, of the figures that are set and of hive rent shards, and
-// balance-chart.js works out the charts. The tile reads once a minute, and after each
-// set and pick of a number of shards. Its frame is that of the other tiles, from
-// tile.js.
+// from its files of the level and of the figures that are set, and balance-chart.js
+// works out the charts. The tile reads once a minute, and after each set. Its frame is
+// that of the other tiles, from tile.js.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec } from "herdr";
@@ -53,11 +45,10 @@ import { VIEWS, balanceChart } from "./balance-chart.js";
 import { momentOf, timeOf } from "./chart.js";
 import { WAITING, control, face } from "./dropdown.js";
 import { CHOICES, openLevelMenu } from "./level-menu.js";
-import { pickedLevel, pickedShards, tellPickedLevel, tellPickedShards } from "./seen.js";
-import { nameOf, openShardsMenu } from "./shards-menu.js";
+import { pickedLevel, tellPickedLevel } from "./seen.js";
 
 const MINUTE = 60_000;
-/** How often it looks for what was picked in either menu. */
+/** How often it looks for what was picked in the menu. */
 const PICK_MS = 300;
 const MONO = "JetBrains Mono";
 /** How round the corners are, as the layout cuts them. */
@@ -72,25 +63,19 @@ const TEXT = 14;
 /** The colours of the idle rented machines and of the shards, which the theme has no key for. */
 const RENTED_IDLE = "#ffd787";
 const SHARDS = "#5fafff";
-/** The width of the Scaler column and of Shards under it, in which "Aggressive" fits beside the chevron, and the gap between the chart and them. */
+/** The width of the Scaler column and of the figures under it, in which "Aggressive" fits beside the chevron, and the gap between the chart and them. */
 const SCALER = 110;
 const SCALER_GAP = 12;
-/** The width of the Shards dropdown, in which "Auto" fits beside the chevron, and which is at the right of its word. */
-const SHARDS_WIDE = 68;
 /** The gap between two lines beside the chart. */
 const LINES_GAP = 4;
-/** How high a dropdown is, and so the line that the one of the shards shares with its word. */
-const CONTROL = 24;
 /** The line height, by the size of the text, at which a line beside the chart fits in TEXT. */
 const LOW = 1.25;
 /** The room over the words where there is no chart, so that they are level with those of the switch. */
 const WORDS_TOP = 4;
-/** How setting a level and saving a number of shards stand at first: its script doesn't run, and there is no reason why it failed. */
+/** How setting a level stands at first: level.ts doesn't run, and there is no reason why it failed. */
 const AT_REST = { busy: false, why: null };
-/** What the Shards dropdown says in its tooltip at the level off, by when that ends, or null for one with no end. The level before one that ends holds again by itself then. */
-const levelOff = (ends) => (ends === null
-  ? "The level is off, so nothing is rented until you set another."
-  : `The level is off until ${momentOf(ends)}, so nothing is rented before that, unless you set another.`);
+/** The figures under the Scaler column, each by its name in what balance.ts says of the level, with its word. */
+const FIGURES = [["most", "Most"], ["idle", "Idle for"], ["shards", "Shards"]];
 
 /** The view that shows, by its name in VIEWS. */
 let chosen = "2h";
@@ -102,13 +87,7 @@ function choose(view, cx) {
   cx.notify();
 }
 
-/** What hive rent shards is set to, from that as balance.ts has it, as one word: auto, off, or the number, such as "12". It is null when that can't be told, which isn't the same as auto. */
-const wordOf = (shards) => (!shards || shards.problem !== undefined ? null : String(shards.number));
-
-/** Whether level.ts or rent-shards.ts runs, from how a set and a pick of a number of shards stand. Neither is started then. */
-const isAtWork = ({ set, shards }) => set.busy || shards.busy;
-
-/** Has `script` do what it is for, level.ts with a level and a time or none, or rent-shards.ts with a number, auto or off, and gives back why it couldn't, or null. runs-tile.js has cancel-run.ts cancel a run with it too, and autoscaler-tile.js has the like for level.ts. */
+/** Has `script` do what it is for, such as level.ts with a level and a time or none, and gives back why it couldn't, or null. runs-tile.js has cancel-run.ts cancel a run with it too, and autoscaler-tile.js has the like for level.ts. */
 export async function have(script, ...args) {
   try {
     const { code, stderr } = await exec("node", [`${appHome()}/mods/hive/${script}`, ...args]);
@@ -130,170 +109,119 @@ export async function take(script, ...args) {
 }
 
 export class BalanceTile {
-  /** What balance.ts last said: the chart of each view, or null for one with no line of its time, the level, and what hive rent shards is set to. It is null as a whole when there is no line of the 8 hours, `{ problem }` when they can't be read, and undefined before the first read. */
+  /** What balance.ts last said: the chart of each view, or null for one with no line of its time, and the level with its figures. It is null as a whole when there is no line of the 8 hours, `{ problem }` when they can't be read, and undefined before the first read. */
   data = undefined;
   busy = false;
   /** How setting a level stands: whether level.ts runs, and why the last set failed, or null. */
   set = AT_REST;
-  /** How a pick of a number of shards stands: whether rent-shards.ts runs, and why the last pick wasn't saved, or null. */
-  shards = AT_REST;
-  /** How many sets and picks of a number of shards have ended. A read that began before the last of them did may have what held before. */
+  /** How many sets have ended. A read that began before the last of them did may have the level that held before. */
   sets = 0;
 
   constructor(cx) {
     if (checking()) return;
-    // Herdr keeps both over a restart, when it would set what was picked long ago.
-    if (pickedLevel() !== null) tellPickedLevel(null);
-    if (pickedShards() !== null) tellPickedShards(null);
+    if (pickedLevel() !== null) tellPickedLevel(null); // Herdr keeps it over a restart, when it would set what was picked long ago.
     cx.timer.every(MINUTE, (cx) => this.read(cx));
     cx.timer.every(PICK_MS, (cx) => this.takePick(cx));
     this.read(cx);
   }
 
-  /** Gives what was picked in the menus since it last looked, if anything was, to `apply` and `applyShards`. Each drops its pick when it finds a script running, or when that pick is what the tile last read. The level goes first. When that starts level.ts, a number that was picked too is dropped. When it starts nothing, `applyShards` goes by the same two rules for the number. */
+  /** Gives the level that was picked in the menu since it last looked, if one was, to `apply`, which drops it while level.ts runs, or when it is the one that the tile last read. */
   takePick(cx) {
-    const [picked, word] = [pickedLevel(), pickedShards()];
-    if (picked !== null) {
-      tellPickedLevel(null);
-      const choice = CHOICES.find(([level]) => level === picked);
-      if (choice !== undefined) {
-        const [level, , ...time] = choice;
-        this.apply(cx, level, ...time);
-      }
-    }
-    if (word !== null) {
-      tellPickedShards(null);
-      this.applyShards(cx, word);
-    }
+    const picked = pickedLevel();
+    if (picked === null) return;
+    tellPickedLevel(null);
+    const choice = CHOICES.find(([level]) => level === picked);
+    if (choice === undefined) return;
+    const [level, , ...time] = choice;
+    this.apply(cx, level, ...time);
   }
 
-  /** One that `follows` a set or a pick of a number of shards leaves why that failed, which would else be gone before anyone could read it. Any other takes that away once it has the level, or what hive rent shards is set to for such a pick. */
+  /** One that `follows` a set leaves why that failed, which would else be gone before anyone could read it. Any other takes that away once it has the level. */
   read(cx, follows = false) {
     if (this.busy) return;
     this.busy = true;
     const { sets } = this;
     cx.spawn(async (cx) => {
       const data = await take("balance.ts");
-      if (sets !== this.sets) return; // The read that the last script to end started goes on in its place.
-      const isOver = !follows && ((this.set.why !== null && Boolean(data?.level)) || (this.shards.why !== null && wordOf(data?.shards) !== null));
+      if (sets !== this.sets) return; // The read that the last set started goes on in its place.
+      const isOver = !follows && this.set.why !== null && Boolean(data?.level);
       const isNew = JSON.stringify(data) !== JSON.stringify(this.data);
       this.data = data;
       this.busy = false;
-      if (isOver) this.begin(); // None runs, since the start of each takes away what the last one left, so only one has left anything.
+      if (isOver) this.set = AT_REST; // level.ts doesn't run then, since its start takes away why the last set failed.
       if (isNew || isOver) cx.notify(); // A redraw draws the whole window again.
     });
   }
 
-  /** Puts a set and a pick of a number of shards back to how they stand at first, but for the one that `stands` gives. */
-  begin(stands = {}) {
-    Object.assign(this, { set: AT_REST, shards: AT_REST }, stands);
-  }
-
-  /** Sets that level, for that time or with none from now on, once at a time, and then reads again at once. It looks here too whether it may, since a pick can come from a menu that was opened before the level changed or one of the scripts began. */
+  /** Sets that level, for that time or with none from now on, once at a time, and then reads again at once, in place of a read that goes on. It looks here too whether it may, since a pick can come from a menu that was opened before the level changed or level.ts began. */
   apply(cx, level, ...time) {
-    if (isAtWork(this) || level === this.data?.level?.level) return;
-    this.begin({ set: { busy: true, why: null } });
+    if (this.set.busy || level === this.data?.level?.level) return;
+    this.set = { busy: true, why: null };
     cx.notify();
     cx.spawn(async (cx) => {
       const why = await have("level.ts", level, ...time);
       this.set = { busy: false, why };
-      this.readAfter(cx);
+      this.sets += 1;
+      this.busy = false;
+      this.read(cx, true);
+      cx.notify();
     });
   }
 
-  /** Saves that number of shards, or auto or off, from now on, once at a time, and then reads again at once. It looks here too whether it may, as `apply` does. */
-  applyShards(cx, word) {
-    if (isAtWork(this) || word === wordOf(this.data?.shards)) return;
-    this.begin({ shards: { busy: true, why: null } });
-    cx.notify();
-    cx.spawn(async (cx) => {
-      const why = await have("rent-shards.ts", word);
-      this.shards = { busy: false, why };
-      this.readAfter(cx);
-    });
-  }
-
-  /** Reads at once after a set or a pick of a number of shards, in place of a read that goes on. */
-  readAfter(cx) {
-    this.sets += 1;
-    this.busy = false;
-    this.read(cx, true);
-    cx.notify();
-  }
-
-  /** Opens the menu of the levels, but not while one of the scripts runs. It looks here too, since a click can come before the dropdown is drawn as dimmed. */
+  /** Opens the menu of the levels, but not while level.ts runs. It looks here too, since a click can come before the dropdown is drawn as dimmed. */
   openMenu() {
-    if (!isAtWork(this)) openLevelMenu(this.data?.level?.level ?? null);
-  }
-
-  /** The same for the menu of the numbers of shards. */
-  openShards() {
-    if (!isAtWork(this)) openShardsMenu(wordOf(this.data?.shards));
+    if (!this.set.busy) openLevelMenu(this.data?.level?.level ?? null);
   }
 
   draw(t) {
-    return tile(t, "balance", chosen, this.data, this, { open: () => this.openMenu(), openShards: () => this.openShards() });
+    return tile(t, "balance", chosen, this.data, this.set, () => this.openMenu());
   }
 }
 
 /** The moment at which the samples are drawn. */
 const SAMPLED = 1000 * MINUTE;
-/** What hive rent shards is set to in the samples but those of `shardsSamples`, as balance.ts has it. */
-const SHARDS_AUTO = { number: "auto", ends: null };
+/** Levels as balance.ts has them: one with no end, one of whose figures only the most can be told, and Max for a while. */
+const HELD = { level: "moderate", ends: null, most: "8", idle: "1 min", shards: "Auto" };
+const HALF_TOLD = { level: "aggressive", ends: null, most: "32", idle: "–", shards: "–" };
+const MAX_HELD = { level: "max", ends: SAMPLED + 120 * MINUTE, most: "32", idle: "never", shards: "12" };
 /** That level and the chart of that view alone at SAMPLED, in the form in which `take` gives every view's, with a line for each bar for which `isKept`, counted back from now: machines that come and go, idle at times, with rented ones among them, and too few at others, and runs that wait in most. Some of the runs are shards, or with `isOld` the lines don't say so. */
 function sampleOf(view, isKept, level, isOld = false) {
   const { period, count } = VIEWS[view];
   const lines = Array.from({ length: count }, (_, i) => i).filter(isKept).map((i) => ({ time: new Date(SAMPLED - i * period).toISOString(), own: 3, rented: i % 7, running: i % 5, waiting: i % 11, ...(isOld ? {} : { shards: Math.min(i % 3, i % 5) }) }));
-  return { [view]: balanceChart(lines, SAMPLED, view), level, shards: SHARDS_AUTO };
+  return { [view]: balanceChart(lines, SAMPLED, view), level };
 }
-/** One sample, of `data` in that view, as wide as the layout has the tile. `stands` has how setting a level stands, as `set`, and how a pick of a number of shards does, as `shards`, each where that isn't as at first. */
-const sample = (t, name, view, data, stands = {}) => div().id(`balance-sample-${name}`).w(480).h(232).flex_none().child(tile(t, `balance-sample-${name}-tile`, view, data, { set: AT_REST, shards: AT_REST, ...stands }, { open: () => {}, openShards: () => {} }));
-/** What `herdr-app check` draws, each with its view, so that a mistake in any of the states fails it: before the first read, a full chart with a level that has no end, two with few bars, while Max holds and with no level that can be read, the second of lines that lack the shards, no line at all, and lines that can't be read. Then with how setting a level stands, where that isn't as at first: while level.ts runs, and after it failed. Last no line in the 2 hours while there is one in the 8. The charts of the other views, and one with gaps, are in `moreSamples`. */
+/** One sample, of `data` in that view, as wide as the layout has the tile. `set` is how setting a level stands. */
+const sample = (t, name, view, data, set = AT_REST) => div().id(`balance-sample-${name}`).w(480).h(232).flex_none().child(tile(t, `balance-sample-${name}-tile`, view, data, set, () => {}));
+/** What `herdr-app check` draws, each with its view, so that a mistake in any of the states fails it: before the first read, a full chart with a level that has no end, two with few bars, while Max holds and with no level that can be read, the second of lines that lack the shards, no line at all, and lines that can't be read. Then with how setting a level stands, where that isn't as at first: while level.ts runs, at a level with two figures that can't be told, and after it failed. Last no line in the 2 hours while there is one in the 8. The charts of the other views, and one with gaps, are in `moreSamples`. */
 const SAMPLES = [
   ["2h", undefined],
-  ["8h", sampleOf("8h", () => true, { level: "moderate", most: 8, ends: null })],
-  ["8h", sampleOf("8h", (i) => i < 5, { level: "max", most: 32, ends: SAMPLED + 120 * MINUTE })],
+  ["8h", sampleOf("8h", () => true, HELD)],
+  ["8h", sampleOf("8h", (i) => i < 5, MAX_HELD)],
   ["8h", sampleOf("8h", (i) => i < 5, null, true)],
   ["8h", null],
   ["2h", { problem: "EACCES: permission denied, open '/Users/you/.hive/dispatcher/load.jsonl'" }],
-  ["8h", sampleOf("8h", (i) => i < 5, { level: "moderate", most: 8, ends: null }), { set: { busy: true, why: null } }],
-  ["8h", sampleOf("8h", (i) => i < 5, { level: "off", most: 0, ends: null }), { set: { busy: false, why: "The level can't be saved to /Users/you/.hive/dispatcher/rent-level: EACCES: permission denied" } }],
-  ["2h", { ...sampleOf("8h", (i) => i > 30, { level: "moderate", most: 8, ends: null }), "2h": null }],
+  ["8h", sampleOf("8h", (i) => i < 5, HALF_TOLD), { busy: true, why: null }],
+  ["8h", sampleOf("8h", (i) => i < 5, { level: "off", ends: null, most: "0", idle: "at once", shards: "Off" }), { busy: false, why: "The level can't be saved to /Users/you/.hive/dispatcher/rent-level: EACCES: permission denied" }],
+  ["2h", { ...sampleOf("8h", (i) => i > 30, HELD), "2h": null }],
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([view, data, stands], i) => sample(t, i, view, data, stands));
+  return SAMPLES.map(([view, data, set], i) => sample(t, i, view, data, set));
 }
 
 /** A chart of each of the views: a full one of the shorter two, one with few bars of the 2 hours, since a full one is too much for the check, and one of the 8 hours with gaps and a level for a while. They are apart from the other samples, since one more chart there would go over what a check may draw. */
 export function moreSamples(t) {
-  const level = { level: "moderate", most: 8, ends: null };
   const charts = [
-    ["30m", () => true, level],
-    ["1h", () => true, level],
-    ["2h", (i) => i > 0 && i < 12, level],
-    ["8h", (i) => i < 20 || i === 35 || i > 50, { level: "low", most: 5, ends: SAMPLED + 60 * MINUTE }],
+    ["30m", () => true, HELD],
+    ["1h", () => true, HELD],
+    ["2h", (i) => i > 0 && i < 12, HELD],
+    ["8h", (i) => i < 20 || i === 35 || i > 50, { level: "low", ends: SAMPLED + 60 * MINUTE, most: "5", idle: "1 min", shards: "4" }],
   ];
   return charts.map(([view, isKept, holds]) => sample(t, view, view, sampleOf(view, isKept, holds)));
 }
 
-/** Shards in each of its states: auto, a number, one for a while, and a setting that can't be read. Then off after a pick of another couldn't be saved. They are apart from `samples` and `moreSamples` too, which have no room for as many charts. */
-export function shardsSamples(t) {
-  const forGood = { number: 12, ends: null };
-  const aWhile = { number: 12, ends: SAMPLED + 60 * MINUTE };
-  const why = "What hive rent shards is to be set to can't be saved to /Users/you/.hive/dispatcher/rent-shards: EACCES: permission denied, open '/Users/you/.hive/dispatcher/rent-shards.new'";
-  const unread = { problem: "What hive rent shards is set to can't be read from /Users/you/.hive/dispatcher/rent-shards: EACCES: permission denied, open '/Users/you/.hive/dispatcher/rent-shards'" };
-  return [
-    [SHARDS_AUTO],
-    [forGood],
-    [aWhile],
-    [unread],
-    [{ number: "off", ends: null }, why],
-  ].map(([shards, why = null], i) => sample(t, `shards-${i}`, "30m", { ...sampleOf("30m", (i) => i < 5, { level: "aggressive", most: 32, ends: null }), shards }, { shards: { busy: false, why } }));
-}
-
-/** `view` is the one that shows, and `data` what `take` gives, or undefined before the first read. `stands` has how setting a level stands, as `set`, and how a pick of a number of shards does, as `shards`. `on` has what a click on the dropdown of the Scaler column does, as `open`, and one on the Shards dropdown, as `openShards`. */
-function tile(t, id, view, data, stands, on) {
+/** `view` is the one that shows, and `data` what `take` gives, or undefined before the first read. `set` is how setting a level stands, and `open` what a click on the dropdown of the Scaler column does. */
+function tile(t, id, view, data, set, open) {
   const { span } = VIEWS[view];
   const chart = data?.[view];
   const top = (left) => h_flex().id(`${id}-head`).flex_none().w_full().gap(SCALER_GAP).items_start().child(left.flex_1().min_w(0)).child(viewSwitch(t, `${id}-view`, view));
@@ -302,7 +230,7 @@ function tile(t, id, view, data, stands, on) {
   if (data === undefined) return box.child(words("Looking…", t.muted));
   if (data?.problem !== undefined) return box.child(words(`Couldn't read the last ${span}: ${data.problem}`, t.ansi1));
   if (!chart) return box.child(words(`No dispatcher ran in the last ${span}.`, t.muted));
-  const side = v_flex().id(`${id}-side`).flex_none().gap(LINES_GAP).child(scaler(t, `${id}-scaler`, data, stands, on)).child(shardsSet(t, `${id}-shards`, data, stands, on));
+  const side = v_flex().id(`${id}-side`).flex_none().gap(LINES_GAP).child(scaler(t, `${id}-scaler`, data.level, set, open)).child(levelFigures(t, `${id}-figures`, data.level));
   return box.child(top(figures(t, view, chart)))
     .child(h_flex().id(`${id}-body`).flex_none().w_full().gap(SCALER_GAP).items_start().child(plot(t, id, chart)).child(side))
     .child(key(t, `${id}-key`));
@@ -361,9 +289,9 @@ function key(t, id) {
     h_flex().flex_none().gap(4).items_center().child(div().flex_none().size(7).bg(color)).child(words)));
 }
 
-/** The dropdown of the Scaler column or of Shards, with that word on it, which a click opens the menu of, as `open` does. While one of the scripts runs, as `busy` says, it is dimmed and takes no click. Whoever calls this gives it its width. */
+/** The dropdown of the Scaler column, with that word on it, which a click opens the menu of, as `open` does. While level.ts runs, as `busy` says, it is dimmed and takes no click. */
 function dropdown(t, id, word, busy, open) {
-  return control(t, id).text_size(11)
+  return control(t, id).w_full().text_size(11)
     .when(busy, (el) => el.opacity(WAITING))
     .when(!busy, (el) => el.cursor_pointer().on_click(() => open()))
     .child(face(id).w_full().when(!busy, (el) => el.hover((s) => s.bg(t.hover)))
@@ -371,41 +299,34 @@ function dropdown(t, id, word, busy, open) {
       .child(svg("mods/hive/chevron.svg").flex_none().size(10).text_color(t.muted)));
 }
 
-/** The Scaler column: the dropdown with the level that holds, or a dash, over what that level does, or why the last set failed. `holds` is that level as balance.ts has it, or null when it can't be read. While one of the scripts runs, the dropdown takes no click. */
-function scaler(t, id, { level: holds }, stands, on) {
-  const { why } = stands.set;
+/** The Scaler column: the dropdown with the level that holds, or a dash, over its caption, when there is one. `holds` is that level as balance.ts has it, or null when it can't be read. While level.ts runs, the dropdown takes no click. */
+function scaler(t, id, holds, { busy, why }, open) {
   const word = CHOICES.find(([level]) => level === holds?.level)?.[1] ?? "–";
+  const under = captionOf(t, `${id}-caption`, holds, why);
   return v_flex().id(id).flex_none().w(SCALER).gap(LINES_GAP)
     .child(low(div().text_size(11).text_color(t.muted).child("Scaler")))
-    .child(dropdown(t, `${id}-level`, word, isAtWork(stands), on.open).w_full())
-    .child(low(why !== null ? whyNot(t, id, why) : captionOf(t, id, holds)));
+    .child(dropdown(t, `${id}-level`, word, busy, open))
+    .when(under !== null, (el) => el.child(low(under)));
 }
 
-/** Shards, under the Scaler column and as wide: in one line the word, and at the right the dropdown with the most shards that hive rent shards has a run go as, Auto, Off, or a dash when that can't be told. Under that is one line at most: why the last pick couldn't be saved, why the setting can't be told, or until when it holds, if it ends. `shards` is that setting as balance.ts has it, and `holds` the level, at which the dropdown says that nothing is rented while it is off. */
-function shardsSet(t, id, { level: holds, shards }, stands, on) {
-  const why = stands.shards.why ?? shards.problem;
-  const word = div().text_size(11).text_color(t.muted).child("Shards");
-  const shown = dropdown(t, `${id}-number`, nameOf(wordOf(shards)), isAtWork(stands), on.openShards).w(SHARDS_WIDE)
-    .when(holds?.level === "off", (el) => el.tooltip(levelOff(holds.ends)));
-  return v_flex().id(id).flex_none().w(SCALER).gap(LINES_GAP)
-    .child(h_flex().flex_none().w_full().h(CONTROL).items_center().child(word.flex_1().min_w(0)).child(shown))
-    .when(why !== undefined, (el) => el.child(low(whyNot(t, id, why))))
-    .when(why === undefined && typeof shards.ends === "number", (el) => el.child(low(until(t, id, shards.ends))));
+/** What is under the dropdown of the Scaler column: why the last set failed, that no level can be read, or until when one that was set for a while holds, or null for a level with no end. The first is cut to one line, with all of it in the tooltip. The last is only the time, with the day too in the tooltip, since that can be another one. */
+function captionOf(t, id, holds, why) {
+  const caption = (text) => div().id(id).text_size(10).text_color(t.dim).child(text);
+  if (why !== null) return caption(why).w_full().truncate().text_color(t.ansi1).tooltip(why);
+  if (holds === null) return caption("No level set");
+  return holds.ends === null ? null : caption(`until ${timeOf(holds.ends)}`).tooltip(`until ${momentOf(holds.ends)}`);
 }
 
-/** What is under the dropdown of the Scaler column, and under Shards. Until when something holds is only the time, with the day too in the tooltip, since that can be another one. Why something there failed or can't be told is cut to one line, with all of it in the tooltip. */
-const caption = (t, id, text) => div().id(`${id}-caption`).text_size(10).text_color(t.dim).child(text);
-const until = (t, id, ends) => caption(t, id, `until ${timeOf(ends)}`).tooltip(`until ${momentOf(ends)}`);
-const whyNot = (t, id, why) => caption(t, id, why).w_full().truncate().text_color(t.ansi1).tooltip(why);
+/** The figures of the level that holds, under the Scaler column and as wide: a line for each, with its word at the left and what balance.ts says of it at the right, or a dash when no level can be read, for which `holds` is null. */
+function levelFigures(t, id, holds) {
+  return v_flex().id(id).flex_none().w(SCALER).gap(LINES_GAP).children(FIGURES.map(([figure, word]) =>
+    low(h_flex().id(`${id}-${figure}`).w_full().items_center().text_size(11)
+      .child(div().flex_1().min_w(0).text_color(t.muted).child(word))
+      .child(div().flex_none().text_color(t.foreground).child(holds?.[figure] ?? "–")))));
+}
 
-/** A line of text of the Scaler column or under Shards, only as high as TEXT, so that both together are no higher than the chart. */
+/** A line of text of the Scaler column or under it, only as high as TEXT, so that all of them together are no higher than the chart. */
 const low = (line) => line.flex_none().h(TEXT).line_height(LOW);
-
-/** What is under the dropdown of the Scaler column, but for why a set failed. */
-function captionOf(t, id, holds) {
-  if (holds === null) return caption(t, id, "No level set");
-  return holds.ends === null ? caption(t, id, `up to ${holds.most ?? "–"} rented`) : until(t, id, holds.ends);
-}
 
 /**
  * The part of a bar in one half of the chart, from the middle up or down. It is as

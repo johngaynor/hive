@@ -23,13 +23,16 @@ const BAD_FIGURES = '{"low":{"idle":61}}';
 const NO_FIGURES = `${FILE} can't be used, since it has 61 as idle at low, which takes a whole number of minutes from 1 to 60. Put it right, or remove it for hive's own figures.\n`;
 const FIGURES_UNREAD = `The figures of the rent levels can't be read from ${FILE}: EISDIR: illegal operation on a directory, read\n`;
 
-/** What rent-figures.json and rent-idle have, or null for one that isn't there, or "a folder" in its place. */
-type Files = [figures: string | null, idle: string | null];
+const NO_SHARDS = "~/.hive/dispatcher/rent-shards has no shards that hive knows. Put a whole number from 2 to 32, auto or off on its last line, or remove it for auto at each level where none is set.\n";
+const SHARDS_UNREAD = "The shards can't be read from ~/.hive/dispatcher/rent-shards: EISDIR: illegal operation on a directory, read\n";
+
+/** What rent-figures.json, rent-idle and, where it matters, rent-shards have, or null for one that isn't there, or "a folder" in its place. */
+type Files = [figures: string | null, idle: string | null, shards?: string | null];
 
 /** Both files once that many minutes are set with nothing else. */
 const allAt = (minutes: number): Files => [`{"low":{"idle":${minutes}},"moderate":{"idle":${minutes}},"aggressive":{"idle":${minutes}}}\n`, null];
 
-/** Each row is the two files, whether a dispatcher runs, or 500 for one that can't answer, or "older" for one of an older hive, what is given after idle, how the command ends, what it says, on stdout when it ends with 0 and else on stderr, and the files then. The test's home folder is ~ in what it says. */
+/** Each row is these files, whether a dispatcher runs, or 500 for one that can't answer, or "older" for one of an older hive, what is given after idle, how the command ends, what it says, on stdout when it ends with 0 and else on stderr, and the files then. The test's home folder is ~ in what it says. */
 const SAYS: [what: string, files: Files, dispatcher: boolean | 500 | "older", given: string[], status: number, says: string, then: Files][] = [
   ["5m sets 5 minutes at the three levels", [null, null], true, ["5m"], 0, after("5 minutes"), allAt(5)],
   ["1m sets 1 minute, with no dispatcher", allAt(5), false, ["1m"], 0, after("1 minute") + NO_DISPATCHER, allAt(1)],
@@ -54,16 +57,21 @@ const SAYS: [what: string, files: Files, dispatcher: boolean | 500 | "older", gi
     [`${what} is refused while rent-figures.json has a figure that isn't allowed`, [BAD_FIGURES, "7\n"], true, [...given], 1, NO_FIGURES, [BAD_FIGURES, "7\n"]],
     [`${what} is refused while rent-figures.json can't be read`, ["a folder", null], true, [...given], 1, FIGURES_UNREAD, ["a folder", null]],
   ]),
-  ["5m now prints the usage", [null, "7\n"], true, ["5m", "now"], 2, `${USAGE}\n`, [null, "7\n"]],
+  ...[null, "soon\n"].map((idle): (typeof SAYS)[number] => [`5m takes what rent-shards has over for the five levels, and removes that file${idle === null ? "" : ", also with a rent-idle that can't be understood"}`, [null, idle, "8\n"], true, ["5m"], 0, after("5 minutes"), ['{"low":{"shards":8,"idle":5},"moderate":{"shards":8,"idle":5},"aggressive":{"shards":8,"idle":5},"max":{"shards":8},"off":{"shards":8}}\n', null, null]]),
+  ["5m takes what rent-shards has over and removes it, also when rent-idle can't be removed", [null, "a folder", "8\n"], true, ["5m"], 1, `The figures were saved to ${FILE}, but ~/.hive/dispatcher/rent-idle can't be removed, and a level with no idle time of its own still goes by it: Path is a directory: rm returned EISDIR (is a directory) ~/.hive/dispatcher/rent-idle\n`, ['{"low":{"shards":8,"idle":5},"moderate":{"shards":8,"idle":5},"aggressive":{"shards":8,"idle":5},"max":{"shards":8},"off":{"shards":8}}\n', "a folder", null]],
+  ["5m is refused while rent-shards can't be understood", [null, "7\n", "33\n"], true, ["5m"], 1, NO_SHARDS, [null, "7\n", "33\n"]],
+  ["5m is refused while rent-shards can't be read", [null, null, "a folder"], true, ["5m"], 1, SHARDS_UNREAD, [null, null, "a folder"]],
+  ["alone says nothing of a rent-shards that can't be understood", [null, "5\n", "33\n"], true, [], 0, after("5 minutes"), [null, "5\n", "33\n"]],
+  ["5m now prints the usage",[null, "7\n"], true, ["5m", "now"], 2, `${USAGE}\n`, [null, "7\n"]],
 ];
 
 for (const [what, files, dispatcher, given, status, says, then] of SAYS) {
   test(`hive rent idle ${what}`, async (t) => {
     if (dispatcher === false) ownHome(t, "exit 0");
     else await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify({ workers: [], waiting: [], ...(dispatcher === "older" ? {} : { renting: { rented: 0, why: null } }) })));
-    const at = [dispatcherFile("rent-figures.json"), dispatcherFile("rent-idle")];
+    const at = [dispatcherFile("rent-figures.json"), dispatcherFile("rent-idle"), dispatcherFile("rent-shards")];
     mkdirSync(path.dirname(at[0]!), { recursive: true });
-    for (const [i, file] of files.entries()) {
+    for (const [i, file = null] of files.entries()) {
       if (file === "a folder") mkdirSync(at[i]!);
       else if (file !== null) writeFileSync(at[i]!, file);
     }
@@ -74,6 +82,6 @@ for (const [what, files, dispatcher, given, status, says, then] of SAYS) {
       });
     });
     assert.deepEqual(ended, status === 0 ? { status, stdout: says, stderr: "" } : { status, stdout: "", stderr: says });
-    assert.deepEqual(at.map((file) => (!existsSync(file) ? null : statSync(file).isDirectory() ? "a folder" : readFileSync(file, "utf8"))), then);
+    assert.deepEqual(at.map((file) => (!existsSync(file) ? null : statSync(file).isDirectory() ? "a folder" : readFileSync(file, "utf8"))), [...then, null].slice(0, 3));
   });
 }
