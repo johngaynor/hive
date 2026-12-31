@@ -1,3 +1,3 @@
-source: johngaynor/hive-factories@4a978b32279075ccfefba378d091ff8487add1ec
+source: johngaynor/hive-factories@85d9df362c7c1aca93b8053f3537c044b4c4349b
 path: routines/doc-promises
 bundles: [doc-promises]

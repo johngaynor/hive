@@ -304,7 +304,7 @@ blueprint:
 And `routines/my-dead-code/imports/base.yaml` has [what it imports](the-factory-spec.md#imports), at a commit by its full SHA:
 
 ```yaml
-source: johngaynor/hive-factories@4a978b32279075ccfefba378d091ff8487add1ec
+source: johngaynor/hive-factories@85d9df362c7c1aca93b8053f3537c044b4c4349b
 path: routines/dead-code
 bundles: [dead-code]
 ```

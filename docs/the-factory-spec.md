@@ -741,7 +741,7 @@ The prompts that hive's `factories/default` takes from `factories/default` of `j
 | `pr_title` | `pr` | Where the repo has no rules, a title like the build step's commits | What the step says of the pull request's title, after the repo's own rules |
 | `issue_link`, a choice | `pr` | `link_only`: no word such as `Closes` goes before the card's link | What goes before the card's link in the pull request's description. With `closes`, that is `Closes` |
 | `more_done_when_rules` | `plan` | Nothing | Adds rules to those for the Done when list. Write each as a list item, which starts with `- ` |
-| `review_leave_out` | `review` | Style, preferences and what can't be tied to a failure, but for a repeated test case | The sentence on what to leave out when findings are written, and no other. The prompt still says that a repeated test case is a finding, and that a reader reports only what it can tie to a failure, or a test case that is missing, too weak or repeated |
+| `review_leave_out` | `review` | `Leave out style and preferences.` | The sentence on what to leave out when findings are written, and no other. The prompt still tells each subagent that review starts to leave out style |
 
 **A text takes the place of the whole default sentence,** its "Where the repo has none" too. So a `commit_message` or a `pr_title` that is to hold only where the repo has no rules has to say so itself, as in `Where the repo has none, start the message with the ticket's number.`
 
@@ -751,7 +751,7 @@ A factory, or a routine, can name shared parts in a git repo, in an import file:
 
 ```yaml
 # imports/base.yaml
-source: johngaynor/hive-factories@4a978b32279075ccfefba378d091ff8487add1ec
+source: johngaynor/hive-factories@85d9df362c7c1aca93b8053f3537c044b4c4349b
 path: factories/default
 bundles: [default]
 automations: { include: [update-readme] }
