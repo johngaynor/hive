@@ -1105,16 +1105,18 @@ for (const [before, level, figure, word, after, row, changed] of SAVES) {
 }
 
 const UNREADABLE = "~/.hive/dispatcher/rent-figures.json can't be used, since it isn't JSON. Put it right, or remove it for hive's own figures.";
-/** Each row is what rent-figures.json has, or null when the script is only stood in for, by `ended`, the figure of low and the line that is clicked, and why nothing is saved, with ~ for the test's home folder. */
+const LEFT = "The figures were saved to ~/.hive/dispatcher/rent-figures.json, but ~/.hive/dispatcher/rent-idle can't be removed, and a level with no idle time of its own still goes by it: EPERM: operation not permitted";
+/** Each row is what rent-figures.json has, or null when the script is only stood in for, by `ended`, the figure of low and the line that is clicked, and what went wrong, which is why nothing is saved but in the last row, with ~ for the test's home folder. */
 const REFUSALS: [what: string, file: string | null, figure: string, word: string, why: string, ended?: () => object][] = [
   ["8 spares while the most is 5", "{}", "spares", "8", "hive rent set low spares takes a whole number from 0 to 4 while its most is 5, as in 2."],
   ["the default most while 8 spares are set", '{"low":{"most":10,"spares":8}}', "most", "Default", "~/.hive/dispatcher/rent-figures.json can't be saved so, since it has 8 as spares at low, which takes a whole number from 0 to 4 while its most is 5. Nothing was changed."],
   ["any value while the file isn't JSON", "{", "wait", "3 min", UNREADABLE],
   ["a value when the script is killed", null, "wait", "3 min", "node ended with 137", () => ({ code: 137, stdout: "", stderr: "" })],
   ["a value when the script can't be started", null, "wait", "3 min", "No such program: node", () => Promise.reject(new Error("No such program: node"))],
+  ["a value that was saved while the older rent-idle can't be removed", null, "wait", "3 min", LEFT, () => ({ code: 0, stdout: JSON.stringify({ figures: [], problem: LEFT }), stderr: "" })],
 ];
 for (const [what, file, figure, word, why, ended] of REFUSALS) {
-  test(`the Autoscaler tile says in red right under the dropdowns why ${what} isn't saved, until the next pick or Set`, async (t) => {
+  test(`the Autoscaler tile says in red right under the dropdowns what went wrong with a pick of ${what}, until the next pick or Set`, async (t) => {
     homeAlone(t);
     if (file !== null) writeFileSync(dispatcherFile("rent-figures.json"), file);
     const said = withRows(JSON.parse(await printed()).levels);
@@ -1177,6 +1179,19 @@ test("while a figure is saved, the dropdowns, the levels, the times and Set of t
   it.look();
   assert.equal(it.saves().length, 1, "a pick is taken once, and one that came meanwhile is dropped");
 });
+
+/** Each row is what is clicked right after a pick in a menu, before the tile's timer has looked for that. */
+for (const next of ["set", "figure-most"]) {
+  test(`a pick in a menu of the Autoscaler tile is saved, and not lost, when ${next} is clicked before the tile has looked for it`, async () => {
+    const it = await figuring(holding(MODERATE));
+    it.click("level-low");
+    it.clickLine(it.open("wait"), "3 min");
+    it.click(next);
+    assert.deepEqual([it.saves(), it.sets(), world.overlays.length], [["low wait 3m"], [], 1], "that click does nothing else, since the save goes on");
+    it.look();
+    assert.deepEqual([it.saves(), it.marked()], [["low wait 3m"], ["level-low", "time-now"]], "it is saved once, and the level is still picked for Set");
+  });
+}
 
 test("a pick in a menu of the Autoscaler tile is for the level that the menu was opened for, also of the line with the tick, and one that Herdr kept from before the tile was made saves nothing", async () => {
   const it = await figuring(holding(LOW));

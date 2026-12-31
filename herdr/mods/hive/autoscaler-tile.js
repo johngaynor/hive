@@ -8,8 +8,9 @@
 // with its value, in the accent colour when the user set it. A click on one opens the
 // menu of figure-menu.js, which hands a pick over through seen.js. This tile, which
 // stays, looks for one and has rent-figures.ts save it, as hive rent set does, or put
-// hive's default back, as hive rent reset does, and then reads again at once. Why that
-// was refused shows under the dropdowns until the next pick or Set.
+// hive's default back, as hive rent reset does, and then reads again at once. What went
+// wrong with that, such as why hive refused it, shows under the dropdowns until the
+// next pick or Set.
 //
 // Under them is Holds, with a choice of how long, and the button Set, which sets
 // what is picked through level.ts, as hive rent level does. The tile then reads again
@@ -58,7 +59,7 @@ const NOW_ON = "now";
 const TIMES = [[NOW_ON, "now on"], ["30m", "30m"], ["1h", "1h"], ["2h", "2h"], ["4h", "4h"]];
 /** What the chat icon of a refused rent says that a click does. */
 const LOOK = "Look into this in a chat";
-/** How setting a level stands at first: no level picked, so that the one that holds is marked, and none refused. While level.ts runs it is `busy`, and the square of Set is `faint` for half of each blink. Once a Set has worked, what was read is `stale` until the next read ends. While rent-figures.ts runs it is `saving`, and `refusal` is why that last saved nothing. */
+/** How setting a level stands at first: no level picked, so that the one that holds is marked, and none refused. While level.ts runs it is `busy`, and the square of Set is `faint` for half of each blink. Once a Set has worked, what was read is `stale` until the next read ends. While rent-figures.ts runs it is `saving`, and `refusal` is what went wrong with the last pick of a figure: why nothing was saved, or that it was but the older rent-idle or rent-shards can't be removed. */
 const AT_REST = { picked: null, time: NOW_ON, busy: false, faint: false, why: null, stale: false, saving: false, refusal: null };
 
 /** Whether one of the two scripts that change something runs, so that no other may start. */
@@ -149,8 +150,9 @@ export class AutoscalerTile {
     });
   }
 
-  /** Opens the menu of that figure of that level, but not while a script runs. It looks here too, since a click can come before the dropdowns are drawn as dimmed. */
-  openMenu(level, figure, holds) {
+  /** Opens the menu of that figure of that level, but not while a script runs. It looks here too, since a click can come before the dropdowns are drawn as dimmed. A pick that it hasn't looked for yet is taken first, or one from this menu could take its place. */
+  openMenu(cx, level, figure, holds) {
+    this.takePick(cx);
     if (!waits(this.set)) openFigureMenu(level, figure, holds);
   }
 
@@ -191,8 +193,9 @@ export class AutoscalerTile {
     cx.notify();
   }
 
-  /** Sets what is picked, once at a time, and then reads again at once if Compute still shows. It looks here too whether there is something to set, since a click can come before Set is drawn anew. The picks are forgotten, unless it was refused. */
+  /** Sets what is picked, once at a time, and then reads again at once if Compute still shows. It looks here too whether there is something to set, since a click can come before Set is drawn anew. The picks are forgotten, unless it was refused. A figure that was picked and that it hasn't looked for yet is saved in its place, or that pick would be dropped once level.ts runs. */
   apply(cx) {
+    this.takePick(cx);
     if (waits(this.set) || this.data?.levels === undefined) return;
     const { chosen, can } = toSet(this.data, this.set);
     if (!can) return;
@@ -339,7 +342,7 @@ const columns = (level, rents, most, idle, shards) => h_flex().flex_none().w_ful
 /** The dropdowns of the marked level, whose row is `row`, or undefined for none, each under its word. */
 function figuresRow(t, row, busy, open) {
   return h_flex().id("autoscaler-figures").flex_none().w_full().gap(5).children(figuresAt(row?.level ?? null).map(({ figure, word, wide }) =>
-    v_flex().flex_none().w(wide).gap(3).child(words(t, word)).child(dropdown(t, figure, row.figures?.find((one) => one.figure === figure), busy, (holds) => open(row.level, figure, holds)))));
+    v_flex().flex_none().w(wide).gap(3).child(words(t, word)).child(dropdown(t, figure, row.figures?.find((one) => one.figure === figure), busy, (cx, holds) => open(cx, row.level, figure, holds)))));
 }
 
 /** The dropdown of that figure, which is `its` as autoscaler.ts gives it, or undefined for a dash when it can't be told. One that the user set is in the accent colour, with hive's default in the tooltip. While a script runs, as `busy` says, it is dimmed and takes no click. */
@@ -349,7 +352,7 @@ function dropdown(t, figure, its, busy, open) {
   return control(t, id).w_full().text_size(11)
     .when(isSet, (el) => el.tooltip(`Default: ${wordOf(its.byDefault)}`))
     .when(busy, (el) => el.opacity(WAITING))
-    .when(!busy, (el) => el.cursor_pointer().on_click(() => open(its?.value ?? null)))
+    .when(!busy, (el) => el.cursor_pointer().on_click((_event, cx) => open(cx, its?.value ?? null)))
     .child(face(id).w_full().px(6).gap(3).when(!busy, (el) => el.hover((s) => s.bg(t.hover)))
       .child(div().flex_1().min_w(0).truncate().font_medium().text_color(isSet ? t.accent : t.foreground).child(its === undefined ? "–" : wordOf(its.value)))
       .child(svg("mods/hive/chevron.svg").flex_none().size(10).text_color(t.muted)));
