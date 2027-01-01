@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -153,13 +153,37 @@ function inPlaceOf(checkout: string, id: string, put: (file: string) => void): v
   put(reportOf(checkout, id));
 }
 
+const makePipe = (file: string) => assert.equal(spawnSync("mkfifo", [file]).status, 0);
+
 const ELSEWHERE = "a routine's report leads to somewhere else, so hive doesn't read it";
 const ODD = "a routine's report is no ordinary file";
 /** Each row is what can't be read of a repo whose routines a and b left a report, what makes it so, its why, and the routines that are still given, each with its report. */
 const UNREAD: [what: string, spoil: (t: TestContext, checkout: string) => void, why: string | RegExp, given: [name: string, report: string | null][]][] = [
   ["a record that is a folder", (_, checkout) => (rmSync(recordOf(checkout)), mkdirSync(recordOf(checkout))), /^EISDIR: [^\n]*$/, []],
-  ["two reports that are folders", (_, checkout) => ["id-a", "id-b"].forEach((id) => inPlaceOf(checkout, id, mkdirSync)), ODD, [["b", null], ["a", null]]],
-  ["a report that is a pipe", (_, checkout) => inPlaceOf(checkout, "id-a", (file) => assert.equal(spawnSync("mkfifo", [file]).status, 0)), ODD, [["b", "Of b."], ["a", null]]],
+  ["a record that is a pipe", (_, checkout) => (rmSync(recordOf(checkout)), makePipe(recordOf(checkout))), "the record of the routines is no ordinary file", []],
+  [
+    "a record that is a link to another one",
+    (_, checkout) => {
+      const other = path.join(checkout, ".git/other.jsonl");
+      renameSync(recordOf(checkout), other);
+      symlinkSync(other, recordOf(checkout));
+    },
+    "the record of the routines leads to somewhere else, so hive doesn't read it",
+    [],
+  ],
+  ["two reports that are folders", (_, checkout) => ["id-a", "id-b"].forEach((id) => inPlaceOf(checkout, id, mkdirSync)), /^EISDIR: [^\n]*$/, [["b", null], ["a", null]]],
+  ["a report that is a pipe", (_, checkout) => inPlaceOf(checkout, "id-a", makePipe), ODD, [["b", "Of b."], ["a", null]]],
+  ["a report that is a link to where nothing is", (_, checkout) => inPlaceOf(checkout, "id-a", (file) => symlinkSync("/Volumes/No such/report.md", file)), ELSEWHERE, [["b", "Of b."], ["a", null]]],
+  [
+    "reports whose folder is a link to where nothing is",
+    (_, checkout) => {
+      const all = path.join(checkout, ".git/hive-reports");
+      rmSync(all, { recursive: true });
+      symlinkSync("/Volumes/No such/reports", all);
+    },
+    ELSEWHERE,
+    [["b", null], ["a", null]],
+  ],
   ["a report that is a link to another file", (_, checkout) => inPlaceOf(checkout, "id-a", (file) => symlinkSync(path.join(checkout, ".git/config"), file)), ELSEWHERE, [["b", "Of b."], ["a", null]]],
   [
     "a report whose folder is a link to another one",

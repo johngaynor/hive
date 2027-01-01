@@ -6,11 +6,10 @@
 // that. Lines are only ever added, since several routines can be at it at once.
 // hive decides nothing by it.
 
-import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { appendLine, readLines } from "../card/log.ts";
+import { appendLine, linesIn } from "../card/log.ts";
 import { HiveError } from "../error.ts";
-import { read } from "../files.ts";
 import { sharedFile } from "../git/git.ts";
 import { isGoing, thisProcess } from "../lock.ts";
 import type { IssueName } from "../trackers/tracker.ts";
@@ -120,7 +119,7 @@ function note(own: string, what: Partial<Line>): void {
 
 /**
  * The newest routines of the repo that `checkout` is of that ended, the newest first, without lines that are no such thing.
- * `missed` is told of each error that can keep one out: that the record is there but can't be read, or that it can't be told whether the process of one with no line for its end has ended.
+ * `missed` is told of each error that can keep one out: that the record is there but can't be read, as when it is a link, or that it can't be told whether the process of one with no line for its end has ended.
  */
 export function readEnded(checkout: string, missed?: (error: unknown) => void): EndedRoutine[] {
   return readRoutines(checkout, missed).ended.map(({ routine }) => routine);
@@ -139,15 +138,18 @@ export interface RunningRoutine {
  */
 export function readRoutines(checkout: string, missed: (error: unknown) => void = () => {}): { running: RunningRoutine[]; ended: { routine: EndedRoutine; began: string | null }[] } {
   const record = sharedFile(checkout, RECORD);
-  try {
-    read(record); // readRecord takes one that can't be read for one with nothing in it.
-  } catch (error) {
-    missed(error);
-  }
-  const found = readRecord(record);
+  const inRecord = () => {
+    try {
+      return readRecord(record);
+    } catch (error) {
+      missed(error);
+      return null;
+    }
+  };
+  const found = inRecord() ?? { begun: new Map(), ended: new Map() };
   const open = [...found.begun].filter(([id]) => !found.ended.has(id)).map(([id, { name, time, by }]) => ({ id, name, began: time, goes: goesOn(by, missed) }));
   // One may have noted its end and gone since the record was read, so only one that still has no end was killed.
-  const { begun, ended } = open.some(({ goes }) => goes === false) ? readRecord(record) : found;
+  const { begun, ended } = open.some(({ goes }) => goes === false) ? inRecord() ?? found : found;
   const left = open.filter(({ id }) => !ended.has(id));
   const killed = left.filter(({ goes }) => goes === false).map(({ id, name, began }): CutShort => ({ id, name, how: "killed", began, time: null, runs: null, why: null }));
   const cut = [...ended.values()].map((routine) => (routine.how === undefined ? routine : { ...routine, began: begun.get(routine.id)?.time ?? null }));
@@ -158,37 +160,48 @@ export function readRoutines(checkout: string, missed: (error: unknown) => void 
   };
 }
 
+/** The text of a routine's report, or null when it was deleted. Throws when it can't be read, or when it, its folder or the one of all reports is a link, also to where nothing is. */
+export function readReport({ id, file }: Reported): string | null {
+  const what = "a routine's report";
+  const own = path.dirname(file);
+  const isLink = (folder: string) => lstatSync(folder, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+  if (path.basename(own) !== id || isLink(path.dirname(own)) || isLink(own)) throw leadsAway(what);
+  return readInPlace(file, what);
+}
+
 /**
- * The text of a routine's report, or null when it was deleted. An agent may write in git's folder, and this
+ * The text of a file in git's folder, or null when it isn't there. An agent may write in that folder, and the
  * text can leave the computer, so a link isn't followed, and a pipe isn't waited for. Throws when it is either, or can't be read.
  */
-export function readReport({ id, file }: Reported): string | null {
-  const own = path.dirname(file);
+function readInPlace(file: string, what: string): string | null {
   let opened: number | null = null;
   try {
-    const isInPlace = path.basename(own) === id && realpathSync.native(file) === path.join(realpathSync.native(path.join(own, "../..")), REPORTS, id, REPORT);
-    if (!isInPlace) throw new HiveError("a routine's report leads to somewhere else, so hive doesn't read it");
     opened = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    if (!fstatSync(opened).isFile()) throw new HiveError("a routine's report is no ordinary file");
+    const stat = fstatSync(opened);
+    if (!stat.isFile() && !stat.isDirectory()) throw new HiveError(`${what} is no ordinary file`); // Of a folder, the read says so.
     return readFileSync(opened, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ELOOP") throw leadsAway(what);
+    if (code !== "ENOENT") throw error;
     return null;
   } finally {
     if (opened !== null) closeSync(opened);
   }
 }
 
+const leadsAway = (what: string) => new HiveError(`${what} leads to somewhere else, so hive doesn't read it`);
+
 /** The time that a routine has its place among those that ended by, in milliseconds since 1970: when it ended, or when it began if no one noted its end. */
 export function orderedAt(routine: EndedRoutine): number {
   return Date.parse(routine.time ?? (routine as CutShort).began!);
 }
 
-/** The routines that the record has a beginning of, and those that it has an end of, each by its id and in the order of the lines. */
+/** The routines that the record has a beginning of, and those that it has an end of, each by its id and in the order of the lines. Throws when it is there but can't be read. */
 function readRecord(record: string) {
   const begun = new Map<string, { name: string; time: string; by: string }>();
   const ended = new Map<string, Reported | Omit<CutShort, "began">>();
-  for (const line of readLines<Partial<Line> | null>(record)) {
+  for (const line of linesIn<Partial<Line> | null>(readInPlace(record, "the record of the routines") ?? "")) {
     if (typeof line?.id !== "string") continue;
     const { id } = line;
     if (isNamed(line)) {
