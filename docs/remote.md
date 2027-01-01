@@ -201,6 +201,7 @@ It gives how one card stands, with all that it asks or why it is stuck, and only
   "cost": 1.25,
   "issueLink": "https://linear.app/acme/issue/LAB-12",
   "pullLink": null,
+  "pull": null,
   "waits_for_you": null,
   "stands": "9f2c41d07ab35e68"
 }
@@ -214,10 +215,22 @@ The first seven are those of `list_cards`. `stands` is always there, and each of
 - **`cost`** is what the card's steps have cost so far, in US dollars. It is `null` when hive's log doesn't say.
 - **`issueLink`** is `null` for a card that came from no issue.
 - **`pullLink`** is there only for a card that has been through its steps and waits on its pull request, whose status is `On PR` or `See PR`, and only while a watch runs on the repo and has seen the pull request. So `null` doesn't say that there is none. A card that went back to a step, as for a failed check, may have one, and so may one that has merged, or whose worktree is on no branch.
+- **`pull`** is what a watch last said of the card, such as what its pull request waits for. Of a card at `See PR`, it can be:
+
+  ```json
+  {
+    "state": "open",
+    "says": "ready to merge, https://github.com/acme/api/pull/1, but no check has run on it",
+    "needs_you": true,
+    "seen": "2026-01-05T09:21:30.000Z"
+  }
+  ```
+
+  `state` is how the pull request stood then: `none`, `open`, `closed` or `merged`, or `null` when GitHub couldn't be asked. `says` is the first line of what the watch said, `needs_you` is whether the card waited for you, and `seen` is when the watch looked, in UTC. `pull` is `null` when no watch has looked at the card, or when its run has another number of hand-offs now than then. It is `null` too when hive can't read what the watch saved. Unlike `pullLink`, it is also there while no watch runs, and for a card at any other status. A watch saves nothing new of a card while that works, or while its worktree is on no branch. So of a card that was answered or resumed, `pull` is from before that until its step has handed off. `status` says how the card stands now, and `seen` how old `pull` is.
 - **`waits_for_you`** is there while an approval that an app asked for with [`approve_card`](#the-tool-approve_card) waits for you, as in `{ "lapses": "2026-01-05T09:36:30.000Z" }`, which is when that ends, in UTC. It is `null` too when hive can't read the requests that wait.
 - **`stands`** tells whether the card still stands as it did. It is another text once the card's status, its step, what it asks or how many hand-offs its run has is another, once a stuck card has gone on and is stuck again, also at the same step, once another run is in its worktree, or once hive can't tell the step any more or can tell it again, and the same one until then. It says nothing else, and is only for giving back to [`stop_card`](#the-tool-stop_card), [`answer_card`](#the-tool-answer_card), [`resume_card`](#the-tool-resume_card) and [`approve_card`](#the-tool-approve_card).
 
-When hive can't read a card's run, or there is none, it can't tell its issue, step, cost or links, nor what it asks, so these are `null` too, and `line` says why. When it can't read the card's factory, `step`, `asks` and `pullLink` are.
+When hive can't read a card's run, or there is none, it can't tell its issue, step, cost or links, nor what it asks, so these are `null` too, and `line` says why. When it can't read the card's factory, `step`, `asks` and `pullLink` are. `pull` can still be there in each of these cases, but not when hive can't tell how many hand-offs the run has, as when there is no run.
 
 The tool fails, and says why, in these cases:
 
