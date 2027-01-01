@@ -24,13 +24,13 @@ export function withImports(folder: string, files: Record<string, string>): stri
 }
 
 /**
- * Has git take a folder on disk for github.com, with the repo acme/parts there.
- * `commit` has `change` change the files of that repo, whose folder it is given,
- * and gives back the commit. This test gets a home folder of its own, unless
- * `ownHome` is false, as for one that needs a space, which is in the home that
- * all of its file's tests share.
+ * Has git take a folder on disk for github.com, with the repo acme/parts there, or
+ * the one that `named` names as <owner>/<repo>. `commit` has `change` change the
+ * files of that repo, whose folder it is given, and gives back the commit. This
+ * test gets a home folder of its own, unless `ownHome` is false, as for one that
+ * needs a space, which is in the home that all of its file's tests share.
  */
-export function sharedRepo(t: TestContext, { ownHome = true }: { ownHome?: boolean } = {}) {
+export function sharedRepo(t: TestContext, { ownHome = true, named = "acme/parts" }: { ownHome?: boolean; named?: string } = {}) {
   const folder = tempFolder(t);
   const [home, hub, work] = ["home", "hub", "work"].map((name) => path.join(folder, name)) as [string, string, string];
   for (const made of [home, hub]) mkdirSync(made);
@@ -38,7 +38,7 @@ export function sharedRepo(t: TestContext, { ownHome = true }: { ownHome?: boole
   setEnv(t, "GIT_CONFIG_COUNT", "1");
   setEnv(t, "GIT_CONFIG_KEY_0", `url.${hub}/.insteadOf`);
   setEnv(t, "GIT_CONFIG_VALUE_0", "https://github.com/");
-  const repo = path.join(hub, "acme/parts.git");
+  const repo = path.join(hub, `${named}.git`);
   git(folder, "init", "--quiet", "--initial-branch=main", work);
   git(folder, "init", "--quiet", "--bare", "--initial-branch=main", repo);
   const commit = (change: (work: string) => void): string => {
@@ -49,14 +49,14 @@ export function sharedRepo(t: TestContext, { ownHome = true }: { ownHome?: boole
     return git(work, "rev-parse", "HEAD");
   };
   const sources = path.join(homedir(), ".hive/sources");
-  const fetched = path.join(sources, "exact/github.com/acme/parts");
+  const fetched = path.join(sources, "exact/github.com", named);
   /** What is in the folder that holds the repo's commits, a fetch's own folder too. */
   const kept = () => (existsSync(fetched) ? readdirSync(fetched).sort() : []);
   return { repo, commit, sources, fetched, kept };
 }
 
 /** The repo of sharedRepo with a copy of the test factory in factories/default, which `change` changes. `sha` is its commit, and `commitFactory` makes another, once `change` has changed that copy, and gives it back. */
-export function sharedDefault(t: TestContext, change: (factory: string) => void = () => {}, options: { ownHome?: boolean } = {}) {
+export function sharedDefault(t: TestContext, change: (factory: string) => void = () => {}, options: { ownHome?: boolean; named?: string } = {}) {
   const shared = sharedRepo(t, options);
   const commitFactory = (change: (factory: string) => void) => shared.commit((work) => change(path.join(work, "factories/default")));
   const sha = commitFactory((factory) => {

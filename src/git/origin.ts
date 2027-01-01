@@ -10,7 +10,7 @@
 
 import { createHash } from "node:crypto";
 import { HiveError, saidBy } from "../error.ts";
-import { git, gitBytes, gitRaw, works } from "./git.ts";
+import { git, gitBytes, gitRaw, gitUnasked, works } from "./git.ts";
 import { checkListing } from "./place.ts";
 
 /** The default branch on origin. */
@@ -69,13 +69,26 @@ export function bringIn(checkout: string, { commit }: Pick<Latest, "commit">, wh
 
 /** Asks origin for its default branch. The commit that it names may not be here yet. */
 export function askOrigin(checkout: string): Latest {
-  const lines = ask(checkout, DEFAULT_BRANCH, "ls-remote", "--symref", "origin", "HEAD").split("\n").map((line) => line.split("\t"));
+  const latest = latestIn(ask(checkout, DEFAULT_BRANCH, "ls-remote", "--symref", "origin", "HEAD"));
+  if (latest === null) throw new HiveError("The repo's origin has no default branch with a commit on it. Set one on GitHub.");
+  return latest;
+}
+
+/** The newest commit of the default branch of `owner`/`repo` on github.com, or why there is none to give, as a sentence. git runs in `folder`, which need be in no repo. It fetches nothing. */
+export function newestOf(folder: string, owner: string, repo: string): { commit: string } | { why: string } {
+  const asked = patiently((timeout) => gitUnasked(folder, timeout, "ls-remote", "--symref", `https://github.com/${owner}/${repo}.git`, "HEAD"));
+  if ("why" in asked) return { why: `GitHub couldn't be asked for the newest commit of ${owner}/${repo}: ${asked.why}` };
+  return latestIn(asked.printed) ?? { why: `${owner}/${repo} on GitHub has no default branch with a commit on it.` };
+}
+
+/** The default branch that `git ls-remote --symref <repo> HEAD` printed, or null when the repo has none with a commit on it. */
+function latestIn(printed: string): Latest | null {
+  const lines = printed.split("\n").map((line) => line.split("\t"));
   // It also lists each branch whose name ends in /HEAD, and an agent can push one of those.
   const heads = lines.flatMap(([value, name]) => (name === "HEAD" ? [value!] : []));
   const branch = heads.find((value) => value.startsWith("ref: refs/heads/"))?.slice("ref: refs/heads/".length);
   const commit = heads.find((value) => /^[0-9a-f]{40,64}$/.test(value));
-  if (branch === undefined || commit === undefined) throw new HiveError("The repo's origin has no default branch with a commit on it. Set one on GitHub.");
-  return { branch, commit };
+  return branch === undefined || commit === undefined ? null : { branch, commit };
 }
 
 /** The text of a file in a commit, or null when the commit has no such file. `file` is its path from the repo's root. */
