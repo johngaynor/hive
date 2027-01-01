@@ -706,26 +706,31 @@ for (const [what, named, source, [before, after], file] of SOURCES) {
   });
 }
 
+/** Has acme/parts have the factory that sharing makes, with `name` and `defaults` in place of its name and its workerDefaults. It imports a settings block from an older commit, so hive fetches twice. */
+function shareHoused(t: TestContext, name: string, defaults: string): void {
+  const { commit } = sharedRepo(t, { ownHome: false });
+  const house = commit((work) => {
+    mkdirSync(path.join(work, "house/settings"), { recursive: true });
+    writeFileSync(path.join(work, "house/settings/house.yaml"), "workerDefaults: { harness: { type: claude-code, model: haiku } }\n");
+  });
+  commit((work) => {
+    sharing()(work);
+    const factory = path.join(work, "factories/default");
+    withImports(factory, { "house.yaml": `source: acme/parts@${house}\npath: house\nsettings: { include: [house] }\n` });
+    swap(factory, "factory.yaml", "name: Default", name);
+    swap(factory, "factory.yaml", 'workerDefaults:\n  harness: { type: claude-code, model: "" }', defaults);
+  });
+}
+
 /** Each row is what the shared factory.yaml has in place of its name and its workerDefaults, and what the space's then has. */
 const HEADS: [what: string, shared: [name: string, defaults: string], own: string][] = [
   ["another name and model", ['name: "Ours: the best"', "workerDefaults: { harness: { type: claude-code, model: opus, reasoningLevel: high } }"], 'name: "Ours: the best"\nrepositories: []\nworkerDefaults:\n  harness: { type: claude-code, model: opus, reasoningLevel: high }\n'],
-  ["no workerDefaults of its own, which takes them from settings", ["name: Default", "extends: house/house"], 'name: Default\nrepositories: []\nworkerDefaults:\n  harness: { type: claude-code, model: "" }\n'],
+  ["no workerDefaults of its own, whose settings block it leaves out",["name: Default", "extends: house/house"], 'name: Default\nrepositories: []\nworkerDefaults:\n  harness: { type: claude-code, model: "" }\n'],
 ];
 
 for (const [what, [name, defaults], own] of HEADS) {
   test(`hive space factory --extend writes a factory.yaml that fits a shared one with ${what}`, (t) => {
-    const { commit } = sharedRepo(t, { ownHome: false });
-    const house = commit((work) => {
-      mkdirSync(path.join(work, "house/settings"), { recursive: true });
-      writeFileSync(path.join(work, "house/settings/house.yaml"), 'workerDefaults: { harness: { type: claude-code, model: "" } }\n');
-    });
-    commit((work) => {
-      sharing()(work);
-      const factory = path.join(work, "factories/default");
-      withImports(factory, { "house.yaml": `source: acme/parts@${house}\npath: house\nsettings: { include: [house] }\n` });
-      swap(factory, "factory.yaml", "name: Default", name);
-      swap(factory, "factory.yaml", 'workerDefaults:\n  harness: { type: claude-code, model: "" }', defaults);
-    });
+    shareHoused(t, name, defaults);
     const { checkout } = clonedRepo(t, { space: false });
     const space = inSpace(t, checkout);
     const { status, stderr } = hive(checkout, "space", "factory", "acme", "--extend", "default", "--source", "acme/parts");
@@ -782,7 +787,8 @@ for (const [what, file, name, forApi, notes] of BARE) {
     const { space, own } = apiInSpace(t, file);
     const args = ["space", "factory", "acme", "--extend", name, "--source", "acme/parts", ...(forApi ? ["--repo", "api"] : [])];
     const json = JSON.parse(hive(own, ...args, "--dry-run", "--json").stdout) as { untouched: string[] };
-    const left = [forApi ? apiUnderWay(`space:${name}`) : underWay(`space:${name}`), ...notes];
+    const next = forApi ? apiUnderWay(`space:${name}`) : underWay(`space:${name}`);
+    const left = [forApi && notes.length > 0 ? next.replace("Only the cards", "The cards") : next, ...notes]; // With another line that leads there, it isn't only the cards of api.
     assert.deepEqual(json.untouched, left);
     const { status, stdout, stderr } = hive(own, ...args);
     assert.equal(stderr, "");
@@ -804,6 +810,28 @@ test("when hive.yaml can't be written, hive space factory --extend says why, and
   assert.ok(stderr.startsWith(`The factory of the space acme can't be set, since hive can't write it in ${space}: EACCES`), stderr);
   assert.deepEqual(allIn(space), before);
 });
+
+/** Each row is what someone else does in the folder of the space at each of hive's two fetches, as a line of shell, what hive says, and what is then in the space beside its repos. */
+const MEANWHILE: [what: string, does: string, says: string, after: Record<string, string>][] = [
+  ["hive.yaml is changed", 'echo "# mine" >> hive.yaml', `${SPACES}/acme/hive.yaml was changed while this ran. Run this again.`, { "hive.yaml": "factory: docs\n# mine\n# mine\n" }],
+  ["a factory of that name is made", "mkdir -p factories/default && echo mine > factories/default/factory.yaml", `${SPACES}/acme/factories/default is there now, which it wasn't before. Run this again.`, { factories: "(folder)", "factories/default": "(folder)", "factories/default/factory.yaml": "mine\n", "hive.yaml": "factory: docs\n" }],
+];
+
+for (const [what, does, says, after] of MEANWHILE) {
+  test(`when ${what} while hive space factory --extend runs, it says so and leaves that as it is`, (t) => {
+    shareHoused(t, "name: Default", "extends: house/house");
+    const { checkout } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout, { file: "factory: docs\n" });
+    const bin = tempFolder(t);
+    writeFileSync(path.join(bin, "git"), `#!/bin/sh\nfor one in "$@"; do\n  if [ "$one" = fetch ]; then (cd "${space}" && ${does}); break; fi\ndone\nPATH="${process.env.PATH}" exec git "$@"\n`, { mode: 0o755 });
+    setEnv(t, "PATH", `${bin}:${process.env.PATH}`);
+    const { status, stdout, stderr } = hive(checkout, "space", "factory", "acme", "--extend", "default", "--source", "acme/parts");
+    assert.equal(status, 1);
+    assert.equal(stdout, "");
+    assert.equal(stderr, `The factory of the space acme can't be set, since ${says}\n`);
+    assert.deepEqual(Object.fromEntries(Object.entries(allIn(space)!).filter(([name]) => !name.startsWith("repos"))), after);
+  });
+}
 
 /** What hive space factory --extend is given to take the factory default from acme/parts for the space acme. */
 const EXTEND = ["acme", "--extend", "default", "--source", "acme/parts"];

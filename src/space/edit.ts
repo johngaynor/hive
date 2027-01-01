@@ -670,7 +670,7 @@ function setFactoryTo({ space, factory, dryRun, made }: { space: string; factory
     untouched: [`Cards under way keep the factory that they started with. Only the cards that start from now on go through ${factory}.`, ...takenOver(folder, doc, made), ...unsure],
     ...told,
   };
-  if (!dryRun) write(folder, file, after, refuse, made);
+  if (!dryRun) write({ folder, file, before }, after, refuse, made);
   return change;
 }
 
@@ -716,6 +716,8 @@ function setRepoFactoryTo({ space, repo, factory, dryRun, made }: { space: strin
   } else named.set(entries[0] ?? repo, factory);
   const after = String(doc);
   const { unsure, ...rest } = told;
+  const others = takenOver(folder, doc, made);
+  if (others.length > 0) next = `The cards of the repo ${repo} that start from now on go through ${factory}.`; // And so do others.
   const change: SpaceChange = {
     space,
     folder,
@@ -723,10 +725,10 @@ function setRepoFactoryTo({ space, repo, factory, dryRun, made }: { space: strin
     ...(made === undefined ? {} : { files: made.files }),
     hiveYaml: lineDiff(before, after),
     links: { made: [], removed: [] },
-    untouched: [`Cards under way keep the factory that they started with. ${next}`, ...takenOver(folder, doc, made), ...unsure],
+    untouched: [`Cards under way keep the factory that they started with. ${next}`, ...others, ...unsure],
     ...rest,
   };
-  if (!dryRun) write(folder, file, after, refuse, made);
+  if (!dryRun) write({ folder, file, before }, after, refuse, made);
   return change;
 }
 
@@ -755,11 +757,13 @@ interface Made {
  * hive.yaml name it, as setFactory does, or with `repo` for only that repo, as
  * setRepoFactory does. `source` is <owner>/<repo>, with @<sha> for another commit
  * than the newest of its default branch. The factory selects the bundle of that
- * name and each automation and scorer that the shared one has at the commit. It
- * refuses what those two do, a name that is taken or that can't be one folder's, a
- * source that is no such thing, and a commit that GitHub can't be asked for. What
- * needs no network is checked first. The factory is made outside the space, and
- * put there only once it is known that a card can go through it.
+ * name and each automation and scorer that the shared one has in its own folder at
+ * the commit, and none that it imports itself. Of the shared factory.yaml it takes
+ * only the name and the workerDefaults, and those of no settings block. It refuses
+ * what those two do, a name that is taken or that can't be one folder's, a source
+ * that is no such thing, and a commit that GitHub can't be asked for. What needs no
+ * network is checked first. The factory is made outside the space, and put there
+ * only once it is known that a card can go through it.
  */
 export function extendFactory({ space, extend, source = USUAL_SOURCE, repo, dryRun = false }: { space: string; extend: string; source?: string; repo?: string; dryRun?: boolean }): SpaceChange {
   const refuse = refusal(space, repo);
@@ -874,8 +878,8 @@ function takenOver(folder: string, doc: ReturnType<typeof parseDocument>, made: 
   return lines.map((line) => `${line} in hive.yaml leads to this factory from now on${isHives ? ", and no longer to hive's" : ""}.`);
 }
 
-/** Writes `text` as the hive.yaml `file` of the space in `folder`, and before it the factory `made`, when there is one, in the space's factories/. That is made in a folder that every listing skips, and then put in place. When it or hive.yaml can't be written, what was made goes again, and it throws what `refuse` makes of why. */
-function write(folder: string, file: string, text: string, refuse: (why: string) => HiveError, made?: Made): void {
+/** Writes `text` as the hive.yaml `file` of the space in `folder`, and before it the factory `made`, when there is one, in the space's factories/. That is made in a folder that every listing skips, and then put in place. When it or hive.yaml can't be written, what was made goes again, and it throws what `refuse` makes of why. So it does when hive.yaml has another text than `before` by then, since checking the factory can take a fetch. */
+function write({ folder, file, before }: { folder: string; file: string; before: string }, text: string, refuse: (why: string) => HiveError, made?: Made): void {
   if (made === undefined) return writeSpaceYaml(folder, file, text);
   const all = path.join(folder, "factories");
   const own = path.join(all, made.name);
@@ -886,6 +890,7 @@ function write(folder: string, file: string, text: string, refuse: (why: string)
     isNew = mkdirSync(all, { recursive: true }) !== undefined;
     writeMade(making, made);
     if (taken(own)) throw refuse(`${own} is there now, which it wasn't before. Run this again.`); // Made while this one was.
+    if ((existsSync(file) ? readFileSync(file, "utf8") : "") !== before) throw refuse(`${file} was changed while this ran. Run this again.`);
     renameSync(making, own);
     isPlaced = true;
     writeSpaceYaml(folder, file, text);

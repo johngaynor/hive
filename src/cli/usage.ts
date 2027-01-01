@@ -45,7 +45,7 @@ export const USAGE = `Usage:
                               Give the space a factory <name> of its own, which extends the one in factories/<name> of a shared repo on
                               github.com, and set it as above, with --repo only for that repo. The repo is johngaynor/hive-factories, or the
                               one that --source names, at the commit given there, or else at the newest of its default branch.
-                              The space's factory selects each automation and scorer that the shared one has at that commit.
+                              The space's factory selects each automation and scorer that the shared one's own folder has at that commit.
                               It refuses a name that the space has a factory of already
   hive space design <space> <system|prototypes> <link> [--dry-run] [--json]
   hive space design <space> <system|prototypes> --remove [--dry-run] [--json]
