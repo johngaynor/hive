@@ -1,7 +1,7 @@
 // Starts hive: run, answer, resume, stop, factories, watching, log
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -23,6 +23,7 @@ import { DEFAULT, DOCS, clonedRepo, commands, fakeClaude, inSpace, linkLost, lin
 import { FACTORY, asks, hive } from "../fake-cli.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
 import { unfetchShipped } from "../factory/shipped-shared.ts";
+import { holdFactory } from "../held-factory.ts";
 import "../leftovers.ts";
 
 const SPACES = path.join(homedir(), ".hive/spaces");
@@ -565,6 +566,12 @@ const HIVES_DEFAULT = { written: "default", name: "default", whose: "hive", fold
 const HIVES_DOCS = { written: "docs", name: "docs", whose: "hive", folder: DOCS, called: "hive's factory docs" };
 const OWN_SMALL = { written: "space:small", name: "small", whose: "space", folder: `${SPACES}/acme/factories/small`, called: "the space acme's factory small" };
 
+/** The commit that the import file of hive's factory in `folder` names. */
+const shippedAt = (folder: string) => readImports(folder).imports[0]!.commit;
+
+/** What `hive factories` says of the repo that hive's factory default imports, up to git's own reason, since the tests have git reach no other computer. */
+const cantAsk = `johngaynor/hive-factories at ${shippedAt(DEFAULT)}. GitHub couldn't be asked for the newest commit of johngaynor/hive-factories: `;
+
 test("hive factories says which of a space's repos has a factory of its own, and which name there is no repo of the space, with --json and without", (t) => {
   const { space } = twoRepos(t, "factory: default\nrepo-factories: { api: space:small, wbe: space:small }\n", ["small"]);
   const text = listed(t);
@@ -580,8 +587,11 @@ test("hive factories says which of a space's repos has a factory of its own, and
     "  hive's factories:",
     "    default",
     "    docs",
+    "  Shared repos that its factories import:",
+    `    ${cantAsk}`,
   ];
-  assert.equal(text.stdout, `${says.join("\n")}\n`);
+  const all = says.join("\n");
+  assert.equal(text.stdout.slice(0, all.length), all); // What follows is git's own reason.
   const json = listed(t, "--json");
   assert.equal(json.status, 0, json.stderr);
   assert.deepEqual(JSON.parse(json.stdout), {
@@ -1162,10 +1172,77 @@ test("hive factories says for a person which factory each space uses, which of i
   const { status, stdout, stderr } = listed(t);
   assert.equal(status, 0, stderr);
   for (const part of [
+    `\n  Shared repos that its factories import:\n    ${cantAsk}`, // Only broken uses a factory that imports.
     `acme, in ${space}\n  Uses the space acme's factory default\n  Has a CLAUDE.md, which each step of its cards is given\n  Its own factories:\n    default, which hides hive's factory default\n    small\n  hive's factories:\n    default\n    docs\n`,
     `broken, in ${broken}\n  Uses hive's factory default\n  Has no CLAUDE.md\n  Its own factories:\n    small, which can't be used:\n      - factory.yaml: `,
   ])
     assert.ok(stdout.includes(part), `${part} is in ${stdout}`);
+});
+
+test("hive factories says which commit each space's shared repo is at, the newest one and the command that moves the space, and asks GitHub once for two spaces", (t) => {
+  const { sha: older, commit } = sharedDefault(t, () => {}, { ownHome: false });
+  const newer = commit((work) => writeFileSync(path.join(work, "newer"), ""));
+  const { checkout } = clonedRepo(t, { space: false });
+  for (const name of ["acme", "my shop"]) strict(path.join(inSpace(t, checkout, { name, file: "factory: ours\n" }), "factories/ours"), older);
+  const asked = path.join(realpathSync(mkdtempSync(path.join(tmpdir(), "hive-asked-"))), "asked");
+  t.after(() => rmSync(path.dirname(asked), { recursive: true }));
+  commands(t, { git: `for one in "$@"; do [ "$one" = ls-remote ] && echo "$*" >> "${asked}"; done\nPATH="${process.env.PATH}" exec git "$@"` });
+  const { status, stdout, stderr } = listed(t);
+  assert.equal(status, 0, stderr);
+  const says = (command: string) => `  Shared repos that its factories import:\n    acme/parts at ${older}, and the newest is ${newer}. To move the space: ${command}\n`;
+  const [acme, shop] = stdout.split(/^(?=my shop, in )/m) as [string, string];
+  assert.ok(acme.endsWith(`${says("hive space update acme")}\n`), acme);
+  assert.ok(shop.endsWith(says("hive space update 'my shop'")), shop);
+  assert.equal(readFileSync(asked, "utf8").trim().split("\n").length, 1, "GitHub is asked once");
+});
+
+test("hive factories says how to get off a factory of hive's whose commit isn't the newest, for the space and for one of its repos", (t) => {
+  const { sha } = sharedDefault(t, () => {}, { ownHome: false, named: "johngaynor/hive-factories" });
+  const { space } = twoRepos(t, "factory: hive:docs\nrepo-factories: { api: hive:default }\n");
+  const own = path.join(space, "factories/default");
+  const says = (folder: string, how: string) => `    johngaynor/hive-factories at ${shippedAt(folder)}, and the newest is ${sha}. ${how}\n`;
+  const check = (...lines: string[]) => {
+    const { status, stdout, stderr } = listed(t);
+    assert.equal(status, 0, stderr);
+    assert.ok(stdout.endsWith(`  Shared repos that its factories import:\n${lines.join("")}`), `${lines.join("")} ends ${stdout}`);
+  };
+  const ofDocs = says(DOCS, "To move the space: hive space factory acme --extend docs");
+  check(ofDocs, says(DEFAULT, "To move the space: hive space factory acme --extend default --repo api"));
+
+  // With a factory of its own of that name, --extend refuses.
+  strict(own, sha);
+  swap(own, "imports/base.yaml", "acme/parts", "johngaynor/hive-factories");
+  check(ofDocs, says(DEFAULT, "To move the space: hive space factory acme space:default --repo api, and then hive space update acme"));
+
+  // One that has nothing to do with the shared repo is no way to move to its newest commit.
+  rmSync(own, { recursive: true });
+  cpSync(FACTORY, own, { recursive: true });
+  check(ofDocs, says(DEFAULT, "To move the space, first give its own factory default another name, since that one doesn't import johngaynor/hive-factories, and then: hive space factory acme --extend default --repo api"));
+
+  // Both use one factory, and --extend makes one of a name only once.
+  rmSync(own, { recursive: true });
+  writeFileSync(path.join(space, "hive.yaml"), "factory: hive:default\nrepo-factories: { api: hive:default }\n");
+  check(says(DEFAULT, "To move the space: hive space factory acme --extend default, and then hive space factory acme space:default --repo api"));
+});
+
+test("hive factories says nothing of the commits that a factory which a repo holds itself imports, since no command moves them", (t) => {
+  const { sha, commit } = sharedDefault(t, () => {}, { ownHome: false });
+  commit((work) => writeFileSync(path.join(work, "newer"), ""));
+  const { space, own } = twoRepos(t, "factory: space:ours\n");
+  strict(path.join(space, "factories/ours"), sha);
+  holdFactory(own, "held", (folder) => void strict(folder, sha));
+  git(own, "fetch", "--quiet", "origin");
+  const shared = () => {
+    const { status, stdout, stderr } = listed(t);
+    assert.equal(status, 0, stderr);
+    return stdout;
+  };
+  assert.match(shared(), /Shared repos that its factories import:\n {4}acme\/parts at /);
+
+  writeFileSync(path.join(space, "hive.yaml"), `factory: hive:default\nrepo-factories:\n  ${path.basename(path.dirname(own))}: repo:held\n`);
+  const held = shared();
+  assert.match(held, /\n {2}Its repo \S+ uses the repo \S+'s factory held\n/);
+  assert.doesNotMatch(held, /acme\/parts at/);
 });
 
 test("the Pipeline tile's factories.ts prints what hive factories --json does, for a space with factories of its own", (t) => {

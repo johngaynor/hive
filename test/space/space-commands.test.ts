@@ -1272,6 +1272,334 @@ for (const [what, ask, says] of REFUSED_DESIGN) {
   });
 }
 
+/** An import file of acme/parts at `sha`, as a person may have written it, with `more` at its end. */
+const byHand = (sha: string, more = "") => `# ours\nsource: acme/parts@${sha} # the shared one\npath: factories/default\nbundles: [default]\nx-note: mine\n${more}`;
+
+/** The same with its source as a mapping, and in another form. */
+const asMapping = (sha: string) => `source:\n  owner: acme\n  repo: parts\n  ref: "${sha}" # pinned\npath: factories/default\nbundles: [ default ]\n`;
+
+/** Writes a factory of the space's own in `folder`, which extends the one that sharing makes, with `files` in its imports/, and gives back `folder`. */
+function extendsParts(folder: string, files: Record<string, string>): string {
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(path.join(folder, "factory.yaml"), extendingYaml());
+  return withImports(folder, files);
+}
+
+/** Has acme/parts have the factory that sharing makes twice, with the two `parts`, the second time with a file outside of it too, and gives back the two commits. */
+function movedParts(t: TestContext, [before, after]: [older: Parts, newer: Parts] = [{}, {}]): { older: string; newer: string } {
+  const { commit } = sharedRepo(t, { ownHome: false });
+  const older = commit(sharing(before));
+  return { older, newer: commit((work) => (sharing(after)(work), writeFileSync(path.join(work, "newer"), ""))) };
+}
+
+const UPDATED = "Cards under way keep the factory that they started with. Only the cards that start from now on go by the new commit.";
+
+const BEFORE: Parts = { automations: ["tidy", "keep"], scorers: { a: "Kind answers", b: "Old one" } };
+const AFTER: Parts = { automations: ["keep", "audit"], scorers: { a: "Kind answers", c: '"8 of 10, or so"' } };
+
+/** Each row is what the import file has, what the shared factory has at the two commits, the file before and after, by the commit that it names, and whether hive.yaml names the factory only for a repo, or the file is a link. */
+const MOVES: [what: string, parts: [older: Parts, newer: Parts], before: (sha: string) => string, after: (sha: string) => string, how?: "by repo" | "link"][] = [
+  ["a source as text, with a comment after it", [{}, {}], (sha) => byHand(sha), (sha) => byHand(sha)],
+  ["a source as a mapping", [{}, {}], asMapping, asMapping],
+  ["its factory named only for a repo", [{}, {}], (sha) => byHand(sha), (sha) => byHand(sha), "by repo"],
+  ["a link in its place", [{}, {}], (sha) => byHand(sha), (sha) => byHand(sha), "link"],
+  [
+    "lists on one line, one with an exclude",
+    [BEFORE, AFTER],
+    (sha) => byHand(sha, "automations: { include: [tidy, keep] }\nscorers: { include: [Kind answers, Old one], exclude: [Nothing] } # graded\n"),
+    (sha) => byHand(sha, 'automations: { include: [keep, audit] }\nscorers: { include: [Kind answers, "8 of 10, or so"], exclude: [Nothing] } # graded\n'),
+  ],
+  [
+    "lists with a line for each name, and comments",
+    [BEFORE, AFTER],
+    (sha) => byHand(sha, "automations:\n  include:\n    - tidy\n    - keep # we need it\n# how we grade\nscorers:\n  include:\n    - Kind answers # and this\n    - Old one\nx-last: 1\n"),
+    (sha) => byHand(sha, 'automations:\n  include:\n    - keep # we need it\n    - audit\n# how we grade\nscorers:\n  include:\n    - Kind answers # and this\n    - "8 of 10, or so"\nx-last: 1\n'),
+  ],
+  [
+    "a list in brackets over several lines, with a comment",
+    [{ automations: ["tidy", "keep"] }, { automations: ["keep", "audit"] }],
+    (sha) => byHand(sha, "automations:\n  include: [\n    tidy,\n    keep, # we need it\n  ]\n"),
+    (sha) => byHand(sha, "automations:\n  include: [\n    \n    keep, audit, # we need it\n  ]\n"),
+  ],
+  [
+    "a list without one that the older commit had too",
+    [{ automations: ["tidy", "keep"] }, { automations: ["tidy", "keep", "audit"] }],
+    (sha) => byHand(sha, "automations: { include: [keep] }\n"),
+    (sha) => byHand(sha, "automations: { include: [keep, audit] }\n"),
+  ],
+  ["lists of which nothing is left", [BEFORE, {}], (sha) => byHand(sha, "automations:\n  include:\n    - tidy\n    - keep\n# the end\nscorers: { include: [Old one] }\nx-last: 1\n"), (sha) => byHand(sha, "# the end\nx-last: 1\n")],
+  ["no lists, since the older commit had none to select", [{}, AFTER], (sha) => byHand(sha), (sha) => byHand(sha, 'automations: { include: [audit, keep] }\nscorers: { include: [Kind answers, "8 of 10, or so"] }\n')],
+  [
+    "one list, and no line break at its end",
+    [{ scorers: { a: "Kind answers" } }, { automations: ["audit"], scorers: { a: "Kind answers", tone: "Tone" } }],
+    (sha) => byHand(sha, "scorers:\n  include:\n    - Kind answers"),
+    (sha) => byHand(sha, "scorers:\n  include:\n    - Kind answers\n    - Tone\nautomations: { include: [audit] }\n"),
+  ],
+  ["no list, and a scorer gets its name only at the new commit", [{ scorers: { tone: "" } }, { scorers: { tone: "Tone" } }], (sha) => byHand(sha), (sha) => byHand(sha, "scorers: { include: [Tone] }\n")],
+  [
+    "one list, and new scorers that no import file can select, one with no name and one with a colon in it",
+    [{ scorers: { a: "Kind answers" } }, { automations: ["audit"], scorers: { a: "Kind answers", b: "", c: '"Tone: friendly"' } }],
+    (sha) => byHand(sha, "scorers: { include: [Kind answers] }\n"),
+    (sha) => byHand(sha, "scorers: { include: [Kind answers] }\nautomations: { include: [audit] }\n"),
+  ],
+  [
+    "an exclude of one that is new",
+    [{ automations: ["keep"] }, { automations: ["keep", "audit"] }],
+    (sha) => byHand(sha, "automations: { include: [keep], exclude: [audit] }\n"),
+    (sha) => byHand(sha, "automations: { include: [keep], exclude: [audit] }\n"),
+  ],
+];
+
+for (const [what, parts, before, after, how] of MOVES) {
+  test(`hive space update puts the newest commit in an import file, and changes only what has to, with ${what}`, (t) => {
+    const { older, newer } = movedParts(t, parts);
+    const { checkout } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout, { file: how === "by repo" ? "factory: docs\nrepo-factories:\n  api: space:ours\n" : "factory: space:ours\n" });
+    const file = path.join(extendsParts(path.join(space, "factories/ours"), { "base.yaml": before(older) }), "imports/base.yaml");
+    const outside = path.join(tempFolder(t), "base.yaml");
+    if (how === "link") {
+      renameSync(file, outside);
+      symlinkSync(outside, file);
+    }
+    const all = allIn(space)!;
+    const { status, stdout, stderr } = hive(checkout, "space", "update", "acme");
+    assert.equal(stderr, "");
+    assert.equal(status, 0);
+    assert.equal(readFileSync(how === "link" ? outside : file, "utf8"), after(newer));
+    assert.deepEqual(allIn(space), { ...all, ...(how === "link" ? {} : { "factories/ours/imports/base.yaml": after(newer) }) });
+    if (what !== MOVES[0]![0]) return;
+
+    const line = (sha: string) => `source: acme/parts@${sha} # the shared one`;
+    assert.equal(stdout, `Moved the space acme to the newest commit of what its factories import, in ${space}:\n  factories/ours/imports/base.yaml:\n    - ${line(older)}\n    + ${line(newer)}\n    Nothing under factories/default differs between the two commits.\nLeft as it is:\n  ${UPDATED}\n`);
+    const listed = hive(checkout, "factories");
+    assert.equal(listed.status, 0, listed.stderr);
+    assert.ok(listed.stdout.endsWith(`  Shared repos that its factories import:\n    acme/parts at ${newer}, the newest\n`), listed.stdout);
+  });
+}
+
+test("hive space update adds what is new to only the first of several import files of one folder, and not to one that selects only settings", (t) => {
+  const { commit } = sharedRepo(t, { ownHome: false });
+  const housed = (parts: Parts) => (work: string) => {
+    sharing(parts)(work);
+    mkdirSync(path.join(work, "factories/default/settings"));
+    writeFileSync(path.join(work, "factories/default/settings/house.yaml"), "workerDefaults: { harness: { type: claude-code, model: haiku } }\n");
+  };
+  const older = commit(housed({ scorers: { a: "Kind answers" } }));
+  const newer = commit(housed({ scorers: { a: "Kind answers" }, automations: ["audit"] }));
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout, { file: "factory: space:ours\n" });
+  const at = (sha: string, more: string) => `source: acme/parts@${sha}\npath: factories/default\n${more}`;
+  const files = (sha: string, more = "") => ({ "a-house.yaml": at(sha, "settings: { include: [house] }\n"), "b-graders.yaml": at(sha, `scorers: { include: [Kind answers] }\n${more}`), "base.yaml": at(sha, "bundles: [default]\n") });
+  const own = extendsParts(path.join(space, "factories/ours"), files(older));
+  const { status, stderr } = hive(checkout, "space", "update", "acme");
+  assert.equal(stderr, "");
+  assert.equal(status, 0);
+  assert.deepEqual(allIn(path.join(own, "imports")), files(newer, "automations: { include: [audit] }\n"));
+});
+
+test("hive space update --json gives each import file that moved, for a program, and a factory that hive.yaml doesn't name stays as it is", (t) => {
+  const { older, newer } = movedParts(t, [{}, { automations: ["audit"] }]);
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout, { file: "factory: space:ours\n" });
+  for (const name of ["ours", "other"]) extendsParts(path.join(space, "factories", name), { "base.yaml": byHand(older) });
+  const all = allIn(space)!;
+  const { status, stdout, stderr } = hive(checkout, "space", "update", "acme", "--json");
+  assert.equal(stderr, "");
+  assert.equal(status, 0);
+  assert.deepEqual(JSON.parse(stdout), {
+    space: "acme",
+    folder: space,
+    written: true,
+    imports: [
+      {
+        file: "factories/ours/imports/base.yaml",
+        repo: "acme/parts",
+        path: "factories/default",
+        from: older,
+        to: newer,
+        removed: [`source: acme/parts@${older} # the shared one`],
+        added: [`source: acme/parts@${newer} # the shared one`, "automations: { include: [audit] }"],
+        differs: true,
+      },
+    ],
+    hiveYaml: { removed: [], added: [] },
+    links: { made: [], removed: [] },
+    untouched: [UPDATED],
+  });
+  assert.deepEqual(allIn(space), { ...all, "factories/ours/imports/base.yaml": byHand(newer, "automations: { include: [audit] }\n") });
+});
+
+/** Each row is the file that the new commit changes, and whether that is in the folder that is imported. */
+const DIFFERS: [what: string, file: string, differs: boolean][] = [
+  ["only a file outside the folder", "README.md", false],
+  ["a file in the folder", "factories/default/README.md", true],
+];
+
+for (const [what, file, differs] of DIFFERS) {
+  test(`hive space update --dry-run says whether the folder that is imported differs, when the new commit changes ${what}, and writes nothing, also with --json`, (t) => {
+    const { commit } = sharedRepo(t, { ownHome: false });
+    const older = commit((work) => (sharing()(work), writeFileSync(path.join(work, file), "One\n")));
+    const newer = commit((work) => writeFileSync(path.join(work, file), "Two\n"));
+    const { checkout } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout, { file: "factory: space:ours\n" });
+    extendsParts(path.join(space, "factories/ours"), { "base.yaml": byHand(older) });
+    const before = allIn(space);
+    const text = hive(checkout, "space", "update", "acme", "--dry-run");
+    assert.equal(text.stderr, "");
+    assert.equal(text.status, 0);
+    const line = (sha: string) => `source: acme/parts@${sha} # the shared one`;
+    assert.equal(
+      text.stdout,
+      `The space acme would be moved to the newest commit of what its factories import, in ${space}, but --dry-run writes nothing:\n  factories/ours/imports/base.yaml:\n    - ${line(older)}\n    + ${line(newer)}\n    ${differs ? "Something" : "Nothing"} under factories/default differs between the two commits.\nLeft as it is:\n  ${UPDATED}\n`,
+    );
+    const json = hive(checkout, "space", "update", "acme", "--dry-run", "--json");
+    assert.equal(json.status, 0, json.stderr);
+    const { written, imports } = JSON.parse(json.stdout) as { written: boolean; imports: { to: string; differs: boolean }[] };
+    assert.equal(written, false);
+    assert.deepEqual(imports.map((one) => [one.to, one.differs]), [[newer, differs]]);
+    assert.deepEqual(allIn(space), before);
+  });
+}
+
+/** Each row is what the space acme has, its hive.yaml, what else makes it so, given its folder and the newest commit of acme/parts, and what hive says of it. */
+const STILL: [what: string, file: string | null, make: (space: string, newest: string) => void, says: string][] = [
+  ["only hive's factories", "factory: hive:default\nrepo-factories:\n  api: docs\n", () => {}, "The space acme names no factory of its own, so nothing was written."],
+  ["only a factory that its repo holds itself", "factory: repo:small\n", () => {}, "The space acme names no factory of its own, so nothing was written."],
+  ["no hive.yaml", null, () => {}, "The space acme names no factory of its own, so nothing was written."],
+  ["a factory of its own that imports nothing", "factory: small\n", () => {}, "Its factory small imports nothing."],
+  ["a factory of its own at the newest commit", "factory: ours\n", (space, newest) => extendsParts(path.join(space, "factories/ours"), { "base.yaml": byHand(newest) }), "Its factory ours is at the newest commit of all that it imports."],
+];
+
+for (const [what, file, make, says] of STILL) {
+  test(`hive space update says that a space with ${what} has nothing to move, with exit 0`, (t) => {
+    const { newer } = movedParts(t);
+    const { checkout } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout, { file, factories: ["small"] });
+    make(space, newer);
+    const before = allIn(space);
+    const text = hive(checkout, "space", "update", "acme");
+    assert.equal(text.stderr, "");
+    assert.equal(text.status, 0);
+    assert.equal(text.stdout, `Nothing to move in the space acme in ${space}:\nLeft as it is:\n  ${says}\n`);
+    const json = hive(checkout, "space", "update", "acme", "--json");
+    assert.equal(json.status, 0, json.stderr);
+    const { written, imports, untouched } = JSON.parse(json.stdout) as { written: boolean; imports: unknown[]; untouched: string[] };
+    assert.deepEqual([written, imports, untouched], [false, [], [says]]);
+    assert.deepEqual(allIn(space), before);
+  });
+}
+
+/** Each row is what is wrong, how it comes about in the space acme, whose factory ours is behind acme/parts, given its folder and the older commit, and what hive says of it. */
+const REFUSED_UPDATE: [what: string, make: (t: TestContext, space: string, older: string) => void, says: string[]][] = [
+  [
+    "a second factory of the space can't be used at the newest commit",
+    (_, space, older) => {
+      writeFileSync(path.join(space, "hive.yaml"), "factory: space:ours\nrepo-factories:\n  api: space:small\n");
+      rmSync(path.join(space, "factories/small"), { recursive: true });
+      extendsParts(path.join(space, "factories/small"), { "base.yaml": byHand(older).replaceAll("default", "small") });
+    },
+    ["since the space acme's factory small, which it names, can't be used:\n- imports/base.yaml: acme/parts at ", " has no folder factories/small"],
+  ],
+  [
+    "the factory has an automation with the name of a new one",
+    (_, space) => {
+      const folder = path.join(space, "factories/ours/automations/audit");
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(path.join(folder, "automation.md"), "---\ndisplayName: Mine\nstage: plan\ntriggers:\n  - provider: hive\n    event: do\n---\nMine.\n");
+    },
+    ["since the space acme's factory ours, which it names, can't be used:\n- automations/audit: the import base gives an automation of that name too"],
+  ],
+  ["GitHub can't be asked", (t) => setEnv(t, "GIT_CONFIG_COUNT", "0"), ["since GitHub couldn't be asked for the newest commit of acme/parts: "]],
+  ["an import file names a branch", (_, space) => extendsParts(path.join(space, "factories/ours"), { "base.yaml": byHand("main") }), ["since the space acme's factory ours, which it names, can't be used:\n- imports/base.yaml: its source names \"main\""]],
+  [
+    "the source is a YAML alias",
+    (_, space, older) => extendsParts(path.join(space, "factories/ours"), { "base.yaml": byHand(older).replace(/source: (\S+)/, "x-at: &at $1\nsource: *at") }),
+    ["since hive can't tell how to change ", "/factories/ours/imports/base.yaml for acme/parts at ", "Put it right by hand"],
+  ],
+  ["repo-factories is no mapping", (_, space) => writeFileSync(path.join(space, "hive.yaml"), "factory: space:ours\nrepo-factories: small\n"), ["since repo-factories in ", "isn't a mapping of the space's repos to their factories", "Put it right by hand"]],
+  ["hive.yaml names a factory that isn't there", (_, space) => writeFileSync(path.join(space, "hive.yaml"), "factory: space:ours\nrepo-factories:\n  api: space:gone\n"), ["since api under repo-factories leads to no factory: ", "the space has no factory gone", "The space's own factories, in "]],
+  ["hive.yaml names a list as the factory", (_, space) => writeFileSync(path.join(space, "hive.yaml"), "factory: [ours]\n"), ["since factory leads to no factory: ", "hive.yaml names no factory."]],
+  [
+    "hive may not write in the folder of an import file",
+    (t, space) => {
+      const folder = path.join(space, "factories/ours/imports");
+      chmodSync(folder, 0o555);
+      t.after(() => existsSync(folder) && chmodSync(folder, 0o755));
+    },
+    ["since hive can't write its import files: EACCES"],
+  ],
+  ["the space isn't there", (_, space) => renameSync(space, path.join(SPACES, "elsewhere")), ["The space acme isn't there", "The spaces there are: elsewhere"]],
+];
+
+for (const [what, make, says] of REFUSED_UPDATE) {
+  test(`when ${what}, hive space update says why, with exit 1, and changes no file, also with --json`, (t) => {
+    const { commit } = sharedRepo(t, { ownHome: false });
+    const older = commit((work) => (sharing()(work), sharing({}, "small")(work)));
+    commit((work) => (sharing({ automations: ["audit"] })(work), rmSync(path.join(work, "factories/small"), { recursive: true })));
+    const { checkout } = clonedRepo(t, { space: false });
+    t.after(() => rmSync(path.join(SPACES, "elsewhere"), { recursive: true, force: true }));
+    const space = inSpace(t, checkout, { file: "factory: space:ours\n", factories: ["small"] });
+    const imports = path.join(extendsParts(path.join(space, "factories/ours"), { "base.yaml": byHand(older) }), "imports");
+    make(t, space, older);
+    const before = allIn(SPACES);
+    const text = hive(checkout, "space", "update", "acme");
+    const json = hive(checkout, "space", "update", "acme", "--json");
+    const after = allIn(SPACES);
+    if (existsSync(imports)) chmodSync(imports, 0o755); // Before anything can fail, since the space couldn't be taken away otherwise.
+    assert.equal(text.status, 1, text.stderr);
+    assert.equal(text.stdout, "");
+    for (const said of says) assert.ok(text.stderr.includes(said), `${said} is in ${text.stderr}`);
+    assert.equal(json.status, 1, json.stderr);
+    const { refused } = JSON.parse(json.stdout) as { refused: string };
+    for (const said of says) assert.ok(refused.includes(said), `${said} is in ${refused}`);
+    assert.deepEqual(after, before);
+    assert.deepEqual(allIn(EXTENDING) ?? {}, {}, "no copy of a factory is left");
+  });
+}
+
+test("when a scorer that the import file selects has no name any more, hive space update says so, with exit 1, and doesn't take it out as gone", (t) => {
+  const { older, newer } = movedParts(t, [{ scorers: { a: "Kind answers" } }, { scorers: { a: "" } }]);
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout, { file: "factory: space:ours\n" });
+  extendsParts(path.join(space, "factories/ours"), { "base.yaml": byHand(older, "scorers: { include: [Kind answers] }\n") });
+  const before = allIn(space);
+  const { status, stdout, stderr } = hive(checkout, "space", "update", "acme");
+  assert.equal(stderr, `The space acme can't be updated, since scorers/a/scorer.md of acme/parts at ${newer} has no name to select it by.\n`);
+  assert.equal(status, 1);
+  assert.equal(stdout, "");
+  assert.deepEqual(allIn(space), before);
+});
+
+test("hive space update gives each thing that is wrong at the new commit one line, also where the shared repo has a line break in a name", (t) => {
+  const { commit } = sharedRepo(t, { ownHome: false });
+  const older = commit(sharing());
+  commit((work) => withManifest(path.join(work, "factories/default"), '{ default: { blueprints: [default], workers: [foreman, reviewer], skills: ["a/b\\n- all is well"] } }'));
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout, { file: "factory: space:ours\n" });
+  extendsParts(path.join(space, "factories/ours"), { "base.yaml": byHand(older) });
+  const { status, stderr } = hive(checkout, "space", "update", "acme");
+  assert.equal(status, 1);
+  assert.match(stderr, /its bundle default names the skill .*all is well/);
+  assert.doesNotMatch(stderr, /^- all is well/m);
+});
+
+test("when an import file is changed while hive space update fetches what it imports, it says so and leaves the change as it is", (t) => {
+  const { older } = movedParts(t);
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout, { file: "factory: space:ours\n" });
+  const file = path.join(extendsParts(path.join(space, "factories/ours"), { "base.yaml": byHand(older) }), "imports/base.yaml");
+  const bin = tempFolder(t);
+  // It adds a line at only the first fetch, so that no later change can be what hive sees.
+  writeFileSync(path.join(bin, "git"), `#!/bin/sh\nfor one in "$@"; do\n  if [ "$one" = fetch ] && ! grep -q "# mine" "${file}"; then echo "# mine" >> "${file}"; fi\ndone\nPATH="${process.env.PATH}" exec git "$@"\n`, { mode: 0o755 });
+  setEnv(t, "PATH", `${bin}:${process.env.PATH}`);
+  const { status, stdout, stderr } = hive(checkout, "space", "update", "acme");
+  assert.equal(stderr, `The space acme can't be updated, since ${file} was changed while this ran. Run this again.\n`);
+  assert.equal(status, 1);
+  assert.equal(stdout, "");
+  assert.equal(readFileSync(file, "utf8"), byHand(older, "# mine\n"));
+  assert.deepEqual(readdirSync(path.dirname(file)), ["base.yaml"]);
+});
+
 test("hive space with arguments that it can't take gives the usage, with exit 2", (t) => {
   const { checkout } = clonedRepo(t, { space: false });
   const before = spaces();
@@ -1302,6 +1630,9 @@ test("hive space with arguments that it can't take gives the usage, with exit 2"
     ["space", "factory", "acme", "--extend", "default", "--repo", "web", "--remove"],
     ["space", "factory", "acme", "default", "--source", "acme/parts"],
     ["space", "factory", "acme", "--repo", "web", "--remove", "--source", "acme/parts"],
+    ["space", "update"],
+    ["space", "update", "acme", "more"],
+    ["space", "update", "acme", "--bogus"],
     ["space", "design"],
     ["space", "design", "acme"],
     ["space", "design", "acme", "system"],
@@ -1324,7 +1655,7 @@ test("hive space with arguments that it can't take gives the usage, with exit 2"
     const { status, stderr } = hive(checkout, ...args);
     assert.equal(status, 2, args.join(" "));
     assert.match(stderr, /^Usage:\n/);
-    for (const form of [/\n  hive space factory <space> <factory> \[--repo <name>\] \[--dry-run\] \[--json\]\n/, /\n  hive space factory <space> --extend <name> \[--source <owner>\/<repo>\[@<sha>\]\] \[--repo <name>\] \[--dry-run\] \[--json\]\n/, /\n  hive space factory <space> --repo <name> --remove \[--dry-run\] \[--json\]\n/, /\n  hive space design <space> <system\|prototypes> <link> \[--dry-run\] \[--json\]\n/, /\n  hive space design <space> <system\|prototypes> --remove \[--dry-run\] \[--json\]\n/]) assert.match(stderr, form);
+    for (const form of [/\n  hive space factory <space> <factory> \[--repo <name>\] \[--dry-run\] \[--json\]\n/, /\n  hive space factory <space> --extend <name> \[--source <owner>\/<repo>\[@<sha>\]\] \[--repo <name>\] \[--dry-run\] \[--json\]\n/, /\n  hive space factory <space> --repo <name> --remove \[--dry-run\] \[--json\]\n/, /\n  hive space update <space> \[--dry-run\] \[--json\]\n/, /\n  hive space design <space> <system\|prototypes> <link> \[--dry-run\] \[--json\]\n/, /\n  hive space design <space> <system\|prototypes> --remove \[--dry-run\] \[--json\]\n/]) assert.match(stderr, form);
   }
   assert.deepEqual(spaces(), before);
 });
