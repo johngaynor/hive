@@ -34,9 +34,11 @@ import { NoGitInMain, NoGitThere, namesWorktree, signed } from "../git/place.ts"
 import { worktreesOf } from "../git/worktree.ts";
 import { HOLDS, NoOrigin, asLastFetched, asOnOrigin, heldIn, pathOf } from "./repo-factory.ts";
 import type { HeldFactory, RepoAt } from "./repo-factory.ts";
-import { USUAL_SOURCE } from "./shared.ts";
 
 const FACTORIES = path.join(import.meta.dirname, "../../factories");
+
+/** The shared repo that hive space new and hive space factory --extend take a factory from when they are given no source. */
+export const USUAL_SOURCE = "johngaynor/hive-factories";
 
 /** The folder of the space of the repo that `checkout` is of. It throws a HiveError that says what to do when the repo isn't in exactly one. Whether that space names a factory that hive has isn't looked at. */
 export function spaceOf(checkout: string): string {

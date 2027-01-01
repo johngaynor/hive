@@ -5,10 +5,8 @@
 import { readImports } from "../factory/imports.ts";
 import { newestOf } from "../git/origin.ts";
 import { asWord } from "../plain.ts";
+import { USUAL_SOURCE } from "./space.ts";
 import type { SpaceListing } from "./space.ts";
-
-/** The shared repo that hive space new and hive space factory --extend take a factory from when they are given no source. */
-export const USUAL_SOURCE = "johngaynor/hive-factories";
 
 /** Gives what newestOf does, and asks each repo only once, however often it is called for it. GitHub takes an owner and a repo in any capitals. */
 export function askNewest(): typeof newestOf {
