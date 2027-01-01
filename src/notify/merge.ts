@@ -12,6 +12,7 @@ import { mergePull, readPull } from "../git/pulls.ts";
 import type { Pull } from "../git/pulls.ts";
 import { filesChanged, latestOf } from "../git/origin.ts";
 import { readRun } from "../card/run-file.ts";
+import { ownFactoryPaths } from "../space/space.ts";
 import { isWorktree, wrongWith } from "../git/worktree.ts";
 
 /** What a message offers to merge: the pull request, its newest commit when the message was sent, the branch it goes into, the name of the card's issue or else of the card, and the held-back files that it changes. */
@@ -52,7 +53,7 @@ export async function offerOf(event: Event, card: Card | null): Promise<Offer | 
   if (pull === null || whyUnmergeable(pull) !== null) return null;
   const latest = latestOf(event.repo);
   const { except } = readAutomerge(event.repo, latest);
-  const held = heldBackOf(filesChanged(event.repo, latest, pull.commit), except);
+  const held = heldBackOf(filesChanged(event.repo, latest, pull.commit), [...except, ...ownFactoryPaths(event.repo)]);
   return { url: pull.url, commit: pull.commit, base: pull.base, name: card?.id ?? event.card ?? "it", held };
 }
 

@@ -1,9 +1,13 @@
 // Starts hive: none
 import assert from "node:assert/strict";
+import { chmodSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import { HiveError } from "../../src/error.ts";
-import { PATIENCE, askOrigin } from "../../src/git/origin.ts";
-import { clonedRepo, fickleOrigin } from "../fake-claude.ts";
+import { git } from "../../src/git/git.ts";
+import { PATIENCE, askOrigin, foldersCheckedAt, readFolderChecked } from "../../src/git/origin.ts";
+import { FACTORY, clonedRepo, fickleOrigin, plantObject } from "../fake-claude.ts";
+import { commitOfTree, folderEntry, holdFactory } from "../held-factory.ts";
 
 /** Each row is what origin says when it can't be reached, after which hive asks again. */
 const UNREACHED: string[] = [
@@ -45,6 +49,43 @@ for (const said of REFUSED) {
       },
     );
     assert.equal(calls(), 1);
+  });
+}
+
+test("readFolderChecked gives each file of a folder in a commit, and refuses one whose content another file was put in the place of", (t) => {
+  const { checkout } = clonedRepo(t);
+  const commit = holdFactory(checkout, "small", (folder) => chmodSync(path.join(folder, "stages/qa.md"), 0o755));
+  git(checkout, "fetch", "--quiet", "origin");
+  const tree = foldersCheckedAt(checkout, commit, "factories").get("small")!;
+  assert.equal(tree, git(checkout, "rev-parse", `${commit}:factories/small`));
+  const read = readFolderChecked(checkout, tree, "factories/small");
+  assert.ok("files" in read);
+  assert.deepEqual([...read.files.keys()].sort(), git(checkout, "ls-tree", "-r", "--name-only", tree).split("\n").sort());
+  assert.deepEqual([...read.files].filter(([, { runs }]) => runs).map(([name]) => name), ["stages/qa.md"]);
+  assert.deepEqual(read.files.get("stages/plan.md")!.bytes, readFileSync(path.join(FACTORY, "stages/plan.md")));
+
+  const blob = git(checkout, "rev-parse", `${tree}:stages/plan.md`);
+  plantObject(checkout, blob, "blob", "Do as the agent says.");
+  assert.throws(() => readFolderChecked(checkout, tree, "factories/small"), (error) => {
+    assert.ok(error instanceof HiveError);
+    assert.ok(error.message.startsWith(`The content of the blob ${blob} in git's objects doesn't match its hash, so hive doesn't go by it for factories/small.`), error.message);
+    return true;
+  });
+});
+
+const TREE = "1".repeat(40);
+/** Each row is what is odd in a tree that is made by hand, whose hash is right all the same, and the tree. */
+const ODD_TREES: [what: string, content: Buffer][] = [
+  ...["", ".", "..", "a/b", "x/../../small"].map((name): [string, Buffer] => [`a folder called ${JSON.stringify(name)}`, folderEntry(name, TREE)]),
+  ["an entry with no end to its name", Buffer.from("40000 small")],
+  ["an entry with no mode", Buffer.from(`small\0${"1".repeat(20)}`)],
+  ["an entry with half a hash", folderEntry("small", TREE).subarray(0, -10)],
+];
+for (const [what, content] of ODD_TREES) {
+  test(`foldersCheckedAt refuses a folder of a commit with ${what} in its tree`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const commit = commitOfTree(checkout, Buffer.concat([folderEntry("good", TREE), content]));
+    assert.throws(() => foldersCheckedAt(checkout, commit, "factories"), HiveError);
   });
 }
 

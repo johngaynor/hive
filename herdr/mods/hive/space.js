@@ -49,8 +49,8 @@
 // a space, and no read starts. Choosing ALL closes the look, as going to another space
 // does, and a change that is being made goes on. Once ALL ends, the space is read at once.
 //
-// At the end of Space's head is Change…, or Fix in chat when no card of the space
-// starts, and with no space there is New space…: the buttons that start a chat,
+// At the end of Space's head is Change…, or Fix in chat when something is wrong with
+// its factory, and with no space there is New space…: the buttons that start a chat,
 // which space-chat.js draws. Chat is at the left of every view of V3, so Settings
 // goes on showing.
 import { div } from "gpui-kit";
@@ -507,11 +507,14 @@ function factorySection(t, id, { uses, problem, notFor = [], factories }, edit, 
   const { look } = edit;
   const reasons = [...new Set(notFor.map(({ why }) => why))]; // A repo with two links has the same one twice.
   const lost = look?.factory !== undefined && !factories.some((each) => named(each) === look.factory);
+  // Two repos can each hold one of a name, and hive.yaml names both alike, so what was done with that name is under the first of them alone.
+  const first = (each, i) => factories.findIndex((other) => named(other) === named(each)) === i;
+  const editAt = (each, i) => (first(each, i) ? edit : { ...edit, look: null, used: null, factory: null });
   return panel(t, `${id}-factories`)
     .child(title("Factory"))
     .child(problem === undefined ? div().id(`${id}-uses`).text_color(t.foreground).child(uses) : div().id(`${id}-problem`).text_color(t.ansi1).child(problem))
     .children(reasons.map((why, i) => div().id(`${id}-not-for-${i}`).text_color(t.ansi1).child(why)))
-    .child(v_flex().w_full().gap(2).children(factories.map((each, i) => row(t, `${id}-factory-${i}`, each, `${id}-look`, edit, each.folder === shows, draws))))
+    .child(v_flex().w_full().gap(2).children(factories.map((each, i) => row(t, `${id}-factory-${i}`, each, `${id}-look`, editAt(each, i), each.folder === shows, draws))))
     .when(lost, (el) => el.child(lookPart(t, `${id}-look`, edit)));
 }
 
@@ -598,7 +601,7 @@ function repoRow(t, id, { name, shownName = name, main, label, team, teamProblem
 
 /** A factory: a mark when it is the one in use, its name, whose it is, at its end Use when it isn't in use and can be, and under it what is wrong with it when it can't be used, the line after it was set, and the look at it, with the id `lookId`. It is `lit` while the tile Factory draws it, and a click on it calls `draws` with its folder, but not one on Use, which takes none while the buttons wait, or on the look. */
 function row(t, id, each, lookId, edit, lit, draws) {
-  const { name, shownName = name, whose, used, problems, folder } = each;
+  const { name, shownName = name, whose, repo, used, problems, folder } = each;
   const { waits, use } = edit;
   const value = named(each);
   // Each box keeps a click from the row, also one on a dimmed button.
@@ -613,7 +616,7 @@ function row(t, id, each, lookId, edit, lit, draws) {
     .child(h_flex().w_full().flex_wrap().gap(ROW_GAP).items_center()
       .child(div().id(`${id}-mark`).flex_none().w(10).text_color(t.accent).when(used, (el) => el.child("●")))
       .child(div().id(`${id}-name`).min_w(0).truncate().text_size(13).text_color(t.foreground).child(shownName))
-      .child(tag(t, `${id}-whose`, whose === "hive" ? "hive's" : "the space's"))
+      .child(tag(t, `${id}-whose`, whose === "hive" ? "hive's" : whose === "repo" ? `the repo ${repo}'s` : "the space's"))
       .when(used, (el) => el.child(div().id(`${id}-word`).flex_none().text_size(12).font_semibold().text_color(t.accent).child("in use")))
       .when(problems !== undefined, (el) => el.child(div().id(`${id}-unusable`).flex_none().text_size(12).font_semibold().text_color(t.ansi1).child("can't be used")))
       .when(!used && problems === undefined, (el) => el.child(div().flex_1()).child(apart("use", button(t, `${id}-use`, "Use", { busy: false }, waits ? undefined : (cx) => use(value, cx))).flex_none())))

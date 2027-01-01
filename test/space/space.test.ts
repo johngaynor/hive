@@ -95,9 +95,9 @@ const UNUSABLE: [what: string, make: (t: TestContext, checkout: string) => void,
     unusable("names the factory hive:nosuch, but hive ships no factory nosuch. It has to name", "small"),
   ],
   ...(["acme:small", "Hive:default"] as const).map((factory): (typeof UNUSABLE)[number] => [
-    `its factory has the prefix ${factory.split(":")[0]}:, which is neither hive: nor space:`,
+    `its factory has the prefix ${factory.split(":")[0]}:, which is none of hive:, space: and repo:`,
     acme(`factory: ${factory}\n`, ["small"]),
-    unusable(`names the factory ${factory}, but ${factory.split(":")[0]}: is no prefix that hive knows. hive:<name> names a factory that hive ships, and space:<name> one of the space's own.`, "small"),
+    unusable(`names the factory ${factory}, but ${factory.split(":")[0]}: is no prefix that hive knows. hive:<name> names a factory that hive ships, space:<name> one of the space's own, and repo:<name> one that the repo holds.`, "small"),
   ]),
   ["its factory is a prefix with no name", acme("factory: 'hive:'\n", []), unusable("names no factory")],
   [
@@ -241,7 +241,7 @@ const unusableForApi = (why: string) => [
 /** Each row is what repo-factories has for the repo api that keeps its cards from starting, and what hive then says. The space's own factory small can't be used. */
 const WRONG_FOR_API: [what: string, value: string, says: string[]][] = [
   ["a factory that nobody has", "nosuch", unusableForApi("names the factory nosuch, which neither the space nor hive has")],
-  ["a prefix that hive doesn't know", "acme:small", unusableForApi("names the factory acme:small, but acme: is no prefix that hive knows. hive:<name> names a factory that hive ships, and space:<name> one of the space's own")],
+  ["a prefix that hive doesn't know", "acme:small", unusableForApi("names the factory acme:small, but acme: is no prefix that hive knows. hive:<name> names a factory that hive ships, space:<name> one of the space's own, and repo:<name> one that the repo holds")],
   ["a value that isn't text", "[default]", unusableForApi("names no factory")],
   ["a blank value", "' '", unusableForApi("names no factory")],
   ["no value", "", unusableForApi("names no factory")],

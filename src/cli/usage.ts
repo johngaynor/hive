@@ -6,7 +6,8 @@ export const USAGE = `Usage:
   hive show <factory> --mermaid
                               Print its steps, ways in and edges as a Mermaid flowchart, for a README, a pull request or an issue
   hive factories [--json]     List each space in ~/.hive/spaces with the factory that it uses, each repo that has another,
-                              its own factories and hive's, and what is wrong with any that can't be used.
+                              its own factories, those that its repos hold and hive's, and what is wrong with any that can't be used.
+                              Those of a repo are read as its origin was last fetched.
                               With --json, for a program, with each usable factory's graph
   hive imports <factory>      Fetch all that a factory or a routine imports, at any depth, and print where each import is
   hive expand <factory>       Print the plain factory that one that imports, or has skills, expands to, or the same for a routine,
@@ -30,14 +31,16 @@ export const USAGE = `Usage:
   hive secret rm <name>       Take the secret out of the keychain
   hive space new <name> --repo <main folder>... [--factory <factory>] [--dry-run] [--json]
                               Make the space ~/.hive/spaces/<name> for the repo whose main folder that is, with a hive.yaml that names
-                              the factory, hive:default when none is given. Give --repo once for each repo: each gets a link named after
-                              its folder. With several, an issue needs the label of its repo, Repo/<name>, to start from Todo or by a merge,
-                              and hive prints each label. Each check is made first, and a refusal writes nothing.
+                              the factory, hive:default when none is given, or repo:<name> for one that each repo holds.
+                              Give --repo once for each repo: each gets a link named after its folder. With several, an issue needs
+                              the label of its repo, Repo/<name>, to start from Todo or by a merge, and hive prints each label.
+                              Each check is made first, and a refusal writes nothing.
                               With --dry-run, say what would be written and write nothing of the space, though hive may still fetch
                               and expand a factory that imports, or has skills, in ~/.hive/sources and ~/.hive/expanded. With --json, for a program
   hive space factory <space> <factory> [--repo <name>] [--dry-run] [--json]
   hive space factory <space> --repo <name> --remove [--dry-run] [--json]
-                              Set the factory that the space's hive.yaml names: a bare name, hive:<name> or space:<name>.
+                              Set the factory that the space's hive.yaml names: a bare name, hive:<name>, space:<name>,
+                              or repo:<name> for factories/<name> of the card's own repo, on origin's default branch.
                               With --repo, set it only for the space's repo with the link repos/<name>, under repo-factories,
                               or with --remove too, take it out, so that the repo's next cards go by the space's factory again.
                               The file's comments and other keys stay as they were, and cards under way keep their factory.

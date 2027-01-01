@@ -11,6 +11,7 @@ import { git } from "../../src/git/git.ts";
 import { DEFAULT, FACTORY, clonedHive, clonedRepo, inSpace, linkLost, linkSecondRepo, setEnv, swap, whyRefused } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 import { sharedRepo, strict, tempFolder, withImports, withManifest } from "../factory/imports-shared.ts";
+import { heldFolder, holdFactory } from "../held-factory.ts";
 import "../leftovers.ts";
 import { SPACES, labelsNote, newRepo, spaces, spacesAndRepos } from "./space-shared.ts";
 
@@ -205,6 +206,15 @@ const REFUSED: [what: string, ask: (t: TestContext, checkout: string) => Asked, 
     : []),
   ["neither the space nor hive has the factory", (_, checkout) => ({ name: "acme",args: ["--repo", checkout, "--factory", "defualt"] }), "names the factory defualt, which neither the space nor hive has"],
   ["the new space has no factories of its own", (_, checkout) => ({ name: "acme", args: ["--repo", checkout, "--factory", "space:default"] }), "the space has no factory default"],
+  ["the repo doesn't hold the factory", (_, checkout) => ({ name: "acme", args: ["--repo", checkout, "--factory", "repo:small"] }), "--factory repo:small is no factory that it can name: a hive.yaml that says factory: repo:small names the factory repo:small, but the repo repo has no folder factories/small on origin's default branch.\nThe repo repo's own factories, in factories/ on origin's default branch: none\nThe factories that hive ships: "],
+  [
+    "only the first of the repos holds the factory",
+    (t, checkout) => {
+      holdFactory(checkout, "small");
+      return { name: "acme", args: ["--repo", checkout, "--repo", repoCalled(t, "web"), "--factory", "repo:small"] };
+    },
+    "the repo web has no folder factories/small on origin's default branch",
+  ],
   [
     "the factory can't be used",
     (t, checkout) => {
@@ -480,6 +490,45 @@ test("hive space factory --repo --dry-run says what it would write, and writes n
   }
 });
 
+/** Each row is what else hive space factory acme repo:small is given, the space's hive.yaml after it, when it says factory: default before, and the lines that it prints as gone and come. */
+const SETS_HELD: [more: string[], after: string, lines: string[]][] = [
+  [[], "factory: repo:small\n", ["- factory: default", "+ factory: repo:small"]],
+  [["--repo", "api"], "factory: default\nrepo-factories:\n  api: repo:small\n", ["+ repo-factories:", "+   api: repo:small"]],
+];
+
+for (const [more, after, lines] of SETS_HELD) {
+  test(`hive space factory acme ${["repo:small", ...more].join(" ")} sets the factory that each repo holds itself, and with --dry-run only says so, beside a link that hive can't use`, (t) => {
+    const { space, own, api, file } = apiInSpace(t, "factory: default\n");
+    for (const checkout of more.length === 0 ? [own, api] : [api]) holdFactory(checkout, "small");
+    symlinkSync("gone", path.join(space, "repos/web"));
+    for (const dryRun of [true, false]) {
+      const { status, stdout, stderr } = hive(own, "space", "factory", "acme", "repo:small", ...more, ...(dryRun ? ["--dry-run"] : []));
+      assert.deepEqual([status, stderr], [0, ""]);
+      const [head, yaml, ...rest] = stdout.split("\n");
+      assert.ok(head!.endsWith(dryRun ? "--dry-run writes nothing:" : `in ${space}:`), head);
+      assert.deepEqual([yaml, ...rest.slice(0, lines.length)], ["  hive.yaml:", ...lines.map((line) => `    ${line}`)]);
+      const note = `  hive can't use repos/web, so it doesn't say whether that repo has the factory: It leads to ${path.join(space, "repos/gone")}, which isn't there`;
+      assert.deepEqual(rest.slice(lines.length), ["Left as it is:", `  ${more.length === 0 ? underWay("repo:small") : apiUnderWay("repo:small")}`, ...(more.length === 0 ? [note] : []), ""]);
+      assert.equal(readFileSync(file, "utf8"), dryRun ? "factory: default\n" : after);
+    }
+    assert.equal(factoryOf(api), heldFolder(api, "123", "small")); // The first of its links.
+  });
+}
+
+test("hive space new --factory repo:small makes the space when each of its repos holds the factory, and --dry-run writes nothing", (t) => {
+  const { checkout, name } = newRepo(t);
+  const web = repoCalled(t, "web");
+  holdFactory(checkout, "small");
+  holdFactory(web, "small");
+  for (const dryRun of [true, false]) {
+    const { status, stdout, stderr } = hive(checkout, "space", "new", name, "--repo", checkout, "--repo", web, "--factory", "repo:small", ...(dryRun ? ["--dry-run"] : []));
+    assert.deepEqual([status, stderr], [0, ""]);
+    assert.ok(stdout.includes(":\n  hive.yaml:\n    + factory: repo:small\n  repos/repo → "), stdout);
+    assert.deepEqual(spacesAndRepos()[name], dryRun ? undefined : { yaml: "factory: repo:small\n", repos: { repo: checkout, web } });
+  }
+  assert.equal(factoryOf(web), heldFolder(web, "web", "small"));
+});
+
 /** A case of a space with the repos acme/api and acme/web: the repo of acme that its own factory small is for, its hive.yaml before and after, what hive space factory acme is given, the repos that it says the factory isn't for, what it says of the cards that start from now on, what else is done to the space's repos first, and how each note on what hive can't tell starts. */
 interface NotFor {
   small: string;
@@ -610,10 +659,12 @@ for (const [what, { small, before, after, args, not, next, first, notes }] of NO
   });
 }
 
-/** All that is in `folder`, at any depth and by any name, by its path there: the text of a file, where a link leads, or that it is a folder. It is null when the folder isn't there. */
+/** All that is in `folder`, at any depth and by any name, by its path there: the text of a file, where a link leads, or that it is a folder. What is behind a link isn't in the folder, such as a repo, in whose git hive fetches. It is null when the folder isn't there. */
 function allIn(folder: string): Record<string, string> | null {
   if (!existsSync(folder)) return null;
-  const entries = readdirSync(folder, { recursive: true, withFileTypes: true }).map((entry): [string, string] => {
+  const all = readdirSync(folder, { recursive: true, withFileTypes: true }); // Which goes through links.
+  const links = all.filter((entry) => entry.isSymbolicLink()).map((entry) => path.join(entry.parentPath, entry.name) + path.sep);
+  const entries = all.filter((entry) => !links.some((link) => path.join(entry.parentPath, entry.name).startsWith(link))).map((entry): [string, string] => {
     const at = path.join(entry.parentPath, entry.name);
     return [path.relative(folder, at), entry.isSymbolicLink() ? `→ ${readlinkSync(at)}` : entry.isDirectory() ? "(folder)" : readFileSync(at, "utf8")];
   });
@@ -1020,6 +1071,50 @@ const REFUSED_FACTORY: [what: string, ask: (t: TestContext, checkout: string) =>
       return ["acme", "space:broken"];
     },
     ["the space acme's factory broken, which it names, can't be used:\n- imports/base.yaml: its source names \"main\", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>"],
+  ],
+  [
+    "only one of the space's two repos holds the factory, and the space has one of that name",
+    (t, checkout) => {
+      linkSecondRepo(t, inSpace(t, checkout, { factories: ["small"] }), checkout);
+      holdFactory(checkout, "small");
+      return ["acme", "repo:small"];
+    },
+    ["the repo api has no folder factories/small on origin's default branch", "The repo api's own factories, in factories/ on origin's default branch: none\n"],
+  ],
+  [
+    "the repo of --repo doesn't hold the factory, though another does",
+    (t, checkout) => {
+      linkSecondRepo(t, inSpace(t, checkout), checkout);
+      holdFactory(checkout, "small");
+      return ["acme", "repo:small", "--repo", "api"];
+    },
+    ["the repo api has no folder factories/small on origin's default branch"],
+  ],
+  [
+    "the factory that the repo holds can't be used",
+    (t, checkout) => {
+      inSpace(t, checkout);
+      holdFactory(checkout, "small", (folder) => writeFileSync(path.join(folder, "factory.yaml"), "name: [x"));
+      return ["acme", "repo:small"];
+    },
+    (checkout) => [`the repo ${path.basename(path.dirname(checkout))}'s factory small, which it names, can't be used:\n- factory.yaml: `],
+  ],
+  [
+    "the repo's origin can't be asked for the factory",
+    (t, checkout) => {
+      inSpace(t, checkout);
+      rmSync(path.join(path.dirname(checkout), "origin.git"), { recursive: true });
+      return ["acme", "repo:small"];
+    },
+    (checkout) => [`hive can't read the factories of the repo ${path.basename(path.dirname(checkout))}: `],
+  ],
+  [
+    "the space has no repo to look the factory up in",
+    (t, checkout) => {
+      rmSync(path.join(inSpace(t, checkout), "repos"), { recursive: true });
+      return ["acme", "repo:small"];
+    },
+    ["repo:small is looked up in each repo that goes by factory, and the space has none that hive can open"],
   ],
   ["hive.yaml isn't YAML", (t, checkout) => (inSpace(t, checkout, { file: "factory: [default\n" }), ["acme", "default"]), ["hive.yaml isn't YAML", "Put it right by hand"]],
   ["hive.yaml is a list", (t, checkout) => (inSpace(t, checkout, { file: "- a list\n" }), ["acme", "default"]), ["hive.yaml isn't a mapping of keys to values", "Put it right by hand"]],
