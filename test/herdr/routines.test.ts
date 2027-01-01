@@ -192,7 +192,7 @@ test("in the folder of a space with two repos, the tile Routines has a row with 
 });
 
 const NOT_FETCHED = "hive's routines aren't fetched yet. hive do fetches them.";
-const IMPORT_NOT_FETCHED = "The routines that the factory imports aren't fetched yet. hive do in the repo fetches them.";
+const IMPORT_NOT_FETCHED = "Any routines that the factory imports aren't fetched yet, and can take the place of one listed here. hive do in the repo fetches them.";
 const NOTES = [NOT_FETCHED, IMPORT_NOT_FETCHED];
 const NONE_RUNS = "No routine runs or has ended on this repo.";
 /** Each row is what the panel read, and the last lines of the tile, from the last Start on, if any, or of the whole tile. */
