@@ -21,6 +21,7 @@ import { getCard } from "./card.ts";
 import { listCards } from "./cards.ts";
 import { answerCard, resumeCard } from "./go-on.ts";
 import { getCardLog } from "./log.ts";
+import { listRoutines } from "./routines.ts";
 import { listSpaces } from "./spaces.ts";
 import { askStart } from "./start.ts";
 import { stopCard } from "./stop.ts";
@@ -116,6 +117,21 @@ const TOOLS: Tool[] = [
     },
     does: "read the card's log",
     call: ({ card, lines }) => getCardLog(cardNamed("get_card_log", card), countOf(lines)),
+  },
+  {
+    definition: {
+      name: "list_routines",
+      description:
+        "Lists the routines of every hive space, or of the one named in space, those that run first and then the last 10 of each repo that ended, the newest first. A routine is a task that hive has an agent do on a repo and that ends in a report. Use it to say which routines run, what the last ones reported and which card each made. Each has: space and repo; routine, its name; started and ended, in UTC; how, which is running, reported, stopped, killed or failed; report, what it reported; and card, the issue that its card was made or was added to, such as LAB-123. One that is reported left a report, also when its agent gave none and the report only says why. One that was stopped, was killed or failed left none. ended is null while it runs, and when it was killed with no chance to note when. started is null when that wasn't noted. report is null while it runs, when it left none, and when the report was deleted or can't be read. card is null when there is no such issue. unread has each space or repo that couldn't be read, or only in part, with why, so routines or reports may be missing there. It starts and stops no routine.",
+      inputSchema: {
+        type: "object",
+        properties: { space: { type: "string", description: "The name of one space, as list_spaces gives it. Without it, the routines of every space are listed." } },
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true },
+    },
+    does: "list the routines",
+    call: ({ space }) => listRoutines(space),
   },
   {
     definition: {

@@ -80,6 +80,8 @@ export function shown(text: string, hidden: Hidden): string {
   return cut(clean(text, hidden));
 }
 
+export const shownOrNull = (text: string | null, hidden: Hidden) => (text === null ? null : shown(text, hidden));
+
 /** The first line of the text, as shown gives it. */
 export function firstLine(text: string, hidden: Hidden): string {
   return cut(lineOf(clean(text, hidden)));
