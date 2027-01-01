@@ -524,6 +524,9 @@ function sayUneven(folder: string, { areas = [], without = [] }: Part): void {
  * which part it was, and each shard with an id that only the shards of this run
  * have. What each prints is kept apart until all have ended, and
  * then printed in their order, followed by the tests that failed in any of them.
+ * The pictures that the tests of all of them made are then put in the checkout
+ * together, in that order, as keepPictures says, unless one of them was ended as
+ * below, and what there is to say of them goes to stderr, before the tests that failed.
  * A part that the dispatcher's hour or the silence of its tests ended ends the
  * run as failed, and cancels the others. So does one that throws, as a pinned one
  * does that can't run on its machine, and stopping
@@ -559,6 +562,7 @@ async function testInParts(dispatcher: Dispatcher, folder: string, queue: string
   const outputs = parts.map((_, i) => fileOf(folder, `hive-tests-part-${i + 1}.txt`));
   const files: number[] = [];
   try {
+    const of = codeOf(folder); // As in handIn.
     const packedFiles = packed(folder);
     for (const output of outputs) {
       rmSync(output, { force: true }); // A hive that was killed may have left it.
@@ -573,6 +577,7 @@ async function testInParts(dispatcher: Dispatcher, folder: string, queue: string
     const pinnedFirst = Promise.all(handedIn.filter((_, i) => parts[i]!.pinned !== undefined).map(({ promise }) => promise));
     const joint = (i: number): Joint => ({
       files: packedFiles,
+      of,
       taken: handedIn[i]!.resolve,
       note: (now) => {
         doing[i] = now;
@@ -593,7 +598,7 @@ async function testInParts(dispatcher: Dispatcher, folder: string, queue: string
       parts.map(async ({ name, ...part }, i) => {
         try {
           if (part.pinned === undefined) await pinnedFirst;
-          const ran = await handIn(dispatcher, folder, queue, { ...part, out: files[i], joint: joint(i), first, packages, queued }, { file: files[i], startAnew: () => {} });
+          const ran = await handIn(dispatcher, folder, queue, { ...part, out: files[i], joint: joint(i), first, packages, pictures: true, queued }, { file: files[i], startAnew: () => {} });
           doing[i] = "";
           if (ran === null) stopAll.abort();
           else {
@@ -648,9 +653,14 @@ async function testInParts(dispatcher: Dispatcher, folder: string, queue: string
     if (isStopped) return tested; // Nothing more is said, as of one run that was stopped.
     const part = code === 0 ? "" : failedPart(joined, failed);
     const text = printed();
-    if (process.env.HIVE_FOR_AGENT === "yes") process.stdout.write(code === 0 ? text : forAgent(text, part));
-    else {
+    const came = ran.some(({ overdue }) => overdue) ? [] : ran.flatMap(({ pictures }, i) => (pictures === undefined ? [] : [{ run: parts[i]!.name, came: pictures.came }]));
+    const pictures = () => sayPictures(keepPictures(folder, came, of, ran.map(machineOf)));
+    if (process.env.HIVE_FOR_AGENT === "yes") {
+      const said = pictures();
+      process.stdout.write(code === 0 ? text : forAgent(text, part, said));
+    } else {
       process.stdout.write(text);
+      pictures();
       process.stdout.write(part);
     }
     return tested;
@@ -877,13 +887,21 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
   });
 }
 
-/** Puts the pictures that the tests of a run made in the checkout `folder`, as keepPictures says, when it asked for them and ended by itself. What there is to say of them goes to stderr, before printing adds the tests that failed. */
+/** Puts the pictures that the tests of a run that went as one made in the checkout `folder`, as keepPictures says, when it asked for them and ended by itself. What there is to say of them goes to stderr, before printing adds the tests that failed. */
 function withPictures(folder: string, ran: Ran): Ran {
   if (ran.pictures === undefined || ran.stopped || ran.overdue) return ran;
   const { came, of } = ran.pictures;
-  const lines = keepPictures(folder, came, of, ran.on ?? ownNameOrOwn()).map((line) => `${line}\n`).join("");
-  if (lines !== "") process.stderr.write(lines);
-  return { ...ran, said: lines.length };
+  return { ...ran, said: sayPictures(keepPictures(folder, [{ run: null, came }], of, [machineOf(ran)])) };
+}
+
+/** The name of the machine that a run ran on, which is this computer for one here. */
+const machineOf = ({ on }: Ran) => on ?? ownNameOrOwn();
+
+/** Says the lines that keepPictures gives back on stderr, and gives back how many characters they have. */
+function sayPictures(lines: string[]): number {
+  const text = lines.map((line) => `${line}\n`).join("");
+  if (text !== "") process.stderr.write(text);
+  return text.length;
 }
 
 /** Does what testThrough says, with what the tests print going to `output`. */
@@ -891,7 +909,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
   const since = Date.now();
   /** Which an older dispatcher passes over. */
   const told: Record<string, string> = queued === undefined ? {} : { split: queued.split, ...(pinned !== undefined ? {} : { wanted: String(queued.wanted), ...(queued.why === undefined ? {} : { why: queued.why }) }) };
-  const of = pictures ? codeOf(folder) : undefined; // Right before it is packed, since the checkout can change while the run waits.
+  const of = pictures ? (joint?.of ?? codeOf(folder)) : undefined; // Right before it is packed, since the checkout can change while the run waits.
   const files = joint?.files ?? packed(folder);
 
   const stop = new AbortController();
@@ -1138,7 +1156,7 @@ interface Own {
   without?: string[] | undefined;
   /** For a run through the dispatcher: the apt packages that a rented machine is to install before its tests. */
   packages?: string[];
-  /** For a run here, or one through the dispatcher that goes as one: whether the pictures that its tests make come to the checkout. A routine's don't. */
+  /** Whether the pictures that its tests make come to the checkout, here or through the dispatcher. A routine's don't. */
   pictures?: boolean;
   /** For one of the parts that a run goes through the dispatcher as: what it shares with the others. */
   joint?: Joint;
@@ -1231,9 +1249,10 @@ interface Ran extends Tested {
   said?: number;
 }
 
-/** What the parts of one run share: the checkout as it was packed, where each says that the dispatcher has taken it, and notes what it does and how far its tests are, and what stops them all. */
+/** What the parts of one run share: the checkout as it was packed, the code that it had then, where each says that the dispatcher has taken it, and notes what it does and how far its tests are, and what stops them all. */
 interface Joint {
   files: Buffer;
+  of: Of;
   taken: () => void;
   note: (doing: string) => void;
   count: (counts: Counts) => void;

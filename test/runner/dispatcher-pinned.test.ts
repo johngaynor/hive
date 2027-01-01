@@ -6,17 +6,20 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
-import { dispatcherFile } from "../../src/runner/reach.ts";
+import { git } from "../../src/git/git.ts";
+import { asText, dispatcherFile } from "../../src/runner/reach.ts";
 import type { Line } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
 import { AGAIN, LOST, NAMED, PINNED_AREA, SAYS_SHARD, SAYS_WITHOUT, WAITS, bothIdle, cardAt, countedBefore, dispatchHere, dispatcherIn, finish, hasBegun, hiveTest, isGoing, letEnd, otherComputer, ownHome, pinnedRepo, pinsTo, portOf, repoWithFile, runsOn, shardsIn, startNamed, startTest, startWorker, startedBy, statuses, test, tokenOf, until, uses, withoutIn } from "../dispatching.ts";
 import type { Computer, Dispatching, Named, Started } from "../dispatching.ts";
 import { remember } from "../leftovers.ts";
-import { BACK, FAILS, MINUTE, REASON, nameThisMac, put, ranOn, startAll, stop, untilAsked } from "./dispatcher-shared.ts";
+import { OLDER, SIGN, png, saidOf, screensOf, withOlder } from "../pictures-made.ts";
+import { BACK, FAILS, MINUTE, REASON, base64, nameThisMac, out, put, ranOn, sent, standIn, startAll, stop, untilAsked } from "./dispatcher-shared.ts";
 import { DAY, isFree, sceneOf, standOf } from "./rent-level-shared.ts";
 import type { Scene, Working } from "./rent-level-shared.ts";
 
@@ -189,6 +192,98 @@ test("a wider run fails and cancels the rest, which runs on another machine, onc
   letEnd(mini.home, "a");
   assert.equal(await a.ended, 0, a.said());
 });
+
+/** Tests that make 3 pictures, of which the pinned area and the rest have one name in common, and another but for capitals. Those of the area end only once there is a file "go" in the home folder, when that has a file "waits". The rest fails. */
+const MAKES = `shift
+cd "\${HIVE_TESTS_PICTURES:?}" || exit 9
+makes() { { ${SIGN}; printf %s "$1"; } > "$2"; }
+if [ "$*" = ${PINNED_AREA} ]; then
+  for name in logo same CASE; do makes "$name of the area" $name.png; done
+  [ ! -e "$HOME/waits" ] || until [ -e "$HOME/go" ]; do sleep 0.05; done
+else
+  for name in page same case; do makes "$name of the rest" $name.png; done
+  printf 'failed one\\n' >> "$HIVE_TESTS_REPORT"
+  exit 3
+fi`;
+
+/** Each row is the machine that the area is pinned to, and the machines that run.json then names. Only mini has its tests end last. */
+const BOTH_MAKE: [pin: "mini" | "this Mac", machines: string[]][] = [
+  ["mini", ["mini", "this Mac"]],
+  ["this Mac", ["this Mac"]],
+];
+
+for (const [pin, machines] of BOTH_MAKE) {
+  test(`the pictures of an area that is pinned to ${pin} and those of the rest, which fails on this Mac, are all in .hive-screens/, and of two with the same name the area's is kept`, async (t) => {
+    const dispatcher = await dispatcherWith(t, MAKES);
+    const { home, said } = dispatcher;
+    await until("this Mac takes runs", () => said().includes("this Mac: takes runs.\n"));
+    const mini = pin === "mini" ? await joins(t, dispatcher, "mini") : null;
+    if (mini !== null) put(mini.home, "waits");
+    const { checkout } = repoWithFile(t, undefined, pin);
+    if (mini !== null) writeFileSync(path.join(checkout, "new"), "");
+    const run = startTest(t, checkout);
+    if (mini !== null) {
+      await until("the rest has ended", () => run.said().includes("The other tests failed on this Mac.\n"));
+      put(mini.home, "go");
+    }
+    assert.equal(await run.ended, 3, run.said());
+    assert.deepEqual(statuses(home).sort(), ["failed", "passed"]);
+    const kept = { "CASE.png": "CASE of the area", "logo.png": "logo of the area", "page.png": "page of the rest", "same.png": "same of the area" };
+    assert.deepEqual(readdirSync(screensOf(checkout)).sort(), [...Object.keys(kept), "run.json"].sort());
+    for (const [name, text] of Object.entries(kept)) assert.ok(readFileSync(path.join(screensOf(checkout), name)).equals(png(text)), name);
+    const { made, ...of } = JSON.parse(readFileSync(path.join(screensOf(checkout), "run.json"), "utf8")) as { made: string };
+    assert.deepEqual(of, { commit: git(checkout, "rev-parse", "HEAD"), uncommitted: mini !== null, machines });
+    const same = (name: string) => `Left out of the pictures of The other tests: ${name}, since another picture has the same name`;
+    assert.deepEqual(saidOf(run.said()), ["The tests made 4 pictures, which are in .hive-screens/.", same("case.png"), same("same.png")]);
+  });
+}
+
+const NEW = sent("new.png", png("new"));
+const ONE = "The tests made 1 picture, which is in .hive-screens/.";
+const cantSend = (why: string) => out(`\x1eno-pictures\n${base64(why)}\n\x1e`);
+const UNSAVED = "The pictures of the tests couldn't be kept: ";
+
+/** Each row is how the rest of a run goes once its pinned area has passed, the lines that tell it, or null when hive test is stopped in place of that, the code that hive test exits with, what is in .hive-screens/ after it, and what is said of pictures, but for why they couldn't be saved. Then what the pinned area sends, when that isn't a picture, and whether .hive-screens/ can't be written. */
+const REST_ENDS: [what: string, rest: Line[] | null, code: number, there: string[], says: string[], area?: Line[], isShut?: boolean][] = [
+  ["hive ended for taking too long", [{ code: 1, overdue: true }], 1, OLDER, []],
+  ["couldn't be run", [{ failed: "It was cancelled." }], 1, OLDER, []],
+  ["is stopped", null, 1, OLDER, []],
+  ["passed, with pictures that couldn't be sent,", [cantSend("it is full"), { code: 0 }], 0, ["new.png", "run.json"], [ONE, "The pictures of The other tests couldn't be kept: it is full."]],
+  ["passed, where neither could send its pictures,", [cantSend("it is full"), { code: 0 }], 0, OLDER, [`The pictures of ${PINNED_AREA} couldn't be kept: it is shut.`, "Nor could those of 1 more run."], [cantSend("it is shut")]],
+  ["passed, where the pictures can't be saved,", [cantSend("it is full"), { code: 0 }], 0, OLDER, [UNSAVED], NEW, true],
+];
+
+for (const [what, rest, code, there, says, area = NEW, isShut = false] of REST_ENDS) {
+  test(`a run whose pinned area has made pictures and whose rest ${what} leaves ${there.join(" and ")} in .hive-screens/`, async (t) => {
+    let rests: ServerResponse | undefined;
+    const answers = (answer: ServerResponse, { method, url }: IncomingMessage) => {
+      if (method !== "POST") return void answer.end();
+      const isPinned = new URLSearchParams(url!.split("?")[1]).has("pinned");
+      answer.write(asText({ running: true, on: isPinned ? "mini" : "studio" }));
+      if (isPinned) answer.end([...area, { code: 0 } as Line].map(asText).join(""));
+      else rests = answer;
+    };
+    await standIn(t, asText({ waiting: true }), answers, () => ({ "x-run": "7", "x-areas": "yes", "x-pinned": "yes", "x-without": "yes", "x-pictures": "yes" }));
+    const checkout = withOlder(repoWithFile(t, undefined, "mini").checkout);
+    if (isShut) {
+      assert.notEqual(process.getuid!(), 0, "root could write it all the same");
+      chmodSync(screensOf(checkout), 0o555);
+    }
+    try {
+      const run = startTest(t, checkout);
+      await until("the pinned area has passed, and the rest is handed in", () => run.said().includes(`${PINNED_AREA} passed on mini.\n`) && rests !== undefined);
+      if (rest === null) run.process.kill("SIGINT");
+      else rests!.end(rest.map(asText).join(""));
+      assert.equal(await run.ended, code, run.said());
+      assert.deepEqual(readdirSync(screensOf(checkout)).sort(), there);
+      if (there === OLDER) for (const name of OLDER) assert.equal(readFileSync(path.join(screensOf(checkout), name), "utf8"), "old");
+      else assert.deepEqual((JSON.parse(readFileSync(path.join(screensOf(checkout), "run.json"), "utf8")) as { machines: string[] }).machines, ["mini", "studio"]);
+      assert.deepEqual(saidOf(run.said()).map((line) => (line.startsWith(UNSAVED) ? UNSAVED : line)), says);
+    } finally {
+      chmodSync(screensOf(checkout), 0o755);
+    }
+  });
+}
 
 test("a pinned run stops none that is running on its machine, and is the next there, before one that waited already and one of the fast step", async (t) => {
   const { home } = await dispatcherWith(t, NAMED);

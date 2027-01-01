@@ -777,7 +777,7 @@ const KEPT: [what: string, does: string, isStopped: boolean][] = [
 for (const [what, does, isStopped] of KEPT) {
   test(`with no dispatcher, a run whose tests ${what} leaves the pictures of the run before, and nothing of its own`, async (t) => {
     const home = await HERE[1](t, `${NOTES_FOLDER}; cd "$HIVE_TESTS_PICTURES" || exit 9\n${does}`);
-    const checkout = withOlder(t);
+    const checkout = withOlder(repoWithFile(t).checkout);
     const tests = spawn(process.execPath, [CLI, "test"], { cwd: checkout, stdio: "ignore", detached: true });
     const ended = once(tests, "exit");
     if (isStopped) {
@@ -800,7 +800,7 @@ const GOES: [folder: string, how: string, does: string][] = [
 for (const [folder, how, does] of GOES) {
   test(`with no dispatcher, the pictures come also when hive test is started in ${folder}, which ${how}`, async (t) => {
     const home = await HERE[1](t, `${NOTES_FOLDER}; ${SIGN} > "$HIVE_TESTS_PICTURES/new.png"; ${does}`);
-    const checkout = withOlder(t);
+    const checkout = withOlder(repoWithFile(t).checkout);
     mkdirSync(path.join(checkout, folder), { recursive: true });
     const { status, stderr } = hiveTest(path.join(checkout, folder));
     assert.equal(status, 0, stderr);
@@ -866,15 +866,18 @@ for (const isLinked of [false, true]) {
     mkdirSync(outside);
     const first = {
       name: "a.png",
-      /** hive asks for these right before it writes them, once it has made the folder. */
+      /** hive asks for these to have their size, and again right before it writes them, once it has made the folder. */
       get bytes() {
-        renameSync(screensOf(checkout), path.join(checkout, "moved"));
-        if (isLinked) symlinkSync(outside, screensOf(checkout));
+        if (existsSync(screensOf(checkout))) {
+          renameSync(screensOf(checkout), path.join(checkout, "moved"));
+          if (isLinked) symlinkSync(outside, screensOf(checkout));
+        }
         return png("a");
       },
     };
     const from = process.cwd();
-    const said = keepPictures(checkout, { taken: [first, { name: "b.png", bytes: png("b") }], leftOut: [], more: 0, failed: null }, { commit: null, uncommitted: false }, "this Mac");
+    const came = { taken: [first, { name: "b.png", bytes: png("b") }], leftOut: [], more: 0, failed: null };
+    const said = keepPictures(checkout, [{ run: null, came }], { commit: null, uncommitted: false }, ["this Mac"]);
     assert.deepEqual(readdirSync(outside), []);
     assert.deepEqual(said, ["The pictures of the tests couldn't be kept: something replaced .hive-screens meanwhile."]);
     assert.equal(process.cwd(), from);

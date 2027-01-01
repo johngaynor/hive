@@ -14,6 +14,7 @@ import { save } from "../../src/files.ts";
 import { lock } from "../../src/lock.ts";
 import { noteRoutine } from "../../src/routine/routine-note.ts";
 import { DISPATCHING, HOST, OWN, dispatcherFile } from "../../src/runner/reach.ts";
+import type { Line } from "../../src/runner/reach.ts";
 import { TAKES, finish, letEnd, otherComputer, ownHome, portOf, startNamed, startWorker, tokenOf, until } from "../dispatching.ts";
 import type { Computer, Dispatching, Named } from "../dispatching.ts";
 import { SAYS_VERSION } from "../fake-claude.ts";
@@ -50,6 +51,18 @@ export async function standIn(t: TestContext, begins: string | null, then: (answ
   await once(server.listen(0, HOST), "listening");
   writeFileSync(dispatcherFile("token"), "a token");
   writeFileSync(dispatcherFile("port"), String((server.address() as AddressInfo).port));
+}
+
+/** What a run of a stand-in dispatcher is told by its worker. */
+export const out = (bytes: string | Buffer): Line => ({ out: base64(bytes) });
+export const base64 = (text: string | Buffer) => Buffer.from(text).toString("base64");
+
+/** A picture as worker.sh sends it, with the size that it has unless another is given. */
+export function sent(name: string, bytes: Buffer, size = bytes.length): Line[] {
+  const pieces = Array.from({ length: Math.ceil(bytes.length / 2250) }, (_, i) => bytes.subarray(i * 2250, (i + 1) * 2250));
+  const marks = pieces.map((piece) => `\x1epiece\n${base64(name)}\n${base64(piece)}\n\x1e`);
+  const lines = Array.from({ length: Math.ceil(marks.length / 20) }, (_, i) => out(marks.slice(i * 20, (i + 1) * 20).join("")));
+  return [out(`\x1epicture\n${base64(name)} ${size}\n\x1e`), ...lines];
 }
 
 /** Notes that `checkout` is of the routine flaky-tests, as hive do does, whose report is in `home`. */

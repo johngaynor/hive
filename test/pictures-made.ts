@@ -5,7 +5,6 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { TestContext } from "node:test";
 import { hiveTest, repoWithFile, test } from "./dispatching.ts";
 import { setEnv } from "./fake-claude.ts";
 import type { Where } from "./fake-machines.ts";
@@ -18,20 +17,20 @@ export const MB = 1024 * 1024;
 /** A small PNG, as far as hive looks, with a text in it that tells it from others. */
 export const png = (text: string) => Buffer.concat([SIGNATURE, Buffer.from(text)]);
 
+/** Where the pictures of the tests are in a checkout. */
 export const screensOf = (checkout: string) => path.join(checkout, ".hive-screens");
 
 /** What hive test says of pictures, one line after another. */
-export const saidOf = (said: string) => said.split("\n").filter((line) => /picture|^And \d+ more file/.test(line));
+export const saidOf = (said: string) => said.split("\n").filter((line) => /picture|^And \d+ more file|^Nor could those of/.test(line));
 
 export const ONE = "The tests made 1 picture, which is in .hive-screens/.";
 export const leftOut = (name: string, why: string) => `Left out of the pictures: ${name}, since ${why}`;
 
-/** What is in .hive-screens/ of a checkout that withOlder gives. */
+/** The files of an earlier run that withOlder puts in the checkout, each with the text old. */
 export const OLDER = ["old.png", "run.json"];
 
-/** A checkout that has pictures of an earlier run. */
-export function withOlder(t: TestContext): string {
-  const { checkout } = repoWithFile(t);
+/** Puts pictures of an earlier run in the checkout, and gives that back. */
+export function withOlder(checkout: string): string {
   mkdirSync(screensOf(checkout));
   for (const name of OLDER) writeFileSync(path.join(screensOf(checkout), name), "old");
   return checkout;

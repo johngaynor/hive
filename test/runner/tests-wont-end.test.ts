@@ -10,7 +10,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { testsReport } from "../../src/runner/tests-report.ts";
-import { RUNS_HERE, isGoing, startTest } from "../dispatching.ts";
+import { RUNS_HERE, isGoing, repoWithFile, startTest } from "../dispatching.ts";
 import { TAKES_AREAS, commands, until } from "../fake-claude.ts";
 import { HERE, NONE_FOR_LONG, STILL_RUNNING, UNTIL_GO, clock, overdue, overdueLoad, overdueWithoutPs } from "../fake-machines.ts";
 import "../leftovers.ts";
@@ -41,7 +41,7 @@ echo "$$ $PPID" > "$HOME/own.new"; mv "$HOME/own.new" "$HOME/own"
 while :; do sleep 0.05; done`,
     );
     const noted = (name: string) => readFileSync(path.join(home, name), "utf8").trim();
-    const { process: running, checkout, said, ended } = startTest(t, withOlder(t));
+    const { process: running, checkout, said, ended } = startTest(t, withOlder(repoWithFile(t).checkout));
     await until("the tests run", () => existsSync(path.join(home, "own")));
     assert.ok(existsSync(path.join(noted("folder"), "new.png")));
     await setTimeout(2500); // It has looked at them.

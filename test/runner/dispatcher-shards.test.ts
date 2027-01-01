@@ -3,7 +3,7 @@
 // a shard that ends early, or a stop, ends the others.
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
@@ -14,6 +14,7 @@ import { standsHere } from "../../src/runner/stands.ts";
 import { setEnv, until } from "../fake-claude.ts";
 import { NONE_FOR_LONG, clock } from "../fake-machines.ts";
 import { remember } from "../leftovers.ts";
+import { SIGN, SIGNATURE, saidOf, screensOf } from "../pictures-made.ts";
 import { MINUTE, ofRoutine, startAll, test, untilAsked } from "./dispatcher-shared.ts";
 
 /** Each row is a run that goes as one, as it did before shards: whether its repo's hive.yaml on origin splits the tests, the areas that it runs, whether it is a routine's, and whether a dispatcher runs. The last two are in a repo that pins an area too, which does nothing to them. */
@@ -326,6 +327,50 @@ for (const [what, seconds, shards] of AGAIN) {
     assert.notEqual(ids[0]![0], ids[1]![0], "two runs never have the same");
   });
 }
+
+test("the pictures of 2 shards come to 50 and 20 MB at most together, and hive test names 10 of the files left out, each with its shard, and an agent still gets the test that failed last, and all of it within 8,000 characters", async (t) => {
+  const MB = 1024 * 1024;
+  const { home, said } = await startDispatcher(
+    t,
+    `cd "\${HIVE_TESTS_PICTURES:?}" || exit 9
+sized() { { ${SIGN}; head -c $(($2 - ${SIGNATURE.length})) /dev/zero; } > $1; }
+small() { n=$2; while [ $n -lt $3 ]; do ${SIGN} > $1$n.png; n=$((n + 1)); done; }
+if [ "$TEST_SHARD" = 1/2 ]; then
+  for n in 1 2 3; do sized a$n.png ${5 * MB}; echo no > n$n.txt; done
+  small s 10 35
+else
+  sized b1.png ${5 * MB}
+  sized b2.png ${5 * MB - 100_000}
+  small t 10 49
+  printf 'failed one\\n  a.test.ts:1\\n  no\\n' >> "$HIVE_TESTS_REPORT"
+  n=0; while [ $n -lt 400 ]; do echo "line $n -----------------------------------------"; n=$((n + 1)); done
+  exit 1
+fi`,
+  );
+  startWorker(otherComputer(t, tokenOf(home)), portOf(home), "mini");
+  await until("mini takes runs", () => said().includes("mini: takes runs.\n"));
+  await until("both machines are idle", bothIdle);
+  countedBefore(600);
+  setEnv(t, "HIVE_FOR_AGENT", "yes");
+  const { checkout } = repoWithFile(t, 2);
+  const { status, stdout, stderr } = hiveTest(checkout);
+  assert.equal(status, 1, stdout + stderr);
+  const names = (letter: string, from: number, count: number) => Array.from({ length: count }, (_, i) => `${letter}${from + i}.png`);
+  assert.deepEqual(readdirSync(screensOf(checkout)).sort(), [...names("a", 1, 3), "b2.png", "run.json", ...names("s", 10, 25), ...names("t", 10, 21)]);
+  const leftOut = (shard: number, name: string, why: string) => `Left out of the pictures of Shard ${shard} of 2: ${name}, since ${why}`;
+  const lines = [
+    "The tests made 50 pictures, which are in .hive-screens/.",
+    ...[1, 2, 3].map((n) => leftOut(1, `n${n}.txt`, "its name can't be one of a picture")),
+    leftOut(2, "b1.png", "all pictures together would be over 20 MB"),
+    ...names("t", 31, 6).map((name) => leftOut(2, name, "there are 50 pictures already")),
+    "And 12 more files.",
+  ];
+  assert.deepEqual(saidOf(stderr), lines);
+  assert.ok(stdout.endsWith("\nThe tests that failed:\n  one\n    a.test.ts:1\n    no\n"), stdout);
+  assert.match(stdout, /hive left out \d+ characters here/);
+  // As for a run that goes as one, in dispatcher-pictures.test.ts.
+  assert.ok(stdout.length + lines.join("\n").length + 1 <= 8000, `${stdout.length} and ${lines.join("\n").length}`);
+});
 
 /** Tests that report one of their two, and then report nothing more, and don't end. */
 const STUCK = 'printf "total 2\\nstarted a.test.ts\\npassed one\\n" >> "$HIVE_TESTS_REPORT"; touch "$HOME/waits"; sleep 1000';
