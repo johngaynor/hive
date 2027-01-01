@@ -157,6 +157,7 @@
 34.9 test/remote/go-on.test.ts
 7.3 test/remote/log.test.ts
 12.8 test/remote/remote.test.ts
+7.7 test/remote/services.test.ts
 19.0 test/remote/spaces.test.ts
 56.4 test/remote/start.test.ts
 19.0 test/remote/stop.test.ts

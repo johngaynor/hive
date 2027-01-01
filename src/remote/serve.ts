@@ -21,6 +21,7 @@ import { getCard } from "./card.ts";
 import { listCards } from "./cards.ts";
 import { answerCard, resumeCard } from "./go-on.ts";
 import { getCardLog } from "./log.ts";
+import { listServices } from "./services.ts";
 import { listSpaces } from "./spaces.ts";
 import { askStart } from "./start.ts";
 import { stopCard } from "./stop.ts";
@@ -116,6 +117,17 @@ const TOOLS: Tool[] = [
     },
     does: "read the card's log",
     call: ({ card, lines }) => getCardLog(cardNamed("get_card_log", card), countOf(lines)),
+  },
+  {
+    definition: {
+      name: "list_services",
+      description:
+        "Says which of hive's services run on its computer, and since when: dispatcher, which hands out the runs of the tests; notifier, which tells the human things in Telegram; remote, which is hive remote itself, and gives this answer; and watches, with a line for each repo of each hive space. Use it to say whether hive is up, and when a card in Todo doesn't start, which is mostly since no watch runs for its repo. runs says whether the service runs, and since is since when, in UTC, or null when it doesn't. The notifier's paired says whether a Telegram chat is paired with hive. A repo that is in two spaces has a line in each. unread has each space or repo that couldn't be read, with why: it has no line in watches, so whether a watch runs there isn't known. It starts and stops nothing.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      annotations: { readOnlyHint: true },
+    },
+    does: "list the services",
+    call: listServices,
   },
   {
     definition: {
