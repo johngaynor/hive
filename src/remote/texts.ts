@@ -1,8 +1,10 @@
 // Makes a text fit to leave the computer in an answer of hive remote. hive's own
 // tokens show as <token> and paths as <path>, links stay whole, and a long text
-// is cut. What is hidden goes first, so that no cut leaves half of it.
+// is cut. What is hidden goes first, so that no cut leaves half of it. IP addresses
+// show as <address> where a tool asks for that.
 
 import { readFileSync, realpathSync } from "node:fs";
+import { isIPv4, isIPv6 } from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
 import { HiveError } from "../error.ts";
@@ -18,6 +20,8 @@ export interface Hidden {
   tokens: string[];
   /** Finds the folders that are known, each with what follows it in a path. */
   folders: RegExp;
+  /** Whether each IP address is kept out too, which the texts of a card keep. */
+  addresses?: true;
 }
 
 /** The most characters of a text that are given. */
@@ -125,8 +129,25 @@ export function withoutTokens(text: string, tokens: string[]): string {
   return tokens.reduce((left, token) => left.replaceAll(token, "<token>"), text);
 }
 
-function clean(text: string, { tokens, folders }: Hidden): string {
-  return withoutTokens(plain(text), tokens).split(LINK).map((part, i) => (i % 2 === 1 ? part : part.replace(folders, asPath).replace(PATH, (word) => (hasTwoParts(word) ? asPath(word) : word)))).join(""); // Every second part is a link.
+function clean(text: string, { tokens, folders, addresses }: Hidden): string {
+  const left = withoutTokens(plain(text), tokens).split(LINK).map((part, i) => (i % 2 === 1 ? part : part.replace(folders, asPath).replace(PATH, (word) => (hasTwoParts(word) ? asPath(word) : word)))).join(""); // Every second part is a link.
+  return addresses ? withoutAddresses(left) : left;
+}
+
+/** What may be an IPv6 address: a word, or the part of one between an @, a quote or a bracket. */
+const WORD = new RegExp(`[^\\s@()[\\]<>${QUOTES}]+`, "gu");
+
+/** What may be an IPv4 address, also within a word, with the port after it. */
+const DOTTED = /(?<!\d|\d\.)(\d{1,3}(?:\.\d{1,3}){3})(?!\d|\.\d)(?::\d+)?/g;
+
+/** The text with `<address>` in place of each IP address, and of the port after an IPv4 one. */
+function withoutAddresses(text: string): string {
+  return text
+    .replace(WORD, (word) => {
+      const marks = isIPv6(word) ? "" : /[.,;:!?]*$/.exec(word)![0]; // Those at its end are the sentence's, unless they are the address's own.
+      return isIPv6(word.slice(0, word.length - marks.length)) ? `<address>${marks}` : word;
+    })
+    .replace(DOTTED, (found, address: string) => (isIPv4(address) ? "<address>" : found));
 }
 
 /** `<path>` in place of a path, with the marks at its end that are the sentence's and not the path's. */
