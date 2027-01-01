@@ -1,6 +1,6 @@
 # Your cards in an AI app
 
-`hive remote` lets an AI app, on this computer or on [another machine](#an-app-on-another-machine), ask which spaces you have, how your cards stand, and [which routines run and how the last ones ended](#the-tool-list_routines), in every space at once or in one, how [the machines that run their tests](#the-tool-get_fleet) do, [which of hive's services run](#the-tool-list_services), [what your rented machines cost](#the-tool-get_rent_usage), and [what AWS billed](#the-tool-get_aws_bill). An app to which you give [the act token](#the-act-token) can also [stop a card](#the-tool-stop_card), [answer one](#the-tool-answer_card), [resume one](#the-tool-resume_card), and ask you to [approve one](#the-tool-approve_card) that waits at a gate or to [start one](#the-tool-start_card) for an issue, which you then confirm in Telegram. It is an [MCP](https://modelcontextprotocol.io) server, which speaks Streamable HTTP. Start it in a terminal, where it runs until you stop it, or have it [start by itself](#starting-it-at-login):
+`hive remote` lets an AI app, on this computer or on [another machine](#an-app-on-another-machine), ask which spaces you have, how your cards stand, and [which routines run and how the last ones ended](#the-tool-list_routines), in every space at once or in one, how [the machines that run their tests](#the-tool-get_fleet) do, [which of hive's services run](#the-tool-list_services), [which runs of the tests wait and run](#the-tool-list_test_runs), [what your rented machines cost](#the-tool-get_rent_usage), and [what AWS billed](#the-tool-get_aws_bill). An app to which you give [the act token](#the-act-token) can also [stop a card](#the-tool-stop_card), [answer one](#the-tool-answer_card), [resume one](#the-tool-resume_card), and ask you to [approve one](#the-tool-approve_card) that waits at a gate or to [start one](#the-tool-start_card) for an issue, which you then confirm in Telegram. It is an [MCP](https://modelcontextprotocol.io) server, which speaks Streamable HTTP. Start it in a terminal, where it runs until you stop it, or have it [start by itself](#starting-it-at-login):
 
 ```sh
 hive remote
@@ -74,7 +74,7 @@ curl -s http://127.0.0.1:4484/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_cards","arguments":{}}}'
 ```
 
-For another answer, put `{"name":"list_spaces","arguments":{}}`, `{"name":"list_services","arguments":{}}`, `{"name":"get_aws_bill","arguments":{}}` or `{"name":"list_cards","arguments":{"space":"acme"}}` after `"params":`. With [`get_card`](#the-tool-get_card), [`get_card_log`](#the-tool-get_card_log), [`get_card_handoffs`](#the-tool-get_card_handoffs), [`get_fleet`](#the-tool-get_fleet), [`list_routines`](#the-tool-list_routines) and [`get_rent_usage`](#the-tool-get_rent_usage), these are the ten tools that read, and none of them changes a card, a routine, a repo, a space or a machine. The other tools are [`stop_card`](#the-tool-stop_card), [`answer_card`](#the-tool-answer_card), [`resume_card`](#the-tool-resume_card), [`approve_card`](#the-tool-approve_card) and [`start_card`](#the-tool-start_card).
+For another answer, put `{"name":"list_spaces","arguments":{}}`, `{"name":"list_services","arguments":{}}`, `{"name":"list_test_runs","arguments":{}}`, `{"name":"get_aws_bill","arguments":{}}` or `{"name":"list_cards","arguments":{"space":"acme"}}` after `"params":`. With [`get_card`](#the-tool-get_card), [`get_card_log`](#the-tool-get_card_log), [`get_card_handoffs`](#the-tool-get_card_handoffs), [`get_fleet`](#the-tool-get_fleet), [`list_routines`](#the-tool-list_routines) and [`get_rent_usage`](#the-tool-get_rent_usage), these are the eleven tools that read, and none of them changes a card, a routine, a repo, a space or a machine. The other tools are [`stop_card`](#the-tool-stop_card), [`answer_card`](#the-tool-answer_card), [`resume_card`](#the-tool-resume_card), [`approve_card`](#the-tool-approve_card) and [`start_card`](#the-tool-start_card).
 
 ## An app on another machine
 
@@ -494,6 +494,32 @@ aws ce update-cost-allocation-tags-status --cost-allocation-tags-status TagKey=h
 
 AWS can take a day to make it active. It lists the tag there only once a machine with it has run, which can take a day too.
 
+## The tool `list_test_runs`
+
+It lists the runs of the tests that [the dispatcher](tests.md#taking-turns-with-the-tests) of hive's computer has waiting or running, and only reads. It takes no arguments. In the `curl` above, the `params` are then `{"name":"list_test_runs","arguments":{}}`. It gives:
+
+```json
+{
+  "dispatcher_runs": true,
+  "runs": [
+    { "id": 412, "checkout": "lab-12-export-orders", "areas": [], "shard": "2/4", "status": "running", "machine": "you@mini-1", "started": "2026-01-05T09:20:00.000Z" },
+    { "id": 414, "checkout": "lab-7-log-in", "areas": ["login", "session"], "shard": null, "status": "waiting", "machine": null, "started": null }
+  ]
+}
+```
+
+- **`dispatcher_runs`** says whether the dispatcher runs. While it doesn't, `runs` has what it left, and [what became of each](tests.md#when-the-dispatcher-stops) depends on where it was. None of those that wait starts then. One on hive's own computer stopped with the dispatcher, though its `status` is still `running`, and starts from the beginning once a dispatcher runs again, if its `hive test` still waits for it. One on another machine may go on there, or may have ended since.
+- **`runs`** has the runs that run and then those that wait, each in the order of their numbers. That isn't always the order in which those that wait will start, since [the queues take turns](tests.md#taking-turns-with-the-tests). With nothing to run, it is empty, and so it is when no dispatcher has ever run.
+- **`id`** is the run's number, which `hive dispatcher cancel` takes. The tool itself cancels nothing.
+- **`checkout`** is the name of the folder that the run was handed in from, which for a card is the name of its worktree, as `list_cards` gives it. It is `null` for a run that a much older hive left.
+- **`areas`** has the test areas that the run is of, and is empty for all the tests. **`shard`** is the part of those that it is, such as `2/4`, or `null` when they weren't split. Each shard is a run of its own. So is each area that the repo [pins to one machine](tests.md#a-test-area-that-runs-on-one-machine), and the run of the rest leaves that out, which the answer doesn't say.
+- **`status`** is `running` or `waiting`, as the dispatcher last kept it.
+- **`machine`** is the machine that has the run, and **`started`** since when, in UTC. Both are `null` while it waits. hive's own computer has the name in `~/.hive/name`, or `this Mac` with none. The answer doesn't say which name that is, and [`get_fleet`](#the-tool-get_fleet) always calls it `this Mac`.
+
+It has no run that has ended, and doesn't say how far a run is or what it printed.
+
+The tool fails, and says so, when hive can't read one of its own tokens or the dispatcher's table of the runs, as in `hive can't read the dispatcher's runs: file is not a database`, also when that, or a folder of hive's that it is in, is a link to where nothing is. When hive can't tell whether the dispatcher runs, it only says `hive couldn't list the test runs. What hive remote prints says why.`
+
 ## The tool `stop_card`
 
 It stops a card that is working, as `hive stop` does in the card's worktree, and needs [the act token](#the-act-token). It takes `card` as `get_card` does, and `stands`, which is what `get_card` gave as `stands` of the card. In the `curl` above, with `act-token` in place of `token`, the `params` are then `{"name":"stop_card","arguments":{"card":"LAB-12","stands":"9f2c41d07ab35e68"}}`. It answers once the card's agent has ended, with the card as `get_card` then gives it. A card that was stopped stays so until you go on with it, such as with `hive resume`, or an app does with one of the next two tools. Until then, `hive watch` lists it as `stopped by an app`. But when it was held already as it worked, as when you were just stopping it too, it is listed as stopped by whoever did that.
@@ -631,12 +657,12 @@ hive's own tokens show as `<token>` in the record. While hive can't read one of 
 
 ## What an answer leaves out
 
-What an app asks for may go to the company behind its model, so an answer has only the fields above. The names of your spaces, repos, machines and rent levels, your cards' titles, hand-offs, questions, errors and failed tests, with what you answered and what your reviews said, and the reports of your routines, are in it, as they are but for this:
+What an app asks for may go to the company behind its model, so an answer has only the fields above. The names of your spaces, repos, checkouts, test areas, machines and rent levels, your cards' titles, hand-offs, questions, errors and failed tests, with what you answered and what your reviews said, and the reports of your routines, are in it, as they are but for this:
 
 - **A path shows as `<path>`,** such as `~/.hive/address`. A word counts as one when it starts with `/`, `//` or `~/` and has two parts or more, also right after a quote, an opening or angle bracket, a comma, `;`, `|`, `=`, `:` or `file://`. So a route such as `/mcp` stays, and so does a path from a repo's root, such as `src/remote/`. Your home folder, and the folder of a space, repo or card that hive found, are hidden inside a longer word too, as in `-L/Users/me/lib`, unless they are right in `/`, as `/root` is. A path with a space in it is hidden only up to that space, unless the space is in the path of one of those folders.
 - **hive's own tokens show as `<token>`:** the two of `hive remote` and the two of the dispatcher. hive doesn't know any other secret that a card's text may have, and leaves it in.
 - **In what [`get_aws_bill`](#the-tool-get_aws_bill) gives, an ARN shows as `<arn>`,** an account's id as `<account>` and the id of an access key as `<key>`, also inside a longer name, as in `<account>_AdministratorAccess`. The tools that give cards leave these in.
-- **In what `get_rent_usage` gives, an IP address shows as `<address>`,** as in `ubuntu@<address>` for a machine that is named by its address. An IPv4 address is hidden inside a longer name too, such as `rent-10.0.0.5`, and an IPv6 one only as a whole word or right after an `@`. A name that only has the numbers of one, such as `ip-10-0-0-5`, stays. The tools that give cards leave addresses in.
+- **In what `list_test_runs` and `get_rent_usage` give, an IP address shows as `<address>`,** as in `ubuntu@<address>` for a machine that is named by its address. An IPv4 address is hidden inside a longer name too, such as `rent-10.0.0.5`, and an IPv6 one only as a whole word or right after an `@`. A name that only has the numbers of one, such as `ip-10-0-0-5`, stays. The tools that give cards leave addresses in.
 - **A link stays whole,** such as `https://github.com/acme/api/pull/1`, but for such a token in it.
 - **In an answer of [`get_fleet`](#the-tool-get_fleet), an IP address shows as `<address>`,** also in a link, and what names an AWS account as `<account>`: an ARN, a number of 12 digits, and the authorization message that AWS encodes. The tools that give cards leave these in.
 - **A text of more than 4,000 characters is cut** there, and then says how many it has, such as ` … (cut, 5,210 characters in all)`. So the end of a long question is missing from `asks`, such as what a gate asks after a long hand-off, of which `line` still has the first line.

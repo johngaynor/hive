@@ -27,6 +27,7 @@ import { getCardHandoffs } from "./handoffs.ts";
 import { getCardLog } from "./log.ts";
 import { getRentUsage } from "./rent.ts";
 import { listRoutines } from "./routines.ts";
+import { listTestRuns } from "./runs.ts";
 import { listServices } from "./services.ts";
 import { listSpaces } from "./spaces.ts";
 import { askStart } from "./start.ts";
@@ -179,6 +180,17 @@ const TOOLS: Tool[] = [
     },
     does: "list the services",
     call: listServices,
+  },
+  {
+    definition: {
+      name: "list_test_runs",
+      description:
+        "Lists the runs of the tests that hive's dispatcher has waiting or running, those that run first. Use it to say which tests run now, on which machine and since when, and which still wait for one. dispatcher_runs says whether the dispatcher runs: while it doesn't, runs has what it left. None of those that wait starts then. One on hive's own computer stopped with the dispatcher, though its status is still running. It starts from the beginning once a dispatcher runs again, if what handed it in still waits for it. One on another machine may go on there, or may have ended since. So while dispatcher_runs is false, don't say that a run with the status running still runs, unless you know that its machine isn't hive's own computer, and then only that it may. Each run has: id, its number; checkout, the name of the folder that it was handed in from, which for a card is the name of its worktree, as list_cards gives it; areas, the areas of the tests that it is of, where none stands for all the tests, but in both cases without any area that the repo pins to one machine and that is a run of its own; shard, such as 2/4 for the second of four parts that the tests were split into, each of which is a run of its own, or null; status, which is running or waiting; machine, the machine that has it, where hive's own computer has the name that the human gave it, or this Mac with none, and the answer doesn't say which name that is, while get_fleet always calls it this Mac; and started, since when that has it, in UTC. machine and started are null for a run that waits. The runs that wait are in the order of their numbers, which isn't always the order in which they will start. It has no run that has ended, and doesn't say how far a run is. It changes and cancels nothing.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      annotations: { readOnlyHint: true },
+    },
+    does: "list the test runs",
+    call: listTestRuns,
   },
   {
     definition: {

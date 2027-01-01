@@ -240,8 +240,22 @@ async function servicesAtAnyTime(remote: Remote): ReturnType<typeof listServices
 /** The result of a call of get_aws_bill, as call gives it. */
 export const getAwsBill = (remote: Remote, args: unknown = {}) => call<any>(remote, "get_aws_bill", args);
 
-/** The result of a call of each tool that reads the spaces, in the order of tools/list, with arguments that it takes. That leaves out get_fleet, get_rent_usage and get_aws_bill, which need none of them, and the last of which would run whatever aws is on the PATH. */
-export const callEach = async (remote: Remote) => [await listSpaces(remote), await listCards(remote), await getCard(remote, { card: "a-card" }), await getCardLog(remote, { card: "a-card" }), await getCardHandoffs(remote, { card: "a-card" }), await listRoutines(remote), await servicesAtAnyTime(remote)];
+/** A run of the tests, as list_test_runs gives it. */
+interface TestRun {
+  id: number;
+  checkout: string | null;
+  areas: string[];
+  shard: string | null;
+  status: string;
+  machine: string | null;
+  started: string | null;
+}
+
+/** The result of a call of list_test_runs, as call gives it. */
+export const listTestRuns = (remote: Remote, args: unknown = {}) => call<{ dispatcher_runs: boolean; runs: TestRun[] }>(remote, "list_test_runs", args);
+
+/** The result of a call of each tool that reads but get_fleet, get_rent_usage and get_aws_bill, the last of which would run whatever aws is on the PATH, in the order of tools/list, with arguments that it takes. All but the last, list_test_runs, read the spaces. */
+export const callEach = async (remote: Remote) => [await listSpaces(remote), await listCards(remote), await getCard(remote, { card: "a-card" }), await getCardLog(remote, { card: "a-card" }), await getCardHandoffs(remote, { card: "a-card" }), await listRoutines(remote), await servicesAtAnyTime(remote), await listTestRuns(remote)];
 
 const NO_SERVICES = { dispatcher: { runs: false, since: null }, notifier: { runs: false, since: null, paired: false }, remote: { runs: true, since: "<since>" }, watches: [], unread: [] };
 
@@ -254,6 +268,7 @@ export const NONE = [
   { isError: true, text: "No card has that issue or worktree name.", found: null },
   { isError: false, text: '{"routines":[],"unread":[]}', found: { routines: [], unread: [] } },
   { isError: false, text: JSON.stringify(NO_SERVICES), found: NO_SERVICES },
+  { isError: false, text: '{"dispatcher_runs":false,"runs":[]}', found: { dispatcher_runs: false, runs: [] } },
 ];
 
 export const handedOff = (step: string, text: string, next: string | null): Handoff => ({ step, text, next, session: "main", answers: [] });

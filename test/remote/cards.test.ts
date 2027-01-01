@@ -293,7 +293,7 @@ const NO_SPACES: [what: string, put: (spaces: string) => void, says: RegExp | nu
   ["nothing", () => {}, null],
 ];
 for (const [what, put, says] of NO_SPACES) {
-  test(`each tool ${says === null ? "finds none" : "says why it finds none"} when ${what} is where the spaces are to be`, async (t) => {
+  test(`each tool ${says === null ? "finds none" : "but list_test_runs, which reads no spaces, says why it finds none"} when ${what} is where the spaces are to be`, async (t) => {
     const [spaces, aside] = ["spaces", "spaces-aside"].map((name) => path.join(homedir(), ".hive", name)) as [string, string];
     mkdirSync(spaces, { recursive: true });
     renameSync(spaces, aside);
@@ -302,6 +302,7 @@ for (const [what, put, says] of NO_SPACES) {
     const remote = await startRemote(t);
     const given = await callEach(remote);
     if (says === null) return assert.deepEqual(given, NONE);
+    assert.deepEqual(given.pop(), NONE.at(-1), "list_test_runs, the last, still answers");
     for (const { isError, text, found } of given) {
       assert.deepEqual([isError, found], [true, null]);
       assert.match(text, says);
@@ -309,9 +310,9 @@ for (const [what, put, says] of NO_SPACES) {
   });
 }
 
-/** Each row is what ~/.hive becomes while hive remote runs, what makes it so, and what the tool says. With a file there, hive can't tell first whether it has tokens. */
+/** Each row is what ~/.hive becomes while hive remote runs, what makes it so, and what the tool says, where list_test_runs, which reads no spaces, names the dispatcher's runs in place of them. With a file there, hive can't tell first whether it has tokens. */
 const NO_HIVE: [what: string, put: (hive: string) => void, says: RegExp][] = [
-  ["a link to where nothing is", (hive) => symlinkSync("/Volumes/No such/hive", hive), /^hive can't read your spaces: <path> leads to <path>, which isn't there$/],
+  ["a link to where nothing is", (hive) => symlinkSync("/Volumes/No such/hive", hive), /^hive can't read (?:your spaces|the dispatcher's runs): <path> leads to <path>, which isn't there$/],
   ["a file", (hive) => writeFileSync(hive, ""), /^hive can't read one of its own tokens, so it can't keep it out of an answer\.$/],
 ];
 for (const [what, put, says] of NO_HIVE) {
