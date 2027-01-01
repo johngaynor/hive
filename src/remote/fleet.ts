@@ -48,7 +48,7 @@ export interface Fleet {
   level: Level;
   /** In UTC. */
   level_until: string | null;
-  /** Why a machine couldn't be rented, or why AWS couldn't say which ones are, which can be so with no rent tried. */
+  /** What went wrong when hive tried to rent a machine, or when it asked AWS which ones are rented, which it also does when it has none to rent. */
   refused: string | null;
   /** The oldest first. */
   did: Pick<Did, "time" | "did" | "machines" | "why">[];
