@@ -98,6 +98,13 @@ for (const [what, all, finds, width, graph] of GRAPHS) {
   });
 }
 
+test("in the Dependencies tab with no one space's label, as with ALL chosen, a blocker of one space and what it blocks in another are both cards with a line, and neither is another space's", () => {
+  const all = [issue("2", "1"), web("1")];
+  const graph = graphOf(all, all, null, WIDE);
+  assert.deepEqual(shown(graph), { columns: [["Nothing blocks it", ["1"]], ["Waits for 1 step", ["2"]]], free: [] });
+  assert.deepEqual(graph.links.map(({ from, to }: { from: string; to: string }) => [from, to]), [["1", "2"]]);
+});
+
 type Box = { left: number; top: number; width: number; height: number };
 type Point = [x: number, y: number];
 type Stretch = [a: Point, b: Point];

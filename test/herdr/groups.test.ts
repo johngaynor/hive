@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { groupsOf, ownIssues, repoNameOf } from "../../herdr/mods/hive/groups.js";
+import { groupsOf, ownIssues, repoNameOf, spaceNameOf } from "../../herdr/mods/hive/groups.js";
 
 const STATES = {
   Triage: { name: "Triage", type: "triage", position: 0 },
@@ -90,6 +90,19 @@ for (const [what, labels, label, missing] of NO_SPACE) {
     const all = [labelled("4", "Backlog", labels), labelled("3", "Todo", labels), labelled("2", "Todo", labels), { ...issue("1", "Todo", "2"), labels: ["Space/api"] }];
     const rows = groupsOf(all, [], label).flatMap(({ rows }: { rows: (Row & { noSpace: string | null })[] }) => rows);
     assert.deepEqual(rows.filter(({ issue }) => issue.id !== "1").map(({ noSpace }) => noSpace), [missing, missing, missing]);
+  });
+}
+
+/** Each row is an issue's labels, and the name of its space, or null for none. */
+const SPACE_NAMES: [what: string, labels: string[] | undefined, name: string | null][] = [
+  ["a space", ["Repo/web", "Space/shop"], "shop"],
+  ["two spaces", ["Space/web", "Space/api"], "web"],
+  ["no space", ["Area/ui", "Repo/web"], null],
+  ["nothing, with no labels read", undefined, null],
+];
+for (const [what, labels, name] of SPACE_NAMES) {
+  test(`the space of an issue whose labels name ${what} is ${name}`, () => {
+    assert.equal(spaceNameOf({ labels }), name);
   });
 }
 

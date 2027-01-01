@@ -1,5 +1,6 @@
 // ALL, the first line of the space selector's menu, which has Needs you, Agents and the
-// counts of the head row show the cards of every Herdr space on this computer.
+// counts of the head row show the cards of every Herdr space on this computer, and
+// Dependencies and Issues the issues of their Linear teams.
 //
 // ALL is no space of Herdr's. Herdr's active space stays the one that it was when ALL was
 // chosen, and all that isn't named here goes on with that one, from `seen` in seen.js.
@@ -9,7 +10,7 @@
 // main.js reads the cards of all the spaces at once while ALL is chosen. `listed` has them
 // for what lists them, and `seenIn` has what was read of one of the spaces, in the form that
 // `seen` has, for the dialogs and for what is sent to a card. With ALL not chosen, both are
-// what `seen` gives.
+// what `seen` gives. `teamsSeen` has what issues.js reads the issues by.
 import { setShared, shared, spaces } from "herdr";
 import { seen } from "./seen.js";
 
@@ -33,7 +34,12 @@ export function allChosen() {
 export function chooseAll() {
   if (allChosen()) return;
   tellAll(null); // What an ALL that has just ended had read.
-  setShared(CHOSEN, { space: activeId() });
+  setShared(CHOSEN, { space: activeId(), choice: Math.random() });
+}
+
+/** The number that tells this choice of ALL from any other, so that what was read under another isn't taken for this one's, or null with ALL not chosen. */
+export function choiceOfAll() {
+  return allChosen() ? shared(CHOSEN).choice ?? 0 : null; // ALL can have been chosen before an update of the panel, with no number.
 }
 
 /** Ends ALL, if it is still kept as chosen, and forgets what was read for it. */
@@ -46,8 +52,8 @@ export function endAll() {
 export const hasEnded = () => (shared(CHOSEN) ?? null) !== null && !allChosen();
 
 /**
- * What main.js last read for ALL, or null before the first read. It has the `groups`, `cards`, `reads` and `unread` of
- * GroupsOverview in src/card/overview-groups.ts, which are missing until a read has worked. `names` has the name of
+ * What main.js last read for ALL, or null before the first read. It has the `groups`, `cards`, `reads`, `unread` and
+ * `teamsUnread` of GroupsOverview in src/card/overview-groups.ts, which are missing until a read has worked. `names` has the name of
  * each Herdr space that was read, by its id, and `away` the names of those on other computers. After a read that
  * failed, `problem` says why, and the rest is from the one before.
  */
@@ -67,17 +73,33 @@ export function tellAll(read) {
  */
 export function listed() {
   if (!allChosen()) return seen();
-  const { names = {}, away = [], groups = [], cards, unread = [], problem } = seenAll() ?? {};
-  const nameOf = (id) => groups.find(({ herdrSpace }) => herdrSpace === id)?.spaceName ?? names[id] ?? id;
+  const { names = {}, away = [], cards, unread = [], problem } = seenAll() ?? {};
   return {
     all: true,
     space: ALL.id,
     read: cards !== undefined,
     cards: cards?.map((card) => ({ ...card, spaceName: card.spaceName ?? names[card.herdrSpace] ?? card.herdrSpace })),
-    unread: unread.map(({ herdrSpace, repo, why }) => ({ name: repo === null ? nameOf(herdrSpace) : `${repo} in ${nameOf(herdrSpace)}`, why })),
+    unread: named(unread),
     elsewhere: elsewhereLine(away),
     problem,
   };
+}
+
+/** Each of `unread`, which are as Unread in src/card/overview-groups.ts, by the name that it is shown with: that of its space, after its repo's when it is of one, as in `docs in acme`. */
+function named(unread) {
+  const { names = {}, groups = [] } = seenAll() ?? {};
+  const nameOf = (id) => groups.find(({ herdrSpace }) => herdrSpace === id)?.spaceName ?? names[id] ?? id;
+  return unread.map(({ herdrSpace, repo, why }) => ({ name: repo === null ? nameOf(herdrSpace) : `${repo} in ${nameOf(herdrSpace)}`, why }));
+}
+
+/**
+ * What was read for ALL of the spaces' Linear teams: the `groups`, or null before a read has worked, `unread`, the repos
+ * whose team can't be told, each by its name and why, `missing`, the same of the spaces of which nothing could be read,
+ * and the `problem` of a read that failed, or null.
+ */
+export function teamsSeen() {
+  const { groups = null, teamsUnread = [], unread = [], problem = null } = seenAll() ?? {};
+  return { groups, unread: named(teamsUnread), missing: named(unread.filter(({ repo }) => repo === null)), problem };
 }
 
 /** The line on the spaces with these names, which are on other computers, or null with none. */

@@ -1,6 +1,6 @@
 // How the Issues tab arranges the issues: by status, with each sub-issue under its
 // parent. ownIssues gives the space's own issues, for the Dependencies tab too,
-// which graph.js arranges. This also tells which repo an issue is for. It imports
+// which graph.js arranges. This also tells which space and which repo an issue is for. It imports
 // nothing of Herdr's, so that the tests can run it.
 
 /** The types of status, in the order that their groups show. */
@@ -11,8 +11,8 @@ export const SPACE = "Space/";
 
 /**
  * The issues of the team's list `issues` that are the space's own: those with the space's label, `label`, and those
- * with no label of a space at all, which every space has as its own. With `label` null, since the space can't be told,
- * it is all of them. An issue read with no labels has none.
+ * with no label of a space at all, which every space has as its own. With `label` null, since the space can't be told or
+ * the issues are those of every space, as with ALL chosen, it is all of them. An issue read with no labels has none.
  */
 export function ownIssues(issues, label) {
   if (label === null) return issues;
@@ -20,8 +20,18 @@ export function ownIssues(issues, label) {
 }
 
 /**
+ * The name of the space that an issue is of, by the first of its labels of a space, or null when it has none, or was read
+ * with no labels.
+ * @param {{ labels?: string[] }} issue
+ * @returns {string | null}
+ */
+export function spaceNameOf({ labels = [] }) {
+  return labels.find((name) => name.startsWith(SPACE))?.slice(SPACE.length) ?? null;
+}
+
+/**
  * The space's label, `label`, when the issue has no label of a space at all, so that the watch won't start it from
- * Todo until it has that one. Null when it has one, or when `label` is null, since the space can't be told.
+ * Todo until it has that one. Null when it has one, or when `label` is null, as ownIssues has it.
  */
 function noSpaceOf({ labels = [] }, label) {
   return label !== null && !labels.some((name) => name.startsWith(SPACE)) ? label : null;

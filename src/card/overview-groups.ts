@@ -13,7 +13,7 @@ import type { Did } from "./log.ts";
 import { worktreesOf } from "../git/worktree.ts";
 import { plain } from "../plain.ts";
 import { whyUnopened } from "../space/space.ts";
-import type { OtherRepo } from "../space/space.ts";
+import type { LinkedRepo, OtherRepo } from "../space/space.ts";
 
 /** A Herdr space: its id, and its folders as cardsOf takes them, its own last, or "" when it has none. */
 export interface Group {
@@ -53,8 +53,13 @@ export interface GroupRead extends Pick<Read, "repo" | "label" | "labels" | "all
  * may still be under way. Only the `closed` of its group in `reads` has it.
  */
 export interface GroupsOverview {
-  /** Each group given, in order, also one that can't be read, which has no name and no labels. `labels` are as cardsOf has them. */
-  groups: { herdrSpace: string; spaceName: string | null; labels: string[] }[];
+  /**
+   * Each group given, in order, also one that can't be read, which has no name, no labels and no teams. `labels` are as
+   * cardsOf has them. `teams` has the key of each Linear team that a repo of the group names, once each, also of a repo
+   * that an earlier group has. `links` has each repo that git opens of a space with several, with the names of all of its
+   * links, and is null for any other group.
+   */
+  groups: { herdrSpace: string; spaceName: string | null; labels: string[]; teams: string[]; links: LinkedRepo[] | null }[];
   /** The cards of all of them, in the order of one repo's. */
   cards: Tagged<Card>[];
   /** Each group given, in order, but for those whose read broke off. */
@@ -122,19 +127,19 @@ export async function overviewOfGroups(groups: Group[]): Promise<GroupsOverview>
     try {
       read = cardsOf(folders);
     } catch (error) {
-      all.groups.push({ herdrSpace, spaceName: null, labels: [] });
+      all.groups.push({ herdrSpace, spaceName: null, labels: [], teams: [], links: null });
       all.unread.push({ herdrSpace, repo: null, why: whyOf(error) }); // Any error, as one from git, which isn't a HiveError.
       continue;
     }
     const spaceName = read.label === null ? null : read.label.slice("Space/".length);
-    all.groups.push({ herdrSpace, spaceName, labels: read.labels });
+    const its = openedIn(read);
+    all.groups.push({ herdrSpace, spaceName, labels: read.labels, teams: its.teams, links: read.across?.repos ?? null });
     const { repo, label, labels, allLabels, namesIn, space, spaceUnsure, noRepo, noGitIn, repos, closed: shut, unread } = read;
     all.reads.push({ herdrSpace, repo, label, labels, allLabels, namesIn, space, spaceUnsure, noRepo, noGitIn, repos, closed: shut, unread, cards: read.cards.map(({ folder, repo }) => ({ folder, repo })) });
     const why = whyNone(read);
     if (why !== null) all.unread.push({ herdrSpace, repo: null, why });
 
     const tagsOf = (repo: string): Tags => ({ herdrSpace, spaceName, repo });
-    const its = openedIn(read);
     const own = its.repos.filter(({ name, folder }) => {
       const main = mainOf(folder);
       const owner = owners.get(main);

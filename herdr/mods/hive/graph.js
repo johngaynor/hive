@@ -2,7 +2,8 @@
 // in a column by how many steps it waits for, which is one past its deepest
 // blocker, and those with no relation at all in rows of their own below. The
 // cards are the space's own issues, which ownIssues gives, and another space's
-// issue that blocks one of them. It also counts how far the sub-issues of a parent
+// issue that blocks one of them. With ALL chosen in the space selector, they are
+// the issues of every space. It also counts how far the sub-issues of a parent
 // are, and puts them in order, for its card. It imports nothing of Herdr's, so that
 // the tests can run it.
 import { rounded } from "./flow.js";
@@ -67,7 +68,9 @@ export function subIssueCounts(issue) {
 /**
  * Where the cards go. `issues` are those of the space's own that the search finds, `all` the team's whole list, which
  * the blockers come from, `label` the space's, as ownIssues has it, `width` how wide the graph can be before a row
- * of No relations wraps, and `hasSteps` tells of an issue whether it has a card of the repo with steps.
+ * of No relations wraps, and `hasSteps` tells of an issue whether it has a card of the repo with steps. With `label`
+ * null, as with ALL chosen, whose `all` is the list of every space's teams, each issue counts as the space's own, so that
+ * a blocker is a card whichever space it is of, and none is another space's.
  *
  * A card has a row of bars when its issue has sub-issues that count or `hasSteps`, and is then 64 high at least, and any
  * other 48. The cards of No relations fill its rows from the left, and each is 16 under the one above it in its column.

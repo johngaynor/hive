@@ -152,9 +152,9 @@ async function readRest() {
 
 /** The cards of all these spaces at once, in the form that seenAll of all-spaces.js has. With none of them, nothing is read. */
 async function readAll(all) {
-  if (all.length === 0) return { groups: [], cards: [], reads: [], unread: [] };
-  const { groups, cards, reads, unread } = await readIn(all.flatMap((space) => ["--group", space.id, ...folders(space)]));
-  return { groups, cards, reads, unread };
+  if (all.length === 0) return { groups: [], cards: [], reads: [], unread: [], teamsUnread: [] };
+  const { groups, cards, reads, unread, teamsUnread } = await readIn(all.flatMap((space) => ["--group", space.id, ...folders(space)]));
+  return { groups, cards, reads, unread, teamsUnread };
 }
 
 /** The main folders of the repos whose cards were read, by what `seen` or `seenIn` gives. */

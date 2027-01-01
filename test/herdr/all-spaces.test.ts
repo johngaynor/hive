@@ -30,11 +30,12 @@ const ASKS = { asks: { key: "q1", quick: "yes", text: "Should it?", brief: null,
 const STUCK = { resume: way("r1", "resume"), answer: way("r1", "answer"), take: way("r1", "take") };
 const RUNS = { pid: 7, stop: way("x1", "stop"), follow: ["node", "cli.ts", "follow"] };
 
-/** What a group has in the read of several spaces: the repo in its Herdr space's folder, as `repo`, and its cards. */
-type Its = { space: { id: string }; spaceName?: string | null; repo: string; cards?: any[] };
+/** What a group has in the read of several spaces: the repo in its Herdr space's folder, as `repo`, its cards, and the Linear teams that it names. */
+type Its = { space: { id: string }; spaceName?: string | null; repo: string; cards?: any[]; teams?: string[] };
 /** What cards.ts prints of these groups, each with one repo. */
 const groupsOf = (its: Its[], more: object = {}) => ({
-  groups: its.map(({ space, spaceName = null }) => ({ herdrSpace: space.id, spaceName, labels: [] })),
+  teamsUnread: [],
+  groups: its.map(({ space, spaceName = null, teams = [] }) => ({ herdrSpace: space.id, spaceName, labels: [], teams, links: null })),
   cards: its.flatMap(({ space, spaceName = null, repo, cards = [] }) => cards.map((one) => ({ ...one, herdrSpace: space.id, spaceName, repo: path.basename(repo) }))),
   reads: its.map(({ space, repo, cards = [] }) => ({ herdrSpace: space.id, repo, label: null, labels: [], allLabels: true, namesIn: {}, space: null, spaceUnsure: false, noRepo: null, noGitIn: null, repos: null, closed: [], unread: [], cards: cards.map(({ folder }) => ({ folder, repo: null })) })),
   unread: [],
@@ -99,10 +100,13 @@ async function v3(spaces: any[], own: object[] = [], kept: object = {}) {
     endActive: async (how: Ended) => {
       for (const { i } of ofActive()) await end(i, how);
     },
-    /** All that is under way but the reads for ALL ends, and what that starts, with `how` for a script. */
-    settle: async (how: Record<string, Ended>) => {
+    /** All that is under way but the reads for ALL ends, and what that starts, with `how` for a script, or what that gives for its arguments. */
+    settle: async (how: Record<string, Ended | ((args: string[]) => Ended)>) => {
       for (let round = 0; round < 10; round++) {
-        for (const { i, script } of underWay().filter((one) => !isOfAll(one))) if (how[script]) await end(i, how[script]!);
+        for (const { i, script, args } of underWay().filter((one) => !isOfAll(one))) {
+          const ends = how[script];
+          if (ends) await end(i, typeof ends === "function" ? ends(args) : ends);
+        }
         await new Promise(setImmediate);
       }
     },
@@ -164,15 +168,15 @@ test("a click on ALL, the first line of the space menu, closes the menu, asks He
   assert.ok(it.texts("needs").includes("Looking for cards."), "what was read before the panel was loaded doesn't show");
 });
 
-test("with ALL chosen, Needs you, Agents and the counts have the cards of two spaces, each row with its hive space's name or else its Herdr space's, and the issues still go by the active space", async () => {
+test("with ALL chosen, Needs you, Agents and the counts have the cards of two spaces, each row with its hive space's name or else its Herdr space's, and Issues has the issues of both spaces' teams and marks those with a card in either", async () => {
   const mine = card(API, "mine", "Working", { id: "LAB-1", ...RUNS });
   const stuck = card(API, "stuck", "Stuck", STUCK);
-  const asks = card(WEB, "asks", "Asking", { id: "LAB-2", ...ASKS });
+  const asks = card(WEB, "asks", "Asking", { id: "PHY-1", ...ASKS });
   const it = await v3([ONE, TWO], [mine, stuck], { "hive-teams": { s1: "LAB" } });
   const before = structuredClone(world.kept["hive-seen"]);
   it.pick(ALL);
   assert.ok(it.texts("needs").includes("Looking for cards."));
-  await it.endAll(says(groupsOf([{ space: ONE, repo: API, cards: [stuck, mine] }, { space: TWO, spaceName: "beta", repo: WEB, cards: [asks] }])));
+  await it.endAll(says(groupsOf([{ space: ONE, repo: API, cards: [stuck, mine] }, { space: TWO, spaceName: "beta", repo: WEB, cards: [asks], teams: ["PHY"] }])));
 
   const needs = it.draw("needs");
   assert.deepEqual([...needs.ids.keys()].filter((id) => String(id).startsWith("needs-card-")), [asks, stuck].map(({ folder }) => `needs-card-${folder}`), "those that ask come first, whichever space they are in");
@@ -189,10 +193,41 @@ test("with ALL chosen, Needs you, Agents and the counts have the cards of two sp
 
   assert.deepEqual(world.kept["hive-seen"], before, "what was read of the active space stays as it was");
   it.click("issues", "tab-Issues");
-  const issue = (name: string) => ({ id: name, identifier: name, title: name, url: "https://linear.app", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, blockers: [] });
-  await it.settle({ "issues.ts": says({ issues: [issue("LAB-1"), issue("LAB-2")] }) });
+  await it.settle({ "issues.ts": (teams) => says({ issues: teams.flatMap((team) => [issue(`${team}-1`), issue(`${team}-2`)]) }) });
   const { ids } = it.draw("issues");
-  assert.deepEqual(["LAB-1", "LAB-2"].map((id) => [ids.has(`issue-${id}`), ids.has(`issue-card-${id}`)]), [[true, true], [true, false]], "only the active space's card marks its issue");
+  assert.deepEqual(drawn(ids.get("tab-Issues")).texts.map(({ text }) => text), ["Issues", "4"]);
+  assert.deepEqual(["LAB-1", "LAB-2", "PHY-1", "PHY-2"].map((id) => [ids.has(`issue-${id}`), ids.has(`issue-card-${id}`)]), [[true, true], [true, false], [true, true], [true, false]]);
+});
+
+/** An open issue of Linear, as issues.ts prints it. */
+const issue = (name: string) => ({ id: name, identifier: name, title: name, url: "https://linear.app", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, labels: [], blockers: [] });
+
+test("with ALL chosen, the tile Pipeline still goes by the issues of the active space, whose lists are back once ALL ends, and ALL chosen again shows nothing of what it had read", async () => {
+  const it = await v3([ONE, TWO], [], { "hive-teams": { s1: "LAB" } });
+  const { issuesHere }: any = await import("../../herdr/mods/hive/issues.js"); // TypeScript takes it for issues.ts, which is beside it.
+  const here = () => issuesHere().list?.map(({ identifier }: { identifier: string }) => identifier);
+  const both = says(groupsOf([{ space: ONE, repo: API }, { space: TWO, repo: WEB, teams: ["PHY"] }]));
+  /** Linear has the issue `n` of each team. */
+  const linearHas = (n: number) => it.settle({ "issues.ts": (teams) => says({ issues: teams.map((team) => issue(`${team}-${n}`)) }) });
+  const names = () => it.texts("issues").filter((text) => /^[A-Z]+-\d$/.test(text));
+  it.pick(ALL);
+  await it.endAll(both);
+  it.draw("issues");
+  await linearHas(1);
+  assert.deepEqual([names(), here()], [["LAB-1", "PHY-1"], ["LAB-1"]]);
+
+  it.tick("issues", 60_000); // Both are read once more, and ALL ends before those reads do.
+  it.pick("s1");
+  it.pick(ALL); // With no draw of the section between.
+  await it.endAll(both);
+  assert.deepEqual([names(), it.texts("issues").includes("Reading the open issues of LAB and PHY.")], [[], true]);
+  await linearHas(2);
+  assert.deepEqual(names(), [], "a read from before doesn't show");
+  await linearHas(3);
+  assert.deepEqual([names(), here()], [["LAB-3", "PHY-3"], ["LAB-2"]]);
+
+  it.pick("s1");
+  assert.deepEqual([names(), here()], [["LAB-2"], ["LAB-2"]]);
 });
 
 type V = Awaited<ReturnType<typeof v3>>;

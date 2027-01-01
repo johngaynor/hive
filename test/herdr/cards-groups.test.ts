@@ -36,7 +36,7 @@ test("given two groups of folders that lead to two repos, the panel's reader pri
     ["Asks since now", "Asking", "s1", "acme", nameOf(api)],
     ["Asks long", "Asking", "s2", "beta", nameOf(web)],
   ]);
-  assert.deepEqual(groups, [{ herdrSpace: "s1", spaceName: "acme", labels: ["Space/acme"] }, { herdrSpace: "s2", spaceName: "beta", labels: ["Space/beta"] }]);
+  assert.deepEqual(groups, [{ herdrSpace: "s1", spaceName: "acme", labels: ["Space/acme"], teams: [], links: null }, { herdrSpace: "s2", spaceName: "beta", labels: ["Space/beta"], teams: [], links: null }]);
   assert.deepEqual([unread, shared, typeof version], [[], [], "string"]);
 });
 
