@@ -53,7 +53,8 @@ const whereIn = (issues) => (issues === "github" ? "on GitHub" : `in ${issues}`)
  * has the presses of Start by pressKey, of the folder that startsIn gives and the
  * row's `id`. With `cant`, why no routine can be started now, none has a Start that
  * can be pressed. An older cards.ts gives no `issues`, `card` or `fetched`, and so
- * no line.
+ * no line. `from` is where the routine comes from, as RoutineFrom in
+ * src/routine/source.ts has it, or null when an older cards.ts gives none.
  *
  * With ALL chosen, as routinesSeen in all-spaces.js gives `at`, there is a row for
  * each repo of every space. Its `id` has the Herdr space too, since two can have a
@@ -62,13 +63,31 @@ const whereIn = (issues) => (issues === "github" ? "on GitHub" : `in ${issues}`)
  * of startsIn, and as `several` whether hive do goes by `--repo` there.
  */
 export function startRows(at, starts, cant) {
-  return (at.routines?.can ?? []).map(({ name, description, card, fetched, repo = null, issues = at.routines.issues, herdrSpace, spaceName, folder, several }) => {
+  return (at.routines?.can ?? []).map(({ name, description, card, fetched, from = null, repo = null, issues = at.routines.issues, herdrSpace, spaceName, folder, several }) => {
     const ofRepo = repo === null ? name : `${repo} ${name}`;
     const id = at.all ? `${herdrSpace} ${ofRepo}` : ofRepo;
     const state = startState(starts.get(pressKey(at.all ? folder : startsIn(at), id)));
     const line = fetched === false ? unfetchedLine(issues) : cardLine(issues, card);
-    return { id, name, repo, description, line, ...state, can: state.can && cant === null, ...(at.all ? { space: spaceName, folder, several } : {}) };
+    return { id, name, repo, description, line, from, ...state, can: state.can && cant === null, ...(at.all ? { space: spaceName, folder, several } : {}) };
   });
+}
+
+/**
+ * The `rows` of startRows in groups by where their routines come from, each with
+ * its `heading` and its rows, in the order they have in `rows`: one for each repo
+ * that a factory imports routines from, by its name, then one for those of hive's
+ * own, and last one for those that a factory adds itself. Rows that don't say
+ * where they are from come first, with null for a heading. A group with no rows
+ * isn't there.
+ */
+export function startGroups(rows) {
+  const imports = [...new Set(rows.flatMap(({ from }) => (from?.what === "import" ? [from.repo] : [])))].sort();
+  return [
+    { heading: null, rows: rows.filter(({ from }) => from === null) },
+    ...imports.map((repo) => ({ heading: `Inherited from ${repo}`, rows: rows.filter(({ from }) => from?.what === "import" && from.repo === repo) })),
+    { heading: "Inherited from hive", rows: rows.filter(({ from }) => from?.what === "hive") },
+    { heading: "Added by this factory", rows: rows.filter(({ from }) => from?.what === "factory") },
+  ].filter((group) => group.rows.length > 0);
 }
 
 /**

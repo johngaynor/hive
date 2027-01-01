@@ -44,7 +44,7 @@ export function expandedText(folder: string): string {
 /** The routines that the factory in `folder` has, each with where it comes from, and why some can't be read, as a paragraph each, and none for a factory with neither. Whether a routine can be used isn't told. */
 function routinesText(folder: string): string[] {
   const { routines, problem } = routinesOfFactory(folder);
-  const rows = routines.map((one) => ({ name: inOneLine(path.basename(one.folder)), from: one.from ?? "the factory itself" }));
+  const rows = routines.map(({ folder, from }) => ({ name: inOneLine(path.basename(folder)), from: from === null ? "the factory itself" : `${from.repo} at ${from.commit}` }));
   const width = Math.max(...rows.map(({ name }) => name.length));
   const listed = rows.length === 0 ? [] : [["Its routines:", ...rows.map(({ name, from }) => `  ${name.padEnd(width)}   from ${from}`)].join("\n")];
   return [...listed, ...(problem === null ? [] : [problem])];

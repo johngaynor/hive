@@ -62,8 +62,8 @@ const HELD = "routines";
 
 /** The routines that a factory has: those that it holds itself, and those of the factories that it extends. */
 export interface OfFactory {
-  /** The folder of each, by name, whether or not it can be used, with the repo and commit of the import that it is from, as in `acme/parts at <sha>`, or null for one that the factory holds itself. */
-  routines: { folder: string; from: string | null }[];
+  /** The folder of each, by name, whether or not it can be used, with the repo, as in `acme/parts`, and the commit of the import that it is from, or null for one that the factory holds itself. */
+  routines: { folder: string; from: { repo: string; commit: string } | null }[];
   /** Why some can't be read, or null when all can. Only those of the factories before the one that it is about are in `routines` then, since that one may have a routine that takes the place of a farther one. */
   problem: string | null;
   /** Whether that is only since an import isn't fetched yet. */
@@ -89,7 +89,7 @@ export function routinesOfFactory(factory: string, { fetch = true }: { fetch?: b
       why = leads(chain.slice(0, -1)) + held.why;
       break;
     }
-    const from = last === undefined ? null : repoOf(last);
+    const from = last === undefined ? null : { repo: `${last.owner}/${last.repo}`, commit: last.commit };
     for (const folder of held.folders) if (!found.has(path.basename(folder))) found.set(path.basename(folder), { folder, from });
     const next = extendedBy(root, chain, fetch);
     if (next !== null && "why" in next) why = next.why;
@@ -163,6 +163,16 @@ function extendedBy(root: string, chain: Import[], fetch: boolean): { from: Impo
 /** What findRoutines `found`, with the routines `ofFactory`, by name. One of these is there in place of one in `found` of the same name, also when it can't be used. With null, as when the repo's factory can't be told, it is `found` as it is. */
 export function withFactory<T extends Pick<Found, "folders">>(found: T, ofFactory: OfFactory | null): T {
   return { ...found, folders: placedOver((ofFactory?.routines ?? []).map(({ folder }) => folder), found.folders) };
+}
+
+/** Where a routine that a repo is offered comes from: the repo's factory itself, the import of `repo`, as in `acme/parts`, that the factory gets it from, or hive, which has it for every repo. */
+export type RoutineFrom = { what: "factory" } | { what: "import"; repo: string } | { what: "hive" };
+
+/** Where the routine in `folder` comes from, which is one of those that withFactory gives with the same `ofFactory`. */
+export function fromOf(folder: string, ofFactory: OfFactory | null): RoutineFrom {
+  const its = ofFactory?.routines.find((one) => one.folder === folder);
+  if (its === undefined) return { what: "hive" };
+  return its.from === null ? { what: "factory" } : { what: "import", repo: its.from.repo };
 }
 
 /** The folders of `own` and those of `others`, by name, but for each of `others` that has the name of one of `own`. */

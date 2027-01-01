@@ -664,6 +664,25 @@ for (const [what, clicked, folder, args, name, other] of STARTS) {
   });
 }
 
+test("with ALL chosen, each group of Routines has the rows of both spaces, by space and repo and then by name, and Start on a row acts on that row's own repo", async () => {
+  const it = await v3([ONE, TWO]);
+  it.pick(ALL);
+  const shared = { from: { what: "import", repo: "acme/parts" } };
+  const own = { from: { what: "factory" } };
+  const on = (repo: string) => [canStart("audit", { ...own, repo }), canStart("dead-code", { ...shared, repo }), canStart("security", { ...shared, repo })];
+  await it.endAll(says(groupsOf([{ space: ONE, repo: API, routines: { can: on("api") } }, { space: TWO, spaceName: "beta", repo: WEB, across: BETA, routines: { can: [...on("api"), ...on("web")] } }])));
+  const repos = [["one", "api"], ["beta", "api"], ["beta", "web"]];
+  const rows = (...names: string[]) => repos.flatMap((tags) => names.flatMap((name) => [...tags, name, `Does ${name}.`, "Start"]));
+  assert.deepEqual(it.texts("routines").slice(0, -1), ["Routines", "Inherited from acme/parts", ...rows("dead-code", "security"), "Added by this factory", ...rows("audit")]);
+
+  const { startWith } = await import("../../herdr/mods/hive/starting.js");
+  for (const [name, repo] of [["security", "web"], ["audit", "api"]] as const) {
+    const before = world.asked.length;
+    it.click("routines", `routine-start-s2 ${repo} ${name}`);
+    assert.deepEqual(world.asked.slice(before), [[...startWith([...HIVE_DO, "--repo", repo, name], BETA), { cwd: BETA, timeout: 120_000 }]]);
+  }
+});
+
 test("with ALL chosen and a routine that runs in each of two spaces, Stop on the row of one interrupts only that one", async () => {
   const it = await v3([ONE, TWO]);
   it.pick(ALL);

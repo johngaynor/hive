@@ -11,6 +11,7 @@ import type { Dispatcher, Notifier, Remote } from "../../src/card/overview.ts";
 import type { WorkerState } from "../../src/runner/reach.ts";
 import { readOwnRoutine } from "../../src/routine/routine.ts";
 import { findRoutines } from "../../src/routine/source.ts";
+import type { RoutineFrom } from "../../src/routine/source.ts";
 import type { Handoff } from "../../src/card/run-types.ts";
 import { fileOf } from "../../src/git/git.ts";
 import { agentNote, saveRun } from "../../src/card/run-file.ts";
@@ -52,8 +53,10 @@ export function holding(t: TestContext, folder: string, name: (pid: number) => s
   return holder;
 }
 
-/** The routines that the panel can start in a repo, as hive do lists them, and the command that starts one. */
+/** The routines that hive has for every repo, as routinesToStart gives them. */
 export const CAN = findRoutines({ fetch: false }).folders.map((folder) => readOwnRoutine(folder)).map(({ name, description, step }) => ({ name, description, card: step.card !== "" }));
+/** The same as the panel reads them for a repo whose factory has none, and the command that starts one. */
+export const CAN_HERE = CAN.map((routine) => ({ ...routine, from: { what: "hive" } as RoutineFrom }));
 export const DO = ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "do"];
 
 export const worker = (name: string, checkout: string | null): WorkerState => ({ name, state: checkout === null ? "idle" : "busy", why: null, since: 5, checkout });
