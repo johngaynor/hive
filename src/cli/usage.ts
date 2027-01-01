@@ -41,6 +41,12 @@ export const USAGE = `Usage:
                               or with --remove too, take it out, so that the repo's next cards go by the space's factory again.
                               The file's comments and other keys stay as they were, and cards under way keep their factory.
                               Each check is made first, and a refusal writes nothing. --dry-run and --json as above
+  hive space factory <space> --extend <name> [--source <owner>/<repo>[@<sha>]] [--repo <name>] [--dry-run] [--json]
+                              Give the space a factory <name> of its own, which extends the one in factories/<name> of a shared repo on
+                              github.com, and set it as above, with --repo only for that repo. The repo is johngaynor/hive-factories, or the
+                              one that --source names, at the commit given there, or else at the newest of its default branch.
+                              The space's factory selects each automation and scorer that the shared one's own folder has at that commit.
+                              It refuses a name that the space has a factory of already
   hive space design <space> <system|prototypes> <link> [--dry-run] [--json]
   hive space design <space> <system|prototypes> --remove [--dry-run] [--json]
                               Set the link of that design under design in the space's hive.yaml, one https://claude.ai/ link with

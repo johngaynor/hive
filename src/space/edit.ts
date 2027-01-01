@@ -1,28 +1,35 @@
 // Makes and changes spaces, as the hive space commands do: hive space new makes
 // one, hive space factory sets the factory that it names, or with --repo sets or
-// takes out the one that it names for a repo, hive space design sets or takes out
-// the link of a design that it names, and hive space remove deletes it. Each
+// takes out the one that it names for a repo, and with --extend first gives the
+// space one of its own that extends a shared one, hive space design sets or takes
+// out the link of a design that it names, and hive space remove deletes it. Each
 // command checks all that it can before it writes anything, and refuses with a
 // HiveError that says why what it was asked would leave a space that starts no
 // card. Each gives back the change: new, factory and design, the lines of
-// the space's hive.yaml that went and came and the links made and removed; remove,
-// the links and own factories that went. New and factory also say which of the
+// the space's hive.yaml that went and came and the links made and removed, and
+// factory with --extend the files of the new factory too; remove, the links and
+// own factories that went. New and factory also say which of the
 // space's repos the factory isn't for, and set it all the same, since a space can
 // get its repos later. Each says what it left alone that the person may expect it
 // to have changed. With dryRun, it checks the same and writes nothing.
 
-import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import type { Stats } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { isMap, isNode, isScalar, parseDocument } from "yaml";
+import { isMap, isNode, isScalar, parse, parseDocument } from "yaml";
 import { readRepo } from "../repo/commands.ts";
 import { DESIGN_KINDS, parseDesigns } from "../repo/design.ts";
 import { HiveError, saidBy } from "../error.ts";
+import { hiveFolder } from "../files.ts";
 import { readForCards } from "../factory/expand.ts";
-import { quoted } from "../plain.ts";
-import { FactoryError } from "../factory/factory.ts";
+import { asWord, inOneLine, quoted } from "../plain.ts";
+import { FactoryError, SPEC, readScorers, readSpec } from "../factory/factory.ts";
+import { HOST, canBeRepo, fetchImport, linkTo } from "../factory/imports.ts";
+import { isThere, namesIn } from "../factory/read.ts";
+import { SCHEMA_VERSION, mapping } from "../factory/schema.ts";
 import { checkoutOf, git, whyHidden } from "../git/git.ts";
+import { newestOf } from "../git/origin.ts";
 import { signed, worktreesIn } from "../git/place.ts";
 import { readRun } from "../card/run-file.ts";
 import { SpacesUnread, eachLink, factoryOfSpace, followedRepos, isOfBare, isOfNoCheckout, linkedCheckout, linkedRepos, listed, ownFactories, repoCalled, resolveFactory, spacesWith, whoseFactory, whyNotFor, whyUnopened } from "./space.ts";
@@ -38,6 +45,8 @@ export interface SpaceChange {
   folder: string;
   /** Whether it was written, which it isn't with dryRun. */
   written: boolean;
+  /** With hive space factory --extend, each file of the factory that the space got, by its path in the space. */
+  files?: { file: string; text: string }[];
   /** The lines of the space's hive.yaml that went and that came. */
   hiveYaml: { removed: string[]; added: string[] };
   /** The links in the space's repos, each by its path in the space, and where it leads. */
@@ -641,9 +650,14 @@ export function changeRepo({ space: name, repo: given, only, add = false, dryRun
 
 /** Sets the factory that the hive.yaml of the space `space` in ~/.hive/spaces names to `factory`, as it is written: a bare name, hive:<name> or space:<name>. The file's comments and other keys stay as they were, and a space with no hive.yaml gets one. It refuses a space that isn't there, a hive.yaml that hive can't edit, and a factory that neither the space nor hive has or that can't be used. Cards under way keep the factory that they started with, since each run keeps its factory's folder. It names each repo of the space that the factory isn't for in `notFor`, also one that `repo-factories` names another for, notes each for which it can't tell, and sets it all the same. */
 export function setFactory({ space, factory, dryRun = false }: { space: string; factory: string; dryRun?: boolean }): SpaceChange {
-  const refuse = (why: string) => new HiveError(`The factory of the space ${space === "" ? "with no name" : space} can't be set, since ${why}`);
+  return setFactoryTo({ space, factory, dryRun });
+}
+
+/** Does what setFactory says, also for a factory that is only `made` yet, which it then puts in the space too. */
+function setFactoryTo({ space, factory, dryRun, made }: { space: string; factory: string; dryRun: boolean; made?: Made }): SpaceChange {
+  const refuse = refusal(space);
   const { folder, file, before, doc } = spaceYaml(space, refuse);
-  const { unsure, ...told } = notForAnyIn(folder, checkFactory(folder, factory, refuse, { given: null, list: listed(folder) }));
+  const { unsure, ...told } = notForAnyIn(folder, checkFactory(folder, factory, refuse, { given: null, list: listed(folder), made }));
 
   doc.set("factory", factory);
   const after = String(doc);
@@ -651,22 +665,27 @@ export function setFactory({ space, factory, dryRun = false }: { space: string; 
     space,
     folder,
     written: !dryRun,
+    ...(made === undefined ? {} : { files: made.files }),
     hiveYaml: lineDiff(before, after),
     links: { made: [], removed: [] },
-    untouched: [`Cards under way keep the factory that they started with. Only the cards that start from now on go through ${factory}.`, ...unsure],
+    untouched: [`Cards under way keep the factory that they started with. Only the cards that start from now on go through ${factory}.`, ...takenOver(folder, doc, made), ...unsure],
     ...told,
   };
-  if (!dryRun) writeSpaceYaml(folder, file, after);
+  if (!dryRun) write({ folder, file, before }, after, refuse, made);
   return change;
 }
 
 /** Sets the factory that the hive.yaml of the space `space` in ~/.hive/spaces names under repo-factories for its repo `repo`, by the name of any of the repo's links, to `factory`, as setFactory does, or with a null factory takes the repo out, and repo-factories with it when it is left empty. A repo that is named there already, also by another of its links, has that entry changed, the first by name when there are several, since hive goes by that one. Taking it out takes out all of them, so that none takes its place, and says why no card of the repo starts then when the space's own factory is missing or can't be used. It refuses what setFactory does, a name that is no repo of the space or whose link can't be used, as repoCalled says, and a repo-factories that isn't a mapping. Taking out a repo that isn't named there writes nothing, and says so. When the factory that the repo's cards then go by isn't for the repo, `notFor` says so, a note says when hive can't tell, and the change is made all the same. */
 export function setRepoFactory({ space, repo, factory, dryRun = false }: { space: string; repo: string; factory: string | null; dryRun?: boolean }): SpaceChange {
-  const verb = factory === null ? "taken out" : "set";
-  const refuse = (why: string) => new HiveError(`The factory of the repo ${repo} of the space ${space === "" ? "with no name" : space} can't be ${verb}, since ${why}`);
+  return setRepoFactoryTo({ space, repo, factory, dryRun });
+}
+
+/** Does what setRepoFactory says, also for a factory that is only `made` yet, which it then puts in the space too. */
+function setRepoFactoryTo({ space, repo, factory, dryRun, made }: { space: string; repo: string; factory: string | null; dryRun: boolean; made?: Made }): SpaceChange {
+  const refuse = refusal(space, repo, factory === null ? "taken out" : "set");
   const { folder, file, before, doc } = spaceYaml(space, refuse);
   const { links, folder: main } = repoCalled(folder, repo);
-  let told: Told = factory === null ? { unsure: [] } : notForAny(checkFactory(folder, factory, refuse, { given: null, list: listed(folder) }), [main]);
+  let told: Told = factory === null ? { unsure: [] } : notForAny(checkFactory(folder, factory, refuse, { given: null, list: listed(folder), made }), [main]);
 
   const named = doc.get("repo-factories", true);
   const blank = named === undefined || named === null || (isScalar(named) && named.value === null) || (isMap(named) && named.items.length === 0);
@@ -698,17 +717,199 @@ export function setRepoFactory({ space, repo, factory, dryRun = false }: { space
   } else named.set(entries[0] ?? repo, factory);
   const after = String(doc);
   const { unsure, ...rest } = told;
+  const others = takenOver(folder, doc, made);
+  if (others.length > 0) next = `The cards of the repo ${repo} that start from now on go through ${factory}.`; // And so do others.
   const change: SpaceChange = {
     space,
     folder,
     written: !dryRun,
+    ...(made === undefined ? {} : { files: made.files }),
     hiveYaml: lineDiff(before, after),
     links: { made: [], removed: [] },
-    untouched: [`Cards under way keep the factory that they started with. ${next}`, ...unsure],
+    untouched: [`Cards under way keep the factory that they started with. ${next}`, ...others, ...unsure],
     ...rest,
   };
-  if (!dryRun) writeSpaceYaml(folder, file, after);
+  if (!dryRun) write({ folder, file, before }, after, refuse, made);
   return change;
+}
+
+/** Makes the HiveError that says why the factory of the space `space`, or of only its repo `repo`, can't be `verb`, which is set or taken out. */
+function refusal(space: string, repo?: string, verb = "set"): (why: string) => HiveError {
+  const whose = `${repo === undefined ? "" : `the repo ${repo} of `}the space ${space === "" ? "with no name" : space}`;
+  return (why) => new HiveError(`The factory of ${whose} can't be ${verb}, since ${why}`);
+}
+
+/** The shared repo that extendFactory takes a factory from when it is given no source, at its newest commit. */
+const USUAL_SOURCE = "johngaynor/hive-factories";
+
+/** The import file of a factory that extendFactory makes. */
+const BASE = "imports/base.yaml";
+
+/** A factory of a space's own that is made and checked, and not in the space yet: its name there, the folder that it is in until then, and its files as a change has them. */
+interface Made {
+  name: string;
+  folder: string;
+  files: NonNullable<SpaceChange["files"]>;
+}
+
+/**
+ * Gives the space `space` in ~/.hive/spaces a factory `extend` of its own, which
+ * extends the one in factories/<extend> of a shared repo, and has the space's
+ * hive.yaml name it, as setFactory does, or with `repo` for only that repo, as
+ * setRepoFactory does. `source` is <owner>/<repo>, with @<sha> for another commit
+ * than the newest of its default branch. The factory selects the bundle of that
+ * name and each automation and scorer that the shared one has in its own folder at
+ * the commit, and none that it imports itself. Of the shared factory.yaml it takes
+ * only the name and the workerDefaults, and those of no settings block. It refuses
+ * what those two do, a name that is taken or that can't be one folder's, a source
+ * that is no such thing, and a commit that GitHub can't be asked for. What needs no
+ * network is checked first. The factory is made outside the space, and put there
+ * only once it is known that a card can go through it.
+ */
+export function extendFactory({ space, extend, source = USUAL_SOURCE, repo, dryRun = false }: { space: string; extend: string; source?: string; repo?: string; dryRun?: boolean }): SpaceChange {
+  const refuse = refusal(space, repo);
+  const { folder } = spaceYaml(space, refuse);
+  if (repo !== undefined) repoCalled(folder, repo);
+  if (!/^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(extend)) throw refuse(`--extend has to give the name of one folder in the shared repo's factories/, such as default, and not "${extend}".`);
+  const [, owner = "", shared = "", given] = /^([^/@]+)\/([^/@]+)(?:@([0-9a-f]{40}))?$/.exec(source) ?? [];
+  if (!canBeRepo(owner, shared)) throw refuse(`--source has to be <owner>/<repo> on ${HOST}, or <owner>/<repo>@<the commit's 40-character SHA>, and not "${source}".`);
+  checkFree(folder, extend, space, refuse, repo);
+
+  const making = folderToMakeIn(refuse);
+  try {
+    const newest = given === undefined ? newestOf(owner, shared) : { commit: given };
+    if ("why" in newest) throw refuse(newest.why);
+    const { commit } = newest;
+    const at = `factories/${extend}`;
+    const fetched = fetchImport({ file: BASE, host: HOST, owner, repo: shared, commit, path: at });
+    if ("problem" in fetched) throw refuse(fetched.problem);
+    const texts = textsOf(fetched.folder, extend, { owner, repo: shared, commit }, refuse);
+    const made: Made = { name: extend, folder: path.join(making, extend), files: Object.entries(texts).map(([file, text]) => ({ file: `${at}/${file}`, text })) };
+    writeMade(made.folder, made);
+    const factory = `space:${extend}`;
+    return repo === undefined ? setFactoryTo({ space, factory, dryRun, made }) : setRepoFactoryTo({ space, repo, factory, dryRun, made });
+  } finally {
+    rmSync(making, { recursive: true, force: true });
+  }
+}
+
+/** Makes an empty folder for extendFactory to make a factory in. It is in ~/.hive, since the tests' sandbox lets them write in the temporary folders, and so put a link there that hive would write through, or change the factory once it is checked. It throws what `refuse` makes of why it can't. */
+function folderToMakeIn(refuse: (why: string) => HiveError): string {
+  try {
+    return mkdtempSync(path.join(hiveFolder("extending"), "factory-"));
+  } catch (error) {
+    throw refuse(`hive can't make the factory in ${path.join(homedir(), ".hive/extending")} first: ${saidBy(error)}`);
+  }
+}
+
+/** Throws what `refuse` makes of why the space `space`, whose folder is `folder`, has no room for a factory `name` of its own, such as that it has one already. */
+function checkFree(folder: string, name: string, space: string, refuse: (why: string) => HiveError, repo?: string): void {
+  const all = path.join(folder, "factories");
+  if (!taken(all)) return;
+  if (!isFolder(all)) throw refuse(`${all} is no folder.`);
+  const own = path.join(all, name);
+  if (ownFactories(folder).includes(name)) throw refuse(`the space has a factory ${name} already, in ${own}. To use it: hive space factory ${asWord(space)} space:${name}${repo === undefined ? "" : ` --repo ${asWord(repo)}`}`);
+  if (taken(own)) throw refuse(`${own} is there already, and hive finds no factory of that name there. Rename it or move it away, and then run this again.`); // Such as a file, or on most Macs a folder Default for the name default.
+}
+
+/** The files of a factory that extends factories/<name> of a shared repo at a commit, whose files are in `root`, each by its path in the factory. It throws what `refuse` makes of a link there, which could lead out of the commit, and of an automation or a scorer that can't be selected. What else is wrong with the shared factory shows once the new one is read. */
+function textsOf(root: string, name: string, { owner, repo, commit }: { owner: string; repo: string; commit: string }, refuse: (why: string) => HiveError): Record<string, string> {
+  const at = `factories/${name}`;
+  const folder = path.join(root, at);
+  const where = `of ${owner}/${repo} at ${commit}`;
+  const checkLink = (file: string) => {
+    const link = linkTo(root, `${at}/${file}`);
+    if (link !== null) throw refuse(`${inOneLine(link)} ${where} is a link, and hive takes only files.`);
+  };
+  /** The folders in the folder `kind` that have `file`, in order. */
+  const having = (kind: string, file: string): string[] => {
+    checkLink(kind);
+    const names = namesIn(path.join(folder, kind));
+    if (!Array.isArray(names)) throw refuse(`${at}/${kind} ${where} can't be read: ${names.why}`);
+    for (const one of names) checkLink(`${kind}/${one}/${file}`);
+    return names.filter((one) => isThere(path.join(folder, kind, one, file)));
+  };
+
+  checkLink(SPEC);
+  const automations = having("automations", "automation.md");
+  having("scorers", "scorer.md"); // For its links, before readScorers reads them all.
+  const scorers = readScorers(folder).scorers.map(({ slug, settings, problems }) => {
+    if (settings === undefined) throw refuse(`the scorers ${where} can't be read:\n${problems.map((problem) => `- ${inOneLine(problem)}`).join("\n")}`);
+    const called = mapping(settings)?.name;
+    if (typeof called !== "string" || called === "") throw refuse(`scorers/${inOneLine(slug)}/scorer.md ${where} has no name to select it by.`);
+    return called;
+  });
+
+  const spec = mapping(readSpec(folder).data) ?? {};
+  const defaults = Object.entries(mapping(spec.workerDefaults) ?? {});
+  const lines = (...all: string[]) => `${all.join("\n")}\n`;
+  const selecting = (kind: string, names: string[]) => (names.length === 0 ? [] : [`${kind}: { include: ${inFlow(names)} }`]);
+  return {
+    [SPEC]: lines(
+      `schemaVersion: "${SCHEMA_VERSION}"`,
+      `name: ${inFlow(typeof spec.name === "string" ? spec.name : name)}`,
+      "repositories: []",
+      "workerDefaults:",
+      ...(defaults.length === 0 ? [["harness", { type: "claude-code", model: "" }] as const] : defaults).map(([key, value]) => `  ${inFlow(key)}: ${inFlow(value)}`),
+      "blueprint:",
+      `  extends: base/${name}`,
+    ),
+    [BASE]: lines(`source: ${owner}/${repo}@${commit}`, `path: ${at}`, `bundles: ${inFlow([name])}`, ...selecting("automations", automations), ...selecting("scorers", scorers)),
+  };
+}
+
+/** `value`, as YAML gave it, as YAML on one line, with a text in quotes only where it may need them. */
+function inFlow(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(inFlow).join(", ")}]`;
+  const entries = mapping(value);
+  if (entries !== null) return Object.keys(entries).length === 0 ? "{}" : `{ ${Object.entries(entries).map(([key, one]) => `${inFlow(key)}: ${inFlow(one)}`).join(", ")} }`;
+  const isPlain = typeof value === "string" && /^[A-Za-z][\w ./-]*$/.test(value) && parse(value) === value; // YAML takes some words for no text, such as true.
+  return isPlain ? value : JSON.stringify(value);
+}
+
+/** Writes the files of `made` in `folder`, which is then that factory. */
+function writeMade(folder: string, made: Made): void {
+  for (const { file, text } of made.files) {
+    const to = path.join(folder, path.relative(`factories/${made.name}`, file));
+    mkdirSync(path.dirname(to), { recursive: true });
+    writeFileSync(to, text);
+  }
+}
+
+/** A note for each line of the space's hive.yaml, which `doc` has as it is to be, that names the factory `made` by its bare name. That one goes before hive's of the same name, so such a line leads to it without being changed. */
+function takenOver(folder: string, doc: ReturnType<typeof parseDocument>, made: Made | undefined): string[] {
+  if (made === undefined) return [];
+  const isHives = !("why" in resolveFactory(folder, `hive:${made.name}`));
+  const named = mapping(doc.toJS()) ?? {};
+  const lines = [
+    ...(named.factory === made.name ? [`factory: ${made.name}`] : []),
+    ...Object.entries(mapping(named["repo-factories"]) ?? {}).flatMap(([repo, factory]) => (factory === made.name ? [`${repo}: ${made.name} under repo-factories`] : [])),
+  ];
+  return lines.map((line) => `${line} in hive.yaml leads to this factory from now on${isHives ? ", and no longer to hive's" : ""}.`);
+}
+
+/** Writes `text` as the hive.yaml `file` of the space in `folder`, and before it the factory `made`, when there is one, in the space's factories/. That is made in a folder that every listing skips, and then put in place. When it or hive.yaml can't be written, what was made goes again, and it throws what `refuse` makes of why. So it does when hive.yaml has another text than `before` by then, since checking the factory can take a fetch. */
+function write({ folder, file, before }: { folder: string; file: string; before: string }, text: string, refuse: (why: string) => HiveError, made?: Made): void {
+  if (made === undefined) return writeSpaceYaml(folder, file, text);
+  const all = path.join(folder, "factories");
+  const own = path.join(all, made.name);
+  const making = path.join(all, `.${made.name}.new-${process.pid}`);
+  let isNew = false; // Whether factories/ is.
+  let isPlaced = false;
+  try {
+    isNew = mkdirSync(all, { recursive: true }) !== undefined;
+    writeMade(making, made);
+    if (taken(own)) throw refuse(`${own} is there now, which it wasn't before. Run this again.`); // Made while this one was.
+    if ((existsSync(file) ? readFileSync(file, "utf8") : "") !== before) throw refuse(`${file} was changed while this ran. Run this again.`);
+    renameSync(making, own);
+    isPlaced = true;
+    writeSpaceYaml(folder, file, text);
+  } catch (error) {
+    if (isPlaced) rmSync(own, { recursive: true, force: true });
+    rmSync(making, { recursive: true, force: true });
+    if (isNew && readdirSync(all).length === 0) rmdirSync(all);
+    throw error instanceof HiveError ? error : refuse(`hive can't write it in ${folder}: ${(error as Error).message}`);
+  }
 }
 
 /** A factory that can be used: its own folder, and not the one that it was expanded into, and the repos that it is for, as whyNotFor takes them. */
@@ -824,12 +1025,12 @@ function writeSpaceYaml(folder: string, file: string, text: string): void {
   }
 }
 
-/** The factory that `factory` names in the hive.yaml of the space in `space`, which need not be there yet. It throws what `refuse` makes of why it can't be named there: that neither the space nor hive has it, listing what `list` says there is, or that it can't be used, with each of its problems as `hive factories` gives them. `given` is the flag that named it, when one did. */
-function checkFactory(space: string, factory: string, refuse: (why: string) => HiveError, { given, list }: { given: string | null; list: string }): UsableFactory {
-  const found = resolveFactory(space, factory);
+/** The factory that `factory` names in the hive.yaml of the space in `space`, which need not be there yet. It throws what `refuse` makes of why it can't be named there: that neither the space nor hive has it, listing what `list` says there is, or that it can't be used, with each of its problems as `hive factories` gives them. `given` is the flag that named it, when one did. With `made`, it is that factory, which is read where it is, and told of by the folder that it is to have in the space. */
+function checkFactory(space: string, factory: string, refuse: (why: string) => HiveError, { given, list, made }: { given: string | null; list: string; made?: Made | undefined }): UsableFactory {
+  const found = made === undefined ? resolveFactory(space, factory) : { folder: path.join(space, "factories", made.name) };
   if ("why" in found) throw refuse(`${given === null ? "" : `${given} `}${factory} is no factory that it can name: a hive.yaml that says factory: ${factory} ${found.why}.\n${list}`);
   try {
-    return { folder: found.folder, repos: readForCards(found.folder).factory.repos };
+    return { folder: found.folder, repos: readForCards(made?.folder ?? found.folder).factory.repos };
   } catch (error) {
     if (!(error instanceof FactoryError)) throw error;
     throw refuse(`${whoseFactory(found.folder)}, which ${given ?? "it"} names, can't be used:\n${error.problems.map((problem) => `- ${problem}`).join("\n")}`);
