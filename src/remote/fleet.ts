@@ -48,6 +48,7 @@ export interface Fleet {
   level: Level;
   /** In UTC. */
   level_until: string | null;
+  /** Why a machine couldn't be rented, or why AWS couldn't say which ones are, which can be so with no rent tried. */
   refused: string | null;
   /** The oldest first. */
   did: Pick<Did, "time" | "did" | "machines" | "why">[];
