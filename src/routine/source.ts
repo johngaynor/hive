@@ -55,9 +55,18 @@ export function ownRoutines(root = ROUTINES): string[] {
   return "why" in names ? [] : names.map((name) => path.join(root, name)).filter(isRoutine);
 }
 
-/** The folder of each routine that the factory in the folder `factory` holds itself, by name, whether or not it can be used. */
+/** The folder with the routines that the factory in the folder `factory` holds itself. */
+const routinesIn = (factory: string) => path.join(factory, "routines");
+
+/** The folder of each routine that the factory in the folder `factory` holds itself, by name, whether or not it can be used. None when they can't be read, which whyUnread tells. */
 export function factoryRoutines(factory: string): string[] {
-  return ownRoutines(path.join(factory, "routines"));
+  return ownRoutines(routinesIn(factory));
+}
+
+/** Why the routines that the factory in the folder `factory` holds itself can't be read, as when their folder is closed or is a link to nothing, or null when they can, or it holds none. */
+export function whyUnread(factory: string): string | null {
+  const names = namesIn(routinesIn(factory));
+  return "why" in names ? `The routines of the factory ${inOneLine(path.basename(factory))} can't be read: ${inOneLine(names.why)}` : null;
 }
 
 /** What findRoutines `found`, with the routines that the factory in the folder `factory` holds itself, by name. One of these is there in place of one in `found` of the same name, also when it can't be used. With null, as when the repo's factory can't be told, it is `found` as it is. */

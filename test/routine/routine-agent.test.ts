@@ -1,6 +1,6 @@
 // Starts hive: do, run
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -180,6 +180,39 @@ for (const [where, args] of [["a checkout in a space with two repos", []], ["the
     assert.deepEqual(endedIn(checkout), { name: "tidy", passed: 0, failed: 0, problem: null, card: { what: "none" } });
     assert.deepEqual(leftIn(other), before);
     assert.ok(!existsSync(path.join(process.env.HOME!, ".hive/sources")), "nothing was fetched");
+  });
+}
+
+/** Each row is a routines/ of a factory that is there and can't be read, how it is made so, and the start of why. */
+const CLOSED: [what: string, make: (routines: string) => void, why: string][] = [
+  ["is closed", (routines) => { addRoutine(routines, "tidy"); chmodSync(routines, 0o000); }, "EACCES: "],
+  ["is a link to nothing", (routines) => symlinkSync("nowhere", routines), "ENOENT: "],
+];
+for (const [what, make, why] of CLOSED) {
+  test(`when the routines/ of the repo's factory ${what}, hive do lists the routines that hive has for every repo and says why below them, also when it is given a name that none has`, (t) => {
+    let routines = "";
+    const { checkout } = ours(t, "a checkout in a space with two repos", (factory) => {
+      automate(factory, "sweep");
+      routines = path.join(factory, "routines");
+      make(routines);
+    });
+    try {
+      const [listed, named] = [hive(checkout, "do"), hive(checkout, "do", "tidy")];
+      assert.deepEqual([listed.status, listed.stderr, named.status, named.stdout], [0, "", 1, ""]);
+      assert.deepEqual(rowsIn(listed.stdout), SHIPPED);
+      const [problem, automations, ...others] = belowRoutines(listed.stdout).trim().split("\n\n");
+      assert.ok(problem!.startsWith(`The routines of the factory ours can't be read: ${why}`), problem);
+      assert.ok(automations!.startsWith("The automations of the factory ours, "), automations);
+      assert.deepEqual(others, []);
+      assert.equal(named.stderr, `There is no routine or automation tidy.\n${listed.stdout}`);
+
+      unfetchShipped(t);
+      const neither = hive(checkout, "do", "tidy").stderr.trimEnd().split("\n\n");
+      assert.ok(neither[0]!.startsWith("The routines that routines/source.yaml names can't be used:\n"), neither[0]);
+      assert.deepEqual(neither.slice(1), [problem], "why neither can be told");
+    } finally {
+      if (existsSync(routines)) chmodSync(routines, 0o700); // So that it can be cleared away.
+    }
   });
 }
 

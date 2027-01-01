@@ -35,7 +35,7 @@ import { worktreesOf, wrongWith } from "../git/worktree.ts";
 import { inOneLine, plain } from "../plain.ts";
 import { runToReport } from "../routine/report-card.ts";
 import { readOwnRoutine } from "../routine/routine.ts";
-import { factoryRoutines, findRoutines, ownRoutines, withFactory } from "../routine/source.ts";
+import { factoryRoutines, findRoutines, ownRoutines, whyUnread, withFactory } from "../routine/source.ts";
 import type { Found } from "../routine/source.ts";
 import { readRepo } from "../repo/commands.ts";
 import { readForCards } from "../factory/expand.ts";
@@ -218,13 +218,20 @@ export async function doNamed(name?: string, repo?: string): Promise<void> {
 /** The folder of the factory that the repo's cards go through, by what automationsHere gave, or null when that can't be told. */
 const folderOf = (here: WithAutomations | Untold | null) => (here === null || "why" in here ? null : here.folder);
 
+/** Why the routines of the factory in `here` can't be read, or nothing when they can, or that factory can't be told. */
+function unreadIn(here: WithAutomations | Untold | null): string[] {
+  const factory = folderOf(here);
+  const why = factory === null ? null : whyUnread(factory);
+  return why === null ? [] : [why];
+}
+
 /** Starts the card of the automation called `name`, which neither a routine of the factory nor one of `found` is called, as hive run starts a card of its text. `here` is what automationsHere gave for `repo`. When there is none, or hive can't tell, it says so, and lists what there is. While some routines can't be found, one of them may be called that, so it then says only why they can't, and why it can't tell of the automations either, if that is for another cause. */
 async function startNamed(name: string, found: Found, here: WithAutomations | Untold | null, repo?: string): Promise<void> {
   const isNone = here === null || "why" in here || cardOfAutomation(here, name) === null;
   if (isNone && found.problem !== null) {
     const causes = found.problem.split("\n- ").slice(1).map((one) => one.slice(one.indexOf(": ") + 2)); // Without the file that each is of.
     const other = here !== null && "why" in here && !causes.every((cause) => here.why.includes(cause)) ? here.why : null; // The factory often imports the same commit.
-    return fail([found.problem, ...(other === null ? [] : [`Nor can hive tell whether an automation is called ${name}:\n${other}`])].join("\n\n"));
+    return fail([found.problem, ...unreadIn(here), ...(other === null ? [] : [`Nor can hive tell whether an automation is called ${name}:\n${other}`])].join("\n\n"));
   }
   if (here !== null && "why" in here && !here.unnamed) {
     fail(`There is no routine ${name}, and hive can't tell whether an automation is called that:\n${here.why}\n`);
@@ -272,7 +279,7 @@ async function automationsHere(repo?: string): Promise<WithAutomations | Untold 
 
 /** The list of the routines `found` and those of the factory in `here`, and below it the automations there that are on, or why hive can't tell of the factory's. */
 function listWith(here: WithAutomations | Untold | null, found = findRoutines()): string {
-  const listed = listRoutines(withFactory(found, folderOf(here)));
+  const listed = [listRoutines(withFactory(found, folderOf(here))), ...unreadIn(here)].join("\n\n");
   if (here === null) return listed;
   if ("why" in here) return `${listed}\n\n${here.why}`;
   const on = here.automations.filter(({ isOn }) => isOn).map(({ name, displayName }) => ({ name: inOneLine(name), displayName: inOneLine(displayName) }));
