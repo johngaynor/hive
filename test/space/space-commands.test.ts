@@ -1,6 +1,5 @@
 // Starts hive: space, factories, design
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -8,65 +7,117 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { factoryOf } from "../../src/space/space.ts";
 import { git } from "../../src/git/git.ts";
-import { DEFAULT, FACTORY, clonedHive, clonedRepo, inSpace, linkLost, linkSecondRepo, setEnv, swap, whyRefused } from "../fake-claude.ts";
+import { DEFAULT, FACTORY, clonedRepo, inSpace, linkLost, linkSecondRepo, setEnv, swap, whyRefused } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 import { sharedRepo, strict, tempFolder, withImports, withManifest } from "../factory/imports-shared.ts";
 import "../leftovers.ts";
 import { SPACES, labelsNote, newRepo, spaces, spacesAndRepos } from "./space-shared.ts";
 
-/** Each row is the factory that hive space new is given, if any, and the line of hive.yaml that it then writes. */
-const MAKES: [given: string[], line: string][] = [
-  [[], "factory: hive:default"],
-  [["--factory", "default"], "factory: default"],
+/** What a shared factory has beside its steps and workers: the folder of each of its automations, and the name of each scorer by its folder. */
+interface Parts {
+  automations?: string[];
+  scorers?: Record<string, string>;
+}
+
+/** Makes the test factory in factories/<name> of a shared repo, in place of what is there, with `parts` and a bundle of its name. */
+const sharing = (parts: Parts = {}, name = "default") => (work: string): void => {
+  const factory = path.join(work, "factories", name);
+  rmSync(factory, { recursive: true, force: true });
+  cpSync(FACTORY, factory, { recursive: true });
+  withManifest(factory, `{ ${name}: { blueprints: [${name}], workers: [foreman, reviewer] } }`);
+  const write = (file: string, text: string) => {
+    mkdirSync(path.dirname(path.join(factory, file)), { recursive: true });
+    writeFileSync(path.join(factory, file), text);
+  };
+  for (const automation of parts.automations ?? []) write(`automations/${automation}/automation.md`, `---\ndisplayName: Tidy\nstage: plan\ntriggers:\n  - provider: hive\n    event: do\n---\nTidy it.\n`);
+  for (const [folder, scorer] of Object.entries(parts.scorers ?? {})) write(`scorers/${folder}/scorer.md`, `---\nname: ${scorer}\nscopeMode: task\nlabels: [{ value: good, score: 1 }, { value: bad, score: 0 }]\npassingScore: 0.5\n---\nGrade it.\n`);
+};
+
+/** The repo that hive space new, and hive space factory --extend, take a factory from when no --source is given. */
+const USUAL_SOURCE = "johngaynor/hive-factories";
+
+/** The factory.yaml that hive writes for a space's own factory that extends the factory `name` that sharing makes. */
+const extendingYaml = (name = "default") =>
+  `schemaVersion: "0.2.0"\nname: Default\nrepositories: []\nworkerDefaults:\n  harness: { type: claude-code, model: "" }\nblueprint:\n  extends: base/${name}\n`;
+
+/** The import file that it writes, with `more` after the lines that each has. */
+const baseYaml = (source: string, more = "", name = "default") => `source: ${source}\npath: factories/${name}\nbundles: [${name}]\n${more}`;
+
+/** What it prints of the two files, for the factory `name`. */
+const filesText = (files: { file: string; text: string }[]) => files.map(({ file, text }) => `  ${file}:\n${text.trimEnd().split("\n").map((line) => `    + ${line}\n`).join("")}`).join("");
+
+/** Has the repo that hive goes by with no --source have the factory default that sharing makes, and gives the files of a space's own factory that extends it. */
+function sharedFiles(t: TestContext): { file: string; text: string }[] {
+  const sha = sharedRepo(t, { ownHome: false, named: USUAL_SOURCE }).commit(sharing());
+  return [{ file: "factories/default/factory.yaml", text: extendingYaml() }, { file: "factories/default/imports/base.yaml", text: baseYaml(`${USUAL_SOURCE}@${sha}`) }];
+}
+
+/** Each row is what hive space new is given beside the repo, where `older` is the older of the two commits of the shared repo `named`, the one factory there, and whether the space's goes by that older commit. */
+const MAKES: [what: string, given: (older: string) => string[], named: string, factory: string, isOlder: boolean][] = [
+  ["no factory", () => [], USUAL_SOURCE, "default", false],
+  ["--factory", () => ["--factory", "docs"], USUAL_SOURCE, "docs", false],
+  ["a repo as --source and no factory", () => ["--source", "acme/parts"], "acme/parts", "default", false],
+  ["--factory, and a repo and a commit as --source", (older) => ["--factory", "docs", "--source", `acme/parts@${older}`], "acme/parts", "docs", true],
 ];
 
-for (const [given, line] of MAKES) {
-  test(`hive space new${given.length === 0 ? " with no factory" : ` ${given.join(" ")}`} makes the space, with ${line} and a link to the repo, and cards of the repo go through it`, (t) => {
+for (const [what, given, named, factory, isOlder] of MAKES) {
+  test(`hive space new with ${what} makes the space, with a factory of its own that extends the shared one and a link to the repo, and cards of the repo go through it`, (t) => {
+    const { commit } = sharedRepo(t, { ownHome: false, named });
+    const older = commit(sharing({}, factory));
+    const newer = commit(sharing({ automations: ["tidy"] }, factory));
     const { checkout, name } = newRepo(t);
-    const { status, stdout, stderr } = hive(checkout, "space", "new", name, "--repo", checkout, ...given);
+    const { status, stdout, stderr } = hive(checkout, "space", "new", name, "--repo", checkout, ...given(older));
     assert.equal(stderr, "");
     assert.equal(status, 0);
     const folder = path.join(SPACES, name);
-    assert.ok(stdout.startsWith(`Made the space ${name} in ${folder}:\n  hive.yaml:\n    + ${line}\n  repos/repo → ${checkout}\n`), stdout);
+    const line = `factory: space:${factory}`;
+    const base = isOlder ? baseYaml(`${named}@${older}`, "", factory) : baseYaml(`${named}@${newer}`, "automations: { include: [tidy] }\n", factory);
+    const files = [{ file: `factories/${factory}/factory.yaml`, text: extendingYaml(factory) }, { file: `factories/${factory}/imports/base.yaml`, text: base }];
+    assert.ok(stdout.startsWith(`Made the space ${name} in ${folder}:\n${filesText(files)}  hive.yaml:\n    + ${line}\n  repos/repo → ${checkout}\nLeft as it is:\n`), stdout);
+    assert.deepEqual(allIn(path.join(folder, "factories")), { [factory]: "(folder)", [`${factory}/factory.yaml`]: files[0]!.text, [`${factory}/imports`]: "(folder)", [`${factory}/imports/base.yaml`]: files[1]!.text });
     assert.equal(readFileSync(path.join(folder, "hive.yaml"), "utf8"), `${line}\n`);
     assert.equal(readlinkSync(path.join(folder, "repos/repo")), checkout);
     assert.deepEqual(readdirSync(SPACES).filter((one) => one.startsWith(".")), [], "no half-made space is left");
-    const listed = JSON.parse(hive(checkout, "factories", "--json").stdout) as { spaces: { name: string; uses?: { called: string }; factories: { graph?: { steps: object[] } }[] }[] };
-    assert.equal(listed.spaces.find((space) => space.name === name)?.uses?.called, "hive's factory default");
+    assert.ok(hive(checkout, "factories").stdout.includes(`${name}, in ${folder}\n  Uses the space ${name}'s factory ${factory}\n`));
+    const listed = JSON.parse(hive(checkout, "factories", "--json").stdout) as { spaces: { factories: { graph?: { steps: object[] } }[] }[] };
     const steps = listed.spaces.flatMap((space) => space.factories.flatMap((factory) => factory.graph?.steps ?? []));
     assert.ok(steps.length > 0 && steps.every((step) => "may" in step && !("push" in step)), "each step of a graph says what its agent may do, and none whether it may push");
-    assert.equal(factoryOf(checkout), DEFAULT);
+    assert.equal(factoryOf(checkout), path.join(folder, "factories", factory));
   });
 }
 
 test("hive space new makes the space when a killed hive left a half-made and a half-removed one with a link to the repo", (t) => {
+  sharedFiles(t);
   const { checkout, name } = newRepo(t);
   for (const left of [`.${name}.new-123`, `.${name}.removing-123`]) inSpace(t, checkout, { name: left });
   const before = spacesAndRepos();
   const { status, stderr } = hive(checkout, "space", "new", name, "--repo", checkout);
   assert.equal(stderr, "");
   assert.equal(status, 0);
-  assert.equal(factoryOf(checkout), DEFAULT);
-  assert.deepEqual(spacesAndRepos(), { ...before, [name]: { yaml: "factory: hive:default\n", repos: { repo: checkout } } }); // The leftovers stay as they were.
+  assert.equal(factoryOf(checkout), path.join(SPACES, name, "factories/default"));
+  assert.deepEqual(spacesAndRepos(), { ...before, [name]: { yaml: "factory: space:default\n", repos: { repo: checkout } } }); // The leftovers stay as they were.
 });
 
 test("hive space new --dry-run says what it would write, and writes nothing", (t) => {
+  const files = sharedFiles(t);
   const { checkout, name } = newRepo(t);
   const before = spaces();
   const { status, stdout, stderr } = hive(checkout, "space", "new", name, "--repo", checkout, "--dry-run");
   assert.equal(stderr, "");
   assert.equal(status, 0);
-  assert.ok(stdout.startsWith(`The space ${name} would be made in ${path.join(SPACES, name)}, but --dry-run writes nothing:\n  hive.yaml:\n    + factory: hive:default\n  repos/repo → ${checkout}\n`), stdout);
+  assert.ok(stdout.startsWith(`The space ${name} would be made in ${path.join(SPACES, name)}, but --dry-run writes nothing:\n${filesText(files)}  hive.yaml:\n    + factory: space:default\n  repos/repo → ${checkout}\n`), stdout);
   assert.deepEqual(spaces(), before);
 });
 
 test("hive space new --json gives what it wrote, or with --dry-run what it would write, for a program", (t) => {
+  const files = sharedFiles(t);
   const { checkout, name } = newRepo(t);
   const expected = (written: boolean) => ({
     space: name,
     folder: path.join(SPACES, name),
     written,
-    hiveYaml: { removed: [], added: ["factory: hive:default"] },
+    files,
+    hiveYaml: { removed: [], added: ["factory: space:default"] },
     links: { made: [{ link: "repos/repo", to: checkout }], removed: [] },
     untouched: [`The label Space/${name} isn't made in Linear here. A hive watch of the repo makes it, in the team that the repo's hive.yaml names in issues, and an issue in Todo needs it to start.`],
   });
@@ -88,6 +139,7 @@ function repoCalled(t: TestContext, called: string): string {
 }
 
 test("hive space new with --repo twice makes the space with a link to each repo, and says which labels its issues need", (t) => {
+  const files = sharedFiles(t);
   const { checkout, name } = newRepo(t);
   const web = repoCalled(t, "web");
   const { status, stdout, stderr } = hive(checkout, "space", "new", name, "--repo", web, "--repo", checkout);
@@ -95,13 +147,14 @@ test("hive space new with --repo twice makes the space with a link to each repo,
   assert.equal(status, 0);
   assert.equal(
     stdout,
-    `Made the space ${name} in ${path.join(SPACES, name)}:\n  hive.yaml:\n    + factory: hive:default\n  repos/web → ${web}\n  repos/repo → ${checkout}\nLeft as it is:\n  ${spaceLabelNote(name)}\n  ${labelsNote(name, [["repo", checkout], ["web", web]])}\n`,
+    `Made the space ${name} in ${path.join(SPACES, name)}:\n${filesText(files)}  hive.yaml:\n    + factory: space:default\n  repos/web → ${web}\n  repos/repo → ${checkout}\nLeft as it is:\n  ${spaceLabelNote(name)}\n  ${labelsNote(name, [["repo", checkout], ["web", web]])}\n`,
   );
-  assert.deepEqual(spacesAndRepos()[name], { yaml: "factory: hive:default\n", repos: { repo: checkout, web } });
+  assert.deepEqual(spacesAndRepos()[name], { yaml: "factory: space:default\n", repos: { repo: checkout, web } });
   assert.deepEqual(readdirSync(SPACES).filter((one) => one.startsWith(".")), [], "no half-made space is left");
 });
 
 test("hive space new with --repo twice and --dry-run says what it would write, and writes nothing, and --json gives both links for a program", (t) => {
+  const files = sharedFiles(t);
   const { checkout, name } = newRepo(t);
   const web = repoCalled(t, "web");
   const before = spaces();
@@ -113,13 +166,14 @@ test("hive space new with --repo twice and --dry-run says what it would write, a
     assert.equal(status, 0);
     return stdout;
   };
-  assert.equal(run("--dry-run"), `The space ${name} would be made in ${folder}, but --dry-run writes nothing:\n  hive.yaml:\n    + factory: hive:default\n  repos/web → ${web}\n  repos/repo → ${checkout}\nLeft as it is:\n${untouched.map((note) => `  ${note}\n`).join("")}`);
+  assert.equal(run("--dry-run"), `The space ${name} would be made in ${folder}, but --dry-run writes nothing:\n${filesText(files)}  hive.yaml:\n    + factory: space:default\n  repos/web → ${web}\n  repos/repo → ${checkout}\nLeft as it is:\n${untouched.map((note) => `  ${note}\n`).join("")}`);
   assert.deepEqual(spaces(), before);
   const expected = (written: boolean) => ({
     space: name,
     folder,
     written,
-    hiveYaml: { removed: [], added: ["factory: hive:default"] },
+    files,
+    hiveYaml: { removed: [], added: ["factory: space:default"] },
     links: { made: [{ link: "repos/web", to: web }, { link: "repos/repo", to: checkout }], removed: [] },
     untouched,
   });
@@ -134,8 +188,8 @@ function spaceLabelNote(name: string): string {
   return `The label Space/${name} isn't made in Linear here. A hive watch of each repo makes it, in the team that the repo's hive.yaml names in issues, and an issue in Todo needs it to start.`;
 }
 
-/** How a refusal is set up: the name and the --repo and other arguments that hive space new is given, and the hive that runs it when not this one. */
-type Asked = { name: string; args: string[]; cli?: string };
+/** How a refusal is set up: the name and the --repo and other arguments that hive space new is given. */
+type Asked = { name: string; args: string[] };
 
 /** What hive space new says of a second repo whose folder is called `called`, when the repo in `first` has that name already. */
 const nameTaken = (called: string, first: string) => `The space acme can't be made, since the space acme has a repo named ${called} already, which is ${first}. A repo is named after its folder, so rename one of the two folders.`;
@@ -201,30 +255,39 @@ const REFUSED: [what: string, ask: (t: TestContext, checkout: string) => Asked, 
   ],
   ["the second repo's folder has the first one's name", (t, checkout) => ({ name: "acme", args: ["--repo", checkout, "--repo", repoCalled(t, "repo")] }), (checkout) => nameTaken("repo", checkout)],
   ...(CAPITALS_CLASH
-    ? ([["the second repo's folder has the first one's name in capitals, on a disk that takes them for one", (t, checkout) => ({ name: "acme", args: ["--repo", checkout, "--repo", repoCalled(t, "REPO")] }), (checkout) => nameTaken("REPO", checkout)]] satisfies typeof REFUSED)
+    ? ([["the second repo's folder has the first one's name in capitals, on a disk that takes them for one", (t, checkout) => (sharedFiles(t), { name: "acme", args: ["--repo", checkout, "--repo", repoCalled(t, "REPO")] }), (checkout) => nameTaken("REPO", checkout)]] satisfies typeof REFUSED)
     : []),
-  ["neither the space nor hive has the factory", (_, checkout) => ({ name: "acme",args: ["--repo", checkout, "--factory", "defualt"] }), "names the factory defualt, which neither the space nor hive has"],
-  ["the new space has no factories of its own", (_, checkout) => ({ name: "acme", args: ["--repo", checkout, "--factory", "space:default"] }), "the space has no factory default"],
+  ...([["hive:default", "default"], ["space:docs", "docs"]] as const).map(([given, name]): (typeof REFUSED)[number] => [
+    `--factory is "${given}", with a prefix`,
+    (_, checkout) => ({ name: "acme", args: ["--repo", checkout, "--factory", given] }),
+    `The space acme can't be made, since --factory names a folder in the shared repo's factories/, with no prefix, and not "${given}". Write --factory ${name}.`,
+  ]),
+  ...["hive:a/b", "hive:", "a/b", ""].map((given): (typeof REFUSED)[number] => [
+    `--factory is "${given}"`,
+    (_, checkout) => ({ name: "acme", args: ["--repo", checkout, "--factory", given] }),
+    `The space acme can't be made, since --factory has to give the name of one folder in the shared repo's factories/, such as default, and not "${given}".`,
+  ]),
+  ["--source names no repo", (_, checkout) => ({ name: "acme", args: ["--repo", checkout, "--source", "parts"] }), `The space acme can't be made, since --source has to be <owner>/<repo> on github.com, or <owner>/<repo>@<the commit's 40-character SHA>, and not "parts".`],
+  ["GitHub can't be asked for the newest commit", (_, checkout) => ({ name: "acme", args: ["--repo", checkout] }), `The space acme can't be made, since GitHub couldn't be asked for the newest commit of ${USUAL_SOURCE}: `], // The tests have git reach no other computer.
+  ["the shared repo has no such factory", (t, checkout) => (sharedFiles(t), { name: "acme", args: ["--repo", checkout, "--factory", "small"] }), " has no folder factories/small"],
   [
-    "the factory can't be used",
+    "the shared factory can't be used",
     (t, checkout) => {
-      const copy = clonedHive(t).checkout;
-      writeFileSync(path.join(copy, "factories/default/factory.yaml"), "name: [default");
-      return { name: "acme", args: ["--repo", checkout], cli: path.join(copy, "src/cli.ts") };
+      sharedRepo(t, { ownHome: false }).commit((work) => (sharing()(work), rmSync(path.join(work, "factories/default/factory.yaml"))));
+      return { name: "acme", args: ["--repo", checkout, "--source", "acme/parts"] };
     },
-    "hive's factory default, which --factory names, can't be used:\n- factory.yaml: ",
+    "The space acme can't be made, since the space acme's factory default, which it names, can't be used:\n- imports/base.yaml: ",
   ],
 ];
 
 for (const [what, ask, given] of REFUSED) {
   test(`when ${what}, hive space new says why, with exit 1, and writes nothing, also with --json`, (t) => {
     const { checkout } = clonedRepo(t, { space: false });
-    const { name, args, cli } = ask(t, checkout);
+    const { name, args } = ask(t, checkout);
     const says = typeof given === "string" ? given : given(checkout);
     t.after(() => rmSync(path.join(SPACES, "acme"), { recursive: true, force: true }));
     const before = spaces();
-    const run = (...more: string[]) =>
-      cli === undefined ? hive(checkout, "space", "new", name, ...args, ...more) : spawnSync(process.execPath, [cli, "space", "new", name, ...args, ...more], { cwd: checkout, encoding: "utf8" });
+    const run = (...more: string[]) => hive(checkout, "space", "new", name, ...args, ...more);
     const plain = run();
     assert.equal(plain.status, 1, plain.stderr);
     assert.equal(plain.stdout, "");
@@ -235,6 +298,30 @@ for (const [what, ask, given] of REFUSED) {
     const { refused } = JSON.parse(json.stdout) as { refused: string };
     assert.ok(refused.includes(says), `${says} is in ${refused}`);
     assert.deepEqual(spaces(), before);
+  });
+}
+
+/** Each row is what someone else does in ~/.hive/spaces while hive space new fetches, as a line of shell for the repo in `checkout`, what hive then says, and the spaces after. */
+const MEANWHILE_NEW: [what: string, does: (checkout: string) => string, says: (checkout: string) => string, after: string][] = [
+  ["another space gets the repo", (checkout) => `mkdir -p other/repos && ln -s "${checkout}" other/repos/repo`, (checkout) => `the repo ${checkout} is in the space other already, and no card starts in a repo that is in more than one:\n  ${SPACES}/other`, "other"],
+  ["a space of that name is made", () => "mkdir acme", () => `${SPACES}/acme is there already. Give it another name.`, "acme"],
+];
+
+for (const [what, does, says, after] of MEANWHILE_NEW) {
+  test(`when ${what} while hive space new fetches, it says so and makes no space`, (t) => {
+    sharedFiles(t);
+    const { checkout } = clonedRepo(t, { space: false });
+    for (const name of ["acme", "other"]) t.after(() => rmSync(path.join(SPACES, name), { recursive: true, force: true }));
+    mkdirSync(SPACES, { recursive: true });
+    const before = spacesAndRepos();
+    const bin = tempFolder(t);
+    writeFileSync(path.join(bin, "git"), `#!/bin/sh\nfor one in "$@"; do\n  if [ "$one" = fetch ]; then (cd "${SPACES}" && ${does(checkout)}); break; fi\ndone\nPATH="${process.env.PATH}" exec git "$@"\n`, { mode: 0o755 });
+    setEnv(t, "PATH", `${bin}:${process.env.PATH}`);
+    const { status, stdout, stderr } = hive(checkout, "space", "new", "acme", "--repo", checkout);
+    assert.equal(status, 1);
+    assert.equal(stdout, "");
+    assert.equal(stderr, `The space acme can't be made, since ${says(checkout)}\n`);
+    assert.deepEqual(spacesAndRepos(), { ...before, [after]: { yaml: null, repos: after === "other" ? { repo: checkout } : null } });
   });
 }
 
@@ -253,50 +340,6 @@ const breakRemotes = (checkout: string) => appendFileSync(path.join(checkout, ".
 
 /** How hive says that it can't tell whether the factory is for the repo in `main`, before git's own words. */
 const cantTell = (main: string) => `hive can't tell whether the factory is for the repo in ${main}: `;
-
-test("hive space new says which of its repos the factory isn't for, or that it can't tell, also with --dry-run and --json, and makes the space all the same", (t) => {
-  const { checkout, name } = newRepo(t);
-  const web = repoCalled(t, "web");
-  onGitHub(checkout, "api");
-  onGitHub(web, "web");
-  // A new space can name only a factory that hive ships, and those are for any repo, so this is a hive that ships one more.
-  const copy = clonedHive(t).checkout;
-  const folder = path.join(copy, "factories/small");
-  cpSync(FACTORY, folder, { recursive: true });
-  isFor(folder, "api");
-  const space = path.join(SPACES, name);
-  const runs = (dryRun: boolean) => {
-    const run = (...more: string[]) => {
-      rmSync(space, { recursive: true, force: true });
-      const { status, stdout, stderr } = spawnSync(process.execPath, [path.join(copy, "src/cli.ts"), "space", "new", name, "--repo", checkout, "--repo", web, "--factory", "small", ...more, ...(dryRun ? ["--dry-run"] : [])], { cwd: checkout, encoding: "utf8" });
-      assert.equal(stderr, "");
-      assert.equal(status, 0);
-      assert.deepEqual(spacesAndRepos()[name], dryRun ? undefined : { yaml: "factory: small\n", repos: { repo: checkout, web } });
-      return stdout;
-    };
-    const plain = run();
-    const json = JSON.parse(run("--json")) as { written: boolean; notFor?: string[]; untouched: string[] };
-    assert.equal(json.written, !dryRun);
-    return { plain, json };
-  };
-  const made = `  hive.yaml:\n    + factory: small\n  repos/repo → ${checkout}\n  repos/web → ${web}\n`;
-  for (const dryRun of [true, false]) {
-    const { plain, json } = runs(dryRun);
-    assert.ok(plain.includes(`${made}${notForText(folder, "api", ["web"])}Left as it is:\n`), plain);
-    assert.deepEqual(json.notFor, [`${folder} is for acme/api, not for acme/web`]);
-    assert.equal(json.untouched.length, 2);
-  }
-
-  breakRemotes(web);
-  for (const dryRun of [true, false]) {
-    const { plain, json } = runs(dryRun);
-    assert.ok(plain.includes(`${made}Left as it is:\n`), plain);
-    assert.equal(json.notFor, undefined);
-    assert.equal(json.untouched.length, 3);
-    assert.ok(json.untouched[2]!.startsWith(cantTell(web)), json.untouched[2]);
-    assert.ok(plain.endsWith(`  ${json.untouched[2]}\n`), plain);
-  }
-});
 
 /** What hive space factory says of the cards that are under way, once it has set `factory`. */
 const underWay = (factory: string) => `Cards under way keep the factory that they started with. Only the cards that start from now on go through ${factory}.`;
@@ -619,39 +662,6 @@ function allIn(folder: string): Record<string, string> | null {
   });
   return Object.fromEntries(entries.sort(([one], [other]) => (one < other ? -1 : 1)));
 }
-
-/** What a shared factory has beside its steps and workers: the folder of each of its automations, and the name of each scorer by its folder. */
-interface Parts {
-  automations?: string[];
-  scorers?: Record<string, string>;
-}
-
-/** Makes the test factory in factories/<name> of a shared repo, in place of what is there, with `parts` and a bundle of its name. */
-const sharing = (parts: Parts = {}, name = "default") => (work: string): void => {
-  const factory = path.join(work, "factories", name);
-  rmSync(factory, { recursive: true, force: true });
-  cpSync(FACTORY, factory, { recursive: true });
-  withManifest(factory, `{ ${name}: { blueprints: [${name}], workers: [foreman, reviewer] } }`);
-  const write = (file: string, text: string) => {
-    mkdirSync(path.dirname(path.join(factory, file)), { recursive: true });
-    writeFileSync(path.join(factory, file), text);
-  };
-  for (const automation of parts.automations ?? []) write(`automations/${automation}/automation.md`, `---\ndisplayName: Tidy\nstage: plan\ntriggers:\n  - provider: hive\n    event: do\n---\nTidy it.\n`);
-  for (const [folder, scorer] of Object.entries(parts.scorers ?? {})) write(`scorers/${folder}/scorer.md`, `---\nname: ${scorer}\nscopeMode: task\nlabels: [{ value: good, score: 1 }, { value: bad, score: 0 }]\npassingScore: 0.5\n---\nGrade it.\n`);
-};
-
-/** The repo that hive space factory --extend takes a factory from when no --source is given. */
-const USUAL_SOURCE = "johngaynor/hive-factories";
-
-/** The factory.yaml that hive space factory --extend writes for the factory `name` that sharing makes. */
-const extendingYaml = (name = "default") =>
-  `schemaVersion: "0.2.0"\nname: Default\nrepositories: []\nworkerDefaults:\n  harness: { type: claude-code, model: "" }\nblueprint:\n  extends: base/${name}\n`;
-
-/** The import file that it writes, with `more` after the lines that each has. */
-const baseYaml = (source: string, more = "", name = "default") => `source: ${source}\npath: factories/${name}\nbundles: [${name}]\n${more}`;
-
-/** What it prints of the two files, for the factory `name`. */
-const filesText = (files: { file: string; text: string }[]) => files.map(({ file, text }) => `  ${file}:\n${text.trimEnd().split("\n").map((line) => `    + ${line}\n`).join("")}`).join("");
 
 /** Each row is what follows --extend default, the lines of hive.yaml that come and go, hive.yaml after, and the start and end of what hive prints. */
 const EXTENDS: [more: string[], lines: string[], after: string, whose: string, note: string][] = [

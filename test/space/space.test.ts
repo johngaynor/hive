@@ -31,8 +31,7 @@ const SPACES = path.join(homedir(), ".hive/spaces");
 const noSpace = (checkout: string) => [
   `${checkout} is in no space`,
   `\n  hive space new <name> --repo "${checkout}"\n`,
-  "\nIts cards then go through hive's factory default. To have them go through another, add --factory <factory>.\n",
-  "\nThe factories that hive ships: default, docs\n",
+  "\nIts cards then go through a factory of the space's own, which extends factories/default of johngaynor/hive-factories. To extend another one there, add --factory <name>.\nTo put the repo in a space that you have already, ",
   `\n  ln -s "${checkout}" "${SPACES}/<name>/repos/"\n`,
   "\nThe space gets the label Space/<name> in the Linear team that the repo's hive.yaml names in issues, as the watch makes it. A card in Todo needs that label to start.",
 ];

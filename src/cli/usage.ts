@@ -28,13 +28,16 @@ export const USAGE = `Usage:
   hive secret set <name>      Ask for the secret's value without showing it, or read it from stdin when that is no terminal,
                               and keep it in the keychain, in place of one that is there
   hive secret rm <name>       Take the secret out of the keychain
-  hive space new <name> --repo <main folder>... [--factory <factory>] [--dry-run] [--json]
-                              Make the space ~/.hive/spaces/<name> for the repo whose main folder that is, with a hive.yaml that names
-                              the factory, hive:default when none is given. Give --repo once for each repo: each gets a link named after
-                              its folder. With several, an issue needs the label of its repo, Repo/<name>, to start from Todo or by a merge,
-                              and hive prints each label. Each check is made first, and a refusal writes nothing.
-                              With --dry-run, say what would be written and write nothing of the space, though hive may still fetch
-                              and expand a factory that imports, or has skills, in ~/.hive/sources and ~/.hive/expanded. With --json, for a program
+  hive space new <name> --repo <main folder>... [--factory <name>] [--source <owner>/<repo>[@<sha>]] [--dry-run] [--json]
+                              Make the space ~/.hive/spaces/<name> for the repo whose main folder that is, with a factory of its own,
+                              which extends the one in factories/<name> of a shared repo on github.com, and a hive.yaml that names it.
+                              With no --factory, it is factories/default. The repo is johngaynor/hive-factories, or the one that --source
+                              names, at the commit given there, or else at the newest of its default branch.
+                              Give --repo once for each repo: each gets a link named after its folder. With several, an issue needs
+                              the label of its repo, Repo/<name>, to start from Todo or by a merge, and hive prints each label.
+                              Each check is made first, and a refusal makes no space.
+                              With --dry-run, say what would be written and write nothing of the space, though hive still fetches
+                              and expands the factory in ~/.hive/sources and ~/.hive/expanded. With --json, for a program
   hive space factory <space> <factory> [--repo <name>] [--dry-run] [--json]
   hive space factory <space> --repo <name> --remove [--dry-run] [--json]
                               Set the factory that the space's hive.yaml names: a bare name, hive:<name> or space:<name>.

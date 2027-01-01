@@ -34,6 +34,9 @@ import { worktreesOf } from "../git/worktree.ts";
 
 const FACTORIES = path.join(import.meta.dirname, "../../factories");
 
+/** The shared repo on GitHub whose factories the spaces' own extend when no other is named, at its newest commit. */
+export const USUAL_SOURCE = "johngaynor/hive-factories";
+
 /** The folder of the space of the repo that `checkout` is of. It throws a HiveError that says what to do when the repo isn't in exactly one. Whether that space names a factory that hive has isn't looked at. */
 export function spaceOf(checkout: string): string {
   const { repo } = worktreesOf(checkout);
@@ -1060,12 +1063,10 @@ export function ownFactories(space: string): string[] {
     .sort();
 }
 
-/** The factories that hive ships, and before them the space's own when `space` is given. */
-export function listed(space?: string): string {
-  const shipped = `The factories that hive ships: ${factories().join(", ")}`;
-  if (space === undefined) return shipped;
+/** The own factories of the space in `space`, and those that hive ships. */
+export function listed(space: string): string {
   const own = ownFactories(space);
-  return `The space's own factories, in ${path.join(space, "factories")}: ${own.length > 0 ? own.join(", ") : "none"}\n${shipped}`;
+  return `The space's own factories, in ${path.join(space, "factories")}: ${own.length > 0 ? own.join(", ") : "none"}\nThe factories that hive ships: ${factories().join(", ")}`;
 }
 
 /** The folder of each space in `all` that has a link to the repo whose main folder is `repo`. The space whose folder is `but`, when it is given, is left out, and nothing in it is read. So is each folder whose name starts with a dot, which is no space, such as one that a killed hive left half-made or half-removed. */
@@ -1208,8 +1209,7 @@ export function resolveFactory(space: string, written: string): ResolvedFactory 
 function noSpace(repo: string, all: string): string {
   return `${repo} is in no space, so hive can't tell which factory its cards go through. To make a space for it, with a name of your choice:
   hive space new <name> --repo "${repo}"
-Its cards then go through hive's factory default. To have them go through another, add --factory <factory>.
-${listed()}
+Its cards then go through a factory of the space's own, which extends factories/default of ${USUAL_SOURCE}. To extend another one there, add --factory <name>.
 To put the repo in a space that you have already, link to it from the space's repos:
   ln -s "${repo}" "${path.join(all, "<name>")}/repos/"
 The space gets the label Space/<name> in the Linear team that the repo's hive.yaml names in issues, as the watch makes it. A card in Todo needs that label to start.`;
