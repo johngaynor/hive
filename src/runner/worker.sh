@@ -13,7 +13,9 @@
 # Once they have ended, it puts there how much processor time they took, and which
 # failed with what is said of each, and then their load: how much processor time
 # they had taken every few seconds, as overdue.sh notes it, and when each test
-# file that ended ran, when they report those.
+# file that ended ran, when they report those. Last come the pictures that they made in
+# the folder that HIVE_TESTS_PICTURES names, for a run that asks for them, unless the tests
+# were overdue.
 # When all have reported and the run still goes on a minute later, or when none
 # has reported for 5 minutes, it ends the run, which has then failed. In the
 # second case it also says which test files were still running, when the tests
@@ -72,7 +74,9 @@
 # TEST_WITHOUT, or don't get at all. $packages is set so too, to the apt packages
 # that they need. Where the tests have a user of their own, as below, root installs those
 # that are missing, before the checkout is unpacked, and a run whose packages can't be
-# installed doesn't start. Anywhere else, they count for nothing. With check as $2, it only says
+# installed doesn't start. Anywhere else, they count for nothing. With $pictures set so to
+# yes, the tests get a folder for pictures, which HIVE_TESTS_PICTURES names, and what is in it
+# comes back. Otherwise they get no such variable. With check as $2, it only says
 # whether this machine can take a run, by how it exits. With tools as $2, it only
 # prints what the tests run with here, such as the versions of node and just.
 # No $2 is a run of all the tests. A hive that was updated while it goes on, such
@@ -110,7 +114,7 @@ exec 3<&0 < /dev/null
 runs=$HOME/hive-tests
 # What this script keeps of each run, which the tests can't write or read, since
 # the sandbox keeps them from all of ~/.hive. In the run's folder in $runs, where
-# they can, there are only their checkout and their report, and this script
+# they can, there are only their checkout, their report and their pictures, and this script
 # writes nothing else there, nor trusts what is there. The run's two folders have
 # the same name, by which they sort in the order that the runs came.
 books=$HOME/.hive/test-runs
@@ -128,6 +132,7 @@ areas=${*:3}
 shard=${shard-}
 without=${without-}
 packages=${packages-}
+pictures=${pictures-}
 # How many seconds go by before apt-get update is tried again, and for how many it is. docs/tests.md names both too.
 update_pause=10
 update_limit=300
@@ -623,6 +628,111 @@ tests_failed() {
     END { if (any) printf "\036" }' "$1"
 }
 
+# Says between two such marks that no picture can be sent, with the first line of why, $1,
+# of which hive test shows 300 characters.
+no_pictures() {
+  local LC_ALL=C why=${1%%$'\n'*} # So that it is cut by its bytes.
+  why=${why:-"they can't be read"}
+  between_marks $'no-pictures\n'"$(printf %s "${why:0:330}" | base64 | tr -d '\n')"
+}
+
+# Sends the pictures in the folder $1 between such marks, in the order of the bytes of their
+# names: the name and the size of each, and then its bytes, in pieces. Of each other file it
+# sends the word for the first reason that holds, which pictures.ts puts in words, but of more
+# than 10 only how many more they are. docs/tests.md has the reasons and the limits. hive test
+# checks all of it again, since tests can print such marks too. All names and bytes go in
+# base64, so that no mark can be in them.
+#
+# Something that the tests left running can print too. So each mark goes out in one write, and
+# has at most 512 bytes, which is as much as a pipe takes whole on every system, also when it
+# is nearly full. Of the name of a file that is left out, hive test shows 100 characters, so no
+# more than 330 bytes of it go.
+#
+# There can be very many files. So this starts processes only for a picture that it sends and
+# for the first 10 others, and two before, which find the files with more than one link and
+# those that are too big. A name has no / in it, so one stands between two names in a list.
+# Whoever calls this does so in a shell of its own, since it changes that.
+send_pictures() {
+  local name why size said linked big sign start folded sent=/ count=0 sum=0 left=0
+  local named='^[A-Za-z0-9_][A-Za-z0-9_.-]*\.[Pp][Nn][Gg]$'
+  export LC_ALL=C
+  IFS=
+  shopt -s dotglob nullglob
+  set -o pipefail
+  said=$(cd -- "$1" 2>&1) && cd -- "$1" || { no_pictures "$said"; return; }
+  linked=$(find . -maxdepth 1 -type f -links +1 -print0 2>&1 | tr '\0' /) || { no_pictures "$linked"; return; }
+  big=$(find . -maxdepth 1 -type f -size +5242880c -print0 2>&1 | tr '\0' /) || { no_pictures "$big"; return; }
+  sign=$(printf '\211PNG\r\n\032\n.')
+  sign=${sign%.}
+  for name in *; do
+    if [ "$count" -ge 50 ] && [ "$left" -ge 10 ]; then
+      left=$((left + 1)) # Nothing more can be taken, or named.
+      continue
+    fi
+    why=
+    if [ -d "$name" ] && [ ! -L "$name" ]; then why=folder
+    elif [ -L "$name" ] || [ ! -f "$name" ] || [[ $linked == *"/$name/"* ]]; then why=link
+    elif [ "${#name}" -gt 100 ] || ! [[ $name =~ $named ]]; then why=name
+    elif [[ $big == *"/$name/"* ]]; then why=size
+    else
+      start=
+      read -r -d '' -n 8 start 2> /dev/null < "$name"
+      if [ "$start" != "$sign" ]; then why=type
+      else
+        shopt -s nocasematch
+        [[ $sent == *"/$name/"* ]] && why=same
+        shopt -u nocasematch
+        if [ -n "$why" ]; then :
+        elif [ "$count" -ge 50 ]; then why=count
+        else
+          size=$(wc -c < "$name" | tr -d ' ')
+          size=${size:-0} # Something that the tests left running has removed it.
+          if [ $((sum + size)) -gt 20971520 ]; then why=total; fi
+        fi
+      fi
+    fi
+    if [ -n "$why" ]; then
+      left=$((left + 1))
+      [ "$left" -gt 10 ] || between_marks $'left-out\n'"$(printf %s "${name:0:330}" | base64 | tr -d '\n') $why"
+      continue
+    fi
+    count=$((count + 1))
+    sum=$((sum + size))
+    sent=$sent$name/
+    folded=$(printf %s "$name" | base64 | tr -d '\n')
+    between_marks $'picture\n'"$folded $size"
+    # No more than that size, as something that the tests left running can still write to it.
+    head -c "$size" < "$name" | base64 | tr -d '\n' | fold -w 360 | awk -v name="$folded" '{ printf "%s", "\036piece\n" name "\n" $0 "\n\036"; fflush() }'
+  done
+  [ "$left" -le 10 ] || between_marks $'left-out-more\n'"$((left - 10))"
+  return 0
+}
+
+# Sends what is in the tests' folder for pictures, as send_pictures says, or why it can't. The
+# tests can have put a link in its place, which isn't followed. What they left running can still
+# change it. So it first goes where that can't reach it, and is looked at again there. Where the
+# tests have a user of their own, they can't replace it, and that user reads it, so that
+# nothing in it leads this one to a file that they can't read. sudo may pass on what that user
+# prints in other pieces than it was written in, so all else of that user's is stopped first,
+# as finish does too, which also says so when it can't be.
+pictures_mark() {
+  local folder=$own/pictures replaced="the tests replaced their folder"
+  if [ ! -d "$folder" ] || [ -L "$folder" ]; then
+    no_pictures "$replaced"
+  elif [ -n "$tester" ]; then
+    stop_tester > /dev/null
+    sudo -n -H -u "$tester" bash -c "$(declare -f no_pictures send_pictures between_marks)"'; send_pictures "$1"' hive "$folder" 2> "$book/said" || no_pictures "$(cat "$book/said")"
+  elif ! mv "$folder" "$book/pictures" 2> "$book/said"; then
+    no_pictures "$(cat "$book/said")"
+  elif [ ! -d "$book/pictures" ] || [ -L "$book/pictures" ]; then
+    no_pictures "$replaced"
+  else
+    (send_pictures "$book/pictures") 2> /dev/null
+    # Or rm couldn't remove a folder in it that the tests have closed, and each run after this one would look for what this one left running.
+    find "$book/pictures" -type d ! -perm -700 -exec chmod u+rwx {} \; 2> /dev/null
+  fi
+}
+
 # Says so every second that it has changed, and ends the run when it is overdue.
 # It notes the load of the run too, and when its test files ran, for the end of this script.
 keep_counting() {
@@ -680,7 +790,13 @@ secretless='names=$(awk -F= "BEGIN { ORS = FS; for (name in ENVIRON) if (name ~ 
 just_test() {
   export HIVE_TESTS_REPORT=$report "$mark=1"
   # Nor does it give the tests what reaches GitHub, which a profile may set again.
-  local part="-u TEST_SHARD -u TEST_WITHOUT"
+  local part="-u TEST_SHARD -u TEST_WITHOUT" folder=
+  if [ -n "$pictures" ]; then
+    export HIVE_TESTS_PICTURES=$own/pictures
+    folder=" HIVE_TESTS_PICTURES='$own/pictures'" # For the login shell of $tester.
+  else
+    part="$part -u HIVE_TESTS_PICTURES"
+  fi
   if [ -n "$shard" ]; then
     [[ $shard =~ ^[0-9]+/[0-9]+$ ]] || return 255
     part="$part TEST_SHARD=$shard"
@@ -692,7 +808,7 @@ just_test() {
   fi
   local command="exec env ${keyless-} -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK $part sh -c '$secretless' sh just test $areas"
   if [ -n "$tester" ]; then
-    login "cd '$own/repo' && export HIVE_TESTS_REPORT='$report' && $command" 3<&- 4<&-
+    login "cd '$own/repo' && export HIVE_TESTS_REPORT='$report'$folder && $command" 3<&- 4<&-
   elif [ "$sandboxing" = own ]; then
     # Of the home folder, the tests can write only the run's own folder, with their checkout and report, and the caches.
     writable=$own
@@ -791,15 +907,16 @@ trap "stopped=yes; exit 143" TERM INT HUP
 # but the tests would get that. The run's own folders are new: one that is there
 # already, as tests could have made it in $runs, with a link in it, isn't used.
 # $tester goes through $runs and its run's folder, which it can't list or write, so
-# that it can't put a link or a pipe in place of its report. Its checkout's folder is
-# its own, and made only once no other run's tests are there to write in it.
+# that it can't put a link or a pipe in place of its report. Its checkout's folder and the
+# one for its pictures are its own, and made only once no other run's tests are there to
+# write in them.
 [ ! -d "$HOME/.hive" ] || chmod 700 "$HOME/.hive"
 folders() {
   mkdir -p "$runs" "$books" && chmod 700 "$HOME/.hive" "$books" && mkdir "$book" "$own" || return
   if [ -n "$tester" ]; then
     chmod 711 "$runs" "$own" && cd "$own"
   else
-    chmod 700 "$runs" && mkdir "$own/repo" && cd "$own/repo"
+    chmod 700 "$runs" && mkdir "$own/repo" ${pictures:+"$own/pictures"} && cd "$own/repo"
   fi
 }
 folders && holder $$ > "$book/holder" && mkfifo "$book/in" && : > "$sealed" || fail "couldn't make a folder in $runs"
@@ -845,7 +962,9 @@ if [ -n "$tester" ]; then
   # Now, so that no test of an earlier run goes on beside root's apt-get.
   install_packages
   turn=yes
-  sudo -n install -d -o "$tester" -g "$tester" -m 700 "$own/repo" || fail "couldn't make a folder in $runs"
+  for folder in repo ${pictures:+pictures}; do
+    sudo -n install -d -o "$tester" -g "$tester" -m 700 "$own/$folder" || fail "couldn't make a folder in $runs"
+  done
 fi
 run unpack > "$book/said" 2>&1 || fail "couldn't unpack the checkout: $(cat "$book/said")"
 rm -f "$book/archive"
@@ -883,6 +1002,7 @@ case $timed in *"$nl"*) timed=${timed#*"$nl"} ;; *) timed= ;; esac
 case $timed_read in '' | *[!0-9]*) timed_read=0 timed= ;; esac
 note_files "$report"
 files_mark
+[ -z "$pictures" ] || [ -e "$book/overdue" ] || pictures_mark
 [ "$code" != 255 ] || code=1
 [ "$code" != 254 ] || code=1
 [ ! -e "$book/overdue" ] || code=254
