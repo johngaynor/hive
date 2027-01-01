@@ -339,7 +339,7 @@ test("with ALL chosen, Pipeline has a chip for each repo of every space, which k
     assert.deepEqual([now(), words(it.draw("pipeline").ids.get("pipeline-step-plan-time"))], [left, [median]], repo);
   }
 
-  const reads = async (its: Its[], more: object = {}) => {
+  const reads = async (its: Its[], more: Parameters<typeof groupsOf>[1] = {}) => {
     it.tick("reader", 5000);
     await it.endAll(says(groupsOf(its, more)));
     await it.settle();
@@ -380,7 +380,7 @@ test("with ALL chosen, a click on a card of any space in Pipeline has Card timel
   assert.deepEqual(words(it.draw("flow").ids.get("flow-figures")), ["5", "merged", "1h 52m", "start to merge", "38%", "sent back", "41%", "needed you"]);
 
   const { pickedCard }: any = await import("../../herdr/mods/hive/card-pick.js");
-  const reads = async (its: Its[], more: object = {}) => {
+  const reads = async (its: Its[], more: Parameters<typeof groupsOf>[1] = {}) => {
     it.tick("reader", 5000);
     await it.endAll(says(groupsOf(its, more)));
   };
