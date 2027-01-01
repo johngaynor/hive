@@ -830,6 +830,29 @@ test("hive space factory --extend asks GitHub for the newest commit by none of t
   assert.equal(readFileSync(path.join(space, "factories/default/imports/base.yaml"), "utf8"), baseYaml(`acme/parts@${newer}`, NEWER_LINES));
 });
 
+/** The folder that hive space factory --extend makes a factory in before the space gets it. */
+const EXTENDING = path.join(homedir(), ".hive/extending");
+
+test("hive space factory --extend makes the factory in ~/.hive, and nothing in the temporary folder, where a card's tests can put a link for hive to write through", (t) => {
+  sharedRepo(t, { ownHome: false }).commit(sharing());
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout);
+  const [temporary, victim, bin] = [tempFolder(t), tempFolder(t), tempFolder(t)];
+  writeFileSync(path.join(victim, "factory.yaml"), "mine\n");
+  const seen = path.join(bin, "seen");
+  // At the fetch, it notes what hive has made by then, and puts a link in each folder of hive's in the temporary folder.
+  writeFileSync(path.join(bin, "git"), `#!/bin/sh\nfor one in "$@"; do\n  if [ "$one" = fetch ]; then\n    ls "${EXTENDING}" > "${seen}"\n    for made in "${temporary}"/hive-*; do [ -d "$made" ] && ln -s "${victim}" "$made/default"; done\n    break\n  fi\ndone\nPATH="${process.env.PATH}" exec git "$@"\n`, { mode: 0o755 });
+  setEnv(t, "PATH", `${bin}:${process.env.PATH}`);
+  setEnv(t, "TMPDIR", temporary);
+  const { status, stderr } = hive(checkout, "space", "factory", "acme", "--extend", "default", "--source", "acme/parts");
+  assert.deepEqual(allIn(victim), { "factory.yaml": "mine\n" });
+  assert.equal(stderr, "");
+  assert.equal(status, 0);
+  assert.equal(readFileSync(path.join(space, "factories/default/factory.yaml"), "utf8"), extendingYaml());
+  assert.match(readFileSync(seen, "utf8"), /^factory-\w+\n$/);
+  assert.deepEqual(allIn(EXTENDING), {}, "what hive made there is gone again");
+});
+
 /** Each row is what someone else does in the folder of the space at each of hive's two fetches, as a line of shell, what hive says, and what is then in the space beside its repos. */
 const MEANWHILE: [what: string, does: string, says: string, after: Record<string, string>][] = [
   ["hive.yaml is changed", 'echo "# mine" >> hive.yaml', `${SPACES}/acme/hive.yaml was changed while this ran. Run this again.`, { "hive.yaml": "factory: docs\n# mine\n# mine\n" }],
@@ -880,6 +903,17 @@ const REFUSED_EXTEND: typeof REFUSED_FACTORY = [
   ["the repo is none of the space's, with --extend", (t, checkout) => (inSpace(t, checkout), [...EXTEND, "--repo", "shop"]), (checkout) => [noShop(checkout)]],
   ...["hive:default", "a/b", "..", ".default", ""].map((name): (typeof REFUSED_FACTORY)[number] => [`--extend gives the name "${name}"`, (t, checkout) => (inSpace(t, checkout), ["acme", "--extend", name]), [NO_NAME(name)]]),
   ...["parts", "acme/parts@main", `acme/parts@${"a".repeat(39)}`, "acme/parts@", "https://github.com/acme/parts", "acme/..", ""].map((source): (typeof REFUSED_FACTORY)[number] => [`--source is "${source}"`, (t, checkout) => (inSpace(t, checkout), ["acme", "--extend", "default", "--source", source]), [NO_SOURCE(source)]]),
+  [
+    "hive can't make a folder for the factory that --extend makes",
+    (t, checkout) => {
+      partsFor(t, checkout);
+      mkdirSync(EXTENDING, { recursive: true });
+      chmodSync(EXTENDING, 0o500);
+      t.after(() => chmodSync(EXTENDING, 0o700));
+      return EXTEND;
+    },
+    [`The factory of the space acme can't be set, since hive can't make the factory in ${EXTENDING} first: EACCES`],
+  ],
   ["GitHub can't be asked for the newest commit", (t, checkout) => (inSpace(t, checkout), ["acme", "--extend", "default"]), [`The factory of the space acme can't be set, since GitHub couldn't be asked for the newest commit of ${USUAL_SOURCE}: `]], // The tests have git reach no other computer.
   ["the shared repo has no commit", (t, checkout) => (inSpace(t, checkout), sharedRepo(t, { ownHome: false }), EXTEND), ["since acme/parts on GitHub has no default branch with a commit on it."]],
   ["the shared repo doesn't have the commit", (t, checkout) => (partsFor(t, checkout), ["acme", "--extend", "default", "--source", `acme/parts@${"a".repeat(40)}`]), [`since imports/base.yaml: git couldn't fetch ${"a".repeat(40)} of acme/parts: `]],
@@ -994,8 +1028,6 @@ for (const [what, ask, given] of [...REFUSED_FACTORY, ...REFUSED_EXTEND]) {
     const says = typeof given === "function" ? given(checkout) : given;
     const before = spaces();
     const all = allIn(path.join(SPACES, "acme"));
-    const temporary = tempFolder(t);
-    setEnv(t, "TMPDIR", temporary);
     const plain = hive(checkout, "space", "factory", ...asked);
     assert.equal(plain.status, 1, plain.stderr);
     assert.equal(plain.stdout, "");
@@ -1007,7 +1039,7 @@ for (const [what, ask, given] of [...REFUSED_FACTORY, ...REFUSED_EXTEND]) {
     for (const said of says) assert.ok(refused.includes(said), `${said} is in ${refused}`);
     assert.deepEqual(spaces(), before);
     assert.deepEqual(allIn(path.join(SPACES, "acme")), all);
-    assert.deepEqual(readdirSync(temporary).filter((name) => name.startsWith("hive-")), [], "no temporary folder of hive's is left");
+    assert.deepEqual(allIn(EXTENDING) ?? {}, {}, "no half-made factory is left");
   });
 }
 

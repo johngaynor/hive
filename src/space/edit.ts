@@ -15,12 +15,13 @@
 
 import { accessSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import type { Stats } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import path from "node:path";
 import { isMap, isNode, isScalar, parse, parseDocument } from "yaml";
 import { readRepo } from "../repo/commands.ts";
 import { DESIGN_KINDS, parseDesigns } from "../repo/design.ts";
 import { HiveError, saidBy } from "../error.ts";
+import { hiveFolder } from "../files.ts";
 import { readForCards } from "../factory/expand.ts";
 import { asWord, inOneLine, quoted } from "../plain.ts";
 import { FactoryError, SPEC, readScorers, readSpec } from "../factory/factory.ts";
@@ -774,7 +775,7 @@ export function extendFactory({ space, extend, source = USUAL_SOURCE, repo, dryR
   if (!canBeRepo(owner, shared)) throw refuse(`--source has to be <owner>/<repo> on ${HOST}, or <owner>/<repo>@<the commit's 40-character SHA>, and not "${source}".`);
   checkFree(folder, extend, space, refuse, repo);
 
-  const making = mkdtempSync(path.join(tmpdir(), "hive-extend-"));
+  const making = folderToMakeIn(refuse);
   try {
     const newest = given === undefined ? newestOf(owner, shared) : { commit: given };
     if ("why" in newest) throw refuse(newest.why);
@@ -789,6 +790,15 @@ export function extendFactory({ space, extend, source = USUAL_SOURCE, repo, dryR
     return repo === undefined ? setFactoryTo({ space, factory, dryRun, made }) : setRepoFactoryTo({ space, repo, factory, dryRun, made });
   } finally {
     rmSync(making, { recursive: true, force: true });
+  }
+}
+
+/** Makes an empty folder for extendFactory to make a factory in. It is in ~/.hive, since the tests' sandbox lets them write in the temporary folders, and so put a link there that hive would write through, or change the factory once it is checked. It throws what `refuse` makes of why it can't. */
+function folderToMakeIn(refuse: (why: string) => HiveError): string {
+  try {
+    return mkdtempSync(path.join(hiveFolder("extending"), "factory-"));
+  } catch (error) {
+    throw refuse(`hive can't make the factory in ${path.join(homedir(), ".hive/extending")} first: ${saidBy(error)}`);
   }
 }
 

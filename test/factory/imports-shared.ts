@@ -44,7 +44,7 @@ export function sharedRepo(t: TestContext, { ownHome = true, named = "acme/parts
   const commit = (change: (work: string) => void): string => {
     change(work);
     git(work, "add", "--all");
-    git(work, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "--message=A commit");
+    git(work, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", `--message=A commit in ${folder}`); // So that no two tests make the same commit in one second, and hive then has it already where they share a home.
     git(work, "push", "--quiet", repo, "main");
     return git(work, "rev-parse", "HEAD");
   };
