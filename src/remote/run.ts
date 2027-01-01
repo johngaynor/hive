@@ -1,12 +1,12 @@
 // hive remote: the one process on a computer that answers AI apps how the cards
 // stand, which spaces there are, how the machines stand that run the tests, which of
-// hive's services run, which runs of the tests wait and run and what the rented machines
-// cost, and for one that may act stops, answers and resumes a card, or keeps a request
-// to approve or start one, which the notifier sends to the human, as an MCP server. It
-// is kept to one by a lock, as the dispatcher and the notifier are.
+// hive's services run, which runs of the tests wait and run, what the rented machines
+// cost and what AWS billed, and for one that may act stops, answers and resumes a card,
+// or keeps a request to approve or start one, which the notifier sends to the human, as
+// an MCP server. It is kept to one by a lock, as the dispatcher and the notifier are.
 // Another computer reaches it only on the address that the user names in
 // ~/.hive/address. But for the card that it stops, answers or resumes, it changes
-// nothing but its own lock, tokens, requests and record, and ~/.hive/sources and
+// nothing but its own lock, tokens, requests, record and kept bill, and ~/.hive/sources and
 // ~/.hive/expanded, where hive keeps what a factory imports and what it expands to when
 // list_spaces reads the factory.
 

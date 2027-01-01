@@ -14,7 +14,8 @@ import { standsHere } from "../../src/runner/stands.ts";
 import { setEnv, until } from "../fake-claude.ts";
 import { NONE_FOR_LONG, clock } from "../fake-machines.ts";
 import { remember } from "../leftovers.ts";
-import { MINUTE, SIGN, SIGNATURE, ofRoutine, saidOf, screensOf, startAll, test, untilAsked } from "./dispatcher-shared.ts";
+import { SIGN, SIGNATURE, saidOf, screensOf } from "../pictures-made.ts";
+import { MINUTE, ofRoutine, startAll, test, untilAsked } from "./dispatcher-shared.ts";
 
 /** Each row is a run that goes as one, as it did before shards: whether its repo's hive.yaml on origin splits the tests, the areas that it runs, whether it is a routine's, and whether a dispatcher runs. The last two are in a repo that pins an area too, which does nothing to them. */
 const AS_ONE: [what: string, shards: number | undefined, areas: string[], routine: boolean, dispatcher: boolean][] = [

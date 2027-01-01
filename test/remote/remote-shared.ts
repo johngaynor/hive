@@ -237,6 +237,9 @@ async function servicesAtAnyTime(remote: Remote): ReturnType<typeof listServices
   return { ...answer, text, found: JSON.parse(text) as Services };
 }
 
+/** The result of a call of get_aws_bill, as call gives it. */
+export const getAwsBill = (remote: Remote, args: unknown = {}) => call<any>(remote, "get_aws_bill", args);
+
 /** A run of the tests, as list_test_runs gives it. */
 interface TestRun {
   id: number;
@@ -251,7 +254,7 @@ interface TestRun {
 /** The result of a call of list_test_runs, as call gives it. */
 export const listTestRuns = (remote: Remote, args: unknown = {}) => call<{ dispatcher_runs: boolean; runs: TestRun[] }>(remote, "list_test_runs", args);
 
-/** The result of a call of each tool that reads but get_fleet and get_rent_usage, in the order of tools/list, with arguments that it takes. All but the last, list_test_runs, read the spaces. */
+/** The result of a call of each tool that reads but get_fleet, get_rent_usage and get_aws_bill, the last of which would run whatever aws is on the PATH, in the order of tools/list, with arguments that it takes. All but the last, list_test_runs, read the spaces. */
 export const callEach = async (remote: Remote) => [await listSpaces(remote), await listCards(remote), await getCard(remote, { card: "a-card" }), await getCardLog(remote, { card: "a-card" }), await getCardHandoffs(remote, { card: "a-card" }), await listRoutines(remote), await servicesAtAnyTime(remote), await listTestRuns(remote)];
 
 const NO_SERVICES = { dispatcher: { runs: false, since: null }, notifier: { runs: false, since: null, paired: false }, remote: { runs: true, since: "<since>" }, watches: [], unread: [] };

@@ -1,12 +1,14 @@
-// The pictures that the tests of a run through the dispatcher make: collects what
-// worker.sh sends of them, and puts them in .hive-screens/ of the checkout, with
-// run.json, which says what they are of. The tests can print what worker.sh
-// does, so all that it has checked is checked here again. docs/tests.md says what
-// counts as a picture.
+// The pictures that the tests make: collects what worker.sh sends of them, for a
+// run through the dispatcher, or reads them from their folder, for one in the
+// checkout, and puts them in .hive-screens/ of the checkout, with run.json, which
+// says what they are of. The tests can print what worker.sh does, so all that it
+// has checked is checked here again. docs/tests.md says what counts as a picture.
 
-import { closeSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import type { Stats } from "node:fs";
 import path from "node:path";
-import { saidBy } from "../error.ts";
+import { HiveError, saidBy } from "../error.ts";
 import { openOwn, writeOwn } from "../files.ts";
 import { git, ignoreFolder } from "../git/git.ts";
 import { inOneLine, plain } from "../plain.ts";
@@ -23,6 +25,7 @@ const LARGEST_IN_ALL = 20 * 1024 * 1024;
 /** What the name of a picture can be, with LONGEST_NAME characters at most. It has nothing in it that leads to another folder. */
 const NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*\.png$/i;
 const LONGEST_NAME = 100;
+const canBeNamed = (name: string) => NAME.test(name) && name.length <= LONGEST_NAME;
 
 /** What each PNG starts with. */
 const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -65,7 +68,10 @@ export interface Pictures {
 
 /** Gathers the pictures of one start of the tests. */
 export interface Collector {
-  marks: Required<Pick<Marks, "picture" | "piece" | "leftOut" | "leftOutMore" | "noPictures">>;
+  marks: Required<Pick<Marks, "piece" | "leftOut" | "leftOutMore" | "noPictures">> & {
+    /** As in Marks. Gives back whether the picture is taken, so that its pieces count. */
+    picture: (name: string, size: number) => boolean;
+  };
   all: () => Pictures;
 }
 
@@ -74,7 +80,7 @@ function counter(): (name: string, size: number) => string | null {
   const names = new Set<string>();
   let sum = 0;
   return (name, size) => {
-    if (!NAME.test(name) || name.length > LONGEST_NAME) return "name";
+    if (!canBeNamed(name)) return "name";
     if (size > LARGEST) return "size";
     if (names.has(name.toLowerCase())) return "same";
     if (names.size >= MOST) return "count";
@@ -107,8 +113,12 @@ export function collector(): Collector {
       picture: (name, size) => {
         const reason = against(name, size);
         current = reason === null ? { name, size, pieces: [], got: 0 } : null;
-        if (reason !== null) return leave(name, reason);
+        if (reason !== null) {
+          leave(name, reason);
+          return false;
+        }
         coming.push(current!);
+        return true;
       },
       piece: (name, bytes) => {
         if (current?.name !== name) return;
@@ -133,7 +143,142 @@ export function collector(): Collector {
   };
 }
 
-/** The code that a run was handed in with, or why git couldn't say. */
+/**
+ * Reads the pictures that the tests of a run in the checkout made in `folder`, as
+ * send_pictures of worker.sh does elsewhere. Why none could be read is in `failed`.
+ */
+export function readPictures(folder: string): Pictures {
+  const { marks, all } = collector();
+  try {
+    within(folder, "the tests replaced their folder", () => {
+      for (const name of readdirSync(".", { encoding: "buffer" }).sort(Buffer.compare)) readPicture(name, marks);
+    });
+  } catch (error) {
+    marks.noPictures(saidBy(error));
+  }
+  return all();
+}
+
+/**
+ * Does `act` in `folder`, and goes back. What the tests left running can still
+ * change the folder, and this process may read and write where they can't. So `act`
+ * names each file in it by its name alone: a link that is put in the place of the
+ * folder, or of one above it, then leads it nowhere. Throws `replaced` when the
+ * folder isn't there, or is a link.
+ */
+function within(folder: string, replaced: string, act: () => void): void {
+  const goBack = wayBack(path.dirname(folder));
+  try {
+    enter(folder, replaced);
+    act();
+  } finally {
+    goBack();
+  }
+}
+
+/** Gives what takes this process back to the folder that it is in now, or to `otherwise` when that one is gone, as when the tests removed the folder that hive was started in, or that was the .hive-screens/ of the run before. */
+function wayBack(otherwise: string): () => void {
+  let from = otherwise;
+  try {
+    from = process.cwd();
+  } catch {
+    // It is gone already.
+  }
+  return () => {
+    try {
+      process.chdir(from);
+    } catch {
+      process.chdir(otherwise);
+    }
+  };
+}
+
+/** Goes into the folder. Throws `replaced` when that is no folder, a link, or another one than was there right before, and this process may then be in that other one. */
+function enter(folder: string, replaced: string): void {
+  const before = lstatSync(folder, { throwIfNoEntry: false });
+  if (before?.isDirectory() !== true) throw new HiveError(replaced);
+  process.chdir(folder);
+  if (!isHere(before)) throw new HiveError(replaced);
+}
+
+/** Whether this process is in the folder that `stat` is of. */
+function isHere(stat: Stats | undefined): boolean {
+  const here = statSync(".");
+  return here.dev === stat?.dev && here.ino === stat.ino;
+}
+
+/** Hands the file called `name` in the folder that this process is in to `marks`, or the word for the first reason that holds against it, in the order of worker.sh. */
+function readPicture(name: Buffer, marks: Collector["marks"]): void {
+  const shown = name.toString();
+  const leave = (reason: string) => marks.leftOut(shown, reason);
+  const isPlain = (stat: Stats | undefined) => stat?.isFile() === true && stat.nlink === 1;
+  const before = lstatSync(name, { throwIfNoEntry: false });
+  if (before?.isDirectory()) return leave("folder");
+  if (!isPlain(before)) return leave("link");
+  if (!canBeNamed(shown)) return leave("name");
+  if (before!.size > LARGEST) return leave("size");
+  let file: number;
+  try {
+    file = openSync(name, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); // It can be a link or a pipe by now.
+  } catch {
+    return leave("type");
+  }
+  try {
+    const stat = fstatSync(file);
+    if (!isPlain(stat)) return leave("link");
+    if (!startOf(file, SIGNATURE.length).equals(SIGNATURE)) return leave("type");
+    if (marks.picture(shown, stat.size)) marks.piece(shown, startOf(file, stat.size));
+  } finally {
+    closeSync(file);
+  }
+}
+
+/** The first `most` bytes of an open file, or all when it has fewer, wherever a process that writes it has left off. */
+export function startOf(file: number, most: number): Buffer {
+  const bytes = Buffer.alloc(most);
+  let at = 0;
+  for (let read = 1; read > 0 && at < most; at += read) read = readSync(file, bytes, at, most - at, at);
+  return bytes.subarray(0, at);
+}
+
+/** Removes the tests' folder for pictures with all in it, also what the tests have closed, or the link that they put in its place. It never throws, since a run ends as its tests did. */
+export function removePictures(folder: string): void {
+  const remove = () => rmSync(folder, { recursive: true, force: true });
+  try {
+    remove();
+  } catch {
+    try {
+      open(folder);
+      within(folder, "", openFolders);
+      remove();
+    } catch {
+      // It is in the system's temporary folder, which the system clears.
+    }
+  }
+}
+
+/** Opens each folder in the one that this process is in, and those in them, as open says. It goes into each by its name alone, as within says why, and throws when it comes back to another folder than it left, as when that one was moved. */
+function openFolders(): void {
+  const here = statSync(".");
+  for (const name of readdirSync(".")) {
+    const folder = `./${name}`; // Or chmod could take it for an option.
+    if (lstatSync(folder, { throwIfNoEntry: false })?.isDirectory() !== true) continue;
+    open(folder);
+    enter(folder, "");
+    openFolders();
+    process.chdir("..");
+    if (!isHere(here)) throw new HiveError("");
+  }
+}
+
+/** Lets only this user read, write and enter the folder, when they can't. What the tests left running can put a link in its place meanwhile. On a Mac, whose sandbox keeps them from other folders, `chmod -h` then changes only the link. Node has nothing that does that for a folder. Elsewhere they have no sandbox, and can change themselves what this would. */
+function open(folder: string): void {
+  if ((lstatSync(folder).mode & 0o700) === 0o700) return;
+  if (process.platform === "darwin") execFileSync("/bin/chmod", ["-h", "700", folder], { stdio: "ignore" });
+  else chmodSync(folder, 0o700);
+}
+
+/** The code that a run was handed in with, or that its tests started on in the checkout, or why git couldn't say. */
 export type Of = { commit: string | null; uncommitted: boolean } | { why: string };
 
 /** Which code `checkout` has now: its commit, or null when it has none yet, and whether git shows changes, with files that it doesn't follow. */
@@ -194,7 +339,7 @@ export function keepPictures(checkout: string, runs: RunCame[], of: Of, machines
   ];
 }
 
-/** Saves them, and gives back null, or why it couldn't. What is there goes first, and then also what was saved only in part. A link there is removed and not followed. */
+/** Saves them, and gives back null, or why it couldn't. What is there goes first, and then also what was saved only in part. A link there is removed and not followed, also one that what the tests left running puts there meanwhile. */
 function whyNotSaved(checkout: string, taken: Pictures["taken"], run: object): string | null {
   const folder = path.join(checkout, SCREENS);
   const clear = () => rmSync(folder, { recursive: true, force: true });
@@ -206,15 +351,19 @@ function whyNotSaved(checkout: string, taken: Pictures["taken"], run: object): s
     return saidBy(error);
   }
   try {
-    for (const { name, bytes } of taken) {
-      const file = openOwn(path.join(folder, name), "wx");
-      try {
-        writeFileSync(file, bytes);
-      } finally {
-        closeSync(file);
+    const replaced = `something replaced ${SCREENS} meanwhile`;
+    within(folder, replaced, () => {
+      for (const { name, bytes } of taken) {
+        const file = openOwn(name, "wx");
+        try {
+          writeFileSync(file, bytes);
+        } finally {
+          closeSync(file);
+        }
       }
-    }
-    writeOwn(path.join(folder, "run.json"), `${JSON.stringify(run, null, 2)}\n`, "wx");
+      writeOwn("run.json", `${JSON.stringify(run, null, 2)}\n`, "wx");
+      if (!isHere(lstatSync(folder, { throwIfNoEntry: false }))) throw new HiveError(replaced); // They are in a folder that was moved away.
+    });
     return null;
   } catch (error) {
     try {

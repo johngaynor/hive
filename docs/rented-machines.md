@@ -316,7 +316,7 @@ It breaks off no run. The dispatcher gives the machine no new runs, as with [`hi
 
 **hive uses this computer's own sign-in at AWS,** until you name a profile. It runs the `aws` command, and gives it no profile, key or region, so `aws` uses what the computer has. A sign-in made with `aws login` or `aws sso login` ends after some hours, and [the dispatcher](#let-hive-rent-by-itself) then rents nothing until you sign in again.
 
-**`hive rent profile <name>` has hive use an AWS profile instead,** for all that it asks AWS: in each `hive rent` command and in the dispatcher. It first asks AWS with that profile which machines are rented. When AWS answers, it saves the name in `~/.hive/dispatcher/aws-profile` and says `hive asks AWS with the profile <name>.` Otherwise it ends with 1, says why in the words below, and changes nothing. A dispatcher that runs uses the profile the next time that it asks AWS, with no restart.
+**`hive rent profile <name>` has hive use an AWS profile instead,** for all that it asks AWS: in each `hive rent` command, in the dispatcher and in `hive remote`, which [reads the bill](remote.md#the-tool-get_aws_bill). It first asks AWS with that profile which machines are rented. When AWS answers, it saves the name in `~/.hive/dispatcher/aws-profile` and says `hive asks AWS with the profile <name>.` Otherwise it ends with 1, says why in the words below, and changes nothing. A dispatcher that runs uses the profile the next time that it asks AWS, with no restart.
 
 To make a profile that doesn't expire:
 
@@ -338,7 +338,7 @@ The first makes nothing. It says in which AWS account, with which sign-in and wi
 - **It checks the profile by its own key.** An access key in `AWS_ACCESS_KEY_ID` is part of your own sign-in, and `aws` takes it before a profile's key, so hive leaves it out of that check. A region in `AWS_REGION` or `AWS_DEFAULT_REGION` still counts there, so a profile that you made by hand needs a region of its own for the dispatcher.
 - **When AWS refuses a step,** such as for want of `iam:CreateUser`, the command ends with 1 and says why, as in `hive couldn't make the IAM user hive-rent: <what aws said, in one line>.` What it made before stays. When `aws` gave no answer in 30 seconds, AWS may have done that step all the same, and a second run goes on from there. With no answer to the first check of the profile, it makes nothing, since the profile may be fine.
 
-**If hive made the user `hive-rent` for you before its policy covered only hive's machines, run `hive rent profile --make --yes` once.** Until then, its key can start and terminate any EC2 machine of the account. When the profile `hive-rent` works already, the two commands do only this:
+**If hive made the user `hive-rent` for you before its policy covered only hive's machines, run `hive rent profile --make --yes` once.** Until then, its key can start and terminate any EC2 machine of the account. Run it once too if hive made the user before its policy let hive [read the bill](remote.md#the-tool-get_aws_bill). When the profile `hive-rent` works already, the two commands do only this:
 
 - **`hive rent profile --make --yes` gives the user the policy again,** as it is at the end of this section, in place of the one called `hive-rent` that it has. It makes no user and no key, and then has hive ask AWS with the profile.
 - **`hive rent profile --make` changes nothing,** and says that the other would give the policy again.
@@ -383,6 +383,7 @@ The sign-in, or the profile's user, needs the permissions of the policy below. W
 4. **`ec2:CreateTags`** lets hive set tags in a launch alone. So the key can't put the tag on a machine that is there already, and then terminate that one.
 5. **`ec2:TerminateInstances`** lets hive give back a machine that has the tag, and no other.
 6. **`iam:PassRole`** lets hive give the machines [their role](#make-an-image), `hive-rent`, and no other.
+7. **`ce:GetCostAndUsage` and `ce:ListCostAllocationTags`** let `hive remote` read what AWS billed, for [`get_aws_bill`](remote.md#the-tool-get_aws_bill). They cover the costs of the whole account, and change nothing. Renting needs neither.
 
 ```json
 {
@@ -393,7 +394,8 @@ The sign-in, or the profile's user, needs the permissions of the policy below. W
     {"Effect": "Allow", "Action": "ec2:RunInstances", "Resource": ["arn:aws:ec2:*:*:launch-template/*", "arn:aws:ec2:*::image/*", "arn:aws:ec2:*:*:subnet/*", "arn:aws:ec2:*:*:network-interface/*", "arn:aws:ec2:*:*:security-group/*", "arn:aws:ec2:*:*:volume/*", "arn:aws:ec2:*:*:key-pair/*", "arn:aws:ec2:*:*:spot-instances-request/*"]},
     {"Effect": "Allow", "Action": "ec2:CreateTags", "Resource": "arn:aws:ec2:*:*:instance/*", "Condition": {"StringEquals": {"ec2:CreateAction": "RunInstances"}}},
     {"Effect": "Allow", "Action": "ec2:TerminateInstances", "Resource": "arn:aws:ec2:*:*:instance/*", "Condition": {"StringEquals": {"aws:ResourceTag/hive-rent": "yes"}}},
-    {"Effect": "Allow", "Action": "iam:PassRole", "Resource": "arn:aws:iam::*:role/hive-rent"}
+    {"Effect": "Allow", "Action": "iam:PassRole", "Resource": "arn:aws:iam::*:role/hive-rent"},
+    {"Effect": "Allow", "Action": ["ce:GetCostAndUsage", "ce:ListCostAllocationTags"], "Resource": "*"}
   ]
 }
 ```

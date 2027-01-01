@@ -1,10 +1,10 @@
 // Makes the AWS profile hive-rent, whose key doesn't expire: an IAM user with
-// only the policy that hive needs to rent, and an access key for it, which aws
-// itself saves on this computer. All of that is done with this computer's own
-// sign-in, whichever profile is set. hive never deletes a user or a key at AWS,
-// but a profile hive-rent that doesn't work gets the new key in place of its own.
-// When the profile works, the user only gets the policy again, which may have
-// been a wider one.
+// only the policy that hive needs to rent and to read the bill, and an access key
+// for it, which aws itself saves on this computer. All of that is done with this
+// computer's own sign-in, whichever profile is set. hive never deletes a user or a
+// key at AWS, but a profile hive-rent that doesn't work gets the new key in place
+// of its own. When the profile works, the user only gets the policy again, in place
+// of the one that it has.
 
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,7 +27,8 @@ const POLICY = `{
     {"Effect": "Allow", "Action": "ec2:RunInstances", "Resource": ["arn:aws:ec2:*:*:launch-template/*", "arn:aws:ec2:*::image/*", "arn:aws:ec2:*:*:subnet/*", "arn:aws:ec2:*:*:network-interface/*", "arn:aws:ec2:*:*:security-group/*", "arn:aws:ec2:*:*:volume/*", "arn:aws:ec2:*:*:key-pair/*", "arn:aws:ec2:*:*:spot-instances-request/*"]},
     {"Effect": "Allow", "Action": "ec2:CreateTags", "Resource": "arn:aws:ec2:*:*:instance/*", "Condition": {"StringEquals": {"ec2:CreateAction": "RunInstances"}}},
     {"Effect": "Allow", "Action": "ec2:TerminateInstances", "Resource": "arn:aws:ec2:*:*:instance/*", "Condition": {"StringEquals": {"aws:ResourceTag/hive-rent": "yes"}}},
-    {"Effect": "Allow", "Action": "iam:PassRole", "Resource": "arn:aws:iam::*:role/hive-rent"}
+    {"Effect": "Allow", "Action": "iam:PassRole", "Resource": "arn:aws:iam::*:role/hive-rent"},
+    {"Effect": "Allow", "Action": ["ce:GetCostAndUsage", "ce:ListCostAllocationTags"], "Resource": "*"}
   ]
 }`;
 

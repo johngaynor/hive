@@ -838,7 +838,7 @@ test("a hive remote that launchd started warns in its log of an address whose ne
   process.kill(pid, "SIGTERM");
   assert.deepEqual(await ended, [0, null]);
   const [warning, serving] = logOfRemote(mini).split("\n");
-  assert.equal(warning, `Warning: hive remote's tokens and what it says of your cards and rented machines cross the network of ${network} unencrypted, unless something else encrypts it, such as a VPN. Others on that network may read them. Put this computer's Tailscale address in ${mini.home}/.hive/address instead, and run node ${CLI} install remote again.`);
+  assert.equal(warning, `Warning: hive remote's tokens and what it says of your cards, rented machines and AWS bill cross the network of ${network} unencrypted, unless something else encrypts it, such as a VPN. Others on that network may read them. Put this computer's Tailscale address in ${mini.home}/.hive/address instead, and run node ${CLI} install remote again.`);
   assert.match(serving!, /^Serving how your cards stand and what your rented machines cost, for AI apps, at .*, and at no other address\. /);
 });
 
