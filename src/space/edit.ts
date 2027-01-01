@@ -27,20 +27,19 @@ import { DESIGN_KINDS, parseDesigns } from "../repo/design.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { hiveFolder } from "../files.ts";
 import { filesIn } from "../factory/expand.ts";
-import { asWord, inOneLine, quoted } from "../plain.ts";
+import { asWord, inOneLine, plain, quoted } from "../plain.ts";
 import { FactoryError, SPEC, readScorers, readSpec } from "../factory/factory.ts";
 import { HOST, canBeRepo, fetchImport, folderOf, isOnlySettings, linkTo, readImports, withBundles } from "../factory/imports.ts";
 import type { Import } from "../factory/imports.ts";
 import { isThere, namesIn, readFile } from "../factory/read.ts";
 import { SCHEMA_VERSION, mapping } from "../factory/schema.ts";
 import { checkoutOf, git, whyHidden } from "../git/git.ts";
-import { newestOf } from "../git/origin.ts";
 import { signed, worktreesIn } from "../git/place.ts";
 import { readRun } from "../card/run-file.ts";
 import { asOnOrigin } from "./repo-factory.ts";
 import type { RepoAt } from "./repo-factory.ts";
-import { askNewest } from "./shared.ts";
-import { SpacesUnread, USUAL_SOURCE, eachLink, factoryOfSpace, followedRepos, goingByFactory, isHeld, isOfBare, isOfNoCheckout, linkedCheckout, linkedRepos, listed, ownFactories, repoCalled, reposFor, resolveFactory, spacesWith, whoseFactory, whyNotFor, whyUnopened } from "./space.ts";
+import { USUAL_SOURCE, askNewest } from "./shared.ts";
+import { SpacesUnread, eachLink, factoryOfSpace, followedRepos, goingByFactory, isHeld, isOfBare, isOfNoCheckout, linkedCheckout, linkedRepos, listed, ownFactories, repoCalled, reposFor, resolveFactory, spacesWith, whoseFactory, whyNotFor, whyUnopened } from "./space.ts";
 import { linear, openIssues } from "../trackers/linear.ts";
 import { watchOf } from "../watch/file.ts";
 import { isWorktree, worktreesOf } from "../git/worktree.ts";
@@ -841,7 +840,7 @@ function sharedFactory(flag: string, name: string, source = USUAL_SOURCE, refuse
 function withMade<T>({ name, owner, repo, commit: given }: SharedFactory, refuse: (why: string) => HiveError, use: (made: Made) => T): T {
   const making = folderToMakeIn(refuse);
   try {
-    const newest = given === undefined ? newestOf(owner, repo) : { commit: given };
+    const newest = given === undefined ? askNewest()(owner, repo) : { commit: given };
     if ("why" in newest) throw refuse(newest.why);
     const { commit } = newest;
     const at = `factories/${name}`;
@@ -1038,16 +1037,24 @@ interface Rewritten {
  * there isn't, a commit that GitHub can't be asked for, and a factory that can't be
  * used at the new commit, and then changes no file. A space that has nothing to move
  * is told why.
+ *
+ * With `shown`, the `imports` that a dry run gave, as `plain` prints them, GitHub isn't
+ * asked which commit is the newest. Only the import files there move, each to the
+ * commit that it has there, and when that would change any other lines than those, it
+ * refuses. So the tile Space writes what it showed, and nothing else.
  */
-export function updateSpace({ space, dryRun = false }: { space: string; dryRun?: boolean }): SpaceChange {
+export function updateSpace({ space, shown, dryRun = false }: { space: string; shown?: Pick<MovedImport, "file" | "to">[]; dryRun?: boolean }): SpaceChange {
   const refuse = (why: string) => new HiveError(`The space ${space === "" ? "with no name" : space} can't be updated, since ${why}`);
   const { folder, file, doc } = spaceYaml(space, refuse);
-  const newest = askNewest();
+  const ask = askNewest();
+  const asPrinted = (value: unknown) => JSON.stringify(value, (_key, each) => (typeof each === "string" ? plain(each) : each));
   const imports: MovedImport[] = [];
   const writes: Rewritten[] = [];
   const still: string[] = [];
   for (const own of ownNamed(folder, file, doc, refuse)) {
-    const moved = movedFactory(path.join(folder, "factories", own), newest, refuse);
+    const at = path.join("factories", own);
+    const newest: Newest = ({ owner, repo, file, commit }) => (shown === undefined ? ask(owner, repo) : { commit: shown.find((one) => one.file === plain(path.join(at, file)))?.to ?? commit });
+    const moved = movedFactory(path.join(folder, at), newest, refuse);
     if (moved.rewritten.length === 0) still.push(moved.imports === 0 ? `Its factory ${own} imports nothing.` : `Its factory ${own} is at the newest commit of all that it imports.`);
     for (const { link, before, after, ...one } of moved.rewritten) {
       imports.push({ ...one, file: path.relative(folder, link), ...lineDiff(before, after) });
@@ -1057,6 +1064,7 @@ export function updateSpace({ space, dryRun = false }: { space: string; dryRun?:
       else if (same.after !== after) throw refuse(`${same.link} and ${link} lead to one file, and each needs other lines there. ${BY_HAND}`);
     }
   }
+  if (shown !== undefined && asPrinted(imports) !== asPrinted(shown)) throw refuse("its hive.yaml or its import files aren't as they were when these lines were shown. Look at the update again.");
   const isMoved = imports.length > 0;
   const none = still.length > 0 ? still : [`The space ${space} names no factory of its own, so nothing was written.`];
   const change: SpaceChange = {
@@ -1099,15 +1107,18 @@ interface MovedText extends Pick<MovedImport, "repo" | "path" | "from" | "to" | 
   after: string;
 }
 
-/** How many import files the space's own factory in `own` has, and each that names another commit than the newest, as `newest` gives it, with its text at that one. It writes nothing there, and throws what `refuse` makes of why the factory can't be used so. */
-function movedFactory(own: string, newest: ReturnType<typeof askNewest>, refuse: (why: string) => HiveError): { imports: number; rewritten: MovedText[] } {
+/** The commit that an import file is to name, or why there is none to give. */
+type Newest = (one: Import) => { commit: string } | { why: string };
+
+/** How many import files the space's own factory in `own` has, and each that names another commit than the one that `newest` gives for it, with its text at that one. It writes nothing there, and throws what `refuse` makes of why the factory can't be used so. */
+function movedFactory(own: string, newest: Newest, refuse: (why: string) => HiveError): { imports: number; rewritten: MovedText[] } {
   const unusable = (problems: string[]) => refuse(`${whoseFactory(own)}, which it names, can't be used:\n${problems.map((problem) => `- ${inOneLine(problem)}`).join("\n")}`);
   const { imports, problems } = readImports(own);
   if (problems.length > 0) throw unusable(problems);
   // Before GitHub is asked, which can take long, so that writeImports sees each change that is made from here on.
   const texts = new Map(imports.map(({ file }) => [file, readOr(() => readFileSync(path.join(own, file), "utf8"), refuse)]));
   const behind = imports.flatMap((one) => {
-    const now = newest(one.owner, one.repo);
+    const now = newest(one);
     if ("why" in now) throw refuse(now.why);
     return now.commit === one.commit ? [] : [{ one, to: now.commit }];
   });
@@ -1300,7 +1311,10 @@ function withNames(text: string, selector: unknown, gone: string[], added: strin
   return [...lines.filter(isGone).map(({ from, to }) => ({ start: from, end: to, put: "" })), ...(names.length === 0 ? [] : [{ start: end, end, put: names.map((name) => `${dashes[0]}${name}\n`).join("") }])];
 }
 
-/** Writes each of `writes`, all or none: each beside the file, under a name that hive reads no import by, and all of them in their places only then. It throws what `refuse` makes of why it can't, and of a file that has another text by then, or that its link no longer leads to, since checking a factory can take a fetch. */
+/** Why a change couldn't be made whole, when a file that it had changed by then couldn't be put back either. After any other HiveError of a change, nothing was changed. */
+export class HalfWritten extends HiveError {}
+
+/** Writes each of `writes`, all or none, but for a HalfWritten: each beside the file, under a name that hive reads no import by, and all of them in their places only then. It throws what `refuse` makes of why it can't, and of a file that has another text by then, or that its link no longer leads to, since checking a factory can take a fetch. */
 function writeImports(writes: Rewritten[], refuse: (why: string) => HiveError): void {
   const beside = (file: string) => path.join(path.dirname(file), `.${path.basename(file)}.new-${process.pid}`);
   const placed: Rewritten[] = [];
@@ -1324,7 +1338,8 @@ function writeImports(writes: Rewritten[], refuse: (why: string) => HiveError): 
     });
     const left = stuck.map(({ link, before, after }) => `\n${link} was changed already, and couldn't be put back. Put these lines there again:\n${lineDiff(before, after).removed.map((line) => `  ${line}`).join("\n")}`).join("");
     if (error instanceof HiveError) throw error; // Nothing was in its place yet.
-    throw refuse(`hive can't write its import files: ${(error as Error).message}${left}`);
+    const why = refuse(`hive can't write its import files: ${(error as Error).message}${left}`);
+    throw stuck.length === 0 ? why : new HalfWritten(why.message);
   } finally {
     for (const { file } of writes) rmSync(beside(file), { force: true });
   }
