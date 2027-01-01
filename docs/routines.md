@@ -253,8 +253,8 @@ A factory can hold routines of its own: each folder with a `factory.yaml` right 
 - **One with the name of a routine that hive has for every repo is used in place of that one,** also when something is wrong with it. So hive looks first in the factory, then in `routines/` of its checkout, and then at [the commit that `routines/source.yaml` names](#where-the-routines-are).
 - **It is written and checked as any other routine,** as [Writing a routine](#writing-a-routine) says, and can [extend an import](#a-routine-that-extends-an-import).
 - **Only those in the factory's own folder count.** A factory that extends another doesn't get the routines of that one.
-- **What is wrong with one keeps only that one from being done.** Cards still go through the factory, and `hive do` lists the other routines and says below them why that one can't be used. As in `routines/` of the checkout, a folder whose `factory.yaml` hive can't find, as in a closed one, is left out with nothing said, and a routine of that name that hive has for every repo is then used.
-- **When the factory's `routines/` itself can't be read,** as when it is closed or is a link to nothing, the repo has only the routines that hive has for every repo. `hive do` with no name says why below the list: `The routines of the factory small can't be read: `, and then why.
+- **What is wrong with one keeps only that one from being done.** Cards still go through the factory, and `hive do` lists the other routines and says below them why that one can't be used. Unlike in `routines/` of the checkout, that goes for a closed folder and for a link to nothing too.
+- **When the factory's `routines/` itself can't be read,** as when it is closed or is a link to nothing, `hive do` with no name lists only the routines that hive has for every repo, and says why below them: `The routines of the factory small can't be read: `, and then why. With any name, also that of an automation or of a routine that hive has for every repo, it starts nothing and says why, since the factory may have a routine of that name.
 - **When hive can't tell which factory it is, the repo has only the routines that hive has for every repo.** That is so when the repo is in no space or in more than one, when the factory can't be used or isn't for the repo, and in the folder of a space with several repos when none is named. `hive do` with no name then says why below the list, as it does [of the automations](#an-automation-of-a-factory). With a name that both the factory and hive have a routine of, it then does hive's, and doesn't say that the factory has one too. Only in the folder of a space with several repos does it do none, and asks for the repo.
 - **A run goes on as it began** when the routine's files change meanwhile.
 
@@ -402,7 +402,9 @@ hive starts nothing, and exits with 1, when:
 
 | When | What it says |
 | -- | -- |
-| Neither a routine nor an automation has the name | `There is no routine or automation nope.`, and then the list. In the folder of a space with several repos, with no `--repo`, it says this of any name that no routine has, and below the list that the repo has to be named |
+| Neither a routine nor an automation has the name | `There is no routine or automation nope.`, and then the list |
+| No routine that hive has for every repo has the name, in the folder of a space with several repos with no `--repo` | `hive can't tell whether there is a routine or automation nope:`, then that the repo has to be named, with `hive do --repo <name> nope`, and then the list of the routines |
+| The factory's [`routines/` can't be read](#the-routines-of-a-factory), whatever the name | `hive can't tell whether the repo's factory has a routine called nope:`, and then why |
 | No routine that hive has for every repo has the name, and hive can't tell which automations or [routines of its own](#the-routines-of-a-factory) the factory has, since the factory can't be used or the repo is in no space | `There is no routine nope, and hive can't tell whether an automation is called that:`, then why, and then the list of the routines |
 | Both have it, whether the routine is the factory's own or one that hive has for every repo, and also when the automation is off | `flaky-tests is both a routine and an automation of the factory small. Rename one of them.` |
 | The automation is off | `The automation tidy-notes is off: its automation.md has enabled: false.` |
@@ -410,6 +412,6 @@ hive starts nothing, and exits with 1, when:
 
 To tell whether both have the name, `hive do` reads the factory for a routine too, and [fetches what that imports](the-factory-spec.md#fetching-them) if it isn't fetched yet. When the factory can't be read, or the repo is in no space, a routine that hive has for every repo runs all the same.
 
-While [hive's own routines](#where-the-routines-are) can't be used, such as when their commit can't be fetched, hive can't tell whether one of them has the name. An automation of that name then starts all the same. With any other name, `hive do` says why the routines can't be used, and exits with 1. When it can't tell of the automations either, for another reason, such as that the space has several repos and none is named, it says that below.
+While [hive's own routines](#where-the-routines-are) can't be used, such as when their commit can't be fetched, hive can't tell whether one of them has the name. An automation of that name then starts all the same. With any other name, `hive do` says why the routines can't be used, and exits with 1. When it can't tell of the factory's own routines and automations either, for another reason, such as that the space has several repos and none is named, it says that below.
 
 [The view Routines in Herdr](your-cards-in-herdr.md#the-view-routines) has only the routines.

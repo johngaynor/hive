@@ -193,8 +193,11 @@ const AUTOMATIONS: PickedFor = { called: "the list of automations", naming: "hiv
 
 /** Does the routine called `name` on the repo that hive is run in, or on the one called `repo` from its space's folder, or starts the automation of that name of the factory that the repo's cards go through. The routine is that factory's own, or else one that hive has for every repo. With no `name`, lists both. */
 export async function doNamed(name?: string, repo?: string): Promise<void> {
-  const here = await automationsHere(repo);
+  const here = await automationsHere(repo, name === undefined ? AUTOMATIONS : { called: "this routine or automation", naming: `hive do --repo <name> ${name}` });
   if (name === undefined) return say(listWith(here));
+  const unread = unreadIn(here);
+  // Also for the name of one of hive's own or of an automation, since the factory may have a routine of that name.
+  if (unread !== null) return fail(`hive can't tell whether the repo's factory has a routine called ${name}:\n${unread}`);
   const named = (folder: string) => path.basename(folder) === name;
   const factory = folderOf(here);
   // First those of the factory and then the checkout's own, since neither needs hive's commit to be fetched.
@@ -218,23 +221,23 @@ export async function doNamed(name?: string, repo?: string): Promise<void> {
 /** The folder of the factory that the repo's cards go through, by what automationsHere gave, or null when that can't be told. */
 const folderOf = (here: WithAutomations | Untold | null) => (here === null || "why" in here ? null : here.folder);
 
-/** Why the routines of the factory in `here` can't be read, or nothing when they can, or that factory can't be told. */
-function unreadIn(here: WithAutomations | Untold | null): string[] {
+/** Why the routines of the factory in `here` can't be read, or null when they can, or that factory can't be told. */
+function unreadIn(here: WithAutomations | Untold | null): string | null {
   const factory = folderOf(here);
-  const why = factory === null ? null : whyUnread(factory);
-  return why === null ? [] : [why];
+  return factory === null ? null : whyUnread(factory);
 }
 
-/** Starts the card of the automation called `name`, which neither a routine of the factory nor one of `found` is called, as hive run starts a card of its text. `here` is what automationsHere gave for `repo`. When there is none, or hive can't tell, it says so, and lists what there is. While some routines can't be found, one of them may be called that, so it then says only why they can't, and why it can't tell of the automations either, if that is for another cause. */
+/** Starts the card of the automation called `name`, which neither a routine of the factory nor one of `found` is called, as hive run starts a card of its text. `here` is what automationsHere gave for `repo`. When there is none, or hive can't tell, it says so, and lists what there is. While some routines can't be found, one of them may be called that, so it then says only why they can't, and why it can't tell of the factory's routines and automations either, if that is for another cause. */
 async function startNamed(name: string, found: Found, here: WithAutomations | Untold | null, repo?: string): Promise<void> {
   const isNone = here === null || "why" in here || cardOfAutomation(here, name) === null;
   if (isNone && found.problem !== null) {
     const causes = found.problem.split("\n- ").slice(1).map((one) => one.slice(one.indexOf(": ") + 2)); // Without the file that each is of.
     const other = here !== null && "why" in here && !causes.every((cause) => here.why.includes(cause)) ? here.why : null; // The factory often imports the same commit.
-    return fail([found.problem, ...unreadIn(here), ...(other === null ? [] : [`Nor can hive tell whether an automation is called ${name}:\n${other}`])].join("\n\n"));
+    return fail([found.problem, ...(other === null ? [] : [`Nor can hive tell whether the repo's factory has a routine or automation ${name}:\n${other}`])].join("\n\n"));
   }
-  if (here !== null && "why" in here && !here.unnamed) {
-    fail(`There is no routine ${name}, and hive can't tell whether an automation is called that:\n${here.why}\n`);
+  if (here !== null && "why" in here) {
+    const untold = here.unnamed ? `hive can't tell whether there is a routine or automation ${name}:` : `There is no routine ${name}, and hive can't tell whether an automation is called that:`;
+    fail(`${untold}\n${here.why}\n`);
     return complain(listRoutines(found));
   }
   if (isNone) {
@@ -264,14 +267,14 @@ interface Untold {
   unnamed: boolean;
 }
 
-/** What automationsIn gives for the repo that hive is run in, or for the one called `repo`, or null in a folder that is in no checkout and is no space's. It throws when no repo here is called `repo`. */
-async function automationsHere(repo?: string): Promise<WithAutomations | Untold | null> {
-  if (repo !== undefined) return automationsIn(await pickedRepo(AUTOMATIONS, repo));
+/** What automationsIn gives for the repo that hive is run in, or for the one called `repo`, or null in a folder that is in no checkout and is no space's. It throws when no repo here is called `repo`. `what` is what the repo is picked for, as why it can't be told which one says it. */
+async function automationsHere(repo: string | undefined, what: PickedFor): Promise<WithAutomations | Untold | null> {
+  if (repo !== undefined) return automationsIn(await pickedRepo(what, repo));
   let unnamed = false;
   try {
     if (checkoutOf(process.cwd()) === null && spaceAt(process.cwd()) === null) return null;
     unnamed = severalHere() !== null;
-    return automationsIn(await pickedRepo(AUTOMATIONS));
+    return automationsIn(await pickedRepo(what));
   } catch (error) {
     return { why: wrongWith(error), unnamed };
   }
@@ -279,7 +282,7 @@ async function automationsHere(repo?: string): Promise<WithAutomations | Untold 
 
 /** The list of the routines `found` and those of the factory in `here`, and below it the automations there that are on, or why hive can't tell of the factory's. */
 function listWith(here: WithAutomations | Untold | null, found = findRoutines()): string {
-  const listed = [listRoutines(withFactory(found, folderOf(here))), ...unreadIn(here)].join("\n\n");
+  const listed = [listRoutines(withFactory(found, folderOf(here))), unreadIn(here)].filter((part) => part !== null).join("\n\n");
   if (here === null) return listed;
   if ("why" in here) return `${listed}\n\n${here.why}`;
   const on = here.automations.filter(({ isOn }) => isOn).map(({ name, displayName }) => ({ name: inOneLine(name), displayName: inOneLine(displayName) }));

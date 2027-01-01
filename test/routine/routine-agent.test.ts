@@ -71,11 +71,13 @@ for (const where of ["the folder of a space with two repos", "a checkout in a sp
 
 /** Where the list of the routines comes in what hive says, in a row of REFUSED. */
 const LIST = "<the routines>\n";
+/** What hive do says first of a `name` that none of the routines for every repo has, in the folder of a space with two repos with none named. */
+const unnamed = (name: string, web: string, api: string) => `hive can't tell whether there is a routine or automation ${name}:\nThe space acme has several repos, so hive can't tell which one this routine or automation is for:\n  repos/api → ${api}\n  repos/web → ${web}\nName the repo: hive do --repo <name> ${name}\n`;
 /** Each row is where hive do is refused, its arguments, and what hive says, by the main folders of web and of api. */
 const REFUSED: [what: string, where: RunFrom, args: string[], says: (web: string, api: string) => string][] = [
   ["no --repo", "the folder of a space with two repos", ["flaky-tests"], (web, api) => `The space acme has several repos, so hive can't tell which one this routine is for:\n  repos/api → ${api}\n  repos/web → ${web}\nName the repo: hive do --repo <name> <routine>\n`],
   ["a name that no repo has", "the folder of a space with two repos", ["--repo", "shop", "flaky-tests"], (web, api) => `The space acme has no repo named shop:\n  repos/api → ${api}\n  repos/web → ${web}\n`],
-  ["no --repo and a routine that there is none of", "the folder of a space with two repos", ["nope"], (web, api) => `There is no routine or automation nope.\n${LIST}\nThe space acme has several repos, so hive can't tell which one the list of automations is for:\n  repos/api → ${api}\n  repos/web → ${web}\nName the repo: hive do --repo <name> <automation>\n`],
+  ["no --repo and a routine that there is none of", "the folder of a space with two repos", ["nope"], (web, api) => `${unnamed("nope", web, api)}\n${LIST}`],
   ["a name that no repo has and one that no routine has", "the folder of a space with two repos", ["--repo", "shop", "nope"], (web, api) => `The space acme has no repo named shop:\n  repos/api → ${api}\n  repos/web → ${web}\n`],
   ["another repo's name", "a checkout in a space with two repos", ["--repo", "api", "flaky-tests"], (_, api) => `This is the repo web, and not api. Run this from ${api}, or from the space's folder.\n`],
   ["a name that no repo has", "a checkout in a space with two repos", ["--repo", "shop", "flaky-tests"], (web, api) => `This is the repo web, and not shop. The space acme has no repo named shop:\n  repos/api → ${api}\n  repos/web → ${web}\n`],
@@ -183,58 +185,83 @@ for (const [where, args] of [["a checkout in a space with two repos", []], ["the
   });
 }
 
-/** Each row is a routines/ of a factory that is there and can't be read, how it is made so, and the start of why. */
-const CLOSED: [what: string, make: (routines: string) => void, why: string][] = [
-  ["is closed", (routines) => { addRoutine(routines, "tidy"); chmodSync(routines, 0o000); }, "EACCES: "],
-  ["is a link to nothing", (routines) => symlinkSync("nowhere", routines), "ENOENT: "],
+test("hive do with the name of a routine of one repo's factory, from the folder of a space with two repos and with no --repo, says that the repo has to be named, and not that there is no such routine", (t) => {
+  const claude = fakeClaude(t, []);
+  const { checkout, other, from } = oursForWeb(t, "the folder of a space with two repos", "tidy");
+  const { status, stdout, stderr } = hive(from, "do", "tidy");
+  assert.deepEqual([status, stdout, claude.calls()], [1, "", []]);
+  assert.ok(stderr.startsWith(`${unnamed("tidy", checkout, other)}\nThe routines, `), stderr);
+  assert.deepEqual(rowsIn(stderr), SHIPPED);
+});
+
+/** Each row is a folder that is there and can't be read, how `folder` with its routine or routines is made so, and the start of why. */
+const CLOSED: [what: string, make: (folder: string) => void, why: string][] = [
+  ["is closed", (folder) => chmodSync(folder, 0o000), "EACCES: "],
+  ["is a link to nothing", (folder) => { rmSync(folder, { recursive: true }); symlinkSync("nowhere", folder); }, "ENOENT: "],
 ];
 for (const [what, make, why] of CLOSED) {
-  test(`when the routines/ of the repo's factory ${what}, hive do lists the routines that hive has for every repo and says why below them, also when it is given a name that none has`, (t) => {
+  test(`when the routines/ of the repo's factory ${what}, hive do lists the routines that hive has for every repo and says why below them, and with any name says only why, and starts nothing`, (t) => {
+    const claude = fakeClaude(t, []);
     let routines = "";
     const { checkout } = ours(t, "a checkout in a space with two repos", (factory) => {
       automate(factory, "sweep");
       routines = path.join(factory, "routines");
+      for (const name of ["security", "tidy"]) addRoutine(routines, name);
       make(routines);
     });
+    const before = leftIn(checkout);
     try {
-      const [listed, named] = [hive(checkout, "do"), hive(checkout, "do", "tidy")];
-      assert.deepEqual([listed.status, listed.stderr, named.status, named.stdout], [0, "", 1, ""]);
+      const listed = hive(checkout, "do");
+      assert.deepEqual([listed.status, listed.stderr], [0, ""]);
       assert.deepEqual(rowsIn(listed.stdout), SHIPPED);
       const [problem, automations, ...others] = belowRoutines(listed.stdout).trim().split("\n\n");
       assert.ok(problem!.startsWith(`The routines of the factory ours can't be read: ${why}`), problem);
       assert.ok(automations!.startsWith("The automations of the factory ours, "), automations);
       assert.deepEqual(others, []);
-      assert.equal(named.stderr, `There is no routine or automation tidy.\n${listed.stdout}`);
-
-      unfetchShipped(t);
-      const neither = hive(checkout, "do", "tidy").stderr.trimEnd().split("\n\n");
-      assert.ok(neither[0]!.startsWith("The routines that routines/source.yaml names can't be used:\n"), neither[0]);
-      assert.deepEqual(neither.slice(1), [problem], "why neither can be told");
+      // Hive's own, the factory's automation, and one that neither is, which the factory has where it is closed.
+      for (const name of ["security", "sweep", "tidy"]) {
+        const { status, stdout, stderr } = hive(checkout, "do", name);
+        assert.deepEqual([status, stdout, stderr], [1, "", `hive can't tell whether the repo's factory has a routine called ${name}:\n${problem}\n`]);
+      }
+      assert.deepEqual([leftIn(checkout), claude.calls()], [before, []]);
     } finally {
       if (existsSync(routines)) chmodSync(routines, 0o700); // So that it can be cleared away.
     }
   });
 }
 
-test("a card starts through a factory with a routine that can't be used, and hive do lists the others and says below them why that one can't", (t) => {
-  fakeClaude(t, [asks]);
-  const { checkout, factory } = ours(t, "a checkout in a space with two repos", (factory) => {
-    for (const name of ["security", "tidy"]) addRoutine(path.join(factory, "routines"), name);
-    broken(path.join(factory, "routines/security"));
-  });
-  const started = hive(checkout, "run", "Tidy the notes");
-  assert.deepEqual([started.status, started.stderr], [0, ""]);
-  assert.equal(readRun(path.join(`${checkout}-worktrees`, "tidy-the-notes"))!.factory, factory);
-
-  const { status, stdout, stderr } = hive(checkout, "do");
-  assert.deepEqual([status, stderr], [0, ""]);
-  assert.deepEqual(rowsIn(stdout), [...SHIPPED.filter(([name]) => name !== "security"), ["tidy", "My own tidy"]], "hive's own of that name isn't used in its place");
-  assert.ok(belowRoutines(stdout).startsWith(`\n\n${path.join(factory, "routines/security")} can't be used:\n- factory.yaml: `), stdout);
-});
-
-const HEAD = "\n\nThe automations of the factory ours, each started with ";
 /** Has the factory in `folder` be one that can't be read. */
 const broken = (folder: string) => writeFileSync(path.join(folder, "factory.yaml"), "name: Broken\n");
+for (const [what, make, why] of [["has a factory.yaml that can't be used", broken, ""], ...CLOSED] as const) {
+  test(`a card starts through a factory with a routine whose folder ${what}, and hive do lists the others and says below them why that one can't be used, and doesn't do hive's own of that name`, (t) => {
+    const claude = fakeClaude(t, [asks]);
+    const { checkout, factory } = ours(t, "a checkout in a space with two repos", (factory) => {
+      for (const name of ["security", "tidy"]) addRoutine(path.join(factory, "routines"), name);
+      make(path.join(factory, "routines/security"));
+    });
+    const folder = path.join(factory, "routines/security");
+    try {
+      const started = hive(checkout, "run", "Tidy the notes");
+      assert.deepEqual([started.status, started.stderr], [0, ""]);
+      assert.equal(readRun(path.join(`${checkout}-worktrees`, "tidy-the-notes"))!.factory, factory);
+
+      const { status, stdout, stderr } = hive(checkout, "do");
+      assert.deepEqual([status, stderr], [0, ""]);
+      assert.deepEqual(rowsIn(stdout), [...SHIPPED.filter(([name]) => name !== "security"), ["tidy", "My own tidy"]]);
+      const problem = `${folder} can't be used:\n- factory.yaml: `;
+      const below = belowRoutines(stdout);
+      assert.ok(below.startsWith(`\n\n${problem}`) && below.includes(why), below);
+
+      const named = hive(checkout, "do", "security");
+      assert.deepEqual([named.status, named.stdout, claude.calls().length], [1, "", 1], "only the card's agent ran");
+      assert.ok(named.stderr.startsWith(problem) && named.stderr.includes(why), named.stderr);
+    } finally {
+      if (existsSync(folder)) chmodSync(folder, 0o700); // So that it can be cleared away.
+    }
+  });
+}
+
+const HEAD = "\n\nThe automations of the factory ours, each started with ";
 /** Each row is what the space's factory is, where hive do is run with no name, and what comes below the routines, by the main folders of web and of api. */
 const LISTS: [what: string, change: (factory: string) => void, where: RunFrom, below: RegExp | ((web: string, api: string) => string)][] = [
   [
@@ -310,7 +337,7 @@ for (const [what, change, name, says] of NOT_STARTED) {
 
 /** Each row is why hive can't tell the automations of `tidy`, with where hive do is run, and what it says of that. */
 const NEITHER_TOLD: [why: string, where: RunFrom, change: (factory: string) => void, says: RegExp][] = [
-  ["no repo is named", "the folder of a space with two repos", (factory) => automate(factory, "tidy"), /^The space acme has several repos, [^]*\nName the repo: hive do --repo <name> <automation>\n$/],
+  ["no repo is named", "the folder of a space with two repos", (factory) => automate(factory, "tidy"), /^The space acme has several repos, [^]*\nName the repo: hive do --repo <name> tidy\n$/],
   ["the factory can't be read", "the folder of a space with one repo", broken, /^The factory ours that the space names is the space's own, [^\n]*\n\S*\/ours can't be used:\n- factory\.yaml: /],
 ];
 for (const [why, where, change, says] of NEITHER_TOLD) {
@@ -321,7 +348,7 @@ for (const [why, where, change, says] of NEITHER_TOLD) {
     unfetchShipped(t);
     const { status, stdout, stderr } = hive(from, "do", "tidy");
     assert.deepEqual([status, stdout], [1, ""]);
-    const [routines, automations] = stderr.split("\n\nNor can hive tell whether an automation is called tidy:\n");
+    const [routines, automations] = stderr.split("\n\nNor can hive tell whether the repo's factory has a routine or automation tidy:\n");
     assert.match(routines!, /^The routines that routines\/source\.yaml names can't be used:\n- routines\/source\.yaml: git couldn't fetch [^\n]+$/);
     assert.match(automations ?? "", says);
     assert.deepEqual([leftIn(checkout), claude.calls()], [before, []]);

@@ -8,7 +8,7 @@ import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { HOST, canBeRepo, fetchImport, isNotFetched } from "../factory/imports.ts";
 import type { Fetchable } from "../factory/imports.ts";
-import { namesIn, readFile } from "../factory/read.ts";
+import { isThere, namesIn, readFile } from "../factory/read.ts";
 import { mapping, parseYaml } from "../factory/schema.ts";
 import { inOneLine } from "../plain.ts";
 
@@ -58,9 +58,13 @@ export function ownRoutines(root = ROUTINES): string[] {
 /** The folder with the routines that the factory in the folder `factory` holds itself. */
 const routinesIn = (factory: string) => path.join(factory, "routines");
 
-/** The folder of each routine that the factory in the folder `factory` holds itself, by name, whether or not it can be used. None when they can't be read, which whyUnread tells. */
+/**
+ * The folder of each routine that the factory in the folder `factory` holds itself, by name, whether or not it can be used. None when they can't be read, which whyUnread tells.
+ * Unlike ownRoutines, it gives one whose factory.yaml can't be looked at too, as in a closed folder or behind a link to nothing, so that hive's own of that name isn't used without a word.
+ */
 export function factoryRoutines(factory: string): string[] {
-  return ownRoutines(routinesIn(factory));
+  const names = namesIn(routinesIn(factory));
+  return "why" in names ? [] : names.map((name) => path.join(routinesIn(factory), name)).filter((folder) => isThere(path.join(folder, "factory.yaml")));
 }
 
 /** Why the routines that the factory in the folder `factory` holds itself can't be read, as when their folder is closed or is a link to nothing, or null when they can, or it holds none. */
