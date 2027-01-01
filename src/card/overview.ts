@@ -37,8 +37,8 @@ import { remoteOf } from "../remote/files.ts";
 import { MOST_TIMES, atEnd, isFinished, issuesShown, nextOf, position, ranTooOften, sentFor, waitsFor } from "./position.ts";
 import { routineToStart } from "../routine/routine.ts";
 import type { ToStart } from "../routine/routine.ts";
-import { findRoutines, routinesOfFactory, withFactory } from "../routine/source.ts";
-import type { Found, OfFactory } from "../routine/source.ts";
+import { findRoutines, fromOf, routinesOfFactory, withFactory } from "../routine/source.ts";
+import type { Found, OfFactory, RoutineFrom } from "../routine/source.ts";
 import { readRuns } from "../runner/runs.ts";
 import { standsHere } from "../runner/stands.ts";
 import { HiveError, saidBy } from "../error.ts";
@@ -274,8 +274,8 @@ interface Routines {
   running: RunningRoutine[];
   /** Those that ended, with a report or without one, the newest first, each with its repo's name as a running one has it. */
   ended: (EndedRoutine & { repo?: string })[];
-  /** Each routine that hive do lists, in its order, as routinesToStart gives them. None with no checkout. In a space with several repos, each is there for each repo, by repo, with the repo's name and its own `issues`. */
-  can: (ToStart & { repo?: string; issues?: string | null })[];
+  /** Each routine that hive do lists, in its order, as routinesToStart gives them, and where it comes from. None with no checkout. In a space with several repos, each is there for each repo, by repo, with the repo's name and its own `issues`. */
+  can: (ToStart & { from: RoutineFrom; repo?: string; issues?: string | null })[];
   /** There, and true, while the commit that routines/source.yaml names isn't fetched yet, so that `can` has none of the routines there. Not there with no checkout. */
   unfetched?: true;
   /** There, and true, while an import isn't fetched yet that the factory of the repo, or of one of several, gets routines from, so that `can` has none of these. */
@@ -545,7 +545,7 @@ export async function routinesOf(checkout: string | null, found: ToList = findRo
   if (checkout === null) return { running: [], ended: [], can: [], start: null, issues: null };
   const { repo, going, ended } = routinesIn(checkout);
   const ofFactory = ofFactoryOn(repo);
-  return { running: await runningOf(going), ended, can: routinesToStart(withFactory(found, ofFactory).folders), ...unfetchedIn(found, [ofFactory]), start: [...HIVE, "do"], issues: issuesOf(repo) };
+  return { running: await runningOf(going), ended, can: toStartWith(found, ofFactory), ...unfetchedIn(found, [ofFactory]), start: [...HIVE, "do"], issues: issuesOf(repo) };
 }
 
 /** What the view Routines needs of what findRoutines gives. */
@@ -553,6 +553,10 @@ type ToList = Pick<Found, "folders" | "unfetched">;
 
 /** The routines of the factory that the cards of the repo go through, found with no fetch, or null when hive can't tell which factory that is, such as of a repo in no space. hive do says why. */
 const ofFactoryOn = (repo: string): OfFactory | null => unlessGone(() => routinesOfFactory(factoryOf(repo, { fetch: false }), { fetch: false }));
+
+/** What can be started of `found` with the routines `ofFactory`, each with where it comes from. `read` gives what routinesToStart does for one folder. */
+const toStartWith = (found: ToList, ofFactory: OfFactory | null, read = (folder: string) => routinesToStart([folder])) =>
+  withFactory(found, ofFactory).folders.flatMap((folder) => read(folder).map((routine) => ({ ...routine, from: fromOf(folder, ofFactory) })));
 
 /** `unfetched` and `importUnfetched` of Routines, each only while it is so. `ofFactories` has what ofFactoryOn gives of each repo. */
 const unfetchedIn = ({ unfetched }: ToList, ofFactories: (OfFactory | null)[]): Pick<Routines, "unfetched" | "importUnfetched"> => ({
@@ -582,7 +586,7 @@ export async function routinesHere({ repo, repos, unread }: Pick<ReturnType<type
   });
   const running = await runningOf(onEach.flatMap(({ going }) => going));
   const ended = onEach.flatMap(({ ended }) => ended).sort((a, b) => orderedAt(b) - orderedAt(a));
-  /** What routinesToStart gives for each folder, so that what several repos have is read once. */
+  /** What routinesToStart gives for each folder, so that what several repos have is read once. Where it comes from isn't in it, since that can differ by repo. */
   const read = new Map<string, ToStart[]>();
   const toStart = (routine: string): ToStart[] => {
     const known = read.get(routine) ?? routinesToStart([routine]);
@@ -592,7 +596,7 @@ export async function routinesHere({ repo, repos, unread }: Pick<ReturnType<type
   const ofFactories = repos.map(({ folder }) => ofFactoryOn(folder));
   const can = repos.flatMap(({ name, folder }, i) => {
     const issues = issuesOf(folder);
-    return withFactory(found, ofFactories[i]!).folders.flatMap(toStart).map((routine) => ({ ...routine, repo: name, issues }));
+    return toStartWith(found, ofFactories[i]!, toStart).map((routine) => ({ ...routine, repo: name, issues }));
   });
   return { running, ended, can, ...unfetchedIn(found, ofFactories), start: [...HIVE, "do"], issues: null, unread: missing };
 }

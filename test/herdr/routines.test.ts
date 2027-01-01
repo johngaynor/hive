@@ -120,7 +120,7 @@ const UNFETCHED_LINES: [issues: string | null, line: string][] = [
 for (const [issues, line] of UNFETCHED_LINES) {
   test(`the row of a routine whose import isn't fetched says "${line}" with issues ${issues}`, () => {
     const at = { repo: "/code/api", routines: { can: [{ name: "flaky-tests", description: "", fetched: false }], issues } };
-    assert.deepEqual(startRows(at, new Map(), null), [{ id: "flaky-tests", name: "flaky-tests", repo: null, description: "", line, can: true, starting: false, why: null }]);
+    assert.deepEqual(startRows(at, new Map(), null), [{ id: "flaky-tests", name: "flaky-tests", repo: null, description: "", line, from: null, can: true, starting: false, why: null }]);
   });
 }
 
@@ -190,6 +190,39 @@ test("in the folder of a space with two repos, the tile Routines has a row with 
     assert.deepEqual([read(tag).texts[0]!.text, tag.tip, tag.high, tag.fill], [repo, repo, 18, "surface"]);
   }
 });
+
+const OWN = { what: "factory" };
+const HIVES = { what: "hive" };
+const SHARED = { what: "import", repo: "johngaynor/hive-factories" };
+const PARTS = { what: "import", repo: "acme/parts" };
+/** A routine that can be started, with where it is from, and on which repo of a space with several. */
+const canFrom = (name: string, from: object, repo?: string) => ({ name, description: `Does ${name}.`, card: false, from, ...(repo === undefined ? {} : { repo, issues: null }) });
+/** The texts of its row. */
+const rowOf = (name: string, repo?: string) => [...(repo === undefined ? [] : [repo]), name, `Does ${name}.`, "Start"];
+const FROM_SHARED = "Inherited from johngaynor/hive-factories";
+const ADDED = "Added by this factory";
+
+/** Each row is what the routines that can be started are from, what the panel read of them, by repo and then by name, and all the texts of their list. */
+const GROUPED: [what: string, can: object[], texts: string[]][] = [
+  ["an import and the factory", [canFrom("dead-code", SHARED), canFrom("security", SHARED), canFrom("tidy", OWN)], [FROM_SHARED, ...rowOf("dead-code"), ...rowOf("security"), ADDED, ...rowOf("tidy")]],
+  ["an import alone", [canFrom("dead-code", SHARED), canFrom("security", SHARED)], [FROM_SHARED, ...rowOf("dead-code"), ...rowOf("security")]],
+  ["the factory alone", [canFrom("tidy", OWN)], [ADDED, ...rowOf("tidy")]],
+  [
+    "the factory, hive and two imports", [canFrom("a", OWN), canFrom("b", HIVES), canFrom("c", SHARED), canFrom("d", PARTS), canFrom("e", OWN)],
+    ["Inherited from acme/parts", ...rowOf("d"), FROM_SHARED, ...rowOf("c"), "Inherited from hive", ...rowOf("b"), ADDED, ...rowOf("a"), ...rowOf("e")],
+  ],
+  [
+    "an import and the factory on each of two repos", ["api", "web"].flatMap((repo) => [canFrom("audit", OWN, repo), canFrom("dead-code", SHARED, repo), canFrom("security", SHARED, repo)]),
+    [FROM_SHARED, ...["api", "web"].flatMap((repo) => [...rowOf("dead-code", repo), ...rowOf("security", repo)]), ADDED, ...rowOf("audit", "api"), ...rowOf("audit", "web")],
+  ],
+];
+for (const [what, can, texts] of GROUPED) {
+  test(`with routines from ${what}, the tile Routines has them in a group for each, under its heading, and no other heading`, async () => {
+    const seen = can.some((routine) => "repo" in routine) ? SEEN_ACROSS : SEEN;
+    const { draw } = await routinesTile({ ...seen, routines: { ...seen.routines, can } });
+    assert.deepEqual(draw().texts.slice(0, -1).map(({ text }) => text), texts); // The last says that none runs.
+  });
+}
 
 const NOT_FETCHED = "hive's routines aren't fetched yet. hive do fetches them.";
 const IMPORT_NOT_FETCHED = "Any routines that the factory imports aren't fetched yet, and take the place of hive's own of the same name. hive do in the repo fetches them.";

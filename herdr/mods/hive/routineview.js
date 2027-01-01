@@ -3,7 +3,10 @@
 // the left of the head row reads what they are of, as main.js says. First a row for
 // each routine that hive do lists, with what it does, where the repo's hive.yaml
 // names a place for a routine's card and the routine gives one, that it can make
-// a card there and start it, or add to its open issue, and a Start. While an
+// a card there and start it, or add to its open issue, and a Start. The rows are in
+// groups, each under a heading that says where its routines come from, as startGroups in
+// routines.js has them: a repo that a factory imports them from, hive, or the factory
+// itself. While an
 // import of the routine isn't fetched yet, the row says that in place of the card,
 // and where a card would go. While hive's own routines aren't fetched yet, a line
 // below says so in place of their rows, and another does for any that the repo's
@@ -41,7 +44,7 @@ import { panel } from "./boxes.js";
 import { noCardsNote, unreadRepos } from "./card-list.js";
 import { endedLine, reportOf } from "./ended.js";
 import { plain } from "./plain.js";
-import { routineRows, startRows } from "./routines.js";
+import { routineRows, startGroups, startRows } from "./routines.js";
 import { presses } from "./seen.js";
 import { pressKey, startWith, startsIn } from "./starting.js";
 import { repoTag, small, stopRunning } from "./switch.js";
@@ -63,13 +66,13 @@ const IMPORT_UNFETCHED_NOTE = "Any routines that the factory imports aren't fetc
 /** How long hive do gets to start a routine, in ms, as hive run gets to start a card. */
 const START_MS = 120_000;
 
-/** What `herdr-app check` draws of the routines that can be started. */
+/** What `herdr-app check` draws of the routines that can be started, of which the factory imports one and adds one. */
 const CAN = [
-  { name: "flaky-tests", description: "Runs the repo's tests many times on the latest commit of the default branch, and gives one card that lists each test that passes in some runs and fails in others", card: true },
-  { name: "security", description: "Looks through the repo for security vulnerabilities on the latest commit of the default branch, and gives one card that lists each with how it could be used and how bad it is", card: true },
+  { name: "flaky-tests", description: "Runs the repo's tests many times on the latest commit of the default branch, and gives one card that lists each test that passes in some runs and fails in others", card: true, from: { what: "import", repo: "acme/parts" } },
+  { name: "security", description: "Looks through the repo for security vulnerabilities on the latest commit of the default branch, and gives one card that lists each with how it could be used and how bad it is", card: true, from: { what: "factory" } },
 ];
-/** One whose import isn't fetched yet. */
-const UNFETCHED = { name: "dead-code", description: "Finds the code, tests, files and dependencies that nothing in the repo uses", fetched: false };
+/** One of hive's own, whose import isn't fetched yet. */
+const UNFETCHED = { name: "dead-code", description: "Finds the code, tests, files and dependencies that nothing in the repo uses", fetched: false, from: { what: "hive" } };
 const START = ["node", "/hive/src/cli.ts", "do"];
 /** Presses of Start in the folder, each by the id of its row: one that runs, one that failed, and one whose end couldn't be seen. */
 const STARTS = (folder, ...presses) => new Map(presses.map(([id, press]) => [pressKey(folder, id), press]));
@@ -255,7 +258,7 @@ function rowsIn(box, t, at, on) {
   const none = at.all ? NONE_ALL : at.repos?.length > 0 ? NONE_ACROSS : NONE;
   const note = unread ?? (routines.length + ended.length + missing.length === 0 && elsewhere === null ? none : null); // A repo that couldn't be read, or a space on another computer, may have some.
   return box
-    .when(starts.length > 0, (el) => el.child(panel(t, "routines-can").p(6).gap(0).children(starts.map((row) => startRow(t, row, on.start)))))
+    .when(starts.length > 0, (el) => el.child(panel(t, "routines-can").p(6).gap(0).children(startGroups(starts).flatMap((group) => startGroup(t, group, on.start)))))
     .when(unread === null && at.routines?.unfetched === true, (el) => el.child(div().flex_none().text_color(t.muted).child(UNFETCHED_NOTE)))
     .when(unread === null && at.routines?.importUnfetched === true, (el) => el.child(div().flex_none().text_color(t.muted).child(IMPORT_UNFETCHED_NOTE)))
     .when(note !== null, (el) => el.child(div().flex_none().text_color(at.problem ? t.ansi1 : t.muted).child(note)))
@@ -272,6 +275,17 @@ function tagsOf(t, row, id, space, repo) {
     ...(repo ? [repoTag(t, `${row}-repo-${id}`, plain(repo))] : []),
   ];
 }
+
+/** A group of startGroups: its heading, when it has one, as those of the view Issues look, and its rows. */
+function startGroup(t, { heading, rows }, start) {
+  return [
+    ...(heading === null ? [] : [groupHeading(t, heading)]),
+    ...rows.map((row) => startRow(t, row, start)),
+  ];
+}
+
+const groupHeading = (t, heading) => h_flex().flex_none().w_full().px(10).pt(8).pb(2).items_center().text_size(11)
+  .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(t.muted).child(heading));
 
 /** A routine that can be started, as startRows says it, with its repo when the space has several, and its space too with ALL chosen, its Start, the card it can make or that its import isn't fetched yet, and below that whether it is starting or why it couldn't. */
 function startRow(t, { id, name, space, repo, description, line, can, starting, why }, start) {

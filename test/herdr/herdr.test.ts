@@ -40,7 +40,7 @@ import { BY_LABEL, nested } from "../factory/nested-shared.ts";
 import { fetchShipped, shippedRoutine, unfetchShipped } from "../factory/shipped-shared.ts";
 import { PLAN_GATE, TAKE_OVERS, all, clockOf, clonedRepo, commands, copyOfFactory, fakeGh, fakeLinear, ghLink, ghPull, gotAnHourAgo, inSpace, leaveSpace, setEnv, spoilRecords, swap, takenOver, whyRefused } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
-import { BROKEN, CAN, DO, HUNDRED, cardAt, closed, ends, handoff, holding, printed, record, routineAt, worker } from "./herdr-shared.ts";
+import { BROKEN, CAN, CAN_HERE, DO, HUNDRED, cardAt, closed, ends, handoff, holding, printed, record, routineAt, worker } from "./herdr-shared.ts";
 
 const only = (folder: string) => cardsOf([folder]).cards.map(({ status, text }) => [status, text]);
 
@@ -1309,7 +1309,7 @@ test("in a repo, the panel lists each routine that hive do lists, in its order, 
   const { checkout } = clonedRepo(t);
   const { can, start } = await routinesOf(checkout);
   assert.deepEqual(can.map(({ name, card }) => [name, card]), [["dead-code", true], ["doc-promises", true], ["flaky-tests", true], ["guard", true], ["lessons", true], ["promises", true], ["security", true], ["test-analysis", true]]);
-  assert.deepEqual(can, CAN);
+  assert.deepEqual(can, CAN_HERE);
   assert.match(can[0]!.description, /^Finds the code, tests, files and dependencies /);
   assert.deepEqual(start, DO);
   assert.deepEqual(await routinesOf(null), { running: [], ended: [], can: [], start: null, issues: null });
@@ -1323,7 +1323,7 @@ test("while the commit of routines/source.yaml isn't fetched, the panel says so 
   assert.deepEqual([can, unfetched], [[], true], "a fetch that is tried fails here, and is then another problem than that there was none");
   fetchAgain();
   const after = await shown();
-  assert.deepEqual([after.can, "unfetched" in after], [CAN, false]);
+  assert.deepEqual([after.can, "unfetched" in after], [CAN_HERE, false]);
 });
 
 test("the panel fetches nothing for a routine that extends an import, lists it as not fetched until that is, and then as any other, under its own name", (t) => {
@@ -1408,7 +1408,7 @@ test("the panel has each of two routines that run at once, until its hive is kil
     { name: "flaky-tests", pid: other.pid, ended: 1, waiting: 0 },
   ]);
   for (const { since } of running) assert.ok(Math.abs(since - began) < 10_000, String(since));
-  assert.deepEqual(printed<{ routines: RoutinesHere }>(one).routines, { running, ended: [], can: CAN, start: DO, issues: null, unread: [] }, "it is printed so, from any checkout of the repo");
+  assert.deepEqual(printed<{ routines: RoutinesHere }>(one).routines, { running, ended: [], can: CAN_HERE, start: DO, issues: null, unread: [] }, "it is printed so, from any checkout of the repo");
 
   other.kill("SIGKILL");
   await once(other, "exit");

@@ -5,7 +5,8 @@
 // calls take longer than others: only test/herdr/mod-check.test.ts does, on a Mac.
 // It also checks that the samples of the hive scene, which are in many small groups
 // for that reason, still have all of each scene, and that those of the table of the
-// rent levels' figures have a refusal and each Reset, which the check then draws.
+// rent levels' figures have a refusal and each Reset, and those of the view Routines
+// the headings of its groups, which the check then draws.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { cloudsOf, combsOf } from "../../herdr/mods/hive/combs.js";
@@ -66,6 +67,16 @@ test("the samples' group rent-table draws a Reset beside each figure that is set
   assert.deepEqual(tables.map((ids) => [...ids.keys()].filter((id) => /-reset$/.test(id))), set.map((ids) => ids.map((id) => `${id}-reset`)));
   assert.deepEqual(tables.map((ids) => ids.get("settings-rent-low-wait-reset")?.alpha), [undefined, 1, 0.5, 1]);
 });
+
+for (const name of ["routines", "routines-across", "routines-all"]) {
+  test(`the samples' group ${name} draws a heading over the routines that are inherited and one over those that the factory adds`, () => {
+    newWorld();
+    const [, draw] = groups.find(([group]) => group === name)!;
+    const texts = draw(THEME, {}).flatMap((sample) => read(sample).texts.map(({ text }) => text));
+    assert.ok(texts.some((text) => text.startsWith("Inherited from ")), "inherited");
+    assert.ok(texts.includes("Added by this factory"), "added");
+  });
+}
 
 const STATUSES = ["Asking", "Stuck", "See PR", "No PR", "Working", "On PR", "Finished"];
 /** The combs of this many cards, which have every status in turn, or all the one that is given. */

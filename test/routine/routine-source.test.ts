@@ -13,6 +13,7 @@ import { routinesHere } from "../../src/card/overview.ts";
 import { listRoutines } from "../../src/cli/cards.ts";
 import { expanded } from "../../src/factory/expand.ts";
 import { FactoryError } from "../../src/factory/factory.ts";
+import { fetchImport, readImports } from "../../src/factory/imports.ts";
 import { readOwnRoutine } from "../../src/routine/routine.ts";
 import { findRoutines, readSource, routinesOfFactory } from "../../src/routine/source.ts";
 import { extending, importing, sharedDefault, sharedRepo, strict, tempFolder, withImports, writeWorker } from "../factory/imports-shared.ts";
@@ -321,7 +322,7 @@ for (const [what, make] of OF_FACTORY) {
     assert.notEqual(expanded(folder), folder, "it can be used, and takes something from the import");
     const routines = Object.entries(has).map(([name, from]) => from === null
       ? { folder: path.join(folder, "routines", name), from }
-      : { folder: path.join(shared.fetched, from[1], "factories", from[0], "routines", name), from: `acme/parts at ${from[1]}` });
+      : { folder: path.join(shared.fetched, from[1], "factories", from[0], "routines", name), from: { repo: "acme/parts", commit: from[1] } });
     assert.deepEqual(routinesOfFactory(folder), { routines, problem: null, unfetched: false });
   });
 }
@@ -370,6 +371,20 @@ for (const first of ["hive do", "hive do tidy"]) {
     assert.deepEqual([described("tidy"), described("security")], ["My own tidy", "My own security"]);
   });
 }
+
+test("the panel says of each routine whether it is from the factory itself, from an import, with its repo, or from hive, also in a space with several repos, and has one of the factory's own that is in place of an imported one once", async (t) => {
+  const { checkout, factory } = oursExtends(t, holding("security", "tidy"));
+  holding("tidy")(factory);
+  fetchImport(readImports(factory).imports[0]!);
+  const from = { security: { what: "import", repo: "acme/parts" }, tidy: { what: "factory" } };
+  const expected = [...new Set([...Object.keys(ROUTINES), "tidy"])].sort().map((name) => [name, from[name as keyof typeof from] ?? { what: "hive" }]);
+  const other = clonedRepo(t, { space: false }).checkout; // It is in no space, so it has hive's alone.
+  const alone = await routinesHere({ repo: checkout, repos: null, unread: [] });
+  assert.deepEqual(alone.can.map(({ name, from }) => [name, from]), expected);
+  const both = await routinesHere({ repo: null, repos: [{ name: "api", folder: checkout }, { name: "web", folder: other }], unread: [] });
+  const hives = Object.keys(ROUTINES).sort().map((name) => ["web", name, { what: "hive" }]);
+  assert.deepEqual(both.can.map(({ repo, name, from }) => [repo, name, from]), [...expected.map((one) => ["api", ...one]), ...hives]);
+});
 
 test("hive do does the factory's own routine in place of an imported one of its name", (t) => {
   const { checkout, factory } = oursExtends(t, holding("tidy"));
