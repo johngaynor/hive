@@ -13,7 +13,7 @@ import { git } from "../../src/git/git.ts";
 import { mayNotEncrypt } from "../../src/runner/reach.ts";
 import { CLI, LIMIT, otherComputer, ownAddresses, test, until } from "../dispatching.ts";
 import { clonedHive, modeOf } from "../fake-claude.ts";
-import { NONE, NO_FLEET, acting, callEach, getFleet, listCards, listServices, listSpaces, remoteFileIn, send, startRemote } from "./remote-shared.ts";
+import { NONE, NO_FLEET, acting, callEach, getFleet, getRentUsage, listCards, listServices, listSpaces, remoteFileIn, send, startRemote } from "./remote-shared.ts";
 import type { Remote } from "./remote-shared.ts";
 
 /** A second hive remote in that home folder, which is to end by itself. */
@@ -100,6 +100,7 @@ test("a client can start a session with hive remote, ping it, list the tools tha
     },
     { name: "get_fleet", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: {}, additionalProperties: false } },
     { name: "list_services", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+    { name: "get_rent_usage", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: {}, additionalProperties: false } },
   ]);
   assert.match(tools[0].description, /^Lists every hive space with its repos\. /);
   assert.match(tools[1].description, /^Lists the cards of every hive space, or of the one named in space, those that need the human first\. /);
@@ -108,9 +109,13 @@ test("a client can start a session with hive remote, ping it, list the tools tha
   assert.match(tools[4].description, /^Gives the last hand-offs of one hive card's current run, the oldest of them first\. /);
   assert.match(tools[5].description, /^Gives the machines that run the tests of hive's cards, /);
   assert.match(tools[6].description, /^Says which of hive's services run on its computer, and since when: /);
+  assert.match(tools[7].description, / The figures are hive's own, from the hours that each machine was up and its price, and not what AWS bills\. /);
+  assert.match(tools[7].description, / A machine that is still up is in up_now and spent, but not yet in periods\. /);
+  const nothing = { periods: null, levels: [], before: { stretches: 0, cost: 0 }, up_now: [], spent: { today: 0, "7_days": 0 } };
   for (const one of [remote, acting(remote)]) {
     assert.deepEqual(await callEach(one), NONE);
     assert.deepEqual(await getFleet(one), { isError: false, text: JSON.stringify(NO_FLEET), found: NO_FLEET });
+    assert.deepEqual(await getRentUsage(one), { isError: false, text: JSON.stringify(nothing), found: nothing });
   }
 
   assert.equal(await remote.stop(), 130);
@@ -161,10 +166,10 @@ for (const [text, also, saysHow] of ANSWERS) {
     assert.deepEqual(answers, all.map((host) => [host, ...(host === "127.0.0.1" || host === other ? [401, 200, 403] : Array(3).fill("ECONNREFUSED"))]));
 
     const [file, at] = [`${home}/.hive/address`, urlAt("127.0.0.1", port)];
-    const warning = other !== network ? "" : `Warning: hive remote's tokens and what it says of your cards cross the network of ${network} unencrypted, unless something else encrypts it, such as a VPN. Others on that network may read them. Put this computer's Tailscale address in ${file} instead, and start hive remote again.\n`;
+    const warning = other !== network ? "" : `Warning: hive remote's tokens and what it says of your cards and rented machines cross the network of ${network} unencrypted, unless something else encrypts it, such as a VPN. Others on that network may read them. Put this computer's Tailscale address in ${file} instead, and start hive remote again.\n`;
     const where = other === null ? `for AI apps on this computer alone, at ${at}` : `for AI apps, at ${at} on this computer and at ${urlAt(other, port)}, and at no other address`;
     const how = saysHow ? ` For AI apps on other computers too, put an IP address of this one, such as its Tailscale address, in ${file}, and start hive remote again.` : "";
-    assert.equal(remote.said(), `${warning}Serving how your cards stand, ${where}. Each request needs the token in ${home}/.hive/remote/token. One that is to stop, answer or resume a card, or to ask to approve or start one, needs the one in ${home}/.hive/remote/act-token instead.${how} Stop it with Ctrl-C.\n`);
+    assert.equal(remote.said(), `${warning}Serving how your cards stand and what your rented machines cost, ${where}. Each request needs the token in ${home}/.hive/remote/token. One that is to stop, answer or resume a card, or to ask to approve or start one, needs the one in ${home}/.hive/remote/act-token instead.${how} Stop it with Ctrl-C.\n`);
   });
 }
 
@@ -195,7 +200,7 @@ test("an act token that is the same as the first token only reads", async (t) =>
   await (await startRemote(t, home)).stop();
   writeFileSync(remoteFileIn(home, "act-token"), readFileSync(remoteFileIn(home, "token"), "utf8"));
   const { tools } = (await send(acting(await startRemote(t, home)), says(1, "tools/list"))).json.result;
-  assert.deepEqual(tools.map(({ name }: { name: string }) => name), ["list_spaces", "list_cards", "get_card", "get_card_log", "get_card_handoffs", "get_fleet", "list_services"]);
+  assert.deepEqual(tools.map(({ name }: { name: string }) => name), ["list_spaces", "list_cards", "get_card", "get_card_log", "get_card_handoffs", "get_fleet", "list_services", "get_rent_usage"]);
 });
 
 /** Each row is why hive remote can't start, what makes it so in its home folder and gives its port, where `taken` is one in use, and what it says. */
@@ -282,9 +287,9 @@ const REFUSED: Refusal[] = [
   ["a request with no method", { jsonrpc: "2.0", id: "b" }, plainly, 400, ["b", -32600, NO_REQUEST]],
   ["a request whose id is null", { ...PING, id: null }, plainly, 400, [null, -32600, NO_REQUEST]],
   ["an unknown method", says(3, "resources/list"), plainly, 200, [3, -32601, "hive remote has no such method."]],
-  ["an unknown tool", says(4, "tools/call", { name: "merge_card" }), plainly, 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs, get_fleet and list_services."]],
-  ["an unknown tool with the act token", says(4, "tools/call", { name: "merge_card" }), ({ act }) => bearer(act)(), 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs, get_fleet, list_services, stop_card, answer_card, resume_card, approve_card and start_card."]],
-  ["a tool's call with no params", says(5, "tools/call"), plainly, 200, [5, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs, get_fleet and list_services."]],
+  ["an unknown tool", says(4, "tools/call", { name: "merge_card" }), plainly, 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs, get_fleet, list_services and get_rent_usage."]],
+  ["an unknown tool with the act token", says(4, "tools/call", { name: "merge_card" }), ({ act }) => bearer(act)(), 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs, get_fleet, list_services, get_rent_usage, stop_card, answer_card, resume_card, approve_card and start_card."]],
+  ["a tool's call with no params", says(5, "tools/call"), plainly, 200, [5, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs, get_fleet, list_services and get_rent_usage."]],
 ];
 
 /** Starts hive remote on a computer whose dispatcher has made its tokens. */
@@ -332,5 +337,5 @@ test("a tool gives no answer while hive can't read one of its own tokens, which 
   rmSync(file);
   assert.deepEqual(await callEach(remote), NONE, "none is fine");
   mkdirSync(file); // Which can't be read as a file.
-  for (const given of [...(await callEach(remote)), await getFleet(remote)]) assert.deepEqual(given, { isError: true, text: "hive can't read one of its own tokens, so it can't keep it out of an answer.", found: null });
+  for (const given of [...(await callEach(remote)), await getFleet(remote), await getRentUsage(remote)]) assert.deepEqual(given, { isError: true, text: "hive can't read one of its own tokens, so it can't keep it out of an answer.", found: null });
 });

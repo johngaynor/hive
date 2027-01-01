@@ -203,6 +203,9 @@ export const getFleet = (remote: Remote, args: unknown = {}) => call<any>(remote
 /** What get_fleet gives where no dispatcher runs and none ever did. */
 export const NO_FLEET = { dispatcher_runs: false, machines: [], level: "off", level_until: null, refused: null, did: [] };
 
+/** The result of a call of get_rent_usage, as call gives it. */
+export const getRentUsage = (remote: Pick<Remote, "url" | "token">, args: unknown = {}) => call<any>(remote, "get_rent_usage", args);
+
 /** Whether a service runs, and since when, as list_services gives it. */
 interface Runs {
   runs: boolean;
@@ -231,7 +234,7 @@ async function servicesAtAnyTime(remote: Remote): ReturnType<typeof listServices
   return { ...answer, text, found: JSON.parse(text) as Services };
 }
 
-/** The result of a call of each tool that reads the spaces, which is each that reads but get_fleet, in the order of tools/list, with arguments that it takes. */
+/** The result of a call of each tool that reads the spaces, in the order of tools/list, with arguments that it takes. That leaves out get_fleet and get_rent_usage, which need none of them. */
 export const callEach = async (remote: Remote) => [await listSpaces(remote), await listCards(remote), await getCard(remote, { card: "a-card" }), await getCardLog(remote, { card: "a-card" }), await getCardHandoffs(remote, { card: "a-card" }), await servicesAtAnyTime(remote)];
 
 const NO_SERVICES = { dispatcher: { runs: false, since: null }, notifier: { runs: false, since: null, paired: false }, remote: { runs: true, since: "<since>" }, watches: [], unread: [] };
