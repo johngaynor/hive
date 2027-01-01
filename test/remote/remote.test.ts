@@ -26,7 +26,7 @@ const VERSION = (JSON.parse(readFileSync(path.join(import.meta.dirname, "../../p
 
 const says = (id: string | number, method: string, params?: unknown) => ({ jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) });
 
-test("a client can start a session with hive remote, ping it, list the tools that its token may call and call each that reads, and it never prints its tokens", async (t) => {
+test("a client can start a session with hive remote, ping it, list the tools that its token may call and call each that reads hive's own files, and it never prints its tokens", async (t) => {
   const { home } = otherComputer(t);
   const remote = await startRemote(t, home);
 
@@ -111,6 +111,15 @@ test("a client can start a session with hive remote, ping it, list the tools tha
     { name: "list_services", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: {}, additionalProperties: false } },
     { name: "list_test_runs", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: {}, additionalProperties: false } },
     { name: "get_rent_usage", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+    {
+      name: "get_aws_bill",
+      annotations: { readOnlyHint: true },
+      inputSchema: {
+        type: "object",
+        properties: { days: { type: "integer", minimum: 1, maximum: 30, description: "How many days to give, from 1 to 30. Without it, 7." } },
+        additionalProperties: false,
+      },
+    },
   ]);
   assert.match(tools[0].description, /^Lists every hive space with its repos\. /);
   assert.match(tools[1].description, /^Lists the cards of every hive space, or of the one named in space, those that need the human first\. /);
@@ -124,6 +133,8 @@ test("a client can start a session with hive remote, ping it, list the tools tha
   assert.match(tools[8].description, / One on hive's own computer stopped with the dispatcher, though its status is still running\. /);
   assert.match(tools[9].description, / The figures are hive's own, from the hours that each machine was up and its price, and not what AWS bills\. /);
   assert.match(tools[9].description, / A machine that is still up is in up_now and spent, but not yet in periods\. /);
+  assert.match(tools[10].description, /^Gives what AWS billed on each of the last days that have ended, .+ rented counts only from the day that the tag was made active\. .+ An answer that isn't kept costs up to 3 cents at AWS, or a cent more for each further page of a long bill\. Nothing is kept of a call that fails, /);
+  assert.match(tools[10].description, / rented, what the machines that hive rented cost without their disks, which don't have the tag hive-rent that AWS counts them by, and so are only in ec2 and account; /);
   const nothing = { periods: null, levels: [], before: { stretches: 0, cost: 0 }, up_now: [], spent: { today: 0, "7_days": 0 } };
   for (const one of [remote, acting(remote)]) {
     assert.deepEqual(await callEach(one), NONE);
@@ -179,7 +190,7 @@ for (const [text, also, saysHow] of ANSWERS) {
     assert.deepEqual(answers, all.map((host) => [host, ...(host === "127.0.0.1" || host === other ? [401, 200, 403] : Array(3).fill("ECONNREFUSED"))]));
 
     const [file, at] = [`${home}/.hive/address`, urlAt("127.0.0.1", port)];
-    const warning = other !== network ? "" : `Warning: hive remote's tokens and what it says of your cards and rented machines cross the network of ${network} unencrypted, unless something else encrypts it, such as a VPN. Others on that network may read them. Put this computer's Tailscale address in ${file} instead, and start hive remote again.\n`;
+    const warning = other !== network ? "" : `Warning: hive remote's tokens and what it says of your cards, rented machines and AWS bill cross the network of ${network} unencrypted, unless something else encrypts it, such as a VPN. Others on that network may read them. Put this computer's Tailscale address in ${file} instead, and start hive remote again.\n`;
     const where = other === null ? `for AI apps on this computer alone, at ${at}` : `for AI apps, at ${at} on this computer and at ${urlAt(other, port)}, and at no other address`;
     const how = saysHow ? ` For AI apps on other computers too, put an IP address of this one, such as its Tailscale address, in ${file}, and start hive remote again.` : "";
     assert.equal(remote.said(), `${warning}Serving how your cards stand and what your rented machines cost, ${where}. Each request needs the token in ${home}/.hive/remote/token. One that is to stop, answer or resume a card, or to ask to approve or start one, needs the one in ${home}/.hive/remote/act-token instead.${how} Stop it with Ctrl-C.\n`);
@@ -213,7 +224,7 @@ test("an act token that is the same as the first token only reads", async (t) =>
   await (await startRemote(t, home)).stop();
   writeFileSync(remoteFileIn(home, "act-token"), readFileSync(remoteFileIn(home, "token"), "utf8"));
   const { tools } = (await send(acting(await startRemote(t, home)), says(1, "tools/list"))).json.result;
-  assert.deepEqual(tools.map(({ name }: { name: string }) => name), ["list_spaces", "list_cards", "get_card", "get_card_log", "get_card_handoffs", "get_fleet", "list_routines", "list_services", "list_test_runs", "get_rent_usage"]);
+  assert.deepEqual(tools.map(({ name }: { name: string }) => name), ["list_spaces", "list_cards", "get_card", "get_card_log", "get_card_handoffs", "get_fleet", "list_routines", "list_services", "list_test_runs", "get_rent_usage", "get_aws_bill"]);
 });
 
 /** Each row is why hive remote can't start, what makes it so in its home folder and gives its port, where `taken` is one in use, and what it says. */
@@ -300,9 +311,9 @@ const REFUSED: Refusal[] = [
   ["a request with no method", { jsonrpc: "2.0", id: "b" }, plainly, 400, ["b", -32600, NO_REQUEST]],
   ["a request whose id is null", { ...PING, id: null }, plainly, 400, [null, -32600, NO_REQUEST]],
   ["an unknown method", says(3, "resources/list"), plainly, 200, [3, -32601, "hive remote has no such method."]],
-  ["an unknown tool", says(4, "tools/call", { name: "merge_card" }), plainly, 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs, get_fleet, list_routines, list_services, list_test_runs and get_rent_usage."]],
-  ["an unknown tool with the act token", says(4, "tools/call", { name: "merge_card" }), ({ act }) => bearer(act)(), 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs, get_fleet, list_routines, list_services, list_test_runs, get_rent_usage, stop_card, answer_card, resume_card, approve_card and start_card."]],
-  ["a tool's call with no params", says(5, "tools/call"), plainly, 200, [5, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs, get_fleet, list_routines, list_services, list_test_runs and get_rent_usage."]],
+  ["an unknown tool", says(4, "tools/call", { name: "merge_card" }), plainly, 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs, get_fleet, list_routines, list_services, list_test_runs, get_rent_usage and get_aws_bill."]],
+  ["an unknown tool with the act token", says(4, "tools/call", { name: "merge_card" }), ({ act }) => bearer(act)(), 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs, get_fleet, list_routines, list_services, list_test_runs, get_rent_usage, get_aws_bill, stop_card, answer_card, resume_card, approve_card and start_card."]],
+  ["a tool's call with no params", says(5, "tools/call"), plainly, 200, [5, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs, get_fleet, list_routines, list_services, list_test_runs, get_rent_usage and get_aws_bill."]],
 ];
 
 /** Starts hive remote on a computer whose dispatcher has made its tokens. */

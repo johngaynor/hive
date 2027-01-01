@@ -3,7 +3,8 @@
 // answer to a request is one JSON object. Who may ask is checked before anything
 // else of a request counts. The tools only read, but for those that need the act
 // token, which stop, answer or resume a card or ask the human to approve or start one,
-// and each call of which is recorded.
+// and each call of which is recorded. One that reads may take its time too, as the one
+// that asks AWS does, and others are answered meanwhile.
 
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
@@ -17,6 +18,7 @@ import { DoneAnyway, actOf } from "./acts.ts";
 import type { Act } from "./acts.ts";
 import { MINUTES } from "./approvals.ts";
 import { approveCard } from "./approve.ts";
+import { MOST_DAYS, getAwsBill } from "./bill.ts";
 import { getCard } from "./card.ts";
 import { listCards } from "./cards.ts";
 import { getFleet } from "./fleet.ts";
@@ -200,6 +202,21 @@ const TOOLS: Tool[] = [
     },
     does: "read what the rented machines cost",
     call: getRentUsage,
+  },
+  {
+    definition: {
+      name: "get_aws_bill",
+      description:
+        "Gives what AWS billed on each of the last days that have ended, by AWS's days in UTC, the oldest first, in US dollars. Use it to say what AWS really cost, how much of that was EC2, and how much was for the machines that hive rented, without their disks. Each of days has: day; account, what the whole account cost; ec2, what EC2 cost, with its disks and data transfer; rented, what the machines that hive rented cost without their disks, which don't have the tag hive-rent that AWS counts them by, and so are only in ec2 and account; and estimated, whether AWS may still change the day's figures. rented is null while that tag isn't active at AWS as a cost allocation tag, which tag_active says. Once it is, rented counts only from the day that the tag was made active. sums has the same three costs over all of these days, and services the 10 services that cost the most in them, the dearest first. AWS is asked at most once in 3 hours, and asked is when it was, in UTC: until then, each answer is from what it gave then. An answer that isn't kept costs up to 3 cents at AWS, or a cent more for each further page of a long bill. Nothing is kept of a call that fails, so each further call then asks AWS again, and may cost as much. It changes nothing at AWS.",
+      inputSchema: {
+        type: "object",
+        properties: { days: { type: "integer", minimum: 1, maximum: MOST_DAYS, description: `How many days to give, from 1 to ${MOST_DAYS}. Without it, 7.` } },
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true },
+    },
+    does: "read the bill at AWS",
+    call: ({ days }) => getAwsBill(countOf("get_aws_bill", "days", days, MOST_DAYS)),
   },
   {
     definition: {

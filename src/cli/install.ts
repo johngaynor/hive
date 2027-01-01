@@ -129,7 +129,7 @@ export async function remote(): Promise<void> {
       process.env,
       {
         listening: (own, address, files) => {
-          if (address !== null && mayNotEncrypt(address)) say(unencrypted(address, "hive remote's tokens and what it says of your cards and rented machines", again));
+          if (address !== null && mayNotEncrypt(address)) say(unencrypted(address, "hive remote's tokens and what it says of your cards, rented machines and AWS bill", again));
           const how = address !== null ? "" : ` For AI apps on other computers too, put an IP address of this one, such as its Tailscale address, in ${addressFile()}, and ${again}.`;
           const stops = isFromLaunchd ? `To stop it and have it start no more, run ${HIVE} uninstall remote.` : "Stop it with Ctrl-C."; // launchd gives it no terminal.
           say(`Serving how your cards stand and what your rented machines cost, ${appsAt(own, address)}. Each request needs the token in ${files.read}. One that is to stop, answer or resume a card, or to ask to approve or start one, needs the one in ${files.act} instead.${how} ${stops}`);
