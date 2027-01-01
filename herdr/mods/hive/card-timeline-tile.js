@@ -22,13 +22,15 @@
 // picked, Cards shows and the window can be seen. What it read of one card never shows for
 // another. A picked card that isn't among those that main.js read, as in another space,
 // stays as it was, but a tile that Herdr makes anew then has none until main.js has read
-// the card again.
+// the card again. While ALL is chosen in the space selector, the card can be of any space,
+// whose name is then a Tag after the card's.
 //
 // The names and the text of the log are as others wrote them, and are drawn with signs for
 // their control characters.
 import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
+import { allChosen, seenFor } from "./all-spaces.js";
 import { shownAs, stopOf } from "./answers.js";
 import { take as run } from "./balance.js";
 import { stopCard } from "./card-list.js";
@@ -41,8 +43,8 @@ import { plain } from "./plain.js";
 import { Reads } from "./reads.js";
 import { DASH } from "./scaling-chart.js";
 import { figure, heading } from "./scaling-tile.js";
-import { seen, sent } from "./seen.js";
-import { small } from "./switch.js";
+import { sent } from "./seen.js";
+import { repoTag, small } from "./switch.js";
 import { frame } from "./tile.js";
 import { v3View } from "./v3-view.js";
 
@@ -126,7 +128,7 @@ export class CardTimelineTile extends Reads {
   /** Goes by the pick and by what the panel last read, drops what it read of another card, and reads when it is time to. */
   lookAtPick(cx, timed) {
     const [key, state] = [keyOf(this.picked), stateOf(this.picked)];
-    this.picked = pickOf(pickedCard(), seen(), sent(), this.picked);
+    this.picked = pickOf(pickedCard(), seenFor(pickedCard()), sent(), this.picked);
     const isOther = keyOf(this.picked) !== key;
     if (isOther) this.data = undefined;
     this.look(cx, keyOf(this.picked) !== null && v3View() === "cards" && window()?.visible !== false, timed || isOther || stateOf(this.picked) !== state);
@@ -160,11 +162,11 @@ export class CardTimelineTile extends Reads {
     const shown = this.shown(now);
     this.drawn = JSON.stringify(shown);
     const chart = shown?.rows === undefined ? null : chartIn(width, this.picked.card, this.data, now);
-    return tile(t, this.picked, shown, this.presses, chart);
+    return tile(t, this.picked, shown, this.presses, chart, allChosen());
   }
 }
 
-/** The card in `folder`, which is picked, as the lists show it by what was `answered`, with the main folder of its repo as `main`, from `at`, what the panel last read. When that hasn't the card, it is as `before` when that is of the same card, or null, as with no card picked. `isFresh` is whether the last read has the card and didn't fail. */
+/** The card in `folder`, which is picked, as the lists show it by what was `answered`, with the main folder of its repo as `main`, from `at`, what the panel last read, as seenFor gives it. When that hasn't the card, it is as `before` when that is of the same card, or null, as with no card picked. `isFresh` is whether the last read has the card and didn't fail. */
 function pickOf(folder, at, answered, before) {
   if (folder === null) return null;
   const card = at.cards?.find((one) => one.folder === folder);
@@ -182,8 +184,8 @@ const stateOf = (picked) => (picked === null ? null : JSON.stringify([picked.car
 /** The chart of `card` in a tile that is `width` wide, from what card-timeline-log.ts `read`, as chartOf gives it. */
 const chartIn = (width, card, read, now) => chartOf(read, card.steps, read.lines, now, width - 2 * FRAME - NAMES - NAMES_GAP - RIGHT);
 
-/** `picked` is the picked card, as pickOf gives it, or null, `shown` what is under its head row, as `shown` of CardTimelineTile gives it, `presses` those of Stop, and `chart` what chartOf gives. Why a stop failed shows also while Stop doesn't. */
-function tile(t, picked, shown, presses, chart = null) {
+/** `picked` is the picked card, as pickOf gives it, or null, `shown` what is under its head row, as `shown` of CardTimelineTile gives it, `presses` those of Stop, and `chart` what chartOf gives. With `withSpace`, as with ALL chosen, the head row names the card's space. Why a stop failed shows also while Stop doesn't. */
+function tile(t, picked, shown, presses, chart = null, withSpace = false) {
   if (picked === null) {
     return frame(t).gap(GAP)
       .child(div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child("Card timeline"))
@@ -193,7 +195,7 @@ function tile(t, picked, shown, presses, chart = null) {
   const { can, why } = stopOf(card, presses);
   return frame(t).gap(GAP)
     .child(h_flex().id("card-timeline-head").flex_none().w_full().gap(10).items_center()
-      .child(about(t, card))
+      .child(about(t, card, withSpace ? card.spaceName : undefined))
       .child(buttons(t, picked, can, presses)))
     // It is outside what scrolls below, so that it is in view after a press of Stop.
     .when(why !== null, (el) => el.child(v_flex().id("card-timeline-stop-why").flex_none().w_full().max_h(90).overflow_y_scrollbar()
@@ -211,12 +213,13 @@ function buttons(t, { card, isFresh }, can, presses) {
     .when(Boolean(stop) && isFresh, (el) => el.child(small(t, "card-timeline-stop", "Stop", ...(can ? ["Stop it, as hive stop does", (_event, cx) => stopCard(card, presses, cx)] : []))));
 }
 
-/** The card's name, its title, its status and its steps, in the room that the buttons leave. Where that is too little, the title gives up its own first, and then the steps are cut off from the right. */
-function about(t, { id, name, status, steps, at, ...its }) {
+/** The card's name, the name of its `space` as a Tag, if that is given, its title, its status and its steps, in the room that the buttons leave. Where that is too little, the title gives up its own first, and then the steps are cut off from the right. */
+function about(t, { id, name, status, steps, at, ...its }, space) {
   const title = plain(its.title);
   const color = t[COLORS[status]];
   return h_flex().flex_1().min_w(0).overflow_hidden().gap(10).items_center()
     .child(div().flex_none().font_family(MONO).text_size(11).text_color(t.muted).child(plain(id ?? name)))
+    .when(space !== undefined, (el) => el.child(repoTag(t, "card-timeline-space", plain(space))))
     .child(div().id("card-timeline-title").min_w(0).truncate().text_size(14).font_semibold().text_color(t.foreground).tooltip(title).child(title))
     .child(h_flex().id("card-timeline-status").flex_none().h(STATUS).px(8).items_center().rounded(5).border_1().border_color(color).text_size(11).font_semibold().text_color(color).child(status))
     .child(h_flex().id("card-timeline-steps").flex_none().gap(3).items_center().children(steps.map((step, i) => chip(t, plain(step), i - at))));
@@ -341,7 +344,7 @@ function table(t, rows) {
   ];
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: no card picked, a card before the first read, with all the figures, a chart and a row of each kind, with a chart in a narrow tile, past its last step with no cost, with no line in the log and with a log that can't be read, and one with Issue and Stop, which can be pressed, is being stopped and couldn't be. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: no card picked, a card before the first read, with all the figures, a chart and a row of each kind, with a chart in a narrow tile, past its last step with no cost, with no line in the log and with a log that can't be read, one with Issue and Stop, which can be pressed, is being stopped and couldn't be, and one with the name of its space, as with ALL chosen. */
 const CARD = { id: "LAB-140", title: "Rate-limit the export", name: "rate-limit-the-export", status: "Working", steps: ["plan", "build", "review", "qa", "pr"], at: 3, pid: null, since: 0 };
 const stoppable = (key) => ({ ...CARD, issue: "https://linear.app/acme/issue/LAB-140", stop: { key, command: ["node", "cli.ts", "stop"] } });
 const PRESSES = new Map([["s2", { pid: null }], ["s3", { pid: null, ended: 1, why: "Its agent is still at work. Wait until it ends, or stop it with:\n  kill 41" }]]);
@@ -385,9 +388,10 @@ const SAMPLES = [
   [{ ...CARD, id: null, status: "Stuck", steps: [], at: 0 }, { figures: null, rows: [] }],
   [{ ...CARD, status: "See PR", at: 5 }, { problem: "EISDIR: illegal operation on a directory, read" }],
   ...["s1", "s2", "s3"].map((key) => [stoppable(key), { figures: null, rows: [] }]),
+  [{ ...stoppable("s4"), spaceName: "a-space-with-a-long-name-of-its-own" }, { figures: null, rows: [] }],
 ];
 
 export function samples(t) {
   return SAMPLES.map(([card, shown, read, width = 1200], i) => div().id(`card-timeline-tile-sample-${i}`).w(width).h(400).flex_none()
-    .child(tile(t, card && { card, isFresh: true }, shown, PRESSES, read === undefined ? null : chartIn(width, card, read, SAMPLED))));
+    .child(tile(t, card && { card, isFresh: true }, shown, PRESSES, read === undefined ? null : chartIn(width, card, read, SAMPLED), true)));
 }

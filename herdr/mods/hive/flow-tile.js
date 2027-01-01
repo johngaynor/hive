@@ -14,16 +14,20 @@
 // under way are those that main.js last read. The tile reads as Cards can be seen again,
 // as the repos change, and once a minute while Cards shows and the window can be seen.
 // While main.js can't read the cards, it says why and reads nothing, and the figures from
-// before stay. The flowchart of the tile Factory is another thing, which flow.js works out.
+// before stay. While ALL is chosen in the space selector, the repos are those of every space
+// on this computer, each with the name of its space, and the figures are over them all
+// together. The flowchart of the tile Factory is another thing, which flow.js works out.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
+import { listed } from "./all-spaces.js";
 import { unreadNote } from "./card-list.js";
 import { take } from "./balance.js";
 import { DAYS } from "./flow-ranges.js";
+import { cardsOfRepo, isUnderWay } from "./pipeline.js";
+import { plain } from "./plain.js";
 import { DASH } from "./scaling-chart.js";
 import { choices, figure, heading } from "./scaling-tile.js";
-import { seen } from "./seen.js";
 import { frame } from "./tile.js";
 import { v3View } from "./v3-view.js";
 
@@ -74,7 +78,7 @@ export class FlowTile {
   /** Goes by what the panel last read, and says whether to read at once: when the repos are others than before, whose figures are dropped then, or when their cards can be read again. */
   move() {
     const before = this.place;
-    this.place = placeOf(seen(), before);
+    this.place = placeOf(listed(), before);
     const isSame = before !== null && keyOf(before) === keyOf(this.place);
     if (!isSame) this.data = undefined;
     return !isSame || (before.problem !== null && this.place.problem === null);
@@ -108,7 +112,8 @@ export class FlowTile {
 }
 
 /**
- * What the tile goes by of `at`, what the panel last read: the Herdr space, the `repos`
+ * What the tile goes by of `at`, what the panel last read, as `listed` of all-spaces.js
+ * gives it: the Herdr space, or ALL, the `repos`
  * to read, each with its name, its folder and the names of its cards under way, those
  * whose cards couldn't be read, as `unread`, each with why, and as `note` what to say
  * when there is no repo at all. A repo in `unread` isn't read, since a card under way
@@ -121,11 +126,16 @@ export class FlowTile {
 function placeOf(at, before) {
   const { space = null, repo = null, across = null, cards = [], unread = [] } = at;
   if (at.problem) return { ...(before?.space === space ? before : { space, repos: [], unread: [] }), note: null, problem: at.problem };
+  const underWay = (of) => cardsOfRepo(cards, of).filter(isUnderWay).map((card) => card.name);
+  if (at.all) {
+    const repos = at.repos.filter(({ isRead }) => isRead).map((one) => ({ name: one.name, folder: one.folder, underWay: underWay(one) }));
+    return { space, repos, unread, note: at.repos.length > 0 || unread.length > 0 ? null : unreadNote({ repo: at.read ? null : undefined }), problem: null };
+  }
   const all = across?.repos ?? (repo === null ? [] : [{ name: repo.split("/").at(-1), folder: repo }]);
   const repos = all.filter(({ name }) => !unread.some((one) => one.name === name)).map(({ name, folder }) => ({
     name,
     folder,
-    underWay: cards.filter((card) => card.status !== "Finished" && (across === null || card.repo === name)).map((card) => card.name),
+    underWay: underWay(across === null ? null : name),
   }));
   return { space, repos, unread, note: all.length > 0 || unread.length > 0 ? null : unreadNote(at), problem: null };
 }
@@ -153,12 +163,12 @@ function tile(t, id, place, data, range, pick) {
 
 /** Why some of the cards or logs can't be read, on one line, with all of it in its tooltip, or nothing when all can. */
 function problems(t, id, { unread, problem }, data) {
-  const why = [
+  const why = plain([
     ...(problem === null ? [] : [`Couldn't read the cards: ${problem}`]),
     ...unread.map(({ name, why }) => `Couldn't read the cards of ${name}: ${why}`),
     ...(data?.unread ?? []).map(({ name, why }) => `Couldn't read the log of ${name}: ${why}`),
     ...(data?.problem === undefined ? [] : [`Couldn't read the logs: ${data.problem}`]),
-  ].join(" · ");
+  ].join(" · "));
   if (why === "") return [];
   return [div().id(`${id}-unread`).flex_none().w_full().truncate().text_size(11).text_color(t.ansi1).tooltip(why).child(why.replace(/\s+/g, " "))];
 }
@@ -202,12 +212,13 @@ function bar(t, id, { medianAt, mostAt }, color) {
     .child(part(FILLED).left(0).w(`${medianAt}%`).rounded(2).bg(color));
 }
 
-/** What placeOf gives for the samples: one repo, or none, or one whose cards can't be read, or no cards that can be. */
+/** What placeOf gives for the samples: one repo, or none, or those of two spaces with ALL chosen, or one whose cards can't be read, or no cards that can be. */
 const HERE = { space: "s1", repos: [{ name: "api", folder: "/code/api", underWay: [] }], unread: [], note: null, problem: null };
 const NOWHERE = { ...HERE, repos: [], note: "Open a terminal in a repo to see its cards." };
 const FAILED = { ...HERE, problem: "node ended with 1" };
 const PARTLY = { ...HERE, unread: [{ name: "docs", why: "fatal: detected dubious ownership in repository at '/code/docs'" }] };
-const NO_TIMES = { median: null, most: null, medianAt: null, mostAt: null };
+const EVERY = { ...HERE, space: "hive-all", repos: ["api in shop", "docs in acme"].map((name) => ({ name, folder: `/code/${name.split(" ")[0]}`, underWay: [] })) };
+const NO_TIMES ={ median: null, most: null, medianAt: null, mostAt: null };
 /** What flow-log.ts gives with runs, with those of the design, and with none. */
 const RUNS = {
   merged: 39,
@@ -227,12 +238,13 @@ const SAMPLES = [
   [HERE, { flows: { "14d": RUNS }, unread: [] }],
   [HERE, { flows: { "14d": NO_RUNS }, unread: [] }],
   [PARTLY, { flows: { "14d": RUNS }, unread: [{ name: "web", why: "EISDIR: illegal operation on a directory, read" }] }],
+  [EVERY, { flows: { "14d": RUNS }, unread: [{ name: "docs in acme", why: "EISDIR: illegal operation on a directory, read" }] }],
   [HERE, { problem: "node ended with 1" }],
   [NOWHERE, undefined],
   [FAILED, undefined],
 ];
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, with runs, with none, with a repo and a log that can't be read, a script that fails, no repo, and cards that can't be read. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, with runs, with none, with a repo and a log that can't be read, with the log of a repo of ALL that can't be, a script that fails, no repo, and cards that can't be read. */
 export function samples(t) {
   return SAMPLES.map(([place, data], i) => div().id(`flow-tile-sample-${i}`).w(400).h(400).flex_none().child(tile(t, `flow-sample-${i}`, place, data, "14d", () => {})));
 }

@@ -155,7 +155,22 @@ test("the reads have each group's repos and the folders of its cards, also of a 
   assert.ok(reads.flatMap((read) => read.cards).every(({ folder }) => whole.has(folder)), "each is among the cards, which have the rest of it");
 });
 
-type Part = "cards" | "watches" | "teams" | "did" | "routines";
+test("the read has each repo once, with its main folder, and with all the names that a label can have for it only where its space has several repos, also when its group is its checkout alone", async (t) => {
+  const [alone, own, two] = [clonedRepo(t).checkout, clonedRepo(t, { space: false }).checkout, clonedRepo(t, { space: false }).checkout];
+  const beta = inSpace(t, own, { name: "beta" });
+  symlinkSync(own, path.join(beta, "repos/zoo")); // A second link to the same repo.
+  const [api] = linkSecondRepo(t, beta, own) as [string, string];
+  for (const name of ["one", "other"]) inSpace(t, two, { name });
+  const { repos } = await overviewOfGroups([{ id: "s1", folders: [alone] }, { id: "s2", folders: [own, ""] }, { id: "s3", folders: [beta] }, { id: "s4", folders: [two] }, { id: "s5", folders: [] }]);
+  assert.deepEqual(repos.map(({ folder, links, ...its }) => [tags(its), folder, links && [...links].sort()]), [
+    [`s1 ${path.basename(ownSpaceFolder(alone))} ${nameOf(alone)}`, alone, null],
+    [`s2 beta ${nameOf(own)}`, own, [nameOf(own), "zoo"].sort()],
+    ["s3 beta api", api, ["api"]],
+    ["s4 null repo", two, null],
+  ]);
+});
+
+type Part = "cards"| "watches" | "teams" | "did" | "routines";
 
 /** Each row is why some of the repo api of a space can't be read, how it comes to that, how its why starts, and what of it that is. */
 const UNREAD_REPOS: [what: string, make: (api: string) => void, why: RegExp, parts: Part[]][] = [

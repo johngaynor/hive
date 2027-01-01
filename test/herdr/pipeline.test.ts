@@ -2,7 +2,7 @@
 // What the tile Pipeline of the layout hive-v3 shows. How it is drawn is in pipeline-tile.test.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cardsOfRepo, factoriesOf, factoryToShow, mergedToday, pipelineOf, repoToShow, reposOf, stoodFor, timesOf, todoOf, usedIn } from "../../herdr/mods/hive/pipeline.js";
+import { cardsOfRepo, factoriesOf, factoryToShow, mergedToday, pipelineOf, repoToShow, reposOf, stoodFor, timesOf, todoOf, usedIn, usedInEach } from "../../herdr/mods/hive/pipeline.js";
 import { plain as drawnPlain } from "../../herdr/mods/hive/plain.js";
 import { plain } from "../../src/plain.ts";
 
@@ -278,6 +278,23 @@ for (const [repo, ids] of WAITING) {
   });
 }
 
+/** Each row is a repo of ALL, and the issues of every space that wait to start there. */
+const WAITING_IN_ALL: [what: string, repo: { hiveSpace: string | null; links: string[] | null }, ids: string[]][] = [
+  ["that is its space's only one has all of that space's issues", { hiveSpace: "acme", links: null }, ["5", "4", "3"]],
+  ["with a second name in its space has the issues with either", { hiveSpace: "acme", links: ["docs", "guide"] }, ["5", "4"]],
+  ["of the same name in another space has that space's", { hiveSpace: "beta", links: ["docs"] }, ["2"]],
+  ["of no hive space has none", { hiveSpace: null, links: null }, []],
+];
+for (const [what, repo, ids] of WAITING_IN_ALL) {
+  test(`in ALL, a repo ${what}`, () => {
+    const labelled = (id: string, ...labels: string[]) => issue(id, TODO, [], { labels });
+    const list = [labelled("5", "Space/acme", "Repo/docs"), labelled("4", "Space/acme", "Repo/guide"), labelled("3", "Space/acme"), labelled("2", "Space/beta", "Repo/docs"), labelled("1")];
+    const at = { ...read(list), every: true };
+    assert.deepEqual(todoOf(at, { repo: "docs", herdrSpace: "s1", ...repo }).issues.map(({ id }) => id), ids);
+    assert.deepEqual(todoOf(at, null).issues.map(({ id, space }) => [id, space]), [["5", "acme"], ["4", "acme"], ["3", "acme"], ["2", "beta"], ["1", null]]);
+  });
+}
+
 type Named = { uses?: { folder: string }; problem?: string; unsure?: true };
 const DOCS = { name: "docs", uses: { folder: OTHER } };
 /** Each row is the space acme as factories.ts lists it, the folders of the factories that it uses, and whether these are surely all. */
@@ -297,3 +314,19 @@ test("a space that isn't listed or isn't known, and any before the spaces are re
   const spaces = [{ name: "acme", uses: { folder: FOLDER } }];
   for (const [listed, name] of [[spaces, "gone"], [spaces, null], [null, "acme"]] as const) assert.deepEqual(usedIn(listed && [...listed], name), { folders: [], all: false });
 });
+
+/** Each row is the names of the spaces, null for one that hive can't tell, whether the spaces have been read, the folders of the factories that they use, and whether these are surely all. */
+const USED_IN_EACH: [what: string, names: (string | null)[], isRead: boolean, folders: string[], all: boolean][] = [
+  ["two spaces use those of both, each once", ["acme", "beta"], true, [FOLDER, OTHER], true],
+  ["a space beside one that isn't known may use another", ["acme", null], true, [FOLDER], false],
+  ["a space beside one that isn't listed may use another", ["acme", "gone"], true, [FOLDER], false],
+  ["no space surely uses none", [], true, [], true],
+  ["no space may use any before the spaces are read", [], false, [], false],
+  ["two spaces may use any before the spaces are read", ["acme", "beta"], false, [], false],
+];
+for (const [what, names, isRead, folders, all] of USED_IN_EACH) {
+  test(`in ALL, ${what}`, () => {
+    const spaces = [{ name: "acme", uses: { folder: FOLDER } }, { name: "beta", uses: { folder: FOLDER }, repos: [DOCS] }];
+    assert.deepEqual(usedInEach(isRead ? spaces : null, names), { folders, all });
+  });
+}

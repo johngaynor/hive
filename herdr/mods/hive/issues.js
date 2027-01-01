@@ -47,12 +47,13 @@
 // a repo of any space names, and of the team set for a space whose repos name none, in one
 // read, whatever label of a space they have. Each row of Issues has the name of its space
 // as a Tag, by its label, or no space, and pointing at a card of Dependencies names it too.
-// One that has a card in any of the spaces is marked, and has its steps. Those of the space
-// you are in are then read besides, for the tile Pipeline.
+// One that has a card in any of the spaces is marked, and has its steps. The tile Pipeline
+// shows those in Todo of all of them too. Those of the space you are in are then read
+// besides, so that they are there at once when ALL ends.
 import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, spaces, window } from "herdr";
-import { choiceOfAll, teamsSeen } from "./all-spaces.js";
+import { allChosen, choiceOfAll, teamsSeen } from "./all-spaces.js";
 import { COLORS, smallBar, stepBars, stepsTip } from "./card-look.js";
 import { foundIssues } from "./find.js";
 import { graphOf, subIssueCounts, subIssueKinds } from "./graph.js";
@@ -163,8 +164,8 @@ export const ACROSS_SAMPLES = [
   ["issues", { ...READ_ACROSS, list: [] }, ""],
   ["issues", { ...READ_ACROSS, teams: ["LAB"], list: null, unread: [{ name: "web", why: "hive.yaml can't be used, since it isn't YAML." }, { name: "docs", why: "fatal: not a git repository" }] }, ""],
 ];
-/** The same issues with ALL chosen, as EVERY has them: those of the space api go by the links of its repos, and the others by their label alone. */
-const READ_ALL = { ...READ_ACROSS, list: ACROSS, label: null, repos: null, every: true, unseen: null, groups: [{ spaceName: "api", links: READ_ACROSS.repos }, { spaceName: "web", links: null }] };
+/** The same issues with ALL chosen, as EVERY has them: those of the space api go by the links of its repos, and the others by their label alone. The samples of the tile Pipeline have them too. */
+export const READ_ALL = { ...READ_ACROSS, list: ACROSS, label: null, repos: null, every: true, unseen: null, groups: [{ spaceName: "api", links: READ_ACROSS.repos }, { spaceName: "web", links: null }] };
 /** What `herdr-app check` draws of them, as SAMPLES has it. */
 export const ALL_SAMPLES = [
   ["issues", READ_ALL, ""],
@@ -175,8 +176,8 @@ export const ALL_SAMPLES = [
   ["issues", { ...READ_ALL, teams: [], list: null, missing: [{ name: "web", why: "fatal: not a git repository" }] }, ""],
 ];
 
-/** The issues of the space you are in, of the newest section there has been, which other tiles go by, so that Linear is asked only once. Null before there is one. */
-let newest = null;
+/** The Issues of the newest section there has been, by whose they are, HERE or EVERY, which other tiles go by, so that Linear is asked only once. */
+const newest = new Map();
 
 /** The label of the space you are in, or null when it can't be told. Just after you go to another space, what was read is still of the one before, whose label isn't this one's. */
 function labelHere() {
@@ -222,16 +223,17 @@ export const EVERY = {
   },
 };
 
-/** What the section of Dependencies and Issues has of the issues of the space you are in, as `state` gives it, for another tile to show, also while ALL is chosen. It reads nothing. Before there is a section, it is as while the space's team is looked for. */
+/** What the section of Dependencies and Issues has of the issues that it lists, as `state` gives it, for another tile to show: those of the space you are in, or of every space while ALL is chosen. It reads nothing. Before there is a section, it is as while the teams are looked for. */
 export function issuesHere() {
-  return newest?.state() ?? { teams: [], list: null, problem: null, looking: true };
+  const every = allChosen();
+  return newest.get(every ? EVERY : HERE)?.state() ?? { teams: [], list: null, problem: null, looking: true, every };
 }
 
 export class Issues {
   /** `whose` is HERE or EVERY. */
   constructor(whose = HERE) {
     this.whose = whose;
-    if (whose === HERE) newest = this;
+    newest.set(whose, this);
   }
 
   /** The key of the teams that `list` and `problem` are of, as `whose` gives it, and the open issues read, or null before the first. */
@@ -334,9 +336,12 @@ function repoOf(issue, { repos = null, every = false, groups = [] }) {
   return links ? repoNameOf(issue, links) : repoNameOf(issue, []) ?? undefined;
 }
 
+/** What the tag of an issue with no label of a space says with ALL chosen, when no one label can be named. */
+export const NO_SPACE = "No watch starts it from Todo until it has the label of its space";
+
 /** The tag of an issue with no label of a space, whose tooltip, `tip`, says what comes of that. */
-function noSpaceTag(t, id, tip) {
-  return div().id(`issue-no-space-${id}`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.muted).tooltip(tip).child("no space");
+export function noSpaceTag(t, id, tip) {
+  return div().id(id).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.muted).tooltip(tip).child("no space");
 }
 
 /** An issue's row, with its number whole in a column `width` wide, which the title gives up room to. One with a `noSpace`, the space's label, has no label of a space, so the watch won't start it from Todo: a tag says so, and names that label. With several repos, each has the name of its own as a Tag, as repoOf has it by `at`, what `state` of Issues gives, or `no repo` in the colour of a warning, since hive then can't tell where to start it. With ALL chosen, the name of its space is a Tag before that, or the tag says that it has none. */
@@ -351,9 +356,9 @@ function row(t, { issue, depth, hasCard, noSpace }, width, at) {
     .child(div().id(`issue-id-${id}`).flex_none().w(width).font_family(MONO).text_color(t.dim).child(identifier))
     .child(v_flex().flex_1().min_w(0)
       .child(div().id(`issue-title-${id}`).truncate().text_size(13).text_color(t.foreground).tooltip(title).child(title)))
-    .when(every, (el) => el.child(space === null ? noSpaceTag(t, id, "No watch starts it from Todo until it has the label of its space") : repoTag(t, `issue-space-${id}`, plain(space))))
+    .when(every, (el) => el.child(space === null ? noSpaceTag(t, `issue-no-space-${id}`, NO_SPACE) : repoTag(t, `issue-space-${id}`, plain(space))))
     .when(repo !== undefined, (el) => el.child(tag(t, `issue-repo-${id}`, plain(repo ?? "no repo"),repo === null ? t.blocked : t.muted)))
-    .when(noSpace !== null, (el) => el.child(noSpaceTag(t, id, `The watch won't start it from Todo until it has the label ${noSpace}`)))
+    .when(noSpace !== null, (el) => el.child(noSpaceTag(t, `issue-no-space-${id}`, `The watch won't start it from Todo until it has the label ${noSpace}`)))
     .when(hasCard, (el) => el.child(div().id(`issue-card-${id}`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.working).tooltip(every ? "It has a card already" : "It has a card in this repo already").child("card")))
     .child(div().flex_none().w(84).truncate().text_color(t.muted).child(state.name));
 }
@@ -498,15 +503,17 @@ function depCard(t, { issue, space, left, top, width, height }, card, lit, point
     .when(steps.length > 0, (el) => el.child(barRow(`dep-steps-${id}`, stepBars(t, steps, card.at, t[COLORS[card.status]]))));
 }
 
+/** Whether the note on the issues, of what `state` of Issues gives, says that something couldn't be read, and so is in red. */
+export const isWrong = ({ teams, problem, unread = [], unseen = null, missing = [] }) => Boolean(problem) || unread.length > 0 || unseen !== null || (missing.length > 0 && teams.length === 0);
+
 /** What the search finds of the space's own issues, as `shown`, and an element with the note above them, when there is one, and the line that the search found none, which is for the caller to add its list to. */
 function noted(t, { teams, list, problem, unread = [], looking = false, every = false, unseen = null, missing = [] }, search) {
   const count = list === null ? null : list.length;
   const shown = foundIssues(list ?? [], search, every ? spaceNameOf : undefined);
   const note = issuesNote({ teams, count, problem, unread, looking, every, unseen, missing });
-  const isWrong = Boolean(problem) || unread.length > 0 || unseen !== null || (missing.length > 0 && teams.length === 0);
   const none = noMatch({ count, found: shown.length });
   const el = v_flex().flex_1().min_h(0).w_full()
-    .when(note !== null, (el) => el.child(line(note, isWrong ? t.ansi1 : t.muted)))
+    .when(note !== null, (el) => el.child(line(note, isWrong({ teams, problem, unread, unseen, missing }) ? t.ansi1 : t.muted)))
     .when(none !== null, (el) => el.child(line(none, t.muted)));
   return { shown, el };
 }

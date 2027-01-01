@@ -13,7 +13,8 @@
 // This says when the issues are read: when it starts, every minute, on a click on
 // Dependencies or Issues, and when you go to a space with another team or set another one.
 // While ALL is chosen, that goes for the issues of every space, and those of the space you
-// are in are read besides, but not on a click, since the tile Pipeline goes by them.
+// are in are read besides, but not on a click, so that its lists are back at once when ALL
+// ends. The tile Pipeline goes by whichever of the two shows.
 import { div } from "gpui-kit";
 import { InputState, v_flex } from "gpui-base";
 import { checking, window } from "herdr";

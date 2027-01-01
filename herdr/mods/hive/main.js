@@ -17,7 +17,8 @@
 //
 // While ALL is chosen in the space selector, it also reads the cards, the routines and the
 // watches of every space on this computer at once, for what all-spaces.js names, and closes the
-// idle tabs of each. It has ALL end once another space is active.
+// idle tabs of each. That read too can end the pick of a card, by what it has of the card's own
+// space. It has ALL end once another space is active.
 //
 // It also reads the limits of the Claude accounts every 2 minutes, for the settings, the
 // bar and the head row's counts, and every 15 seconds what is rented, for two of those
@@ -59,7 +60,7 @@ import { AskDialog } from "./ask-dialog.js";
 import { AutoscalerTile } from "./autoscaler-tile.js";
 import { BalanceTile } from "./balance.js";
 import { BarSection, applyBar } from "./bar.js";
-import { lookAtPick } from "./card-pick.js";
+import { lookAtPick, lookAtPickIn } from "./card-pick.js";
 import { CardTimelineTile } from "./card-timeline-tile.js";
 import { ChatHead, NoChat, endShells } from "./chat.js";
 import { FactoryTile } from "./factory-tile.js";
@@ -152,9 +153,9 @@ async function readRest() {
 
 /** The cards, the routines and the watches of all these spaces at once, in the form that seenAll of all-spaces.js has. With none of them, nothing is read. */
 async function readAll(all) {
-  if (all.length === 0) return { groups: [], cards: [], reads: [], unread: [], teamsUnread: [], routines: { running: [], ended: [], can: [], start: null, unread: [] }, watches: [], did: [], didUnread: [] };
-  const { groups, cards, reads, unread, teamsUnread, routines, watches, did, didUnread } = await readIn(all.flatMap((space) => ["--group", space.id, ...folders(space)]));
-  return { groups, cards, reads, unread, teamsUnread, routines, watches, did, didUnread };
+  if (all.length === 0) return { groups: [], repos: [], cards: [], reads: [], unread: [], teamsUnread: [], routines: { running: [], ended: [], can: [], start: null, unread: [] }, watches: [], did: [], didUnread: [] };
+  const { groups, repos, cards, reads, unread, teamsUnread, routines, watches, did, didUnread } = await readIn(all.flatMap((space) => ["--group", space.id, ...folders(space)]));
+  return { groups, repos, cards, reads, unread, teamsUnread, routines, watches, did, didUnread };
 }
 
 /** The main folders of the repos whose cards were read, by what `seen` or `seenIn` gives. */
@@ -240,7 +241,7 @@ export default class Hive extends View {
     });
   }
 
-  /** While ALL is chosen, reads the cards and the routines of every space on this computer, tells the parts that list them, and closes the idle tabs of each space that was read. */
+  /** While ALL is chosen, reads the cards and the routines of every space on this computer, tells the parts that list them, ends the pick of a card that is over, and closes the idle tabs of each space that was read. */
   lookAll(cx) {
     if (this.busyAll || !allChosen()) return;
     if (seenAll() !== null && window()?.visible === false) return; // The first look is never put off.
@@ -259,10 +260,12 @@ export default class Hive extends View {
       this.busyAll = false;
       if (!allChosen()) return;
       tellAll(read);
+      const each = seenEach(); // Taken before the first tab is closed, as ALL can end meanwhile.
+      lookAtPickIn(each, cx);
       cx.notify();
       if (read.problem !== undefined) return;
-      // One after another, since closeIdle does nothing while it is at work already. They are taken before the first, as ALL can end meanwhile.
-      for (const at of seenEach()) await closeIdle(at.space, at.cards, mainsOf(at)).catch(() => {});
+      // One after another, since closeIdle does nothing while it is at work already.
+      for (const at of each) await closeIdle(at.space, at.cards, mainsOf(at)).catch(() => {});
     });
   }
 

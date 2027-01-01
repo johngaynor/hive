@@ -25,7 +25,7 @@ import {
 import { samples as levelMenuSamples } from "./level-menu.js";
 import { samples as macTileSamples } from "./mac-tile.js";
 import { allSamples as needsAllSamples, samples as needsSamples } from "./needs.js";
-import { samples as pipelineTileSamples } from "./pipeline-tile.js";
+import { allSamples as pipelineAllSamples, samples as pipelineTileSamples } from "./pipeline-tile.js";
 import { samples as rentTableSamples } from "./rent-table.js";
 import { acrossSamples as routinesAcrossSamples, allSamples as routinesAllSamples, samples as routinesSamples } from "./routineview.js";
 import { samples as runsTileSamples } from "./runs-tile.js";
@@ -80,6 +80,7 @@ export const GROUPS = {
   "balance-more": balanceMoreSamples,
   "mac-tile": macTileSamples,
   pipeline: pipelineTileSamples,
+  "pipeline-all": pipelineAllSamples,
   "card-timeline": cardTimelineTileSamples,
   flow: flowTileSamples,
   fleet: fleetTileSamples,
