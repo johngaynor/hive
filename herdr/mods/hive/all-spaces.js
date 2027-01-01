@@ -1,17 +1,19 @@
 // ALL, the first line of the space selector's menu, which has Needs you, Agents and the
-// counts of the head row show the cards of every Herdr space on this computer, and
-// Dependencies and Issues the issues of their Linear teams. In the view Settings, the tiles
-// Space and Factory and the team in the tile Linear, which are of one space, say CHOOSE_SPACE.
+// counts of the head row show the cards of every Herdr space on this computer, the view
+// Routines their routines, and Dependencies and Issues the issues of their Linear teams. In
+// the view Settings, the tiles Space and Factory and the team in the tile Linear, which are
+// of one space, say CHOOSE_SPACE.
 //
 // ALL is no space of Herdr's. Herdr's active space stays the one that it was when ALL was
 // chosen, and all that isn't named here goes on with that one, from `seen` in seen.js.
 // ALL ends when a space is chosen in the menu, and when another space becomes active. That
 // it is chosen is kept with setShared, so that it lasts when the panel is loaded again.
 //
-// main.js reads the cards of all the spaces at once while ALL is chosen. `listed` has them
-// for what lists them, and `seenIn` has what was read of one of the spaces, in the form that
-// `seen` has, for the dialogs and for what is sent to a card. With ALL not chosen, both are
-// what `seen` gives. `teamsSeen` has what issues.js reads the issues by.
+// main.js reads the cards and the routines of all the spaces at once while ALL is chosen.
+// `listed` has the cards for what lists them, `routinesSeen` the routines, and `seenIn` has
+// what was read of one of the spaces, in the form that `seen` has, for the dialogs and for
+// what is sent to a card. With ALL not chosen, all three are what `seen` gives. `teamsSeen` has
+// what issues.js reads the issues by.
 import { setShared, shared, spaces } from "herdr";
 import { seen } from "./seen.js";
 
@@ -56,8 +58,8 @@ export function endAll() {
 export const hasEnded = () => (shared(CHOSEN) ?? null) !== null && !allChosen();
 
 /**
- * What main.js last read for ALL, or null before the first read. It has the `groups`, `cards`, `reads`, `unread` and
- * `teamsUnread` of GroupsOverview in src/card/overview-groups.ts, which are missing until a read has worked. `names` has the name of
+ * What main.js last read for ALL, or null before the first read. It has the `groups`, `cards`, `reads`, `unread`,
+ * `teamsUnread` and `routines` of GroupsOverview in src/card/overview-groups.ts, which are missing until a read has worked. `names` has the name of
  * each Herdr space that was read, by its id, and `away` the names of those on other computers. After a read that
  * failed, `problem` says why, and the rest is from the one before.
  */
@@ -82,9 +84,42 @@ export function listed() {
     all: true,
     space: ALL.id,
     read: cards !== undefined,
-    cards: cards?.map((card) => ({ ...card, spaceName: card.spaceName ?? names[card.herdrSpace] ?? card.herdrSpace })),
+    cards: cards?.map((card) => shownIn(names, card)),
     unread: named(unread),
-    elsewhere: elsewhereLine(away),
+    elsewhere: elsewhereLine(away, "cards"),
+    problem,
+  };
+}
+
+/** `one`, a card or a routine, with the name that its row shows of its space: that of its hive space, or of its Herdr space, as `names` has it, when it is in none. */
+const shownIn = (names, one) => ({ ...one, spaceName: one.spaceName ?? names[one.herdrSpace] ?? one.herdrSpace });
+
+/**
+ * What the view Routines lists. With ALL not chosen, it is what `seen` gives. Else it has `all`, `read`, `elsewhere` and
+ * `problem` as `listed` has them, and the `routines` of every space, missing until they were read. Each of those has the
+ * id of its `herdrSpace` and as `spaceName` the name that its row shows, and one that can be started also the `folder`
+ * that hive do runs in, and as `several` whether that is of a space with several repos, where it goes by `--repo`.
+ * `routines.unread` has the spaces of which nothing could be read too, as unreadRepos in card-list.js takes it.
+ */
+export function routinesSeen() {
+  if (!allChosen()) return seen();
+  const { names = {}, away = [], groups = [], unread = [], routines, problem } = seenAll() ?? {};
+  const startedIn = (herdrSpace) => {
+    const { folder, links } = groups.find((group) => group.herdrSpace === herdrSpace);
+    return { folder, several: links !== null };
+  };
+  return {
+    all: true,
+    space: ALL.id,
+    read: routines !== undefined,
+    routines: routines && {
+      ...routines,
+      running: routines.running.map((routine) => shownIn(names, routine)),
+      ended: routines.ended.map((routine) => shownIn(names, routine)),
+      can: routines.can.map((routine) => ({ ...shownIn(names, routine), ...startedIn(routine.herdrSpace) })),
+      unread: named([...unread.filter(({ repo }) => repo === null), ...routines.unread]),
+    },
+    elsewhere: elsewhereLine(away, "routines"),
     problem,
   };
 }
@@ -106,11 +141,11 @@ export function teamsSeen() {
   return { groups, unread: named(teamsUnread), missing: named(unread.filter(({ repo }) => repo === null)), problem };
 }
 
-/** The line on the spaces with these names, which are on other computers, or null with none. */
-function elsewhereLine(names) {
+/** The line on the spaces with these names, which are on other computers, so that `what` of theirs, such as their cards, is missing, or null with none. */
+function elsewhereLine(names, what) {
   if (names.length === 0) return null;
-  if (names.length === 1) return `${names[0]} is on another computer, so its cards aren't here.`;
-  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)} are on another computer, so their cards aren't here.`;
+  if (names.length === 1) return `${names[0]} is on another computer, so its ${what} aren't here.`;
+  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)} are on another computer, so their ${what} aren't here.`;
 }
 
 /**
