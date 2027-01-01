@@ -43,7 +43,7 @@ const PILLS = ["All", "Watch", "Dispatcher", "Tests"];
 /** The tile as it is just after Herdr started, with `seen` as what the panel last read. */
 async function tile(seen: object) {
   fakeHerdr();
-  newWorld({ props: { part: "services-tile" }, kept: { "hive-seen": seen } });
+  newWorld({ props: { part: "services-tile" }, kept: { "hive-seen": { space: "s1", ...seen } } }); // Read in the space that is active.
   const Hive = (await import("../../herdr/mods/hive/main.js")).default;
   /** A view of the tile of its own, as Herdr makes one each time that it loads the layout. */
   const made = () => {

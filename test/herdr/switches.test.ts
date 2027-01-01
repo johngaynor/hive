@@ -30,7 +30,13 @@ const notifierIn = (space: string | undefined) => ({ name: "hive notifier", spac
 
 /** A ServicesSwitch, which has what the button of the bar's Services widget does, with `seen` as what the panel last read, and what a person does to it, and the icons of the tile Services beside it. */
 async function services(seen: object, more: object = {}) {
-  newWorld({ ...more, kept: { "hive-seen": seen } });
+  newWorld(more);
+  /** Has `seen` be what the panel last read, of the space that is active now, as main.js notes it. */
+  const see = (seen: object) => {
+    const active = world.spaces === null ? world.space : world.spaces.find(({ active }: { active: boolean }) => active)?.id;
+    world.kept["hive-seen"] = { space: active, ...seen };
+  };
+  see(seen);
   fakeHerdr();
   const { ServicesSwitch }: any = await import("../../herdr/mods/hive/services.js");
   const { ServicesTile }: any = await import("../../herdr/mods/hive/services-tile.js");
@@ -50,7 +56,7 @@ async function services(seen: object, more: object = {}) {
       cx.open = false;
       return cx;
     },
-    see: (seen: object) => void (world.kept["hive-seen"] = seen),
+    see,
     /** The button's word, and whether it can be pressed. */
     shows: () => {
       const { label, can } = button();
@@ -481,6 +487,30 @@ for (const [what, seen, then] of DRAWN_BEFORE) {
     const before = [opened(), [...world.asked]];
     clickIcon("watch", drawn);
     assert.deepEqual([opened(), world.asked], before);
+  });
+}
+
+const WEB_SPACE = { id: "s3", name: "web", active: true, tabs: [] };
+/** Each row is what the panel read in the space that you leave, the space that you go to, and what it then reads there, with whether the eye takes a click by that. */
+const GONE: [what: string, seen: object, to: object, then: object, takes: boolean][] = [
+  ["a space whose repo's watch is off", ALL_OFF, WEB_SPACE, { ...ALL_OFF, repo: "/code/web" }, true],
+  ["a space whose repo's watch runs", ALL_RUN, WEB_SPACE, { ...ALL_RUN, repo: "/code/web" }, true],
+  ["a space with several repos whose watches are off", SPACE_OFF, WEB_SPACE, ALL_OFF, true],
+  ["a space with several repos whose watches run", SPACE_RUNS, WEB_SPACE, ALL_RUN, true],
+  ["a space whose repo's watch runs, for one on another computer,", ALL_RUN, AWAY, { ...ALL_RUN, ...THERE }, false],
+];
+for (const [what, seen, to, then, takes] of GONE) {
+  test(`just after you leave ${what} the eye takes no click until the new space has been read, also as it was drawn before, and the queue and the bell still do`, async () => {
+    const { icon, see, clickIcon, opened } = await services(seen, { spaces: [HERE, { ...to, active: false }] });
+    const drawn = icon("watch");
+    world.spaces = [{ ...HERE, active: false }, to];
+    const eye = icon("watch");
+    assert.deepEqual(["click" in eye, "pointer" in eye, LAST_WORDS.test(eye.tip)], [false, false, false]);
+    clickIcon("watch", drawn);
+    assert.deepEqual([opened(), world.asked], [[], []]);
+    for (const name of ["dispatcher", "notifier"]) assert.ok("click" in icon(name), name);
+    see(then);
+    assert.equal("click" in icon("watch"), takes);
   });
 }
 

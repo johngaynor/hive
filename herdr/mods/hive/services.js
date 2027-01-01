@@ -18,6 +18,7 @@
 // that seen.js keeps, so that it is also dimmed in a bar that Herdr has made anew since.
 // The icons go by those presses for every service, so also by a press on the button.
 // watch.js, dispatcher.js and notifier.js start and stop them.
+import { spaces } from "herdr";
 import { opensIn, startDispatcher, stopDispatcher } from "./dispatcher.js";
 import { startNotifier, stopNotifier } from "./notifier.js";
 import { presses, seen, tabOf } from "./seen.js";
@@ -146,7 +147,7 @@ export class ServicesSwitch {
   /**
    * The services for the tile's icons, as marked() gives them, each that a click on its icon starts or stops with
    * which of those the click `does`, by the button's word, and the `click`. That looks anew at how the service stands,
-   * since a press on the bar, or a read, can come before the icon is drawn again, and then does nothing when it would do another thing.
+   * since a press on the bar, a read or a change of space can come before the icon is drawn again, and then does nothing when it would do another thing.
    */
   icons() {
     return this.marked().map((service) => {
@@ -193,9 +194,10 @@ export class ServicesSwitch {
   }
 }
 
-/** What a click on the icon of a service does, `Start` or `Stop`, or undefined when it takes none: when there is nothing to start or stop, and while the service is on its way up or out, wherever that was pressed. One that was told to stop is on its way out until it has ended, since a second Ctrl-C would end it at once. */
-function doesOf({ at, of }) {
+/** What a click on the icon of a service does, `Start` or `Stop`, or undefined when it takes none: when there is nothing to start or stop, and while the service is on its way up or out, wherever that was pressed. One that was told to stop is on its way out until it has ended, since a second Ctrl-C would end it at once. The watch's takes none either just after you go to another space, while what was read is still of the one before. The dispatcher and the notifier are the same in every space. */
+function doesOf({ words, at, of }) {
   if (!at || at.problem || at.starting || at.stopping) return undefined;
+  if (words === WATCH && seen().space !== spaces().find((space) => space.active)?.id) return undefined;
   const pressed = presses();
   const isStopping = (running) => {
     const stop = pressed.stops[keyOf(running)];
