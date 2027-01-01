@@ -431,7 +431,7 @@ export function oneRepoOf(folder: string): ({ opened: string[] | null; unread: U
 }
 
 /** Why something can't be read, as saidBy has it, to be shown: with signs for the control characters, as others wrote it. */
-function whyOf(error: unknown): string {
+export function whyOf(error: unknown): string {
   return plain(saidBy(error));
 }
 
@@ -915,5 +915,10 @@ export function hiveVersion(): string {
  */
 export async function overviewOf(folders: string[]) {
   const read = cardsOf(folders);
-  return { ...read, routines: await routinesHere(read), dispatcher: readDispatcher(), notifier: readNotifier(), remote: readRemote(), version: hiveVersion(), about: aboutSpace(read) };
+  return { ...read, routines: await routinesHere(read), ...aboutHive(), about: aboutSpace(read) };
+}
+
+/** What is of no repo: this computer's dispatcher, notifier and hive remote, and the version of this hive. */
+export function aboutHive() {
+  return { dispatcher: readDispatcher(), notifier: readNotifier(), remote: readRemote(), version: hiveVersion() };
 }
