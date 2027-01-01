@@ -8,6 +8,7 @@ import { inspect } from "node:util";
 import { SessionError } from "../src/agent/claude.ts";
 import { HiveError } from "../src/error.ts";
 import { readFactory } from "../src/factory/factory.ts";
+import type { Step } from "../src/factory/factory.ts";
 import type { Entry } from "../src/card/log.ts";
 import { appendLine, logStep, logTests, readLog } from "../src/card/log.ts";
 import { runStep } from "../src/card/step.ts";
@@ -253,6 +254,39 @@ for (const [what, answer, line] of FOUND) {
     await logStep(run, "review", () => runStep(factory, factory.steps.review!, run));
     const { time, card, run: began, seconds, ...rest } = readLog(path.join(checkout, ".git/hive-log.jsonl")).at(-1)!;
     assert.deepEqual(rest, { step: "review", cost: 0.3, session: "review", ...line });
+  });
+}
+
+const build = factory.steps.build!;
+const GATED: Step = { ...build, gates: [{ name: "approval", prompt: "Approve the build.", outputs: "Approved." }] };
+const BRIEF = "Export orders as CSV.\nThe button is there.\nShould the file have a header line?";
+
+/** Each row is how a step ends, which step it is, what it answers, the brief that its hand-off keeps, and what its end line then has. */
+const ASKED: [what: string, step: Step, answer: object, kept: string | undefined, line: Partial<Entry>][] = [
+  [
+    "asks with a brief of seven lines, and a yes takes what it recommends",
+    build,
+    { status: "needs-human", brief: "\n  One  \n\nTwo\n Three\n\n\nFour \nFive\nSix\nSeven\n", recommends: true },
+    "One\nTwo\nThree\nFour\nFive",
+    { event: "needs-human", brief: "One\nTwo\nThree\nFour\nFive", recommends: true },
+  ],
+  ["asks with a brief, and a yes takes nothing", build, { status: "needs-human", brief: BRIEF, recommends: false }, BRIEF, { event: "needs-human", brief: BRIEF }],
+  ["asks with no brief, and a yes takes what it recommends", build, { status: "needs-human", recommends: true }, undefined, { event: "needs-human", recommends: true }],
+  ["asks with neither", build, { status: "needs-human" }, undefined, { event: "needs-human" }],
+  ["is done at a gate with both", GATED, { status: "done", brief: BRIEF, recommends: true }, BRIEF, { event: "done", next: "review" }],
+  ["is done at a gate with both, and slices that hive refuses", GATED, { status: "done", brief: BRIEF, recommends: true, slices: [{ title: "A slice", text: "It needs itself.", needs: [1] }] }, BRIEF, { event: "failed" }],
+];
+
+for (const [what, step, answer, kept, line] of ASKED) {
+  test(`the end line of a step has its brief and its recommends only where it asked the human and gave them, as when it ${what}`, async (t) => {
+    fakeClaude(t, [JSON.stringify({ type: "result", session_id: "main", total_cost_usd: 0.3, result: "", structured_output: { handoff: "All of it.", ...answer } })]);
+    const { checkout } = clonedRepo(t);
+    const { folder } = makeWorktree(checkout, "A card");
+    const run = newRun("A card", folder);
+    const handoff = await logStep(run, "build", () => runStep(factory, step, run));
+    assert.equal(handoff.brief, kept);
+    const { time, card, run: began, seconds, ...rest } = readLog(path.join(checkout, ".git/hive-log.jsonl")).at(-1)!;
+    assert.deepEqual(rest, { step: "build", cost: 0.3, session: "main", ...line });
   });
 }
 
