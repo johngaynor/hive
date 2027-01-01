@@ -26,14 +26,22 @@
 // a Tag. Start then runs `hive do --repo <repo> <name>` in the space's folder. A
 // repo of a space whose routines can't be read is named in red over those that run
 // and ended on the others, with why. Another space shows its own repo here.
+//
+// With ALL chosen in the space selector, the rows are those of the repos of every
+// space on this computer, as routinesSeen in all-spaces.js gives them, each with its
+// space's name as a Tag before its repo's. Start then runs hive do where the row's
+// own repo has it. A space that can't be read is named as a repo is, and a line says
+// which spaces are on other computers.
 import { div } from "gpui-kit";
 import { TextView, h_flex, v_flex } from "gpui-base";
 import { exec, spaces } from "herdr";
+import { ALL, routinesSeen } from "./all-spaces.js";
 import { panel } from "./boxes.js";
 import { noCardsNote, unreadRepos } from "./card-list.js";
 import { endedLine, reportOf } from "./ended.js";
+import { plain } from "./plain.js";
 import { routineRows, startRows } from "./routines.js";
-import { presses, seen } from "./seen.js";
+import { presses } from "./seen.js";
 import { pressKey, startWith, startsIn } from "./starting.js";
 import { repoTag, small, stopRunning } from "./switch.js";
 import { frame } from "./tile.js";
@@ -43,6 +51,8 @@ import { NO_REPO, STOPS_MS, keyOf } from "./watching.js";
 const NONE = "No routine runs or has ended on this repo.";
 /** What it says then in the folder of a space with several repos. */
 const NONE_ACROSS = "No routine runs or has ended on any repo of this space.";
+/** What it says then with ALL chosen. */
+const NONE_ALL = "No routine runs or has ended on any repo of these spaces.";
 
 /** What it says in place of the routines that routines/source.yaml of hive's checkout names, until hive has fetched them. */
 const UNFETCHED_NOTE = "hive's routines aren't fetched yet. hive do fetches them.";
@@ -122,6 +132,17 @@ const ACROSS_SAMPLES = [
   [across({ running: [{ ...FLAKY, repo: "api" }], unread: UNREAD }), { space: "s2" }],
 ];
 
+/** With ALL chosen: the repo api of two spaces, of which the second has several repos and a long name, and the two notes on what isn't there. */
+const IN_ONE = { herdrSpace: "s1", spaceName: "acme", repo: "api" };
+const IN_LONG = { herdrSpace: "s2", spaceName: "a-space-with-a-name-that-is-too-long-for-its-tag", repo: "api" };
+const CAN_ALL = [{ ...IN_ONE, folder: "/code/api", several: false, issues: "LAB" }, { ...IN_LONG, folder: "/spaces/long", several: true, issues: null }].flatMap((of) => CAN.map((routine) => ({ ...routine, ...of })));
+const every = (routines, more) => ({ all: true, space: ALL.id, read: true, elsewhere: null, routines: { running: [], ended: [], can: CAN_ALL, start: START, unread: [], ...routines }, ...more });
+const ALL_SAMPLES = [
+  [every({ running: [{ ...FLAKY, ...IN_ONE }, { ...RUNNING[0], pid: 12, ...IN_LONG }], ended: [{ ...ENDED[0], ...IN_ONE }, { ...ENDED[8], ...IN_LONG }] }), { starts: STARTS("/spaces/long", ["s2 api flaky-tests", {}], ["s2 api security", { ended: NOW, why: NO_ORIGIN }]) }],
+  [every({ can: [], unread: [{ name: "docs in acme", why: UNREAD[0].why }] }, { elsewhere: "studio is on another computer, so its routines aren't here." }), {}],
+  [every({ can: [] }), {}],
+];
+
 /** The samples `all`, drawn. */
 const drawn = (t, name, all) => all.map(([at, state], i) => div().id(`${name}-sample-${i}`).h(400).flex_none().child(tile(t, at, { reports: new Map(), presses: NO_STOPS, starts: new Map(), space: "s1", now: NOW, ...state })));
 
@@ -132,6 +153,11 @@ export function samples(t) {
 /** The folder of a space with several repos, apart from the others, which leave little room in one check. */
 export function acrossSamples(t) {
   return drawn(t, "routines-across", ACROSS_SAMPLES);
+}
+
+/** Those with ALL chosen, apart for the same reason. */
+export function allSamples(t) {
+  return drawn(t, "routines-all", ALL_SAMPLES);
 }
 
 export class RoutinesView {
@@ -150,7 +176,7 @@ export class RoutinesView {
     const row = startRows(at, this.starts, null).find((row) => row.id === id);
     if (!row?.can) return;
     const press = {};
-    this.starts.set(pressKey(startsIn(at), id), press);
+    this.starts.set(pressKey(folderOf(at, row), id), press);
     cx.notify();
     cx.spawn(async (cx) => {
       const why = await startIn(at, row);
@@ -175,22 +201,26 @@ export class RoutinesView {
 
   draw(t) {
     const space = spaces().find((space) => space.active)?.id;
-    const at = seen();
+    const at = routinesSeen();
     return tile(t, at, { reports: this.reports, presses: presses(), starts: this.starts, space, now: Date.now(), toggle: this.toggle.bind(this), start: (id, cx) => this.start(at, id, cx) });
   }
 }
 
-/** Why no routine can be started in the repo, or the space with several, that was read as `at`, when `space` is the active one, or null. Just after you go to another space, what was read is still of the one before. */
+/** Why no routine can be started in the repo, or the space with several, that was read as `at`, when `space` is the active one, or null. Just after you go to another space, what was read is still of the one before. With ALL chosen, it is of every space, whichever is active. */
 function cantStart(at, space) {
   const looking = "Looking for cards.";
-  if (at.space !== space) return looking;
+  if (!at.all && at.space !== space) return looking;
   return noCardsNote(at) ?? (at.routines?.start ? null : looking); // Just after an update of the panel, there can still be no `start`.
 }
 
-/** Runs hive do for the routine called `name` where startsIn has it for what was read as `at`, on the space's repo called `repo` when it has several, and gives back why it couldn't start it, or null. */
-async function startIn(at, { name, repo }) {
-  const folder = startsIn(at);
-  const which = repo === null ? [name] : ["--repo", repo, name];
+/** The folder that hive do runs in for a `row` of startRows: with ALL chosen the row's own, and else the one that startsIn has for what was read as `at`. */
+const folderOf = (at, row) => (at.all ? row.folder : startsIn(at));
+
+/** Runs hive do for the routine of a `row` of startRows in its folder, on the space's repo that the row is of when it has several, and gives back why it couldn't start it, or null. */
+async function startIn(at, row) {
+  const { name, repo, several = repo !== null } = row; // With ALL chosen, a row names its repo also in a space with one.
+  const folder = folderOf(at, row);
+  const which = several ? ["--repo", repo, name] : [name];
   try {
     const { code, stderr } = await exec(...startWith([...at.routines.start, ...which], folder), { cwd: folder, timeout: START_MS });
     return code === 0 ? null : stderr.trim() || `Couldn't start it: hive do ended with ${code}`;
@@ -218,25 +248,36 @@ function rowsIn(box, t, at, on) {
   const routines = routineRows(at, on.presses, on.now);
   const ended = at.routines?.ended ?? []; // An older cards.ts gives none.
   const missing = at.problem ? [] : unreadRepos(at.routines ?? {}, "routines"); // With a problem, the routines are those of an earlier look.
-  const none = at.repos?.length > 0 ? NONE_ACROSS : NONE;
-  const note = unread ?? (routines.length + ended.length + missing.length === 0 ? none : null); // A repo that couldn't be read may have some.
+  const elsewhere = at.elsewhere ?? null; // Only with ALL chosen.
+  const none = at.all ? NONE_ALL : at.repos?.length > 0 ? NONE_ACROSS : NONE;
+  const note = unread ?? (routines.length + ended.length + missing.length === 0 && elsewhere === null ? none : null); // A repo that couldn't be read, or a space on another computer, may have some.
   return box
     .when(starts.length > 0, (el) => el.child(panel(t, "routines-can").p(6).gap(0).children(starts.map((row) => startRow(t, row, on.start)))))
     .when(unread === null && at.routines?.unfetched === true, (el) => el.child(div().flex_none().text_color(t.muted).child(UNFETCHED_NOTE)))
     .when(note !== null, (el) => el.child(div().flex_none().text_color(at.problem ? t.ansi1 : t.muted).child(note)))
-    .children(missing.map((line) => div().flex_none().text_color(t.ansi1).child(line)))
+    .children(missing.map((line) => div().flex_none().text_color(t.ansi1).child(plain(line))))
+    .when(elsewhere !== null, (el) => el.child(div().flex_none().text_color(t.muted).child(plain(elsewhere))))
     .when(unread === null, (el) => el.children(routines.map((routine) => routineRow(t, routine)))
       .when(ended.length > 0, (el) => el.child(endedBox(t, ended, on))));
 }
 
-/** A routine that can be started, as startRows says it, with its repo when the space has several, its Start, the card it can make or that its import isn't fetched yet, and below that whether it is starting or why it couldn't. */
-function startRow(t, { id, name, repo, description, line, can, starting, why }, start) {
-  const click = can && start ? [`Run hive do for it ${repo === null ? "here" : `on ${repo}`}, as a chat does, so that it runs on by itself`, (_event, cx) => start(id, cx)] : [];
+/** The Tags of a routine's row, whose ids start with `row`: its space's, with ALL chosen, and then its repo's, when the row names one. Both names show with signs for the control characters. */
+function tagsOf(t, row, id, space, repo) {
+  return [
+    ...(space ? [repoTag(t, `${row}-space-${id}`, plain(space))] : []),
+    ...(repo ? [repoTag(t, `${row}-repo-${id}`, plain(repo))] : []),
+  ];
+}
+
+/** A routine that can be started, as startRows says it, with its repo when the space has several, and its space too with ALL chosen, its Start, the card it can make or that its import isn't fetched yet, and below that whether it is starting or why it couldn't. */
+function startRow(t, { id, name, space, repo, description, line, can, starting, why }, start) {
+  const where = repo === null ? "here" : plain(`on ${repo}${space ? ` in ${space}` : ""}`);
+  const click = can && start ? [`Run hive do for it ${where}, as a chat does, so that it runs on by itself`, (_event, cx) => start(id, cx)] : [];
   const below = starting ? "starting…" : why;
   return h_flex().id(`routine-can-${id}`).flex_none().w_full().px(10).py(5).gap(10).items_start()
     .child(v_flex().flex_1().min_w(0).gap(2)
       .child(h_flex().w_full().gap(10)
-        .when(repo !== null, (el) => el.items_center().child(repoTag(t, `routine-can-repo-${id}`, repo)))
+        .when(repo !== null, (el) => el.items_center().children(tagsOf(t, "routine-can", id, space, repo)))
         .child(div().flex_1().min_w(0).truncate().font_semibold().child(name)))
       .child(div().w_full().text_size(12).text_color(t.muted).child(description))
       .when(line !== null, (el) => el.child(div().w_full().text_size(12).text_color(t.muted).child(line)))
@@ -250,8 +291,8 @@ function endedBox(t, ended, on) {
   const width = widthOf(lines.map(({ when }) => when));
   return panel(t, "routines-ended").p(6).gap(0)
     .children(ended.map((routine, i) => {
-      const { name, repo } = routine;
-      const id = repo ? `${repo} ${routine.id}` : routine.id; // Two repos can each have one with the same id.
+      const { name, repo, herdrSpace, spaceName } = routine;
+      const id = [herdrSpace, repo, routine.id].filter(Boolean).join(" "); // Two repos can each have one with the same id, and with ALL chosen, two spaces a repo of the same name.
       const { when, counts, text, fault, link } = lines[i];
       const report = on.reports.get(routine.file);
       return v_flex().flex_none().w_full()
@@ -261,7 +302,7 @@ function endedBox(t, ended, on) {
           .child(div().flex_none().w(width).text_color(t.dim).child(when))
           .child(v_flex().flex_1().min_w(0).gap(2)
             .child(h_flex().w_full().gap(10)
-              .when(Boolean(repo), (el) => el.items_center().child(repoTag(t, `ended-repo-${id}`, repo)))
+              .when(Boolean(repo), (el) => el.items_center().children(tagsOf(t, "ended", id, spaceName, repo)))
               .child(div().flex_1().min_w(0).truncate().font_semibold().child(name))
               .child(div().flex_none().text_color(t.muted).child(counts)))
             .child(div().w_full().text_color(fault ? t.ansi1 : t.muted).child(text)))
@@ -280,12 +321,12 @@ function endedBox(t, ended, on) {
 const widthOf = (whens) => (whens.some((when) => when.includes(" ")) ? 92 : 60);
 
 /** A routine that runs, as routineRows says it, with its Stop. */
-function routineRow(t, { key, name, repo, words, can, below, fault }) {
+function routineRow(t, { key, name, space, repo, words, can, below, fault }) {
   const click = can ? ["Interrupt it, as Ctrl-C does", (_event, cx) => stopRoutine(key, cx)] : [];
   return v_flex().id(`routine-${key}`).flex_none().w_full().gap(4)
     .child(h_flex().w_full().gap(8).items_center()
       .child(div().flex_none().size(8).rounded_full().bg(t.ansi2))
-      .when(repo !== null, (el) => el.child(repoTag(t, `routine-repo-${key}`, repo)))
+      .children(tagsOf(t, "routine", key, space, repo))
       .child(div().id(`routine-name-${key}`).min_w(0).truncate().font_semibold().tooltip(name).child(name))
       .child(div().flex_none().text_size(12).text_color(t.dim).child(words))
       .child(div().flex_1())
@@ -295,7 +336,7 @@ function routineRow(t, { key, name, repo, words, can, below, fault }) {
 
 /** Interrupts the routine with this key, unless it has ended or its Stop was pressed a moment ago, since a click can come before the button is drawn as dimmed. */
 function stopRoutine(key, cx) {
-  const row = routineRows(seen(), presses(), Date.now()).find((row) => row.key === key);
+  const row = routineRows(routinesSeen(), presses(), Date.now()).find((row) => row.key === key);
   if (!row?.can) return;
   cx.spawn(async (cx) => {
     await stopRunning(row.running); // Why it couldn't is among the presses.

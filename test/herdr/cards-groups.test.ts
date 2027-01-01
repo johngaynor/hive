@@ -39,8 +39,8 @@ test("given two groups of folders that lead to two repos, the panel's reader pri
   ]);
   const start = [...HIVE, "watch"];
   assert.deepEqual(groups, [
-    { herdrSpace: "s1", spaceName: "acme", labels: ["Space/acme"], teams: [], links: null, watch: { folder: api, start }, empty: false },
-    { herdrSpace: "s2", spaceName: "beta", labels: ["Space/beta"], teams: [], links: null, watch: { folder: web, start }, empty: false },
+    { herdrSpace: "s1", spaceName: "acme", labels: ["Space/acme"], teams: [], folder: api, links: null, watch: { folder: api, start }, empty: false },
+    { herdrSpace: "s2", spaceName: "beta", labels: ["Space/beta"], teams: [], folder: web, links: null, watch: { folder: web, start }, empty: false },
   ]);
   assert.deepEqual([unread, shared, typeof version], [[], [], "string"]);
 });

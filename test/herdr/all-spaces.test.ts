@@ -30,12 +30,21 @@ const ASKS = { asks: { key: "q1", quick: "yes", text: "Should it?", brief: null,
 const STUCK = { resume: way("r1", "resume"), answer: way("r1", "answer"), take: way("r1", "take") };
 const RUNS = { pid: 7, stop: way("x1", "stop"), follow: ["node", "cli.ts", "follow"] };
 
-/** What a group has in the read of several spaces: the repo in its Herdr space's folder, as `repo`, its cards, and the Linear teams that it names. */
-type Its = { space: { id: string }; spaceName?: string | null; repo: string; cards?: any[]; teams?: string[] };
-/** What cards.ts prints of these groups, each with one repo. */
-const groupsOf = (its: Its[], more: object = {}) => ({
+/** The command that starts a routine, as cards.ts gives it. */
+const HIVE_DO = ["node", "/hive/src/cli.ts", "do"];
+/** The routines of a group, by the three lists that cards.ts has of them. One with no `repo` is of the group's one repo. */
+type Routines = Partial<Record<"running" | "ended" | "can", any[]>>;
+/** What a group has in the read of several spaces: the repo in its Herdr space's folder, as `repo`, its cards, the Linear teams that it names, its routines, and with several repos the folder of its hive space, as `across`. */
+type Its = { space: { id: string }; spaceName?: string | null; repo: string; cards?: any[]; teams?: string[]; routines?: Routines; across?: string };
+/** What cards.ts prints of these groups. `routinesUnread` is the `unread` of the routines. */
+const groupsOf = (its: Its[], { routinesUnread = [], ...more }: { routinesUnread?: object[]; [more: string]: unknown } = {}) => ({
   teamsUnread: [],
-  groups: its.map(({ space, spaceName = null, teams = [] }) => ({ herdrSpace: space.id, spaceName, labels: [], teams, links: null, watch: { folder: its.find((one) => one.space === space)!.repo, start: ["node", "cli.ts", "watch"] }, empty: false })),
+  groups: its.map(({ space, spaceName = null, teams = [], repo, across }) => ({ herdrSpace: space.id, spaceName, labels: [], teams, folder: across ?? repo, links: across === undefined ? null : [], watch: { folder: across ?? repo, start: ["node", "cli.ts", "watch"] }, empty: false })),
+  routines: {
+    ...Object.fromEntries((["running", "ended", "can"] as const).map((list) => [list, its.flatMap(({ space, spaceName = null, repo, routines = {} }) => (routines[list] ?? []).map((one) => ({ repo: path.basename(repo), ...one, herdrSpace: space.id, spaceName })))])),
+    start: HIVE_DO,
+    unread: routinesUnread,
+  },
   watches: [],
   did: [],
   didUnread: [],
@@ -73,7 +82,7 @@ async function v3(spaces: any[], own: object[] = [], kept: object = {}) {
     body(cx);
     spawned.push(...cx.spawned);
   };
-  const parts: Record<string, ReturnType<typeof make>> = Object.fromEntries(["reader", "views", "needs", "issues", "services-tile"].map((part) => [part, make({ part })]));
+  const parts: Record<string, ReturnType<typeof make>> = Object.fromEntries(["reader", "views", "needs", "issues", "routines", "services-tile"].map((part) => [part, make({ part })]));
   const draw = (part: string) => {
     let all: any;
     call((cx) => (all = drawn(parts[part]!.view.render(cx))));
@@ -410,6 +419,137 @@ test("with ALL chosen and the watches of two spaces running, Stop on the row of 
   assert.deepEqual(world.runs.filter(([what]: [string]) => what === "tab.new"), [["tab.new", { name: "hive watch", space: "s2", folder: WEB, argv: ["node", "cli.ts", "watch"], focus: false }]]);
   assert.equal(stops().length, 1);
   assert.equal(it.selector(), "ALL");
+});
+
+const NOW = new Date(2026, 0, 5, 18, 0).getTime();
+const SINCE = new Date(2026, 0, 5, 14, 2).getTime();
+const canStart = (name: string, more: object = {}) => ({ name, description: `Does ${name}.`, card: false, issues: null, ...more });
+const going = (pid: number, more: object = {}) => ({ name: "flaky-tests", pid, since: SINCE, ended: 4, waiting: 2, ...more });
+const over = (id: string, hour: number, more: object = {}) => ({ id, name: "guard", time: new Date(2026, 0, 5, hour, 0).toISOString(), how: "stopped", runs: 4, ...more });
+const BETA = "/spaces/beta";
+
+test("with ALL chosen, Routines has the routines of a space with one repo and of one with two, those that can be started by space and then by repo, each with its space's Tag before its repo's, and with a space chosen again, those of that one with no Tag of a space", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const it = await v3([ONE, TWO]);
+  it.pick(ALL);
+  await it.endAll(says(groupsOf([
+    { space: ONE, repo: API, routines: { running: [going(7)], ended: [over("g", 17)], can: [canStart("guard"), canStart("security")] } },
+    {
+      space: TWO, spaceName: "beta", repo: WEB, across: BETA,
+      routines: { running: [going(8, { repo: "web" })], ended: [over("g", 16, { repo: "api" })], can: ["api", "web"].map((repo) => canStart("guard", { repo, ...(repo === "web" ? { issues: "LAB", card: true } : {}) })) },
+    },
+  ])));
+  const words = ["flaky-tests", "since 14:02 · 4 runs ended · 2 wait", "Stop"];
+  const stopped = ["guard", "4 runs ended", "Stopped, so there is no report."];
+  assert.deepEqual(it.texts("routines"), [
+    "Routines",
+    "one", "api", "guard", "Does guard.", "Start",
+    "one", "api", "security", "Does security.", "Start",
+    "beta", "api", "guard", "Does guard.", "Start",
+    "beta", "web", "guard", "Does guard.", "Can make a card in LAB and start it, or add to its open issue.", "Start",
+    "one", "api", ...words,
+    "beta", "web", ...words,
+    "17:00", "one", "api", ...stopped,
+    "16:00", "beta", "api", ...stopped,
+  ]);
+  const { ids } = it.draw("routines");
+  const tags = [["can", "s2 web guard"], ["running", `8 ${SINCE}`], ["ended", "s2 api g"]].map(([kind, id]) => ids.get(`${kind === "ended" ? "ended" : kind === "can" ? "routine-can" : "routine"}-space-${id}`));
+  assert.deepEqual(tags.map((tag) => [tag?.tip, tag?.high, tag?.fill]), Array(3).fill(["beta", 18, "surface"]), "a Tag, which says the whole name when hovered");
+
+  it.pick("s1");
+  world.kept["hive-seen"] = { repo: API, cards: [], space: "s1", routines: { running: [going(7)], ended: [], can: [canStart("guard")], start: HIVE_DO, issues: null, unread: [] } };
+  assert.deepEqual(it.texts("routines"), ["Routines", "guard", "Does guard.", "Start", ...words]);
+});
+
+/** Each row is which of two spaces with a repo `api` the clicked row is of, its id, the folder that hive do runs in, what that is given, and the id of the other's row. */
+const STARTS: [what: string, clicked: string, folder: string, args: string[], name: string, other: string][] = [
+  ["one repo", "s1 api security", API, ["security"], "one", "s2 api security"],
+  ["several repos", "s2 api security", BETA, ["--repo", "api", "security"], "beta", "s1 api security"],
+];
+for (const [what, clicked, folder, args, name, other] of STARTS) {
+  test(`with ALL chosen and a repo api in two spaces, Start on the row of the space with ${what} runs hive do ${args.join(" ")} in ${folder}, before the active space was read too, and only that row says that it starts or why it failed`, async () => {
+    const it = await v3([ONE, TWO]);
+    it.pick(ALL);
+    const can = [canStart("security")];
+    await it.endAll(says(groupsOf([{ space: ONE, repo: API, routines: { can } }, { space: TWO, spaceName: "beta", repo: "/code/beta/api", across: BETA, routines: { can } }])));
+    world.kept["hive-seen"] = {};
+    const { startWith } = await import("../../herdr/mods/hive/starting.js");
+    /** What the row says below what the routine does, and whether its Start can be pressed. */
+    const row = (id: string) => {
+      const { ids } = it.draw("routines");
+      return [drawn(ids.get(`routine-can-${id}`)).texts.slice(4, -1), "click" in ids.get(`routine-start-${id}`)];
+    };
+    assert.equal(it.draw("routines").ids.get(`routine-start-${clicked}`).tip, `Run hive do for it on api in ${name}, as a chat does, so that it runs on by itself`);
+    const before = world.asked.length;
+    it.click("routines", `routine-start-${clicked}`);
+    assert.deepEqual(world.asked.slice(before), [[...startWith([...HIVE_DO, ...args], folder), { cwd: folder, timeout: 120_000 }]]);
+    assert.deepEqual([row(clicked), row(other)], [[[{ text: "starting…", color: "muted" }], false], [[], true]]);
+    world.reads[before]({ code: 1, stdout: "", stderr: "It has no origin.\n" });
+    await new Promise(setImmediate);
+    assert.deepEqual([row(clicked), row(other)], [[[{ text: "It has no origin.", color: "ansi1" }], true], [[], true]]);
+  });
+}
+
+test("with ALL chosen and a routine that runs in each of two spaces, Stop on the row of one interrupts only that one", async () => {
+  const it = await v3([ONE, TWO]);
+  it.pick(ALL);
+  await it.endAll(says(groupsOf([{ space: ONE, repo: API, routines: { running: [going(7)] } }, { space: TWO, repo: WEB, routines: { running: [going(8)] } }])));
+  const before = world.asked.length;
+  it.click("routines", `routine-stop-8 ${SINCE}`);
+  assert.deepEqual(world.asked.slice(before), [["node", ["/home/herdr/mods/hive/stop.ts", "8"]]]);
+  const { ids } = it.draw("routines");
+  assert.deepEqual([7, 8].map((pid) => "click" in ids.get(`routine-stop-${pid} ${SINCE}`)), [true, false]);
+});
+
+const NONE_ANYWHERE = "No routine runs or has ended on any repo of these spaces.";
+const RUNS_IN_ONE: Its = { space: ONE, repo: API, routines: { running: [going(7)] } };
+const QUIET: Its[] = [{ space: ONE, repo: API }, { space: TWO, repo: WEB }];
+/** Each row is what is so, Herdr's other spaces, how each read for ALL ends, in turn, the lines that Routines then has on what it can't list, each with its colour, and whether the routine that runs in the first space shows. */
+const LINES: [what: string, others: object[], reads: Ended[], lines: [text: string, color: string][], shows: boolean][] = [
+  ["a repo whose routines can't be read", [TWO], [says(groupsOf([RUNS_IN_ONE, { space: TWO, spaceName: "acme", repo: WEB }], { routinesUnread: [DOCS] }))], [["Couldn't read the routines of docs in acme: It is shut.", "ansi1"]], true],
+  ["a space that can't be read", [TWO], [says(groupsOf([RUNS_IN_ONE], { unread: [{ herdrSpace: "s2", repo: null, why: "It is broken." }] }))], [["Couldn't read the routines of two: It is broken.", "ansi1"]], true],
+  ["a repo of which only the cards can't be read", [TWO], [says(groupsOf([RUNS_IN_ONE], { unread: [DOCS] }))], [], true],
+  ["a space on another computer", [FAR], [says(groupsOf([RUNS_IN_ONE]))], [["three is on another computer, so its routines aren't here.", "muted"]], true],
+  ["two spaces on another computer and no routine on this one", [FAR, { ...FAR, id: "s4", name: "four" }], [says(groupsOf([{ space: ONE, repo: API }]))], [["three and four are on another computer, so their routines aren't here.", "muted"]], false],
+  ["no routine that runs or ended", [TWO], [says(groupsOf(QUIET))], [[NONE_ANYWHERE, "muted"]], false],
+  ["a repo that can't be read and no routine elsewhere", [TWO], [says(groupsOf(QUIET, { routinesUnread: [DOCS] }))], [["Couldn't read the routines of docs in two: It is shut.", "ansi1"]], false],
+  ["no read yet", [TWO], [], [["Looking for cards.", "muted"]], false],
+  ["a first read that failed", [TWO], [FAILS], [["Couldn't read the cards: Error: it broke", "ansi1"]], false],
+  ["a read that failed after one that worked", [TWO], [says(groupsOf([RUNS_IN_ONE])), FAILS], [["Couldn't read the cards: Error: it broke", "ansi1"]], false],
+  ["a read that failed beside a space on another computer", [FAR], [FAILS], [["Couldn't read the cards: Error: it broke", "ansi1"], ["three is on another computer, so its routines aren't here.", "muted"]], false],
+  [
+    "control characters in the names of spaces", [{ ...TWO, name: "t\u001bwo" }, { ...FAR, name: "th\u001bree" }], [says(groupsOf([RUNS_IN_ONE], { unread: [{ herdrSpace: "s2", repo: null, why: "It is broken." }] }))],
+    [["Couldn't read the routines of t␛wo: It is broken.", "ansi1"], ["th␛ree is on another computer, so its routines aren't here.", "muted"]], true,
+  ],
+];
+for (const [what, others, reads, lines, shows] of LINES) {
+  test(`with ALL chosen and ${what}, Routines says ${lines.length === 0 ? "nothing of it" : `"${lines[0]![0]}"`}${shows ? ", and the others show" : ""}`, async () => {
+    const it = await v3([ONE, ...others]);
+    it.pick(ALL);
+    for (const [i, how] of reads.entries()) {
+      if (i > 0) it.tick("reader", 5000);
+      await it.endAll(how);
+    }
+    const { ids, texts } = it.draw("routines");
+    assert.equal(ids.has(`routine-stop-7 ${SINCE}`), shows);
+    assert.deepEqual(texts.filter(({ text }) => /^(Couldn't|No routine|Looking)|on another computer/.test(text)), lines.map(([text, color]) => ({ text, color })));
+  });
+}
+
+test("with ALL chosen, the Tags of a routine's row and what its Start says show a control character in the names of its space and its repo as a sign", async () => {
+  const it = await v3([ONE]);
+  it.pick(ALL);
+  await it.endAll(says(groupsOf([{ space: ONE, spaceName: "be\u001bta", repo: API, routines: { can: [canStart("guard", { repo: "a\u001bpi" })] } }])));
+  const { ids, texts } = it.draw("routines");
+  assert.deepEqual(texts.slice(1, 3).map(({ text }) => text), ["be␛ta", "a␛pi"]);
+  assert.equal(ids.get("routine-start-s1 a\u001bpi guard").tip, "Run hive do for it on a␛pi in be␛ta, as a chat does, so that it runs on by itself");
+});
+
+test("with ALL chosen and every space on another computer, Routines says only that", async () => {
+  const it = await v3([{ ...FAR, active: true }]);
+  it.pick(ALL);
+  await new Promise(setImmediate);
+  assert.deepEqual(it.texts("routines"), ["Routines", "three is on another computer, so its routines aren't here."]);
 });
 
 test("after a read for ALL, each space that was read has its idle tabs in folders that are gone closed, and one whose read broke off keeps its own", async () => {

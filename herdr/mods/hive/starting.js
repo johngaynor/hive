@@ -1,12 +1,12 @@
 // How Start on a routine runs hive do, and what tells its presses apart. It
 // imports nothing of Herdr's, so that the tests can run it.
 
-/** The key of a press of Start, which is of the routine whose row has this `id`, as startRows in routines.js gives it, from one `folder`, as startsIn gives it, since you can go to another space meanwhile. */
+/** The key of a press of Start, which is of the routine whose row has this `id`, as startRows in routines.js gives it, from one `folder`, as startsIn gives it, or the row's own with ALL chosen in the space selector, since you can go to another space meanwhile. */
 export function pressKey(folder, id) {
   return `${folder} ${id}`;
 }
 
-/** The folder that hive do starts a routine from: the main folder of the repo that was read as `at`, or that of the space when it has several repos, where hive goes by `--repo`. */
+/** The folder that hive do starts a routine from: the main folder of the repo that was read as `at`, or that of the space when it has several repos, where hive goes by `--repo`. With ALL chosen, each routine has its own, as routinesSeen in all-spaces.js gives it. */
 export function startsIn(at) {
   return at.repo ?? at.across?.folder;
 }
