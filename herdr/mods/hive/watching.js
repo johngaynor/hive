@@ -34,7 +34,7 @@ export function lookedAgo(looked, now) {
 }
 
 /**
- * The watch's status, whose button services.js goes by in the folder of a space with several repos: its dot's colour in the theme, its words, its button
+ * The watch's status, whose button services.js goes by in the folder of a space with several repos, and for a press under way also for one repo: its dot's colour in the theme, its words, its button
  * and whether that can be pressed, and what is said below it, with whether that
  * is a fault. `at` is what the panel last read, and `presses` what was pressed,
  * as seen.js has them. There is no button when there is nothing to start or
@@ -123,14 +123,14 @@ export function rowLine({ watches, watch, why }, problem, presses, now) {
 
 /**
  * How the watches of every space stand together, from what watchesSeen in all-spaces.js gives: the colour in the theme,
- * whether that is `unknown`, as when one can't be read, and the tip, which has a line for each space. What was pressed
- * doesn't count.
+ * whether that is `unknown`, as when one can't be read, and the tip, which has a line for each space, or with none, the one
+ * on the spaces on other computers, if any. What was pressed doesn't count.
  */
-export function everyWatch({ read, rows, problem }) {
+export function everyWatch({ read, rows, elsewhere, problem }) {
   const tipOf = (wordsOf) => rows.map((row) => `${row.name}: ${wordsOf(row)}`);
   if (problem !== undefined) return { color: "ansi1", unknown: true, tip: [unreadWatches(problem), ...tipOf(() => "unknown")].join("\n") };
   if (!read) return { color: "dim", unknown: false, tip: "Looking…" };
-  if (rows.length === 0) return { color: "dim", unknown: false, tip: "No repo" };
+  if (rows.length === 0) return { color: "dim", unknown: false, tip: elsewhere ?? "No repo" };
   const all = rows.flatMap(({ watches }) => watches);
   const unknown = rows.some(({ why }) => why !== null) || all.some(({ running }) => running === null);
   const tip = tipOf(({ why, watches }) => (why === null ? spaceWatch(watches).words : "unknown")).join("\n");

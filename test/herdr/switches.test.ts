@@ -170,7 +170,8 @@ for (const [what, seen, spaces, word, tip, does, kept = {}] of BUTTONS) {
   });
 }
 
-test("a double click on the services' Start opens one tab for each service, and the button is dimmed until both run or they had their time", async () => {
+test("a double click on the services' Start opens one tab for each service, and the button is dimmed until both run or they had their time", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const { button, see, shows, click, opened } = await services(both(null, null));
   const before = button();
   const { timers } = click(before);
@@ -187,9 +188,27 @@ test("a double click on the services' Start opens one tab for each service, and 
   assert.deepEqual(shows(), ["Stop", true]);
 
   see(both(null, null));
+  t.mock.timers.setTime(NOW + timers[0].ms);
   for (const { tick } of timers) tick(context());
   assert.deepEqual(shows(), ["Start", true], "those that didn't come to run can be started again");
 });
+
+/** Each row is what was pressed for the watch of the repo that the panel is for, as in its space's row of the tile Services with ALL chosen, whether that watch runs, how long ago, and how the button is, while the dispatcher runs. */
+const PRESSED: [what: string, runs: boolean, ago: number, presses: (at: number) => object, shows: ["Start" | "Stop", boolean]][] = [
+  ["Start was pressed just under 10 seconds ago", false, 9_999, (at) => ({ starts: { "/code/api": at }, stops: {} }), ["Start", false]],
+  ["Start was pressed 10 seconds ago", false, 10_000, (at) => ({ starts: { "/code/api": at }, stops: {} }), ["Start", true]],
+  ["Start was pressed for another repo", false, 1, (at) => ({ starts: { "/code/web": at }, stops: {} }), ["Start", true]],
+  ["Stop was pressed just under 20 seconds ago", true, 19_999, (at) => ({ starts: {}, stops: { [`8 ${SINCE}`]: { at } } }), ["Stop", false]],
+  ["Stop was pressed 20 seconds ago", true, 20_000, (at) => ({ starts: {}, stops: { [`8 ${SINCE}`]: { at } } }), ["Stop", true]],
+  ["Stop was pressed and couldn't interrupt it", true, 1, (at) => ({ starts: {}, stops: { [`8 ${SINCE}`]: { at, why: "Couldn't stop it: no" } } }), ["Stop", true]],
+];
+for (const [what, runs, ago, presses, expected] of PRESSED) {
+  test(`when ${what} for a watch elsewhere in the panel, the services' button ${expected[1] ? "can be pressed" : "is dimmed"}`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: NOW });
+    const { shows } = await services(both(runs ? WATCHING : null, RUNNING), {}, { "hive-watch-presses": presses(NOW - ago) });
+    assert.deepEqual(shows(), expected);
+  });
+}
 
 test("hovering the icon of a dispatcher that is off says where the tests run, by the name that this computer has now", async () => {
   const { icon } = await services({ repo: null, dispatcher: dispatcher(null) });

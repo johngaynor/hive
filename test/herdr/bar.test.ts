@@ -145,6 +145,7 @@ const IN_ALL: [what: string, all: object | null, light: string, tip: string][] =
   ["nothing of one space can be read", ofAll({ api: true }, {}, { unread: [{ herdrSpace: "s2", repo: null, why: "It broke off." }] }), "ansi1 diamond", "one: watch on\nbeta: unknown"],
   ["nothing has been read yet", null, "dim", "Looking…"],
   ["no space has a repo", ofAll({}, {}), "dim", "No repo"],
+  ["no space here has a repo and one is on another computer", ofAll({}, {}, { away: ["studio"] }), "dim", "studio is on another computer, so its watch isn't here."],
   ["the whole read failed after one that worked", ofAll({ api: true }, { web: true }, { problem: "node ended with 1" }), "ansi1 diamond", "Couldn't read the watches: node ended with 1\none: unknown\nbeta: unknown"],
   ["the first read failed", { names: { s1: "one" }, away: [], problem: "node ended with 1" }, "ansi1 diamond", "Couldn't read the watches: node ended with 1"],
 ];

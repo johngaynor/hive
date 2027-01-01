@@ -299,7 +299,7 @@ const IN_ALL: [what: string, all: object | null, rows: SpaceRow[], eye: Icon, wh
   // Until the panel's next look after an update.
   ["an older panel read the spaces without their watches", { ...readOf([ON]), watches: undefined, unread: [{ herdrSpace: "s1", repo: null, why: "The space /s has no repo" }] }, [], ["dim", "Looking…"]],
   ["one space is on another computer", readOf([ON], { away: ["studio"] }), [ON_ROW], ["ansi2", "one: watch on"], [["studio is on another computer, so its watch isn't here.", "dim"]]],
-  ["every space is on another computer", readOf([], { away: ["studio", "mini", "air"] }), [], ["dim", "No repo"], [["studio, mini and air are on another computer, so their watches aren't here.", "dim"]]],
+  ["every space is on another computer", readOf([], { away: ["studio", "mini", "air"] }), [], ["dim", "studio, mini and air are on another computer, so their watches aren't here."], [["studio, mini and air are on another computer, so their watches aren't here.", "dim"]]],
 ];
 for (const [what, all, spaces, eye, said = []] of IN_ALL) {
   test(`with ALL chosen, when ${what}, the Services tile has ${spaces.length === 0 ? "no row of a space" : `a row for ${spaces.map(([name]) => name).join(" and ")}`}, and its eye says how they all stand`, async () => {

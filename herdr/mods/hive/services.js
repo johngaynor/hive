@@ -54,7 +54,7 @@ function services() {
   return [
     every !== null ? { words: WATCH, at: { every } } : watches ? spaceWatches() : {
       words: WATCH,
-      at: repo === undefined ? null : { repo, noRepo, problem, away, running: watch?.running },
+      at: repo === undefined ? null : { repo, noRepo, problem, away, running: watch?.running, pressed: pressedFor() },
       of: repo,
       start: () => startWatch(repo, watch),
       stop: one((running) => stopWatch(repo, running)),
@@ -74,6 +74,12 @@ function services() {
       stop: one(stopNotifier),
     },
   ];
+}
+
+/** Start or Stop while that is under way for the one watch of the repo, by what was pressed, as seen.js keeps it, or null. So the button also goes by a press in the row that services-tile.js draws for the repo's space with ALL chosen. */
+function pressedFor() {
+  const { button, can } = watchLine(seen(), presses(), Date.now());
+  return can ? null : button;
 }
 
 /** How the watches of every space stand together, as everyWatch in watching.js gives it, or null with ALL not chosen. The light of the bar goes by it too. */
@@ -132,7 +138,7 @@ export class ServicesSwitch {
   stopping = new Set(); // What Stop has interrupted, each by its keyOf, until it has ended.
   starts = 0;
 
-  /** The services, as services() has them, each with the tab it runs in, and whether a click here has it on its way up or out. */
+  /** The services, as services() has them, each with the tab it runs in, and whether a click here has it on its way up or out, or for a watch a click in the tile Services. */
   marked() {
     return services().map((service) => {
       const { at, of } = service;
@@ -140,7 +146,7 @@ export class ServicesSwitch {
       const stopping = processesOf(at).some((running) => this.stopping.has(keyOf(running)));
       if (at?.watches) return { ...service, at: { ...at, starting: at.button === "Start" && (!at.can || this.starting.has(of)), stopping: at.button === "Stop" && (!at.can || stopping) } };
       const running = at?.running;
-      return { ...service, at: at && { ...at, tab: running && tabOf(running.pid), starting: !running && this.starting.has(of), stopping } };
+      return { ...service, at: at && { ...at, tab: running && tabOf(running.pid), starting: !running && (this.starting.has(of) || at.pressed === "Start"), stopping: stopping || at.pressed === "Stop" } };
     });
   }
 
