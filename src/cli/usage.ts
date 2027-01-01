@@ -44,7 +44,7 @@ export const USAGE = `Usage:
                               and expand the factory in ~/.hive/sources and ~/.hive/expanded. With --json, for a program
   hive space factory <space> <factory> [--repo <name>] [--dry-run] [--json]
   hive space factory <space> --repo <name> --remove [--dry-run] [--json]
-                              Set the factory that the space's hive.yaml names: a bare name, hive:<name>, space:<name>,
+                              Set the factory that the space's hive.yaml names: space:<name>, or the bare name, for one of its own,
                               or repo:<name> for factories/<name> of the card's own repo, on origin's default branch.
                               With --repo, set it only for the space's repo with the link repos/<name>, under repo-factories,
                               or with --remove too, take it out, so that the repo's next cards go by the space's factory again.

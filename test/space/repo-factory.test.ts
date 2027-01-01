@@ -14,7 +14,7 @@ import { graphOf, readFactory } from "../../src/factory/factory.ts";
 import { fileOf, git, gitBytes } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { factoryOf } from "../../src/space/space.ts";
-import { DEFAULT, DOCS, FACTORY, clonedRepo, commitAll, fakeClaude, inSpace, swap } from "../fake-claude.ts";
+import { FACTORY, clonedRepo, commitAll, fakeClaude, inSpace, ownDefault, swap } from "../fake-claude.ts";
 import { asks, hive } from "../fake-cli.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
 import { commitOfTree, folderEntry, heldFolder, holdFactory, writeTree } from "../held-factory.ts";
@@ -51,16 +51,16 @@ function startsThrough(main: string, title: string, called: string, from = main)
 
 /** Each row is the space's hive.yaml, the name of the factory that both of its repos hold, and the factory that a card of web and one of api go through. */
 const NAMES: [file: string, holds: string, web: string, api: string][] = [
-  ["factory: default\nrepo-factories: { web: repo:small }\n", "small", "the repo web's factory small", "hive's factory default"],
+  ["factory: default\nrepo-factories: { web: repo:small }\n", "small", "the repo web's factory small", "the space acme's factory default"],
   ["factory: repo:small\n", "small", "the repo web's factory small", "the repo api's factory small"],
-  ["factory: repo:small\nrepo-factories: { api: docs }\n", "small", "the repo web's factory small", "hive's factory docs"],
+  ["factory: repo:small\nrepo-factories: { api: default }\n", "small", "the repo web's factory small", "the space acme's factory default"],
   ["factory: repo:default\n", "default", "the repo web's factory default", "the repo api's factory default"],
 ];
 
 for (const [file, holds, ...called] of NAMES) {
   test(`with ${JSON.stringify(file)}, a card of web goes through ${called[0]}, and one of api through ${called[1]}`, (t) => {
     fakeClaude(t, [asks, asks]);
-    const { web, api } = acme(t, file);
+    const { web, api } = acme(t, file, { factories: ["default"] });
     for (const [name, checkout] of Object.entries({ web, api })) holdFactory(checkout, holds, says(`For ${name}.`));
     for (const [i, [name, checkout]] of Object.entries({ web, api }).entries()) {
       const run = startsThrough(checkout, "A card", called[i]!);
@@ -167,10 +167,10 @@ function linkPlan(folder: string): void {
   symlinkSync("build.md", path.join(folder, PLAN));
 }
 
-/** Each row is why no card of web starts, the factory that the space names for it, what makes it so, and what hive then says. The space has a factory small of its own, and hive ships one called docs. */
+/** Each row is why no card of web starts, the factory that the space names for it, what makes it so, and what hive then says. The space has the factories default and small of its own. */
 const STARTS_NONE: [what: string, named: string, make: (web: string) => void, says: string[]][] = [
   ["it has no factories, and the space has one of that name", "repo:small", () => {}, ["names the factory repo:small, but the repo web has no folder factories/small on origin's default branch. ", "\nThe repo web's own factories, in factories/ on origin's default branch: none\n"]],
-  ["it has only another, and hive ships one of that name", "repo:docs", (web) => holdFactory(web, "small"), ["names the factory repo:docs, but the repo web has no folder factories/docs on origin's default branch. ", "\nThe repo web's own factories, in factories/ on origin's default branch: small\n"]],
+  ["it has only another", "repo:docs", (web) => holdFactory(web, "small"), ["names the factory repo:docs, but the repo web has no folder factories/docs on origin's default branch. ", "\nThe repo web's own factories, in factories/ on origin's default branch: small\n"]],
   [
     "its factory.yaml isn't YAML",
     "repo:small",
@@ -184,7 +184,7 @@ const STARTS_NONE: [what: string, named: string, make: (web: string) => void, sa
 for (const [what, named, make, parts] of STARTS_NONE) {
   test(`no card of a repo starts through its own factory when ${what}, hive run says why, and the other repo's card starts`, (t) => {
     const claude = fakeClaude(t, [asks]);
-    const { web, api } = acme(t, `factory: default\nrepo-factories: { web: "${named}" }\n`, { factories: ["small"] });
+    const { web, api } = acme(t, `factory: default\nrepo-factories: { web: "${named}" }\n`, { factories: ["default", "small"] });
     make(web);
     const { status, stdout, stderr } = hive(web, "run", "A card");
     assert.deepEqual([status, stdout], [1, ""]);
@@ -192,27 +192,27 @@ for (const [what, named, make, parts] of STARTS_NONE) {
     assert.equal(git(web, "branch", "--format=%(refname:short)"), "main");
     assert.ok(!existsSync(`${web}-worktrees`));
     assert.deepEqual(claude.calls(), []);
-    startsThrough(api, "A card", "hive's factory default");
+    startsThrough(api, "A card", "the space acme's factory default");
   });
 }
 
-/** What hive factories prints, as text and for a program. The text is without its last lines, on the commit that hive's factory is at, which test/space/space.test.ts checks. */
+/** What hive factories prints, as text and for a program. */
 function listed() {
   const [text, json] = [[], ["--json"]].map((args) => {
     const { status, stdout, stderr } = hive(homedir(), "factories", ...args);
     assert.deepEqual([status, stderr], [0, ""]);
     return stdout;
   });
-  return { text: text!.replace(/ {2}Shared repos that its factories import:\n {4}johngaynor\/hive-factories at .*\n$/, ""), json: JSON.parse(json!) };
+  return { text: text!, json: JSON.parse(json!) };
 }
 
 /** What it says for a program of a factory that can be used. */
 const entry = (folder: string, whose: object, called: string, used: boolean) => ({ name: path.basename(folder), ...whose, folder, called, used, graph: JSON.parse(JSON.stringify(graphOf(readFactory(expanded(folder))))) });
-const shipped = (used: string | null) => [DEFAULT, DOCS].map((folder) => entry(folder, { whose: "hive" }, `hive's factory ${path.basename(folder)}`, folder === used));
-const HIVES = "  hive's factories:\n    default\n    docs\n";
+/** What the text has of the space's own factories, which are only default. */
+const OWN = "  Its own factories:\n    default\n";
 
-/** Each row is the space's hive.yaml, whether web is its only repo, the lines that say which factory is used, and the same for a program, given what it says of the one that each repo holds. */
-const LISTS: [what: string, file: string, alone: boolean, lines: string, says: (uses: (repo: string) => object) => object, used: string[]][] = [
+/** Each row is the space's hive.yaml, whether web is its only repo, the lines that say which factory is used, the same for a program, given what it says of the one that each repo holds and the space's folder, and the repos whose own is used, with "the space" when its default is. */
+const LISTS: [what: string, file: string, alone: boolean, lines: string, says: (uses: (repo: string) => object, space: string) => object, used: string[]][] = [
   ["factory names it, in a space with one repo", "factory: repo:small\n", true, "  Uses the repo web's factory small\n", (uses) => ({ uses: uses("web") }), ["web"]],
   [
     "factory names it, in a space with two repos",
@@ -226,15 +226,15 @@ const LISTS: [what: string, file: string, alone: boolean, lines: string, says: (
     "repo-factories names it",
     "factory: default\nrepo-factories: { web: repo:small }\n",
     false,
-    "  Uses hive's factory default\n  Its repo web uses the repo web's factory small\n",
-    (uses) => ({ uses: { written: "default", name: "default", whose: "hive", folder: DEFAULT, called: "hive's factory default" }, repos: [{ name: "web", uses: uses("web") }] }),
-    [DEFAULT],
+    "  Uses the space acme's factory default\n  Its repo web uses the repo web's factory small\n",
+    (uses, space) => ({ uses: { written: "default", name: "default", whose: "space", folder: ownDefault(space), called: "the space acme's factory default" }, repos: [{ name: "web", uses: uses("web") }] }),
+    ["the space"],
   ],
 ];
 
 for (const [what, file, alone, lines, extra, used] of LISTS) {
   test(`hive factories lists the factories that each repo holds, as last fetched, and says which one goes through which, when ${what}`, (t) => {
-    const { space, web, api } = acme(t, file, { alone });
+    const { space, web, api } = acme(t, file, { factories: ["default"], alone });
     const repos = Object.entries(alone ? { web } : { api, web });
     for (const [, checkout] of repos) {
       holdFactory(checkout, "small");
@@ -243,7 +243,7 @@ for (const [what, file, alone, lines, extra, used] of LISTS) {
     const folders = Object.fromEntries(repos.map(([name, checkout]) => [name, heldFolder(checkout, name, "small")]));
     holdFactory(web, "later"); // Not fetched, so not listed.
     const { text, json } = listed();
-    assert.equal(text, `acme, in ${space}\n${lines}  Has no CLAUDE.md\n${repos.map(([name]) => `  The repo ${name}'s factories:\n    small\n`).join("")}${HIVES}`);
+    assert.equal(text, `acme, in ${space}\n${lines}  Has no CLAUDE.md\n${OWN}${repos.map(([name]) => `  The repo ${name}'s factories:\n    small\n`).join("")}`);
     const uses = (repo: string) => ({ written: "repo:small", name: "small", whose: "repo", repo, folder: folders[repo], called: `the repo ${repo}'s factory small` });
     assert.deepEqual(json, {
       spaces: [
@@ -251,8 +251,11 @@ for (const [what, file, alone, lines, extra, used] of LISTS) {
           name: "acme",
           folder: space,
           claudeMd: false,
-          ...extra(uses),
-          factories: [...repos.map(([name]) => entry(folders[name]!, { whose: "repo", repo: name }, `the repo ${name}'s factory small`, used.includes(name))), ...shipped(used.includes(DEFAULT) ? DEFAULT : null)],
+          ...extra(uses, space),
+          factories: [
+            entry(ownDefault(space), { whose: "space" }, "the space acme's factory default", used.includes("the space")),
+            ...repos.map(([name]) => entry(folders[name]!, { whose: "repo", repo: name }, `the repo ${name}'s factory small`, used.includes(name))),
+          ],
         },
       ],
     });
@@ -275,25 +278,25 @@ const ODD: [what: string, make: (web: string) => void, lines: string][] = [
 
 for (const [what, make, lines] of ODD) {
   test(`hive factories lists the rest beside a repo with ${what}`, (t) => {
-    const { space, web, api } = acme(t, "factory: default\n");
+    const { space, web, api } = acme(t, "factory: default\n", { factories: ["default"] });
     holdFactory(api, "small");
     git(api, "fetch", "--quiet", "origin");
     make(web);
     if (!what.includes("git doesn't know")) git(web, "fetch", "--quiet", "origin"); // A new git sets that branch again as it fetches.
     const { text } = listed();
-    assert.equal(text, `acme, in ${space}\n  Uses hive's factory default\n  Has no CLAUDE.md\n  The repo api's factories:\n    small\n${lines}${HIVES}`);
+    assert.equal(text, `acme, in ${space}\n  Uses the space acme's factory default\n  Has no CLAUDE.md\n${OWN}  The repo api's factories:\n    small\n${lines}`);
   });
 }
 
 /** Each row is where a name with a path in it leads from the folder that hive keeps the repo's factories in, and that name, given the hash of the tree of a real factory of web. */
 const ESCAPES: [where: string, name: (tree: string) => string][] = [
-  ["the space's own factories", () => "x/../../../../spaces/acme/factories/default"],
+  ["the space's own factories", () => "x/../../../../spaces/acme/factories/planted"],
   ["where hive is to keep the repo's real factory", (tree) => `x/../../../${tree}/web/small`],
 ];
 
 for (const [where, name] of ESCAPES) {
   test(`hive factories writes no factory that a hand-made commit at the repo's own ref names into ${where}`, (t) => {
-    const { space, web } = acme(t, "factory: default\n");
+    const { space, web } = acme(t, "factory: default\n", { factories: ["default"] });
     const commit = holdFactory(web, "good");
     git(web, "fetch", "--quiet", "origin");
     const good = git(web, "rev-parse", `${commit}:factories/good`);
@@ -303,9 +306,9 @@ for (const [where, name] of ESCAPES) {
     git(web, "update-ref", "refs/remotes/origin/main", commitOfTree(web, folderEntry(planted, good)));
     const { text } = listed();
     const leadsTo = path.join(homedir(), ".hive/repo-factories", good, "web", planted);
-    assert.equal(leadsTo, where.startsWith("the space's") ? path.join(space, "factories/default") : kept);
+    assert.equal(leadsTo, where.startsWith("the space's") ? path.join(space, "factories/planted") : kept);
     assert.ok(!existsSync(leadsTo), `${leadsTo} is there`);
-    assert.equal(text, `acme, in ${space}\n  Uses hive's factory default\n  Has no CLAUDE.md\n${HIVES}`);
+    assert.equal(text, `acme, in ${space}\n  Uses the space acme's factory default\n  Has no CLAUDE.md\n${OWN}`);
   });
 }
 
@@ -319,7 +322,7 @@ const rawTree = (checkout: string, tree: string) => gitBytes(checkout, {}, "cat-
 
 for (const [what, tree, why, isBelow] of HAND_MADE) {
   test(`hive factories lists a repo's good factory beside one that was made by hand with ${what}, and says what is wrong with that one in words of its own`, (t) => {
-    const { space, web } = acme(t, "factory: default\n");
+    const { space, web } = acme(t, "factory: default\n", { factories: ["default"] });
     const commit = holdFactory(web, "good");
     git(web, "fetch", "--quiet", "origin");
     const good = git(web, "rev-parse", `${commit}:factories/good`);
@@ -328,7 +331,7 @@ for (const [what, tree, why, isBelow] of HAND_MADE) {
     git(web, "update-ref", "refs/remotes/origin/main", commitOfTree(web, Buffer.concat([folderEntry("good", good), folderEntry("small", small)])));
     assert.equal(
       listed().text,
-      `acme, in ${space}\n  Uses hive's factory default\n  Has no CLAUDE.md\n  The repo web's factories:\n    good\n    small, which can't be used:\n      - The tree ${odd} in git's objects ${why}, which git itself never writes, so hive doesn't go by it for factories/small.\n${HIVES}`,
+      `acme, in ${space}\n  Uses the space acme's factory default\n  Has no CLAUDE.md\n${OWN}  The repo web's factories:\n    good\n    small, which can't be used:\n      - The tree ${odd} in git's objects ${why}, which git itself never writes, so hive doesn't go by it for factories/small.\n`,
     );
   });
 }

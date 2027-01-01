@@ -20,7 +20,7 @@ import { git } from "../../src/git/git.ts";
 import { parseHiveFile } from "../../src/repo/commands.ts";
 import { DESIGN_KINDS, recordSaved, spaceNamed, whenSaved } from "../../src/repo/design.ts";
 import { lockWatch, watchOf } from "../../src/watch/file.ts";
-import { clonedRepo, inSpace, linkLost, swap, whyRefused } from "../fake-claude.ts";
+import { clonedRepo, inSpace, linkLost, ownDefault, swap, whyRefused } from "../fake-claude.ts";
 import { heldFolder, holdFactory } from "../held-factory.ts";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
 
@@ -29,21 +29,18 @@ const printed = (name: string, folder: string) => JSON.parse(execFileSync(proces
 
 /** The graph of the factory in `folder` as space.ts prints it. */
 const graphIn = (folder: string) => JSON.parse(JSON.stringify(graphOf(readForCards(folder).factory)));
-/** What space.ts prints of hive's factories, of which the one called `used` is in use. */
-const HIVES = (used: string | null) => ["default", "docs"].map((name) => {
-  const folder = path.join(import.meta.dirname, "../../factories", name);
-  return { name, whose: "hive", folder, called: `hive's factory ${name}`, used: name === used, graph: graphIn(folder) };
-});
-/** The hive.yaml of a space that goes through hive's default, since it has none of its own by that name, as inSpace gives it one unless it is given a file. */
-const HIVES_DEFAULT = "factory: default\n";
 /** What it prints of the factory small of the space acme in `space`, which is in use, without its graph or its problems. */
 const smallOf = (space: string) => ({ name: "small", whose: "space", folder: path.join(space, "factories/small"), called: "the space acme's factory small", used: true });
 /** What space.ts prints of the designs of a space that names none. */
 const UNNAMED = [{ kind: "system" }, { kind: "prototypes" }];
 /** What space.ts prints of the link to a clonedRepo in `main`, which names no team and has no watch, with what `more` changes. The link is named as inSpace names it, unless `name` says otherwise. */
 const repoAt = (main: string, more: object = {}, name = path.basename(path.dirname(main))) => ({ name, main, team: null, watch: { name, running: false, process: null, why: null }, ...more });
-/** What space.ts prints of the space acme in `folder`, which has the `repos` and no CLAUDE.md, names no design, and uses hive's default. */
-const plain = (folder: string, repos: object[] = [], more: object = {}) => ({ space: { name: "acme", folder, label: "Space/acme", claudeMd: false, uses: "hive's factory default", factories: HIVES("default"), repos, designs: UNNAMED, ...more } });
+/** What space.ts prints of the space acme in `folder`, which has the `repos` and no CLAUDE.md, names no design, and uses its one factory, default, unless `more` has others. */
+function plain(folder: string, repos: object[] = [], more: { factories?: object[]; [key: string]: unknown } = {}) {
+  const called = "the space acme's factory default";
+  const factories = more.factories ?? [{ name: "default", whose: "space", folder: ownDefault(folder), called, used: true, graph: graphIn(ownDefault(folder)) }];
+  return { space: { name: "acme", folder, label: "Space/acme", claudeMd: false, uses: called, repos, designs: UNNAMED, ...more, factories } };
+}
 /** The repo's watch as space.ts prints it while this process has its lock. */
 const watchedBy = (main: string, name: string) => ({ name, running: true, process: { pid: process.pid, since: watchOf(main)!.since.getTime() }, why: null });
 /** Has origin's hive.yaml say `text`, as last fetched. */
@@ -64,7 +61,7 @@ function whyOf(fails: () => unknown): string {
 const LINK = "https://claude.ai/code/artifact/0f0cfd93-655a-4ed9-a7d8-177e44aa120e";
 const EARLIER = "https://claude.ai/code/artifact/591e02ce-ffe1-4c8f-8117-9aeee370588e";
 const MOVED = "https://claude.ai/code/artifact/00000000-0000-4000-8000-000000000000";
-/** A hive.yaml that names hive's default factory, and `link` as the system design. */
+/** A hive.yaml that names the factory default, and `link` as the system design. */
 const naming = (link: string) => `factory: default\ndesign:\n  system: ${link}\n`;
 /** Saves a file of the system design of `space` and records it as saved from `link`, and gives when, in hive's words, and the folder of its files. */
 function saveSystem(space: string, link: string): { when: string; folder: string } {
@@ -81,7 +78,7 @@ const unread = (call: string, link: string) => ({ problem: `hive can't read your
 /** The space acme with no link in its repos/, and the folder of a repo that is in no space. */
 function unlinked(t: TestContext): { space: string; checkout: string } {
   const { checkout } = clonedRepo(t, { space: false });
-  const space = inSpace(t, checkout, { file: HIVES_DEFAULT });
+  const space = inSpace(t, checkout);
   rmSync(path.join(space, "repos"), { recursive: true });
   mkdirSync(path.join(space, "repos"));
   return { space, checkout };
@@ -101,17 +98,17 @@ const PRINTS: [what: string, make: (t: TestContext) => [name: string, folder: st
       repoAt(api.checkout, { team: "LAB", watch: watchedBy(api.checkout, "api"), label: "Repo/api" }, "api"),
       repoAt(web.checkout, { label: `Repo/${path.basename(path.dirname(web.checkout))}` }),
     ];
-    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: true, uses: "the space acme's factory small", factories: [{ ...smallOf(space), graph: graphIn(path.join(space, "factories/small")) }, ...HIVES(null)], repos, designs: UNNAMED } }];
+    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: true, uses: "the space acme's factory small", factories: [{ ...smallOf(space), graph: graphIn(path.join(space, "factories/small")) }], repos, designs: UNNAMED } }];
   }],
   ["the link of a design that is saved, and when it was saved", (t) => {
     const { checkout } = clonedRepo(t, { space: false });
-    const space = inSpace(t, checkout, { file: naming(LINK) });
+    const space = inSpace(t, checkout, { file: naming(LINK), factories: ["default"] });
     const { when } = saveSystem(space, LINK);
     return ["acme", "/", plain(space, [repoAt(checkout)], { designs: [{ kind: "system", link: LINK, saved: when }, { kind: "prototypes" }] })];
   }],
   ["why the files of a design can't be read, with the rest of the space and the other design, which was saved a while ago", (t) => {
     const { checkout } = clonedRepo(t, { space: false });
-    const space = inSpace(t, checkout, { file: `${naming(LINK)}  prototypes: ${EARLIER}\n` });
+    const space = inSpace(t, checkout, { file: `${naming(LINK)}  prototypes: ${EARLIER}\n`, factories: ["default"] });
     mkdirSync(path.join(space, "design/prototypes"), { recursive: true });
     writeFileSync(path.join(space, "design/prototypes/README.md"), "# The prototypes\n");
     const system = path.join(space, "design/system");
@@ -124,17 +121,17 @@ const PRINTS: [what: string, make: (t: TestContext) => [name: string, folder: st
     const space = inSpace(t, checkout, { file: null });
     const file = path.join(space, "hive.yaml");
     loop(file);
-    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: false, ...unread("open", file), factories: HIVES(null), repos: [repoAt(checkout)], designsProblem: `${file} can't be read, so hive can't tell which designs it names: ELOOP: too many symbolic links encountered, open '${file}'` } }];
+    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: false, ...unread("open", file), factories: [], repos: [repoAt(checkout)], designsProblem: `${file} can't be read, so hive can't tell which designs it names: ELOOP: too many symbolic links encountered, open '${file}'` } }];
   }],
   ["the space of the name, with one repo and no CLAUDE.md, and not the one that the folder is in", (t) => {
     const { checkout } = clonedRepo(t, { space: false });
-    return ["acme", clonedRepo(t).checkout, plain(inSpace(t, checkout, { file: HIVES_DEFAULT }), [repoAt(checkout)])];
+    return ["acme", clonedRepo(t).checkout, plain(inSpace(t, checkout), [repoAt(checkout)])];
   }],
   ["that there is none, for a folder in no checkout", (t) => ["", path.dirname(clonedRepo(t).checkout), { space: null }]],
   ["that there is none, for a checkout that no space links", (t) => ["", clonedRepo(t, { space: false }).checkout, { space: null }]],
   ["that there is none, for no folder", () => ["", "", { space: null }]],
   ["the space whose own folder it is, also with no repo", (t) => {
-    const space = inSpace(t, clonedRepo(t, { space: false }).checkout, { file: HIVES_DEFAULT });
+    const space = inSpace(t, clonedRepo(t, { space: false }).checkout);
     rmSync(path.join(space, "repos"), { recursive: true });
     return ["", space, plain(space)];
   }],
@@ -181,7 +178,7 @@ const PRINTS: [what: string, make: (t: TestContext) => [name: string, folder: st
   }],
   ["the space that links the repo of the checkout, for a name that no space has", (t) => {
     const { checkout } = clonedRepo(t, { space: false });
-    return ["gone", checkout, plain(inSpace(t, checkout, { file: HIVES_DEFAULT }), [repoAt(checkout)])];
+    return ["gone", checkout, plain(inSpace(t, checkout), [repoAt(checkout)])];
   }],
   ["why it can't tell, for a checkout that two spaces link", (t) => {
     const { checkout } = clonedRepo(t, { space: false });
@@ -194,10 +191,10 @@ const PRINTS: [what: string, make: (t: TestContext) => [name: string, folder: st
     const file = path.join(space, "factories/small/factory.yaml");
     writeFileSync(file, "[]\n");
     const { space: said } = printed("acme", "/") as { space: ShownSpace };
-    assert.match(said.problem!, /^The factory small that the space names is the space's own, and hive uses none of its own in its place\./);
+    assert.match(said.problem!, /^The factory small that the space names is the space's own, and hive uses none of another place in its stead\./);
     assert.ok(said.factories[0]!.problems!.length > 0);
     // The reasons are hive's own, which the tests of the spaces and the factories check.
-    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: false, uses: "the space acme's factory small", problem: said.problem, factories: [{ ...smallOf(space), problems: said.factories[0]!.problems }, ...HIVES(null)], repos: [repoAt(checkout)], designs: UNNAMED } }];
+    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: false, uses: "the space acme's factory small", problem: said.problem, factories: [{ ...smallOf(space), problems: said.factories[0]!.problems }], repos: [repoAt(checkout)], designs: UNNAMED } }];
   }],
   ["the factory that each of two repos holds itself as the one in use, and with a problem in one, why none of its cards starts", (t) => {
     const [api, web] = [clonedRepo(t, { space: false }).checkout, clonedRepo(t, { space: false }).checkout];
@@ -214,14 +211,14 @@ const PRINTS: [what: string, make: (t: TestContext) => [name: string, folder: st
       return { name: "small", whose: "repo", repo, folder, called: `the repo ${repo}'s factory small`, used: true, graph: graphIn(folder) };
     };
     const uses = "the repo api's factory small, the repo web's factory small";
-    assert.deepEqual(printed("acme", "/"), plain(space, repos, { uses, factories: [ofRepo("api", api), ofRepo("web", web), ...HIVES(null)] }));
+    assert.deepEqual(printed("acme", "/"), plain(space, repos, { uses, factories: [ofRepo("api", api), ofRepo("web", web)] }));
 
     holdFactory(web, "small", (folder) => writeFileSync(path.join(folder, "factory.yaml"), "[]\n"));
     git(web, "fetch", "--quiet", "origin");
     const { space: said } = printed("acme", "/") as { space: ShownSpace };
     assert.match(said.problem!, /^The factory small that the space names is the repo web's own, and hive uses none of another place in its stead\./);
     const { graph: _graph, ...broken } = { ...ofRepo("api", api), repo: "web", folder: heldFolder(web, "web", "small"), called: "the repo web's factory small" };
-    return ["acme", "/", plain(space, repos, { uses, problem: said.problem, factories: [ofRepo("api", api), { ...broken, problems: said.factories[1]!.problems }, ...HIVES(null)] })];
+    return ["acme", "/", plain(space, repos, { uses, problem: said.problem, factories: [ofRepo("api", api), { ...broken, problems: said.factories[1]!.problems }] })];
   }],
   ["a sign for each control character, in a graph and in why a link can't be used", (t) => {
     const { checkout } = clonedRepo(t, { space: false });
@@ -234,18 +231,18 @@ const PRINTS: [what: string, make: (t: TestContext) => [name: string, folder: st
     const edge = graph.edges.find(({ when }: { when?: string }) => when === "Nothing must be fixed.\u001b[2K");
     edge.when = "Nothing must be fixed.␛[2K";
     const repos = [{ name: "api", problem: `It leads to ${path.dirname(gone)}/gone␛[2K, which isn't there` }, repoAt(checkout)];
-    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: false, uses: "the space acme's factory small", factories: [{ ...smallOf(space), graph }, ...HIVES(null)], repos, designs: UNNAMED } }];
+    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: false, uses: "the space acme's factory small", factories: [{ ...smallOf(space), graph }], repos, designs: UNNAMED } }];
   }],
   ["each name, folder and link that a script is given back as it is, and beside it with a sign for each control character", (t) => {
     const { checkout } = clonedRepo(t, { space: false });
     const name = "ac\u001bme";
     const link = `${LINK}\u001bx`;
-    const space = inSpace(t, checkout, { name, file: `factory: default\ndesign:\n  system: "${LINK}\\ex"\n`, factories: ["sm\u001ball"] });
+    const space = inSpace(t, checkout, { name, file: `factory: "sm\\eall"\ndesign:\n  system: "${LINK}\\ex"\n`, factories: ["sm\u001ball"] });
     symlinkSync(path.join(checkout, "gone"), path.join(space, "repos/a\u001bb"));
     const small = path.join(space, "factories/sm\u001ball");
     return [name, "/", { space: {
-      name, shownName: "ac␛me", folder: space, shownFolder: space.replace("\u001b", "␛"), label: "Space/ac␛me", claudeMd: false, uses: "hive's factory default",
-      factories: [{ name: "sm\u001ball", shownName: "sm␛all", whose: "space", folder: small, called: "the space ac␛me's factory sm␛all", used: false, graph: graphIn(small) }, ...HIVES("default")],
+      name, shownName: "ac␛me", folder: space, shownFolder: space.replace("\u001b", "␛"), label: "Space/ac␛me", claudeMd: false, uses: "the space ac␛me's factory sm␛all",
+      factories: [{ name: "sm\u001ball", shownName: "sm␛all", whose: "space", folder: small, called: "the space ac␛me's factory sm␛all", used: true, graph: graphIn(small) }],
       repos: [{ name: "a\u001bb", shownName: "a␛b", problem: `It leads to ${path.join(checkout, "gone")}, which isn't there` }, repoAt(checkout)],
       designs: [{ kind: "system", link, shownLink: `${LINK}␛x` }, { kind: "prototypes" }],
     } }];
@@ -262,15 +259,15 @@ const PRINTS: [what: string, make: (t: TestContext) => [name: string, folder: st
     const name = path.basename(path.dirname(api.checkout));
     const repos = [repoAt(api.checkout, { label: `Repo/${name}` }), repoAt(web.checkout, { label: "Repo/web" }, "web")].sort((a, b) => (a.name < b.name ? -1 : 1));
     const shown = { name: called, shownName: "ac␛me", shownFolder: space.replace("\u001b", "␛"), label: "Space/ac␛me", uses: "the space ac␛me's factory small" };
-    const factories = [{ ...smallOf(space), called: shown.uses, graph: graphIn(small) }, ...HIVES(null)];
+    const factories = [{ ...smallOf(space), called: shown.uses, graph: graphIn(small) }];
     return [called, "/", plain(space, repos, { ...shown, factories, notFor: [{ name: "web", why: `${small.replace("\u001b", "␛")} is for acme/api, not for acme/web` }] })];
   }],
   ["why no card starts, for a space that names a factory that isn't there", (t) => {
     const { checkout } = clonedRepo(t, { space: false });
     const space = inSpace(t, checkout, { file: "factory: nosuch\n" });
     const { problem } = (printed("acme", "/") as { space: ShownSpace }).space;
-    assert.ok(problem!.startsWith(`${space}/hive.yaml names the factory nosuch, which neither the space nor hive has.`), problem);
-    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: false, problem, factories: HIVES(null), repos: [repoAt(checkout)], designs: UNNAMED } }];
+    assert.ok(problem!.startsWith(`${space}/hive.yaml names the factory nosuch, which the space doesn't have.`), problem);
+    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: false, problem, factories: [], repos: [repoAt(checkout)], designs: UNNAMED } }];
   }],
 ];
 for (const [what, make] of PRINTS) {
@@ -391,18 +388,18 @@ const SCRIPT = "/home/herdr/mods/hive/space.ts";
 const says = (said: object) => ({ code: 0, stdout: JSON.stringify(said), stderr: "" });
 const FAILS = { code: 1, stdout: "", stderr: "node:fs:1\n\nHiveError: EACCES: permission denied\n    at listSpaces" };
 const FAILED = "Couldn't read the space: EACCES: permission denied";
-const REASON = "/spaces/acme/hive.yaml names the factory nosuch, which neither the space nor hive has.\nThe factories that hive ships: default, docs";
+const REASON = "/spaces/acme/hive.yaml names the factory nosuch, which the space doesn't have.\nThe space's own factories, in /spaces/acme/factories: default";
 const FACTORIES = [
   { name: "small", whose: "space", folder: "/spaces/acme/factories/small", used: false, problems: ["factory.yaml: isn't YAML", "steps: has none"] },
-  { name: "default", whose: "hive", folder: "/hive/factories/default", used: true },
+  { name: "default", whose: "space", folder: "/spaces/acme/factories/default", used: true },
 ];
 const watchIs =(name: string, running: boolean | null, why: string | null = null) => ({ name, running, process: running ? { pid: 7, since: 0 } : null, why });
 const ONE_REPO = [{ name: "api", main: "/code/api", team: "LAB", watch: watchIs("api", true) }];
-const ACME = { space: { name: "acme", folder: "/spaces/acme", label: "Space/acme", claudeMd: true, uses: "hive's factory default", factories: FACTORIES, repos: ONE_REPO, designs: [{ kind: "system", link: LINK, saved: "2026-12-19 16:46 UTC" }, { kind: "prototypes", link: EARLIER }] } };
-const BROKEN = { space: { name: "acme", folder: "/spaces/acme", label: "Space/acme", claudeMd: false, problem: REASON, factories: [{ name: "default", whose: "hive", used: false }], repos: [], designs: UNNAMED } };
+const ACME = { space: { name: "acme", folder: "/spaces/acme", label: "Space/acme", claudeMd: true, uses: "the space acme's factory default", factories: FACTORIES, repos: ONE_REPO, designs: [{ kind: "system", link: LINK, saved: "2026-12-19 16:46 UTC" }, { kind: "prototypes", link: EARLIER }] } };
+const BROKEN = { space: { name: "acme", folder: "/spaces/acme", label: "Space/acme", claudeMd: false, problem: REASON, factories: [{ name: "default", whose: "space", used: false }], repos: [], designs: UNNAMED } };
 const UNREADABLE = { space: { ...BROKEN.space, designs: [{ kind: "system", link: LINK, problem: "EACCES: permission denied, scandir '/spaces/acme/design/system'" }, { kind: "prototypes" }] } };
 /** What the tile says of ACME before its repos, then of its one repo, and then of its designs. */
-const ABOVE = ["Space", "Change…", "acme", "Space/acme", "/spaces/acme", "Has a CLAUDE.md, which each step of its cards is given", "Factory", "hive's factory default", "small", "the space's", "can't be used", "- factory.yaml: isn't YAML", "- steps: has none", "●", "default", "hive's", "in use", "Repos"];
+const ABOVE = ["Space", "Change…", "acme", "Space/acme", "/spaces/acme", "Has a CLAUDE.md, which each step of its cards is given", "Factory", "the space acme's factory default", "small", "the space's", "can't be used", "- factory.yaml: isn't YAML", "- steps: has none", "●", "default", "the space's", "in use", "Repos"];
 const API_SAYS = ["api", "LAB", "watch on", "Remove", "/code/api"];
 const BELOW = ["Add", "Designs", "system", "Set", "Saved 2026-12-19 16:46 UTC", "Remove", "prototypes", "Set", "Not saved", "Remove"];
 const ACME_SAYS = [...ABOVE, ...API_SAYS, ...BELOW];
@@ -460,15 +457,15 @@ const boxes = (view: any): string[] => [view.linkBoxes.system.value(), view.link
 /** Each row is what differs in the world, how the reads end one after the other, what the tile then says, and which of that is in red. */
 const DRAWS: [what: string, more: object, reads: object[], texts: string[], red: string[]][] = [
   ["a space whose cards start", {}, [says(ACME)], ACME_SAYS, ACME_RED],
-  ["a space that starts no card", {}, [says(BROKEN)], ["Space", "Fix in chat", "acme", "Space/acme", "/spaces/acme", "Has no CLAUDE.md", "Factory", REASON, "default", "hive's", "Use", "Repos", "No repos.", "Add", "Designs", "system", "Set", "None named", "prototypes", "Set", "None named"], [REASON]],
-  ["the repos that a factory isn't for, one of them linked twice", {}, having(ONE_REPO, { notFor: [{ name: "app", why: NOT_FOR_APP }, { name: "web", why: NOT_FOR_WEB }, { name: "zz", why: NOT_FOR_WEB }] }), [...ACME_SAYS.toSpliced(ACME_SAYS.indexOf("hive's factory default") + 1, 0, NOT_FOR_APP, NOT_FOR_WEB)], [NOT_FOR_APP, NOT_FOR_WEB, ...ACME_RED]],
-  ["a space that starts no card, with a repo that a factory isn't for", {}, [says({ space: { ...BROKEN.space, notFor: [{ name: "web", why: NOT_FOR_WEB }] } })], ["Space", "Fix in chat", "acme", "Space/acme", "/spaces/acme", "Has no CLAUDE.md", "Factory", REASON, NOT_FOR_WEB, "default", "hive's", "Use", "Repos", "No repos.", "Add", "Designs", "system", "Set", "None named", "prototypes", "Set", "None named"], [REASON, NOT_FOR_WEB]],
+  ["a space that starts no card", {}, [says(BROKEN)], ["Space", "Fix in chat", "acme", "Space/acme", "/spaces/acme", "Has no CLAUDE.md", "Factory", REASON, "default", "the space's", "Use", "Repos", "No repos.", "Add", "Designs", "system", "Set", "None named", "prototypes", "Set", "None named"], [REASON]],
+  ["the repos that a factory isn't for, one of them linked twice", {}, having(ONE_REPO, { notFor: [{ name: "app", why: NOT_FOR_APP }, { name: "web", why: NOT_FOR_WEB }, { name: "zz", why: NOT_FOR_WEB }] }), [...ACME_SAYS.toSpliced(ACME_SAYS.indexOf("the space acme's factory default") + 1, 0, NOT_FOR_APP, NOT_FOR_WEB)], [NOT_FOR_APP, NOT_FOR_WEB, ...ACME_RED]],
+  ["a space that starts no card, with a repo that a factory isn't for", {}, [says({ space: { ...BROKEN.space, notFor: [{ name: "web", why: NOT_FOR_WEB }] } })], ["Space", "Fix in chat", "acme", "Space/acme", "/spaces/acme", "Has no CLAUDE.md", "Factory", REASON, NOT_FOR_WEB, "default", "the space's", "Use", "Repos", "No repos.", "Add", "Designs", "system", "Set", "None named", "prototypes", "Set", "None named"], [REASON, NOT_FOR_WEB]],
   ["a space with several repos, each with its label", {}, having([{ ...ONE_REPO[0], label: "Repo/api" }, { name: "web", main: "/code/web", team: null, watch: watchIs("web", false), label: "Repo/web" }]), [...ABOVE, "api", "Repo/api", "LAB", "watch on", "Remove", "/code/api", "web", "Repo/web", "no team", "watch off", "Remove", "/code/web", ...BELOW], ACME_RED],
   ["links that can't be used beside a repo", {}, having([...ONE_REPO, { name: "gone", problem: "It leads to /code/gone, which isn't there" }, { name: "web", main: "/code/web", problem: "fatal: not a git repository" }]), [...ABOVE, ...API_SAYS, "gone", "Remove", "It leads to /code/gone, which isn't there", "web", "Remove", "/code/web", "fatal: not a git repository", ...BELOW], [...ACME_RED, "gone", "It leads to /code/gone, which isn't there", "web", "fatal: not a git repository"]],
   ["a repo whose team can't be read", {}, having([{ ...ONE_REPO[0], team: null, teamProblem: "issues is wrong" }]), [...ABOVE, "api", "watch on", "Remove", "/code/api", "Couldn't read the team: issues is wrong", ...BELOW], [...ACME_RED, "Couldn't read the team: issues is wrong"]],
   ["a repo whose watch can't be read", {}, having([{ ...ONE_REPO[0], watch: watchIs("api", null, "EISDIR") }]), [...ABOVE, "api", "LAB", "Remove", "/code/api", "Couldn't read the watch of api: EISDIR", ...BELOW], [...ACME_RED, "Couldn't read the watch of api: EISDIR"]],
   ["a space whose repos/ can't be read", {}, having([], { reposProblem: "EACCES" }), [...ABOVE, "Couldn't read the repos: EACCES", ...BELOW], [...ACME_RED, "Couldn't read the repos: EACCES"]],
-  ["a design whose files can't be read", {}, [says(UNREADABLE)], ["Space", "Fix in chat", "acme", "Space/acme", "/spaces/acme", "Has no CLAUDE.md", "Factory", REASON, "default", "hive's", "Use", "Repos", "No repos.", "Add", "Designs", "system", "Set", "Can't be read", "Remove", "- EACCES: permission denied, scandir '/spaces/acme/design/system'", "prototypes", "Set", "None named"], [REASON, "Can't be read", "- EACCES: permission denied, scandir '/spaces/acme/design/system'"]],
+  ["a design whose files can't be read", {}, [says(UNREADABLE)], ["Space", "Fix in chat", "acme", "Space/acme", "/spaces/acme", "Has no CLAUDE.md", "Factory", REASON, "default", "the space's", "Use", "Repos", "No repos.", "Add", "Designs", "system", "Set", "Can't be read", "Remove", "- EACCES: permission denied, scandir '/spaces/acme/design/system'", "prototypes", "Set", "None named"], [REASON, "Can't be read", "- EACCES: permission denied, scandir '/spaces/acme/design/system'"]],
   ["a folder in no space", { kept: told("s1", null) }, [says({ space: null })], ["This folder is in no hive space.", "New space…"], []],
   ["a read that hasn't ended", {}, [], ["Looking…"], []],
   ["a failed read with nothing shown before", {}, [FAILS], [FAILED], [FAILED]],
@@ -518,7 +515,7 @@ for (const [what, file, save, texts] of NOT_SAVED) {
 
 test("when the design of the space's hive.yaml can't be used, the Space tile says why in red under Designs, and the other sections still show", async (t) => {
   const { checkout } = clonedRepo(t, { space: false });
-  const space = inSpace(t, checkout, { file: naming("https://example.com/design") });
+  const space = inSpace(t, checkout, { file: naming("https://example.com/design"), factories: ["default"] });
   const said = printed("acme", "/") as { space: ShownSpace };
   const { designsProblem, ...rest } = said.space;
   assert.ok(designsProblem?.startsWith(`${space}/hive.yaml can't be used:\n- design system has to be one https://claude.ai/ link with artifact in its path, not "https://example.com/design"`), designsProblem);
@@ -529,7 +526,7 @@ test("when the design of the space's hive.yaml can't be used, the Space tile say
   see();
   await answer(says(said));
   const { texts } = see();
-  assert.deepEqual(texts.map(({ text }) => text), ["Space", "Change…", "acme", "Space/acme", space, "Has no CLAUDE.md", "Factory", "hive's factory default", "●", "default", "hive's", "in use", "docs", "hive's", "Use", "Repos", path.basename(path.dirname(checkout)), "no team", "watch off", "Remove", checkout, "Add", "Designs", designsProblem]);
+  assert.deepEqual(texts.map(({ text }) => text), ["Space", "Change…", "acme", "Space/acme", space, "Has no CLAUDE.md", "Factory", "the space acme's factory default", "●", "default", "the space's", "in use", "Repos", path.basename(path.dirname(checkout)), "no team", "watch off", "Remove", checkout, "Add", "Designs", designsProblem]);
   assert.deepEqual(texts.filter(({ color }) => color === "ansi1").map(({ text }) => text), [designsProblem]);
 });
 
@@ -800,16 +797,16 @@ test("a click on a repo in the Space tile does nothing, and its row doesn't look
   assert.deepEqual(texts(), before);
 });
 
-/** The space's own default, which is in use, one of its own that can't be used, and hive's default. */
+/** The space's own default, which is in use, one of its own that can't be used, and a repo's default. */
 const TWO_DEFAULTS = [
   { name: "default", whose: "space", folder: "/spaces/acme/factories/default", used: true },
   { name: "broken", whose: "space", folder: "/spaces/acme/factories/broken", used: false, problems: ["steps: has none"] },
-  { name: "default", whose: "hive", folder: "/hive/factories/default", used: false },
+  { name: "default", whose: "repo", repo: "api", folder: "/api/factories/default", used: false },
 ];
 /** Each row is the factories whose rows are clicked, one after the other, and the one whose row is then lit. */
 const LIT: [what: string, clicked: number[], lit: number][] = [
   ["the one in use, with none clicked", [], 0],
-  ["hive's default once it is clicked, and not the space's own of that name", [2], 2],
+  ["a repo's default once it is clicked, and not the space's own of that name", [2], 2],
   ["one that can't be used once it is clicked", [1], 1],
   ["the one in use once it is clicked after another", [2, 0], 0],
 ];
@@ -846,7 +843,7 @@ test("a click on Use and on what is in a look in the Space tile stays off the fa
   assert.deepEqual(keeps("use-box", "factory-1-use"), [true, true]);
   it.click("factory-1-use");
   assert.deepEqual(keeps("look-box", "look-close"), [true, true], "before the look has its lines");
-  await it.endLast(change("hive:docs"));
+  await it.endLast(change("space:docs"));
   assert.deepEqual(keeps("look-box", "look-apply"), [true, true]);
   it.click("look-apply");
   assert.ok(!("click" in it.see().ids.get("space-factory-1-use")));
@@ -882,7 +879,7 @@ test("only a factory that isn't in use and can be used has Use in the Space tile
     { name: "used", whose: "space", used: true },
     { name: "usable", whose: "space", used: false },
     { name: "broken", whose: "space", used: false, problems: ["steps: has none"] },
-    { name: "usedbroken", whose: "hive", used: true, problems: ["steps: has none"] },
+    { name: "usedbroken", whose: "space", used: true, problems: ["steps: has none"] },
   ];
   const withUse = () => {
     const { ids } = see();
@@ -898,14 +895,14 @@ test("only a factory that isn't in use and can be used has Use in the Space tile
 const SETS = "/home/herdr/mods/hive/space-set.ts";
 const KEEP = "Cards under way keep the factory that they started with.";
 const NOTHING = "Nothing was changed.";
-const DOCS = ["docs", "hive's", "Use"];
+const DOCS = ["docs", "the space's", "Use"];
 const SMALL = ["small", "the space's", "Use"];
 /** ACME with three factories that can be used, of which the one called `used` is in use. */
-const using = (used: string) => says({ space: { ...ACME.space, factories: [["default", "hive"], ["docs", "hive"], ["small", "space"]].map(([name, whose]) => ({ name, whose, folder: `/${whose}/factories/${name}`, used: name === used })) } });
+const using = (used: string) => says({ space: { ...ACME.space, factories: ["default", "docs", "small"].map((name) => ({ name, whose: "space", folder: `/spaces/acme/factories/${name}`, used: name === used })) } });
 /** What space-set.ts prints of a change to `factory`. */
 const change = (factory: string, written = false) => says({ space: "acme", folder: "/spaces/acme", written, hiveYaml: { removed: ["factory: default"], added: [`factory: ${factory}`] }, links: { made: [], removed: [] }, untouched: [] });
-const LINES = ["- factory: default", "+ factory: hive:docs"];
-const NO_DOCS = "The factory of the space acme can't be set, since hive:docs is no factory that it can name";
+const LINES = ["- factory: default", "+ factory: space:docs"];
+const NO_DOCS = "The factory of the space acme can't be set, since space:docs is no factory that it can name";
 
 /** The tile with those factories, in rows 0 to 2. */
 async function choosing() {
@@ -932,7 +929,7 @@ async function choosing() {
   /** Opens the look at docs. */
   const lookAtDocs = async () => {
     click("factory-1-use");
-    await endLast(change("hive:docs"));
+    await endLast(change("space:docs"));
   };
   return { ...it, row, red, click, sets, reads, endLast, lookAtDocs };
 }
@@ -942,19 +939,19 @@ test("Use in the Space tile shows the lines that would go and come under the row
   assert.deepEqual([it.row(1), it.row(2)], [DOCS, SMALL]);
   it.click("factory-1-use");
   assert.deepEqual(it.row(1), [...DOCS, "Looking…", "Cancel"]);
-  await it.endLast(change("hive:docs"));
+  await it.endLast(change("space:docs"));
   assert.deepEqual(it.row(1), [...DOCS, ...LINES, "Apply", "Cancel"]);
-  assert.deepEqual(it.sets(), ["look factory acme hive:docs"]);
+  assert.deepEqual(it.sets(), ["look factory acme space:docs"]);
 
   it.click("look-apply");
   assert.deepEqual(it.row(1), [...DOCS, ...LINES, "Applying…", "Cancel"]);
-  assert.deepEqual(it.sets(), ["look factory acme hive:docs", "apply factory acme hive:docs"]);
+  assert.deepEqual(it.sets(), ["look factory acme space:docs", "apply factory acme space:docs"]);
   assert.deepEqual(world.asked.filter(([, [script]]: [string, string[]]) => script === SETS).map(([, , options]: any[]) => options), [{ timeout: 120_000 }, { timeout: 120_000 }]);
   assert.equal(it.reads(), 1);
-  await it.endLast(change("hive:docs", true));
+  await it.endLast(change("space:docs", true));
   assert.equal(it.reads(), 2, "it reads at once");
   await it.endLast(using("docs"));
-  assert.deepEqual([it.row(0), it.row(1)], [["default", "hive's", "Use"], ["●", "docs", "hive's", "in use", KEEP]]);
+  assert.deepEqual([it.row(0), it.row(1)], [["default", "the space's", "Use"], ["●", "docs", "the space's", "in use", KEEP]]);
 });
 
 test("one of the space's own factories is named as the space's to space-set.ts", async () => {
@@ -967,7 +964,7 @@ test("a factory that a repo holds itself has that repo in its tag in the Space t
   const it = await tile();
   it.see();
   const held = ["api", "web"].map((repo) => ({ name: "small", whose: "repo", repo, folder: `/${repo}/small`, used: false }));
-  await it.answer(says({ space: { ...ACME.space, factories: [...held, { name: "default", whose: "hive", folder: "/hive/factories/default", used: true }] } }));
+  await it.answer(says({ space: { ...ACME.space, factories: [...held, { name: "default", whose: "space", folder: "/spaces/acme/factories/default", used: true }] } }));
   const row = (i: number) => drawn(it.see().ids.get(`space-factory-${i}`)).texts.map(({ text }) => text);
   const rows = [["small", "the repo api's", "Use"], ["small", "the repo web's", "Use"]];
   assert.deepEqual([row(0), row(1)], rows);
@@ -989,7 +986,7 @@ test("Cancel closes the look in the Space tile with nothing written, also before
   assert.deepEqual(it.row(1), DOCS);
   it.click("factory-1-use");
   it.click("look-close");
-  await it.endLast(change("hive:docs"));
+  await it.endLast(change("space:docs"));
   assert.deepEqual(it.row(1), DOCS);
   assert.ok(it.sets().every((args: string) => args.startsWith("look ")), "nothing was applied");
 });
@@ -1005,7 +1002,7 @@ test("opening another look in the Space tile closes the first, whose late answer
   it.click("factory-1-use");
   await it.answer(change("space:small"));
   assert.deepEqual([it.row(1), it.row(2)], [[...DOCS, "Looking…", "Cancel"], SMALL]);
-  await it.answer(change("hive:docs"));
+  await it.answer(change("space:docs"));
   assert.deepEqual(it.row(1), [...DOCS, ...LINES, "Apply", "Cancel"]);
 });
 
@@ -1025,7 +1022,7 @@ test("a look at a factory closes one at a repo in the Space tile and the other w
   assert.deepEqual([it.row(1), look()], [[...DOCS, "Looking…", "Cancel"], ["Looking…", "Cancel"]]);
   it.click("repo-0-remove");
   assert.deepEqual([it.row(1), under("look")], [DOCS, false]);
-  await it.answer(change("hive:docs")); // The look at docs was started first.
+  await it.answer(change("space:docs")); // The look at docs was started first.
   assert.deepEqual([it.row(1), under("look")], [DOCS, false], "its late answer is dropped");
   await it.answer(says(GOES));
   assert.deepEqual([it.row(1), look()], [DOCS, removed]);
@@ -1045,9 +1042,9 @@ test("why a factory can't be used shows under its row, and under all of them onc
   await it.endLast(says({ refused: NO_DOCS }));
   assert.deepEqual(it.row(1), [...DOCS, NO_DOCS, NOTHING, "Close"]);
   it.tick();
-  await it.endLast(says({ space: { ...ACME.space, factories: [{ name: "default", whose: "hive", used: true }] } }));
+  await it.endLast(says({ space: { ...ACME.space, factories: [{ name: "default", whose: "space", used: true }] } }));
   const section = () => drawn(it.see().ids.get("space-factories")).texts.map(({ text }) => text);
-  const rows = ["Factory", "hive's factory default", "●", "default", "hive's", "in use"];
+  const rows = ["Factory", "the space acme's factory default", "●", "default", "the space's", "in use"];
   assert.deepEqual(section(), [...rows, NO_DOCS, NOTHING, "Close"]);
   it.click("look-close");
   assert.deepEqual(section(), rows);
@@ -1249,7 +1246,7 @@ test("while a change is applied in the Space tile, no button of the factories, t
     showView("settings");
     assert.equal(blink(), 1, `back from ${view}`);
   }
-  await it.endLast(change("hive:docs", true));
+  await it.endLast(change("space:docs", true));
   assert.equal(blink(), 0);
 });
 
@@ -1287,11 +1284,11 @@ test("a read of the space that began before the change was made is dropped", asy
   it.click("look-apply");
   it.tick();
   assert.equal(it.reads(), 2);
-  await it.answer(change("hive:docs", true)); // Apply was started first.
+  await it.answer(change("space:docs", true)); // Apply was started first.
   assert.equal(it.reads(), 3, "it doesn't wait for the read that goes on");
   await it.answer(using("default"));
   await it.answer(using("docs"));
-  assert.deepEqual(it.row(1), ["●", "docs", "hive's", "in use", KEEP]);
+  assert.deepEqual(it.row(1), ["●", "docs", "the space's", "in use", KEEP]);
 
   it.click("factory-2-use");
   await it.endLast(change("space:small"));
@@ -1321,12 +1318,12 @@ for (const [what, leave, back] of AWAY) {
     assert.deepEqual(it.row(1), DOCS);
 
     it.click("factory-1-use");
-    await away(() => it.answer(change("hive:docs")));
+    await away(() => it.answer(change("space:docs")));
     assert.deepEqual(it.row(1), DOCS);
 
     await it.lookAtDocs();
     it.click("look-apply");
-    await it.answer(change("hive:docs", true));
+    await it.answer(change("space:docs", true));
     while (world.reads.length > 0) await it.answer(using("default"));
     assert.deepEqual(it.row(1), [...DOCS, KEEP]);
     await away();
@@ -1339,7 +1336,7 @@ for (const [what, leave, back] of AWAY) {
       await it.answer(says({ refused: NO_DOCS }));
     });
     assert.deepEqual(it.row(1), DOCS, "a change that ended meanwhile says nothing");
-    assert.equal(it.sets().at(-1), "apply factory acme hive:docs", "in the space that was looked at");
+    assert.equal(it.sets().at(-1), "apply factory acme space:docs", "in the space that was looked at");
   });
 }
 
@@ -1377,7 +1374,7 @@ test("with ALL chosen, the Space tile has only its title and the line that says 
   const cx = context();
   it.start.timers[1]!.tick(cx);
   assert.equal(cx.notified, 0, "no square blinks where none shows");
-  await it.answer(change("hive:docs", true));
+  await it.answer(change("space:docs", true));
   it.tick();
   saysToChoose(it.whole);
   assert.equal(world.asked.length, applied, "the read after the change waits");
@@ -1385,7 +1382,7 @@ test("with ALL chosen, the Space tile has only its title and the line that says 
   it.see();
   assert.equal(world.asked.length, applied + 1);
   await it.answer(using("docs"));
-  assert.deepEqual(it.row(1), ["●", "docs", "hive's", "in use"]);
+  assert.deepEqual(it.row(1), ["●", "docs", "the space's", "in use"]);
 
   chooseAll();
   saysToChoose(it.whole);

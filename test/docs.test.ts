@@ -1,8 +1,8 @@
 // Starts hive: none
 // Checks the links of README.md and of each doc in docs/: that each relative
 // one leads to a file that is there and, where it has a #, to a heading of that
-// file, and that README.md lists every doc. Some lead to files in factories/default
-// and factories/docs, so this fails once one of those is gone. Also that the table of
+// file, and that README.md lists every doc. Some lead to files in factories/default,
+// so this fails once one of those is gone. Also that the table of
 // docs/step-keys.md has the x- keys that src/factory/factory.ts reads.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";

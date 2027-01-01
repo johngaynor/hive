@@ -83,7 +83,7 @@ export function spacesShown(): void {
   say(factoriesText(spaces, sharedRepos(spaces)));
 }
 
-/** Each space, for a person: which factory it uses or why none, the same for each repo that goes by another, which repos start no card since their factory isn't for them, whether it has a CLAUDE.md that its cards' steps are given, then its own factories, those that each of its repos holds and hive's, with what is wrong with each that can't be used, and then its lines of `shared`, which sharedRepos gives for `spaces`. */
+/** Each space, for a person: which factory it uses or why none, the same for each repo that goes by another, which repos start no card since their factory isn't for them, whether it has a CLAUDE.md that its cards' steps are given, then its own factories and those that each of its repos holds, with what is wrong with each that can't be used, and then its lines of `shared`, which sharedRepos gives for `spaces`. */
 function factoriesText(spaces: SpaceListing[], shared: string[][]): string {
   if (spaces.length === 0) return `There are no spaces in ${path.join(homedir(), ".hive/spaces")}.`;
   const indent = (text: string, by: string) => text.split("\n").map((line) => `${by}${line}`).join("\n");
@@ -102,14 +102,13 @@ function factoriesText(spaces: SpaceListing[], shared: string[][]): string {
       lines.push(claudeMd ? "  Has a CLAUDE.md, which each step of its cards is given" : "  Has no CLAUDE.md");
       const some = repos.some((repo) => repo.problem === undefined && !notFor.some(({ name }) => name === repo.name)); // The space's own factory keeps no card of such a repo from starting, though something else may, such as a link that hive can't use.
       if (problem !== undefined) lines.push(...noCard(some ? "its other repos" : "it", problem, lastFetched));
-      const titleOf = ({ whose, repo }: FactoryListing) => (whose === "hive" ? "hive's factories:" : whose === "space" ? "Its own factories:" : `The repo ${repo}'s factories:`);
+      const titleOf = ({ whose, repo }: FactoryListing) => (whose === "space" ? "Its own factories:" : `The repo ${repo}'s factories:`);
       for (const title of new Set(factories.map(titleOf))) {
         const listed = factories.filter((factory) => titleOf(factory) === title);
         lines.push(`  ${title}`);
         for (const factory of listed) {
-          const hides = factory.hides ? `, which hides hive's factory ${factory.name}` : "";
-          if (factory.problems === undefined) lines.push(`    ${factory.name}${hides}`);
-          else lines.push(`    ${factory.name}${hides}, ${hides === "" ? "which" : "and"} can't be used:`, ...factory.problems.map((one) => indent(`- ${one}`, "      ")));
+          if (factory.problems === undefined) lines.push(`    ${factory.name}`);
+          else lines.push(`    ${factory.name}, which can't be used:`, ...factory.problems.map((one) => indent(`- ${one}`, "      ")));
         }
       }
       if (shared[at]!.length > 0) lines.push("  Shared repos that its factories import:", ...shared[at]!.map((line) => indent(line, "    ")));

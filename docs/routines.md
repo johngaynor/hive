@@ -137,7 +137,7 @@ issues: github
 
 ```
 hive made the card an issue: LAB-123 Fix the flaky test of the timer, https://linear.app/acme/issue/LAB-123/fix-the-flaky-test-of-the-timer
-The card runs in <repo>-worktrees/lab-123-fix-the-flaky-test-of-the-timer, on the branch card/lab-123-fix-the-flaky-test-of-the-timer, through hive's factory default.
+The card runs in <repo>-worktrees/lab-123-fix-the-flaky-test-of-the-timer, on the branch card/lab-123-fix-the-flaky-test-of-the-timer, through the space acme's factory default.
 LAB-123 is now In Progress.
 Running research, with foreman. This can take a few minutes.
 ```
@@ -183,7 +183,7 @@ When a check fails on a card's pull request and [the pr step](the-default-factor
 Card 1 of 2, Fix the flaky test of the timer:
 hive made it an issue: LAB-123 Fix the flaky test of the timer, https://linear.app/acme/issue/LAB-123/fix-the-flaky-test-of-the-timer
 Its card has started at fast, in a hive of its own.
-The card runs in <repo>-worktrees/lab-123-fix-the-flaky-test-of-the-timer, on the branch card/lab-123-fix-the-flaky-test-of-the-timer, through hive's factory default.
+The card runs in <repo>-worktrees/lab-123-fix-the-flaky-test-of-the-timer, on the branch card/lab-123-fix-the-flaky-test-of-the-timer, through the space acme's factory default.
 ```
 
 - **There is one issue for each case,** which is the test's file and full name. The issue's last line names the case by a short hash, with its spaces made even, and the repo, such as `Made by hive for the failed case 3f2a9c81d04e, in the repo api.` hive finds the open issue by that line, so leave it there, on a line of its own.
@@ -247,7 +247,7 @@ path: routines
 
 ## The routines of a factory
 
-A factory can hold routines of its own: each folder with a `factory.yaml` right under `routines/` in the factory's folder is one, by the folder's name. For [a space's own factory](spaces.md#spaces), that is `~/.hive/spaces/acme/factories/small/routines/tidy/`, and for one that hive ships, `factories/default/routines/tidy/` in hive's checkout. For [one that the repo holds itself](spaces.md#a-factory-that-a-repo-holds-itself), it is `factories/small/routines/tidy/` in the repo, on origin's default branch. `hive do` asks origin for that, while the view Routines in Herdr goes by what was last fetched.
+A factory can hold routines of its own: each folder with a `factory.yaml` right under `routines/` in the factory's folder is one, by the folder's name. For [a space's own factory](spaces.md#spaces), that is `~/.hive/spaces/acme/factories/small/routines/tidy/`. For [one that the repo holds itself](spaces.md#a-factory-that-a-repo-holds-itself), it is `factories/small/routines/tidy/` in the repo, on origin's default branch. `hive do` asks origin for that, while the view Routines in Herdr goes by what was last fetched.
 
 - **A repo is offered those of the factory that its cards go through,** which is the one that [its space names for it](spaces.md#spaces), under `factory` or `repo-factories`, beside those that hive has for every repo. `hive do` lists them all in one list, by name. In a repo whose cards go through another factory, there is no such routine.
 - **One with the name of a routine that hive has for every repo is used in place of that one,** also when something is wrong with it. So hive looks first in the factory, then in [the one that it extends](#the-routines-that-a-factory-gets-from-the-one-that-it-extends), then in `routines/` of its checkout, and then at [the commit that `routines/source.yaml` names](#where-the-routines-are).
@@ -396,7 +396,7 @@ Take out each note in `docs/notes/` that is about something that is gone.
 - **The card starts at the `stage`,** whatever step a card with no labels starts at. When that step has [steps inside it](the-factory-spec.md#steps-inside-a-step), it starts at the one that the step's own start gives a card with no labels.
 - **It can't be started again while its card has its worktree or its branch,** as with the same text given to `hive run` twice.
 - **A factory can also take automations from an import,** which [the import file selects](the-factory-spec.md#imports). They start in the same way.
-- **hive's default factory has one, `update-readme`,** which it [takes from its import](the-factory-spec.md#changing-hives-own-factories). `hive do update-readme` starts a card at the plan step that checks each thing that the repo's `README.md` says against the code on the default branch, and changes only what is wrong or missing. It ends in a pull request that changes only `README.md`. When nothing there is wrong, the card's text asks for no change, so there is no pull request: the review step is told to hand off as failed when it finds no commit, and the card stops there. Before `hive do update-readme` can start another, remove that card's worktree and its branch.
+- **The shared factory `default` has one, `update-readme`,** and a space's own factory that [`hive space factory --extend default`](spaces.md#spaces) makes takes it from there. `hive do update-readme` starts a card at the plan step that checks each thing that the repo's `README.md` says against the code on the default branch, and changes only what is wrong or missing. It ends in a pull request that changes only `README.md`. When nothing there is wrong, the card's text asks for no change, so there is no pull request: the review step is told to hand off as failed when it finds no commit, and the card stops there. Before `hive do update-readme` can start another, remove that card's worktree and its branch.
 - **What is wrong with an automation keeps every card from starting through the factory,** until it is put right. [What hive refuses of 0.2.0](the-factory-spec.md#what-hive-refuses-of-020) lists the problems.
 
 **With no name, `hive do` lists the automations that are on below the routines,** each with its `displayName`:

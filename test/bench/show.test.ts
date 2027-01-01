@@ -383,10 +383,9 @@ test("a line and the figures for a program say how many trials ended at a questi
 
 /** Each row is a factory, its path, and what the table calls it. */
 const FACTORIES: [what: string, folder: string, says: string][] = [
-  ["one that hive ships", DEFAULT, "hive:default"],
+  ["one in hive's checkout", DEFAULT, DEFAULT],
   ["one in the home folder", path.join(homedir(), "factories/cheap"), "~/factories/cheap"],
   ["one beside the home folder", `${homedir()}-other/cheap`, `${homedir()}-other/cheap`],
-  ["one inside a factory that hive ships", path.join(DEFAULT, "nested"), path.join(DEFAULT, "nested")],
   ["one with a line break in its path", "/factories/of\nmine", "/factories/of␊mine"],
 ];
 for (const [what, folder, says] of FACTORIES) {

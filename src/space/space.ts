@@ -3,9 +3,9 @@
 // ~/.hive/spaces for repos that belong together. Its repos/ has a link to the
 // main folder of each, and its hive.yaml names the factory, in factory for all of
 // its repos, and in repo-factories for one of them, by the name of its link. A
-// bare name is looked up first among the space's own factories, the folders in its
-// factories/, and only then among those that hive ships, so the space's wins.
-// hive:<name> is looked up only among hive's, and space:<name> only among the space's.
+// bare name, or space:<name>, is one of the space's own factories, the folders in its
+// factories/. hive ships none, so hive:<name>, which once named one in hive's
+// checkout, is refused with the command that gives the space one of its own.
 // repo:<name> is one that the card's own repo holds, in factories/ at its root on
 // origin's default branch, as repo-factory.ts reads it. The hive.yaml may also
 // name designs on claude.ai for all of its repos' cards, whose files a chat saves
@@ -16,7 +16,7 @@
 // folder says how its repos relate. Every step of its repos' cards is given its
 // text, with the space's name and folder and each repo's, read as each step starts.
 
-import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import type { Stats } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -32,15 +32,17 @@ import { checkoutOf, git, hasNoCheckout, whyHidden, works } from "../git/git.ts"
 import { githubRepoOf } from "../git/github-repo.ts";
 import { NoGitInMain, NoGitThere, namesWorktree, signed } from "../git/place.ts";
 import { worktreesOf } from "../git/worktree.ts";
+import { asWord } from "../plain.ts";
 import { HOLDS, NoOrigin, asLastFetched, asOnOrigin, heldIn, pathOf } from "./repo-factory.ts";
 import type { HeldFactory, RepoAt } from "./repo-factory.ts";
-
-const FACTORIES = path.join(import.meta.dirname, "../../factories");
 
 /** The shared repo that hive space new and hive space factory --extend take a factory from when they are given no source. */
 export const USUAL_SOURCE = "johngaynor/hive-factories";
 
-/** The folder of the space of the repo that `checkout` is of. It throws a HiveError that says what to do when the repo isn't in exactly one. Whether that space names a factory that hive has isn't looked at. */
+/** The name of one folder that a shared factory can have. */
+export const ONE_FOLDER = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
+
+/** The folder of the space of the repo that `checkout` is of. It throws a HiveError that says what to do when the repo isn't in exactly one. Whether that space names a factory that there is isn't looked at. */
 export function spaceOf(checkout: string): string {
   const { repo } = worktreesOf(checkout);
   const all = path.join(homedir(), ".hive/spaces");
@@ -764,15 +766,14 @@ export function whyNotHere(whose: IssueRepo, { space, label }: RepoInSpace): str
  * The folder of the factory that the cards of the repo that `checkout` is of go
  * through: the one that its space names for that repo under `repo-factories`, or
  * else the space's `factory`, which a repo that is named there doesn't need. A
- * bare name is the space's own when it has one of the name, or else one that hive
- * ships, and hive:<name> or space:<name> is only that source's. repo:<name> is the
- * one that the repo itself holds on origin's default branch, for which origin is
- * asked, and its folder is the one that hive has written it into. It throws a
- * HiveError that says what to do when spaceOf does, when the space's hive.yaml
- * can't be read or has a `repo-factories` that isn't a mapping, when what it names
- * for the repo is no factory that its source has, when origin can't be asked for
- * one of the repo's, or when that is the space's own or the repo's and can't be
- * used, in whose place hive uses none from elsewhere. When the factory isn't
+ * bare name or space:<name> is one of the space's own, and hive:<name> is none, since
+ * hive ships no factories. repo:<name> is the one that the repo itself holds on
+ * origin's default branch, for which origin is asked, and its folder is the one that
+ * hive has written it into. It throws a HiveError that says what to do when spaceOf
+ * does, when the space's hive.yaml can't be read or has a `repo-factories` that
+ * isn't a mapping, when what it names for the repo is no factory that its source
+ * has, when origin can't be asked for one of the repo's, or when the factory can't
+ * be used, in whose place hive uses none from elsewhere. When the factory isn't
  * for the repo, it throws one with only the reason, as whyNotFor gives it. With
  * `fetch` false, it asks no network: one of the repo's is given as origin was last
  * fetched, which no card may go by, and a factory with nothing wrong but an import
@@ -807,16 +808,16 @@ export class UnusableFactory extends HiveError {
   readonly problems: string[];
   /** Whether that is only how the factory was last fetched, as RepoAt has it, and not that this computer can't keep it. */
   readonly isLastFetched: boolean;
-  constructor({ name, whose, holder, isUnkept }: ResolvedFactory, { message, problems }: FactoryError) {
-    if (holder !== undefined) super(`The factory ${name} that the space names is the repo ${holder.name}'s own, and hive uses none of another place in its stead.\n${new FactoryError(`${pathOf(name)} of ${holder.main} on ${holder.branch}`, problems).message}`);
-    else super(whose === "space" ? `The factory ${name} that the space names is the space's own, and hive uses none of its own in its place.\n${message}` : message);
+  constructor({ name, holder, isUnkept }: ResolvedFactory, { message, problems }: FactoryError) {
+    const [whose, why] = holder === undefined ? ["the space", message] : [`the repo ${holder.name}`, new FactoryError(`${pathOf(name)} of ${holder.main} on ${holder.branch}`, problems).message];
+    super(`The factory ${name} that the space names is ${whose}'s own, and hive uses none of another place in its stead.\n${why}`);
     this.isLastFetched = holder?.isLastFetched === true && !isUnkept;
     this.factory = name;
     this.problems = problems;
   }
 }
 
-/** The folder of a factory that a space names, and the repos that it is for. It throws an UnusableFactory when the factory can't be used, which says so when it is the space's own or a repo's. With `fetch` false, one with nothing wrong but an import that isn't fetched yet doesn't throw, and is for the repos that its own factory.yaml names, which no import changes. */
+/** The folder of a factory that a space names, and the repos that it is for. It throws an UnusableFactory when the factory can't be used. With `fetch` false, one with nothing wrong but an import that isn't fetched yet doesn't throw, and is for the repos that its own factory.yaml names, which no import changes. */
 function usable(named: ResolvedFactory, fetch = true): { folder: string; repos: string[] } {
   const { folder } = named;
   try {
@@ -895,24 +896,23 @@ export function whyNotFor(folder: string, repos: string[], checkout: string): st
   return `${heldIn(folder) === null ? path.resolve(folder) : whoseFactory(folder)} is for ${all}, not for ${repo ?? `the repo in ${worktreesOf(checkout).repo}, which has no remote on GitHub`}`;
 }
 
-/** What to call the factory in `folder`, with whose it is, as in "the space acme's factory small", "the repo web's factory small" or "hive's factory default". One that is none of these is called by its folder. It goes by the folder alone and reads nothing, so it also works for a run whose factory or space is gone. */
+/** What to call the factory in `folder`, with whose it is, as in "the space acme's factory small" or "the repo web's factory small". One that is neither is called by its folder. It goes by the folder alone and reads nothing, so it also works for a run whose factory or space is gone. */
 export function whoseFactory(folder: string): string {
   const full = path.resolve(folder);
   const held = heldIn(full);
   if (held !== null) return `the repo ${held.repo}'s factory ${held.name}`;
   const [parent, name] = [path.dirname(full), path.basename(full)];
-  if (parent === path.resolve(FACTORIES)) return `hive's factory ${name}`;
   const space = path.dirname(parent);
   if (path.basename(parent) === "factories" && path.dirname(space) === path.join(homedir(), ".hive/spaces") && !path.basename(space).startsWith(".")) return `the space ${path.basename(space)}'s factory ${name}`;
   return `the factory in ${full}`;
 }
 
-/** Where a factory is from: the space's own, one that hive ships, or one that a repo of the space holds, whose name is then beside it as `repo`. */
-type Whose = "space" | "hive" | "repo";
+/** Where a factory is from: the space's own, or one that a repo of the space holds, whose name is then beside it as `repo`. */
+type Whose = "space" | "repo";
 
 /** The factory that a space's hive.yaml names, for the space or for one of its repos, as `hive factories` lists it. */
 interface NamedFactory {
-  /** The factory, when what is named resolves to one that the space, hive or the repo has. */
+  /** The factory, when what is named resolves to one that the space or the repo has. */
   uses?: { written: string; name: string; whose: Whose; repo?: string; folder: string; called: string };
   /** What is wrong with what is named, so that no card goes through it. When that is the factory, it is what factoryOf says. That the factory isn't for a repo is in `notFor` of the SpaceListing instead, but for a space's `factory` that is for none of the repos that go by it, when each of those can be read. */
   problem?: string;
@@ -946,7 +946,7 @@ export interface SpaceListing extends NamedFactory {
   repos?: RepoListing[];
   /** Each repo, by its link in the space's repos/, that the factory its cards go by isn't for, whether `factory` or `repo-factories` names that, with why, as whyNotFor gives it. A repo with two links is in it by each. One that can't be read is left out. When `factory` is for none of the repos that go by it, and each of them can be read, those are left out, and the reasons are the space's `problem`. `lastFetched` is as in NamedFactory. */
   notFor?: NotFor[];
-  /** The space's own factories, then those that each of its repos holds, and then hive's. */
+  /** The space's own factories, and then those that each of its repos holds. */
   factories: FactoryListing[];
 }
 
@@ -968,8 +968,6 @@ export interface FactoryListing {
   called: string;
   /** Whether it is the one that the space uses, or one of those when `factory` leads to one in each repo. */
   used: boolean;
-  /** Only on one of the space's own that has the name of one that hive ships, which a bare name then doesn't reach. */
-  hides?: true;
   /** When it can be used. */
   graph?: FactoryGraph;
   /** When it can't, all that is wrong with it. */
@@ -988,11 +986,9 @@ export function listSpaces(): SpaceListing[] {
     const byRepo = repoFactories(space);
     const repos = [...byRepo.map(({ name, listing }): RepoListing => ({ name, ...listing })), ...byFactory.map(({ name, listing }): RepoListing => ({ name, byFactory: true, ...listing }))];
     const { notFor, ...wrong } = whichNotFor(space, own, [...byRepo, ...byFactory]);
-    const shipped = factories();
     const listing = (name: string, whose: Whose, folder: string, more: Pick<FactoryListing, "repo" | "problems"> = {}): FactoryListing => {
       const entry: FactoryListing = { name, whose, ...more, folder, called: whoseFactory(folder), used: [own, ...byFactory].some((one) => one.listing.uses?.folder === folder) };
       if (entry.problems !== undefined) return entry;
-      if (whose === "space" && shipped.includes(name)) entry.hides = true;
       // Not read again, since a fetch of what it imports can go another way the next time, and the two would then not agree.
       const failed = [own, ...byRepo, ...byFactory].find((one) => one.problems !== undefined && one.listing.uses?.folder === folder);
       if (failed !== undefined) return { ...entry, problems: failed.problems };
@@ -1015,7 +1011,6 @@ export function listSpaces(): SpaceListing[] {
       factories: [
         ...ownFactories(space).map((one) => listing(one, "space", path.join(space, "factories", one))),
         ...held.flatMap((repo) => heldBy(repo).map(({ name, folder, problems }) => listing(name, "repo", folder, { repo: repo.name, ...(problems === undefined ? {} : { problems }) }))),
-        ...shipped.map((one) => listing(one, "hive", path.join(FACTORIES, one))),
       ],
     };
   });
@@ -1179,11 +1174,6 @@ function mainNamed(space: string, name: string): string {
   return main;
 }
 
-/** The names of the factories that hive ships. */
-function factories(): string[] {
-  return readdirSync(FACTORIES).filter((name) => existsSync(path.join(FACTORIES, name, "factory.yaml"))).sort();
-}
-
 /** The names of the space's own factories, the folders in its factories/ but those whose names start with a dot. None when it has no factories/. */
 export function ownFactories(space: string): string[] {
   const folder = path.join(space, "factories");
@@ -1192,13 +1182,12 @@ export function ownFactories(space: string): string[] {
     .sort();
 }
 
-/** The factories that hive ships, and before them the space's own when `space` is given, and first of all those that `repo` holds, when it is. */
+/** The factories that `repo` holds, when it is given, and then the space's own when `space` is. */
 export function listed(space?: string, repo?: RepoAt): string {
   const all = (names: string[]) => (names.length > 0 ? names.join(", ") : "none");
   return [
     ...(repo === undefined ? [] : [`The repo ${repo.name}'s own factories, in ${HOLDS}/ on ${repo.branch}: ${all(repo.names())}`]),
     ...(space === undefined ? [] : [`The space's own factories, in ${path.join(space, "factories")}: ${all(ownFactories(space))}`]),
-    `The factories that hive ships: ${factories().join(", ")}`,
   ].join("\n");
 }
 
@@ -1270,12 +1259,12 @@ interface WrittenFactories {
 /** What the hive.yaml of the space in `space` says of factories. It throws a HiveError that says what to do when the file isn't there, isn't YAML, or has a `repo-factories` that isn't a mapping. Its designs are read by spaceDesigns, and its other keys are no concern of hive's yet. */
 function writtenFactories(space: string): WrittenFactories {
   const text = ifThere(() => readFileSync(path.join(space, "hive.yaml"), "utf8"));
-  if (text === null) throw unusableFactory(space, "isn't there");
+  if (text === null) throw unusableFactory(space, { why: "isn't there" });
   let data: unknown;
   try {
     data = parse(text);
   } catch (error) {
-    throw new Untold(unusableFactory(space, `isn't YAML: ${(error as Error).message.split("\n")[0]!.replace(/[.:]$/, "")}`).message);
+    throw new Untold(unusableFactory(space, { why: `isn't YAML: ${(error as Error).message.split("\n")[0]!.replace(/[.:]$/, "")}` }).message);
   }
   const { factory, "repo-factories": byRepo } = Object(data) as Record<string, unknown>;
   if (byRepo === undefined || byRepo === null) return { factory, byRepo: {} };
@@ -1290,17 +1279,17 @@ function writtenOrNone(space: string): WrittenFactories {
   return ifThere(() => lstatSync(path.join(space, "hive.yaml"))) === null ? { factory: undefined, byRepo: {} } : writtenFactories(space);
 }
 
-/** That the hive.yaml of the space in `space` can't be used for the factory of its repos, or of only the one that `repo` names under `repo-factories`, with `why`, as words that follow the file's name, and the lines to write there. The factories that `holder` holds are listed too, when it is given. */
-function unusableFactory(space: string, why: string, repo?: string, holder?: RepoAt): HiveError {
+/** That the hive.yaml of the space in `space` can't be used for the factory of its repos, or of only the one that `repo` names under `repo-factories`, with `why`, as words that follow the file's name, and the lines to write there. The factories that `holder` holds are listed too, when it is given, and `instead`, when it is, comes last, as NoFactory has it. */
+function unusableFactory(space: string, { why, instead }: NoFactory, repo?: string, holder?: RepoAt): HiveError {
   const [whose, lines] = repo === undefined ? ["the space's repos", "a line such as:\n  factory: <factory>"] : [`the repo ${repo}`, `lines such as:\n  repo-factories:\n    ${repo}: <factory>`];
-  return new HiveError(`${path.join(space, "hive.yaml")} ${why}. It has to name the factory that the cards of ${whose} go through, in ${lines}\n${listed(space, holder)}`);
+  return new HiveError([`${path.join(space, "hive.yaml")} ${why}. It has to name the factory that the cards of ${whose} go through, in ${lines}`, listed(space, holder), ...(instead ?? [])].join("\n"));
 }
 
-/** The factory that `written` names in the hive.yaml of the space in `space`, for all of its repos, or for only `repo`, as unusableFactory has it: its name with no prefix, its folder, and whose it is. A prefix before the first colon, hive, space or repo, says that. `own` is the repo whose cards are to go through it, among whose factories repo:<name> is looked up. When that is as last fetched, what it throws is an AsFetched, but for a NoOrigin. */
+/** The factory that `written` names in the hive.yaml of the space in `space`, for all of its repos, or for only `repo`, as unusableFactory has it: its name with no prefix, its folder, and whose it is. A prefix before the first colon, space or repo, says that. `own` is the repo whose cards are to go through it, among whose factories repo:<name> is looked up. When that is as last fetched, what it throws is an AsFetched, but for a NoOrigin. */
 function factoryNamed(space: string, written: unknown, { own, repo }: { own?: RepoAt; repo?: string } = {}): ResolvedFactory {
   try {
-    const found = typeof written === "string" ? resolveFactory(space, written, own) : { why: "names no factory" };
-    if ("why" in found) throw unusableFactory(space, found.why, repo, isHeld(written) ? own : undefined);
+    const found = typeof written === "string" ? resolveFactory(space, written, { own, repo }) : { why: "names no factory" };
+    if ("why" in found) throw unusableFactory(space, found, repo, isHeld(written) ? own : undefined);
     return found;
   } catch (error) {
     if (!isHeld(written) || !own?.isLastFetched || !(error instanceof HiveError) || error instanceof NoOrigin) throw error;
@@ -1327,37 +1316,40 @@ interface ResolvedFactory {
   isUnkept?: true;
 }
 
-/** The factory that `written` would name in the hive.yaml of the space in `space`, which need not be there yet, or why it names none, as words that follow the file's name, such as "names no factory". It reads only which factories there are, and not whether they can be used. `repo` is the one among whose own factories repo:<name> is looked up, or not given when there is none, and it throws as that does when it can't read these. */
-export function resolveFactory(space: string, written: string, repo?: RepoAt): ResolvedFactory | { why: string } {
+/** Why what a hive.yaml names is no factory, as words that follow the file's name, such as "names no factory". */
+export interface NoFactory {
+  why: string;
+  /** The lines that say how to give the space one of that name, as insteadOf has them, when there is such a way. They go at the end of what is said, since hive remote gives only the first sentence. */
+  instead?: string[];
+}
+
+/** The factory that `written` would name in the hive.yaml of the space in `space`, which need not be there yet, or why it names none. It reads only which factories there are, and not whether they can be used. `own` is the repo among whose own factories repo:<name> is looked up, or not given when there is none, and it throws as that does when it can't read these. `repo` is the name of a link, when it is for only that repo. */
+export function resolveFactory(space: string, written: string, { own, repo }: { own?: RepoAt | undefined; repo?: string | undefined } = {}): ResolvedFactory | NoFactory {
   if (written.trim() === "") return { why: "names no factory" };
-  // Only a name in one of the lists will do, so that no path is one.
-  const own = (name: string): ResolvedFactory => ({ written, name, folder: path.join(space, "factories", name), whose: "space" });
-  const shipped = (name: string): ResolvedFactory => ({ written, name, folder: path.join(FACTORIES, name), whose: "hive" });
+  // Only a name in the list will do, so that no path is one.
+  const ofSpace = (name: string): ResolvedFactory | null => (ownFactories(space).includes(name) ? { written, name, folder: path.join(space, "factories", name), whose: "space" } : null);
   const colon = written.indexOf(":");
-  if (colon === -1) {
-    if (ownFactories(space).includes(written)) return own(written);
-    if (factories().includes(written)) return shipped(written);
-    return { why: `names the factory ${written}, which neither the space nor hive has` };
-  }
+  if (colon === -1) return ofSpace(written) ?? { why: `names the factory ${written}, which the space doesn't have`, ...insteadOf(space, written, repo) };
   const [prefix, name] = [written.slice(0, colon), written.slice(colon + 1)];
   if (name.trim() === "") return { why: "names no factory" };
-  if (prefix === "space") {
-    if (ownFactories(space).includes(name)) return own(name);
-    const other = factories().includes(name) ? ` hive ships one of that name, which hive:${name} names.` : "";
-    return { why: `names the factory ${written}, but the space has no factory ${name}.${other}`.replace(/\.$/, "") };
-  }
-  if (prefix === "hive") {
-    if (factories().includes(name)) return shipped(name);
-    const other = ownFactories(space).includes(name) ? ` The space has one of that name, which space:${name} names.` : "";
-    return { why: `names the factory ${written}, but hive ships no factory ${name}.${other}`.replace(/\.$/, "") };
-  }
+  if (prefix === "space") return ofSpace(name) ?? { why: `names the factory ${written}, but the space has no factory ${name}` };
+  if (prefix === "hive") return { why: `names the factory ${written}, but hive ships no factories`, ...insteadOf(space, name, repo) };
   if (isHeld(written)) {
-    if (repo === undefined) return { why: `names the factory ${written}, but the space has no repo that hive can open and that goes by factory` };
-    const held = repo.held(name);
-    if (held === null) return { why: `names the factory ${written}, but the repo ${repo.name} has no folder ${pathOf(name)} on ${repo.branch}` };
-    return { written, name, whose: "repo", holder: repo, ...held };
+    if (own === undefined) return { why: `names the factory ${written}, but the space has no repo that hive can open and that goes by factory` };
+    const held = own.held(name);
+    if (held === null) return { why: `names the factory ${written}, but the repo ${own.name} has no folder ${pathOf(name)} on ${own.branch}` };
+    return { written, name, whose: "repo", holder: own, ...held };
   }
-  return { why: `names the factory ${written}, but ${prefix}: is no prefix that hive knows. hive:<name> names a factory that hive ships, space:<name> one of the space's own, and repo:<name> one that the repo holds` };
+  return { why: `names the factory ${written}, but ${prefix}: is no prefix that hive knows. space:<name> names one of the space's own factories, and repo:<name> one that the repo holds` };
+}
+
+/** The `instead` of a NoFactory: the command that gives the space in `space`, or only its repo `repo`, a factory `name` of its own, which extends the shared one. When the space has one of that name already, which --extend would refuse, it is the command that names that one. There is none for a name that no shared factory can have. */
+function insteadOf(space: string, name: string, repo?: string): Pick<NoFactory, "instead"> {
+  if (!ONE_FOLDER.test(name)) return {};
+  const set = `hive space factory ${asWord(path.basename(space))}`;
+  const flag = repo === undefined ? "" : ` --repo ${asWord(repo)}`;
+  if (ownFactories(space).includes(name)) return { instead: [`The space has a factory ${name} of its own. To use it:`, `  ${set} space:${name}${flag}`] };
+  return { instead: [`To give the space one of its own, which extends factories/${name} of ${USUAL_SOURCE}:`, `  ${set} --extend ${name}${flag}`] };
 }
 
 function noSpace(repo: string, all: string): string {

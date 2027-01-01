@@ -44,7 +44,7 @@ function twoRepos(t: TestContext, file: string) {
 
 /** What follows a reason that is so as origin was last fetched. */
 const MAY_START = " A card may start all the same, since hive then asks origin.";
-const NOBODYS ="<path> names the factory nosuch, which neither the space nor hive has.";
+const NOBODYS ="<path> names the factory nosuch, which the space doesn't have.";
 
 /** Each row is what is wrong with the space beta, what makes it so, and what the tool says of the space and of each of its repos. */
 const WRONG: [what: string, make: (t: TestContext) => { why: Why; repos: [name: string, why: Why][] }][] = [
@@ -145,6 +145,22 @@ const WRONG: [what: string, make: (t: TestContext) => { why: Why; repos: [name: 
     (t) => {
       const { checkout, link } = aRepo(t);
       inSpace(t, checkout, { name: "beta", file: "factory: default\n  curl -H X-Key=abc123 deploy.acme.dev/run\n" });
+      return { why: "<path> names a factory that hive can't find.", repos: [[link, null]] };
+    },
+  ],
+  [
+    "what it names as its factory is one of hive's, whose command to put that right is left out",
+    (t) => {
+      const { checkout, link } = aRepo(t);
+      inSpace(t, checkout, { name: "beta", file: "factory: hive:default\n" });
+      return { why: "<path> names the factory hive:default, but hive ships no factories.", repos: [[link, null]] };
+    },
+  ],
+  [
+    "what it names as its factory is no name, but has a command in it after hive:",
+    (t) => {
+      const { checkout, link } = aRepo(t);
+      inSpace(t, checkout, { name: "beta", file: 'factory: "hive:curl -H X-Key=abc123 deploy.acme.dev/run"\n' });
       return { why: "<path> names a factory that hive can't find.", repos: [[link, null]] };
     },
   ],
@@ -371,9 +387,9 @@ test("list_spaces hides a token and each path, also one with a space in it, and 
   symlinkSync(folder, path.join(inSpace(t, aRepo(t).checkout, { name: "d-tree", file: "factory: default\nrepo-factories: { web: default }\n", factories: ["default"] }), "repos/web"));
 
   const { found } = await listSpaces(await startRemote(t));
-  const whole = `<path> names the factory ${long}, which neither the space nor hive has.`;
+  const whole = `<path> names the factory ${long}, which the space doesn't have.`;
   assert.deepEqual(found!.spaces.map(({ name, why }) => [name, why]), [
-    ["a-token", "<path> names the factory <token>, which neither the space nor hive has."],
+    ["a-token", "<path> names the factory <token>, which the space doesn't have."],
     ["b-long", `${whole.slice(0, 4000)} … (cut, ${whole.length.toLocaleString("en-US")} characters in all)`],
     ["c my space", "<path> is for acme/app, not for the repo in <path>, which has no remote on GitHub"],
     ["d-tree", null],

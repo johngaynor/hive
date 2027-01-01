@@ -64,7 +64,7 @@ const TOUCHES: [what: string, change: (folder: string) => void, file: string | n
   ["changes the repo's own factory that factory names, with auto-merge on", changesSmall, SMALL, true, NO_LIST, () => "factory: repo:small\n"],
   ["changes the repo's own factory that repo-factories names", changesSmall, SMALL, false, NO_LIST, (repo) => `factory: default\nrepo-factories: { ${repo}: repo:small }\n`],
   ["changes another factory than the repo's own that the space names", (folder) => commitFiles(folder, "factories/smaller/factory.yaml", "docs/factories/small/a.md"), null, false, NO_LIST, () => "factory: repo:small\n"],
-  ["changes a factory in a repo that repo-factories has go by hive's", changesSmall, null, false, NO_LIST, (repo) => `factory: repo:small\nrepo-factories: { ${repo}: hive:default }\n`],
+  ["changes a factory in a repo that repo-factories has go by the space's own", changesSmall, null, false, NO_LIST, (repo) => `factory: repo:small\nrepo-factories: { ${repo}: space:default }\n`],
   ["changes a factory in a repo whose space names none of a repo's", changesSmall, null, false, NO_LIST, () => "factory: default\n"],
 ];
 

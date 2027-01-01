@@ -49,8 +49,8 @@ function body(t, id, known, at) {
 }
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
-const HIVES = "/Users/you/.hive/hive/factories";
-const factory = (name, more = {}) => ({ name, whose: "hive", folder: `${HIVES}/${name}`, called: `hive's factory ${name}`, used: false, graph: DEFAULT, ...more });
+const OWN = "/Users/you/.hive/spaces/api/factories";
+const factory = (name, more = {}) => ({ name, whose: "space", folder: `${OWN}/${name}`, called: `the space api's factory ${name}`, used: false, graph: DEFAULT, ...more });
 const BROKEN = factory("broken", { graph: undefined, problems: ["factory.yaml: name: isn't a string", "steps.build: names the agent nosuch, which isn't there"] });
 const having = (...factories) => ({ of: "s1", space: { name: "api", factories } });
 const UNREAD = "hive can't read your spaces: EACCES: permission denied, scandir '/Users/you/.hive/spaces'";
@@ -58,7 +58,7 @@ const UNREAD = "hive can't read your spaces: EACCES: permission denied, scandir 
 const SAMPLES = [
   [{}],
   [having(factory("default", { used: true }))],
-  [having(factory("default", { used: true }), factory("gated", { graph: GATED })), `${HIVES}/gated`],
+  [having(factory("default", { used: true }), factory("gated", { graph: GATED })), `${OWN}/gated`],
   [having(factory("loops", { used: true, graph: LOOPS }))],
   [having({ ...BROKEN, used: true })],
   [having(factory("default"))],

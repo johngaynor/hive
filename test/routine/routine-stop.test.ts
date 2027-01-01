@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -11,7 +11,7 @@ import { listRoutines } from "../../src/cli/cards.ts";
 import { importing, sharedRoutine, withImports } from "../factory/imports-shared.ts";
 import { ROUTINES, fetchShipped, unfetchShipped } from "../factory/shipped-shared.ts";
 import { isGoing, rowsIn, startDispatcher } from "../dispatching.ts";
-import { ROUTINE, answered, clonedRepo, commands, holdWorktrees, inSpace, letTestsRun, setEnv, until } from "../fake-claude.ts";
+import { DEFAULT, ROUTINE, answered, clonedRepo, commands, holdWorktrees, inSpace, letTestsRun, ownDefault, setEnv, until } from "../fake-claude.ts";
 import { STOP } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
 import { HAS_SANDBOX, whereNoSandboxStarts } from "../mac-sandbox.ts";
@@ -232,7 +232,7 @@ const UNFETCHED = /^The routines that routines\/source\.yaml names can't be used
 
 test("while the commit of hive's own routines can't be fetched, hive do of one says only that and fails, starts no agent, and leaves nothing", (t) => {
   const { checkout } = clonedRepo(t, { space: false });
-  inSpace(t, checkout, { file: "factory: hive:default\n" }); // Its import can't be fetched either, and isn't what hive says.
+  cpSync(DEFAULT, ownDefault(inSpace(t, checkout)), { recursive: true }); // It imports that same commit, which can't be fetched for it either, and hive doesn't say so twice.
   const here = commands(t, { claude: 'touch "$(dirname "$0")/started"' });
   const before = stateOf(checkout);
   unfetchShipped(t);

@@ -1,6 +1,6 @@
-// Starts hive: none
+// Starts hive: answer
 import assert from "node:assert/strict";
-import { cpSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -13,7 +13,8 @@ import { readFactory } from "../../src/factory/factory.ts";
 import { fileOf } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
-import { FACTORY, clonedRepo, copyOfFactory, newRun, swap } from "../fake-claude.ts";
+import { FACTORY, answered, clonedRepo, copyOfFactory, fakeClaude, inSpace, newRun, swap } from "../fake-claude.ts";
+import { hive } from "../fake-cli.ts";
 import { handoff } from "../fake-watch.ts";
 
 /** What a factory that extends an import expanded to, and that factory's own folder. */
@@ -68,6 +69,22 @@ for (const [what, saved] of STAYS) {
     assert.deepEqual(stands(), before);
   });
 }
+
+test("a card that started through a factory that hive shipped, which is gone by now, goes on to its end, also when its space still names that one", (t) => {
+  const { factory } = expandedFrom(t);
+  const gone = path.join(import.meta.dirname, "../../factories/docs");
+  assert.ok(!existsSync(gone), `${gone} is there`);
+  const { checkout } = clonedRepo(t, { space: false });
+  inSpace(t, checkout, { file: "factory: hive:docs\n" });
+  const { folder } = makeWorktree(checkout, "A card");
+  saveRun({ ...newRun("A card", folder), factory, from: gone, handoffs: [handoff("plan", "build"), handoff("build", "review"), handoff("review", "qa"), handoff("qa", "pr"), { ...handoff("pr", null), needsHuman: true, session: "main" }] });
+  const claude = fakeClaude(t, [answered("main", { status: "done", handoff: "Opened it.", next: "end" })]);
+  const { status, stderr } = hive(folder, "answer", "yes");
+  assert.equal(status, 0, stderr);
+  assert.equal(claude.calls().length, 1);
+  const run = readRun(folder)!;
+  assert.deepEqual([run.factory, run.from, run.handoffs.at(-1)!.next], [factory, gone, "end"]);
+});
 
 const NO_FOREMAN = "factory.yaml: no worker is the foreman, and one has to have workerRole: foreman";
 const demote = (factory: string) => swap(factory, "workers/foreman/worker.md", "workerRole: foreman", "workerRole: custom");

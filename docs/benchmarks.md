@@ -238,7 +238,7 @@ It exits with 1 too when it can't make its folders, as when one of the same id i
 
 ```
 Suite hive-cards: 20 tasks, 2 runs of each, through 2 factories. 80 trials.
-As it is:   hive:default
+As it is:   ~/.hive/spaces/acme/factories/default
 Candidate:  ~/projects/hive-factories/factories/default
 
                         As it is   Candidate   Difference, by task

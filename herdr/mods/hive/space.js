@@ -2,7 +2,7 @@
 // settings-space-tile.js draws: the hive space that you are in, in four sections. Space has its name,
 // its label in Linear, its folder and whether it has a CLAUDE.md. Factory has the
 // factory that its cards go through, or in red why none starts, and then each
-// factory that the space can name, its own first and then hive's, with whose it
+// factory that the space can name, its own first and then its repos', with whose it
 // is, a mark on the one in use, and what is wrong with one that can't be used. One
 // that isn't in use and can be has a button Use. A click on the row itself has the
 // tile Factory, which factory-tile.js draws, draw that factory, and the row of the
@@ -106,7 +106,7 @@ const UNDER_NAME = 20;
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
 const factory = (name, whose, more = {}) => ({ name, whose, folder: `/Users/you/${whose}/factories/${name}`, used: false, ...more });
-const HIVES = [factory("default", "hive", { used: true }), factory("docs", "hive")];
+const TWO = [factory("default", "space", { used: true }), factory("docs", "space")];
 const [ON, OFF, UNKNOWN] = ONE_UNREAD;
 const ONE_REPO = [{ name: "api", main: "/Users/you/code/api", team: "LAB", watch: ON }];
 const REPOS = [
@@ -117,7 +117,7 @@ const REPOS = [
 const BROKEN_LINKS = [...ONE_REPO, { name: "gone", problem: "It leads to /Users/you/code/gone, which isn't there" }, { name: "old", main: "/Users/you/code/old", problem: "fatal: not a git repository (or any of the parent directories): .git" }];
 const LINK = "https://claude.ai/code/artifact/00000000-0000-4000-8000-000000000000";
 const API = {
-  name: "api", folder: "/Users/you/.hive/spaces/api", label: "Space/api", claudeMd: true, uses: "hive's factory default", factories: [factory("small", "space"), ...HIVES], repos: REPOS,
+  name: "api", folder: "/Users/you/.hive/spaces/api", label: "Space/api", claudeMd: true, uses: "the space api's factory default", factories: [...TWO, factory("small", "repo", { repo: "api" })], repos: REPOS,
   designs: [{ kind: "system", link: `${LINK}?with=${"a-long-end-".repeat(8)}`, saved: "2026-12-19 16:46 UTC" }, { kind: "prototypes", link: LINK }],
 };
 const UNNAMED = { ...API, designs: [{ kind: "system" }, { kind: "prototypes" }] };
@@ -126,8 +126,8 @@ const UNREADABLE = { ...API, notFor: NOT_FOR, designs: [{ kind: "system", link: 
 const BROKEN = {
   repos: BROKEN_LINKS, notFor: NOT_FOR.slice(0, 1),
   name: "web", folder: "/Users/you/.hive/spaces/web", label: "Space/web", claudeMd: false,
-  problem: "/Users/you/.hive/spaces/web/hive.yaml names the factory nosuch, which neither the space nor hive has",
-  factories: [factory("small", "space", { problems: ["factory.yaml: name: isn't a string", "steps.build: names the agent nosuch, which isn't there"] }), ...HIVES.map((each) => ({ ...each, used: false }))],
+  problem: "/Users/you/.hive/spaces/web/hive.yaml names the factory nosuch, which the space doesn't have",
+  factories: [factory("small", "space", { problems: ["factory.yaml: name: isn't a string", "steps.build: names the agent nosuch, which isn't there"] }), ...TWO.map((each) => ({ ...each, used: false }))],
   designsProblem: "/Users/you/.hive/spaces/web/hive.yaml can't be used:\n- hive doesn't know the design logo, only system and prototypes\nPut it right there. hive reads it again each time.",
 };
 const UNREAD = "hive can't read your spaces: EACCES: permission denied, scandir '/Users/you/.hive/spaces'";
@@ -140,10 +140,10 @@ const NOT_OUT = { space: "api", link: "docs", why: "The repo of the space api ca
 // API with less around what a sample is there for, since one check may draw no more than test/herdr/samples-size.test.ts says.
 const SMALLER = { ...UNNAMED, repos: ONE_REPO };
 const FACTORIES_ONLY = { ...UNNAMED, repos: [] };
-const DOCS = "hive:docs";
-const USES = { space: "api", factory: DOCS, change: { hiveYaml: { removed: ["factory: default # for now"], added: ["factory: hive:docs # for now"] }, links: { made: [], removed: [] } } };
-const NOT_USED = { space: "api", factory: DOCS, why: "The factory of the space api can't be set, since hive:docs is no factory that it can name: a hive.yaml that says factory: hive:docs names the factory hive:docs, but hive ships no factory docs.\nThe factories that hive ships: default" };
-const DESIGNS_ONLY = { ...FACTORIES_ONLY, factories: HIVES.slice(0, 1), designs: [{ kind: "system", link: LINK, saved: "2026-12-19 16:46 UTC" }, { kind: "prototypes", link: LINK }] };
+const DOCS = "space:docs";
+const USES = { space: "api", factory: DOCS, change: { hiveYaml: { removed: ["factory: default # for now"], added: ["factory: space:docs # for now"] }, links: { made: [], removed: [] } } };
+const NOT_USED = { space: "api", factory: DOCS, why: "The factory of the space api can't be set, since space:docs is no factory that it can name: a hive.yaml that says factory: space:docs names the factory space:docs, but the space has no factory docs.\nThe space's own factories, in /Users/you/.hive/spaces/api/factories: default" };
+const DESIGNS_ONLY = { ...FACTORIES_ONLY, factories: TWO.slice(0, 1), designs: [{ kind: "system", link: LINK, saved: "2026-12-19 16:46 UTC" }, { kind: "prototypes", link: LINK }] };
 const NO_LINK = { space: "api", design: "system", change: { hiveYaml: { removed: [`  system: ${LINK} # the look`], added: [] }, links: { made: [], removed: [] } } };
 const NOT_NAMED = { space: "api", design: "system", why: "The space api names no system design, so nothing was written." };
 const MOVED = "https://claude.ai/code/artifact/11111111-1111-4111-8111-111111111111";
@@ -169,8 +169,8 @@ const SAMPLES = [
   [{ space: FACTORIES_ONLY }, undefined, undefined, { look: USES }],
   [{ space: FACTORIES_ONLY }, undefined, undefined, { look: USES, busy: "apply", factory: DOCS }],
   [{ space: FACTORIES_ONLY }, undefined, undefined, { look: NOT_USED }],
-  [{ space: { ...FACTORIES_ONLY, factories: HIVES.slice(0, 1) } }, undefined, undefined, { look: { ...NOT_USED, why: "node ended with 137", unsure: true } }],
-  [{ space: { ...FACTORIES_ONLY, uses: "hive's factory docs", factories: API.factories.map((each) => ({ ...each, used: each.name === "docs" })) } }, undefined, undefined, { used: DOCS }],
+  [{ space: { ...FACTORIES_ONLY, factories: TWO.slice(0, 1) } }, undefined, undefined, { look: { ...NOT_USED, why: "node ended with 137", unsure: true } }],
+  [{ space: { ...FACTORIES_ONLY, uses: "the space api's factory docs", factories: API.factories.map((each) => ({ ...each, used: each.name === "docs" })) } }, undefined, undefined, { used: DOCS }],
   [{ space: DESIGNS_ONLY }, undefined, undefined, { busy: "look", design: "system" }],
   [{ space: DESIGNS_ONLY }, undefined, undefined, { look: NO_LINK }],
   [{ space: DESIGNS_ONLY }, undefined, undefined, { look: NO_LINK, busy: "apply", design: "system" }],
@@ -236,7 +236,7 @@ export class SpaceView {
   /**
    * How changing the space stands: the `look` that is open, or null, how repo.ts or space-set.ts runs, as `busy`, "look" for
    * a dry run or "apply", or null, the name of the link that it was last run to take out, as `at`, or null for Add, the
-   * `factory` that it runs for, such as hive:docs, or null, the kind of the `design` that it runs for, or null, whether the
+   * `factory` that it runs for, such as space:docs, or null, the kind of the `design` that it runs for, or null, whether the
    * square of the button at work is `faint`, whether a repo was added or taken out since the tile was opened, as `changed`,
    * the factory that was last set since then, as `used`, or null, and what was last done since then to the link of each kind
    * of design that was changed, "set" or "out", as `designs`. A look has the `space` and the `folder` to add, the name of
@@ -499,7 +499,7 @@ function spaceSection(t, id, { name, shownName = name, folder, shownFolder = fol
     .child(div().id(`${id}-claude-md`).child(claudeMd ? HAS_CLAUDE_MD : NO_CLAUDE_MD));
 }
 
-/** A factory as hive.yaml names it, with whose it is, so that one of hive's that the space has its own of by that name can be used too. */
+/** A factory as hive.yaml names it, with whose it is, so that one that a repo holds can be used too when the space has its own of that name. */
 const named = ({ whose, name }) => `${whose}:${name}`;
 
 /** The factory in use or why there is none, in red why each repo that its factory isn't for starts no card, the rows of the factories, and the look at one of them, under its row, or under them all when that row is gone meanwhile, so that why it couldn't be used can still be read. `shows` is the folder of the factory that the tile Factory draws, or null, and `draws` what a click on a row calls. */
@@ -616,7 +616,7 @@ function row(t, id, each, lookId, edit, lit, draws) {
     .child(h_flex().w_full().flex_wrap().gap(ROW_GAP).items_center()
       .child(div().id(`${id}-mark`).flex_none().w(10).text_color(t.accent).when(used, (el) => el.child("●")))
       .child(div().id(`${id}-name`).min_w(0).truncate().text_size(13).text_color(t.foreground).child(shownName))
-      .child(tag(t, `${id}-whose`, whose === "hive" ? "hive's" : whose === "repo" ? `the repo ${repo}'s` : "the space's"))
+      .child(tag(t, `${id}-whose`, whose === "repo" ? `the repo ${repo}'s` : "the space's"))
       .when(used, (el) => el.child(div().id(`${id}-word`).flex_none().text_size(12).font_semibold().text_color(t.accent).child("in use")))
       .when(problems !== undefined, (el) => el.child(div().id(`${id}-unusable`).flex_none().text_size(12).font_semibold().text_color(t.ansi1).child("can't be used")))
       .when(!used && problems === undefined, (el) => el.child(div().flex_1()).child(apart("use", button(t, `${id}-use`, "Use", { busy: false }, waits ? undefined : (cx) => use(value, cx))).flex_none())))

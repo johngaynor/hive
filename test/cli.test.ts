@@ -20,7 +20,7 @@ import { readImports } from "../src/factory/imports.ts";
 import { worktreesOf } from "../src/git/worktree.ts";
 import type { TrialLine } from "../src/bench/record.ts";
 import { SUITE, asLines, benchRepo, printedIn, trialOf, writeSuite } from "./bench/suite-shared.ts";
-import { DEFAULT, DOCS, KEY, TAKES_AREAS, allIn, answered, clonedRepo, commands, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, flatten, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, ownDefault, ownSpaceFolder, setEnv, standInForLinear, swap, until, whyRefused } from "./fake-claude.ts";
+import { DEFAULT, KEY, TAKES_AREAS, allIn, answered, clonedRepo, commands, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, flatten, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, ownDefault, ownSpaceFolder, setEnv, standInForLinear, swap, until, whyRefused } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import { LINE, ME, QUOTES, holding } from "./fake-keychain.ts";
 import type { Item } from "./fake-keychain.ts";
@@ -177,30 +177,30 @@ const steps = (name: string, main: string, reviewer: string) => [
   "",
 ];
 
-/** Each row is a way to show one of hive's own factories from hive's own folder, and all that it prints. */
-const SHOWS_SHIPPED: [args: string[], lines: string[]][] = [
+/** Each row is a way to show hive's own factory from hive's own folder, and all that it prints. */
+const SHOWS_OWN: [args: string[], lines: string[]][] = [
   [["factories/default"], steps("Default", "foreman", "reviewer")],
-  [["factories/docs"], steps("Docs", "writer", "editor")],
-  [["factories/docs", "--mermaid"], FLOWCHART],
+  [["factories/default", "--mermaid"], FLOWCHART],
 ];
 
-for (const [args, lines] of SHOWS_SHIPPED) {
-  test(`${["show", ...args].join(" ")} prints the ${args.length === 1 ? "steps" : "flowchart"} of what hive's factory extends`, () => {
-    const { status, stdout, stderr } = hive(path.join(DOCS, "../.."), "show", ...args);
+for (const [args, lines] of SHOWS_OWN) {
+  test(`${["show", ...args].join(" ")} prints the ${args.length === 1 ? "steps" : "flowchart"} of what hive's own factory extends`, () => {
+    const { status, stdout, stderr } = hive(path.join(DEFAULT, "../.."), "show", ...args);
     assert.equal(status, 0, stderr);
     assert.deepEqual(stdout.split("\n"), lines);
   });
 }
 
-test("a card goes through hive's factory docs to its end, sent back once on the way, with the writer's session carried on and a fresh one for each review by the editor", (t) => {
+test("a card goes through the space's own factory, which extends a shared one, to its end, sent back once on the way, with the foreman's session carried on and a fresh one for each review", (t) => {
   const done = (session: string, next?: string) => answered(session, { status: "done", handoff: `From ${session}.`, ...(next === undefined ? {} : { next }) });
-  const claude = fakeClaude(t, [done("writer"), done("writer"), done("editor-1", "build"), done("writer"), done("editor-2", "qa"), done("writer", "pr"), done("writer", "end")]);
-  const { checkout } = clonedRepo(t);
+  const claude = fakeClaude(t, [done("foreman"), done("foreman"), done("reviewer-1", "build"), done("foreman"), done("reviewer-2", "qa"), done("foreman", "pr"), done("foreman", "end")]);
+  const { checkout } = clonedRepo(t, { space: false });
+  inSpace(t, checkout);
   const folder = path.join(`${checkout}-worktrees`, "fix-the-docs");
 
-  const { status, stdout, stderr } = hive(checkout, "run", DOCS, "Fix the docs");
+  const { status, stdout, stderr } = hive(checkout, "run", "Fix the docs");
   assert.equal(status, 0, stderr);
-  assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/fix-the-docs, through hive's factory docs.\nRunning plan, with writer.`), stdout);
+  assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/fix-the-docs, through the space acme's factory default.\nRunning plan, with foreman.`), stdout);
   const commit = git(folder, "rev-parse", "HEAD");
   assert.deepEqual(
     readRun(folder)!.handoffs.map(({ step, next, commit }) => [step, next, commit]),
@@ -216,8 +216,8 @@ test("a card goes through hive's factory docs to its end, sent back once on the 
     "only a review keeps the commit that it saw",
   );
   const resumed = claude.calls().map(({ args }) => args.filter((arg) => arg.startsWith("--resume")));
-  const writer = ["--resume=writer"];
-  assert.deepEqual(resumed, [[], writer, [], writer, [], writer, writer]);
+  const foreman = ["--resume=foreman"];
+  assert.deepEqual(resumed, [[], foreman, [], foreman, [], foreman, foreman]);
 });
 
 test("show lists the steps inside a step by their own names, in their order, with their own keys, and not the step that they are in", (t) => {
@@ -403,11 +403,11 @@ test("with no factory given, a card goes through the one that the repo's space n
   writeFileSync(path.join(space, "hive.yaml"), "factory: another\n");
   const { status, stderr } = hive(checkout, "run", "Three");
   assert.equal(status, 1);
-  assert.match(stderr, /names the factory another, which neither the space nor hive has/);
+  assert.match(stderr, /names the factory another, which the space doesn't have/);
   assert.equal(claude.calls().length, 2, "no session starts");
 });
 
-test("a card goes through the factory that is given, also when the repo's space names none that hive has", (t) => {
+test("a card goes through the factory that is given, also when the repo's space names none that it has", (t) => {
   fakeClaude(t, [asks]);
   const { checkout } = clonedRepo(t, { space: false });
   inSpace(t, checkout, { file: "factory: another\n" });
@@ -1097,7 +1097,7 @@ const DAMAGED = `${asLines([{ ...NEWER_START, factories: undefined }, { ...NEWER
 const damageList = (git: string) => appendFileSync(path.join(git, "hive-bench.jsonl"), DAMAGED);
 
 const OLDER_TABLE = `Suite hive-cards: 16 tasks, 1 run of each, through 2 factories. 32 trials.
-As it is:   hive:default
+As it is:   ${DEFAULT}
 Candidate:  ~/factories/cheap
 
                         As it is   Candidate   Difference, by task
