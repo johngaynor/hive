@@ -15,18 +15,23 @@
 // three, so that nothing here starts or stops it, and the button doesn't go by how it stands.
 //
 // main.js reads them along with the cards. The button goes only by the clicks on itself
-// and, once the bar's size changes, those on its lights, but for the watches of a space with several repos, for which it goes by the presses
-// that seen.js keeps, so that it is also dimmed in a bar that Herdr has made anew since.
-// The icons and the lights go by those presses for every service, so also by a press on the button
-// or on each other.
+// and, once the bar's size changes, those on its lights, but for the watches, of one repo or
+// of a space with several, for which it goes by the presses that seen.js keeps, so that it is
+// also dimmed in a bar that Herdr has made anew since. The icons and the lights go by those
+// presses for every service, so also by a press on the button or on each other.
 // watch.js, dispatcher.js and notifier.js start and stop them.
+//
+// With ALL chosen in the space selector, the watch is that of every space, for how it stands
+// alone: its icon and its light take no click, the button is for the dispatcher and the notifier, and
+// services-tile.js draws a row for each space, with a button of its own.
 import { spaces } from "herdr";
+import { watchesSeen } from "./all-spaces.js";
 import { opensIn, startDispatcher, stopDispatcher } from "./dispatcher.js";
 import { startNotifier, stopNotifier } from "./notifier.js";
 import { presses, seen, tabOf } from "./seen.js";
 import { hereName } from "./tests.js";
 import { startWatch, stopWatch, stopWatches } from "./watch.js";
-import { STARTS_MS, dispatcherTip, isStarting, keyOf, listed, notifierTip, remoteTip, tipOf, watchLine } from "./watching.js";
+import { STARTS_MS, dispatcherTip, everyWatch, isStarting, keyOf, listed, notifierTip, remoteTip, tipOf, watchLine } from "./watching.js";
 
 /**
  * Each service has its `title`, its `icon`, as the name of its file without .svg, the `tip` of how it stands, and the `command` that runs it.
@@ -42,17 +47,19 @@ export const REMOTE = { title: "Remote", icon: "plug", tip: remoteTip, command: 
  * the first look, else what runs, if anything does, with `problem` when that
  * isn't known, `away` when that is only since the space is on another computer,
  * and `cant` when it can't be started from here. In the folder of a space with
- * several repos, the watch is as spaceWatches has it. `of` tells what Start starts
+ * several repos, the watch is as spaceWatches has it. With ALL chosen, its `at` has only `every`, as
+ * everySpace gives it, and nothing starts or stops it here. `of` tells what Start starts
  * from what else it can, since each repo has a watch of its own. `start` and
  * `stop` do it. `stop` is given the processes to interrupt, and gives back those that it couldn't.
  */
 function services() {
   const { repo, noRepo, watch, watches, problem, away, dispatcher, notifier } = seen();
   const cant = opensIn().cant;
+  const every = everySpace();
   return [
-    watches ? spaceWatches() : {
+    every !== null ? { words: WATCH, at: { every } } : watches ? spaceWatches() : {
       words: WATCH,
-      at: repo === undefined ? null : { repo, noRepo, problem, away, running: watch?.running },
+      at: repo === undefined ? null : { repo, noRepo, problem, away, running: watch?.running, pressed: pressedFor() },
       of: repo,
       start: () => startWatch(repo, watch),
       stop: one((running) => stopWatch(repo, running)),
@@ -72,6 +79,18 @@ function services() {
       stop: one(stopNotifier),
     },
   ];
+}
+
+/** Start or Stop while that is under way for the one watch of the repo, by what was pressed, as seen.js keeps it, or null. So the button also goes by a press in the row that services-tile.js draws for the repo's space with ALL chosen. */
+function pressedFor() {
+  const { button, can } = watchLine(seen(), presses(), Date.now());
+  return can ? null : button;
+}
+
+/** How the watches of every space stand together, as everyWatch in watching.js gives it, or null with ALL not chosen. The light of the bar goes by it too. */
+export function everySpace() {
+  const all = watchesSeen();
+  return all && everyWatch(all);
 }
 
 /** This computer's hive remote for its icon in the tile, with `words` and `at` as marked() gives those of a service, and nothing to start or stop it with. */
@@ -125,14 +144,15 @@ export class ServicesSwitch {
   stopping = new Set(); // What Stop has interrupted, each by its keyOf, until it has ended.
   starts = 0;
 
-  /** The services, as services() has them, each with the tab it runs in, and whether a click here has it on its way up or out. */
+  /** The services, as services() has them, each with the tab it runs in, and whether a click here has it on its way up or out, or for a watch a click elsewhere. */
   marked() {
     return services().map((service) => {
       const { at, of } = service;
+      if (at?.every) return service;
       const stopping = processesOf(at).some((running) => this.stopping.has(keyOf(running)));
       if (at?.watches) return { ...service, at: { ...at, starting: at.button === "Start" && (!at.can || this.starting.has(of)), stopping: at.button === "Stop" && (!at.can || stopping) } };
       const running = at?.running;
-      return { ...service, at: at && { ...at, tab: running && tabOf(running.pid), starting: !running && this.starting.has(of), stopping } };
+      return { ...service, at: at && { ...at, tab: running && tabOf(running.pid), starting: !running && (this.starting.has(of) || at.pressed === "Start"), stopping: stopping || at.pressed === "Stop" } };
     });
   }
 
@@ -141,9 +161,9 @@ export class ServicesSwitch {
     return { Start: (these, cx) => this.start(these, cx), Stop: (these, cx) => this.stop(these, cx) };
   }
 
-  /** The button for `all`, as marked() gives them: its word, the services a click is for, whether it can be pressed, its tip, and what a click does. */
+  /** The button for `all`, as marked() gives them, but for the watches of every space: its word, the services a click is for, whether it can be pressed, its tip, and what a click does. */
   button(all = this.marked()) {
-    const { label, these, can } = buttonOf(all);
+    const { label, these, can } = buttonOf(all.filter(({ at }) => !at?.every));
     return { label, can, tip: tipFor(label, these), click: (cx) => this.clicks()[label](these, cx) };
   }
 
@@ -200,9 +220,9 @@ export class ServicesSwitch {
   }
 }
 
-/** What a click on the icon of a service, or on its light in the bar at Thin, does, `Start` or `Stop`, or undefined when it takes none: when there is nothing to start or stop, and while the service is on its way up or out, wherever that was pressed. One that was told to stop is on its way out until it has ended, since a second Ctrl-C would end it at once. The watch's takes none either just after you go to another space, while what was read is still of the one before. The dispatcher and the notifier are the same in every space. */
+/** What a click on the icon of a service, or on its light in the bar at Thin, does, `Start` or `Stop`, or undefined when it takes none: when there is nothing to start or stop, and while the service is on its way up or out, wherever that was pressed. One that was told to stop is on its way out until it has ended, since a second Ctrl-C would end it at once. The watch's takes none either just after you go to another space, while what was read is still of the one before. The dispatcher and the notifier are the same in every space. With ALL chosen, the watch's takes none, since one click is not to start or stop the watches of every space. */
 function doesOf({ words, at, of }) {
-  if (!at || at.problem || at.starting || at.stopping) return undefined;
+  if (!at || at.every || at.problem || at.starting || at.stopping) return undefined;
   if (words === WATCH && seen().space !== spaces().find((space) => space.active)?.id) return undefined;
   const pressed = presses();
   const isStopping = (running) => {

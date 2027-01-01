@@ -79,18 +79,21 @@ function look(t, at) {
 /** The icon that stands for a service in the tile Services, in the colour of how it stands, with what `withStatus` adds. */
 export function statusIcon(t, service) {
   const { words, at } = service;
-  return withStatus(div().id(`${words.title.toLowerCase()}-icon`).flex_none().text_color(look(t, at).color), t, service)
+  const color = at?.every ? t[at.every.color] : look(t, at).color;
+  return withStatus(div().id(`${words.title.toLowerCase()}-icon`).flex_none().text_color(color), t, service)
     .child(svg(`mods/hive/${words.icon}.svg`).size(16));
 }
 
-/** The element, which stands for a service, such as its icon in the tile Services or its light in the bar at Thin, with a tip that says which service it is, how it stands and what a click does, and with that click and the pointer, if it takes one. The service is as `icons` of services.js's ServicesSwitch gives it, and has `does` and `click` only when it takes one. */
+/** The element, which stands for a service, such as its icon in the tile Services or its light in the bar at Thin, with a tip that says which service it is, how it stands and what a click does, and with that click and the pointer, if it takes one. The service is as `icons` of services.js's ServicesSwitch gives it, and has `does` and `click` only when it takes one. For the watches of every space, the tip has only a line for each space. */
 export function withStatus(element, t, { words, at, does, click }) {
+  const tipped = (tip) => element.tooltip(tip)
+    .when(does !== undefined, (el) => el.cursor_pointer().on_click((_event, cx) => click(cx)));
+  if (at?.every) return tipped(at.every.tip);
   const { word } = look(t, at);
   const tip = words.tip(at);
   const says = at?.watches && tip === "" ? word : `${word}. ${tip}`; // The words for a space's watches say it all.
   const clicks = does === undefined ? "" : `${says.endsWith(".") ? "" : "."} Click to ${does.toLowerCase()}`;
-  return element.tooltip(`${words.title}: ${says}${clicks}`)
-    .when(does !== undefined, (el) => el.cursor_pointer().on_click((_event, cx) => click(cx)));
+  return tipped(`${words.title}: ${says}${clicks}`);
 }
 
 /** With nothing to do on a click, it is dimmed. `tip` can say why. */
