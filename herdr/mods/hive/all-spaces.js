@@ -1,6 +1,8 @@
 // ALL, the first line of the space selector's menu, which has Needs you, Agents and the
 // counts of the head row show the cards of every Herdr space on this computer, the view
-// Routines their routines, and Dependencies and Issues the issues of their Linear teams.
+// Routines their routines, and Dependencies and Issues the issues of their Linear teams. In
+// the view Settings, the tiles Space and Factory and the team in the tile Linear, which are
+// of one space, say CHOOSE_SPACE.
 //
 // ALL is no space of Herdr's. Herdr's active space stays the one that it was when ALL was
 // chosen, and all that isn't named here goes on with that one, from `seen` in seen.js.
@@ -10,12 +12,16 @@
 // main.js reads the cards and the routines of all the spaces at once while ALL is chosen.
 // `listed` has the cards for what lists them, `routinesSeen` the routines, and `seenIn` has
 // what was read of one of the spaces, in the form that `seen` has, for the dialogs and for
-// what is sent to a card. With ALL not chosen, all three are what `seen` gives. `teamsSeen` has what issues.js reads the issues by.
+// what is sent to a card. With ALL not chosen, all three are what `seen` gives. `teamsSeen` has
+// what issues.js reads the issues by.
 import { setShared, shared, spaces } from "herdr";
 import { seen } from "./seen.js";
 
 /** The line of ALL in the menu: its id, which no space of Herdr's has, and its name, which is the button's too. */
 export const ALL = { id: "hive-all", name: "ALL" };
+
+/** What stands in place of the settings of one space while ALL is chosen. */
+export const CHOOSE_SPACE = "Choose a space in the selector to see its settings.";
 
 const CHOSEN = "hive-all-spaces";
 const READ = "hive-seen-all";

@@ -392,6 +392,9 @@ const told = (space: string, label: string | null, more: object = {}) => ({ "hiv
 const layoutOf = () => JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", "herdr/layouts/hive-v3.json"), "utf8"));
 /** Has V3 show a view, as a click on it in the switch does. It is there once `tile` was called. */
 let showView: (view: string) => void;
+/** Chooses ALL in the space selector, and ends it. They are there once `tile` was called too. */
+let chooseAll: () => void;
+let endAll: () => void;
 /** The node `id` in `node`, or undefined. */
 const find = (node: any, id: string): any => (node.id === id ? node : (node.children ?? []).map((kid: any) => find(kid, id)).find(Boolean));
 /** Does what Herdr is asked to do, which is to show another view of V3. */
@@ -406,6 +409,7 @@ async function tile(more: object = {}) {
   world.answer = herdrDoes;
   const { SettingsSpaceTile }: any = await import("../../herdr/mods/hive/settings-space-tile.js");
   ({ pickV3View: showView } = (await import("../../herdr/mods/hive/v3-view.js")) as any);
+  ({ chooseAll, endAll } = await import("../../herdr/mods/hive/all-spaces.js"));
   showView("settings");
   world.runs = [];
   const start = context();
@@ -420,7 +424,7 @@ async function tile(more: object = {}) {
     await settle();
   };
   const tick = () => start.timers[0]!.tick(context());
-  return { see, texts, answer, tick, start, view };
+  return { see, texts, answer, tick, start, view, whole };
 }
 
 /** What the boxes of the tile's designs hold, that of system first. */
@@ -1252,6 +1256,7 @@ test("a read of the space that began before the change was made is dropped", asy
 const AWAY: [what: string, leave: () => void, back: () => void][] = [
   ["Settings was left", () => showView("overview"), () => showView("settings")],
   ["you went to another Herdr space", () => ((world.spaces = [herdrSpace("s2")]), (world.kept = told("s2", "Space/shop"))), () => ((world.spaces = [herdrSpace("s1")]), (world.kept = told("s1", "Space/acme")))],
+  ["you chose ALL", () => chooseAll(), () => endAll()],
 ];
 for (const [what, leave, back] of AWAY) {
   test(`once ${what}, the Space tile has forgotten the look, its late answer and the line after a change`, async () => {
@@ -1291,6 +1296,69 @@ for (const [what, leave, back] of AWAY) {
     assert.equal(it.sets().at(-1), "apply factory acme hive:docs", "in the space that was looked at");
   });
 }
+
+/** Checks that the whole tile has only its title and the line that says to choose a space, with nothing to click or to type in. */
+function saysToChoose(whole: any): void {
+  const { texts, ids } = drawn(whole.draw(THEME, false, 300, 600, context()));
+  assert.deepEqual([texts.map(({ text }) => text), [...ids.keys()].filter((id) => typeof id === "string")], [["Space", "Choose a space in the selector to see its settings."], ["tile", "space"]]);
+  assert.ok([...ids.values()].every((element) => !("click" in element) && !("box" in element)));
+}
+
+test("with ALL chosen, the Space tile has only its title and the line that says to choose a space, and reads and changes nothing, until a space is chosen", async () => {
+  const it = await choosing();
+  const before = it.texts();
+  it.view.box.set_value("~/code/web");
+  await it.lookAtDocs();
+  const { ids } = it.see(); // As drawn before ALL was chosen.
+  const asked = world.asked.length;
+  chooseAll();
+  for (const id of ["look-apply", "factory-2-use", "add"]) ids.get(`space-${id}`).click({}, context());
+  saysToChoose(it.whole);
+  it.tick();
+  saysToChoose(it.whole);
+  assert.equal(world.asked.length, asked);
+
+  endAll();
+  assert.deepEqual(it.texts(), before);
+  assert.deepEqual(world.asked.slice(asked), [["node", [SCRIPT, "acme", "/code/s1"]]], "it is read at once");
+  await it.answer(using("default"));
+
+  await it.lookAtDocs();
+  it.click("look-apply");
+  const applied = world.asked.length;
+  chooseAll();
+  saysToChoose(it.whole);
+  const cx = context();
+  it.start.timers[1]!.tick(cx);
+  assert.equal(cx.notified, 0, "no square blinks where none shows");
+  await it.answer(change("hive:docs", true));
+  it.tick();
+  saysToChoose(it.whole);
+  assert.equal(world.asked.length, applied, "the read after the change waits");
+  endAll();
+  it.see();
+  assert.equal(world.asked.length, applied + 1);
+  await it.answer(using("docs"));
+  assert.deepEqual(it.row(1), ["●", "docs", "hive's", "in use"]);
+
+  chooseAll();
+  saysToChoose(it.whole);
+  world.spaces = [herdrSpace("s2")];
+  Object.assign(world.kept, told("s2", "Space/shop"));
+  assert.deepEqual(it.texts(), ["Looking…"]);
+  assert.deepEqual(world.asked.at(-1), ["node", [SCRIPT, "shop", "/code/s2"]]);
+});
+
+test("the Space tile reads nothing when Herdr loads the panel with ALL chosen", async () => {
+  const it = await tile({ kept: { ...told("s1", "Space/acme"), "hive-all-spaces": { space: "s1", choice: 1 } } });
+  saysToChoose(it.whole);
+  it.tick();
+  saysToChoose(it.whole);
+  assert.deepEqual(world.asked, []);
+  endAll();
+  it.see();
+  assert.equal(world.asked.length, 1);
+});
 
 const FIRST_NEW ="I want to make a new hive space.";
 /** Each row is a button, its id, what was read, the folder that its chat starts in, and the chat's first message, if any. */
@@ -1723,6 +1791,7 @@ test("a read of the space that began before the change is dropped, and the one a
 const LEAVES: [what: string, leave: () => void, back: () => void][] = [
   ["Settings is left", () => showView("overview"), () => showView("settings")],
   ["you go to another Herdr space", () => Object.assign(world, { spaces: [herdrSpace("s2")], kept: told("s2", "Space/shop") }), () => Object.assign(world, { spaces: [herdrSpace("s1")], kept: told("s1", "Space/acme") })],
+  ["you choose ALL", () => chooseAll(), () => endAll()],
 ];
 for (const [what, leave, back] of LEAVES) {
   /** Leaves and comes back, with each read of the space answered. */

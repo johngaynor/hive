@@ -10,7 +10,9 @@
 //
 // Linear's sets the team of the space you are in, by the team's key, such as
 // LAB, for the Issues tab. issues.js keeps it. A key that Linear has no team of
-// is not kept. Once you go to another space, the box has that one's team.
+// is not kept. Once you go to another space, the box has that one's team. While ALL
+// is chosen in the space selector, a line that says to choose a space is in place of
+// the box, and no team is set. All else in the settings is of no space, and stays.
 //
 // Claude's sets how hive's agents are billed, which is one choice for this
 // computer, whatever space you are in. ~/.hive/billing has it, and billing.ts
@@ -103,6 +105,7 @@
 import { div } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, spaces, writeTextFile } from "herdr";
+import { CHOOSE_SPACE, allChosen } from "./all-spaces.js";
 import { SIZES, WIDGETS, barOn, barSize, setBar, setBarSize, setWidget, widgetsOff } from "./bar.js";
 import { READ_MS, setTeam, teamFor } from "./issues.js";
 import { UNREAD_FIGURES, asShown, figureBoxes, figureKey, rentTable } from "./rent-table.js";
@@ -278,7 +281,12 @@ const STATES = [
   },
 ];
 
+/** What is drawn with ALL chosen, as STATES has it. */
+const IN_ALL = { space: null, all: true, say: null, billing: { mode: "subscription", busy: false, say: null }, keys: { linear: { set: true }, admin: { set: false }, environment: false } };
+
 export class Settings {
+  /** Whether the view last followed ALL, and not a space, as `follow` has it. */
+  all = false;
   /** What was last said under the box, and the text that it was said of. Once the text differs, it is no longer true. */
   say = null;
   busy = false;
@@ -374,14 +382,14 @@ export class Settings {
     else this.follow(space());
   }
 
-  /** Notes whether the view shows. Once it has come to show, also when it was away only between two looks, it starts anew, and once you are in another space, the Linear team is that one's. The boxes can't be changed while drawing, so both come right after. */
+  /** Notes whether the view shows. Once it has come to show, also when it was away only between two looks, it starts anew, and once you are in another space, the Linear team is that one's. Once ALL is chosen, there is none. The boxes can't be changed while drawing, so both come right after. */
   look(cx) {
     const came = !this.open || this.asks !== asks;
     this.open = v3Shows(VIEW);
     if (!this.open) return;
     this.asks = asks;
     const here = space();
-    if (!came && here?.id === this.space?.id) {
+    if (!came && here?.id === this.space?.id && allChosen() === this.all) {
       this.space = here; // Its name can be another.
       return;
     }
@@ -393,9 +401,10 @@ export class Settings {
     });
   }
 
-  /** Has the Linear team be that of `space`, and its box hold that team, or the one that Linear is still being asked about for it. */
+  /** Has the Linear team be that of `space`, and its box hold that team, or the one that Linear is still being asked about for it. With ALL chosen, there is no such space, and so no team. */
   follow(space) {
     this.space = space;
+    this.all = allChosen();
     this.say = this.teamAsks[space?.id] ?? null;
     this.busy = this.say !== null;
     this.box.set_value(this.say?.of ?? teamFor(space?.id) ?? "");
@@ -454,7 +463,8 @@ export class Settings {
     const credits = { busy: this.creditBusy, ...Object.fromEntries(Object.entries(this.creditBoxes).map(([name, box]) => [name, of(this.creditSays[name], box.value())])) };
     const refusal = this.figureRefusal === null ? null : of(this.figureRefusal, this.figureBoxes[this.figureRefusal.key].value());
     const figures = { ...this.figures, busy: this.savingFigure !== null, refusal: refusal?.text ?? null };
-    const state = { space: this.space?.name ?? null, say: of(this.say, this.box.value()), busy: this.busy, saves, billing: this.billing, account: this.account, apiKey: this.apiKey, keys: this.keys, removals: this.removals, bar: { on: barOn(), off: widgetsOff(), size: barSize() }, usage: usage(), picked: picked(), spend: this.spend, credits, notifier: this.notifier, switches: this.switches, figures, running: seen().notifier, presses: presses(), now: Date.now() };
+    // ALL can have been chosen or have ended since the view last followed it, and the box is the space's only once it follows that.
+    const state = { space: this.space?.name ?? null, all: this.all || allChosen(), say: of(this.say, this.box.value()), busy: this.busy, saves, billing: this.billing, account: this.account, apiKey: this.apiKey, keys: this.keys, removals: this.removals, bar: { on: barOn(), off: widgetsOff(), size: barSize() }, usage: usage(), picked: picked(), spend: this.spend, credits, notifier: this.notifier, switches: this.switches, figures, running: seen().notifier, presses: presses(), now: Date.now() };
     const does = { save: (cx) => this.save(cx), saveKey: (key, cx) => this.saveKey(key, cx), bill: (mode, cx) => this.bill(mode, cx), workOn: (choice, cx) => this.workOn(choice, cx), payWith: (name, cx) => this.payWith(name, cx), remove: (key, cx) => this.remove(key, cx), removeApiKey: (name, cx) => this.removeApiKey(name, cx), switchBar: (cx) => this.switchBar(cx), sizeBar: (size, cx) => this.sizeBar(size, cx), switchWidget: (name, cx) => this.switchWidget(name, cx), pickAccount: (name, cx) => this.pickAccount(name, cx), setCredit: (name, cx) => this.setCredit(name, cx), notify: (command, cx) => this.runNotifier(command, cx), toggle: (event, cx) => this.toggle(event, cx), resetFigure: (key, cx) => this.resetFigure(key, cx) };
     return page(t, height, this.box, this.keyBoxes, this.keyName, this.creditBoxes, this.figureBoxes, state, does);
   }
@@ -466,8 +476,18 @@ export class Settings {
   }
 
   samples(t) {
+    return this.drawnOf(t, "settings-sample", STATES);
+  }
+
+  /** The settings with ALL chosen, in a group of their own in samples.js. */
+  allSamples(t) {
+    return this.drawnOf(t, "settings-all-sample", [IN_ALL]);
+  }
+
+  /** The settings in each of `states`, with ids that start with `id`. */
+  drawnOf(t, id, states) {
     const does = { save() {}, saveKey() {}, bill() {}, workOn() {}, payWith() {}, remove() {}, removeApiKey() {}, switchBar() {}, sizeBar() {}, switchWidget() {}, pickAccount() {}, setCredit() {}, notify() {}, toggle() {}, resetFigure() {} };
-    return STATES.map((state, i) => div().id(`settings-sample-${i}`).w(1080).h(900).flex_none().child(page(t, 900, this.box, this.keyBoxes, this.keyName, this.creditBoxes, this.figureBoxes, state, does)));
+    return states.map((state, i) => div().id(`${id}-${i}`).w(1080).h(900).flex_none().child(page(t, 900, this.box, this.keyBoxes, this.keyName, this.creditBoxes, this.figureBoxes, state, does)));
   }
 
   /** Has spend.ts keep what is in the box of `name` in CREDITS, and shows the spend that it then reads. When spend.ts refuses it, it says why under the box, and the line stays as it was. */
@@ -928,7 +948,7 @@ export class Settings {
   }
 
   save(cx) {
-    if (this.busy || this.space === undefined) return;
+    if (this.busy || this.space === undefined || allChosen()) return; // A click can come before the view has followed ALL.
     const { id } = this.space;
     const sent = this.box.value();
     const typed = keyOf(sent);
@@ -978,7 +998,8 @@ export class Settings {
   }
 }
 
-const space = () => spaces().find((space) => space.active);
+/** The space whose team the view sets, or undefined with none active or with ALL chosen. */
+const space = () => (allChosen() ? undefined : spaces().find((space) => space.active));
 
 /** The mode that billing.ts says is on, once it has set `mode`, when there is one. It throws an Error that says why when it couldn't. */
 async function runBilling(mode) {
@@ -1159,7 +1180,7 @@ function money(cents, short = false) {
 }
 
 /** The three columns of tiles. Each has GAP at its right, so that they are as wide as the layout's first column, Space, which has it too. `height` is how high they are, Infinity before that is known. Linear and Rented machines are as high as they need, but each at most half of that. */
-function page(t, height, box, keyBoxes, keyName, creditBoxes, figureBoxes, { space, say, busy, saves = { busy: false }, billing, account = { on: { folder: null, signIn: null }, busy: false, say: null }, apiKey = { on: { name: "default", missing: false }, busy: false, say: null }, keys, removals = {}, bar ={ on: false, off: [], size: "thin" }, usage = null, picked = null, spend = null, credits = { busy: false }, notifier = { busy: false, say: null }, switches = UNREAD_SWITCHES, figures = UNREAD_FIGURES, running, presses = { starts: {}, stops: {} }, now = 0 }, { save, saveKey, bill, workOn, payWith, remove, removeApiKey, switchBar, sizeBar, switchWidget, pickAccount, setCredit, notify, toggle, resetFigure }) {
+function page(t, height, box, keyBoxes, keyName, creditBoxes, figureBoxes, { space, all = false, say, busy, saves = { busy: false }, billing, account = { on: { folder: null, signIn: null }, busy: false, say: null }, apiKey = { on: { name: "default", missing: false }, busy: false, say: null }, keys, removals = {}, bar ={ on: false, off: [], size: "thin" }, usage = null, picked = null, spend = null, credits = { busy: false }, notifier = { busy: false, say: null }, switches = UNREAD_SWITCHES, figures = UNREAD_FIGURES, running, presses = { starts: {}, stops: {} }, now = 0 }, { save, saveKey, bill, workOn, payWith, remove, removeApiKey, switchBar, sizeBar, switchWidget, pickAccount, setCredit, notify, toggle, resetFigure }) {
   const spent = keys?.admin?.set === true ? spendLine(spend) : null;
   // With one account, there is nothing to pick.
   const on = usage !== null && usage.length > 1 ? shown(usage, picked) : undefined;
@@ -1189,11 +1210,11 @@ function page(t, height, box, keyBoxes, keyName, creditBoxes, figureBoxes, { spa
   const atMostHalf = (name) => sectionBody(name).when(Number.isFinite(height), (el) => el.max_h(Math.max(0, Math.floor(height / 2) - AROUND)));
   const linear = atMostHalf("linear")
       .child(div().text_color(t.foreground).child("Linear team"))
-      .child(div().text_color(t.muted).child(space === null
-        ? "Open a space to set its Linear team."
+      .child(div().text_color(t.muted).child(all ? CHOOSE_SPACE
+        : space === null ? "Open a space to set its Linear team."
         : `The key of the team whose open issues the Issues tab lists for the space ${space}. Leave it empty for none.`))
-      .when(space !== null, (el) => el.child(entry(t, box, "settings-team", "settings-set", "Set", busy, save)))
-      .when(say !== null, (el) => el.child(said(t, say)))
+      .when(space !== null && !all, (el) => el.child(entry(t, box, "settings-team", "settings-set", "Set", busy, save)))
+      .when(say !== null && !all, (el) => el.child(said(t, say)))
       .children(keyPart("linear"))
       .when(keys?.environment === true, (el) => el.child(said(t, { text: "LINEAR_API_KEY is set in the environment that Herdr runs programs with, and goes before the keychain's key.", bad: false })));
   const claude = rest("claude")

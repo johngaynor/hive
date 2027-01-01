@@ -1813,11 +1813,14 @@ for (const [what, before, after, answered, reads] of LEFT) {
 }
 
 const TWO_SPACES = (active: string) => ["s1", "s2"].map((id) => ({ id, name: `space ${id}`, active: id === active, tabs: [] }));
+/** What chooses ALL in the space selector, and ends it. */
+const allSpaces = (): Promise<{ chooseAll: () => void; endAll: () => void }> => import("../../herdr/mods/hive/all-spaces.js");
 
 /** Each row is how you leave the Linear team of the space s1, and how you come back to it. */
 const RETURNS: [what: string, leave: () => Promise<void>, back: () => Promise<void>][] = [
   ["the view", () => goTo("overview"), () => goTo("settings")],
   ["the space", async () => void (world.spaces = TWO_SPACES("s2")), async () => void (world.spaces = TWO_SPACES("s1"))],
+  ["the space for ALL", async () => (await allSpaces()).chooseAll(), async () => (await allSpaces()).endAll()],
 ];
 for (const [left, leave, back] of RETURNS) {
   for (const [what, answer, said, color, kept] of ANSWERS) {
@@ -1903,6 +1906,90 @@ test("when another space is picked while the settings show, the Linear team's bo
   assert.deepEqual([settings.box.value(), team()], ["LAB", [ABOUT("s1"), "Set"]]);
   await goToSpace("s2");
   assert.equal(settings.box.value(), "OPS");
+});
+
+test("with ALL chosen, the Linear tile says to choose a space in place of the team and sets none, its key can still be saved and removed, the other tiles are the same, and the team is back once a space is chosen", async () => {
+  const { settings, opened }: any = await open({ spaces: TWO_SPACES("s1"), kept: { "hive-teams": { s1: "LAB", s2: "WEB" } } }, KEYS({ linear: { set: true } }));
+  world.reads.shift()(BILLED("subscription"));
+  await Promise.all(opened.spawned);
+  world.asked = [];
+  const { chooseAll, endAll } = await allSpaces();
+  /** The Linear tile up to the part of the key, as it is drawn right now. */
+  const team = () => {
+    const { texts, ids } = read(read(settings.draw(THEME, false, 900, 800, context())).ids.get("settings-linear-tile"));
+    return { says: texts.slice(0, texts.findIndex(({ text }) => text === "Linear key")).map(({ text }) => text), has: ["settings-team", "settings-set"].filter((id) => ids.has(id)) };
+  };
+  const others = () => ["bar", "claude", "notifications", "rented"].map((name) => {
+    const { texts, ids } = tile(settings, name);
+    return [texts, [...ids.keys()].filter((id) => typeof id === "string")];
+  });
+  const IN_ALL = { says: ["Linear", "Linear team", "Choose a space in the selector to see its settings."], has: [] };
+  const of = (id: string) => ({ says: ["Linear", "Linear team", `The key of the team whose open issues the Issues tab lists for the space space ${id}. Leave it empty for none.`, "Set"], has: ["settings-team", "settings-set"] });
+  assert.deepEqual(team(), of("s1"));
+  const before = others();
+  /** Enter in the box of the team, with `typed` in it, as also a click on a Set that was drawn before. */
+  const enter = (typed: string) => {
+    settings.box.set_value(typed);
+    settings.box.handlers.submit({}, context());
+  };
+
+  chooseAll();
+  for (const typed of ["ops", ""]) enter(typed);
+  assert.deepEqual(team(), IN_ALL, "at once");
+  assert.deepEqual(await redrawn(settings), [], "nothing is read again");
+  for (const typed of ["ops", ""]) enter(typed);
+  assert.deepEqual([world.asked, world.kept["hive-teams"]], [[], { s1: "LAB", s2: "WEB" }]);
+  assert.deepEqual([team(), others()], [IN_ALL, before]);
+
+  settings.keyBoxes.linear.set_value(SAVED.linear.pasted);
+  tile(settings, "linear").ids.get("settings-key-save").click({}, context());
+  assert.deepEqual(world.asked, [["node", [KEYS_SCRIPT, "--ready", "linear"]]]);
+  for (const answer of [READY("linear"), DONE, KEYS({ linear: { set: true } })]) {
+    world.reads.shift()(answer);
+    await setImmediate();
+  }
+  assert.deepEqual(world.written, [[SAVED.linear.file, SAVED.linear.pasted, null]]);
+  world.asked = [];
+  tile(settings, "linear").ids.get("settings-remove-linear").click({}, context());
+  assert.deepEqual(world.asked.map(([, args]: [string, string[]]) => args), [[KEYS_SCRIPT, "remove", "hive-linear"]]);
+  world.reads.shift()(DONE);
+  await setImmediate();
+  assert.ok(tile(settings, "linear").texts.some(({ text }) => text === UNSET("Linear")[0]));
+
+  endAll();
+  assert.deepEqual(team(), IN_ALL, "until the box has the space's team");
+  await redrawn(settings);
+  assert.deepEqual([settings.box.value(), team()], ["LAB", of("s1")]);
+
+  enter("ops");
+  const [answer] = world.reads.splice(0);
+  chooseAll();
+  await redrawn(settings);
+  assert.deepEqual(team(), IN_ALL);
+  answer(OK("OPS", "Ops"));
+  await setImmediate();
+  assert.deepEqual([world.kept["hive-teams"], team()], [{ s1: "OPS", s2: "WEB" }, IN_ALL], "the space that was asked about gets its team");
+  endAll();
+  await redrawn(settings);
+  assert.deepEqual([settings.box.value(), team()], ["OPS", of("s1")]);
+
+  chooseAll();
+  await redrawn(settings);
+  world.spaces = TWO_SPACES("s2");
+  await redrawn(settings);
+  assert.deepEqual([settings.box.value(), team()], ["WEB", of("s2")]);
+
+  world.spaces = TWO_SPACES("none");
+  endAll(); // The ALL of s1 is still kept, and would hold with no space active.
+  await redrawn(settings);
+  const closed = team();
+  assert.deepEqual(closed.says, ["Linear", "Linear team", "Open a space to set its Linear team."]);
+  chooseAll();
+  await redrawn(settings);
+  assert.deepEqual(team(), IN_ALL, "also with no space active");
+  endAll();
+  await redrawn(settings);
+  assert.deepEqual(team(), closed);
 });
 
 /** Each row is how keys.ts ends the save of the bot's token, what its calls end with after that, before the keychain is looked at again, and what is said of it, if anything. */

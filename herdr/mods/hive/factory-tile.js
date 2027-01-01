@@ -8,8 +8,11 @@
 // space-read.js has what it last read and which factory was clicked. So where that
 // tile says that it looks, that there is no space or why a read failed, this one
 // does too, and after a read that failed, it keeps the chart under the reason.
+//
+// While ALL is chosen in the space selector, it only says to choose a space.
 import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
+import { CHOOSE_SPACE, allChosen } from "./all-spaces.js";
 import { DEFAULT, GATED, LOOPS, chartParts } from "./factory-chart.js";
 import { LOOKING, NO_SPACE, clicked, factoryDrawn, knownHere, spaceRead, unreadLine, where } from "./space-read.js";
 import { frame } from "./tile.js";
@@ -18,18 +21,21 @@ const ID = "factory";
 
 export class FactoryTile {
   draw(t) {
-    return tile(t, ID, knownHere(spaceRead(), where()), clicked());
+    return tile(t, allChosen() ? chooseBody(ID) : body(t, ID, knownHere(spaceRead(), where()), clicked()));
   }
 }
 
-/** The tile, for what is `known` of the space, as knownHere gives it, and the factory that was clicked, as `at`, or null. The title is as those of the tiles above it. */
-function tile(t, id, known, at) {
+/** The title, which is as those of the tiles above it, over `under`. */
+function tile(t, under) {
   return frame(t).gap(8)
     .child(div().flex_none().h(20).text_size(13).font_semibold().text_color(t.foreground).child("Factory"))
-    .child(body(t, id, known, at));
+    .child(under);
 }
 
-/** All that is under the title. A flowchart scrolls in a box of its own, under its head line, and anything else scrolls as a whole. */
+/** What is under the title while ALL is chosen. */
+const chooseBody = (id) => div().id(id).w_full().child(CHOOSE_SPACE);
+
+/** All that is under the title, for what is `known` of the space, as knownHere gives it, and the factory that was clicked, as `at`, or null. A flowchart scrolls in a box of its own, under its head line, and anything else scrolls as a whole. */
 function body(t, id, known, at) {
   const { space, problem } = known;
   const factory = factoryDrawn(known, at);
@@ -62,6 +68,9 @@ const SAMPLES = [
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([known, folder], i) =>
-    div().id(`factory-tile-sample-${i}`).w(1200).h(320).flex_none().child(tile(t, `factory-tile-sample-${i}-view`, known, folder === undefined ? null : { of: "s1", space: "api", folder })));
+  const sample = (name, under) => div().id(`factory-tile-sample-${name}`).w(1200).h(320).flex_none().child(tile(t, under(`factory-tile-sample-${name}-view`)));
+  return [
+    ...SAMPLES.map(([known, folder], i) => sample(i, (id) => body(t, id, known, folder === undefined ? null : { of: "s1", space: "api", folder }))),
+    sample("all", chooseBody),
+  ];
 }
