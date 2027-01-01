@@ -25,8 +25,8 @@ import { sent } from "./seen.js";
 import { sharedFailures, take } from "./sending.js";
 import { small } from "./switch.js";
 
-export function openAsk({ folder }) {
-  openDialog("ask", folder);
+export function openAsk(card) {
+  openDialog("ask", card);
 }
 
 export class AskDialog {
@@ -40,7 +40,7 @@ export class AskDialog {
 
   constructor(cx) {
     this.folder = props()?.folder;
-    this.followed = new Followed(this.folder);
+    this.followed = new Followed(this.folder, props()?.space);
     if (checking()) return;
     this.makeBox();
     cx.timer.every(BOX_MS, (cx) => {

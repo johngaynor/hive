@@ -123,6 +123,24 @@ test("a group in no repo is no group that can't be read", async (t) => {
   assert.deepEqual([groups.map(({ herdrSpace }) => herdrSpace), unread, cards], [["s1", "s2"], [], []]);
 });
 
+test("the reads have each group's repos and the folders of its cards, also of a repo that an earlier group has, and nothing of a group whose read broke off", async (t) => {
+  const [own, other, shut] = [clonedRepo(t).checkout, clonedRepo(t).checkout, clonedRepo(t).checkout];
+  const space = ownSpaceFolder(own);
+  const [api] = linkSecondRepo(t, space, own) as [string, string];
+  const [mine, theirs, alone] = [cardAt(own, "A card", []).folder, cardAt(api, "Another card", []).folder, cardAt(other, "A third card", []).folder];
+  mkdirSync(path.join(shut, ".git/hive-watch.lock")); // Has the read of its one repo throw.
+  const { reads, cards } = await overviewOfGroups([{ id: "s1", folders: [own] }, { id: "s2", folders: [shut] }, { id: "s3", folders: [space] }, { id: "s4", folders: [other, ""] }, { id: "s5", folders: [] }]);
+  const mains = ({ repo, repos }: (typeof reads)[number]) => (repo === null ? (repos ?? []).map(({ folder }) => folder) : [repo]);
+  assert.deepEqual(reads.map((read) => [read.herdrSpace, mains(read).sort(), read.cards.map(({ folder, repo }) => [folder, repo]).sort()]), [
+    ["s1", [own], [[mine, null]]],
+    ["s3", [api, own].sort(), [[mine, nameOf(own)], [theirs, "api"]].sort()],
+    ["s4", [other], [[alone, null]]],
+    ["s5", [], []],
+  ]);
+  const whole = new Set(cards.map(({ folder }) => folder));
+  assert.ok(reads.flatMap((read) => read.cards).every(({ folder }) => whole.has(folder)), "each is among the cards, which have the rest of it");
+});
+
 type Part = "cards" | "watches" | "teams" | "did" | "routines";
 
 /** Each row is why some of the repo api of a space can't be read, how it comes to that, how its why starts, and what of it that is. */

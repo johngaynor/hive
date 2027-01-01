@@ -13,18 +13,19 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, closeOverlay, openOverlay, props } from "herdr";
+import { seenIn } from "./all-spaces.js";
+import { propsFor } from "./card-dialog.js";
 import { AGE_MS, money, stepsTip } from "./card-look.js";
 import { noCardsNote, unreadRepos } from "./card-list.js";
 import { buttonsRow, dialogOf, fact, issueButton, linkButton, onStep } from "./dialog.js";
 import { modelName } from "./find.js";
 import { stoodFor } from "./needs.js";
-import { seen } from "./seen.js";
 import { placeOf } from "./sending.js";
 
 const SIZE = { width: 540, height: 260 };
 
-export function openStands({ folder }) {
-  openOverlay({ mod: "hive", props: { part: "stands", folder }, kind: "dialog", ...SIZE });
+export function openStands(card) {
+  openOverlay({ mod: "hive", props: propsFor("stands", card), kind: "dialog", ...SIZE });
 }
 
 export class StandsDialog {
@@ -33,16 +34,22 @@ export class StandsDialog {
 
   constructor(cx) {
     this.folder = props()?.folder;
-    this.place = placeOf(seen());
-    this.space = seen().space; // The Herdr space. In the same one, the place is another too once its repo can't be used any more.
+    this.readFor = props()?.space; // The id of the card's Herdr space when it was read for ALL.
+    this.place = placeOf(this.at());
+    this.space = this.at().space; // The Herdr space. In the same one, the place is another too once its repo can't be used any more.
     if (checking()) return;
     this.card();
     cx.timer.every(AGE_MS, (cx) => cx.notify());
   }
 
+  /** What the panel last read where the card is. */
+  at() {
+    return seenIn(this.readFor);
+  }
+
   /** The card, or undefined when it isn't among those that were last read. */
   card() {
-    const card = seen().cards?.find(({ folder }) => folder === this.folder);
+    const card = this.at().cards?.find(({ folder }) => folder === this.folder);
     if (card !== undefined) this.last = card;
     return card;
   }
@@ -54,7 +61,7 @@ export class StandsDialog {
 
   /** Why it isn't known how the card stands now, or nothing when it is. `there` is whether it is among the cards that the panel has, which are those of an earlier read when the last one failed. Each has whether it is a failure. */
   notes(there) {
-    const at = seen();
+    const at = this.at();
     if (there) return at.problem ? [{ text: noCardsNote(at), failed: true }] : [];
     if (at.space === this.space) {
       const note = noCardsNote(at);

@@ -27,13 +27,13 @@ import { timeOf } from "./chart.js";
 import { button, buttonsRow, dialogOf, fact, issueButton, onStep } from "./dialog.js";
 import { modelName } from "./find.js";
 import { stoodFor } from "./needs.js";
-import { seen, sent, takes, tellTakes } from "./seen.js";
+import { sent, takes, tellTakes } from "./seen.js";
 import { sharedFailures, takeOn } from "./sending.js";
 import { openTake } from "./tabs.js";
 import { pickV3View } from "./v3-view.js";
 
-export function openStuck({ folder }) {
-  openDialog("stuck", folder);
+export function openStuck(card) {
+  openDialog("stuck", card);
 }
 
 /** The key of this stop of the card, which its ways to go on share, or undefined when it has none. */
@@ -67,7 +67,7 @@ export class StuckDialog {
 
   constructor(cx) {
     this.folder = props()?.folder;
-    this.followed = new Followed(this.folder);
+    this.followed = new Followed(this.folder, props()?.space);
     if (checking()) return;
     this.makeBox();
     cx.timer.every(BOX_MS, (cx) => {
@@ -109,7 +109,7 @@ export class StuckDialog {
   takeOver(key) {
     const card = asShown(this.card());
     if (!card?.take || card.take.key !== key || !takeOf(card, takes()).can) return;
-    takeOver(card, seen().space, props().overlay).catch(() => {});
+    takeOver(card, this.followed.at().space, props().overlay).catch(() => {});
   }
 
   draw(t) {

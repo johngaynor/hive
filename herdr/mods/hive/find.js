@@ -3,7 +3,7 @@
 
 /** The cards that have every word of `search` in what their rows show, with the whole text of the line, as its tooltip has it, whatever its case. An empty search finds them all. */
 export function found(cards, search) {
-  return having(cards, search, (card) => [card.id, card.repo, card.title, card.status, lineOf(card)]);
+  return having(cards, search, (card) => [card.id, card.spaceName, card.repo, card.title, card.status, lineOf(card)]);
 }
 
 /** The same of issues, by their identifier, their title and the name of their status. */
