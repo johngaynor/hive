@@ -8,10 +8,11 @@
 // would leave a space that starts no card. Each gives back the change: new, factory
 // and design, the lines of the space's hive.yaml that went and came and the links
 // made and removed, and new, and factory with --extend, the files of the new
-// factory too; remove, the links and own factories that went. Factory also says
-// which of the space's repos the factory isn't for, and sets it all the same, since
-// a space can get its repos later. Each says what it left alone that the person may
-// expect it to have changed. With dryRun, it checks the same and writes nothing.
+// factory too; remove, the links and own factories that went. Factory, and
+// new for a factory that the repos hold, also say which of the space's repos the
+// factory isn't for, and set it all the same, since a space can get its repos later.
+// Each says what it left alone that the person may expect it to have changed. With
+// dryRun, it checks the same and writes nothing.
 
 import { accessSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import type { Stats } from "node:fs";
@@ -22,7 +23,6 @@ import { readRepo } from "../repo/commands.ts";
 import { DESIGN_KINDS, parseDesigns } from "../repo/design.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { hiveFolder } from "../files.ts";
-import { readForCards } from "../factory/expand.ts";
 import { asWord, inOneLine, quoted } from "../plain.ts";
 import { FactoryError, SPEC, readScorers, readSpec } from "../factory/factory.ts";
 import { HOST, canBeRepo, fetchImport, linkTo } from "../factory/imports.ts";
@@ -32,7 +32,9 @@ import { checkoutOf, git, whyHidden } from "../git/git.ts";
 import { newestOf } from "../git/origin.ts";
 import { signed, worktreesIn } from "../git/place.ts";
 import { readRun } from "../card/run-file.ts";
-import { SpacesUnread, USUAL_SOURCE, eachLink, factoryOfSpace, followedRepos, isOfBare, isOfNoCheckout, linkedCheckout, linkedRepos, listed, ownFactories, repoCalled, resolveFactory, spacesWith, whoseFactory, whyNotFor, whyUnopened } from "./space.ts";
+import { asOnOrigin } from "./repo-factory.ts";
+import type { RepoAt } from "./repo-factory.ts";
+import { SpacesUnread, USUAL_SOURCE, eachLink, factoryOfSpace, followedRepos, goingByFactory, isHeld, isOfBare, isOfNoCheckout, linkedCheckout, linkedRepos, listed, ownFactories, repoCalled, reposFor, resolveFactory, spacesWith, whoseFactory, whyNotFor, whyUnopened } from "./space.ts";
 import { linear, openIssues } from "../trackers/linear.ts";
 import { watchOf } from "../watch/file.ts";
 import { isWorktree, worktreesOf } from "../git/worktree.ts";
@@ -45,7 +47,7 @@ export interface SpaceChange {
   folder: string;
   /** Whether it was written, which it isn't with dryRun. */
   written: boolean;
-  /** With hive space new and hive space factory --extend, each file of the factory that the space got, by its path in the space. */
+  /** With hive space new, but for a factory that the repos hold, and with hive space factory --extend, each file of the factory that the space got, by its path in the space. */
   files?: { file: string; text: string }[];
   /** The lines of the space's hive.yaml that went and that came. */
   hiveYaml: { removed: string[]; added: string[] };
@@ -53,7 +55,7 @@ export interface SpaceChange {
   links: { made: { link: string; to: string }[]; removed: { link: string; to: string }[] };
   /** What it left as it was, that the person may expect it to have changed. */
   untouched: string[];
-  /** With hive space factory, why no card starts through the factory in each repo that it isn't for, as whyNotFor says it. It isn't there when hive found no such repo. A repo for which hive can't tell has a note in `untouched`. */
+  /** With hive space factory, and with hive space new for a factory that the repos hold, why no card starts through the factory in each repo that it isn't for, as whyNotFor says it. It isn't there when hive found no such repo. A repo for which hive can't tell has a note in `untouched`. */
   notFor?: string[];
   /** The space's folder before and after, when it was renamed. */
   renamed?: { from: string; to: string };
@@ -76,17 +78,24 @@ export interface SpaceChange {
  * refuses of `factory` and `source`. What needs no network is checked first, and
  * that the name is free, that each repo is there and that no other space has it also
  * right before the space is put in place. With several repos, it notes the label
- * that an issue of each needs to start from Todo or by a merge. The factory is for
- * any repo, so there is no `notFor`.
+ * that an issue of each needs to start from Todo or by a merge.
+ *
+ * With repo:<name> as `factory`, the space names that one, which each of the repos
+ * is to hold itself, and gets none of its own. It refuses one that any of them
+ * doesn't hold or can't use, and a `source` beside it. It names each repo that the
+ * factory isn't for in `notFor`, notes each for which it can't tell, and makes the
+ * space all the same. A factory of the space's own is for any repo.
  */
 export function newSpace({ name, repos, factory = "default", source, dryRun = false }: { name: string; repos: string[]; factory?: string; source?: string; dryRun?: boolean }): SpaceChange {
   const all = path.join(homedir(), ".hive/spaces");
   const folder = path.join(all, name);
   const refuse = (why: string) => new HiveError(`The space ${name === "" ? "with no name" : name} can't be made, since ${why}`);
   checkName(name, all, refuse);
+  const held = isHeld(factory);
+  if (held && source !== undefined) throw refuse(`--source names the repo of a shared factory to extend, and --factory ${factory} names one that the repo holds itself, which extends nothing from there. Leave out --source.`);
   const bare = factory.slice(factory.indexOf(":") + 1);
-  if (bare !== factory && ONE_FOLDER.test(bare)) throw refuse(`--factory names a folder in the shared repo's factories/, with no prefix, and not "${factory}". Write --factory ${bare}.`);
-  const shared = sharedFactory("--factory", factory, source, refuse);
+  if (!held && bare !== factory && ONE_FOLDER.test(bare)) throw refuse(`--factory names a folder in the shared repo's factories/, with no prefix, and not "${factory}". Write --factory ${bare}.`);
+  const shared = held ? null : sharedFactory("--factory", factory, source, refuse);
 
   const checkFreeRepo = (main: string) => {
     const others = spacesWith(main, all);
@@ -104,14 +113,16 @@ export function newSpace({ name, repos, factory = "default", source, dryRun = fa
     linked.push({ name: called, folder: main });
   }
 
-  const own = `space:${factory}`;
-  const factoryMade = withMade(shared, refuse, (made) => {
-    checkFactory(folder, own, refuse, made);
+  const named = held ? factory : `space:${factory}`;
+  const how = { given: "--factory", list: (repo?: RepoAt) => listed(undefined, repo) };
+  const factoryMade = shared === null ? undefined : withMade(shared, refuse, (made) => {
+    checkFactory(folder, named, refuse, { ...how, made });
     return made;
   });
+  const { unsure, ...told }: Told = held ? checkInEach(folder, named, refuse, how, linked.map((one) => asOnOrigin(one.name, one.folder))) : { unsure: [] };
 
   const yaml = parseDocument("");
-  yaml.set("factory", own);
+  yaml.set("factory", named);
   const text = String(yaml);
   const several = linked.length > 1;
   const made = linked.map((one) => ({ link: path.join("repos", one.name), to: one.folder }));
@@ -119,13 +130,15 @@ export function newSpace({ name, repos, factory = "default", source, dryRun = fa
     space: name,
     folder,
     written: !dryRun,
-    files: factoryMade.files,
+    ...(factoryMade === undefined ? {} : { files: factoryMade.files }),
     hiveYaml: lineDiff("", text),
     links: { made, removed: [] },
     untouched: [
       `The label Space/${name} isn't made in Linear here. A hive watch of ${several ? "each" : "the"} repo makes it, in the team that the repo's hive.yaml names in issues, and an issue in Todo needs it to start.`,
       ...(several ? [repoLabelsNeeded(name, linked)] : []),
+      ...unsure,
     ],
+    ...told,
   };
   if (dryRun) return change;
 
@@ -134,7 +147,7 @@ export function newSpace({ name, repos, factory = "default", source, dryRun = fa
   const making = path.join(all, `.${name}.new-${process.pid}`);
   try {
     mkdirSync(path.join(making, "repos"), { recursive: true });
-    writeMade(path.join(making, "factories", factory), factoryMade);
+    if (factoryMade !== undefined) writeMade(path.join(making, "factories", factory), factoryMade);
     writeFileSync(path.join(making, "hive.yaml"), text);
     for (const one of linked) {
       const link = path.join(making, "repos", one.name);
@@ -669,7 +682,7 @@ export function changeRepo({ space: name, repo: given, only, add = false, dryRun
   return change;
 }
 
-/** Sets the factory that the hive.yaml of the space `space` in ~/.hive/spaces names to `factory`, as it is written: a bare name, hive:<name> or space:<name>. The file's comments and other keys stay as they were, and a space with no hive.yaml gets one. It refuses a space that isn't there, a hive.yaml that hive can't edit, and a factory that neither the space nor hive has or that can't be used. Cards under way keep the factory that they started with, since each run keeps its factory's folder. It names each repo of the space that the factory isn't for in `notFor`, also one that `repo-factories` names another for, notes each for which it can't tell, and sets it all the same. */
+/** Sets the factory that the hive.yaml of the space `space` in ~/.hive/spaces names to `factory`, as it is written: a bare name, hive:<name>, space:<name> or repo:<name>. That last one is looked up in each repo that goes by it, and refused when one of them doesn't hold it or can't use it, or when there is none that hive can open. The file's comments and other keys stay as they were, and a space with no hive.yaml gets one. It refuses a space that isn't there, a hive.yaml that hive can't edit, and a factory that neither the space nor hive has or that can't be used. Cards under way keep the factory that they started with, since each run keeps its factory's folder. It names each repo of the space that the factory isn't for in `notFor`, also one that `repo-factories` names another for, notes each for which it can't tell, and sets it all the same. */
 export function setFactory({ space, factory, dryRun = false }: { space: string; factory: string; dryRun?: boolean }): SpaceChange {
   return setFactoryTo({ space, factory, dryRun });
 }
@@ -678,7 +691,8 @@ export function setFactory({ space, factory, dryRun = false }: { space: string; 
 function setFactoryTo({ space, factory, dryRun, made }: { space: string; factory: string; dryRun: boolean; made?: Made }): SpaceChange {
   const refuse = refusal(space);
   const { folder, file, before, doc } = spaceYaml(space, refuse);
-  const { unsure, ...told } = notForAnyIn(folder, checkFactory(folder, factory, refuse, made));
+  const how = { given: null, list: (repo?: RepoAt) => listed(folder, repo), made };
+  const { unsure, ...told } = isHeld(factory) ? checkInAll(folder, factory, refuse, how) : notForAnyIn(folder, checkFactory(folder, factory, refuse, how));
 
   doc.set("factory", factory);
   const after = String(doc);
@@ -706,7 +720,8 @@ function setRepoFactoryTo({ space, repo, factory, dryRun, made }: { space: strin
   const refuse = refusal(space, repo, factory === null ? "taken out" : "set");
   const { folder, file, before, doc } = spaceYaml(space, refuse);
   const { links, folder: main } = repoCalled(folder, repo);
-  let told: Told = factory === null ? { unsure: [] } : notForAny(checkFactory(folder, factory, refuse, made), [main]);
+  const own = asOnOrigin(links[0]!, main);
+  let told: Told = factory === null ? { unsure: [] } : notForAny(checkFactory(folder, factory, refuse, { given: null, list: (held) => listed(folder, held), made }, own), [main]);
 
   const named = doc.get("repo-factories", true);
   const blank = named === undefined || named === null || (isScalar(named) && named.value === null) || (isMap(named) && named.items.length === 0);
@@ -722,7 +737,7 @@ function setRepoFactoryTo({ space, repo, factory, dryRun, made }: { space: strin
     }
     for (const key of entries) named.delete(key);
     if (named.items.length === 0) doc.delete("repo-factories");
-    const back = factoryOrWhy(folder);
+    const back = factoryOrWhy(folder, own);
     if ("why" in back) next = `No card of the repo ${repo} starts from now on, until the space's factory can be used:\n${back.why}`;
     else {
       told = notForAny(back, [main]);
@@ -993,10 +1008,26 @@ function notForAnyIn(space: string, factory: UsableFactory): Told {
   return { ...told, unsure: [...unsure, ...unused] };
 }
 
-/** The factory that `factory` of the space in `space` names, or why no card can go through it, in the words that hive run gives. */
-function factoryOrWhy(space: string): UsableFactory | { why: string } {
+/** Checks `factory`, one that each of `repos` is to hold itself, in each of them, and gives what notForAny does for each with its own. It throws as checkFactory does for the first that doesn't hold it or can't use it. */
+function checkInEach(space: string, factory: string, refuse: (why: string) => HiveError, how: HowChecked, repos: RepoAt[]): Told {
+  const each = repos.map((repo) => notForAny(checkFactory(space, factory, refuse, how, repo), [repo.main]));
+  const notFor = [...new Set(each.flatMap((told) => told.notFor ?? []))];
+  return { ...(notFor.length === 0 ? {} : { notFor }), unsure: each.flatMap((told) => told.unsure) };
+}
+
+/** What checkInEach gives for the repos of the space in `space` that go by its `factory`. A link that can't be used stops nothing, and gets a note. It throws what `refuse` makes of a space with no such repo that hive can open, since the factory can't be looked up then. */
+function checkInAll(space: string, factory: string, refuse: (why: string) => HiveError, how: HowChecked): Told {
+  const repos = goingByFactory(space);
+  if (repos.length === 0) throw refuse(`${factory} is looked up in each repo that goes by factory, and the space has none that hive can open`);
+  const { unsure, ...told } = checkInEach(space, factory, refuse, how, repos);
+  const unused = eachLink(space).flatMap(({ name, why }) => (why === null ? [] : [`hive can't use repos/${name}, so it doesn't say whether that repo has the factory: ${why}`]));
+  return { ...told, unsure: [...unsure, ...unused] };
+}
+
+/** The factory that `factory` of the space in `space` names for the repo `own`, or why no card can go through it, in the words that hive run gives. */
+function factoryOrWhy(space: string, own: RepoAt): UsableFactory | { why: string } {
   try {
-    return factoryOfSpace(space);
+    return factoryOfSpace(space, own);
   } catch (error) {
     if (error instanceof HiveError) return { why: error.message };
     throw error;
@@ -1065,12 +1096,25 @@ function writeSpaceYaml(folder: string, file: string, text: string): void {
   }
 }
 
-/** The factory that `factory` names in the hive.yaml of the space in `space`, which need not be there yet. It throws what `refuse` makes of why it can't be named there: that neither the space nor hive has it, listing those that there are, or that it can't be used, with each of its problems as `hive factories` gives them. With `made`, it is that factory, which is read where it is, and told of by the folder that it is to have in the space. */
-function checkFactory(space: string, factory: string, refuse: (why: string) => HiveError, made?: Made): UsableFactory {
-  const found = made === undefined ? resolveFactory(space, factory) : { folder: path.join(space, "factories", made.name) };
-  if ("why" in found) throw refuse(`${factory} is no factory that it can name: a hive.yaml that says factory: ${factory} ${found.why}.\n${listed(space)}`);
+/** How a factory that was asked for is checked: `given` is the flag that named it, when one did, and `list` says which factories there are, with those that a repo holds when it is given one. With `made`, it is that factory, which is read where it is, and told of by the folder that it is to have in the space. */
+interface HowChecked {
+  given: string | null;
+  list: (repo?: RepoAt) => string;
+  made?: Made | undefined;
+}
+
+/** The factory that `factory` names in the hive.yaml of the space in `space`, which need not be there yet, for `repo` when it is one that a repo is to hold itself. It throws what `refuse` makes of why it can't be named there: that its source doesn't have it, listing what `list` says there is, that hive can't read those that the repo holds, or that it can't be used, with each of its problems as `hive factories` gives them. */
+function checkFactory(space: string, factory: string, refuse: (why: string) => HiveError, { given, list, made }: HowChecked, repo?: RepoAt): UsableFactory {
+  let found: ReturnType<typeof resolveFactory> | { folder: string };
   try {
-    return { folder: found.folder, repos: readForCards(made?.folder ?? found.folder).factory.repos };
+    found = made === undefined ? resolveFactory(space, factory, repo) : { folder: path.join(space, "factories", made.name) };
+  } catch (error) {
+    if (!isHeld(factory) || repo === undefined || !(error instanceof HiveError)) throw error;
+    throw refuse(`hive can't read the factories of the repo ${repo.name}: ${error.message}`);
+  }
+  if ("why" in found) throw refuse(`${given === null ? "" : `${given} `}${factory} is no factory that it can name: a hive.yaml that says factory: ${factory} ${found.why}.\n${list(isHeld(factory) ? repo : undefined)}`);
+  try {
+    return { folder: found.folder, repos: reposFor(made ?? found) };
   } catch (error) {
     if (!(error instanceof FactoryError)) throw error;
     throw refuse(`${whoseFactory(found.folder)}, which it names, can't be used:\n${error.problems.map((problem) => `- ${problem}`).join("\n")}`);

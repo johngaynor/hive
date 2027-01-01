@@ -45,14 +45,14 @@ export interface ShownSpace {
   /** The label in Linear that its issues need, `Space/<name>`. */
   label: string;
   claudeMd: boolean;
-  /** The factory that its hive.yaml names, in hive's words, such as "hive's factory default", when there is such a one. */
+  /** The factory that its hive.yaml names, in hive's words, such as "hive's factory default", when there is such a one. When each of its repos goes through one of its own, it has all of these, with commas between. */
   uses?: string;
-  /** Why no card of it starts, when one doesn't. */
+  /** What is wrong with what its hive.yaml names as its factory, so that no card of it starts, or none of some of its repos, when each goes through one of its own. When it is so only as origin was last fetched, a card may start all the same. */
   problem?: string;
   /** Each repo, by its link, that starts no card since its factory isn't for it, with why, when there is any and `problem` doesn't say so. */
   notFor?: SpaceListing["notFor"];
-  /** Its own factories, then hive's, each with its graph, or with what is wrong with it when it can't be used. */
-  factories: (Pick<FactoryListing, "name" | "whose" | "folder" | "called" | "used" | "graph" | "problems"> & { shownName?: string })[];
+  /** Its own factories, then those that its repos hold, each with that repo's name as `repo`, and then hive's, each with its graph, or with what is wrong with it when it can't be used. */
+  factories: (Pick<FactoryListing, "name" | "whose" | "repo" | "folder" | "called" | "used" | "graph" | "problems"> & { shownName?: string })[];
   /** Each link in its repos/, in order, also one that can't be used, but for one whose name starts with a dot and that leads to no repo. */
   repos: ShownRepo[];
   /** Why its repos/ can't be read, when it can't. `repos` is then empty. */
@@ -111,14 +111,18 @@ function folderOfSpace(folder: string): string | null {
   return spaceOf(checkout); // It says why when there are several.
 }
 
-function shownOf({ name, folder, claudeMd, uses, problem, notFor, factories }: SpaceListing): ShownSpace {
+function shownOf({ name, folder, claudeMd, uses, problem: own, repos = [], notFor, factories }: SpaceListing): ShownSpace {
+  // When `factory` names one that each of several repos holds itself, the space has none, and each of these has its own.
+  const going = repos.filter(({ byFactory }) => byFactory);
+  const called = [uses, ...going.map((repo) => repo.uses)].flatMap((used) => (used === undefined ? [] : [used.called])).join(", ");
+  const problem = [own, ...going.map((repo) => repo.problem)].filter((each) => each !== undefined).join("\n");
   return {
     name,
     ...shownAs("shownName", name),
     folder,
     ...shownAs("shownFolder", folder),
-    ...signs({ label: `Space/${name}`, claudeMd, ...(uses === undefined ? {} : { uses: uses.called }), ...(problem === undefined ? {} : { problem }), ...(notFor === undefined ? {} : { notFor }) }),
-    factories: factories.map(({ name, whose, folder, called, used, graph, problems }) => ({ name, ...shownAs("shownName", name), folder, ...signs({ whose, called, used, ...(graph === undefined ? {} : { graph }), ...(problems === undefined ? {} : { problems }) }) })),
+    ...signs({ label: `Space/${name}`, claudeMd, ...(called === "" ? {} : { uses: called }), ...(problem === "" ? {} : { problem }), ...(notFor === undefined ? {} : { notFor }) }),
+    factories: factories.map(({ name, whose, repo, folder, called, used, graph, problems }) => ({ name, ...shownAs("shownName", name), folder, ...signs({ whose, ...(repo === undefined ? {} : { repo }), called, used, ...(graph === undefined ? {} : { graph }), ...(problems === undefined ? {} : { problems }) }) })),
     ...reposOf(folder),
     ...shownDesigns(folder),
   };

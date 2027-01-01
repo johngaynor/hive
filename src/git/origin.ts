@@ -5,8 +5,9 @@
 // that holds only for content that was checked against it. The worktrees share
 // the repo's objects too, where an agent can put another file in the place of
 // one. Git was seen to refuse a commit like that, and a tree in `git ls-tree`,
-// but to give such a file as if it were the real one. readCheckedAt checks all
-// that it reads. The other functions here that read a file don't.
+// but to give such a file as if it were the real one. readCheckedAt and the
+// others here with Checked in their name check all that they read. The other
+// functions here that read a file don't.
 
 import { createHash } from "node:crypto";
 import { HiveError, saidBy } from "../error.ts";
@@ -105,32 +106,106 @@ export function readAt(checkout: string, commit: string, file: string): string |
  * but a folder or a submodule.
  */
 export function readCheckedAt(checkout: string, commit: string, file: string): string | null {
-  const read = (type: "commit" | "tree" | "blob", hash: string): Buffer => {
-    let content: Buffer;
-    try {
-      content = gitBytes(checkout, { maxBuffer: Infinity }, "cat-file", type, hash);
-    } catch (error) {
-      throw error instanceof HiveError ? error : new HiveError(`git can't read the ${type} ${hash} in its objects, which hive needs for ${file}: ${saidBy(error)}. If it is damaged, git fsck in the repo lists it.`);
-    }
-    const made = createHash(hash.length === 40 ? "sha1" : "sha256").update(`${type} ${content.length}\0`).update(content).digest("hex");
-    if (made !== hash) throw new HiveError(`The content of the ${type} ${hash} in git's objects doesn't match its hash, so hive doesn't go by it for ${file}. Run git fsck in the repo, which lists what is damaged.`);
-    return content;
-  };
-  const tree = read("commit", commit).toString("latin1", "tree ".length, "tree ".length + commit.length); // Its first line is always that.
-  const entry = entryOf(read("tree", tree), file, commit.length / 2);
-  if (entry === null) return null;
-  if (!/^1[02]0/.test(entry.mode)) throw new Error("it is no file there"); // A folder is 40000, and a submodule 160000.
-  return read("blob", entry.hash).toString("utf8").trim();
+  const entry = entriesAt(checkout, rootOf(checkout, commit, file), file).find(({ name }) => name === file);
+  if (entry === undefined) return null;
+  if (entry.kind !== "file" && entry.kind !== "link") throw new Error("it is no file there");
+  return readObject(checkout, "blob", entry.hash, file).toString("utf8").trim();
 }
 
-/** What a tree has for `name`, or null when it has no such entry. Each entry is its mode, a space, its name, a NUL and its hash, in `size` bytes. */
-function entryOf(tree: Buffer, name: string, size: number): { mode: string; hash: string } | null {
-  for (let at = 0; at < tree.length; ) {
-    const [space, end] = [tree.indexOf(" ", at), tree.indexOf(0, at)];
-    if (tree.subarray(space + 1, end).equals(Buffer.from(name))) return { mode: tree.toString("latin1", at, space), hash: tree.toString("hex", end + 1, end + 1 + size) };
-    at = end + 1 + size;
+/** The content of an object of git's, by its hash, once it is checked against that. Throws a HiveError that names `what` it was needed for when it doesn't match, or when git can't read it. */
+function readObject(checkout: string, type: "commit" | "tree" | "blob", hash: string, what: string): Buffer {
+  let content: Buffer;
+  try {
+    content = gitBytes(checkout, { maxBuffer: Infinity }, "cat-file", type, hash);
+  } catch (error) {
+    throw error instanceof HiveError ? error : new HiveError(`git can't read the ${type} ${hash} in its objects, which hive needs for ${what}: ${saidBy(error)}. If it is damaged, git fsck in the repo lists it.`);
   }
-  return null;
+  const made = createHash(hash.length === 40 ? "sha1" : "sha256").update(`${type} ${content.length}\0`).update(content).digest("hex");
+  if (made !== hash) throw new HiveError(`The content of the ${type} ${hash} in git's objects doesn't match its hash, so hive doesn't go by it for ${what}. Run git fsck in the repo, which lists what is damaged.`);
+  return content;
+}
+
+/** The hash of the tree of a commit, which is checked as readObject does. */
+function rootOf(checkout: string, commit: string, what: string): string {
+  return readObject(checkout, "commit", commit, what).toString("latin1", "tree ".length, "tree ".length + commit.length); // Its first line is always that.
+}
+
+/** Something right in a folder of a commit. `hash` is that of its tree when it is a folder, and `runs` is whether it is a file that can be run. */
+interface Entry {
+  name: string;
+  kind: "file" | "folder" | "link" | "submodule";
+  hash: string;
+  runs: boolean;
+}
+
+/**
+ * What is right in the folder whose tree has the hash `tree`, which is checked as
+ * readObject does. In a tree, each entry is its mode, a space, its name, a NUL and
+ * its hash. An agent can also make a tree by hand, whose hash is right, but which
+ * git would never write: one that isn't in that form, or with a name that has a path
+ * in it, which would lead whoever joins it to a folder out of that one. Either
+ * throws a HiveError.
+ */
+function entriesAt(checkout: string, tree: string, what: string): Entry[] {
+  const content = readObject(checkout, "tree", tree, what);
+  const refuse = (why: string) => new HiveError(`The tree ${tree} in git's objects ${why}, which git itself never writes, so hive doesn't go by it for ${what}.`);
+  const entries: Entry[] = [];
+  for (let at = 0; at < content.length; ) {
+    const [space, end] = [content.indexOf(" ", at), content.indexOf(0, at)];
+    const next = end + 1 + tree.length / 2;
+    if (space === -1 || end < space || next > content.length) throw refuse("has an entry that is cut short");
+    const name = content.toString("utf8", space + 1, end);
+    if (["", ".", ".."].includes(name) || name.includes("/")) throw refuse("has an entry whose name has a path in it or is empty"); // Without the name, since an agent can have written anything there, and why a factory can't be used goes into the first message of a chat.
+    const mode = content.toString("latin1", at, space);
+    const kind = mode.startsWith("100") ? "file" : mode.startsWith("120") ? "link" : mode.startsWith("160") ? "submodule" : "folder"; // That one is 40000.
+    entries.push({ name, kind, hash: content.toString("hex", end + 1, next), runs: mode === "100755" });
+    at = next;
+  }
+  return entries;
+}
+
+/** The folders right in `folder`, one at the repo's root, in a commit, each by its name with the hash of its tree. There are none when the commit has no such folder, as when a link or a submodule is there. All that is read is checked, as readCheckedAt does. */
+export function foldersCheckedAt(checkout: string, commit: string, folder: string): Map<string, string> {
+  const at = entriesAt(checkout, rootOf(checkout, commit, folder), folder).find(({ name, kind }) => name === folder && kind === "folder");
+  if (at === undefined) return new Map();
+  return new Map(entriesAt(checkout, at.hash, folder).flatMap(({ name, kind, hash }) => (kind === "folder" ? [[name, hash]] : [])));
+}
+
+/** Whether the folder whose tree has the hash `tree` has something called `name` right in it. `what` is what a HiveError says it was needed for. */
+export function hasCheckedAt(checkout: string, tree: string, name: string, what: string): boolean {
+  return entriesAt(checkout, tree, what).some((entry) => entry.name === name);
+}
+
+/**
+ * Every file of the folder whose tree has the hash `tree`, by its path from there,
+ * with its bytes and whether it can be run, or a problem for each thing in it that
+ * is no file: a link, which could lead out of the repo, or a submodule. With a
+ * problem, no file is read. Each object is checked against its hash, as
+ * readCheckedAt does, and `what` is what a HiveError says it was needed for.
+ */
+export function readFolderChecked(checkout: string, tree: string, what: string): { files: Map<string, { bytes: Buffer; runs: boolean }> } | { problems: string[] } {
+  const found: Entry[] = [];
+  const problems: string[] = [];
+  const walk = (at: string, above: string): void => {
+    for (const entry of entriesAt(checkout, at, what)) {
+      const name = `${above}${entry.name}`;
+      if (entry.kind === "folder") walk(entry.hash, `${name}/`);
+      else if (entry.kind === "file") found.push({ ...entry, name });
+      else problems.push(`${name} is a ${entry.kind}, and hive takes only files`);
+    }
+  };
+  walk(tree, "");
+  if (problems.length > 0) return { problems };
+  return { files: new Map(found.map(({ name, hash, runs }) => [name, { bytes: readObject(checkout, "blob", hash, what), runs }])) };
+}
+
+/** What origin's default branch is as it was last fetched. */
+export const ORIGIN_HEAD = "refs/remotes/origin/HEAD";
+
+/** The hash of the newest commit on origin's default branch as it was last fetched, or null when git doesn't know that branch or no longer has the commit. Origin isn't asked. An agent can move that ref, so nothing that a card goes by may go by this. */
+export function lastFetched(checkout: string): string | null {
+  const args = ["rev-parse", "--verify", "--quiet", `${ORIGIN_HEAD}^{commit}`];
+  return works(checkout, ...args) ? git(checkout, ...args) : null;
 }
 
 /** The same as readAt, but a link is followed to the file it names in the commit. One that leads out of the repo, or to nothing, gives null. */

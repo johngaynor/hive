@@ -16,6 +16,7 @@ import { cardName, makeWorktree, worktreesOf } from "../../src/git/worktree.ts";
 import { FACTORY, ME, SOMEONE, all, clonedRepo, closing, commands, fakeClaude, fakeGh, fakeLinear, inSpace, leaveSpace, loseClaude, loseGit, newRun, setEnv, statusAnswer, swap, until } from "../fake-claude.ts";
 import type { Edit, Told } from "../fake-claude.ts";
 import { NEXT, asks, chain, didFor, folderOf, handoff, idle } from "../fake-watch.ts";
+import { heldFolder, holdFactory } from "../held-factory.ts";
 
 /** An issue in Todo: what reading it in full tells, what the list of the team's issues in Todo tells of it, when that differs, when that says it was last changed, and how many reads of its history fail first. */
 interface InTodo {
@@ -291,6 +292,17 @@ test("a pass starts an issue in Todo in the factory of the space's own that the 
   await idle(watch);
   assert.deepEqual(said, [STARTED(checkout, "the space acme's factory small"), "LAB-5 is now In Progress."]);
   assert.equal(readRun(folderOf(checkout, cardName("LAB-5 Free card")))!.factory, path.join(space, "factories/small"));
+});
+
+test("a pass starts an issue in Todo in the factory that the repo holds itself and that the space names", async (t) => {
+  const { checkout, watch, said } = todoRepo(t, { space: false });
+  inSpace(t, checkout, { file: "factory: repo:small\n" });
+  holdFactory(checkout, "small");
+  fakeTodo(t, [{ told: FREE }]);
+  await pass(watch);
+  await idle(watch);
+  assert.deepEqual(said, [STARTED(checkout, `the repo ${linkName(checkout)}'s factory small`), "LAB-5 is now In Progress."]);
+  assert.equal(readRun(folderOf(checkout, cardName("LAB-5 Free card")))!.factory, heldFolder(checkout, linkName(checkout), "small"));
 });
 
 test("of two issues in Todo, a pass starts the one with the space's label, and says nothing of the one with another space's label", async (t) => {

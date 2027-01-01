@@ -22,6 +22,15 @@ interface Told {
   why: string | null;
 }
 
+/** What is wrong with a space or a repo of it, before it is fit to give. With `lastFetched`, it is wrong with a factory that the repo holds, as origin was last fetched, as NamedFactory has it. */
+interface Wrong {
+  why: string;
+  lastFetched?: true;
+}
+
+/** What is said after why a factory can't be used, when that is only how origin was last fetched. */
+const MAY_START = " A card may start all the same, since hive then asks origin.";
+
 /** Each space, and what is wrong with it or a repo of it. Throws a ToolFailed when hive can't read the spaces, or what is to be kept out of the answer. */
 export function listSpaces(): { spaces: (Told & { repos: Told[] })[] } {
   const tokens = ownTokens();
@@ -29,18 +38,24 @@ export function listSpaces(): { spaces: (Told & { repos: Told[] })[] } {
   /** Those that are to be kept out of the texts. */
   const folders = spaces.flatMap(({ folder }) => foldersAt(folder));
   const listings = listingsOrFail(tokens, folders);
-  const found = spaces.map(({ name, folder, why }): Told & { repos: Told[] } => {
-    if (why !== null) return { name, why, repos: [] };
+  const plainly = (why: string | null): Wrong | null => (why === null ? null : { why });
+  type Found = { name: string; wrong: Wrong | null };
+  const found = spaces.map(({ name, folder, why }): Found & { repos: Found[] } => {
+    if (why !== null) return { name, wrong: { why }, repos: [] };
     const listing = listings.find((one) => one.name === name);
-    if (listing === undefined) return { name, why: "it isn't there any more", repos: [] };
+    if (listing === undefined) return { name, wrong: { why: "it isn't there any more" }, repos: [] };
     folders.push(...listing.factories.map((factory) => factory.folder));
     const { links, unread } = linksOf(folder);
     folders.push(...links.flatMap((link) => foldersOf(folder, link)));
     const none = links.some((link) => link.why === null) ? null : "The space has no repo that hive can use.";
-    return { name, why: whyOf(listing, listing) ?? unread ?? none, repos: links.map((link) => ({ name: link.name, why: link.why ?? whyNoCard(link, links, listing) })) };
+    return { name, wrong: wrongOf(listing, listing) ?? plainly(unread ?? none), repos: links.map((link) => ({ name: link.name, wrong: plainly(link.why) ?? wrongFor(link, links, listing) })) };
   });
   const hidden = hiding(tokens, folders); // Only here are all of them known.
-  const told = ({ name, why }: Told): Told => ({ name: shown(name, hidden), why: why === null ? null : reason(why, hidden) });
+  const why = ({ why, lastFetched }: Wrong) => {
+    const first = reason(why, hidden);
+    return lastFetched ? `${first}${first.endsWith(".") ? "" : "."}${MAY_START}` : first;
+  };
+  const told = ({ name, wrong }: Found): Told => ({ name: shown(name, hidden), why: wrong === null ? null : why(wrong) });
   return { spaces: found.map((space) => ({ ...told(space), repos: space.repos.map(told) })) };
 }
 
@@ -108,35 +123,37 @@ export function linksOf(folder: string): { links: LinkOrWhy[]; unread: string | 
   }
 }
 
-/** Why no card of the repo that `link` leads to starts, by what the space's hive.yaml names for that repo alone, or since its factory isn't for the repo. Null when neither is so. What it names for another link to the same repo counts for this one too. */
-function whyNoCard(link: LinkOrWhy, links: LinkOrWhy[], listing: SpaceListing): string | null {
+/** What is wrong with what the space's hive.yaml names for the repo alone that `link` leads to, or that its factory isn't for the repo. Null when neither is so. What it names for another link to the same repo counts for this one too. */
+function wrongFor(link: LinkOrWhy, links: LinkOrWhy[], listing: SpaceListing): Wrong | null {
   const repos = listing.repos ?? [];
   const leadsToSame = (name: string) => links.some((other) => other.name === name && other.main === link.main);
   const named = repos.find(({ name }) => name === link.name) ?? repos.find((repo) => !isMisnamed(repo) && leadsToSame(repo.name));
-  return (named === undefined ? null : whyOf(named, listing)) ?? listing.notFor?.find(({ name }) => name === link.name)?.why ?? null;
+  return (named === undefined ? null : wrongOf(named, listing)) ?? listing.notFor?.find(({ name }) => name === link.name) ?? null;
 }
 
 /** The files or folders that a problem of a factory starts with, each before a colon, but the last maybe before a space, where the key in it follows. More than one is of an import file, and then one of the factory that it imports. */
 const PLACES = /^(?:[\w@./-]*[./][\w@./-]*: )*(?:[\w@./-]*[./][\w@./-]*(?=:)|[\w@./-]*\.(?:ya?ml|md)(?= ))/;
 
 /** Where resolveFactory quotes what a hive.yaml names as a factory, up to the end, when that isn't one plain word, maybe after a prefix. */
-const NO_NAME = /names the factory (?![\p{L}\p{N}_.-]+(?::[\p{L}\p{N}_.-]+)?, (?:which neither |but (?:the space has|hive ships) no |but [\p{L}\p{N}_.-]+: is no )).*/su;
+const NO_NAME = /names the factory (?![\p{L}\p{N}_.-]+(?::[\p{L}\p{N}_.-]+)?, (?:which neither |but (?:the space has|hive ships) no |but the repo [\p{L}\p{N}_.-]+ has no folder |but [\p{L}\p{N}_.-]+: is no )).*/su;
 
 /** A problem with what a hive.yaml names as a factory, without why the file isn't YAML, and without what it names when that is no plain word, since each can quote a line with a command or a key in it. */
 const unquoted = (problem: string): string => problem.replace(/(\/hive\.yaml isn't YAML): .*/s, "$1.").replace(NO_NAME, "names a factory that hive can't find.");
 
 /** The problem of what is named for a space or a repo, or null. When it is that the factory can't be used, which hive's first sentence doesn't say, it is given as unusable has it, and any other as unquoted does. */
-function whyOf({ uses, problem }: Pick<SpaceListing, "uses" | "problem">, { factories }: SpaceListing): string | null {
+function wrongOf({ uses, problem, lastFetched }: Pick<SpaceListing, "uses" | "problem" | "lastFetched">, { factories }: SpaceListing): Wrong | null {
   if (problem === undefined) return null;
   const problems = factories.find(({ folder }) => folder === uses?.folder)?.problems;
-  return uses === undefined || problems === undefined ? unquoted(problem) : unusable(uses.name, problems);
+  const why = uses === undefined || problems === undefined ? unquoted(problem) : unusable(uses.name, problems, lastFetched);
+  return { why, ...(lastFetched && { lastFetched }) };
 }
 
-/** That the factory called `name` can't be used for `problems`, with the file or folder that hive's first reason starts with, which may be fine itself, as when git can't fetch what it names. The rest of the reason isn't given, since it can quote a file. */
-function unusable(name: string, problems: string[]): string {
+/** That the factory called `name` can't be used for `problems`, with the file or folder that hive's first reason starts with, which may be fine itself, as when git can't fetch what it names. The rest of the reason isn't given, since it can quote a file. With `lastFetched`, it says that this is so as last fetched. */
+function unusable(name: string, problems: string[], lastFetched?: true): string {
   const first = problems.find((one) => !one.endsWith(LEADS)) ?? "";
   const [places] = PLACES.exec(first) ?? [];
-  if (places === undefined) return `Its factory ${name} can't be used.`;
+  const cant = `Its factory ${name} can't be used${lastFetched ? " as last fetched" : ""}`;
+  if (places === undefined) return `${cant}.`;
   const isUnfetched = first.startsWith(": git couldn't fetch ", places.length);
-  return `Its factory ${name} can't be used: ${isUnfetched ? `git couldn't fetch what ${places} names` : `hive's reason is about ${places}`}.`;
+  return `${cant}: ${isUnfetched ? `git couldn't fetch what ${places} names` : `hive's reason is about ${places}`}.`;
 }

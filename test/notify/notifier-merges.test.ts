@@ -15,7 +15,7 @@ import { heldLines, offerOf, whyUnmergeable } from "../../src/notify/merge.ts";
 import { saveRun } from "../../src/card/run-file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { CLI, test, until } from "../dispatching.ts";
-import { clonedRepo, fakeGh, ghPull, newRun } from "../fake-claude.ts";
+import { clonedRepo, fakeGh, ghPull, newRun, ownSpaceFolder } from "../fake-claude.ts";
 import { fakeTelegram } from "../fake-telegram.ts";
 import type { Asked, FakeTelegram } from "../fake-telegram.ts";
 import { commitFiles } from "../fake-watch.ts";
@@ -60,15 +60,15 @@ async function startNotifier(t: TestContext, telegram: FakeTelegram) {
 
 /**
  * A card of the issue LAB-12 whose pull request waits for the human: its
- * worktree has a commit that changes hive.yaml and README.md, and the fake gh
+ * worktree has a commit that changes `files`, and the fake gh
  * has its pull request, open and ready to merge, with that commit. `pull` sets
  * what GitHub says of it, with `change` on top of that.
  */
-function waiting(t: TestContext) {
+function waiting(t: TestContext, files = ["hive.yaml", "README.md"]) {
   const gh = fakeGh(t);
   const { checkout } = clonedRepo(t);
   const { folder, branch } = makeWorktree(checkout, "A card");
-  const commit = commitFiles(folder, "hive.yaml", "README.md");
+  const commit = commitFiles(folder, ...files);
   saveRun({ ...newRun(CARD, folder), handoffs: [] });
   const pull = (change: object = {}) => gh.set({ [branch]: ghPull({ headRefOid: commit, ...change }) });
   pull();
@@ -113,6 +113,15 @@ for (const [what, name, change, why, shown] of OFFERS) {
     assert.deepEqual(merge, shown ? { url: URL, commit: card.commit, base: "main", name: "a-card" } : undefined);
   });
 }
+
+test("a file of the repo's own factory that the space names is one of the held-back paths, and one of another factory isn't", async (t) => {
+  const card = waiting(t, ["factories/small/stages/plan.md", "factories/other/stages/plan.md"]);
+  const event = card.event();
+  const held = async () => (await offerOf(event, null))?.held;
+  assert.deepEqual(await held(), []);
+  writeFileSync(path.join(ownSpaceFolder(event.repo!),"hive.yaml"), "factory: repo:small\n");
+  assert.deepEqual(await held(), ["factories/small/stages/plan.md"]);
+});
 
 const many = Array.from({ length: 12 }, (_, i) => `.github/workflows/${i}.yml`);
 /** Each row is the held-back files that a pull request changes, and the lines that its message has of them. */
