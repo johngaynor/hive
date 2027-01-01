@@ -13,6 +13,7 @@ import { lockRoutine } from "../../src/routine/routine-note.ts";
 import { lockWatch } from "../../src/watch/file.ts";
 import { clonedRepo, inSpace, linkSecondRepo, ownSpaceFolder } from "../fake-claude.ts";
 import { CAN, DO, cardAt, ends, record, recordOf, routineAt } from "../herdr/herdr-shared.ts";
+import { addRoutine } from "../routine/routine-shared.ts";
 
 const nameOf = (checkout: string) => path.basename(path.dirname(checkout));
 
@@ -60,6 +61,16 @@ test("the read of a repo's folder and of a space with two repos has the watches,
   assert.deepEqual(can.map((routine) => [tags(routine), routine.name, routine.issues]), [[ofAlone, "LAB"], [ofApi, "LAB"], [ofOwn, "WEB"]].flatMap(([of, issues]) => CAN.map(({ name }) => [of, name, issues])));
   assert.deepEqual(read.teams, ["LAB", "WEB"]);
   assert.deepEqual([read.unread, read.teamsUnread, read.didUnread, read.routines.unread, read.shared], [[], [], [], [], []]);
+});
+
+test("the read of two spaces has the routines of a factory for the repo whose cards go through it, and not for the other space's", async (t) => {
+  const [api, web] = [repoWith(t, "issues: LAB\n"), repoWith(t, "issues: LAB\n")];
+  const acme = inSpace(t, api, { name: "acme", file: "factory: ours\n", factories: ["ours"] });
+  inSpace(t, web, { name: "beta" });
+  addRoutine(path.join(acme, "factories/ours/routines"), "tidy");
+  const { routines } = await overviewOfGroups([{ id: "s1", folders: [api] }, { id: "s2", folders: [web] }]);
+  const names = CAN.map(({ name }) => name);
+  assert.deepEqual(routines.can.map((routine) => [tags(routine), routine.name]), [...[...names, "tidy"].map((name) => [`s1 acme ${nameOf(api)}`, name]), ...names.map((name) => [`s2 beta ${nameOf(web)}`, name])]);
 });
 
 /** Each row is a group that can't be read, how its repo in `checkout` or that one's space comes to that, which gives the group's folder, how its why starts, and whether it is a space with no repo. */
