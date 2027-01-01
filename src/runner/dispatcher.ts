@@ -690,7 +690,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   const mayGoTo = ({ pinned }: Run, name: string) => pinned === "" || isPinOf(pinned, name);
   /** When the last run that is pinned to each machine was handed in, by the name that it was pinned to, also to an earlier dispatcher. */
   const pinnedLast = queue.pinnedLast();
-  /** Whether the machine is kept for pinned runs, so that any other run goes there only when no other machine could take it. */
+  /** Whether the machine is kept for pinned runs, so that any other run goes there only when no other machine that could take it is free. */
   const isKept = (worker: string) => [...pinnedLast].some(([pinned, last]) => Date.now() - last < KEPT && isPinOf(pinned, worker));
   /** Whether a machine that could take the run may only not be back yet: any soon after a start, and the dispatcher's own worker for a lease after it has gone, since it starts again when it has died. One that dies at each start, or hangs, isn't waited for longer. A pinned run waits after each start, since the others can't take it meanwhile. */
   const mayComeBack = (run: Run) => {
@@ -704,18 +704,17 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   const othersThere = (worker: string) => [...workers].flatMap(([name, { why }]) => (!isOneWorker(name, worker) && whyOf(name, why) === null && !isOff(name) ? [name] : []));
   /** Those of them that could take the run. */
   const othersFor = (run: Run, worker: string) => othersThere(worker).filter((name) => mayGoTo(run, name) && !couldNotStart(run, name));
-  /** Whether the worker is left free for pinned runs, as far as can be told with no run to go by: it is kept, and a machine that isn't could take runs. */
+  /** Whether hive test is to leave the worker out of the machines that it splits a run by: it is kept for pinned runs, and a machine that isn't could take runs, now or once it has ended the one that it has. */
   const isLeftFree = (worker: string) => isKept(worker) && othersThere(worker).some((name) => !isKept(name));
   const couldGoElsewhere = (run: Run, worker: string) => othersFor(run, worker).length > 0;
-  /** Whether the run is to leave the worker free for pinned runs, since a machine that isn't kept could take it. The one that it went back from doesn't count, or neither of the two would get the run. */
-  const leavesFree = (run: Run, worker: string) => run.pinned === "" && isKept(worker) && othersFor(run, worker).some((name) => !isKept(name) && (run.backFrom === null || !isOneWorker(run.backFrom, name)));
   /** Whether the worker isn't to get the run now. */
-  const isRuledOut = (run: Run, worker: string) => !mayGoTo(run, worker) || couldNotStart(run, worker) || (run.backFrom !== null && isOneWorker(run.backFrom, worker) && (mayComeBack(run) || couldGoElsewhere(run, worker))) || leavesFree(run, worker);
+  const isRuledOut = (run: Run, worker: string) => !mayGoTo(run, worker) || couldNotStart(run, worker) || (run.backFrom !== null && isOneWorker(run.backFrom, worker) && (mayComeBack(run) || couldGoElsewhere(run, worker)));
 
-  /** Gives out runs for as long as one waits that a free worker can have, to those of the lowest tier first, and within a tier to the one that asked first. One whose hive test isn't connected keeps its place. A worker that is switched off or held gets none, and one that is kept for pinned runs gets any other only when no other machine could take it. */
+  /** Gives out runs for as long as one waits that a free worker can have, to those of the lowest tier first, and within a tier to the one that asked first. Those that are kept for pinned runs come after all others, whatever their tier, so each gets a run that isn't pinned only when no other free one takes it. One whose hive test isn't connected keeps its place. A worker that is switched off or held gets none. */
   const giveOut = () => {
     if (missing.size > 0) return;
-    for (const { worker, to, done } of inTierOrder(free, tierOf)) {
+    const inOrder = inTierOrder(free, tierOf);
+    for (const { worker, to, done } of [...inOrder.filter((one) => !isKept(one.worker)), ...inOrder.filter((one) => isKept(one.worker))]) {
       if (isOff(worker) || isHeld(worker)) continue;
       const number = randomUUID();
       const not = [...runs].flatMap(([id, run]) => (run.to === null || isRuledOut(run, worker) ? [id] : []));
