@@ -19,9 +19,22 @@ import { DEFAULT, FACTORY, copyOfFactory, copyOfFactoryWithNoModels, flatten, sw
 import { nested } from "./nested-shared.ts";
 import { shippedRoutine } from "./shipped-shared.ts";
 
-test("factories/ holds only default, hive's own for its repo, which is a factory.yaml and one import of the folder of that name in hive-factories", () => {
+/** The files and folders of the one routine that hive's own factory holds itself, by their paths from the factory's folder. */
+const AGENT_GUARD = [
+  "routines",
+  "routines/agent-guard",
+  "routines/agent-guard/factory.yaml",
+  "routines/agent-guard/stages",
+  "routines/agent-guard/stages/check.md",
+  "routines/agent-guard/warp-factory-component-exports.yaml",
+  "routines/agent-guard/workers",
+  "routines/agent-guard/workers/checker",
+  "routines/agent-guard/workers/checker/worker.md",
+];
+
+test("factories/ holds only default, hive's own for its repo, which is a factory.yaml, one import of the folder of that name in hive-factories and the routine agent-guard", () => {
   assert.deepEqual(readdirSync(path.dirname(DEFAULT)), ["default"]);
-  assert.deepEqual(readdirSync(DEFAULT, { recursive: true }).sort(), ["factory.yaml", "imports", "imports/base.yaml"]);
+  assert.deepEqual(readdirSync(DEFAULT, { recursive: true }).sort(), ["factory.yaml", "imports", "imports/base.yaml", ...AGENT_GUARD]);
   const { imports, problems } = readImports(DEFAULT);
   assert.deepEqual(problems, []);
   const { commit, ...rest } = imports[0]!;
@@ -366,6 +379,16 @@ for (const [routine, step, agent, pulls, uses, mayStart] of ROUTINES) {
     assert.deepEqual([prompt, read.agent.prompt], [`The prompt of ${routine}.`, `The worker of ${routine}.`], "as fetchShipped wrote them");
   });
 }
+
+test("the routine agent-guard of hive's own factory has its step, its worker and hive's own keys, and a prompt of three parts that says nothing of other repos", () => {
+  const { name, pulls, uses, step, agent } = readRoutine(path.join(DEFAULT, "routines/agent-guard"));
+  assert.deepEqual([name, pulls, uses], ["agent-guard", 0, 0]);
+  assert.deepEqual([step.name, step.agent, step.model, step.card, step.subagents], ["check", "checker", "opus", "Flow/research", false]);
+  assert.deepEqual([agent.name, agent.role], ["checker", "foreman"]);
+  assert.deepEqual(step.prompt.match(/^## \d.*$/gm), ["## 1. List the promises", "## 2. Find what keeps each promise, and the test that shows it", "## 3. Look for a way around each promise"]);
+  // What guard, which every repo is offered, says in a repo that isn't hive's.
+  for (const gone of ["This repo has no agents' guard to check", "hive's own repo"]) assert.ok(!step.prompt.includes(gone), gone);
+});
 
 const INSIDE = "factory.yaml look: it has steps inside it, and hive runs only one step, with none inside it, in a routine";
 
