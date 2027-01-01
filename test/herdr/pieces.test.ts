@@ -8,7 +8,6 @@ import { promisify } from "node:util";
 import { workingCount } from "../../herdr/mods/hive/pieces.js";
 
 const HERDR = path.join(import.meta.dirname, "../../herdr");
-const GIFS = path.join(HERDR, "mods/hive/pixel");
 
 const ASKING = { status: "Asking", asks: { key: "plan-1" } };
 const APPROVE = { status: "Approve?", asks: { key: "pr-1" } };
@@ -28,95 +27,19 @@ for (const [what, cards, sent, working] of COUNTS) {
   test(`with ${what}, ${working} count as working`, () => assert.equal(workingCount(cards, sent), working));
 }
 
-test("the only picture of the hive scene is the floor of its layout panel, twice the size of the panel and the edge round it, and still", () => {
-  assert.deepEqual(readdirSync(GIFS), ["panel.gif"]);
-  const gif = readFileSync(path.join(GIFS, "panel.gif"));
-  assert.deepEqual([gif.toString("latin1", 0, 6), gif.readUInt16LE(6), gif.readUInt16LE(8)], ["GIF89a", 2 * (734 + 2), 2 * (210 + 2)]);
-  assert.equal(framesOf("panel").length, 1, "it stands still");
-});
-
-test("bees.ts makes the floor of the hive scene and the bee that beats its wings, byte for byte as in the repo, and nothing else", async () => {
+test("bees.ts makes the bee that beats its wings, byte for byte as in the repo, and nothing else", async () => {
   const copy = mkdtempSync(path.join(tmpdir(), "hive-bees-"));
   try {
     const mod = path.join(copy, "herdr/mods/hive");
     mkdirSync(mod, { recursive: true });
     cpSync(path.join(HERDR, "../package.json"), path.join(copy, "package.json")); // It says that the script is a module.
     for (const name of ["bees.ts", "bee-up.svg", "bee-flat.svg"]) cpSync(path.join(HERDR, name), path.join(copy, "herdr", name));
-    for (const name of ["hive-art.js", "combs.js", "answers.js"]) cpSync(path.join(HERDR, "mods/hive", name), path.join(mod, name));
     const files = () => readdirSync(copy, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => path.relative(mod, path.join(entry.parentPath, entry.name)));
     const before = new Set(files());
     await promisify(execFile)(process.execPath, [path.join(copy, "herdr/bees.ts")]);
-    const made = files().filter((name) => !before.has(name)).sort();
-    assert.deepEqual(made, ["bee-beat.gif", "pixel/panel.gif"]);
-    for (const name of made) assert.ok(readFileSync(path.join(mod, name)).equals(readFileSync(path.join(HERDR, "mods/hive", name))), `${name} is as in the repo`);
+    assert.deepEqual(files().filter((name) => !before.has(name)), ["bee-beat.gif"]);
+    assert.ok(readFileSync(path.join(mod, "bee-beat.gif")).equals(readFileSync(path.join(HERDR, "mods/hive/bee-beat.gif"))), "it is as in the repo");
   } finally {
     rmSync(copy, { recursive: true, force: true });
   }
 });
-
-/**
- * The `length` pixels that GIF's `data` packs, each as its index in the colours, with codes of `bits` + 1 bits at first.
- *
- * A code after the first few stands for the run of the code before its own and the one pixel after that. Those are side by
- * side in the pixels, so where the run starts and how long it is are all that is kept of it.
- */
-function unpack(data: Buffer, bits: number, length: number): Uint8Array {
-  const clear = 1 << bits;
-  const pixels = new Uint8Array(length);
-  const [starts, lengths] = [new Int32Array(4096), new Int32Array(4096)];
-  let [held, count, size, next, done, last] = [0, 0, bits + 1, clear + 2, 0, 0]; // `last` is how long the run before is, or 0 after a clear.
-  for (const byte of data) {
-    held |= byte << count;
-    count += 8;
-    while (count >= size) {
-      const code = held & ((1 << size) - 1);
-      held >>= size;
-      count -= size;
-      if (code === clear + 1) {
-        assert.equal(done, length, "it has every pixel");
-        return pixels;
-      }
-      if (code === clear) {
-        [size, next, last] = [bits + 1, clear + 2, 0];
-        continue;
-      }
-      if (last > 0 && next < 4096) {
-        starts[next] = done - last;
-        lengths[next++] = last + 1;
-      }
-      if (next === 1 << size && size < 12) size++;
-      assert.ok(code < next, "the code is known");
-      last = code < clear ? 1 : lengths[code]!;
-      if (code < clear) pixels[done] = code;
-      else for (let i = 0, from = starts[code]!; i < last; i++) pixels[done + i] = pixels[from + i]!; // One by one, since a run can go on into itself.
-      done += last;
-    }
-  }
-  throw new Error("the pixels have no end");
-}
-
-/** The pixels of each frame of a picture of the hive scene. */
-function framesOf(name: string): Uint8Array[] {
-  const gif = readFileSync(path.join(GIFS, `${name}.gif`));
-  const length = gif.readUInt16LE(6) * gif.readUInt16LE(8);
-  const frames: Uint8Array[] = [];
-  let at = 13 + 3 * (2 << (gif[10]! & 7)); // After the colours.
-  const blocks = () => {
-    const parts: Buffer[] = [];
-    for (; gif[at] !== 0; at += gif[at]! + 1) parts.push(gif.subarray(at + 1, at + 1 + gif[at]!));
-    at++;
-    return Buffer.concat(parts);
-  };
-  while (gif[at] !== 0x3b) {
-    if (gif[at] === 0x21) {
-      at += 2;
-      blocks();
-    } else {
-      assert.equal(gif[at], 0x2c, `a frame at byte ${at} of ${name}`);
-      const bits = gif[at + 10]!;
-      at += 11;
-      frames.push(unpack(blocks(), bits, length));
-    }
-  }
-  return frames;
-}

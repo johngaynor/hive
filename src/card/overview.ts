@@ -138,6 +138,8 @@ export interface Card extends Stand {
   folder: string;
   /** Since when, in milliseconds since 1970. */
   since: number;
+  /** When its run began, in milliseconds since 1970, or null when it has no run that can be read, or one from before hive kept that. */
+  started: number | null;
   /** Its factory's steps, in order, less those that only a label it doesn't have leads to, and how many of them are behind it. It stands on the one after those. */
   steps: string[];
   at: number;
@@ -754,7 +756,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[] | null,
   const { folder, branch } = worktree;
   const name = path.basename(folder);
   // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that, unless a hive has it.
-  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, factory: null, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, take: null, noTake: null, stop: null, follow: null, yours: false, had: null, said: null, clear: null, subagents: 0, tests: null, repo: null };
+  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, started: null, steps: [], at: 0, factory: null, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, take: null, noTake: null, stop: null, follow: null, yours: false, had: null, said: null, clear: null, subagents: 0, tests: null, repo: null };
   // What a running card can be given, unless the human has its step. With no hive, it is an agent whose hive was killed: hive stop says how to end that, and hive follow says so too.
   const ways = { stop: { key: folder, command: [...HIVE, "stop"] }, follow: [...HIVE, "follow"] };
   const ask = failsForNow ? worksOnceStarted : works;
@@ -771,7 +773,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[] | null,
       return cut && { ...card, ...cut, since: statSync(path.join(folder, ".git")).mtimeMs };
     }
     runs?.set(folder, run);
-    Object.assign(card, headOf(run.card), { issue: sourceOf(run.card)?.link ?? null, factory: run.from ?? run.factory });
+    Object.assign(card, headOf(run.card), { issue: sourceOf(run.card)?.link ?? null, factory: run.from ?? run.factory, started: run.started === undefined ? null : Date.parse(run.started) });
     const lines = linesOf(run, log ?? []);
     const entries = stepsIn(lines);
     const entry = entries.at(-1);
