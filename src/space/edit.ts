@@ -1031,8 +1031,9 @@ interface Rewritten {
  * selects, and each that it has no more is taken out. All else in the file stays as
  * it was. It refuses a space that isn't there, a hive.yaml that names a factory that
  * there isn't, a commit that GitHub can't be asked for, and a factory that can't be
- * used at the new commit, and then changes no file. A space that has nothing to move
- * is told why.
+ * used at the new commit, and then changes no file. A name under `repo-factories` that
+ * leads to no factory and that no card goes by has only a note. A space that has
+ * nothing to move is told why.
  *
  * With `shown`, the `imports` that a dry run gave, as `plain` prints them, GitHub isn't
  * asked which commit is the newest. Only the import files there move, each to the
@@ -1047,7 +1048,8 @@ export function updateSpace({ space, shown, dryRun = false }: { space: string; s
   const imports: MovedImport[] = [];
   const writes: Rewritten[] = [];
   const still: string[] = [];
-  for (const own of ownNamed(folder, file, doc, refuse)) {
+  const named = ownNamed(folder, file, doc, refuse);
+  for (const own of named.own) {
     const at = path.join("factories", own);
     const newest: Newest = ({ owner, repo, file, commit }) => (shown === undefined ? ask(owner, repo) : { commit: shown.find((one) => one.file === plain(path.join(at, file)))?.to ?? commit });
     const moved = movedFactory(path.join(folder, at), newest, refuse);
@@ -1070,14 +1072,14 @@ export function updateSpace({ space, shown, dryRun = false }: { space: string; s
     imports,
     hiveYaml: { removed: [], added: [] },
     links: { made: [], removed: [] },
-    untouched: isMoved ? ["Cards under way keep the factory that they started with. Only the cards that start from now on go by the new commit."] : none,
+    untouched: [...(isMoved ? ["Cards under way keep the factory that they started with. Only the cards that start from now on go by the new commit."] : none), ...named.passed],
   };
   if (change.written) writeImports(writes, refuse);
   return change;
 }
 
-/** The names of the space's own factories that its hive.yaml `file`, which `doc` has, names for the space or for one of its repos, each once. It throws what `refuse` makes of a name of a factory that there isn't, and of a repo-factories that isn't a mapping. Under repo-factories, such a name is passed over when no card goes by it, as namesCardsGoBy tells: it keeps no card from starting, and a command that sets the repo's factory would be refused or change the entry that cards do go by. */
-function ownNamed(folder: string, file: string, doc: ReturnType<typeof parseDocument>, refuse: (why: string) => HiveError): string[] {
+/** The names of the space's own factories that its hive.yaml `file`, which `doc` has, names for the space or for one of its repos, each once, as `own`. It throws what `refuse` makes of a name of a factory that there isn't, and of a repo-factories that isn't a mapping. Under repo-factories, such a name is passed over when no card goes by it, as namesCardsGoBy tells, and has a note in `passed`: it keeps no card from starting, and a command that sets the repo's factory would be refused or change the entry that cards do go by. */
+function ownNamed(folder: string, file: string, doc: ReturnType<typeof parseDocument>, refuse: (why: string) => HiveError): { own: string[]; passed: string[] } {
   let named: Record<string, unknown>;
   try {
     named = mapping(doc.toJS()) ?? {};
@@ -1087,14 +1089,18 @@ function ownNamed(folder: string, file: string, doc: ReturnType<typeof parseDocu
   const byRepo = mapping(named["repo-factories"] ?? {});
   if (byRepo === null) throw refuse(`repo-factories in ${file} isn't a mapping of the space's repos to their factories. ${BY_HAND}`);
   const all = [...(named.factory === undefined || named.factory === null ? [] : [{ written: named.factory, where: "factory", repo: undefined }]), ...Object.entries(byRepo).map(([repo, written]) => ({ written, where: `${repo} under repo-factories`, repo }))];
+  const passed: string[] = [];
   const own = all.flatMap(({ written, where, repo }) => {
     if (isHeld(written)) return []; // Its import files change in the repo that holds it.
     const found: ReturnType<typeof resolveFactory> = typeof written === "string" ? resolveFactory(folder, written, { repo }) : { why: "names no factory" };
-    if ("why" in found && repo !== undefined && !namesCardsGoBy(folder, byRepo).includes(repo)) return [];
-    if ("why" in found) throw refuse([`${where} leads to no factory: ${file} ${found.why}.`, listed(folder), ...(found.instead ?? [])].join("\n"));
-    return [found.name];
+    if (!("why" in found)) return [found.name];
+    if (repo !== undefined && !readOr(() => namesCardsGoBy(folder, byRepo), (why) => refuse(`${where} leads to no factory, and hive can't tell whether cards go by it: ${why}`)).includes(repo)) {
+      passed.push(`${where} leads to no factory, and no card goes by it as the space is now, so hive passed over it.`);
+      return [];
+    }
+    throw refuse([`${where} leads to no factory: ${file} ${found.why}.`, listed(folder), ...(found.instead ?? [])].join("\n"));
   });
-  return [...new Set(own)];
+  return { own: [...new Set(own)], passed };
 }
 
 /** An import file of a factory as movedFactory gives it: what MovedImport has of it, its path, and its text before and after. */

@@ -1338,6 +1338,9 @@ function movedParts(t: TestContext, [before, after]: [older: Parts, newer: Parts
 
 const UPDATED = "Cards under way keep the factory that they started with. Only the cards that start from now on go by the new commit.";
 
+/** What hive space update says of the name `name` under repo-factories when it leads to no factory and no card goes by it. */
+const passedOver = (name: string) => `${name} under repo-factories leads to no factory, and no card goes by it as the space is now, so hive passed over it.`;
+
 const BEFORE: Parts = { automations: ["tidy", "keep"], scorers: { a: "Kind answers", b: "Old one" } };
 const AFTER: Parts = { automations: ["keep", "audit"], scorers: { a: "Kind answers", c: '"8 of 10, or so"' } };
 
@@ -1506,11 +1509,12 @@ for (const [what, file, differs] of DIFFERS) {
 }
 
 /** Each row is what the space acme has, its hive.yaml, what else makes it so, given its folder and the newest commit of acme/parts, and what hive says of it. */
-const STILL: [what: string, file: string | null, make: (space: string, newest: string) => void, says: string][] = [
-  ["only a factory that its repo holds itself", "factory: repo:small\n", () => {}, "The space acme names no factory of its own, so nothing was written."],
-  ["no hive.yaml", null, () => {}, "The space acme names no factory of its own, so nothing was written."],
-  ["a factory of its own that imports nothing", "factory: small\n", () => {}, "Its factory small imports nothing."],
-  ["a factory of its own at the newest commit", "factory: ours\n", (space, newest) => extendsParts(path.join(space, "factories/ours"), { "base.yaml": byHand(newest) }), "Its factory ours is at the newest commit of all that it imports."],
+const STILL: [what: string, file: string | null, make: (space: string, newest: string) => void, says: string[]][] = [
+  ["only a factory that its repo holds itself", "factory: repo:small\n", () => {}, ["The space acme names no factory of its own, so nothing was written."]],
+  ["no hive.yaml", null, () => {}, ["The space acme names no factory of its own, so nothing was written."]],
+  ["a factory of its own that imports nothing", "factory: small\n", () => {}, ["Its factory small imports nothing."]],
+  ["a factory of its own at the newest commit", "factory: ours\n", (space, newest) => extendsParts(path.join(space, "factories/ours"), { "base.yaml": byHand(newest) }), ["Its factory ours is at the newest commit of all that it imports."]],
+  ["only a factory that its repo holds itself, and a name that leads to no factory for a repo that it doesn't have", "factory: repo:small\nrepo-factories: { old: space:gone }\n", () => {}, ["The space acme names no factory of its own, so nothing was written.", passedOver("old")]],
 ];
 
 for (const [what, file, make, says] of STILL) {
@@ -1523,11 +1527,11 @@ for (const [what, file, make, says] of STILL) {
     const text = hive(checkout, "space", "update", "acme");
     assert.equal(text.stderr, "");
     assert.equal(text.status, 0);
-    assert.equal(text.stdout, `Nothing to move in the space acme in ${space}:\nLeft as it is:\n  ${says}\n`);
+    assert.equal(text.stdout, `Nothing to move in the space acme in ${space}:\nLeft as it is:\n${says.map((note) => `  ${note}\n`).join("")}`);
     const json = hive(checkout, "space", "update", "acme", "--json");
     assert.equal(json.status, 0, json.stderr);
     const { written, imports, untouched } = JSON.parse(json.stdout) as { written: boolean; imports: unknown[]; untouched: string[] };
-    assert.deepEqual([written, imports, untouched], [false, [], [says]]);
+    assert.deepEqual([written, imports, untouched], [false, [], says]);
     assert.deepEqual(allIn(space), before);
   });
 }
@@ -1563,6 +1567,15 @@ const REFUSED_UPDATE: [what: string, make: (t: TestContext, space: string, older
   ["hive.yaml names a factory that isn't there", (t, space) => (linkSecondRepo(t, space, ""), writeFileSync(path.join(space, "hive.yaml"), "factory: space:ours\nrepo-factories:\n  api: space:gone\n")), ["since api under repo-factories leads to no factory: ", "the space has no factory gone", "The space's own factories, in "]],
   ["hive.yaml names a factory of hive's", (_, space) => writeFileSync(path.join(space, "hive.yaml"), "factory: hive:default\n"), ["since factory leads to no factory: ", "names the factory hive:default, but hive ships no factories.", "\n  hive space factory acme --extend default"]],
   ["hive.yaml names a factory of hive's for a repo", (t, space) => (linkSecondRepo(t, space, ""), writeFileSync(path.join(space, "hive.yaml"), "factory: space:ours\nrepo-factories:\n  api: hive:docs\n")), ["since api under repo-factories leads to no factory: ", "names the factory hive:docs, but hive ships no factories.", "\n  hive space factory acme --extend docs --repo api"]],
+  [
+    "hive can't read the space's links, and a name under repo-factories leads to no factory",
+    (_, space) => {
+      writeFileSync(path.join(space, "hive.yaml"), "factory: space:ours\nrepo-factories:\n  api: hive:docs\n");
+      rmSync(path.join(space, "repos"), { recursive: true });
+      symlinkSync("repos", path.join(space, "repos"));
+    },
+    ["since api under repo-factories leads to no factory, and hive can't tell whether cards go by it: ELOOP"],
+  ],
   ["hive.yaml names a list as the factory", (_, space) => writeFileSync(path.join(space, "hive.yaml"), "factory: [ours]\n"), ["since factory leads to no factory: ", "hive.yaml names no factory."]],
   [
     "hive may not write in the folder of an import file",
@@ -1609,19 +1622,30 @@ const NO_CARD_GOES_BY: [what: string, lines: string, links: (t: TestContext, che
   ["the second link of a repo whose first is named too", "  api: space:ours\n  web: hive:docs\n", (_, checkout) => ({ api: checkout, web: checkout })],
   ["a link to a worktree", "  web: hive:docs\n", (_, checkout) => ({ web: makeWorktree(checkout, "A tree").folder })],
   ["a link that leads nowhere", "  web: hive:docs\n", (t) => ({ web: path.join(tempFolder(t), "gone") })],
+  ["a link that leads to itself", "  web: hive:docs\n", () => ({ web: "web" })],
+  [
+    "a repo that git can't open",
+    "  web: hive:docs\n",
+    (t) => {
+      const other = clonedRepo(t, { space: false }).checkout;
+      writeFileSync(path.join(other, ".git/config"), "[");
+      return { web: other };
+    },
+  ],
 ];
 
 for (const [what, lines, links] of NO_CARD_GOES_BY) {
-  test(`hive space update moves the space all the same when repo-factories names no factory that there is for ${what}`, (t) => {
+  test(`hive space update moves the space all the same, and says what it passed over, when repo-factories names no factory that there is for ${what}`, (t) => {
     const { older, newer } = movedParts(t);
     const { checkout } = clonedRepo(t, { space: false });
     const yaml = `factory: space:ours\nrepo-factories:\n${lines}`;
     const space = inSpace(t, checkout, { file: yaml });
     for (const [name, to] of Object.entries(links(t, checkout))) symlinkSync(to, path.join(space, "repos", name));
     const file = path.join(extendsParts(path.join(space, "factories/ours"), { "base.yaml": byHand(older) }), "imports/base.yaml");
-    const { status, stderr } = hive(checkout, "space", "update", "acme");
+    const { status, stdout, stderr } = hive(checkout, "space", "update", "acme");
     assert.equal(stderr, "");
     assert.equal(status, 0);
+    assert.ok(stdout.endsWith(`\nLeft as it is:\n  ${UPDATED}\n  ${passedOver(lines.includes("old") ? "old" : "web")}\n`), stdout);
     assert.equal(readFileSync(file, "utf8"), byHand(newer));
     assert.equal(readFileSync(path.join(space, "hive.yaml"), "utf8"), yaml);
   });
