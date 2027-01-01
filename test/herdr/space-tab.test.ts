@@ -1408,7 +1408,7 @@ const FIRST_NEW ="I want to make a new hive space.";
 /** Each row is a button, its id, what was read, the folder that its chat starts in, and the chat's first message, if any. */
 const BUTTONS: [button: string, id: string, said: object, folder: string, first: string][] = [
   ["Change…", "space-change", ACME, "/spaces/acme", ""],
-  ["Fix in chat", "space-fix", BROKEN, "/spaces/acme", REASON],
+  ["Fix in chat", "space-fix", BROKEN, "/spaces/acme", `Look into what hive finds wrong with this space: ${REASON}`],
   ["New space…", "space-new-space", { space: null }, "/code/s1", FIRST_NEW],
 ];
 for (const [button, id, said, folder, first] of BUTTONS) {

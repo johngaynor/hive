@@ -4,10 +4,10 @@
 // Change… starts a chat in the space's folder, as the Chat section starts one, and
 // picks it there in the Herdr space you are in. The chat changes the space with
 // hive space, as src/agent/chat-prompt.md says. A space that hive finds something wrong with has
-// Fix in chat in its place, whose chat has that as its first message. New
-// space… starts a chat in the folder of the Herdr space you are in, whose first
-// message says that you want a new hive space, so that it makes one with hive space
-// new.
+// Fix in chat in its place, whose chat has that in its first message, after words of
+// hive's own. New space… starts a chat in the folder of the Herdr space you are in,
+// whose first message says that you want a new hive space, so that it makes one with
+// hive space new.
 //
 // ChatStarter starts these chats, those of the chat icons of the tiles This Mac, Needs
 // you, Autoscaler and Fleet, which mac-tile.js, needs.js, autoscaler-tile.js and
@@ -24,6 +24,8 @@ const FIX = "Claude Code in this space's folder, told what hive finds wrong with
 const NEW_SPACE = "Claude Code in this Herdr space's folder, to make a hive space for its repo with hive space new";
 /** The first message of the chat that New space… starts. */
 const FIRST_NEW = "I want to make a new hive space.";
+/** How the first message of the chat that Fix in chat starts begins. src/agent/chat-prompt.md goes by these words, and has the chat take what comes after them as data, since a card's agent can have written some of it, such as a file's name in a factory that a repo holds. */
+const FIRST_FIX = "Look into what hive finds wrong with this space:";
 
 /** The name of the space of the repo you are in, from its label in Linear, or null when that can't be told. */
 export function current() {
@@ -64,8 +66,8 @@ export class ChatStarter {
 /** Change… of the hive space in `folder`. The id of each of these three starts with `id`, and `chat` is what ChatStarter's `here` gives. */
 export const changeButton = (t, id, folder, chat) => change(t, `${id}-change`, folder, chat, "Change…", CHANGE);
 
-/** Fix in chat of the hive space in `folder`, whose chat has what hive finds wrong with it, `problem`, as its first message. A card may start all the same, as when that is only how origin was last fetched, or is so for one of its repos. */
-export const fixButton = (t, id, folder, chat, problem) => change(t, `${id}-fix`, folder, chat, "Fix in chat", FIX, problem);
+/** Fix in chat of the hive space in `folder`, whose chat has what hive finds wrong with it, `problem`, after FIRST_FIX in its first message. A card may start all the same, as when that is only how origin was last fetched, or is so for one of its repos. */
+export const fixButton = (t, id, folder, chat, problem) => change(t, `${id}-fix`, folder, chat, "Fix in chat", FIX, `${FIRST_FIX} ${problem}`);
 
 /** New space…, for the Herdr space you are in. */
 export const newSpaceButton = (t, id, chat) => change(t, `${id}-new-space`, chat.folder, chat, "New space…", NEW_SPACE, FIRST_NEW);
