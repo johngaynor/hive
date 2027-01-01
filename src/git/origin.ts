@@ -11,6 +11,7 @@
 
 import { createHash } from "node:crypto";
 import { HiveError, saidBy } from "../error.ts";
+import { inOneLine } from "../plain.ts";
 import { git, gitBytes, gitRaw, works } from "./git.ts";
 import { checkListing } from "./place.ts";
 
@@ -125,16 +126,27 @@ interface Entry {
   runs: boolean;
 }
 
-/** What is right in the folder whose tree has the hash `tree`, which is checked as readObject does. In a tree, each entry is its mode, a space, its name, a NUL and its hash. */
+/**
+ * What is right in the folder whose tree has the hash `tree`, which is checked as
+ * readObject does. In a tree, each entry is its mode, a space, its name, a NUL and
+ * its hash. An agent can also make a tree by hand, whose hash is right, but which
+ * git would never write: one that isn't in that form, or with a name that has a path
+ * in it, which would lead whoever joins it to a folder out of that one. Either
+ * throws a HiveError.
+ */
 function entriesAt(checkout: string, tree: string, what: string): Entry[] {
   const content = readObject(checkout, "tree", tree, what);
+  const refuse = (why: string) => new HiveError(`The tree ${tree} in git's objects ${why}, which git itself never writes, so hive doesn't go by it for ${what}.`);
   const entries: Entry[] = [];
   for (let at = 0; at < content.length; ) {
     const [space, end] = [content.indexOf(" ", at), content.indexOf(0, at)];
     const next = end + 1 + tree.length / 2;
+    if (space === -1 || end < space || next > content.length) throw refuse("has an entry that is cut short");
+    const name = content.toString("utf8", space + 1, end);
+    if (["", ".", ".."].includes(name) || name.includes("/")) throw refuse(`has an entry called "${inOneLine(name)}"`);
     const mode = content.toString("latin1", at, space);
     const kind = mode.startsWith("100") ? "file" : mode.startsWith("120") ? "link" : mode.startsWith("160") ? "submodule" : "folder"; // That one is 40000.
-    entries.push({ name: content.toString("utf8", space + 1, end), kind, hash: content.toString("hex", end + 1, next), runs: mode === "100755" });
+    entries.push({ name, kind, hash: content.toString("hex", end + 1, next), runs: mode === "100755" });
     at = next;
   }
   return entries;
@@ -165,9 +177,7 @@ export function readFolderChecked(checkout: string, tree: string, what: string):
   const walk = (at: string, above: string): void => {
     for (const entry of entriesAt(checkout, at, what)) {
       const name = `${above}${entry.name}`;
-      // Git makes no such name, but a tree that is made by hand can have one, and it would lead out of the folder that the files are written to.
-      if (["", ".", ".."].includes(entry.name) || entry.name.includes("/")) problems.push(`${name} is no name of a file, and hive takes only files`);
-      else if (entry.kind === "folder") walk(entry.hash, `${name}/`);
+      if (entry.kind === "folder") walk(entry.hash, `${name}/`);
       else if (entry.kind === "file") found.push({ ...entry, name });
       else problems.push(`${name} is a ${entry.kind}, and hive takes only files`);
     }

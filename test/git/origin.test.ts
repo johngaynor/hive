@@ -7,7 +7,7 @@ import { HiveError } from "../../src/error.ts";
 import { git } from "../../src/git/git.ts";
 import { PATIENCE, askOrigin, foldersCheckedAt, readFolderChecked } from "../../src/git/origin.ts";
 import { FACTORY, clonedRepo, fickleOrigin, plantObject } from "../fake-claude.ts";
-import { holdFactory } from "../held-factory.ts";
+import { commitOfTree, folderEntry, holdFactory } from "../held-factory.ts";
 
 /** Each row is what origin says when it can't be reached, after which hive asks again. */
 const UNREACHED: string[] = [
@@ -72,6 +72,22 @@ test("readFolderChecked gives each file of a folder in a commit, and refuses one
     return true;
   });
 });
+
+const TREE = "1".repeat(40);
+/** Each row is what is odd in a tree that is made by hand, whose hash is right all the same, and the tree. */
+const ODD_TREES: [what: string, content: Buffer][] = [
+  ...["", ".", "..", "a/b", "x/../../small"].map((name): [string, Buffer] => [`a folder called ${JSON.stringify(name)}`, folderEntry(name, TREE)]),
+  ["an entry with no end to its name", Buffer.from("40000 small")],
+  ["an entry with no mode", Buffer.from(`small\0${"1".repeat(20)}`)],
+  ["an entry with half a hash", folderEntry("small", TREE).subarray(0, -10)],
+];
+for (const [what, content] of ODD_TREES) {
+  test(`foldersCheckedAt refuses a folder of a commit with ${what} in its tree`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const commit = commitOfTree(checkout, Buffer.concat([folderEntry("good", TREE), content]));
+    assert.throws(() => foldersCheckedAt(checkout, commit, "factories"), HiveError);
+  });
+}
 
 test("a stalled origin holds hive for less than three whole limits, and the last try has the whole limit", () => {
   const { limits, pause } = PATIENCE;

@@ -7,10 +7,12 @@ import { chmodSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "nod
 import { homedir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
+import { git } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { test } from "../dispatching.ts";
 import { failingFetches, sharedDefault, strict } from "../factory/imports-shared.ts";
 import { inSpace, linkSecondRepo, swap } from "../fake-claude.ts";
+import { holdFactory } from "../held-factory.ts";
 import { aRepo, listSpaces, onGitHub, remoteFileIn, smallIsFor, spaced, startRemote } from "./remote-shared.ts";
 
 test("list_spaces gives each space by name with its repos, and no why where all of them work", async (t) => {
@@ -40,7 +42,9 @@ function twoRepos(t: TestContext, file: string) {
   return { space, link, api: api! };
 }
 
-const NOBODYS = "<path> names the factory nosuch, which neither the space nor hive has.";
+/** What follows a reason that is so as origin was last fetched. */
+const MAY_START = " A card may start all the same, since hive then asks origin.";
+const NOBODYS ="<path> names the factory nosuch, which neither the space nor hive has.";
 
 /** Each row is what is wrong with the space beta, what makes it so, and what the tool says of the space and of each of its repos. */
 const WRONG: [what: string, make: (t: TestContext) => { why: Why; repos: [name: string, why: Why][] }][] = [
@@ -157,7 +161,27 @@ const WRONG: [what: string, make: (t: TestContext) => { why: Why; repos: [name: 
     (t) => {
       const { checkout, link } = aRepo(t);
       inSpace(t, checkout, { name: "beta", file: "factory: repo:small\n" });
-      return { why: `<path> names the factory repo:small, but the repo ${link} has no folder factories/small on origin's default branch as last fetched.`, repos: [[link, null]] };
+      return { why: `<path> names the factory repo:small, but the repo ${link} has no folder factories/small on origin's default branch as last fetched.${MAY_START}`, repos: [[link, null]] };
+    },
+  ],
+  [
+    "what it names as its factory is one that the repo holds and that can't be used as last fetched",
+    (t) => {
+      const { checkout, link } = aRepo(t);
+      inSpace(t, checkout, { name: "beta", file: "factory: repo:small\n" });
+      holdFactory(checkout, "small", (folder) => writeFileSync(path.join(folder, "factory.yaml"), "name: 'small"));
+      git(checkout, "fetch", "--quiet", "origin");
+      return { why: `Its factory small can't be used as last fetched: hive's reason is about factory.yaml.${MAY_START}`, repos: [[link, null]] };
+    },
+  ],
+  [
+    "the factory that one of its repos holds isn't for that repo as last fetched",
+    (t) => {
+      const { checkout, link } = aRepo(t);
+      inSpace(t, checkout, { name: "beta", file: `factory: default\nrepo-factories: { ${link}: repo:small }\n` });
+      holdFactory(checkout, "small", (folder) => swap(folder, "factory.yaml", "repositories: []", "repositories: [{ owner: acme, name: app }]"));
+      git(checkout, "fetch", "--quiet", "origin");
+      return { why: null, repos: [[link, `the repo ${link}'s factory small is for acme/app, not for the repo in <path>, which has no remote on GitHub, as last fetched.${MAY_START}`]] };
     },
   ],
   [

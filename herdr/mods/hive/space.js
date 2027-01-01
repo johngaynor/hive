@@ -49,8 +49,8 @@
 // a space, and no read starts. Choosing ALL closes the look, as going to another space
 // does, and a change that is being made goes on. Once ALL ends, the space is read at once.
 //
-// At the end of Space's head is Change…, or Fix in chat when no card of the space
-// starts, and with no space there is New space…: the buttons that start a chat,
+// At the end of Space's head is Change…, or Fix in chat when something is wrong with
+// its factory, and with no space there is New space…: the buttons that start a chat,
 // which space-chat.js draws. Chat is at the left of every view of V3, so Settings
 // goes on showing.
 import { div } from "gpui-kit";

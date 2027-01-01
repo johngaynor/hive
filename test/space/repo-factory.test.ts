@@ -16,7 +16,7 @@ import { makeWorktree } from "../../src/git/worktree.ts";
 import { DEFAULT, DOCS, FACTORY, clonedRepo, commitAll, fakeClaude, inSpace, swap } from "../fake-claude.ts";
 import { asks, hive } from "../fake-cli.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
-import { heldFolder, holdFactory } from "../held-factory.ts";
+import { commitOfTree, folderEntry, heldFolder, holdFactory } from "../held-factory.ts";
 import "../leftovers.ts";
 
 const PLAN = "stages/plan.md";
@@ -253,6 +253,30 @@ for (const [what, make, lines] of ODD) {
     if (!what.includes("git doesn't know")) git(web, "fetch", "--quiet", "origin"); // A new git sets that branch again as it fetches.
     const { text } = listed();
     assert.equal(text, `acme, in ${space}\n  Uses hive's factory default\n  Has no CLAUDE.md\n  The repo api's factories:\n    small\n${lines}${HIVES}`);
+  });
+}
+
+/** Each row is where a name with a path in it leads from the folder that hive keeps the repo's factories in, and that name, given the hash of the tree of a real factory of web. */
+const ESCAPES: [where: string, name: (tree: string) => string][] = [
+  ["the space's own factories", () => "x/../../../../spaces/acme/factories/default"],
+  ["where hive is to keep the repo's real factory", (tree) => `x/../../../${tree}/web/small`],
+];
+
+for (const [where, name] of ESCAPES) {
+  test(`hive factories writes no factory that a hand-made commit at the repo's own ref names into ${where}`, (t) => {
+    const { space, web } = acme(t, "factory: default\n");
+    const commit = holdFactory(web, "good");
+    git(web, "fetch", "--quiet", "origin");
+    const good = git(web, "rev-parse", `${commit}:factories/good`);
+    holdFactory(web, "small", says(`Not to be planted in ${where}.`)); // So that no other test has hive keep a factory of this tree.
+    const kept = heldFolder(web, "web", "small");
+    const planted = name(path.basename(path.dirname(path.dirname(kept))));
+    git(web, "update-ref", "refs/remotes/origin/main", commitOfTree(web, folderEntry(planted, good)));
+    const { text } = listed();
+    const leadsTo = path.join(homedir(), ".hive/repo-factories", good, "web", planted);
+    assert.equal(leadsTo, where.startsWith("the space's") ? path.join(space, "factories/default") : kept);
+    assert.ok(!existsSync(leadsTo), `${leadsTo} is there`);
+    assert.equal(text, `acme, in ${space}\n  Uses hive's factory default\n  Has no CLAUDE.md\n${HIVES}`);
   });
 }
 

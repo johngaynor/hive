@@ -1447,7 +1447,7 @@ for (const [button, id, said, folder, first] of BUTTONS) {
 /** What each of those buttons says when pointed at, while a click on it starts a chat. */
 const TIPS: Record<string, string> = {
   "space-change": "Claude Code in this space's folder, to change it with hive space",
-  "space-fix": "Claude Code in this space's folder, told why no card of it starts, to fix it with hive space",
+  "space-fix": "Claude Code in this space's folder, told what hive finds wrong with it, to fix it with hive space",
   "space-new-space": "Claude Code in this Herdr space's folder, to make a hive space for its repo with hive space new",
 };
 /** Each row is why no chat can start, which Herdr spaces there are then, the Herdr space that main.js looked at, and what a button says when pointed at. */
