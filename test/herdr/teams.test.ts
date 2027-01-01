@@ -40,7 +40,7 @@ for (const [across, kept, teams] of READS) {
   });
 }
 
-const NOTES: [what: string, at: { teams: string[]; count: number | null; problem: string | null; unread?: { name: string; why: string }[]; looking?: boolean }, note: RegExp | null][] = [
+const NOTES: [what: string, at: { teams: string[]; count: number | null; problem: string | null; unread?: { name: string; why: string }[]; looking?: boolean; every?: boolean; unseen?: string }, note: RegExp | null][] = [
   ["a space that isn't read yet", { teams: [], count: null, problem: null, looking: true }, /^Looking for the space's Linear team\.$/],
   ["a space that isn't read yet, with a list from before", { teams: ["LAB"], count: 2, problem: null, looking: true }, null],
   ["two repos whose teams can't be told", { teams: [], count: 2, problem: "x", unread: [{ name: "api", why: "a" }, { name: "web", why: "b" }] }, /^Couldn't tell which Linear team api names, so no issues are read: a\nCouldn't tell which Linear team web names, so no issues are read: b$/],
@@ -52,6 +52,10 @@ const NOTES: [what: string, at: { teams: string[]; count: number | null; problem
   ["no issues of two teams", { teams: ["LAB", "WEB"], count: 0, problem: null }, /^LAB and WEB have no open issues\.$/],
   ["nothing read yet of three", { teams: ["LAB", "OPS", "WEB"], count: null, problem: null }, /^Reading the open issues of LAB, OPS and WEB\.$/],
   ["a list", { teams: ["LAB"], count: 2, problem: null }, null],
+  ["all the spaces, which aren't read yet", { every: true, teams: [], count: null, problem: null, looking: true }, /^Looking for the Linear teams of all the spaces\.$/],
+  ["all the spaces, which can't be read", { every: true, teams: [], count: null, problem: null, unseen: "it broke" }, /^Couldn't read the spaces, so no issues are read: it broke$/],
+  ["all the spaces, with no team", { every: true, teams: [], count: null, problem: null }, /^None of the spaces on this computer has a Linear team\. Go to a space and set one in the settings: type the team's key, such as LAB\.$/],
+  ["all the spaces, with a repo whose team can't be told", { every: true, teams: ["LAB"], count: 2, problem: null, unread: [{ name: "docs in acme", why: "a" }] }, /^Couldn't tell which Linear team docs in acme names, so no issues are read: a$/],
 ];
 for (const [what, at, note] of NOTES) {
   test(`the Issues tab says of ${what}: ${note}`, () => {

@@ -46,7 +46,10 @@ test("the read of a repo's folder and of a space with two repos has the watches,
   record(own, ends("of-own", { time: "2026-01-05T10:00:00.000Z" }));
   const read = await overviewOfGroups([{ id: "s1", folders: [alone, ""] }, { id: "s2", folders: [beta] }]);
   const [ofAlone, ofApi, ofOwn] = [`s1 acme ${nameOf(alone)}`, "s2 beta api", `s2 beta ${nameOf(own)}`];
-  assert.deepEqual(read.groups, [{ herdrSpace: "s1", spaceName: "acme", labels: ["Space/acme"] }, { herdrSpace: "s2", spaceName: "beta", labels: ["Space/beta"] }]);
+  assert.deepEqual(read.groups.map(({ links, ...group }) => ({ ...group, links: links && links.map(({ name, links }) => [name, links]) })), [
+    { herdrSpace: "s1", spaceName: "acme", labels: ["Space/acme"], teams: ["LAB"], links: null },
+    { herdrSpace: "s2", spaceName: "beta", labels: ["Space/beta"], teams: ["LAB", "WEB"], links: [["api", ["api"]], [nameOf(own), [nameOf(own)]]] },
+  ]);
   assert.deepEqual(read.watches.map((watch) => [tags(watch), watch.running, watch.process?.pid, watch.why]), [[ofAlone, true, process.pid, null], [ofApi, true, process.pid, null], [ofOwn, false, undefined, null]]);
   assert.deepEqual(read.did.map((line) => [tags(line), line.text]), [[ofAlone, "alone 2"], [ofAlone, "alone 1"], [ofApi, "api 1"], [ofOwn, "own 2"], [ofOwn, "own 1"]]);
   const { running, ended, can } = read.routines;
@@ -112,7 +115,7 @@ for (const [what, make, why] of UNREAD_GROUPS) {
     assert.deepEqual(cards.map(({ title, herdrSpace }) => [title, herdrSpace]), [["A card", "s2"]]);
     assert.deepEqual(unread.map(({ herdrSpace, repo }) => [herdrSpace, repo]), [["s1", null]]);
     assert.match(unread[0]!.why, why);
-    assert.deepEqual(groups[0], { herdrSpace: "s1", spaceName: null, labels: [] });
+    assert.deepEqual(groups[0], { herdrSpace: "s1", spaceName: null, labels: [], teams: [], links: null });
     assert.deepEqual(watches.map(({ herdrSpace }) => herdrSpace), ["s2"]);
   });
 }
@@ -182,7 +185,7 @@ test("a repo in two hive spaces has no space's name and goes by its main folder'
   cardAt(checkout, "A card", []);
   for (const file of [path.join(checkout, ".git/hive-watch.jsonl"), recordOf(checkout)]) mkdirSync(file);
   const { groups, cards, didUnread, routines } = await overviewOfGroups([{ id: "s1", folders: [checkout] }]);
-  assert.deepEqual(groups, [{ herdrSpace: "s1", spaceName: null, labels: ["Space/acme", "Space/beta"] }]);
+  assert.deepEqual(groups, [{ herdrSpace: "s1", spaceName: null, labels: ["Space/acme", "Space/beta"], teams: [], links: null }]);
   assert.deepEqual(cards.map(tags), ["s1 null repo"]);
   for (const list of [didUnread, routines.unread]) {
     assert.deepEqual(list.map(({ herdrSpace, repo }) => [herdrSpace, repo]), [["s1", "repo"]]);

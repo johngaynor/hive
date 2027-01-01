@@ -6,9 +6,15 @@ export function found(cards, search) {
   return having(cards, search, (card) => [card.id, card.spaceName, card.repo, card.title, card.status, lineOf(card)]);
 }
 
-/** The same of issues, by their identifier, their title and the name of their status. */
-export function foundIssues(issues, search) {
-  return having(issues, search, ({ identifier, title, state }) => [identifier, title, state.name]);
+/**
+ * The same of issues, by their identifier, their title and the name of their status, and by the name of their space where
+ * the rows show that, which `spaceOf` then gives of an issue, or null for none.
+ * @param {object[]} issues
+ * @param {string} search
+ * @param {(issue: any) => string | null} [spaceOf]
+ */
+export function foundIssues(issues, search, spaceOf = () => null) {
+  return having(issues, search, (issue) => [issue.identifier, spaceOf(issue), issue.title, issue.state.name]);
 }
 
 /** Those of `list` that have every word of `search` in the texts that `shows` gives of them. */

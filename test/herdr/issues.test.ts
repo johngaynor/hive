@@ -812,6 +812,136 @@ test("in the folder of a space with several repos, each row of Issues has its is
   assert.deepEqual([...draw().ids.keys()].filter((id) => String(id).startsWith("issue-repo-")), [], "in one repo there is none");
 });
 
+/** A group of the read for ALL, as overviewOfGroups gives it: the hive space `spaceName` in the Herdr space `herdrSpace`, whose repos name `teams`. */
+const GROUP = (herdrSpace: string, spaceName: string | null, teams: string[], links: object[] | null = null) => ({ herdrSpace, spaceName, labels: [], teams, links });
+/** The space api with one repo, of the team LAB, and the space shop, whose repos are those of SHOP, of the team PHY. */
+const TWO_SPACES = [GROUP("s1", "api", ["LAB"]), GROUP("s2", "shop", ["PHY"], SHOP.across.repos)];
+/** What is kept with ALL chosen in the space s1, once `groups` were read. The space s1 alone names no team, so that no issues are read for it beside those of ALL, unless one is set for it. */
+const EVERY = (groups: object[], more: object = {}) => ({
+  "hive-seen": { ...SEEN, label: "Space/api" },
+  "hive-all-spaces": { space: "s1", choice: 0.5 },
+  "hive-seen-all": { groups, cards: [], reads: [], unread: [], teamsUnread: [], names: { s1: "one", s2: "two" }, away: [], ...more },
+});
+/** The teams that each read of issues was given. */
+const teamsAsked = () => world.asked.map(([, args]: [string, string[]]) => args.slice(1));
+/** The open issues of LAB and PHY: LAB-3 is of the space api and waits for PHY-2, which is of shop, as PHY-1 is. LAB-2 is of a space that isn't read, and LAB-1 of none. */
+const OF_TWO = LISTS(
+  LABELLED(ISSUE("PHY-2"), "Space/shop", "Repo/api-too"),
+  LABELLED(ISSUE("PHY-1"), "Space/shop"),
+  LABELLED(ISSUE("LAB-3", "PHY-2"), "Space/api", "Repo/site"),
+  LABELLED(ISSUE("LAB-2"), "Space/other"),
+  LABELLED(ISSUE("LAB-1"), "Area/ui"),
+);
+
+test("with ALL chosen, Issues lists the open issues of two spaces' teams from one read, also those of any other space, each with its space's Tag before its repo's, counts them all, finds them by their space, and reads them again every minute and on a click", async () => {
+  newWorld({ kept: EVERY(TWO_SPACES) });
+  const { minute, pick, answer, draw, pill, search, texts } = await panel();
+  pick("Issues");
+  assert.deepEqual(teamsAsked(), [["LAB", "PHY"]]);
+  assert.ok(texts().includes("Reading the open issues of LAB and PHY."));
+  await answer(OF_TWO);
+  const listed = () => read(draw().ids.get("issues")).texts.map(({ text }) => text);
+  const row = (name: string, ...tags: string[]) => [name, `About ${name}`, ...tags, "Todo"];
+  assert.deepEqual(listed(), ["Todo", ...row("PHY-2", "shop", "api"), ...row("PHY-1", "shop", "no repo"), ...row("LAB-3", "api", "site"), ...row("LAB-2", "other"), ...row("LAB-1", "no space")]);
+  assert.deepEqual(pill(), ["Issues", "5"]);
+
+  search("SHOP phy-1");
+  assert.deepEqual(listed(), ["Todo", ...row("PHY-1", "shop", "no repo")]);
+  search("other");
+  assert.deepEqual(listed(), ["Todo", ...row("LAB-2", "other")]);
+  search("");
+
+  minute();
+  await answer(NO_CONNECTION);
+  assert.ok(texts().includes("Couldn't read the issues of LAB and PHY: Couldn't reach Linear. Check your connection, and try again."));
+  assert.ok(texts().includes("PHY-1"), "what the last read found still shows");
+  pick("Dependencies");
+  await answer(OF_TWO);
+  assert.deepEqual(teamsAsked(), [["LAB", "PHY"], ["LAB", "PHY"], ["LAB", "PHY"]]);
+});
+
+/** Each row is the teams that the repos of the spaces s1 and s2 name, those set in the settings, and the teams of each read: that of the space you are in alone, when it has a team, and that of ALL. */
+const ALL_TEAMS: [what: string, one: string[], two: string[], set: object, reads: string[][]][] = [
+  ["a space whose repos name none has one set", ["LAB"], [], { s2: "OPS" }, [["LAB", "OPS"]]],
+  ["a space whose repos name one has another set", ["LAB"], ["PHY"], { s2: "OPS" }, [["LAB", "PHY"]]],
+  ["both spaces name the same teams", ["LAB", "PHY"], ["PHY", "LAB"], {}, [["LAB", "PHY"]]],
+  ["the team that one names is set for the other", ["LAB"], [], { s2: "LAB" }, [["LAB"]]],
+  ["the space you are in has one set", [], ["PHY"], { s1: "OPS" }, [["OPS"], ["OPS", "PHY"]]],
+  ["neither has one", [], [], {}, []],
+];
+for (const [what, one, two, set, reads] of ALL_TEAMS) {
+  test(`with ALL chosen, when ${what}, the teams that are read are ${JSON.stringify(reads)}`, async () => {
+    newWorld({ kept: { ...EVERY([GROUP("s1", "api", one), GROUP("s2", "shop", two)]), "hive-teams": set } });
+    const { draw, texts } = await panel();
+    draw();
+    assert.deepEqual(teamsAsked(), reads);
+    assert.equal(texts().some((text) => text.startsWith("None of the spaces on this computer has a Linear team.")), reads.length === 0);
+  });
+}
+
+test("with ALL chosen, Dependencies draws the line from a blocker of one space and team to the issue that it blocks in another, and pointing at a card names its space", async () => {
+  newWorld({ kept: EVERY(TWO_SPACES) });
+  const { answer, draw } = await panel();
+  draw();
+  await answer(OF_TWO);
+  const { ids } = draw();
+  assert.deepEqual([...ids.keys()].filter((id) => /^(link|dep)-(LAB|PHY)-/.test(String(id))).sort(), ["dep-LAB-1", "dep-LAB-2", "dep-LAB-3", "dep-PHY-1", "dep-PHY-2", "link-PHY-2-LAB-3"]);
+  assert.deepEqual(["PHY-2", "LAB-3", "LAB-1"].map((name) => ids.get(`dep-${name}`).tip), [
+    "About PHY-2\nOf the space shop",
+    "About LAB-3\nOf the space api",
+    "About LAB-1\nOf no space: no watch starts it from Todo until it has the label of its space",
+  ]);
+});
+
+test("with ALL chosen, an issue with a card in a space that isn't the active one is marked and has its card's steps, and the tag no space names no label", async () => {
+  newWorld({ kept: EVERY(TWO_SPACES, { cards: [{ ...CARD("PHY-1", "Working", 1), herdrSpace: "s2", spaceName: "shop", repo: "web" }] }) });
+  const { pick, answer, draw } = await panel();
+  pick("Dependencies");
+  await answer(OF_TWO);
+  const starting = (start: string) => [...draw().ids.keys()].filter((id) => String(id).startsWith(start));
+  assert.deepEqual(starting("dep-steps-"), ["dep-steps-PHY-1"]);
+  assert.equal(draw().ids.get("dep-PHY-1").tip, "About PHY-1\nOn build, step 2 of 4\nOf the space shop");
+  pick("Issues");
+  assert.deepEqual([starting("issue-card-"), starting("issue-no-space-")], [["issue-card-PHY-1"], ["issue-no-space-LAB-1"]]);
+  assert.equal(draw().ids.get("issue-card-PHY-1").tip, "It has a card already");
+  assert.equal(draw().ids.get("issue-no-space-LAB-1").tip, "No watch starts it from Todo until it has the label of its space");
+});
+
+test("with ALL chosen, while the team of a repo of any space can't be told, nothing is read, and both lists say which space and repo, and why, over what was last read", async () => {
+  const shut = EVERY(TWO_SPACES, { teamsUnread: [{ herdrSpace: "s2", repo: "docs", why: "It is shut." }] });
+  const note = { text: "Couldn't tell which Linear team docs in shop names, so no issues are read: It is shut.", color: "ansi1" };
+  newWorld({ kept: shut });
+  const { minute, pick, answer, draw, pill, texts } = await panel();
+  const isSaid = () => {
+    for (const tab of ["Dependencies", "Issues"]) {
+      pick(tab);
+      assert.deepEqual(draw().texts.filter(({ color }) => color === "ansi1"), [note], tab);
+    }
+  };
+  isSaid();
+  minute();
+  assert.deepEqual([world.asked.length, pill()], [0, ["Issues"]]);
+
+  world.kept = EVERY(TWO_SPACES);
+  draw();
+  await answer(OF_TWO);
+  assert.ok(!texts().includes(note.text));
+  world.kept = shut;
+  isSaid();
+  minute();
+  assert.deepEqual([world.asked.length, pill()], [1, ["Issues", "5"]], "what was last read still shows");
+});
+
+test("with ALL chosen, before the spaces are read both lists say that their teams are looked for, and when they can't be read, why in red", async () => {
+  newWorld({ kept: { ...EVERY([]), "hive-seen-all": null } });
+  const { draw, minute } = await panel();
+  assert.ok(draw().texts.some(({ text, color }) => text === "Looking for the Linear teams of all the spaces." && color === "muted"));
+  world.kept["hive-seen-all"] = { names: {}, away: [], problem: "Error: it broke" };
+  assert.ok(draw().texts.some(({ text, color }) => text === "Couldn't read the spaces, so no issues are read: Error: it broke" && color === "ansi1"));
+  minute();
+  assert.equal(world.asked.length, 0);
+});
+
 /** Each row is a way for the space you are in to have another team. */
 const CHANGES: [what: string, change: () => void][] = [
   ["you go to a space with another team", () => goTo("s2")],

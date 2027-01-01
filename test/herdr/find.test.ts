@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { found, foundIssues, lineOf } from "../../herdr/mods/hive/find.js";
+import { spaceNameOf } from "../../herdr/mods/hive/groups.js";
 
 const CARDS = [
   { id: "LAB-123", title: "Export orders as CSV", status: "Asking", text: "plan asks: Should it have a header line?", model: "fable", repo: "shop-api", spaceName: "acme" },
@@ -27,11 +28,16 @@ for (const [search, titles] of SEARCHES) {
 }
 
 const ISSUES = [
-  { identifier: "LAB-131", title: "Sort the orders by date", url: "https://linear.app/acme/issue/LAB-131", state: { name: "In Progress", type: "started" } },
-  { identifier: "LAB-130", title: "Export orders as CSV", url: "https://linear.app/acme/issue/LAB-130", state: { name: "Todo", type: "unstarted" } },
+  { identifier: "LAB-131", title: "Sort the orders by date", url: "https://linear.app/acme/issue/LAB-131", state: { name: "In Progress", type: "started" }, labels: ["Space/shop"] },
+  { identifier: "LAB-130", title: "Export orders as CSV", url: "https://linear.app/acme/issue/LAB-130", state: { name: "Todo", type: "unstarted" }, labels: [] },
 ];
 
-const ISSUE_SEARCHES: [search: string, identifiers: string[]][] = [
+/** Each row is a search, what it finds, and whether ALL is chosen, when each row shows its space. */
+const ISSUE_SEARCHES: [search: string, identifiers: string[], every?: true][] = [
+  ["shop", []],
+  ["Shop sort", ["LAB-131"], true],
+  ["space/shop", [], true],
+  ["null", [], true],
   ["", ["LAB-131", "LAB-130"]],
   ["lab-131", ["LAB-131"]],
   ["EXPORT", ["LAB-130"]],
@@ -41,9 +47,9 @@ const ISSUE_SEARCHES: [search: string, identifiers: string[]][] = [
   ["acme", []], // It is only in the links, which no row shows.
   ["unstarted", []],
 ];
-for (const [search, identifiers] of ISSUE_SEARCHES) {
-  test(`a search for "${search}" finds ${identifiers.length} of the issues`, () => {
-    assert.deepEqual(foundIssues(ISSUES, search).map(({ identifier }: { identifier: string }) => identifier), identifiers);
+for (const [search, identifiers, every] of ISSUE_SEARCHES) {
+  test(`a search for "${search}" finds ${identifiers.length} of the issues${every ? " with ALL chosen" : ""}`, () => {
+    assert.deepEqual(foundIssues(ISSUES, search, every && spaceNameOf).map(({ identifier }: { identifier: string }) => identifier), identifiers);
   });
 }
 

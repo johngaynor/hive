@@ -513,12 +513,23 @@ It reads nothing itself: it shows what the tile Space last read.
 
 - **Each row has a tag with the name of the card's hive space,** or that of its Herdr space when it is in no hive space, or in several. In Agents it is before the tag of the card's repo. The search box of Agents finds cards by it too.
 - **A click acts in the card's own space,** whichever you are in: an answer, a resume, Take over and Follow each open their tab there. Follow and Take over also have Herdr show their tab, so when it is in another space than the one you are in, that ends ALL. With a tab of theirs in which something still runs, they go to that one instead, whichever space it is in.
-- **All else goes on with the space that you are in,** which ALL doesn't change: Chat, also for the chat icon of a row in Needs you, Dependencies and Issues, Services, and the other views.
+- **All else goes on with the space that you are in,** which ALL doesn't change: Chat, also for the chat icon of a row in Needs you, Services, and the other views, also the column Todo of Pipeline.
 - **ALL ends** when you click a space in the menu, also the one that you are in, and when you come to another space in any other way. Going back doesn't bring it back. It stays when the panel is loaded again.
 - **A space on another computer isn't read,** and Needs you and Agents each say so, as in `studio is on another computer, so its cards aren't here.` Needs you then has that line in place of its picture of a hive, also when no card needs you.
 - **When a space or a repo can't be read,** both have a red line with why, as in `Couldn't read the cards of docs in acme: …`, and list only the cards of the others. When the read of all of them fails as one, as when hive's own script can't run, they say why over the cards that were read last.
 
 The panel reads all of them every five seconds, and closes the idle tabs of each space that it could read, as it otherwise does for the one that you are in.
+
+**[Dependencies and Issues](#the-issues-the-settings-and-the-chat) then have the issues of every space's teams,** in one list and one chart, and the count on the pill Issues is of them all:
+
+- **The teams are those that a repo of any of the spaces names** in `issues` in its `hive.yaml`, also of a space with one repo, and for a space whose repos name none, the team set for it in the settings. Each is read once. With no team at all, both say so.
+- **All of their open issues are listed,** whatever label of a space they have, also when that is of a space that Herdr doesn't have open. Dependencies draws the line from a blocker to what it blocks also between two spaces or teams.
+- **Each row of Issues has a tag with the name of its issue's space,** from the issue's label `Space/<name>`, and after it one with its repo's, from the label `Repo/<name>`. In a space with several repos that is open in Herdr, the repo's tag is as in that space's folder, so an issue without that label has `no repo`. Any other issue with no such label has no tag of a repo. One with no label of a space has the tag `no space`: no watch starts it from Todo until it has the label of its space. The search box finds issues by their space's name too.
+- **Pointing at a card of Dependencies names its space,** as in `Of the space acme`, or says that it has none.
+- **An issue is marked as having a card** when a card of any of the spaces is for it, and Dependencies has the bars of that card's steps.
+- **When the team of a repo of any space can't be told, no issues are read,** as in the folder of a space with several repos, and both say which, as in `Couldn't tell which Linear team docs in acme names, so no issues are read: …`. A space of which nothing can be read, which Needs you and Agents name, doesn't hold up the others: only the team set for it in the settings is then read. When the read of all the spaces fails as one before any has worked, both say why.
+
+They are read when you choose ALL, and then as those of one space are: every minute, on a click on either pill, and when the teams change. The issues of the space that you are in are still read every minute besides, for the column Todo of Pipeline.
 
 ## The view Routines
 

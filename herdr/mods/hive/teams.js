@@ -42,11 +42,15 @@ function listed(teams) {
  * keys of the teams that it is of, and `count` is how many issues it lists, or null before it has read any. `unread` has
  * the repos of a space with several whose team can't be told, each with why. Then no issues are read, so that comes first.
  * While `looking`, the space's teams aren't known yet, so with no list from before there is nothing to say of them.
- * @param {{ teams: string[], count: number | null, problem: string | null, unread?: { name: string, why: string }[], looking?: boolean }} at
+ * With `every`, all that is of every space, as with ALL chosen. `unseen` then says why the spaces couldn't be read, when
+ * they never were, so that their teams aren't known.
+ * @param {{ teams: string[], count: number | null, problem: string | null, unread?: { name: string, why: string }[], looking?: boolean, every?: boolean, unseen?: string | null }} at
  */
-export function issuesNote({ teams, count, problem, unread = [], looking = false }) {
-  if (looking && count === null && !problem) return "Looking for the space's Linear team.";
+export function issuesNote({ teams, count, problem, unread = [], looking = false, every = false, unseen = null }) {
+  if (looking && count === null && !problem) return every ? "Looking for the Linear teams of all the spaces." : "Looking for the space's Linear team.";
+  if (unseen !== null) return `Couldn't read the spaces, so no issues are read: ${unseen}`;
   if (unread.length > 0) return unread.map(({ name, why }) => `Couldn't tell which Linear team ${name} names, so no issues are read: ${why}`).join("\n");
+  if (teams.length === 0 && every) return "None of the spaces on this computer has a Linear team. Go to a space and set one in the settings: type the team's key, such as LAB.";
   if (teams.length === 0) return "This space has no Linear team. Set one in the settings: type the team's key, such as LAB.";
   if (problem) return `Couldn't read the issues of ${listed(teams)}: ${problem}`;
   if (count === null) return `Reading the open issues of ${listed(teams)}.`;

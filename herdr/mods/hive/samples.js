@@ -45,6 +45,7 @@ import { samples as viewsSamples } from "./views.js";
 export const GROUPS = {
   issues: (t, { issues }) => issues.samples(t),
   "issues-across": (t, { issues }) => issues.acrossSamples(t),
+  "issues-all": (t, { issues }) => issues.allSamples(t),
   "issues-agents": (t, { issues }) => issues.agentsSamples(t),
   "issues-agents-all": (t, { issues }) => issues.allAgentsSamples(t),
   chat: chatSamples,
