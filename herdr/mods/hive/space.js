@@ -35,7 +35,7 @@
 // the link in its row's box, Remove on a design for taking its link out of there, and
 // Update for moving the space's own factories to the newest commit of what they import,
 // all four with space-set.ts in place of repo.ts. Only the look of Update asks GitHub,
-// and its Apply moves them to the commits that the look showed. Only one look is open at a time.
+// and its Apply writes only the lines that the look showed. Only one look is open at a time.
 // The tile then reads the space again at once. Why hive refuses shows in the look's
 // place. Going to another view, or to another space, closes the look. To check a
 // factory can take a while, so a look of space-set.ts can be cancelled, or another
@@ -83,7 +83,7 @@ const NO_REPO_LEFT = "No card of the space starts until it has a repo again.";
 const NOTHING_CHANGED = "Nothing was changed.";
 const START_AGAIN = "A running hive watch of these repos has to be started again.";
 const FACTORY_SET = "Cards under way keep the factory that they started with.";
-const BEHIND = "The shared repo that it imports has a newer commit";
+const BEHIND = "A shared repo that it imports had another newest commit when hive last asked GitHub"; // hive has no history to tell which of two commits is older.
 /** What a design's row says after its link was set, and after it was taken out. */
 const DESIGN_SAYS = {
   set: "Cards under way keep their copy. New worktrees get no copy until the design is saved again.",
@@ -229,10 +229,10 @@ export function linkIn(typed, link) {
   return to === "" || to === link ? null : to;
 }
 
-/** What hive says of the change that `of` names, by its space and the folder, the link, the factory, the `update` with the `commits` that its look gave, or the kind of the design with the link `to` set for it, if any, as it makes it when `applies`, and otherwise only looks at it. */
-function saidOf({ space, folder, link, factory, update, commits = [], design, to }, applies) {
+/** What hive says of the change that `of` names, by its space and the folder, the link, the factory, the `update` with the import files that its look gave, as the JSON `shown`, or the kind of the design with the link `to` set for it, if any, as it makes it when `applies`, and otherwise only looks at it. */
+function saidOf({ space, folder, link, factory, update, shown, design, to }, applies) {
   const verb = applies ? "apply" : "look";
-  if (update !== undefined) return saidBy("space-set.ts", [verb, "update", space, ...commits], { timeout: SET_MS });
+  if (update !== undefined) return saidBy("space-set.ts", [verb, "update", space, ...(applies ? [shown] : [])], { timeout: SET_MS });
   if (factory !== undefined) return saidBy("space-set.ts", [verb, "factory", space, factory], { timeout: SET_MS });
   if (design !== undefined) return saidBy("space-set.ts", [verb, "design", space, design, ...(to === undefined ? ["remove"] : ["set", to])], { timeout: SET_MS });
   return saidBy("repo.ts", [space, ...(link === undefined ? [folder] : ["--remove", link]), ...(applies ? ["--apply"] : [])]);
@@ -240,9 +240,6 @@ function saidOf({ space, folder, link, factory, update, commits = [], design, to
 
 /** Whether a script runs that keeps every button of a change from taking a click: any but one that only looks at a factory, an update or a design. */
 const waitsFor = ({ busy, factory, update, design }) => busy === "apply" || (busy === "look" && factory === null && update === null && design === null);
-
-/** What Apply gives space-set.ts of each commit that the look at an update showed, as in acme/parts@<sha>, once for each repo. */
-const commitsOf = ({ imports }) => [...new Set(imports.map(({ repo, to }) => `${repo}@${to}`))];
 
 export class SpaceView {
   /** What the last read that worked said, as `space`, why the last one failed, as `problem`, if it did, and the id of the Herdr space that both are of, as `of`. */
@@ -398,7 +395,7 @@ export class SpaceView {
     const { busy, look } = this.edit;
     if (allChosen() || busy !== null || look?.change === undefined) return;
     const { change, ...of } = look;
-    this.run("apply", of.update === undefined ? of : { ...of, commits: commitsOf(change) }, cx);
+    this.run("apply", of.update === undefined ? of : { ...of, shown: JSON.stringify(change.imports) }, cx);
   }
 
   /** Closes the look, but not while its change is made. */

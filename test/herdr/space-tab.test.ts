@@ -333,10 +333,10 @@ for (const movedOn of [false, true]) {
     assert.deepEqual(behind(), ["space:ours"]);
     if (movedOn) commit((work) => writeFileSync(path.join(work, "newest"), ""));
     const set = (...args: string[]) => JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/space-set.ts"), ...args], { encoding: "utf8" }));
-    const [{ from, to, repo }] = set("look", "update", "acme").imports;
-    assert.equal(from, older);
+    const { imports } = set("look", "update", "acme");
+    assert.equal(imports[0].from, older);
     assert.deepEqual(behind(), ["space:ours"], "a look writes nothing in the space");
-    assert.equal(set("apply", "update", "acme", `${repo}@${to}`).written, true);
+    assert.equal(set("apply", "update", "acme", JSON.stringify(imports)).written, true);
     assert.deepEqual(behind(), []);
   });
 }
@@ -1141,7 +1141,7 @@ test("a factory that is behind says so in the Space tile and has Update, beside 
   const problem = "- steps: has none";
   assert.deepEqual(rows(), [["default", "hive's", "Use"], [...OURS, "behind", "Update"], ["forapi", "the space's", "behind", "Update", "Use"], ["broken", "the space's", "can't be used", "behind", "Update", problem]]);
   const word = it.see().ids.get("space-factory-1-behind");
-  assert.deepEqual([word.color, word.tip], ["ansi3", "The shared repo that it imports has a newer commit"]);
+  assert.deepEqual([word.color, word.tip], ["ansi3", "A shared repo that it imports had another newest commit when hive last asked GitHub"]);
   it.tick();
   await it.endLast(withOwn());
   assert.deepEqual(rows(), [["default", "hive's", "Use"], OURS, ["forapi", "the space's", "Use"], ["broken", "the space's", "can't be used", problem]]);
@@ -1161,7 +1161,7 @@ test("Update in the Space tile shows the lines of each import file under the row
   it.click("look-apply");
   assert.deepEqual(it.row(1), [...late, ...UPDATE_LINES, "Applying…", "Cancel"]);
   assert.ok(!("click" in it.see().ids.get("space-factory-1-update")), "it waits for the change");
-  assert.deepEqual(it.sets(), ["look update acme", `apply update acme acme/parts@${NEW} acme/more@${NEW}`]);
+  assert.deepEqual(it.sets(), ["look update acme", `apply update acme ${JSON.stringify(JSON.parse(updates().stdout).imports)}`]);
   await it.endLast(updates(true));
   assert.equal(it.reads(), reads + 1, "it reads at once");
   await it.endLast(withOwn());
@@ -1193,6 +1193,17 @@ test("why hive refuses an update shows in red under the row in the Space tile, a
   await it.endLast(using("default"));
   assert.deepEqual(textsOf(it, "factories").slice(-3), [why, NOTHING, "Close"]);
   assert.equal(it.texts().filter((text: string) => text === why).length, 1, "it isn't under the repos too");
+});
+
+test("an update that was written only in part says why in red in the Space tile, and not that nothing was changed", async () => {
+  const it = await updating("ours");
+  it.click("factory-1-update");
+  await it.endLast(updates());
+  it.click("look-apply");
+  const problem = "The space acme can't be updated, since hive can't write its import files";
+  await it.endLast(says({ problem }));
+  await it.endLast(withOwn("ours"));
+  assert.deepEqual([it.row(1), it.red(1)], [[...OURS, "behind", "Update", problem, "Close"], [problem]]);
 });
 
 const KEEP_COPY = "Cards under way keep their copy.";
