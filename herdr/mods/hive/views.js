@@ -17,13 +17,14 @@
 // and the rest keeps its room.
 import { div, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
+import { listed } from "./all-spaces.js";
 import { dollars } from "./fleet.js";
 import { rentedTotals } from "./head-rented.js";
 import { MONO } from "./issues.js";
 import { UNKNOWN, figureOf, needsOf } from "./needs.js";
 import { workingCount } from "./pieces.js";
 import { seen, sent } from "./seen.js";
-import { activeName, spaceSelector } from "./space-menu.js";
+import { chosenName, spaceSelector } from "./space-menu.js";
 import { machines, waiting } from "./tests.js";
 import { row as limitRow, shown as accountShown, usage } from "./usage.js";
 import { V3_VIEWS, applyV3View, pickV3View, v3View } from "./v3-view.js";
@@ -35,8 +36,8 @@ const LOGO = 72;
 export class ViewsHead {
   draw(t) {
     applyV3View();
-    const counts = countsOf(t, { at: seen(), answers: sent(), rows: machines(), waits: waiting(), account: accountShown(usage() ?? []), rented: rentedTotals() });
-    return head(t, seen().version, activeName(), v3View(), counts);
+    const counts = countsOf(t, { at: listed(), answers: sent(), rows: machines(), waits: waiting(), account: accountShown(usage() ?? []), rented: rentedTotals() });
+    return head(t, seen().version, chosenName(), v3View(), counts);
   }
 }
 
@@ -51,7 +52,7 @@ export function samples(t) {
 
 /**
  * The counts of the head row, in their order, each with its id, its figure and that one's colour, and its words. The one of the rented machines also has their price for an hour, and is drawn as a pill.
- * `at` is what the panel last read and `answers` what was answered, as seen.js has them, `rows` the machines and `waits` how
+ * `at` is what the panel lists, as `listed` of all-spaces.js gives it, `answers` what was answered, as seen.js has it, `rows` the machines and `waits` how
  * many runs wait, as tests.js shares them, `account` the account picked in the settings, or else the first, undefined before the first read,
  * and `rented` what is rented, as head-rented.js shares it, or null when that isn't known.
  */
@@ -74,8 +75,8 @@ function countsOf(t, { at, answers, rows, waits, account, rented }) {
 }
 
 /**
- * The row: the word hive, with `version` beside it when there is one to draw, the space selector, with `space` as the
- * active space's name, or null, and the switch, with `view` lit, then `counts`, as countsOf gives them, in the middle of what is
+ * The row: the word hive, with `version` beside it when there is one to draw, the space selector, with `space` as what
+ * chosenName gives, and the switch, with `view` lit, then `counts`, as countsOf gives them, in the middle of what is
  * left.
  * The space on both sides of the counts is only what is left over, so it goes first where the row is narrow. Then
  * the box of the counts shrinks, which starts at its left, so that those at its right end are cut off.

@@ -1,0 +1,361 @@
+// Starts hive: none
+// ALL in the space selector of the layout hive-v3: what is read while it is chosen, what
+// Needs you, Agents and the head row then list, in which space a click acts, and what ends it.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
+
+const V3 = JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", "herdr/layouts/hive-v3.json"), "utf8"));
+/** The node `id` in `node`, or undefined. */
+const find = (node: any, id: string): any => (node.id === id ? node : (node.children ?? []).map((kid: any) => find(kid, id)).find(Boolean));
+
+type Ended = { code: number; stdout: string; stderr: string };
+const says = (data: unknown): Ended => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
+const FAILS: Ended = { code: 1, stdout: "", stderr: "Error: it broke\n" };
+
+/** Herdr's spaces, of which the first is active. */
+const ONE = { id: "s1", name: "one", folder: "/code/api", active: true, tabs: [] as object[] };
+const TWO = { id: "s2", name: "two", folder: "/code/web", active: false, tabs: [] as object[] };
+const FAR = { id: "s3", name: "three", folder: "/code/far", active: false, tabs: [] as object[], machine: "studio" };
+
+const way = (key: string, command: string) => ({ key, step: "build", command: ["node", "cli.ts", command] });
+/** A card of the repo whose main folder is `repo`, as cards.ts gives it. */
+const card = (repo: string, name: string, status: string, more: object = {}) => ({
+  id: null, title: `About ${name}`, name, folder: `${repo}-worktrees/${name}`, status, text: "", since: 1000, steps: ["plan", "build"], at: 1, model: "", cost: null, pid: null, issue: null, link: null,
+  asks: null, resume: null, answer: null, take: null, noTake: null, stop: null, follow: null, said: null, clear: null, yours: false, repo: null, ...more,
+});
+const ASKS = { asks: { key: "q1", quick: "yes", text: "Should it?", brief: null, command: ["node", "cli.ts", "answer"] } };
+const STUCK = { resume: way("r1", "resume"), answer: way("r1", "answer"), take: way("r1", "take") };
+const RUNS = { pid: 7, stop: way("x1", "stop"), follow: ["node", "cli.ts", "follow"] };
+
+/** What a group has in the read of several spaces: the repo in its Herdr space's folder, as `repo`, and its cards. */
+type Its = { space: { id: string }; spaceName?: string | null; repo: string; cards?: any[] };
+/** What cards.ts prints of these groups, each with one repo. */
+const groupsOf = (its: Its[], more: object = {}) => ({
+  groups: its.map(({ space, spaceName = null }) => ({ herdrSpace: space.id, spaceName, labels: [] })),
+  cards: its.flatMap(({ space, spaceName = null, repo, cards = [] }) => cards.map((one) => ({ ...one, herdrSpace: space.id, spaceName, repo: path.basename(repo) }))),
+  reads: its.map(({ space, repo, cards = [] }) => ({ herdrSpace: space.id, repo, label: null, labels: [], allLabels: true, namesIn: {}, space: null, spaceUnsure: false, noRepo: null, noGitIn: null, repos: null, closed: [], unread: [], cards: cards.map(({ folder }) => ({ folder, repo: null })) })),
+  unread: [],
+  ...more,
+});
+/** What it prints of the active space alone. */
+const alone = (cards: object[]) => says({ repo: "/code/api", label: null, cards, watch: null, version: "1.2.3" });
+
+/** V3 in the space s1 of `spaces`, whose cards were read as `own`, with what Herdr kept from its last run. */
+async function v3(spaces: any[], own: object[] = [], kept: object = {}) {
+  fakeHerdr();
+  (globalThis as any).window = { paint_path: () => ({ size_full: () => ({ kids: [] }) }) }; // Herdr's own, for the lines of Dependencies and the hive scene.
+  newWorld({ layout: structuredClone(V3), spaces: structuredClone(spaces), kept });
+  world.answer = (what: string, asked: any) => {
+    if (what === "layout.select") find(world.layout, asked.stack).active = asked.child;
+    if (what === "space.select") goTo(asked.id);
+  };
+  const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+  const ended = new Set<number>();
+  const spawned: Promise<unknown>[] = [];
+  /** The part of the layout, or the dialog, that Herdr gives these props, with the timers that it set. */
+  const make = (props: object) => {
+    world.props = props;
+    const cx = context();
+    const view: any = new Hive();
+    view.init({}, cx);
+    spawned.push(...cx.spawned);
+    return { view, timers: cx.timers as { ms: number; tick: (cx: object) => void }[] };
+  };
+  const call = (body: (cx: any) => void) => {
+    const cx = context();
+    body(cx);
+    spawned.push(...cx.spawned);
+  };
+  const parts: Record<string, ReturnType<typeof make>> = Object.fromEntries(["reader", "views", "needs", "issues"].map((part) => [part, make({ part })]));
+  const draw = (part: string) => {
+    let all: any;
+    call((cx) => (all = drawn(parts[part]!.view.render(cx))));
+    return all as ReturnType<typeof drawn>;
+  };
+  /** The commands that are under way, each by its place, its script and what that was given. */
+  const underWay = () => world.asked.map(([, [file, ...args]]: [string, string[]], i: number) => ({ i, script: path.basename(file!), args })).filter(({ i }: { i: number }) => !ended.has(i)) as { i: number; script: string; args: string[] }[];
+  const end = async (i: number, how: Ended) => {
+    ended.add(i);
+    world.reads[i](how);
+    await new Promise(setImmediate);
+  };
+  const isOfAll = ({ script, args }: { script: string; args: string[] }) => script === "cards.ts" && args[0] === "--group";
+  const ofAll = () => underWay().filter(isOfAll);
+  const ofActive = () => underWay().filter((one) => one.script === "cards.ts" && !isOfAll(one));
+  const it = {
+    draw,
+    texts: (part: string) => draw(part).texts.map(({ text }) => text),
+    /** The reads for ALL that are under way, by what each was given. */
+    asks: () => ofAll().map(({ args }) => args),
+    /** The one read for ALL that is under way ends so. */
+    endAll: async (how: Ended) => {
+      const [one, ...more] = ofAll();
+      assert.ok(one !== undefined && more.length === 0, "one read for ALL is under way");
+      await end(one.i, how);
+    },
+    endActive: async (how: Ended) => {
+      for (const { i } of ofActive()) await end(i, how);
+    },
+    /** All that is under way but the reads for ALL ends, and what that starts, with `how` for a script. */
+    settle: async (how: Record<string, Ended>) => {
+      for (let round = 0; round < 10; round++) {
+        for (const { i, script } of underWay().filter((one) => !isOfAll(one))) if (how[script]) await end(i, how[script]!);
+        await new Promise(setImmediate);
+      }
+    },
+    /** The timer of a part that goes off every `ms`. */
+    tick: (part: string, ms: number) => parts[part]!.timers.filter((timer) => timer.ms === ms).forEach(({ tick }) => call(tick)),
+    click: (part: string, id: string) => {
+      const element = draw(part).ids.get(id);
+      assert.ok(element !== undefined && "click" in element, `${id} takes a click`);
+      call((cx) => element.click({}, cx));
+    },
+    /** A click in the dialog that was opened last. */
+    inDialog: (id: string) => {
+      const { view } = make({ ...world.overlays.at(-1).props, overlay: "o1" });
+      call((cx) => drawn(view.render(cx)).ids.get(id).click({}, cx));
+    },
+    /** A click on a line of the space menu. */
+    pick: (line: string) => {
+      const { view } = make({ part: "space-menu", overlay: "o1" });
+      call((cx) => drawn(view.render(cx)).ids.get(`space-menu-${line}`).click({}, cx));
+      draw("reader"); // Herdr draws all anew once something that is kept has changed.
+    },
+    /** Herdr loads the panel again. */
+    reloads: () => {
+      for (const part of Object.keys(parts)) parts[part] = make({ part });
+    },
+    selector: () => drawn(draw("views").ids.get("space-selector")).texts.map(({ text }) => text)[1],
+    menu: () => {
+      const { view } = make({ part: "space-menu", overlay: "o1" });
+      return drawn(view.render(context())).texts.map(({ text }) => text);
+    },
+    count: (name: string) => drawn(draw("views").ids.get(`v3-count-${name}`)).texts[0]!.text,
+  };
+  await it.endActive(alone(own));
+  return it;
+}
+
+/** Goes to the space with this id. */
+function goTo(id: string): void {
+  for (const space of world.spaces) space.active = space.id === id;
+}
+
+const ALL = "hive-all";
+const API = "/code/api";
+const WEB = "/code/web";
+
+test("a click on ALL, the first line of the space menu, closes the menu, asks Herdr for no space, has the tick alone and is the button's name, also once the panel is loaded again", async () => {
+  const it = await v3([ONE, TWO]);
+  assert.deepEqual(it.menu(), ["ALL", "✓", "one", "two"]);
+  assert.equal(it.selector(), "one");
+  it.pick(ALL);
+  assert.deepEqual([world.closed, world.runs.filter(([what]: [string]) => what === "space.select")], [["o1"], []]);
+  const isAll = () => assert.deepEqual([it.menu(), it.selector()], [["✓", "ALL", "one", "two"], "ALL"]);
+  isAll();
+  assert.deepEqual(it.asks(), [["--group", "s1", API, "--group", "s2", WEB]], "the cards of both spaces are read at once");
+  await it.endAll(says(groupsOf([{ space: ONE, repo: API }, { space: TWO, repo: WEB }])));
+  it.reloads();
+  isAll();
+  assert.equal(it.asks().length, 1, "and are read again");
+  assert.ok(it.texts("needs").includes("Looking for cards."), "what was read before the panel was loaded doesn't show");
+});
+
+test("with ALL chosen, Needs you, Agents and the counts have the cards of two spaces, each row with its hive space's name or else its Herdr space's, and the issues still go by the active space", async () => {
+  const mine = card(API, "mine", "Working", { id: "LAB-1", ...RUNS });
+  const stuck = card(API, "stuck", "Stuck", STUCK);
+  const asks = card(WEB, "asks", "Asking", { id: "LAB-2", ...ASKS });
+  const it = await v3([ONE, TWO], [mine, stuck], { "hive-teams": { s1: "LAB" } });
+  const before = structuredClone(world.kept["hive-seen"]);
+  it.pick(ALL);
+  assert.ok(it.texts("needs").includes("Looking for cards."));
+  await it.endAll(says(groupsOf([{ space: ONE, repo: API, cards: [stuck, mine] }, { space: TWO, spaceName: "beta", repo: WEB, cards: [asks] }])));
+
+  const needs = it.draw("needs");
+  assert.deepEqual([...needs.ids.keys()].filter((id) => String(id).startsWith("needs-card-")), [asks, stuck].map(({ folder }) => `needs-card-${folder}`), "those that ask come first, whichever space they are in");
+  const tagIn = (ids: Map<string, any>, id: string) => drawn(ids.get(id)).texts.map(({ text }) => text);
+  assert.deepEqual([asks, stuck].map(({ folder }) => tagIn(needs.ids, `needs-space-${folder}`)), [["beta"], ["one"]]);
+  assert.deepEqual(drawn(needs.ids.get("needs-figures")).texts.slice(0, 3).map(({ text }) => text), ["3", "/", "2"]);
+  assert.deepEqual([it.count("needs"), it.count("working")], ["2", "1"]);
+
+  it.click("issues", "tab-Agents");
+  const agents = it.draw("issues");
+  assert.deepEqual(drawn(agents.ids.get("tab-Agents")).texts.map(({ text }) => text), ["Agents", "3"]);
+  assert.deepEqual([asks, stuck, mine].map(({ folder }) => [`space-${folder}`, `repo-${folder}`].map((id) => tagIn(agents.ids, id)[0])), [["beta", "web"], ["one", "api"], ["one", "api"]]);
+  assert.deepEqual(tagIn(agents.ids, `card-${asks.folder}`).filter((text) => ["beta", "web"].includes(text)), ["beta", "web"], "the space's comes before the repo's");
+
+  assert.deepEqual(world.kept["hive-seen"], before, "what was read of the active space stays as it was");
+  it.click("issues", "tab-Issues");
+  const issue = (name: string) => ({ id: name, identifier: name, title: name, url: "https://linear.app", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, blockers: [] });
+  await it.settle({ "issues.ts": says({ issues: [issue("LAB-1"), issue("LAB-2")] }) });
+  const { ids } = it.draw("issues");
+  assert.deepEqual(["LAB-1", "LAB-2"].map((id) => [ids.has(`issue-${id}`), ids.has(`issue-card-${id}`)]), [[true, true], [true, false]], "only the active space's card marks its issue");
+});
+
+type V = Awaited<ReturnType<typeof v3>>;
+/** Each row is what is done on a card, the card, and how. */
+const ACTS: [what: string, card: any, act: (it: V, folder: string) => void, command: string[]][] = [
+  ["an answer", card(WEB, "theirs", "Asking", ASKS), (it, folder) => (it.click("needs", `needs-card-${folder}`), it.inDialog("ask-yes")), ["node", "cli.ts", "answer", "yes"]],
+  ["a resume", card(WEB, "theirs", "Stuck", STUCK), (it, folder) => (it.click("needs", `needs-card-${folder}`), it.inDialog("stuck-resume")), ["node", "cli.ts", "resume"]],
+  ["Take over", card(WEB, "theirs", "Stuck", STUCK), (it, folder) => (it.click("needs", `needs-card-${folder}`), it.inDialog("stuck-take")), ["node", "cli.ts", "take"]],
+  ["Follow", card(WEB, "theirs", "Working", RUNS), (it, folder) => (it.click("issues", "tab-Agents"), it.click("issues", `follow-${folder}`)), ["node", "cli.ts", "follow"]],
+];
+for (const [what, theirs, act, command] of ACTS) {
+  test(`with ALL chosen, ${what} on a card of a space other than the active one opens its tab in that card's space`, async () => {
+    const it = await v3([ONE, TWO]);
+    it.pick(ALL);
+    await it.endAll(says(groupsOf([{ space: ONE, repo: API }, { space: TWO, repo: WEB, cards: [theirs] }])));
+    act(it, theirs.folder);
+    it.tick("needs", 300); // Needs you sends what a dialog took.
+    await it.settle({ "cards.ts": says({ repo: WEB, cards: [theirs], noRepo: null, noGitIn: null }), "idle.ts": says({ idle: [], bare: [], gone: [], ended: [] }) });
+    const tabs = world.runs.filter(([asked]: [string]) => asked === "tab.new").map(([, { space, folder, argv }]: [string, any]) => ({ space, folder, argv }));
+    assert.deepEqual(tabs, [{ space: "s2", folder: theirs.folder, argv: command }]);
+  });
+}
+
+test("with ALL chosen, the dialog of a See PR card of another space has the card, and says so once it is gone", async () => {
+  const theirs = card(WEB, "theirs", "See PR", { at: 2, text: "ready to merge" });
+  const it = await v3([ONE, TWO]);
+  it.pick(ALL);
+  const has = (...cards: object[]) => it.endAll(says(groupsOf([{ space: ONE, repo: API }, { space: TWO, repo: WEB, cards }])));
+  await has(theirs);
+  it.click("needs", `needs-card-${theirs.folder}`);
+  world.props = { ...world.overlays[0].props, overlay: "o1" };
+  const { StandsDialog }: any = await import("../../herdr/mods/hive/stands-dialog.js");
+  const dialog = new StandsDialog(context());
+  const { THEME } = await import("../fake-herdr.ts");
+  const texts = () => drawn(dialog.draw(THEME)).texts.map(({ text }) => text);
+  assert.ok(texts().includes("ready to merge"));
+  it.tick("reader", 5000);
+  await has();
+  assert.ok(texts().includes("The card is gone."));
+});
+
+test("with ALL chosen, an answer that wasn't sent to a card of another space is said in Needs you, and goes once a read shows that hive has taken it", async () => {
+  const theirs = card(WEB, "theirs", "Asking", ASKS);
+  const it = await v3([ONE, TWO]);
+  it.pick(ALL);
+  const has = (...cards: object[]) => it.endAll(says(groupsOf([{ space: ONE, repo: API }, { space: TWO, repo: WEB, cards }])));
+  await has(theirs);
+  world.kept["hive-v3-unsent"] = { q1: { title: "Theirs", folder: theirs.folder, place: WEB, text: "yes", why: "It broke.", after: { card: theirs, of: "asks" } } };
+  const isSaid = () => it.draw("needs").ids.has("needs-unsent-q1");
+  it.tick("needs", 300);
+  assert.ok(isSaid());
+  it.tick("reader", 5000);
+  await has({ ...theirs, status: "Working", asks: null });
+  it.tick("needs", 300);
+  assert.ok(!isSaid());
+});
+
+/** Each row is a way to end ALL, chosen in s1, and the name that the button then has. */
+const ENDS: [what: string, end: (it: V) => void, name: string][] = [
+  ["choosing another space in the menu", (it) => it.pick("s2"), "two"],
+  ["choosing the space that is active already", (it) => it.pick("s1"), "one"],
+  [
+    "going to another space in Herdr, also once you are back",
+    (it) => {
+      goTo("s2");
+      assert.equal(it.selector(), "two", "before the panel has looked again");
+      it.draw("reader");
+      goTo("s1");
+      it.draw("reader");
+    },
+    "one",
+  ],
+];
+for (const [what, end, name] of ENDS) {
+  test(`${what} ends ALL, and a read for it that ends later changes nothing`, async () => {
+    const theirs = card(WEB, "theirs", "Asking", ASKS);
+    const all = says(groupsOf([{ space: ONE, repo: API }, { space: TWO, repo: WEB, cards: [theirs] }]));
+    const it = await v3([ONE, TWO]);
+    it.pick(ALL);
+    await it.endAll(all);
+    assert.ok(it.draw("needs").ids.has(`needs-card-${theirs.folder}`));
+    it.tick("reader", 5000);
+    end(it);
+    await it.endAll(all);
+    await it.endActive(alone([]));
+    assert.equal(it.selector(), name);
+    assert.equal(it.menu()[0], "ALL", "with no tick before it");
+    assert.ok(!it.draw("needs").ids.has(`needs-card-${theirs.folder}`));
+    assert.equal(world.kept["hive-seen-all"] ?? null, null);
+    it.tick("reader", 5000);
+    assert.deepEqual(it.asks(), [], "nothing is read for ALL any more");
+  });
+}
+
+const DOCS = { herdrSpace: "s2", repo: "docs", why: "It is shut." };
+/** Each row is what is missing, Herdr's other spaces, what the read has of s2, if it is read, what it can't read, the line that says it with its colour, and the count of what isn't there. */
+const MISSING: [what: string, others: object[], two: object | null, unread: object[], line: string, color: string, none: string][] = [
+  ["a space on another computer", [TWO, FAR], {}, [], "three is on another computer, so its cards aren't here.", "muted", "0"],
+  ["three spaces on another computer", [FAR, { ...FAR, id: "s4", name: "four" }, { ...FAR, id: "s5", name: "five" }], null, [], "three, four and five are on another computer, so their cards aren't here.", "muted", "0"],
+  ["a space that can't be read", [TWO], null, [{ herdrSpace: "s2", repo: null, why: "It is broken." }], "Couldn't read the cards of two: It is broken.", "ansi1", "–"],
+  ["a repo that can't be read", [TWO], { spaceName: "beta" }, [DOCS], "Couldn't read the cards of docs in beta: It is shut.", "ansi1", "–"],
+  ["a repo of no hive space that can't be read", [TWO], {}, [DOCS], "Couldn't read the cards of docs in two: It is shut.", "ansi1", "–"],
+];
+for (const [what, others, two, unread, line, color, none] of MISSING) {
+  test(`with ALL chosen and ${what}, the other cards show, and Needs you and Agents each say what is missing`, async () => {
+    const asks = card(API, "asks", "Asking", ASKS);
+    const it = await v3([ONE, ...others]);
+    it.pick(ALL);
+    assert.deepEqual(it.asks().map((args) => args.filter((_, i) => args[i - 1] === "--group")), [others.includes(TWO) ? ["s1", "s2"] : ["s1"]]);
+    await it.endAll(says(groupsOf([{ space: ONE, repo: API, cards: [asks] }, ...(two === null ? [] : [{ space: TWO, repo: WEB, ...two }])], { unread })));
+    it.click("issues", "tab-Agents");
+    for (const [part, id] of [["needs", `needs-card-${asks.folder}`], ["issues", `card-${asks.folder}`]] as const) {
+      const { ids, texts } = it.draw(part);
+      assert.ok(ids.has(id), part);
+      assert.deepEqual(texts.filter(({ text }) => text === line), [{ text: line, color }], part);
+    }
+    assert.equal(drawn(it.draw("needs").ids.get("needs-count-stuck")).texts[0]!.text, none);
+    assert.deepEqual([it.count("needs"), it.count("working")], ["1", none]);
+  });
+}
+
+test("with ALL chosen and every space on another computer, nothing is read for it, the counts are 0, and Needs you and Agents say only that", async () => {
+  const line = "three is on another computer, so its cards aren't here.";
+  const it = await v3([{ ...FAR, active: true }]);
+  it.pick(ALL);
+  await new Promise(setImmediate);
+  assert.deepEqual(it.asks(), []);
+  assert.deepEqual([it.count("needs"), it.count("working")], ["0", "0"]);
+  it.click("issues", "tab-Agents");
+  assert.deepEqual(drawn(it.draw("needs").ids.get("needs-rows")).texts.map(({ text }) => text), [line]);
+  const agents = it.texts("issues");
+  assert.ok(agents.includes(line) && !agents.some((text) => /^(No cards yet|Looking)/.test(text)));
+});
+
+test("with ALL chosen, a read that fails leaves the cards of the one before, and says why, also in the dialog of one", async () => {
+  const theirs = card(WEB, "theirs", "See PR", { at: 2, text: "ready to merge" });
+  const it = await v3([ONE, TWO]);
+  it.pick(ALL);
+  await it.endAll(says(groupsOf([{ space: ONE, repo: API }, { space: TWO, repo: WEB, cards: [theirs] }])));
+  it.tick("reader", 5000);
+  await it.endAll(FAILS);
+  it.click("issues", "tab-Agents");
+  const line = "Couldn't read the cards: Error: it broke";
+  for (const [part, id] of [["needs", `needs-card-${theirs.folder}`], ["issues", `card-${theirs.folder}`]] as const) {
+    const { ids, texts } = it.draw(part);
+    assert.deepEqual([ids.has(id), texts.filter(({ text }) => text === line)], [true, [{ text: line, color: "ansi1" }]], part);
+  }
+  assert.deepEqual([it.count("needs"), it.count("working")], ["1", "–"]);
+  const { seenIn } = await import("../../herdr/mods/hive/all-spaces.js");
+  const { cards, problem } = seenIn("s2");
+  assert.deepEqual([cards.map(({ folder }: { folder: string }) => folder), problem], [[theirs.folder], "Error: it broke"]);
+});
+
+test("after a read for ALL, each space that was read has its idle tabs in folders that are gone closed, and one whose read broke off keeps its own", async () => {
+  const spaces = [ONE, TWO, { ...FAR, machine: undefined }].map((space) => ({ ...space, tabs: [{ id: `t-${space.id}`, name: "hive: gone", active: true }] }));
+  const it = await v3(spaces);
+  await it.settle({ "idle.ts": says({ idle: [], bare: [], gone: [], ended: [] }) }); // The look at the active space's tabs, from before ALL.
+  Object.assign(world, {
+    panes: spaces.map(({ id }) => ({ tab: `t-${id}`, terminal: `m-${id}`, cwd: `/code/gone-${id}` })),
+    terminals: spaces.map(({ id }, i) => ({ address: `m-${id}`, foreground: { pid: 100 + i } })),
+  });
+  it.pick(ALL);
+  await it.endAll(says(groupsOf([{ space: ONE, repo: API }, { space: TWO, repo: WEB }], { unread: [{ herdrSpace: "s3", repo: null, why: "It broke off." }] })));
+  await it.settle({ "idle.ts": says({ idle: [100, 101, 102], bare: [], gone: spaces.map(({ id }) => `/code/gone-${id}`), ended: [] }) });
+  assert.deepEqual(world.runs.filter(([what]: [string]) => what === "tab.close").map(([, { id }]: [string, { id: string }]) => id), ["t-s1", "t-s2"]);
+});

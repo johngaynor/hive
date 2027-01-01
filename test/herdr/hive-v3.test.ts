@@ -547,13 +547,15 @@ test("the Chat section asks Herdr to show and focus the chat whichever view show
 const spacesOf = (count: number, active: string | null) => Array.from({ length: count }, (_, i) => ({ id: `s${i + 1}`, name: `space ${i + 1}`, active: `s${i + 1}` === active, tabs: [] }));
 
 /** Each row is Herdr's spaces, the name that the selector has, and its tooltip. */
-const SELECTED: [what: string, spaces: object[], name: string, tip: string][] = [
+const SELECTED: [what: string, spaces: object[], name: string, tip: string, all?: object][] = [
   ["the second of three spaces active", spacesOf(3, "s2"), "space 2", "space 2"],
+  ["ALL chosen", spacesOf(3, "s2"), "ALL", "ALL", { space: "s2" }],
   ["no space active", spacesOf(3, null), "–", "No space is active"],
 ];
-for (const [what, spaces, name, tip] of SELECTED) {
+for (const [what, spaces, name, tip, all] of SELECTED) {
   test(`in hive-v3, with ${what}, the space selector has the word Space, a light and ${name}`, async () => {
     start({ spaces });
+    if (all !== undefined) world.kept["hive-all-spaces"] = all;
     const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
     const selector = drawn(new ViewsHead().draw(THEME)).ids.get("space-selector");
     const { texts, fills } = drawn(selector);
@@ -565,14 +567,14 @@ for (const [what, spaces, name, tip] of SELECTED) {
 
 /** Each row is how many spaces Herdr has, and how high the dialog is that a click on the selector opens. */
 const HEIGHTS: [count: number, height: number][] = [
-  [0, 30], // Room for one line.
-  [3, 80],
-  [12, 305], // The most that fit.
-  [13, 320],
+  [0, 30], // Room for ALL.
+  [3, 105],
+  [11, 305], // The most that fit.
+  [12, 320],
   [40, 320],
 ];
 for (const [count, height] of HEIGHTS) {
-  test(`in hive-v3, a click on the space selector opens a dialog ${height} high with a line for each of ${count} spaces, in Herdr's order, that scrolls`, async () => {
+  test(`in hive-v3, a click on the space selector opens a dialog ${height} high with ALL and a line for each of ${count} spaces, in Herdr's order, that scrolls`, async () => {
     start({ spaces: spacesOf(count, "s2") });
     const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
     drawn(new ViewsHead().draw(THEME)).ids.get("space-selector").click({}, context());
@@ -586,7 +588,7 @@ for (const [count, height] of HEIGHTS) {
     const menu: any = new Hive();
     menu.init({}, cx);
     const { texts, ids } = drawn(menu.render(cx));
-    const lines = spacesOf(count, "s2").flatMap(({ name, active }) => (active ? ["✓", name] : [name]));
+    const lines = ["ALL", ...spacesOf(count, "s2").flatMap(({ name, active }) => (active ? ["✓", name] : [name]))];
     assert.deepEqual(texts.map(({ text }) => text), lines);
     assert.equal(ids.get("space-menu-lines").scrollsY, true);
     assert.deepEqual([world.asked, world.runs, world.closed], [[], [], []], "it reads nothing, and nothing is picked yet");

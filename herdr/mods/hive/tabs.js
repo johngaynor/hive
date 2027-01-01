@@ -5,7 +5,8 @@
 // also one that hive didn't open.
 import { appHome, exec, panes, run, spaces, terminals } from "herdr";
 import { cardFolders, claim, followName, followTabs, hiveTabs, isBusy, replaced, tabName, takeName, toClose } from "./closing.js";
-import { answerTabs, seen, tabOf, tellAnswerTabs } from "./seen.js";
+import { listed } from "./all-spaces.js";
+import { answerTabs, tabOf, tellAnswerTabs } from "./seen.js";
 
 /** Whether tabs are being looked at, so that two looks don't close the same tab twice. */
 let looking = false;
@@ -84,7 +85,7 @@ export async function openAnswer(card, argv, key, spaceId) {
   if (space !== undefined && !space.machine) {
     const tabs = hiveTabs(space, panes(), terminals());
     const { idle } = await probe(tabs);
-    const old = replaced({ tabs: unchanged(space.id, tabs), card, idle, cards: seen().cards ?? [], answers: answerTabs().tabs });
+    const old = replaced({ tabs: unchanged(space.id, tabs), card, idle, cards: listed().cards ?? [], answers: answerTabs().tabs });
     const left = await close(old);
     // One that Herdr can't close is still there, and must not pass for the answer's own.
     before = before.filter((id) => !old.includes(id) || left.some((tab) => tab.id === id));
@@ -148,7 +149,7 @@ async function tabsNamed(name, card) {
   if (named.length === 0) return { busy: undefined, idle: [] };
   const tabs = named.map(({ tab }) => tab);
   const { idle, gone } = await probe(tabs, tabs.flatMap((tab) => cardFolders(tab, tab.folders)));
-  const its = followTabs({ tabs, name, card, cards: seen().cards ?? [], gone });
+  const its = followTabs({ tabs, name, card, cards: listed().cards ?? [], gone });
   const there = tabIds();
   // One that has changed since the look began may have something running in it by now.
   const busy = named.find(({ space, tab }) => its.includes(tab) && there.includes(tab.id) && (isBusy(tab, idle) || unchanged(space, [tab]).length === 0));

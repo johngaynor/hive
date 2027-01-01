@@ -1,0 +1,116 @@
+// ALL, the first line of the space selector's menu, which has Needs you, Agents and the
+// counts of the head row show the cards of every Herdr space on this computer.
+//
+// ALL is no space of Herdr's. Herdr's active space stays the one that it was when ALL was
+// chosen, and all that isn't named here goes on with that one, from `seen` in seen.js.
+// ALL ends when a space is chosen in the menu, and when another space becomes active. That
+// it is chosen is kept with setShared, so that it lasts when the panel is loaded again.
+//
+// main.js reads the cards of all the spaces at once while ALL is chosen. `listed` has them
+// for what lists them, and `seenIn` has what was read of one of the spaces, in the form that
+// `seen` has, for the dialogs and for what is sent to a card. With ALL not chosen, both are
+// what `seen` gives.
+import { setShared, shared, spaces } from "herdr";
+import { seen } from "./seen.js";
+
+/** The line of ALL in the menu: its id, which no space of Herdr's has, and its name, which is the button's too. */
+export const ALL = { id: "hive-all", name: "ALL" };
+
+const CHOSEN = "hive-all-spaces";
+const READ = "hive-seen-all";
+
+const activeId = () => spaces().find((space) => space.active)?.id ?? null;
+
+/** Whether ALL is chosen. It no longer is once another space is active than when it was chosen, also before endAll has been called. While none is active, it still is. */
+export function allChosen() {
+  const chosen = shared(CHOSEN) ?? null;
+  if (chosen === null) return false;
+  const active = activeId();
+  return active === null || active === chosen.space;
+}
+
+/** Chooses ALL. */
+export function chooseAll() {
+  if (allChosen()) return;
+  tellAll(null); // What an ALL that has just ended had read.
+  setShared(CHOSEN, { space: activeId() });
+}
+
+/** Ends ALL, if it is still kept as chosen, and forgets what was read for it. */
+export function endAll() {
+  if ((shared(CHOSEN) ?? null) !== null) setShared(CHOSEN, null);
+  tellAll(null);
+}
+
+/** Whether ALL is still kept as chosen though it has ended, so that endAll has to be called. Without that, it would be chosen again once its space is active again. */
+export const hasEnded = () => (shared(CHOSEN) ?? null) !== null && !allChosen();
+
+/**
+ * What main.js last read for ALL, or null before the first read. It has the `groups`, `cards`, `reads` and `unread` of
+ * GroupsOverview in src/card/overview-groups.ts, which are missing until a read has worked. `names` has the name of
+ * each Herdr space that was read, by its id, and `away` the names of those on other computers. After a read that
+ * failed, `problem` says why, and the rest is from the one before.
+ */
+export function seenAll() {
+  return shared(READ) ?? null;
+}
+
+export function tellAll(read) {
+  if (JSON.stringify(read) !== JSON.stringify(seenAll())) setShared(READ, read); // It has every part of Herdr drawn again.
+}
+
+/**
+ * What Needs you, Agents and the head row's counts list. With ALL not chosen, it is what `seen` gives. Else it has
+ * `all` as true, whether anything was `read` yet, the `cards` of every space, missing until then, each with the id of
+ * its `herdrSpace` and as `spaceName` the name that its row shows, `unread`, as unreadRepos in card-list.js takes it,
+ * `elsewhere`, the line on the spaces on other computers, or null, and the `problem` of a read that failed.
+ */
+export function listed() {
+  if (!allChosen()) return seen();
+  const { names = {}, away = [], groups = [], cards, unread = [], problem } = seenAll() ?? {};
+  const nameOf = (id) => groups.find(({ herdrSpace }) => herdrSpace === id)?.spaceName ?? names[id] ?? id;
+  return {
+    all: true,
+    space: ALL.id,
+    read: cards !== undefined,
+    cards: cards?.map((card) => ({ ...card, spaceName: card.spaceName ?? names[card.herdrSpace] ?? card.herdrSpace })),
+    unread: unread.map(({ herdrSpace, repo, why }) => ({ name: repo === null ? nameOf(herdrSpace) : `${repo} in ${nameOf(herdrSpace)}`, why })),
+    elsewhere: elsewhereLine(away),
+    problem,
+  };
+}
+
+/** The line on the spaces with these names, which are on other computers, or null with none. */
+function elsewhereLine(names) {
+  if (names.length === 0) return null;
+  if (names.length === 1) return `${names[0]} is on another computer, so its cards aren't here.`;
+  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)} are on another computer, so their cards aren't here.`;
+}
+
+/**
+ * What was read of the Herdr space with the id `space`, in the form that `seen` has. Its cards have that id as
+ * `herdrSpace`. It is what `seen` gives with no id, with ALL not chosen, and for a space that wasn't read for ALL. Of
+ * one whose read broke off, there is only why, as its `problem`.
+ */
+export function seenIn(space) {
+  const all = allChosen() ? seenAll() : null;
+  if (all === null || space === undefined || !Object.hasOwn(all.names, space)) return seen();
+  const its = all.reads?.find(({ herdrSpace }) => herdrSpace === space);
+  if (its === undefined) return { space, cards: [], problem: all.problem ?? all.unread?.find(({ herdrSpace, repo }) => herdrSpace === space && repo === null)?.why };
+  const { herdrSpace: _, cards, space: hiveSpace, spaceUnsure, ...read } = its;
+  const whole = new Map(all.cards.map((card) => [card.folder, card]));
+  return {
+    ...read,
+    space,
+    hiveSpace: spaceUnsure ? null : hiveSpace,
+    // The card of a repo that two spaces lead to is in the list only once, as the first one's.
+    cards: cards.flatMap(({ folder, repo }) => (whole.has(folder) ? [{ ...whole.get(folder), herdrSpace: space, repo }] : [])),
+    problem: all.problem,
+  };
+}
+
+/** What was read of each space whose cards are listed: with ALL chosen, of all that were read, and else of the active one. */
+export function seenEach() {
+  const reads = allChosen() ? seenAll()?.reads : undefined;
+  return reads === undefined ? [seen()] : reads.map(({ herdrSpace }) => seenIn(herdrSpace));
+}

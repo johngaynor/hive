@@ -15,6 +15,10 @@
 // is also what can end the pick of a card, as card-pick.js says. With each, it has
 // chat.js end the chats that came back as a bare shell.
 //
+// While ALL is chosen in the space selector, it also reads the cards of every space on this
+// computer at once, for what all-spaces.js names, and closes the idle tabs of each. It has
+// ALL end once another space is active.
+//
 // It also reads the limits of the Claude accounts every 2 minutes, for the settings, the
 // bar and the head row's counts, and every 15 seconds what is rented, for two of those
 // counts, as head-rented.js says. As it starts, it clears the cards, the limits and what
@@ -50,6 +54,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
+import { allChosen, endAll, hasEnded, seenAll, seenEach, tellAll } from "./all-spaces.js";
 import { AskDialog } from "./ask-dialog.js";
 import { AutoscalerTile } from "./autoscaler-tile.js";
 import { BalanceTile } from "./balance.js";
@@ -145,8 +150,19 @@ async function readRest() {
   }
 }
 
-async function readIn(folders) {
-  const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/cards.ts`, ...folders]);
+/** The cards of all these spaces at once, in the form that seenAll of all-spaces.js has. With none of them, nothing is read. */
+async function readAll(all) {
+  if (all.length === 0) return { groups: [], cards: [], reads: [], unread: [] };
+  const { groups, cards, reads, unread } = await readIn(all.flatMap((space) => ["--group", space.id, ...folders(space)]));
+  return { groups, cards, reads, unread };
+}
+
+/** The main folders of the repos whose cards were read, by what `seen` or `seenIn` gives. */
+const mainsOf = ({ repo, repos }) => (repo ? [repo] : (repos ?? []).map(({ folder }) => folder));
+
+/** What cards.ts prints, given `args`, which are folders, or groups of them. */
+async function readIn(args) {
+  const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/cards.ts`, ...args]);
   if (code !== 0) throw new Error(stderr.trim().split("\n").find((line) => line.includes("Error")) ?? `node ended with ${code}`);
   return JSON.parse(stdout);
 }
@@ -160,6 +176,7 @@ export default class Hive extends View {
     this.read = {};
     this.told = "";
     this.busy = false;
+    this.busyAll = false;
     if (checking()) {
       this.issues = new IssuesSection(cx); // It has a search box, which can't be made while drawing. Nor can the boxes of the settings and the tile Space.
       this.settings = new Settings(cx);
@@ -169,10 +186,15 @@ export default class Hive extends View {
     applyBar(); // As the settings chose it, which Herdr kept over a restart.
     // Herdr keeps these from its last run, when they would pass for the cards and the figures now, as in the head row's counts.
     tell({});
+    tellAll(null);
     tellUsage(null);
     tellRentedTotals(null);
-    cx.timer.every(READ_MS, (cx) => this.look(cx));
-    this.look(cx);
+    const look = (cx) => {
+      this.look(cx);
+      this.lookAll(cx);
+    };
+    cx.timer.every(READ_MS, look);
+    look(cx);
     for (const [reads, ms] of [[new UsageReads(), LIMITS_MS], [new RentedReads(), RENTED_MS]]) {
       cx.timer.every(ms, (cx) => reads.read(cx));
       reads.read(cx);
@@ -181,6 +203,12 @@ export default class Hive extends View {
 
   /** Has the chats that came back as a bare shell ended, reads the repo's cards and watch, and this computer's dispatcher, notifier and hive remote, and tells the other parts. */
   look(cx) {
+    // Before all that can put the look off, or ALL would be back once its space is active again. In a spawn, as this can be called while drawing.
+    if (hasEnded()) {
+      cx.spawn(async () => {
+        if (hasEnded()) endAll();
+      });
+    }
     const hidden = this.told !== "" && window()?.visible === false; // The first look is never put off.
     if (hidden) return;
     endShells().catch(() => {}); // Whatever becomes of the reads of the cards, also of one that never ends, as the chats of every space are looked at.
@@ -200,8 +228,8 @@ export default class Hive extends View {
       this.busy = false;
       if (activeSpace()?.id !== space?.id) return this.look(cx); // You have gone to another space meanwhile.
       this.read = { ...read, hiveSpace: read.spaceUnsure ? null : (read.space ?? null), space: space?.id };
-      // Only for cards that were read, since a failed read says nothing of what has ended.
-      if (!read.problem && space && !space.machine) closeIdle(space.id, read.cards, read.repo ? [read.repo] : (read.repos ?? []).map(({ folder }) => folder)).catch(() => {});
+      // Only for cards that were read, since a failed read says nothing of what has ended. With ALL chosen, lookAll does it for each space.
+      if (!read.problem && space && !space.machine && !allChosen()) closeIdle(space.id, read.cards, mainsOf(read)).catch(() => {});
       // A redraw draws the whole window again, so only when something here has changed.
       const now = JSON.stringify(this.read);
       if (now === this.told) return;
@@ -212,9 +240,38 @@ export default class Hive extends View {
     });
   }
 
+  /** While ALL is chosen, reads the cards of every space on this computer, tells the parts that list them, and closes the idle tabs of each space that was read. */
+  lookAll(cx) {
+    if (this.busyAll || !allChosen()) return;
+    if (seenAll() !== null && window()?.visible === false) return; // The first look is never put off.
+    this.busyAll = true;
+    const here = spaces().filter(({ machine }) => !machine);
+    const names = Object.fromEntries(here.map(({ id, name }) => [id, name]));
+    const away = spaces().filter(({ machine }) => machine).map(({ name }) => name);
+    cx.spawn(async (cx) => {
+      let read;
+      try {
+        read = { ...(await readAll(here)), names, away };
+      } catch (error) {
+        const before = seenAll() ?? {};
+        read = { ...before, names: { ...before.names, ...names }, away, problem: error.message }; // What the last look found still shows.
+      }
+      this.busyAll = false;
+      if (!allChosen()) return;
+      tellAll(read);
+      cx.notify();
+      if (read.problem !== undefined) return;
+      // One after another, since closeIdle does nothing while it is at work already. They are taken before the first, as ALL can end meanwhile.
+      for (const at of seenEach()) await closeIdle(at.space, at.cards, mainsOf(at)).catch(() => {});
+    });
+  }
+
   render(cx) {
     const t = theme();
-    if (this.section === null && !checking() && activeSpace()?.id !== this.space?.id) this.look(cx);
+    if (this.section === null && !checking()) {
+      if (activeSpace()?.id !== this.space?.id) this.look(cx);
+      if (allChosen() && seenAll() === null) this.lookAll(cx); // It has just been chosen.
+    }
     // `herdr-app check` draws this once, and stops it after about 50 ms, with "interrupted" wherever it then is. All the
     // samples together don't fit in that, so the check runs once for each group of samples.js, which checked.js names in a
     // copy of the mod. A new samples function goes in samples.js, and each group stays under the 20,000 builder calls that

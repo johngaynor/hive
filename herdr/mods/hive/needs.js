@@ -20,6 +20,8 @@
 //
 // main.js reads the cards, and the tile Test runs reads the machines, which tests.js
 // shares. This draws them, and says why there are no cards in the words of card-list.js.
+// With ALL chosen in the space selector, the cards are those of every space, as
+// all-spaces.js has them, and each row has the name of its space.
 // A card whose answer or resume is on its way counts as Working, as it does in the
 // list there.
 //
@@ -33,6 +35,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, run, window } from "herdr";
+import { listed, seenEach } from "./all-spaces.js";
 import { AGE_MS, COLORS, stepBars, stepsTip } from "./card-look.js";
 import { noCardsNote, unreadRepos } from "./card-list.js";
 import { NEEDS, shownAs } from "./answers.js";
@@ -42,11 +45,12 @@ import { DARK } from "./hive-art.js";
 import { SAMPLED, SCENE_MS, paintScene } from "./hive-scene.js";
 import { MONO } from "./issues.js";
 import { CLOUDS, Scene, risen } from "./moving.js";
-import { seen, sent, tellToSend, tellUnsent, toSend, unsent } from "./seen.js";
+import { sent, tellToSend, tellUnsent, toSend, unsent } from "./seen.js";
 import { Sending, dropTaken, letGo, placeOf, sharedFailures, unsentLine } from "./sending.js";
 import { ChatStarter, chatIcon } from "./space-chat.js";
 import { openStands } from "./stands-dialog.js";
 import { openStuck } from "./stuck-dialog.js";
+import { repoTag } from "./switch.js";
 import { machines } from "./tests.js";
 import { frame } from "./tile.js";
 import { NO_REPO } from "./watching.js";
@@ -93,7 +97,7 @@ export class NeedsSection {
   }
 
   draw(t, _narrow, width) {
-    const at = seen();
+    const at = listed();
     const list = listOf(at);
     this.moves = !list.shows;
     this.fit(list, width);
@@ -130,7 +134,7 @@ export function stoodFor(since, now = Date.now()) {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
-/** The first message of the chat that looks into a card, on one line: which card it is, how it stands and for how long, as its row says that, and its worktree. It names no step for a card that has none or is past them all, and the repo only in a space with several, since only its cards have one. */
+/** The first message of the chat that looks into a card, on one line: which card it is, how it stands and for how long, as its row says that, and its worktree. It names no step for a card that has none or is past them all, and the repo only in a space with several or with ALL chosen, since only those cards have one. */
 export function lookIntoCard({ id, name, title, folder, repo, status, since, steps, at }) {
   const step = steps[at] === undefined ? "" : ` at the step ${steps[at]}`;
   return `Look into the card ${id ?? name}: ${title}, which is ${status}${step} for ${stoodFor(since)}, in ${folder}${repo ? `, of the repo ${repo}` : ""}.`;
@@ -174,12 +178,23 @@ export function samples(t) {
   });
 }
 
+/** The same with ALL chosen: rows with the names of their spaces, one of them too long for its tag, over which are a repo that can't be read and a space on another computer, also in a narrow tile. */
+export function allSamples(t) {
+  const cards = ["acme", "a-space-with-a-name-that-is-too-long-for-its-tag"].map((spaceName, i) => ({
+    id: `LAB-${123 + i}`, title: "Export orders as CSV", name: `export-${i}`, folder: `/code/export-${i}`, status: ["Asking", "Stuck"][i], steps: ["plan", "build", "review", "pr"], at: i, since: 0, repo: "api", spaceName, asks: null, resume: null,
+  }));
+  const at = { all: true, read: true, cards, unread: [{ name: "docs in acme", why: "fatal: not a git repository" }], elsewhere: "studio is on another computer, so its cards aren't here." };
+  const list = listOf(at, {});
+  const chat = { folder: "/code/api", away: false, problem: null, change: () => {} };
+  return [760, 300].map((width, i) => div().id(`needs-all-sample-${i}`).w(width).h(TILE).flex_none().child(tile(t, list, { combs: [], now: SAMPLED, rented: 0 }, chat, width)));
+}
+
 /** A count of cards as it shows. When not all of the cards could be read, `known` is false. A 0 could then hide a card, so a dash stands for it. */
 export const figureOf = (count, known) => (count > 0 || known ? String(count) : UNKNOWN);
 
 /**
  * The cards that need you, for this tile and the head row of hive-v3, so that the two can't differ. `at` is what the
- * panel last read, as seen.js has it, and `answers` what was answered, as its `sent` gives it. It gives the `cards` as they
+ * panel lists, as `listed` of all-spaces.js gives it, and `answers` what was answered, as its `sent` gives it. It gives the `cards` as they
  * show, the `rows`, which are those that need you, in their order, whether all of the cards could be read, as `known`, and
  * how many need you, as its `figure` and the name of that one's `color`.
  */
@@ -193,15 +208,18 @@ export function needsOf(at, answers) {
 
 /**
  * What the tile has to list, and whether that is anything, as `shows`. Its rows then show, and else the hive scene does.
- * `at` is what the panel last read, as seen.js has it, and `failures` the answers that hive didn't get, as `unsent` there
- * has them. It gives what needsOf does, as `needs`, the note on why there are no cards, or null, whether that is a
- * `problem`, a line for each repo that is `unread`, and the failures that are `lost`, each with its key. Those that were
- * sent from another place aren't among them.
+ * `at` is what the panel lists, as `listed` of all-spaces.js gives it, and `failures` the answers that hive didn't get, as
+ * `unsent` in seen.js has them. It gives what needsOf does, as `needs`, the note on why there are no cards, or null,
+ * whether that is a `problem`, a line for each repo that is `unread`, the line on the spaces that are `elsewhere`, or null,
+ * and the failures that are `lost`, each with its key. Those that were sent from another place aren't among them. With ALL
+ * chosen, that is one that no space that was read has.
  */
 function listOf(at, failures = unsent()) {
   const needs = needsOf(at, sent());
-  const lost = Object.entries(failures).filter(([, { place }]) => place === placeOf(at));
-  return { needs, note: noCardsNote(at), problem: Boolean(at.problem), unread: unreadRepos(at), lost, shows: !needs.known || needs.rows.length > 0 || lost.length > 0 };
+  const places = (at.all ? seenEach() : [at]).map(placeOf);
+  const lost = Object.entries(failures).filter(([, { place }]) => places.includes(place));
+  const elsewhere = at.elsewhere ?? null;
+  return { needs, note: noCardsNote(at), problem: Boolean(at.problem), unread: unreadRepos(at), elsewhere, lost, shows: !needs.known || needs.rows.length > 0 || lost.length > 0 || elsewhere !== null };
 }
 
 /** How high the tile is asked to be for what listOf gives, when it is `width` wide. */
@@ -211,15 +229,16 @@ const heightOf = (list, width) => (list.shows ? TILE : sceneOf(width, LAYOUTS[LA
 function tile(t, list, moment, chat, width) {
   return frame(t).gap(8)
     .child(head(t, list.needs, moment.rented))
-    .child(list.shows ? listed(t, list, chat) : scene(moment, width));
+    .child(list.shows ? rowsBox(t, list, chat) : scene(moment, width));
 }
 
 /** What the tile lists: its notes, and a row for each card that needs you. The notes scroll with the rows, since why a space can't be used can be longer than the tile. Why the last chat couldn't start is there only with a row, whose chat icon can start the next one. */
-function listed(t, { needs: { rows }, note, problem, unread, lost }, chat) {
+function rowsBox(t, { needs: { rows }, note, problem, unread, elsewhere, lost }, chat) {
   const names = nameWidth(rows);
   return v_flex().id("needs-rows").flex_1().min_h(0).pr(8).overflow_y_scrollbar()
     .when(note !== null, (el) => el.child(line(problem ? t.ansi1 : t.muted, note)))
     .children(unread.map((why) => line(t.ansi1, why)))
+    .when(elsewhere !== null, (el) => el.child(line(t.muted, elsewhere)))
     .children(lost.map(([key, failure]) => notSent(t, key, failure)))
     .when(chat.problem !== null && rows.length > 0, (el) => el.child(line(t.ansi1, chat.problem)))
     .children(rows.map((card) => row(t, card, names, chat)));
@@ -299,7 +318,7 @@ function textWidth(text) {
 }
 
 function row(t, card, width, chat) {
-  const { id, name, title, folder, status, since, steps, at, asks } = card;
+  const { id, name, title, folder, status, since, steps, at, asks, spaceName } = card;
   const color = t[COLORS[status]];
   const open = asks ? openAsk : status === "Stuck" ? openStuck : ["See PR", "No PR"].includes(status) ? openStands : null;
   return h_flex().id(`needs-card-${folder}`).flex_none().w_full().h(26).gap(8).items_center().border_t(1).border_color(t.border)
@@ -307,6 +326,7 @@ function row(t, card, width, chat) {
     .child(div().id(`needs-light-${folder}`).flex_none().size(7).rounded_full().bg(color))
     .child(div().flex_none().w(STATUS).truncate().text_size(11).font_semibold().text_color(color).child(status))
     .child(div().id(`needs-name-${folder}`).flex_none().w(width).truncate().text_color(t.dim).tooltip(id ?? name).child(id ?? name))
+    .when(Boolean(spaceName), (el) => el.child(repoTag(t, `needs-space-${folder}`, spaceName)))
     .child(div().id(`needs-title-${folder}`).flex_1().min_w(0).truncate().font_semibold().text_color(t.foreground).tooltip(title).child(title))
     .when(steps.length > 0, (el) => el.child(h_flex().id(`needs-steps-${folder}`).flex_none().gap(3).items_center().tooltip(stepsTip(steps, at))
       .children(stepBars(t, steps, at, color))))
