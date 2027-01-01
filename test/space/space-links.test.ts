@@ -2,7 +2,7 @@
 // What hive space repo does about a link that it can't follow, and hive space remove.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readlinkSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readlinkSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -258,7 +258,7 @@ test("hive space repo --remove <name> takes out each of two links that can't be 
 /** A repo in a space of its own with the space's own factory small, and the space's folder, name and the name of its link to the repo. */
 function spaced(t: TestContext): { checkout: string; space: string; name: string; link: string } {
   const { checkout, name } = newRepo(t);
-  const space = inSpace(t, checkout, { name, factories: ["small"] });
+  const space = inSpace(t, checkout, { name, file: "factory: default\n", factories: ["small"] });
   return { checkout, space, name, link: path.basename(path.dirname(checkout)) };
 }
 
@@ -298,7 +298,6 @@ for (const [what, inProject, add] of BARE) {
     git(path.dirname(a), "init", "--quiet", "--bare", bare);
     if (inProject) writeFileSync(path.join(project, ".git"), "gitdir: ./bare.git\n");
     symlinkSync(inProject ? project : bare, path.join(space, "repos/bare"));
-    cpSync(DEFAULT, path.join(space, "factories/own"), { recursive: true }); // Without one, hive space remove looks for no card under way.
     const says = () =>
       [["repo", name, b, "--add"], ["repo", name, "--remove", path.basename(old)], ["remove", name], ["rename", name, `${name}-now`]].map((args) => {
         const { status, stdout, stderr } = hive(b, "space", ...args, "--dry-run");
@@ -437,7 +436,7 @@ test("hive space remove refuses a space with a factory of its own while git can'
   assert.equal(existsSync(space), false);
 
   const none = newRepo(t);
-  const plain = inSpace(t, none.checkout, { name: none.name });
+  const plain = inSpace(t, none.checkout, { name: none.name, file: "factory: default\n" });
   rmSync(path.join(none.checkout, ".git/HEAD"));
   assert.equal(hive(path.dirname(checkout), "space", "remove", none.name).status, 0);
   assert.equal(existsSync(plain), false);

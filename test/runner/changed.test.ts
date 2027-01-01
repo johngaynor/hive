@@ -307,8 +307,8 @@ const HIVES_OWN: [file: string, areas: string[]][] = [
   ["test/fake-telegram.ts", ["card/trial", "herdr/settings", "install", "notify/notifier", "notify/notifier-acts", "notify/notifier-brief", "notify/notifier-chats", "notify/notifier-events", "notify/notifier-merges"]],
   ["test/notify/notifier-shared.ts", ["card/trial", "notify/notifier-acts", "notify/notifier-brief", "notify/notifier-chats", "notify/notifier-events", "notify/notifier-merges"]],
   ["test/changed.yaml", ["git/git-hardened", "repo/commands", "runner/changed"]],
-  ["factories/default/imports/base.yaml", ["card/cli-chat", "card/cli-watch", "cli", "factory", "fixture", "herdr/factory-tile", "herdr/space-tab", "routine/routine-start", "routine/routine-stop", "runner/changed", "space/space", "space/space-commands", "watch/watch-factory", "watch/watch-fixes", "watch/watch-protected", "watch/watch-todo", "watch/watching-space"]],
-  ["factories/docs/factory.yaml", ["cli", "factory", "fixture", "herdr/factory-tile", "space/space", "watch/watch-automerge"]],
+  ["factories/default/imports/base.yaml", ["card/cli-watch", "cli", "docs", "factory", "fixture", "herdr/factory-tile", "herdr/space-tab", "routine/routine-source", "routine/routine-stop", "runner/changed", "space/repo-factory", "space/space", "space/space-commands", "watch/watch-protected"]],
+  ["factories/docs/factory.yaml", ["cli", "docs", "factory", "fixture", "herdr/factory-tile", "space/repo-factory", "space/space"]],
 ];
 
 /** Whether an area runs among those picked, by its own name or by a folder area that holds it, as herdr holds herdr/chats. */
@@ -353,14 +353,17 @@ test("each file that a test file of hive's own says it starts is there, and a ch
   }
 });
 
-/** Each row is a file of a factory that hive ships, and the areas that a change to it must not pick, since their test files name only the other factory. It is the pick before it is narrowed, since narrowing one that is too wide would leave them out. */
+/** The areas of tests whose cards go through a factory of their space's own, so their test files name none that hive ships. */
+const NAMES_NONE = ["card/cli-chat", "routine/routine-start", "watch/watch-automerge", "watch/watch-factory", "watch/watch-fixes", "watch/watch-todo", "watch/watching-space"];
+
+/** Each row is a file of a factory that hive ships, and the areas that a change to it must not pick, since their test files don't name that factory. It is the pick before it is narrowed, since narrowing one that is too wide would leave them out. */
 const NOT_PICKED: [file: string, areas: string[]][] = [
-  ["factories/docs/factory.yaml", ["card/cli-chat", "watch/watch-todo"]],
-  ["factories/default/imports/base.yaml", ["watch/watch-automerge"]],
+  ["factories/docs/factory.yaml", [...NAMES_NONE, "card/cli-watch"]], // That one names only the other.
+  ["factories/default/imports/base.yaml", NAMES_NONE],
 ];
 
 for (const [file, areas] of NOT_PICKED) {
-  test(`hive test --changed doesn't pick the tests that name only the other factory for hive's own ${file}`, () => {
+  test(`hive test --changed doesn't pick the tests that don't name the factory for hive's own ${file}`, () => {
     const { areas: picked, says } = pickedFor(HIVE, [{ file, deleted: false }], hivesList(), { narrows: false });
     assert.ok(picked.includes("factory"), says); // A run of all the tests has no areas.
     assert.deepEqual(areas.filter((area) => runsAmong(picked, area)), [], says);

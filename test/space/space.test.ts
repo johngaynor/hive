@@ -19,13 +19,16 @@ import { makeWorktree } from "../../src/git/worktree.ts";
 import { NOTHING_LOGGED } from "../../src/card/log-summary.ts";
 import { readRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
-import { DEFAULT, DOCS, clonedRepo, commands, fakeClaude, inSpace, linkLost, linkSecondRepo, ownSpaceFolder, setEnv, swap, whyBare, whyRefused } from "../fake-claude.ts";
+import { DEFAULT, DOCS, clonedRepo, commands, fakeClaude, inSpace, linkLost, linkSecondRepo, ownDefault, ownSpaceFolder, setEnv, swap, whyBare, whyRefused } from "../fake-claude.ts";
 import { FACTORY, asks, hive } from "../fake-cli.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
 import { unfetchShipped } from "../factory/shipped-shared.ts";
 import "../leftovers.ts";
 
 const SPACES = path.join(homedir(), ".hive/spaces");
+
+/** The hive.yaml of a space that names hive's default, for a space that has none of its own by that name, as inSpace gives it one unless it is given a file. */
+const HIVES = "factory: default\n";
 
 /** What hive says of the repo in `checkout` when it is in no space. */
 const noSpace = (checkout: string) => [
@@ -124,7 +127,7 @@ const UNUSABLE: [what: string, make: (t: TestContext, checkout: string) => void,
   [
     "what hive's own factory that it names imports can't be fetched",
     (t, checkout) => {
-      inSpace(t, checkout);
+      inSpace(t, checkout, { file: HIVES });
       unfetchShipped(t);
     },
     () => [`${DEFAULT} can't be used:\n- imports/base.yaml: git couldn't fetch ${readImports(DEFAULT).imports[0]!.commit} of johngaynor/hive-factories: `],
@@ -172,7 +175,7 @@ for (const [what, factories, ...named] of LOOKUP) {
   test(`a card goes through the factory that its space names, when ${what}, and a card that has started keeps its own`, (t) => {
     fakeClaude(t, [asks, asks]);
     const { checkout } = clonedRepo(t, { space: false });
-    const space = inSpace(t, checkout, { factories });
+    const space = inSpace(t, checkout, { file: HIVES, factories });
     const started: [folder: string, factory: string][] = [];
     for (const [i, [written, own]] of named.filter((one) => one !== undefined).entries()) {
       writeFileSync(path.join(space, "hive.yaml"), `factory: ${written}\n`);
@@ -306,11 +309,11 @@ test("hive run from the folder of a space with one repo starts the card in that 
   const folder = path.join(`${checkout}-worktrees`, "a-card");
   const { status, stdout, stderr } = hive(ownSpaceFolder(checkout), "run", "A card");
   assert.equal(status, 0, stderr);
-  assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/a-card, through hive's factory default.\nRunning plan`), stdout);
+  assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/a-card, through the space ${path.basename(ownSpaceFolder(checkout))}'s factory default.\nRunning plan`), stdout);
   assert.ok(stdout.includes(`\n  cd "${folder}"\n`), stdout);
   assert.equal(git(folder, "branch", "--show-current"), "card/a-card");
   assert.deepEqual(claude.calls().map(({ cwd }) => cwd), [folder]);
-  assert.equal(readRun(folder)!.from, DEFAULT);
+  assert.equal(readRun(folder)!.from, ownDefault(ownSpaceFolder(checkout)));
 });
 
 for (const [runs, dot] of [[false, false], [true, false], [true, true]] as const) {
@@ -521,8 +524,8 @@ const BROKEN: [what: string, make: (space: string) => void, says: string[], unsu
 for (const [what, make, says, unsure] of BROKEN) {
   test(`hive factories says what is wrong with a space when ${what}, lists the others, and exits with 0`, (t) => {
     const { checkout } = clonedRepo(t, { space: false });
-    const space = inSpace(t, checkout);
-    const good = inSpace(t, checkout, { name: "good" });
+    const space = inSpace(t, checkout, { file: HIVES });
+    const good = inSpace(t, checkout, { name: "good", file: HIVES });
     make(space);
     const { status, stdout, stderr } = listed(t, "--json");
     assert.equal(status, 0, stderr);
@@ -775,7 +778,7 @@ for (const [what, file, link, repos, says, starts] of WRONG_BY_REPO) {
     writeFileSync(path.join(space, "hive.yaml"), file(name));
     writeFileSync(path.join(space, "factories/small/factory.yaml"), "name: [small");
     const undo = link(t, path.join(space, "repos"), own);
-    const good = inSpace(t, own, { name: "good" });
+    const good = inSpace(t, own, { name: "good", file: HIVES });
     const web = path.join(space, "repos/web");
     const given = { name, own, web: existsSync(web) ? realpathSync(web) : "", why: "" };
     let json: ReturnType<typeof listed>;
@@ -1132,7 +1135,7 @@ test("hive factories --json gives a factory that imports its graph, and one whos
   const { sha } = sharedDefault(t, () => {}, { ownHome: false });
   const { checkout } = clonedRepo(t, { space: false });
   const space = inSpace(t, checkout, { file: "factory: gone\n" });
-  inSpace(t, checkout, { name: "good" });
+  inSpace(t, checkout, { name: "good", file: HIVES });
   const own = strict(path.join(space, "factories/small"), sha);
   const none = "131a6e04ef01c287967a0470a55a9cf48b05b907";
   strict(path.join(space, "factories/gone"), none);
@@ -1153,7 +1156,7 @@ test("hive factories --json gives a factory that imports its graph, and one whos
 test("hive factories says for a person which factory each space uses, which of its own hide hive's, and what is wrong with any", (t) => {
   const { checkout } = clonedRepo(t, { space: false });
   const space = inSpace(t, checkout, { factories: ["default", "small"] });
-  const broken = inSpace(t, checkout, { name: "broken", factories: ["small"] });
+  const broken = inSpace(t, checkout, { name: "broken", file: HIVES, factories: ["small"] });
   writeFileSync(path.join(broken, "factories/small/factory.yaml"), "name: [small");
   writeFileSync(path.join(space, "CLAUDE.md"), "The api serves web.\n");
   const { status, stdout, stderr } = listed(t);
@@ -1566,7 +1569,7 @@ for (const unusable of UNUSED) {
     assert.deepEqual(repoOfIssue([], repo), { is: "unlabelled" }, "it may be for the one that hive can't use");
     assert.equal(repo.label, `Repo/${own}`);
     assert.ok(whyNotHere(repoOfIssue(["Repo/web"], repo), repo)!.startsWith(`it has the label Repo/web, whose repo hive can't use: ${says(bad)}`));
-    assert.throws(() => startCard(checkout, DEFAULT, { card: "A card", labels: ["Repo/web"] }), (error) => error instanceof HiveError && error.message.includes(`The card has the label Repo/web, whose repo hive can't use: ${says(bad)}`));
+    assert.throws(() => startCard(checkout, FACTORY, { card: "A card", labels: ["Repo/web"] }), (error) => error instanceof HiveError && error.message.includes(`The card has the label Repo/web, whose repo hive can't use: ${says(bad)}`));
   });
 
   test(`where hive lists the repos of a space with a link to ${leads}, it says of that link why it can't use it`, async (t) => {

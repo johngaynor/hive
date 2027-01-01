@@ -8,7 +8,7 @@ import { git } from "../../src/git/git.ts";
 import { isLocked, readRun, runnerOf, saveRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { cardName } from "../../src/git/worktree.ts";
-import { answered, commands, copyOfFactory, didOf, ghLink, ghPull, linearWith, swap, until } from "../fake-claude.ts";
+import { answered, commands, copyOfFactory, didOf, ghLink, ghPull, linearWith, ownSpaceFolder, swap, until } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
 import { BRANCH, CONFLICT, FAILED, FIRST, REVIEWED, SLICE, URL, didFor, fixed, handoff, idle, opened, watched } from "../fake-watch.ts";
 import { END } from "../../src/factory/factory.ts";
@@ -92,7 +92,7 @@ test("the issue that hive makes of the pr step's card for a failed check has its
 
   const last = readRun(folder)!.handoffs.at(-1)!;
   assert.ok(last.needsHuman, "the first card still waits for the human");
-  assert.ok(last.text.endsWith(`hive made it an issue: #21 ${card.title}, ${ghLink(21)}\nIt has no label, since there is no label Flow/fast there, and hive makes none.\nIts card has started at fast, in a hive of its own.\nThe card runs in ${started}, on the branch card/${path.basename(started)}, through hive's factory default.`), last.text);
+  assert.ok(last.text.endsWith(`hive made it an issue: #21 ${card.title}, ${ghLink(21)}\nIt has no label, since there is no label Flow/fast there, and hive makes none.\nIts card has started at fast, in a hive of its own.\nThe card runs in ${started}, on the branch card/${path.basename(started)}, through the space ${path.basename(ownSpaceFolder(checkout))}'s factory default.`), last.text);
 
   writeFileSync(go, "");
   await until("the new card's hive has stopped", () => !isLocked(started), 30);

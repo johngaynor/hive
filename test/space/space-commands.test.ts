@@ -15,6 +15,9 @@ import { heldFolder, holdFactory } from "../held-factory.ts";
 import "../leftovers.ts";
 import { SPACES, labelsNote, newRepo, spaces, spacesAndRepos } from "./space-shared.ts";
 
+/** The hive.yaml of a space that names hive's default, for a space that has none of its own by that name, as inSpace gives it one unless it is given a file. */
+const HIVES = "factory: default\n";
+
 /** Each row is the factory that hive space new is given, if any, and the line of hive.yaml that it then writes. */
 const MAKES: [given: string[], line: string][] = [
   [[], "factory: hive:default"],
@@ -749,7 +752,7 @@ for (const [what, named, source, [before, after], file] of SOURCES) {
     const older = commit(sharing(before));
     const newer = commit((work) => (sharing(after)(work), writeFileSync(path.join(work, "newer"), "")));
     const { checkout } = clonedRepo(t, { space: false });
-    const space = inSpace(t, checkout);
+    const space = inSpace(t, checkout, { file: HIVES });
     const { status, stderr } = hive(checkout, "space", "factory", "acme", "--extend", "default", ...(source === null ? [] : ["--source", source(older)]));
     assert.equal(stderr, "");
     assert.equal(status, 0);
@@ -783,7 +786,7 @@ for (const [what, [name, defaults], own] of HEADS) {
   test(`hive space factory --extend writes a factory.yaml that fits a shared one with ${what}`, (t) => {
     shareHoused(t, name, defaults);
     const { checkout } = clonedRepo(t, { space: false });
-    const space = inSpace(t, checkout);
+    const space = inSpace(t, checkout, { file: HIVES });
     const { status, stderr } = hive(checkout, "space", "factory", "acme", "--extend", "default", "--source", "acme/parts");
     assert.equal(stderr, "");
     assert.equal(status, 0);
@@ -869,7 +872,7 @@ test("hive space factory --extend asks GitHub for the newest commit by none of t
   cpSync(repo, path.join(planted, "parts.git"), { recursive: true });
   const newer = commit(sharing(NEWER));
   const { checkout } = clonedRepo(t, { space: false });
-  const space = inSpace(t, checkout);
+  const space = inSpace(t, checkout, { file: HIVES });
   const temporary = tempFolder(t);
   git(temporary, "init", "--quiet");
   git(temporary, "config", `url.${planted}/.insteadOf`, "https://github.com/acme/"); // git goes by this over that of sharedRepo, since it is longer.
@@ -887,7 +890,7 @@ const EXTENDING = path.join(homedir(), ".hive/extending");
 test("hive space factory --extend makes the factory in ~/.hive, and nothing in the temporary folder, where a card's tests can put a link for hive to write through", (t) => {
   sharedRepo(t, { ownHome: false }).commit(sharing());
   const { checkout } = clonedRepo(t, { space: false });
-  const space = inSpace(t, checkout);
+  const space = inSpace(t, checkout, { file: HIVES });
   const [temporary, victim, bin] = [tempFolder(t), tempFolder(t), tempFolder(t)];
   writeFileSync(path.join(victim, "factory.yaml"), "mine\n");
   const seen = path.join(bin, "seen");
@@ -935,7 +938,7 @@ const EXTEND = ["acme", "--extend", "default", "--source", "acme/parts"];
 
 /** Has acme/parts have the factory that sharing makes, once `change` has changed it, and the repo in `checkout` be in the space acme. Gives the commit. */
 function partsFor(t: TestContext, checkout: string, change: (factory: string) => void = () => {}, parts: Parts = {}): string {
-  inSpace(t, checkout);
+  inSpace(t, checkout, { file: HIVES });
   return sharedRepo(t, { ownHome: false }).commit((work) => (sharing(parts)(work), change(path.join(work, "factories/default"))));
 }
 
@@ -953,11 +956,11 @@ const REFUSED_EXTEND: typeof REFUSED_FACTORY = [
     },
     [`The factory of the repo api of the space acme can't be set, since the space has a factory default already, in ${SPACES}/acme/factories/default. To use it: hive space factory acme space:default --repo api`],
   ],
-  ["the space's factories has a file of the name that --extend gives", (t, checkout) => (writeFileSync(path.join(inSpace(t, checkout, { factories: ["small"] }), "factories/default"), ""), EXTEND), [`since ${SPACES}/acme/factories/default is there already, and hive finds no factory of that name there. Rename it or move it away, and then run this again.`]],
-  ["the space's factories is a file, with --extend", (t, checkout) => (writeFileSync(path.join(inSpace(t, checkout), "factories"), ""), EXTEND), [`since ${SPACES}/acme/factories is no folder.`]],
-  ["the repo is none of the space's, with --extend", (t, checkout) => (inSpace(t, checkout), [...EXTEND, "--repo", "shop"]), (checkout) => [noShop(checkout)]],
+  ["the space's factories has a file of the name that --extend gives", (t, checkout) => (writeFileSync(path.join(inSpace(t, checkout, { file: HIVES, factories: ["small"] }), "factories/default"), ""), EXTEND), [`since ${SPACES}/acme/factories/default is there already, and hive finds no factory of that name there. Rename it or move it away, and then run this again.`]],
+  ["the space's factories is a file, with --extend", (t, checkout) => (writeFileSync(path.join(inSpace(t, checkout, { file: HIVES }), "factories"), ""), EXTEND), [`since ${SPACES}/acme/factories is no folder.`]],
+  ["the repo is none of the space's, with --extend", (t, checkout) => (inSpace(t, checkout, { file: HIVES }), [...EXTEND, "--repo", "shop"]), (checkout) => [noShop(checkout)]],
   ...["hive:default", "a/b", "..", ".default", ""].map((name): (typeof REFUSED_FACTORY)[number] => [`--extend gives the name "${name}"`, (t, checkout) => (inSpace(t, checkout), ["acme", "--extend", name]), [NO_NAME(name)]]),
-  ...["parts", "acme/parts@main", `acme/parts@${"a".repeat(39)}`, "acme/parts@", "https://github.com/acme/parts", "acme/..", ""].map((source): (typeof REFUSED_FACTORY)[number] => [`--source is "${source}"`, (t, checkout) => (inSpace(t, checkout), ["acme", "--extend", "default", "--source", source]), [NO_SOURCE(source)]]),
+  ...["parts", "acme/parts@main", `acme/parts@${"a".repeat(39)}`, "acme/parts@", "https://github.com/acme/parts", "acme/..", ""].map((source): (typeof REFUSED_FACTORY)[number] => [`--source is "${source}"`, (t, checkout) => (inSpace(t, checkout, { file: HIVES }), ["acme", "--extend", "default", "--source", source]), [NO_SOURCE(source)]]),
   [
     "hive can't make a folder for the factory that --extend makes",
     (t, checkout) => {
@@ -969,8 +972,8 @@ const REFUSED_EXTEND: typeof REFUSED_FACTORY = [
     },
     [`The factory of the space acme can't be set, since hive can't make the factory in ${EXTENDING} first: EACCES`],
   ],
-  ["GitHub can't be asked for the newest commit", (t, checkout) => (inSpace(t, checkout), ["acme", "--extend", "default"]), [`The factory of the space acme can't be set, since GitHub couldn't be asked for the newest commit of ${USUAL_SOURCE}: `]], // The tests have git reach no other computer.
-  ["the shared repo has no commit", (t, checkout) => (inSpace(t, checkout), sharedRepo(t, { ownHome: false }), EXTEND), ["since acme/parts on GitHub has no default branch with a commit on it."]],
+  ["GitHub can't be asked for the newest commit", (t, checkout) => (inSpace(t, checkout, { file: HIVES }), ["acme", "--extend", "default"]), [`The factory of the space acme can't be set, since GitHub couldn't be asked for the newest commit of ${USUAL_SOURCE}: `]], // The tests have git reach no other computer.
+  ["the shared repo has no commit", (t, checkout) => (inSpace(t, checkout, { file: HIVES }), sharedRepo(t, { ownHome: false }), EXTEND), ["since acme/parts on GitHub has no default branch with a commit on it."]],
   ["the shared repo doesn't have the commit", (t, checkout) => (partsFor(t, checkout), ["acme", "--extend", "default", "--source", `acme/parts@${"a".repeat(40)}`]), [`since imports/base.yaml: git couldn't fetch ${"a".repeat(40)} of acme/parts: `]],
   ["the shared repo has no such factory", (t, checkout) => (partsFor(t, checkout), ["acme", "--extend", "small", "--source", "acme/parts"]), ["since imports/base.yaml: acme/parts at ", " has no folder factories/small"]],
   ["the shared factory has no bundle", (t, checkout) => (partsFor(t, checkout, (factory) => withManifest(factory, "{ other: { blueprints: [default] } }")), EXTEND), ["since the space acme's factory default, which it names, can't be used:\n- imports/base.yaml: "]],

@@ -1,6 +1,6 @@
 // Starts hive: carry-on
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -9,7 +9,7 @@ import { git } from "../../src/git/git.ts";
 import { holdOf, lockStart, readRun, recordOf, saveRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { CHECK_RULE, DOCS, FREE_PLAN, copyOfFactory, didOf, ghPull, newRun, swap } from "../fake-claude.ts";
+import { CHECK_RULE, FREE_PLAN, copyOfFactory, didOf, ghPull, newRun, swap } from "../fake-claude.ts";
 import { BRANCH, CONFLICT, FAILED, MERGES_ITSELF, ON, RUNS, TURN_OFF, URL, commitFiles, didFor, handoff, idle, mergeIn, opened, reviewAt, runFile, turnOn, watched } from "../fake-watch.ts";
 
 /** Each row is a repo's hive.yaml, what GitHub says of a card's pull request, whether the watch turns auto-merge on, and how the card stands then. */
@@ -217,9 +217,12 @@ const SINCE: [what: string, change: (card: Since) => void, waits: string | RegEx
     null,
   ],
   [
-    "a commit since the review step of hive's factory docs, whose reviewer is called editor",
-    ({ folder }) => {
-      saveRun({ ...readRun(folder)!, factory: DOCS });
+    "a commit since the review step of a factory whose reviewer is called editor",
+    ({ t, folder }) => {
+      const factory = copyOfFactory(t);
+      renameSync(path.join(factory, "workers/reviewer"), path.join(factory, "workers/editor"));
+      swap(factory, "factory.yaml", "worker: reviewer", "worker: editor");
+      saveRun({ ...readRun(folder)!, factory });
       reviewAt(folder);
       commitFiles(folder, "b.txt");
     },

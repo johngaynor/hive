@@ -10,12 +10,10 @@ import { git } from "../../src/git/git.ts";
 import { isLocked, lockStart, outputOf, readRun, runnerOf } from "../../src/card/run-file.ts";
 import { makeWorktree, worktreesOf } from "../../src/git/worktree.ts";
 import { isGoing } from "../dispatching.ts";
-import { KEY, clonedRepo, inSpace, linkSecondRepo, setEnv, until } from "../fake-claude.ts";
+import { KEY, clonedRepo, inSpace, linkSecondRepo, ownDefault, setEnv, until } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
 import { CLI, FIX, FROM, ISSUES, LINK, ON_GITHUB, afterReport, doneApart, endedIn, hive, issueWith, withPlace } from "./routine-shared.ts";
 import type { Place } from "./routine-shared.ts";
-
-const DEFAULT = path.join(import.meta.dirname, "../../factories/default");
 
 const NO_LABEL = "It has no label, since there is no label Flow/research there, and hive makes none.\n";
 
@@ -57,7 +55,7 @@ for (const [what, place, has, says, { made: printedOf, makes, state, moved, move
     assert.ok(!existsSync(own), "the routine's checkout is gone");
     assert.ok(said.startsWith("Running judge, with judge."), said);
     const { after, kept } = afterReport(said);
-    const starts = `${printedOf}${says}The card runs in ${folder}, on the branch card/${path.basename(folder)}, through hive's factory default.\n${moved}Running research, with foreman.`;
+    const starts = `${printedOf}${says}The card runs in ${folder}, on the branch card/${path.basename(folder)}, through the space acme's factory default.\n${moved}Running research, with foreman.`;
     assert.ok(after.startsWith(starts), after);
     assert.ok(after.includes(` is kept in ${outputOf(folder)}\n`), after);
     const made = asked().find(({ query }) => query.includes(makes))!;
@@ -68,7 +66,7 @@ for (const [what, place, has, says, { made: printedOf, makes, state, moved, move
     assert.deepEqual(made.variables.labels, labels);
     assert.deepEqual(asked().filter(({ query }) => query.includes("issueUpdate(")).map(({ variables }) => variables), moves);
     const { start, from, handoffs } = readRun(folder)!;
-    assert.deepEqual([start, from, handoffs], ["research", DEFAULT, []]);
+    assert.deepEqual([start, from, handoffs], ["research", ownDefault(path.dirname(repos)), []]);
     assert.deepEqual(endedIn(checkout).card, { what: "made", issue: ISSUES[place] });
 
     finish();

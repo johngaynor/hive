@@ -20,13 +20,13 @@ import { readImports } from "../src/factory/imports.ts";
 import { worktreesOf } from "../src/git/worktree.ts";
 import type { TrialLine } from "../src/bench/record.ts";
 import { SUITE, asLines, benchRepo, printedIn, trialOf, writeSuite } from "./bench/suite-shared.ts";
-import { DEFAULT, DOCS, KEY, TAKES_AREAS, allIn, answered, clonedRepo, commands, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, flatten, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, setEnv, standInForLinear, swap, until, whyRefused } from "./fake-claude.ts";
+import { DEFAULT, DOCS, KEY, TAKES_AREAS, allIn, answered, clonedRepo, commands, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, flatten, ghIssue, inSpace, linearIssue, linkSecondRepo, modeOf, ownDefault, ownSpaceFolder, setEnv, standInForLinear, swap, until, whyRefused } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import { LINE, ME, QUOTES, holding } from "./fake-keychain.ts";
 import type { Item } from "./fake-keychain.ts";
 import { importing, sharedDefault, strict, tempFolder, withImports } from "./factory/imports-shared.ts";
 import { AUDITED, DEEP, BY_LABEL as INNER_BY_LABEL, nested } from "./factory/nested-shared.ts";
-import { unfetchShipped } from "./factory/shipped-shared.ts";
+import { PARTS_COMMIT, unfetchShipped } from "./factory/shipped-shared.ts";
 import "./leftovers.ts";
 
 test("show prints where a card starts, by its label, the gate that asks only a card with its label, the model of each step that has one, its own or its agent's, which can use the web, and which may only read or not push", (t) => {
@@ -393,10 +393,11 @@ test("with no factory given, a card goes through the one that the repo's space n
   for (const [from, card, folder] of [[checkout, "One", one], [one, "Two", two]] as const) {
     const { status, stdout, stderr } = hive(from, "run", card);
     assert.equal(status, 0, stderr);
-    assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/${path.basename(folder)}, through hive's factory default.\nRunning plan`), stdout);
+    assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/${path.basename(folder)}, through the space acme's factory default.\nRunning plan`), stdout);
     const { factory, from: own } = readRun(folder)!;
     assert.match(factory, /\/\.hive\/expanded\/[0-9a-f]{64}$/);
-    assert.equal(own, DEFAULT);
+    assert.equal(own, ownDefault(space));
+    assert.deepEqual(readImports(own!).imports.map(({ owner, repo }) => `${owner}/${repo}`), ["acme/parts"]);
   }
 
   writeFileSync(path.join(space, "hive.yaml"), "factory: another\n");
@@ -618,19 +619,19 @@ test("resume says why a card's factory can't be expanded and leaves the run as i
   wentOn(resume());
 });
 
-test("resume goes on with a card that was saved with hive's factory default before that extended an import, and leaves it as it was while the import can't be fetched", (t) => {
+test("resume goes on with a card that was saved with its space's own default factory before that extended an import, and leaves it as it was while the import can't be fetched", (t) => {
   const claude = fakeClaude(t, [answered("main", { status: "done", handoff: "The plan." }), answered("main", { status: "failed", handoff: "It can't be built." }), asks]);
   const { checkout } = clonedRepo(t);
   assert.equal(hive(checkout, "run", FACTORY, "A card").status, 1);
   const folder = `${checkout}-worktrees/a-card`;
-  saveRun({ ...readRun(folder)!, factory: DEFAULT });
+  const factory = ownDefault(ownSpaceFolder(checkout));
+  saveRun({ ...readRun(folder)!, factory });
   const saved = () => readFileSync(fileOf(folder), "utf8");
   const before = saved();
-  const { commit } = readImports(DEFAULT).imports[0]!;
   const fetchAgain = unfetchShipped(t);
   const { status, stdout, stderr } = hive(folder, "resume");
   assert.deepEqual([status, stdout], [1, ""]);
-  assert.ok(stderr.startsWith(`${DEFAULT} can't be used:\n- imports/base.yaml: git couldn't fetch ${commit} of johngaynor/hive-factories: `), stderr);
+  assert.ok(stderr.startsWith(`${factory} can't be used:\n- imports/base.yaml: git couldn't fetch ${PARTS_COMMIT} of acme/parts: `), stderr);
   assert.equal(saved(), before);
   assert.equal(claude.calls().length, 2, "no session starts");
 
@@ -640,7 +641,7 @@ test("resume goes on with a card that was saved with hive's factory default befo
   assert.match(again.stdout, /^Running build, with foreman\./);
   const run = readRun(folder)!;
   assert.match(run.factory, /\/\.hive\/expanded\/[0-9a-f]{64}$/);
-  assert.equal(run.from, DEFAULT);
+  assert.equal(run.from, factory);
   assert.deepEqual(run.handoffs.map(({ step }) => step), ["plan", "build", "build"]);
 });
 
@@ -1370,7 +1371,7 @@ const DESIGNS: [what: string, yaml: string, saved: string[], recorded: object | 
 for (const [what, yaml, saved, recorded, told, spaceSays, runsIn = "checkout"] of DESIGNS) {
   test(`hive design lists the designs that hive.yaml names, with their folders and when they were saved, when it names ${what}`, (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t, { space: spaceSays === undefined });
-    const space = spaceSays === undefined ? null : inSpace(t, checkout, { file: `factory: default\n${spaceSays}` });
+    const space = spaceSays === undefined ? null : inSpace(t, checkout, { file: `factory: default\n${spaceSays}`, factories: ["default"] });
     const { from, repos } = placeOf(t, runsIn, space, checkout);
     commitToOrigin("hive.yaml", yaml);
     writeFileSync(path.join(checkout, "hive.yaml"), `design:\n  system: https://claude.ai/artifacts/mine\n`); // The checkout's own file doesn't count.
@@ -1412,7 +1413,7 @@ for (const [what, yaml, saved, recorded, told, spaceSays, runsIn = "checkout"] o
 for (const [what, designs] of [["names a design", `design:\n  system: ${SYSTEM}\n`], ["names none", ""]] as const) {
   test(`hive design, in the folder of a space that ${what} and has two repos and one whose git folder has a commondir, says after the two why it can't open the third`, (t) => {
     const { checkout } = clonedRepo(t, { space: false });
-    const space = inSpace(t, checkout, { file: `factory: default\n${designs}` });
+    const space = inSpace(t, checkout, { file: `factory: default\n${designs}`, factories: ["default"] });
     const [api] = linkSecondRepo(t, space, checkout);
     const web = clonedRepo(t, { space: false }).checkout;
     symlinkSync(web, path.join(space, "repos/web"));
@@ -1425,7 +1426,7 @@ for (const [what, designs] of [["names a design", `design:\n  system: ${SYSTEM}\
 
 test("hive design and hive design saved, in the folder of a space with one repo and one whose git folder has a commondir, go by the space's design, as with two repos", (t) => {
   const { checkout } = clonedRepo(t, { space: false });
-  const space = inSpace(t, checkout, { file: `factory: default\ndesign:\n  system: ${SYSTEM}\n` });
+  const space = inSpace(t, checkout, { file: `factory: default\ndesign:\n  system: ${SYSTEM}\n`, factories: ["default"] });
   const [api] = linkSecondRepo(t, space, checkout);
   const own = `${path.basename(path.dirname(checkout))}: ${checkout}`;
   saveDesignFile(checkout, "system", path.join(space, "design"));
@@ -1453,7 +1454,7 @@ const CARD_DESIGNS: [what: string, issue: string, saved: string[], name: string,
 for (const [what, issue, saved, name, fromSpace] of CARD_DESIGNS) {
   test(`hive design card makes and prints the folder that all of the repo's worktrees share for an issue's own design, and lists what is saved there, with ${what}`, (t) => {
     const { checkout } = clonedRepo(t, { space: !fromSpace });
-    const space = fromSpace ? inSpace(t, checkout, { file: "factory: default\n" }) : null;
+    const space = fromSpace ? inSpace(t, checkout) : null;
     const folder = path.join(checkout, ".git/hive-design/own", name);
     for (const file of saved) {
       mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
@@ -1544,7 +1545,7 @@ const BAD_SPACE_DESIGNS: [what: string, design: string, wrong: RegExp][] = [
 for (const [what, design, wrong] of BAD_SPACE_DESIGNS) {
   test(`hive design is refused, naming the space's hive.yaml, when its design has ${what}`, (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t, { space: false });
-    const space = inSpace(t, checkout, { file: `factory: default\ndesign:\n${design}\n` });
+    const space = inSpace(t, checkout, { file: `factory: default\ndesign:\n${design}\n`, factories: ["default"] });
     commitToOrigin("hive.yaml", `design:\n  prototypes: ${PROTOTYPES}`);
     const { status, stdout, stderr } = hive(checkout, "design");
     assert.equal(status, 1, stdout);
@@ -1600,7 +1601,7 @@ const SAVES: [what: string, yaml: string, saved: string[], kind: string, refused
 for (const [what, yaml, saved, kind, refused, spaceSays, runsIn = "checkout"] of SAVES) {
   test(`hive design saved, given ${what}, ${refused === null ? "records the link and the time" : "is refused and records nothing"}`, (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t, { space: spaceSays === undefined });
-    const space = spaceSays === undefined ? null : inSpace(t, checkout, { file: `factory: default\n${spaceSays}` });
+    const space = spaceSays === undefined ? null : inSpace(t, checkout, { file: `factory: default\n${spaceSays}`, factories: ["default"] });
     const { from } = placeOf(t, runsIn, space, checkout);
     commitToOrigin("hive.yaml", yaml);
     const designs = space === null || runsIn === "checkout beside a second repo" ? path.join(checkout, ".git/hive-design") : path.join(space, "design");

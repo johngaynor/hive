@@ -390,7 +390,7 @@ const NOT_STARTABLE: [why: string, issue: string, make: (t: TestContext, made: I
     "LAB-12",
     (t, { checkout, space }) => (linkSecondRepo(t, space, checkout), labelled(t, checkout, path.basename(path.dirname(checkout)))),
     "No card starts in the repo <repo> of the space acme: <path> names a factory that hive can't find.",
-    { file: "factory: deploy --key abc123\nrepo-factories: { api: default }\n" },
+    { file: "factory: deploy --key abc123\nrepo-factories: { api: default }\n", factories: ["default"] },
   ],
   [
     "the space's one repo is in another space too, and the space's factory, which it doesn't use, can't be found",
@@ -414,7 +414,7 @@ const NOT_STARTABLE: [why: string, issue: string, make: (t: TestContext, made: I
     "#12",
     (_, { checkout, space }) => symlinkSync(makeWorktree(checkout, "A tree").folder, path.join(space, "repos/api")),
     "No card starts in the space acme: <path> names the factory nosuch, which neither the space nor hive has.",
-    { file: "factory: nosuch\nrepo-factories: { api: default }\n" },
+    { file: "factory: nosuch\nrepo-factories: { api: default }\n", factories: ["default"] },
   ],
   [
     "the space's factory can't be found, and its hive.yaml names another for a link to a worktree of the one of two repos that the issue is for, which counts for no card",
@@ -471,7 +471,7 @@ const NOT_STARTABLE: [why: string, issue: string, make: (t: TestContext, made: I
       writeFileSync(path.join(space, "hive.yaml"), `factory: default\nrepo-factories: { ${link}: small }\n`);
     },
     "No card starts in the space acme: Its factory small can't be used: hive's reason is about factory.yaml.",
-    { file: "", factories: ["small"] },
+    { file: "", factories: ["default", "small"] },
   ],
   [
     "git can't fetch what the space's own factory imports, and says it otherwise each time",
@@ -485,7 +485,7 @@ const NOT_STARTABLE: [why: string, issue: string, make: (t: TestContext, made: I
     "#12",
     (t, { space, link }) => (writeFileSync(path.join(space, "hive.yaml"), `factory: default\nrepo-factories: { ${link}: small }\n`), unfetched(t, space)),
     "No card starts in the space acme: Its factory small can't be used: git couldn't fetch what imports/base.yaml names.",
-    { file: "", factories: ["small"] },
+    { file: "", factories: ["default", "small"] },
   ],
   [
     "git can't fetch what the own factory of the one of two repos that the issue is for imports, and says it otherwise each time",
@@ -497,7 +497,7 @@ const NOT_STARTABLE: [why: string, issue: string, make: (t: TestContext, made: I
       unfetched(t, space);
     },
     "No card starts in the repo api of the space acme: Its factory small can't be used: git couldn't fetch what imports/base.yaml names.",
-    { file: "", factories: ["small"] },
+    { file: "", factories: ["default", "small"] },
   ],
   [
     "the space's own factory can't be used, and hive can't read another space's factories",
@@ -516,7 +516,7 @@ const NOT_STARTABLE: [why: string, issue: string, make: (t: TestContext, made: I
       writeFileSync(path.join(space, "hive.yaml"), `factory: default\nrepo-factories: { ${link}: my factory }\n`);
     },
     "No card starts in the space acme: <path> is for acme/app, not for acme/web",
-    { file: "", factories: ["small"] },
+    { file: "", factories: ["default", "small"] },
   ],
   [
     "the folder of the space is in a checkout itself",

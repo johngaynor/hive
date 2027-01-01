@@ -2,8 +2,8 @@
 // Checks the test factory, test/fixture/factory, and the test routine,
 // test/fixture/routine, and that no file under test/ but those on the list here
 // names a factory that hive ships in its text. A test can still reach a shipped one
-// without naming it, as one whose card starts through a space's `factory: default`
-// does, and that isn't checked here.
+// without naming it, as one whose space says `factory: default` and has none of its
+// own by that name does, and that isn't checked here.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,31 +14,25 @@ import { FACTORY, ROUTINE } from "./fake-claude.ts";
 
 /** Each file under test/ that names a factory that hive ships, by its path from there, and why it does. */
 const NAMES_SHIPPED: Record<string, string> = {
-  "card/cli-chat.test.ts": "cards that go through the factory that their space names",
   "card/cli-watch.test.ts": "what hive watching says of a space that names hive's factory",
-  "cli.test.ts": "hive show of the shipped factories, a card through the docs one, cards through the factory that their space names, and one that was saved with the default one before that extended an import",
+  "cli.test.ts": "hive show of the shipped factories, and a card through the docs one",
+  "docs.test.ts": "the links of the docs, some of which lead to files of the shipped factories",
   "factory/expand.test.ts": "a path in a made-up repo that factories import from",
   "factory/factory.test.ts": "the files of the shipped factories, and what they import",
   "factory/imports-shared.ts": "a path in a made-up repo that factories import from, which holds a copy of the test factory",
   "factory/imports.test.ts": "a path in a made-up repo that factories import from",
-  "factory/shipped-shared.ts": "what the shipped factories import, which it puts in the home folder of the tests",
-  "fake-claude.ts": "DEFAULT and DOCS, the folders of the shipped factories, for the tests here",
+  "factory/shipped-shared.ts": "what the shipped factories import, which it puts in the home folder of the tests, and the path of a space's own default and of the one in a made-up repo that it extends",
+  "fake-claude.ts": "DEFAULT and DOCS, the folders of the shipped factories, for the tests here, and the path of a space's own default",
   "fixture.test.ts": "this check itself",
   "herdr/factory-tile.test.ts": "what the Factory tile says of a made-up space that uses hive's factory",
   "herdr/space-tab.test.ts": "what the Space tile says of a made-up space that uses hive's factory",
-  "routine/routine-source.test.ts": "a routine in a factory that hive ships",
-  "routine/routine-start.test.ts": "a routine's card, which goes through the factory that its space names",
+  "routine/routine-source.test.ts": "a routine in a factory that hive ships, and a path in a made-up repo that factories import from",
   "routine/routine-stop.test.ts": "a path that names no routine",
   "runner/changed.test.ts": "which tests hive test --changed picks for a file of a shipped factory",
   "space/repo-factory.test.ts": "a repo's own factory beside those that hive ships, which the space names for its other repos or has the same name",
   "space/space-commands.test.ts": "spaces that name hive's factory, and hive with a broken one",
   "space/space.test.ts": "which factory a space's hive.yaml leads to, and the list of those that hive ships",
-  "watch/watch-automerge.test.ts": "a card that went through the docs factory, whose reviewer has another name",
-  "watch/watch-factory.test.ts": "a card that was saved with the default factory before that extended an import",
-  "watch/watch-fixes.test.ts": "the card that hive starts for a failed check, which goes through the factory that its space names",
   "watch/watch-protected.test.ts": "a path that is only an example",
-  "watch/watch-todo.test.ts": "cards that the watch starts, which go through the factory that their space names",
-  "watch/watching-space.test.ts": "what hive watching says of a repo that goes through hive's factory, beside one that goes through the space's own",
 };
 
 /** How a file names a factory that hive ships: by its folder, or as hive calls it in what it prints. */
