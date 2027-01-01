@@ -151,6 +151,8 @@ const KEPT: [what: string, change: (kept: string) => string, asksAgain: boolean]
   ["isn't JSON", (kept) => kept.slice(0, -10), true],
   ["is null", () => "null", true],
   ["has no days", (kept) => JSON.stringify({ ...JSON.parse(kept), days: undefined }), true],
+  ["has days with nothing in them", (kept) => JSON.stringify({ ...JSON.parse(kept), days: Array(30).fill({}) }), true],
+  ["has services with no cost", (kept) => JSON.stringify({ ...JSON.parse(kept), days: JSON.parse(kept).days.map((day: object) => ({ ...day, services: [["Service A"]] })) }), true],
 ];
 
 test("get_aws_bill asks AWS again only once the kept bill is 3 hours old, or when that can't be one", async (t) => {
@@ -187,7 +189,10 @@ const FAILS: [why: string, instead: (remote: Remote) => NonNullable<Bill["instea
   ],
   ["there is no sign-in", () => ({ tags: { says: 'Unable to locate credentials. You can configure credentials by running "aws login".' } }), `${FAILED} Unable to locate credentials.`],
   ["an answer isn't JSON", () => ({ services: { prints: "Hello" } }), `${FAILED} hive can't read what aws answered, since it isn't JSON.`],
+  ["a Ctrl-C ends aws", () => ({ tags: "interrupted" }), `${FAILED} aws was stopped before it answered.`],
   ["an answer has no tags", () => ({ tags: { prints: {} } }), NO_BILL],
+  ["an answer has null for a tag", () => ({ tags: { prints: { CostAllocationTags: [null] } } }), NO_BILL],
+  ["an answer has null for a day", () => ({ services: { prints: { ResultsByTime: [null] } } }), NO_BILL],
   ["an answer is null", () => ({ services: { prints: "null" } }), NO_BILL],
   ["an answer lacks the days", () => ({ services: { prints: { ResultsByTime: [] } } }), NO_BILL],
 ];
@@ -202,8 +207,10 @@ test("get_aws_bill says why it couldn't read the bill, in one sentence that name
     assert.equal((await getAwsBill(remote)).text, text, why);
     assert.ok(aws.calls().length > calls, `${why}: it asks again`);
   }
-  aws.change({ instead: {}, days: BILL.days.map((day, i) => (i === 3 ? { ...day, services: [["Service A", "much"]] } : day)) });
-  assert.equal((await getAwsBill(remote)).text, NO_BILL, "an amount is no number");
+  for (const service of [["Service A", "much"], [null, "1"]] as BillDay["services"]) {
+    aws.change({ instead: {}, days: BILL.days.map((day, i) => (i === 3 ? { ...day, services: [service] } : day)) });
+    assert.equal((await getAwsBill(remote)).text, NO_BILL, `a service is ${JSON.stringify(service)}`);
+  }
   aws.change(BILL);
   assert.equal((await given(remote)).sums.account, 18.36);
 });

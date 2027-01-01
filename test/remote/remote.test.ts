@@ -115,7 +115,7 @@ test("a client can start a session with hive remote, ping it, list the tools tha
   assert.match(tools[3].description, /^Gives the last lines of the log of one hive card's current run, the oldest of them first\. /);
   assert.match(tools[4].description, /^Gives the last hand-offs of one hive card's current run, the oldest of them first\. /);
   assert.match(tools[5].description, /^Says which of hive's services run on its computer, and since when: /);
-  assert.match(tools[6].description, /^Gives what AWS billed on each of the last days that have ended, .+ rented counts only from the day that the tag was made active\. .+ An answer that isn't kept costs up to 3 cents at AWS, or a cent more for each further page of a long bill\./);
+  assert.match(tools[6].description, /^Gives what AWS billed on each of the last days that have ended, .+ rented counts only from the day that the tag was made active\. .+ An answer that isn't kept costs up to 3 cents at AWS, or a cent more for each further page of a long bill\. Nothing is kept of a call that fails, /);
   for (const one of [remote, acting(remote)]) assert.deepEqual(await callEach(one), NONE);
 
   assert.equal(await remote.stop(), 130);

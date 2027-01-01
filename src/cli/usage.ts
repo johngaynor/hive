@@ -189,8 +189,8 @@ export const USAGE = `Usage:
   hive rent profile --make    Say what the next command would make at AWS, with which sign-in and in which region, and make nothing.
                               When the profile hive-rent works already, say only that the next command would give its user the policy again
   hive rent profile --make --yes
-                              Make the IAM user hive-rent at AWS, with the policy that hive needs to rent and an access key that doesn't expire,
-                              save the key in the profile hive-rent of the aws command, over one that doesn't work, and have hive ask AWS with it.
+                              Make the IAM user hive-rent at AWS, with the policy that hive needs to rent and to read the bill,
+                              and an access key that doesn't expire, save the key in the profile hive-rent of the aws command, over one that doesn't work, and have hive ask AWS with it.
                               When that profile works already, only give the user hive-rent the policy again, and have hive ask AWS with the profile
   hive rent profile           Say with what hive asks AWS: the profile that you set, or this computer's own sign-in
   hive rent profile --none    Have hive ask AWS with this computer's own sign-in again

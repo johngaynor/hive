@@ -69,7 +69,7 @@ export async function getAwsBill(count = 7): Promise<Bill> {
   const hidden = hiding(ownTokens(), []);
   const { asked, tag_active, days } = keptBill() ?? (await newBill().catch((error: unknown) => {
     if (!(error instanceof HiveError)) throw error;
-    const why = reason(unnamed(error instanceof AwsError ? error.said : error.message), hidden); // The message of an AwsError has the profile, and how to put it right at this computer.
+    const why = reason(unnamed(whyOf(error)), hidden);
     throw new ToolFailed(`hive couldn't read the bill at AWS. ${why}${why.endsWith(".") ? "" : "."}`);
   }));
   const given = days.slice(-count);
@@ -81,6 +81,12 @@ export async function getAwsBill(count = 7): Promise<Bill> {
     sums: costsOf(given),
     services: services.slice(0, MOST_SERVICES).map(([service, cost]) => ({ service: shown(unnamed(service), hidden), cost: inCents(cost) })),
   };
+}
+
+/** Why the bill couldn't be read. The message of an AwsError also says how to put that right at this computer, so it isn't given. */
+function whyOf(error: HiveError): string {
+  if (!(error instanceof AwsError)) return error.message;
+  return error.isInterrupted ? "aws was stopped before it answered" : error.said; // A Ctrl-C that stops hive remote reaches aws too, which may then say nothing.
 }
 
 /** The text without an ARN, an account's id or the id of an access key, which AWS names when it refuses. */
@@ -124,7 +130,15 @@ function keptBill(): Kept | null {
     return null;
   }
   const age = Date.now() - Date.parse(String(kept?.asked));
-  return age >= 0 && age < KEPT_FOR && Array.isArray(kept?.days) && kept.days.length === MOST_DAYS ? (kept as Kept) : null;
+  const isWhole = typeof kept?.tag_active === "boolean" && Array.isArray(kept.days) && kept.days.length === MOST_DAYS && kept.days.every(isKeptDay);
+  return isWhole && age >= 0 && age < KEPT_FOR ? (kept as Kept) : null;
+}
+
+/** Whether it is a day as it is kept, which one of another hive may not be. */
+function isKeptDay(one: unknown): one is KeptDay {
+  const { day, estimated, services, rented } = Object(one) as Partial<Record<keyof KeptDay, unknown>>;
+  const areCosts = Array.isArray(services) && services.every((service) => Array.isArray(service) && typeof service[0] === "string" && typeof service[1] === "number");
+  return areCosts && typeof day === "string" && typeof estimated === "boolean" && (rented === null || typeof rented === "number");
 }
 
 /** The bill that AWS is being asked for, or null while it isn't. */
@@ -141,9 +155,8 @@ async function askBill(): Promise<Kept> {
   const asked = new Date().toISOString();
   const end = asked.slice(0, 10);
   const days = Array.from({ length: MOST_DAYS }, (_, i) => new Date(Date.parse(end) - (MOST_DAYS - i) * DAY).toISOString().slice(0, 10));
-  const tags = (await aws(["ce", "list-cost-allocation-tags", "--tag-keys", TAG], LIMIT)) as { CostAllocationTags?: { TagKey: string; Status: string }[] } | null;
-  if (!Array.isArray(tags?.CostAllocationTags)) throw notTheBill();
-  const tag_active = tags.CostAllocationTags.some(({ TagKey, Status }) => TagKey === TAG && Status === "Active");
+  const tags = listIn<{ TagKey?: string; Status?: string }>(await aws(["ce", "list-cost-allocation-tags", "--tag-keys", TAG], LIMIT), "CostAllocationTags");
+  const tag_active = tags.some(({ TagKey, Status }) => TagKey === TAG && Status === "Active");
   const period = `Start=${days[0]},End=${end}`;
   const services = await costsIn(period, ["--group-by", "Type=DIMENSION,Key=SERVICE"]);
   const rented = tag_active ? await costsIn(period, ["--filter", JSON.stringify({ Tags: { Key: TAG, Values: ["yes"] } })]) : null;
@@ -151,12 +164,12 @@ async function askBill(): Promise<Kept> {
     asked,
     tag_active,
     days: days.map((day) => {
-      const { Groups, Estimated } = ofDay(services, day);
+      const parts = ofDay(services, day);
       return {
         day,
-        estimated: Estimated,
-        services: Groups.map(({ Keys, Metrics }) => [Keys[0]!, amountOf(Metrics)]),
-        rented: rented === null ? null : amountOf(ofDay(rented, day).Total),
+        estimated: parts.some(({ Estimated }) => Estimated === true),
+        services: parts.flatMap((part) => listIn<Group>(part, "Groups")).map(({ Keys, Metrics }) => [nameIn(Keys), amountOf(Metrics)]),
+        rented: rented === null ? null : amountOf(ofDay(rented, day)[0]!.Total),
       };
     }),
   };
@@ -169,12 +182,25 @@ interface Metrics {
   UnblendedCost?: { Amount?: string };
 }
 
+/** What a service cost on a day. */
+interface Group {
+  Keys?: string[];
+  Metrics?: Metrics;
+}
+
 /** A day as AWS gives it. With --group-by, its costs are in Groups, and otherwise in Total. */
 interface CostDay {
-  TimePeriod: { Start: string };
-  Total: Metrics;
-  Groups: { Keys: string[]; Metrics: Metrics }[];
-  Estimated: boolean;
+  TimePeriod?: { Start?: string };
+  Total?: Metrics;
+  Groups?: Group[];
+  Estimated?: boolean;
+}
+
+/** The objects in the list called `name` of what aws answered. Throws an UnreadableAnswer when it has no such list, or something else in it. */
+function listIn<One extends object>(answer: unknown, name: string): One[] {
+  const list = (Object(answer) as Record<string, unknown>)[name];
+  if (!Array.isArray(list) || !list.every((one) => typeof one === "object" && one !== null)) throw notTheBill();
+  return list as One[];
 }
 
 /** The costs of each day in that period, as AWS gives them with the arguments `how`. They are of every page, so a day that AWS split is there twice, each time with other groups. */
@@ -182,19 +208,26 @@ async function costsIn(period: string, how: string[]): Promise<CostDay[]> {
   const days: CostDay[] = [];
   let next: string[] = [];
   do {
-    const page = (await aws(["ce", "get-cost-and-usage", "--time-period", period, "--granularity", "DAILY", "--metrics", "UnblendedCost", ...how, ...next], LIMIT)) as { ResultsByTime?: CostDay[]; NextPageToken?: string } | null;
-    if (!Array.isArray(page?.ResultsByTime)) throw notTheBill();
-    days.push(...page.ResultsByTime);
-    next = page.NextPageToken ? ["--next-page-token", page.NextPageToken] : [];
+    const page = await aws(["ce", "get-cost-and-usage", "--time-period", period, "--granularity", "DAILY", "--metrics", "UnblendedCost", ...how, ...next], LIMIT);
+    days.push(...listIn<CostDay>(page, "ResultsByTime"));
+    const { NextPageToken } = page as { NextPageToken?: string };
+    next = NextPageToken ? ["--next-page-token", NextPageToken] : [];
   } while (next.length > 0);
   return days;
 }
 
-/** That day, with its groups of each page. Throws an UnreadableAnswer when AWS didn't give it. */
-function ofDay(all: CostDay[], day: string): CostDay {
+/** That day, in as many parts as pages have some of it. Throws an UnreadableAnswer when AWS didn't give it. */
+function ofDay(all: CostDay[], day: string): CostDay[] {
   const parts = all.filter(({ TimePeriod }) => TimePeriod?.Start === day);
   if (parts.length === 0) throw notTheBill();
-  return { ...parts[0]!, Groups: parts.flatMap(({ Groups }) => Groups ?? []), Estimated: parts.some(({ Estimated }) => Estimated) };
+  return parts;
+}
+
+/** The name of the service that a group is of. Throws an UnreadableAnswer when it has none. */
+function nameIn(keys: string[] | undefined): string {
+  const name = keys?.[0];
+  if (typeof name !== "string") throw notTheBill();
+  return name;
 }
 
 /** The cost as a number. Throws an UnreadableAnswer when it is none. */

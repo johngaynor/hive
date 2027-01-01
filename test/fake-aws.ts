@@ -74,8 +74,8 @@ export interface Bill {
   days: BillDay[];
   /** Whether AWS gives the costs in two pages, the first of which ends after the first service of the 16th day. */
   isPaged?: boolean;
-  /** What aws does at a request in place of answering with the above. */
-  instead?: Partial<Record<BillRequest, AwsAnswer>>;
+  /** What aws does at a request in place of answering with the above, where `interrupted` is to end as by a Ctrl-C. */
+  instead?: Partial<Record<BillRequest, AwsAnswer | "interrupted">>;
 }
 
 /** What the aws of billAws does, in Node. */
@@ -90,6 +90,7 @@ const gives = (answer) => console.log(typeof answer === "string" ? answer : JSON
 const cost = (Amount) => ({ UnblendedCost: { Amount, Unit: "USD" } });
 if (args[0] !== "ce" || !["list-cost-allocation-tags", "get-cost-and-usage"].includes(args[1])) process.exit(2);
 else if (instead[which] === "never") setTimeout(() => {}, 60_000);
+else if (instead[which] === "interrupted") process.exitCode = 130;
 else if (instead[which]?.says !== undefined) {
   console.error(instead[which].says);
   process.exitCode = 254;
