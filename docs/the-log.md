@@ -57,6 +57,23 @@ The `done`, `needs-human` or `failed` line of [a step that gives its findings](s
 
 So `jq -c 'select(.findings)' .git/hive-log.jsonl` shows each such line.
 
+The `needs-human` line of a step says what it asked you about, and no other line has either of these:
+
+- **`brief`** is the step's own short text on the ask, as its hand-off keeps it, in at most five lines: what the card set out to do, what has happened so far, and what it needs from you. There is none when the step gave no brief.
+- **`recommends`** is `true` when the step said that a plain yes takes the answer that it recommends. There is none when it said that you have to say what you want, or didn't say.
+
+A line can have one without the other, and lines from before hive kept them have neither. A step that is done at a gate has neither on its `done` line, also when it gave a brief for the gate:
+
+```json
+{"time":"2026-12-31T10:02:11.000Z","card":"lab-12-export-orders","run":"2026-12-31T09:51:40.000Z","step":"plan","event":"needs-human","seconds":212,"cost":0.84,"session":"5f0c2a9e-7d1b-4c3a-9e8f-2b6d4a1c0e7f","brief":"Export orders as CSV.\nThe plan is written, but for the header line.\nShould the file have one? I recommend yes.","recommends":true}
+```
+
+To read what your cards asked you, run this in the repo's main folder. It prints the card, the step, `recommends` and the brief of each ask that has a brief, with `null` as `recommends` where the line has none:
+
+```sh
+jq -c 'select(.brief) | {card, step, recommends, brief}' .git/hive-log.jsonl
+```
+
 To see how often each step ran, how long it took and what it cost, run `hive log` from any checkout of the repo, a card's worktree too. In the folder of a [space](spaces.md#spaces) with one repo, it sums up the log of that repo. With several, it sums up that of each, under a line with the repo's name and a colon, such as `api:`, in the order of the names, with a blank line between repos. A repo that can't be opened has the reason there instead, and `hive log` then exits with 1. When a link of the space can't be followed, or its `repos/` can't be read, `hive log` sums up none, says why and exits with 1. There, `hive log --repo web` does it for only the repo of that name, by its link in the space. For a repo, it prints a line for each step that has ended, the tests of a step such as `build/tests` among them, sorted by name, with every line of it that has a time:
 
 ```

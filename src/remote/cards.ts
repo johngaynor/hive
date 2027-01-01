@@ -86,9 +86,9 @@ function isAsked({ status }: Card): boolean {
   return status === "Asking" || status === "Approve?";
 }
 
-/** The part of the card's text, which is otherwise in hive's own words, that its last step said, or null when there is none. */
-export function saidIn({ card, last }: FoundCard): string | null {
+/** The part of `text`, which is the card's own unless another is given and is otherwise in hive's own words, that its last step said, or null when there is none. */
+export function saidIn({ card, last }: FoundCard, text = card.text): string | null {
   if (last === null) return null;
   const line = last.text.split("\n", 1)[0]!;
-  return ["failed", "said"].map((way) => `${last.step} ${way}: ${line}`).find((said) => card.text.includes(said)) ?? null;
+  return ["failed", "said"].map((way) => `${last.step} ${way}: ${line}`).find((said) => text.includes(said)) ?? null;
 }

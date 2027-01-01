@@ -7,11 +7,13 @@ import { createHash } from "node:crypto";
 import { askKey } from "../card/overview.ts";
 import type { Card } from "../card/overview.ts";
 import { HiveError } from "../error.ts";
+import { readSeen } from "../watch/file.ts";
+import type { Seen } from "../watch/file.ts";
 import { waitingRequests } from "./approvals.ts";
 import { asListed, readCards, saidIn } from "./cards.ts";
 import type { FoundCard, ListedCard } from "./cards.ts";
 import { withoutCommands } from "./handoff.ts";
-import { ToolFailed, cut, ownLineAnd, shown, shownOrNull } from "./texts.ts";
+import { ToolFailed, cut, ownLine, ownLineAnd, shown, shownOrNull } from "./texts.ts";
 import type { Hidden } from "./texts.ts";
 
 /** A card, as the tool gives it. */
@@ -28,13 +30,23 @@ export interface WholeCard extends ListedCard {
   issueLink: string | null;
   /** Only of a card that waits on its pull request, and that a watch which runs now has seen. Null also when a card that went back to a step has one. */
   pullLink: string | null;
+  /** What a watch last saved of it, whether one runs now or not. Null when none has, when its run has another number of hand-offs now, or when that can't be told. So it can be from before the card was answered or resumed. */
+  pull: {
+    /** How its pull request stood then, or null when GitHub couldn't be asked. */
+    state: Seen["pull"];
+    /** The first line of what the watch said. */
+    says: string;
+    needs_you: boolean;
+    /** When the watch looked, in UTC. */
+    seen: string;
+  } | null;
   /** While an approval that approve_card asked for waits for the human: when that lapses, in UTC. */
   waits_for_you: { lapses: string } | null;
   /** Another text once the card has moved on, as standsOf says, which a tool that acts on the card is given back. */
   stands: string;
 }
 
-/** The one card that `asked` names, as the tool gives it. `read` is what readCards gives, and nothing of the card is read after it, so all of the answer is of one moment, but for whether an approval waits. Throws a ToolFailed as findCard and readCards do. */
+/** The one card that `asked` names, as the tool gives it. `read` is what readCards gives, and nothing of the card is read after it, so all of the answer is of one moment, but for whether an approval waits and what a watch last said. Throws a ToolFailed as findCard and readCards do. */
 export function getCard(asked: string, read = readCards()): WholeCard {
   return wholeOf(findCard(asked, read), read.hidden);
 }
@@ -52,6 +64,7 @@ export function wholeOf(one: FoundCard, hidden: Hidden): WholeCard {
     cost: card.cost,
     issueLink: shownOrNull(card.issue, hidden),
     pullLink: shownOrNull(card.link, hidden),
+    pull: pullOf(one, hidden),
     waits_for_you: waitsOf(card),
     stands: standsOf(one),
   };
@@ -77,6 +90,19 @@ export function wasAnswered({ card: { folder }, run }: FoundCard, stands: string
 function hashOf({ folder, started, status, step, asks, handoffs, stop }: { folder: string; started: string | null; status: Card["status"]; step: unknown; asks: Pick<NonNullable<Card["asks"]>, "key" | "text"> | null; handoffs: number | null; stop: string | null }): string {
   const parts = [folder, started, status, step, asks?.key ?? null, asks?.text ?? null, handoffs, stop];
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
+}
+
+/** What a watch last saved of the card, or null when none has looked at it, when its run has another number of hand-offs now, or can't be read at all, or when the watch's note can't be read. */
+function pullOf(one: FoundCard, hidden: Hidden): WholeCard["pull"] {
+  const { card, run } = one;
+  if (run === null) return null;
+  try {
+    const seen = readSeen(card.folder);
+    if (seen === null || seen.handoffs !== run.handoffs.length) return null;
+    return { state: seen.pull, says: ownLine(seen.text, saidIn(one, seen.text), hidden), needs_you: seen.needsYou, seen: seen.at.toISOString() };
+  } catch {
+    return null; // The rest of how it stands counts all the same.
+  }
 }
 
 /** When the approval that waits for the human lapses, of the gate that the card is at, or null when none waits, or what waits can't be read. */

@@ -47,6 +47,10 @@ export interface Entry {
   session?: string | undefined;
   /** The grade and class of each finding that a step with `x-findings` gave as it ended, and who found it first when it said so, in their order. With none, it gave none, or the step can't give them, or the line is from before hive kept them. */
   findings?: Finding[] | undefined;
+  /** What a step that asked the human said of it at a glance, as its hand-off keeps it, on a needs-human line only. With none, the step gave none, or the line is from before hive kept it. */
+  brief?: string | undefined;
+  /** Whether that step said that a plain yes takes the answer it recommends, on a needs-human line only. With none, it didn't say so, or the line is from before hive kept it. */
+  recommends?: true | undefined;
   /** Whether a step that crashed had the web or an MCP server. A run that crashed hands off nothing that could say so. hive take goes by it when it opens the session of that run. With none, the step had neither, or the line is from before hive kept it. */
   heard?: true | undefined;
   /** Why it crashed. */
@@ -116,9 +120,10 @@ export async function logStep(run: Run, step: string, work: () => Promise<Handof
   });
   try {
     const handoff = await work();
-    const { next, needsHuman, session, sessionCost, findings } = handoff;
+    const { next, needsHuman, session, sessionCost, findings, brief, recommends } = handoff;
     const event = needsHuman ? "needs-human" : next === null ? "failed" : "done";
-    write({ event, next: next ?? undefined, seconds: seconds(), cost: stepCost(file, session, sessionCost), session, findings });
+    const asked = needsHuman ? { brief, recommends } : {}; // A hand-off for a gate has a brief too, and asks nothing of the step's own.
+    write({ event, next: next ?? undefined, seconds: seconds(), cost: stepCost(file, session, sessionCost), session, findings, ...asked });
     return handoff;
   } catch (error) {
     if (hold.isOn()) throw error; // The human stopped it, so it didn't crash.

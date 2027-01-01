@@ -22,6 +22,7 @@ import { listCards } from "./cards.ts";
 import { answerCard, resumeCard } from "./go-on.ts";
 import { getCardLog } from "./log.ts";
 import { listRoutines } from "./routines.ts";
+import { listServices } from "./services.ts";
 import { listSpaces } from "./spaces.ts";
 import { askStart } from "./start.ts";
 import { stopCard } from "./stop.ts";
@@ -90,7 +91,7 @@ const TOOLS: Tool[] = [
     definition: {
       name: "get_card",
       description:
-        "Gives how one hive card stands, with all that it asks the human or why it is stuck. Use it once you know which card is meant, such as from list_cards. It has what list_cards gives of the card, and: step, the step that it stands on; asks, all that it asks when its status is Asking or Approve?; stuck, why it is stuck, when its status is Stuck or No PR, and when it is Stuck at a step that didn't crash, also what its last step said; cost, what it has cost so far in US dollars; issueLink; and pullLink, which is there only while the card waits on its pull request and hive watches the repo, so a card with none can still have a pull request. It has waits_for_you, which is there while an approval that approve_card asked for waits for the human, with lapses, when that ends, in UTC. It also has stands, a short text that is another one once the card has moved on, for a tool that acts on the card. Each of the others is null when there is none, or when hive can't read what tells it. When several cards have the same issue, the name of its worktree can tell them apart, unless that is the same too.",
+        "Gives how one hive card stands, with all that it asks the human or why it is stuck. Use it once you know which card is meant, such as from list_cards. It has what list_cards gives of the card, and: step, the step that it stands on; asks, all that it asks when its status is Asking or Approve?; stuck, why it is stuck, when its status is Stuck or No PR, and when it is Stuck at a step that didn't crash, also what its last step said; cost, what it has cost so far in US dollars; issueLink; and pullLink, which is there only while the card waits on its pull request and hive watches the repo, so a card with none can still have a pull request. It has pull, what hive's watch last said of the card, with state, which is none, open, closed or merged as its pull request was then, or null when GitHub couldn't be asked; says, what the watch said; needs_you, whether the card waited for the human then; and seen, when the watch looked, in UTC. pull is null when no watch has looked at the card, or when its run has another number of hand-offs now than then. It can be from before the card was answered or resumed, so go by status for how the card stands now. It has waits_for_you, which is there while an approval that approve_card asked for waits for the human, with lapses, when that ends, in UTC. It also has stands, a short text that is another one once the card has moved on, for a tool that acts on the card. Each of the others is null when there is none, or when hive can't read what tells it. When several cards have the same issue, the name of its worktree can tell them apart, unless that is the same too.",
       inputSchema: {
         type: "object",
         properties: { card: CARD },
@@ -132,6 +133,17 @@ const TOOLS: Tool[] = [
     },
     does: "list the routines",
     call: ({ space }) => listRoutines(space),
+  },
+  {
+    definition: {
+      name: "list_services",
+      description:
+        "Says which of hive's services run on its computer, and since when: dispatcher, which hands out the runs of the tests; notifier, which tells the human things in Telegram; remote, which is hive remote itself, and gives this answer; and watches, with a line for each repo of each hive space. Use it to say whether hive is up, and when a card in Todo doesn't start, which is mostly since no watch runs for its repo. runs says whether the service runs, and since is when it started, or last started again by itself with new code of hive, in UTC, or null when it doesn't run. The notifier's paired says whether a Telegram chat is paired with hive. A repo that is in two spaces has a line in each. unread has each space or repo that couldn't be read, with why: it has no line in watches, so whether a watch runs there isn't known. It starts and stops nothing.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      annotations: { readOnlyHint: true },
+    },
+    does: "list the services",
+    call: listServices,
   },
   {
     definition: {

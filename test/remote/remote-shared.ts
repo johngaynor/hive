@@ -197,8 +197,38 @@ export const getCardLog = (remote: Remote, args: unknown) => call<{ lines: any[]
 /** The result of a call of list_routines, as call gives it. */
 export const listRoutines = (remote: Remote, args: unknown = {}) => call<{ routines: any[]; unread: any[] }>(remote, "list_routines", args);
 
+/** Whether a service runs, and since when, as list_services gives it. */
+interface Runs {
+  runs: boolean;
+  since: string | null;
+}
+
+/** What list_services gives. */
+interface Services {
+  dispatcher: Runs;
+  notifier: Runs & { paired: boolean };
+  remote: Runs;
+  watches: (Runs & { space: string; repo: string })[];
+  unread: { space: string; repo: string | null; why: string }[];
+}
+
+/** The result of a call of list_services, as call gives it. */
+export const listServices = (remote: Remote, args: unknown = {}) => call<Services>(remote, "list_services", args);
+
+/** What listServices gives, with `<since>` in place of since when hive remote runs, which is another time in each test, once that is seen to be a time in UTC. */
+async function servicesAtAnyTime(remote: Remote): ReturnType<typeof listServices> {
+  const answer = await listServices(remote);
+  if (answer.found === null) return answer;
+  const since = answer.found.remote.since ?? assert.fail("hive remote runs, as it answers");
+  assert.equal(new Date(since).toISOString(), since, "it is in UTC");
+  const text = answer.text.replace(since, "<since>");
+  return { ...answer, text, found: JSON.parse(text) as Services };
+}
+
 /** The result of a call of each tool that reads, in the order of tools/list, with arguments that it takes. */
-export const callEach = async (remote: Remote) => [await listSpaces(remote), await listCards(remote), await getCard(remote, { card: "a-card" }), await getCardLog(remote, { card: "a-card" }), await listRoutines(remote)];
+export const callEach = async (remote: Remote) => [await listSpaces(remote), await listCards(remote), await getCard(remote, { card: "a-card" }), await getCardLog(remote, { card: "a-card" }), await listRoutines(remote), await servicesAtAnyTime(remote)];
+
+const NO_SERVICES = { dispatcher: { runs: false, since: null }, notifier: { runs: false, since: null, paired: false }, remote: { runs: true, since: "<since>" }, watches: [], unread: [] };
 
 /** What callEach gives where there are no spaces, and nothing that hive can't read. */
 export const NONE = [
@@ -207,6 +237,7 @@ export const NONE = [
   { isError: true, text: "No card has that issue or worktree name.", found: null },
   { isError: true, text: "No card has that issue or worktree name.", found: null },
   { isError: false, text: '{"routines":[],"unread":[]}', found: { routines: [], unread: [] } },
+  { isError: false, text: JSON.stringify(NO_SERVICES), found: NO_SERVICES },
 ];
 
 export const handedOff = (step: string, text: string, next: string | null): Handoff => ({ step, text, next, session: "main", answers: [] });
