@@ -194,7 +194,13 @@ export const loseFactory = (folder: string) => change(folder, { factory: path.jo
 /** The result of a call of get_card_log, as call gives it. */
 export const getCardLog = (remote: Remote, args: unknown) => call<{ lines: any[] }>(remote, "get_card_log", args);
 
-/** The result of a call of each tool that reads, in the order of tools/list, with arguments that it takes. */
+/** The result of a call of get_fleet, as call gives it. */
+export const getFleet = (remote: Remote, args: unknown = {}) => call<any>(remote, "get_fleet", args);
+
+/** What get_fleet gives where no dispatcher runs and none ever did. */
+export const NO_FLEET = { dispatcher_runs: false, machines: [], level: "off", level_until: null, refused: null, did: [] };
+
+/** The result of a call of each tool that reads the spaces and their cards, in the order of tools/list, with arguments that it takes. */
 export const callEach = async (remote: Remote) => [await listSpaces(remote), await listCards(remote), await getCard(remote, { card: "a-card" }), await getCardLog(remote, { card: "a-card" })];
 
 /** What callEach gives where there are no spaces, and nothing that hive can't read. */

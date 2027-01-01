@@ -18,6 +18,8 @@ export interface Hidden {
   tokens: string[];
   /** Finds the folders that are known, each with what follows it in a path. */
   folders: RegExp;
+  /** Takes out what only one tool hides, also from links, once the tokens and paths are out, so that it leaves no half of a path. */
+  more?: (text: string) => string;
 }
 
 /** The most characters of a text that are given. */
@@ -123,8 +125,8 @@ export function withoutTokens(text: string, tokens: string[]): string {
   return tokens.reduce((left, token) => left.replaceAll(token, "<token>"), text);
 }
 
-function clean(text: string, { tokens, folders }: Hidden): string {
-  return withoutTokens(plain(text), tokens).split(LINK).map((part, i) => (i % 2 === 1 ? part : part.replace(folders, asPath).replace(PATH, (word) => (hasTwoParts(word) ? asPath(word) : word)))).join(""); // Every second part is a link.
+function clean(text: string, { tokens, folders, more = (left) => left }: Hidden): string {
+  return more(withoutTokens(plain(text), tokens).split(LINK).map((part, i) => (i % 2 === 1 ? part : part.replace(folders, asPath).replace(PATH, (word) => (hasTwoParts(word) ? asPath(word) : word)))).join("")); // Every second part is a link.
 }
 
 /** `<path>` in place of a path, with the marks at its end that are the sentence's and not the path's. */

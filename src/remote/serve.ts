@@ -19,6 +19,7 @@ import { MINUTES } from "./approvals.ts";
 import { approveCard } from "./approve.ts";
 import { getCard } from "./card.ts";
 import { listCards } from "./cards.ts";
+import { getFleet } from "./fleet.ts";
 import { answerCard, resumeCard } from "./go-on.ts";
 import { getCardLog } from "./log.ts";
 import { listSpaces } from "./spaces.ts";
@@ -44,7 +45,7 @@ interface Definition {
 }
 
 /** A tool: its definition, what it does, to follow "couldn't" in a text that says that it couldn't, and what gives that by its arguments. One that acts on a card, or asks the human to, needs the act token, and each call of it is recorded. It may also answer with a text alone. */
-type Tool = { definition: Definition; does: string } & ({ needs?: undefined; call: (given: Record<string, unknown>) => object } | { needs: "act"; call: (given: Record<string, unknown>, on: Acting & Pick<Act, "asks">) => Promise<object | string> | string });
+type Tool = { definition: Definition; does: string } & ({ needs?: undefined; call: (given: Record<string, unknown>) => object | Promise<object> } | { needs: "act"; call: (given: Record<string, unknown>, on: Acting & Pick<Act, "asks">) => Promise<object | string> | string });
 
 /** What a client is told of the argument that names a card. */
 const CARD = { type: "string", description: "The card's issue, such as LAB-123 or #12, or the name of its worktree, as list_cards gives it." };
@@ -116,6 +117,17 @@ const TOOLS: Tool[] = [
     },
     does: "read the card's log",
     call: ({ card, lines }) => getCardLog(cardNamed("get_card_log", card), countOf(lines)),
+  },
+  {
+    definition: {
+      name: "get_fleet",
+      description:
+        "Gives the machines that run the tests of hive's cards, the level at which hive rents more of them at AWS, and what it last did to rent and give back. Use it to say why tests wait, which machines are on, or why none was rented. It asks AWS nothing, so it has what hive itself knows. dispatcher_runs is whether hive's dispatcher, which gives the tests to the machines, runs: when it doesn't, machines is empty, which doesn't say that none is rented. Each of machines has: name, where this Mac is the dispatcher's own computer; rented, whether it has a price; price, in US dollars for an hour, or null; tier, where a run of the tests goes to a free machine of the lowest tier; state; why; and run, the number of the run that it has, or null. state is busy when it runs tests; free when it has none; off when the human switched it off, so that it gets no more runs; held when it gets none since runs failed on it before any test started; and lost when the dispatcher doesn't hear from it or can't use it. why is the first sentence of why it is held or lost, and otherwise null. level is the one that holds now: low, moderate, aggressive or max, by which hive rents, or off, at which it rents none by itself. level_until is when that level ends, in UTC, or null when it has no end. refused is the first sentence of why the dispatcher couldn't rent when it last tried, while it still says so, and otherwise null. did has the newest 20 lines of what the dispatcher did, the oldest first: time, in UTC; did, which is rented, gave-back or refused; machines, the names of those that it is about; and why. A rented machine's name in machines may have a user before it, as ubuntu@rent-15 for the rent-15 of did.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      annotations: { readOnlyHint: true },
+    },
+    does: "read the machines",
+    call: getFleet,
   },
   {
     definition: {
@@ -328,7 +340,7 @@ async function called(tool: Tool, given: unknown, { mayAct, says, run }: Asking)
   let act: Act | undefined;
   try {
     let found: object | string;
-    if (tool.needs === undefined) found = tool.call(argumentsOf(tool, given));
+    if (tool.needs === undefined) found = await tool.call(argumentsOf(tool, given));
     else {
       const { name } = tool.definition;
       act = actOf(name, given, says);
