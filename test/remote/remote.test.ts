@@ -121,6 +121,7 @@ test("a client can start a session with hive remote, ping it, list the tools tha
   assert.match(tools[6].description, /^Lists the routines of every hive space, or of the one named in space, those that run first and then the last 10 of each repo that ended, the newest first\. .+ It starts and stops no routine\.$/);
   assert.match(tools[7].description, /^Says which of hive's services run on its computer, and since when: /);
   assert.match(tools[8].description, /^Lists the runs of the tests that hive's dispatcher has waiting or running, those that run first\. /);
+  assert.match(tools[8].description, / One on hive's own computer stopped with the dispatcher, though its status is still running\. /);
   assert.match(tools[9].description, / The figures are hive's own, from the hours that each machine was up and its price, and not what AWS bills\. /);
   assert.match(tools[9].description, / A machine that is still up is in up_now and spent, but not yet in periods\. /);
   const nothing = { periods: null, levels: [], before: { stretches: 0, cost: 0 }, up_now: [], spent: { today: 0, "7_days": 0 } };

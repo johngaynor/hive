@@ -25,6 +25,7 @@ interface GivenRun {
   areas: string[];
   /** Such as 2/4, or null when it is no shard. */
   shard: string | null;
+  /** As the dispatcher last kept it. A run on its own computer that stopped with it is still running here, until the next one puts it back. */
   status: Listed["status"];
   /** The machine that has it, and since when, in UTC. Both are null while it waits. */
   machine: string | null;
