@@ -110,6 +110,9 @@ export const LONGEST_LINE = 1024 * 1024;
 /** The name of the worker on the dispatcher's own computer, as Herdr calls that. No other worker can have it, since it has a space. */
 export const OWN = "this Mac";
 
+/** Why a worker gets no runs that is held, which is how `why` of WorkerState tells it from one that is lost. */
+export const HELD = "2 runs failed on it before any test started";
+
 /** How worker.sh ends when it can't run the tests. */
 export const NOT_RUN = 255;
 

@@ -156,6 +156,7 @@
 96.9 test/remote/approve.test.ts
 57.5 test/remote/card.test.ts
 22.0 test/remote/cards.test.ts
+7.7 test/remote/fleet.test.ts
 34.9 test/remote/go-on.test.ts
 5.0 test/remote/handoffs.test.ts
 7.3 test/remote/log.test.ts
