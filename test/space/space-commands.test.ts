@@ -811,6 +811,25 @@ test("when hive.yaml can't be written, hive space factory --extend says why, and
   assert.deepEqual(allIn(space), before);
 });
 
+test("hive space factory --extend asks GitHub for the newest commit by none of the settings of a repo in the temporary folder, where a card's tests can write", (t) => {
+  const { repo, commit } = sharedRepo(t, { ownHome: false });
+  const older = commit(sharing(OLDER));
+  const planted = tempFolder(t);
+  cpSync(repo, path.join(planted, "parts.git"), { recursive: true });
+  const newer = commit(sharing(NEWER));
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout);
+  const temporary = tempFolder(t);
+  git(temporary, "init", "--quiet");
+  git(temporary, "config", `url.${planted}/.insteadOf`, "https://github.com/acme/"); // git goes by this over that of sharedRepo, since it is longer.
+  assert.ok(git(temporary, "ls-remote", "https://github.com/acme/parts.git", "HEAD").startsWith(older), "a git in that folder is led to the planted repo");
+  setEnv(t, "TMPDIR", temporary);
+  const { status, stderr } = hive(checkout, "space", "factory", "acme", "--extend", "default", "--source", "acme/parts");
+  assert.equal(stderr, "");
+  assert.equal(status, 0);
+  assert.equal(readFileSync(path.join(space, "factories/default/imports/base.yaml"), "utf8"), baseYaml(`acme/parts@${newer}`, NEWER_LINES));
+});
+
 /** Each row is what someone else does in the folder of the space at each of hive's two fetches, as a line of shell, what hive says, and what is then in the space beside its repos. */
 const MEANWHILE: [what: string, does: string, says: string, after: Record<string, string>][] = [
   ["hive.yaml is changed", 'echo "# mine" >> hive.yaml', `${SPACES}/acme/hive.yaml was changed while this ran. Run this again.`, { "hive.yaml": "factory: docs\n# mine\n# mine\n" }],

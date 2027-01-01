@@ -74,9 +74,9 @@ export function askOrigin(checkout: string): Latest {
   return latest;
 }
 
-/** The newest commit of the default branch of `owner`/`repo` on github.com, or why there is none to give, as a sentence. git runs in `folder`, which need be in no repo. It fetches nothing. */
-export function newestOf(folder: string, owner: string, repo: string): { commit: string } | { why: string } {
-  const asked = patiently((timeout) => gitUnasked(folder, timeout, "ls-remote", "--symref", `https://github.com/${owner}/${repo}.git`, "HEAD"));
+/** The newest commit of the default branch of `owner`/`repo` on github.com, or why there is none to give, as a sentence. It fetches nothing. git starts in /, where no agent can write, so that it finds no repo upwards whose settings an agent made, such as one in the temporary folder. Those can name a program for it to run, or another repo to ask. */
+export function newestOf(owner: string, repo: string): { commit: string } | { why: string } {
+  const asked = patiently((timeout) => gitUnasked("/", timeout, "ls-remote", "--symref", `https://github.com/${owner}/${repo}.git`, "HEAD"));
   if ("why" in asked) return { why: `GitHub couldn't be asked for the newest commit of ${owner}/${repo}: ${asked.why}` };
   return latestIn(asked.printed) ?? { why: `${owner}/${repo} on GitHub has no default branch with a commit on it.` };
 }

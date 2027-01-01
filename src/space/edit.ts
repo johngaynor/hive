@@ -776,7 +776,7 @@ export function extendFactory({ space, extend, source = USUAL_SOURCE, repo, dryR
 
   const making = mkdtempSync(path.join(tmpdir(), "hive-extend-"));
   try {
-    const newest = given === undefined ? newestOf(making, owner, shared) : { commit: given };
+    const newest = given === undefined ? newestOf(owner, shared) : { commit: given };
     if ("why" in newest) throw refuse(newest.why);
     const { commit } = newest;
     const at = `factories/${extend}`;
