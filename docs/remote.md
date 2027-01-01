@@ -73,7 +73,7 @@ curl -s http://127.0.0.1:4484/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_cards","arguments":{}}}'
 ```
 
-For another answer, put `{"name":"list_spaces","arguments":{}}` or `{"name":"list_cards","arguments":{"space":"acme"}}` after `"params":`. With [`get_card`](#the-tool-get_card) and [`get_card_log`](#the-tool-get_card_log), these are the four tools that read, and none of them changes a card, a repo or a space. The other tools are [`stop_card`](#the-tool-stop_card), [`answer_card`](#the-tool-answer_card), [`resume_card`](#the-tool-resume_card), [`approve_card`](#the-tool-approve_card) and [`start_card`](#the-tool-start_card).
+For another answer, put `{"name":"list_spaces","arguments":{}}` or `{"name":"list_cards","arguments":{"space":"acme"}}` after `"params":`. With [`get_card`](#the-tool-get_card), [`get_card_log`](#the-tool-get_card_log) and [`get_card_handoffs`](#the-tool-get_card_handoffs), these are the five tools that read, and none of them changes a card, a repo or a space. The other tools are [`stop_card`](#the-tool-stop_card), [`answer_card`](#the-tool-answer_card), [`resume_card`](#the-tool-resume_card), [`approve_card`](#the-tool-approve_card) and [`start_card`](#the-tool-start_card).
 
 ## An app on another machine
 
@@ -260,6 +260,36 @@ The tool fails, and says why, in these cases:
 - **`lines` is no whole number from 1 to 100.** Text such as `"5"` is none either.
 - **hive can't read the card's run or its log.** `get_card` still gives such a card.
 
+## The tool `get_card_handoffs`
+
+It gives the last hand-offs of one card, the oldest of them first, and only reads. So an app can tell what the card's plan or review said, also once later steps have run. They are those of the card's current run, and none of an earlier card of the same name. It takes `card` as `get_card` does, and `last`, which is how many to give, from 1 to 20. Without `last`, it gives 5. In the `curl` above, the `params` are then `{"name":"get_card_handoffs","arguments":{"card":"LAB-12","last":3}}`. It gives:
+
+```json
+{
+  "handoffs": [
+    { "step": "plan", "text": "As a CSV, or as JSON?", "next": null, "asked_you": true, "answers": ["As a CSV."], "note": null },
+    { "step": "plan", "text": "The plan: a button that downloads a CSV.", "next": "build", "asked_you": false, "answers": [], "note": null },
+    { "step": "build", "text": "Built, with a test.", "next": "review", "asked_you": false, "answers": [], "note": null }
+  ],
+  "of": 3
+}
+```
+
+There is one for each time that a step ended by itself. A step that crashed or was stopped has none. `of` is how many the run has in all, however many are given. A card whose first step hasn't ended yet gives `{"handoffs":[],"of":0}`. Each hand-off has all of these:
+
+- **`step`** is the step's name.
+- **`text`** is what the step handed on, what it asked, or why it failed.
+- **`next`** is the step that it sent the card to, or `end` after the last one. It is `null` when the step wasn't done, as when it asked or failed. The card may have gone elsewhere since, as when you asked for changes at a gate, or for what `note` says.
+- **`asked_you`** is whether the step stopped to ask you something. It is `false` for one that was done and then waited at a gate.
+- **`answers`** has what you answered to that, or said at the gates after the step, in turn. What you told a card that was stuck isn't in it.
+- **`note`** is what [the watch](watching-the-cards.md) sent the card back for after this hand-off, such as a failed check, a conflict or your review, with what that said. It is `null` when there was nothing.
+
+The tool fails, and says why, in these cases:
+
+- **`get_card` would fail too** for that `card`.
+- **`last` is no whole number from 1 to 20.** Text such as `"5"` is none either.
+- **hive can't read the card's run, or there is none,** as when the card's start was cut off. `get_card` still gives such a card.
+
 ## The tool `stop_card`
 
 It stops a card that is working, as `hive stop` does in the card's worktree, and needs [the act token](#the-act-token). It takes `card` as `get_card` does, and `stands`, which is what `get_card` gave as `stands` of the card. In the `curl` above, with `act-token` in place of `token`, the `params` are then `{"name":"stop_card","arguments":{"card":"LAB-12","stands":"9f2c41d07ab35e68"}}`. It answers once the card's agent has ended, with the card as `get_card` then gives it. A card that was stopped stays so until you go on with it, such as with `hive resume`, or an app does with one of the next two tools. Until then, `hive watch` lists it as `stopped by an app`. But when it was held already as it worked, as when you were just stopping it too, it is listed as stopped by whoever did that.
@@ -397,7 +427,7 @@ hive's own tokens show as `<token>` in the record. While hive can't read one of 
 
 ## What an answer leaves out
 
-What an app asks for may go to the company behind its model, so an answer has only the fields above. The names of your spaces and repos, and your cards' titles, questions, errors and failed tests, are in it, as they are but for this:
+What an app asks for may go to the company behind its model, so an answer has only the fields above. The names of your spaces and repos, and your cards' titles, hand-offs, questions, errors and failed tests, with what you answered and what your reviews said, are in it, as they are but for this:
 
 - **A path shows as `<path>`,** such as `~/.hive/address`. A word counts as one when it starts with `/`, `//` or `~/` and has two parts or more, also right after a quote, an opening or angle bracket, a comma, `;`, `|`, `=`, `:` or `file://`. So a route such as `/mcp` stays, and so does a path from a repo's root, such as `src/remote/`. Your home folder, and the folder of a space, repo or card that hive found, are hidden inside a longer word too, as in `-L/Users/me/lib`, unless they are right in `/`, as `/root` is. A path with a space in it is hidden only up to that space, unless the space is in the path of one of those folders.
 - **hive's own tokens show as `<token>`:** the two of `hive remote` and the two of the dispatcher. hive doesn't know any other secret that a card's text may have, and leaves it in.
@@ -409,4 +439,4 @@ What an app asks for may go to the company behind its model, so an answer has on
 
 ## What it can't do
 
-It can't start a card, or approve one at a gate, without you. It makes no issue, runs no command that an app gives, and changes no secret, no setting, no factory and no space. All that an app can do is to stop, answer or resume a card, or to ask you to approve or start one, and only with [the act token](#the-act-token), so give an app that token only when it is to act. It doesn't show what the agent said and did in a step, as `hive follow` does, nor any hand-off but the last one of a card that asks something or is stuck.
+It can't start a card, or approve one at a gate, without you. It makes no issue, runs no command that an app gives, and changes no secret, no setting, no factory and no space. All that an app can do is to stop, answer or resume a card, or to ask you to approve or start one, and only with [the act token](#the-act-token), so give an app that token only when it is to act. It doesn't show what the agent said and did in a step, as `hive follow` does, nor what you told a card that was stuck, nor the hand-offs of an earlier card of the same name.

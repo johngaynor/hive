@@ -194,13 +194,17 @@ export const loseFactory = (folder: string) => change(folder, { factory: path.jo
 /** The result of a call of get_card_log, as call gives it. */
 export const getCardLog = (remote: Remote, args: unknown) => call<{ lines: any[] }>(remote, "get_card_log", args);
 
+/** The result of a call of get_card_handoffs, as call gives it. */
+export const getCardHandoffs = (remote: Remote, args: unknown) => call<{ handoffs: any[]; of: number }>(remote, "get_card_handoffs", args);
+
 /** The result of a call of each tool that reads, in the order of tools/list, with arguments that it takes. */
-export const callEach = async (remote: Remote) => [await listSpaces(remote), await listCards(remote), await getCard(remote, { card: "a-card" }), await getCardLog(remote, { card: "a-card" })];
+export const callEach = async (remote: Remote) => [await listSpaces(remote), await listCards(remote), await getCard(remote, { card: "a-card" }), await getCardLog(remote, { card: "a-card" }), await getCardHandoffs(remote, { card: "a-card" })];
 
 /** What callEach gives where there are no spaces, and nothing that hive can't read. */
 export const NONE = [
   { isError: false, text: '{"spaces":[]}', found: { spaces: [] } },
   { isError: false, text: '{"cards":[],"unread":[]}', found: { cards: [], unread: [] } },
+  { isError: true, text: "No card has that issue or worktree name.", found: null },
   { isError: true, text: "No card has that issue or worktree name.", found: null },
   { isError: true, text: "No card has that issue or worktree name.", found: null },
 ];
