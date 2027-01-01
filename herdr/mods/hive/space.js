@@ -45,6 +45,10 @@
 // looked at this one, the tile says Looking…. A read that fails says why in red,
 // over what the tile showed last, but only in the same Herdr space.
 //
+// While ALL is chosen in the space selector, there is only a line that says to choose
+// a space, and no read starts. Choosing ALL closes the look, as going to another space
+// does, and a change that is being made goes on. Once ALL ends, the space is read at once.
+//
 // At the end of Space's head is Change…, or Fix in chat when no card of the space
 // starts, and with no space there is New space…: the buttons that start a chat,
 // which space-chat.js draws. Chat is at the left of every view of V3, so Settings
@@ -52,6 +56,7 @@
 import { div } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
+import { ALL, CHOOSE_SPACE, allChosen } from "./all-spaces.js";
 import { panel } from "./boxes.js";
 import { BLINK_MS, button } from "./dropdown.js";
 import { ChatStarter, changeButton, fixButton, newSpaceButton } from "./space-chat.js";
@@ -225,7 +230,7 @@ export class SpaceView {
   /** Whether Settings showed when last looked, and how often a view of V3 had been asked for by then. */
   open = false;
   asks = 0;
-  /** Whether Settings came to show and the space wasn't read since. */
+  /** Whether Settings came to show or ALL ended, and the space wasn't read since. */
   due = false;
   chats = new ChatStarter();
   /**
@@ -240,7 +245,7 @@ export class SpaceView {
    * it `unsure` that nothing was changed.
    */
   edit = AT_REST;
-  /** The Herdr space that `edit` is of. */
+  /** The id of the Herdr space that `edit` is of, or that of ALL while that is chosen. */
   editOf = null;
   /** How often `edit` was put back to rest. What a script says that began before the last time isn't shown. */
   rests = 0;
@@ -278,6 +283,11 @@ export class SpaceView {
     return page(t, "settings-space-sample-view", { space: API }, { folder: "/code/api", away: false, problem: null, change: () => {} }, this.editing(AT_REST));
   }
 
+  /** The same with ALL chosen. */
+  allSample() {
+    return chooseLine("settings-space-sample-all-view");
+  }
+
   /** As `samples`, for each of REPO_SAMPLES. */
   repoSamples(t) {
     return this.drawnOf(t, "space-repo-sample", REPO_SAMPLES);
@@ -291,19 +301,19 @@ export class SpaceView {
 
   /** Turns the square of a button at work faint or back, only while its script runs and the tile can be seen, since a redraw draws the whole window again. */
   blink(cx) {
-    if (!waitsFor(this.edit) || !v3Shows(VIEW) || window()?.visible === false) return;
+    if (!waitsFor(this.edit) || allChosen() || !v3Shows(VIEW) || window()?.visible === false) return;
     this.edit = { ...this.edit, faint: !this.edit.faint };
     cx.notify();
   }
 
-  /** Notes whether Settings shows. Once it was left, also when that was only between two looks, or the tile shows another Herdr space, the look and the line after a change are gone. */
+  /** Notes whether Settings shows. Once it was left, also when that was only between two looks, or the tile shows another Herdr space, or ALL was chosen or ended, the look and the line after a change are gone. */
   note() {
     const open = v3Shows(VIEW);
     const came = open && (!this.open || this.asks !== asks);
     this.open = open;
     this.asks = asks;
-    if (came) this.due = true;
-    const { id } = where();
+    const id = allChosen() ? ALL.id : where().id;
+    if (came || (this.editOf === ALL.id && id !== ALL.id)) this.due = true;
     if (!open || came || id !== this.editOf) this.rest();
     this.editOf = id;
   }
@@ -346,18 +356,18 @@ export class SpaceView {
     }
   }
 
-  /** Looks at what a change to the space that shows would do, in place of a look that is open: adding the repo in `folder`, taking out the one whose link is called `link`, using `factory`, as hive.yaml names it, or setting the link of the kind `design` to `to`, or taking it out when there is no `to`. */
+  /** Looks at what a change to the space that shows would do, in place of a look that is open: adding the repo in `folder`, taking out the one whose link is called `link`, using `factory`, as hive.yaml names it, or setting the link of the kind `design` to `to`, or taking it out when there is no `to`. With ALL chosen, it does nothing, since a click can come before the tile is drawn without its buttons. */
   openLook(what, cx) {
     const { of, space } = this.known;
-    if (waitsFor(this.edit) || !space || of !== where().id) return;
+    if (allChosen() || waitsFor(this.edit) || !space || of !== where().id) return;
     this.edit = { ...this.edit, look: null };
     this.run("look", { space: space.name, ...what }, cx);
   }
 
-  /** Makes the change of the look that is open, whatever is in its box by now. */
+  /** Makes the change of the look that is open, whatever is in its box by now. With ALL chosen, it does nothing, as openLook. */
   apply(cx) {
     const { busy, look } = this.edit;
-    if (busy !== null || look?.change === undefined) return;
+    if (allChosen() || busy !== null || look?.change === undefined) return;
     const { change: _, ...of } = look;
     this.run("apply", of, cx);
   }
@@ -409,8 +419,9 @@ export class SpaceView {
     return { ...edit, waits: waitsFor(edit), box: this.box, linkBoxes: this.linkBoxes, lookAt: (cx) => this.lookAt(cx), setLink: (design, cx) => this.setLink(design, cx), use: (factory, cx) => this.openLook({ factory }, cx), remove: (link, cx) => this.openLook({ link }, cx), takeOut: (design, cx) => this.openLook({ design }, cx), apply: (cx) => this.apply(cx), close: (cx) => this.close(cx) };
   }
 
-  /** Reads the space while the tile shows, one read at a time, and draws it again when it has changed. */
+  /** Reads the space while the tile shows it, which it doesn't with ALL chosen, one read at a time, and draws it again when it has changed. */
   look(cx) {
+    if (allChosen()) return;
     const { id, ask } = where();
     if (this.busy || !this.open || ask === null || window()?.visible === false) return;
     this.busy = true;
@@ -442,6 +453,7 @@ export class SpaceView {
 
   draw(t, cx) {
     this.note(); // It is also drawn while it doesn't show.
+    if (allChosen()) return chooseLine(ID);
     const at = where();
     if (this.due || JSON.stringify([at.id, at.ask]) !== this.read) this.look(cx);
     const known = knownHere(this.known, at);
@@ -458,7 +470,10 @@ export class SpaceView {
 /** No factory clicked, and nothing that a click on one does, as the samples have it. */
 const UNCLICKED = { at: null, draws: () => {} };
 
-/** All that is under the tile's title, as high as the tile has room for, which scrolls when the sections are higher. `space` is the space as space.ts prints it, null when you are in none, or undefined before it was read, `problem` why the last read failed, if it did, `chat` what the buttons that start one need, as space-chat.js has it, `edit` what changing the space needs, as SpaceView's `editing` gives it, `at` the factory that was clicked, as space-read.js has it, and `draws` what a click on one calls with its folder. */
+/** All that is under the tile's title while ALL is chosen. */
+const chooseLine = (id) => div().id(id).w_full().child(CHOOSE_SPACE);
+
+/** All that is under the tile's title with a space chosen, as high as the tile has room for, which scrolls when the sections are higher. `space` is the space as space.ts prints it, null when you are in none, or undefined before it was read, `problem` why the last read failed, if it did, `chat` what the buttons that start one need, as space-chat.js has it, `edit` what changing the space needs, as SpaceView's `editing` gives it, `at` the factory that was clicked, as space-read.js has it, and `draws` what a click on one calls with its folder. */
 function page(t, id, known, chat, edit, { at, draws } = UNCLICKED) {
   const { space, problem } = known;
   const factories = { shows: factoryDrawn(known, at)?.folder ?? null, draws };
