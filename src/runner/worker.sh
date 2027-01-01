@@ -628,11 +628,12 @@ tests_failed() {
     END { if (any) printf "\036" }' "$1"
 }
 
-# Says between two such marks that no picture can be sent, with the first line of why, $1.
+# Says between two such marks that no picture can be sent, with the first line of why, $1,
+# of which hive test shows 300 characters.
 no_pictures() {
   local why=${1%%$'\n'*}
   why=${why:-"they can't be read"}
-  printf '\036no-pictures\n%s\n\036' "$(printf %s "${why:0:1000}" | base64 | tr -d '\n')"
+  between_marks $'no-pictures\n'"$(printf %s "${why:0:330}" | base64 | tr -d '\n')"
 }
 
 # Sends the pictures in the folder $1 between such marks, in the order of the bytes of their
@@ -641,6 +642,10 @@ no_pictures() {
 # than 10 only how many more they are. docs/tests.md has the reasons and the limits. hive test
 # checks all of it again, since tests can print such marks too. All names and bytes go in
 # base64, so that no mark can be in them.
+#
+# Something that the tests left running can print too. So each mark goes out in one write, and
+# a piece is so short that its mark has at most 512 bytes, which is as much as a pipe takes
+# whole on every system, also when it is nearly full.
 #
 # There can be very many files. So this starts processes only for a picture that it sends and
 # for the first 10 others, and two before, which find the files with more than one link and
@@ -687,20 +692,18 @@ send_pictures() {
     fi
     if [ -n "$why" ]; then
       left=$((left + 1))
-      [ "$left" -gt 10 ] || printf '\036left-out\n%s %s\n\036' "$(printf %s "$name" | base64 | tr -d '\n')" "$why"
+      [ "$left" -gt 10 ] || between_marks $'left-out\n'"$(printf %s "$name" | base64 | tr -d '\n') $why"
       continue
     fi
     count=$((count + 1))
     sum=$((sum + size))
     sent=$sent$name/
     folded=$(printf %s "$name" | base64 | tr -d '\n')
-    printf '\036picture\n%s %s\n\036' "$folded" "$size"
-    # No more than that size, as something that the tests left running can still write to it. It
-    # can print too, so each piece goes out in one write, of less than 4096 bytes, which
-    # nothing else can come in the middle of.
-    head -c "$size" < "$name" | base64 | tr -d '\n' | fold -w 3000 | awk -v name="$folded" '{ printf "%s", "\036piece\n" name "\n" $0 "\n\036"; fflush() }'
+    between_marks $'picture\n'"$folded $size"
+    # No more than that size, as something that the tests left running can still write to it.
+    head -c "$size" < "$name" | base64 | tr -d '\n' | fold -w 360 | awk -v name="$folded" '{ printf "%s", "\036piece\n" name "\n" $0 "\n\036"; fflush() }'
   done
-  [ "$left" -le 10 ] || printf '\036left-out-more\n%s\n\036' "$((left - 10))"
+  [ "$left" -le 10 ] || between_marks $'left-out-more\n'"$((left - 10))"
   return 0
 }
 
@@ -717,7 +720,7 @@ pictures_mark() {
     no_pictures "$replaced"
   elif [ -n "$tester" ]; then
     stop_tester > /dev/null
-    sudo -n -H -u "$tester" bash -c "$(declare -f no_pictures send_pictures)"'; send_pictures "$1"' hive "$folder" 2> "$book/said" || no_pictures "$(cat "$book/said")"
+    sudo -n -H -u "$tester" bash -c "$(declare -f no_pictures send_pictures between_marks)"'; send_pictures "$1"' hive "$folder" 2> "$book/said" || no_pictures "$(cat "$book/said")"
   elif ! mv "$folder" "$book/pictures" 2> "$book/said"; then
     no_pictures "$(cat "$book/said")"
   elif [ ! -d "$book/pictures" ] || [ -L "$book/pictures" ]; then

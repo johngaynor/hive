@@ -267,6 +267,31 @@ test("the pictures that the tests make are sent after their output, as the user 
   }
 });
 
+test("something that the tests left running and that prints all the time lands in no mark of the pictures, of the files left out or of the load, and no picture over the limit is sent", async (t) => {
+  const names = Array.from({ length: 51 }, (_, i) => `p${i + 10}.png`);
+  const { start } = machine(
+    t,
+    `cd "\${HIVE_TESTS_PICTURES:?}" || exit 9
+for name in ${names.join(" ")}; do ${PNG} > $name; done
+n=10; while [ $n -lt 21 ]; do echo no > a$n.txt; n=$((n + 1)); done
+while echo "GET /"; do :; done 2> /dev/null &
+exit 3`,
+    { mark: null, allows: true, pictures: true },
+  );
+  const run = start("run");
+  assert.equal(await run.ended, 3);
+  const [sent, leftOut, more, loads]: [string[], string[], number[], string[]] = [[], [], [], []];
+  const reader = markReader({ count: () => {}, picture: (name) => sent.push(name), leftOut: (name, reason) => leftOut.push(`${name} ${reason}`), leftOutMore: (count) => more.push(count), load: (lines) => loads.push(lines) });
+  const printed = reader.read(Buffer.from(run.said())) + reader.rest();
+  const others = printed.split("\n").filter((line) => line !== "" && line !== "GET /");
+  assert.deepEqual(others.slice(0, 5), [], "nothing of a mark shows");
+  assert.ok(printed.includes("GET /\n"));
+  assert.deepEqual(sent, names.slice(0, 50));
+  assert.deepEqual(leftOut, Array.from({ length: 10 }, (_, i) => `a${i + 10}.txt name`));
+  assert.deepEqual([more, loads.length], [[2], 1], "a20.txt, and the last picture");
+  assert.deepEqual(picturesIn(run.said()).taken.map(({ name }) => name), names.slice(0, 50), "each is whole");
+});
+
 /** Each row is what the tests do to their folder for pictures, in the one above it, and why none can be sent then. */
 const SPOILT: [how: string, does: string, why: RegExp][] = [
   ["removed", "rm -r pictures", /^the tests replaced their folder$/],
