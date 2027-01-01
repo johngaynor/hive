@@ -62,7 +62,7 @@ const alone = (cards: object[]) => says({ repo: "/code/api", label: null, cards,
 /** V3 in the space s1 of `spaces`, whose cards were read as `own`, with what Herdr kept from its last run. */
 async function v3(spaces: any[], own: object[] = [], kept: object = {}) {
   fakeHerdr();
-  (globalThis as any).window = { paint_path: () => ({ size_full: () => ({ kids: [] }) }) }; // Herdr's own, for the lines of Dependencies and the hive scene.
+  (globalThis as any).window = { paint_path: () => ({ size_full: () => ({ kids: [] }) }) }; // Herdr's own, for the lines of Dependencies and the comb of Needs you.
   newWorld({ layout: structuredClone(V3), spaces: structuredClone(spaces), kept });
   world.answer = (what: string, asked: any) => {
     if (what === "layout.select") find(world.layout, asked.stack).active = asked.child;

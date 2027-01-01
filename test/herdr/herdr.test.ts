@@ -28,6 +28,7 @@ import { MOST_TIMES } from "../../src/card/position.ts";
 import { keepRun } from "../../src/runner/runs.ts";
 import type { Handoff, Taken } from "../../src/card/run-types.ts";
 import { fileOf, git } from "../../src/git/git.ts";
+import { makeWorktree } from "../../src/git/worktree.ts";
 import { lock, thisProcess } from "../../src/lock.ts";
 import { agentNote, lockRun, lockStart, readRun, recordOf as savedRecordOf, saveRun } from "../../src/card/run-file.ts";
 import { lockTests, noteTests, noteWait, reportTests, testsReport } from "../../src/runner/tests-report.ts";
@@ -567,6 +568,15 @@ for (const [card, id, title, issue] of HEADS) {
     assert.deepEqual([read!.id, read!.title, read!.issue], [id, title, issue]);
   });
 }
+
+test("the panel has when the run of a card began, and null for a run from before hive kept that and for a start that was cut off", (t) => {
+  const { checkout } = clonedRepo(t);
+  cardAt(checkout, "Began", [handoff("plan", "build")]);
+  const { started: _, ...older } = cardAt(checkout, "Older", []).run;
+  saveRun(older);
+  makeWorktree(checkout, "Cut off");
+  assert.deepEqual(Object.fromEntries(cardsOf([checkout]).cards.map(({ name, started }) => [name, started])), { began: Date.parse("2026-01-01T00:00:00.000Z"), older: null, "cut-off": null });
+});
 
 /** Each row is how far a card has got, how many of its steps are behind it, and the step that it starts at, when its run says so. */
 const PLACES: [what: string, handoffs: Handoff[], at: number, start?: string][] = [

@@ -1,0 +1,207 @@
+// The comb of the tile Needs you: a cell for each card in flight, which is every status
+// but Finished, filled from the bottom by how far along the card is. It says which cell
+// each card has, and which lights the picture is made of. comb-picture.js paints them. It
+// imports nothing, so that the tests can run it.
+//
+// The lattice, the order of its cells and the look of each are those of the design's own
+// code, test/herdr/comb-reference.js, which the tests hold this to, light for light. Two
+// things differ: the first card gets the cell nearest to the middle of the window, which
+// there depends on chance, and a row below the window that has no room for a cell, as
+// every second one in a narrow tile, is passed over.
+
+/** The colours of the lights, by their number in the picture. 0 is no light, 1 to 5 are the design system's grey-5 to grey-1, 6 to 12 honey-dark, honey-shadow, honey-deep, honey, honey-light, honey-pale and honey-glint, 13 is unreachable and 14 reachable. */
+export const COLORS = ["", "#444444", "#585858", "#6c6c6c", "#949494", "#bcbcbc", "#875f00", "#af8700", "#d78700", "#ffaf00", "#ffd75f", "#ffd787", "#ffffd7", "#ff5f5f", "#00d700"];
+const EMPTY = 1;
+const DEEP = 8;
+const HONEY = 9;
+const PALE = 11;
+
+/** How big a light is, and how far each is from the next, in pixels. */
+export const LIGHT = 2;
+export const PITCH = 3;
+/** How many lights the picture is high. Of these, the comb's window has the rows before WINDOW. Under it is room that stays dark. */
+const HIGH = 57;
+const WINDOW = 48;
+/** How many lights at each side of the picture have no cell. */
+const SIDE = 14;
+/** The row of lights that the middles of the first row of cells are on, and how far apart those of two rows are. */
+const TOP = 2;
+const DOWN = 9;
+/** How many rows of a cell can be filled. */
+const ROWS = 11;
+
+/** How high the tile Needs you is in the layout hive-v3 at least. */
+const TILE = 240;
+/** How much higher than the picture the tile is at least: 22 for the padding of 10 and the border of 1 at its top and its bottom, 20 for a head row on one line, 8 for the gap under that, and 4 to spare. */
+const AROUND = 54;
+/** How high the tile is asked to be, whatever it shows. */
+export const TILE_HIGH = Math.max(TILE, AROUND + HIGH * PITCH);
+/** What the frame of a tile takes of its width: a padding of 12 and a border of 1 at each side. */
+const FRAME = 26;
+/** How much of the room inside the frame the picture leaves free at least. */
+const SPARE = 6;
+
+/** The picture in a tile that is `width` wide: how many lights it is across, as `gw`, how `wide` and `high` it is in pixels, and how far from the `left` of the room inside the tile's frame it is, which puts it in the middle, on a whole pixel. */
+export function pictureOf(width) {
+  const gw = Math.max(0, Math.floor((width - FRAME - SPARE) / PITCH));
+  const wide = gw * PITCH;
+  return { gw, wide, high: HIGH * PITCH, left: Math.max(0, Math.round((width - FRAME - wide) / 2)) };
+}
+
+/** How many rows of its cell a card fills that has `at` of its `steps` behind it. */
+export function filledRows(at, steps) {
+  if (steps === 0) return 1;
+  return Math.max(1, Math.round((ROWS * Math.min(at + 1, steps)) / steps));
+}
+
+/** Gives numbers from 0 to 1 that look random, the same ones for each `seed`. */
+function numbersFrom(seed) {
+  let s = seed;
+  return () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** The lights of a line from one light to another, both of them too. It is the same either way. */
+function lineOf([x0, y0], [x1, y1]) {
+  if (x1 < x0 || (x1 === x0 && y1 < y0)) [x0, y0, x1, y1] = [x1, y1, x0, y0];
+  const lights = [];
+  const [across, down, way] = [x1 - x0, Math.abs(y1 - y0), y0 < y1 ? 1 : -1];
+  let error = across - down;
+  for (let x = x0, y = y0; ;) {
+    lights.push([x, y]);
+    if (x === x1 && y === y1) return lights;
+    const twice = 2 * error;
+    if (twice > -down) [error, x] = [error - down, x + 1];
+    if (twice < across) [error, y] = [error + across, y + way];
+  }
+}
+
+/** How far the edge of a cell is from its middle, to each side, and up and down. */
+export const ASIDE = 5;
+export const UP = 6;
+const CORNERS = [[0, -UP], [ASIDE, -3], [ASIDE, 3], [0, UP], [-ASIDE, 3], [-ASIDE, -3]];
+/** The lights of the edge of every cell, each once, as how far it is from the cell's middle, to the right and down. */
+export const EDGE = CORNERS.flatMap((corner, i) => lineOf(corner, CORNERS[(i + 1) % CORNERS.length]))
+  .filter(([x, y], i, all) => all.findIndex((light) => light[0] === x && light[1] === y) === i); // A corner is in two lines.
+/** The rows that fill a cell, from the bottom up: how far down from the cell's middle each is, and from where to where it goes, which is how far to the right of the middle. */
+export const FILL = Array.from({ length: ROWS }, (_, k) => {
+  const y = UP - 1 - k;
+  const sides = EDGE.filter((light) => light[1] === y).map(([x]) => x);
+  return [y, Math.max(...sides.filter((x) => x < 0)) + 1, Math.min(...sides.filter((x) => x > 0)) - 1];
+});
+
+/** Whether the row of cells `row` is whole inside the window. */
+const isInside = (row) => row * DOWN + TOP + UP < WINDOW - 1;
+
+/** What puts a card before another as they take their cells: the run that started first, then those whose start isn't known, by how long they have stood as they do. */
+const byStart = (a, b) => (a.started ?? Infinity) - (b.started ?? Infinity) || a.since - b.since || (a.folder < b.folder ? -1 : 1);
+
+export class Comb {
+  /** How many lights the picture is across. */
+  gw = 0;
+  /** The cells of the lattice, row by row. Each has its middle as `cx` and `cy`, its `row`, whether it has room in the picture, as `ok` for a card's and `vis` for an empty one, which may be cut off at the top, how `far` from the middle of the window it is, for one inside that, and `d`, which the order that they are taken in goes by. */
+  hex = [];
+  rowsN = 0;
+  /** The cells that a card can have, by their place in `hex`, in the order that they are taken. */
+  order = [];
+  /** The cell of each card, by its folder. */
+  seats = new Map();
+  /** The cards that have a cell. */
+  cards = [];
+  /** The Herdr space, the repo and the width that this is laid out for. */
+  of = null;
+
+  /**
+   * Gives each card in flight a cell. `at` is what the panel last read, as `listed` of all-spaces.js gives it, `cards` its
+   * cards as they show, as needsOf in needs.js has them, and `width` how wide the tile is. A card keeps its cell from one
+   * look to the next. In another space or repo, or at another width, the cells are handed out afresh.
+   */
+  look(at, cards, width) {
+    if (!Number.isFinite(width)) return; // Herdr has yet to say how wide the tile is.
+    const of = JSON.stringify([at.space, at.repo, width]);
+    if (of !== this.of) this.layOut(of, pictureOf(width).gw);
+    if (at.cards === undefined || (at.problem && at.cards.length === 0)) return; // Not read, so what was there stays.
+    const now = new Map(cards.filter(({ status }) => status !== "Finished").map((card) => [card.folder, card]));
+    for (const folder of this.seats.keys()) if (!now.has(folder)) this.seats.delete(folder);
+    for (const { folder } of [...now.values()].filter(({ folder }) => !this.seats.has(folder)).sort(byStart)) {
+      const cell = this.pick();
+      if (cell === null) break;
+      this.seats.set(folder, cell);
+    }
+    this.cards = [...this.seats.keys()].map((folder) => now.get(folder));
+    this.trim();
+  }
+
+  /** Starts a lattice of this width, with no cards. */
+  layOut(of, gw) {
+    Object.assign(this, { of, gw, hex: [], rowsN: 0, order: [], seats: new Map(), cards: [], jit: numbersFrom(5) });
+    while (isInside(this.rowsN)) this.grow();
+  }
+
+  /** Adds a row of cells. Those inside the window are taken from the middle out, with some chance in it, and those below it row by row. */
+  grow() {
+    const { gw, hex } = this;
+    const row = this.rowsN++;
+    const cy = row * DOWN + TOP;
+    const [middleX, middleY] = [Math.round((gw - 1) / 2), Math.round((WINDOW - 1) / 2)];
+    for (let i = 0; i * 10 < gw + 14; i++) {
+      const cx = i * 10 + (row % 2 ? 5 : 0) - 2;
+      const vis = cx - ASIDE >= SIDE && cx + ASIDE <= gw - 1 - SIDE;
+      const far = isInside(row) ? Math.hypot((cx - middleX) / 1.75, cy - middleY) : Infinity;
+      const d = isInside(row) ? far + this.jit() * 7 : 1000 + cy * 10 + Math.abs(cx - middleX) / 10;
+      hex.push({ cx, cy, row, vis, ok: vis && cy - UP >= 2, far, d });
+    }
+    const order = hex.map((_, i) => i).filter((i) => hex[i].ok);
+    const first = order.reduce((best, i) => (best === null || hex[i].far < hex[best].far ? i : best), null);
+    this.order = order.sort((a, b) => (a === first ? -1 : b === first ? 1 : hex[a].d - hex[b].d));
+  }
+
+  /** The first cell that is free, or null in a tile too narrow for any. The lattice grows until it has one. */
+  pick() {
+    if (this.order.length === 0) return null; // The window has a row of each of the two kinds, so no row below it has a cell either.
+    const taken = new Set(this.seats.values());
+    for (;;) {
+      const free = this.order.find((i) => !taken.has(i));
+      if (free !== undefined) return free;
+      this.grow();
+    }
+  }
+
+  /** Takes away the last rows while they are below the window and have no card. */
+  trim() {
+    const last = Math.max(-1, ...[...this.seats.values()].map((i) => this.hex[i].row));
+    while (!isInside(this.rowsN - 1) && this.rowsN - 1 > last) this.rowsN--;
+    this.hex = this.hex.filter(({ row }) => row < this.rowsN);
+    this.order = this.order.filter((i) => i < this.hex.length);
+  }
+
+  /** The picture: the colour of each light, as its number in COLORS, row by row. */
+  compose() {
+    const { gw, hex } = this;
+    const grid = new Uint8Array(gw * HIGH);
+    const set = (x, y, color) => {
+      if (y >= 0 && y < WINDOW) grid[y * gw + x] = color; // A cell that shows is never cut off at the sides.
+    };
+    for (const { cx, cy, vis } of hex) if (vis) for (const [x, y] of EDGE) set(cx + x, cy + y, EMPTY);
+    for (const { folder, at, steps } of this.cards) {
+      const { cx, cy } = hex[this.seats.get(folder)];
+      const filled = filledRows(at, steps.length);
+      FILL.slice(0, filled).forEach(([y, from, to], k) => {
+        const color = k === filled - 1 ? PALE : k < filled * 0.45 ? DEEP : HONEY;
+        for (let x = from; x <= to; x++) set(cx + x, cy + y, color);
+      });
+      for (const [x, y] of EDGE) set(cx + x, cy + y, HONEY);
+    }
+    return grid;
+  }
+}
+
+/** How many of `machines`, as tests.js shares them, are rented and connected, or null when that isn't known: before the first read, when the dispatcher can't say how its machines stand, and when it is of an older hive, which doesn't say which are rented. */
+export function rentedCount(machines) {
+  if (machines.length === 0 || machines.some(({ isRented }) => isRented === undefined)) return null;
+  return machines.filter(({ isRented }) => isRented).length;
+}
