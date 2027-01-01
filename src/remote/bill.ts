@@ -1,13 +1,15 @@
 // What the tool get_aws_bill of hive remote gives: what AWS billed on each of the last
-// days, how much of it was for EC2, and how much for the machines that hive rented, as
-// AWS Cost Explorer has them. Each request there costs a cent, so the tool asks for
-// every day that it can give at once, and keeps the answer for some hours in a file
-// that only the user can read. It changes nothing at AWS.
+// days, how much of it was for EC2, and how much for the machines that hive rented but
+// not their disks, which don't have hive's tag, as AWS Cost Explorer has them. Each
+// request there costs a cent, so the tool asks for every day that it can give at once,
+// and keeps the answer for some hours in a file that only the user can read. It changes
+// nothing at AWS.
 
 import { HiveError } from "../error.ts";
 import { read, save } from "../files.ts";
 import { AwsError, UnreadableAnswer, aws } from "../runner/aws.ts";
 import { remoteFile } from "./files.ts";
+import type { Hidden } from "./texts.ts";
 import { ToolFailed, hiding, ownTokens, reason, shown } from "./texts.ts";
 
 /** The most days that the tool gives, which is how many it asks for each time. */
@@ -24,7 +26,7 @@ const DAY = 24 * 60 * 60_000;
 /** The most services that are given. */
 const MOST_SERVICES = 10;
 
-/** The tag that hive gives each machine in its launch. */
+/** The tag that hive gives each machine in its launch, but not the machine's disk. */
 const TAG = "hive-rent";
 
 /** The services that AWS bills EC2 as: the machines, and their disks and data transfer among others. */
@@ -36,7 +38,7 @@ interface KeptDay {
   day: string;
   estimated: boolean;
   services: [service: string, cost: number][];
-  /** What the rented machines cost, or null when the tag wasn't active. */
+  /** What the rented machines cost without their disks, or null when the tag wasn't active. */
   rented: number | null;
 }
 
@@ -48,7 +50,7 @@ interface Kept {
   days: KeptDay[];
 }
 
-/** What the account, EC2 and the rented machines cost, in dollars. */
+/** What the account, EC2 and the rented machines without their disks cost, in dollars. */
 interface Costs {
   account: number;
   ec2: number;
@@ -66,10 +68,10 @@ interface Bill {
 
 /** What AWS billed on the last `count` days that had ended when it was asked. Throws a ToolFailed when it can't be asked or refuses, or when hive can't read what is to be kept out of the answer, and another error when the kept bill can't be read or the new one can't be saved. */
 export async function getAwsBill(count = 7): Promise<Bill> {
-  const hidden = hiding(ownTokens(), []);
+  const hidden: Hidden = { ...hiding(ownTokens(), []), more: unnamed };
   const { asked, tag_active, days } = keptBill() ?? (await newBill().catch((error: unknown) => {
     if (!(error instanceof HiveError)) throw error;
-    const why = reason(unnamed(whyOf(error)), hidden);
+    const why = reason(whyOf(error), hidden);
     throw new ToolFailed(`hive couldn't read the bill at AWS. ${why}${why.endsWith(".") ? "" : "."}`);
   }));
   const given = days.slice(-count);
@@ -79,7 +81,7 @@ export async function getAwsBill(count = 7): Promise<Bill> {
     tag_active,
     days: given.map((one) => ({ day: one.day, ...costsOf([one]), estimated: one.estimated })),
     sums: costsOf(given),
-    services: services.slice(0, MOST_SERVICES).map(([service, cost]) => ({ service: shown(unnamed(service), hidden), cost: inCents(cost) })),
+    services: services.slice(0, MOST_SERVICES).map(([service, cost]) => ({ service: shown(service, hidden), cost: inCents(cost) })),
   };
 }
 
@@ -89,12 +91,12 @@ function whyOf(error: HiveError): string {
   return error.isInterrupted ? "aws was stopped before it answered" : error.said; // A Ctrl-C that stops hive remote reaches aws too, which may then say nothing.
 }
 
-/** The text without an ARN, an account's id or the id of an access key, which AWS names when it refuses. */
+/** The text without an ARN, an account's id or the id of an access key, which AWS names when it refuses. Each is found inside a longer name too, such as that of a profile, as in 123456789012_AdministratorAccess. */
 function unnamed(text: string): string {
   return text
-    .replace(/\barn:aws[\w-]*:[^\s"'<>()]*[^\s"'<>().,;:]/g, "<arn>") // First, since an ARN has the account's id.
-    .replace(/\b\d{12}\b/g, "<account>")
-    .replace(/\b(?:AKIA|ASIA)[A-Z0-9]{12,}\b/g, "<key>");
+    .replace(/arn:aws[\w-]*:[^\s"'<>()]*[^\s"'<>().,;:]/g, "<arn>") // First, since an ARN has the account's id.
+    .replace(/(?<!\d)\d{12}(?!\d)/g, "<account>")
+    .replace(/(?:AKIA|ASIA)[A-Z0-9]{12,}/g, "<key>");
 }
 
 /** The cost in dollars with 2 places after the point. */

@@ -16,14 +16,14 @@ import type { Remote } from "./remote-shared.ts";
 
 const COMPUTE = "Amazon Elastic Compute Cloud - Compute";
 
-/** A day on which Service G cost `g`. Service F and Service E cost the same. */
-const aDay = (g: string, isEstimated = true): BillDay => ({
+/** A day, with what Service G, EC2 - Other and the rented machines cost on it. Service F and Service E cost the same. */
+const aDay = ({ g = "0.07", other = "0.304", rented = "0.504", isEstimated = true } = {}): BillDay => ({
   services: [
     ["AWS Secrets Manager", "0.09060756"],
     ["Amazon CloudFront", "0.000000541"],
-    ["EC2 - Other", "0.304"],
+    ["EC2 - Other", other],
     [COMPUTE, "1.004"],
-    ["Support of /Users/me/plan", "0.25"],
+    ["Support of /work/123456789012/plan for 123456789012_Me", "0.25"],
     ["Service A", "0.01"],
     ["Service B", "0.02"],
     ["Service C", "0.03"],
@@ -32,27 +32,39 @@ const aDay = (g: string, isEstimated = true): BillDay => ({
     ["Service E", "0.05"],
     ["Service G", g],
   ],
-  rented: "0.504",
+  rented,
   isEstimated,
 });
 
-/** 30 days, of which the last cost more, and the one before it is not estimated. */
-const BILL: Bill = { tag: "Active", days: [...Array.from({ length: 28 }, () => aDay("0.07")), aDay("0.07", false), aDay("5")] };
+/** The days of BILL that differ from the others, by how many days ago each was, with what AWS has of it and what its line then gives. The first is in the first of two pages, and the others are in the second. */
+const OTHERS: Record<number, { has: Parameters<typeof aDay>[0]; gives: object }> = {
+  27: { has: { other: "0.804", rented: "0.25" }, gives: { account: 2.42, ec2: 1.81, rented: 0.25 } },
+  5: { has: { other: "0.104", rented: "0" }, gives: { account: 1.72, ec2: 1.11, rented: 0 } },
+  3: { has: { other: "1.304", rented: "1.204" }, gives: { account: 2.92, ec2: 2.31, rented: 1.2 } },
+  2: { has: { isEstimated: false }, gives: { estimated: false } },
+  1: { has: { g: "5" }, gives: { account: 6.85 } },
+};
+
+/** 30 days, the oldest first. */
+const BILL: Bill = { tag: "Active", days: Array.from({ length: 30 }, (_, i) => aDay(OTHERS[30 - i]?.has)) };
 
 /** The day so many days before the one of `asked`, by UTC. */
 const dayBefore = (asked: string, days: number) => new Date(Date.parse(asked.slice(0, 10)) - days * 86_400_000).toISOString().slice(0, 10);
 
 /** The lines of the last `count` days of BILL. */
-const linesOf = (asked: string, count: number, rented: number | null = 0.5) =>
-  Array.from({ length: count }, (_, i) => count - i).map((ago) => ({ day: dayBefore(asked, ago), account: ago === 1 ? 6.85 : 1.92, ec2: 1.31, rented, estimated: ago !== 2 }));
+const linesOf = (asked: string, count: number) =>
+  Array.from({ length: count }, (_, i) => count - i).map((ago) => ({ day: dayBefore(asked, ago), account: 1.92, ec2: 1.31, rented: 0.5, estimated: true, ...OTHERS[ago]?.gives }));
 
 const asServices = (all: [service: string, cost: number][]) => all.map(([service, cost]) => ({ service, cost }));
 
+/** What is left of the name of the service that has a path and an account's id in it. */
+const SUPPORT = "Support of <path> for <account>_Me";
+
 /** What the sums and the services of BILL are, by how many days are asked for. */
 const SUMS: [days: number, sums: object, services: object[]][] = [
-  [1, { account: 6.85, ec2: 1.31, rented: 0.5 }, asServices([["Service G", 5], [COMPUTE, 1], ["EC2 - Other", 0.3], ["Support of <path>", 0.25], ["AWS Secrets Manager", 0.09], ["Service E", 0.05], ["Service F", 0.05], ["Service D", 0.04], ["Service C", 0.03], ["Service B", 0.02]])],
-  [7, { account: 18.36, ec2: 9.16, rented: 3.53 }, asServices([[COMPUTE, 7.03], ["Service G", 5.42], ["EC2 - Other", 2.13], ["Support of <path>", 1.75], ["AWS Secrets Manager", 0.63], ["Service E", 0.35], ["Service F", 0.35], ["Service D", 0.28], ["Service C", 0.21], ["Service B", 0.14]])],
-  [30, { account: 62.49, ec2: 39.24, rented: 15.12 }, asServices([[COMPUTE, 30.12], ["EC2 - Other", 9.12], ["Support of <path>", 7.5], ["Service G", 7.03], ["AWS Secrets Manager", 2.72], ["Service E", 1.5], ["Service F", 1.5], ["Service D", 1.2], ["Service C", 0.9], ["Service B", 0.6]])],
+  [1, { account: 6.85, ec2: 1.31, rented: 0.5 }, asServices([["Service G", 5], [COMPUTE, 1], ["EC2 - Other", 0.3], [SUPPORT, 0.25], ["AWS Secrets Manager", 0.09], ["Service E", 0.05], ["Service F", 0.05], ["Service D", 0.04], ["Service C", 0.03], ["Service B", 0.02]])],
+  [7, { account: 19.16, ec2: 9.96, rented: 3.72 }, asServices([[COMPUTE, 7.03], ["Service G", 5.42], ["EC2 - Other", 2.93], [SUPPORT, 1.75], ["AWS Secrets Manager", 0.63], ["Service E", 0.35], ["Service F", 0.35], ["Service D", 0.28], ["Service C", 0.21], ["Service B", 0.14]])],
+  [30, { account: 63.79, ec2: 40.54, rented: 15.06 }, asServices([[COMPUTE, 30.12], ["EC2 - Other", 10.42], [SUPPORT, 7.5],["Service G", 7.03], ["AWS Secrets Manager", 2.72], ["Service E", 1.5], ["Service F", 1.5], ["Service D", 1.2], ["Service C", 0.9], ["Service B", 0.6]])],
 ];
 
 /** Puts that bill at AWS, and starts a hive remote in a home folder of its own. */
@@ -110,8 +122,8 @@ for (const tag of ["Inactive", null] as const) {
   test(`get_aws_bill gives null as rented, and doesn't ask AWS for that, while AWS ${tag === null ? "doesn't list the tag" : `lists the tag as ${tag}`}`, async (t) => {
     const { aws, remote } = await begin(t, { tag });
     const found = await given(remote);
-    assert.deepEqual([found.tag_active, found.days], [false, linesOf(found.asked, 7, null)]);
-    assert.deepEqual(found.sums, { account: 18.36, ec2: 9.16, rented: null });
+    assert.deepEqual([found.tag_active, found.days], [false, linesOf(found.asked, 7).map((line) => ({ ...line, rented: null }))]);
+    assert.deepEqual(found.sums, { account: 19.16, ec2: 9.96, rented: null });
     assert.deepEqual(aws.calls().map(({ args }) => args), requests(found.asked).slice(0, 2));
   });
 }
@@ -187,7 +199,17 @@ const FAILS: [why: string, instead: (remote: Remote) => NonNullable<Bill["instea
     ({ token }) => ({ rented: { says: `The key ${KEY_ID} of 123456789012 in /Users/me/.aws/credentials is no good for ${token}. Run aws configure.` } }),
     `${FAILED} The key <key> of <account> in <path> is no good for <token>.`,
   ],
-  ["there is no sign-in", () => ({ tags: { says: 'Unable to locate credentials. You can configure credentials by running "aws login".' } }), `${FAILED} Unable to locate credentials.`],
+  [
+    "the profile is gone, and its name has the account's id",
+    () => ({ tags: { says: "The config profile (123456789012_AdministratorAccess) could not be found" } }),
+    `${FAILED} The config profile (<account>_AdministratorAccess) could not be found.`,
+  ],
+  [
+    "the profile is gone, and its name has a key's id and an ARN",
+    () => ({ tags: { says: `The config profile (old_${KEY_ID}_arn:aws:iam::123456789012:user/me) could not be found` } }),
+    `${FAILED} The config profile (old_<key>_<arn>) could not be found.`,
+  ],
+  ["there is no sign-in",() => ({ tags: { says: 'Unable to locate credentials. You can configure credentials by running "aws login".' } }), `${FAILED} Unable to locate credentials.`],
   ["an answer isn't JSON", () => ({ services: { prints: "Hello" } }), `${FAILED} hive can't read what aws answered, since it isn't JSON.`],
   ["a Ctrl-C ends aws", () => ({ tags: "interrupted" }), `${FAILED} aws was stopped before it answered.`],
   ["an answer has no tags", () => ({ tags: { prints: {} } }), NO_BILL],
@@ -212,7 +234,7 @@ test("get_aws_bill says why it couldn't read the bill, in one sentence that name
     assert.equal((await getAwsBill(remote)).text, NO_BILL, `a service is ${JSON.stringify(service)}`);
   }
   aws.change(BILL);
-  assert.equal((await given(remote)).sums.account, 18.36);
+  assert.equal((await given(remote)).sums.account, 19.16);
 });
 
 test("get_aws_bill gives aws 15 seconds for each of its requests", async (t) => {

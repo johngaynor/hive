@@ -131,6 +131,7 @@ test("a client can start a session with hive remote, ping it, list the tools tha
   assert.match(tools[8].description, / The figures are hive's own, from the hours that each machine was up and its price, and not what AWS bills\. /);
   assert.match(tools[8].description, / A machine that is still up is in up_now and spent, but not yet in periods\. /);
   assert.match(tools[9].description, /^Gives what AWS billed on each of the last days that have ended, .+ rented counts only from the day that the tag was made active\. .+ An answer that isn't kept costs up to 3 cents at AWS, or a cent more for each further page of a long bill\. Nothing is kept of a call that fails, /);
+  assert.match(tools[9].description, / rented, what the machines that hive rented cost without their disks, which don't have the tag hive-rent that AWS counts them by, and so are only in ec2 and account; /);
   const nothing = { periods: null, levels: [], before: { stretches: 0, cost: 0 }, up_now: [], spent: { today: 0, "7_days": 0 } };
   for (const one of [remote, acting(remote)]) {
     assert.deepEqual(await callEach(one), NONE);

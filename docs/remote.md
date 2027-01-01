@@ -442,7 +442,7 @@ The tool fails, and says so, when hive can't read `~/.hive/spaces` itself or one
 
 ## The tool `get_aws_bill`
 
-It gives what AWS billed on each of the last days, how much of that was EC2, and how much was for [the machines that hive rented](rented-machines.md), as AWS Cost Explorer has it. It changes nothing at AWS. hive's own figures, which [`get_rent_usage`](#the-tool-get_rent_usage) gives, leave out disks, data transfer and the real spot price. It takes `days`, which is how many days to give, from 1 to 30. Without `days`, it gives 7. In the `curl` above, the `params` are then `{"name":"get_aws_bill","arguments":{}}`, or `{"name":"get_aws_bill","arguments":{"days":2}}`, which gives:
+It gives what AWS billed on each of the last days, how much of that was EC2, and how much was for [the machines that hive rented](rented-machines.md), without their disks, as AWS Cost Explorer has it. It changes nothing at AWS. hive's own figures, which [`get_rent_usage`](#the-tool-get_rent_usage) gives, leave out disks, data transfer and the real spot price. Here, the disks of the rented machines are in `ec2`, and not in `rented`. It takes `days`, which is how many days to give, from 1 to 30. Without `days`, it gives 7. In the `curl` above, the `params` are then `{"name":"get_aws_bill","arguments":{}}`, or `{"name":"get_aws_bill","arguments":{"days":2}}`, which gives:
 
 ```json
 {
@@ -463,7 +463,7 @@ It gives what AWS billed on each of the last days, how much of that was EC2, and
 
 - **`days`** has a line for each of the last days that had ended when AWS was asked, the oldest first. A day of AWS begins at midnight in UTC.
 - **`account`** is what the whole account cost that day, and **`ec2`** the sum of the services `Amazon Elastic Compute Cloud - Compute` and `EC2 - Other`, the second of which has the disks and the data transfer.
-- **`rented`** is what the resources with the tag `hive-rent` of the value `yes` cost. It is `null` while that tag isn't active as a cost allocation tag, and **`tag_active`** says whether it is. It counts only from the day that [you made the tag active](#making-the-tag-active).
+- **`rented`** is what the resources with the tag `hive-rent` of the value `yes` cost, which are the machines that hive rented. It leaves out their disks, since hive tags only the machine itself. What the disks cost is in `ec2`, with that of all other disks of the account, so renting cost more than `rented` says. It is `null` while that tag isn't active as a cost allocation tag, and **`tag_active`** says whether it is. It counts only from the day that [you made the tag active](#making-the-tag-active).
 - **`estimated`** is whether AWS says that the day's figures aren't final.
 - **`sums`** has the same costs over all of these days, and **`services`** the 10 services that cost the most in them, the dearest first.
 - **Each cost is in US dollars, rounded to the cent.** The sums are rounded only once they are summed, so they can differ by some cents from the sum of the lines.
@@ -635,7 +635,7 @@ What an app asks for may go to the company behind its model, so an answer has on
 
 - **A path shows as `<path>`,** such as `~/.hive/address`. A word counts as one when it starts with `/`, `//` or `~/` and has two parts or more, also right after a quote, an opening or angle bracket, a comma, `;`, `|`, `=`, `:` or `file://`. So a route such as `/mcp` stays, and so does a path from a repo's root, such as `src/remote/`. Your home folder, and the folder of a space, repo or card that hive found, are hidden inside a longer word too, as in `-L/Users/me/lib`, unless they are right in `/`, as `/root` is. A path with a space in it is hidden only up to that space, unless the space is in the path of one of those folders.
 - **hive's own tokens show as `<token>`:** the two of `hive remote` and the two of the dispatcher. hive doesn't know any other secret that a card's text may have, and leaves it in.
-- **In what [`get_aws_bill`](#the-tool-get_aws_bill) gives, an ARN shows as `<arn>`,** an account's id as `<account>` and the id of an access key as `<key>`. The tools that give cards leave these in.
+- **In what [`get_aws_bill`](#the-tool-get_aws_bill) gives, an ARN shows as `<arn>`,** an account's id as `<account>` and the id of an access key as `<key>`, also inside a longer name, as in `<account>_AdministratorAccess`. The tools that give cards leave these in.
 - **In what `get_rent_usage` gives, an IP address shows as `<address>`,** as in `ubuntu@<address>` for a machine that is named by its address. An IPv4 address is hidden inside a longer name too, such as `rent-10.0.0.5`, and an IPv6 one only as a whole word or right after an `@`. A name that only has the numbers of one, such as `ip-10-0-0-5`, stays. The tools that give cards leave addresses in.
 - **A link stays whole,** such as `https://github.com/acme/api/pull/1`, but for such a token in it.
 - **In an answer of [`get_fleet`](#the-tool-get_fleet), an IP address shows as `<address>`,** also in a link, and what names an AWS account as `<account>`: an ARN, a number of 12 digits, and the authorization message that AWS encodes. The tools that give cards leave these in.
