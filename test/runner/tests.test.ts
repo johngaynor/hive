@@ -12,6 +12,7 @@ import { runCard } from "../../src/card/run.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { lockRun, saveRun } from "../../src/card/run-file.ts";
 import type { Run } from "../../src/card/run-types.ts";
+import { keepPictures, removePictures } from "../../src/runner/pictures.ts";
 import { countTests } from "../../src/runner/tests-report.ts";
 import { noteRoutine } from "../../src/routine/routine-note.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
@@ -24,7 +25,8 @@ import { HERE } from "../fake-machines.ts";
 import { HEADING } from "../last-part.ts";
 import { remember } from "../leftovers.ts";
 import { HAS_SANDBOX, isSealed, whereNoSandboxStarts } from "../mac-sandbox.ts";
-import { ONE, SIGN, hasOlder, leavesOut, namesTen, saidOf, screensOf, withOlder } from "../pictures-made.ts";
+import { heard } from "../heard.ts";
+import { ONE, SIGN, hasOlder, leavesOut, namesTen, png, saidOf, screensOf, withOlder } from "../pictures-made.ts";
 
 const factory = readFactory(FACTORY);
 
@@ -788,6 +790,79 @@ for (const [what, does, isStopped] of KEPT) {
     isGone(home);
   });
 }
+
+test("with no dispatcher, the pictures come also when the tests removed the folder that hive test was started in", async (t) => {
+  const home = await HERE[1](t, `${NOTES_FOLDER}; ${SIGN} > "$HIVE_TESTS_PICTURES/new.png"; rm -r "$PWD/src"`);
+  const { checkout } = repoWithFile(t);
+  const src = path.join(checkout, "src");
+  mkdirSync(src, { recursive: true });
+  const { status, stderr } = hiveTest(src);
+  assert.equal(status, 0, stderr);
+  assert.equal(existsSync(src), false);
+  assert.deepEqual(saidOf(stderr), [ONE]);
+  isGone(home);
+});
+
+/** Does `act` while a process puts a link to `outside` in the place of `folder` and takes it away again, without end, as one that the tests left running can. */
+async function whileSwapped(folder: string, outside: string, act: () => void): Promise<void> {
+  const swaps = `const { renameSync, symlinkSync, unlinkSync } = require("node:fs");
+const [folder, outside] = process.argv.slice(1);
+const go = (step) => { try { step(); } catch {} };
+const hold = () => { for (const since = performance.now(); performance.now() - since < 1; ); }; // Or the folder is mostly not there at all.
+console.log("began");
+for (let n = 0; ; n++) {
+  go(() => renameSync(folder, folder + "." + n));
+  go(() => symlinkSync(outside, folder));
+  hold();
+  go(() => unlinkSync(folder));
+  go(() => renameSync(folder + "." + n, folder));
+  hold();
+}`;
+  const swapping = spawn(process.execPath, ["-e", swaps, folder, outside], { stdio: ["ignore", "pipe", "pipe"] });
+  const ended = once(swapping, "exit");
+  try {
+    await heard("what swaps the folder", swapping).has("began");
+    act();
+  } finally {
+    swapping.kill("SIGKILL");
+    await ended;
+  }
+}
+
+test("removing the tests' folder for pictures changes the mode of no folder elsewhere, while a folder in it that holds closed ones is swapped for a link", async (t) => {
+  const home = commands(t, {});
+  const [pictures, outside] = [path.join(home, "pictures"), path.join(home, "outside")];
+  const names = Array.from({ length: 500 }, (_, i) => `b${i}`);
+  for (const name of names) {
+    mkdirSync(path.join(pictures, "a", name), { recursive: true });
+    writeFileSync(path.join(pictures, "a", name, "in"), "");
+    chmodSync(path.join(pictures, "a", name), 0);
+    mkdirSync(path.join(outside, name), { recursive: true });
+    chmodSync(path.join(outside, name), 0o500);
+  }
+  const from = process.cwd();
+  await whileSwapped(path.join(pictures, "a"), outside, () => {
+    for (let times = 0; times < 200 && existsSync(pictures); times++) removePictures(pictures);
+  });
+  const changed = names.filter((name) => (lstatSync(path.join(outside, name)).mode & 0o777) !== 0o500);
+  removePictures(pictures); // Now that nothing swaps it.
+  assert.deepEqual(changed, []);
+  assert.equal(existsSync(pictures), false);
+  assert.equal(process.cwd(), from);
+});
+
+test("no picture is saved elsewhere while .hive-screens/ is swapped for a link", async (t) => {
+  const { checkout } = repoWithFile(t);
+  const outside = path.join(commands(t, {}), "outside");
+  mkdirSync(outside);
+  const taken = Array.from({ length: 50 }, (_, i) => ({ name: `p${i}.png`, bytes: png("new") }));
+  const from = process.cwd();
+  await whileSwapped(screensOf(checkout), outside, () => {
+    for (let times = 0; times < 20; times++) keepPictures(checkout, { taken, leftOut: [], more: 0, failed: null }, { commit: null, uncommitted: false }, "this Mac");
+  });
+  assert.deepEqual(readdirSync(outside), []);
+  assert.equal(process.cwd(), from);
+});
 
 /** Each row is where the hook has a command run that an agent starts in the background, whose agent that is, what the hook is given for it, and what the command then keeps. */
 const HOOKS: [where: string, whose: string, args: string[], keeps: object][] = [

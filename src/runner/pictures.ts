@@ -4,6 +4,7 @@
 // says what they are of. The tests can print what worker.sh does, so all that it
 // has checked is checked here again. docs/tests.md says what counts as a picture.
 
+import { execFileSync } from "node:child_process";
 import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { Stats } from "node:fs";
 import path from "node:path";
@@ -132,32 +133,57 @@ export function collector(): Collector {
 
 /**
  * Reads the pictures that the tests of a run in the checkout made in `folder`, as
- * send_pictures of worker.sh does elsewhere. What the tests left running can still
- * change the folder, and this process may read what they can't. So it goes into the
- * folder and opens each file there by its name alone: a link that is put in the
- * folder's place then leads it nowhere. Why none could be read is in `failed`.
+ * send_pictures of worker.sh does elsewhere. Why none could be read is in `failed`.
  */
 export function readPictures(folder: string): Pictures {
   const { marks, all } = collector();
   try {
-    const before = lstatSync(folder, { throwIfNoEntry: false });
-    if (before?.isDirectory() !== true) throw new HiveError(REPLACED);
-    const from = process.cwd();
-    process.chdir(folder);
-    try {
-      const here = statSync(".");
-      if (here.dev !== before.dev || here.ino !== before.ino) throw new HiveError(REPLACED);
+    within(folder, "the tests replaced their folder", () => {
       for (const name of readdirSync(".", { encoding: "buffer" }).sort(Buffer.compare)) readPicture(name, marks);
-    } finally {
-      process.chdir(from);
-    }
+    });
   } catch (error) {
     marks.noPictures(saidBy(error));
   }
   return all();
 }
 
-const REPLACED = "the tests replaced their folder";
+/**
+ * Does `act` in `folder`, and goes back. What the tests left running can still
+ * change the folder, and this process may read and write where they can't. So `act`
+ * names each file in it by its name alone: a link that is put in the place of the
+ * folder, or of one above it, then leads it nowhere. Throws `replaced` when the
+ * folder isn't there, or is a link.
+ */
+function within(folder: string, replaced: string, act: () => void): void {
+  const from = process.cwd();
+  enter(folder, replaced);
+  try {
+    act();
+  } finally {
+    try {
+      process.chdir(from);
+    } catch {
+      process.chdir(path.dirname(folder)); // The tests can have removed the folder that hive was started in.
+    }
+  }
+}
+
+/** Goes into the folder, and throws `replaced` when that is no folder, a link, or another one than was there right before. */
+function enter(folder: string, replaced: string): void {
+  const before = lstatSync(folder, { throwIfNoEntry: false });
+  if (before?.isDirectory() !== true) throw new HiveError(replaced);
+  const from = process.cwd();
+  process.chdir(folder);
+  if (isHere(before)) return;
+  process.chdir(from);
+  throw new HiveError(replaced);
+}
+
+/** Whether this process is in the folder that `stat` is of. */
+function isHere(stat: Stats): boolean {
+  const here = statSync(".");
+  return here.dev === stat.dev && here.ino === stat.ino;
+}
 
 /** Hands the file called `name` in the folder that this process is in to `marks`, or the word for the first reason that holds against it, in the order of worker.sh. */
 function readPicture(name: Buffer, marks: Collector["marks"]): void {
@@ -200,7 +226,8 @@ export function removePictures(folder: string): void {
     remove();
   } catch {
     try {
-      openFolders(folder);
+      open(folder);
+      within(folder, "", openFolders);
       remove();
     } catch {
       // It is in the system's temporary folder, which the system clears.
@@ -208,12 +235,25 @@ export function removePictures(folder: string): void {
   }
 }
 
-/** Lets this user read, write and enter the folder and each one in it, and follows no link. */
-function openFolders(folder: string): void {
-  const stat = lstatSync(folder);
-  if (!stat.isDirectory()) return;
-  chmodSync(folder, stat.mode | 0o700);
-  for (const name of readdirSync(folder)) openFolders(path.join(folder, name));
+/** Opens each folder in the one that this process is in, and those in them, as open says. It goes into each by its name alone, as within says why, and throws when it comes back to another folder than it left, as when that one was moved. */
+function openFolders(): void {
+  const here = statSync(".");
+  for (const name of readdirSync(".")) {
+    const folder = `./${name}`; // Or chmod could take it for an option.
+    if (lstatSync(folder, { throwIfNoEntry: false })?.isDirectory() !== true) continue;
+    open(folder);
+    enter(folder, "");
+    openFolders();
+    process.chdir("..");
+    if (!isHere(here)) throw new HiveError("");
+  }
+}
+
+/** Lets only this user read, write and enter the folder, when they can't. What the tests left running can put a link in its place meanwhile. On a Mac, whose sandbox keeps them from other folders, `chmod -h` then changes only the link. Node has nothing that does that for a folder. Elsewhere they have no sandbox, and can change themselves what this would. */
+function open(folder: string): void {
+  if ((lstatSync(folder).mode & 0o700) === 0o700) return;
+  if (process.platform === "darwin") execFileSync("/bin/chmod", ["-h", "700", folder], { stdio: "ignore" });
+  else chmodSync(folder, 0o700);
 }
 
 /** The code that a run was handed in with, or that its tests started on in the checkout, or why git couldn't say. */
@@ -250,7 +290,7 @@ export function keepPictures(checkout: string, { taken, leftOut, more, failed }:
   ];
 }
 
-/** Saves them, and gives back null, or why it couldn't. What is there goes first, and then also what was saved only in part. A link there is removed and not followed. */
+/** Saves them, and gives back null, or why it couldn't. What is there goes first, and then also what was saved only in part. A link there is removed and not followed, also one that what the tests left running puts there meanwhile. */
 function whyNotSaved(checkout: string, taken: Pictures["taken"], run: object): string | null {
   const folder = path.join(checkout, SCREENS);
   const clear = () => rmSync(folder, { recursive: true, force: true });
@@ -262,15 +302,17 @@ function whyNotSaved(checkout: string, taken: Pictures["taken"], run: object): s
     return saidBy(error);
   }
   try {
-    for (const { name, bytes } of taken) {
-      const file = openOwn(path.join(folder, name), "wx");
-      try {
-        writeFileSync(file, bytes);
-      } finally {
-        closeSync(file);
+    within(folder, `something replaced ${SCREENS} meanwhile`, () => {
+      for (const { name, bytes } of taken) {
+        const file = openOwn(name, "wx");
+        try {
+          writeFileSync(file, bytes);
+        } finally {
+          closeSync(file);
+        }
       }
-    }
-    writeOwn(path.join(folder, "run.json"), `${JSON.stringify(run, null, 2)}\n`, "wx");
+      writeOwn("run.json", `${JSON.stringify(run, null, 2)}\n`, "wx");
+    });
     return null;
   } catch (error) {
     try {
