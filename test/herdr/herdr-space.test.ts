@@ -766,10 +766,21 @@ for (const [what, make, isOffered] of OWN_FACTORY) {
     const factory = path.join(space, "factories/ours");
     make(strict(factory, sha), sha);
     for (const name of ["security", "tidy"]) addRoutine(path.join(factory, "routines"), name);
-    const { can } = await routinesHere({ repo: checkout, repos: null, unread: [] });
-    assert.deepEqual([can, kept()], [isOffered ? WITH_OWN : CAN, []]);
+    const { can, importUnfetched } = await routinesHere({ repo: checkout, repos: null, unread: [] });
+    assert.deepEqual([can, importUnfetched, kept()], [isOffered ? WITH_OWN : CAN, isOffered ? true : undefined, []]);
   });
 }
+
+test("in the folder of a space with two repos, the panel says once that the routines that a factory imports aren't fetched, when that is so of one repo's", async (t) => {
+  const { sha, kept } = sharedDefault(t, undefined, { ownHome: false });
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout, { file: "factory: default\nrepo-factories:\n  api: ours\n" });
+  const [api, own] = linkSecondRepo(t, space, checkout) as [string, string];
+  strict(path.join(space, "factories/ours"), sha);
+  const shownOf = (...folders: string[]) => routinesHere({ repo: null, repos: folders.map((folder) => ({ name: path.basename(path.dirname(folder)), folder })), unread: [] });
+  assert.deepEqual([(await shownOf(api, own)).importUnfetched, kept()], [true, []]);
+  assert.ok(!("importUnfetched" in (await shownOf(own))));
+});
 
 test("from the folder of a space with several repos, the panel has where a routine's card goes by each repo's own hive.yaml on origin's default branch, as last fetched", (t) => {
   const own = clonedRepo(t);

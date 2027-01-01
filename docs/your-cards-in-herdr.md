@@ -588,6 +588,16 @@ hive's routines aren't fetched yet. hive do fetches them.
 
 `hive do` with no name, in a terminal, fetches them, and then each has its row. Start on a routine of the factory, or on one in `routines/` of the checkout, doesn't fetch them. But when the factory imports something that isn't fetched yet, Start on a routine of the factory fetches that. If it can't, hive can't use the factory, so it does its own routine of that name, where it has one, and otherwise the row says why in red. When hive's own routines can't be used for another reason, such as a `routines/source.yaml` with a key that it can't have, there is no line, and `hive do` says why.
 
+Nor have [the routines that the factory gets from the one that it extends](routines.md#the-routines-that-a-factory-gets-from-the-one-that-it-extends) a row until that import is fetched. This line then says so, below the one above if both are there, and once, also in the folder of a space with several repos and for all the spaces at once:
+
+```
+Any routines that the factory imports aren't fetched yet, and take the place of hive's own of the same name. hive do in the repo fetches them.
+```
+
+`hive do` there fetches them, with a name or with none, and so does Start on any routine of the repo. Until then, hive can't know whether the import has any, or what they are called. So a row can be of a routine that hive has for every repo, such as `security`, while the import has one of that name. Start on that row fetches the import, and then does the import's routine in place of hive's. That one can do something else than the row says, and can make a card and start it where the row says nothing of a card. To see the import's own row first, run `hive do` with no name in the repo.
+
+When the import can't be fetched, Start on that row does hive's own routine if hive hasn't expanded the factory before, since it can't use the factory then. If it has, Start does nothing, and the row says why in red.
+
 In the same way, a routine with an import that isn't fetched yet has a row with what its own `factory.yaml` says, which is its `description`, or nothing when it has none. In place of the line on its card, the row says:
 
 - **With `issues` in `hive.yaml`,** read as above: "Its import isn't fetched yet, and Start fetches it. If the routine gives a card, it is made in LAB and started, or added to its open issue." for `issues: LAB`, and "on GitHub" in place of "in LAB" for `issues: github`.

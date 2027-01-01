@@ -35,8 +35,8 @@ import { worktreesOf, wrongWith } from "../git/worktree.ts";
 import { inOneLine, plain } from "../plain.ts";
 import { runToReport } from "../routine/report-card.ts";
 import { readOwnRoutine } from "../routine/routine.ts";
-import { factoryRoutines, findRoutines, ownRoutines, whyUnread, withFactory } from "../routine/source.ts";
-import type { Found } from "../routine/source.ts";
+import { findRoutines, ownRoutines, routinesOfFactory, withFactory } from "../routine/source.ts";
+import type { Found, OfFactory } from "../routine/source.ts";
 import { readRepo } from "../repo/commands.ts";
 import { readForCards } from "../factory/expand.ts";
 import type { Routine } from "../factory/factory.ts";
@@ -194,18 +194,18 @@ const AUTOMATIONS: PickedFor = { called: "the list of automations", naming: "hiv
 /** Does the routine called `name` on the repo that hive is run in, or on the one called `repo` from its space's folder, or starts the automation of that name of the factory that the repo's cards go through. The routine is that factory's own, or else one that hive has for every repo. With no `name`, lists both. */
 export async function doNamed(name?: string, repo?: string): Promise<void> {
   const here = await automationsHere(repo, name === undefined ? AUTOMATIONS : { called: "this routine or automation", naming: `hive do --repo <name> ${name}` });
-  if (name === undefined) return say(listWith(here));
-  const unread = unreadIn(here);
-  // Also for the name of one of hive's own or of an automation, since the factory may have a routine of that name.
-  if (unread !== null) return fail(`hive can't tell whether the repo's factory has a routine called ${name}:\n${unread}`);
+  const ofFactory = routinesIn(here);
+  if (name === undefined) return say(listWith(here, ofFactory));
   const named = (folder: string) => path.basename(folder) === name;
-  const factory = folderOf(here);
   // First those of the factory and then the checkout's own, since neither needs hive's commit to be fetched.
-  let folder = (factory === null ? [] : factoryRoutines(factory)).find(named) ?? ownRoutines().find(named);
+  let folder = ofFactory?.routines.map(({ folder }) => folder).find(named);
+  // Also for the name of one of hive's own or of an automation, since the factory may have a routine of that name.
+  if (folder === undefined && ofFactory !== null && ofFactory.problem !== null) return fail(`hive can't tell whether the repo's factory has a routine called ${name}:\n${ofFactory.problem}`);
+  folder ??= ownRoutines().find(named);
   if (folder === undefined) {
     const found = findRoutines();
     folder = found.folders.find(named);
-    if (folder === undefined) return startNamed(name, found, here, repo);
+    if (folder === undefined) return startNamed(name, found, here, ofFactory, repo);
   }
   const routine = folder;
   const picked = () => pickedRepo("routine", repo);
@@ -218,17 +218,11 @@ export async function doNamed(name?: string, repo?: string): Promise<void> {
   }, picked, repo !== undefined);
 }
 
-/** The folder of the factory that the repo's cards go through, by what automationsHere gave, or null when that can't be told. */
-const folderOf = (here: WithAutomations | Untold | null) => (here === null || "why" in here ? null : here.folder);
+/** The routines of the factory that the repo's cards go through, by what automationsHere gave, or null when that factory can't be told. An import of it that isn't fetched yet is fetched. */
+const routinesIn = (here: WithAutomations | Untold | null) => (here === null || "why" in here ? null : routinesOfFactory(here.folder));
 
-/** Why the routines of the factory in `here` can't be read, or null when they can, or that factory can't be told. */
-function unreadIn(here: WithAutomations | Untold | null): string | null {
-  const factory = folderOf(here);
-  return factory === null ? null : whyUnread(factory);
-}
-
-/** Starts the card of the automation called `name`, which neither a routine of the factory nor one of `found` is called, as hive run starts a card of its text. `here` is what automationsHere gave for `repo`. When there is none, or hive can't tell, it says so, and lists what there is. While some routines can't be found, one of them may be called that, so it then says only why they can't, and why it can't tell of the factory's routines and automations either, if that is for another cause. */
-async function startNamed(name: string, found: Found, here: WithAutomations | Untold | null, repo?: string): Promise<void> {
+/** Starts the card of the automation called `name`, which neither a routine of the factory nor one of `found` is called, as hive run starts a card of its text. `here` is what automationsHere gave for `repo`, and `ofFactory` what routinesIn gave for that. When there is none, or hive can't tell, it says so, and lists what there is. While some routines can't be found, one of them may be called that, so it then says only why they can't, and why it can't tell of the factory's routines and automations either, if that is for another cause. */
+async function startNamed(name: string, found: Found, here: WithAutomations | Untold | null, ofFactory: OfFactory | null, repo?: string): Promise<void> {
   const isNone = here === null || "why" in here || cardOfAutomation(here, name) === null;
   if (isNone && found.problem !== null) {
     const causes = found.problem.split("\n- ").slice(1).map((one) => one.slice(one.indexOf(": ") + 2)); // Without the file that each is of.
@@ -242,7 +236,7 @@ async function startNamed(name: string, found: Found, here: WithAutomations | Un
   }
   if (isNone) {
     fail(`There is no routine or automation ${name}.`);
-    return complain(listWith(here, found));
+    return complain(listWith(here, ofFactory, found));
   }
   const picked = () => pickedRepo(AUTOMATIONS, repo);
   await outliving(async () => {
@@ -280,9 +274,9 @@ async function automationsHere(repo: string | undefined, what: PickedFor): Promi
   }
 }
 
-/** The list of the routines `found` and those of the factory in `here`, and below it the automations there that are on, or why hive can't tell of the factory's. */
-function listWith(here: WithAutomations | Untold | null, found = findRoutines()): string {
-  const listed = [listRoutines(withFactory(found, folderOf(here))), unreadIn(here)].filter((part) => part !== null).join("\n\n");
+/** The list of the routines `found` and those of the factory in `here`, which are `ofFactory`, with why some of these can't be read below it, and then the automations there that are on, or why hive can't tell of the factory's. */
+function listWith(here: WithAutomations | Untold | null, ofFactory: OfFactory | null, found = findRoutines()): string {
+  const listed = [listRoutines(withFactory(found, ofFactory)), ofFactory?.problem ?? null].filter((part) => part !== null).join("\n\n");
   if (here === null) return listed;
   if ("why" in here) return `${listed}\n\n${here.why}`;
   const on = here.automations.filter(({ isOn }) => isOn).map(({ name, displayName }) => ({ name: inOneLine(name), displayName: inOneLine(displayName) }));

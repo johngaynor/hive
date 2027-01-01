@@ -2,7 +2,8 @@
 // two say what a factory, or each space with its factories, holds, for a person,
 // and hive show also which secrets of its steps' MCP servers this computer lacks.
 // The third fetches what a factory imports, at any depth, and says where it is,
-// and the last gives the factory that comes of that, or of one with skills.
+// and the last gives the factory that comes of that, or of one with skills, and
+// says which routines it has.
 
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -13,6 +14,7 @@ import { SPEC, allOf, readFactory, sharedWithin } from "../factory/factory.ts";
 import type { Factory } from "../factory/factory.ts";
 import { fetchAll } from "../factory/imports.ts";
 import { inOneLine } from "../plain.ts";
+import { routinesOfFactory } from "../routine/source.ts";
 import { isMisnamed } from "../space/space.ts";
 import type { FactoryListing, SpaceListing } from "../space/space.ts";
 import { fail, say } from "./out.ts";
@@ -29,13 +31,23 @@ export function fetchImports(folder: string): void {
   else say(lines.length === 0 ? `${folder} imports nothing.` : lines.join("\n"));
 }
 
-/** What hive expand says of the factory in `folder`: where it is expanded to, with which files, and its factory.yaml there, or that it extends nothing, for one that has no skill either. It throws a FactoryError when `expanded` or readFactory does, and so not for a key that only a routine can have, for an automation with a wrong stage or for what is wrong in one that an import gives, though no card goes through a factory with one of these. */
+/** What hive expand says of the factory in `folder`: where it is expanded to, with which files, and its factory.yaml there, or that it extends nothing, for one that has no skill either, and the routines that it has. It throws a FactoryError when `expanded` or readFactory does, and so not for a key that only a routine can have, for an automation with a wrong stage or for what is wrong in one that an import gives, though no card goes through a factory with one of these. */
 export function expandedText(folder: string): string {
   const plain = expanded(folder);
   readFactory(plain); // One that isn't expanded may be broken too, or not be there.
-  if (plain === folder) return `${folder} extends nothing, so hive reads it as it is.`;
+  const routines = routinesText(folder);
+  if (plain === folder) return [`${folder} extends nothing, so hive reads it as it is.`, ...routines].join("\n\n");
   const files = filesIn(plain).map((file) => `  ${inOneLine(file)}`); // Its folders and files can be named in a shared repo.
-  return [`${folder} expands to ${plain}, with these files:`, ...files, "", readFileSync(path.join(plain, SPEC), "utf8").trimEnd()].join("\n");
+  return [[`${folder} expands to ${plain}, with these files:`, ...files].join("\n"), ...routines, readFileSync(path.join(plain, SPEC), "utf8").trimEnd()].join("\n\n");
+}
+
+/** The routines that the factory in `folder` has, each with where it comes from, and why some can't be read, as a paragraph each, and none for a factory with neither. Whether a routine can be used isn't told. */
+function routinesText(folder: string): string[] {
+  const { routines, problem } = routinesOfFactory(folder);
+  const rows = routines.map((one) => ({ name: inOneLine(path.basename(one.folder)), from: one.from ?? "the factory itself" }));
+  const width = Math.max(...rows.map(({ name }) => name.length));
+  const listed = rows.length === 0 ? [] : [["Its routines:", ...rows.map(({ name, from }) => `  ${name.padEnd(width)}   from ${from}`)].join("\n")];
+  return [...listed, ...(problem === null ? [] : [problem])];
 }
 
 /** What hive show says of `factory`: where a card starts, and each step with how its agent runs, the MCP servers that it has and what this computer lacks for these, what it may do and where the card goes next. */

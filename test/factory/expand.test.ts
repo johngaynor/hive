@@ -4292,6 +4292,22 @@ test("hive expand prints the folder, the files and the factory.yaml that a card 
   }
 });
 
+test("hive expand prints the routines that a factory has, each with where it comes from, between the files and the factory.yaml, or below the line that it extends nothing", (t) => {
+  const { folder, sha } = strictOf(t, (factory) => { for (const name of ["a\nb", "tidy"]) cpSync(ROUTINE, path.join(factory, "routines", name), { recursive: true }); });
+  cpSync(ROUTINE, path.join(folder, "routines/dead-code"), { recursive: true });
+  const { status, stdout, stderr } = hive(folder, "expand", folder);
+  assert.deepEqual([status, stderr], [0, ""]);
+  const [files, routines, printed] = stdout.split("\n\n");
+  assert.match(files!, / expands to [^\n]*, with these files:\n {2}factory\.yaml\n/);
+  assert.doesNotMatch(files!, /routines/, "they are no part of it");
+  assert.equal(routines, `Its routines:\n  a␊b         from acme/parts at ${sha}\n  dead-code   from the factory itself\n  tidy        from acme/parts at ${sha}`);
+  assert.equal(parse(printed!).name, "Strict");
+
+  const plain = copyOfFactory(t);
+  cpSync(ROUTINE, path.join(plain, "routines/tidy"), { recursive: true });
+  assert.equal(hive(folder, "expand", plain).stdout, `${plain} extends nothing, so hive reads it as it is.\n\nIts routines:\n  tidy   from the factory itself\n`);
+});
+
 /** Each row is a key that changes who does the steps, the worker that it names, with its settings, the change, the worker that hive expand then prints for the blueprint, that of each stage whose worker isn't that one, and what is changed in the import first. */
 const PRINTED: [key: string, name: string, settings: string, change: (folder: string) => void, main: string, others: Record<string, string>, shared?: (factory: string) => void][] = [
   ["staffing", "strict-reviewer", "extends: base/reviewer", staffing("review: strict-reviewer"), "foreman", { review: "strict-reviewer" }],

@@ -6,7 +6,8 @@
 // a card there and start it, or add to its open issue, and a Start. While an
 // import of the routine isn't fetched yet, the row says that in place of the card,
 // and where a card would go. While hive's own routines aren't fetched yet, a line
-// below says so in place of their rows. Start runs
+// below says so in place of their rows, and another does for any that the repo's
+// factory gets from an import, which take the place of hive's own of the same name. Start runs
 // `hive do <name>` in the repo's main folder as a chat does, as starting.js says,
 // so that the routine runs on by itself, also once Herdr is closed. While that
 // runs, the row says it is starting. Once it has ended well, Start can be pressed
@@ -56,6 +57,8 @@ const NONE_ALL = "No routine runs or has ended on any repo of these spaces.";
 
 /** What it says in place of the routines that routines/source.yaml of hive's checkout names, until hive has fetched them. */
 const UNFETCHED_NOTE = "hive's routines aren't fetched yet. hive do fetches them.";
+/** What it says in place of those that a factory gets from an import, until hive has fetched that. Whether there are any isn't known before, nor whether one has the name of a routine of hive's own that has a row. Start on such a row does the import's, when it can be fetched. In the folder of a space with several repos, hive do fetches none of these, so it names the repo. */
+const IMPORT_UNFETCHED_NOTE = "Any routines that the factory imports aren't fetched yet, and take the place of hive's own of the same name. hive do in the repo fetches them.";
 
 /** How long hive do gets to start a routine, in ms, as hive run gets to start a card. */
 const START_MS = 120_000;
@@ -110,7 +113,7 @@ const SAMPLES = [
     { ...API, routines: { running: RUNNING.slice(0, 1), ended: [], can: CAN, start: START, issues: "github" } },
     { starts: STARTS(API.repo, ["flaky-tests", { ended: NOW, why: NO_ORIGIN }], ["security", { ended: NOW, why: "Couldn't see whether it started: timed out. Look for its row among the routines that run before you start it again." }]) },
   ],
-  [{ ...API, routines: { running: [], ended: [], can: CAN, unfetched: true, start: START } }, {}],
+  [{ ...API, routines: { running: [], ended: [], can: CAN, unfetched: true, importUnfetched: true, start: START } }, {}],
   [{ ...API, routines: { running: [], ended: [], can: CAN, start: START } }, { space: "s2" }],
   [{ ...API, routines: { running: [], ended: [] } }, {}],
   [{ ...API, problem: "node ended with 1" }, {}],
@@ -254,6 +257,7 @@ function rowsIn(box, t, at, on) {
   return box
     .when(starts.length > 0, (el) => el.child(panel(t, "routines-can").p(6).gap(0).children(starts.map((row) => startRow(t, row, on.start)))))
     .when(unread === null && at.routines?.unfetched === true, (el) => el.child(div().flex_none().text_color(t.muted).child(UNFETCHED_NOTE)))
+    .when(unread === null && at.routines?.importUnfetched === true, (el) => el.child(div().flex_none().text_color(t.muted).child(IMPORT_UNFETCHED_NOTE)))
     .when(note !== null, (el) => el.child(div().flex_none().text_color(at.problem ? t.ansi1 : t.muted).child(note)))
     .children(missing.map((line) => div().flex_none().text_color(t.ansi1).child(plain(line))))
     .when(elsewhere !== null, (el) => el.child(div().flex_none().text_color(t.muted).child(plain(elsewhere))))
