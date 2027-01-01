@@ -58,6 +58,7 @@ export async function getFleet(): Promise<Fleet> {
   const hidden: Hidden = { ...hiding(ownTokens(), []), more: withoutAddresses };
   try {
     const stands = await standsHere();
+    if (stands !== null && stands.renting === undefined) throw new ToolFailed("The dispatcher is of an older hive, so it doesn't go by the level."); // Or the level would stand there as one that it rents at.
     const priceOf: PriceOf = stands === null ? () => null : pricesIn(pricesText());
     const { level, ends } = holdsAt(readLevels(), Date.now());
     return {

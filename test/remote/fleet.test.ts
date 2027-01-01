@@ -67,7 +67,7 @@ test("get_fleet gives the machines of a dispatcher that runs, with a rented one 
 });
 
 const worker = (name: string, state: WorkerState["state"], more: Partial<WorkerState> = {}): WorkerState => ({ name, state, why: null, isOff: false, tier: 1, since: 5, checkout: null, ...more });
-const says = (to: ServerResponse, state: Partial<State>) => void to.writeHead(200).end(JSON.stringify({ workers: [], waiting: [], ...state }));
+const says = (to: ServerResponse, state: Partial<State>) => void to.writeHead(200).end(JSON.stringify({ workers: [], waiting: [], renting: { rented: 0, why: null }, ...state }));
 
 test("get_fleet gives only its own fields of a machine in each state, this computer first as this Mac, also when that has a name", async (t) => {
   const workers = [
@@ -174,6 +174,7 @@ const FAILS: [what: string, spoil: () => void, answer: (to: ServerResponse) => v
   ["what the dispatcher did can't be read", folderAt("scaler.jsonl"), (to) => says(to, {}), `hive can't read what the dispatcher did: ${IS_FOLDER}`],
   ["the dispatcher refuses to say", () => {}, (to) => void to.writeHead(401).end(), "The dispatcher didn't say how its machines stand."],
   ["the dispatcher is of an older hive", () => {}, (to) => void to.writeHead(404).end(), "The dispatcher is of an older hive, so it can't say which machines run the tests."],
+  ["the dispatcher is of an older hive that doesn't rent by the level", () => writeFileSync(dispatcherFile("rent-level"), "aggressive\n"), (to) => says(to, { workers: [worker(OWN, "idle")], renting: undefined }), "The dispatcher is of an older hive, so it doesn't go by the level."],
   ["nothing listens on the dispatcher's port", () => writeFileSync(dispatcherFile("port"), "1"), () => {}, "The dispatcher can't be reached: connect ECONNREFUSED <address>:1"],
 ];
 for (const [what, spoil, answer, text] of FAILS) {
