@@ -1,13 +1,15 @@
 // Makes and changes spaces, as the hive space commands do: hive space new makes
 // one, hive space factory sets the factory that it names, or with --repo sets or
 // takes out the one that it names for a repo, and with --extend first gives the
-// space one of its own that extends a shared one, hive space design sets or takes
+// space one of its own that extends a shared one, hive space update moves those of
+// its own to the newest commit of what they import, hive space design sets or takes
 // out the link of a design that it names, and hive space remove deletes it. Each
 // command checks all that it can before it writes anything, and refuses with a
 // HiveError that says why what it was asked would leave a space that starts no
 // card. Each gives back the change: new, factory and design, the lines of
 // the space's hive.yaml that went and came and the links made and removed, and
-// factory with --extend the files of the new factory too; remove, the links and
+// factory with --extend the files of the new factory too; update, the lines of each
+// import file that went and came; remove, the links and
 // own factories that went. New and factory also say which of the
 // space's repos the factory isn't for, and set it all the same, since a space can
 // get its repos later. Each says what it left alone that the person may expect it
@@ -17,15 +19,18 @@ import { accessSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, r
 import type { Stats } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { isMap, isNode, isScalar, parse, parseDocument } from "yaml";
+import { isDeepStrictEqual } from "node:util";
+import { isCollection, isMap, isNode, isPair, isScalar, isSeq, parse, parseDocument } from "yaml";
 import { readRepo } from "../repo/commands.ts";
 import { DESIGN_KINDS, parseDesigns } from "../repo/design.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { hiveFolder } from "../files.ts";
+import { filesIn } from "../factory/expand.ts";
 import { asWord, inOneLine, quoted } from "../plain.ts";
 import { FactoryError, SPEC, readScorers, readSpec } from "../factory/factory.ts";
-import { HOST, canBeRepo, fetchImport, linkTo } from "../factory/imports.ts";
-import { isThere, namesIn } from "../factory/read.ts";
+import { HOST, canBeRepo, fetchImport, folderOf, isOnlySettings, linkTo, readImports, withBundles } from "../factory/imports.ts";
+import type { Import } from "../factory/imports.ts";
+import { isThere, namesIn, readFile } from "../factory/read.ts";
 import { SCHEMA_VERSION, mapping } from "../factory/schema.ts";
 import { checkoutOf, git, whyHidden } from "../git/git.ts";
 import { newestOf } from "../git/origin.ts";
@@ -33,6 +38,7 @@ import { signed, worktreesIn } from "../git/place.ts";
 import { readRun } from "../card/run-file.ts";
 import { asOnOrigin } from "./repo-factory.ts";
 import type { RepoAt } from "./repo-factory.ts";
+import { USUAL_SOURCE, askNewest } from "./shared.ts";
 import { SpacesUnread, eachLink, factoryOfSpace, followedRepos, goingByFactory, isHeld, isOfBare, isOfNoCheckout, linkedCheckout, linkedRepos, listed, ownFactories, repoCalled, reposFor, resolveFactory, spacesWith, whoseFactory, whyNotFor, whyUnopened } from "./space.ts";
 import { linear, openIssues } from "../trackers/linear.ts";
 import { watchOf } from "../watch/file.ts";
@@ -48,6 +54,8 @@ export interface SpaceChange {
   written: boolean;
   /** With hive space factory --extend, each file of the factory that the space got, by its path in the space. */
   files?: { file: string; text: string }[];
+  /** With hive space update, each import file that moved to another commit, and none when there was nothing to move. */
+  imports?: MovedImport[];
   /** The lines of the space's hive.yaml that went and that came. */
   hiveYaml: { removed: string[]; added: string[] };
   /** The links in the space's repos, each by its path in the space, and where it leads. */
@@ -745,9 +753,6 @@ function refusal(space: string, repo?: string, verb = "set"): (why: string) => H
   return (why) => new HiveError(`The factory of ${whose} can't be ${verb}, since ${why}`);
 }
 
-/** The shared repo that extendFactory takes a factory from when it is given no source, at its newest commit. */
-const USUAL_SOURCE = "johngaynor/hive-factories";
-
 /** The import file of a factory that extendFactory makes. */
 const BASE = "imports/base.yaml";
 
@@ -823,28 +828,9 @@ function textsOf(root: string, name: string, { owner, repo, commit }: { owner: s
   const at = `factories/${name}`;
   const folder = path.join(root, at);
   const where = `of ${owner}/${repo} at ${commit}`;
-  const checkLink = (file: string) => {
-    const link = linkTo(root, `${at}/${file}`);
-    if (link !== null) throw refuse(`${inOneLine(link)} ${where} is a link, and hive takes only files.`);
-  };
-  /** The folders in the folder `kind` that have `file`, in order. */
-  const having = (kind: string, file: string): string[] => {
-    checkLink(kind);
-    const names = namesIn(path.join(folder, kind));
-    if (!Array.isArray(names)) throw refuse(`${at}/${kind} ${where} can't be read: ${names.why}`);
-    for (const one of names) checkLink(`${kind}/${one}/${file}`);
-    return names.filter((one) => isThere(path.join(folder, kind, one, file)));
-  };
-
-  checkLink(SPEC);
-  const automations = having("automations", "automation.md");
-  having("scorers", "scorer.md"); // For its links, before readScorers reads them all.
-  const scorers = readScorers(folder).scorers.map(({ slug, settings, problems }) => {
-    if (settings === undefined) throw refuse(`the scorers ${where} can't be read:\n${problems.map((problem) => `- ${inOneLine(problem)}`).join("\n")}`);
-    const called = mapping(settings)?.name;
-    if (typeof called !== "string" || called === "") throw refuse(`scorers/${inOneLine(slug)}/scorer.md ${where} has no name to select it by.`);
-    return called;
-  });
+  const link = linkTo(root, `${at}/${SPEC}`);
+  if (link !== null) throw refuse(isLinkThere(link, where));
+  const { automations, scorers } = partsOf(root, at, where, refuse);
 
   const spec = mapping(readSpec(folder).data) ?? {};
   const defaults = Object.entries(mapping(spec.workerDefaults) ?? {});
@@ -862,6 +848,51 @@ function textsOf(root: string, name: string, { owner, repo, commit }: { owner: s
     ),
     [BASE]: lines(`source: ${owner}/${repo}@${commit}`, `path: ${at}`, `bundles: ${inFlow([name])}`, ...selecting("automations", automations), ...selecting("scorers", scorers)),
   };
+}
+
+/** Why hive doesn't read `link`, a file of a shared repo `where` says. */
+const isLinkThere = (link: string, where: string) => `${inOneLine(link)} ${where} is a link, and hive takes only files.`;
+
+/** The names that an import file can select an automation or a scorer by. */
+interface Parts {
+  automations: string[];
+  scorers: string[];
+}
+
+/** Whether an import file can select a part by `name`, as the schema of import files has it in componentSelectorEntry. */
+const canBeSelected = (name: string) => /\S/.test(name) && !/[/\\:]|^\.\.?$/.test(name);
+
+/** The automations and scorers in the folder `at` itself of a commit of a shared repo, whose files are in `root`, in the order of their folders. `where` says which commit that is. It throws what `refuse` makes of a link there, which could lead out of the commit, and of one that can't be selected. With a null `refuse`, these are left out. It never reads behind a link. */
+function partsOf(root: string, at: string, where: string, refuse: ((why: string) => HiveError) | null): Parts {
+  const folder = path.join(root, at);
+  const isLink = (file: string): boolean => {
+    const link = linkTo(root, path.join(at, file));
+    if (link !== null && refuse !== null) throw refuse(isLinkThere(link, where));
+    return link !== null;
+  };
+  /** The folders in the folder `kind` that have `file`, in order. */
+  const having = (kind: string, file: string): string[] => {
+    if (isLink(kind)) return [];
+    const names = namesIn(path.join(folder, kind));
+    if (!Array.isArray(names)) {
+      if (refuse === null) return [];
+      throw refuse(`${path.join(at, kind)} ${where} can't be read: ${names.why}`);
+    }
+    return names.filter((one) => !isLink(`${kind}/${one}/${file}`) && isThere(path.join(folder, kind, one, file)));
+  };
+
+  const automations = having("automations", "automation.md");
+  const slugs = having("scorers", "scorer.md");
+  if (slugs.length === 0) return { automations, scorers: [] };
+  const read = readScorers(folder, (file) => (slugs.includes(path.basename(path.dirname(file))) ? readFile(file) : null)).scorers;
+  const scorers = read.flatMap(({ slug, settings, problems }) => {
+    const called = mapping(settings)?.name;
+    if (typeof called === "string" && called !== "") return [called];
+    if (refuse === null) return [];
+    if (settings === undefined) throw refuse(`the scorers ${where} can't be read:\n${problems.map((problem) => `- ${inOneLine(problem)}`).join("\n")}`);
+    throw refuse(`scorers/${inOneLine(slug)}/scorer.md ${where} has no name to select it by.`);
+  });
+  return { automations, scorers };
 }
 
 /** `value`, as YAML gave it, as YAML on one line, with a text in quotes only where it may need them. */
@@ -915,6 +946,335 @@ function write({ folder, file, before }: { folder: string; file: string; before:
     rmSync(making, { recursive: true, force: true });
     if (isNew && readdirSync(all).length === 0) rmdirSync(all);
     throw error instanceof HiveError ? error : refuse(`hive can't write it in ${folder}: ${(error as Error).message}`);
+  }
+}
+
+/** An import file of a space's own factory that hive space update moves to another commit. */
+export interface MovedImport {
+  /** Its path in the space. */
+  file: string;
+  /** The shared repo, as <owner>/<repo>. */
+  repo: string;
+  /** The folder in the repo that it is about, which isn't there for the whole repo. */
+  path?: string;
+  /** The commit that it named, and the one that it names now. */
+  from: string;
+  to: string;
+  /** The lines of the file that went and that came. */
+  removed: string[];
+  added: string[];
+  /** Whether anything in that folder of the repo differs between the two commits. */
+  differs: boolean;
+}
+
+/** An import file to write: its real path, as `link` is, the file as the space has it, led there when it was read, and its text before and after. */
+interface Rewritten {
+  link: string;
+  file: string;
+  before: string;
+  after: string;
+}
+
+/**
+ * Moves the space `space` in ~/.hive/spaces to the newest commit of each shared repo
+ * that its own factories import: of those, the ones that its hive.yaml names in
+ * `factory` or `repo-factories`. Each import file gets the newest commit of the
+ * repo's default branch in place of the one that it names. Each automation and
+ * scorer that the shared folder has only at the new commit is added to what the file
+ * selects, and each that it has no more is taken out. All else in the file stays as
+ * it was. It refuses a space that isn't there, a hive.yaml that names a factory that
+ * there isn't, a commit that GitHub can't be asked for, and a factory that can't be
+ * used at the new commit, and then changes no file. A space that has nothing to move
+ * is told why.
+ */
+export function updateSpace({ space, dryRun = false }: { space: string; dryRun?: boolean }): SpaceChange {
+  const refuse = (why: string) => new HiveError(`The space ${space === "" ? "with no name" : space} can't be updated, since ${why}`);
+  const { folder, file, doc } = spaceYaml(space, refuse);
+  const newest = askNewest();
+  const imports: MovedImport[] = [];
+  const writes: Rewritten[] = [];
+  const still: string[] = [];
+  for (const own of ownNamed(folder, file, doc, refuse)) {
+    const moved = movedFactory(path.join(folder, "factories", own), newest, refuse);
+    if (moved.rewritten.length === 0) still.push(moved.imports === 0 ? `Its factory ${own} imports nothing.` : `Its factory ${own} is at the newest commit of all that it imports.`);
+    for (const { link, before, after, ...one } of moved.rewritten) {
+      imports.push({ ...one, file: path.relative(folder, link), ...lineDiff(before, after) });
+      const real = realpathSync.native(link);
+      const same = writes.find((write) => write.file === real); // Two files may be links to one.
+      if (same === undefined) writes.push({ link, file: real, before, after });
+      else if (same.after !== after) throw refuse(`${same.link} and ${link} lead to one file, and each needs other lines there. ${BY_HAND}`);
+    }
+  }
+  const isMoved = imports.length > 0;
+  const none = still.length > 0 ? still : [`The space ${space} names no factory of its own, so nothing was written.`];
+  const change: SpaceChange = {
+    space,
+    folder,
+    written: isMoved && !dryRun,
+    imports,
+    hiveYaml: { removed: [], added: [] },
+    links: { made: [], removed: [] },
+    untouched: isMoved ? ["Cards under way keep the factory that they started with. Only the cards that start from now on go by the new commit."] : none,
+  };
+  if (change.written) writeImports(writes, refuse);
+  return change;
+}
+
+/** The names of the space's own factories that its hive.yaml `file`, which `doc` has, names for the space or for one of its repos, each once. It throws what `refuse` makes of a name of a factory that there isn't, and of a repo-factories that isn't a mapping. */
+function ownNamed(folder: string, file: string, doc: ReturnType<typeof parseDocument>, refuse: (why: string) => HiveError): string[] {
+  let named: Record<string, unknown>;
+  try {
+    named = mapping(doc.toJS()) ?? {};
+  } catch (error) {
+    throw refuse(`${file} isn't YAML: ${(error as Error).message}. ${BY_HAND}`); // Such as one with an alias to nothing.
+  }
+  const byRepo = named["repo-factories"] ?? {};
+  if (mapping(byRepo) === null) throw refuse(`repo-factories in ${file} isn't a mapping of the space's repos to their factories. ${BY_HAND}`);
+  const all = [...(named.factory === undefined || named.factory === null ? [] : [{ written: named.factory, where: "factory" }]), ...Object.entries(mapping(byRepo)!).map(([repo, written]) => ({ written, where: `${repo} under repo-factories` }))];
+  const own = all.flatMap(({ written, where }) => {
+    if (isHeld(written)) return []; // Its import files change in the repo that holds it.
+    const found = typeof written === "string" ? resolveFactory(folder, written) : { why: "names no factory" };
+    if ("why" in found) throw refuse(`${where} leads to no factory: ${file} ${found.why}.\n${listed(folder)}`);
+    return found.whose === "space" ? [found.name] : [];
+  });
+  return [...new Set(own)];
+}
+
+/** An import file of a factory as movedFactory gives it: what MovedImport has of it, its path, and its text before and after. */
+interface MovedText extends Pick<MovedImport, "repo" | "path" | "from" | "to" | "differs"> {
+  link: string;
+  before: string;
+  after: string;
+}
+
+/** How many import files the space's own factory in `own` has, and each that names another commit than the newest, as `newest` gives it, with its text at that one. It writes nothing there, and throws what `refuse` makes of why the factory can't be used so. */
+function movedFactory(own: string, newest: ReturnType<typeof askNewest>, refuse: (why: string) => HiveError): { imports: number; rewritten: MovedText[] } {
+  const unusable = (problems: string[]) => refuse(`${whoseFactory(own)}, which it names, can't be used:\n${problems.map((problem) => `- ${inOneLine(problem)}`).join("\n")}`);
+  const { imports, problems } = readImports(own);
+  if (problems.length > 0) throw unusable(problems);
+  // Before GitHub is asked, which can take long, so that writeImports sees each change that is made from here on.
+  const texts = new Map(imports.map(({ file }) => [file, readOr(() => readFileSync(path.join(own, file), "utf8"), refuse)]));
+  const behind = imports.flatMap((one) => {
+    const now = newest(one.owner, one.repo);
+    if ("why" in now) throw refuse(now.why);
+    return now.commit === one.commit ? [] : [{ one, to: now.commit }];
+  });
+  const isSame = (one: Import, other: Import) => `${one.owner}/${one.repo}`.toLowerCase() === `${other.owner}/${other.repo}`.toLowerCase() && folderOf(one) === folderOf(other);
+  const given: Import[] = []; // Those that got what is new in their folder.
+  const rewritten = behind.map(({ one, to }): MovedText => {
+    const link = path.join(own, one.file);
+    const [old, now] = [fetchImport(one), fetchImport({ ...one, commit: to })];
+    if ("problem" in old) throw unusable([old.problem]);
+    if ("problem" in now) throw unusable([now.problem]);
+    const at = folderOf(one);
+    const repo = `${one.owner}/${one.repo}`;
+    const had = partsOf(old.folder, at, `of ${repo} at ${one.commit}`, null);
+    const has = partsOf(now.folder, at, `of ${repo} at ${to}`, null);
+    // One that the file selects and that isn't there may be one that can't be selected any more, such as a scorer that lost its name, which hive can't tell from one that is gone. So each such one is refused then.
+    if ((["automations", "scorers"] as const).some((kind) => one[kind].some((name) => !has[kind].includes(name)))) partsOf(now.folder, at, `of ${repo} at ${to}`, refuse);
+
+    const bundled = withBundles({ imports: [{ ...one, commit: to }], problems: [] });
+    if (bundled.problems.length > 0) throw unusable(bundled.problems);
+    // One that gives only settings would come to give a factory too, and of two files on one folder only one can select a part.
+    const gets = !isOnlySettings(bundled.imports[0]!) && !given.some((other) => isSame(one, other));
+    if (gets) given.push(one);
+    const others = imports.filter((other) => other !== one && isSame(one, other));
+    const changed = (kind: keyof Parts) => ({
+      gone: had[kind].filter((name) => !has[kind].includes(name)),
+      added: gets ? has[kind].filter((name) => canBeSelected(name) && !had[kind].includes(name) && !others.some((other) => other[kind].includes(name))) : [],
+    });
+
+    const before = texts.get(one.file)!;
+    const after = atCommit(before, one.commit, to, { automations: changed("automations"), scorers: changed("scorers") });
+    if (after === null) throw refuse(`hive can't tell how to change ${link} for ${repo} at ${to}. ${BY_HAND}`);
+    return { link, before, after, repo, ...(one.path === undefined ? {} : { path: one.path }), from: one.commit, to, differs: differs(path.join(old.folder, at), path.join(now.folder, at)) };
+  });
+  if (rewritten.length === 0) return { imports: imports.length, rewritten };
+
+  const making = folderToMakeIn(refuse);
+  try {
+    const name = path.basename(own);
+    const copy = path.join(making, name);
+    try {
+      copyInto(own, copy);
+      for (const { link, after } of rewritten) writeFileSync(path.join(copy, path.relative(own, link)), after);
+    } catch (error) {
+      throw refuse(`hive can't make a copy of ${own} to check: ${saidBy(error)}`);
+    }
+    checkFactory(path.dirname(path.dirname(own)), `space:${name}`, refuse, { given: null, list: () => "", made: { name, folder: copy, files: [] } });
+  } finally {
+    rmSync(making, { recursive: true, force: true });
+  }
+  return { imports: imports.length, rewritten };
+}
+
+/** Copies the folder or file `from` to `to`, where nothing is yet. What a link leads to is copied in its place, so that nothing written in the copy can change what it was made of. `above` are the real paths of the folders that `from` is in. */
+function copyInto(from: string, to: string, above: string[] = []): void {
+  if (!statSync(from).isDirectory()) return writeFileSync(to, readFileSync(from));
+  const real = realpathSync.native(from);
+  if (above.includes(real)) throw new Error(`${from} is a link to a folder that it is in`);
+  mkdirSync(to);
+  for (const name of readdirSync(from)) copyInto(path.join(from, name), path.join(to, name), [...above, real]);
+}
+
+/** Whether anything differs between the folders `one` and `other`, each of a commit that hive has fetched: which files there are, what is in one, whether it can be run, or where a link leads. */
+function differs(one: string, other: string): boolean {
+  const files = filesIn(one);
+  if (files.join("\0") !== filesIn(other).join("\0")) return true;
+  return files.some((file) => {
+    const [here, there] = [path.join(one, file), path.join(other, file)];
+    const [its, others] = [lstatSync(here), lstatSync(there)];
+    if (its.isSymbolicLink() || others.isSymbolicLink()) return !(its.isSymbolicLink() && others.isSymbolicLink() && readlinkSync(here) === readlinkSync(there));
+    return (its.mode & 0o100) !== (others.mode & 0o100) || !readFileSync(here).equals(readFileSync(there));
+  });
+}
+
+/** A piece of a text, from `start` to before `end`, and what to put in its place. */
+interface Splice {
+  start: number;
+  end: number;
+  put: string;
+}
+
+/** The names of one kind that an import file is to select no more, and those that it is to select too. */
+interface PartsChange {
+  gone: string[];
+  added: string[];
+}
+
+/** The text of an import file that names the commit `from`, with `to` in its place, and with each of `parts` changed in what it selects. One that it excludes isn't added. Only the pieces that change are replaced, so that every comment and all else stays as it was: written out from what YAML reads, a line such as `bundles: [default]` would change too. It is null when the text can't be changed so, such as where it has an alias. */
+function atCommit(text: string, from: string, to: string, parts: Record<keyof Parts, PartsChange>): string | null {
+  const whole = text.endsWith("\n") ? text : `${text}\n`;
+  const doc = parseDocument(whole);
+  if (doc.errors.length > 0 || !isMap(doc.contents)) return null;
+  const splices: Splice[] = [];
+
+  let wanted: Record<string, unknown>;
+  try {
+    wanted = mapping(doc.toJS()) ?? {};
+  } catch {
+    return null;
+  }
+  const source = doc.contents.get("source", true);
+  const ref = isMap(source) ? source.get("ref", true) : source;
+  if (!isScalar(ref) || !ref.range) return null;
+  const at = whole.slice(ref.range[0], ref.range[1]).lastIndexOf(from);
+  if (at === -1) return null;
+  splices.push({ start: ref.range[0] + at, end: ref.range[0] + at + from.length, put: to });
+  wanted.source = typeof wanted.source === "string" ? wanted.source.slice(0, -from.length) + to : { ...mapping(wanted.source), ref: to };
+
+  let atEnd = "";
+  for (const kind of ["automations", "scorers"] as const) {
+    const selector = mapping(wanted[kind]);
+    const [include, exclude] = [selector?.include, selector?.exclude].map((names) => (Array.isArray(names) ? (names as unknown[]) : [])) as [unknown[], unknown[]];
+    const { gone } = parts[kind];
+    const added = parts[kind].added.filter((name) => !include.includes(name) && !exclude.includes(name));
+    if (added.length === 0 && !include.some((name) => gone.includes(name as string))) continue;
+    if (selector === null) {
+      atEnd += `${kind}: { include: ${inFlow(added)} }\n`;
+      wanted[kind] = { include: added };
+      continue;
+    }
+    const left = [...include.filter((name) => !gone.includes(name as string)), ...added];
+    const pair = doc.contents.items.find(({ key }) => isScalar(key) && key.value === kind);
+    const spliced = left.length === 0 ? withoutKey(whole, pair) : withNames(whole, pair?.value, gone, added);
+    if (spliced === null) return null;
+    splices.push(...spliced);
+    if (left.length === 0) delete wanted[kind];
+    else wanted[kind] = { ...selector, include: left };
+  }
+  if (atEnd !== "") splices.push({ start: whole.length, end: whole.length, put: atEnd });
+
+  // From the last one on, so that those before it stay where they are. Of two at one place, the one that takes something out goes first, and then the later one.
+  const after = splices.reverse().sort((one, other) => other.start - one.start || other.end - one.end).reduce((so, { start, end, put }) => so.slice(0, start) + put + so.slice(end), whole);
+  try {
+    if (!isDeepStrictEqual(parse(after), wanted)) return null;
+  } catch {
+    return null;
+  }
+  return text === whole || atEnd !== "" ? after : after.slice(0, -1);
+}
+
+/** Where the line that `at` is in ends, after its line break. */
+const lineEnd = (text: string, at: number) => text.indexOf("\n", at) + 1;
+
+/** Where the line that `at` is in starts. */
+const lineStart = (text: string, at: number) => text.lastIndexOf("\n", at - 1) + 1;
+
+/** Takes the lines of `pair`, a key with its value, out of `text`, with the comments in them, or null when it has no lines of its own. */
+function withoutKey(text: string, pair: unknown): Splice[] | null {
+  const { key, value } = pair as { key?: unknown; value?: unknown };
+  const end = lastOf(value);
+  if (!isScalar(key) || !key.range || end === null) return null;
+  return [{ start: lineStart(text, key.range[0]), end: lineEnd(text, end), put: "" }];
+}
+
+/** Where the last thing in `node` ends, before any comment after it, or null when it can't be told. */
+function lastOf(node: unknown): number | null {
+  if (isCollection(node) && node.flow !== true) {
+    const last = node.items.at(-1);
+    return lastOf(isPair(last) ? last.value : last);
+  }
+  return (isScalar(node) || isCollection(node)) && node.range ? node.range[1] : null;
+}
+
+/** Takes the names `gone` out of the list `include` of `selector`, and puts `added` at its end, in the form that the list has, on one line or with one for each name. It is null when the list can't be changed so. */
+function withNames(text: string, selector: unknown, gone: string[], added: string[]): Splice[] | null {
+  const list = isMap(selector) ? selector.get("include", true) : undefined;
+  if (!isSeq(list) || !list.range) return null;
+  const items: { name: unknown; start: number; end: number }[] = [];
+  for (const item of list.items) {
+    if (!isScalar(item) || !item.range) return null;
+    items.push({ name: item.value, start: item.range[0], end: item.range[1] });
+  }
+  const isGone = ({ name }: { name: unknown }) => gone.includes(name as string);
+  const names = added.map(inFlow);
+
+  if (list.flow === true) {
+    const [start, end] = list.range;
+    const kept = items.filter((item) => !isGone(item));
+    if (!/[#\n]/.test(text.slice(start, end))) return [{ start, end, put: `[${[...kept.map((item) => text.slice(item.start, item.end)), ...names].join(", ")}]` }];
+    // Over several lines, which may have comments, each name goes by itself with its comma. YAML takes a comma after the last one.
+    const taken = items.filter(isGone).map((item) => ({ start: item.start, end: item.end + (/^\s*,/.exec(text.slice(item.end, end))?.[0].length ?? 0), put: "" }));
+    const last = kept.at(-1);
+    if (names.length === 0) return taken;
+    return [...taken, last === undefined ? { start: start + 1, end: start + 1, put: names.join(", ") } : { start: last.end, end: last.end, put: `, ${names.join(", ")}` }];
+  }
+
+  const lines = items.map((item) => ({ ...item, from: lineStart(text, item.start), to: lineEnd(text, item.end) }));
+  const dashes = lines.map(({ from, start }) => text.slice(from, start));
+  if (!dashes.every((dash) => /^ *- +$/.test(dash))) return null;
+  const end = lines.at(-1)!.to;
+  return [...lines.filter(isGone).map(({ from, to }) => ({ start: from, end: to, put: "" })), ...(names.length === 0 ? [] : [{ start: end, end, put: names.map((name) => `${dashes[0]}${name}\n`).join("") }])];
+}
+
+/** Writes each of `writes`, all or none: each beside the file, under a name that hive reads no import by, and all of them in their places only then. It throws what `refuse` makes of why it can't, and of a file that has another text by then, or that its link no longer leads to, since checking a factory can take a fetch. */
+function writeImports(writes: Rewritten[], refuse: (why: string) => HiveError): void {
+  const beside = (file: string) => path.join(path.dirname(file), `.${path.basename(file)}.new-${process.pid}`);
+  const placed: Rewritten[] = [];
+  const write = (file: string, text: string) => writeFileSync(beside(file), text, { mode: statSync(file).mode & 0o777 });
+  try {
+    for (const { file, after } of writes) write(file, after);
+    for (const { link, file, before } of writes) if (real(link) !== file || readFileSync(file, "utf8") !== before) throw refuse(`${link} was changed while this ran. Run this again.`);
+    for (const one of writes) {
+      renameSync(beside(one.file), one.file);
+      placed.push(one);
+    }
+  } catch (error) {
+    const stuck = placed.filter(({ file, before }) => {
+      try {
+        write(file, before);
+        renameSync(beside(file), file);
+        return false;
+      } catch {
+        return true;
+      }
+    });
+    const left = stuck.map(({ link, before, after }) => `\n${link} was changed already, and couldn't be put back. Put these lines there again:\n${lineDiff(before, after).removed.map((line) => `  ${line}`).join("\n")}`).join("");
+    if (error instanceof HiveError) throw error; // Nothing was in its place yet.
+    throw refuse(`hive can't write its import files: ${(error as Error).message}${left}`);
+  } finally {
+    for (const { file } of writes) rmSync(beside(file), { force: true });
   }
 }
 
