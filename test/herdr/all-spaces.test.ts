@@ -245,6 +245,10 @@ test("with ALL chosen, an answer that wasn't sent to a card of another space is 
   it.tick("needs", 300);
   assert.ok(isSaid());
   it.tick("reader", 5000);
+  await it.endAll(says(groupsOf([{ space: ONE, repo: API }], { unread: [{ herdrSpace: "s2", repo: null, why: "It broke off." }] })));
+  it.tick("needs", 300);
+  assert.ok(isSaid(), "also while that space can't be read");
+  it.tick("reader", 5000);
   await has({ ...theirs, status: "Working", asks: null });
   it.tick("needs", 300);
   assert.ok(!isSaid());

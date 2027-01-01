@@ -35,7 +35,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, run, window } from "herdr";
-import { listed, seenEach } from "./all-spaces.js";
+import { listed } from "./all-spaces.js";
 import { AGE_MS, COLORS, stepBars, stepsTip } from "./card-look.js";
 import { noCardsNote, unreadRepos } from "./card-list.js";
 import { NEEDS, shownAs } from "./answers.js";
@@ -211,13 +211,12 @@ export function needsOf(at, answers) {
  * `at` is what the panel lists, as `listed` of all-spaces.js gives it, and `failures` the answers that hive didn't get, as
  * `unsent` in seen.js has them. It gives what needsOf does, as `needs`, the note on why there are no cards, or null,
  * whether that is a `problem`, a line for each repo that is `unread`, the line on the spaces that are `elsewhere`, or null,
- * and the failures that are `lost`, each with its key. Those that were sent from another place aren't among them. With ALL
- * chosen, that is one that no space that was read has.
+ * and the failures that are `lost`, each with its key. Those that were sent from another place aren't among them, but with ALL
+ * chosen they all are, also those from a space that couldn't be read.
  */
 function listOf(at, failures = unsent()) {
   const needs = needsOf(at, sent());
-  const places = (at.all ? seenEach() : [at]).map(placeOf);
-  const lost = Object.entries(failures).filter(([, { place }]) => places.includes(place));
+  const lost = Object.entries(failures).filter(([, { place }]) => at.all || place === placeOf(at));
   const elsewhere = at.elsewhere ?? null;
   return { needs, note: noCardsNote(at), problem: Boolean(at.problem), unread: unreadRepos(at), elsewhere, lost, shows: !needs.known || needs.rows.length > 0 || lost.length > 0 || elsewhere !== null };
 }
