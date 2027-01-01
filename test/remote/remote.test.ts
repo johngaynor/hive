@@ -91,7 +91,7 @@ test("a client can start a session with hive remote, ping it, list the tools tha
   ]);
   assert.match(tools[0].description, /^Lists every hive space with its repos\. /);
   assert.match(tools[1].description, /^Lists the cards of every hive space, or of the one named in space, those that need the human first\. /);
-  assert.match(tools[2].description, /^Gives how one hive card stands, .+ It has pull, what hive's watch last said of the card, .+ pull is null when no watch has looked at the card, or when the card has run since\. /);
+  assert.match(tools[2].description, /^Gives how one hive card stands, .+ It has pull, what hive's watch last said of the card, .+ pull is null when no watch has looked at the card, or when its run has another number of hand-offs now than then\. /);
   assert.match(tools[3].description, /^Gives the last lines of the log of one hive card's current run, the oldest of them first\. /);
   for (const one of [remote, acting(remote)]) assert.deepEqual(await callEach(one), NONE);
 

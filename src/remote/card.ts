@@ -30,7 +30,7 @@ export interface WholeCard extends ListedCard {
   issueLink: string | null;
   /** Only of a card that waits on its pull request, and that a watch which runs now has seen. Null also when a card that went back to a step has one. */
   pullLink: string | null;
-  /** What a watch last said of it, whether one runs now or not. Null when none has looked at it, when it has run since, or when that can't be told. */
+  /** What a watch last saved of it, whether one runs now or not. Null when none has, when its run has another number of hand-offs now, or when that can't be told. So it can be from before the card was answered or resumed. */
   pull: {
     /** How its pull request stood then, or null when GitHub couldn't be asked. */
     state: Seen["pull"];
@@ -92,7 +92,7 @@ function hashOf({ folder, started, status, step, asks, handoffs, stop }: { folde
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
 }
 
-/** What a watch last said of the card, as `line` would have it, or null when none has looked at it, when its run has another number of hand-offs now, or can't be read at all, or when the watch's note can't be read. */
+/** What a watch last saved of the card, or null when none has looked at it, when its run has another number of hand-offs now, or can't be read at all, or when the watch's note can't be read. */
 function pullOf(one: FoundCard, hidden: Hidden): WholeCard["pull"] {
   const { card, run } = one;
   if (run === null) return null;

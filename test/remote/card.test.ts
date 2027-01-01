@@ -192,7 +192,7 @@ test("get_card gives another stands once the card's status, its step, what it as
 const SEEN_AT = "2026-01-05T09:21:30.000Z";
 
 /** Each row is a card with one hand-off, what its note of the watch has, or null for none, what is given as its pull, and what happens to its run after that note, if anything. */
-const PULLS: [what: string, note: string | object | null, pull: object | null, spoil?: (run: string) => void][] = [
+const PULLS: [what: string, note: string | object | null, pull: object | null, then?: (folder: string) => void][] = [
   ["that no watch has looked at", null, null],
   ["whose pull request was open", OPEN, { ...SEEN_OPEN, seen: SEEN_AT }],
   ["whose pull request was closed", { ...OPEN, pull: "closed", text: "it was closed", needsYou: true }, { state: "closed", says: "it was closed", needs_you: true, seen: SEEN_AT }],
@@ -200,15 +200,16 @@ const PULLS: [what: string, note: string | object | null, pull: object | null, s
   ["of which GitHub couldn't be asked", { ...OPEN, pull: null, text: "gh isn't signed in to GitHub", needsYou: true, url: null }, { state: null, says: "gh isn't signed in to GitHub", needs_you: true, seen: SEEN_AT }],
   ["that has run since", { ...OPEN, handoffs: 2 }, null],
   ["whose note can't be read", "{", null],
-  ["whose run is gone", OPEN, null, (run) => rmSync(run)],
-  ["whose run something other than hive has changed", OPEN, { ...SEEN_OPEN, seen: SEEN_AT }, (run) => appendFileSync(run, "\n")],
+  ["that was answered since, with no new hand-off yet", OPEN, { ...SEEN_OPEN, seen: SEEN_AT }, (folder) => change(folder, { handoffs: [{ ...AT_BUILD[0]!, answers: ["yes"] }] })],
+  ["whose run is gone", OPEN, null, (folder) => rmSync(fileOf(folder))],
+  ["whose run something other than hive has changed", OPEN, { ...SEEN_OPEN, seen: SEEN_AT }, (folder) => appendFileSync(fileOf(folder), "\n")],
 ];
 
-test("get_card gives what a watch last said of a card, and when, unless the card has run since, and no other field is another one for that", async (t) => {
+test("get_card gives what a watch last said of a card, and when, unless the card's run has another number of hand-offs now, and no other field is another one for that", async (t) => {
   const { checkout } = aRepo(t);
   inSpace(t, checkout, { name: "acme" }); // No watch runs there, which would have the status go by the note too.
   const remote = await startRemote(t);
-  for (const [i, [what, note, given, spoil]] of PULLS.entries()) {
+  for (const [i, [what, note, given, then]] of PULLS.entries()) {
     const folder = newCard(checkout, `Card ${i}`, `Card ${i}`, AT_BUILD);
     const ask = async () => (await getCard(remote, { card: `card-${i}` })).found;
     const { pull: none, ...before } = await ask();
@@ -218,10 +219,10 @@ test("get_card gives what a watch last said of a card, and when, unless the card
       writeFileSync(file, typeof note === "string" ? note : JSON.stringify(note));
       utimesSync(file, new Date(SEEN_AT), new Date(SEEN_AT));
     }
-    spoil?.(fileOf(folder));
+    then?.(folder);
     const { pull, ...after } = await ask();
     assert.deepEqual(pull, given, `a card ${what}`);
-    if (spoil === undefined && typeof note !== "string") assert.deepEqual(after, before, `a card ${what}`); // Why a note can't be read is the card's line.
+    if (then === undefined && typeof note !== "string") assert.deepEqual(after, before, `a card ${what}`); // Why a note can't be read is the card's line.
   }
 });
 
