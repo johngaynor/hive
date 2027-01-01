@@ -56,10 +56,11 @@ export interface GroupsOverview {
   /**
    * Each group given, in order, also one that can't be read, which has no name, no labels and no teams. `labels` are as
    * cardsOf has them. `teams` has the key of each Linear team that a repo of the group names, once each, also of a repo
-   * that an earlier group has. `links` has each repo that git opens of a space with several, with the names of all of its
-   * links, and is null for any other group.
+   * that an earlier group has. `folder` is where a routine is started: the main folder of the group's one repo, or the
+   * space's folder when it has several, where `hive do` goes by `--repo`. It is null for a group with no repo. `links` has
+   * each repo that git opens of a space with several, with the names of all of its links, and is null for any other group.
    */
-  groups: { herdrSpace: string; spaceName: string | null; labels: string[]; teams: string[]; links: LinkedRepo[] | null }[];
+  groups: { herdrSpace: string; spaceName: string | null; labels: string[]; teams: string[]; folder: string | null; links: LinkedRepo[] | null }[];
   /**
    * Each repo that git opens, once, by group, with its main folder. `links` has the names of all of its links in its hive
    * space, any of which a `Repo/` label can have, also when its group is only its checkout. It is null when that space has
@@ -93,6 +94,8 @@ export interface GroupsOverview {
     can: Tagged<RoutinesHere["can"][number]>[];
     /** As in Routines of overview.ts. */
     unfetched?: true;
+    /** The command that starts one in the `folder` of its group, once its name is added at the end, after `--repo` and the repo's name when the group has several repos. */
+    start: RoutinesHere["start"];
     /** The repos of which a routine can't be read, or none can. */
     unread: Unread[];
   };
@@ -133,13 +136,13 @@ export async function overviewOfGroups(groups: Group[]): Promise<GroupsOverview>
     try {
       read = cardsOf(folders);
     } catch (error) {
-      all.groups.push({ herdrSpace, spaceName: null, labels: [], teams: [], links: null });
+      all.groups.push({ herdrSpace, spaceName: null, labels: [], teams: [], folder: null, links: null });
       all.unread.push({ herdrSpace, repo: null, why: whyOf(error) }); // Any error, as one from git, which isn't a HiveError.
       continue;
     }
     const spaceName = read.label === null ? null : read.label.slice("Space/".length);
     const its = openedIn(read);
-    all.groups.push({ herdrSpace, spaceName, labels: read.labels, teams: its.teams, links: read.across?.repos ?? null });
+    all.groups.push({ herdrSpace, spaceName, labels: read.labels, teams: its.teams, folder: read.repo ?? read.across?.folder ?? null, links: read.across?.repos ?? null });
     const { repo, label, labels, allLabels, namesIn, space, spaceUnsure, noRepo, noGitIn, repos, closed: shut, unread } = read;
     all.reads.push({ herdrSpace, repo, label, labels, allLabels, namesIn, space, spaceUnsure, noRepo, noGitIn, repos, closed: shut, unread, cards: read.cards.map(({ folder, repo }) => ({ folder, repo })) });
     const why = whyNone(read);
@@ -248,7 +251,7 @@ function mainOf(folder: string): string {
 /** The routines of the repos in `kept`, each with its tags, and why for each repo of which one can't be read, also those in `closed`, which git can't open. routinesHere reads them as those of one space, so that the dispatcher is asked only once. */
 async function routinesOfAll(kept: { folder: string; tags: Tags }[], closed: Unread[]): Promise<GroupsOverview["routines"]> {
   // Two groups can each have a repo of the same name, so each goes by its place here.
-  const { running, ended, can, unfetched, unread } = await routinesHere({ repo: null, repos: kept.map(({ folder }, i) => ({ name: String(i), folder })), unread: [] });
+  const { running, ended, can, unfetched, start, unread } = await routinesHere({ repo: null, repos: kept.map(({ folder }, i) => ({ name: String(i), folder })), unread: [] });
   const tagsAt = (place: string): Tags => kept[Number(place)]!.tags;
   const tagged = <T extends { repo?: string }>(routine: T): Tagged<T> => ({ ...routine, ...tagsAt(routine.repo!) });
   return {
@@ -256,6 +259,7 @@ async function routinesOfAll(kept: { folder: string; tags: Tags }[], closed: Unr
     ended: ended.map(tagged),
     can: can.map(tagged),
     ...(unfetched && kept.length > 0 ? { unfetched } : {}),
+    start,
     unread: [...closed, ...unread.map(({ name, why }) => {
       const { herdrSpace, repo } = tagsAt(name);
       return { herdrSpace, repo, why };
