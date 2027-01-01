@@ -32,8 +32,10 @@ import { endedIn, logTests } from "../card/log.ts";
 import type { Tested } from "../card/log.ts";
 import { markReader } from "./marks.ts";
 import type { Counts, Marks } from "./marks.ts";
+import { codeOf, collector, keepPictures } from "./pictures.ts";
+import type { Of, Pictures } from "./pictures.ts";
 import { nth, plain, quoted } from "../plain.ts";
-import { AREA, AREAS, NOT_RUN, PACKAGES, PINNED, SHARDS, WITHOUT, ask as askDispatcher, dispatcherHere, linesFrom, ownName, ownNameOrOwn } from "./reach.ts";
+import { AREA, AREAS, NOT_RUN, PACKAGES, PICTURES, PINNED, SHARDS, WITHOUT, ask as askDispatcher, dispatcherHere, linesFrom, ownName, ownNameOrOwn } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
 import { position } from "../card/position.ts";
 import { readFigures } from "./figures.ts";
@@ -148,7 +150,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
           if (joined !== null) return joined; // Each part was counted by itself.
         } else {
           const { name, ...part } = parts[0]!;
-          const through = await testThrough(dispatcher, checkout, queue, { ...part, first, packages, queued });
+          const through = await testThrough(dispatcher, checkout, queue, { ...part, first, packages, pictures: true, queued });
           if (through !== null) return counted(checkout, through, { card, areas: part.areas });
         }
         sandboxed(checkout).done(); // For why they can't run here, before it says that they do.
@@ -868,16 +870,27 @@ function counted(checkout: string, tested: Tested, of: Pick<Use, "card" | "areas
  * the Herdr panel. A dispatcher of an older hive would run all the tests in place
  * of `areas`, give a run that is `pinned` to any machine, run the areas that are
  * to be left out too, or have no `packages` installed, so this cancels the run then, and throws why.
+ * With `pictures`, those that the tests made are put in the checkout once the run
+ * has ended by itself, as keepPictures says, and what there is to say of them goes
+ * to stderr, before the tests that failed. An older dispatcher brings none back.
  */
 async function testThrough(dispatcher: Dispatcher, folder: string, queue: string, own: Own): Promise<Tested | null> {
-  return printing(folder, own.out, (output) => handIn(dispatcher, folder, queue, own, output));
+  return printing(folder, own.out, async (output) => {
+    const ran = await handIn(dispatcher, folder, queue, own, output);
+    if (ran?.pictures === undefined || ran.stopped || ran.overdue) return ran;
+    const { came, of } = ran.pictures;
+    const lines = keepPictures(folder, came, of, ran.on ?? ownNameOrOwn()).map((line) => `${line}\n`).join("");
+    if (lines !== "") process.stderr.write(lines);
+    return { ...ran, said: lines.length };
+  });
 }
 
 /** Does what testThrough says, with what the tests print going to `output`. */
-async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { out, areas = [], shard, without = [], packages = [], joint, first = false, pinned, load, filesRan, queued }: Own, output: Output): Promise<Ran | null> {
+async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { out, areas = [], shard, without = [], packages = [], pictures = false, joint, first = false, pinned, load, filesRan, queued }: Own, output: Output): Promise<Ran | null> {
   const since = Date.now();
   /** Which an older dispatcher passes over. */
   const told: Record<string, string> = queued === undefined ? {} : { split: queued.split, ...(pinned !== undefined ? {} : { wanted: String(queued.wanted), ...(queued.why === undefined ? {} : { why: queued.why }) }) };
+  const of = pictures ? codeOf(folder) : undefined; // Right before it is packed, since the checkout can change while the run waits.
   const files = joint?.files ?? packed(folder);
 
   const stop = new AbortController();
@@ -893,6 +906,10 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
   let loaded = undefined as string | undefined; // As code is below.
   /** When each of its test files that ended ran, from a worker that notes it. */
   let timed = undefined as string | undefined;
+  /** What this start of the tests made of pictures. */
+  let coming = collector();
+  /** Whether the dispatcher that took the run knows pictures. Else its worker sends none, and what looks like one is only what the tests printed. An older worker gets no runs from one that does. */
+  let brings = false;
   let on: string | undefined;
   let overdue = false;
   let counts: Counts = { passed: 0, failed: 0, total: 0 };
@@ -905,7 +922,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
   /** Shows what is written to what it gives back. Each start of the tests has its own, since a mark of the one before may have come only in part. */
   const shown = () => {
     const written = new PassThrough();
-    show(written, { took: (times) => (cpu = cpuIn(times)), count, failed: (lines) => (report = lines), load: (lines) => (loaded = lines), files: (lines) => (timed = lines) }, output);
+    show(written, { took: (times) => (cpu = cpuIn(times)), count, failed: (lines) => (report = lines), load: (lines) => (loaded = lines), files: (lines) => (timed = lines), ...(pictures ? coming.marks : {}) }, output);
     return written;
   };
   let printed = shown();
@@ -948,6 +965,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
       await finished(printed, { signal });
       printError(errors.rest());
       output.startAnew();
+      coming = collector();
       printed = shown();
       [cpu, tests, report, loaded, timed] = [undefined, 0, "", undefined, undefined]; // Of the run that was lost.
       doing = TO_RUN;
@@ -998,6 +1016,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
     try {
       const request = askDispatcher(dispatcher, "POST", "/runs", { queue, checkout: folder, ...(areas.length > 0 ? { areas: areas.join(" ") } : {}), ...(shard === undefined ? {} : { shard }), ...(without.length > 0 ? { without: without.join(" ") } : {}), ...(first ? { first: "yes" } : {}), ...(pinned === undefined ? {} : { pinned }), ...told }, signal);
       if (packages.length > 0) request.setHeader(PACKAGES, packages.join(" "));
+      if (pictures) request.setHeader(PICTURES, "yes");
       request.end(files);
       [answer] = (await once(request, "response")) as [IncomingMessage];
     } catch {
@@ -1006,6 +1025,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
     if (answer.statusCode !== 200) throw new HiveError(`The dispatcher didn't take the tests. ${await whyRefused(answer)}`);
     run = answer.headers["x-run"] as string | undefined;
     await checkAreas(answer);
+    brings = pictures && answer.headers[PICTURES] === "yes";
     if (run !== undefined) joint?.taken();
     await hear(answer).catch(orBroken(signal));
     if (code === null && run === undefined) throw new HiveError("The dispatcher has ended, and so the tests were stopped. Run them again."); // It is of an older hive, which keeps no runs.
@@ -1042,7 +1062,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
   if (code === NOT_RUN) throw new HiveError("The tests couldn't be run."); // Why is printed already.
   if (loaded !== undefined) load?.(loaded);
   if (timed !== undefined) filesRan?.(timed);
-  return tested(code);
+  return { ...tested(code), ...(brings ? { pictures: { came: coming.all(), of: of! } } : {}) };
 }
 
 /** How long hive test, when it is stopped, tries to tell the dispatcher, in milliseconds. That cancels the run by itself after a while. */
@@ -1117,6 +1137,8 @@ interface Own {
   without?: string[] | undefined;
   /** For a run through the dispatcher: the apt packages that a rented machine is to install before its tests. */
   packages?: string[];
+  /** For a run through the dispatcher that goes as one: whether the pictures that its tests make come back. */
+  pictures?: boolean;
   /** For one of the parts that a run goes through the dispatcher as: what it shares with the others. */
   joint?: Joint;
   /** For a run through the dispatcher: whether it goes out before every run that waits and isn't so marked, but for one that is pinned to a machine there, as at a step with `x-tests: first`. */
@@ -1202,6 +1224,10 @@ interface Ran extends Tested {
   failed: number;
   /** It was ended by the dispatcher's hour, or by its worker when no test had reported for long. */
   overdue?: boolean;
+  /** What came back of the pictures that its tests made, and the code that they are of, for a run that asked for them. */
+  pictures?: { came: Pictures; of: Of };
+  /** How many characters hive said of those pictures. */
+  said?: number;
 }
 
 /** What the parts of one run share: the checkout as it was packed, where each says that the dispatcher has taken it, and notes what it does and how far its tests are, and what stops them all. */
@@ -1238,7 +1264,7 @@ async function printing<R extends Ran | null>(folder: string, out: number | unde
       process.stdout.write(forAgent(readFileSync(name), "")); // It may say why.
       throw error;
     });
-    if (ran !== null) process.stdout.write(ran.code === 0 ? readFileSync(name) : forAgent(readFileSync(name), partOf(ran)));
+    if (ran !== null) process.stdout.write(ran.code === 0 ? readFileSync(name) : forAgent(readFileSync(name), partOf(ran), ran.said));
     return ran;
   } finally {
     closeSync(file);
@@ -1254,9 +1280,9 @@ async function testHere(folder: string, { out, areas = [], load, filesRan }: Own
   });
 }
 
-/** The environment of what hive runs of the repo here: its tests, which can report in the file `report`, and its recipe changed, which has none. It isn't told whether an agent runs it, or hive's own tests would run as if each were an agent's. Nor does it get a TEST_SHARD or a TEST_WITHOUT, since a run here is never split. It gets none of hive's keys, since it could print them, nor the tokens for GitHub and Claude, since what it runs would use the human's accounts with them, though this process keeps both in its own environment, where code that means harm may read them, nor the hooks folder that hive sets for an agent's git, since it may make repos with hooks of their own. */
+/** The environment of what hive runs of the repo here: its tests, which can report in the file `report`, and its recipe changed, which has none. It isn't told whether an agent runs it, or hive's own tests would run as if each were an agent's. Nor does it get a TEST_SHARD or a TEST_WITHOUT, since a run here is never split, or a HIVE_TESTS_PICTURES, since only a run through the dispatcher brings pictures back. It gets none of hive's keys, since it could print them, nor the tokens for GitHub and Claude, since what it runs would use the human's accounts with them, though this process keeps both in its own environment, where code that means harm may read them, nor the hooks folder that hive sets for an agent's git, since it may make repos with hooks of their own. */
 function testsEnv(report?: string): NodeJS.ProcessEnv {
-  return { ...withoutHooksEntry(keylessEnv()), GH_TOKEN: undefined, GITHUB_TOKEN: undefined, CLAUDE_CODE_OAUTH_TOKEN: undefined, ANTHROPIC_AUTH_TOKEN: undefined, HIVE_FOR_AGENT: undefined, TEST_SHARD: undefined, TEST_WITHOUT: undefined, HIVE_TESTS_REPORT: report };
+  return { ...withoutHooksEntry(keylessEnv()), GH_TOKEN: undefined, GITHUB_TOKEN: undefined, CLAUDE_CODE_OAUTH_TOKEN: undefined, ANTHROPIC_AUTH_TOKEN: undefined, HIVE_FOR_AGENT: undefined, TEST_SHARD: undefined, TEST_WITHOUT: undefined, HIVE_TESTS_PICTURES: undefined, HIVE_TESTS_REPORT: report };
 }
 
 /** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. The rest of their environment is as testsEnv says. On a Mac, they run in hive's sandbox, as sandboxed says. With `load`, overdue.sh notes the load of the run in a file of git's folder that the tests can't write, as all of hive's there start alike, and `load` is told what it says once the run has ended by itself. It notes there when each test file ran too, and `filesRan` is told that. */

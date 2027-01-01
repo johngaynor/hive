@@ -22,6 +22,8 @@ import { listCards } from "./cards.ts";
 import { answerCard, resumeCard } from "./go-on.ts";
 import { getCardHandoffs } from "./handoffs.ts";
 import { getCardLog } from "./log.ts";
+import { getRentUsage } from "./rent.ts";
+import { listRoutines } from "./routines.ts";
 import { listServices } from "./services.ts";
 import { listSpaces } from "./spaces.ts";
 import { askStart } from "./start.ts";
@@ -46,7 +48,7 @@ interface Definition {
 }
 
 /** A tool: its definition, what it does, to follow "couldn't" in a text that says that it couldn't, and what gives that by its arguments. One that acts on a card, or asks the human to, needs the act token, and each call of it is recorded. It may also answer with a text alone. */
-type Tool = { definition: Definition; does: string } & ({ needs?: undefined; call: (given: Record<string, unknown>) => object } | { needs: "act"; call: (given: Record<string, unknown>, on: Acting & Pick<Act, "asks">) => Promise<object | string> | string });
+type Tool = { definition: Definition; does: string } & ({ needs?: undefined; call: (given: Record<string, unknown>) => object | Promise<object> } | { needs: "act"; call: (given: Record<string, unknown>, on: Acting & Pick<Act, "asks">) => Promise<object | string> | string });
 
 /** What a client is told of the argument that names a card. */
 const CARD = { type: "string", description: "The card's issue, such as LAB-123 or #12, or the name of its worktree, as list_cards gives it." };
@@ -140,6 +142,21 @@ const TOOLS: Tool[] = [
   },
   {
     definition: {
+      name: "list_routines",
+      description:
+        "Lists the routines of every hive space, or of the one named in space, those that run first and then the last 10 of each repo that ended, the newest first. A routine is a task that hive has an agent do on a repo and that ends in a report. Use it to say which routines run, what the last ones reported and which card each made. Each has: space and repo; routine, its name; started and ended, in UTC; how, which is running, reported, stopped, killed or failed; report, what it reported; and card, the issue that its card was made or was added to, such as LAB-123. One that is reported left a report, also when its agent gave none and the report only says why. One that was stopped, was killed or failed left none. ended is null while it runs, and when it was killed with no chance to note when. started is null when that wasn't noted. report is null while it runs, when it left none, and when the report was deleted or can't be read. card is null when there is no such issue. unread has each space or repo that couldn't be read, or only in part, with why, so routines or reports may be missing there. It starts and stops no routine.",
+      inputSchema: {
+        type: "object",
+        properties: { space: { type: "string", description: "The name of one space, as list_spaces gives it. Without it, the routines of every space are listed." } },
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true },
+    },
+    does: "list the routines",
+    call: ({ space }) => listRoutines(space),
+  },
+  {
+    definition: {
       name: "list_services",
       description:
         "Says which of hive's services run on its computer, and since when: dispatcher, which hands out the runs of the tests; notifier, which tells the human things in Telegram; remote, which is hive remote itself, and gives this answer; and watches, with a line for each repo of each hive space. Use it to say whether hive is up, and when a card in Todo doesn't start, which is mostly since no watch runs for its repo. runs says whether the service runs, and since is when it started, or last started again by itself with new code of hive, in UTC, or null when it doesn't run. The notifier's paired says whether a Telegram chat is paired with hive. A repo that is in two spaces has a line in each. unread has each space or repo that couldn't be read, with why: it has no line in watches, so whether a watch runs there isn't known. It starts and stops nothing.",
@@ -148,6 +165,17 @@ const TOOLS: Tool[] = [
     },
     does: "list the services",
     call: listServices,
+  },
+  {
+    definition: {
+      name: "get_rent_usage",
+      description:
+        "Gives what the rented machines cost, by hive's own figures, and how much of that was for time with no run. Use it to say what renting costs, and how much of it is idle. The figures are hive's own, from the hours that each machine was up and its price, and not what AWS bills. A machine that is still up is in up_now and spent, but not yet in periods. Its time counts there once it has left, or once its price has changed, for the time before that. periods has today, 7_days and 30_days, each with up_hours, for how many hours the machines were up, run_hours, how many of those had a run, cost, and idle_cost, how much of that was for the time with no run. It is null when nothing was counted in the last 30 days. levels has the same figures for the last 30 days for each level that hive rented at, the one with the most idle cost first. before has the time in the last 30 days from before hive kept the runs, which periods and levels leave out: in how many stretches it was, and its cost. up_now has each machine with a price: its name, its price for an hour, since when it is up, in UTC, or null when it isn't connected, and its cost so far since it connected, which is 0 once it has been gone for 5 minutes. spent has what all rented machines cost today and in the last 7 days. All costs are in US dollars. A day begins at midnight by the local time of hive's computer, and today counts as one of the 7 or 30 days.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      annotations: { readOnlyHint: true },
+    },
+    does: "read what the rented machines cost",
+    call: getRentUsage,
   },
   {
     definition: {
@@ -360,7 +388,7 @@ async function called(tool: Tool, given: unknown, { mayAct, says, run }: Asking)
   let act: Act | undefined;
   try {
     let found: object | string;
-    if (tool.needs === undefined) found = tool.call(argumentsOf(tool, given));
+    if (tool.needs === undefined) found = await tool.call(argumentsOf(tool, given));
     else {
       const { name } = tool.definition;
       act = actOf(name, given, says);
