@@ -40,10 +40,10 @@ function fileOf(node: any): string | undefined {
 
 const PILLS = ["All", "Watch", "Dispatcher", "Tests"];
 
-/** The tile as it is just after Herdr started, with `seen` as what the panel last read. */
-async function tile(seen: object) {
+/** The tile as it is just after Herdr started, with `seen` as what the panel last read, and what else Herdr keeps. */
+async function tile(seen: object, kept: object = {}) {
   fakeHerdr();
-  newWorld({ props: { part: "services-tile" }, kept: { "hive-seen": seen } });
+  newWorld({ props: { part: "services-tile" }, kept: { ...kept, "hive-seen": seen } });
   const Hive = (await import("../../herdr/mods/hive/main.js")).default;
   /** A view of the tile of its own, as Herdr makes one each time that it loads the layout. */
   const made = () => {
@@ -248,4 +248,183 @@ test("Pause keeps the Services tile's list and what couldn't be read through lat
   pick("All");
   pause();
   assert.deepEqual([state(), whys(), rows()], [["Live", "ansi2", "Pause"], [["Couldn't read what the watch did: EACCES", "ansi1"]], [D1, D2]]);
+});
+
+const START = ["node", "cli.ts", "watch"];
+/** What the read for ALL has of a Herdr space: its id, the name of its hive space, or null, the folder that its watches start in, or null, and how the watch of each of its repos stands: its pid, null when none runs, or why it can't be read. */
+type Space = [id: string, spaceName: string | null, folder: string | null, repos?: Record<string, number | null | string>, empty?: boolean];
+/** That read, as main.js shares it. Herdr calls the spaces one, two and so on. */
+const readOf = (spaces: Space[], more: object = {}) => ({
+  names: { s1: "one", s2: "two", s3: "three", s4: "four", s5: "five" }, away: [], unread: [], did: [], didUnread: [],
+  groups: spaces.map(([herdrSpace, spaceName, folder, , empty = false]) => ({ herdrSpace, spaceName, watch: folder === null ? null : { folder, start: START }, empty })),
+  watches: spaces.flatMap(([herdrSpace, spaceName, , repos = {}]) => Object.entries(repos).map(([repo, at]) => ({ herdrSpace, spaceName, repo, running: typeof at === "string" ? null : at !== null, process: typeof at === "number" ? { pid: at, since: SINCE } : null, why: typeof at === "string" ? at : null }))),
+  ...more,
+});
+/** What Herdr keeps while ALL is chosen and `all` was read for it. */
+const inAll = (all: object | null) => ({ "hive-all-spaces": { space: "s1" }, "hive-seen-all": all });
+
+/** A space's row: its name, how its watches stand, with the colour, why in the rest of the line, with its colour, or null, and the button, which is in brackets when it is dimmed, or null. */
+type SpaceRow = [name: string, words: string, color: string, why: [string, string] | null, button: string | null];
+/** The rows of the spaces in what was drawn, in order. */
+const spaceRows = ({ ids }: ReturnType<typeof read>): SpaceRow[] => [...ids.keys()].filter((id) => /^services-tile-space-s\d$/.test(id)).map((id) => {
+  const at = id.slice("services-tile-space-".length);
+  const textOf = (id: string) => read(ids.get(id)).texts[0]!;
+  const why = ids.has(`${id}-why`) ? textOf(`${id}-why`) : null;
+  const button = ids.has(`services-tile-watch-${at}`) ? ids.get(`services-tile-watch-${at}`) : null;
+  const label = button && read(button).texts[0]!.text;
+  return [textOf(`${id}-name`).text, textOf(`${id}-words`).text, textOf(`${id}-words`).color!, why && [why.text, why.color!], button && ("click" in button ? label : `(${label})`)];
+});
+
+const ON: Space = ["s1", null, "/code/api", { api: 11 }];
+const ON_ROW: SpaceRow = ["one", "watch on", "ansi2", null, "Stop"];
+const FAILED = "node ended with 1";
+/** Each row is what was read for ALL, the spaces' rows, the eye's colour and tooltip, and why over the list, each with its colour. */
+const IN_ALL: [what: string, all: object | null, rows: SpaceRow[], eye: Icon, whys?: [string, string][]][] = [
+  ["every space's watches run", readOf([ON, ["s2", "beta", "/s/beta", { web: 12, docs: 13 }]]), [ON_ROW, ["beta", "watch on", "ansi2", null, "Stop"]], ["ansi2", "one: watch on\nbeta: watch on"]],
+  ["no watch runs", readOf([["s1", null, "/code/api", { api: null }], ["s2", "beta", "/s/beta", { web: null, docs: null }]]), [["one", "watch off", "dim", null, "Start"], ["beta", "watch off", "dim", null, "Start"]], ["dim", "one: watch off\nbeta: watch off"]],
+  ["some of one space's run", readOf([["s2", "beta", "/s/beta", { web: 12, docs: null }], ON]), [["beta", "no watch for docs", "blocked", null, "Start"], ON_ROW], ["blocked", "beta: no watch for docs\none: watch on"]],
+  ["the watch of one repo can't be read", readOf([ON, ["s2", "beta", "/s/beta", { web: 12, docs: "EISDIR" }]]), [ON_ROW, ["beta", "unknown for docs", "ansi1", ["Couldn't read the watch of docs: EISDIR", "ansi1"], null]], ["ansi1", "one: watch on\nbeta: unknown for docs"]],
+  ["the watches of two repos can't be read", readOf([["s2", "beta", "/s/beta", { web: "EACCES", docs: "EISDIR" }]]), [["beta", "unknown for web and docs", "ansi1", ["Couldn't read the watch of web: EACCES · Couldn't read the watch of docs: EISDIR", "ansi1"], null]], ["ansi1", "beta: unknown for web and docs"]],
+  ["nothing of one space can be read", readOf([["s2", null, null], ON], { unread: [{ herdrSpace: "s2", repo: null, why: "fatal: no" }] }), [["two", "unknown", "ansi1", ["fatal: no", "ansi1"], null], ON_ROW], ["ansi1", "two: unknown\none: watch on"]],
+  ["the one repo of a space can't be opened", readOf([ON, ["s2", "beta", null, { web: "fatal: no" }]], { unread: [{ herdrSpace: "s2", repo: null, why: "no repo" }, { herdrSpace: "s2", repo: "web", why: "fatal: no" }] }), [ON_ROW, ["beta", "unknown for web", "ansi1", ["Couldn't read the watch of web: fatal: no", "ansi1"], null]], ["ansi1", "one: watch on\nbeta: unknown for web"]],
+  ["one space is in no repo", readOf([["s2", null, null], ON]), [ON_ROW], ["ansi2", "one: watch on"]],
+  ["one is a hive space with no repo", readOf([["s2", null, null, {}, true], ON], { unread: [{ herdrSpace: "s2", repo: null, why: "The space /s has no repo" }] }), [ON_ROW], ["ansi2", "one: watch on"]],
+  ["the repos of one space are all an earlier one's", readOf([ON, ["s2", null, "/code/api"]]), [ON_ROW], ["ansi2", "one: watch on"]],
+  ["two spaces are of one hive space", readOf([["s1", "acme", "/code/api", { api: 11 }], ["s2", "acme", "/code/web", { web: null }]]), [["acme (one)", "watch on", "ansi2", null, "Stop"], ["acme (two)", "watch off", "dim", null, "Start"]], ["blocked", "acme (one): watch on\nacme (two): watch off"]],
+  ["a name and a why have a control character", readOf([["s1", "a\u001bb", "/code/api", { "w\u001bb": "no \u001b" }]]), [["a␛b", "unknown for w␛b", "ansi1", ["Couldn't read the watch of w␛b: no ␛", "ansi1"], null]], ["ansi1", "a␛b: unknown for w␛b"]],
+  ["no space has a repo", readOf([["s1", null, null]]), [], ["dim", "No repo"]],
+  ["the whole read failed after one that worked", readOf([ON, ["s2", "beta", "/s/beta", { web: null, docs: "EISDIR" }]], { problem: FAILED }), [["one", "unknown", "ansi1", null, null], ["beta", "unknown", "ansi1", null, null]], ["ansi1", `Couldn't read the watches: ${FAILED}\none: unknown\nbeta: unknown`], [[`Couldn't read the watches: ${FAILED}`, "ansi1"]]],
+  ["the first read failed", { names: { s1: "one" }, away: [], problem: FAILED }, [], ["ansi1", `Couldn't read the watches: ${FAILED}`], [[`Couldn't read the watches: ${FAILED}`, "ansi1"]]],
+  ["nothing has been read yet", null, [], ["dim", "Looking…"]],
+  // Until the panel's next look after an update.
+  ["an older panel read the spaces without their watches", { ...readOf([ON]), watches: undefined, unread: [{ herdrSpace: "s1", repo: null, why: "The space /s has no repo" }] }, [], ["dim", "Looking…"]],
+  ["one space is on another computer", readOf([ON], { away: ["studio"] }), [ON_ROW], ["ansi2", "one: watch on"], [["studio is on another computer, so its watch isn't here.", "dim"]]],
+  ["every space is on another computer", readOf([], { away: ["studio", "mini", "air"] }), [], ["dim", "No repo"], [["studio, mini and air are on another computer, so their watches aren't here.", "dim"]]],
+];
+for (const [what, all, spaces, eye, said = []] of IN_ALL) {
+  test(`with ALL chosen, when ${what}, the Services tile has ${spaces.length === 0 ? "no row of a space" : `a row for ${spaces.map(([name]) => name).join(" and ")}`}, and its eye says how they all stand`, async () => {
+    const { draw, whys } = await tile(seenIn({ running: null }, {}), inAll(all));
+    const drawn = draw();
+    assert.deepEqual(spaceRows(drawn), spaces);
+    assert.deepEqual([drawn.ids.get("watch-icon").color, drawn.ids.get("watch-icon").tip], eye);
+    assert.deepEqual(whys(drawn), said);
+    assert.equal("click" in drawn.ids.get("services-tile-pause"), eye[1] !== "Looking…", "there is something to pause once a read has ended");
+    assert.equal(drawn.ids.has("services-tile-spaces"), spaces.length > 0);
+    for (const id of drawn.ids.keys()) if (/^services-tile-space-s\d-(name|words|why)$/.test(id)) assert.ok(drawn.ids.get(id).cut && "tip" in drawn.ids.get(id), `${id} is cut, with a tooltip`);
+  });
+}
+
+test("with ALL chosen, the rows of the spaces are over the pills in Herdr's order, in a box that is as high as four of them and scrolls by itself", async () => {
+  const { draw } = await tile(seenIn({}, {}), inAll(readOf(["s3", "s1", "s5", "s2", "s4"].map((id, i): Space => [id, null, `/code/${id}`, { [id]: 11 + i }]))));
+  const drawn = draw();
+  assert.deepEqual(spaceRows(drawn).map(([name]) => name), ["three", "one", "five", "two", "four"]);
+  const { scrollsY, mostHigh, apart, fixed } = drawn.ids.get("services-tile-spaces");
+  assert.deepEqual([scrollsY, mostHigh, apart, fixed], [true, 4 * 21 + 3 * 2, 2, true]);
+  for (const id of ["s1", "s4"]) assert.deepEqual([drawn.ids.get(`services-tile-space-${id}`).high, drawn.ids.get(`services-tile-space-${id}`).fixed], [21, true]);
+  const order = [...drawn.ids.keys()];
+  assert.ok(order.indexOf("services-tile-spaces") < order.indexOf("tab-All"));
+});
+
+const NOW = new Date(2026, 0, 5, 18, 0).getTime();
+/** A click on the button of the space's row as it was drawn, and what it set off. */
+const press = (drawn: ReturnType<typeof read>, id: string) => {
+  const cx = context();
+  drawn.ids.get(`services-tile-watch-${id}`).click({}, cx);
+  cx.open = false;
+  return cx;
+};
+/** Each row is a space's folder and its repos. */
+const STARTED: [what: string, folder: string, repos: string[]][] = [["one repo", "/code/web", ["web"]], ["several repos", "/s/beta", ["web", "docs"]]];
+for (const [what, folder, repos] of STARTED) {
+  test(`with ALL chosen, a double click on Start in the row of a space with ${what} opens one tab in that space, and the button is dimmed until the watches run, or for 10 seconds`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: NOW });
+    const stands = (running: boolean) => readOf([["s1", null, "/code/api", { api: null }], ["s2", "beta", folder, Object.fromEntries(repos.map((repo, i) => [repo, running ? 12 + i : null]))]]);
+    const { draw } = await tile(seenIn({}, {}), inAll(stands(false)));
+    const before = draw();
+    assert.equal(before.ids.get("services-tile-watch-s2").tip, "Run hive watch in a tab of its own");
+    const { timers } = press(before, "s2");
+    press(before, "s2"); // It can come before the button is drawn as dimmed.
+    assert.deepEqual(world.runs, [["tab.new", { name: "hive watch", space: "s2", folder, argv: START, focus: false }]]);
+    const rows = () => spaceRows(draw());
+    const other: SpaceRow = ["one", "watch off", "dim", null, "Start"];
+    assert.deepEqual(rows(), [other, ["beta", "starting…", "ansi3", null, "(Start)"]]);
+    t.mock.timers.setTime(NOW + 9_999);
+    assert.deepEqual(rows()[1]!.at(-1), "(Start)");
+    world.kept["hive-seen-all"] = stands(true);
+    assert.deepEqual(rows(), [other, ["beta", "watch on", "ansi2", null, "Stop"]]);
+    world.kept["hive-seen-all"] = stands(false);
+    t.mock.timers.setTime(NOW + 10_000);
+    assert.deepEqual(rows(), [other, ["beta", "watch off", "dim", null, "Start"]]);
+    const cx = context();
+    for (const { tick } of timers) tick(cx);
+    assert.deepEqual([timers.map(({ ms }: { ms: number }) => ms), cx.notified], [[10_000], 1], "the tile is drawn again then");
+  });
+}
+
+test("with ALL chosen, a double click on Stop in the row of a space interrupts each of its watches once and no other, and the button is dimmed until they have ended, or for 20 seconds", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const stands = (web: number | null, docs: number | null) => readOf([ON, ["s2", "beta", "/s/beta", { web, docs }]]);
+  const { draw } = await tile(seenIn({}, {}), inAll(stands(12, 13)));
+  const before = draw();
+  assert.equal(before.ids.get("services-tile-watch-s2").tip, "Interrupt hive watch, as Ctrl-C does");
+  const { timers, spawned } = press(before, "s2");
+  press(before, "s2"); // A second Ctrl-C would end them without waiting for their work.
+  const stop = ["node", ["/home/herdr/mods/hive/stop.ts", "12", "13"]];
+  assert.deepEqual([world.asked, world.runs], [[stop], []]);
+  world.reads.shift()({ code: 0, stdout: "", stderr: "" });
+  await Promise.all(spawned);
+  const rows = () => spaceRows(draw());
+  t.mock.timers.setTime(NOW + 19_999);
+  assert.deepEqual(rows(), [ON_ROW, ["beta", "stopping…", "ansi3", null, "(Stop)"]]);
+  world.kept["hive-seen-all"] = stands(null, null);
+  assert.deepEqual(rows(), [ON_ROW, ["beta", "watch off", "dim", null, "Start"]]);
+  world.kept["hive-seen-all"] = stands(12, null);
+  t.mock.timers.setTime(NOW + 20_000);
+  assert.deepEqual(rows()[1], ["beta", "no watch for docs", "blocked", ["The watch of web hasn't stopped yet. Stop again ends it at once, without waiting for its sessions.", "dim"], "Stop"]);
+  const cx = context();
+  for (const { tick } of timers) tick(cx);
+  assert.deepEqual([timers.map(({ ms }: { ms: number }) => ms), cx.notified], [[20_000], 1], "the tile is drawn again then");
+});
+
+test("with ALL chosen, a Stop that couldn't interrupt a space's watch says why in red in its row, and can be pressed again", async () => {
+  const { draw } = await tile(seenIn({}, {}), inAll(readOf([ON, ["s2", null, "/code/web", { web: 12 }]])));
+  const { spawned } = press(draw(), "s2");
+  world.reads.shift()({ code: 1, stdout: "", stderr: "Couldn't stop it: no\n" });
+  await Promise.all(spawned);
+  assert.deepEqual(spaceRows(draw()), [ON_ROW, ["two", "watch on", "ansi2", ["web: Couldn't stop it: no", "ansi1"], "Stop"]]);
+  press(draw(), "s2");
+  assert.equal(world.asked.length, 2);
+});
+
+/** What two spaces' watches did, and why that of a third's repo can't be read, in the read for ALL. */
+const ALL_DID = readOf([ON, ["s2", "beta", "/s/beta", { web: 12 }]], {
+  did: [...WATCHED.map((line) => ({ ...line, herdrSpace: "s1", spaceName: null, repo: "api" })), { time: at(14, 20, 40), name: "LAB-7", text: "pr is done", herdrSpace: "s2", spaceName: "beta", repo: "web" }],
+  didUnread: [{ herdrSpace: "s2", repo: "docs", why: FOLDER }],
+});
+/** What the active space's own watch did, which the list has only while ALL isn't chosen. */
+const OWN = seenIn({ did: [{ time: at(14, 22, 0), name: "LAB-9", text: "of the active space" }] }, { did: DISPATCHED });
+
+test("with ALL chosen, the Services tile lists what the watches of every space did and what the dispatcher did as one list by time, and says what of it can't be read by repo and space", async () => {
+  const { draw, pick, pause, see, rows, whys } = await tile(OWN, inAll(ALL_DID));
+  const web: Row = ["14:20:40", EYE, "LAB-7", "pr is done"];
+  const why = [`Couldn't read what the watch of docs in beta did: ${FOLDER}`, "ansi1"];
+  for (const [pill, said, listed] of [["Watch", [why], [W1, web, W2]], ["Dispatcher", [], [D1, D2]], ["Tests", [], [D1]], ["All", [why], [D1, W1, web, D2, W2]]] as const) {
+    pick(pill);
+    assert.deepEqual([whys(), rows()], [said, listed], pill);
+  }
+  pause();
+  see(seenIn({}, {}));
+  world.kept["hive-seen-all"] = readOf([["s1", null, "/code/api", { api: null }]]);
+  assert.deepEqual([rows(), whys()], [[D1, W1, web, D2, W2], [why]]);
+  assert.deepEqual(spaceRows(draw()), [["one", "watch off", "dim", null, "Start"]], "the rows go on meanwhile");
+  pause();
+  assert.deepEqual([rows(), whys()], [[], []]);
+});
+
+test("with one space chosen, the Services tile has no row of a space and no button, and lists only that space's, also while what was read for ALL is still kept", async () => {
+  const { draw, rows } = await tile(OWN, { "hive-all-spaces": null, "hive-seen-all": ALL_DID });
+  const { ids } = draw();
+  assert.deepEqual([...ids.keys()].filter((id) => /^services-tile-(space|watch)/.test(id)), []);
+  assert.deepEqual(rows(), [["14:22:00", EYE, "LAB-9", "of the active space"], D1, D2]);
+  assert.equal(ids.get("watch-icon").tip, THREE_RUN[0]![1]);
 });

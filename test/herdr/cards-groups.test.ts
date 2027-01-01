@@ -7,6 +7,7 @@ import { rmSync, utimesSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { GroupsOverview } from "../../src/card/overview-groups.ts";
+import { HIVE } from "../../src/card/overview.ts";
 import type { Handoff } from "../../src/card/run-types.ts";
 import { fileOf } from "../../src/git/git.ts";
 import { clonedRepo, inSpace } from "../fake-claude.ts";
@@ -36,7 +37,11 @@ test("given two groups of folders that lead to two repos, the panel's reader pri
     ["Asks since now", "Asking", "s1", "acme", nameOf(api)],
     ["Asks long", "Asking", "s2", "beta", nameOf(web)],
   ]);
-  assert.deepEqual(groups, [{ herdrSpace: "s1", spaceName: "acme", labels: ["Space/acme"], teams: [], links: null }, { herdrSpace: "s2", spaceName: "beta", labels: ["Space/beta"], teams: [], links: null }]);
+  const start = [...HIVE, "watch"];
+  assert.deepEqual(groups, [
+    { herdrSpace: "s1", spaceName: "acme", labels: ["Space/acme"], teams: [], links: null, watch: { folder: api, start }, empty: false },
+    { herdrSpace: "s2", spaceName: "beta", labels: ["Space/beta"], teams: [], links: null, watch: { folder: web, start }, empty: false },
+  ]);
   assert.deepEqual([unread, shared, typeof version], [[], [], "string"]);
 });
 

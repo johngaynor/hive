@@ -57,9 +57,12 @@ export interface GroupsOverview {
    * Each group given, in order, also one that can't be read, which has no name, no labels and no teams. `labels` are as
    * cardsOf has them. `teams` has the key of each Linear team that a repo of the group names, once each, also of a repo
    * that an earlier group has. `links` has each repo that git opens of a space with several, with the names of all of its
-   * links, and is null for any other group.
+   * links, and is null for any other group. `watch` is how a watch is started for every repo of the group: the repo's main
+   * folder, or that of a space with several, and the command to run there. It is null when nothing of the group could be
+   * read, and when git opens none of its repos. `empty` says whether the group is of a hive space that has no repo, which
+   * is in `unread` all the same.
    */
-  groups: { herdrSpace: string; spaceName: string | null; labels: string[]; teams: string[]; links: LinkedRepo[] | null }[];
+  groups: { herdrSpace: string; spaceName: string | null; labels: string[]; teams: string[]; links: LinkedRepo[] | null; watch: { folder: string; start: string[] } | null; empty: boolean }[];
   /** The cards of all of them, in the order of one repo's. */
   cards: Tagged<Card>[];
   /** Each group given, in order, but for those whose read broke off. */
@@ -127,13 +130,13 @@ export async function overviewOfGroups(groups: Group[]): Promise<GroupsOverview>
     try {
       read = cardsOf(folders);
     } catch (error) {
-      all.groups.push({ herdrSpace, spaceName: null, labels: [], teams: [], links: null });
+      all.groups.push({ herdrSpace, spaceName: null, labels: [], teams: [], links: null, watch: null, empty: false });
       all.unread.push({ herdrSpace, repo: null, why: whyOf(error) }); // Any error, as one from git, which isn't a HiveError.
       continue;
     }
     const spaceName = read.label === null ? null : read.label.slice("Space/".length);
     const its = openedIn(read);
-    all.groups.push({ herdrSpace, spaceName, labels: read.labels, teams: its.teams, links: read.across?.repos ?? null });
+    all.groups.push({ herdrSpace, spaceName, labels: read.labels, teams: its.teams, links: read.across?.repos ?? null, watch: startIn(read), empty: isEmpty(read) });
     const { repo, label, labels, allLabels, namesIn, space, spaceUnsure, noRepo, noGitIn, repos, closed: shut, unread } = read;
     all.reads.push({ herdrSpace, repo, label, labels, allLabels, namesIn, space, spaceUnsure, noRepo, noGitIn, repos, closed: shut, unread, cards: read.cards.map(({ folder, repo }) => ({ folder, repo })) });
     const why = whyNone(read);
@@ -185,6 +188,17 @@ function whyNone({ repo, repos, noRepo, closed }: Read): string | null {
   if (repo !== null || repos !== null) return null;
   const [first] = closed;
   return noRepo ?? (first === undefined ? null : plain(whyUnopened(first) ?? `git finds no checkout in ${first}`)); // With null, git may well open it, as a bare repo.
+}
+
+/** The folder that the watches of a group are started in, and the command, or null when cardsOf gave neither. */
+function startIn({ repo, watch, across }: Read): { folder: string; start: string[] } | null {
+  if (across !== null) return { folder: across.folder, start: across.watch };
+  return repo === null || watch === null ? null : { folder: repo, start: watch.start };
+}
+
+/** Whether what decided for a group is the folder of a hive space that has no repo, also none that git can't open. */
+function isEmpty({ repo, repos, noRepo, noGitIn, space, reposIn, unread }: Read): boolean {
+  return repo === null && repos === null && noRepo !== null && noGitIn === null && space !== null && reposIn[space]?.length === 0 && unread.length === 0;
 }
 
 /** What cardsOf gave of the repos that git opens, for one repo in the form that it has for several. */

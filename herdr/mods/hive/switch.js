@@ -76,13 +76,15 @@ function look(t, at) {
   return { color: t.dim, word: "Off" };
 }
 
-/** The icon that stands for a service, in the colour of how it stands, with a tip that says which it is and how it stands. `words` and `at` are as services.js has them. */
+/** The icon that stands for a service, in the colour of how it stands, with a tip that says which it is and how it stands. `words` and `at` are as services.js has them. For the watches of every space, the tip has only a line for each space. */
 export function statusIcon(t, words, at) {
+  const icon = (color, tip) => div().id(`${words.title.toLowerCase()}-icon`).flex_none().text_color(color).tooltip(tip)
+    .child(svg(`mods/hive/${words.icon}.svg`).size(16));
+  if (at?.every) return icon(t[at.every.color], at.every.tip);
   const { color, word } = look(t, at);
   const tip = words.tip(at);
   const says = at?.watches && tip === "" ? word : `${word}. ${tip}`; // The words for a space's watches say it all.
-  return div().id(`${words.title.toLowerCase()}-icon`).flex_none().text_color(color).tooltip(`${words.title}: ${says}`)
-    .child(svg(`mods/hive/${words.icon}.svg`).size(16));
+  return icon(color, `${words.title}: ${says}`);
 }
 
 /** With nothing to do on a click, it is dimmed. `tip` can say why. */

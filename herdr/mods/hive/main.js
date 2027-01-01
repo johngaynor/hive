@@ -15,7 +15,7 @@
 // is also what can end the pick of a card, as card-pick.js says. With each, it has
 // chat.js end the chats that came back as a bare shell.
 //
-// While ALL is chosen in the space selector, it also reads the cards of every space on this
+// While ALL is chosen in the space selector, it also reads the cards and the watches of every space on this
 // computer at once, for what all-spaces.js names, and closes the idle tabs of each. It has
 // ALL end once another space is active.
 //
@@ -150,11 +150,11 @@ async function readRest() {
   }
 }
 
-/** The cards of all these spaces at once, in the form that seenAll of all-spaces.js has. With none of them, nothing is read. */
+/** The cards and the watches of all these spaces at once, in the form that seenAll of all-spaces.js has. With none of them, nothing is read. */
 async function readAll(all) {
-  if (all.length === 0) return { groups: [], cards: [], reads: [], unread: [], teamsUnread: [] };
-  const { groups, cards, reads, unread, teamsUnread } = await readIn(all.flatMap((space) => ["--group", space.id, ...folders(space)]));
-  return { groups, cards, reads, unread, teamsUnread };
+  if (all.length === 0) return { groups: [], cards: [], reads: [], unread: [], teamsUnread: [], watches: [], did: [], didUnread: [] };
+  const { groups, cards, reads, unread, teamsUnread, watches, did, didUnread } = await readIn(all.flatMap((space) => ["--group", space.id, ...folders(space)]));
+  return { groups, cards, reads, unread, teamsUnread, watches, did, didUnread };
 }
 
 /** The main folders of the repos whose cards were read, by what `seen` or `seenIn` gives. */
