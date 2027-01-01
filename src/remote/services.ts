@@ -15,7 +15,7 @@ import { remoteOf } from "./files.ts";
 import { foldersAt, foldersOf, linksOf, spacesOrFail } from "./spaces.ts";
 import { hiding, ownTokens, reason, shown } from "./texts.ts";
 
-/** Whether a service runs, and since when, in UTC, or null when it doesn't. */
+/** Whether a service runs, and when it took its lock, in UTC, or null when it doesn't run. One that starts again with new code of hive takes it anew, in the same process. */
 interface Runs {
   runs: boolean;
   since: string | null;

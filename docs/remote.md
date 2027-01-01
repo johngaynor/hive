@@ -277,7 +277,7 @@ It says which of hive's services run on hive's computer, as the tile Services in
 }
 ```
 
-- **`runs`** says whether the service runs, and **`since`** since when its process does, in UTC. `since` is `null` when it doesn't run.
+- **`runs`** says whether the service runs, and **`since`** when it started, in UTC. A service that started again by itself, as each does once hive itself has changed, has the time of that. `since` is `null` when the service doesn't run.
 - **`dispatcher`** is [`hive dispatcher`](tests.md#taking-turns-with-the-tests), and **`notifier`** is [`hive notifier`](telegram-notifications.md#telegram-notifications). `paired` says whether a Telegram chat is paired with hive, also while the notifier doesn't run. It doesn't say which.
 - **`remote`** is `hive remote` itself, which runs whenever it answers.
 - **`watches`** has a line for each repo of each space, in the order of `list_spaces`. A repo that is in two spaces has a line in each, and so has each link of a repo with two links in one space. It doesn't say which issues a watch starts, which `hive watching` does.

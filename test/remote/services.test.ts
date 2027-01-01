@@ -90,13 +90,15 @@ test("list_services says since when the dispatcher and the notifier run, and whe
 const UNTOLD: [what: string, file: () => string][] = [
   ["the dispatcher's lock", () => dispatcherFile("lock")],
   ["the notifier's lock", () => notifierFile("lock")],
+  ["hive remote's own lock", () => remoteFileIn(homedir(), "lock")],
   ["the file of the paired chat", () => notifierFile("chat")],
 ];
 for (const [what, file] of UNTOLD) {
   test(`list_services fails, and names no path, when ${what} can't be read`, async (t) => {
+    const remote = await startRemote(t);
+    rmSync(file(), { force: true }); // hive remote has its own by now.
     mkdirSync(file(), { recursive: true }); // No file, so it can't be read.
     t.after(() => rmSync(file(), { recursive: true }));
-    const remote = await startRemote(t);
     assert.deepEqual(await listServices(remote), { isError: true, text: "hive couldn't list the services. What hive remote prints says why.", found: null });
   });
 }
