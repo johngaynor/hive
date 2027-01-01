@@ -21,6 +21,7 @@ import { getCard } from "./card.ts";
 import { listCards } from "./cards.ts";
 import { answerCard, resumeCard } from "./go-on.ts";
 import { getCardLog } from "./log.ts";
+import { getRentUsage } from "./rent.ts";
 import { listSpaces } from "./spaces.ts";
 import { askStart } from "./start.ts";
 import { stopCard } from "./stop.ts";
@@ -44,7 +45,7 @@ interface Definition {
 }
 
 /** A tool: its definition, what it does, to follow "couldn't" in a text that says that it couldn't, and what gives that by its arguments. One that acts on a card, or asks the human to, needs the act token, and each call of it is recorded. It may also answer with a text alone. */
-type Tool = { definition: Definition; does: string } & ({ needs?: undefined; call: (given: Record<string, unknown>) => object } | { needs: "act"; call: (given: Record<string, unknown>, on: Acting & Pick<Act, "asks">) => Promise<object | string> | string });
+type Tool = { definition: Definition; does: string } & ({ needs?: undefined; call: (given: Record<string, unknown>) => object | Promise<object> } | { needs: "act"; call: (given: Record<string, unknown>, on: Acting & Pick<Act, "asks">) => Promise<object | string> | string });
 
 /** What a client is told of the argument that names a card. */
 const CARD = { type: "string", description: "The card's issue, such as LAB-123 or #12, or the name of its worktree, as list_cards gives it." };
@@ -116,6 +117,17 @@ const TOOLS: Tool[] = [
     },
     does: "read the card's log",
     call: ({ card, lines }) => getCardLog(cardNamed("get_card_log", card), countOf(lines)),
+  },
+  {
+    definition: {
+      name: "get_rent_usage",
+      description:
+        "Gives what the rented machines cost, by hive's own figures, and how much of that was for time with no run. Use it to say what renting costs, and how much of it is idle. The figures are hive's own, from the hours that each machine was up and its price, and not what AWS bills. A machine that is still up is in up_now and spent, but not yet in periods. periods has today, 7_days and 30_days, each with up_hours, for how many hours the machines were up, run_hours, how many of those had a run, cost, and idle_cost, how much of that was for the time with no run. It is null when nothing was counted in the last 30 days. levels has the same figures for the last 30 days for each level that hive rented at, the one with the most idle cost first. before has the time in the last 30 days from before hive kept the runs, which periods and levels leave out: in how many stretches it was, and its cost. up_now has each machine with a price: its name, its price for an hour, since when it is up, in UTC, or null when it isn't connected, and its cost so far. spent has what all rented machines cost today and in the last 7 days. All costs are in US dollars. A day begins at midnight by the local time of hive's computer, and today counts as one of the 7 or 30 days.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      annotations: { readOnlyHint: true },
+    },
+    does: "read what the rented machines cost",
+    call: getRentUsage,
   },
   {
     definition: {
@@ -328,7 +340,7 @@ async function called(tool: Tool, given: unknown, { mayAct, says, run }: Asking)
   let act: Act | undefined;
   try {
     let found: object | string;
-    if (tool.needs === undefined) found = tool.call(argumentsOf(tool, given));
+    if (tool.needs === undefined) found = await tool.call(argumentsOf(tool, given));
     else {
       const { name } = tool.definition;
       act = actOf(name, given, says);

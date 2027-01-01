@@ -194,7 +194,10 @@ export const loseFactory = (folder: string) => change(folder, { factory: path.jo
 /** The result of a call of get_card_log, as call gives it. */
 export const getCardLog = (remote: Remote, args: unknown) => call<{ lines: any[] }>(remote, "get_card_log", args);
 
-/** The result of a call of each tool that reads, in the order of tools/list, with arguments that it takes. */
+/** The result of a call of get_rent_usage, as call gives it. */
+export const getRentUsage = (remote: Pick<Remote, "url" | "token">, args: unknown = {}) => call<any>(remote, "get_rent_usage", args);
+
+/** The result of a call of each tool that reads the spaces, in the order of tools/list, with arguments that it takes. That leaves out get_rent_usage, which needs none of them. */
 export const callEach = async (remote: Remote) => [await listSpaces(remote), await listCards(remote), await getCard(remote, { card: "a-card" }), await getCardLog(remote, { card: "a-card" })];
 
 /** What callEach gives where there are no spaces, and nothing that hive can't read. */

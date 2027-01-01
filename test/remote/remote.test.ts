@@ -13,7 +13,7 @@ import { git } from "../../src/git/git.ts";
 import { mayNotEncrypt } from "../../src/runner/reach.ts";
 import { CLI, LIMIT, otherComputer, ownAddresses, test, until } from "../dispatching.ts";
 import { clonedHive, modeOf } from "../fake-claude.ts";
-import { NONE, acting, callEach, listCards, listSpaces, remoteFileIn, send, startRemote } from "./remote-shared.ts";
+import { NONE, acting, callEach, getRentUsage, listCards, listSpaces, remoteFileIn, send, startRemote } from "./remote-shared.ts";
 import type { Remote } from "./remote-shared.ts";
 
 /** A second hive remote in that home folder, which is to end by itself. */
@@ -88,12 +88,19 @@ test("a client can start a session with hive remote, ping it, list the tools tha
         additionalProperties: false,
       },
     },
+    { name: "get_rent_usage", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: {}, additionalProperties: false } },
   ]);
   assert.match(tools[0].description, /^Lists every hive space with its repos\. /);
   assert.match(tools[1].description, /^Lists the cards of every hive space, or of the one named in space, those that need the human first\. /);
   assert.match(tools[2].description, /^Gives how one hive card stands, /);
   assert.match(tools[3].description, /^Gives the last lines of the log of one hive card's current run, the oldest of them first\. /);
-  for (const one of [remote, acting(remote)]) assert.deepEqual(await callEach(one), NONE);
+  assert.match(tools[4].description, / The figures are hive's own, from the hours that each machine was up and its price, and not what AWS bills\. /);
+  assert.match(tools[4].description, / A machine that is still up is in up_now and spent, but not yet in periods\. /);
+  const nothing = { periods: null, levels: [], before: { stretches: 0, cost: 0 }, up_now: [], spent: { today: 0, "7_days": 0 } };
+  for (const one of [remote, acting(remote)]) {
+    assert.deepEqual(await callEach(one), NONE);
+    assert.deepEqual(await getRentUsage(one), { isError: false, text: JSON.stringify(nothing), found: nothing });
+  }
 
   assert.equal(await remote.stop(), 130);
   for (const token of [remote.token, remote.act]) assert.ok(!remote.said().includes(token), "it doesn't print its tokens");
@@ -177,7 +184,7 @@ test("an act token that is the same as the first token only reads", async (t) =>
   await (await startRemote(t, home)).stop();
   writeFileSync(remoteFileIn(home, "act-token"), readFileSync(remoteFileIn(home, "token"), "utf8"));
   const { tools } = (await send(acting(await startRemote(t, home)), says(1, "tools/list"))).json.result;
-  assert.deepEqual(tools.map(({ name }: { name: string }) => name), ["list_spaces", "list_cards", "get_card", "get_card_log"]);
+  assert.deepEqual(tools.map(({ name }: { name: string }) => name), ["list_spaces", "list_cards", "get_card", "get_card_log", "get_rent_usage"]);
 });
 
 /** Each row is why hive remote can't start, what makes it so in its home folder and gives its port, where `taken` is one in use, and what it says. */
@@ -264,9 +271,9 @@ const REFUSED: Refusal[] = [
   ["a request with no method", { jsonrpc: "2.0", id: "b" }, plainly, 400, ["b", -32600, NO_REQUEST]],
   ["a request whose id is null", { ...PING, id: null }, plainly, 400, [null, -32600, NO_REQUEST]],
   ["an unknown method", says(3, "resources/list"), plainly, 200, [3, -32601, "hive remote has no such method."]],
-  ["an unknown tool", says(4, "tools/call", { name: "merge_card" }), plainly, 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card and get_card_log."]],
-  ["an unknown tool with the act token", says(4, "tools/call", { name: "merge_card" }), ({ act }) => bearer(act)(), 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, stop_card, answer_card, resume_card, approve_card and start_card."]],
-  ["a tool's call with no params", says(5, "tools/call"), plainly, 200, [5, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card and get_card_log."]],
+  ["an unknown tool", says(4, "tools/call", { name: "merge_card" }), plainly, 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log and get_rent_usage."]],
+  ["an unknown tool with the act token", says(4, "tools/call", { name: "merge_card" }), ({ act }) => bearer(act)(), 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_rent_usage, stop_card, answer_card, resume_card, approve_card and start_card."]],
+  ["a tool's call with no params", says(5, "tools/call"), plainly, 200, [5, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log and get_rent_usage."]],
 ];
 
 /** Starts hive remote on a computer whose dispatcher has made its tokens. */
@@ -312,5 +319,5 @@ test("a tool gives no answer while hive can't read one of its own tokens, which 
   rmSync(file);
   assert.deepEqual(await callEach(remote), NONE, "none is fine");
   mkdirSync(file); // Which can't be read as a file.
-  for (const given of await callEach(remote)) assert.deepEqual(given, { isError: true, text: "hive can't read one of its own tokens, so it can't keep it out of an answer.", found: null });
+  for (const given of [...(await callEach(remote)), await getRentUsage(remote)]) assert.deepEqual(given, { isError: true, text: "hive can't read one of its own tokens, so it can't keep it out of an answer.", found: null });
 });
