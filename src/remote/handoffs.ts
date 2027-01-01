@@ -14,13 +14,13 @@ import type { Hidden } from "./texts.ts";
 /** A hand-off, as the tool gives it. */
 interface GivenHandoff {
   step: string;
-  /** What the step handed on, asked or failed with. */
+  /** What the step handed on, asked or failed with, or hive's own words of one that an older hive skipped. */
   text: string;
   /** Where the step sent the card, or null when it wasn't done. */
   next: string | null;
   /** Whether the step itself stopped to ask the human, which a gate after it doesn't count as. */
   asked_you: boolean;
-  /** What the human said to what it asked, or at its gates. */
+  /** What the human said to what it asked, at its gates, or of its breakdown into sub-issues while that wasn't finished. */
   answers: string[];
   /** What the watch sent the card back for after it, or null. */
   note: string | null;

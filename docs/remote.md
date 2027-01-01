@@ -275,13 +275,13 @@ It gives the last hand-offs of one card, the oldest of them first, and only read
 }
 ```
 
-There is one for each time that a step ended by itself. A step that crashed or was stopped has none. `of` is how many the run has in all, however many are given. A card whose first step hasn't ended yet gives `{"handoffs":[],"of":0}`. Each hand-off has all of these:
+There is one for each time that a step ended by itself. A step that crashed or was stopped has none. One that an older hive [skipped](step-keys.md) has one too, though no agent ran at it, and its `text` is hive's own, as in `hive skipped qa.` `of` is how many the run has in all, however many are given. A card whose first step hasn't ended yet gives `{"handoffs":[],"of":0}`. Each hand-off has all of these:
 
 - **`step`** is the step's name.
 - **`text`** is what the step handed on, what it asked, or why it failed.
 - **`next`** is the step that it sent the card to, or `end` after the last one. It is `null` when the step wasn't done, as when it asked or failed. The card may have gone elsewhere since, as when you asked for changes at a gate, or for what `note` says.
 - **`asked_you`** is whether the step stopped to ask you something. It is `false` for one that was done and then waited at a gate.
-- **`answers`** has what you answered to that, or said at the gates after the step, in turn. What you told a card that was stuck isn't in it.
+- **`answers`** has what you answered to that, or said at the gates after the step, in turn. It also has what you said to do instead while the card's breakdown into sub-issues wasn't finished. What you told a card that was stuck at a step isn't in it.
 - **`note`** is what [the watch](watching-the-cards.md) sent the card back for after this hand-off, such as a failed check, a conflict or your review, with what that said. It is `null` when there was nothing.
 
 The tool fails, and says why, in these cases:
@@ -439,4 +439,4 @@ What an app asks for may go to the company behind its model, so an answer has on
 
 ## What it can't do
 
-It can't start a card, or approve one at a gate, without you. It makes no issue, runs no command that an app gives, and changes no secret, no setting, no factory and no space. All that an app can do is to stop, answer or resume a card, or to ask you to approve or start one, and only with [the act token](#the-act-token), so give an app that token only when it is to act. It doesn't show what the agent said and did in a step, as `hive follow` does, nor what you told a card that was stuck, nor the hand-offs of an earlier card of the same name.
+It can't start a card, or approve one at a gate, without you. It makes no issue, runs no command that an app gives, and changes no secret, no setting, no factory and no space. All that an app can do is to stop, answer or resume a card, or to ask you to approve or start one, and only with [the act token](#the-act-token), so give an app that token only when it is to act. It doesn't show what the agent said and did in a step, as `hive follow` does, nor what you told a card that was stuck at a step, nor the hand-offs of an earlier card of the same name.

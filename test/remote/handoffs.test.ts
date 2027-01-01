@@ -19,6 +19,12 @@ const SENT_BACK = "A check failed on the pull request https://github.com/acme/ap
 const RUN: [handoff: Handoff, given: object][] = [
   [{ ...handedOff("plan", "As a CSV, or as JSON?", null), needsHuman: true, answers: ["As a CSV."] }, { step: "plan", text: "As a CSV, or as JSON?", next: null, asked_you: true, answers: ["As a CSV."], note: null }],
   [{ ...handedOff("plan", "The plan.\nIn two parts.", "build"), needsHuman: false, answers: ["Leave out the dates.", "approve"] }, { step: "plan", text: "The plan.\nIn two parts.", next: "build", asked_you: false, answers: ["Leave out the dates.", "approve"], note: null }],
+  // What is said of a breakdown that isn't finished is kept as an answer, though the step asked nothing.
+  [
+    { ...handedOff("plan", "In parts.", END), slices: [{ title: "First part", text: "Do it.", needs: [] }], answers: ["Build it as one card."] },
+    { step: "plan", text: "In parts.", next: "end", asked_you: false, answers: ["Build it as one card."], note: null },
+  ],
+  [{ step: "qa", text: "hive skipped qa.", next: "build", skipped: true, answers: [] }, { step: "qa", text: "hive skipped qa.", next: "build", asked_you: false, answers: [], note: null }],
   [handedOff("build", "The tests fail.", null), { step: "build", text: "The tests fail.", next: null, asked_you: false, answers: [], note: null }],
   [handedOff("build", "Built.", "review"), { step: "build", text: "Built.", next: "review", asked_you: false, answers: [], note: null }],
   [handedOff("review", "All is met.", "pr"), { step: "review", text: "All is met.", next: "pr", asked_you: false, answers: [], note: null }],
@@ -37,9 +43,9 @@ test("get_card_handoffs gives the last hand-offs of a card's run, the oldest fir
   newCard(checkout, "Just begun");
   const remote = await startRemote(t);
   for (const card of ["LAB-12", "lab-12-export-orders"]) {
-    for (const [last, given] of [[undefined, 5], [1, 1], [3, 3], [20, 7]] as const) {
+    for (const [last, given] of [[undefined, 5], [1, 1], [3, 3], [20, 9]] as const) {
       const { isError, found } = await getCardHandoffs(remote, { card, ...(last !== undefined && { last }) });
-      assert.deepEqual([isError, found], [false, { handoffs: RUN.slice(-given).map(([, one]) => one), of: 7 }], `the last ${last} of ${card}`);
+      assert.deepEqual([isError, found], [false, { handoffs: RUN.slice(-given).map(([, one]) => one), of: 9 }], `the last ${last} of ${card}`);
     }
   }
   assert.deepEqual(await getCardHandoffs(remote, { card: "just-begun" }), { isError: false, text: '{"handoffs":[],"of":0}', found: { handoffs: [], of: 0 } });
