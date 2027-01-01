@@ -11,7 +11,7 @@ import { git } from "../../src/git/git.ts";
 import { lockRoutine } from "../../src/routine/routine-note.ts";
 import { lockWatch } from "../../src/watch/file.ts";
 import { clonedRepo, inSpace, linkSecondRepo, ownSpaceFolder } from "../fake-claude.ts";
-import { CAN, cardAt, ends, record, routineAt } from "../herdr/herdr-shared.ts";
+import { CAN, cardAt, ends, record, recordOf, routineAt } from "../herdr/herdr-shared.ts";
 
 const nameOf = (checkout: string) => path.basename(path.dirname(checkout));
 
@@ -76,6 +76,16 @@ const UNREAD_GROUPS: [what: string, make: (checkout: string) => string, why: Reg
     /^hive runs no git in .* has a commondir, /,
   ],
   [
+    "a repo that has no checkout in its folder",
+    (checkout) => {
+      rmSync(path.join(checkout, ".git"), { recursive: true });
+      git(checkout, "init", "--quiet", "--bare", ".bare");
+      writeFileSync(path.join(checkout, ".git"), "gitdir: ./.bare\n");
+      return checkout;
+    },
+    /^git finds no checkout in \S+\/repo$/,
+  ],
+  [
     "a space with no links",
     (checkout) => {
       rmSync(path.join(ownSpaceFolder(checkout), "repos"), { recursive: true });
@@ -113,13 +123,17 @@ test("a group in no repo is no group that can't be read", async (t) => {
   assert.deepEqual([groups.map(({ herdrSpace }) => herdrSpace), unread, cards], [["s1", "s2"], [], []]);
 });
 
-/** Each row is why the repo api of a space can't be read, how it comes to that, how its why starts, and whether what its watches did, its team and its routines can't be read either. */
-const UNREAD_REPOS: [what: string, make: (api: string) => void, why: RegExp, all: boolean][] = [
-  ["git can't open", (api) => rmSync(path.join(api, ".git/HEAD")), /^fatal: not a git repository/, true],
-  ["has a watch's lock that can't be read", (api) => mkdirSync(path.join(api, ".git/hive-watch.lock")), /^EISDIR: /, false],
+type Part = "cards" | "watches" | "teams" | "did" | "routines";
+
+/** Each row is why some of the repo api of a space can't be read, how it comes to that, how its why starts, and what of it that is. */
+const UNREAD_REPOS: [what: string, make: (api: string) => void, why: RegExp, parts: Part[]][] = [
+  ["git can't open", (api) => rmSync(path.join(api, ".git/HEAD")), /^fatal: not a git repository/, ["cards", "watches", "teams", "did", "routines"]],
+  ["has a watch's lock that can't be read", (api) => mkdirSync(path.join(api, ".git/hive-watch.lock")), /^EISDIR: /, ["cards", "watches"]],
+  ["has a file of what its watches did that can't be read", (api) => mkdirSync(path.join(api, ".git/hive-watch.jsonl")), /^EISDIR: /, ["did"]],
+  ["has a record of its routines that can't be read", (api) => mkdirSync(recordOf(api)), /^EISDIR: /, ["routines"]],
 ];
-for (const [what, make, why, all] of UNREAD_REPOS) {
-  test(`with a repo of a group's space that ${what}, the read has the group's other cards and those of the other group, and names that repo with the group and says why`, async (t) => {
+for (const [what, make, why, parts] of UNREAD_REPOS) {
+  test(`with a repo of a group's space that ${what}, the read has all else of the group and of the other group, and names that repo with the group and says why`, async (t) => {
     const [other, own] = [clonedRepo(t).checkout, clonedRepo(t).checkout];
     const space = ownSpaceFolder(own);
     const [api] = linkSecondRepo(t, space, own) as [string, string];
@@ -128,16 +142,35 @@ for (const [what, make, why, all] of UNREAD_REPOS) {
     cardAt(api, "A lost card", []);
     make(api);
     const { cards, unread, teamsUnread, didUnread, watches, routines } = await overviewOfGroups([{ id: "s1", folders: [other] }, { id: "s2", folders: [space] }]);
-    assert.deepEqual(cards.map(({ title, herdrSpace, repo }) => [title, herdrSpace, repo]).sort(), [["A card", "s2", nameOf(own)], ["Another card", "s1", nameOf(other)]]);
+    const lost = parts.includes("cards") ? [] : [["A lost card", "s2", "api"]];
+    assert.deepEqual(cards.map(({ title, herdrSpace, repo }) => [title, herdrSpace, repo]).sort(), [["A card", "s2", nameOf(own)], ...lost, ["Another card", "s1", nameOf(other)]]);
     const named = (list: { herdrSpace: string; repo: string | null }[]) => list.map(({ herdrSpace, repo }) => [herdrSpace, repo]);
-    assert.deepEqual(named(unread), [["s2", "api"]]);
-    assert.match(unread[0]!.why, why);
-    for (const list of [teamsUnread, didUnread, routines.unread]) assert.deepEqual(list, all ? unread : []);
+    for (const [part, list] of [["cards", unread], ["teams", teamsUnread], ["did", didUnread], ["routines", routines.unread]] as const) {
+      assert.deepEqual(named(list), parts.includes(part) ? [["s2", "api"]] : [], part);
+      for (const one of list) assert.match(one.why, why);
+    }
     const watch = watches.find(({ repo }) => repo === "api")!;
-    assert.deepEqual([watch.herdrSpace, watch.running, watch.process, watch.why], ["s2", null, null, unread[0]!.why]);
+    assert.deepEqual([watch.herdrSpace, watch.running, watch.process], ["s2", parts.includes("watches") ? null : false, null]);
+    if (parts.includes("watches")) assert.match(watch.why!, why);
+    else assert.equal(watch.why, null);
     assert.deepEqual(named(watches).sort(), [["s1", nameOf(other)], ["s2", "api"], ["s2", nameOf(own)]].sort());
   });
 }
+
+test("a repo in two hive spaces has no space's name and goes by its main folder's, also where what its watches did and its routines can't be read", async (t) => {
+  const { checkout } = clonedRepo(t, { space: false });
+  inSpace(t, checkout, { name: "acme" });
+  inSpace(t, checkout, { name: "beta" });
+  cardAt(checkout, "A card", []);
+  for (const file of [path.join(checkout, ".git/hive-watch.jsonl"), recordOf(checkout)]) mkdirSync(file);
+  const { groups, cards, didUnread, routines } = await overviewOfGroups([{ id: "s1", folders: [checkout] }]);
+  assert.deepEqual(groups, [{ herdrSpace: "s1", spaceName: null, labels: ["Space/acme", "Space/beta"] }]);
+  assert.deepEqual(cards.map(tags), ["s1 null repo"]);
+  for (const list of [didUnread, routines.unread]) {
+    assert.deepEqual(list.map(({ herdrSpace, repo }) => [herdrSpace, repo]), [["s1", "repo"]]);
+    assert.match(list[0]!.why, /^EISDIR: /);
+  }
+});
 
 test("a repo that two groups lead to is there once, as the first group's, and the second is named as having it too, whichever of them is a space with another repo", async (t) => {
   const { checkout: own, commitToOrigin } = clonedRepo(t, { space: false });

@@ -41,7 +41,10 @@ export interface Unread {
 
 type Tagged<T> = Omit<T, "repo"> & Tags;
 
-/** All that the panel draws of several Herdr spaces. */
+/**
+ * What is read of several Herdr spaces. It has not all that overviewOf has of one: nothing says which worktrees can't be
+ * opened, as `closed` does there. The card of one is missing from `cards`, though it may still be under way.
+ */
 export interface GroupsOverview {
   /** Each group given, in order, also one that can't be read, which has no name and no labels. `labels` are as cardsOf has them. */
   groups: { herdrSpace: string; spaceName: string | null; labels: string[] }[];
@@ -93,7 +96,7 @@ interface Opened {
 }
 
 /**
- * All that the panel draws of `groups`, each thing once. A group that can't be read leaves the others as they are.
+ * What is read of `groups`, each thing once. A group that can't be read leaves the others as they are.
  * A repo that several groups lead to is the first one's of those that can be read, also when its cards can't be, and the
  * later ones have nothing of it but a line in `shared`. One that git can't open can't be told from another, so each
  * group that has it names it.
@@ -165,7 +168,7 @@ export async function overviewOfGroups(groups: Group[]): Promise<GroupsOverview>
 function whyNone({ repo, repos, noRepo, closed }: Read): string | null {
   if (repo !== null || repos !== null) return null;
   const [first] = closed;
-  return noRepo ?? (first === undefined ? null : plain(whyUnopened(first) ?? `git can't open ${first}`));
+  return noRepo ?? (first === undefined ? null : plain(whyUnopened(first) ?? `git finds no checkout in ${first}`)); // With null, git may well open it, as a bare repo.
 }
 
 /** What cardsOf gave of the repos that git opens, for one repo in the form that it has for several. */
