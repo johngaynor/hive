@@ -9,10 +9,13 @@
 // whichever view shows. A read of another space leaves it, also when it has the card as
 // Finished. So does one that can't tell whether the card is still there: one that failed,
 // one without the cards of its repo, and one that couldn't open its worktree.
+//
+// With ALL chosen in the space selector, a card is picked in its own Herdr space, whichever
+// one you are in, and main.js has what it read of each space looked at.
+import { seenFor } from "./all-spaces.js";
 import { isUnderWay } from "./pipeline.js";
-import { seen } from "./seen.js";
 
-/** The picked card, or null: its `folder`, which no other card has, the id of the Herdr `space` that it was picked in, the main folder of its repo, as `repo`, or null when that isn't known, and the repo's `name` in a space with several repos, or null in one with one. The last two are as the card was last read. */
+/** The picked card, or null: its `folder`, which no other card has, the id of the Herdr `space` that it was picked in, or its own with ALL chosen, the main folder of its repo, as `repo`, or null when that isn't known, and the repo's `name` in a space with several repos, or null in one with one. The last two are as the card was last read. */
 let picked = null;
 
 /** The folder of the picked card, or null with none. */
@@ -20,14 +23,14 @@ export const pickedCard = () => picked?.folder ?? null;
 
 /** Picks the card in that folder, unless it is no longer under way, as when it has ended since the tile was drawn. */
 export function pickCard(folder, cx) {
-  const at = seen();
+  const at = seenFor(folder);
   const card = at.cards?.find((one) => one.folder === folder);
   if (card === undefined || !isUnderWay(card) || folder === pickedCard()) return;
   picked = pickOf(card, at);
   cx.notify();
 }
 
-/** Ends the pick when `at`, what main.js has just read, says that the card is no longer under way. It asks for no redraw, since main.js does after each read that says something new. */
+/** Ends the pick when `at`, what main.js has just read of one Herdr space, says that the card is no longer under way. It asks for no redraw, since main.js does after each read that says something new. */
 export function lookAtPick(at, cx) {
   if (picked === null || at.problem || at.space !== picked.space) return;
   const card = at.cards?.find(({ folder }) => folder === picked.folder);

@@ -1,10 +1,12 @@
 // Starts hive: none
 // ALL in the space selector of the layout hive-v3: what is read while it is chosen, what
-// Needs you, Agents and the head row then list, in which space a click acts, and what ends it.
+// Needs you, Agents, the head row and the three tiles of the view Cards then have, in which
+// space a click acts, and what ends it.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
 
 const V3 = JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", "herdr/layouts/hive-v3.json"), "utf8"));
@@ -36,6 +38,7 @@ type Its = { space: { id: string }; spaceName?: string | null; repo: string; car
 const groupsOf = (its: Its[], more: object = {}) => ({
   teamsUnread: [],
   groups: its.map(({ space, spaceName = null, teams = [] }) => ({ herdrSpace: space.id, spaceName, labels: [], teams, links: null })),
+  repos: its.map(({ space, spaceName = null, repo }) => ({ herdrSpace: space.id, spaceName, repo: path.basename(repo), folder: repo, links: null })),
   cards: its.flatMap(({ space, spaceName = null, repo, cards = [] }) => cards.map((one) => ({ ...one, herdrSpace: space.id, spaceName, repo: path.basename(repo) }))),
   reads: its.map(({ space, repo, cards = [] }) => ({ herdrSpace: space.id, repo, label: null, labels: [], allLabels: true, namesIn: {}, space: null, spaceUnsure: false, noRepo: null, noGitIn: null, repos: null, closed: [], unread: [], cards: cards.map(({ folder }) => ({ folder, repo: null })) })),
   unread: [],
@@ -70,7 +73,7 @@ async function v3(spaces: any[], own: object[] = [], kept: object = {}) {
     body(cx);
     spawned.push(...cx.spawned);
   };
-  const parts: Record<string, ReturnType<typeof make>> = Object.fromEntries(["reader", "views", "needs", "issues"].map((part) => [part, make({ part })]));
+  const parts: Record<string, ReturnType<typeof make>> = Object.fromEntries(["reader", "views", "needs", "issues", "pipeline", "card-timeline", "flow"].map((part) => [part, make({ part })]));
   const draw = (part: string) => {
     let all: any;
     call((cx) => (all = drawn(parts[part]!.view.render(cx))));
@@ -200,9 +203,9 @@ test("with ALL chosen, Needs you, Agents and the counts have the cards of two sp
 });
 
 /** An open issue of Linear, as issues.ts prints it. */
-const issue = (name: string) => ({ id: name, identifier: name, title: name, url: "https://linear.app", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, labels: [], blockers: [] });
+const issue = (name: string, ...labels: string[]) => ({ id: name, identifier: name, title: `About ${name}`, url: "https://linear.app", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, labels, blockers: [] });
 
-test("with ALL chosen, the tile Pipeline still goes by the issues of the active space, whose lists are back once ALL ends, and ALL chosen again shows nothing of what it had read", async () => {
+test("with ALL chosen, the tile Pipeline goes by the issues of every space's teams, and by those of the active space at once when ALL ends, and ALL chosen again shows nothing of what it had read", async () => {
   const it = await v3([ONE, TWO], [], { "hive-teams": { s1: "LAB" } });
   const { issuesHere }: any = await import("../../herdr/mods/hive/issues.js"); // TypeScript takes it for issues.ts, which is beside it.
   const here = () => issuesHere().list?.map(({ identifier }: { identifier: string }) => identifier);
@@ -214,7 +217,7 @@ test("with ALL chosen, the tile Pipeline still goes by the issues of the active 
   await it.endAll(both);
   it.draw("issues");
   await linearHas(1);
-  assert.deepEqual([names(), here()], [["LAB-1", "PHY-1"], ["LAB-1"]]);
+  assert.deepEqual([names(), here()], [["LAB-1", "PHY-1"], ["LAB-1", "PHY-1"]]);
 
   it.tick("issues", 60_000); // Both are read once more, and ALL ends before those reads do.
   it.pick("s1");
@@ -222,15 +225,185 @@ test("with ALL chosen, the tile Pipeline still goes by the issues of the active 
   await it.endAll(both);
   assert.deepEqual([names(), it.texts("issues").includes("Reading the open issues of LAB and PHY.")], [[], true]);
   await linearHas(2);
-  assert.deepEqual(names(), [], "a read from before doesn't show");
+  assert.deepEqual([names(), here()], [[], undefined], "a read from before doesn't show");
   await linearHas(3);
-  assert.deepEqual([names(), here()], [["LAB-3", "PHY-3"], ["LAB-2"]]);
+  assert.deepEqual([names(), here()], [["LAB-3", "PHY-3"], ["LAB-3", "PHY-3"]]);
 
   it.pick("s1");
   assert.deepEqual([names(), here()], [["LAB-2"], ["LAB-2"]]);
 });
 
 type V = Awaited<ReturnType<typeof v3>>;
+type Drawn = ReturnType<typeof drawn>;
+const words = (tree: any): string[] => drawn(tree).texts.map(({ text }) => text);
+
+const NOON = new Date(2026, 11, 23, 12).getTime();
+/** Two factories of hive's spaces, the second of which only a repo of beta uses. */
+const MAIN = "/hive/factories/main";
+const TEXT = "/spaces/beta/factories/text";
+const factory = (folder: string, steps: string[]) => ({ folder, graph: { steps: steps.map((name) => ({ name })), starts: [{ step: steps[0] }], edges: steps.map((from, i) => ({ from, to: steps[i + 1] ?? "end" })) } });
+const FACTORIES = [factory(MAIN, ["plan", "build"]), factory(TEXT, ["write"])];
+const LISTED = says({ spaces: [{ name: "acme", uses: { folder: MAIN }, factories: FACTORIES.slice(0, 1) }, { name: "beta", uses: { folder: MAIN }, repos: [{ name: "site", uses: { folder: TEXT } }], factories: FACTORIES }] });
+/** What is logged in each of these repos: a card of that name that has merged, and how many seconds another was at plan. */
+const LOGGED: Record<string, [merged: string, plan: number]> = { [API]: ["LAB-8", 60], [WEB]: ["PHY-8", 600], "/code/docs": ["LAB-8", 60], "/work/docs": ["PHY-8", 600] };
+const figuresOf = (folders: string[], unread: object[] = []) => says({
+  merged: folders.map((repo) => ({ repo, time: new Date(NOON - 60_000).toISOString(), title: `About ${LOGGED[repo]![0]}`, name: LOGGED[repo]![0], factory: MAIN })),
+  lines: folders.map((repo) => ({ repo, time: new Date(NOON - 3_600_000).toISOString(), step: "plan", event: "done", seconds: LOGGED[repo]![1] })),
+  unread,
+});
+/** What Flow shows of any repos, of which `merged` cards merged. */
+const flowOf = (merged: number, unread: object[] = []) => {
+  const none = { median: null, most: null, medianAt: null, mostAt: null };
+  return says({ flows: { "14d": { merged, took: "1h 52m", sentBack: 38, neededYou: 41, steps: [], waits: none } }, unread });
+};
+const READS = { "factories.ts": LISTED, "pipeline-reads.ts": (folders: string[]) => figuresOf(folders), "flow-log.ts": flowOf(5), "card-timeline-log.ts": says({ pid: null, lines: [] }) };
+
+/** V3 with Cards showing at noon, once ALL is chosen and these groups were read, and all that the tiles then read has ended, with `how` in place of READS for what it has. */
+async function cardsInAll(t: TestContext, its: Its[], how: Parameters<V["settle"]>[0] = {}, own: object[] = []) {
+  t.mock.timers.enable({ apis: ["Date"], now: NOON });
+  const it = await v3([ONE, TWO], own, { "hive-teams": { s1: "LAB" } });
+  const { pickV3View }: any = await import("../../herdr/mods/hive/v3-view.js");
+  pickV3View("cards");
+  t.after(() => pickV3View("overview"));
+  it.pick(ALL);
+  await it.endAll(says(groupsOf(its)));
+  const settle = async () => {
+    for (const part of ["issues", "pipeline", "card-timeline", "flow"]) it.draw(part);
+    await it.settle({ ...READS, ...how });
+  };
+  await settle();
+  return { ...it, settle };
+}
+/** What is in each column of Pipeline, by the ids of its cards, its merged ones as their names and its issues, in order. */
+const columnsIn = ({ ids }: Drawn) => {
+  const its = (id: string, start: string) => ids.get(id).kids.map(({ elementId }: any) => elementId.slice(start.length));
+  const steps = ids.get("pipeline-columns").kids.map(({ elementId }: any) => elementId).slice(1, -1).map((id: string) => id.slice("pipeline-step-".length));
+  return {
+    todo: its("pipeline-todo-issues", "pipeline-issue-"),
+    steps: Object.fromEntries(steps.map((step: string) => [step, its(`pipeline-step-${step}-cards`, "pipeline-card-")])),
+    merged: words(ids.get("pipeline-merged-cards")).filter((text) => /^[A-Z]+-\d+$/.test(text)),
+  };
+};
+const tagsIn = ({ ids }: Drawn) => [...ids.keys()].filter((id) => /^pipeline-(space|merged-space|issue-space)-/.test(String(id)));
+const inFactory = (repo: string, name: string, status: string, more: object = {}) => card(repo, name, status, { factory: MAIN, ...more });
+
+test("with ALL chosen, Pipeline has the cards under way, the merged ones and the issues in Todo of two spaces on the same factory, each with its space's name between its title and its name, and figures of both, and those of the active space alone once ALL ends", async (t) => {
+  const mine = inFactory(API, "mine", "Asking", { at: 0, since: NOON - 60_000 });
+  const theirs = inFactory(WEB, "theirs", "Working", { since: NOON - 120_000 });
+  const it = await cardsInAll(t, [{ space: ONE, spaceName: "acme", repo: API, cards: [mine] }, { space: TWO, spaceName: "beta", repo: WEB, cards: [theirs], teams: ["PHY"] }], {
+    "issues.ts": (teams) => says({ issues: [issue("LAB-1", "Space/acme"), issue("LAB-2"), ...(teams.includes("PHY") ? [issue("PHY-1", "Space/beta")] : [])] }),
+  }, [mine]);
+  const all = it.draw("pipeline");
+  assert.deepEqual(words(all.ids.get("pipeline-head")), ["Pipeline", "2", "cards under way", "1", "need you", "3", "wait to start", "2", "merged today", "Factory", "main", "text", "All repos", "api in acme", "web in beta"]);
+  assert.deepEqual(columnsIn(all), { todo: ["LAB-1", "LAB-2", "PHY-1"], steps: { plan: [mine.folder], build: [theirs.folder] }, merged: ["LAB-8", "PHY-8"] });
+  assert.deepEqual([mine, theirs].map(({ folder }) => words(all.ids.get(`pipeline-card-${folder}`))), [["About mine", "acme", "mine", "1m"], ["About theirs", "beta", "theirs", "2m"]]);
+  assert.deepEqual([0, 1].map((i) => words(all.ids.get(`pipeline-merged-card-${i}`))), [["About LAB-8", "acme", "LAB-8", "11:59"], ["About PHY-8", "beta", "PHY-8", "11:59"]]);
+  assert.deepEqual(["LAB-1", "LAB-2", "PHY-1"].map((id) => words(all.ids.get(`pipeline-issue-${id}`))), [["About LAB-1", "acme", "LAB-1"], ["About LAB-2", "no space", "LAB-2"], ["About PHY-1", "beta", "PHY-1"]]);
+  assert.equal(all.ids.get("pipeline-issue-space-LAB-2").tip, "No watch starts it from Todo until it has the label of its space");
+  assert.equal(tagsIn(all).length, 7);
+  assert.deepEqual(words(all.ids.get("pipeline-step-plan-time")), ["median 5m"], "where the one repo has 1m and the other 10m");
+
+  it.pick("s1");
+  await it.settle();
+  const one = it.draw("pipeline");
+  assert.deepEqual([tagsIn(one), columnsIn(one)], [[], { todo: ["LAB-1", "LAB-2"], steps: { plan: [mine.folder], build: [] }, merged: ["LAB-8"] }]);
+  assert.deepEqual(words(one.ids.get("pipeline-step-plan-time")), ["median 1m"]);
+});
+
+test("with ALL chosen, Pipeline has a chip for each repo of every space, which keeps only that one's cards, merged cards and issues, also beside one of the same name, and the factories of every space, and a pick holds until a read surely has its repo no more", async (t) => {
+  const [ours, theirs] = ["/code/docs", "/work/docs"];
+  const [a, b] = [inFactory(ours, "a", "Working"), inFactory(theirs, "b", "Working")];
+  const acme: Its = { space: ONE, spaceName: "acme", repo: ours, cards: [a] };
+  const beta: Its = { space: TWO, spaceName: "beta", repo: theirs, cards: [b], teams: ["PHY"] };
+  const it = await cardsInAll(t, [acme, beta], { "issues.ts": says({ issues: [issue("LAB-1", "Space/acme"), issue("LAB-2"), issue("PHY-1", "Space/beta")] }) });
+  const both = { todo: ["LAB-1", "LAB-2", "PHY-1"], steps: { plan: [], build: [a.folder, b.folder] }, merged: ["LAB-8", "PHY-8"] };
+  const now = () => columnsIn(it.draw("pipeline"));
+  const chips = () => words(it.draw("pipeline").ids.get("pipeline-repos"));
+  const picked = () => it.draw("pipeline").ids.get("pipeline-repos").kids.filter((kid: any) => !("click" in kid)).flatMap(words);
+  assert.deepEqual([chips(), picked(), now()], [["All repos", "docs in acme", "docs in beta"], ["All repos"], both]);
+  /** Each row is the chip to click, and what that leaves. */
+  for (const [repo, left, median] of [
+    [ours, { todo: ["LAB-1"], steps: { plan: [], build: [a.folder] }, merged: ["LAB-8"] }, "median 1m"],
+    [theirs, { todo: ["PHY-1"], steps: { plan: [], build: [b.folder] }, merged: ["PHY-8"] }, "median 10m"],
+  ] as const) {
+    it.click("pipeline", `pipeline-repo-${repo}`);
+    assert.deepEqual([now(), words(it.draw("pipeline").ids.get("pipeline-step-plan-time"))], [left, [median]], repo);
+  }
+
+  const reads = async (its: Its[], more: object = {}) => {
+    it.tick("reader", 5000);
+    await it.endAll(says(groupsOf(its, more)));
+    await it.settle();
+  };
+  await reads([acme], { unread: [{ herdrSpace: "s2", repo: null, why: "It broke off." }] });
+  assert.deepEqual([now().steps, it.draw("pipeline").ids.has("pipeline-repos")], [{ plan: [], build: [a.folder] }, false], "all repos show, of which there is one");
+  await reads([acme, beta]);
+  assert.deepEqual(picked(), ["docs in beta"], "that read couldn't tell");
+  await reads([acme]);
+  await reads([acme, beta]);
+  assert.deepEqual([picked(), now()], [["All repos"], both], "it was gone for a while");
+
+  const factories = () => it.draw("pipeline").ids.get("pipeline-factories").kids.map(words).flat();
+  assert.deepEqual(factories(), ["main", "text"], "text is there, which only beta uses");
+  it.click("pipeline", `pipeline-factory-${TEXT}`);
+  assert.deepEqual(now(), { ...both, steps: { write: [] }, merged: [] });
+  it.click("pipeline", `pipeline-factory-${MAIN}`);
+  assert.deepEqual(now(), both);
+});
+
+test("with ALL chosen, a click on a card of any space in Pipeline has Card timeline show its run with its space's name, also while its space can't be read, and Flow has the figures of the cards of both spaces", async (t) => {
+  const [mine, theirs] = [inFactory(API, "mine", "Working"), inFactory(WEB, "theirs", "Working")];
+  const acme: Its = { space: ONE, spaceName: "acme", repo: API, cards: [mine, inFactory(API, "over", "Finished")] };
+  const beta: Its = { space: TWO, spaceName: "beta", repo: WEB, cards: [theirs] };
+  const it = await cardsInAll(t, [acme, beta], { "issues.ts": says({ issues: [] }) });
+  const askedFor = (script: string): string[][] => world.asked.map(([, [file, ...args]]: [string, string[]]) => [path.basename(file!), ...args]).filter(([file]: string[]) => file === script).map(([, ...args]: string[]) => args);
+  const head = () => words(it.draw("card-timeline").ids.get("card-timeline-head")).slice(0, 3);
+  assert.deepEqual(it.texts("card-timeline"), ["Card timeline", "Pick a card in Pipeline."]);
+  /** Each row is a card, the repo whose log has its run, and the name of its space. */
+  for (const [{ name, folder }, repo, space] of [[theirs, WEB, "beta"], [mine, API, "acme"], [theirs, WEB, "beta"]] as const) {
+    it.click("pipeline", `pipeline-card-${folder}`);
+    await it.settle();
+    assert.deepEqual([head(), askedFor("card-timeline-log.ts").at(-1)], [[name, space, `About ${name}`], [repo, name, folder]]);
+    assert.ok(it.draw("pipeline").ids.has(`pipeline-tint-${folder}`));
+  }
+  const repos = [{ name: "api in acme", folder: API, underWay: ["mine"] }, { name: "web in beta", folder: WEB, underWay: ["theirs"] }];
+  assert.deepEqual(askedFor("flow-log.ts").map(([asked]) => JSON.parse(asked!)), [repos]);
+  assert.deepEqual(words(it.draw("flow").ids.get("flow-figures")), ["5", "merged", "1h 52m", "start to merge", "38%", "sent back", "41%", "needed you"]);
+
+  const { pickedCard }: any = await import("../../herdr/mods/hive/card-pick.js");
+  const reads = async (its: Its[], more: object = {}) => {
+    it.tick("reader", 5000);
+    await it.endAll(says(groupsOf(its, more)));
+  };
+  const waiting = () => words(it.draw("pipeline").ids.get("pipeline-wait"))[0];
+  assert.equal(waiting(), "0");
+  await reads([acme], { unread: [{ herdrSpace: "s2", repo: null, why: "It broke off." }] });
+  assert.deepEqual([pickedCard(), head()], [theirs.folder, ["theirs", "beta", "About theirs"]], "it stays as it was");
+  assert.equal(waiting(), "–", "the repos of that space may name another team");
+  it.pick("s1");
+  assert.deepEqual(head().slice(0, 2), ["theirs", "About theirs"], "ALL has ended");
+  it.pick(ALL);
+  await it.endAll(says(groupsOf([acme, beta])));
+  await reads([acme, { ...beta, cards: [] }]);
+  assert.deepEqual([pickedCard(), it.texts("card-timeline")], [null, ["Card timeline", "Pick a card in Pipeline."]], "its run is over");
+});
+
+test("with ALL chosen, Pipeline and Flow each name the repo whose log can't be read, with its space and why, with signs for control characters, and have the figures of the others", async (t) => {
+  const [docs, why] = ["/code/docs", "It is shut."];
+  const it = await cardsInAll(t, [{ space: ONE, spaceName: "ac\u001bme", repo: docs }, { space: TWO, spaceName: "beta", repo: WEB }], {
+    "issues.ts": says({ issues: [] }),
+    "pipeline-reads.ts": (folders) => figuresOf(folders.filter((folder) => folder !== docs), [{ repo: docs, why }]),
+    "flow-log.ts": ([repos]) => flowOf(5, JSON.parse(repos!).filter(({ folder }: { folder: string }) => folder === docs).map(({ name }: { name: string }) => ({ name, why }))),
+  });
+  const note = { text: `Couldn't read the log of docs in ac␛me: ${why}`, color: "ansi1" };
+  const pipeline = it.draw("pipeline");
+  assert.deepEqual(drawn(pipeline.ids.get("pipeline-note-0")).texts, [note]);
+  assert.deepEqual([columnsIn(pipeline).merged, words(pipeline.ids.get("pipeline-step-plan-time"))], [["PHY-8"], ["median 10m"]]);
+  const flow = it.draw("flow");
+  assert.deepEqual(drawn(flow.ids.get("flow-unread")).texts, [note]);
+  assert.deepEqual(words(flow.ids.get("flow-figures")).slice(0, 2), ["5", "merged"]);
+});
+
 /** Each row is what is done on a card, the card, and how. */
 const ACTS: [what: string, card: any, act: (it: V, folder: string) => void, command: string[]][] = [
   ["an answer", card(WEB, "theirs", "Asking", ASKS), (it, folder) => (it.click("needs", `needs-card-${folder}`), it.inDialog("ask-yes")), ["node", "cli.ts", "answer", "yes"]],
@@ -336,18 +509,19 @@ const MISSING: [what: string, others: object[], two: object | null, unread: obje
   ["a repo of no hive space that can't be read", [TWO], {}, [DOCS], "Couldn't read the cards of docs in two: It is shut.", "ansi1", "–"],
 ];
 for (const [what, others, two, unread, line, color, none] of MISSING) {
-  test(`with ALL chosen and ${what}, the other cards show, and Needs you and Agents each say what is missing`, async () => {
-    const asks = card(API, "asks", "Asking", ASKS);
+  test(`with ALL chosen and ${what}, the other cards show, and Needs you, Agents and Pipeline each say what is missing`, async () => {
+    const asks = inFactory(API, "asks", "Asking", ASKS);
     const it = await v3([ONE, ...others]);
     it.pick(ALL);
     assert.deepEqual(it.asks().map((args) => args.filter((_, i) => args[i - 1] === "--group")), [others.includes(TWO) ? ["s1", "s2"] : ["s1"]]);
     await it.endAll(says(groupsOf([{ space: ONE, repo: API, cards: [asks] }, ...(two === null ? [] : [{ space: TWO, repo: WEB, ...two }])], { unread })));
     it.click("issues", "tab-Agents");
-    for (const [part, id] of [["needs", `needs-card-${asks.folder}`], ["issues", `card-${asks.folder}`]] as const) {
+    for (const [part, id] of [["needs", `needs-card-${asks.folder}`], ["issues", `card-${asks.folder}`], ["pipeline", `pipeline-card-${asks.folder}`]] as const) {
       const { ids, texts } = it.draw(part);
       assert.ok(ids.has(id), part);
       assert.deepEqual(texts.filter(({ text }) => text === line), [{ text: line, color }], part);
     }
+    assert.equal(drawn(it.draw("pipeline").ids.get("pipeline-todo-note")).texts[0]!.color, unread.some(({ repo }: any) => repo === null) ? "ansi1" : "muted", "no team is known, which is wrong only when a space couldn't be read");
     assert.equal(drawn(it.draw("needs").ids.get("needs-count-stuck")).texts[0]!.text, none);
     assert.deepEqual([it.count("needs"), it.count("working")], ["1", none]);
   });

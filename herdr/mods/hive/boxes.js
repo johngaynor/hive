@@ -3,9 +3,9 @@
 import { div } from "gpui-kit";
 import { Input, h_flex, v_flex } from "gpui-base";
 
-/** A pill of a head. The one whose list shows is filled, with its count at its end. With no `click`, a click on it does nothing. A count of 0 shows only with `zero`, and `light` is drawn before the word when there is one. */
-export function pill(t, name, shows, count, click, { zero = false, light = null } = {}) {
-  return h_flex().id(`tab-${name}`).flex_none().px(10).py(3).gap(6).items_center().rounded(6)
+/** A pill of a head. The one whose list shows is filled, with its count at its end. With no `click`, a click on it does nothing. A count of 0 shows only with `zero`, and `light` is drawn before the word when there is one. Two pills that can have the same name each need an `id`. */
+export function pill(t, name, shows, count, click, { zero = false, light = null, id = `tab-${name}` } = {}) {
+  return h_flex().id(id).flex_none().px(10).py(3).gap(6).items_center().rounded(6)
     .when(shows, (el) => el.bg(t.foreground).text_color(t.background))
     .when(!shows, (el) => el.text_color(t.muted).hover((s) => s.text_color(t.foreground)))
     .when(click !== undefined, (el) => el.cursor_pointer().on_click((_event, cx) => click(cx)))

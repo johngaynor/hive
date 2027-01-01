@@ -12,7 +12,7 @@ import type { Card, RepoWatch, RoutinesHere, UnreadRepo } from "./overview.ts";
 import type { Did } from "./log.ts";
 import { worktreesOf } from "../git/worktree.ts";
 import { plain } from "../plain.ts";
-import { whyUnopened } from "../space/space.ts";
+import { repoInSpace, whyUnopened } from "../space/space.ts";
 import type { LinkedRepo, OtherRepo } from "../space/space.ts";
 
 /** A Herdr space: its id, and its folders as cardsOf takes them, its own last, or "" when it has none. */
@@ -60,6 +60,12 @@ export interface GroupsOverview {
    * links, and is null for any other group.
    */
   groups: { herdrSpace: string; spaceName: string | null; labels: string[]; teams: string[]; links: LinkedRepo[] | null }[];
+  /**
+   * Each repo that git opens, once, by group, with its main folder. `links` has the names of all of its links in its hive
+   * space, any of which a `Repo/` label can have, also when its group is only its checkout. It is null when that space has
+   * no other repo, so that an issue needs no such label, and when hive can't tell.
+   */
+  repos: Tagged<{ folder: string; links: string[] | null }>[];
   /** The cards of all of them, in the order of one repo's. */
   cards: Tagged<Card>[];
   /** Each group given, in order, but for those whose read broke off. */
@@ -116,7 +122,7 @@ interface Opened {
  * group that has it names it.
  */
 export async function overviewOfGroups(groups: Group[]): Promise<GroupsOverview> {
-  const all: Omit<GroupsOverview, "routines" | keyof ReturnType<typeof aboutHive>> = { groups: [], cards: [], reads: [], shared: [], unread: [], teams: [], teamsUnread: [], watches: [], did: [], didUnread: [] };
+  const all: Omit<GroupsOverview, "routines" | keyof ReturnType<typeof aboutHive>> = { groups: [], repos: [], cards: [], reads: [], shared: [], unread: [], teams: [], teamsUnread: [], watches: [], did: [], didUnread: [] };
   const teams = new Set<string>();
   const kept: { folder: string; tags: Tags }[] = [];
   const closed: Unread[] = [];
@@ -155,6 +161,7 @@ export async function overviewOfGroups(groups: Group[]): Promise<GroupsOverview>
     const shownNames = new Set(own.map(({ name }) => plain(name)));
     const unreadOf = (repos: UnreadRepo[], of = names): Unread[] => repos.flatMap(({ name, why }) => (of.has(name) ? [{ herdrSpace, repo: name, why }] : []));
     kept.push(...own.map(({ name, folder }) => ({ folder, tags: tagsOf(name) })));
+    all.repos.push(...own.map(({ name, folder }) => ({ ...tagsOf(name), folder, links: linksIn(read, name, folder) })));
     all.cards.push(...read.cards.flatMap((card) => {
       const repo = card.repo ?? its.repos[0]!.name; // With one repo, its cards don't name it.
       return names.has(repo) ? [{ ...card, ...tagsOf(repo) }] : [];
@@ -201,6 +208,18 @@ function openedIn(read: Read): Opened {
     didUnread: didProblem === null ? [] : [{ name: plain(name), why: didProblem }],
     ...teamOf(name, repo),
   };
+}
+
+/** The names of the links of the repo `name`, whose main folder is `folder`, of the group that `read` is of, as `links` of a repo in GroupsOverview has them. */
+function linksIn({ across, label }: Read, name: string, folder: string): string[] | null {
+  if (across !== null) return across.repos.find((repo) => repo.name === name)?.links ?? null;
+  if (label === null) return null;
+  try {
+    const { own, label: needed } = repoInSpace(folder);
+    return needed === null ? null : own.links;
+  } catch {
+    return null; // Any error, as the space can have changed since it was read, and the repo's cards are there all the same.
+  }
 }
 
 /** The team of a repo that is alone in its group, as acrossOf in overview.ts tells those of several. */

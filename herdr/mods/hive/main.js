@@ -16,7 +16,8 @@
 // chat.js end the chats that came back as a bare shell.
 //
 // While ALL is chosen in the space selector, it also reads the cards of every space on this
-// computer at once, for what all-spaces.js names, and closes the idle tabs of each. It has
+// computer at once, for what all-spaces.js names, and closes the idle tabs of each. That
+// read too can end the pick of a card, by what it has of the card's own space. It has
 // ALL end once another space is active.
 //
 // It also reads the limits of the Claude accounts every 2 minutes, for the settings, the
@@ -152,9 +153,9 @@ async function readRest() {
 
 /** The cards of all these spaces at once, in the form that seenAll of all-spaces.js has. With none of them, nothing is read. */
 async function readAll(all) {
-  if (all.length === 0) return { groups: [], cards: [], reads: [], unread: [], teamsUnread: [] };
-  const { groups, cards, reads, unread, teamsUnread } = await readIn(all.flatMap((space) => ["--group", space.id, ...folders(space)]));
-  return { groups, cards, reads, unread, teamsUnread };
+  if (all.length === 0) return { groups: [], repos: [], cards: [], reads: [], unread: [], teamsUnread: [] };
+  const { groups, repos, cards, reads, unread, teamsUnread } = await readIn(all.flatMap((space) => ["--group", space.id, ...folders(space)]));
+  return { groups, repos, cards, reads, unread, teamsUnread };
 }
 
 /** The main folders of the repos whose cards were read, by what `seen` or `seenIn` gives. */
@@ -240,7 +241,7 @@ export default class Hive extends View {
     });
   }
 
-  /** While ALL is chosen, reads the cards of every space on this computer, tells the parts that list them, and closes the idle tabs of each space that was read. */
+  /** While ALL is chosen, reads the cards of every space on this computer, tells the parts that list them, ends the pick of a card that is over, and closes the idle tabs of each space that was read. */
   lookAll(cx) {
     if (this.busyAll || !allChosen()) return;
     if (seenAll() !== null && window()?.visible === false) return; // The first look is never put off.
@@ -259,10 +260,12 @@ export default class Hive extends View {
       this.busyAll = false;
       if (!allChosen()) return;
       tellAll(read);
+      const each = seenEach(); // Taken before the first tab is closed, as ALL can end meanwhile.
+      for (const at of each) lookAtPick(at, cx);
       cx.notify();
       if (read.problem !== undefined) return;
-      // One after another, since closeIdle does nothing while it is at work already. They are taken before the first, as ALL can end meanwhile.
-      for (const at of seenEach()) await closeIdle(at.space, at.cards, mainsOf(at)).catch(() => {});
+      // One after another, since closeIdle does nothing while it is at work already.
+      for (const at of each) await closeIdle(at.space, at.cards, mainsOf(at)).catch(() => {});
     });
   }
 

@@ -87,6 +87,46 @@ for (const [what, before, then, stays] of READS) {
   });
 }
 
+/** What main.js has read for ALL: the active space s1 on the repo api, and s2 on web with the cards `theirs`, or null when its read broke off. */
+function allOf(theirs: object[] | null): object {
+  const its = [{ herdrSpace: "s1", repo: "/code/api", cards: [] as object[] }, ...(theirs === null ? [] : [{ herdrSpace: "s2", repo: "/code/web", cards: theirs }])];
+  return {
+    names: { s1: "one", s2: "two" },
+    away: [],
+    groups: ["s1", "s2"].map((herdrSpace) => ({ herdrSpace, spaceName: null })),
+    repos: its.map(({ herdrSpace, repo }) => ({ herdrSpace, spaceName: null, repo: path.basename(repo), folder: repo, links: null })),
+    cards: its.flatMap(({ herdrSpace, repo, cards }) => cards.map((one) => ({ ...one, herdrSpace, spaceName: null, repo: path.basename(repo) }))),
+    reads: its.map(({ cards, ...read }) => ({ ...read, repos: null, closed: [], unread: [], cards: cards.map((one: any) => ({ folder: one.folder, repo: null })) })),
+    unread: theirs === null ? [{ herdrSpace: "s2", repo: null, why: "It broke off." }] : [],
+  };
+}
+/** Each row is what is read after the card /code/a of s2 was picked in ALL, for ALL or of the active space s1 alone, and whether it is still picked then. */
+const ALL_READS: [what: string, then: { all: object } | { active: object }, stays: boolean][] = [
+  ["a read of its own space doesn't have it", { all: allOf([]) }, false],
+  ["its own space couldn't be read", { all: allOf(null) }, true],
+  ["a read of every space failed", { all: { ...allOf([]), problem: "node ended with 1" } }, true],
+  ["only the read of the active space doesn't have it", { active: { ...ONE, cards: [] } }, true],
+];
+for (const [what, then, stays] of ALL_READS) {
+  test(`with ALL chosen, once ${what}, the card of another space than the active one is ${stays ? "still" : "no longer"} picked`, async (t) => {
+    const { seenEach }: any = await import("../../herdr/mods/hive/all-spaces.js");
+    const readsAll = (all: object) => {
+      world.kept["hive-seen-all"] = all;
+      for (const at of seenEach()) lookAtPick(at, context());
+    };
+    newWorld({ kept: { "hive-all-spaces": { space: "s1", choice: 1 }, "hive-seen": { ...ONE, cards: [] }, "hive-seen-all": allOf([card("a")]) }, spaces: [{ id: "s1", name: "one", active: true, tabs: [] }, { id: "s2", name: "two", active: false, tabs: [] }] });
+    pickCard("/code/a", context());
+    t.after(() => {
+      readsAll(allOf([]));
+      assert.equal(pickedCard(), null);
+    });
+    assert.equal(pickedCard(), "/code/a");
+    if ("all" in then) readsAll(then.all);
+    else reads(then.active);
+    assert.equal(pickedCard(), stays ? "/code/a" : null);
+  });
+}
+
 test("the panel's own read of the cards ends the pick, with no tile drawn", async () => {
   newWorld({ props: { part: "reader" } });
   const Hive = (await import("../../herdr/mods/hive/main.js")).default;
