@@ -14,6 +14,7 @@ import path from "node:path";
 import type { TestContext } from "node:test";
 import { markReader } from "../../src/runner/marks.ts";
 import { collector } from "../../src/runner/pictures.ts";
+import { scriptText } from "../../src/runner/tests.ts";
 import { runScript, sandboxNote } from "../../src/runner/worker.ts";
 import { isGoing, ownHome, repoWithFile, test, until } from "../dispatching.ts";
 import { commands, setEnv } from "../fake-claude.ts";
@@ -290,6 +291,33 @@ exit 3`,
   assert.deepEqual(leftOut, Array.from({ length: 10 }, (_, i) => `a${i + 10}.txt name`));
   assert.deepEqual([more, loads.length], [[2], 1], "a20.txt, and the last picture");
   assert.deepEqual(picturesIn(run.said()).taken.map(({ name }) => name), names.slice(0, 50), "each is whole");
+});
+
+test("each mark of a picture has at most 512 bytes, as much as every pipe takes whole, also when the picture is big and its name as long as it can be", async (t) => {
+  const name = `${"p".repeat(96)}.png`;
+  const { start } = machine(t, `cd "\${HIVE_TESTS_PICTURES:?}" && { ${PNG}; head -c 20000 /dev/zero; } > ${name}; echo no > ${"n".repeat(250)}; exit 3`, { mark: null, allows: true, pictures: true });
+  const run = start("run");
+  assert.equal(await run.ended, 3);
+  const marks = run.said().match(/\x1e(?:picture|piece|left-out)\n[^\x1e]*\x1e/g) ?? [];
+  assert.ok(marks.length > 50, `${marks.length} marks`);
+  assert.deepEqual(marks.filter((mark) => mark.length > 512).map((mark) => mark.length), []);
+  assert.deepEqual(picturesIn(run.said()).taken.map(({ name, bytes }) => [name, bytes.length]), [[name, 20016]]);
+});
+
+test("the load of a run of an hour is a mark that nothing lands in, also while something that the tests left running prints all the time", async (t) => {
+  const file = path.join(ownHome(t, ""), "printed"); // Each write to the end of a file is whole, so what lands in between shows that there were two.
+  const script = `${scriptText("overdue.sh")}
+exec >> "$1"
+load=$(awk 'BEGIN { for (i = 0; i <= 720; i++) printf "%d %d.25\\n", i * 5, i }')
+while echo "GET /"; do :; done &
+for n in 1 2 3 4 5 6 7 8 9 10; do load_mark; done
+kill $!`;
+  execFileSync("bash", ["-c", script, "hive", file], { stdio: "ignore" });
+  const loads: string[] = [];
+  const printed = markReader({ count: () => {}, load: (lines) => loads.push(lines) }).read(readFileSync(file));
+  assert.deepEqual(loads.map((lines) => lines.split("\n").length), Array(10).fill(723), "the processors, 721 lines of the load, and the end of the last");
+  assert.ok(printed.includes("GET /\n"));
+  assert.deepEqual(printed.split("\n").filter((line) => line !== "" && line !== "GET /"), []);
 });
 
 /** Each row is what the tests do to their folder for pictures, in the one above it, and why none can be sent then. */

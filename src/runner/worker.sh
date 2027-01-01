@@ -631,7 +631,7 @@ tests_failed() {
 # Says between two such marks that no picture can be sent, with the first line of why, $1,
 # of which hive test shows 300 characters.
 no_pictures() {
-  local why=${1%%$'\n'*}
+  local LC_ALL=C why=${1%%$'\n'*} # So that it is cut by its bytes.
   why=${why:-"they can't be read"}
   between_marks $'no-pictures\n'"$(printf %s "${why:0:330}" | base64 | tr -d '\n')"
 }
@@ -644,8 +644,9 @@ no_pictures() {
 # base64, so that no mark can be in them.
 #
 # Something that the tests left running can print too. So each mark goes out in one write, and
-# a piece is so short that its mark has at most 512 bytes, which is as much as a pipe takes
-# whole on every system, also when it is nearly full.
+# has at most 512 bytes, which is as much as a pipe takes whole on every system, also when it
+# is nearly full. Of the name of a file that is left out, hive test shows 100 characters, so no
+# more than 330 bytes of it go.
 #
 # There can be very many files. So this starts processes only for a picture that it sends and
 # for the first 10 others, and two before, which find the files with more than one link and
@@ -692,7 +693,7 @@ send_pictures() {
     fi
     if [ -n "$why" ]; then
       left=$((left + 1))
-      [ "$left" -gt 10 ] || between_marks $'left-out\n'"$(printf %s "$name" | base64 | tr -d '\n') $why"
+      [ "$left" -gt 10 ] || between_marks $'left-out\n'"$(printf %s "${name:0:330}" | base64 | tr -d '\n') $why"
       continue
     fi
     count=$((count + 1))

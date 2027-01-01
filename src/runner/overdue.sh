@@ -248,12 +248,13 @@ sample() {
   load=${load:+$load$nl}$line
 }
 
-# Prints the lines $1 between two marks that text doesn't have, in one write as
-# long as awk's buffer holds them all. What the tests left running may print too,
-# and that would land in the middle with the printf of the shell, since bash
-# writes each line on its own.
+# Prints the lines $1 between two marks that text doesn't have. What the tests
+# left running may print too, and that could land in the middle of it with the
+# printf of the shell alone, since bash writes each line on its own. So dd gathers
+# up to 64 KB, and writes them at once. A pipe takes up to 512 bytes of that
+# whole on every system, and may split more when it is nearly full.
 between_marks() {
-  printf '%s\n' "$1" | LC_ALL=C awk '{ lines = lines $0 "\n" } END { printf "%s", "\036" lines "\036"; fflush() }'
+  printf '\036%s\n\036' "$1" | dd obs=65536 2> /dev/null
 }
 
 # The load, between two such marks, with the number of this machine's processors
