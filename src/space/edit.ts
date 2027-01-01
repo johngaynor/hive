@@ -39,7 +39,7 @@ import { readRun } from "../card/run-file.ts";
 import { asOnOrigin } from "./repo-factory.ts";
 import type { RepoAt } from "./repo-factory.ts";
 import { USUAL_SOURCE, askNewest } from "./shared.ts";
-import { ONE_FOLDER, SpacesUnread, eachLink, factoryOfSpace, followedRepos, goingByFactory, isHeld, isOfBare, isOfNoCheckout, linkedCheckout, linkedRepos, listed, ownFactories, repoCalled, reposFor, resolveFactory, spacesWith, whoseFactory, whyNotFor, whyUnopened } from "./space.ts";
+import { ONE_FOLDER, SpacesUnread, eachLink, factoryOfSpace, followedRepos, goingByFactory, isHeld, isOfBare, isOfNoCheckout, linkedCheckout, linkedRepos, listed, namesCardsGoBy, ownFactories, repoCalled, reposFor, resolveFactory, spacesWith, whoseFactory, whyNotFor, whyUnopened } from "./space.ts";
 import { linear, openIssues } from "../trackers/linear.ts";
 import { watchOf } from "../watch/file.ts";
 import { isWorktree, worktreesOf } from "../git/worktree.ts";
@@ -1076,7 +1076,7 @@ export function updateSpace({ space, shown, dryRun = false }: { space: string; s
   return change;
 }
 
-/** The names of the space's own factories that its hive.yaml `file`, which `doc` has, names for the space or for one of its repos, each once. It throws what `refuse` makes of a name of a factory that there isn't, and of a repo-factories that isn't a mapping. */
+/** The names of the space's own factories that its hive.yaml `file`, which `doc` has, names for the space or for one of its repos, each once. It throws what `refuse` makes of a name of a factory that there isn't, and of a repo-factories that isn't a mapping. Under repo-factories, such a name is passed over when no card goes by it, as namesCardsGoBy tells: it keeps no card from starting, and a command that sets the repo's factory would be refused or change the entry that cards do go by. */
 function ownNamed(folder: string, file: string, doc: ReturnType<typeof parseDocument>, refuse: (why: string) => HiveError): string[] {
   let named: Record<string, unknown>;
   try {
@@ -1084,12 +1084,13 @@ function ownNamed(folder: string, file: string, doc: ReturnType<typeof parseDocu
   } catch (error) {
     throw refuse(`${file} isn't YAML: ${(error as Error).message}. ${BY_HAND}`); // Such as one with an alias to nothing.
   }
-  const byRepo = named["repo-factories"] ?? {};
-  if (mapping(byRepo) === null) throw refuse(`repo-factories in ${file} isn't a mapping of the space's repos to their factories. ${BY_HAND}`);
-  const all = [...(named.factory === undefined || named.factory === null ? [] : [{ written: named.factory, where: "factory", repo: undefined }]), ...Object.entries(mapping(byRepo)!).map(([repo, written]) => ({ written, where: `${repo} under repo-factories`, repo }))];
+  const byRepo = mapping(named["repo-factories"] ?? {});
+  if (byRepo === null) throw refuse(`repo-factories in ${file} isn't a mapping of the space's repos to their factories. ${BY_HAND}`);
+  const all = [...(named.factory === undefined || named.factory === null ? [] : [{ written: named.factory, where: "factory", repo: undefined }]), ...Object.entries(byRepo).map(([repo, written]) => ({ written, where: `${repo} under repo-factories`, repo }))];
   const own = all.flatMap(({ written, where, repo }) => {
     if (isHeld(written)) return []; // Its import files change in the repo that holds it.
     const found: ReturnType<typeof resolveFactory> = typeof written === "string" ? resolveFactory(folder, written, { repo }) : { why: "names no factory" };
+    if ("why" in found && repo !== undefined && !namesCardsGoBy(folder, byRepo).includes(repo)) return [];
     if ("why" in found) throw refuse([`${where} leads to no factory: ${file} ${found.why}.`, listed(folder), ...(found.instead ?? [])].join("\n"));
     return [found.name];
   });

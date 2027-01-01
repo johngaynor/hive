@@ -7,6 +7,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { factoryOf } from "../../src/space/space.ts";
 import { git } from "../../src/git/git.ts";
+import { makeWorktree } from "../../src/git/worktree.ts";
 import { FACTORY, clonedRepo, inSpace, linkLost, linkSecondRepo, ownDefault, setEnv, swap, whyRefused } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 import { sharedRepo, strict, tempFolder, withImports, withManifest } from "../factory/imports-shared.ts";
@@ -1559,8 +1560,9 @@ const REFUSED_UPDATE: [what: string, make: (t: TestContext, space: string, older
     ["since hive can't tell how to change ", "/factories/ours/imports/base.yaml for acme/parts at ", "Put it right by hand"],
   ],
   ["repo-factories is no mapping", (_, space) => writeFileSync(path.join(space, "hive.yaml"), "factory: space:ours\nrepo-factories: small\n"), ["since repo-factories in ", "isn't a mapping of the space's repos to their factories", "Put it right by hand"]],
-  ["hive.yaml names a factory that isn't there", (_, space) => writeFileSync(path.join(space, "hive.yaml"), "factory: space:ours\nrepo-factories:\n  api: space:gone\n"), ["since api under repo-factories leads to no factory: ", "the space has no factory gone", "The space's own factories, in "]],
+  ["hive.yaml names a factory that isn't there", (t, space) => (linkSecondRepo(t, space, ""), writeFileSync(path.join(space, "hive.yaml"), "factory: space:ours\nrepo-factories:\n  api: space:gone\n")), ["since api under repo-factories leads to no factory: ", "the space has no factory gone", "The space's own factories, in "]],
   ["hive.yaml names a factory of hive's", (_, space) => writeFileSync(path.join(space, "hive.yaml"), "factory: hive:default\n"), ["since factory leads to no factory: ", "names the factory hive:default, but hive ships no factories.", "\n  hive space factory acme --extend default"]],
+  ["hive.yaml names a factory of hive's for a repo", (t, space) => (linkSecondRepo(t, space, ""), writeFileSync(path.join(space, "hive.yaml"), "factory: space:ours\nrepo-factories:\n  api: hive:docs\n")), ["since api under repo-factories leads to no factory: ", "names the factory hive:docs, but hive ships no factories.", "\n  hive space factory acme --extend docs --repo api"]],
   ["hive.yaml names a list as the factory", (_, space) => writeFileSync(path.join(space, "hive.yaml"), "factory: [ours]\n"), ["since factory leads to no factory: ", "hive.yaml names no factory."]],
   [
     "hive may not write in the folder of an import file",
@@ -1597,6 +1599,31 @@ for (const [what, make, says] of REFUSED_UPDATE) {
     for (const said of says) assert.ok(refused.includes(said), `${said} is in ${refused}`);
     assert.deepEqual(after, before);
     assert.deepEqual(allIn(EXTENDING) ?? {}, {}, "no copy of a factory is left");
+  });
+}
+
+/** Each row is a name under repo-factories of the space acme that no card goes by, the lines there, and where more links of the space lead, by name, given its repo's checkout. */
+const NO_CARD_GOES_BY: [what: string, lines: string, links: (t: TestContext, checkout: string) => Record<string, string>][] = [
+  ["a repo that the space doesn't have, with a factory of hive's", "  old: hive:docs\n", () => ({})],
+  ["a repo that the space doesn't have, with one of the space's that is gone", "  old: space:gone\n", () => ({})],
+  ["the second link of a repo whose first is named too", "  api: space:ours\n  web: hive:docs\n", (_, checkout) => ({ api: checkout, web: checkout })],
+  ["a link to a worktree", "  web: hive:docs\n", (_, checkout) => ({ web: makeWorktree(checkout, "A tree").folder })],
+  ["a link that leads nowhere", "  web: hive:docs\n", (t) => ({ web: path.join(tempFolder(t), "gone") })],
+];
+
+for (const [what, lines, links] of NO_CARD_GOES_BY) {
+  test(`hive space update moves the space all the same when repo-factories names no factory that there is for ${what}`, (t) => {
+    const { older, newer } = movedParts(t);
+    const { checkout } = clonedRepo(t, { space: false });
+    const yaml = `factory: space:ours\nrepo-factories:\n${lines}`;
+    const space = inSpace(t, checkout, { file: yaml });
+    for (const [name, to] of Object.entries(links(t, checkout))) symlinkSync(to, path.join(space, "repos", name));
+    const file = path.join(extendsParts(path.join(space, "factories/ours"), { "base.yaml": byHand(older) }), "imports/base.yaml");
+    const { status, stderr } = hive(checkout, "space", "update", "acme");
+    assert.equal(stderr, "");
+    assert.equal(status, 0);
+    assert.equal(readFileSync(file, "utf8"), byHand(newer));
+    assert.equal(readFileSync(path.join(space, "hive.yaml"), "utf8"), yaml);
   });
 }
 

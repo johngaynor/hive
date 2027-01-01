@@ -1308,6 +1308,12 @@ function namedLink(space: string, byRepo: WrittenFactories["byRepo"], main: stri
   return named.find((link) => ifThere(() => realpathSync.native(path.join(space, "repos", link))) === main);
 }
 
+/** The names in `byRepo` that cards of the space in `space` go by: for each repo that hive can open, the first of its links that is named, as namedLink has it. So a name that is no repo of the space isn't there, nor a later link to a repo whose first is named too, nor a link by which no card goes, as mainsOf leaves out. */
+export function namesCardsGoBy(space: string, byRepo: WrittenFactories["byRepo"]): string[] {
+  const named = mainsOf(space).filter(({ name, opens }) => opens && Object.hasOwn(byRepo, name));
+  return named.filter(({ main }, i) => named.findIndex((one) => one.main === main) === i).map(({ name }) => name);
+}
+
 /** A factory that a space's hive.yaml names, as resolveFactory finds it. */
 interface ResolvedFactory {
   written: string;
