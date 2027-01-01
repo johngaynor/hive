@@ -7,7 +7,7 @@
 // import of the routine isn't fetched yet, the row says that in place of the card,
 // and where a card would go. While hive's own routines aren't fetched yet, a line
 // below says so in place of their rows, and another does for any that the repo's
-// factory gets from an import, which can take the place of one with a row. Start runs
+// factory gets from an import, which take the place of hive's own of the same name. Start runs
 // `hive do <name>` in the repo's main folder as a chat does, as starting.js says,
 // so that the routine runs on by itself, also once Herdr is closed. While that
 // runs, the row says it is starting. Once it has ended well, Start can be pressed
@@ -57,8 +57,8 @@ const NONE_ALL = "No routine runs or has ended on any repo of these spaces.";
 
 /** What it says in place of the routines that routines/source.yaml of hive's checkout names, until hive has fetched them. */
 const UNFETCHED_NOTE = "hive's routines aren't fetched yet. hive do fetches them.";
-/** What it says in place of those that a factory gets from an import, until hive has fetched that. Whether there are any isn't known before, nor whether one has the name of a routine of hive's own that has a row, which Start then does in place of that one. In the folder of a space with several repos, hive do fetches none of these, so it names the repo. */
-const IMPORT_UNFETCHED_NOTE = "Any routines that the factory imports aren't fetched yet, and can take the place of one listed here. hive do in the repo fetches them.";
+/** What it says in place of those that a factory gets from an import, until hive has fetched that. Whether there are any isn't known before, nor whether one has the name of a routine of hive's own that has a row. Start on such a row does the import's, when it can be fetched. In the folder of a space with several repos, hive do fetches none of these, so it names the repo. */
+const IMPORT_UNFETCHED_NOTE = "Any routines that the factory imports aren't fetched yet, and take the place of hive's own of the same name. hive do in the repo fetches them.";
 
 /** How long hive do gets to start a routine, in ms, as hive run gets to start a card. */
 const START_MS = 120_000;
