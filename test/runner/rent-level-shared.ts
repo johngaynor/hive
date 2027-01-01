@@ -79,6 +79,8 @@ export interface Scene {
 
 /** Starts the dispatcher at the level, or with none set for null. Its own worker is switched off, so that each run waits for one that the test has. The tests of a run do `just` on it, once a scene has switched it on. The machines that it launches are named as `drawn` has it. */
 export async function sceneOf(t: TestContext, level: string | null, just = "exit 0"): Promise<Scene> {
+  let running: Here | undefined;
+  t.after(() => running?.stop()); // What is added first runs first, so this comes before the folders are deleted, where an aws that it started may still write.
   fakeRandom(t);
   const home = ownHome(t, just);
   mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
@@ -88,7 +90,7 @@ export async function sceneOf(t: TestContext, level: string | null, just = "exit
   const cloud = cloudAws(t, now);
   t.mock.timers.enable({ apis: ["Date"], now }); // The dispatcher is in this process, and all else goes by the real time.
   const looks: string[][] = [];
-  const start = () => dispatchHere(t, { hold: DAY, lease: DAY }, 0, (leaving) => looks.push(leaving));
+  const start = async () => (running = await dispatchHere(t, { hold: DAY, lease: DAY }, 0, (leaving) => looks.push(leaving)));
   let here = await start();
   const stop = new AbortController();
   t.after(() => stop.abort());
