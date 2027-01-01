@@ -28,7 +28,8 @@ export function askNewest(): typeof newestOf {
  * command that moves the space, or why GitHub couldn't be asked. hive has no history
  * to tell which of two commits is older, so any other than the newest counts as
  * behind. What a shared factory imports itself is left out, since that moves with
- * it, and so is an import file with a problem, which listSpaces gives.
+ * it, and so are an import file with a problem, which listSpaces gives, and what a
+ * factory that a repo holds itself imports, which only a change to that repo moves.
  */
 export function sharedRepos(spaces: SpaceListing[]): string[][] {
   const newest = askNewest();
@@ -36,7 +37,7 @@ export function sharedRepos(spaces: SpaceListing[]): string[][] {
     /** Each factory in use, by its folder, with the flag for each that uses it: none for the space itself. */
     const used = new Map<string, { uses: Uses; flags: string[] }>();
     for (const { uses, flag } of [{ uses: space.uses, flag: "" }, ...(space.repos ?? []).map(({ name, uses }) => ({ uses, flag: ` --repo ${asWord(name)}` }))]) {
-      if (uses === undefined) continue;
+      if (uses === undefined || uses.whose === "repo") continue;
       const known = used.get(uses.folder);
       if (known === undefined) used.set(uses.folder, { uses, flags: [flag] });
       else known.flags.push(flag);

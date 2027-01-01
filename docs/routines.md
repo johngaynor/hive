@@ -247,7 +247,7 @@ path: routines
 
 ## The routines of a factory
 
-A factory can hold routines of its own: each folder with a `factory.yaml` right under `routines/` in the factory's folder is one, by the folder's name. For [a space's own factory](spaces.md#spaces), that is `~/.hive/spaces/acme/factories/small/routines/tidy/`, and for one that hive ships, `factories/default/routines/tidy/` in hive's checkout.
+A factory can hold routines of its own: each folder with a `factory.yaml` right under `routines/` in the factory's folder is one, by the folder's name. For [a space's own factory](spaces.md#spaces), that is `~/.hive/spaces/acme/factories/small/routines/tidy/`, and for one that hive ships, `factories/default/routines/tidy/` in hive's checkout. For [one that the repo holds itself](spaces.md#a-factory-that-a-repo-holds-itself), it is `factories/small/routines/tidy/` in the repo, on origin's default branch. `hive do` asks origin for that, while the view Routines in Herdr goes by what was last fetched.
 
 - **A repo is offered those of the factory that its cards go through,** which is the one that [its space names for it](spaces.md#spaces), under `factory` or `repo-factories`, beside those that hive has for every repo. `hive do` lists them all in one list, by name. In a repo whose cards go through another factory, there is no such routine.
 - **One with the name of a routine that hive has for every repo is used in place of that one,** also when something is wrong with it. So hive looks first in the factory, then in [the one that it extends](#the-routines-that-a-factory-gets-from-the-one-that-it-extends), then in `routines/` of its checkout, and then at [the commit that `routines/source.yaml` names](#where-the-routines-are).

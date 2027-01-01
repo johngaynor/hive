@@ -23,6 +23,7 @@ import { DEFAULT, DOCS, clonedRepo, commands, fakeClaude, inSpace, linkLost, lin
 import { FACTORY, asks, hive } from "../fake-cli.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
 import { unfetchShipped } from "../factory/shipped-shared.ts";
+import { holdFactory } from "../held-factory.ts";
 import "../leftovers.ts";
 
 const SPACES = path.join(homedir(), ".hive/spaces");
@@ -95,9 +96,9 @@ const UNUSABLE: [what: string, make: (t: TestContext, checkout: string) => void,
     unusable("names the factory hive:nosuch, but hive ships no factory nosuch. It has to name", "small"),
   ],
   ...(["acme:small", "Hive:default"] as const).map((factory): (typeof UNUSABLE)[number] => [
-    `its factory has the prefix ${factory.split(":")[0]}:, which is neither hive: nor space:`,
+    `its factory has the prefix ${factory.split(":")[0]}:, which is none of hive:, space: and repo:`,
     acme(`factory: ${factory}\n`, ["small"]),
-    unusable(`names the factory ${factory}, but ${factory.split(":")[0]}: is no prefix that hive knows. hive:<name> names a factory that hive ships, and space:<name> one of the space's own.`, "small"),
+    unusable(`names the factory ${factory}, but ${factory.split(":")[0]}: is no prefix that hive knows. hive:<name> names a factory that hive ships, space:<name> one of the space's own, and repo:<name> one that the repo holds.`, "small"),
   ]),
   ["its factory is a prefix with no name", acme("factory: 'hive:'\n", []), unusable("names no factory")],
   [
@@ -241,7 +242,7 @@ const unusableForApi = (why: string) => [
 /** Each row is what repo-factories has for the repo api that keeps its cards from starting, and what hive then says. The space's own factory small can't be used. */
 const WRONG_FOR_API: [what: string, value: string, says: string[]][] = [
   ["a factory that nobody has", "nosuch", unusableForApi("names the factory nosuch, which neither the space nor hive has")],
-  ["a prefix that hive doesn't know", "acme:small", unusableForApi("names the factory acme:small, but acme: is no prefix that hive knows. hive:<name> names a factory that hive ships, and space:<name> one of the space's own")],
+  ["a prefix that hive doesn't know", "acme:small", unusableForApi("names the factory acme:small, but acme: is no prefix that hive knows. hive:<name> names a factory that hive ships, space:<name> one of the space's own, and repo:<name> one that the repo holds")],
   ["a value that isn't text", "[default]", unusableForApi("names no factory")],
   ["a blank value", "' '", unusableForApi("names no factory")],
   ["no value", "", unusableForApi("names no factory")],
@@ -1219,6 +1220,26 @@ test("hive factories says how to get off a factory of hive's whose commit isn't 
   rmSync(own, { recursive: true });
   writeFileSync(path.join(space, "hive.yaml"), "factory: hive:default\nrepo-factories: { api: hive:default }\n");
   check(says(DEFAULT, "To move the space: hive space factory acme --extend default, and then hive space factory acme space:default --repo api"));
+});
+
+test("hive factories says nothing of the commits that a factory which a repo holds itself imports, since no command moves them", (t) => {
+  const { sha, commit } = sharedDefault(t, () => {}, { ownHome: false });
+  commit((work) => writeFileSync(path.join(work, "newer"), ""));
+  const { space, own } = twoRepos(t, "factory: space:ours\n");
+  strict(path.join(space, "factories/ours"), sha);
+  holdFactory(own, "held", (folder) => void strict(folder, sha));
+  git(own, "fetch", "--quiet", "origin");
+  const shared = () => {
+    const { status, stdout, stderr } = listed(t);
+    assert.equal(status, 0, stderr);
+    return stdout;
+  };
+  assert.match(shared(), /Shared repos that its factories import:\n {4}acme\/parts at /);
+
+  writeFileSync(path.join(space, "hive.yaml"), `factory: hive:default\nrepo-factories:\n  ${path.basename(path.dirname(own))}: repo:held\n`);
+  const held = shared();
+  assert.match(held, /\n {2}Its repo \S+ uses the repo \S+'s factory held\n/);
+  assert.doesNotMatch(held, /acme\/parts at/);
 });
 
 test("the Pipeline tile's factories.ts prints what hive factories --json does, for a space with factories of its own", (t) => {
