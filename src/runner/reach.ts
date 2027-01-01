@@ -424,7 +424,7 @@ export interface WorkerState {
   tier?: number | undefined;
   /** Whether its worker is there, also when it is switched off or can't do runs, which `state` doesn't tell from one that has gone. A dispatcher of an older hive leaves it out. */
   isConnected?: boolean | undefined;
-  /** Whether it is kept for pinned runs while another machine that is connected and isn't kept could take runs, also a busy one. hive test then doesn't count it among the machines that it splits a run by, though it takes a run that isn't pinned while no other that could is free. It is left out otherwise, and by a dispatcher of an older hive. */
+  /** Whether it is kept for pinned runs while another machine that is connected and isn't kept could take runs, also a busy one. Only a hive test of an older hive goes by it, which leaves it out of the machines that it splits a run by. This one counts it, since it takes a run that isn't pinned while no other that could is free. It is left out otherwise, and by a dispatcher of an older hive. */
   isKept?: true | undefined;
   /** What it costs for an hour in dollars, since when it is up in milliseconds since 1970, and what it has cost since then. It is there for a rented machine that is connected, and a dispatcher of an older hive leaves it out. */
   rented?: { price: number; since: number; cost: number } | undefined;

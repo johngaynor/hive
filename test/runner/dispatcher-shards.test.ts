@@ -169,14 +169,14 @@ for (const [what, others, waiting, shards, says, ...areas] of SPLITS) {
   });
 }
 
-const FEWER = "The tests run as one, since only 1 machine could take them.";
+const AS_FILE_SAYS = "The tests run as 3 shards, as the repo's hive.yaml says, and what they print shows once all have ended.";
 const EACH_FREE = "The tests run as 2 shards, one for each machine that could take them, and what they print shows once all have ended.";
 
-/** Each row is how the machines stand when hive test asks, in a repo with test-shards: 3 and with tests that took 600 seconds before: those that are kept for pinned runs, which are free, and how each other one stands. Then the TEST_SHARD of each run that the run goes as, the machines that these run on, or one of which has the run when it goes as one, and what hive test says of that. */
+/** Each row is how the machines stand when hive test asks, in a repo with test-shards: 3 and with tests that took 600 seconds before: those that are kept for pinned runs, which are free, and how each other one stands. Then the TEST_SHARD of each shard that the run goes as, the machines that each run one of them at once, and what hive test says of that. */
 const WITH_KEPT: [what: string, kept: string[], others: Record<string, "idle" | "busy" | "off">, shards: string[], on: string[], says: string][] = [
-  ["1 kept machine and 2 others are free, it goes as 2 shards on those", [OWN], { mini: "idle", studio: "idle" }, ["1/2", "2/2"], ["mini", "studio"], EACH_FREE],
-  ["1 kept machine and 1 other are free, it goes as one on that", [OWN], { mini: "idle" }, ["none"], ["mini"], FEWER],
-  ["2 kept machines are free and another is busy, it goes as one and starts on a kept one at once", [OWN, "mini"], { studio: "busy" }, ["none"], [OWN, "mini"], FEWER],
+  ["1 kept machine and 2 others are free, it goes as 3 shards, one on each", [OWN], { mini: "idle", studio: "idle" }, ["1/3", "2/3", "3/3"], [OWN, "mini", "studio"], AS_FILE_SAYS],
+  ["1 kept machine and 1 other are free, it goes as 2 shards, one on each", [OWN], { mini: "idle" }, ["1/2", "2/2"], [OWN, "mini"], EACH_FREE],
+  ["2 kept machines are free and another is busy, it goes as 3 shards, of which 2 start on the kept ones at once", [OWN, "mini"], { studio: "busy" }, ["1/3", "2/3", "3/3"], [OWN, "mini"], AS_FILE_SAYS],
   ["2 kept machines are free and another is switched off, it goes as 2 shards on the kept ones", [OWN, "mini"], { studio: "off" }, ["1/2", "2/2"], [OWN, "mini"], EACH_FREE],
 ];
 
@@ -209,14 +209,17 @@ for (const [what, kept, others, shards, on, says] of WITH_KEPT) {
     countedBefore(600);
     const run = startTest(t, folder);
     await until("hive test says how the tests run", () => run.said().includes("The tests run as "));
-    await until("each shard runs", () => on.flatMap((name) => shardsIn(homes[name]!)).sort().join() === shards.join());
+    assert.deepEqual(run.said().match(/^The tests run as .*$/gm), [says]);
+    await until("each of those machines runs a shard", () => on.every((name) => shardsIn(homes[name]!).length === 1));
     if (busy !== null) {
-      assert.deepEqual(statuses(home), [...kept.map(() => "passed"), "running", "running"], "the busy machine still has its run");
+      await until("the other shard waits, while the busy machine still has its run", () => {
+        const [ofBusy, ...ofShards] = statuses(home).slice(kept.length);
+        return ofBusy === "running" && ofShards.sort().join() === "running,running,waiting";
+      });
       await finish(busy, homes.studio!);
     }
     for (const one of Object.values(homes)) writeFileSync(path.join(one, "go"), "");
     assert.equal(await run.ended, 0, run.said());
-    assert.deepEqual(run.said().match(/^The tests run as .*$/gm), [says]);
     assert.deepEqual(Object.values(homes).flatMap(shardsIn).sort(), shards);
   });
 }
