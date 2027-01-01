@@ -7,7 +7,7 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { git } from "../../src/git/git.ts";
-import { ROUTINE, setEnv } from "../fake-claude.ts";
+import { ROUTINE, clonedRepo, inSpace, setEnv } from "../fake-claude.ts";
 import { FACTORY } from "../fake-cli.ts";
 import { PARTS_COMMIT } from "./shipped-shared.ts";
 
@@ -94,6 +94,19 @@ export function strict(folder: string, sha: string): string {
   mkdirSync(folder, { recursive: true });
   writeFileSync(path.join(folder, "factory.yaml"), extending());
   return withImports(folder, { "base.yaml": importing(sha) });
+}
+
+/** Where hive keeps the newest commit of each shared repo that it asked GitHub for. */
+export const KEPT_NEWEST = path.join(homedir(), ".hive/newest-commits.json");
+
+/** The space acme, whose own factory ours is one commit behind acme/parts, with nothing kept of that yet. `file` is its import file. What is kept goes after the test, since all of a file's tests share a home. */
+export function behindSpace(t: TestContext) {
+  const { sha, commit, repo } = sharedDefault(t, () => {}, { ownHome: false });
+  const newer = commit((work) => writeFileSync(path.join(work, "newer"), ""));
+  const space = inSpace(t, clonedRepo(t, { space: false }).checkout, { file: "factory: space:ours\n" });
+  const file = path.join(strict(path.join(space, "factories/ours"), sha), "imports/base.yaml");
+  t.after(() => rmSync(KEPT_NEWEST, { recursive: true, force: true }));
+  return { space, older: sha, newer, commit, repo, file };
 }
 
 /** The repo of sharedRepo with a copy of the test routine in routines/dead-code, which `change` changes, and in `folder` a routine my-dead-code that takes its blueprint and its worker from there. `sha` is the commit. Nothing is fetched yet. */
