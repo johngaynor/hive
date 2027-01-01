@@ -22,6 +22,8 @@ export interface Hidden {
   folders: RegExp;
   /** Whether each IP address is kept out too, which the texts of a card keep. */
   addresses?: true;
+  /** Takes out what only one tool hides, also from links, once the tokens and paths are out, so that it leaves no half of a path. */
+  more?: (text: string) => string;
 }
 
 /** The most characters of a text that are given. */
@@ -129,9 +131,9 @@ export function withoutTokens(text: string, tokens: string[]): string {
   return tokens.reduce((left, token) => left.replaceAll(token, "<token>"), text);
 }
 
-function clean(text: string, { tokens, folders, addresses }: Hidden): string {
+function clean(text: string, { tokens, folders, addresses, more = (left) => left }: Hidden): string {
   const left = withoutTokens(plain(text), tokens).split(LINK).map((part, i) => (i % 2 === 1 ? part : part.replace(folders, asPath).replace(PATH, (word) => (hasTwoParts(word) ? asPath(word) : word)))).join(""); // Every second part is a link.
-  return addresses ? withoutAddresses(left) : left;
+  return more(addresses ? withoutAddresses(left) : left);
 }
 
 /** What may be an IPv6 address: a word, or the part of one between an @, a quote or a bracket. */

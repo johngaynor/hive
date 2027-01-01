@@ -32,6 +32,7 @@
 5.6 test/card/linear-questions.test.ts
 15.2 test/card/log-summary.test.ts
 11.9 test/card/missed.test.ts
+6.3 test/card/overview-groups.test.ts
 5.8 test/card/run-factory.test.ts
 3.8 test/card/run-file.test.ts
 49.2 test/card/run.test.ts
@@ -77,6 +78,7 @@
 1.2 test/herdr/card-timeline-log.test.ts
 0.3 test/herdr/card-timeline-tile.test.ts
 0.1 test/herdr/card-timeline.test.ts
+2.7 test/herdr/cards-groups.test.ts
 0.2 test/herdr/cells.test.ts
 20.7 test/herdr/chats.test.ts
 3.5 test/herdr/closing.test.ts
@@ -154,6 +156,7 @@
 96.9 test/remote/approve.test.ts
 57.5 test/remote/card.test.ts
 22.0 test/remote/cards.test.ts
+7.7 test/remote/fleet.test.ts
 34.9 test/remote/go-on.test.ts
 5.0 test/remote/handoffs.test.ts
 7.3 test/remote/log.test.ts
