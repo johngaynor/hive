@@ -10,7 +10,7 @@ import { CHECKED } from "./checked.js";
 import { samples as askSamples } from "./ask-dialog.js";
 import { chatSamples as autoscalerChatSamples, samples as autoscalerTileSamples, setSamples as autoscalerSetSamples } from "./autoscaler-tile.js";
 import { samples as balanceSamples, moreSamples as balanceMoreSamples } from "./balance.js";
-import { samples as barSamples } from "./bar.js";
+import { allSamples as barAllSamples, samples as barSamples } from "./bar.js";
 import { samples as cardTimelineTileSamples } from "./card-timeline-tile.js";
 import { samples as chatSamples } from "./chat.js";
 import { samples as factoryTileSamples } from "./factory-tile.js";
@@ -30,7 +30,7 @@ import { samples as rentTableSamples } from "./rent-table.js";
 import { acrossSamples as routinesAcrossSamples, allSamples as routinesAllSamples, samples as routinesSamples } from "./routineview.js";
 import { samples as runsTileSamples } from "./runs-tile.js";
 import { daySamples as scalingDaySamples, monthSamples as scalingMonthSamples, samples as scalingTileSamples } from "./scaling-tile.js";
-import { samples as servicesTileSamples } from "./services-tile.js";
+import { allSamples as servicesTileAllSamples, samples as servicesTileSamples } from "./services-tile.js";
 import { samples as settingsSpaceTileSamples } from "./settings-space-tile.js";
 import { samples as spaceMenuSamples } from "./space-menu.js";
 import { samples as standsSamples } from "./stands-dialog.js";
@@ -69,6 +69,7 @@ export const GROUPS = {
   "routines-across": routinesAcrossSamples,
   "routines-all": routinesAllSamples,
   "services-tile": servicesTileSamples,
+  "services-all": (t) => [...servicesTileAllSamples(t), ...barAllSamples(t)],
   needs: needsSamples,
   "needs-all": needsAllSamples,
   ask: askSamples,

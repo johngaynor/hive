@@ -39,12 +39,15 @@ type Its = { space: { id: string }; spaceName?: string | null; repo: string; car
 /** What cards.ts prints of these groups. `routinesUnread` is the `unread` of the routines. */
 const groupsOf = (its: Its[], { routinesUnread = [], ...more }: { routinesUnread?: object[]; [more: string]: unknown } = {}) => ({
   teamsUnread: [],
-  groups: its.map(({ space, spaceName = null, teams = [], repo, across }) => ({ herdrSpace: space.id, spaceName, labels: [], teams, folder: across ?? repo, links: across === undefined ? null : [] })),
+  groups: its.map(({ space, spaceName = null, teams = [], repo, across }) => ({ herdrSpace: space.id, spaceName, labels: [], teams, folder: across ?? repo, links: across === undefined ? null : [], watch: { folder: across ?? repo, start: ["node", "cli.ts", "watch"] }, empty: false })),
   routines: {
     ...Object.fromEntries((["running", "ended", "can"] as const).map((list) => [list, its.flatMap(({ space, spaceName = null, repo, routines = {} }) => (routines[list] ?? []).map((one) => ({ repo: path.basename(repo), ...one, herdrSpace: space.id, spaceName })))])),
     start: HIVE_DO,
     unread: routinesUnread,
   },
+  watches: [],
+  did: [],
+  didUnread: [],
   cards: its.flatMap(({ space, spaceName = null, repo, cards = [] }) => cards.map((one) => ({ ...one, herdrSpace: space.id, spaceName, repo: path.basename(repo) }))),
   reads: its.map(({ space, repo, cards = [] }) => ({ herdrSpace: space.id, repo, label: null, labels: [], allLabels: true, namesIn: {}, space: null, spaceUnsure: false, noRepo: null, noGitIn: null, repos: null, closed: [], unread: [], cards: cards.map(({ folder }) => ({ folder, repo: null })) })),
   unread: [],
@@ -79,7 +82,7 @@ async function v3(spaces: any[], own: object[] = [], kept: object = {}) {
     body(cx);
     spawned.push(...cx.spawned);
   };
-  const parts: Record<string, ReturnType<typeof make>> = Object.fromEntries(["reader", "views", "needs", "issues", "routines"].map((part) => [part, make({ part })]));
+  const parts: Record<string, ReturnType<typeof make>> = Object.fromEntries(["reader", "views", "needs", "issues", "routines", "services-tile"].map((part) => [part, make({ part })]));
   const draw = (part: string) => {
     let all: any;
     call((cx) => (all = drawn(parts[part]!.view.render(cx))));
@@ -392,6 +395,30 @@ test("with ALL chosen, a read that fails leaves the cards of the one before, and
   const { seenIn } = await import("../../herdr/mods/hive/all-spaces.js");
   const { cards, problem } = seenIn("s2");
   assert.deepEqual([cards.map(({ folder }: { folder: string }) => folder), problem], [[theirs.folder], "Error: it broke"]);
+});
+
+test("with ALL chosen and the watches of two spaces running, Stop on the row of one in the tile Services interrupts only its watch, and Start then opens a tab in that space, while the other still says watch on", async () => {
+  const it = await v3([ONE, TWO]);
+  /** The watches of both, by their pids, or null for one that is off. */
+  const has = (one: number | null, two: number | null) => it.endAll(says(groupsOf([{ space: ONE, repo: API }, { space: TWO, spaceName: "beta", repo: WEB }], {
+    watches: [["s1", null, "api", one] as const, ["s2", "beta", "web", two] as const].map(([herdrSpace, spaceName, repo, pid]) => ({ herdrSpace, spaceName, repo, running: pid !== null, process: pid && { pid, since: 1 }, why: null })),
+  })));
+  const row = (id: string) => drawn(it.draw("services-tile").ids.get(`services-tile-space-${id}`)).texts.map(({ text }) => text);
+  it.pick(ALL);
+  await has(11, 12);
+  assert.deepEqual([row("s1"), row("s2")], [["one", "watch on", "Stop"], ["beta", "watch on", "Stop"]]);
+  it.click("services-tile", "services-tile-watch-s2");
+  const stops = () => world.asked.filter(([, [file]]: [string, string[]]) => path.basename(file!) === "stop.ts").map(([, [, ...pids]]: [string, string[]]) => pids);
+  assert.deepEqual(stops(), [["12"]]);
+  await it.settle({ "stop.ts": { code: 0, stdout: "", stderr: "" } });
+  assert.deepEqual([row("s1"), row("s2")], [["one", "watch on", "Stop"], ["beta", "stopping…", "Stop"]]);
+  it.tick("reader", 5000);
+  await has(11, null);
+  assert.deepEqual([row("s1"), row("s2")], [["one", "watch on", "Stop"], ["beta", "watch off", "Start"]]);
+  it.click("services-tile", "services-tile-watch-s2");
+  assert.deepEqual(world.runs.filter(([what]: [string]) => what === "tab.new"), [["tab.new", { name: "hive watch", space: "s2", folder: WEB, argv: ["node", "cli.ts", "watch"], focus: false }]]);
+  assert.equal(stops().length, 1);
+  assert.equal(it.selector(), "ALL");
 });
 
 const NOW = new Date(2026, 0, 5, 18, 0).getTime();

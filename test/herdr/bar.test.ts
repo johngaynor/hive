@@ -128,6 +128,43 @@ for (const [what, seen, said, lights, tip] of REGULAR) {
   });
 }
 
+/** What main.js read for ALL of the spaces s1 and s2, which Herdr calls one and two, by whether a watch runs for each repo of each, or null for one that can't be read. A space with no repos has none of its own. */
+const ofAll = (one: Record<string, boolean | null>, two: Record<string, boolean | null>, more: object = {}) => ({
+  names: { s1: "one", s2: "two" }, away: [], unread: [], did: [], didUnread: [],
+  groups: ["s1", "s2"].map((herdrSpace) => ({ herdrSpace, spaceName: herdrSpace === "s2" ? "beta" : null, watch: { folder: `/${herdrSpace}`, start: ["node", "cli.ts", "watch"] }, empty: false })),
+  watches: [["s1", one] as const, ["s2", two] as const].flatMap(([herdrSpace, its]) => Object.entries(its).map(([repo, running], i) => ({ herdrSpace, repo, running, process: running ? { pid: 20 + i, since: 1 } : null, why: running === null ? "EISDIR" : null }))),
+  ...more,
+});
+/** Each row is what was read for ALL, if anything was, the watch's light, and its tooltip. */
+const IN_ALL: [what: string, all: object | null, light: string, tip: string][] = [
+  ["the watches of every space run", ofAll({ api: true }, { web: true, docs: true }), "ansi2", "one: watch on\nbeta: watch on"],
+  ["only the watches of one space run", ofAll({ api: true }, { web: false, docs: false }), "blocked", "one: watch on\nbeta: watch off"],
+  ["only some watches of one space run", ofAll({ api: false }, { web: true, docs: false }), "blocked", "one: watch off\nbeta: no watch for docs"],
+  ["no watch of any space runs", ofAll({ api: false }, { web: false }), "dim", "one: watch off\nbeta: watch off"],
+  ["the watch of one repo can't be read", ofAll({ api: true }, { web: true, docs: null }), "ansi1 diamond", "one: watch on\nbeta: unknown for docs"],
+  ["nothing of one space can be read", ofAll({ api: true }, {}, { unread: [{ herdrSpace: "s2", repo: null, why: "It broke off." }] }), "ansi1 diamond", "one: watch on\nbeta: unknown"],
+  ["nothing has been read yet", null, "dim", "Looking…"],
+  ["no space has a repo", ofAll({}, {}), "dim", "No repo"],
+  ["no space here has a repo and one is on another computer", ofAll({}, {}, { away: ["studio"] }), "dim", "studio is on another computer, so its watch isn't here."],
+  ["the whole read failed after one that worked", ofAll({ api: true }, { web: true }, { problem: "node ended with 1" }), "ansi1 diamond", "Couldn't read the watches: node ended with 1\none: unknown\nbeta: unknown"],
+  ["the first read failed", { names: { s1: "one" }, away: [], problem: "node ended with 1" }, "ansi1 diamond", "Couldn't read the watches: node ended with 1"],
+];
+for (const size of ["thin", "regular"]) {
+  for (const [what, all, light, tip] of IN_ALL) {
+    test(`at ${size}, with ALL chosen, when ${what}, the watch's light in the bar is ${light}, with a line for each space in its tooltip, beside only the word Watch`, async () => {
+      // The active space's own watch runs, and looked a while ago.
+      newWorld({ kept: { "hive-bar": true, "hive-bar-size": size, "hive-bar-off": ["machines"], "hive-seen": { repo: "/code/api", watch: { running: RUNNING, looked: 1 }, dispatcher: { running: RUNNING }, notifier: { running: null } }, "hive-all-spaces": { space: "s1" }, "hive-seen-all": all } });
+      fakeHerdr();
+      paintsPaths();
+      const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
+      const { ids } = drawn(new BarSection().draw(THEME));
+      assert.deepEqual([lightOf(ids.get("bar-watch")), tipOf(ids.get("bar-watch"))], [light, tip]);
+      assert.deepEqual(["dispatcher", "notifier"].map((name) => lightOf(ids.get(`bar-${name}`))), ["ansi2", "dim"]);
+      assert.equal(drawn(ids.get("bar-services")).texts[0]!.text, "Watch");
+    });
+  }
+}
+
 const SINCE = new Date(2026, 0, 5, 14, 2).getTime();
 const WATCHING = { pid: 8, since: SINCE };
 const DISPATCHING = { pid: 7, since: SINCE };

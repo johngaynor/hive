@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { overviewOfGroups } from "../../src/card/overview-groups.ts";
+import { HIVE } from "../../src/card/overview.ts";
 import { git } from "../../src/git/git.ts";
 import { lockRoutine } from "../../src/routine/routine-note.ts";
 import { lockWatch } from "../../src/watch/file.ts";
@@ -47,8 +48,8 @@ test("the read of a repo's folder and of a space with two repos has the watches,
   const read = await overviewOfGroups([{ id: "s1", folders: [alone, ""] }, { id: "s2", folders: [beta] }]);
   const [ofAlone, ofApi, ofOwn] = [`s1 acme ${nameOf(alone)}`, "s2 beta api", `s2 beta ${nameOf(own)}`];
   assert.deepEqual(read.groups.map(({ links, ...group }) => ({ ...group, links: links && links.map(({ name, links }) => [name, links]) })), [
-    { herdrSpace: "s1", spaceName: "acme", labels: ["Space/acme"], teams: ["LAB"], folder: alone, links: null },
-    { herdrSpace: "s2", spaceName: "beta", labels: ["Space/beta"], teams: ["LAB", "WEB"], folder: beta, links: [["api", ["api"]], [nameOf(own), [nameOf(own)]]] },
+    { herdrSpace: "s1", spaceName: "acme", labels: ["Space/acme"], teams: ["LAB"], folder: alone, links: null, watch: { folder: alone, start: [...HIVE, "watch"] }, empty: false },
+    { herdrSpace: "s2", spaceName: "beta", labels: ["Space/beta"], teams: ["LAB", "WEB"], folder: beta, links: [["api", ["api"]], [nameOf(own), [nameOf(own)]]], watch: { folder: beta, start: [...HIVE, "watch"] }, empty: false },
   ], "the folder is the repo's with one, and the space's with several");
   assert.deepEqual(read.routines.start, DO);
   assert.deepEqual(read.watches.map((watch) => [tags(watch), watch.running, watch.process?.pid, watch.why]), [[ofAlone, true, process.pid, null], [ofApi, true, process.pid, null], [ofOwn, false, undefined, null]]);
@@ -61,8 +62,8 @@ test("the read of a repo's folder and of a space with two repos has the watches,
   assert.deepEqual([read.unread, read.teamsUnread, read.didUnread, read.routines.unread, read.shared], [[], [], [], [], []]);
 });
 
-/** Each row is a group that can't be read, how its repo in `checkout` or that one's space comes to that, which gives the group's folder, and how its why starts. */
-const UNREAD_GROUPS: [what: string, make: (checkout: string) => string, why: RegExp][] = [
+/** Each row is a group that can't be read, how its repo in `checkout` or that one's space comes to that, which gives the group's folder, how its why starts, and whether it is a space with no repo. */
+const UNREAD_GROUPS: [what: string, make: (checkout: string) => string, why: RegExp, empty?: boolean][] = [
   [
     "a repo that git can't open",
     (checkout) => {
@@ -96,6 +97,7 @@ const UNREAD_GROUPS: [what: string, make: (checkout: string) => string, why: Reg
       return ownSpaceFolder(checkout);
     },
     /^The space .* has no repo/,
+    true,
   ],
   [
     "a repo whose watch's lock can't be read",
@@ -106,7 +108,7 @@ const UNREAD_GROUPS: [what: string, make: (checkout: string) => string, why: Reg
     /^EISDIR: /,
   ],
 ];
-for (const [what, make, why] of UNREAD_GROUPS) {
+for (const [what, make, why, empty = false] of UNREAD_GROUPS) {
   test(`beside the group of ${what}, the read has the cards of the other group, and names the first and says why`, async (t) => {
     const [shut, open] = [clonedRepo(t).checkout, clonedRepo(t).checkout];
     cardAt(shut, "A lost card", []);
@@ -116,7 +118,7 @@ for (const [what, make, why] of UNREAD_GROUPS) {
     assert.deepEqual(cards.map(({ title, herdrSpace }) => [title, herdrSpace]), [["A card", "s2"]]);
     assert.deepEqual(unread.map(({ herdrSpace, repo }) => [herdrSpace, repo]), [["s1", null]]);
     assert.match(unread[0]!.why, why);
-    assert.deepEqual(groups[0], { herdrSpace: "s1", spaceName: null, labels: [], teams: [], folder: null, links: null });
+    assert.deepEqual(groups[0], { herdrSpace: "s1", spaceName: null, labels: [], teams: [], folder: null, links: null, watch: null, empty });
     assert.deepEqual(watches.map(({ herdrSpace }) => herdrSpace), ["s2"]);
   });
 }
@@ -124,7 +126,15 @@ for (const [what, make, why] of UNREAD_GROUPS) {
 test("a group in no repo is no group that can't be read", async (t) => {
   const { checkout } = clonedRepo(t);
   const { groups, unread, cards } = await overviewOfGroups([{ id: "s1", folders: [] }, { id: "s2", folders: [path.dirname(checkout), ""] }]);
-  assert.deepEqual([groups.map(({ herdrSpace }) => herdrSpace), unread, cards], [["s1", "s2"], [], []]);
+  assert.deepEqual([groups.map(({ herdrSpace, watch, empty }) => [herdrSpace, watch, empty]), unread, cards], [[["s1", null, false], ["s2", null, false]], [], []]);
+});
+
+test("the group of a space whose one repo git can't open has a watch that isn't known, no command to start one, and isn't one with no repo", async (t) => {
+  const { checkout } = clonedRepo(t);
+  rmSync(path.join(checkout, ".git/HEAD"));
+  const { groups, watches } = await overviewOfGroups([{ id: "s1", folders: [ownSpaceFolder(checkout)] }]);
+  assert.deepEqual(groups.map(({ watch, empty }) => [watch, empty]), [[null, false]]);
+  assert.deepEqual(watches.map(({ herdrSpace, repo, running }) => [herdrSpace, repo, running]), [["s1", nameOf(checkout), null]]);
 });
 
 test("the reads have each group's repos and the folders of its cards, also of a repo that an earlier group has, and nothing of a group whose read broke off", async (t) => {
@@ -186,7 +196,7 @@ test("a repo in two hive spaces has no space's name and goes by its main folder'
   cardAt(checkout, "A card", []);
   for (const file of [path.join(checkout, ".git/hive-watch.jsonl"), recordOf(checkout)]) mkdirSync(file);
   const { groups, cards, didUnread, routines } = await overviewOfGroups([{ id: "s1", folders: [checkout] }]);
-  assert.deepEqual(groups, [{ herdrSpace: "s1", spaceName: null, labels: ["Space/acme", "Space/beta"], teams: [], folder: checkout, links: null }]);
+  assert.deepEqual(groups, [{ herdrSpace: "s1", spaceName: null, labels: ["Space/acme", "Space/beta"], teams: [], folder: checkout, links: null, watch: { folder: checkout, start: [...HIVE, "watch"] }, empty: false }]);
   assert.deepEqual(cards.map(tags), ["s1 null repo"]);
   for (const list of [didUnread, routines.unread]) {
     assert.deepEqual(list.map(({ herdrSpace, repo }) => [herdrSpace, repo]), [["s1", "repo"]]);
@@ -217,6 +227,7 @@ test("a repo that two groups lead to is there once, as the first group's, and th
     assert.deepEqual(read.shared, [{ herdrSpace: second, repo: name, first: ofOwn }]);
     const both = [tags(ofOwn), "s2 acme api"].sort();
     for (const list of [read.cards, read.watches, read.did, read.routines.running, read.routines.ended]) assert.deepEqual(list.map(tags).sort(), both);
+    assert.deepEqual(read.groups.map(({ herdrSpace, watch, empty }) => [herdrSpace, watch?.folder, empty]).sort(), [["s1", own, false], ["s2", acme, false]], "also of the group whose repos are all the first's");
     assert.equal(read.routines.can.length, 2 * CAN.length);
     assert.deepEqual(read.teams, ["LAB"]);
     assert.deepEqual(read.teamsUnread.map(({ herdrSpace, repo }) => [herdrSpace, repo]), [[first, name]], "why its team can't be told is there once too");
