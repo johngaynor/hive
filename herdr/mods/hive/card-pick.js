@@ -11,7 +11,9 @@
 // one without the cards of its repo, and one that couldn't open its worktree.
 //
 // With ALL chosen in the space selector, a card is picked in its own Herdr space, whichever
-// one you are in, and main.js has what it read of each space looked at.
+// one you are in, and main.js has what it read of each space looked at. When several lead to
+// its repo, that is the one you are in, if that is among them, so that its reads can end the
+// pick once ALL has ended.
 import { seenFor } from "./all-spaces.js";
 import { isUnderWay } from "./pipeline.js";
 
@@ -36,6 +38,16 @@ export function lookAtPick(at, cx) {
   const card = at.cards?.find(({ folder }) => folder === picked.folder);
   if (card === undefined ? hasReadOf(at, picked) : !isUnderWay(card)) picked = null;
   else if (card !== undefined) picked = pickOf(card, at); // The space can have got a second repo meanwhile.
+}
+
+/** The same for what main.js has just read for ALL, of each Herdr space in `each`. When the one that the card was picked in isn't among them, as once it is closed, another that has the card takes its place, since no read of the first may come any more. */
+export function lookAtPickIn(each, cx) {
+  if (picked !== null && !each.some(({ space }) => space === picked.space)) {
+    const isPicked = ({ folder }) => folder === picked.folder;
+    const at = each.find(({ cards, problem }) => !problem && cards?.some(isPicked));
+    if (at !== undefined) picked = pickOf(at.cards.find(isPicked), at);
+  }
+  for (const at of each) lookAtPick(at, cx);
 }
 
 function pickOf({ folder, repo: name = null }, { space, repo, repos }) {

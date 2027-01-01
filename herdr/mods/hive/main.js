@@ -60,7 +60,7 @@ import { AskDialog } from "./ask-dialog.js";
 import { AutoscalerTile } from "./autoscaler-tile.js";
 import { BalanceTile } from "./balance.js";
 import { BarSection, applyBar } from "./bar.js";
-import { lookAtPick } from "./card-pick.js";
+import { lookAtPick, lookAtPickIn } from "./card-pick.js";
 import { CardTimelineTile } from "./card-timeline-tile.js";
 import { ChatHead, NoChat, endShells } from "./chat.js";
 import { FactoryTile } from "./factory-tile.js";
@@ -261,7 +261,7 @@ export default class Hive extends View {
       if (!allChosen()) return;
       tellAll(read);
       const each = seenEach(); // Taken before the first tab is closed, as ALL can end meanwhile.
-      for (const at of each) lookAtPick(at, cx);
+      lookAtPickIn(each, cx);
       cx.notify();
       if (read.problem !== undefined) return;
       // One after another, since closeIdle does nothing while it is at work already.

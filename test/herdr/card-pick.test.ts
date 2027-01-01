@@ -8,7 +8,7 @@ import { context, fakeHerdr, newWorld, world } from "../fake-herdr.ts";
 
 fakeHerdr();
 newWorld();
-const { lookAtPick, pickCard, pickedCard }: any = await import("../../herdr/mods/hive/card-pick.js");
+const { lookAtPick, lookAtPickIn, pickCard, pickedCard }: any = await import("../../herdr/mods/hive/card-pick.js");
 
 const card = (name: string, more: object = {}) => ({ name, folder: `/code/${name}`, status: "Working", steps: ["plan", "build"], at: 0, ...more });
 /** What the panel read in the Herdr space s1: of one repo, or of a space with the repos api and web. */
@@ -112,7 +112,7 @@ for (const [what, then, stays] of ALL_READS) {
     const { seenEach }: any = await import("../../herdr/mods/hive/all-spaces.js");
     const readsAll = (all: object) => {
       world.kept["hive-seen-all"] = all;
-      for (const at of seenEach()) lookAtPick(at, context());
+      lookAtPickIn(seenEach(), context());
     };
     newWorld({ kept: { "hive-all-spaces": { space: "s1", choice: 1 }, "hive-seen": { ...ONE, cards: [] }, "hive-seen-all": allOf([card("a")]) }, spaces: [{ id: "s1", name: "one", active: true, tabs: [] }, { id: "s2", name: "two", active: false, tabs: [] }] });
     pickCard("/code/a", context());
@@ -124,6 +124,39 @@ for (const [what, then, stays] of ALL_READS) {
     if ("all" in then) readsAll(then.all);
     else reads(then.active);
     assert.equal(pickedCard(), stays ? "/code/a" : null);
+  });
+}
+
+/** What main.js has read for ALL when s1, the active one, and s2 both lead to the repo web, whose cards are listed as those of `first`. Only the spaces in `open` are in Herdr. */
+function sharedBy(first: string, open: string[], cards: object[]): any {
+  const all: any = allOf(cards);
+  const reads = open.map((herdrSpace) => ({ ...all.reads[1], herdrSpace }));
+  return { ...all, names: Object.fromEntries(open.map((id) => [id, id])), reads, cards: all.cards.map((one: object) => ({ ...one, herdrSpace: first })) };
+}
+/** Each row is what follows the pick of the card /code/a, which both spaces have and which is listed as one of s2, and ends with the card gone. */
+const SHARED_READS: [what: string, then: (readsAll: (all: object) => void) => void][] = [
+  ["ALL has ended and the active space's read doesn't have it", () => {
+    world.kept["hive-all-spaces"] = null;
+    reads({ ...ONE, repo: "/code/web", cards: [] });
+  }],
+  ["the other space was closed in Herdr and a read for ALL doesn't have it", (readsAll) => [[card("a")], []].forEach((cards) => readsAll(sharedBy("s1", ["s1"], cards)))],
+  ["you went to the other space before, chose ALL there, and the first was closed", (readsAll) => {
+    for (const space of world.spaces) space.active = space.id === "s2";
+    world.kept["hive-all-spaces"] = { space: "s2", choice: 2 };
+    for (const cards of [[card("a")], []]) readsAll(sharedBy("s2", ["s2"], cards));
+  }],
+];
+for (const [what, then] of SHARED_READS) {
+  test(`with ALL chosen, a picked card of a repo that two spaces lead to is no longer picked once ${what}`, async () => {
+    const { seenEach }: any = await import("../../herdr/mods/hive/all-spaces.js");
+    newWorld({ kept: { "hive-all-spaces": { space: "s1", choice: 1 }, "hive-seen": { ...ONE, cards: [] }, "hive-seen-all": sharedBy("s2", ["s1", "s2"], [card("a")]) }, spaces: [{ id: "s1", name: "one", active: true, tabs: [] }, { id: "s2", name: "two", active: false, tabs: [] }] });
+    pickCard("/code/a", context());
+    assert.equal(pickedCard(), "/code/a");
+    then((all) => {
+      world.kept["hive-seen-all"] = all;
+      lookAtPickIn(seenEach(), context());
+    });
+    assert.equal(pickedCard(), null);
   });
 }
 

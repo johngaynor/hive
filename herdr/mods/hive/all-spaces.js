@@ -146,7 +146,7 @@ export function seenIn(space) {
 
 /**
  * What `seenIn` gives of the space of the card in `folder`, among those that `listed` has, with the `spaceName` that the
- * card's row shows. With no such card there, it has no cards. It is what `seen` gives with ALL not chosen, and before a
+ * card's row shows. When the active space was read with that card too, since its repo is of both, it is of that one. With no such card there, it has no cards. It is what `seen` gives with ALL not chosen, and before a
  * read for it has worked.
  */
 export function seenFor(folder) {
@@ -154,7 +154,9 @@ export function seenFor(folder) {
   if (!all || cards === undefined) return seen();
   const card = cards.find((one) => one.folder === folder);
   if (card === undefined) return { space, cards: [], problem };
-  const its = seenIn(card.herdrSpace);
+  const active = activeId();
+  const isOfActive = seenAll().reads?.some(({ herdrSpace, cards }) => herdrSpace === active && cards.some((one) => one.folder === folder)) ?? false;
+  const its = seenIn(isOfActive ? active : card.herdrSpace);
   return { ...its, cards: its.cards.map((one) => (one.folder === folder ? { ...one, spaceName: card.spaceName } : one)) };
 }
 
