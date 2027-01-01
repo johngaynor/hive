@@ -34,6 +34,8 @@ const HIVES = (used: string | null) => ["default", "docs"].map((name) => {
   const folder = path.join(import.meta.dirname, "../../factories", name);
   return { name, whose: "hive", folder, called: `hive's factory ${name}`, used: name === used, graph: graphIn(folder) };
 });
+/** The hive.yaml of a space that goes through hive's default, since it has none of its own by that name, as inSpace gives it one unless it is given a file. */
+const HIVES_DEFAULT = "factory: default\n";
 /** What it prints of the factory small of the space acme in `space`, which is in use, without its graph or its problems. */
 const smallOf = (space: string) => ({ name: "small", whose: "space", folder: path.join(space, "factories/small"), called: "the space acme's factory small", used: true });
 /** What space.ts prints of the designs of a space that names none. */
@@ -79,7 +81,7 @@ const unread = (call: string, link: string) => ({ problem: `hive can't read your
 /** The space acme with no link in its repos/, and the folder of a repo that is in no space. */
 function unlinked(t: TestContext): { space: string; checkout: string } {
   const { checkout } = clonedRepo(t, { space: false });
-  const space = inSpace(t, checkout);
+  const space = inSpace(t, checkout, { file: HIVES_DEFAULT });
   rmSync(path.join(space, "repos"), { recursive: true });
   mkdirSync(path.join(space, "repos"));
   return { space, checkout };
@@ -126,13 +128,13 @@ const PRINTS: [what: string, make: (t: TestContext) => [name: string, folder: st
   }],
   ["the space of the name, with one repo and no CLAUDE.md, and not the one that the folder is in", (t) => {
     const { checkout } = clonedRepo(t, { space: false });
-    return ["acme", clonedRepo(t).checkout, plain(inSpace(t, checkout), [repoAt(checkout)])];
+    return ["acme", clonedRepo(t).checkout, plain(inSpace(t, checkout, { file: HIVES_DEFAULT }), [repoAt(checkout)])];
   }],
   ["that there is none, for a folder in no checkout", (t) => ["", path.dirname(clonedRepo(t).checkout), { space: null }]],
   ["that there is none, for a checkout that no space links", (t) => ["", clonedRepo(t, { space: false }).checkout, { space: null }]],
   ["that there is none, for no folder", () => ["", "", { space: null }]],
   ["the space whose own folder it is, also with no repo", (t) => {
-    const space = inSpace(t, clonedRepo(t, { space: false }).checkout);
+    const space = inSpace(t, clonedRepo(t, { space: false }).checkout, { file: HIVES_DEFAULT });
     rmSync(path.join(space, "repos"), { recursive: true });
     return ["", space, plain(space)];
   }],
@@ -179,7 +181,7 @@ const PRINTS: [what: string, make: (t: TestContext) => [name: string, folder: st
   }],
   ["the space that links the repo of the checkout, for a name that no space has", (t) => {
     const { checkout } = clonedRepo(t, { space: false });
-    return ["gone", checkout, plain(inSpace(t, checkout), [repoAt(checkout)])];
+    return ["gone", checkout, plain(inSpace(t, checkout, { file: HIVES_DEFAULT }), [repoAt(checkout)])];
   }],
   ["why it can't tell, for a checkout that two spaces link", (t) => {
     const { checkout } = clonedRepo(t, { space: false });

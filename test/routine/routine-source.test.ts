@@ -210,7 +210,8 @@ test("a routine of the factory that hive ships is used in place of one of its na
   const { routines, run } = withOwn(t, "flaky-tests");
   const ofFactory = path.join(routines, "../factories/default/routines");
   for (const name of ["flaky-tests", "security"]) writeFileSync(path.join(addRoutine(ofFactory, name), "stages/find.md"), `The factory's prompt of ${name}.\n`);
-  const { checkout } = clonedRepo(t); // Its space names hive's factory default.
+  const { checkout } = clonedRepo(t, { space: false });
+  inSpace(t, checkout, { file: "factory: hive:default\n" });
   const folder = reporting(t);
   for (const name of ["flaky-tests", "security"]) {
     const { status, stderr } = run(checkout, name);
@@ -258,7 +259,8 @@ test("while source.yaml can't be used, hive do starts the automation of a name, 
   const { routines, run } = withOwn(t);
   writeFileSync(path.join(routines, "source.yaml"), `${GOOD}more: 1\n`);
   const claude = fakeClaude(t, [asks]);
-  const { checkout } = clonedRepo(t);
+  const { checkout } = clonedRepo(t, { space: false });
+  inSpace(t, checkout, { file: "factory: hive:default\n" }); // It has the automation update-readme.
   const before = stateOf(checkout);
   const none = run(checkout, "nope");
   assert.deepEqual([none.status, none.stdout, none.stderr], [1, "", "The routines that routines/source.yaml names can't be used:\n- routines/source.yaml: it has the key more, and it can have only source and path\n"]);
@@ -330,7 +332,7 @@ for (const [what, make] of OF_FACTORY) {
 /** The space acme, with one repo, whose factory ours extends factories/default of acme/parts, which `change` changes. Nothing of that is fetched yet. */
 function oursExtends(t: TestContext, change: (factory: string) => void) {
   const shared = sharedDefault(t, change, { ownHome: false });
-  const gone = () => rmSync(path.dirname(shared.fetched), { recursive: true, force: true });
+  const gone = () => shared.kept().forEach((sha) => rmSync(path.join(shared.fetched, sha), { recursive: true, force: true }));
   t.after(gone); // The home is that of all the tests here.
   const { checkout } = clonedRepo(t, { space: false });
   const factory = strict(path.join(inSpace(t, checkout, { file: "factory: ours\n" }), "factories/ours"), shared.sha);

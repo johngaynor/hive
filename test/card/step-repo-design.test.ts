@@ -106,7 +106,7 @@ for (const step of ["build", "review"]) {
   for (const [what, repoYaml, spaceYaml, got, opens, twoRepos] of SPACE_DESIGNS) {
     test(`the agent of ${step} is told of and gets a copy of the ${twoRepos ? "repo's designs over the space's" : "space's designs over the repo's"}, when ${what}`, async (t) => {
       const { checkout, commitToOrigin } = clonedRepo(t, { space: false });
-      const space = inSpace(t, checkout, { file: `factory: default\n${spaceYaml}` });
+      const space = inSpace(t, checkout, { file: `factory: default\n${spaceYaml}`, factories: ["default"] });
       if (twoRepos) linkSecondRepo(t, space, checkout);
       commitToOrigin("hive.yaml", repoYaml);
       const folder = path.join(path.dirname(checkout), "card");
@@ -205,7 +205,7 @@ test("with a .hive-design that can't be opened, a step in a repo that names a de
 
 test("a design that the user saved through a link of theirs to a folder elsewhere is copied in as files, and the next step takes the copy", async (t) => {
   const { checkout } = clonedRepo(t, { space: false });
-  const space = inSpace(t, checkout, { file: `factory: default\n${ONLY_PROTOTYPES}` });
+  const space = inSpace(t, checkout, { file: `factory: default\n${ONLY_PROTOTYPES}`, factories: ["default"] });
   const folder = path.join(path.dirname(checkout), "card");
   git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
   const elsewhere = path.join(path.dirname(checkout), "designs");
@@ -233,7 +233,7 @@ for (const step of ["build", "review"]) {
   for (const [what, saved, card, bySpace] of PROTOTYPE_ARTBOARDS) {
     test(`the agent of ${step} is told the file of an artboard of the repo's prototypes doc that the card links, ${what}`, async (t) => {
       const { checkout, commitToOrigin } = clonedRepo(t, { space: bySpace === undefined });
-      const space = bySpace === undefined ? null : inSpace(t, checkout, { file: `factory: default\n${ONLY_PROTOTYPES}` });
+      const space = bySpace === undefined ? null : inSpace(t, checkout, { file: `factory: default\n${ONLY_PROTOTYPES}`, factories: ["default"] });
       // Where the space names it, the repo names another doc, whose link the card's doesn't match.
       commitToOrigin("hive.yaml", `design:\n  prototypes: ${space === null ? PROTOTYPES : "https://claude.ai/design/p/abc/artifact/old-prototypes"}\n`);
       const folder = path.join(path.dirname(checkout), "card");

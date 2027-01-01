@@ -8,7 +8,7 @@ import type { TestContext } from "node:test";
 import { factoryOf } from "../../src/space/space.ts";
 import { git } from "../../src/git/git.ts";
 import { lockWatch } from "../../src/watch/file.ts";
-import { DEFAULT, clonedRepo, inSpace, linkSecondRepo, ownSpaceFolder } from "../fake-claude.ts";
+import { clonedRepo, inSpace, linkSecondRepo, ownDefault, ownSpaceFolder } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 import "../leftovers.ts";
 import { SPACES, labelsNote, linkedOutside, spacesAndRepos, twoRepos } from "./space-shared.ts";
@@ -31,7 +31,7 @@ test("hive space repo puts the new repo in place of the space's links, and hive 
   const there = watching(b);
   assert.equal(there.status, 0, there.stderr);
   assert.deepEqual(watching(space), there);
-  assert.equal(factoryOf(b), DEFAULT);
+  assert.equal(factoryOf(b), ownDefault(space));
 });
 
 test("hive space repo makes the space's repos when it has none", (t) => {

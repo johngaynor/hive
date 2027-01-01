@@ -155,7 +155,7 @@ for (const [where, args, whose, make] of STARTS) {
   });
 }
 
-/** The space acme with two repos, as ours makes it, where only web goes through ours, whose own routines are called `names`, and api through hive's own. */
+/** The space acme with two repos, as ours makes it, where only web goes through ours, whose own routines are called `names`, and api through the space's own default. */
 function oursForWeb(t: TestContext, where: RunFrom, ...names: string[]) {
   const made = ours(t, where, (factory) => names.forEach((name) => addRoutine(path.join(factory, "routines"), name)));
   writeFileSync(path.join(made.space, "hive.yaml"), "factory: default\nrepo-factories:\n  web: ours\n");
@@ -312,7 +312,9 @@ for (const [what, change, where, below] of LISTS) {
 }
 
 test("hive do with no name, in a repo whose space names the default factory that hive ships, lists its automation update-readme below the routines", (t) => {
-  const { status, stdout, stderr } = hive(clonedRepo(t).checkout, "do");
+  const { checkout } = clonedRepo(t, { space: false });
+  inSpace(t, checkout, { file: "factory: hive:default\n" });
+  const { status, stdout, stderr } = hive(checkout, "do");
   assert.deepEqual([status, stderr], [0, ""]);
   assert.equal(belowRoutines(stdout), `\n\nThe automations of the factory default, each started with node ${CLI} do <automation>:\n  update-readme   Update README\n`);
 });

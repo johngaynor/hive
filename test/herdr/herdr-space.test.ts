@@ -742,7 +742,7 @@ const WITH_OWN = [...CAN_HERE.map((routine) => (routine.name === "security" ? ma
 
 test("the panel has the routines of a factory for the repos whose cards go through it alone, in place of hive's own of the same name, from the folder of a space with two repos and from each repo's", (t) => {
   const { checkout } = clonedRepo(t, { space: false });
-  const space = inSpace(t, checkout, { file: "factory: default\nrepo-factories:\n  api: ours\n", factories: ["ours"] });
+  const space = inSpace(t, checkout, { file: "factory: default\nrepo-factories:\n  api: ours\n", factories: ["default", "ours"] });
   const [api, own] = linkSecondRepo(t, space, checkout) as [string, string];
   for (const name of ["security", "tidy"]) addRoutine(path.join(space, "factories/ours/routines"), name);
   const canIn = (folder: string) => printed<{ routines: RoutinesHere }>(folder).routines.can;
@@ -774,7 +774,7 @@ for (const [what, make, isOffered] of OWN_FACTORY) {
 test("in the folder of a space with two repos, the panel says once that the routines that a factory imports aren't fetched, when that is so of one repo's", async (t) => {
   const { sha, kept } = sharedDefault(t, undefined, { ownHome: false });
   const { checkout } = clonedRepo(t, { space: false });
-  const space = inSpace(t, checkout, { file: "factory: default\nrepo-factories:\n  api: ours\n" });
+  const space = inSpace(t, checkout, { file: "factory: default\nrepo-factories:\n  api: ours\n", factories: ["default"] });
   const [api, own] = linkSecondRepo(t, space, checkout) as [string, string];
   strict(path.join(space, "factories/ours"), sha);
   const shownOf = (...folders: string[]) => routinesHere({ repo: null, repos: folders.map((folder) => ({ name: path.basename(path.dirname(folder)), folder })), unread: [] });
