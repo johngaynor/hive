@@ -88,7 +88,7 @@ test("hive watching in the folder of a space with two repos names the factory of
     t.after(lockWatch(checkout)!);
     return checkout;
   }) as [string, string];
-  const space = inSpace(t, second, { file: "factory: default\nrepo-factories:\n  api: space:small\n", factories: ["small"] });
+  const space = inSpace(t, second, { file: "factory: default\nrepo-factories:\n  api: space:small\n", factories: ["default", "small"] });
   symlinkSync(first, path.join(space, "repos/api"));
   const { status, stdout, stderr } = hive(space, "watching");
   assert.equal(status, 0, stderr);
@@ -96,7 +96,7 @@ test("hive watching in the folder of a space with two repos names the factory of
   assert.ok(api.startsWith(RUNS.replace("<repo>", first)), api);
   assert.ok(api.trimEnd().endsWith(", through the space acme's factory small."), api);
   assert.ok(own.startsWith(RUNS.replace("<repo>", second)), own);
-  assert.ok(own.trimEnd().endsWith(", through hive's factory default."), own);
+  assert.ok(own.trimEnd().endsWith(", through the space acme's factory default."), own);
 });
 
 /** Each row is a way that the links of a space can't be read, how its repos folder comes to that, and why hive then says that it can't. */

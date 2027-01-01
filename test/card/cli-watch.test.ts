@@ -68,12 +68,13 @@ for (const [yaml, runs, space, says] of WATCHING) {
   test(`hive watching says so when ${runs ? "a watch runs" : "no watch runs"}, hive.yaml has ${yaml.trim()} and the repo is in ${space === null ? "no space" : `a space ${space.two ? "of two repos " : ""}that names ${space.own ? "its own" : "hive's"} factory ${space.name}${space.elsewhere ? ", which is for another repo" : ""}`}`, (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t, { space: false });
     commitToOrigin("hive.yaml", yaml);
-    const folder = space === null ? "" : inSpace(t, checkout, { file: `factory: ${space.name}\n`, factories: space.own ? [space.name] : [] });
+    const file = space === null ? "" : `factory: ${space.name}\n`;
+    const folder = space === null ? "" : inSpace(t, checkout, { file, factories: space.own ? [space.name] : [] });
     if (space?.elsewhere) {
       swap(path.join(folder, "factories", space.name), "factory.yaml", "repositories: []", "repositories: [{ owner: acme, name: api }]");
       git(checkout, "remote", "add", "upstream", "https://github.com/acme/web.git");
     }
-    if (space?.two) inSpace(t, clonedRepo(t, { space: false }).checkout);
+    if (space?.two) inSpace(t, clonedRepo(t, { space: false }).checkout, { file }); // The same space, which still has no default of its own.
     if (runs) t.after(lockWatch(checkout)!);
     const { status, stdout, stderr } = hive(checkout, "watching");
     assert.equal(stderr, "");

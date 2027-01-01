@@ -5,7 +5,6 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { HIVE } from "../../src/git/code.ts";
 import { git } from "../../src/git/git.ts";
 import type { Event } from "../../src/card/events.ts";
 import { readLines } from "../../src/card/log.ts";
@@ -13,7 +12,7 @@ import { holdOf, lockStart, readRun, saveRun } from "../../src/card/run-file.ts"
 import type { StoppedBy } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { cardName, makeWorktree, worktreesOf } from "../../src/git/worktree.ts";
-import { FACTORY, ME, SOMEONE, all, clonedRepo, closing, commands, fakeClaude, fakeGh, fakeLinear, inSpace, leaveSpace, loseClaude, loseGit, newRun, setEnv, statusAnswer, swap, until } from "../fake-claude.ts";
+import { FACTORY, ME, SOMEONE, all, clonedRepo, closing, commands, fakeClaude, fakeGh, fakeLinear, inSpace, leaveSpace, loseClaude, loseGit, newRun, ownDefault, setEnv, statusAnswer, swap, until } from "../fake-claude.ts";
 import type { Edit, Told } from "../fake-claude.ts";
 import { NEXT, asks, chain, didFor, folderOf, handoff, idle } from "../fake-watch.ts";
 import { heldFolder, holdFactory } from "../held-factory.ts";
@@ -32,7 +31,7 @@ const FREE: Told = { number: 5, title: "Free card", state: "unstarted", labels: 
 const PARENT: Told = { number: 4, title: "Parent" };
 const blocker = (): Told => ({ number: 3, title: "Blocker" });
 const LINK = "https://linear.app/acme/issue/LAB-5";
-const STARTED = (checkout: string, factory = "hive's factory default") => `LAB-5 has started, since it is in Todo and nothing blocks it. It runs in ${folderOf(checkout, cardName("LAB-5 Free card"))}, on the branch card/${cardName("LAB-5 Free card")}, through ${factory}.`;
+const STARTED = (checkout: string, factory = "the space acme's factory default") => `LAB-5 has started, since it is in Todo and nothing blocks it. It runs in ${folderOf(checkout, cardName("LAB-5 Free card"))}, on the branch card/${cardName("LAB-5 Free card")}, through ${factory}.`;
 
 /** An issue in Todo as the list of a team's issues there gives it. */
 function todoNode({ told, light = told, updatedAt = "2026-01-01T00:00:00.000Z" }: InTodo): object {
@@ -195,7 +194,7 @@ for (const [what, todo, cards, starts, held] of ROWS) {
     await idle(watch);
     const folder = folderOf(checkout, cardName("LAB-5 Free card"));
     if (starts) {
-      assert.equal(readRun(folder)!.from, path.join(HIVE, "factories/default"));
+      assert.equal(readRun(folder)!.from, ownDefault(acmeFolder()));
       assert.deepEqual(said, [STARTED(checkout), "LAB-5 is now In Progress."]);
       assert.deepEqual(changes(), [{ issue: "id-5", state: "progress" }]);
       assert.equal(didFor(checkout, "LAB-5")[0], "LAB-5: Started, since it is in Todo");

@@ -27,7 +27,7 @@ const acme = (t: TestContext, file: string | null, factories: string[] = []) => 
 /** Each row is what is named, the space's own factories, the factory as space-set.ts is given it, and the comment on the factory's line, in the file and as space-set.ts prints it. */
 const SETS: [what: string, own: string[], factory: string, comment: string, shown: string][] = [
   ["one of the space's own", ["small"], "space:small", "for now", "for now"],
-  ["one of hive's that the space has its own of by that name", ["docs"], "hive:docs", "for now", "for now"],
+  ["one of hive's that the space has its own of by that name", ["default"], "hive:default", "for now", "for now"],
   ["one on a line with a control character, which it prints as a sign", ["small"], "space:small", "for\u001b[2K now", "for␛[2K now"],
 ];
 for (const [what, own, factory, comment, shown] of SETS) {
@@ -202,7 +202,7 @@ for (const verb of ["look", "apply"]) {
   test(`space-set.ts ${verb} fails on an error that is neither hive's nor the file system's with its line for the tile, control characters as signs, and leaves the hive.yaml as it was`, (t) => {
     const file = "factory: default\nissues: *a\u001bb\n"; // An alias to nothing, which the yaml package only finds as it writes the file, and quotes.
     const space = acme(t, file);
-    const { status, stdout, stderr } = run(verb, "factory", "acme", "hive:docs");
+    const { status, stdout, stderr } = run(verb, "factory", "acme", "hive:default");
     assert.deepEqual({ status, stdout, stderr }, { status: 1, stdout: "", stderr: "Error: Unresolved alias (the anchor must be set before the alias): a␛b\n" });
     assert.equal(readFileSync(path.join(space, "hive.yaml"), "utf8"), file);
   });
@@ -215,7 +215,7 @@ test("space-set.ts fails with how to call it, and changes nothing, when it is ca
   const file = `factory: default\ndesign:\n  system: ${SYSTEM}\n`;
   const space = acme(t, file);
   const design = ["apply", "design", "acme", "system"];
-  for (const args of [["set", "factory", "acme", "hive:docs"], ["apply", "logo", "acme", "hive:docs"], ["apply", "factory", "acme"], ["apply", "factory", "acme", "hive:docs", "more"], design, [...design, ""], [...design, PROTOTYPES], [...design, "remove", "more"], [...design, "set"], [...design, "set", PROTOTYPES, "more"], ["look", "update"], ["look", "update", "acme", SHOWN], ["apply", "update", "acme"], ["apply", "update", "acme", "[half"], ["apply", "update", "acme", "[]"], ["apply", "update", "acme", "{}"], ["apply", "update", "acme", "[null]"], ["apply", "update", "acme", SHOWN.replace(/a{40}/, "main")], ["apply", "update", "acme", SHOWN, "more"]]) {
+  for (const args of [["set", "factory", "acme", "hive:default"], ["apply", "logo", "acme", "hive:default"], ["apply", "factory", "acme"], ["apply", "factory", "acme", "hive:default", "more"], design, [...design, ""], [...design, PROTOTYPES], [...design, "remove", "more"], [...design, "set"], [...design, "set", PROTOTYPES, "more"], ["look", "update"], ["look", "update", "acme", SHOWN], ["apply", "update", "acme"], ["apply", "update", "acme", "[half"], ["apply", "update", "acme", "[]"], ["apply", "update", "acme", "{}"], ["apply", "update", "acme", "[null]"], ["apply", "update", "acme", SHOWN.replace(/a{40}/, "main")], ["apply", "update", "acme", SHOWN, "more"]]) {
     const { status, stdout, stderr } = run(...args);
     assert.deepEqual([status, stdout], [1, ""], args.join(" "));
     assert.match(stderr, /Error: Give look or apply, and then factory, the space's name and the factory, .* or design, the space's name, the kind of design and either set and its link or remove, as in look design acme system remove, or update and the space's name, and with apply the imports that the look gave, as JSON\.$/m);

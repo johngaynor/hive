@@ -9,6 +9,7 @@ import type { TestContext } from "node:test";
 import { git } from "../../src/git/git.ts";
 import { ROUTINE, clonedRepo, inSpace, setEnv } from "../fake-claude.ts";
 import { FACTORY } from "../fake-cli.ts";
+import { PARTS_COMMIT } from "./shipped-shared.ts";
 
 export function tempFolder(t: TestContext): string {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
@@ -50,8 +51,8 @@ export function sharedRepo(t: TestContext, { ownHome = true, named = "acme/parts
   };
   const sources = path.join(homedir(), ".hive/sources");
   const fetched = path.join(sources, "exact/github.com", named);
-  /** What is in the folder that holds the repo's commits, a fetch's own folder too. */
-  const kept = () => (existsSync(fetched) ? readdirSync(fetched).sort() : []);
+  /** What is in the folder that holds the repo's commits, a fetch's own folder too, but for the commit that fetchShipped put there, which is none of this repo's. */
+  const kept = () => (existsSync(fetched) ? readdirSync(fetched).filter((name) => name !== PARTS_COMMIT).sort() : []);
   return { repo, commit, sources, fetched, kept };
 }
 

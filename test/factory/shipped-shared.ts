@@ -1,6 +1,7 @@
 // Gives the tests the repo that hive's own factories, factories/default and
-// factories/docs, import, and that routines/source.yaml has its routines in, so
-// that no test asks GitHub for it. It calls no test(), since test/count.ts loads it only once, and it
+// factories/docs, import, and that routines/source.yaml has its routines in, and
+// the made-up one that the own factory of a test's space extends, so that no test
+// asks GitHub for them. It calls no test(), since test/count.ts loads it only once, and it
 // doesn't import fake-claude.ts, which calls it.
 
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -126,18 +127,32 @@ function writeManifest(folder: string, name: string, workers: string[]): void {
   writeFileSync(path.join(folder, MANIFEST), `schemaVersion: "0.2.0"\nbundles:\n  ${name}:\n    blueprints: [${name}]\n    workers: [${workers.join(", ")}]\n`);
 }
 
+/** The commit of the made-up repo acme/parts that has the factory that a space's own default extends. fetchShipped puts that factory where hive keeps it, so hive has no need to fetch it. No repo has the commit, so a fetch of it fails, as hive tries one after unfetchShipped. */
+export const PARTS_COMMIT = "cafe".repeat(10);
+
+/** Writes the space's own factory default in `space`, which takes its blueprint and its workers from the factory of acme/parts at PARTS_COMMIT. */
+export function writeOwnDefault(space: string): void {
+  const factory = path.join(space, "factories/default");
+  mkdirSync(path.join(factory, "imports"), { recursive: true });
+  writeFileSync(path.join(factory, "factory.yaml"), 'schemaVersion: "0.2.0"\nname: Default\nrepositories: []\nworkerDefaults: { harness: { type: claude-code, model: "" } }\nblueprint: { extends: base/default }\n');
+  writeFileSync(path.join(factory, "imports/base.yaml"), `source: acme/parts@${PARTS_COMMIT}\npath: factories/default\nblueprints: { include: [default] }\nworkers: { include: [foreman, reviewer] }\n`);
+}
+
 /**
- * Puts hive's routines and what hive's own factories import in `home`, where hive
- * keeps what it has fetched, at the commit that routines/source.yaml and the import
- * files name, so only once for each home. Each factory is a copy of the test
- * factory, with its workers renamed as SHIPPED says, and with the skills, the
- * automations and the scorers there, each with a line of text. Each routine is a
- * copy of the test routine, with its step, its worker, its description and hive's
- * own keys as ROUTINES says, and with a line for its prompt and one for its worker
- * that have the routine's name. Each has the export manifest that it has in
+ * Puts hive's routines, what hive's own factories import and the factory that
+ * writeOwnDefault extends in `home`, where hive keeps what it has fetched, at the
+ * commit that routines/source.yaml and the import files name, so only once for each
+ * home. The last is a plain copy of the test factory. Each that hive's own import is
+ * a copy of it too, with its workers renamed as SHIPPED says, and with the skills,
+ * the automations and the scorers there, each with a line of text. One whose folder
+ * in factories/ is gone is left out. Each routine is a copy of the test routine, with
+ * its step, its worker, its description and hive's own keys as ROUTINES says, and
+ * with a line for its prompt and one for its worker that have the routine's name.
+ * Each of these but the plain copy has the export manifest that it has in
  * hive-factories, with one bundle.
  */
 export function fetchShipped(home: string): void {
+  cpSync(path.join(import.meta.dirname, "../fixture/factory"), path.join(home, ".hive/sources/exact/github.com/acme/parts", PARTS_COMMIT, "factories/default"), { recursive: true });
   for (const [name, { step, worker, description, subagents, top }] of Object.entries(ROUTINES)) {
     const routine = shippedRoutine(name, home);
     cpSync(path.join(import.meta.dirname, "../fixture/routine"), routine, { recursive: true });
@@ -153,6 +168,7 @@ export function fetchShipped(home: string): void {
     writeManifest(routine, name, [worker]);
   }
   for (const [name, { workers, skills, automations, scorers }] of Object.entries(SHIPPED)) {
+    if (!existsSync(path.join(import.meta.dirname, "../../factories", name))) continue;
     const factory = importOf(home, `factories/${name}`);
     cpSync(path.join(import.meta.dirname, "../fixture/factory"), factory, { recursive: true });
     const spec = path.join(factory, "factory.yaml");

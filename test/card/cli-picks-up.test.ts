@@ -52,7 +52,7 @@ test("with .hive-design in a stopped card's worktree replaced by a link, hive re
   const claude = fakeClaude(t, [answered("main", { status: "failed", handoff: "It can't be planned." })]);
   const { checkout } = clonedRepo(t, { space: false });
   const link = "https://claude.ai/design/p/abc/artifact/prototypes";
-  const space = inSpace(t, checkout, { file: `factory: default\ndesign:\n  prototypes: ${link}\n` });
+  const space = inSpace(t, checkout, { file: `factory: default\ndesign:\n  prototypes: ${link}\n`, factories: ["default"] });
   mkdirSync(path.join(space, "design/prototypes/project"), { recursive: true });
   writeFileSync(path.join(space, "design/prototypes/project/A.dc.html"), "<html>A</html>");
   writeFileSync(path.join(space, "design/saved.json"), JSON.stringify({ prototypes: { link, at: "2026-12-19T16:46:18.000Z" } }));

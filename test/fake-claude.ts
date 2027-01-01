@@ -17,7 +17,7 @@ import { makeWorktree } from "../src/git/worktree.ts";
 import { HiveError } from "../src/error.ts";
 import { lockRun } from "../src/card/run-file.ts";
 import type { CaseCard, Run, Slice, Taken } from "../src/card/run-types.ts";
-import { fetchShipped } from "./factory/shipped-shared.ts";
+import { fetchShipped, writeOwnDefault } from "./factory/shipped-shared.ts";
 import "./leftovers.ts";
 
 process.env.HIVE_DISPATCHER_PORT = "0"; // Any that is free, since test files run at once, and whoever runs them may have a dispatcher on the usual one.
@@ -37,7 +37,7 @@ export function letTestsRun(home: string): void {
 }
 letTestsRun(home);
 
-// hive's own factories and routines import a repo on GitHub, so what they import is there as if hive had fetched it before.
+// A space's own default, and hive's own factories and routines, import a repo on GitHub, so what they import is there as if hive had fetched it before.
 fetchShipped(home);
 process.env.GIT_ALLOW_PROTOCOL = "file:ext"; // So that a test that would fetch over the network all the same fails, rather than reach it. A few tests stand in for a remote with git's ext.
 
@@ -982,13 +982,26 @@ export function leaveSpace(checkout: string): void {
   rmSync(path.join(home, ".hive/spaces", ownSpace(checkout)), { recursive: true });
 }
 
-/** Puts the repo with its main folder in `checkout` in the space called `name`, whose hive.yaml says `file`, or isn't there when that is null. The space has a factory of its own by each name in `factories`, a copy of the test factory. The space is made in the tests' own home folder, and goes when the test ends. Gives back its folder. */
-export function inSpace(t: TestContext, checkout: string, { name = "acme", file = "factory: default\n", factories = [] }: { name?: string; file?: string | null; factories?: string[] } = {}): string {
+/** The folder of the factory called default that `space` has of its own. */
+export const ownDefault = (space: string) => path.join(space, "factories/default");
+
+/**
+ * Puts the repo with its main folder in `checkout` in the space called `name`,
+ * whose hive.yaml says `file`, or isn't there when that is null. The space has a
+ * factory of its own by each name in `factories`, a copy of the test factory. With
+ * no `file`, hive.yaml says `factory: default`, and the space has that one of its
+ * own too, which extends a factory of the made-up repo acme/parts unless
+ * `factories` has it. So a test that needs hive's own default, or a space with no
+ * factory of its own, gives a `file`, which can say the same. The space is made in
+ * the tests' own home folder, and goes when the test ends. Gives back its folder.
+ */
+export function inSpace(t: TestContext, checkout: string, { name = "acme", file, factories = [] }: { name?: string; file?: string | null; factories?: string[] } = {}): string {
   const space = path.join(home, ".hive/spaces", name);
   t.after(() => rmSync(space, { recursive: true, force: true }));
   mkdirSync(path.join(space, "repos"), { recursive: true });
   symlinkSync(checkout, path.join(space, "repos", path.basename(path.dirname(checkout)))); // Each clonedRepo is called repo, and only the folder it is in has a name of its own.
-  if (file !== null) writeFileSync(path.join(space, "hive.yaml"), file);
+  if (file !== null) writeFileSync(path.join(space, "hive.yaml"), file ?? "factory: default\n");
+  if (file === undefined && !factories.includes("default")) writeOwnDefault(space);
   for (const factory of factories) cpSync(FACTORY, path.join(space, "factories", factory), { recursive: true });
   return space;
 }
@@ -1096,7 +1109,7 @@ export function subagentEvent(id: string, description: string | undefined, type:
   return `${JSON.stringify({ type, message: { content }, parent_tool_use_id: id, agent_id: `task-${id}`, task_description: description })}\n`;
 }
 
-/** The test factory, for a test that needs some factory to run a card through, so that a change to one that hive ships doesn't break it. A card that starts through a space's `factory: default` goes through what DEFAULT expands to instead, which here has the same steps, workers and prompts. */
+/** The test factory, for a test that needs some factory to run a card through, so that a change to one that hive ships doesn't break it. A card that starts through a space that inSpace made with no `file` goes through what the space's own default expands to instead, which has the same steps, workers and prompts. */
 export const FACTORY = path.join(import.meta.dirname, "fixture/factory");
 
 /** The test routine, which imports nothing, for a test that needs some routine to change a copy of, or one that has all of its own files. Its one step is `find`, and its worker `finder`. */
@@ -1187,10 +1200,10 @@ syncBuiltinESMExports();
 /** Who can read, write and open a file or folder, such as 0o600. */
 export const modeOf = (file: string) => statSync(file).mode & 0o777;
 
-/** The default factory that hive ships, which a space's `factory: default` leads to, for a test to compare with. It extends an import, so a run through it has this in `from`. What it imports is a copy of the test factory here, as fetchShipped puts it. */
+/** The default factory that hive ships, for a test of hive's own folder, or of which factory a space's hive.yaml leads to. A space's `factory: default` leads to it only when the space has none of its own by that name, which one that inSpace made with no `file` has. It extends an import, so a run through it has this in `from`. What it imports is a copy of the test factory here, as fetchShipped puts it. */
 export const DEFAULT = path.join(import.meta.dirname, "../factories/default");
 
-/** The other factory that hive ships. In the tests it has the steps of the test factory too, but its workers are writer and editor. */
+/** The other factory that hive ships, for the same tests. In the tests it has the steps of the test factory too, but its workers are writer and editor. */
 export const DOCS = path.join(import.meta.dirname, "../factories/docs");
 
 /** A run through the test factory that nothing has happened in yet. */

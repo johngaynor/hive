@@ -35,7 +35,7 @@ import { worktreesOf } from "../git/worktree.ts";
 import { HOLDS, NoOrigin, asLastFetched, asOnOrigin, heldIn, pathOf } from "./repo-factory.ts";
 import type { HeldFactory, RepoAt } from "./repo-factory.ts";
 import { keptNewest } from "./newest.ts";
-import { sharedOf } from "./shared.ts";
+import { USUAL_SOURCE, sharedOf } from "./shared.ts";
 import type { SharedImport } from "./shared.ts";
 
 const FACTORIES = path.join(import.meta.dirname, "../../factories");
@@ -1368,8 +1368,7 @@ export function resolveFactory(space: string, written: string, repo?: RepoAt): R
 function noSpace(repo: string, all: string): string {
   return `${repo} is in no space, so hive can't tell which factory its cards go through. To make a space for it, with a name of your choice:
   hive space new <name> --repo "${repo}"
-Its cards then go through hive's factory default. To have them go through another, add --factory <factory>.
-${listed()}
+Its cards then go through a factory of the space's own, which extends factories/default of ${USUAL_SOURCE}. To extend another one there, add --factory <name>.
 To put the repo in a space that you have already, link to it from the space's repos:
   ln -s "${repo}" "${path.join(all, "<name>")}/repos/"
 The space gets the label Space/<name> in the Linear team that the repo's hive.yaml names in issues, as the watch makes it. A card in Todo needs that label to start.`;

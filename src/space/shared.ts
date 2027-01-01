@@ -22,7 +22,7 @@ export interface SharedImport {
   asked?: string;
 }
 
-/** The shared repo that hive space factory --extend takes a factory from when it is given no source. */
+/** The shared repo that hive space new and hive space factory --extend take a factory from when they are given no source. */
 export const USUAL_SOURCE = "johngaynor/hive-factories";
 
 /** Gives what newestOf does, and asks each repo only once, however often it is called for it. Each commit that GitHub gives is kept, as keepNewest does. */

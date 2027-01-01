@@ -32,10 +32,10 @@ test("list_spaces gives each space by name with its repos, and no why where all 
 /** Why something can't be used: the whole text, or how it looks where git or the system words it. */
 type Why = string | RegExp | null;
 
-/** Makes the space beta, whose hive.yaml says `file`, with a factory small of its own and two repos: acme/web, whose link has the name `link`, and acme/api, whose link is api. */
+/** Makes the space beta, whose hive.yaml says `file`, with the factories default and small of its own and two repos: acme/web, whose link has the name `link`, and acme/api, whose link is api. */
 function twoRepos(t: TestContext, file: string) {
   const { checkout: own, link } = aRepo(t);
-  const space = inSpace(t, own, { name: "beta", file, factories: ["small"] });
+  const space = inSpace(t, own, { name: "beta", file, factories: ["default", "small"] });
   const [api] = linkSecondRepo(t, space, own);
   onGitHub(own, "web");
   onGitHub(api!, "api");
@@ -210,7 +210,7 @@ const WRONG: [what: string, make: (t: TestContext) => { why: Why; repos: [name: 
     "the factory that one of its repos holds isn't for that repo as last fetched",
     (t) => {
       const { checkout, link } = aRepo(t);
-      inSpace(t, checkout, { name: "beta", file: `factory: default\nrepo-factories: { ${link}: repo:small }\n` });
+      inSpace(t, checkout, { name: "beta", file: `factory: default\nrepo-factories: { ${link}: repo:small }\n`, factories: ["default"] });
       holdFactory(checkout, "small", (folder) => swap(folder, "factory.yaml", "repositories: []", "repositories: [{ owner: acme, name: app }]"));
       git(checkout, "fetch", "--quiet", "origin");
       return { why: null, repos: [[link, `the repo ${link}'s factory small is for acme/app, not for the repo in <path>, which has no remote on GitHub, as last fetched.${MAY_START}`]] };
@@ -368,7 +368,7 @@ test("list_spaces hides a token and each path, also one with a space in it, and 
   inSpace(t, aRepo(t).checkout, { name: "b-long", file: `factory: ${long}\n` });
   smallIsFor(inSpace(t, spaced(aRepo(t).checkout), { name: "c my space", file: "factory: small\n", factories: ["small"] }), "app");
   const { folder } = makeWorktree(spaced(aRepo(t).checkout), "A card");
-  symlinkSync(folder, path.join(inSpace(t, aRepo(t).checkout, { name: "d-tree", file: "factory: default\nrepo-factories: { web: docs }\n" }), "repos/web"));
+  symlinkSync(folder, path.join(inSpace(t, aRepo(t).checkout, { name: "d-tree", file: "factory: default\nrepo-factories: { web: default }\n", factories: ["default"] }), "repos/web"));
 
   const { found } = await listSpaces(await startRemote(t));
   const whole = `<path> names the factory ${long}, which neither the space nor hive has.`;

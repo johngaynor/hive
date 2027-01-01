@@ -11,7 +11,7 @@ import { listRoutines } from "../../src/cli/cards.ts";
 import { importing, sharedRoutine, withImports } from "../factory/imports-shared.ts";
 import { ROUTINES, fetchShipped, unfetchShipped } from "../factory/shipped-shared.ts";
 import { isGoing, rowsIn, startDispatcher } from "../dispatching.ts";
-import { ROUTINE, answered, clonedRepo, commands, holdWorktrees, letTestsRun, setEnv, until } from "../fake-claude.ts";
+import { ROUTINE, answered, clonedRepo, commands, holdWorktrees, inSpace, letTestsRun, setEnv, until } from "../fake-claude.ts";
 import { STOP } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
 import { HAS_SANDBOX, whereNoSandboxStarts } from "../mac-sandbox.ts";
@@ -231,7 +231,8 @@ for (const [what, isThere, ends] of IMPORTING) {
 const UNFETCHED = /^The routines that routines\/source\.yaml names can't be used:\n- routines\/source\.yaml: git couldn't fetch [0-9a-f]{40} of johngaynor\/hive-factories: [^\n]+\n$/;
 
 test("while the commit of hive's own routines can't be fetched, hive do of one says only that and fails, starts no agent, and leaves nothing", (t) => {
-  const { checkout } = clonedRepo(t);
+  const { checkout } = clonedRepo(t, { space: false });
+  inSpace(t, checkout, { file: "factory: hive:default\n" }); // Its import can't be fetched either, and isn't what hive says.
   const here = commands(t, { claude: 'touch "$(dirname "$0")/started"' });
   const before = stateOf(checkout);
   unfetchShipped(t);
