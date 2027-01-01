@@ -25,10 +25,12 @@ const KEPT = "repo-factories";
 /** The folder at a repo's root that its factories are in. */
 export const HOLDS = "factories";
 
-/** A factory that a repo holds: the folder that it is written into, and why it wasn't, when something in it is no file or hive can't write it. */
+/** A factory that a repo holds: the folder that it is written into, and why it wasn't, when something in it is no file, git's objects of it can't be gone by, or hive can't write it. */
 export interface HeldFactory {
   folder: string;
   problems?: string[];
+  /** Only with problems that are of this computer, which a card that starts meets too, whatever origin has by then. */
+  isUnkept?: true;
 }
 
 /** That the repo has no origin, so that it surely holds no factory that a card can go through. */
@@ -66,9 +68,18 @@ export class RepoAt {
     return `origin's default branch${this.isLastFetched ? " as last fetched" : ""}`;
   }
 
-  /** The names of the factories that it holds, in order: the folders with a factory.yaml, since a repo may have a factories/ for something else. */
+  /** The names of the factories that it holds, in order: the folders with a factory.yaml, since a repo may have a factories/ for something else, and those of which hive can't tell, whose problems `held` gives. */
   names(): string[] {
-    return [...this.trees()].filter(([name, tree]) => isThere(path.join(this.folderOf(name, tree), SPEC)) || hasCheckedAt(this.checkout, tree, SPEC, `${HOLDS}/${name}`)).map(([name]) => name).sort();
+    return [...this.trees()].filter(([name, tree]) => isThere(path.join(this.folderOf(name, tree), SPEC)) || this.mayHaveSpec(name, tree)).map(([name]) => name).sort();
+  }
+
+  private mayHaveSpec(name: string, tree: string): boolean {
+    try {
+      return hasCheckedAt(this.checkout, tree, SPEC, pathOf(name));
+    } catch (error) {
+      if (error instanceof HiveError) return true;
+      throw error;
+    }
   }
 
   /** The factory called `name`, written into its folder in ~/.hive unless it is there already, or null when the repo has no such folder. What a factory has to have isn't looked at. */
@@ -77,14 +88,24 @@ export class RepoAt {
     if (tree === undefined) return null;
     const folder = this.folderOf(name, tree);
     if (isFolder(folder)) return { folder };
-    const read = readFolderChecked(this.checkout, tree, `${HOLDS}/${name}`);
+    const read = this.read(name, tree);
     if ("problems" in read) return { folder, problems: read.problems };
     try {
       keep(folder, tree, read.files);
       return { folder };
     } catch (error) {
       if (!isOfFiles(error)) throw error;
-      return { folder, problems: [`hive can't keep it in ~/.hive/${KEPT}: ${error.message}`] };
+      return { folder, problems: [`hive can't keep it in ~/.hive/${KEPT}: ${error.message}`], isUnkept: true };
+    }
+  }
+
+  /** What readFolderChecked gives of the factory called `name`. That git's objects of it can't be gone by is a problem of this factory alone. */
+  private read(name: string, tree: string): ReturnType<typeof readFolderChecked> {
+    try {
+      return readFolderChecked(this.checkout, tree, pathOf(name));
+    } catch (error) {
+      if (error instanceof HiveError) return { problems: [error.message] };
+      throw error;
     }
   }
 

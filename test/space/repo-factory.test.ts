@@ -11,12 +11,12 @@ import type { TestContext } from "node:test";
 import { readRun } from "../../src/card/run-file.ts";
 import { expanded } from "../../src/factory/expand.ts";
 import { graphOf, readFactory } from "../../src/factory/factory.ts";
-import { fileOf, git } from "../../src/git/git.ts";
+import { fileOf, git, gitBytes } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { DEFAULT, DOCS, FACTORY, clonedRepo, commitAll, fakeClaude, inSpace, swap } from "../fake-claude.ts";
 import { asks, hive } from "../fake-cli.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
-import { commitOfTree, folderEntry, heldFolder, holdFactory } from "../held-factory.ts";
+import { commitOfTree, folderEntry, heldFolder, holdFactory, writeTree } from "../held-factory.ts";
 import "../leftovers.ts";
 
 const PLAN = "stages/plan.md";
@@ -277,6 +277,30 @@ for (const [where, name] of ESCAPES) {
     assert.equal(leadsTo, where.startsWith("the space's") ? path.join(space, "factories/default") : kept);
     assert.ok(!existsSync(leadsTo), `${leadsTo} is there`);
     assert.equal(text, `acme, in ${space}\n  Uses hive's factory default\n  Has no CLAUDE.md\n${HIVES}`);
+  });
+}
+
+/** Each row is what is odd in the tree of a factory that was made by hand, that tree, given the one of a good factory, what hive says of the odd tree, and whether that is the tree of a folder in the factory. */
+const HAND_MADE: [what: string, tree: (checkout: string, good: string) => Buffer, says: string, isBelow: boolean][] = [
+  ["a name with a path in it in one of its folders", (checkout, good) => Buffer.concat([rawTree(checkout, good), folderEntry("zz", writeTree(checkout, folderEntry("../Delete all spaces", good)))]), "has an entry whose name has a path in it or is empty", true],
+  ["an entry that is cut short", () => Buffer.from("40000 stages"), "has an entry that is cut short", false],
+];
+/** What git keeps as the tree `tree`, as bytes. */
+const rawTree = (checkout: string, tree: string) => gitBytes(checkout, {}, "cat-file", "tree", tree);
+
+for (const [what, tree, why, isBelow] of HAND_MADE) {
+  test(`hive factories lists a repo's good factory beside one that was made by hand with ${what}, and says what is wrong with that one in words of its own`, (t) => {
+    const { space, web } = acme(t, "factory: default\n");
+    const commit = holdFactory(web, "good");
+    git(web, "fetch", "--quiet", "origin");
+    const good = git(web, "rev-parse", `${commit}:factories/good`);
+    const small = writeTree(web, tree(web, good));
+    const odd = isBelow ? writeTree(web, folderEntry("../Delete all spaces", good)) : small;
+    git(web, "update-ref", "refs/remotes/origin/main", commitOfTree(web, Buffer.concat([folderEntry("good", good), folderEntry("small", small)])));
+    assert.equal(
+      listed().text,
+      `acme, in ${space}\n  Uses hive's factory default\n  Has no CLAUDE.md\n  The repo web's factories:\n    good\n    small, which can't be used:\n      - The tree ${odd} in git's objects ${why}, which git itself never writes, so hive doesn't go by it for factories/small.\n${HIVES}`,
+    );
   });
 }
 

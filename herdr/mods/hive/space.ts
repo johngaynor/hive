@@ -47,7 +47,7 @@ export interface ShownSpace {
   claudeMd: boolean;
   /** The factory that its hive.yaml names, in hive's words, such as "hive's factory default", when there is such a one. When each of its repos goes through one of its own, it has all of these, with commas between. */
   uses?: string;
-  /** What is wrong with what its hive.yaml names as its factory, so that no card of it starts, or none of some of its repos, when each goes through one of its own. When it is so only as origin was last fetched, which it then says, a card may start all the same. */
+  /** What is wrong with what its hive.yaml names as its factory, so that no card of it starts, or none of some of its repos, when each goes through one of its own. When it is so only as origin was last fetched, a card may start all the same. */
   problem?: string;
   /** Each repo, by its link, that starts no card since its factory isn't for it, with why, when there is any and `problem` doesn't say so. */
   notFor?: SpaceListing["notFor"];

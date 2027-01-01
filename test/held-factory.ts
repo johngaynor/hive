@@ -33,9 +33,12 @@ function writeObject(checkout: string, type: "commit" | "tree", content: Buffer)
 /** What a tree of git's has for a folder called `name`, whose own tree has the hash `tree`. */
 export const folderEntry = (name: string, tree: string): Buffer => Buffer.concat([Buffer.from(`40000 ${name}\0`), Buffer.from(tree, "hex")]);
 
+/** Writes a tree by hand into git's objects of `checkout`, and gives back its hash. */
+export const writeTree = (checkout: string, content: Buffer): string => writeObject(checkout, "tree", content);
+
 /** Writes a commit by hand into git's objects of `checkout`, whose folder factories/ has the tree `content`, and gives back its hash. */
 export function commitOfTree(checkout: string, content: Buffer): string {
-  const root = writeObject(checkout, "tree", folderEntry("factories", writeObject(checkout, "tree", content)));
+  const root = writeTree(checkout, folderEntry("factories", writeTree(checkout, content)));
   const who = "An agent <agent@example.com> 0 +0000";
   return writeObject(checkout, "commit", Buffer.from(`tree ${root}\nauthor ${who}\ncommitter ${who}\n\nBy hand\n`));
 }

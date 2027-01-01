@@ -11,7 +11,6 @@
 
 import { createHash } from "node:crypto";
 import { HiveError, saidBy } from "../error.ts";
-import { inOneLine } from "../plain.ts";
 import { git, gitBytes, gitRaw, works } from "./git.ts";
 import { checkListing } from "./place.ts";
 
@@ -143,7 +142,7 @@ function entriesAt(checkout: string, tree: string, what: string): Entry[] {
     const next = end + 1 + tree.length / 2;
     if (space === -1 || end < space || next > content.length) throw refuse("has an entry that is cut short");
     const name = content.toString("utf8", space + 1, end);
-    if (["", ".", ".."].includes(name) || name.includes("/")) throw refuse(`has an entry called "${inOneLine(name)}"`);
+    if (["", ".", ".."].includes(name) || name.includes("/")) throw refuse("has an entry whose name has a path in it or is empty"); // Without the name, since an agent can have written anything there, and why a factory can't be used is the first message of a chat.
     const mode = content.toString("latin1", at, space);
     const kind = mode.startsWith("100") ? "file" : mode.startsWith("120") ? "link" : mode.startsWith("160") ? "submodule" : "folder"; // That one is 40000.
     entries.push({ name, kind, hash: content.toString("hex", end + 1, next), runs: mode === "100755" });

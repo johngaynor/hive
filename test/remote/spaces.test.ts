@@ -3,7 +3,7 @@
 // and starts a hive remote there.
 
 import assert from "node:assert/strict";
-import { chmodSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -12,7 +12,7 @@ import { makeWorktree } from "../../src/git/worktree.ts";
 import { test } from "../dispatching.ts";
 import { failingFetches, sharedDefault, strict } from "../factory/imports-shared.ts";
 import { inSpace, linkSecondRepo, swap } from "../fake-claude.ts";
-import { holdFactory } from "../held-factory.ts";
+import { heldFolder, holdFactory } from "../held-factory.ts";
 import { aRepo, listSpaces, onGitHub, remoteFileIn, smallIsFor, spaced, startRemote } from "./remote-shared.ts";
 
 test("list_spaces gives each space by name with its repos, and no why where all of them work", async (t) => {
@@ -172,6 +172,38 @@ const WRONG: [what: string, make: (t: TestContext) => { why: Why; repos: [name: 
       holdFactory(checkout, "small", (folder) => writeFileSync(path.join(folder, "factory.yaml"), "name: 'small"));
       git(checkout, "fetch", "--quiet", "origin");
       return { why: `Its factory small can't be used as last fetched: hive's reason is about factory.yaml.${MAY_START}`, repos: [[link, null]] };
+    },
+  ],
+  [
+    "what it names as its factory is one that the repo holds and that hive can't keep on this computer, as a card that starts would have to",
+    (t) => {
+      const { checkout, link } = aRepo(t);
+      inSpace(t, checkout, { name: "beta", file: "factory: repo:small\n" });
+      holdFactory(checkout, "small", (folder) => writeFileSync(path.join(folder, "made-for"), t.name)); // So that no other test has hive keep the same factory.
+      git(checkout, "fetch", "--quiet", "origin");
+      const kept = path.dirname(path.dirname(heldFolder(checkout, link, "small")));
+      mkdirSync(path.dirname(kept), { recursive: true });
+      writeFileSync(kept, "");
+      t.after(() => rmSync(kept));
+      return { why: "Its factory small can't be used.", repos: [[link, null]] };
+    },
+  ],
+  [
+    "what it names as its factory is one that the repo is to hold, whose default branch git doesn't know",
+    (t) => {
+      const { checkout, link } = aRepo(t);
+      inSpace(t, checkout, { name: "beta", file: "factory: repo:small\n" });
+      git(checkout, "remote", "set-head", "origin", "--delete");
+      return { why: `git doesn't know origin's default branch in <path>.${MAY_START}`, repos: [[link, null]] };
+    },
+  ],
+  [
+    "what it names as its factory is one that the repo is to hold, which has no origin",
+    (t) => {
+      const { checkout, link } = aRepo(t);
+      inSpace(t, checkout, { name: "beta", file: "factory: repo:small\n" });
+      git(checkout, "remote", "remove", "origin");
+      return { why: `the repo ${link} has no origin, so it has no default branch to read a factory from`, repos: [[link, null]] };
     },
   ],
   [

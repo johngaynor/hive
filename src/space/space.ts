@@ -797,12 +797,12 @@ export function factoryOfSpace(space: string, own: RepoAt): { folder: string; re
 export class UnusableFactory extends HiveError {
   readonly factory: string;
   readonly problems: string[];
-  /** Whether that is how the factory was last fetched, as RepoAt has it. */
+  /** Whether that is only how the factory was last fetched, as RepoAt has it, and not that this computer can't keep it. */
   readonly isLastFetched: boolean;
-  constructor({ name, whose, holder }: ResolvedFactory, { message, problems }: FactoryError) {
+  constructor({ name, whose, holder, isUnkept }: ResolvedFactory, { message, problems }: FactoryError) {
     if (holder !== undefined) super(`The factory ${name} that the space names is the repo ${holder.name}'s own, and hive uses none of another place in its stead.\n${new FactoryError(`${pathOf(name)} of ${holder.main} on ${holder.branch}`, problems).message}`);
     else super(whose === "space" ? `The factory ${name} that the space names is the space's own, and hive uses none of its own in its place.\n${message}` : message);
-    this.isLastFetched = holder?.isLastFetched === true;
+    this.isLastFetched = holder?.isLastFetched === true && !isUnkept;
     this.factory = name;
     this.problems = problems;
   }
@@ -1309,8 +1309,9 @@ interface ResolvedFactory {
   whose: Whose;
   /** The repo that holds it, when one does. */
   holder?: RepoAt;
-  /** Why hive has written no such folder, for one that a repo holds and that has something in it that is no file. */
+  /** Why hive has written no such folder, for one that a repo holds, as HeldFactory has it, and `isUnkept` too. */
   problems?: string[];
+  isUnkept?: true;
 }
 
 /** The factory that `written` would name in the hive.yaml of the space in `space`, which need not be there yet, or why it names none, as words that follow the file's name, such as "names no factory". It reads only which factories there are, and not whether they can be used. `repo` is the one among whose own factories repo:<name> is looked up, or not given when there is none, and it throws as that does when it can't read these. */
