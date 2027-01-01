@@ -5,6 +5,7 @@
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { HiveError } from "../error.ts";
+import { inOneLine } from "../plain.ts";
 import { changeRepo, extendFactory, newSpace, removeSpace, renameSpace, setDesign, setFactory, setRepoFactory, updateSpace } from "../space/edit.ts";
 import type { SpaceChange, SpaceRemoval } from "../space/edit.ts";
 import { fail, say } from "./out.ts";
@@ -199,7 +200,7 @@ function spaceChangeText(header: string, { files = [], imports = [], hiveYaml, l
   for (const { file, text } of files) lines.push(`  ${file}:`, ...text.trimEnd().split("\n").map((line) => `    + ${line}`));
   for (const { file, path: at, removed, added, differs } of imports) {
     lines.push(`  ${file}:`, ...removed.map((line) => `    - ${line}`), ...added.map((line) => `    + ${line}`));
-    lines.push(`    ${differs ? "Something" : "Nothing"} ${at === undefined ? "in the repo" : `under ${at}`} differs between the two commits.`);
+    lines.push(`    ${differs ? "Something" : "Nothing"} ${at === undefined ? "in the repo" : `under ${inOneLine(at)}`} differs between the two commits.`);
   }
   if (hiveYaml.removed.length + hiveYaml.added.length > 0) lines.push("  hive.yaml:", ...hiveYaml.removed.map((line) => `    - ${line}`), ...hiveYaml.added.map((line) => `    + ${line}`));
   for (const { link, to } of links.made) lines.push(`  ${link} → ${to}`);

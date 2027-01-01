@@ -852,6 +852,9 @@ interface Parts {
   scorers: string[];
 }
 
+/** Whether an import file can select a part by `name`, as the schema of import files has it in componentSelectorEntry. */
+const canBeSelected = (name: string) => /\S/.test(name) && !/[/\\:]|^\.\.?$/.test(name);
+
 /** The automations and scorers in the folder `at` itself of a commit of a shared repo, whose files are in `root`, in the order of their folders. `where` says which commit that is. It throws what `refuse` makes of a link there, which could lead out of the commit, and of one that can't be selected. With a null `refuse`, these are left out. It never reads behind a link. */
 function partsOf(root: string, at: string, where: string, refuse: ((why: string) => HiveError) | null): Parts {
   const folder = path.join(root, at);
@@ -1038,9 +1041,11 @@ interface MovedText extends Pick<MovedImport, "repo" | "path" | "from" | "to" | 
 
 /** How many import files the space's own factory in `own` has, and each that names another commit than the newest, as `newest` gives it, with its text at that one. It writes nothing there, and throws what `refuse` makes of why the factory can't be used so. */
 function movedFactory(own: string, newest: ReturnType<typeof askNewest>, refuse: (why: string) => HiveError): { imports: number; rewritten: MovedText[] } {
-  const unusable = (problems: string[]) => refuse(`${whoseFactory(own)}, which it names, can't be used:\n${problems.map((problem) => `- ${problem}`).join("\n")}`);
+  const unusable = (problems: string[]) => refuse(`${whoseFactory(own)}, which it names, can't be used:\n${problems.map((problem) => `- ${inOneLine(problem)}`).join("\n")}`);
   const { imports, problems } = readImports(own);
   if (problems.length > 0) throw unusable(problems);
+  // Before GitHub is asked, which can take long, so that writeImports sees each change that is made from here on.
+  const texts = new Map(imports.map(({ file }) => [file, readOr(() => readFileSync(path.join(own, file), "utf8"), refuse)]));
   const behind = imports.flatMap((one) => {
     const now = newest(one.owner, one.repo);
     if ("why" in now) throw refuse(now.why);
@@ -1056,7 +1061,9 @@ function movedFactory(own: string, newest: ReturnType<typeof askNewest>, refuse:
     const at = folderOf(one);
     const repo = `${one.owner}/${one.repo}`;
     const had = partsOf(old.folder, at, `of ${repo} at ${one.commit}`, null);
-    const has = partsOf(now.folder, at, `of ${repo} at ${to}`, refuse);
+    const has = partsOf(now.folder, at, `of ${repo} at ${to}`, null);
+    // One that the file selects and that isn't there may be one that can't be selected any more, such as a scorer that lost its name, which hive can't tell from one that is gone. So each such one is refused then.
+    if ((["automations", "scorers"] as const).some((kind) => one[kind].some((name) => !has[kind].includes(name)))) partsOf(now.folder, at, `of ${repo} at ${to}`, refuse);
 
     const bundled = withBundles({ imports: [{ ...one, commit: to }], problems: [] });
     if (bundled.problems.length > 0) throw unusable(bundled.problems);
@@ -1066,10 +1073,10 @@ function movedFactory(own: string, newest: ReturnType<typeof askNewest>, refuse:
     const others = imports.filter((other) => other !== one && isSame(one, other));
     const changed = (kind: keyof Parts) => ({
       gone: had[kind].filter((name) => !has[kind].includes(name)),
-      added: gets ? has[kind].filter((name) => !had[kind].includes(name) && !others.some((other) => other[kind].includes(name))) : [],
+      added: gets ? has[kind].filter((name) => canBeSelected(name) && !had[kind].includes(name) && !others.some((other) => other[kind].includes(name))) : [],
     });
 
-    const before = readOr(() => readFileSync(link, "utf8"), refuse);
+    const before = texts.get(one.file)!;
     const after = atCommit(before, one.commit, to, { automations: changed("automations"), scorers: changed("scorers") });
     if (after === null) throw refuse(`hive can't tell how to change ${link} for ${repo} at ${to}. ${BY_HAND}`);
     return { link, before, after, repo, ...(one.path === undefined ? {} : { path: one.path }), from: one.commit, to, differs: differs(path.join(old.folder, at), path.join(now.folder, at)) };

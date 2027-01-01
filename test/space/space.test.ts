@@ -1194,13 +1194,31 @@ test("hive factories says which commit each space's shared repo is at, the newes
 
 test("hive factories says how to get off a factory of hive's whose commit isn't the newest, for the space and for one of its repos", (t) => {
   const { sha } = sharedDefault(t, () => {}, { ownHome: false, named: "johngaynor/hive-factories" });
-  twoRepos(t, "factory: hive:docs\nrepo-factories: { api: hive:default }\n", ["default"]);
-  const { status, stdout, stderr } = listed(t);
-  assert.equal(status, 0, stderr);
-  const says = (folder: string, commands: string) => `    johngaynor/hive-factories at ${shippedAt(folder)}, and the newest is ${sha}. To move the space: ${commands}\n`;
-  // The space has a factory default of its own, which --extend would refuse.
-  const lines = says(DOCS, "hive space factory acme --extend docs") + says(DEFAULT, "hive space factory acme space:default --repo api, and then hive space update acme");
-  assert.ok(stdout.endsWith(`  Shared repos that its factories import:\n${lines}`), stdout);
+  const { space } = twoRepos(t, "factory: hive:docs\nrepo-factories: { api: hive:default }\n");
+  const own = path.join(space, "factories/default");
+  const says = (folder: string, how: string) => `    johngaynor/hive-factories at ${shippedAt(folder)}, and the newest is ${sha}. ${how}\n`;
+  const check = (...lines: string[]) => {
+    const { status, stdout, stderr } = listed(t);
+    assert.equal(status, 0, stderr);
+    assert.ok(stdout.endsWith(`  Shared repos that its factories import:\n${lines.join("")}`), `${lines.join("")} ends ${stdout}`);
+  };
+  const ofDocs = says(DOCS, "To move the space: hive space factory acme --extend docs");
+  check(ofDocs, says(DEFAULT, "To move the space: hive space factory acme --extend default --repo api"));
+
+  // With a factory of its own of that name, --extend refuses.
+  strict(own, sha);
+  swap(own, "imports/base.yaml", "acme/parts", "johngaynor/hive-factories");
+  check(ofDocs, says(DEFAULT, "To move the space: hive space factory acme space:default --repo api, and then hive space update acme"));
+
+  // One that has nothing to do with the shared repo is no way to move to its newest commit.
+  rmSync(own, { recursive: true });
+  cpSync(FACTORY, own, { recursive: true });
+  check(ofDocs, says(DEFAULT, "To move the space, first give its own factory default another name, since that one doesn't import johngaynor/hive-factories, and then: hive space factory acme --extend default --repo api"));
+
+  // Both use one factory, and --extend makes one of a name only once.
+  rmSync(own, { recursive: true });
+  writeFileSync(path.join(space, "hive.yaml"), "factory: hive:default\nrepo-factories: { api: hive:default }\n");
+  check(says(DEFAULT, "To move the space: hive space factory acme --extend default, and then hive space factory acme space:default --repo api"));
 });
 
 test("the Pipeline tile's factories.ts prints what hive factories --json does, for a space with factories of its own", (t) => {

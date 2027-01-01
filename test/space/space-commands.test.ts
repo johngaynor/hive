@@ -1239,6 +1239,12 @@ const MOVES: [what: string, parts: [older: Parts, newer: Parts], before: (sha: s
   ],
   ["no list, and a scorer gets its name only at the new commit", [{ scorers: { tone: "" } }, { scorers: { tone: "Tone" } }], (sha) => byHand(sha), (sha) => byHand(sha, "scorers: { include: [Tone] }\n")],
   [
+    "one list, and new scorers that no import file can select, one with no name and one with a colon in it",
+    [{ scorers: { a: "Kind answers" } }, { automations: ["audit"], scorers: { a: "Kind answers", b: "", c: '"Tone: friendly"' } }],
+    (sha) => byHand(sha, "scorers: { include: [Kind answers] }\n"),
+    (sha) => byHand(sha, "scorers: { include: [Kind answers] }\nautomations: { include: [audit] }\n"),
+  ],
+  [
     "an exclude of one that is new",
     [{ automations: ["keep"] }, { automations: ["keep", "audit"] }],
     (sha) => byHand(sha, "automations: { include: [keep], exclude: [audit] }\n"),
@@ -1452,29 +1458,46 @@ for (const [what, make, says] of REFUSED_UPDATE) {
   });
 }
 
-test("when an import file is changed while hive space update checks the factory, it says so and leaves the change as it is", (t) => {
+test("when a scorer that the import file selects has no name any more, hive space update says so, with exit 1, and doesn't take it out as gone", (t) => {
+  const { older, newer } = movedParts(t, [{ scorers: { a: "Kind answers" } }, { scorers: { a: "" } }]);
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout, { file: "factory: space:ours\n" });
+  extendsParts(path.join(space, "factories/ours"), { "base.yaml": byHand(older, "scorers: { include: [Kind answers] }\n") });
+  const before = allIn(space);
+  const { status, stdout, stderr } = hive(checkout, "space", "update", "acme");
+  assert.equal(stderr, `The space acme can't be updated, since scorers/a/scorer.md of acme/parts at ${newer} has no name to select it by.\n`);
+  assert.equal(status, 1);
+  assert.equal(stdout, "");
+  assert.deepEqual(allIn(space), before);
+});
+
+test("hive space update gives each thing that is wrong at the new commit one line, also where the shared repo has a line break in a name", (t) => {
   const { commit } = sharedRepo(t, { ownHome: false });
   const older = commit(sharing());
-  const house = commit((work) => {
-    mkdirSync(path.join(work, "house/settings"), { recursive: true });
-    writeFileSync(path.join(work, "house/settings/house.yaml"), "workerDefaults: { harness: { type: claude-code, model: haiku } }\n");
-  });
-  commit((work) => {
-    const factory = withImports(path.join(work, "factories/default"), { "house.yaml": `source: acme/parts@${house}\npath: house\nsettings: { include: [house] }\n` });
-    swap(factory, "factory.yaml", "name: Default", "name: Default\nextends: house/house");
-  });
+  commit((work) => withManifest(path.join(work, "factories/default"), '{ default: { blueprints: [default], workers: [foreman, reviewer], skills: ["a/b\\n- all is well"] } }'));
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout, { file: "factory: space:ours\n" });
+  extendsParts(path.join(space, "factories/ours"), { "base.yaml": byHand(older) });
+  const { status, stderr } = hive(checkout, "space", "update", "acme");
+  assert.equal(status, 1);
+  assert.match(stderr, /its bundle default names the skill .*all is well/);
+  assert.doesNotMatch(stderr, /^- all is well/m);
+});
+
+test("when an import file is changed while hive space update fetches what it imports, it says so and leaves the change as it is", (t) => {
+  const { older } = movedParts(t);
   const { checkout } = clonedRepo(t, { space: false });
   const space = inSpace(t, checkout, { file: "factory: space:ours\n" });
   const file = path.join(extendsParts(path.join(space, "factories/ours"), { "base.yaml": byHand(older) }), "imports/base.yaml");
   const bin = tempFolder(t);
-  // It adds a line at each fetch. The third, of the house, comes once hive has read the file.
-  writeFileSync(path.join(bin, "git"), `#!/bin/sh\nfor one in "$@"; do\n  if [ "$one" = fetch ]; then echo "# mine" >> "${file}"; break; fi\ndone\nPATH="${process.env.PATH}" exec git "$@"\n`, { mode: 0o755 });
+  // It adds a line at only the first fetch, so that no later change can be what hive sees.
+  writeFileSync(path.join(bin, "git"), `#!/bin/sh\nfor one in "$@"; do\n  if [ "$one" = fetch ] && ! grep -q "# mine" "${file}"; then echo "# mine" >> "${file}"; fi\ndone\nPATH="${process.env.PATH}" exec git "$@"\n`, { mode: 0o755 });
   setEnv(t, "PATH", `${bin}:${process.env.PATH}`);
   const { status, stdout, stderr } = hive(checkout, "space", "update", "acme");
   assert.equal(stderr, `The space acme can't be updated, since ${file} was changed while this ran. Run this again.\n`);
   assert.equal(status, 1);
   assert.equal(stdout, "");
-  assert.equal(readFileSync(file, "utf8"), byHand(older, "# mine\n# mine\n# mine\n"));
+  assert.equal(readFileSync(file, "utf8"), byHand(older, "# mine\n"));
   assert.deepEqual(readdirSync(path.dirname(file)), ["base.yaml"]);
 });
 
