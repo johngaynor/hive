@@ -9,6 +9,7 @@ import { commitAll, ghPull } from "../fake-claude.ts";
 import { BRANCH, LISTED, MERGES_ITSELF, ON, RUNS, TURN_OFF, URL, commitFiles, opened, reviewAt, turnOn, watched } from "../fake-watch.ts";
 
 const NO_LIST = "automerge: true\n";
+const ANY_DEPTH = 'automerge: true\nautomerge-except: ["**/package.json"]\n';
 
 /** Commits a HIVE.yaml beside hive.yaml. On a disk that ignores case both are one file, so it has the same text, and `git add` would take it for hive.yaml. */
 function addInCapitals(folder: string): void {
@@ -49,6 +50,8 @@ const TOUCHES: [what: string, change: (folder: string) => void, file: string | n
   ["adds a workflow with a long s", (folder) => commitFiles(folder, ".github/workflow\u017f/x.yml"), ".github/workflow\u017f/x.yml"],
   ["adds to a listed folder with a capital sharp s for its ss", (folder) => commitFiles(folder, "cla\u1e9e/a.md"), "cla\u1e9e/a.md", false, "automerge: true\nautomerge-except: [class/]\n"],
   ["adds to a listed folder whose accent is a character of its own in the list", (folder) => commitFiles(folder, "caf\u00e9/a.md"), "caf\u00e9/a.md", false, "automerge: true\nautomerge-except: [cafe\u0301/]\n"],
+  ["changes a package's file that the list names at any depth", (folder) => commitFiles(folder, "packages/foo/package.json"), "packages/foo/package.json", false, ANY_DEPTH],
+  ["changes only another file of a package, with a list that names one at any depth,", (folder) => commitFiles(folder, "packages/foo/src/index.ts"), null, false, ANY_DEPTH],
   ["changes hive.yaml, with no list", (folder) => commitFiles(folder, "hive.yaml"), "hive.yaml", false, NO_LIST],
   ["adds to .claude and a workflow, with no list", (folder) => commitFiles(folder, ".claude/hooks/a.sh", ".github/workflows/a.yml"), null, false, NO_LIST],
   ...[...GUARDS, ...IN_CASE].map((file): (typeof TOUCHES)[number] => [`changes ${file}, with hive's own list,`, (folder) => commitFiles(folder, file), file, false, REAL]),

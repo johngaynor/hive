@@ -51,7 +51,7 @@ interface Packages {
 export interface Automerge {
   /** Whether its cards' pull requests merge by themselves. */
   automerge: boolean;
-  /** The files and folders that keep a pull request that changes them from it, by their paths from the repo's root, with no slash at the end. */
+  /** The files and folders that keep a pull request that changes them from it, by their paths from the repo's root, or from any folder for one that starts with ANY_DEPTH, with no slash at the end. */
   except: string[];
 }
 
@@ -80,17 +80,22 @@ export function readAutomerge(checkout: string, latest: Latest): Automerge {
   return { automerge, except };
 }
 
+/** What an entry of automerge-except starts with when it covers its path under the repo's root and under every folder. */
+const ANY_DEPTH = "**/";
+
 /**
  * The files among `changed` that keep a pull request from merging by itself, in
  * their order: those that `except` names, by themselves or as a folder that
- * holds them, and hive.yaml. hive itself protects only the file that holds that
- * list, whatever the list names, since a change to it could take everything
- * else off. A listed folder can also be a link, with no path under it. Case is
- * ignored, since `.Claude` is `.claude` on a Mac's usual disk.
+ * holds them, and hive.yaml. An entry names a path from the repo's root, or at
+ * any depth when it starts with ANY_DEPTH. hive itself protects only the file
+ * that holds that list, whatever the list names, since a change to it could
+ * take everything else off. A listed folder can also be a link, with no path
+ * under it. Case is ignored, since `.Claude` is `.claude` on a Mac's usual disk.
  */
 export function heldBackOf(changed: string[], except: string[]): string[] {
   const listed = [COMMANDS_FILE, ...except].map(withoutCase);
-  const isHeld = (name: string) => listed.some((path) => name === path || name.startsWith(`${path}/`));
+  // With a slash at both ends of each, only whole parts of a path match.
+  const isHeld = (name: string) => listed.some((entry) => (entry.startsWith(ANY_DEPTH) ? `/${name}/`.includes(`/${entry.slice(ANY_DEPTH.length)}/`) : `${name}/`.startsWith(`${entry}/`)));
   return changed.filter((name) => isHeld(withoutCase(name)));
 }
 
@@ -124,11 +129,12 @@ function readChecked(checkout: string, { commit }: Latest, file: string): string
 /** Words that mean nothing to the shell or to Claude Code's rules, so that an entry allows itself and no more. The first has no `=`, as it would set a variable. */
 const PLAIN = /^[\w@%+:,./-]+( [\w@%+=:,./-]+)*$/;
 
-/** The path that an entry of automerge-except names, without the slash that a folder may end in, or null when it isn't one that hive can take. */
+/** The path that an entry of automerge-except names, with the ANY_DEPTH that it may start with and without the slash that a folder may end in, or null when it isn't one that hive can take. */
 function pathOf(entry: unknown): string | null {
-  if (typeof entry !== "string" || entry.includes("*")) return null;
-  const name = entry.replace(/\/$/, "");
-  return name.split("/").some((part) => ["", ".", ".."].includes(part)) ? null : name;
+  if (typeof entry !== "string") return null;
+  const start = entry.startsWith(ANY_DEPTH) ? ANY_DEPTH : "";
+  const name = entry.slice(start.length).replace(/\/$/, "");
+  return name.includes("*") || name.split("/").some((part) => ["", ".", ".."].includes(part)) ? null : `${start}${name}`;
 }
 
 /** Whether that is a map from test areas to the names of machines, each as hive test and hive machine off take it. */
@@ -176,7 +182,7 @@ export function parseHiveFile(text: string): Automerge & Archiving & Packages & 
   for (const entry of Array.isArray(listed) ? (listed as unknown[]) : []) {
     const name = pathOf(entry);
     if (name !== null) except.push(name);
-    else problems.push(`${JSON.stringify(entry)} in automerge-except has to be the path of a file or folder from the repo's root, with no *, no / at its start and no empty, . or .. part`);
+    else problems.push(`${JSON.stringify(entry)} in automerge-except has to be the path of a file or folder from the repo's root, with no * other than a **/ at its start, no / at its start and no empty, . or .. part`);
   }
   const place = typeof issues === "string" && TRACKERS.some((tracker) => tracker.isPlace(issues)) ? issues : null;
   if (issues !== undefined && place === null) problems.push(`issues has to be github, or a team's key, in capitals and digits, such as LAB, not ${JSON.stringify(issues)}`);
