@@ -29,6 +29,7 @@ const AUTOMERGE: [what: string, text: string | null, automerge: boolean, except:
   ["automerge: true and no commands", "automerge: true", true, [], []],
   ["automerge: true and paths that it leaves out", "automerge: true\nautomerge-except: [docs/, a.txt]", true, ["docs", "a.txt"], []],
   ["only paths that automerge leaves out", "automerge-except: [docs]", false, ["docs"], []],
+  ["automerge: true and paths that it leaves out at any depth", 'automerge: true\nautomerge-except: ["**/package.json", "**/migrations/"]', true, ["**/package.json", "**/migrations"], []],
   ["only a team for issues", "issues: LAB", false, [], [], "LAB"],
   ["a team for issues beside the other keys", "commands: [just lint]\nautomerge: true\nissues: WEB2", true, [], ["just lint"], "WEB2"],
   ["only GitHub for issues", "issues: github", false, [], [], "github"],
@@ -213,8 +214,33 @@ test("hive's own repo lets its agents check the Herdr panel, keeps their setting
   assert.deepEqual(testOn, { "herdr/mod-check": "this Mac" });
 });
 
+/** Each row is an entry of automerge-except, as hive.yaml has it, a file that a pull request changes, and whether the entry covers it. */
+const COVERS: [entry: string, file: string, covered: boolean][] = [
+  ["**/package.json", "package.json", true],
+  ["**/package.json", "apps/web/package.json", true],
+  ["**/package.json", "a/b/c/package.json", true],
+  ["**/package.json", "apps/web/Package.JSON", true],
+  ["**/package.json", "apps/web/package.json.bak", false],
+  ["**/package.json", "apps/web/my-package.json", false],
+  ["**/migrations/", "migrations/0001.sql", true],
+  ["**/migrations/", "apps/server/src/db/migrations/0001.sql", true],
+  ["**/migrations/", "apps/migration\u017f/0001.sql", true],
+  ["**/migrations/", "apps/old-migrations/0001.sql", false],
+  ["**/db/migrations", "apps/server/db/migrations/0001.sql", true],
+  ["**/db/migrations", "apps/mydb/migrations/0001.sql", false],
+  ["package.json", "package.json", true],
+  ["package.json", "apps/web/package.json", false],
+];
+
+for (const [entry, file, covered] of COVERS) {
+  test(`the entry ${entry} of automerge-except ${covered ? "covers" : "doesn't cover"} ${file}`, () => {
+    const { except } = parseHiveFile(`automerge-except: ["${entry}"]`);
+    assert.deepEqual(heldBackOf([file], except), covered ? [file] : []);
+  });
+}
+
 const NOT_PLAIN = "has to be one exact command, in plain words with one space between them";
-const NOT_A_PATH = "in automerge-except has to be the path of a file or folder from the repo's root, with no *, no / at its start and no empty, . or .. part";
+const NOT_A_PATH = "in automerge-except has to be the path of a file or folder from the repo's root, with no * other than a **/ at its start, no / at its start and no empty, . or .. part";
 const NO_DESIGN = "design system has to be one https://claude.ai/ link with artifact in its path, not";
 const NO_SHARDS = "test-shards has to be true, false or a whole number of 2 or more, not";
 const NO_MAP = "test-on has to be a map from a test area to a machine's name, such as herdr/mod-check: this Mac, not";
@@ -250,6 +276,12 @@ const BAD: [what: string, text: string, problem: string][] = [
   ["a path with two slashes at its end", "automerge-except: [docs//]", `"docs//" ${NOT_A_PATH}`],
   ["a path with a . part", "automerge-except: [./docs]", `"./docs" ${NOT_A_PATH}`],
   ["a path with a .. part", "automerge-except: [docs/../a]", `"docs/../a" ${NOT_A_PATH}`],
+  ["a ** alone", 'automerge-except: ["**"]', `"**" ${NOT_A_PATH}`],
+  ["a **/ with no path after it", 'automerge-except: ["**/"]', `"**/" ${NOT_A_PATH}`],
+  ["a ** in the middle of a path", 'automerge-except: ["a/**/b"]', `"a/**/b" ${NOT_A_PATH}`],
+  ["a path that starts with one *", 'automerge-except: ["*/package.json"]', `"*/package.json" ${NOT_A_PATH}`],
+  ["a wildcard after a **/", 'automerge-except: ["**/*.json"]', `"**/*.json" ${NOT_A_PATH}`],
+  ["a .. part after a **/", 'automerge-except: ["**/../x"]', `"**/../x" ${NOT_A_PATH}`],
   ["a team's key in small letters", "issues: lab", `${NO_PLACE} "lab"`],
   ["github in other capitals", "issues: GitHub", `${NO_PLACE} "GitHub"`],
   ["a team's key that is a number", "issues: 12", `${NO_PLACE} 12`],

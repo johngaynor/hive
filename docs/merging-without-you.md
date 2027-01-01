@@ -31,8 +31,8 @@ gh repo edit --enable-auto-merge --enable-squash-merge
 | Kind | Such as | Why |
 |---|---|---|
 | What runs the tests | The CI workflows, the `justfile`, and scripts that the tests are run with | A change can skip tests, or have them pass whatever they find |
-| Packages | `package.json`, its lock file and `.npmrc` | A change can bring in someone else's code, which runs with the tests, and can change what a test command does |
-| What instructs agents | `CLAUDE.md`, `REVIEW.md`, `.claude/` and `.mcp.json` | A change tells every later agent what to do, and can give it more tools and permissions |
+| Packages | `package.json`, its lock file and `.npmrc`. A monorepo names those of all its packages, as in `"**/package.json"` | A change can bring in someone else's code, which runs with the tests, and can change what a test command does |
+| What instructs agents | `CLAUDE.md`, `REVIEW.md`, `.claude/` and `.mcp.json`. `"**/CLAUDE.md"` covers the one of each folder too | A change tells every later agent what to do, and can give it more tools and permissions |
 | What agents may run | The scripts that [`commands`](more-commands-for-the-agents.md#more-commands-for-the-agents) names | The command stays the same, but a change to its script has it do something else |
 | Code that runs by itself once merged | In hive's own repo, all of `src/`, `herdr/`, `schemas/` and `rent/` | A change can take a limit away for all that comes after it, or run any command with your rights, or with `sudo` on a rented machine |
 
@@ -55,7 +55,17 @@ automerge-except:
   - db/migrations/
 ```
 
-Each entry is the path of a file or a folder from the repo's root, and a folder covers everything in it. A `/` at the end of a folder is fine, but not one at the start, and an entry can't have a `*`, or an empty, `.` or `..` part. Capitals make no difference, and neither do letters that a Mac's disk takes for the same, so `.claude/` covers `.Claude/settings.json` too. For this list too, only the file on the default branch on GitHub counts.
+Each entry is the path of a file or a folder from the repo's root, and a folder covers everything in it. A `/` at the end of a folder is fine, but not one at the start, and an entry can't have an empty, `.` or `..` part, or a `*` other than in a `**/` at its start. Capitals make no difference, and neither do letters that a Mac's disk takes for the same, so `.claude/` covers `.Claude/settings.json` too. For this list too, only the file on the default branch on GitHub counts.
+
+An entry that starts with `**/` covers the file or folder that follows at any depth, under the repo's root and under every folder, those to come too:
+
+```yaml
+automerge-except:
+  - "**/package.json"
+  - "**/CLAUDE.md"
+```
+
+So `"**/package.json"` covers `package.json` and `apps/web/package.json`, but not `apps/web/my-package.json`, and `"**/CLAUDE.md"` covers the `CLAUDE.md` of each folder. `"**/migrations/"` covers every folder of that name, with everything in it. Such an entry needs the quotes, since a `*` at the start of a plain value means something else in YAML.
 
 **`REVIEW.md` holds the kinds of fault that recur in the repo,** so that one found on one card is known on every later card. The default factory's review step reads it from the default branch, with `git show origin/main:REVIEW.md`, never from the card's worktree, so a card's change can't loosen it. What it says of a kind listed under its `## Failures` sets the grade of a finding, but doesn't by itself send the card back: that goes by what the fault does, so one that harms nothing is a note. Its `## Ignore` lists paths whose files the review reports nothing in, and its `## Don't nitpick` the kinds of finding that it leaves out. Keep `## Failures` to at most 20 lines, one kind of fault on each, with the cards or pull requests it came from, so that the review reads it whole on every card. List it in `automerge-except`, so that a pull request that changes it waits for you, and an agent can't loosen it by itself. In hive's own `hive.yaml` that whole list is commented out for now, `REVIEW.md` with it, so there only a change to `hive.yaml` itself waits.
 
