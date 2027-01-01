@@ -42,10 +42,11 @@ export const PORT = 4483;
  * answer about a run, in the header AREAS, one that can run a shard of them in
  * the header SHARDS, one that can keep a run for one machine in the header
  * PINNED, one that can have the tests of a run leave some areas out in the
- * header WITHOUT, and one that can have a machine install packages for a run in
- * the header PACKAGES, and hive test goes by those.
+ * header WITHOUT, one that can have a machine install packages for a run in
+ * the header PACKAGES, and one that can have the pictures of the tests come back
+ * in the header PICTURES, and hive test goes by those.
  */
-export const PROTOCOL = 9; // 9 is the first whose worker takes in PACKAGES the apt packages that the tests need.
+export const PROTOCOL = 10; // 10 is the first whose worker takes in PICTURES whether the pictures of the tests are to come back.
 
 /** The header that is `yes` in the dispatcher's answer to a worker whose PROTOCOL is another, and in no other answer. */
 export const OTHER_HIVE = "x-other-hive";
@@ -72,6 +73,9 @@ export const WITHOUT = "x-without";
 
 /** The header that has the apt packages that the tests of a run need, with a space between them, when hive test hands it in and when it goes to a worker, and that is `yes` in what a dispatcher that knows them answers to hive test. They are plain text there and in no URL, where many a + would take more room than node lets all headers have. */
 export const PACKAGES = "x-packages";
+
+/** The header that is `yes` when the pictures that the tests of a run make are to come back, as hive test hands it in and as it goes to a worker, and in what a dispatcher that knows them answers to hive test. Any other value is as none. With an older dispatcher, the run goes on and no picture comes back. */
+export const PICTURES = "x-pictures";
 
 /** What the name of an apt package can be. It reaches a command of root's, so it has nothing in it that means something to a shell, and can't be taken for an option. apt removes a package that is named with a - last. worker.sh checks it again. */
 export const PACKAGE = /^[a-z0-9][a-z0-9+.-]*[a-z0-9+.]$/;

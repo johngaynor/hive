@@ -12,6 +12,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
+import { markReader } from "../../src/runner/marks.ts";
+import { collector } from "../../src/runner/pictures.ts";
 import { runScript, sandboxNote } from "../../src/runner/worker.ts";
 import { isGoing, ownHome, repoWithFile, test, until } from "../dispatching.ts";
 import { commands, setEnv } from "../fake-claude.ts";
@@ -135,6 +137,8 @@ interface Made {
   without?: string;
   /** The apt packages that its runs need, with a space between them. */
   packages?: string;
+  /** Whether the pictures that its tests make are to come back. */
+  pictures?: boolean;
   /** How many seconds apt-get update is tried again for, which it is at once here. */
   updateLimit?: number;
   /** Whether stdin ends after half of a run's archive, as when the worker is killed while it sends that. */
@@ -142,7 +146,7 @@ interface Made {
 }
 
 /** A rented machine whose tests do `just`. */
-function machine(t: TestContext, just: string, { mark = "tester\n", isMac = false, allows = false, shard = "", without = "", packages = "", updateLimit = 300, isCut = false }: Made = {}): Machine {
+function machine(t: TestContext, just: string, { mark = "tester\n", isMac = false, allows = false, shard = "", without = "", packages = "", pictures = false, updateLimit = 300, isCut = false }: Made = {}): Machine {
   const box = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-box-")));
   t.after(() => rmSync(box, { recursive: true, force: true }));
   const at = (...parts: string[]) => path.join(box, ...parts);
@@ -162,7 +166,7 @@ function machine(t: TestContext, just: string, { mark = "tester\n", isMac = fals
     "apt-get": `BOX='${box}'\n${APT_GET}`,
     "dpkg-query": `BOX='${box}'\n${DPKG_QUERY}`,
   });
-  let text = `shard=${shard}\nwithout='${without}'\npackages='${packages}'\n${runScript()}`; // As worker.ts gives it.
+  let text = `shard=${shard}\nwithout='${without}'\npackages='${packages}'\npictures=${pictures ? "yes" : ""}\n${runScript()}`; // As worker.ts gives it.
   const PLACES = [["=/usr/bin/sandbox-exec", `=${at("sandbox-exec")}`], ["=/etc/hive-tests-user", `=${at("mark")}`], ["=/var/lib/hive-tests", `=${at("runs")}`], ["update_pause=10", "update_pause=0"], ["update_limit=300", `update_limit=${updateLimit}`]] as const;
   for (const [real, own] of PLACES) {
     assert.ok(text.includes(`${real}\n`), `the script has ${real}`);
@@ -228,6 +232,58 @@ test("the tests run as the user that the image made for them, with the output, c
   assert.match(results[0]!, /\x1efailed\nfailed two\n {2}a\.test\.ts:1\n {2}no\n\x1e/);
   assert.deepEqual(results, MACHINES.map(() => results[0]));
 });
+
+/** What hive test makes of the pictures in what the script said. */
+function picturesIn(said: string): ReturnType<ReturnType<typeof collector>["all"]> {
+  const back = collector();
+  markReader({ count: () => {}, ...back.marks }).read(Buffer.from(said));
+  return back.all();
+}
+
+const PNG = "printf '\\211PNG\\r\\n\\032\\nthe rest'";
+
+/** Makes a picture and a file that is none, and where the tests have no user of their own also a folder that rm can't empty, as root's could. */
+const MAKES = `cd "\${HIVE_TESTS_PICTURES:?}" || exit 9
+${PNG} > home.png; echo no > notes.txt
+ls -ld . | cut -c 1-10 > "$BOX/mode" # A Mac may add an @ after those.
+[ -n "$RUNS_AS" ] || { mkdir shut; touch shut/in; chmod 000 shut; }
+exit 3`;
+
+test("the pictures that the tests make are sent after their output, as the user that made them where that is another one, from a folder that root made for it, and nothing stays of them", async (t) => {
+  for (const [made, user] of MACHINES) {
+    const { at, home, start, calls } = machine(t, MAKES, { ...made, pictures: true });
+    const run = start("run");
+    assert.equal(await run.ended, 3, run.said());
+    const { taken, leftOut, more, failed } = picturesIn(run.said());
+    assert.deepEqual(taken, [{ name: "home.png", bytes: Buffer.from("\x89PNG\r\n\x1a\nthe rest", "latin1") }], run.said());
+    assert.deepEqual(leftOut, [{ name: "notes.txt", why: "its name can't be one of a picture" }, ...(user === "" ? [{ name: "shut", why: "it is a folder" }] : [])]);
+    assert.deepEqual([more, failed], [0, null]);
+    if (user !== "") assert.equal(readFileSync(at("mode"), "utf8"), "drwx------\n"); // Anywhere else, only this user can open the folder above it.
+    assert.equal(calls().filter((call) => /^-n install -d -o tester -g tester -m 700 .*\/pictures$/.test(call)).length, user === "" ? 0 : 1);
+    assert.equal(calls().filter((call) => call.startsWith("-n -H -u tester bash -c no_pictures ")).length, user === "" ? 0 : 1);
+    for (const folder of [at("runs"), path.join(home, "hive-tests"), path.join(home, ".hive/test-runs")]) assert.deepEqual(existsSync(folder) ? readdirSync(folder) : [], [], folder);
+  }
+});
+
+/** Each row is what the tests do to their folder for pictures, in the one above it, and why none can be sent then. */
+const SPOILT: [how: string, does: string, why: RegExp][] = [
+  ["removed", "rm -r pictures", /^the tests replaced their folder$/],
+  ["replaced by a link", `mkdir "$BOX/mine"; ${PNG} > "$BOX/mine/secret.png"; rm -r pictures; ln -s "$BOX/mine" pictures`, /^the tests replaced their folder$/],
+  ["closed", "chmod 000 pictures", /Permission denied$/],
+];
+
+for (const [how, does, why] of SPOILT) {
+  test(`when the tests have ${how} their folder for pictures, none is sent, what is said is why, and the run ends as they did`, async (t) => {
+    for (const made of [{ mark: "tester\n" }, { mark: null, allows: true }]) {
+      const { start } = machine(t, `cd "\${HIVE_TESTS_PICTURES:?}/.." || exit 9\n${does}\nexit 3`, { ...made, pictures: true });
+      const run = start("run");
+      assert.equal(await run.ended, 3, run.said());
+      const { taken, leftOut, more, failed } = picturesIn(run.said());
+      assert.deepEqual([taken, leftOut, more], [[], [], 0]);
+      assert.match(failed ?? "nothing", why);
+    }
+  });
+}
 
 /** How sudo is called for what comes after it, as APT_GET takes it. */
 const APT = "-n env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get -o DPkg::Lock::Timeout=300 --yes";
@@ -443,11 +499,12 @@ for (const [how, first, then, leaves, code, isStopped] of ENDS) {
   });
 }
 
-test("a run that still goes on after its last test is ended through sudo, as the tests' user, also what goes on after a TERM", async (t) => {
+test("a run that still goes on after its last test is ended through sudo, as the tests' user, also what goes on after a TERM, and sends none of its pictures", async (t) => {
   const { home, start, calls } = machine(t, `${stubborn(1002, "$BOX/started")}
 sleep 1001 & echo $! >> "$BOX/started"
+${PNG} > "$HIVE_TESTS_PICTURES/home.png" || exit 9
 printf "total 1\\npassed one\\n" >> "$HIVE_TESTS_REPORT"
-wait`);
+wait`, { pictures: true });
   const setAhead = clock(t);
   const run = start("run");
   await until("its test has reported", () => run.said().includes("\x1e1 0 1\x1e"));
@@ -461,6 +518,7 @@ wait`);
   await until("it has looked again", () => looked() !== before);
   setAhead(61);
   assert.equal(await run.ended, 254, run.said());
+  assert.doesNotMatch(run.said(), /pictures?\n/);
   for (const seconds of [1001, 1002]) assert.match(run.said(), new RegExp(`^ {2}\\d+ sleep ${seconds}$`, "m"));
   for (const signal of ["TERM", "KILL"]) assert.ok(calls().some((call) => call.startsWith(`-n -u tester kill -${signal} `)), `${signal}: ${calls().join("\n")}`);
 });

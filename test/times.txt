@@ -183,6 +183,7 @@
 82.3 test/runner/dispatcher-left-kill.test.ts
 74.5 test/runner/dispatcher-left.test.ts
 7.6 test/runner/dispatcher-packages.test.ts
+18.8 test/runner/dispatcher-pictures.test.ts
 156.4 test/runner/dispatcher-pinned.test.ts
 27.1 test/runner/dispatcher-purge.test.ts
 55.1 test/runner/dispatcher-queued.test.ts
