@@ -1343,13 +1343,13 @@ export function resolveFactory(space: string, written: string, { own, repo }: { 
   return { why: `names the factory ${written}, but ${prefix}: is no prefix that hive knows. space:<name> names one of the space's own factories, and repo:<name> one that the repo holds` };
 }
 
-/** The `instead` of a NoFactory: the command that gives the space in `space`, or only its repo `repo`, a factory `name` of its own, which extends the shared one. When the space has one of that name already, which --extend would refuse, it is the command that names that one. There is none for a name that no shared factory can have. */
+/** The `instead` of a NoFactory: the command that gives the space in `space`, or only its repo `repo`, a factory `name` of its own, which extends the shared one. It isn't checked here that there is a shared one, since only GitHub can tell, and --extend does. When the space has one of that name already, which --extend would refuse, it is the command that names that one. There is none for a name that no shared factory can have. */
 function insteadOf(space: string, name: string, repo?: string): Pick<NoFactory, "instead"> {
   if (!ONE_FOLDER.test(name)) return {};
   const set = `hive space factory ${asWord(path.basename(space))}`;
   const flag = repo === undefined ? "" : ` --repo ${asWord(repo)}`;
   if (ownFactories(space).includes(name)) return { instead: [`The space has a factory ${name} of its own. To use it:`, `  ${set} space:${name}${flag}`] };
-  return { instead: [`To give the space one of its own, which extends factories/${name} of ${USUAL_SOURCE}:`, `  ${set} --extend ${name}${flag}`] };
+  return { instead: [`To give the space one of its own, if ${USUAL_SOURCE} has a factory ${name} for it to extend:`, `  ${set} --extend ${name}${flag}`] };
 }
 
 function noSpace(repo: string, all: string): string {

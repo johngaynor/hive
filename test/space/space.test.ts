@@ -37,7 +37,7 @@ const noSpace = (checkout: string) => [
 ];
 
 /** The lines with which hive says how to give the space acme, or only its repo `repo`, a factory `name` of its own. */
-const toExtend = (name: string, repo?: string) => `To give the space one of its own, which extends factories/${name} of johngaynor/hive-factories:\n  hive space factory acme --extend ${name}${repo === undefined ? "" : ` --repo ${repo}`}`;
+const toExtend = (name: string, repo?: string) => `To give the space one of its own, if johngaynor/hive-factories has a factory ${name} for it to extend:\n  hive space factory acme --extend ${name}${repo === undefined ? "" : ` --repo ${repo}`}`;
 
 /** What hive says of the hive.yaml of the space acme, with what is wrong with it, and the space's own factories, `own`, and then `instead`, or nothing more. */
 const unusable =

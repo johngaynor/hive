@@ -6,7 +6,7 @@ export const USAGE = `Usage:
   hive show <factory> --mermaid
                               Print its steps, ways in and edges as a Mermaid flowchart, for a README, a pull request or an issue
   hive factories [--json]     List each space in ~/.hive/spaces with the factory that it uses, each repo that has another,
-                              its own factories, those that its repos hold and hive's, and what is wrong with any that can't be used.
+                              its own factories and those that its repos hold, and what is wrong with any that can't be used.
                               Those of a repo are read as its origin was last fetched. Then ask GitHub for the newest commit of each
                               shared repo that the factories in use import, but for those that a repo holds, and say which commit
                               they are at, and when that isn't the newest, how to move the space.
