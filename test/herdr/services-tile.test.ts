@@ -43,7 +43,7 @@ const PILLS = ["All", "Watch", "Dispatcher", "Tests"];
 /** The tile as it is just after Herdr started, with `seen` as what the panel last read, and what else Herdr keeps. */
 async function tile(seen: object, kept: object = {}) {
   fakeHerdr();
-  newWorld({ props: { part: "services-tile" }, kept: { ...kept, "hive-seen": seen } });
+  newWorld({ props: { part: "services-tile" }, kept: { ...kept, "hive-seen": { space: "s1", ...seen } } }); // Read in the space that is active.
   const Hive = (await import("../../herdr/mods/hive/main.js")).default;
   /** A view of the tile of its own, as Herdr makes one each time that it loads the layout. */
   const made = () => {
@@ -103,14 +103,14 @@ const OFF = { running: null };
 const WATCHES = [{ name: "api", running: true, process: RUNS, why: null }, { name: "web", running: false, process: null, why: null }];
 type Icon = [color: string, tip: string];
 /** The icons of the watch, the dispatcher and the notifier in the repo api, in which each runs. */
-const THREE_RUN: Icon[] = [["ansi2", "Watch: Running. api, since 14:02, outside Herdr"], ["ansi2", "Dispatcher: Running. Since 14:02, outside Herdr"], ["ansi2", "Notifier: Running. Since 14:02, outside Herdr"]];
+const THREE_RUN: Icon[] = [["ansi2", "Watch: Running. api, since 14:02, outside Herdr. Click to stop"], ["ansi2", "Dispatcher: Running. Since 14:02, outside Herdr. Click to stop"], ["ansi2", "Notifier: Running. Since 14:02, outside Herdr. Click to stop"]];
 /** Each row is what the panel read, and then the colour and the tooltip of the icons of the watch, the dispatcher, the notifier and hive remote. */
 const ICONS: [what: string, seen: object, icons: Icon[]][] = [
   ["run", seenIn({}, {}), [...THREE_RUN, ["ansi2", "Remote: Running. Since 14:02, outside Herdr"]]],
-  ["are off", { repo: "/code/api", watch: OFF, dispatcher: OFF, notifier: OFF, remote: OFF }, [["dim", "Watch: Off. The pull requests of api wait until it runs."], ["dim", "Dispatcher: Off. hive test can run the tests only on this Mac until it runs."], ["dim", "Notifier: Off. The bot's chats are read by nothing until it runs."], ["dim", "Remote: Off. AI apps can't reach your cards until it runs."]]],
+  ["are off", { repo: "/code/api", watch: OFF, dispatcher: OFF, notifier: OFF, remote: OFF }, [["dim", "Watch: Off. The pull requests of api wait until it runs. Click to start"], ["dim", "Dispatcher: Off. hive test can run the tests only on this Mac until it runs. Click to start"], ["dim", "Notifier: Off. The bot's chats are read by nothing until it runs. Click to start"], ["dim", "Remote: Off. AI apps can't reach your cards until it runs."]]],
   ["can't be read", { repo: null, watch: null, problem: "node ended with 1", dispatcher: { problem: "EACCES" }, notifier: { problem: "EISDIR" }, remote: { problem: "EPERM" } }, [["ansi1", "Watch: Unknown. node ended with 1"], ["ansi1", "Dispatcher: Unknown. EACCES"], ["ansi1", "Notifier: Unknown. EISDIR"], ["ansi1", "Remote: Unknown. EPERM"]]],
   ["run but for hive remote, which can't be read", { ...seenIn({}, {}), remote: { problem: "EISDIR" } }, [...THREE_RUN, ["ansi1", "Remote: Unknown. EISDIR"]]],
-  ["are those of a space with several repos, one of which has no watch", { repo: null, watch: null, watches: WATCHES, did: [], didUnread: [], dispatcher: { running: RUNS }, notifier: OFF, remote: { running: RUNS } }, [["blocked", "Watch: no watch for web"], ["ansi2", "Dispatcher: Running. Since 14:02, outside Herdr"], ["dim", "Notifier: Off. The bot's chats are read by nothing until it runs."], ["ansi2", "Remote: Running. Since 14:02, outside Herdr"]]],
+  ["are those of a space with several repos, one of which has no watch", { repo: null, watch: null, watches: WATCHES, did: [], didUnread: [], dispatcher: { running: RUNS }, notifier: OFF, remote: { running: RUNS } }, [["blocked", "Watch: no watch for web"], ["ansi2", "Dispatcher: Running. Since 14:02, outside Herdr. Click to stop"], ["dim", "Notifier: Off. The bot's chats are read by nothing until it runs. Click to start"],["ansi2", "Remote: Running. Since 14:02, outside Herdr"]]],
 ];
 for (const [what, seen, icons] of ICONS) {
   test(`the Services tile has the four icons, in order, each with its colour and tooltip, while the services ${what}`, async () => {
@@ -307,6 +307,7 @@ for (const [what, all, spaces, eye, said = []] of IN_ALL) {
     const drawn = draw();
     assert.deepEqual(spaceRows(drawn), spaces);
     assert.deepEqual([drawn.ids.get("watch-icon").color, drawn.ids.get("watch-icon").tip], eye);
+    assert.equal("click" in drawn.ids.get("watch-icon"), false, "one click is not to start or stop the watches of every space");
     assert.deepEqual(whys(drawn), said);
     assert.equal("click" in drawn.ids.get("services-tile-pause"), eye[1] !== "Looking…", "there is something to pause once a read has ended");
     assert.equal(drawn.ids.has("services-tile-spaces"), spaces.length > 0);

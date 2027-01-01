@@ -3,30 +3,33 @@
 // notifier, and the one button for all three. Start runs each of those that is off in
 // a tab of its own, and Stop interrupts each that runs, as Ctrl-C does. A notifier
 // that is off doesn't keep it from Stop, since only those who use Telegram need one:
-// `hive notifier` in a terminal starts it on its own then. The button is in the bar's
-// Services widget at Regular, which bar.js draws, and a ServicesSwitch has what it does.
-// The tile Services, which services-tile.js draws, has no such button, and only takes how
-// the services stand from a ServicesSwitch of its own. watching.js has what the tile's
-// icons say, and switch.js draws them.
+// its icon in the tile Services, or `hive notifier` in a terminal, starts it on its own
+// then. The button is in the bar's Services widget at Regular, which bar.js draws, and a
+// ServicesSwitch has what it does. The tile Services, which services-tile.js draws, has no
+// such button. A click on one of its icons starts or stops that one service, as icons() of
+// a ServicesSwitch of its own gives them. watching.js has how the tile's icons say that
+// the services stand, and switch.js draws them.
 //
 // The tile has a fourth icon, for `hive remote`. remoteService() gives it apart from the
-// three, so that the button neither starts nor stops it, nor goes by how it stands.
+// three, so that nothing here starts or stops it, and the button doesn't go by how it stands.
 //
-// main.js reads them along with the cards. A ServicesSwitch goes only by the clicks on
-// its own button, but for the watches of a space with several repos, for which it goes
-// by the presses that seen.js keeps, so that the button is also dimmed in a bar that
-// Herdr has made anew since. watch.js, dispatcher.js and notifier.js start and stop them.
+// main.js reads them along with the cards. The button goes only by the clicks on itself,
+// but for the watches, of one repo or of a space with several, for which it goes by the
+// presses that seen.js keeps, so that it is also dimmed in a bar that Herdr has made anew
+// since. The icons go by those presses for every service, so also by a press on the button.
+// watch.js, dispatcher.js and notifier.js start and stop them.
 //
 // With ALL chosen in the space selector, the watch is that of every space, for how it stands
-// alone: the button then is for the dispatcher and the notifier, and services-tile.js draws a
-// row for each space, with a button of its own.
+// alone: its icon takes no click, the button is for the dispatcher and the notifier, and
+// services-tile.js draws a row for each space, with a button of its own.
+import { spaces } from "herdr";
 import { watchesSeen } from "./all-spaces.js";
 import { opensIn, startDispatcher, stopDispatcher } from "./dispatcher.js";
 import { startNotifier, stopNotifier } from "./notifier.js";
 import { presses, seen, tabOf } from "./seen.js";
 import { hereName } from "./tests.js";
 import { startWatch, stopWatch, stopWatches } from "./watch.js";
-import { STARTS_MS, dispatcherTip, everyWatch, keyOf, listed, notifierTip, remoteTip, tipOf, watchLine } from "./watching.js";
+import { STARTS_MS, dispatcherTip, everyWatch, isStarting, keyOf, listed, notifierTip, remoteTip, tipOf, watchLine } from "./watching.js";
 
 /**
  * Each service has its `title`, its `icon`, as the name of its file without .svg, the `tip` of how it stands, and the `command` that runs it.
@@ -129,12 +132,12 @@ function processesOf(at) {
 }
 
 /**
- * The one button for all three services, which the bar's Services widget has at
- * Regular: what it starts and stops, and what is on its way up or out after its
- * clicks. The tile Services has one too, only for how the services stand.
+ * What starts and stops the services, and what is on its way up or out after the
+ * clicks on it. The bar's Services widget has one for its one button for all three
+ * at Regular, and the tile Services has one for its icons, each of which is for one service.
  */
 export class ServicesSwitch {
-  starting = new Map(); // What Start has just started, with a number for that Start, so that only its own timer ends it.
+  starting = new Map(); // What a Start has just started, with a number for that Start, so that only its own timer ends it.
   stopping = new Set(); // What Stop has interrupted, each by its keyOf, until it has ended.
   starts = 0;
 
@@ -159,6 +162,23 @@ export class ServicesSwitch {
   button(all = this.marked()) {
     const { label, these, can } = buttonOf(all.filter(({ at }) => !at?.every));
     return { label, can, tip: tipFor(label, these), click: (cx) => this.clicks()[label](these, cx) };
+  }
+
+  /**
+   * The services for the tile's icons, as marked() gives them, each that a click on its icon starts or stops with
+   * which of those the click `does`, by the button's word, and the `click`. That looks anew at how the service stands,
+   * since a press on the bar, a read or a change of space can come before the icon is drawn again, and then does nothing when it would do another thing.
+   */
+  icons() {
+    return this.marked().map((service) => {
+      const does = doesOf(service);
+      if (does === undefined) return service;
+      const click = (cx) => {
+        const now = this.marked().find(({ words, of }) => words === service.words && of === service.of);
+        if (now !== undefined && doesOf(now) === does) this.clicks()[does]([now], cx);
+      };
+      return { ...service, does, click };
+    });
   }
 
   start(these, cx) {
@@ -192,6 +212,22 @@ export class ServicesSwitch {
       cx.notify();
     })));
   }
+}
+
+/** What a click on the icon of a service does, `Start` or `Stop`, or undefined when it takes none: when there is nothing to start or stop, and while the service is on its way up or out, wherever that was pressed. One that was told to stop is on its way out until it has ended, since a second Ctrl-C would end it at once. The watch's takes none either just after you go to another space, while what was read is still of the one before. The dispatcher and the notifier are the same in every space. With ALL chosen, the watch's takes none, since one click is not to start or stop the watches of every space. */
+function doesOf({ words, at, of }) {
+  if (!at || at.every || at.problem || at.starting || at.stopping) return undefined;
+  if (words === WATCH && seen().space !== spaces().find((space) => space.active)?.id) return undefined;
+  const pressed = presses();
+  const isStopping = (running) => {
+    const stop = pressed.stops[keyOf(running)];
+    return stop !== undefined && !stop.why;
+  };
+  if (processesOf(at).some(isStopping)) return undefined;
+  if (at.watches) return at.can ? at.button : undefined;
+  if (at.repo === null) return undefined;
+  if (at.running) return "Stop";
+  return at.cant || isStarting(of, pressed, Date.now()) ? undefined : "Start";
 }
 
 /** What the button says and which services a click is for, of `all` of them. It is Stop only when one of them runs and all that can be started does, but for those that are optional. It can be pressed when there is something to do, and nothing is on its way up or out. */
