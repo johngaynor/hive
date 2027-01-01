@@ -80,8 +80,8 @@ export function tellAll(read) {
  * What Needs you, Agents, the head row's counts and the tiles of the view Cards go by. With ALL not chosen, it is what
  * `seen` gives. Else it has `all` as true, whether anything was `read` yet, the `cards` of every space, missing until
  * then, each with the id of its `herdrSpace` and as `spaceName` the name that its row shows, `unread`, as unreadRepos in
- * card-list.js takes it, `elsewhere`, the line on the spaces on other computers, or null, and the `problem` of a read
- * that failed.
+ * card-list.js takes it, `closed`, the folders of the worktrees of every space that can't be opened, as in `seen`,
+ * `elsewhere`, the line on the spaces on other computers, or null, and the `problem` of a read that failed.
  *
  * `repos` has each repo of every space once, and none until anything was read: as `name` what it is shown as, such as
  * `docs in acme`, as `repo` the name that its cards have for it, its main `folder`, its `herdrSpace` and `spaceName` as
@@ -91,7 +91,7 @@ export function tellAll(read) {
  */
 export function listed() {
   if (!allChosen()) return seen();
-  const { names = {}, away = [], groups = [], repos = [], cards, unread = [], problem } = seenAll() ?? {};
+  const { names = {}, away = [], groups = [], repos = [], reads = [], cards, unread = [], problem } = seenAll() ?? {};
   const shownAs = (one) => shownIn(names, one).spaceName;
   const isUnread = (one) => unread.some(({ herdrSpace, repo }) => herdrSpace === one.herdrSpace && repo === one.repo);
   const isOfSome = (group) => group.spaceName !== null || repos.some(({ herdrSpace }) => herdrSpace === group.herdrSpace);
@@ -103,6 +103,7 @@ export function listed() {
     repos: repos.map((one) => ({ name: `${one.repo} in ${shownAs(one)}`, repo: one.repo, folder: one.folder, herdrSpace: one.herdrSpace, spaceName: shownAs(one), hiveSpace: one.spaceName, links: one.links, isRead: !isUnread(one) })),
     hiveSpaces: [...new Set(groups.filter(isOfSome).map(({ spaceName }) => spaceName))],
     unread: named(unread),
+    closed: reads.flatMap(({ closed }) => closed ?? []),
     elsewhere: elsewhereLine(away, "cards"),
     problem,
   };

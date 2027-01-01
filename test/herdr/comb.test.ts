@@ -140,6 +140,10 @@ const LOOKS: [what: string, now: object[], cells: string, at?: object, gw?: numb
   ["a read that failed and has no cards", [], "d b", { ...PLACE, problem: "node ended with 1" }],
   ["no read yet", [], "d b", { ...PLACE, cards: undefined }],
   ["a read that failed and has the cards from before", [d, b], "d b", { ...PLACE, problem: "node ended with 1" }],
+  ["a read that misses the cards of a repo, with a new card of another", [b, a], "d b a", { ...PLACE, unread: [{ name: "web", why: "It is broken." }] }],
+  ["all of the repos read again", [d, b], "d b"],
+  ["a worktree that can't be opened, with a new card", [b, a], "d b a", { ...PLACE, closed: ["/code/d"] }],
+  ["that worktree opened again", [d, b], "d b"],
   ["another space", [d, b], "b d", { ...PLACE, space: "s2" }],
   ["a card that started before those that are there", [d, a, b], "b d a", { ...PLACE, space: "s2" }],
   ["another repo", [d, a, b], "a b d", { space: "s2", repo: "/code/web" }],
@@ -149,6 +153,7 @@ test("a card keeps its cell in the comb while others come and go, and another sp
   const comb = new Comb();
   assert.deepEqual(LOOKS.map(([what, now, , at]) => {
     look(comb, now, 245, at);
+    (comb as any).compose(); // Also with a cell that is kept for a card that isn't there.
     return [what, shown(comb)];
   }), LOOKS.map(([what, , cells]) => [what, cells]));
 });

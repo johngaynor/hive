@@ -214,6 +214,17 @@ test("with ALL chosen, Needs you, Agents and the counts have the cards of two sp
   assert.deepEqual(["LAB-1", "LAB-2", "PHY-1", "PHY-2"].map((id) => [ids.has(`issue-${id}`), ids.has(`issue-card-${id}`)]), [[true, true], [true, false], [true, true], [true, false]]);
 });
 
+test("with ALL chosen, what the panel lists has the worktrees of every space that can't be opened, so that their cards keep their cells in the comb of Needs you", async () => {
+  const it = await v3([ONE, TWO]);
+  const { listed }: any = await import("../../herdr/mods/hive/all-spaces.js");
+  it.pick(ALL);
+  assert.deepEqual(listed().closed, [], "before the first read");
+  const read = groupsOf([{ space: ONE, repo: API }, { space: TWO, repo: WEB }]);
+  const shut = [API, WEB].map((repo) => `${repo}-worktrees/shut`);
+  await it.endAll(says({ ...read, reads: read.reads.map((one, i) => ({ ...one, closed: [shut[i]] })) }));
+  assert.deepEqual(listed().closed, shut);
+});
+
 /** An open issue of Linear, as issues.ts prints it. */
 const issue = (name: string, ...labels: string[]) => ({ id: name, identifier: name, title: `About ${name}`, url: "https://linear.app", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, labels, blockers: [] });
 

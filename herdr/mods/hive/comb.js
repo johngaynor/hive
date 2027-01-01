@@ -3,11 +3,14 @@
 // each card has, and which lights the picture is made of. comb-picture.js paints them. It
 // imports nothing, so that the tests can run it.
 //
-// The lattice, the order of its cells and the look of each are those of the design's own
-// code, test/herdr/comb-reference.js, which the tests hold this to, light for light. Two
-// things differ: the first card gets the cell nearest to the middle of the window, which
-// there depends on chance, and a row below the window that has no room for a cell, as
-// every second one in a narrow tile, is passed over.
+// The lattice, the order of its cells and the look of an empty cell and of a card in flight
+// are those of the design's own code, test/herdr/comb-reference.js, which the tests hold
+// this to, light for light. Two things differ in how cells are handed out: the first card
+// gets the cell nearest to the middle of the window, which there depends on chance, and a
+// row below the window that has no room for a cell, as every second one in a narrow tile,
+// is passed over. What else the design has isn't here: anything that moves, such as the
+// shimmer of a card whose tests run, cards that need you and that were merged, the strip of
+// hours and the machines.
 
 /** The colours of the lights, by their number in the picture. 0 is no light, 1 to 5 are the design system's grey-5 to grey-1, 6 to 12 honey-dark, honey-shadow, honey-deep, honey, honey-light, honey-pale and honey-glint, 13 is unreachable and 14 reachable. */
 export const COLORS = ["", "#444444", "#585858", "#6c6c6c", "#949494", "#bcbcbc", "#875f00", "#af8700", "#d78700", "#ffaf00", "#ffd75f", "#ffd787", "#ffffd7", "#ff5f5f", "#00d700"];
@@ -110,7 +113,7 @@ export class Comb {
   order = [];
   /** The cell of each card, by its folder. */
   seats = new Map();
-  /** The cards that have a cell. */
+  /** The cards that have a cell and were there at the last look. */
   cards = [];
   /** The Herdr space, the repo and the width that this is laid out for. */
   of = null;
@@ -118,7 +121,8 @@ export class Comb {
   /**
    * Gives each card in flight a cell. `at` is what the panel last read, as `listed` of all-spaces.js gives it, `cards` its
    * cards as they show, as needsOf in needs.js has them, and `width` how wide the tile is. A card keeps its cell from one
-   * look to the next. In another space or repo, or at another width, the cells are handed out afresh.
+   * look to the next, also through a read that misses it. In another space or repo, or at another width, the cells are
+   * handed out afresh.
    */
   look(at, cards, width) {
     if (!Number.isFinite(width)) return; // Herdr has yet to say how wide the tile is.
@@ -126,13 +130,16 @@ export class Comb {
     if (of !== this.of) this.layOut(of, pictureOf(width).gw);
     if (at.cards === undefined || (at.problem && at.cards.length === 0)) return; // Not read, so what was there stays.
     const now = new Map(cards.filter(({ status }) => status !== "Finished").map((card) => [card.folder, card]));
-    for (const folder of this.seats.keys()) if (!now.has(folder)) this.seats.delete(folder);
+    const isRead = new Set(cards.map(({ folder }) => folder));
+    // A card may still be under way though it isn't there: any, while a repo's cards are missing, and one whose worktree can't be opened.
+    const maybeThere = (folder) => !isRead.has(folder) && (at.unread?.length > 0 || at.closed?.includes(folder));
+    for (const folder of this.seats.keys()) if (!now.has(folder) && !maybeThere(folder)) this.seats.delete(folder);
     for (const { folder } of [...now.values()].filter(({ folder }) => !this.seats.has(folder)).sort(byStart)) {
       const cell = this.pick();
       if (cell === null) break;
       this.seats.set(folder, cell);
     }
-    this.cards = [...this.seats.keys()].map((folder) => now.get(folder));
+    this.cards = [...this.seats.keys()].filter((folder) => now.has(folder)).map((folder) => now.get(folder));
     this.trim();
   }
 
