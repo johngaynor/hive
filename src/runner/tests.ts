@@ -459,7 +459,7 @@ async function shardsNow(wanted: number, { level, most }: { level: Level | null;
   return { split: { n, why: "one for each machine that could take them" }, fewer: `only ${n} machines could take them` };
 }
 
-/** Whether the machine counts as one that could take a run that isn't pinned, now or once it has ended the run that it has, by what the dispatcher says of it. That doesn't say of a busy machine that it is held, so one that is counts until its run has ended, though it gets no other. One that is kept for pinned runs has `isKept` only while a machine that isn't kept could take runs, and a spare is as any other. What a dispatcher of an older hive leaves out keeps no machine from counting. */
+/** Whether the machine counts as one that could take a run that isn't pinned, now or once it has ended the run that it has, by what the dispatcher says of it. That doesn't say of a busy machine that it is held, so one that is counts until its run has ended, though it gets no other. One that is kept for pinned runs has `isKept` only while a machine that isn't kept could take runs, and doesn't count then, though it takes such a run while no other that could is free. A spare is as any other. What a dispatcher of an older hive leaves out keeps no machine from counting. */
 const couldTake = ({ state, isOff, isConnected, isKept }: Stand) => (state === "idle" || state === "busy") && isOff !== true && isConnected !== false && isKept !== true;
 
 /** How the dispatcher's machines stand, or null when it can't say, for which the run goes as one, and hive test says why. When the dispatcher has just ended, it is null too, and nothing is said, since handing the run in says that none runs. */

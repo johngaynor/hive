@@ -198,20 +198,19 @@ const SUMMED: [what: string, play: (scene: Scene) => Promise<void>, line: string
   [
     "beside a pinned area that started before them and failed",
     async (scene) => {
-      const studio = await busyStudio(scene);
+      await busyStudio(scene);
       for (const shard of [1, 2]) await handsIn(scene, shard);
       await scene.handsIn("posted", undefined, "mini", SPLIT);
       const mini = await scene.works("mini");
       await until("the pinned area runs", () => mini.has() !== null);
       scene.pass(10 * SECOND);
       await ends(mini, FAILED);
-      studio.ends(PASSED);
-      await starts(studio, "studio", 1);
+      await starts(mini, "mini", 1); // It is free again, and kept for pinned runs, but studio is busy.
       scene.pass(30 * SECOND);
-      await ends(studio, PASSED);
-      await starts(studio, "studio", 2);
+      await ends(mini, PASSED);
+      await starts(mini, "mini", 2);
       scene.pass(50 * SECOND);
-      await ends(studio, PASSED);
+      await ends(mini, PASSED);
     },
     "2 shards passed in 1m 20s, slowest: shard 2 at 0m 50s",
   ],
