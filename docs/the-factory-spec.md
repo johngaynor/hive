@@ -8,7 +8,7 @@ schemaVersion: "0.2.0"
 
 That goes for [hive's own factories](the-default-factory.md#the-default-factory), its [routines](routines.md#routines) and [a space's own factories](spaces.md#spaces) alike.
 
-**A factory's folder can also hold `routines/`,** which the spec doesn't have: each folder with a `factory.yaml` right under it is [a routine for the repos whose cards go through the factory](routines.md#the-routines-of-a-factory). hive doesn't look there when it reads the factory for a card, so a routine with a problem keeps no card from starting, and `hive show` and `hive factories` don't tell that problem. `hive do` does.
+**A factory's folder can also hold `routines/`,** which the spec doesn't have: each folder with a `factory.yaml` right under it is [a routine for the repos whose cards go through the factory](routines.md#the-routines-of-a-factory), and for those of a factory that [extends this one's blueprint](routines.md#the-routines-that-a-factory-gets-from-the-one-that-it-extends). hive doesn't look there when it reads the factory for a card, so a routine with a problem keeps no card from starting, and `hive show` and `hive factories` don't tell that problem. `hive do` does.
 
 ## The schemas
 
@@ -765,6 +765,8 @@ scorers: { include: [Plan quality, Build meets the card, Card done right] }
 - **`bundles`** names groups of parts that the source has put together, as [Bundles](#bundles) says.
 - **`blueprints`, `workers`, [`settings`](#shared-settings) and, for a factory that cards go through, `automations`, [`scorers`](#scorers) and [`skills`](#how-a-factorys-skills-reach-its-workers)** say which to take by name, in place of `bundles` or beside it, each as `{ include: [...], exclude: [...] }`, such as `workers: { include: [foreman, reviewer] }`. `exclude` takes names out of those in `include`. An automation then counts as [one of the factory's own](#what-hive-refuses-of-020), so `hive do` [starts it](routines.md#an-automation-of-a-factory). So does a scorer, which is selected by the `name` in its settings, and so does a skill.
 
+An import file has no key for routines. Those in `routines/` of the import's folder come [with the blueprint, when the factory extends that](#what-a-factory-can-extend).
+
 With this in `imports/base.yaml`, every worker of the factory has the skill `tidy` of the source, such as one in `skills/code/tidy/` there:
 
 ```yaml
@@ -857,7 +859,7 @@ Here `factories/strict` of `acme/parts` has an `imports/more.yaml` of its own. T
 - **When GitHub gives no answer or can't be reached,** hive tries up to 3 times in all: 15 seconds each for the first two and 60 for the last, with a pause of 2 seconds between them. The problem then ends with `it gave no answer in 60 seconds, the last of 3 tries`, or with what git printed and `, the last of 3 tries`. A refusal isn't tried again.
 - **Such a stall adds up.** Each import that isn't fetched yet can take about a minute and a half, one after the other, each time that hive expands the factory. So two of them can hold a pass of the watch for about three minutes. The imports of an import count too, and hive knows of them only once that one is fetched. So with GitHub down, a chain stops at its first commit that isn't fetched yet, after about a minute and a half. When each is answered only on its last try, a chain of three holds a pass for about four and a half minutes. What was fetched is kept, so the next pass asks only for the rest. `hive factories` and Herdr's tiles Pipeline and Space expand every space's own factories and [hive's two](#changing-hives-own-factories), again for each space, and the one that a space uses twice. For cards under way, a pass tries each factory that it can't expand only once, however many cards go through it.
 - **To show a card under way, or the tests that it runs, Herdr never fetches what the card's factory imports,** since it reads them again and again. While such an import isn't fetched, the card is stuck there, and its text is the first problem of its factory, such as `<folder> can't be used: <file>: <sha> of <owner>/<repo> isn't fetched yet`. That stays so until something else has fetched it, such as a pass of the watch or `hive resume`. What the two tiles expand, as said above, does fetch.
-- **Nor does Herdr's view Routines fetch [hive's own routines](routines.md#where-the-routines-are), or what a routine or the repo's factory imports.** A factory whose import isn't fetched yet still has the rows of [its own routines](routines.md#the-routines-of-a-factory). While the commit of hive's own isn't fetched, a line there says so. The row of a routine whose import isn't fetched yet says so, until `hive do`, which Start on that row runs, `hive expand` or `hive imports` has fetched it.
+- **Nor does Herdr's view Routines fetch [hive's own routines](routines.md#where-the-routines-are), or what a routine or the repo's factory imports.** A factory whose import isn't fetched yet still has the rows of [its own routines](routines.md#the-routines-of-a-factory). While the commit of hive's own isn't fetched, a line there says so. Another does while the import whose blueprint the factory extends isn't, and says that [any routines that come from it](routines.md#the-routines-that-a-factory-gets-from-the-one-that-it-extends) take the place of hive's own of the same name. The row of a routine whose import isn't fetched yet says so, until `hive do`, which Start on that row runs, `hive expand` or `hive imports` has fetched it.
 - **When hive can't make, read or write its folders there,** such as with a file in the place of one, the problem is `<file>: hive can't keep <owner>/<repo> in ~/.hive/sources: `, and then why.
 - **With a problem, it says `<folder>'s imports can't be used:`,** lists each one, and exits with 1. A problem of an inner import file comes after the chain that leads to it, in the words that `hive expand` has for it. The command fetches none of the imports of a factory while any of that factory's own import files has a problem, but goes on with the other factories.
 - **With no import files,** it says `<folder> imports nothing.`
@@ -883,6 +885,7 @@ blueprint:
 
 - **`base/default`** is the import's alias, and the name of a blueprint that its import file selects.
 - **A blueprint goes by the name of its folder in the shared repo.** With `path: factories/default`, the import gives the blueprint `default`, the one in `factories/default/factory.yaml`, and no other. So an import that selects a blueprint needs a `path`. One that selects only workers can go without, and takes them from the `workers/` at the repo's root.
+- **The routines of the factory there come with the blueprint,** those in `factories/default/routines/` here, for the repos whose cards go through the factory that extends it. They are no part of the expanded factory, so a problem with one keeps no card from starting. [The routines that a factory gets from the one that it extends](routines.md#the-routines-that-a-factory-gets-from-the-one-that-it-extends) says which one is used when two have the same name.
 - **Each worker that an import selects is a worker of the factory,** with nothing more to write. It brings [its own skills](#how-a-factorys-skills-reach-its-workers). A factory with a blueprint of its own can import workers too.
 - **A worker of the factory's own can extend a shared one,** with `extends: base/reviewer` at the top of its `worker.md`. Each setting that it has takes the place of the shared one's, and a `model` or a `harness` of its own takes the place of both. So a `harness` with only a `reasoningLevel` loses the shared worker's model, and has to name the model too to keep it. Its prompt is the shared one's, which its `params` and its own text can fill, as [said below](#filling-a-shared-workers-parameters). Its [skills](#how-a-factorys-skills-reach-its-workers) are the shared one's and its own. It takes the shared worker's place only when it has the same name. Under any other name, it is one more worker. Its role comes from the shared one too, so one that extends the shared foreman under another name is [a second foreman](#the-foreman), unless it sets another `workerRole` or the shared one is no longer a foreman in the factory.
 
@@ -1157,6 +1160,7 @@ hive goes through these in order, and the last `workerDefaults` that it comes to
 - **So can a skill that the inner factory selects,** by its name, also when a bundle brings it there, and by a bundle of the inner factory's manifest. hive refuses [two skills of one name](#the-expanded-factory), one in the own `skills/` and one that is selected, in an inner factory as in the outer one.
 - **An inner import file goes by [the same rules](#imports) as an outer one,** such as a commit by its 40-character SHA. What is wrong with it is a problem of the outer factory, after the chain that leads to it: `imports/base.yaml: acme/parts at <sha>: imports/more.yaml: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>`.
 - **A chain can't come back to a factory that it has already been through,** which is the same repo, commit and `path`, with the owner and the repo in any capitals. hive looks for that before it fetches any import of a factory, and fetches none of them when one comes back.
+- **The routines of each factory along the chain come too,** and [the nearest one of a name](routines.md#the-routines-that-a-factory-gets-from-the-one-that-it-extends) is used.
 - **An inner factory can extend [shared settings](#shared-settings) too.** The `workerDefaults` that it gets from them are its own, and don't come to the outer factory.
 - **What hive can't read, it refuses in an inner factory too,** such as the spec's own parts under `warp/` and `team/`.
 
@@ -1178,7 +1182,7 @@ hive goes through these in order, and the last `workerDefaults` that it comes to
 - **Nothing removes these folders.** When you delete one by hand, a card under way through it can't go on: `factory.yaml: there isn't one in <folder>`. When a hive runs the card just then, its next step fails, since hive [looks for its worker's skills there](#how-a-factorys-skills-reach-its-workers).
 - **No agent can write there,** or read it, as with what is fetched.
 
-**`hive expand <factory>` prints the plain factory:** its folder, its files and its `factory.yaml`.
+**`hive expand <factory>` prints the plain factory:** its folder, its files and its `factory.yaml`. Between them it lists [the routines that the factory has](routines.md#the-routines-of-a-factory), if any, each with where it comes from.
 
 ```
 factories/strict expands to /Users/you/.hive/expanded/<hash>, with these files:
@@ -1187,12 +1191,18 @@ factories/strict expands to /Users/you/.hive/expanded/<hash>, with these files:
   …
   workers/reviewer/worker.md
 
+Its routines:
+  dead-code   from the factory itself
+  tidy        from acme/parts at <sha>
+
 schemaVersion: "0.2.0"
 name: Strict
 …
 ```
 
-Of a factory with nothing to expand, it says `<folder> extends nothing, so hive reads it as it is.` For one that can't be used, it says `<folder> can't be used:`, lists each problem, and exits with 1. A key that [only a routine has](#what-hive-refuses-of-020) is no problem here, though no card goes through a factory with one.
+The routines are no part of the expanded factory, and `hive expand` doesn't say whether each can be used, which `hive do` does. When some can't be read, it says why below the list, and still exits with 0.
+
+Of a factory with nothing to expand, it says `<folder> extends nothing, so hive reads it as it is.`, and then lists its routines, if any. For one that can't be used, it says `<folder> can't be used:`, lists each problem, and exits with 1. A key that [only a routine has](#what-hive-refuses-of-020) is no problem here, though no card goes through a factory with one.
 
 For a routine's folder, it prints the same. It can't tell a routine from a factory, so it doesn't check [the rules that only a routine has](routines.md#a-routine-that-extends-an-import), such as that it has one step and no skill. `hive do` checks those.
 

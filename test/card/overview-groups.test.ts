@@ -11,6 +11,7 @@ import { HIVE } from "../../src/card/overview.ts";
 import { git } from "../../src/git/git.ts";
 import { lockRoutine } from "../../src/routine/routine-note.ts";
 import { lockWatch } from "../../src/watch/file.ts";
+import { sharedDefault, strict } from "../factory/imports-shared.ts";
 import { clonedRepo, inSpace, linkSecondRepo, ownSpaceFolder } from "../fake-claude.ts";
 import { CAN, DO, cardAt, ends, record, recordOf, routineAt } from "../herdr/herdr-shared.ts";
 import { addRoutine } from "../routine/routine-shared.ts";
@@ -71,6 +72,17 @@ test("the read of two spaces has the routines of a factory for the repo whose ca
   const { routines } = await overviewOfGroups([{ id: "s1", folders: [api] }, { id: "s2", folders: [web] }]);
   const names = CAN.map(({ name }) => name);
   assert.deepEqual(routines.can.map((routine) => [tags(routine), routine.name]), [...[...names, "tidy"].map((name) => [`s1 acme ${nameOf(api)}`, name]), ...names.map((name) => [`s2 beta ${nameOf(web)}`, name])]);
+});
+
+test("the read of two spaces says that the routines that a factory imports aren't fetched, when that is so of one space's", async (t) => {
+  const { sha } = sharedDefault(t, undefined, { ownHome: false });
+  const [api, web] = [repoWith(t, "issues: LAB\n"), repoWith(t, "issues: LAB\n")];
+  const acme = inSpace(t, api, { name: "acme", file: "factory: ours\n" });
+  inSpace(t, web, { name: "beta" });
+  strict(path.join(acme, "factories/ours"), sha);
+  const [one, other] = [{ id: "s1", folders: [api] }, { id: "s2", folders: [web] }];
+  assert.equal((await overviewOfGroups([one, other])).routines.importUnfetched, true);
+  assert.ok(!("importUnfetched" in (await overviewOfGroups([other])).routines));
 });
 
 /** Each row is a group that can't be read, how its repo in `checkout` or that one's space comes to that, which gives the group's folder, how its why starts, and whether it is a space with no repo. */
