@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -791,17 +791,24 @@ for (const [what, does, isStopped] of KEPT) {
   });
 }
 
-test("with no dispatcher, the pictures come also when the tests removed the folder that hive test was started in", async (t) => {
-  const home = await HERE[1](t, `${NOTES_FOLDER}; ${SIGN} > "$HIVE_TESTS_PICTURES/new.png"; rm -r "$PWD/src"`);
-  const { checkout } = repoWithFile(t);
-  const src = path.join(checkout, "src");
-  mkdirSync(src, { recursive: true });
-  const { status, stderr } = hiveTest(src);
-  assert.equal(status, 0, stderr);
-  assert.equal(existsSync(src), false);
-  assert.deepEqual(saidOf(stderr), [ONE]);
-  isGone(home);
-});
+/** Each row is a folder of the checkout that hive test is started in and that goes meanwhile, how, and what the tests do for that. */
+const GOES: [folder: string, how: string, does: string][] = [
+  ["src", "the tests remove", 'rm -r "$PWD/src"'],
+  [".hive-screens", "hive makes anew", ":"],
+];
+
+for (const [folder, how, does] of GOES) {
+  test(`with no dispatcher, the pictures come also when hive test is started in ${folder}, which ${how}`, async (t) => {
+    const home = await HERE[1](t, `${NOTES_FOLDER}; ${SIGN} > "$HIVE_TESTS_PICTURES/new.png"; ${does}`);
+    const checkout = withOlder(t);
+    mkdirSync(path.join(checkout, folder), { recursive: true });
+    const { status, stderr } = hiveTest(path.join(checkout, folder));
+    assert.equal(status, 0, stderr);
+    assert.deepEqual(saidOf(stderr), [ONE]);
+    assert.deepEqual(readdirSync(screensOf(checkout)).sort(), ["new.png", "run.json"]);
+    isGone(home);
+  });
+}
 
 /** Does `act` while a process puts a link to `outside` in the place of `folder` and takes it away again, without end, as one that the tests left running can. */
 async function whileSwapped(folder: string, outside: string, act: () => void): Promise<void> {
@@ -851,18 +858,28 @@ test("removing the tests' folder for pictures changes the mode of no folder else
   assert.equal(process.cwd(), from);
 });
 
-test("no picture is saved elsewhere while .hive-screens/ is swapped for a link", async (t) => {
-  const { checkout } = repoWithFile(t);
-  const outside = path.join(commands(t, {}), "outside");
-  mkdirSync(outside);
-  const taken = Array.from({ length: 50 }, (_, i) => ({ name: `p${i}.png`, bytes: png("new") }));
-  const from = process.cwd();
-  await whileSwapped(screensOf(checkout), outside, () => {
-    for (let times = 0; times < 20; times++) keepPictures(checkout, { taken, leftOut: [], more: 0, failed: null }, { commit: null, uncommitted: false }, "this Mac");
+for (const isLinked of [false, true]) {
+  test(`when .hive-screens/ is moved away ${isLinked ? "for a link " : ""}as hive saves the pictures there, none is saved elsewhere, and hive test says why`, (t) => {
+    const { checkout } = repoWithFile(t);
+    const home = commands(t, {});
+    const outside = path.join(home, "outside");
+    mkdirSync(outside);
+    const first = {
+      name: "a.png",
+      /** hive asks for these right before it writes them, once it has made the folder. */
+      get bytes() {
+        renameSync(screensOf(checkout), path.join(checkout, "moved"));
+        if (isLinked) symlinkSync(outside, screensOf(checkout));
+        return png("a");
+      },
+    };
+    const from = process.cwd();
+    const said = keepPictures(checkout, { taken: [first, { name: "b.png", bytes: png("b") }], leftOut: [], more: 0, failed: null }, { commit: null, uncommitted: false }, "this Mac");
+    assert.deepEqual(readdirSync(outside), []);
+    assert.deepEqual(said, ["The pictures of the tests couldn't be kept: something replaced .hive-screens meanwhile."]);
+    assert.equal(process.cwd(), from);
   });
-  assert.deepEqual(readdirSync(outside), []);
-  assert.equal(process.cwd(), from);
-});
+}
 
 /** Each row is where the hook has a command run that an agent starts in the background, whose agent that is, what the hook is given for it, and what the command then keeps. */
 const HOOKS: [where: string, whose: string, args: string[], keeps: object][] = [

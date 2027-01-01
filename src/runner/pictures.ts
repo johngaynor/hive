@@ -155,34 +155,44 @@ export function readPictures(folder: string): Pictures {
  * folder isn't there, or is a link.
  */
 function within(folder: string, replaced: string, act: () => void): void {
-  const from = process.cwd();
-  enter(folder, replaced);
+  const goBack = wayBack(path.dirname(folder));
   try {
+    enter(folder, replaced);
     act();
   } finally {
-    try {
-      process.chdir(from);
-    } catch {
-      process.chdir(path.dirname(folder)); // The tests can have removed the folder that hive was started in.
-    }
+    goBack();
   }
 }
 
-/** Goes into the folder, and throws `replaced` when that is no folder, a link, or another one than was there right before. */
+/** Gives what takes this process back to the folder that it is in now, or to `otherwise` when that one is gone, as when the tests removed the folder that hive was started in, or that was the .hive-screens/ of the run before. */
+function wayBack(otherwise: string): () => void {
+  let from = otherwise;
+  try {
+    from = process.cwd();
+  } catch {
+    // It is gone already.
+  }
+  return () => {
+    try {
+      process.chdir(from);
+    } catch {
+      process.chdir(otherwise);
+    }
+  };
+}
+
+/** Goes into the folder. Throws `replaced` when that is no folder, a link, or another one than was there right before, and this process may then be in that other one. */
 function enter(folder: string, replaced: string): void {
   const before = lstatSync(folder, { throwIfNoEntry: false });
   if (before?.isDirectory() !== true) throw new HiveError(replaced);
-  const from = process.cwd();
   process.chdir(folder);
-  if (isHere(before)) return;
-  process.chdir(from);
-  throw new HiveError(replaced);
+  if (!isHere(before)) throw new HiveError(replaced);
 }
 
 /** Whether this process is in the folder that `stat` is of. */
-function isHere(stat: Stats): boolean {
+function isHere(stat: Stats | undefined): boolean {
   const here = statSync(".");
-  return here.dev === stat.dev && here.ino === stat.ino;
+  return here.dev === stat?.dev && here.ino === stat.ino;
 }
 
 /** Hands the file called `name` in the folder that this process is in to `marks`, or the word for the first reason that holds against it, in the order of worker.sh. */
@@ -302,7 +312,8 @@ function whyNotSaved(checkout: string, taken: Pictures["taken"], run: object): s
     return saidBy(error);
   }
   try {
-    within(folder, `something replaced ${SCREENS} meanwhile`, () => {
+    const replaced = `something replaced ${SCREENS} meanwhile`;
+    within(folder, replaced, () => {
       for (const { name, bytes } of taken) {
         const file = openOwn(name, "wx");
         try {
@@ -312,6 +323,7 @@ function whyNotSaved(checkout: string, taken: Pictures["taken"], run: object): s
         }
       }
       writeOwn("run.json", `${JSON.stringify(run, null, 2)}\n`, "wx");
+      if (!isHere(lstatSync(folder, { throwIfNoEntry: false }))) throw new HiveError(replaced); // They are in a folder that was moved away.
     });
     return null;
   } catch (error) {
