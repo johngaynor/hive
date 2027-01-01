@@ -29,7 +29,7 @@ export function getCardLog(asked: string, count = 20): { lines: GivenLine[] } {
 }
 
 /** What `read` gives of the card. Throws a ToolFailed that says why when it can't. */
-function readOrFail<T>(what: "run" | "log", read: () => T, hidden: Hidden): T {
+export function readOrFail<T>(what: "run" | "log", read: () => T, hidden: Hidden): T {
   try {
     return read();
   } catch (error) {
