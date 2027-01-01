@@ -74,10 +74,10 @@ export interface SpaceChange {
  * folder that is no repo's main folder, a repo that is named twice, one that
  * another space has, two whose folders have one name, and what extendFactory
  * refuses of `factory` and `source`. What needs no network is checked first, and
- * that the name is free and that no other space has a repo also right before the
- * space is put in place. With several repos, it notes the label that an issue of
- * each needs to start from Todo or by a merge. The factory is for any repo, so
- * there is no `notFor`.
+ * that the name is free, that each repo is there and that no other space has it also
+ * right before the space is put in place. With several repos, it notes the label
+ * that an issue of each needs to start from Todo or by a merge. The factory is for
+ * any repo, so there is no `notFor`.
  */
 export function newSpace({ name, repos, factory = "default", source, dryRun = false }: { name: string; repos: string[]; factory?: string; source?: string; dryRun?: boolean }): SpaceChange {
   const all = path.join(homedir(), ".hive/spaces");
@@ -141,7 +141,7 @@ export function newSpace({ name, repos, factory = "default", source, dryRun = fa
       if (taken(link)) throw refuse(repoNameTaken(name, one.name, readlinkSync(link))); // The disk takes two different names for one, such as Api and api on most Macs.
       symlinkSync(one.folder, link);
     }
-    for (const one of linked) checkFreeRepo(one.folder); // Once more, since the fetch can take long.
+    for (const one of linked) checkFreeRepo(mainFolder(one.folder, refuse, "--repo")); // Once more, since the fetch can take long.
     if (taken(folder)) throw refuse(`${folder} is there already. Give it another name.`); // Made while this one was.
     renameSync(making, folder);
   } finally {

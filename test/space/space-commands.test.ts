@@ -301,8 +301,10 @@ for (const [what, ask, given] of REFUSED) {
   });
 }
 
-/** Each row is what someone else does in ~/.hive/spaces while hive space new fetches, as a line of shell for the repo in `checkout`, what hive then says, and the spaces after. */
-const MEANWHILE_NEW: [what: string, does: (checkout: string) => string, says: (checkout: string) => string, after: string][] = [
+/** Each row is what someone else does while hive space new fetches, as a line of shell in ~/.hive/spaces for the repo in `checkout`, what hive then says, and the space that is there after, if they made one. */
+const MEANWHILE_NEW: [what: string, does: (checkout: string) => string, says: (checkout: string) => string, after: "acme" | "other" | null][] = [
+  ["the repo's folder is moved away", (checkout) => `mv "${checkout}" "${checkout}-moved"`, (checkout) => `${checkout}, which --repo names, isn't there.`, null],
+  ["a plain folder takes the place of the repo's", (checkout) => `mv "${checkout}" "${checkout}-moved" && mkdir "${checkout}"`, (checkout) => `${checkout} is in no git checkout, and --repo has to name the main folder of a git checkout.`, null],
   ["another space gets the repo", (checkout) => `mkdir -p other/repos && ln -s "${checkout}" other/repos/repo`, (checkout) => `the repo ${checkout} is in the space other already, and no card starts in a repo that is in more than one:\n  ${SPACES}/other`, "other"],
   ["a space of that name is made", () => "mkdir acme", () => `${SPACES}/acme is there already. Give it another name.`, "acme"],
 ];
@@ -317,11 +319,11 @@ for (const [what, does, says, after] of MEANWHILE_NEW) {
     const bin = tempFolder(t);
     writeFileSync(path.join(bin, "git"), `#!/bin/sh\nfor one in "$@"; do\n  if [ "$one" = fetch ]; then (cd "${SPACES}" && ${does(checkout)}); break; fi\ndone\nPATH="${process.env.PATH}" exec git "$@"\n`, { mode: 0o755 });
     setEnv(t, "PATH", `${bin}:${process.env.PATH}`);
-    const { status, stdout, stderr } = hive(checkout, "space", "new", "acme", "--repo", checkout);
+    const { status, stdout, stderr } = hive(path.dirname(checkout), "space", "new", "acme", "--repo", checkout);
+    assert.equal(stderr, `The space acme can't be made, since ${says(checkout)}\n`);
     assert.equal(status, 1);
     assert.equal(stdout, "");
-    assert.equal(stderr, `The space acme can't be made, since ${says(checkout)}\n`);
-    assert.deepEqual(spacesAndRepos(), { ...before, [after]: { yaml: null, repos: after === "other" ? { repo: checkout } : null } });
+    assert.deepEqual(spacesAndRepos(), after === null ? before : { ...before, [after]: { yaml: null, repos: after === "other" ? { repo: checkout } : null } });
   });
 }
 
