@@ -97,7 +97,7 @@ export function listed() {
     space: ALL.id,
     read: cards !== undefined,
     cards: cards?.map((card) => shownIn(names, card)),
-    repos:repos.map((one) => ({ name: `${one.repo} in ${shownAs(one)}`, repo: one.repo, folder: one.folder, herdrSpace: one.herdrSpace, spaceName: shownAs(one), hiveSpace: one.spaceName, links: one.links, isRead: !isUnread(one) })),
+    repos: repos.map((one) => ({ name: `${one.repo} in ${shownAs(one)}`, repo: one.repo, folder: one.folder, herdrSpace: one.herdrSpace, spaceName: shownAs(one), hiveSpace: one.spaceName, links: one.links, isRead: !isUnread(one) })),
     hiveSpaces: [...new Set(groups.filter(isOfSome).map(({ spaceName }) => spaceName))],
     unread: named(unread),
     elsewhere: elsewhereLine(away, "cards"),
