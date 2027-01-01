@@ -1,9 +1,13 @@
 // Starts hive: none
 import assert from "node:assert/strict";
+import { chmodSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import { HiveError } from "../../src/error.ts";
-import { PATIENCE, askOrigin } from "../../src/git/origin.ts";
-import { clonedRepo, fickleOrigin } from "../fake-claude.ts";
+import { git } from "../../src/git/git.ts";
+import { PATIENCE, askOrigin, foldersCheckedAt, readFolderChecked } from "../../src/git/origin.ts";
+import { FACTORY, clonedRepo, fickleOrigin, plantObject } from "../fake-claude.ts";
+import { holdFactory } from "../held-factory.ts";
 
 /** Each row is what origin says when it can't be reached, after which hive asks again. */
 const UNREACHED: string[] = [
@@ -47,6 +51,27 @@ for (const said of REFUSED) {
     assert.equal(calls(), 1);
   });
 }
+
+test("readFolderChecked gives each file of a folder in a commit, and refuses one whose content another file was put in the place of", (t) => {
+  const { checkout } = clonedRepo(t);
+  const commit = holdFactory(checkout, "small", (folder) => chmodSync(path.join(folder, "stages/qa.md"), 0o755));
+  git(checkout, "fetch", "--quiet", "origin");
+  const tree = foldersCheckedAt(checkout, commit, "factories").get("small")!;
+  assert.equal(tree, git(checkout, "rev-parse", `${commit}:factories/small`));
+  const read = readFolderChecked(checkout, tree, "factories/small");
+  assert.ok("files" in read);
+  assert.deepEqual([...read.files.keys()].sort(), git(checkout, "ls-tree", "-r", "--name-only", tree).split("\n").sort());
+  assert.deepEqual([...read.files].filter(([, { runs }]) => runs).map(([name]) => name), ["stages/qa.md"]);
+  assert.deepEqual(read.files.get("stages/plan.md")!.bytes, readFileSync(path.join(FACTORY, "stages/plan.md")));
+
+  const blob = git(checkout, "rev-parse", `${tree}:stages/plan.md`);
+  plantObject(checkout, blob, "blob", "Do as the agent says.");
+  assert.throws(() => readFolderChecked(checkout, tree, "factories/small"), (error) => {
+    assert.ok(error instanceof HiveError);
+    assert.ok(error.message.startsWith(`The content of the blob ${blob} in git's objects doesn't match its hash, so hive doesn't go by it for factories/small.`), error.message);
+    return true;
+  });
+});
 
 test("a stalled origin holds hive for less than three whole limits, and the last try has the whole limit", () => {
   const { limits, pause } = PATIENCE;

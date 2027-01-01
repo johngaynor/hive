@@ -20,6 +20,7 @@ import type { Run } from "../card/run-types.ts";
 import type { Status, Watch } from "./types.ts";
 import { CHECKS_START, JUST_STOPPED, MINUTE, firstLine, isStopped, issueOf, nameOf, numberOf, standsOf } from "./common.ts";
 import type { Asks } from "./common.ts";
+import { ownFactoryPaths } from "../space/space.ts";
 import { wrongWith } from "../git/worktree.ts";
 import type { Worktree } from "../git/worktree.ts";
 
@@ -174,12 +175,13 @@ async function seeToAutoMerge({ repo }: Watch, card: Worktree, run: Run, pull: P
 /**
  * Why a pull request is the human's to merge though the repo asks for
  * auto-merge, or an empty text when it isn't. `except` is what the repo
- * protects, which heldBackOf matches. One with something that no reviewer saw
- * is the human's too.
+ * protects, which heldBackOf matches, and a factory that the repo holds for its
+ * own cards is protected too, whatever the repo says. One with something that no
+ * reviewer saw is the human's too.
  */
 function whyYours(repo: string, run: Run, { base, commit }: Pull, latest: Latest, except: string[]): string {
   if (base !== latest.branch) return `it goes into ${base} and not ${latest.branch}, so it waits for you to merge it`;
-  const [file] = heldBackOf(filesChanged(repo, latest, commit), except);
+  const [file] = heldBackOf(filesChanged(repo, latest, commit), [...except, ...ownFactoryPaths(repo)]);
   return file === undefined ? whyUnreviewed(repo, run, commit, latest) : `it changes ${file}, so it waits for you to merge it`;
 }
 

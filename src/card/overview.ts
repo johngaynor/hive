@@ -29,7 +29,7 @@ import type { Factory } from "../factory/factory.ts";
 import { factoryFor } from "./run-factory.ts";
 import { judgeAtWork, linesOf, logOf, readDidOrThrow, readDispatched, readLogOrThrow, stepsIn } from "./log.ts";
 import type { Did, Entry } from "./log.ts";
-import { hasOrigin, readAt } from "../git/origin.ts";
+import { ORIGIN_HEAD, hasOrigin, readAt } from "../git/origin.ts";
 import { NoGitInMain, NoGitThere } from "../git/place.ts";
 import { countOf, saidOf } from "../runner/progress.ts";
 import { dispatcherOf, notifierOf } from "../runner/reach.ts";
@@ -630,9 +630,6 @@ function inCheckout<T>(folder: string, missed: Missed, read: () => T): T | null 
 export function routinesToStart(folders: string[]): ToStart[] {
   return folders.flatMap((folder) => unlessGone(() => routineToStart(folder)) ?? []);
 }
-
-/** The commit that origin's default branch was on when it was last fetched. */
-const ORIGIN_HEAD = "refs/remotes/origin/HEAD";
 
 /**
  * Where the repo's hive.yaml says a routine's card goes, whose team also has the repo's issues, in the commit of

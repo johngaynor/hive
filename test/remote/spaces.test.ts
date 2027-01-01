@@ -153,6 +153,14 @@ const WRONG: [what: string, make: (t: TestContext) => { why: Why; repos: [name: 
     },
   ],
   [
+    "what it names as its factory is one that the repo is to hold and doesn't",
+    (t) => {
+      const { checkout, link } = aRepo(t);
+      inSpace(t, checkout, { name: "beta", file: "factory: repo:small\n" });
+      return { why: `<path> names the factory repo:small, but the repo ${link} has no folder factories/small on origin's default branch.`, repos: [[link, null]] };
+    },
+  ],
+  [
     "its own factory can't be used since a prompt is wrong whose file has a space in its name",
     (t) => {
       const { space, link } = twoRepos(t, "factory: small\n");

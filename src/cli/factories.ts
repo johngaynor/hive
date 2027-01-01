@@ -14,7 +14,7 @@ import type { Factory } from "../factory/factory.ts";
 import { fetchAll } from "../factory/imports.ts";
 import { inOneLine } from "../plain.ts";
 import { isMisnamed } from "../space/space.ts";
-import type { SpaceListing } from "../space/space.ts";
+import type { FactoryListing, SpaceListing } from "../space/space.ts";
 import { fail, say } from "./out.ts";
 
 /** Fetches all that the factory or routine in `folder` imports, at any depth, as fetchAll says, and prints where each import is, or else only the problems. */
@@ -64,7 +64,7 @@ export async function show(factory: Factory): Promise<string> {
   return lines.join("\n");
 }
 
-/** Each space, for a person: which factory it uses or why none, the same for each repo that has one of its own, which repos start no card since their factory isn't for them, whether it has a CLAUDE.md that its cards' steps are given, then its own factories and hive's, with what is wrong with each that can't be used. */
+/** Each space, for a person: which factory it uses or why none, the same for each repo that goes by another, which repos start no card since their factory isn't for them, whether it has a CLAUDE.md that its cards' steps are given, then its own factories, those that each of its repos holds and hive's, with what is wrong with each that can't be used. */
 export function factoriesText(spaces: SpaceListing[]): string {
   if (spaces.length === 0) return `There are no spaces in ${path.join(homedir(), ".hive/spaces")}.`;
   const indent = (text: string, by: string) => text.split("\n").map((line) => `${by}${line}`).join("\n");
@@ -82,9 +82,9 @@ export function factoriesText(spaces: SpaceListing[]): string {
       lines.push(claudeMd ? "  Has a CLAUDE.md, which each step of its cards is given" : "  Has no CLAUDE.md");
       const some = repos.some((repo) => repo.problem === undefined && !notFor.some(({ name }) => name === repo.name)); // The space's own factory keeps no card of such a repo from starting, though something else may, such as a link that hive can't use.
       if (problem !== undefined) lines.push(some ? "  No card of its other repos starts:" : "  No card of it starts:", indent(problem, "    "));
-      for (const [whose, title] of [["space", "Its own factories:"], ["hive", "hive's factories:"]] as const) {
-        const listed = factories.filter((factory) => factory.whose === whose);
-        if (listed.length === 0) continue;
+      const titleOf = ({ whose, repo }: FactoryListing) => (whose === "hive" ? "hive's factories:" : whose === "space" ? "Its own factories:" : `The repo ${repo}'s factories:`);
+      for (const title of new Set(factories.map(titleOf))) {
+        const listed = factories.filter((factory) => titleOf(factory) === title);
         lines.push(`  ${title}`);
         for (const factory of listed) {
           const hides = factory.hides ? `, which hides hive's factory ${factory.name}` : "";

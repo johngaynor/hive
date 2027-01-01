@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { git } from "../../src/git/git.ts";
 import { pass } from "../../src/watch/watch.ts";
-import { commitAll, ghPull } from "../fake-claude.ts";
+import { commitAll, ghPull, ownSpaceFolder } from "../fake-claude.ts";
 import { BRANCH, LISTED, MERGES_ITSELF, ON, RUNS, TURN_OFF, URL, commitFiles, opened, reviewAt, turnOn, watched } from "../fake-watch.ts";
 
 const NO_LIST = "automerge: true\n";
@@ -17,6 +17,10 @@ function addInCapitals(folder: string): void {
   git(folder, "update-index", "--add", "HIVE.yaml");
   commitAll(folder);
 }
+
+/** A file of a repo's own factory small, and a change to it. */
+const SMALL = "factories/small/stages/plan.md";
+const changesSmall = (folder: string) => commitFiles(folder, SMALL);
 
 const REPO = path.join(import.meta.dirname, "..", "..");
 /** The hive.yaml of hive's own repo. */
@@ -32,8 +36,8 @@ const GUARDS = [
 /** Those that hive's own repo doesn't have, and lists in case one is added. */
 const IN_CASE = [".npmrc", ".mcp.json"];
 
-/** Each row is what a card's pull request does to the repo's files, which are a hive.yaml and a script to start with, and the protected file among them, or null with none. The hive.yaml is LISTED unless the row gives another, such as REAL. */
-const TOUCHES: [what: string, change: (folder: string) => void, file: string | null, on?: boolean, hiveFile?: string][] = [
+/** Each row is what a card's pull request does to the repo's files, which are a hive.yaml and a script to start with, and the protected file among them, or null with none. The hive.yaml is LISTED unless the row gives another, such as REAL, and the space's own hive.yaml names hive's default unless the row gives another, by the name of the repo's link. */
+const TOUCHES: [what: string, change: (folder: string) => void, file: string | null, on?: boolean, hiveFile?: string, spaceFile?: (repo: string) => string][] = [
   ["changes hive.yaml", (folder) => commitFiles(folder, "hive.yaml"), "hive.yaml"],
   ["changes hive.yaml, with auto-merge on", (folder) => commitFiles(folder, "hive.yaml"), "hive.yaml", true],
   ["deletes hive.yaml", (folder) => (rmSync(path.join(folder, "hive.yaml")), commitAll(folder)), "hive.yaml"],
@@ -56,6 +60,12 @@ const TOUCHES: [what: string, change: (folder: string) => void, file: string | n
   ["adds to .claude and a workflow, with no list", (folder) => commitFiles(folder, ".claude/hooks/a.sh", ".github/workflows/a.yml"), null, false, NO_LIST],
   ...[...GUARDS, ...IN_CASE].map((file): (typeof TOUCHES)[number] => [`changes ${file}, with hive's own list,`, (folder) => commitFiles(folder, file), file, false, REAL]),
   ["changes only README.md, with hive's own list,", (folder) => commitFiles(folder, "README.md"), null, false, REAL],
+  ["changes the repo's own factory that factory names", changesSmall, SMALL, false, NO_LIST, () => "factory: repo:small\n"],
+  ["changes the repo's own factory that factory names, with auto-merge on", changesSmall, SMALL, true, NO_LIST, () => "factory: repo:small\n"],
+  ["changes the repo's own factory that repo-factories names", changesSmall, SMALL, false, NO_LIST, (repo) => `factory: default\nrepo-factories: { ${repo}: repo:small }\n`],
+  ["changes another factory than the repo's own that the space names", (folder) => commitFiles(folder, "factories/smaller/factory.yaml", "docs/factories/small/a.md"), null, false, NO_LIST, () => "factory: repo:small\n"],
+  ["changes a factory in a repo that repo-factories has go by hive's", changesSmall, null, false, NO_LIST, (repo) => `factory: repo:small\nrepo-factories: { ${repo}: default }\n`],
+  ["changes a factory in a repo whose space names none of a repo's", changesSmall, null, false, NO_LIST, () => "factory: default\n"],
 ];
 
 test("each file that guards hive is in its repo, so that one that moves is listed again", () => {
@@ -65,10 +75,11 @@ test("each file that guards hive is in its repo, so that one that moves is liste
 /** Why the rows that need hive's own list are skipped: hive.yaml has that list commented out for now, so that every pull request merges by itself. Take this away, and the skip below, when the list is back. */
 const LIST_IS_OFF = "hive.yaml's automerge-except is commented out for now";
 
-for (const [what, change, file, on = false, hiveFile = LISTED] of TOUCHES) {
+for (const [what, change, file, on = false, hiveFile = LISTED, spaceFile] of TOUCHES) {
   const skip = hiveFile === REAL && file !== null ? LIST_IS_OFF : false;
   test(`a pull request that ${what} ${file === null ? "merges by itself" : "is the human's to merge"}`, { skip }, async (t) => {
-    const { folder, gh, watch, commitToOrigin } = watched(t, [opened]);
+    const { checkout, folder, gh, watch, commitToOrigin } = watched(t, [opened]);
+    if (spaceFile !== undefined) writeFileSync(path.join(ownSpaceFolder(checkout), "hive.yaml"), spaceFile(path.basename(path.dirname(checkout))));
     commitToOrigin("hive.yaml", hiveFile);
     git(folder, "pull", "--quiet", "--ff-only", "origin", "main");
     change(folder);

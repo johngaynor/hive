@@ -6,7 +6,7 @@ A factory, and a routine, is written in the [Open Factory Spec](https://github.c
 schemaVersion: "0.2.0"
 ```
 
-That goes for [hive's own factories](the-default-factory.md#the-default-factory), its [routines](routines.md#routines) and [a space's own factories](spaces.md#spaces) alike.
+That goes for [hive's own factories](the-default-factory.md#the-default-factory), its [routines](routines.md#routines), [a space's own factories](spaces.md#spaces) and [those that a repo holds itself](spaces.md#a-factory-that-a-repo-holds-itself) alike.
 
 ## The schemas
 

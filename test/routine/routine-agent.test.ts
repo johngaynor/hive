@@ -15,6 +15,7 @@ import { sharedRepo, sharedRoutine, tempFolder } from "../factory/imports-shared
 import { shippedRoutine, unfetchShipped } from "../factory/shipped-shared.ts";
 import { API_KEY, ROUTINE, answered, clonedRepo, commands, event, fakeClaude, fakeGhIssue, fakeKeychain, inSpace, linkSecondRepo, ownSpaceFolder, setAccount, setBilling, setEnv, subagentEvent, subagentStarted, swap } from "../fake-claude.ts";
 import { FACTORY, asks } from "../fake-cli.ts";
+import { heldFolder, holdFactory } from "../held-factory.ts";
 import { CLI, cutShortIn, endedIn, hive, numbered, stateOf, testing } from "./routine-shared.ts";
 
 test("hive do from the folder of a space with one repo does the routine on that repo, as from its main folder", (t) => {
@@ -116,11 +117,26 @@ function ours(t: TestContext, where: RunFrom, change: (factory: string) => void)
   return { ...made, factory };
 }
 
-for (const [where, args] of [["a checkout in a space with two repos", []], ["the folder of a space with two repos", ["--repo", "web"]], ["the folder of a space with one repo", []]] as const) {
-  test(`hive do ${[...args, "<automation>"].join(" ")} from ${where} starts a card with the automation's text at its stage, and asks no tracker`, (t) => {
+/** The space acme, as acme makes it, whose repo web holds a factory ours itself, which its cards go through and `change` changes. */
+function itsOwn(t: TestContext, where: RunFrom, change: (factory: string) => void) {
+  const made = acme(t, where);
+  holdFactory(made.checkout, "ours", change);
+  writeFileSync(path.join(made.space, "hive.yaml"), "factory: default\nrepo-factories: { web: repo:ours }\n");
+  return { ...made, factory: heldFolder(made.checkout, "web", "ours") };
+}
+
+/** Each row is where hive do is run, its arguments, and whose the factory with the automation is. */
+const STARTS: [where: RunFrom, args: string[], whose: string, make: typeof ours][] = [
+  ["a checkout in a space with two repos", [], "the space acme's", ours],
+  ["the folder of a space with two repos", ["--repo", "web"], "the space acme's", ours],
+  ["the folder of a space with one repo", [], "the space acme's", ours],
+  ["a checkout in a space with two repos", [], "the repo web's", itsOwn],
+];
+for (const [where, args, whose, make] of STARTS) {
+  test(`hive do ${[...args, "<automation>"].join(" ")} from ${where} starts a card with the text of the automation in ${whose} factory at its stage, and asks no tracker`, (t) => {
     const claude = fakeClaude(t, [asks]);
     const gh = fakeGhIssue(t, "", 1);
-    const { checkout, other, from, factory } = ours(t, where, (factory) => automate(factory, "tidy"));
+    const { checkout, other, from, factory } = make(t, where, (factory) => automate(factory, "tidy"));
     const before = other === null ? null : leftIn(other);
     const { status, stdout, stderr } = hive(from, "do", ...args, "tidy");
     assert.deepEqual([status, stderr], [0, ""]);
@@ -128,7 +144,7 @@ for (const [where, args] of [["a checkout in a space with two repos", []], ["the
     const run = readRun(folder)!;
     assert.deepEqual([run.card, run.start, run.factory, run.labels, run.issue], [TEXT, "build", factory, undefined, undefined]); // A card with no label starts at plan.
     assert.equal(git(folder, "branch", "--show-current"), "card/tidy-the-notes");
-    assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/tidy-the-notes, through the space acme's factory ours.\n`), stdout);
+    assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/tidy-the-notes, through ${whose} factory ours.\n`), stdout);
     assert.match(stdout, /\nRunning build, [^]*\n## build\n\nText or a number\?\n/);
     assert.deepEqual(claude.calls().map(({ cwd }) => cwd), [folder]);
     assert.deepEqual(gh.calls(), []);

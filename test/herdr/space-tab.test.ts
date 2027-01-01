@@ -21,6 +21,7 @@ import { parseHiveFile } from "../../src/repo/commands.ts";
 import { DESIGN_KINDS, recordSaved, spaceNamed, whenSaved } from "../../src/repo/design.ts";
 import { lockWatch, watchOf } from "../../src/watch/file.ts";
 import { clonedRepo, inSpace, linkLost, swap, whyRefused } from "../fake-claude.ts";
+import { heldFolder, holdFactory } from "../held-factory.ts";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
 
 /** What space.ts prints for the name of a space, or "", and the folder of the Herdr space. */
@@ -195,6 +196,30 @@ const PRINTS: [what: string, make: (t: TestContext) => [name: string, folder: st
     assert.ok(said.factories[0]!.problems!.length > 0);
     // The reasons are hive's own, which the tests of the spaces and the factories check.
     return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: false, uses: "the space acme's factory small", problem: said.problem, factories: [{ ...smallOf(space), problems: said.factories[0]!.problems }, ...HIVES(null)], repos: [repoAt(checkout)], designs: UNNAMED } }];
+  }],
+  ["the factory that each of two repos holds itself as the one in use, and with a problem in one, why none of its cards starts", (t) => {
+    const [api, web] = [clonedRepo(t, { space: false }).checkout, clonedRepo(t, { space: false }).checkout];
+    const space = inSpace(t, api, { file: "factory: repo:small\n" });
+    renameSync(path.join(space, "repos", path.basename(path.dirname(api))), path.join(space, "repos/api"));
+    symlinkSync(web, path.join(space, "repos/web"));
+    for (const checkout of [api, web]) {
+      holdFactory(checkout, "small");
+      git(checkout, "fetch", "--quiet", "origin");
+    }
+    const repos = [repoAt(api, { label: "Repo/api" }, "api"), repoAt(web, { label: "Repo/web" }, "web")];
+    const ofRepo = (repo: string, checkout: string) => {
+      const folder = heldFolder(checkout, repo, "small");
+      return { name: "small", whose: "repo", repo, folder, called: `the repo ${repo}'s factory small`, used: true, graph: graphIn(folder) };
+    };
+    const uses = "the repo api's factory small, the repo web's factory small";
+    assert.deepEqual(printed("acme", "/"), plain(space, repos, { uses, factories: [ofRepo("api", api), ofRepo("web", web), ...HIVES(null)] }));
+
+    holdFactory(web, "small", (folder) => writeFileSync(path.join(folder, "factory.yaml"), "[]\n"));
+    git(web, "fetch", "--quiet", "origin");
+    const { space: said } = printed("acme", "/") as { space: ShownSpace };
+    assert.match(said.problem!, /^The factory small that the space names is the repo web's own, and hive uses none of another place in its stead\./);
+    const { graph: _graph, ...broken } = { ...ofRepo("api", api), repo: "web", folder: heldFolder(web, "web", "small"), called: "the repo web's factory small" };
+    return ["acme", "/", plain(space, repos, { uses, problem: said.problem, factories: [ofRepo("api", api), { ...broken, problems: said.factories[1]!.problems }, ...HIVES(null)] })];
   }],
   ["a sign for each control character, in a graph and in why a link can't be used", (t) => {
     const { checkout } = clonedRepo(t, { space: false });
@@ -934,6 +959,25 @@ test("one of the space's own factories is named as the space's to space-set.ts",
   const it = await choosing();
   it.click("factory-2-use");
   assert.deepEqual(it.sets(), ["look factory acme space:small"]);
+});
+
+test("a factory that a repo holds itself has that repo in its tag in the Space tile, is named as the repo's to space-set.ts, and with one of that name in two repos, the look is under the first", async () => {
+  const it = await tile();
+  it.see();
+  const held = ["api", "web"].map((repo) => ({ name: "small", whose: "repo", repo, folder: `/${repo}/small`, used: false }));
+  await it.answer(says({ space: { ...ACME.space, factories: [...held, { name: "default", whose: "hive", folder: "/hive/factories/default", used: true }] } }));
+  const row = (i: number) => drawn(it.see().ids.get(`space-factory-${i}`)).texts.map(({ text }) => text);
+  const rows = [["small", "the repo api's", "Use"], ["small", "the repo web's", "Use"]];
+  assert.deepEqual([row(0), row(1)], rows);
+  for (const i of [0, 1]) {
+    it.see().ids.get(`space-factory-${i}-use`).click({}, context());
+    assert.deepEqual([row(0), row(1)], [[...rows[0]!, "Looking…", "Cancel"], rows[1]]);
+    assert.deepEqual(world.asked.at(-1)[1], [SETS, "look", "factory", "acme", "repo:small"]);
+    world.reads.pop()(change("repo:small"));
+    await new Promise(setImmediate);
+    assert.deepEqual([row(0), row(1)], [[...rows[0]!, "- factory: default", "+ factory: repo:small", "Apply", "Cancel"], rows[1]]);
+    it.see().ids.get("space-look-close").click({}, context());
+  }
 });
 
 test("Cancel closes the look in the Space tile with nothing written, also before its lines are there, and a late answer doesn't open it again", async () => {
