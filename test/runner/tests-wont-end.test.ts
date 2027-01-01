@@ -49,10 +49,12 @@ while :; do sleep 0.05; done`,
     if (isStopped) {
       await until("the tests have ended", () => !noted("own").split(" ").some(isGoing));
       assert.ok(isGoing(noted("left")), "what they left still goes on");
-      await setTimeout(300); // hive has seen that the tests have ended, and waits only for what they left.
-      running.kill("SIGINT");
-      await setTimeout(300); // It has heard that, before it can end.
-      assert.deepEqual([running.exitCode, running.signalCode], [null, null], said());
+      // Nothing shows when hive has seen that the tests have ended, and waits only for what they left. So it is stopped for 3 seconds, which also leaves room for a machine that stalls.
+      for (let times = 0; times < 10; times++) {
+        running.kill("SIGINT");
+        await setTimeout(300);
+        assert.deepEqual([running.exitCode, running.signalCode], [null, null], said());
+      }
       rmSync(holds);
     }
     const code = await ended;

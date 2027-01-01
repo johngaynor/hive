@@ -754,6 +754,18 @@ for (const [how, does, says, comes] of SPOILT) {
   });
 }
 
+test("with no dispatcher, the tests run with no folder for pictures when the system's temporary folder can't have one, and hive test says why", { skip: HAS_SANDBOX && "on a Mac, the sandbox needs that folder too" }, (t) => {
+  commands(t, { just: 'echo "${HIVE_TESTS_PICTURES-none}"; exit 3' });
+  const { checkout } = repoWithFile(t);
+  const missing = path.join(checkout, "missing");
+  setEnv(t, "TMPDIR", missing);
+  const { status, stdout, stderr } = hiveTest(checkout);
+  assert.deepEqual([status, stdout], [3, "none\n"], stderr);
+  assert.equal(saidOf(stderr).length, 1, stderr);
+  assert.ok(saidOf(stderr)[0]!.startsWith("The pictures of the tests couldn't be kept: ENOENT: ") && stderr.includes(missing), stderr);
+  assert.equal(existsSync(screensOf(checkout)), false);
+});
+
 /** Each row is a run that brings no picture, what its tests do in their folder, and whether Ctrl-C stops them then. */
 const KEPT: [what: string, does: string, isStopped: boolean][] = [
   ["made only a folder that they closed", "mkdir shut; touch shut/in; chmod 000 shut", false],

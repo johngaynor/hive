@@ -1286,11 +1286,12 @@ function testsEnv(report?: string, pictures?: string): NodeJS.ProcessEnv {
   return { ...withoutHooksEntry(keylessEnv()), GH_TOKEN: undefined, GITHUB_TOKEN: undefined, CLAUDE_CODE_OAUTH_TOKEN: undefined, ANTHROPIC_AUTH_TOKEN: undefined, HIVE_FOR_AGENT: undefined, TEST_SHARD: undefined, TEST_WITHOUT: undefined, HIVE_TESTS_PICTURES: pictures, HIVE_TESTS_REPORT: report };
 }
 
-/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. The rest of their environment is as testsEnv says. On a Mac, they run in hive's sandbox, as sandboxed says. With `load`, overdue.sh notes the load of the run in a file of git's folder that the tests can't write, as all of hive's there start alike, and `load` is told what it says once the run has ended by itself. It notes there when each test file ran too, and `filesRan` is told that. With `pictures`, they get a folder for those, which HIVE_TESTS_PICTURES names and which is gone when this ends. It is in the system's temporary folder, since the sandbox lets them write nothing of hive's in git's. What they made there is given back when the run ended by itself. While the folder is there, no signal ends this process, and one that comes once the tests have ended still stops the run. */
+/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. The rest of their environment is as testsEnv says. On a Mac, they run in hive's sandbox, as sandboxed says. With `load`, overdue.sh notes the load of the run in a file of git's folder that the tests can't write, as all of hive's there start alike, and `load` is told what it says once the run has ended by itself. It notes there when each test file ran too, and `filesRan` is told that. With `pictures`, they get a folder for those, which HIVE_TESTS_PICTURES names and which is gone when this ends. It is in the system's temporary folder, since the sandbox lets them write nothing of hive's in git's. What they made there is given back when the run ended by itself, or why there could be no such folder, without which they run all the same. While the folder is there, no signal ends this process, and one that comes once the tests have ended still stops the run. */
 async function testInto(folder: string, out: number | "inherit", areas: string[], pictures: boolean, load?: (lines: string) => void, filesRan?: (lines: string) => void): Promise<Tested & Pick<Ran, "overdue" | "pictures">> {
   const { shell, script, done } = sandboxed(folder);
   const loadFile = load === undefined ? undefined : fileOf(folder, `hive-routine-load-${process.pid}.txt`);
   let made: string | undefined;
+  let unmade: string | null = null;
   let signalled = false;
   const onStop = () => void (signalled = true);
   try {
@@ -1304,8 +1305,7 @@ async function testInto(folder: string, out: number | "inherit", areas: string[]
       try {
         made = mkdtempSync(path.join(tmpdir(), "hive-pictures-"));
       } catch (error) {
-        await watch.end(); // Or it would wait for the tests' shell, and hive for it.
-        throw error;
+        unmade = saidBy(error); // The tests run all the same.
       }
     }
     const tests = spawn(shell, ["-c", script, "hive", ...areas], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: testsEnv(report, made) });
@@ -1317,8 +1317,8 @@ async function testInto(folder: string, out: number | "inherit", areas: string[]
     if (tested.code === 127 && times === "") throw new HiveError(NO_JUST);
     if (loadFile !== undefined && !tested.stopped && existsSync(loadFile)) markReader({ count: () => {}, load, files: filesRan }).read(readFileSync(loadFile));
     const stopped = tested.stopped || signalled;
-    const came = made === undefined || stopped || overdue ? undefined : { came: readPictures(made), of: of! };
-    return { ...tested, stopped, overdue, code: overdue || stopped ? tested.code || 1 : tested.code, cpu: cpuIn(times), ...(came === undefined ? {} : { pictures: came }) };
+    const came = of === undefined || stopped || overdue ? {} : { pictures: { came: made === undefined ? { taken: [], leftOut: [], more: 0, failed: unmade } : readPictures(made), of } };
+    return { ...tested, stopped, overdue, code: overdue || stopped ? tested.code || 1 : tested.code, cpu: cpuIn(times), ...came };
   } finally {
     if (made !== undefined) removePictures(made);
     for (const signal of STOPS) process.off(signal, onStop);
