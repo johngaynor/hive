@@ -127,7 +127,7 @@ function writeManifest(folder: string, name: string, workers: string[]): void {
   writeFileSync(path.join(folder, MANIFEST), `schemaVersion: "0.2.0"\nbundles:\n  ${name}:\n    blueprints: [${name}]\n    workers: [${workers.join(", ")}]\n`);
 }
 
-/** The commit of the made-up repo acme/parts that has the factory that a space's own default extends. fetchShipped puts that factory where hive keeps it, so no repo has the commit, and hive never fetches it. */
+/** The commit of the made-up repo acme/parts that has the factory that a space's own default extends. fetchShipped puts that factory where hive keeps it, so hive has no need to fetch it. No repo has the commit, so a fetch of it fails, as hive tries one after unfetchShipped. */
 export const PARTS_COMMIT = "cafe".repeat(10);
 
 /** Writes the space's own factory default in `space`, which takes its blueprint and its workers from the factory of acme/parts at PARTS_COMMIT. */
