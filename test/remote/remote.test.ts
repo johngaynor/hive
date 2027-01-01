@@ -26,7 +26,7 @@ const VERSION = (JSON.parse(readFileSync(path.join(import.meta.dirname, "../../p
 
 const says = (id: string | number, method: string, params?: unknown) => ({ jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) });
 
-test("a client can start a session with hive remote, ping it, list the tools that its token may call and call each that reads, and it never prints its tokens", async (t) => {
+test("a client can start a session with hive remote, ping it, list the tools that its token may call and call each that reads hive's own files, and it never prints its tokens", async (t) => {
   const { home } = otherComputer(t);
   const remote = await startRemote(t, home);
 
@@ -99,6 +99,15 @@ test("a client can start a session with hive remote, ping it, list the tools tha
       },
     },
     { name: "list_services", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+    {
+      name: "get_aws_bill",
+      annotations: { readOnlyHint: true },
+      inputSchema: {
+        type: "object",
+        properties: { days: { type: "integer", minimum: 1, maximum: 30, description: "How many days to give, from 1 to 30. Without it, 7." } },
+        additionalProperties: false,
+      },
+    },
   ]);
   assert.match(tools[0].description, /^Lists every hive space with its repos\. /);
   assert.match(tools[1].description, /^Lists the cards of every hive space, or of the one named in space, those that need the human first\. /);
@@ -106,6 +115,7 @@ test("a client can start a session with hive remote, ping it, list the tools tha
   assert.match(tools[3].description, /^Gives the last lines of the log of one hive card's current run, the oldest of them first\. /);
   assert.match(tools[4].description, /^Gives the last hand-offs of one hive card's current run, the oldest of them first\. /);
   assert.match(tools[5].description, /^Says which of hive's services run on its computer, and since when: /);
+  assert.match(tools[6].description, /^Gives what AWS billed on each of the last days that have ended, .+ rented counts only from the day that the tag was made active\. .+ An answer that isn't kept costs up to 3 cents at AWS, or a cent more for each further page of a long bill\./);
   for (const one of [remote, acting(remote)]) assert.deepEqual(await callEach(one), NONE);
 
   assert.equal(await remote.stop(), 130);
@@ -190,7 +200,7 @@ test("an act token that is the same as the first token only reads", async (t) =>
   await (await startRemote(t, home)).stop();
   writeFileSync(remoteFileIn(home, "act-token"), readFileSync(remoteFileIn(home, "token"), "utf8"));
   const { tools } = (await send(acting(await startRemote(t, home)), says(1, "tools/list"))).json.result;
-  assert.deepEqual(tools.map(({ name }: { name: string }) => name), ["list_spaces", "list_cards", "get_card", "get_card_log", "get_card_handoffs", "list_services"]);
+  assert.deepEqual(tools.map(({ name }: { name: string }) => name), ["list_spaces", "list_cards", "get_card", "get_card_log", "get_card_handoffs", "list_services", "get_aws_bill"]);
 });
 
 /** Each row is why hive remote can't start, what makes it so in its home folder and gives its port, where `taken` is one in use, and what it says. */
@@ -277,9 +287,9 @@ const REFUSED: Refusal[] = [
   ["a request with no method", { jsonrpc: "2.0", id: "b" }, plainly, 400, ["b", -32600, NO_REQUEST]],
   ["a request whose id is null", { ...PING, id: null }, plainly, 400, [null, -32600, NO_REQUEST]],
   ["an unknown method", says(3, "resources/list"), plainly, 200, [3, -32601, "hive remote has no such method."]],
-  ["an unknown tool", says(4, "tools/call", { name: "merge_card" }), plainly, 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs and list_services."]],
-  ["an unknown tool with the act token", says(4, "tools/call", { name: "merge_card" }), ({ act }) => bearer(act)(), 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs, list_services, stop_card, answer_card, resume_card, approve_card and start_card."]],
-  ["a tool's call with no params", says(5, "tools/call"), plainly, 200, [5, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs and list_services."]],
+  ["an unknown tool", says(4, "tools/call", { name: "merge_card" }), plainly, 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs, list_services and get_aws_bill."]],
+  ["an unknown tool with the act token", says(4, "tools/call", { name: "merge_card" }), ({ act }) => bearer(act)(), 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs, list_services, get_aws_bill, stop_card, answer_card, resume_card, approve_card and start_card."]],
+  ["a tool's call with no params", says(5, "tools/call"), plainly, 200, [5, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs, list_services and get_aws_bill."]],
 ];
 
 /** Starts hive remote on a computer whose dispatcher has made its tokens. */

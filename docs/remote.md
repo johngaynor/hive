@@ -1,6 +1,6 @@
 # Your cards in an AI app
 
-`hive remote` lets an AI app, on this computer or on [another machine](#an-app-on-another-machine), ask which spaces you have, how your cards stand, in every space at once or in one, and [which of hive's services run](#the-tool-list_services). An app to which you give [the act token](#the-act-token) can also [stop a card](#the-tool-stop_card), [answer one](#the-tool-answer_card), [resume one](#the-tool-resume_card), and ask you to [approve one](#the-tool-approve_card) that waits at a gate or to [start one](#the-tool-start_card) for an issue, which you then confirm in Telegram. It is an [MCP](https://modelcontextprotocol.io) server, which speaks Streamable HTTP. Start it in a terminal, where it runs until you stop it, or have it [start by itself](#starting-it-at-login):
+`hive remote` lets an AI app, on this computer or on [another machine](#an-app-on-another-machine), ask which spaces you have, how your cards stand, in every space at once or in one, [which of hive's services run](#the-tool-list_services), and [what AWS billed](#the-tool-get_aws_bill). An app to which you give [the act token](#the-act-token) can also [stop a card](#the-tool-stop_card), [answer one](#the-tool-answer_card), [resume one](#the-tool-resume_card), and ask you to [approve one](#the-tool-approve_card) that waits at a gate or to [start one](#the-tool-start_card) for an issue, which you then confirm in Telegram. It is an [MCP](https://modelcontextprotocol.io) server, which speaks Streamable HTTP. Start it in a terminal, where it runs until you stop it, or have it [start by itself](#starting-it-at-login):
 
 ```sh
 hive remote
@@ -13,6 +13,7 @@ It says at which URL it answers, which is `http://127.0.0.1:4484/mcp`, and which
 - **One runs on a computer at most.** A second one says that one runs already, and ends with 1, or with 0 when launchd started it.
 - **When hive itself has changed, it starts again** with the new code, at the same URL and with the same tokens.
 - **While it stops, answers or resumes a card for an app, it doesn't end at once.** When you stop it then, or it starts again, it first waits until that has ended and the app has its answer, which can take 2 minutes. A second Ctrl-C ends it without that wait. launchd waits for only 30 seconds when it stops one that [it started](#starting-it-at-login), such as for `hive uninstall remote` or another install, and then kills it. In both cases the card is still stopped, answered or resumed, but the app gets no answer, and [the record](#the-record-of-what-apps-did) no line.
+- **While it asks AWS for [the bill](#the-tool-get_aws_bill), it doesn't end at once either.** It waits until AWS has answered, which can take 45 seconds, or more for a bill in several pages. The app may then get no answer, but a bill that came by then is kept, and answers the next call.
 
 ## Starting it at login
 
@@ -33,7 +34,7 @@ hive uninstall remote
 - **What it says goes to `~/.hive/remote.log`,** which only you can read. That has its URL, and when it doesn't run, such as when something else listens on its port, the reason.
 - **Set `HIVE_REMOTE_PORT` in the profile of your login shell,** which on a Mac is `~/.zprofile`, as in `export HIVE_REMOTE_PORT=5000`, and then install it again. It gets nothing that you set only in a terminal or in `~/.zshrc`.
 
-What `node` and the checkout of hive need for it, and what happens when nobody is signed in on the Mac's screen, is as for [the dispatcher](tests.md#a-dispatcher-that-starts-by-itself). For [`answer_card`](#the-tool-answer_card) and [`resume_card`](#the-tool-resume_card), which start a card's agent, `claude`, `gh` and `git` have to be on the `PATH` of a login shell too, as [for the watch](watching-the-cards.md#a-watch-that-starts-at-login). [`start_card`](#the-tool-start_card) reads an issue on GitHub with `gh` and one in Linear with the key in the keychain item `hive-linear`, or in `LINEAR_API_KEY`, and it is the notifier that then starts the card, so the notifier needs `claude`, `gh` and `git` for that. The install doesn't check these, since an app that only reads needs no `claude`.
+What `node` and the checkout of hive need for it, and what happens when nobody is signed in on the Mac's screen, is as for [the dispatcher](tests.md#a-dispatcher-that-starts-by-itself). For [`answer_card`](#the-tool-answer_card) and [`resume_card`](#the-tool-resume_card), which start a card's agent, `claude`, `gh` and `git` have to be on the `PATH` of a login shell too, as [for the watch](watching-the-cards.md#a-watch-that-starts-at-login). [`start_card`](#the-tool-start_card) reads an issue on GitHub with `gh` and one in Linear with the key in the keychain item `hive-linear`, or in `LINEAR_API_KEY`, and it is the notifier that then starts the card, so the notifier needs `claude`, `gh` and `git` for that. [`get_aws_bill`](#the-tool-get_aws_bill) needs `aws` on that `PATH`. The install doesn't check these, since an app that only reads needs no `claude`.
 
 ## The token
 
@@ -73,7 +74,7 @@ curl -s http://127.0.0.1:4484/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_cards","arguments":{}}}'
 ```
 
-For another answer, put `{"name":"list_spaces","arguments":{}}`, `{"name":"list_services","arguments":{}}` or `{"name":"list_cards","arguments":{"space":"acme"}}` after `"params":`. With [`get_card`](#the-tool-get_card), [`get_card_log`](#the-tool-get_card_log) and [`get_card_handoffs`](#the-tool-get_card_handoffs), these are the six tools that read, and none of them changes a card, a repo or a space. The other tools are [`stop_card`](#the-tool-stop_card), [`answer_card`](#the-tool-answer_card), [`resume_card`](#the-tool-resume_card), [`approve_card`](#the-tool-approve_card) and [`start_card`](#the-tool-start_card).
+For another answer, put `{"name":"list_spaces","arguments":{}}`, `{"name":"list_services","arguments":{}}`, `{"name":"get_aws_bill","arguments":{}}` or `{"name":"list_cards","arguments":{"space":"acme"}}` after `"params":`. With [`get_card`](#the-tool-get_card), [`get_card_log`](#the-tool-get_card_log) and [`get_card_handoffs`](#the-tool-get_card_handoffs), these are the seven tools that read, and none of them changes a card, a repo or a space. The other tools are [`stop_card`](#the-tool-stop_card), [`answer_card`](#the-tool-answer_card), [`resume_card`](#the-tool-resume_card), [`approve_card`](#the-tool-approve_card) and [`start_card`](#the-tool-start_card).
 
 ## An app on another machine
 
@@ -328,6 +329,60 @@ It says which of hive's services run on hive's computer, as the tile Services in
 
 The tool fails, and says so, when hive can't read `~/.hive/spaces` itself or one of its own tokens. It also fails when hive can't tell whether the dispatcher, the notifier or `hive remote` runs, or whether a chat is paired. Then it only says `hive couldn't list the services. What hive remote prints says why.`
 
+## The tool `get_aws_bill`
+
+It gives what AWS billed on each of the last days, how much of that was EC2, and how much was for [the machines that hive rented](rented-machines.md), as AWS Cost Explorer has it. It changes nothing at AWS. hive's own figures, as in [`hive rent usage`](rented-machines.md#see-how-much-of-their-time-had-a-run), leave out disks, data transfer and the real spot price. It takes `days`, which is how many days to give, from 1 to 30. Without `days`, it gives 7. In the `curl` above, the `params` are then `{"name":"get_aws_bill","arguments":{}}`, or `{"name":"get_aws_bill","arguments":{"days":2}}`, which gives:
+
+```json
+{
+  "asked": "2027-01-01T09:21:30.000Z",
+  "tag_active": true,
+  "days": [
+    { "day": "2026-12-30", "account": 16.78, "ec2": 16.69, "rented": 15.2, "estimated": true },
+    { "day": "2026-12-31", "account": 4.1, "ec2": 3.95, "rented": 3.6, "estimated": true }
+  ],
+  "sums": { "account": 20.88, "ec2": 20.64, "rented": 18.8 },
+  "services": [
+    { "service": "Amazon Elastic Compute Cloud - Compute", "cost": 19.87 },
+    { "service": "EC2 - Other", "cost": 0.77 },
+    { "service": "AWS Secrets Manager", "cost": 0.24 }
+  ]
+}
+```
+
+- **`days`** has a line for each of the last days that had ended when AWS was asked, the oldest first. A day of AWS begins at midnight in UTC.
+- **`account`** is what the whole account cost that day, and **`ec2`** the sum of the services `Amazon Elastic Compute Cloud - Compute` and `EC2 - Other`, the second of which has the disks and the data transfer.
+- **`rented`** is what the resources with the tag `hive-rent` of the value `yes` cost. It is `null` while that tag isn't active as a cost allocation tag, and **`tag_active`** says whether it is. It counts only from the day that [you made the tag active](#making-the-tag-active).
+- **`estimated`** is whether AWS says that the day's figures aren't final.
+- **`sums`** has the same costs over all of these days, and **`services`** the 10 services that cost the most in them, the dearest first.
+- **Each cost is in US dollars, rounded to the cent.** The sums are rounded only once they are summed, so they can differ by some cents from the sum of the lines.
+- **`asked`** is when AWS was asked, in UTC.
+
+**An answer that isn't kept costs up to 3 cents at AWS,** since AWS takes a cent for each request to Cost Explorer, and a cent more for each further page when the bill is so long that AWS gives it in several. So hive asks at most once in 3 hours. It asks for 30 days each time, and keeps the answer in `~/.hive/remote/bill.json`, which only you can read. Each call within 3 hours of `asked` is answered from that file, whatever `days` is, also after `hive remote` has started again, and also once another day has ended or you have made the tag active or named another profile. To have AWS asked anew before that, remove the file. Nothing is kept of a call that failed, so the next one asks again.
+
+**hive asks with [the profile that you named](rented-machines.md#rent-and-give-back-with-hive) with `hive rent profile`,** or else with this computer's own sign-in. It needs the permissions `ce:GetCostAndUsage` and `ce:ListCostAllocationTags`. When hive made the user `hive-rent` for you before this tool was there, run this once, so that the profile may read the bill:
+
+```sh
+hive rent profile --make --yes
+```
+
+The tool fails in these cases:
+
+- **AWS refuses, can't be reached or gives no answer to a request in 15 seconds, or there is no `aws` command.** It then says `hive couldn't read the bill at AWS.` and the first sentence of why, such as `Unable to locate credentials.` An ARN shows there as `<arn>`, an account's id as `<account>` and the id of an access key as `<key>`. It says the same with why when the profile that you named can't be read, or what `aws` answers isn't the bill.
+- **`days` is no whole number from 1 to 30.** Text such as `"5"` is none either.
+- **hive can't read one of its own tokens.**
+- **hive can't read `bill.json`, or can't save it.** It then only says `hive couldn't read the bill at AWS. What hive remote prints says why.`
+
+### Making the tag active
+
+AWS counts the costs of a tag only once you have made it active. Do that with a sign-in of the account that pays, since the profile `hive-rent` may not: in the AWS console, under Billing and Cost Management, in Cost allocation tags, choose `hive-rent` and activate it. Or run:
+
+```sh
+aws ce update-cost-allocation-tags-status --cost-allocation-tags-status TagKey=hive-rent,Status=Active
+```
+
+AWS can take a day to make it active. It lists the tag there only once a machine with it has run, which can take a day too.
+
 ## The tool `stop_card`
 
 It stops a card that is working, as `hive stop` does in the card's worktree, and needs [the act token](#the-act-token). It takes `card` as `get_card` does, and `stands`, which is what `get_card` gave as `stands` of the card. In the `curl` above, with `act-token` in place of `token`, the `params` are then `{"name":"stop_card","arguments":{"card":"LAB-12","stands":"9f2c41d07ab35e68"}}`. It answers once the card's agent has ended, with the card as `get_card` then gives it. A card that was stopped stays so until you go on with it, such as with `hive resume`, or an app does with one of the next two tools. Until then, `hive watch` lists it as `stopped by an app`. But when it was held already as it worked, as when you were just stopping it too, it is listed as stopped by whoever did that.
@@ -469,6 +524,7 @@ What an app asks for may go to the company behind its model, so an answer has on
 
 - **A path shows as `<path>`,** such as `~/.hive/address`. A word counts as one when it starts with `/`, `//` or `~/` and has two parts or more, also right after a quote, an opening or angle bracket, a comma, `;`, `|`, `=`, `:` or `file://`. So a route such as `/mcp` stays, and so does a path from a repo's root, such as `src/remote/`. Your home folder, and the folder of a space, repo or card that hive found, are hidden inside a longer word too, as in `-L/Users/me/lib`, unless they are right in `/`, as `/root` is. A path with a space in it is hidden only up to that space, unless the space is in the path of one of those folders.
 - **hive's own tokens show as `<token>`:** the two of `hive remote` and the two of the dispatcher. hive doesn't know any other secret that a card's text may have, and leaves it in.
+- **In what [`get_aws_bill`](#the-tool-get_aws_bill) gives, an ARN shows as `<arn>`,** an account's id as `<account>` and the id of an access key as `<key>`. In any other answer they stay.
 - **A link stays whole,** such as `https://github.com/acme/api/pull/1`, but for such a token in it.
 - **A text of more than 4,000 characters is cut** there, and then says how many it has, such as ` … (cut, 5,210 characters in all)`. So the end of a long question is missing from `asks`, such as what a gate asks after a long hand-off, of which `line` still has the first line.
 - **Of why something couldn't be read or can't be used, only the first sentence is given,** since the rest may name commands to run on this computer.

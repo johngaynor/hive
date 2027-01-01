@@ -56,6 +56,75 @@ export function fakeAws(t: TestContext, answer: AwsAnswer, terminate: AwsAnswer 
   });
 }
 
+/** The requests that the bill is read with: the state of the tag, the costs by service, and those of the rented machines. */
+export type BillRequest = "tags" | "services" | "rented";
+
+/** A day of a bill: what each service cost, in the order in which AWS gives them, and the rented machines, each as AWS writes an amount. */
+export interface BillDay {
+  services: [service: string, amount: string][];
+  rented: string;
+  isEstimated: boolean;
+}
+
+/** What AWS has of the bill. */
+export interface Bill {
+  /** The state of the tag hive-rent, or null when AWS doesn't list it. */
+  tag: "Active" | "Inactive" | null;
+  /** One for each day that is asked for, the oldest first. */
+  days: BillDay[];
+  /** Whether AWS gives the costs in two pages, the first of which ends after the first service of the 16th day. */
+  isPaged?: boolean;
+  /** What aws does at a request in place of answering with the above. */
+  instead?: Partial<Record<BillRequest, AwsAnswer>>;
+}
+
+/** What the aws of billAws does, in Node. */
+const BILL = `import { appendFileSync, readFileSync } from "node:fs";
+const [folder, ...args] = process.argv.slice(2);
+appendFileSync(folder + "/calls", JSON.stringify({ args, profile: process.env.AWS_PROFILE ?? "" }) + "\\n");
+if (process.env.AWS_PAGER !== "") throw new Error("aws may page");
+const { tag, days, isPaged, instead = {} } = JSON.parse(readFileSync(folder + "/bill", "utf8"));
+const after = (name) => args[args.indexOf(name) + 1];
+const which = args[1] === "list-cost-allocation-tags" ? "tags" : args.includes("--filter") ? "rented" : "services";
+const gives = (answer) => console.log(typeof answer === "string" ? answer : JSON.stringify(answer));
+const cost = (Amount) => ({ UnblendedCost: { Amount, Unit: "USD" } });
+if (args[0] !== "ce" || !["list-cost-allocation-tags", "get-cost-and-usage"].includes(args[1])) process.exit(2);
+else if (instead[which] === "never") setTimeout(() => {}, 60_000);
+else if (instead[which]?.says !== undefined) {
+  console.error(instead[which].says);
+  process.exitCode = 254;
+} else if (instead[which] !== undefined) gives(instead[which].prints);
+else if (which === "tags") gives({ CostAllocationTags: tag === null ? [] : [{ TagKey: after("--tag-keys"), Type: "UserDefined", Status: tag }] });
+else {
+  const start = Date.parse(/Start=([\\d-]+),/.exec(after("--time-period"))[1]);
+  const on = (i) => new Date(start + i * 86_400_000).toISOString().slice(0, 10);
+  const all = days.map(({ services, rented, isEstimated }, i) => ({
+    TimePeriod: { Start: on(i), End: on(i + 1) },
+    Total: which === "rented" ? cost(rented) : {},
+    Groups: which === "rented" ? [] : services.map(([name, amount]) => ({ Keys: [name], Metrics: cost(amount) })),
+    Estimated: isEstimated,
+  }));
+  const split = (from, to) => ({ ...all[15], Groups: all[15].Groups.slice(from, to) });
+  if (!isPaged) gives({ ResultsByTime: all });
+  else if (!args.includes("--next-page-token")) gives({ NextPageToken: "page/2==", ResultsByTime: [...all.slice(0, 15), ...(which === "rented" ? [] : [split(0, 1)])] });
+  else if (after("--next-page-token") === "page/2==") gives({ ResultsByTime: [which === "rented" ? all[15] : split(1), ...all.slice(16)] });
+  else process.exit(2);
+}
+`;
+
+/** Puts an aws first on the PATH that answers what the bill is read with, by `bill`. `calls` gives each call so far, with the profile that its environment names, and `change` changes the bill. */
+export function billAws(t: TestContext, bill: Bill): { calls: () => { args: string[]; profile: string }[]; change: (to: Partial<Bill>) => void } {
+  const folder = commands(t, { aws: `exec "${process.execPath}" "$(dirname "$0")/bill.mjs" "$(dirname "$0")" "$@"` });
+  writeFileSync(path.join(folder, "bill.mjs"), BILL);
+  writeFileSync(path.join(folder, "calls"), "");
+  const change = (to: Partial<Bill>) => {
+    bill = { ...bill, ...to };
+    writeFileSync(path.join(folder, "bill"), JSON.stringify(bill));
+  };
+  change({});
+  return { calls: () => readFileSync(path.join(folder, "calls"), "utf8").split("\n").slice(0, -1).map((line) => JSON.parse(line)), change };
+}
+
 /** An AWS whose machines come and go, by a clock that the test moves. */
 export interface Cloud {
   /** Has AWS take it for that moment, in milliseconds since 1970. */

@@ -225,7 +225,10 @@ async function servicesAtAnyTime(remote: Remote): ReturnType<typeof listServices
   return { ...answer, text, found: JSON.parse(text) as Services };
 }
 
-/** The result of a call of each tool that reads, in the order of tools/list, with arguments that it takes. */
+/** The result of a call of get_aws_bill, as call gives it. */
+export const getAwsBill = (remote: Remote, args: unknown = {}) => call<any>(remote, "get_aws_bill", args);
+
+/** The result of a call of each tool that reads hive's own files, in the order of tools/list, with arguments that it takes. get_aws_bill isn't one of them: it reads no spaces, and would run whatever aws is on the PATH. */
 export const callEach = async (remote: Remote) => [await listSpaces(remote), await listCards(remote), await getCard(remote, { card: "a-card" }), await getCardLog(remote, { card: "a-card" }), await getCardHandoffs(remote, { card: "a-card" }), await servicesAtAnyTime(remote)];
 
 const NO_SERVICES = { dispatcher: { runs: false, since: null }, notifier: { runs: false, since: null, paired: false }, remote: { runs: true, since: "<since>" }, watches: [], unread: [] };
