@@ -12,6 +12,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
+import { markReader } from "../../src/runner/marks.ts";
+import { collector } from "../../src/runner/pictures.ts";
+import { scriptText } from "../../src/runner/tests.ts";
 import { runScript, sandboxNote } from "../../src/runner/worker.ts";
 import { isGoing, ownHome, repoWithFile, test, until } from "../dispatching.ts";
 import { commands, setEnv } from "../fake-claude.ts";
@@ -135,6 +138,8 @@ interface Made {
   without?: string;
   /** The apt packages that its runs need, with a space between them. */
   packages?: string;
+  /** Whether the pictures that its tests make are to come back. */
+  pictures?: boolean;
   /** How many seconds apt-get update is tried again for, which it is at once here. */
   updateLimit?: number;
   /** Whether stdin ends after half of a run's archive, as when the worker is killed while it sends that. */
@@ -142,7 +147,7 @@ interface Made {
 }
 
 /** A rented machine whose tests do `just`. */
-function machine(t: TestContext, just: string, { mark = "tester\n", isMac = false, allows = false, shard = "", without = "", packages = "", updateLimit = 300, isCut = false }: Made = {}): Machine {
+function machine(t: TestContext, just: string, { mark = "tester\n", isMac = false, allows = false, shard = "", without = "", packages = "", pictures = false, updateLimit = 300, isCut = false }: Made = {}): Machine {
   const box = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-box-")));
   t.after(() => rmSync(box, { recursive: true, force: true }));
   const at = (...parts: string[]) => path.join(box, ...parts);
@@ -162,7 +167,7 @@ function machine(t: TestContext, just: string, { mark = "tester\n", isMac = fals
     "apt-get": `BOX='${box}'\n${APT_GET}`,
     "dpkg-query": `BOX='${box}'\n${DPKG_QUERY}`,
   });
-  let text = `shard=${shard}\nwithout='${without}'\npackages='${packages}'\n${runScript()}`; // As worker.ts gives it.
+  let text = `shard=${shard}\nwithout='${without}'\npackages='${packages}'\npictures=${pictures ? "yes" : ""}\n${runScript()}`; // As worker.ts gives it.
   const PLACES = [["=/usr/bin/sandbox-exec", `=${at("sandbox-exec")}`], ["=/etc/hive-tests-user", `=${at("mark")}`], ["=/var/lib/hive-tests", `=${at("runs")}`], ["update_pause=10", "update_pause=0"], ["update_limit=300", `update_limit=${updateLimit}`]] as const;
   for (const [real, own] of PLACES) {
     assert.ok(text.includes(`${real}\n`), `the script has ${real}`);
@@ -228,6 +233,112 @@ test("the tests run as the user that the image made for them, with the output, c
   assert.match(results[0]!, /\x1efailed\nfailed two\n {2}a\.test\.ts:1\n {2}no\n\x1e/);
   assert.deepEqual(results, MACHINES.map(() => results[0]));
 });
+
+/** What hive test makes of the pictures in what the script said. */
+function picturesIn(said: string): ReturnType<ReturnType<typeof collector>["all"]> {
+  const back = collector();
+  markReader({ count: () => {}, ...back.marks }).read(Buffer.from(said));
+  return back.all();
+}
+
+const PNG = "printf '\\211PNG\\r\\n\\032\\nthe rest'";
+
+/** Makes a picture and a file that is none, and where the tests have no user of their own also a folder that rm can't empty, as root's could. */
+const MAKES = `cd "\${HIVE_TESTS_PICTURES:?}" || exit 9
+${PNG} > home.png; echo no > notes.txt
+ls -ld . | cut -c 1-10 > "$BOX/mode" # A Mac may add an @ after those.
+[ -n "$RUNS_AS" ] || { mkdir shut; touch shut/in; chmod 000 shut; }
+exit 3`;
+
+test("the pictures that the tests make are sent after their output, as the user that made them where that is another one, from a folder that root made for it, and nothing stays of them", async (t) => {
+  for (const [made, user] of MACHINES) {
+    const { at, home, start, calls } = machine(t, MAKES, { ...made, pictures: true });
+    const run = start("run");
+    assert.equal(await run.ended, 3, run.said());
+    const { taken, leftOut, more, failed } = picturesIn(run.said());
+    assert.deepEqual(taken, [{ name: "home.png", bytes: Buffer.from("\x89PNG\r\n\x1a\nthe rest", "latin1") }], run.said());
+    assert.deepEqual(leftOut, [{ name: "notes.txt", why: "its name can't be one of a picture" }, ...(user === "" ? [{ name: "shut", why: "it is a folder" }] : [])]);
+    assert.deepEqual([more, failed], [0, null]);
+    if (user !== "") assert.equal(readFileSync(at("mode"), "utf8"), "drwx------\n"); // Anywhere else, only this user can open the folder above it.
+    assert.equal(calls().filter((call) => /^-n install -d -o tester -g tester -m 700 .*\/pictures$/.test(call)).length, user === "" ? 0 : 1);
+    const sends = calls().flatMap((call, at) => (call.startsWith("-n -H -u tester bash -c no_pictures ") ? [at] : []));
+    assert.equal(sends.length, user === "" ? 0 : 1);
+    if (user !== "") assert.equal(calls().slice(0, sends[0]).filter((call) => call === "-n pkill -TERM -U tester").length, 2, "what an earlier run left is stopped, and what these tests left, which could print in between");
+    for (const folder of [at("runs"), path.join(home, "hive-tests"), path.join(home, ".hive/test-runs")]) assert.deepEqual(existsSync(folder) ? readdirSync(folder) : [], [], folder);
+  }
+});
+
+test("something that the tests left running and that prints all the time lands in no mark of the pictures, of the files left out or of the load, and no picture over the limit is sent", async (t) => {
+  const names = Array.from({ length: 51 }, (_, i) => `p${i + 10}.png`);
+  const { start } = machine(
+    t,
+    `cd "\${HIVE_TESTS_PICTURES:?}" || exit 9
+for name in ${names.join(" ")}; do ${PNG} > $name; done
+n=10; while [ $n -lt 21 ]; do echo no > a$n.txt; n=$((n + 1)); done
+while echo "GET /"; do :; done 2> /dev/null &
+exit 3`,
+    { mark: null, allows: true, pictures: true },
+  );
+  const run = start("run");
+  assert.equal(await run.ended, 3);
+  const [sent, leftOut, more, loads]: [string[], string[], number[], string[]] = [[], [], [], []];
+  const reader = markReader({ count: () => {}, picture: (name) => sent.push(name), leftOut: (name, reason) => leftOut.push(`${name} ${reason}`), leftOutMore: (count) => more.push(count), load: (lines) => loads.push(lines) });
+  const printed = reader.read(Buffer.from(run.said())) + reader.rest();
+  const others = printed.split("\n").filter((line) => line !== "" && line !== "GET /");
+  assert.deepEqual(others.slice(0, 5), [], "nothing of a mark shows");
+  assert.ok(printed.includes("GET /\n"));
+  assert.deepEqual(sent, names.slice(0, 50));
+  assert.deepEqual(leftOut, Array.from({ length: 10 }, (_, i) => `a${i + 10}.txt name`));
+  assert.deepEqual([more, loads.length], [[2], 1], "a20.txt, and the last picture");
+  assert.deepEqual(picturesIn(run.said()).taken.map(({ name }) => name), names.slice(0, 50), "each is whole");
+});
+
+test("each mark of a picture has at most 512 bytes, as much as every pipe takes whole, also when the picture is big and its name as long as it can be", async (t) => {
+  const name = `${"p".repeat(96)}.png`;
+  const { start } = machine(t, `cd "\${HIVE_TESTS_PICTURES:?}" && { ${PNG}; head -c 20000 /dev/zero; } > ${name}; echo no > ${"n".repeat(250)}; exit 3`, { mark: null, allows: true, pictures: true });
+  const run = start("run");
+  assert.equal(await run.ended, 3);
+  const marks = run.said().match(/\x1e(?:picture|piece|left-out)\n[^\x1e]*\x1e/g) ?? [];
+  assert.ok(marks.length > 50, `${marks.length} marks`);
+  assert.deepEqual(marks.filter((mark) => mark.length > 512).map((mark) => mark.length), []);
+  assert.deepEqual(picturesIn(run.said()).taken.map(({ name, bytes }) => [name, bytes.length]), [[name, 20016]]);
+});
+
+test("the load of a run of an hour is a mark that nothing lands in, also while something that the tests left running prints all the time", async (t) => {
+  const file = path.join(ownHome(t, ""), "printed"); // Each write to the end of a file is whole, so what lands in between shows that there were two.
+  const script = `${scriptText("overdue.sh")}
+exec >> "$1"
+load=$(awk 'BEGIN { for (i = 0; i <= 720; i++) printf "%d %d.25\\n", i * 5, i }')
+while echo "GET /"; do :; done &
+for n in 1 2 3 4 5 6 7 8 9 10; do load_mark; done
+kill $!`;
+  execFileSync("bash", ["-c", script, "hive", file], { stdio: "ignore" });
+  const loads: string[] = [];
+  const printed = markReader({ count: () => {}, load: (lines) => loads.push(lines) }).read(readFileSync(file));
+  assert.deepEqual(loads.map((lines) => lines.split("\n").length), Array(10).fill(723), "the processors, 721 lines of the load, and the end of the last");
+  assert.ok(printed.includes("GET /\n"));
+  assert.deepEqual(printed.split("\n").filter((line) => line !== "" && line !== "GET /"), []);
+});
+
+/** Each row is what the tests do to their folder for pictures, in the one above it, and why none can be sent then. */
+const SPOILT: [how: string, does: string, why: RegExp][] = [
+  ["removed", "rm -r pictures", /^the tests replaced their folder$/],
+  ["replaced by a link", `mkdir "$BOX/mine"; ${PNG} > "$BOX/mine/secret.png"; rm -r pictures; ln -s "$BOX/mine" pictures`, /^the tests replaced their folder$/],
+  ["closed", "chmod 000 pictures", /Permission denied$/],
+];
+
+for (const [how, does, why] of SPOILT) {
+  test(`when the tests have ${how} their folder for pictures, none is sent, what is said is why, and the run ends as they did`, async (t) => {
+    for (const made of [{ mark: "tester\n" }, { mark: null, allows: true }]) {
+      const { start } = machine(t, `cd "\${HIVE_TESTS_PICTURES:?}/.." || exit 9\n${does}\nexit 3`, { ...made, pictures: true });
+      const run = start("run");
+      assert.equal(await run.ended, 3, run.said());
+      const { taken, leftOut, more, failed } = picturesIn(run.said());
+      assert.deepEqual([taken, leftOut, more], [[], [], 0]);
+      assert.match(failed ?? "nothing", why);
+    }
+  });
+}
 
 /** How sudo is called for what comes after it, as APT_GET takes it. */
 const APT = "-n env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get -o DPkg::Lock::Timeout=300 --yes";
@@ -443,11 +554,12 @@ for (const [how, first, then, leaves, code, isStopped] of ENDS) {
   });
 }
 
-test("a run that still goes on after its last test is ended through sudo, as the tests' user, also what goes on after a TERM", async (t) => {
+test("a run that still goes on after its last test is ended through sudo, as the tests' user, also what goes on after a TERM, and sends none of its pictures", async (t) => {
   const { home, start, calls } = machine(t, `${stubborn(1002, "$BOX/started")}
 sleep 1001 & echo $! >> "$BOX/started"
+${PNG} > "$HIVE_TESTS_PICTURES/home.png" || exit 9
 printf "total 1\\npassed one\\n" >> "$HIVE_TESTS_REPORT"
-wait`);
+wait`, { pictures: true });
   const setAhead = clock(t);
   const run = start("run");
   await until("its test has reported", () => run.said().includes("\x1e1 0 1\x1e"));
@@ -461,6 +573,7 @@ wait`);
   await until("it has looked again", () => looked() !== before);
   setAhead(61);
   assert.equal(await run.ended, 254, run.said());
+  assert.doesNotMatch(run.said(), /pictures?\n/);
   for (const seconds of [1001, 1002]) assert.match(run.said(), new RegExp(`^ {2}\\d+ sleep ${seconds}$`, "m"));
   for (const signal of ["TERM", "KILL"]) assert.ok(calls().some((call) => call.startsWith(`-n -u tester kill -${signal} `)), `${signal}: ${calls().join("\n")}`);
 });

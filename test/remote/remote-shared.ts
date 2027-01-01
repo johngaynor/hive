@@ -197,6 +197,18 @@ export const getCardLog = (remote: Remote, args: unknown) => call<{ lines: any[]
 /** The result of a call of get_card_handoffs, as call gives it. */
 export const getCardHandoffs = (remote: Remote, args: unknown) => call<{ handoffs: any[]; of: number }>(remote, "get_card_handoffs", args);
 
+/** The result of a call of get_fleet, as call gives it. */
+export const getFleet = (remote: Remote, args: unknown = {}) => call<any>(remote, "get_fleet", args);
+
+/** What get_fleet gives where no dispatcher runs and none ever did. */
+export const NO_FLEET = { dispatcher_runs: false, machines: [], level: "off", level_until: null, refused: null, did: [] };
+
+/** The result of a call of list_routines, as call gives it. */
+export const listRoutines = (remote: Remote, args: unknown = {}) => call<{ routines: any[]; unread: any[] }>(remote, "list_routines", args);
+
+/** The result of a call of get_rent_usage, as call gives it. */
+export const getRentUsage = (remote: Pick<Remote, "url" | "token">, args: unknown = {}) => call<any>(remote, "get_rent_usage", args);
+
 /** Whether a service runs, and since when, as list_services gives it. */
 interface Runs {
   runs: boolean;
@@ -228,8 +240,8 @@ async function servicesAtAnyTime(remote: Remote): ReturnType<typeof listServices
 /** The result of a call of get_aws_bill, as call gives it. */
 export const getAwsBill = (remote: Remote, args: unknown = {}) => call<any>(remote, "get_aws_bill", args);
 
-/** The result of a call of each tool that reads hive's own files, in the order of tools/list, with arguments that it takes. get_aws_bill isn't one of them: it reads no spaces, and would run whatever aws is on the PATH. */
-export const callEach = async (remote: Remote) => [await listSpaces(remote), await listCards(remote), await getCard(remote, { card: "a-card" }), await getCardLog(remote, { card: "a-card" }), await getCardHandoffs(remote, { card: "a-card" }), await servicesAtAnyTime(remote)];
+/** The result of a call of each tool that reads the spaces, in the order of tools/list, with arguments that it takes. That leaves out get_fleet, get_rent_usage and get_aws_bill, which need none of them, and the last of which would run whatever aws is on the PATH. */
+export const callEach = async (remote: Remote) => [await listSpaces(remote), await listCards(remote), await getCard(remote, { card: "a-card" }), await getCardLog(remote, { card: "a-card" }), await getCardHandoffs(remote, { card: "a-card" }), await listRoutines(remote), await servicesAtAnyTime(remote)];
 
 const NO_SERVICES = { dispatcher: { runs: false, since: null }, notifier: { runs: false, since: null, paired: false }, remote: { runs: true, since: "<since>" }, watches: [], unread: [] };
 
@@ -240,6 +252,7 @@ export const NONE = [
   { isError: true, text: "No card has that issue or worktree name.", found: null },
   { isError: true, text: "No card has that issue or worktree name.", found: null },
   { isError: true, text: "No card has that issue or worktree name.", found: null },
+  { isError: false, text: '{"routines":[],"unread":[]}', found: { routines: [], unread: [] } },
   { isError: false, text: JSON.stringify(NO_SERVICES), found: NO_SERVICES },
 ];
 

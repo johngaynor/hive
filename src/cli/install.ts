@@ -120,7 +120,7 @@ export async function runNotifier(): Promise<void> {
   }
 }
 
-/** Answers AI apps how the cards stand, and stops, answers and resumes one for an app that may act, or asks the human to approve or start one for it, until it is stopped. With new code of its own it starts again. One that launchd started ends with 0 after a stop, and also when another one runs already, whatever its port and address are. */
+/** Answers AI apps how the cards stand and what the rented machines cost, and stops, answers and resumes one for an app that may act, or asks the human to approve or start one for it, until it is stopped. With new code of its own it starts again. One that launchd started ends with 0 after a stop, and also when another one runs already, whatever its port and address are. */
 export async function remote(): Promise<void> {
   const isFromLaunchd = process.env[FROM_LAUNCHD] !== undefined;
   const again = isFromLaunchd ? `run ${HIVE} install remote again` : "start hive remote again"; // One started beside launchd's only says that one runs already.
@@ -129,10 +129,10 @@ export async function remote(): Promise<void> {
       process.env,
       {
         listening: (own, address, files) => {
-          if (address !== null && mayNotEncrypt(address)) say(unencrypted(address, "hive remote's tokens and what it says of your cards", again));
+          if (address !== null && mayNotEncrypt(address)) say(unencrypted(address, "hive remote's tokens and what it says of your cards, rented machines and AWS bill", again));
           const how = address !== null ? "" : ` For AI apps on other computers too, put an IP address of this one, such as its Tailscale address, in ${addressFile()}, and ${again}.`;
           const stops = isFromLaunchd ? `To stop it and have it start no more, run ${HIVE} uninstall remote.` : "Stop it with Ctrl-C."; // launchd gives it no terminal.
-          say(`Serving how your cards stand, ${appsAt(own, address)}. Each request needs the token in ${files.read}. One that is to stop, answer or resume a card, or to ask to approve or start one, needs the one in ${files.act} instead.${how} ${stops}`);
+          say(`Serving how your cards stand and what your rented machines cost, ${appsAt(own, address)}. Each request needs the token in ${files.read}. One that is to stop, answer or resume a card, or to ask to approve or start one, needs the one in ${files.act} instead.${how} ${stops}`);
           process.env.HIVE_REMOTE_PORT = String(own); // Or with port 0 its clients would lose it when it starts again.
         },
         says: complain,

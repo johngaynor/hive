@@ -838,8 +838,8 @@ test("a hive remote that launchd started warns in its log of an address whose ne
   process.kill(pid, "SIGTERM");
   assert.deepEqual(await ended, [0, null]);
   const [warning, serving] = logOfRemote(mini).split("\n");
-  assert.equal(warning, `Warning: hive remote's tokens and what it says of your cards cross the network of ${network} unencrypted, unless something else encrypts it, such as a VPN. Others on that network may read them. Put this computer's Tailscale address in ${mini.home}/.hive/address instead, and run node ${CLI} install remote again.`);
-  assert.match(serving!, /^Serving how your cards stand, for AI apps, at .*, and at no other address\. /);
+  assert.equal(warning, `Warning: hive remote's tokens and what it says of your cards, rented machines and AWS bill cross the network of ${network} unencrypted, unless something else encrypts it, such as a VPN. Others on that network may read them. Put this computer's Tailscale address in ${mini.home}/.hive/address instead, and run node ${CLI} install remote again.`);
+  assert.match(serving!, /^Serving how your cards stand and what your rented machines cost, for AI apps, at .*, and at no other address\. /);
 });
 
 /** Has the stand-in's bootstrap start a hive remote, as launchd does, note its pid in `loaded`, and return once that one has its lock. It has a process group of its own, as what the bootout leaves waiting has. */
@@ -884,7 +884,7 @@ test("hive uninstall remote stops the hive remote that launchd started, which an
   remember();
   assert.deepEqual(await remove(mini), { status: 0, stdout: "The hive remote has stopped, and doesn't start by itself any more.\n", stderr: "" });
   assert.deepEqual(await ended, [0, null]);
-  assert.equal(logOfRemote(mini), `Serving how your cards stand, for AI apps on this computer alone, at http://127.0.0.1:${port}/mcp. Each request needs the token in ${mini.home}/.hive/remote/token. One that is to stop, answer or resume a card, or to ask to approve or start one, needs the one in ${mini.home}/.hive/remote/act-token instead. For AI apps on other computers too, put an IP address of this one, such as its Tailscale address, in ${mini.home}/.hive/address, and run node ${CLI} install remote again. To stop it and have it start no more, run node ${CLI} uninstall remote.\n`, "it names no Ctrl-C, since it has no terminal");
+  assert.equal(logOfRemote(mini), `Serving how your cards stand and what your rented machines cost, for AI apps on this computer alone, at http://127.0.0.1:${port}/mcp. Each request needs the token in ${mini.home}/.hive/remote/token. One that is to stop, answer or resume a card, or to ask to approve or start one, needs the one in ${mini.home}/.hive/remote/act-token instead. For AI apps on other computers too, put an IP address of this one, such as its Tailscale address, in ${mini.home}/.hive/address, and run node ${CLI} install remote again. To stop it and have it start no more, run node ${CLI} uninstall remote.\n`, "it names no Ctrl-C, since it has no terminal");
   assert.ok(!existsSync(mini.plist));
   const again = mini.hive("uninstall", "remote");
   assert.deepEqual([again.status, again.stdout, again.stderr], [1, "", "No hive remote is installed on this computer, so there is none to remove.\n"]);

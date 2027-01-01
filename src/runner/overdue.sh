@@ -248,11 +248,20 @@ sample() {
   load=${load:+$load$nl}$line
 }
 
-# The load, between two marks that text doesn't have, with the number of this
-# machine's processors first, or nothing when there is none.
+# Prints the lines $1 between two marks that text doesn't have. What the tests
+# left running may print too, and that could land in the middle of it with the
+# printf of the shell alone, since bash writes each line on its own. So dd gathers
+# up to 64 KB, and writes them at once. A pipe takes up to 512 bytes of that
+# whole on every system, and may split more when it is nearly full.
+between_marks() {
+  printf '\036%s\n\036' "$1" | dd obs=65536 2> /dev/null
+}
+
+# The load, between two such marks, with the number of this machine's processors
+# first, or nothing when there is none.
 load_mark() {
   [ -n "$load" ] || return 0
-  printf '\036load\nprocessors %s\n%s\n\036' "$(getconf _NPROCESSORS_ONLN)" "$load"
+  between_marks "load${nl}processors $(getconf _NPROCESSORS_ONLN)$nl$load"
 }
 
 # Brings timed up to date with the lines of the report $1 that have come since

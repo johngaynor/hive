@@ -10,10 +10,10 @@ import { HiveError } from "../error.ts";
 import { readSeen } from "../watch/file.ts";
 import type { Seen } from "../watch/file.ts";
 import { waitingRequests } from "./approvals.ts";
-import { asListed, readCards, saidIn, shownOrNull } from "./cards.ts";
+import { asListed, readCards, saidIn } from "./cards.ts";
 import type { FoundCard, ListedCard } from "./cards.ts";
 import { withoutCommands } from "./handoff.ts";
-import { ToolFailed, cut, ownLine, ownLineAnd, shown } from "./texts.ts";
+import { ToolFailed, cut, ownLine, ownLineAnd, shown, shownOrNull } from "./texts.ts";
 import type { Hidden } from "./texts.ts";
 
 /** A card, as the tool gives it. */

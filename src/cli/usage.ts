@@ -190,7 +190,8 @@ export const USAGE = `Usage:
                               When the profile hive-rent works already, say only that the next command would give its user the policy again
   hive rent profile --make --yes
                               Make the IAM user hive-rent at AWS, with the policy that hive needs to rent and to read the bill,
-                              and an access key that doesn't expire, save the key in the profile hive-rent of the aws command, over one that doesn't work, and have hive ask AWS with it.
+                              and an access key that doesn't expire, save the key in the profile hive-rent of the aws command,
+                              over one that doesn't work, and have hive ask AWS with it.
                               When that profile works already, only give the user hive-rent the policy again, and have hive ask AWS with the profile
   hive rent profile           Say with what hive asks AWS: the profile that you set, or this computer's own sign-in
   hive rent profile --none    Have hive ask AWS with this computer's own sign-in again
@@ -207,11 +208,12 @@ export const USAGE = `Usage:
   hive install notifier       On a Mac, have the notifier start now, at each login and again when it crashes or ends with an error.
                               One that runs already goes on, and once you stop it, it stays off until the next login
   hive uninstall notifier     Stop the notifier that was installed, and have it start no more
-  hive remote                 Answer AI apps over MCP how the cards of every space stand, and for one that has the act token stop,
-                              answer or resume a card, or ask you in Telegram to approve or start one, until you stop it. It prints
-                              where, and which files have the two tokens, of which each request needs one. It listens on port
-                              4484, or on HIVE_REMOTE_PORT, for this computer alone, and for others too on the IP address of
-                              this one in ~/.hive/address. One runs on a computer at most
+  hive remote                 Answer AI apps over MCP how the cards of every space and the machines that run the tests stand,
+                              what the rented machines cost and what AWS billed, and for one that has the act token stop, answer
+                              or resume a card, or ask you in Telegram to approve or start one, until you stop it. It prints where,
+                              and which files have the two tokens, of which each request needs one. It listens on port 4484, or on
+                              HIVE_REMOTE_PORT, for this computer alone, and for others too on the IP address of this one in
+                              ~/.hive/address. One runs on a computer at most
   hive install remote         On a Mac, have hive remote start now, at each login and again when it crashes or ends with an error.
                               One that runs already goes on, and once you stop it, it stays off until the next login
   hive uninstall remote       Stop the hive remote that was installed, and have it start no more
