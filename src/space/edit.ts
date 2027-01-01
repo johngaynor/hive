@@ -33,11 +33,11 @@ import type { Import } from "../factory/imports.ts";
 import { isThere, namesIn, readFile } from "../factory/read.ts";
 import { SCHEMA_VERSION, mapping } from "../factory/schema.ts";
 import { checkoutOf, git, whyHidden } from "../git/git.ts";
-import { newestOf } from "../git/origin.ts";
 import { signed, worktreesIn } from "../git/place.ts";
 import { readRun } from "../card/run-file.ts";
 import { asOnOrigin } from "./repo-factory.ts";
 import type { RepoAt } from "./repo-factory.ts";
+import { repoKey } from "./newest.ts";
 import { USUAL_SOURCE, askNewest } from "./shared.ts";
 import { SpacesUnread, eachLink, factoryOfSpace, followedRepos, goingByFactory, isHeld, isOfBare, isOfNoCheckout, linkedCheckout, linkedRepos, listed, ownFactories, repoCalled, reposFor, resolveFactory, spacesWith, whoseFactory, whyNotFor, whyUnopened } from "./space.ts";
 import { linear, openIssues } from "../trackers/linear.ts";
@@ -788,7 +788,7 @@ export function extendFactory({ space, extend, source = USUAL_SOURCE, repo, dryR
 
   const making = folderToMakeIn(refuse);
   try {
-    const newest = given === undefined ? newestOf(owner, shared) : { commit: given };
+    const newest = given === undefined ? askNewest()(owner, shared) : { commit: given };
     if ("why" in newest) throw refuse(newest.why);
     const { commit } = newest;
     const at = `factories/${extend}`;
@@ -986,11 +986,17 @@ interface Rewritten {
  * there isn't, a commit that GitHub can't be asked for, and a factory that can't be
  * used at the new commit, and then changes no file. A space that has nothing to move
  * is told why.
+ *
+ * With `commits`, GitHub isn't asked which commit is the newest. Each import file of a
+ * repo that is there then gets the commit that is given for it, by its name as
+ * <owner>/<repo>, and any other stays as it is. So the tile Space writes what it showed.
  */
-export function updateSpace({ space, dryRun = false }: { space: string; dryRun?: boolean }): SpaceChange {
+export function updateSpace({ space, commits, dryRun = false }: { space: string; commits?: { repo: string; commit: string }[]; dryRun?: boolean }): SpaceChange {
   const refuse = (why: string) => new HiveError(`The space ${space === "" ? "with no name" : space} can't be updated, since ${why}`);
   const { folder, file, doc } = spaceYaml(space, refuse);
-  const newest = askNewest();
+  const ask = askNewest();
+  const given = commits && new Map(commits.map(({ repo, commit }) => [repoKey(repo), commit]));
+  const newest: Newest = ({ owner, repo, commit }) => (given === undefined ? ask(owner, repo) : { commit: given.get(repoKey(`${owner}/${repo}`)) ?? commit });
   const imports: MovedImport[] = [];
   const writes: Rewritten[] = [];
   const still: string[] = [];
@@ -1006,7 +1012,7 @@ export function updateSpace({ space, dryRun = false }: { space: string; dryRun?:
     }
   }
   const isMoved = imports.length > 0;
-  const none = still.length > 0 ? still : [`The space ${space} names no factory of its own, so nothing was written.`];
+  const none = still.length > 0 ? (given === undefined ? still : [`The space ${space} has no import file to move to those commits any more, so nothing was written.`]) : [`The space ${space} names no factory of its own, so nothing was written.`];
   const change: SpaceChange = {
     space,
     folder,
@@ -1047,15 +1053,18 @@ interface MovedText extends Pick<MovedImport, "repo" | "path" | "from" | "to" | 
   after: string;
 }
 
-/** How many import files the space's own factory in `own` has, and each that names another commit than the newest, as `newest` gives it, with its text at that one. It writes nothing there, and throws what `refuse` makes of why the factory can't be used so. */
-function movedFactory(own: string, newest: ReturnType<typeof askNewest>, refuse: (why: string) => HiveError): { imports: number; rewritten: MovedText[] } {
+/** The commit that an import file is to name, or why there is none to give. */
+type Newest = (one: Import) => { commit: string } | { why: string };
+
+/** How many import files the space's own factory in `own` has, and each that names another commit than the one that `newest` gives for it, with its text at that one. It writes nothing there, and throws what `refuse` makes of why the factory can't be used so. */
+function movedFactory(own: string, newest: Newest, refuse: (why: string) => HiveError): { imports: number; rewritten: MovedText[] } {
   const unusable = (problems: string[]) => refuse(`${whoseFactory(own)}, which it names, can't be used:\n${problems.map((problem) => `- ${inOneLine(problem)}`).join("\n")}`);
   const { imports, problems } = readImports(own);
   if (problems.length > 0) throw unusable(problems);
   // Before GitHub is asked, which can take long, so that writeImports sees each change that is made from here on.
   const texts = new Map(imports.map(({ file }) => [file, readOr(() => readFileSync(path.join(own, file), "utf8"), refuse)]));
   const behind = imports.flatMap((one) => {
-    const now = newest(one.owner, one.repo);
+    const now = newest(one);
     if ("why" in now) throw refuse(now.why);
     return now.commit === one.commit ? [] : [{ one, to: now.commit }];
   });

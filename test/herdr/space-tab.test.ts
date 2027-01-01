@@ -20,7 +20,10 @@ import { git } from "../../src/git/git.ts";
 import { parseHiveFile } from "../../src/repo/commands.ts";
 import { DESIGN_KINDS, recordSaved, spaceNamed, whenSaved } from "../../src/repo/design.ts";
 import { lockWatch, watchOf } from "../../src/watch/file.ts";
-import { clonedRepo, inSpace, linkLost, swap, whyRefused } from "../fake-claude.ts";
+import { sharedRepos } from "../../src/space/shared.ts";
+import { listSpaces } from "../../src/space/space.ts";
+import { KEPT_NEWEST, behindSpace, sharedDefault, strict } from "../factory/imports-shared.ts";
+import { clonedRepo, commands, inSpace, linkLost, swap, whyRefused } from "../fake-claude.ts";
 import { heldFolder, holdFactory } from "../held-factory.ts";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
 
@@ -275,6 +278,66 @@ for (const [what, make] of PRINTS) {
   test(`space.ts prints ${what}`, (t) => {
     const [name, folder, says] = make(t);
     assert.deepEqual(printed(name, folder), says);
+  });
+}
+
+/** The factories of the space acme that space.ts says are behind, each as <whose>:<name>. */
+const behind = () => (printed("acme", "/") as { space: ShownSpace }).space.factories.flatMap((each) => (each.behind === true ? [`${each.whose}:${each.name}`] : []));
+
+test("space.ts says behind of each factory of the space's own that it or one of its repos uses, once hive factories found a newer commit, and of no other", (t) => {
+  const { sha: older, commit } = sharedDefault(t, () => {}, { ownHome: false, named: "johngaynor/hive-factories" });
+  const newer = commit((work) => writeFileSync(path.join(work, "newer"), ""));
+  const names = ["api", "docs", "web"];
+  const space = inSpace(t, clonedRepo(t, { space: false }).checkout, { file: "factory: space:ours\nrepo-factories: { api: space:forapi, docs: hive:default, web: space:newest }\n" });
+  for (const name of names) symlinkSync(clonedRepo(t, { space: false }).checkout, path.join(space, "repos", name));
+  for (const [name, sha] of [["ours", older], ["forapi", older], ["unused", older], ["newest", newer]] as const) {
+    swap(strict(path.join(space, "factories", name), sha), "imports/base.yaml", "acme/parts", "johngaynor/hive-factories");
+  }
+  assert.deepEqual(behind(), [], "before hive factories asked");
+
+  t.after(() => rmSync(KEPT_NEWEST, { force: true }));
+  sharedRepos(listSpaces()); // What hive factories runs.
+  const inHives = listSpaces()[0]!.shared!.find(({ factory }) => factory === HIVES(null)[0]!.folder)!;
+  assert.equal(inHives.newest, newer);
+  assert.notEqual(inHives.commit, newer, "hive's factory is behind too");
+  assert.deepEqual(behind(), ["space:forapi", "space:ours"]);
+});
+
+test("space.ts never asks GitHub, and says behind only by a kept answer that it can read", (t) => {
+  const { space, newer } = behindSpace(t);
+  const asked = path.join(space, "asked");
+  commands(t, { git: `for one in "$@"; do [ "$one" = ls-remote ] && echo "$*" >> "${asked}"; done\nPATH="${process.env.PATH}" exec git "$@"` });
+  const entry = { commit: newer, asked: "2027-01-01T10:00:00.000Z" };
+  const kept: [text: string | null, says: string[]][] = [
+    [null, []],
+    ["{ half", []],
+    ["[]", []],
+    [JSON.stringify({ "acme/parts": { ...entry, commit: "main" } }), []],
+    [JSON.stringify({ "acme/parts": { ...entry, asked: 7 } }), []],
+    [JSON.stringify({ "acme/other": entry }), []],
+    [JSON.stringify({ "acme/other": null, "acme/parts": entry }), ["space:ours"]],
+  ];
+  for (const [text, says] of kept) {
+    if (text !== null) writeFileSync(KEPT_NEWEST, text);
+    assert.deepEqual(behind(), says, `${text}`);
+  }
+  assert.ok(!existsSync(asked), "GitHub isn't asked");
+  sharedRepos(listSpaces());
+  assert.ok(existsSync(asked), "the stand-in notes when it is");
+});
+
+for (const movedOn of [false, true]) {
+  test(`once Update was applied, space.ts doesn't say behind any more${movedOn ? ", also when GitHub had moved on since hive factories" : ""}`, (t) => {
+    const { older, commit } = behindSpace(t);
+    sharedRepos(listSpaces());
+    assert.deepEqual(behind(), ["space:ours"]);
+    if (movedOn) commit((work) => writeFileSync(path.join(work, "newest"), ""));
+    const set = (...args: string[]) => JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/space-set.ts"), ...args], { encoding: "utf8" }));
+    const [{ from, to, repo }] = set("look", "update", "acme").imports;
+    assert.equal(from, older);
+    assert.deepEqual(behind(), ["space:ours"], "a look writes nothing in the space");
+    assert.equal(set("apply", "update", "acme", `${repo}@${to}`).written, true);
+    assert.deepEqual(behind(), []);
   });
 }
 
@@ -1049,6 +1112,87 @@ test("why a factory can't be used shows under its row, and under all of them onc
   assert.deepEqual(section(), [...rows, NO_DOCS, NOTHING, "Close"]);
   it.click("look-close");
   assert.deepEqual(section(), rows);
+});
+
+/** ACME with four factories, of which those in rows 1 to 3 are the space's own, and the one in row 1 is in use. Those in `late` are behind. */
+const withOwn = (...late: string[]) => says({ space: { ...ACME.space, uses: "the space acme's factory ours", factories: [
+  { name: "default", whose: "hive", folder: "/hive/factories/default", used: false },
+  ...["ours", "forapi", "broken"].map((name) => ({ name, whose: "space", folder: `/space/factories/${name}`, used: name === "ours", ...(name === "broken" ? { problems: ["steps: has none"] } : {}), ...(late.includes(name) ? { behind: true } : {}) })),
+] } });
+const [OLD, NEW] = ["a".repeat(40), "b".repeat(40)];
+/** What space-set.ts prints of an update that moves two import files of one repo, and one of another. */
+const updates = (written = false) => says({ space: "acme", folder: "/spaces/acme", written, hiveYaml: { removed: [], added: [] }, links: { made: [], removed: [] }, untouched: [], imports: [
+  ["ours", "acme/parts"], ["forapi", "acme/parts"], ["forapi", "acme/more"],
+].map(([name, repo], i) => ({ file: `factories/${name}/imports/${i}.yaml`, repo, from: OLD, to: NEW, removed: [`source: ${repo}@${OLD}`], added: [`source: ${repo}@${NEW}`, "automations: { include: [audit] }"], differs: true })) });
+const UPDATE_LINES = [["ours", "acme/parts"], ["forapi", "acme/parts"], ["forapi", "acme/more"]].flatMap(([name, repo], i) => [`factories/${name}/imports/${i}.yaml:`, `- source: ${repo}@${OLD}`, `+ source: ${repo}@${NEW}`, "+ automations: { include: [audit] }"]);
+const OURS = ["●", "ours", "the space's", "in use"];
+
+/** The tile with those factories, of which `late` are behind. */
+async function updating(...late: string[]) {
+  const it = await choosing();
+  it.tick();
+  await it.endLast(withOwn(...late));
+  return it;
+}
+
+test("a factory that is behind says so in the Space tile and has Update, beside Use when it isn't in use, also when it can't be used, and no other row has either", async () => {
+  const it = await updating("ours", "forapi", "broken");
+  const rows = () => [0, 1, 2, 3].map((i) => it.row(i));
+  const problem = "- steps: has none";
+  assert.deepEqual(rows(), [["default", "hive's", "Use"], [...OURS, "behind", "Update"], ["forapi", "the space's", "behind", "Update", "Use"], ["broken", "the space's", "can't be used", "behind", "Update", problem]]);
+  const word = it.see().ids.get("space-factory-1-behind");
+  assert.deepEqual([word.color, word.tip], ["ansi3", "The shared repo that it imports has a newer commit"]);
+  it.tick();
+  await it.endLast(withOwn());
+  assert.deepEqual(rows(), [["default", "hive's", "Use"], OURS, ["forapi", "the space's", "Use"], ["broken", "the space's", "can't be used", problem]]);
+});
+
+test("Update in the Space tile shows the lines of each import file under the row, Apply moves them to the commits that were shown, and the tile then reads the space again at once", async () => {
+  const it = await updating("ours");
+  const late = [...OURS, "behind", "Update"];
+  const reads = it.reads();
+  it.click("factory-1-update");
+  assert.deepEqual(it.row(1), [...late, "Looking…", "Cancel"]);
+  await it.endLast(updates());
+  assert.deepEqual(it.row(1), [...late, ...UPDATE_LINES, "Apply", "Cancel"]);
+  assert.ok(!it.texts().slice(it.texts().indexOf("Repos")).includes("Apply"), "the look is only under the row");
+  assert.deepEqual(it.sets(), ["look update acme"]);
+
+  it.click("look-apply");
+  assert.deepEqual(it.row(1), [...late, ...UPDATE_LINES, "Applying…", "Cancel"]);
+  assert.ok(!("click" in it.see().ids.get("space-factory-1-update")), "it waits for the change");
+  assert.deepEqual(it.sets(), ["look update acme", `apply update acme acme/parts@${NEW} acme/more@${NEW}`]);
+  await it.endLast(updates(true));
+  assert.equal(it.reads(), reads + 1, "it reads at once");
+  await it.endLast(withOwn());
+  assert.deepEqual(it.row(1), [...OURS, KEEP]);
+});
+
+test("a look of Update in the Space tile can be cancelled or replaced before it has its lines, and its late answer is dropped", async () => {
+  const it = await updating("ours");
+  const late = [...OURS, "behind", "Update"];
+  it.click("factory-1-update");
+  it.click("look-close");
+  await it.endLast(updates());
+  assert.deepEqual(it.row(1), late);
+  it.click("factory-1-update");
+  it.click("factory-0-use");
+  assert.deepEqual([it.row(0), it.row(1)], [["default", "hive's", "Use", "Looking…", "Cancel"], late]);
+  await it.answer(updates());
+  assert.deepEqual(it.row(1), late);
+});
+
+test("why hive refuses an update shows in red under the row in the Space tile, and under all of them once that row is gone", async () => {
+  const it = await updating("ours");
+  const why = "The space acme can't be updated, since GitHub couldn't be asked";
+  it.click("factory-1-update");
+  await it.endLast(says({ refused: why }));
+  assert.deepEqual(it.row(1), [...OURS, "behind", "Update", why, NOTHING, "Close"]);
+  assert.deepEqual(it.red(1), [why]);
+  it.tick();
+  await it.endLast(using("default"));
+  assert.deepEqual(textsOf(it, "factories").slice(-3), [why, NOTHING, "Close"]);
+  assert.equal(it.texts().filter((text: string) => text === why).length, 1, "it isn't under the repos too");
 });
 
 const KEEP_COPY = "Cards under way keep their copy.";

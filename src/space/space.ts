@@ -34,6 +34,9 @@ import { NoGitInMain, NoGitThere, namesWorktree, signed } from "../git/place.ts"
 import { worktreesOf } from "../git/worktree.ts";
 import { HOLDS, NoOrigin, asLastFetched, asOnOrigin, heldIn, pathOf } from "./repo-factory.ts";
 import type { HeldFactory, RepoAt } from "./repo-factory.ts";
+import { keptNewest } from "./newest.ts";
+import { sharedOf } from "./shared.ts";
+import type { SharedImport } from "./shared.ts";
 
 const FACTORIES = path.join(import.meta.dirname, "../../factories");
 
@@ -943,6 +946,8 @@ export interface SpaceListing extends NamedFactory {
   repos?: RepoListing[];
   /** Each repo, by its link in the space's repos/, that the factory its cards go by isn't for, whether `factory` or `repo-factories` names that, with why, as whyNotFor gives it. A repo with two links is in it by each. One that can't be read is left out. When `factory` is for none of the repos that go by it, and each of them can be read, those are left out, and the reasons are the space's `problem`. `lastFetched` is as in NamedFactory. */
   notFor?: NotFor[];
+  /** Each commit of a shared repo that a factory which the space or one of its repos uses imports, when there is any, with the newest one that hive kept, as sharedOf gives it. */
+  shared?: SharedImport[];
   /** The space's own factories, then those that each of its repos holds, and then hive's. */
   factories: FactoryListing[];
 }
@@ -977,6 +982,7 @@ export interface FactoryListing {
 export function listSpaces(): SpaceListing[] {
   const all = path.join(homedir(), ".hive/spaces");
   const names = (ifThere(() => readdirSync(all)) ?? []).filter((name) => !name.startsWith(".") && ifThere(() => statSync(path.join(all, name)).isDirectory()) === true).sort();
+  const kept = keptNewest();
   return names.map((name) => {
     const space = path.join(all, name);
     const held = mainsOf(space).filter(({ main, opens }, i, all) => opens && all.findIndex((one) => one.main === main) === i).map(({ name, main }) => asLastFetched(name, main!));
@@ -985,6 +991,7 @@ export function listSpaces(): SpaceListing[] {
     const byRepo = repoFactories(space);
     const repos = [...byRepo.map(({ name, listing }): RepoListing => ({ name, ...listing })), ...byFactory.map(({ name, listing }): RepoListing => ({ name, byFactory: true, ...listing }))];
     const { notFor, ...wrong } = whichNotFor(space, own, [...byRepo, ...byFactory]);
+    const shared = sharedOf({ ...(named.uses === undefined ? {} : { uses: named.uses }), repos }, kept);
     const shipped = factories();
     const listing = (name: string, whose: Whose, folder: string, more: Pick<FactoryListing, "repo" | "problems"> = {}): FactoryListing => {
       const entry: FactoryListing = { name, whose, ...more, folder, called: whoseFactory(folder), used: [own, ...byFactory].some((one) => one.listing.uses?.folder === folder) };
@@ -1009,6 +1016,7 @@ export function listSpaces(): SpaceListing[] {
       ...wrong,
       ...(repos.length === 0 ? {} : { repos }),
       ...(notFor.length === 0 ? {} : { notFor }),
+      ...(shared.length === 0 ? {} : { shared }),
       factories: [
         ...ownFactories(space).map((one) => listing(one, "space", path.join(space, "factories", one))),
         ...held.flatMap((repo) => heldBy(repo).map(({ name, folder, problems }) => listing(name, "repo", folder, { repo: repo.name, ...(problems === undefined ? {} : { problems }) }))),

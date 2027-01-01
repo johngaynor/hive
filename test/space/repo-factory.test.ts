@@ -11,6 +11,7 @@ import type { TestContext } from "node:test";
 import { readRun } from "../../src/card/run-file.ts";
 import { expanded } from "../../src/factory/expand.ts";
 import { graphOf, readFactory } from "../../src/factory/factory.ts";
+import { readImports } from "../../src/factory/imports.ts";
 import { fileOf, git, gitBytes } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { factoryOf } from "../../src/space/space.ts";
@@ -227,7 +228,7 @@ const LISTS: [what: string, file: string, alone: boolean, lines: string, says: (
     "factory: default\nrepo-factories: { web: repo:small }\n",
     false,
     "  Uses hive's factory default\n  Its repo web uses the repo web's factory small\n",
-    (uses) => ({ uses: { written: "default", name: "default", whose: "hive", folder: DEFAULT, called: "hive's factory default" }, repos: [{ name: "web", uses: uses("web") }] }),
+    (uses) => ({ uses: { written: "default", name: "default", whose: "hive", folder: DEFAULT, called: "hive's factory default" }, repos: [{ name: "web", uses: uses("web") }], shared: readImports(DEFAULT).imports.map(({ owner, repo, commit }) => ({ factory: DEFAULT, repo: `${owner}/${repo}`, commit })) }),
     [DEFAULT],
   ],
 ];

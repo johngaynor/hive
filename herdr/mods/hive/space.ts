@@ -2,7 +2,9 @@
 // view Settings to draw: its name, its folder, its label in Linear, whether it has a CLAUDE.md, the factory
 // that its cards go through, why no card of it starts, which of its repos start
 // none since their factory isn't for them, each factory that it can
-// name, with its folder and its graph, each link in its repos/, with the repo's main folder, its Linear team,
+// name, with its folder and its graph, and whether one of its own is behind the
+// shared repo that it imports, by what hive last kept of GitHub's answer, since this
+// doesn't ask, each link in its repos/, with the repo's main folder, its Linear team,
 // whether a watch runs for it and its label, or why it can't be used, and the
 // designs that it names, with when each was saved. It is null when you are in none,
 // and why in its place when hive can't tell which one it is. A link in repos/ whose
@@ -51,8 +53,8 @@ export interface ShownSpace {
   problem?: string;
   /** Each repo, by its link, that starts no card since its factory isn't for it, with why, when there is any and `problem` doesn't say so. */
   notFor?: SpaceListing["notFor"];
-  /** Its own factories, then those that its repos hold, each with that repo's name as `repo`, and then hive's, each with its graph, or with what is wrong with it when it can't be used. */
-  factories: (Pick<FactoryListing, "name" | "whose" | "repo" | "folder" | "called" | "used" | "graph" | "problems"> & { shownName?: string })[];
+  /** Its own factories, then those that its repos hold, each with that repo's name as `repo`, and then hive's, each with its graph, or with what is wrong with it when it can't be used. One of its own is `behind` when the space or one of its repos uses it and it imports another commit of a shared repo than the newest one that hive kept. hive's move only with hive, and a repo's with the repo, so these never say it. */
+  factories: (Pick<FactoryListing, "name" | "whose" | "repo" | "folder" | "called" | "used" | "graph" | "problems"> & { shownName?: string; behind?: true })[];
   /** Each link in its repos/, in order, also one that can't be used, but for one whose name starts with a dot and that leads to no repo. */
   repos: ShownRepo[];
   /** Why its repos/ can't be read, when it can't. `repos` is then empty. */
@@ -111,7 +113,8 @@ function folderOfSpace(folder: string): string | null {
   return spaceOf(checkout); // It says why when there are several.
 }
 
-function shownOf({ name, folder, claudeMd, uses, problem: own, repos = [], notFor, factories }: SpaceListing): ShownSpace {
+function shownOf({ name, folder, claudeMd, uses, problem: own, repos = [], notFor, shared = [], factories }: SpaceListing): ShownSpace {
+  const behind = new Set(shared.flatMap(({ factory, commit, newest = commit }) => (newest === commit ? [] : [factory])));
   // When `factory` names one that each of several repos holds itself, the space has none, and each of these has its own.
   const going = repos.filter(({ byFactory }) => byFactory);
   const called = [uses, ...going.map((repo) => repo.uses)].flatMap((used) => (used === undefined ? [] : [used.called])).join(", ");
@@ -122,7 +125,7 @@ function shownOf({ name, folder, claudeMd, uses, problem: own, repos = [], notFo
     folder,
     ...shownAs("shownFolder", folder),
     ...signs({ label: `Space/${name}`, claudeMd, ...(called === "" ? {} : { uses: called }), ...(problem === "" ? {} : { problem }), ...(notFor === undefined ? {} : { notFor }) }),
-    factories: factories.map(({ name, whose, repo, folder, called, used, graph, problems }) => ({ name, ...shownAs("shownName", name), folder, ...signs({ whose, ...(repo === undefined ? {} : { repo }), called, used, ...(graph === undefined ? {} : { graph }), ...(problems === undefined ? {} : { problems }) }) })),
+    factories: factories.map(({ name, whose, repo, folder, called, used, graph, problems }) => ({ name, ...shownAs("shownName", name), folder, ...signs({ whose, ...(repo === undefined ? {} : { repo }), called, used, ...(whose === "space" && behind.has(folder) ? { behind: true as const } : {}), ...(graph === undefined ? {} : { graph }), ...(problems === undefined ? {} : { problems }) }) })),
     ...reposOf(folder),
     ...shownDesigns(folder),
   };

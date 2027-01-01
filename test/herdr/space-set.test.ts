@@ -3,10 +3,11 @@
 // Settings view looks at a change of a space's hive.yaml and then makes it.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { behindSpace, strict } from "../factory/imports-shared.ts";
 import { clonedRepo, inSpace } from "../fake-claude.ts";
 
 const SCRIPT = path.join(import.meta.dirname, "../../herdr/mods/hive/space-set.ts");
@@ -119,6 +120,43 @@ for (const [what, make, says, args = ["factory", "acme", "hive:nosuch"]] of REFU
   });
 }
 
+test("space-set.ts looks at an update and writes nothing in the space, and then moves the import file to the commit of the look, also when GitHub has a newer one by then", (t) => {
+  const { older, newer, commit, file } = behindSpace(t);
+  const text = () => readFileSync(file, "utf8");
+  const before = text();
+
+  const look = printed("look", "update", "acme");
+  assert.equal(look.written, false);
+  const [moved, ...more] = look.imports;
+  assert.deepEqual([moved.file, moved.repo, moved.to, moved.removed, moved.added, more], ["factories/ours/imports/base.yaml", "acme/parts", newer, [`source: acme/parts@${older}`], [`source: acme/parts@${newer}`], []]);
+  assert.equal(text(), before);
+
+  commit((work) => writeFileSync(path.join(work, "newest"), ""));
+  const applied = printed("apply", "update", "acme", `Acme/Parts@${newer}`); // GitHub takes a repo in any capitals.
+  assert.deepEqual([applied.written, applied.imports], [true, look.imports]);
+  assert.equal(text(), before.replace(older, newer));
+});
+
+const NONE_TO_MOVE = /^The space acme has no import file to move to those commits any more, so nothing was written\.$/;
+/** Each row is why an update is refused, how the space comes to be so, given what behindSpace gives, which gives what space-set.ts is given, and what it says. */
+const NOT_UPDATED: [what: string, make: (behind: ReturnType<typeof behindSpace>) => string[], says: RegExp][] = [
+  ["a look finds nothing to move", ({ newer, file }) => (strict(path.join(path.dirname(file), ".."), newer), ["look", "update", "acme"]), /^Its factory ours is at the newest commit of all that it imports\.$/],
+  ["GitHub can't be asked at a look", ({ repo }) => (rmSync(repo, { recursive: true }), ["look", "update", "acme"]), /^The space acme can't be updated, since GitHub couldn't be asked for the newest commit of acme\/parts: /],
+  ["the import files name the commits of the look already", ({ older }) => ["apply", "update", "acme", `acme/parts@${older}`], NONE_TO_MOVE],
+  ["no import file is of the repo of the look any more", ({ newer }) => ["apply", "update", "acme", `acme/other@${newer}`], NONE_TO_MOVE],
+];
+for (const [what, make, says] of NOT_UPDATED) {
+  test(`when ${what}, space-set.ts prints why as refused, and leaves the import file as it was`, (t) => {
+    const behind = behindSpace(t);
+    const args = make(behind);
+    const before = readFileSync(behind.file, "utf8");
+    const { refused, ...rest } = printed(...args);
+    assert.match(refused, says);
+    assert.deepEqual(rest, {});
+    assert.equal(readFileSync(behind.file, "utf8"), before);
+  });
+}
+
 for (const verb of ["look", "apply"]) {
   test(`space-set.ts ${verb} fails on an error that is neither hive's nor the file system's with its line for the tile, control characters as signs, and leaves the hive.yaml as it was`, (t) => {
     const file = "factory: default\nissues: *a\u001bb\n"; // An alias to nothing, which the yaml package only finds as it writes the file, and quotes.
@@ -133,10 +171,10 @@ test("space-set.ts fails with how to call it, and changes nothing, when it is ca
   const file = `factory: default\ndesign:\n  system: ${SYSTEM}\n`;
   const space = acme(t, file);
   const design = ["apply", "design", "acme", "system"];
-  for (const args of [["set", "factory", "acme", "hive:docs"], ["apply", "logo", "acme", "hive:docs"], ["apply", "factory", "acme"], ["apply", "factory", "acme", "hive:docs", "more"], design, [...design, ""], [...design, PROTOTYPES], [...design, "remove", "more"], [...design, "set"], [...design, "set", PROTOTYPES, "more"]]) {
+  for (const args of [["set", "factory", "acme", "hive:docs"], ["apply", "logo", "acme", "hive:docs"], ["apply", "factory", "acme"], ["apply", "factory", "acme", "hive:docs", "more"], design, [...design, ""], [...design, PROTOTYPES], [...design, "remove", "more"], [...design, "set"], [...design, "set", PROTOTYPES, "more"], ["look", "update"], ["look", "update", "acme", `acme/parts@${"a".repeat(40)}`], ["apply", "update", "acme"], ["apply", "update", "acme", "acme/parts"], ["apply", "update", "acme", "acme/parts@main"], ["apply", "update", "acme", `acme/parts@${"a".repeat(40)}`, "more"]]) {
     const { status, stdout, stderr } = run(...args);
     assert.deepEqual([status, stdout], [1, ""], args.join(" "));
-    assert.match(stderr, /Error: Give look or apply, and then factory, the space's name and the factory, .* or design, the space's name, the kind of design and either set and its link or remove, as in look design acme system remove\.$/m);
+    assert.match(stderr, /Error: Give look or apply, and then factory, the space's name and the factory, .* or design, the space's name, the kind of design and either set and its link or remove, as in look design acme system remove, or update and the space's name, and with apply each repo and the commit to move to, as in apply update acme acme\/parts@<sha>\.$/m);
   }
   assert.equal(readFileSync(path.join(space, "hive.yaml"), "utf8"), file);
 });

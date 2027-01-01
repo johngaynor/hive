@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 import type { TestContext } from "node:test";
 import { expanded } from "../../src/factory/expand.ts";
 import { graphOf, readFactory } from "../../src/factory/factory.ts";
@@ -21,10 +21,12 @@ import { readRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
 import { DEFAULT, DOCS, clonedRepo, commands, fakeClaude, inSpace, linkLost, linkSecondRepo, ownSpaceFolder, setEnv, swap, whyBare, whyRefused } from "../fake-claude.ts";
 import { FACTORY, asks, hive } from "../fake-cli.ts";
-import { sharedDefault, strict } from "../factory/imports-shared.ts";
+import { KEPT_NEWEST, behindSpace, sharedDefault, strict } from "../factory/imports-shared.ts";
 import { unfetchShipped } from "../factory/shipped-shared.ts";
 import { holdFactory } from "../held-factory.ts";
 import "../leftovers.ts";
+
+afterEach(() => rmSync(KEPT_NEWEST, { recursive: true, force: true })); // Many tests here run hive factories, which keeps what GitHub says, and all of them share a home.
 
 const SPACES = path.join(homedir(), ".hive/spaces");
 
@@ -445,6 +447,9 @@ const usable = (folder: string, whose: "space" | "hive", used: boolean, hides = 
 /** What it says of the factories that hive ships, when the space uses the one in the folder `used`, if any. */
 const shipped = (used: string | null) => [DEFAULT, DOCS].map((folder) => usable(folder, "hive", folder === used));
 
+/** What it says of the commits that the factory of hive's in `folder`, which a space uses, imports, while none is kept. */
+const sharedBy = (folder: string) => readImports(folder).imports.map(({ owner, repo, commit }) => ({ factory: folder, repo: `${owner}/${repo}`, commit }));
+
 for (const [what, factories, [written, own]] of LOOKUP) {
   test(`hive factories --json lists each space, its own factories and hive's, and the one that it uses, when ${what.split(", and then")[0]}`, (t) => {
     const { checkout } = clonedRepo(t, { space: false });
@@ -460,6 +465,7 @@ for (const [what, factories, [written, own]] of LOOKUP) {
           folder: space,
           claudeMd: false,
           uses: { written, name, whose: own ? "space" : "hive", folder, called: own ? `the space acme's factory ${name}` : `hive's factory ${name}` },
+          ...(own ? {} : { shared: sharedBy(folder) }),
           factories: [
             ...factories.map((one) => usable(path.join(space, "factories", one), "space", own && one === name, one === "default")),
             ...shipped(folder),
@@ -550,6 +556,7 @@ for (const [what, make, says, unsure] of BROKEN) {
       folder: good,
       claudeMd: false,
       uses: { written: "default", name: "default", whose: "hive", folder: DEFAULT, called: "hive's factory default" },
+      shared: sharedBy(DEFAULT),
       factories: shipped(DEFAULT),
     });
     const text = listed(t);
@@ -602,6 +609,7 @@ test("hive factories says which of a space's repos has a factory of its own, and
           { name: "api", uses: OWN_SMALL },
           { name: "wbe", problem: "Its hive.yaml names a factory for the repo wbe, which the space doesn't have" },
         ],
+        shared: sharedBy(DEFAULT),
         factories: [usable(path.join(space, "factories/small"), "space", false), ...shipped(DEFAULT)],
       },
     ],
@@ -810,7 +818,7 @@ for (const [what, file, link, repos, says, starts] of WRONG_BY_REPO) {
     assert.equal(acme.problem === undefined, starts === undefined);
     assert.equal(acme.unsure, undefined, "what its hive.yaml names is known");
     assert.deepEqual(acme.factories.slice(1), shipped(starts === undefined ? DEFAULT : null));
-    assert.deepEqual(healthy, { name: "good", folder: good, claudeMd: false, uses: HIVES_DEFAULT, factories: shipped(DEFAULT) });
+    assert.deepEqual(healthy, { name: "good", folder: good, claudeMd: false, uses: HIVES_DEFAULT, shared: sharedBy(DEFAULT), factories: shipped(DEFAULT) });
 
     assert.equal(text.status, 0, text.stderr);
     const start = `acme, in ${space}\n${says(given)}  Has no CLAUDE.md\n${starts === undefined ? "" : `${starts}${below(acme.problem)}\n`}  Its own factories:\n`;
@@ -1191,6 +1199,42 @@ test("hive factories says which commit each space's shared repo is at, the newes
   assert.ok(acme.endsWith(`${says("hive space update acme")}\n`), acme);
   assert.ok(shop.endsWith(says("hive space update 'my shop'")), shop);
   assert.equal(readFileSync(asked, "utf8").trim().split("\n").length, 1, "GitHub is asked once");
+});
+
+test("hive factories --json has the commit that each factory in use is at, and once hive factories asked GitHub, the newest one and when, and never asks itself", (t) => {
+  const { sha, commit } = sharedDefault(t, () => {}, { ownHome: false, named: "johngaynor/hive-factories" });
+  const newer = commit((work) => writeFileSync(path.join(work, "newer"), ""));
+  const { space } = twoRepos(t, "factory: space:ours\nrepo-factories: { api: hive:default }\n");
+  const ours = path.join(space, "factories/ours");
+  swap(strict(ours, sha), "imports/base.yaml", "acme/parts", "johngaynor/hive-factories");
+  strict(path.join(space, "factories/unused"), sha);
+  const shared = () => {
+    const { status, stdout, stderr } = listed(t, "--json");
+    assert.equal(status, 0, stderr);
+    return JSON.parse(stdout).spaces[0].shared;
+  };
+  const each = [{ factory: ours, repo: "johngaynor/hive-factories", commit: sha }, { factory: DEFAULT, repo: "johngaynor/hive-factories", commit: shippedAt(DEFAULT) }];
+  assert.deepEqual(shared(), each);
+  assert.ok(!existsSync(KEPT_NEWEST), "nothing was asked");
+
+  writeFileSync(KEPT_NEWEST, JSON.stringify({ "acme/other": { commit: sha, asked: "2027-01-01T10:00:00.000Z" } }));
+  const before = new Date().toISOString();
+  assert.equal(listed(t).status, 0);
+  const text = readFileSync(KEPT_NEWEST, "utf8");
+  const { asked } = JSON.parse(text)["johngaynor/hive-factories"];
+  assert.ok(asked >= before && asked <= new Date().toISOString(), asked);
+  assert.deepEqual(JSON.parse(text)["acme/other"], { commit: sha, asked: "2027-01-01T10:00:00.000Z" }, "the other repos stay");
+  commit((work) => writeFileSync(path.join(work, "newest"), ""));
+  assert.deepEqual(shared(), each.map((one) => ({ ...one, newest: newer, asked })));
+  assert.equal(readFileSync(KEPT_NEWEST, "utf8"), text);
+});
+
+test("hive factories lists the spaces and the newest commits also when it can't keep them", (t) => {
+  const { newer } = behindSpace(t);
+  mkdirSync(KEPT_NEWEST);
+  const { status, stdout, stderr } = listed(t);
+  assert.deepEqual([status, stderr], [0, ""]);
+  assert.ok(stdout.includes(`and the newest is ${newer}. To move the space: hive space update acme`), stdout);
 });
 
 test("hive factories says how to get off a factory of hive's whose commit isn't the newest, for the space and for one of its repos", (t) => {
