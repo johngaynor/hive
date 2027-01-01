@@ -57,6 +57,7 @@ import { COLORS, smallBar, stepBars, stepsTip } from "./card-look.js";
 import { foundIssues } from "./find.js";
 import { graphOf, subIssueCounts, subIssueKinds } from "./graph.js";
 import { groupsOf, ownIssues, repoNameOf, spaceNameOf } from "./groups.js";
+import { plain } from "./plain.js";
 import { seen } from "./seen.js";
 import { repoTag, tag } from "./switch.js";
 import { issuesNote, noMatch, teamOf, teamsOf, withTeam } from "./teams.js";
@@ -171,7 +172,7 @@ export const ALL_SAMPLES = [
   ["issues", { ...READ_ALL, unread: [{ name: "docs in web", why: "fatal: not a git repository" }] }, "web"],
   ["issues", { ...READ_ALL, teams: [], list: null, looking: true }, ""],
   ["issues", { ...READ_ALL, teams: [], list: null, unseen: "node ended with 1" }, ""],
-  ["issues", { ...READ_ALL, teams: [], list: null }, ""],
+  ["issues", { ...READ_ALL, teams: [], list: null, missing: [{ name: "web", why: "fatal: not a git repository" }] }, ""],
 ];
 
 /** The issues of the space you are in, of the newest section there has been, which other tiles go by, so that Linear is asked only once. Null before there is one. */
@@ -207,7 +208,7 @@ function teamsOfAll() {
  * The same of every space, for while ALL is chosen. What was read under another choice of ALL isn't this one's. Besides
  * what the lists take in a space, `every` says that it is this, `groups` are those of GroupsOverview in
  * src/card/overview-groups.ts, by whose names and links a row tells its repo, and `unseen` is why the spaces couldn't be
- * read, when they never were, or null.
+ * read, when they never were, or null. `missing` has each space of which nothing could be read, by name and why.
  */
 export const EVERY = {
   teams: teamsOfAll,
@@ -216,8 +217,8 @@ export const EVERY = {
   key: () => [choiceOfAll(), ...teamsOfAll()].join(" "),
   place: choiceOfAll,
   more: () => {
-    const { groups, problem } = teamsSeen();
-    return { every: true, label: null, repos: null, groups: groups ?? [], unseen: groups === null ? problem : null };
+    const { groups, missing, problem } = teamsSeen();
+    return { every: true, label: null, repos: null, groups: groups ?? [], unseen: groups === null ? problem : null, missing };
   },
 };
 
@@ -350,8 +351,8 @@ function row(t, { issue, depth, hasCard, noSpace }, width, at) {
     .child(div().id(`issue-id-${id}`).flex_none().w(width).font_family(MONO).text_color(t.dim).child(identifier))
     .child(v_flex().flex_1().min_w(0)
       .child(div().id(`issue-title-${id}`).truncate().text_size(13).text_color(t.foreground).tooltip(title).child(title)))
-    .when(every, (el) => el.child(space === null ? noSpaceTag(t, id, "No watch starts it from Todo until it has the label of its space") : repoTag(t, `issue-space-${id}`, space)))
-    .when(repo !== undefined, (el) => el.child(tag(t, `issue-repo-${id}`, repo ?? "no repo", repo === null ? t.blocked : t.muted)))
+    .when(every, (el) => el.child(space === null ? noSpaceTag(t, id, "No watch starts it from Todo until it has the label of its space") : repoTag(t, `issue-space-${id}`, plain(space))))
+    .when(repo !== undefined, (el) => el.child(tag(t, `issue-repo-${id}`, plain(repo ?? "no repo"),repo === null ? t.blocked : t.muted)))
     .when(noSpace !== null, (el) => el.child(noSpaceTag(t, id, `The watch won't start it from Todo until it has the label ${noSpace}`)))
     .when(hasCard, (el) => el.child(div().id(`issue-card-${id}`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.working).tooltip(every ? "It has a card already" : "It has a card in this repo already").child("card")))
     .child(div().flex_none().w(84).truncate().text_color(t.muted).child(state.name));
@@ -479,9 +480,9 @@ function depCard(t, { issue, space, left, top, width, height }, card, lit, point
   const lines = [title];
   if (counts !== null) lines.push(state.name, `hive builds its sub-issues, not this issue: ${counts.done} done, ${counts.inProgress} in progress, ${counts.notStarted} not started`);
   if (steps.length > 0) lines.push(stepsTip(steps, card.at));
-  if (space !== null) lines.push(`Of the space ${space}, not this one`);
+  if (space !== null) lines.push(`Of the space ${plain(space)}, not this one`);
   const itsSpace = spaceNameOf(issue);
-  if (every) lines.push(itsSpace === null ? "Of no space: no watch starts it from Todo until it has the label of its space" : `Of the space ${itsSpace}`);
+  if (every) lines.push(itsSpace === null ? "Of no space: no watch starts it from Todo until it has the label of its space" : `Of the space ${plain(itsSpace)}`);
   const tip = lines.join("\n");
   return v_flex().id(`dep-${id}`).absolute().left(left).top(top).w(width).h(height).px(10).justify_center().rounded(6).border_1().border_color(lit ? t.accent : t.border).bg(t.surface).cursor_pointer().text_size(12)
     .tooltip(tip)
@@ -498,13 +499,14 @@ function depCard(t, { issue, space, left, top, width, height }, card, lit, point
 }
 
 /** What the search finds of the space's own issues, as `shown`, and an element with the note above them, when there is one, and the line that the search found none, which is for the caller to add its list to. */
-function noted(t, { teams, list, problem, unread = [], looking = false, every = false, unseen = null }, search) {
+function noted(t, { teams, list, problem, unread = [], looking = false, every = false, unseen = null, missing = [] }, search) {
   const count = list === null ? null : list.length;
   const shown = foundIssues(list ?? [], search, every ? spaceNameOf : undefined);
-  const note = issuesNote({ teams, count, problem, unread, looking, every, unseen });
+  const note = issuesNote({ teams, count, problem, unread, looking, every, unseen, missing });
+  const isWrong = Boolean(problem) || unread.length > 0 || unseen !== null || (missing.length > 0 && teams.length === 0);
   const none = noMatch({ count, found: shown.length });
   const el = v_flex().flex_1().min_h(0).w_full()
-    .when(note !== null, (el) => el.child(line(note, problem || unread.length > 0 || unseen !== null ? t.ansi1 : t.muted)))
+    .when(note !== null, (el) => el.child(line(note, isWrong ? t.ansi1 : t.muted)))
     .when(none !== null, (el) => el.child(line(none, t.muted)));
   return { shown, el };
 }

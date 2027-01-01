@@ -942,6 +942,34 @@ test("with ALL chosen, before the spaces are read both lists say that their team
   assert.equal(world.asked.length, 0);
 });
 
+test("with ALL chosen, when a space can't be read and no other has a team, both lists name it and say why in red, and it holds up no other space's team", async () => {
+  const unread = [{ herdrSpace: "s2", repo: null, why: "It is broken." }, { herdrSpace: "s1", repo: "web", why: "Its cards are." }];
+  newWorld({ kept: EVERY([GROUP("s1", "api", []), GROUP("s2", null, [])], { unread }) });
+  const { draw, pick } = await panel();
+  for (const tab of ["Dependencies", "Issues"]) {
+    pick(tab);
+    const red = draw().texts.filter(({ color }) => color === "ansi1").map(({ text }) => text);
+    assert.equal(red.length, 1, tab);
+    assert.match(red[0]!, /^Couldn't read two, so the Linear teams that its repos name aren't known: It is broken\.\nNone of the spaces that could be read has a Linear team\./);
+  }
+  assert.deepEqual(teamsAsked(), []);
+  world.kept = EVERY([GROUP("s1", "api", ["LAB"]), GROUP("s2", null, [])], { unread });
+  draw();
+  assert.deepEqual(teamsAsked(), [["LAB"]]);
+});
+
+test("with ALL chosen, a control character in the name of an issue's space or repo shows as a sign, in the tags of Issues and the tooltip in Dependencies", async () => {
+  newWorld({ kept: EVERY(TWO_SPACES) });
+  const { pick, answer, draw } = await panel();
+  pick("Issues");
+  await answer(LISTS(LABELLED(ISSUE("LAB-1"), "Space/a\u001bb", "Repo/c\u001bd")));
+  const { ids } = draw();
+  const tag = (id: string) => read(ids.get(id)).texts.map(({ text }) => text);
+  assert.deepEqual([tag("issue-space-LAB-1"), tag("issue-repo-LAB-1")], [["a␛b"], ["c␛d"]]);
+  pick("Dependencies");
+  assert.equal(draw().ids.get("dep-LAB-1").tip, "About LAB-1\nOf the space a␛b");
+});
+
 /** Each row is a way for the space you are in to have another team. */
 const CHANGES: [what: string, change: () => void][] = [
   ["you go to a space with another team", () => goTo("s2")],

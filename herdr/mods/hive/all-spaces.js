@@ -94,11 +94,12 @@ function named(unread) {
 
 /**
  * What was read for ALL of the spaces' Linear teams: the `groups`, or null before a read has worked, `unread`, the repos
- * whose team can't be told, each by its name and why, and the `problem` of a read that failed, or null.
+ * whose team can't be told, each by its name and why, `missing`, the same of the spaces of which nothing could be read,
+ * and the `problem` of a read that failed, or null.
  */
 export function teamsSeen() {
-  const { groups = null, teamsUnread = [], problem = null } = seenAll() ?? {};
-  return { groups, unread: named(teamsUnread), problem };
+  const { groups = null, teamsUnread = [], unread = [], problem = null } = seenAll() ?? {};
+  return { groups, unread: named(teamsUnread), missing: named(unread.filter(({ repo }) => repo === null)), problem };
 }
 
 /** The line on the spaces with these names, which are on other computers, or null with none. */
