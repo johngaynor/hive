@@ -1,6 +1,6 @@
 # Your cards in an AI app
 
-`hive remote` lets an AI app, on this computer or on [another machine](#an-app-on-another-machine), ask which spaces you have, how your cards stand, in every space at once or in one, and how [the machines that run their tests](#the-tool-get_fleet) do. An app to which you give [the act token](#the-act-token) can also [stop a card](#the-tool-stop_card), [answer one](#the-tool-answer_card), [resume one](#the-tool-resume_card), and ask you to [approve one](#the-tool-approve_card) that waits at a gate or to [start one](#the-tool-start_card) for an issue, which you then confirm in Telegram. It is an [MCP](https://modelcontextprotocol.io) server, which speaks Streamable HTTP. Start it in a terminal, where it runs until you stop it, or have it [start by itself](#starting-it-at-login):
+`hive remote` lets an AI app, on this computer or on [another machine](#an-app-on-another-machine), ask which spaces you have, how your cards stand, in every space at once or in one, how [the machines that run their tests](#the-tool-get_fleet) do, and [which of hive's services run](#the-tool-list_services). An app to which you give [the act token](#the-act-token) can also [stop a card](#the-tool-stop_card), [answer one](#the-tool-answer_card), [resume one](#the-tool-resume_card), and ask you to [approve one](#the-tool-approve_card) that waits at a gate or to [start one](#the-tool-start_card) for an issue, which you then confirm in Telegram. It is an [MCP](https://modelcontextprotocol.io) server, which speaks Streamable HTTP. Start it in a terminal, where it runs until you stop it, or have it [start by itself](#starting-it-at-login):
 
 ```sh
 hive remote
@@ -73,7 +73,7 @@ curl -s http://127.0.0.1:4484/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_cards","arguments":{}}}'
 ```
 
-For another answer, put `{"name":"list_spaces","arguments":{}}` or `{"name":"list_cards","arguments":{"space":"acme"}}` after `"params":`. With [`get_card`](#the-tool-get_card), [`get_card_log`](#the-tool-get_card_log) and [`get_fleet`](#the-tool-get_fleet), these are the five tools that read, and none of them changes a card, a repo, a space or a machine. The other tools are [`stop_card`](#the-tool-stop_card), [`answer_card`](#the-tool-answer_card), [`resume_card`](#the-tool-resume_card), [`approve_card`](#the-tool-approve_card) and [`start_card`](#the-tool-start_card).
+For another answer, put `{"name":"list_spaces","arguments":{}}`, `{"name":"list_services","arguments":{}}` or `{"name":"list_cards","arguments":{"space":"acme"}}` after `"params":`. With [`get_card`](#the-tool-get_card), [`get_card_log`](#the-tool-get_card_log) and [`get_fleet`](#the-tool-get_fleet), these are the six tools that read, and none of them changes a card, a repo, a space or a machine. The other tools are [`stop_card`](#the-tool-stop_card), [`answer_card`](#the-tool-answer_card), [`resume_card`](#the-tool-resume_card), [`approve_card`](#the-tool-approve_card) and [`start_card`](#the-tool-start_card).
 
 ## An app on another machine
 
@@ -201,6 +201,7 @@ It gives how one card stands, with all that it asks or why it is stuck, and only
   "cost": 1.25,
   "issueLink": "https://linear.app/acme/issue/LAB-12",
   "pullLink": null,
+  "pull": null,
   "waits_for_you": null,
   "stands": "9f2c41d07ab35e68"
 }
@@ -214,10 +215,22 @@ The first seven are those of `list_cards`. `stands` is always there, and each of
 - **`cost`** is what the card's steps have cost so far, in US dollars. It is `null` when hive's log doesn't say.
 - **`issueLink`** is `null` for a card that came from no issue.
 - **`pullLink`** is there only for a card that has been through its steps and waits on its pull request, whose status is `On PR` or `See PR`, and only while a watch runs on the repo and has seen the pull request. So `null` doesn't say that there is none. A card that went back to a step, as for a failed check, may have one, and so may one that has merged, or whose worktree is on no branch.
+- **`pull`** is what a watch last said of the card, such as what its pull request waits for. Of a card at `See PR`, it can be:
+
+  ```json
+  {
+    "state": "open",
+    "says": "ready to merge, https://github.com/acme/api/pull/1, but no check has run on it",
+    "needs_you": true,
+    "seen": "2026-01-05T09:21:30.000Z"
+  }
+  ```
+
+  `state` is how the pull request stood then: `none`, `open`, `closed` or `merged`, or `null` when GitHub couldn't be asked. `says` is the first line of what the watch said, `needs_you` is whether the card waited for you, and `seen` is when the watch looked, in UTC. `pull` is `null` when no watch has looked at the card, or when its run has another number of hand-offs now than then. It is `null` too when hive can't read what the watch saved. Unlike `pullLink`, it is also there while no watch runs, and for a card at any other status. A watch saves nothing new of a card while that works, or while its worktree is on no branch. So of a card that was answered or resumed, `pull` is from before that until its step has handed off. `status` says how the card stands now, and `seen` how old `pull` is.
 - **`waits_for_you`** is there while an approval that an app asked for with [`approve_card`](#the-tool-approve_card) waits for you, as in `{ "lapses": "2026-01-05T09:36:30.000Z" }`, which is when that ends, in UTC. It is `null` too when hive can't read the requests that wait.
 - **`stands`** tells whether the card still stands as it did. It is another text once the card's status, its step, what it asks or how many hand-offs its run has is another, once a stuck card has gone on and is stuck again, also at the same step, once another run is in its worktree, or once hive can't tell the step any more or can tell it again, and the same one until then. It says nothing else, and is only for giving back to [`stop_card`](#the-tool-stop_card), [`answer_card`](#the-tool-answer_card), [`resume_card`](#the-tool-resume_card) and [`approve_card`](#the-tool-approve_card).
 
-When hive can't read a card's run, or there is none, it can't tell its issue, step, cost or links, nor what it asks, so these are `null` too, and `line` says why. When it can't read the card's factory, `step`, `asks` and `pullLink` are.
+When hive can't read a card's run, or there is none, it can't tell its issue, step, cost or links, nor what it asks, so these are `null` too, and `line` says why. When it can't read the card's factory, `step`, `asks` and `pullLink` are. `pull` can still be there in each of these cases, but not when hive can't tell how many hand-offs the run has, as when there is no run.
 
 The tool fails, and says why, in these cases:
 
@@ -295,6 +308,31 @@ It gives the machines that run the tests, the level at which hive [rents more of
 It goes by hive's own files and by what the dispatcher says. It asks AWS nothing, and connects to none of the machines. So a machine that is rented but has never connected to the dispatcher isn't in `machines`.
 
 The tool fails as a whole, and says why in one sentence, when hive can't read the level, the prices, what the dispatcher did or one of its own tokens, and when a dispatcher runs but can't be reached, doesn't say how its machines stand or is of an older hive.
+
+## The tool `list_services`
+
+It says which of hive's services run on hive's computer, as the tile Services in [Herdr](your-cards-in-herdr.md#your-cards-in-herdr) shows, and starts and stops none. A card in Todo that doesn't start is mostly a [watch](watching-the-cards.md#watching-the-cards) that doesn't run. It takes no arguments. In the `curl` above, the `params` are then `{"name":"list_services","arguments":{}}`. It gives:
+
+```json
+{
+  "dispatcher": { "runs": true, "since": "2026-01-05T07:58:12.000Z" },
+  "notifier": { "runs": false, "since": null, "paired": true },
+  "remote": { "runs": true, "since": "2026-01-05T07:58:14.000Z" },
+  "watches": [
+    { "space": "acme", "repo": "api", "runs": true, "since": "2026-01-05T08:01:40.000Z" },
+    { "space": "acme", "repo": "web", "runs": false, "since": null }
+  ],
+  "unread": [{ "space": "beta", "repo": "app", "why": "It leads to <path>, which isn't there" }]
+}
+```
+
+- **`runs`** says whether the service runs, and **`since`** when it started, in UTC. A service that started again by itself, as each does once hive itself has changed, has the time of that. `since` is `null` when the service doesn't run.
+- **`dispatcher`** is [`hive dispatcher`](tests.md#taking-turns-with-the-tests), and **`notifier`** is [`hive notifier`](telegram-notifications.md#telegram-notifications). `paired` says whether a Telegram chat is paired with hive, also while the notifier doesn't run. It doesn't say which.
+- **`remote`** is `hive remote` itself, which runs whenever it answers.
+- **`watches`** has a line for each repo of each space, in the order of `list_spaces`. A repo that is in two spaces has a line in each, and so has each link of a repo with two links in one space. It doesn't say which issues a watch starts, which `hive watching` does.
+- **`unread`** has each space and repo that couldn't be read, with `why`. `repo` is `null` where it is about the whole space. Such a repo has no line in `watches`, since hive can't tell whether a watch runs for it. All the rest is there all the same.
+
+The tool fails, and says so, when hive can't read `~/.hive/spaces` itself or one of its own tokens. It also fails when hive can't tell whether the dispatcher, the notifier or `hive remote` runs, or whether a chat is paired. Then it only says `hive couldn't list the services. What hive remote prints says why.`
 
 ## The tool `stop_card`
 
