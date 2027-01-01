@@ -39,6 +39,7 @@ import { ALL, routinesSeen } from "./all-spaces.js";
 import { panel } from "./boxes.js";
 import { noCardsNote, unreadRepos } from "./card-list.js";
 import { endedLine, reportOf } from "./ended.js";
+import { plain } from "./plain.js";
 import { routineRows, startRows } from "./routines.js";
 import { presses } from "./seen.js";
 import { pressKey, startWith, startsIn } from "./starting.js";
@@ -254,23 +255,23 @@ function rowsIn(box, t, at, on) {
     .when(starts.length > 0, (el) => el.child(panel(t, "routines-can").p(6).gap(0).children(starts.map((row) => startRow(t, row, on.start)))))
     .when(unread === null && at.routines?.unfetched === true, (el) => el.child(div().flex_none().text_color(t.muted).child(UNFETCHED_NOTE)))
     .when(note !== null, (el) => el.child(div().flex_none().text_color(at.problem ? t.ansi1 : t.muted).child(note)))
-    .children(missing.map((line) => div().flex_none().text_color(t.ansi1).child(line)))
-    .when(elsewhere !== null, (el) => el.child(div().flex_none().text_color(t.muted).child(elsewhere)))
+    .children(missing.map((line) => div().flex_none().text_color(t.ansi1).child(plain(line))))
+    .when(elsewhere !== null, (el) => el.child(div().flex_none().text_color(t.muted).child(plain(elsewhere))))
     .when(unread === null, (el) => el.children(routines.map((routine) => routineRow(t, routine)))
       .when(ended.length > 0, (el) => el.child(endedBox(t, ended, on))));
 }
 
-/** The Tags of a routine's row, whose ids start with `row`: its space's, with ALL chosen, and then its repo's, when the row names one. */
+/** The Tags of a routine's row, whose ids start with `row`: its space's, with ALL chosen, and then its repo's, when the row names one. Both names show with signs for the control characters. */
 function tagsOf(t, row, id, space, repo) {
   return [
-    ...(space ? [repoTag(t, `${row}-space-${id}`, space)] : []),
-    ...(repo ? [repoTag(t, `${row}-repo-${id}`, repo)] : []),
+    ...(space ? [repoTag(t, `${row}-space-${id}`, plain(space))] : []),
+    ...(repo ? [repoTag(t, `${row}-repo-${id}`, plain(repo))] : []),
   ];
 }
 
 /** A routine that can be started, as startRows says it, with its repo when the space has several, and its space too with ALL chosen, its Start, the card it can make or that its import isn't fetched yet, and below that whether it is starting or why it couldn't. */
 function startRow(t, { id, name, space, repo, description, line, can, starting, why }, start) {
-  const where = repo === null ? "here" : `on ${repo}${space ? ` in ${space}` : ""}`;
+  const where = repo === null ? "here" : plain(`on ${repo}${space ? ` in ${space}` : ""}`);
   const click = can && start ? [`Run hive do for it ${where}, as a chat does, so that it runs on by itself`, (_event, cx) => start(id, cx)] : [];
   const below = starting ? "starting…" : why;
   return h_flex().id(`routine-can-${id}`).flex_none().w_full().px(10).py(5).gap(10).items_start()

@@ -534,8 +534,8 @@ They are read when you choose ALL, and then as those of one space are: every min
 **[The view Routines](#the-view-routines) then has the routines of every space,** those that can be started, those that run and those that ended:
 
 - **Each row has a tag with the name of its space,** as in Needs you, and after it one with its repo's, also in a space with one repo. Those that can be started and those that run are by space, in Herdr's order, and then by repo, and those that ended are the newest first over all spaces. A repo that two Herdr spaces lead to is there once, as the first one's.
-- **Start and Stop act on the row's own repo,** whichever space you are in. Only that row then says "starting…", or why the routine couldn't be started, also when another space has a repo of the same name. Once you choose a space, its rows say nothing of a Start that you pressed in ALL.
-- **When a space or a repo can't be read,** a red line says why, as in `Couldn't read the routines of docs in acme: …`, and the others still show. When the read of all of them fails as one, the view says only that, as it does for one space.
+- **Start and Stop act on the row's own repo,** whichever space you are in. Only that row then says "starting…", or why the routine couldn't be started, also when another space has a repo of the same name. A Start that you pressed in ALL doesn't show once you choose a space, nor the other way round, so the button can then be pressed again while the first still starts the routine.
+- **When a space or a repo can't be read,** a red line says why, as in `Couldn't read the routines of docs in acme: …`, and the others still show. When the read of all of them fails as one, the view says why and lists no routine, as it does for one space.
 - **A space on another computer isn't read,** and the view says so, as in `studio is on another computer, so its routines aren't here.`
 - **With no routine running or ended,** it says `No routine runs or has ended on any repo of these spaces.`, unless one of them can't be read or is on another computer.
 

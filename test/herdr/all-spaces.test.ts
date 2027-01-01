@@ -489,6 +489,11 @@ const LINES: [what: string, others: object[], reads: Ended[], lines: [text: stri
   ["no read yet", [TWO], [], [["Looking for cards.", "muted"]], false],
   ["a first read that failed", [TWO], [FAILS], [["Couldn't read the cards: Error: it broke", "ansi1"]], false],
   ["a read that failed after one that worked", [TWO], [says(groupsOf([RUNS_IN_ONE])), FAILS], [["Couldn't read the cards: Error: it broke", "ansi1"]], false],
+  ["a read that failed beside a space on another computer", [FAR], [FAILS], [["Couldn't read the cards: Error: it broke", "ansi1"], ["three is on another computer, so its routines aren't here.", "muted"]], false],
+  [
+    "control characters in the names of spaces", [{ ...TWO, name: "t\u001bwo" }, { ...FAR, name: "th\u001bree" }], [says(groupsOf([RUNS_IN_ONE], { unread: [{ herdrSpace: "s2", repo: null, why: "It is broken." }] }))],
+    [["Couldn't read the routines of t␛wo: It is broken.", "ansi1"], ["th␛ree is on another computer, so its routines aren't here.", "muted"]], true,
+  ],
 ];
 for (const [what, others, reads, lines, shows] of LINES) {
   test(`with ALL chosen and ${what}, Routines says ${lines.length === 0 ? "nothing of it" : `"${lines[0]![0]}"`}${shows ? ", and the others show" : ""}`, async () => {
@@ -503,6 +508,15 @@ for (const [what, others, reads, lines, shows] of LINES) {
     assert.deepEqual(texts.filter(({ text }) => /^(Couldn't|No routine|Looking)|on another computer/.test(text)), lines.map(([text, color]) => ({ text, color })));
   });
 }
+
+test("with ALL chosen, the Tags of a routine's row and what its Start says show a control character in the names of its space and its repo as a sign", async () => {
+  const it = await v3([ONE]);
+  it.pick(ALL);
+  await it.endAll(says(groupsOf([{ space: ONE, spaceName: "be\u001bta", repo: API, routines: { can: [canStart("guard", { repo: "a\u001bpi" })] } }])));
+  const { ids, texts } = it.draw("routines");
+  assert.deepEqual(texts.slice(1, 3).map(({ text }) => text), ["be␛ta", "a␛pi"]);
+  assert.equal(ids.get("routine-start-s1 a\u001bpi guard").tip, "Run hive do for it on a␛pi in be␛ta, as a chat does, so that it runs on by itself");
+});
 
 test("with ALL chosen and every space on another computer, Routines says only that", async () => {
   const it = await v3([{ ...FAR, active: true }]);
