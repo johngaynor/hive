@@ -15,7 +15,7 @@ import { setEnv, until } from "../fake-claude.ts";
 import { NONE_FOR_LONG, clock } from "../fake-machines.ts";
 import { remember } from "../leftovers.ts";
 import { SIGN, SIGNATURE, saidOf, screensOf } from "../pictures-made.ts";
-import { MINUTE, ofRoutine, startAll, test, untilAsked } from "./dispatcher-shared.ts";
+import { MINUTE, ofRoutine, startAll, test } from "./dispatcher-shared.ts";
 
 /** Each row is a run that goes as one, as it did before shards: whether its repo's hive.yaml on origin splits the tests, the areas that it runs, whether it is a routine's, and whether a dispatcher runs. The last two are in a repo that pins an area too, which does nothing to them. */
 const AS_ONE: [what: string, shards: number | undefined, areas: string[], routine: boolean, dispatcher: boolean][] = [
@@ -172,11 +172,11 @@ for (const [what, others, waiting, shards, says, ...areas] of SPLITS) {
 const FEWER = "The tests run as one, since only 1 machine could take them.";
 const EACH_FREE = "The tests run as 2 shards, one for each machine that could take them, and what they print shows once all have ended.";
 
-/** Each row is how the machines stand when hive test asks, in a repo with test-shards: 3 and with tests that took 600 seconds before: those that are kept for pinned runs, which are free, and how each other one stands. Then the TEST_SHARD of each run that the run goes as, the machines that these run on, and what hive test says of that. */
+/** Each row is how the machines stand when hive test asks, in a repo with test-shards: 3 and with tests that took 600 seconds before: those that are kept for pinned runs, which are free, and how each other one stands. Then the TEST_SHARD of each run that the run goes as, the machines that these run on, or one of which has the run when it goes as one, and what hive test says of that. */
 const WITH_KEPT: [what: string, kept: string[], others: Record<string, "idle" | "busy" | "off">, shards: string[], on: string[], says: string][] = [
   ["1 kept machine and 2 others are free, it goes as 2 shards on those", [OWN], { mini: "idle", studio: "idle" }, ["1/2", "2/2"], ["mini", "studio"], EACH_FREE],
   ["1 kept machine and 1 other are free, it goes as one on that", [OWN], { mini: "idle" }, ["none"], ["mini"], FEWER],
-  ["2 kept machines are free and another is busy, it goes as one and waits for that", [OWN, "mini"], { studio: "busy" }, ["none"], ["studio"], FEWER],
+  ["2 kept machines are free and another is busy, it goes as one and starts on a kept one at once", [OWN, "mini"], { studio: "busy" }, ["none"], [OWN, "mini"], FEWER],
   ["2 kept machines are free and another is switched off, it goes as 2 shards on the kept ones", [OWN, "mini"], { studio: "off" }, ["1/2", "2/2"], [OWN, "mini"], EACH_FREE],
 ];
 
@@ -209,14 +209,11 @@ for (const [what, kept, others, shards, on, says] of WITH_KEPT) {
     countedBefore(600);
     const run = startTest(t, folder);
     await until("hive test says how the tests run", () => run.said().includes("The tests run as "));
+    await until("each shard runs", () => on.flatMap((name) => shardsIn(homes[name]!)).sort().join() === shards.join());
     if (busy !== null) {
-      const waits = [...kept.map(() => "passed"), "running", "waiting"];
-      await until("the run waits", () => statuses(home).join() === waits.join());
-      await untilAsked(); // A kept machine would have it by then, if it got it.
-      assert.deepEqual([statuses(home), kept.flatMap((name) => shardsIn(homes[name]!))], [waits, []], "it waits for the busy machine, though the kept ones are free");
+      assert.deepEqual(statuses(home), [...kept.map(() => "passed"), "running", "running"], "the busy machine still has its run");
       await finish(busy, homes.studio!);
     }
-    await until("each shard runs", () => on.every((name) => shardsIn(homes[name]!).length === 1));
     for (const one of Object.values(homes)) writeFileSync(path.join(one, "go"), "");
     assert.equal(await run.ended, 0, run.said());
     assert.deepEqual(run.said().match(/^The tests run as .*$/gm), [says]);

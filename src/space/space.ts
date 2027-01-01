@@ -24,8 +24,9 @@ import { HiveError, saidBy } from "../error.ts";
 import { parseDesigns } from "../repo/design.ts";
 import type { Designs } from "../repo/design.ts";
 import { readForCards } from "../factory/expand.ts";
-import { FactoryError, graphOf } from "../factory/factory.ts";
+import { FactoryError, graphOf, readSpec } from "../factory/factory.ts";
 import type { FactoryGraph } from "../factory/factory.ts";
+import { isNotFetched } from "../factory/imports.ts";
 import { checkoutOf, git, hasNoCheckout, whyHidden, works } from "../git/git.ts";
 import { githubRepoOf } from "../git/github-repo.ts";
 import { NoGitInMain, NoGitThere, namesWorktree, signed } from "../git/place.ts";
@@ -763,13 +764,15 @@ export function whyNotHere(whose: IssueRepo, { space, label }: RepoInSpace): str
  * can't be read or has a `repo-factories` that isn't a mapping, when what it names
  * for the repo is no factory that either has, or when that is the space's own and
  * can't be used, in whose place hive uses none of its own. When the factory isn't
- * for the repo, it throws one with only the reason, as whyNotFor gives it.
+ * for the repo, it throws one with only the reason, as whyNotFor gives it. With
+ * `fetch` false, it fetches nothing, and a factory with nothing wrong but an import
+ * that isn't fetched yet is given all the same.
  */
-export function factoryOf(checkout: string): string {
+export function factoryOf(checkout: string, { fetch = true }: { fetch?: boolean } = {}): string {
   const space = spaceOf(checkout);
   const { factory, byRepo } = writtenFactories(space);
   const link = namedLink(space, byRepo, realpathSync.native(worktreesOf(checkout).repo));
-  const { folder, repos } = usable(link === undefined ? factoryNamed(space, factory) : factoryNamed(space, byRepo[link], link));
+  const { folder, repos } = usable(link === undefined ? factoryNamed(space, factory) : factoryNamed(space, byRepo[link], link), fetch);
   const why = whyNotFor(folder, repos, checkout);
   if (why !== null) throw new HiveError(why);
   return folder;
@@ -791,12 +794,16 @@ export class UnusableFactory extends HiveError {
   }
 }
 
-/** The folder of a factory that a space names, and the repos that it is for. It throws an UnusableFactory when the factory can't be used, which says so when it is the space's own. */
-function usable(named: ResolvedFactory): { folder: string; repos: string[] } {
+/** The folder of a factory that a space names, and the repos that it is for. It throws an UnusableFactory when the factory can't be used, which says so when it is the space's own. With `fetch` false, one with nothing wrong but an import that isn't fetched yet doesn't throw, and is for the repos that its own factory.yaml names, which no import changes. */
+function usable(named: ResolvedFactory, fetch = true): { folder: string; repos: string[] } {
   const { folder } = named;
   try {
-    return { folder, repos: readForCards(folder).factory.repos };
+    return { folder, repos: readForCards(folder, { fetch }).factory.repos };
   } catch (error) {
+    if (!fetch && error instanceof FactoryError && error.problems.every(isNotFetched)) {
+      const { repositories } = readSpec(folder).data as { repositories: { owner: string; name: string }[] }; // Its schema has passed it, or that would be a problem too.
+      return { folder, repos: repositories.map(({ owner, name }) => `${owner}/${name}`) };
+    }
     throw error instanceof FactoryError ? new UnusableFactory(named, error) : error;
   }
 }

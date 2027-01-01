@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -14,7 +14,7 @@ import { readEnded } from "../../src/routine/ended.ts";
 import { readLines, readLog } from "../../src/card/log.ts";
 import { git } from "../../src/git/git.ts";
 import { cardName } from "../../src/git/worktree.ts";
-import { KEY, STATES, all, answered, clonedRepo, commands, fromChat, ghIssue, ghLink, inSpace, linearIssue, setEnv } from "../fake-claude.ts";
+import { KEY, ROUTINE, STATES, all, answered, clonedRepo, commands, fromChat, ghIssue, ghLink, inSpace, linearIssue, setEnv } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
 
 export const CLI = path.join(import.meta.dirname, "../../src/cli.ts");
@@ -22,6 +22,16 @@ export const CLI = path.join(import.meta.dirname, "../../src/cli.ts");
 /** Runs hive in `cwd`, as a person would. */
 export function hive(cwd: string, ...args: string[]) {
   return spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: "utf8" });
+}
+
+/** Puts a routine called `name` in `routines`, such as the routines/ of a factory, whose description is `My own <name>` and whose prompt is `My prompt of <name>.`, and gives back its folder. */
+export function addRoutine(routines: string, name: string): string {
+  const folder = path.join(routines, name);
+  cpSync(ROUTINE, folder, { recursive: true });
+  const spec = path.join(folder, "factory.yaml");
+  writeFileSync(spec, readFileSync(spec, "utf8").replace(/^description: .*$/m, `description: My own ${name}`));
+  writeFileSync(path.join(folder, "stages/find.md"), `My prompt of ${name}.\n`);
+  return folder;
 }
 
 /** What a routine is to leave as it was in the repo, beside its report. */

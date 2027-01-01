@@ -202,9 +202,10 @@ export function expanded(folder: string, { fetch = true, ofRoutine = false, anyF
  * sub-issue starts through it, so what is wrong with its foreman, its scorers or
  * its suites is left out, and it is given no automations. `imports` are its import
  * files as `plain` was made from them, since one can change while another is fetched.
+ * With `fetch` false, an import that isn't fetched yet is a problem, as for `expanded`.
  */
-export function readForCards(folder: string): { plain: string; factory: Factory; automations: Automation[]; imports: Import[] } {
-  const { plain, imports } = expandedAfter(folder, [], true, { ofRoutine: false, anyForeman: false, withServers: true });
+export function readForCards(folder: string, { fetch = true }: { fetch?: boolean } = {}): { plain: string; factory: Factory; automations: Automation[]; imports: Import[] } {
+  const { plain, imports } = expandedAfter(folder, [], fetch, { ofRoutine: false, anyForeman: false, withServers: true });
   const factory = readFactory(plain, { anyForeman: isExpanded(folder) });
   const spec = mapping(readSpec(plain).data) ?? {};
   const { automations, problems: ofAutomations } = isExpanded(folder) ? { automations: [], problems: [] } : readAutomations(folder, plain, spec.blueprint, imports);
