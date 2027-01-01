@@ -1,6 +1,6 @@
 # Your cards in an AI app
 
-`hive remote` lets an AI app, on this computer or on [another machine](#an-app-on-another-machine), ask which spaces you have, how your cards stand, in every space at once or in one, [which of hive's services run](#the-tool-list_services), [which runs of the tests wait and run](#the-tool-list_test_runs), and [what your rented machines cost](#the-tool-get_rent_usage). An app to which you give [the act token](#the-act-token) can also [stop a card](#the-tool-stop_card), [answer one](#the-tool-answer_card), [resume one](#the-tool-resume_card), and ask you to [approve one](#the-tool-approve_card) that waits at a gate or to [start one](#the-tool-start_card) for an issue, which you then confirm in Telegram. It is an [MCP](https://modelcontextprotocol.io) server, which speaks Streamable HTTP. Start it in a terminal, where it runs until you stop it, or have it [start by itself](#starting-it-at-login):
+`hive remote` lets an AI app, on this computer or on [another machine](#an-app-on-another-machine), ask which spaces you have, how your cards stand, and [which routines run and how the last ones ended](#the-tool-list_routines), in every space at once or in one, how [the machines that run their tests](#the-tool-get_fleet) do, [which of hive's services run](#the-tool-list_services), [which runs of the tests wait and run](#the-tool-list_test_runs), and [what your rented machines cost](#the-tool-get_rent_usage). An app to which you give [the act token](#the-act-token) can also [stop a card](#the-tool-stop_card), [answer one](#the-tool-answer_card), [resume one](#the-tool-resume_card), and ask you to [approve one](#the-tool-approve_card) that waits at a gate or to [start one](#the-tool-start_card) for an issue, which you then confirm in Telegram. It is an [MCP](https://modelcontextprotocol.io) server, which speaks Streamable HTTP. Start it in a terminal, where it runs until you stop it, or have it [start by itself](#starting-it-at-login):
 
 ```sh
 hive remote
@@ -73,7 +73,7 @@ curl -s http://127.0.0.1:4484/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_cards","arguments":{}}}'
 ```
 
-For another answer, put `{"name":"list_spaces","arguments":{}}`, `{"name":"list_services","arguments":{}}`, `{"name":"list_test_runs","arguments":{}}` or `{"name":"list_cards","arguments":{"space":"acme"}}` after `"params":`. With [`get_card`](#the-tool-get_card), [`get_card_log`](#the-tool-get_card_log), [`get_card_handoffs`](#the-tool-get_card_handoffs) and [`get_rent_usage`](#the-tool-get_rent_usage), these are the eight tools that read, and none of them changes a card, a repo or a space. The other tools are [`stop_card`](#the-tool-stop_card), [`answer_card`](#the-tool-answer_card), [`resume_card`](#the-tool-resume_card), [`approve_card`](#the-tool-approve_card) and [`start_card`](#the-tool-start_card).
+For another answer, put `{"name":"list_spaces","arguments":{}}`, `{"name":"list_services","arguments":{}}`, `{"name":"list_test_runs","arguments":{}}` or `{"name":"list_cards","arguments":{"space":"acme"}}` after `"params":`. With [`get_card`](#the-tool-get_card), [`get_card_log`](#the-tool-get_card_log), [`get_card_handoffs`](#the-tool-get_card_handoffs), [`get_fleet`](#the-tool-get_fleet), [`list_routines`](#the-tool-list_routines) and [`get_rent_usage`](#the-tool-get_rent_usage), these are the ten tools that read, and none of them changes a card, a routine, a repo, a space or a machine. The other tools are [`stop_card`](#the-tool-stop_card), [`answer_card`](#the-tool-answer_card), [`resume_card`](#the-tool-resume_card), [`approve_card`](#the-tool-approve_card) and [`start_card`](#the-tool-start_card).
 
 ## An app on another machine
 
@@ -273,6 +273,42 @@ The tool fails, and says why, in these cases:
 - **`lines` is no whole number from 1 to 100.** Text such as `"5"` is none either.
 - **hive can't read the card's run or its log.** `get_card` still gives such a card.
 
+## The tool `get_fleet`
+
+It gives the machines that run the tests, the level at which hive [rents more of them by itself](rented-machines.md#let-hive-rent-by-itself), and what it last did to rent and give back. It only reads, and takes no arguments. In the `curl` above, the `params` are then `{"name":"get_fleet","arguments":{}}`. It gives:
+
+```json
+{
+  "dispatcher_runs": true,
+  "machines": [
+    { "name": "this Mac", "rented": false, "price": null, "tier": 1, "state": "free", "why": null, "run": null },
+    { "name": "mini-1", "rented": false, "price": null, "tier": 2, "state": "lost", "why": "the connection to its worker broke", "run": null },
+    { "name": "ubuntu@rent-15", "rented": true, "price": 0.16, "tier": 1, "state": "busy", "why": null, "run": 812 }
+  ],
+  "level": "moderate",
+  "level_until": "2026-01-05T11:00:00.000Z",
+  "refused": null,
+  "did": [
+    { "time": "2026-01-05T09:12:00.000Z", "did": "rented", "machines": ["rent-15"], "why": "3 runs waited, with 0 of 8 rented" }
+  ]
+}
+```
+
+- **`dispatcher_runs`** is whether [the dispatcher](tests.md#taking-turns-with-the-tests) runs on this computer. While it doesn't, `machines` is empty, though some may be rented. The level and `did` are there all the same.
+- **`machines`** has each machine that the dispatcher lists, this computer first, as `this Mac`, and the others by name.
+  - **`rented`** is whether the machine has [a price](tests.md#what-rented-machines-cost), and **`price`** is that, in US dollars for an hour. It is `null` for one that isn't rented.
+  - **`tier`** is its [tier](tests.md#running-the-tests-on-other-machines). A run goes to a free machine of the lowest one.
+  - **`state`** is `busy` while it runs tests, also when it was switched off since, `free` when it has none, and `off` when it is switched off. You do that, and so does hive itself to give a rented machine back. It is `held` when it gets no runs since some failed on it before any test started, and `lost` when the dispatcher doesn't hear from it or can't use it.
+  - **`why`** is the first sentence of why it is held or lost, and otherwise `null`.
+  - **`run`** is the number of the run that it has, or `null`.
+- **`level`** is the one that holds now: `off`, `low`, `moderate`, `aggressive` or `max`. **`level_until`** is when it ends, in UTC, or `null` when it was set from now on.
+- **`refused`** is the first sentence of what went wrong when hive tried to rent a machine, or when it asked AWS which ones are rented, such as with a sign-in that has ended. It is there while the dispatcher still gives that, and otherwise `null`. hive also asks AWS that when it has none to rent, and `did` then has no `refused` line for it. When AWS refused the launch, `refused` is what AWS said. When AWS gave no clear answer to one, the machine may be there all the same. It doesn't say that hive can't read [the figures that you set for the levels](rented-machines.md#see-the-figures-that-you-set-and-put-them-back), without which it may rent none: `hive rent level` does.
+- **`did`** has the newest 20 lines of [what the dispatcher rented and gave back, and which rents were refused](rented-machines.md#see-what-the-dispatcher-rented-and-gave-back-and-why), the oldest first. Each has `time`, in UTC, `did`, which is `rented`, `gave-back` or `refused`, the names of the `machines` that it is about, and `why`. Changes of the level aren't in it. A name there has no user before it, so the `rent-15` of `did` is the `ubuntu@rent-15` of `machines`.
+
+It goes by hive's own files and by what the dispatcher says. It asks AWS nothing, and connects to none of the machines. So a machine that is rented but has never connected to the dispatcher isn't in `machines`.
+
+The tool fails as a whole, and says why in one sentence, when hive can't read the level, the prices, what the dispatcher did or one of its own tokens, and when a dispatcher runs but can't be reached, doesn't say how its machines stand or is of an older hive.
+
 ## The tool `get_rent_usage`
 
 It gives what [the rented machines](rented-machines.md) cost, and how much of that was for time with no run, and only reads. It takes no arguments. In the `curl` above, the `params` are then `{"name":"get_rent_usage","arguments":{}}`. It gives the figures that [`hive rent usage`](rented-machines.md#see-how-much-of-their-time-had-a-run) and [`hive machine price`](tests.md#what-rented-machines-cost) print on this computer:
@@ -343,6 +379,40 @@ The tool fails, and says why, in these cases:
 - **`get_card` would fail too** for that `card`.
 - **`last` is no whole number from 1 to 20.** Text such as `"5"` is none either.
 - **hive can't read the card's run, or there is none,** as when the card's start was cut off. `get_card` still gives such a card.
+
+## The tool `list_routines`
+
+It gives the [routines](routines.md#routines) that run on the repos of every space, and of each repo the 10 that ended last. It only reads, and starts and stops none. With `space`, it gives only those of the space of that name. In the `curl` above, the `params` are then `{"name":"list_routines","arguments":{}}`, or `{"name":"list_routines","arguments":{"space":"acme"}}`. Those that run come first, and then those that ended, each the newest first:
+
+```json
+{
+  "routines": [
+    { "space": "acme", "repo": "api", "routine": "dead-code", "started": "2026-01-05T09:30:00.000Z", "ended": null, "how": "running", "report": null, "card": null },
+    {
+      "space": "acme",
+      "repo": "web",
+      "routine": "flaky-tests",
+      "started": "2026-01-05T08:00:00.000Z",
+      "ended": "2026-01-05T08:50:00.000Z",
+      "how": "reported",
+      "report": "10 runs on 4f2a91c: 9 passed, 1 failed.\n\n…",
+      "card": "LAB-123"
+    }
+  ],
+  "unread": []
+}
+```
+
+- **`repo`** is the repo's name in the space. The routines of a repo that is in two spaces are there once, as its cards are in [`list_cards`](#the-tool-list_cards).
+- **`started`** and **`ended`** are in UTC. `ended` is `null` while the routine runs, and also when it was killed with no chance to note its end. `started` is `null` for a routine that an older hive did, which didn't note it.
+- **`how`** is `running`, `reported` when it left a report, `stopped` by Ctrl-C or by Stop in Herdr, `killed`, or `failed`. One that has no line for its end, and whose process is gone, was killed.
+- **`report`** is the report that hive [kept](routines.md#what-a-routine-does-and-keeps), which starts with hive's own count of the runs of the tests. When the agent gave no report, it has that count and the first sentence of why. It is `null` when the routine left none, and when you deleted it.
+- **`card`** is the name of the issue that the routine's card was made, or was added to as a comment. It is `null` when there is none, as when the card was only printed.
+- **`unread`** is as in `list_cards`, with `card` always `null`. A repo is in it once, with the first reason, when its record of routines or one of their reports can't be read, or when hive can't tell whether a routine's process goes on. All that can be read of the repo is there all the same: a routine whose report can't be read has `null` as `report`, and one whose process hive can't tell of isn't there. hive doesn't follow a link in the place of the record, of a report, of its folder or of `hive-reports`, and counts it as one that it can't read. It looks at these folders right before it reads a report, so one that becomes a link in between is followed.
+
+hive goes by [its record of the routines](routines.md#what-a-routine-does-and-keeps), where a routine runs from its first line until the line of its end. [The view Routines in Herdr](your-cards-in-herdr.md#the-view-routines) goes by the routine's checkout for that, so for a moment as one starts or ends, the two can differ.
+
+The tool fails when `list_cards` would for that `space`, with the same text.
 
 ## The tool `list_services`
 
@@ -532,17 +602,18 @@ hive's own tokens show as `<token>` in the record. While hive can't read one of 
 
 ## What an answer leaves out
 
-What an app asks for may go to the company behind its model, so an answer has only the fields above. The names of your spaces, repos, checkouts, test areas, machines and rent levels, and your cards' titles, hand-offs, questions, errors and failed tests, with what you answered and what your reviews said, are in it, as they are but for this:
+What an app asks for may go to the company behind its model, so an answer has only the fields above. The names of your spaces, repos, checkouts, test areas, machines and rent levels, your cards' titles, hand-offs, questions, errors and failed tests, with what you answered and what your reviews said, and the reports of your routines, are in it, as they are but for this:
 
 - **A path shows as `<path>`,** such as `~/.hive/address`. A word counts as one when it starts with `/`, `//` or `~/` and has two parts or more, also right after a quote, an opening or angle bracket, a comma, `;`, `|`, `=`, `:` or `file://`. So a route such as `/mcp` stays, and so does a path from a repo's root, such as `src/remote/`. Your home folder, and the folder of a space, repo or card that hive found, are hidden inside a longer word too, as in `-L/Users/me/lib`, unless they are right in `/`, as `/root` is. A path with a space in it is hidden only up to that space, unless the space is in the path of one of those folders.
 - **hive's own tokens show as `<token>`:** the two of `hive remote` and the two of the dispatcher. hive doesn't know any other secret that a card's text may have, and leaves it in.
-- **In what `list_test_runs` and `get_rent_usage` give, an IP address shows as `<address>`,** as in `ubuntu@<address>` for a machine that is named by its address. An IPv4 address is hidden inside a longer name too, such as `rent-10.0.0.5`, and an IPv6 one only as a whole word or right after an `@`. A name that only has the numbers of one, such as `ip-10-0-0-5`, stays. The other tools leave addresses in.
+- **In what `list_test_runs` and `get_rent_usage` give, an IP address shows as `<address>`,** as in `ubuntu@<address>` for a machine that is named by its address. An IPv4 address is hidden inside a longer name too, such as `rent-10.0.0.5`, and an IPv6 one only as a whole word or right after an `@`. A name that only has the numbers of one, such as `ip-10-0-0-5`, stays. The tools that give cards leave addresses in.
 - **A link stays whole,** such as `https://github.com/acme/api/pull/1`, but for such a token in it.
+- **In an answer of [`get_fleet`](#the-tool-get_fleet), an IP address shows as `<address>`,** also in a link, and what names an AWS account as `<account>`: an ARN, a number of 12 digits, and the authorization message that AWS encodes. The tools that give cards leave these in.
 - **A text of more than 4,000 characters is cut** there, and then says how many it has, such as ` … (cut, 5,210 characters in all)`. So the end of a long question is missing from `asks`, such as what a gate asks after a long hand-off, of which `line` still has the first line.
-- **Of why something couldn't be read or can't be used, only the first sentence is given,** since the rest may name commands to run on this computer.
+- **Of why something couldn't be read or can't be used, only the first sentence is given,** since the rest may name commands to run on this computer. The `why` of a line in `did` of `get_fleet` is given whole, so that of a refused rent may name such a command.
 - **A command that failed without a word shows as `a command failed`,** where hive gives that as the reason for something. What a step said in its hand-off, and what a gate asks, is passed on with the commands in it.
 - **What hive adds to a hand-off is given without its commands.** When a step gave cards for failed cases beside its question, hive adds what became of each, such as the issue that it made. That is given in fewer words: how to start such a card is left out, and so are where it runs, why hive couldn't start it, and the name of a label that its issue was to have and hasn't. Of why hive couldn't put it in an issue, or mark the card as blocked by that, only the first sentence is given. In a hand-off whose text shows the cards in another way than this hive does, as after an update of hive, only the first line of the text is given before them, and the answer says that the rest is left out.
 
 ## What it can't do
 
-It can't start a card, or approve one at a gate, without you. It makes no issue, runs no command that an app gives, and changes no secret, no setting, no factory and no space. All that an app can do is to stop, answer or resume a card, or to ask you to approve or start one, and only with [the act token](#the-act-token), so give an app that token only when it is to act. It doesn't show what the agent said and did in a step, as `hive follow` does, nor what you told a card that was stuck at a step, nor the hand-offs of an earlier card of the same name.
+It can't start a card, or approve one at a gate, without you. It starts and stops no routine, makes no issue, runs no command that an app gives, and changes no secret, no setting, no factory and no space. All that an app can do is to stop, answer or resume a card, or to ask you to approve or start one, and only with [the act token](#the-act-token), so give an app that token only when it is to act. It doesn't show what the agent said and did in a step, as `hive follow` does, nor what you told a card that was stuck at a step, nor the hand-offs of an earlier card of the same name.

@@ -13,7 +13,7 @@ import { git } from "../../src/git/git.ts";
 import { mayNotEncrypt } from "../../src/runner/reach.ts";
 import { CLI, LIMIT, otherComputer, ownAddresses, test, until } from "../dispatching.ts";
 import { clonedHive, modeOf } from "../fake-claude.ts";
-import { NONE, acting, callEach, getRentUsage, listCards, listServices, listSpaces, listTestRuns, remoteFileIn, send, startRemote } from "./remote-shared.ts";
+import { NONE, NO_FLEET, acting, callEach, getFleet, getRentUsage, listCards, listRoutines, listServices, listSpaces, listTestRuns, remoteFileIn, send, startRemote } from "./remote-shared.ts";
 import type { Remote } from "./remote-shared.ts";
 
 /** A second hive remote in that home folder, which is to end by itself. */
@@ -98,6 +98,16 @@ test("a client can start a session with hive remote, ping it, list the tools tha
         additionalProperties: false,
       },
     },
+    { name: "get_fleet", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+    {
+      name: "list_routines",
+      annotations: { readOnlyHint: true },
+      inputSchema: {
+        type: "object",
+        properties: { space: { type: "string", description: "The name of one space, as list_spaces gives it. Without it, the routines of every space are listed." } },
+        additionalProperties: false,
+      },
+    },
     { name: "list_services", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: {}, additionalProperties: false } },
     { name: "list_test_runs", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: {}, additionalProperties: false } },
     { name: "get_rent_usage", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: {}, additionalProperties: false } },
@@ -107,13 +117,16 @@ test("a client can start a session with hive remote, ping it, list the tools tha
   assert.match(tools[2].description, /^Gives how one hive card stands, .+ It has pull, what hive's watch last said of the card, .+ pull is null when no watch has looked at the card, or when its run has another number of hand-offs now than then\. /);
   assert.match(tools[3].description, /^Gives the last lines of the log of one hive card's current run, the oldest of them first\. /);
   assert.match(tools[4].description, /^Gives the last hand-offs of one hive card's current run, the oldest of them first\. /);
-  assert.match(tools[5].description, /^Says which of hive's services run on its computer, and since when: /);
-  assert.match(tools[6].description, /^Lists the runs of the tests that hive's dispatcher has waiting or running, those that run first\. /);
-  assert.match(tools[7].description, / The figures are hive's own, from the hours that each machine was up and its price, and not what AWS bills\. /);
-  assert.match(tools[7].description, / A machine that is still up is in up_now and spent, but not yet in periods\. /);
+  assert.match(tools[5].description, /^Gives the machines that run the tests of hive's cards, /);
+  assert.match(tools[6].description, /^Lists the routines of every hive space, or of the one named in space, those that run first and then the last 10 of each repo that ended, the newest first\. .+ It starts and stops no routine\.$/);
+  assert.match(tools[7].description, /^Says which of hive's services run on its computer, and since when: /);
+  assert.match(tools[8].description, /^Lists the runs of the tests that hive's dispatcher has waiting or running, those that run first\. /);
+  assert.match(tools[9].description, / The figures are hive's own, from the hours that each machine was up and its price, and not what AWS bills\. /);
+  assert.match(tools[9].description, / A machine that is still up is in up_now and spent, but not yet in periods\. /);
   const nothing = { periods: null, levels: [], before: { stretches: 0, cost: 0 }, up_now: [], spent: { today: 0, "7_days": 0 } };
   for (const one of [remote, acting(remote)]) {
     assert.deepEqual(await callEach(one), NONE);
+    assert.deepEqual(await getFleet(one), { isError: false, text: JSON.stringify(NO_FLEET), found: NO_FLEET });
     assert.deepEqual(await getRentUsage(one), { isError: false, text: JSON.stringify(nothing), found: nothing });
   }
 
@@ -199,7 +212,7 @@ test("an act token that is the same as the first token only reads", async (t) =>
   await (await startRemote(t, home)).stop();
   writeFileSync(remoteFileIn(home, "act-token"), readFileSync(remoteFileIn(home, "token"), "utf8"));
   const { tools } = (await send(acting(await startRemote(t, home)), says(1, "tools/list"))).json.result;
-  assert.deepEqual(tools.map(({ name }: { name: string }) => name), ["list_spaces", "list_cards", "get_card", "get_card_log", "get_card_handoffs", "list_services", "list_test_runs", "get_rent_usage"]);
+  assert.deepEqual(tools.map(({ name }: { name: string }) => name), ["list_spaces", "list_cards", "get_card", "get_card_log", "get_card_handoffs", "get_fleet", "list_routines", "list_services", "list_test_runs", "get_rent_usage"]);
 });
 
 /** Each row is why hive remote can't start, what makes it so in its home folder and gives its port, where `taken` is one in use, and what it says. */
@@ -286,9 +299,9 @@ const REFUSED: Refusal[] = [
   ["a request with no method", { jsonrpc: "2.0", id: "b" }, plainly, 400, ["b", -32600, NO_REQUEST]],
   ["a request whose id is null", { ...PING, id: null }, plainly, 400, [null, -32600, NO_REQUEST]],
   ["an unknown method", says(3, "resources/list"), plainly, 200, [3, -32601, "hive remote has no such method."]],
-  ["an unknown tool", says(4, "tools/call", { name: "merge_card" }), plainly, 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs, list_services, list_test_runs and get_rent_usage."]],
-  ["an unknown tool with the act token", says(4, "tools/call", { name: "merge_card" }), ({ act }) => bearer(act)(), 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs, list_services, list_test_runs, get_rent_usage, stop_card, answer_card, resume_card, approve_card and start_card."]],
-  ["a tool's call with no params", says(5, "tools/call"), plainly, 200, [5, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs, list_services, list_test_runs and get_rent_usage."]],
+  ["an unknown tool", says(4, "tools/call", { name: "merge_card" }), plainly, 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs, get_fleet, list_routines, list_services, list_test_runs and get_rent_usage."]],
+  ["an unknown tool with the act token", says(4, "tools/call", { name: "merge_card" }), ({ act }) => bearer(act)(), 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs, get_fleet, list_routines, list_services, list_test_runs, get_rent_usage, stop_card, answer_card, resume_card, approve_card and start_card."]],
+  ["a tool's call with no params", says(5, "tools/call"), plainly, 200, [5, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs, get_fleet, list_routines, list_services, list_test_runs and get_rent_usage."]],
 ];
 
 /** Starts hive remote on a computer whose dispatcher has made its tokens. */
@@ -312,13 +325,15 @@ test("hive remote refuses each request that it isn't to answer, and goes on", as
 });
 
 /** Each row is a tool, what it is given that it can't take on a computer with no spaces, and what it says. */
-const ARGUMENTS: [tool: typeof listCards | typeof listSpaces | typeof listServices | typeof listTestRuns, given: unknown, says: string][] = [
+const ARGUMENTS: [tool: typeof listCards | typeof listRoutines | typeof listSpaces | typeof getFleet | typeof listServices | typeof listTestRuns, given: unknown, says: string][] = [
   [listCards, { space: "acme" }, 'There is no space "acme". There are no spaces.'],
   [listCards, { space: OWN }, 'There is no space "<token>". There are no spaces.'],
   [listCards, { space: "acme", card: 1, [OWN]: 1 }, "list_cards takes only space, and was given card, <token>."],
   [listCards, ["acme"], "list_cards takes only space, and was given some that are no JSON object."],
+  [listRoutines, { space: "acme", repo: "api" }, "list_routines takes only space, and was given repo."],
   [listSpaces, { space: "acme" }, "list_spaces takes no arguments, and was given space."],
   [listSpaces, ["acme"], "list_spaces takes no arguments, and was given some that are no JSON object."],
+  [getFleet, { machine: "mini" }, "get_fleet takes no arguments, and was given machine."],
   [listServices, { space: "acme" }, "list_services takes no arguments, and was given space."],
   [listTestRuns, { space: "acme" }, "list_test_runs takes no arguments, and was given space."],
 ];
@@ -336,5 +351,5 @@ test("a tool gives no answer while hive can't read one of its own tokens, which 
   rmSync(file);
   assert.deepEqual(await callEach(remote), NONE, "none is fine");
   mkdirSync(file); // Which can't be read as a file.
-  for (const given of [...(await callEach(remote)), await getRentUsage(remote)]) assert.deepEqual(given, { isError: true, text: "hive can't read one of its own tokens, so it can't keep it out of an answer.", found: null });
+  for (const given of [...(await callEach(remote)), await getFleet(remote), await getRentUsage(remote)]) assert.deepEqual(given, { isError: true, text: "hive can't read one of its own tokens, so it can't keep it out of an answer.", found: null });
 });

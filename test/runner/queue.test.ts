@@ -93,29 +93,29 @@ test("a table from before a run outlasted its dispatcher can be opened, and then
   t.mock.timers.setTime(6000);
   assert.equal(queue.next("mini", [], "a process", "a take"), added);
   t.mock.timers.setTime(7000);
-  const shard = queue.add("C", "/c", [], "2/4", false, "", ["herdr/mod-check", "watch"], "", ["g++", "zip"]);
+  const shard = queue.add("C", "/c", [], "2/4", false, "", ["herdr/mod-check", "watch"], "", ["g++", "zip"], true);
   assert.deepEqual(queue.left(), [
-    { id: 1, agent: "A", checkout: null, areas: [], shard: "", without: [], packages: [], pinned: "", handedIn: 1, backFrom: null, by: { worker: "this Mac", process: "", take: "", tools: "" } },
-    { id: 2, agent: "D", checkout: null, areas: [], shard: "", without: [], packages: [], pinned: "", handedIn: 1, backFrom: null, by: null },
-    { id: added, agent: "B", checkout: "/b", areas: ["tests", "step"], shard: "", without: [], packages: [], pinned: "", handedIn: 5000, backFrom: null, by: { worker: "mini", process: "a process", take: "a take", tools: "" } },
-    { id: shard, agent: "C", checkout: "/c", areas: [], shard: "2/4", without: ["herdr/mod-check", "watch"], packages: ["g++", "zip"], pinned: "", handedIn: 7000, backFrom: null, by: null },
+    { id: 1, agent: "A", checkout: null, areas: [], shard: "", without: [], packages: [], pictures: false, pinned: "", handedIn: 1, backFrom: null, by: { worker: "this Mac", process: "", take: "", tools: "" } },
+    { id: 2, agent: "D", checkout: null, areas: [], shard: "", without: [], packages: [], pictures: false, pinned: "", handedIn: 1, backFrom: null, by: null },
+    { id: added, agent: "B", checkout: "/b", areas: ["tests", "step"], shard: "", without: [], packages: [], pictures: false, pinned: "", handedIn: 5000, backFrom: null, by: { worker: "mini", process: "a process", take: "a take", tools: "" } },
+    { id: shard, agent: "C", checkout: "/c", areas: [], shard: "2/4", without: ["herdr/mod-check", "watch"], packages: ["g++", "zip"], pictures: true, pinned: "", handedIn: 7000, backFrom: null, by: null },
   ]);
   assert.equal(queue.next("mini"), 2, "it goes out before C, whose queue came later");
 });
 
-test("the table keeps what the worker of a run runs the tests with while it has it, and the machine that the run is pinned to, the areas that it leaves out, the packages that it needs and the worker that it went back from for good", (t) => {
+test("the table keeps what the worker of a run runs the tests with while it has it, and the machine that the run is pinned to, the areas that it leaves out, the packages that it needs, that its pictures come back and the worker that it went back from for good", (t) => {
   const folder = mkdtempSync(path.join(tmpdir(), "hive-queue-"));
   t.after(() => rmSync(folder, { recursive: true }));
   const file = path.join(folder, "runs.db");
   let queue = openQueue(file);
   t.after(() => queue.close());
-  const id = queue.add("A", "", ["tests"], "", false, "this Mac", ["tests/slow"], "", ["zip"]);
+  const id = queue.add("A", "", ["tests"], "", false, "this Mac", ["tests/slow"], "", ["zip"], true);
   /** What another dispatcher finds of the run. */
   const found = () => {
     queue.close();
     queue = openQueue(file);
-    const [{ pinned, without, packages, backFrom, by }] = queue.left() as [Left];
-    assert.deepEqual([pinned, without, packages], ["this Mac", ["tests/slow"], ["zip"]]);
+    const [{ pinned, without, packages, pictures, backFrom, by }] = queue.left() as [Left];
+    assert.deepEqual([pinned, without, packages, pictures], ["this Mac", ["tests/slow"], ["zip"], true]);
     return [backFrom, by && [by.worker, by.tools]];
   };
   queue.next("mini", [], "", "", "just 0.1");

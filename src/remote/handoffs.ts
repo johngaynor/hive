@@ -5,10 +5,10 @@
 import { readRun } from "../card/run-file.ts";
 import type { Handoff } from "../card/run-types.ts";
 import { findCard } from "./card.ts";
-import { readCards, shownOrNull } from "./cards.ts";
+import { readCards } from "./cards.ts";
 import { withoutCommands } from "./handoff.ts";
 import { readOrFail } from "./log.ts";
-import { ToolFailed, shown } from "./texts.ts";
+import { ToolFailed, shown, shownOrNull } from "./texts.ts";
 import type { Hidden } from "./texts.ts";
 
 /** A hand-off, as the tool gives it. */

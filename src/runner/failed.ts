@@ -40,12 +40,12 @@ export function failedPart(report: string, failed: number): string {
   return more > 0 ? `${part}And ${more} more failed.\n` : part;
 }
 
-/** What an agent is given of a run that failed: all that it printed, byte for byte, and then `part`, less the middle of what it printed when that is too long. */
-export function forAgent(output: Buffer, part: string): Buffer | string {
+/** What an agent is given of a run that failed: all that it printed, byte for byte, and then `part`, less the middle of what it printed when that is too long. `said` is how many characters hive said of the run's pictures, which count too. */
+export function forAgent(output: Buffer, part: string, said = 0): Buffer | string {
   const printed = output.toString();
-  if (printed.length + part.length <= FOR_AGENT) return Buffer.concat([output, Buffer.from(part)]);
+  if (printed.length + part.length + said <= FOR_AGENT) return Buffer.concat([output, Buffer.from(part)]);
   const leftOut = (count: number) => `\n\n… hive left out ${count} characters here …\n\n`;
-  const room = FOR_AGENT - part.length - leftOut(printed.length).length;
+  const room = FOR_AGENT - said - part.length - leftOut(printed.length).length;
   const start = Math.floor(room / 4); // What went wrong is mostly said at the end.
   return printed.slice(0, start) + leftOut(printed.length - room) + printed.slice(start - room) + part;
 }

@@ -13,7 +13,7 @@ import { lockRun } from "../../src/card/run-file.ts";
 import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { test } from "../dispatching.ts";
 import { inSpace, linkSecondRepo } from "../fake-claude.ts";
-import { NONE, aRepo, callEach, handedOff, listCards, newCard, remoteFileIn, shutter, spaced, startRemote } from "./remote-shared.ts";
+import { NONE, aRepo, callEach, handedOff, listCards, listRoutines, newCard, remoteFileIn, shutter, spaced, startRemote } from "./remote-shared.ts";
 
 const ended = "ended after pr. Only hive watch can say how its pull request stands.";
 
@@ -82,7 +82,7 @@ test("list_cards with a space hides the path of another space's repo in a card's
   assert.deepEqual(found!.cards.map(({ title }) => title), ["As in <path> and <path>"]);
 });
 
-/** Each row is a `space` that list_cards can't take, and how what it says starts. */
+/** Each row is a `space` that list_cards and list_routines can't take, and how what they say starts. */
 const NO_SPACE: [given: unknown, says: string][] = [
   ["nosuch", 'There is no space "nosuch".'],
   ["", 'There is no space "".'],
@@ -91,10 +91,12 @@ const NO_SPACE: [given: unknown, says: string][] = [
   [null, "space is to be the name of a space, as text."],
 ];
 
-test("list_cards says so, and names the spaces that there are, when it is given a space that is none", async (t) => {
+test("list_cards and list_routines say so, and name the spaces that there are, when they are given a space that is none", async (t) => {
   for (const name of ["beta", "acme"]) inSpace(t, aRepo(t).checkout, { name });
   const remote = await startRemote(t);
-  for (const [space, says] of NO_SPACE) assert.deepEqual(await listCards(remote, { space }), { isError: true, text: `${says} The spaces are: acme, beta.`, found: null });
+  for (const tool of [listCards, listRoutines]) {
+    for (const [space, says] of NO_SPACE) assert.deepEqual(await tool(remote, { space }), { isError: true, text: `${says} The spaces are: acme, beta.`, found: null });
+  }
 });
 
 test("list_cards gives each card once, and each worktree that can't be opened, when a space links to a card's worktree and to its repo", async (t) => {

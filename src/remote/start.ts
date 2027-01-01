@@ -16,8 +16,8 @@ import { factoryOf, ownFactories, pickRepo, repoInSpace } from "../space/space.t
 import type { Act } from "./acts.ts";
 import { MINUTES, keepRequest } from "./approvals.ts";
 import { refuseUnaskable } from "./approve.ts";
-import { readCards, refuseOther } from "./cards.ts";
-import { asListed, foldersAt, foldersOf, linksOf, spacesOrFail } from "./spaces.ts";
+import { readCards } from "./cards.ts";
+import { asListed, foldersAt, foldersOf, linksOf, refuseOther, spacesOrFail } from "./spaces.ts";
 import { ToolFailed, hiding, ownLine, ownTokens, reason, shown } from "./texts.ts";
 import type { Hidden } from "./texts.ts";
 
