@@ -19,10 +19,14 @@
 // dispatcher and the notifier, green for each that runs and grey else. In the
 // folder of a space with several repos, the watch's light is for the watches of
 // all of them, as watching.js's spaceWatch sums them up: also orange when only
-// some run, and a red diamond when one can't be read, with a tooltip unless all run. At
+// some run, and a red diamond when one can't be read. At Thin a click on a light starts
+// or stops that one service, and its tooltip says how the service stands and what a
+// click does, both as on its icon in the tile Services. At
 // Regular it has two lines: the watch with when it last looked, and the
 // dispatcher and the notifier, with "· off" for one that is off. Beside them is
-// one Start or Stop button for all three, which services.js's ServicesSwitch works.
+// one Start or Stop button for all three. The lights take no click there, and only that of a
+// space's watches has a tooltip, unless all run. services.js's ServicesSwitch works
+// the button and the lights.
 //
 // Machines has each machine, this computer first, with its CPU / memory, each
 // figure coloured by its level, as cells.js works it out. At Thin each
@@ -77,7 +81,8 @@ import { appHome, checking, exec, run, setShared, shared, window } from "herdr";
 import { HERE, KEPT, cellsOf, shortName } from "./cells.js";
 import { fill, ink } from "./grid.js";
 import { seen } from "./seen.js";
-import { ServicesSwitch } from "./services.js";
+import { DISPATCHER, NOTIFIER, ServicesSwitch, WATCH } from "./services.js";
+import { withStatus } from "./switch.js";
 import { askMacs, diamond, dropHereReading, dropReadings, here, hereName, hereReadings, machines, readings, tellHereReadings, waiting } from "./tests.js";
 import { noteOf, row, usage } from "./usage.js";
 import { ONE_UNREAD, SOME_WATCHED, lookedAgo, spaceWatch } from "./watching.js";
@@ -163,7 +168,7 @@ export function applyBar() {
 }
 
 export class BarSection {
-  switch = new ServicesSwitch(); // What the Services widget's button does at Regular.
+  switch = new ServicesSwitch(); // What the Services widget's lights do at Thin, and its button at Regular.
   /** This Mac's Wi-Fi and the last measured test, for the Wi-Fi widget. */
   wifi = new WifiReads();
   /** This computer's readings, while the bar reads them itself for Machines, and whether a read is running, or the other machines are being asked. */
@@ -250,7 +255,7 @@ export class BarSection {
     const now = Date.now();
     const off = widgetsOff();
     const wifi = { wifi: this.wifi.wifi, pings: pingsText(this.wifi.latency, this.wifi.history, this.wifi.routerHistory), line: speedText(this.wifi.speed, this.wifi.speedBusy, now, IDLE), traffic: trafficText(this.wifi.traffic, this.wifi.measured), test: (cx) => this.wifi.test(cx) };
-    const read = { seen: seen(), usage: usage(), button: size === "regular" ? this.switch.button() : null, now, machines: off.includes("machines") ? null : machinesNow(now), wifi };
+    const read = { seen: seen(), usage: usage(), control: size === "regular" ? this.switch.button() : this.switch.icons(), now, machines: off.includes("machines") ? null : machinesNow(now), wifi };
     return bar(t, read, off, size);
   }
 }
@@ -305,8 +310,9 @@ const DRAWS = { services: { thin: services, regular: servicesRegular }, machines
  * off, a thin line between two of them, and a gap before Usage, which sits at its
  * right end, unless Machines, which fills the room, comes before it.
  * `read` has what seen.js has, as `seen`, the accounts that usage.js shares, or null
- * before the first read, as `usage`, the Services widget's button at Regular, as
- * ServicesSwitch gives it, as `button`, the machines as machinesOf gives them,
+ * before the first read, as `usage`, what a click in the Services widget does, as
+ * `control`, which is what ServicesSwitch gives as its `icons` at Thin and as its
+ * `button` at Regular, the machines as machinesOf gives them,
  * the Wi-Fi as `wifi`, with what wifi.ts last said, the measured test's line and
  * what a click does, and the time that it is drawn at, as `now`.
  */
@@ -323,30 +329,29 @@ function bar(t, read, off, size) {
 /**
  * A service's light: green while it runs, and grey else. In the folder of a space with
  * several repos, the watch's is for the `watches` of all of them: in the colour that spaceWatch
- * gives, with its words as the tooltip unless all of them run. When one can't be read, it
- * is a diamond in place of a dot, as the design has a light that is unknown.
+ * gives. When one can't be read, it is a diamond in place of a dot, as the design has a light
+ * that is unknown. Each size adds the tooltip that the light has there.
  */
 function light(t, name, service, watches) {
   const box = div().id(`bar-${name}`).flex_none().w(7).h(7);
   if (!watches) return box.rounded(4).bg(service?.running ? t.ansi2 : t.dim);
-  const { words, color } = spaceWatch(watches);
-  const drawn = watches.some(({ running }) => running === null) ? box.child(diamond(t)) : box.rounded(4).bg(t[color]);
-  return drawn.when(!watches.every(({ running }) => running), (el) => el.tooltip(words));
+  return watches.some(({ running }) => running === null) ? box.child(diamond(t)) : box.rounded(4).bg(t[spaceWatch(watches).color]);
 }
 
-/** The Services widget at Thin: the watch, the dispatcher and the notifier, each with its light. */
-function services(t, { seen: { watch, watches, dispatcher, notifier } }) {
+/** The Services widget at Thin: the watch, the dispatcher and the notifier, each with its light, which has the tooltip and the click of the service's icon in the tile Services. `control` has the three in this order. */
+function services(t, { seen: { watch, watches, dispatcher, notifier }, control }) {
   const all = [["Watch", watch, watches], ["Dispatcher", dispatcher], ["Notifier", notifier]];
   return h_flex().id("bar-services").flex_none().gap(12).items_center().text_color(t.muted)
-    .children(all.map(([name, service, several]) => h_flex().flex_none().gap(5).items_center()
-      .child(light(t, name.toLowerCase(), service, several))
+    .children(all.map(([name, service, several], i) => h_flex().flex_none().gap(5).items_center()
+      .child(withStatus(light(t, name.toLowerCase(), service, several), t, control[i]))
       .child(name)));
 }
 
-/** The Services widget at Regular: a line for the watch, with when it last looked, and one for the dispatcher and the notifier, each with its light, and "· off" for one that was read and doesn't run. Beside them is the button. */
-function servicesRegular(t, { seen: { watch, watches, dispatcher, notifier }, button, now }) {
+/** The Services widget at Regular: a line for the watch, with when it last looked, and one for the dispatcher and the notifier, each with its light, and "· off" for one that was read and doesn't run. The light of a space's watches has how they stand as its tooltip, unless all of them run. Beside them is the button, as `control`. */
+function servicesRegular(t, { seen: { watch, watches, dispatcher, notifier }, control, now }) {
   const off = (service) => (service && !service.problem && !service.running ? " · off" : "");
-  const named = (name, service, words, several) => h_flex().flex_none().gap(6).items_center().child(light(t, name, service, several)).child(words);
+  const tipped = (el, several) => el.when(Boolean(several) && !several.every(({ running }) => running), (el) => el.tooltip(spaceWatch(several).words));
+  const named = (name, service, words, several) => h_flex().flex_none().gap(6).items_center().child(tipped(light(t, name, service, several), several)).child(words);
   return h_flex().id("bar-services").flex_none().gap(12).items_center()
     .child(v_flex().flex_none().gap(2).text_color(t.muted)
       .child(named("watch", watch, `Watch${watch?.looked == null ? "" : ` · ${lookedAgo(watch.looked, now)}`}`, watches))
@@ -354,7 +359,7 @@ function servicesRegular(t, { seen: { watch, watches, dispatcher, notifier }, bu
       .child(h_flex().flex_none().gap(12).items_center()
         .child(named("dispatcher", dispatcher, `Dispatcher${off(dispatcher)}`))
         .child(named("notifier", notifier, `Notifier${off(notifier)}`))))
-    .child(servicesButton(t, button));
+    .child(servicesButton(t, control));
 }
 
 /** The Start or Stop button, as the design has it. With nothing to do on a click, it is dimmed. */
@@ -569,7 +574,7 @@ function lineRegular(t, id, { name, figure, ink: color, used, color: meter, rese
       .when(resets !== "", (el) => el.child(div().id(`${id}-resets`).min_w(0).truncate().tooltip(resets).child(resets))));
 }
 
-/** What `herdr-app check` draws: Services at Thin with nothing read, all running, some running, and Usage with figures, with none, and with a problem, with two accounts, one of them signed out, and with five, at both sizes, with a Stop and a Start that can't be pressed at Regular, and Machines in each state, this computer first, with Services and Usage or without. Wi-Fi is connected in each of those, with a usual latency, and then each of its states, of the measured test, of the latency and of the traffic in use is drawn alone, and last Services alone with the watches of a space with several repos. They are few, since the check stops a drawing that takes too long. */
+/** What `herdr-app check` draws: Services at Thin with nothing read, all running, some running, with lights that take a click and that don't, and Usage with figures, with none, and with a problem, with two accounts, one of them signed out, and with five, at both sizes, with a Stop and a Start that can't be pressed at Regular, and Machines in each state, this computer first, with Services and Usage or without. Wi-Fi is connected in each of those, with a usual latency, and then each of its states, of the measured test, of the latency and of the traffic in use is drawn alone, and last Services alone with the watches of a space with several repos. They are few, since the check stops a drawing that takes too long. */
 const RUNNING = { running: { pid: 7, since: 0 } };
 const NOW = 1_000_000;
 /** Each state of the Wi-Fi as wifi.ts says it, or null while it is first read. */
@@ -620,10 +625,15 @@ const ROWS = [
 ];
 const GAUGES = { [HERE]: { history: CALM, now: CALM.at(-1) }, "john-mini-1": { history: BUSY, now: BUSY.at(-1) }, "you@mini-2": { history: [], now: null }, "mini-3": { history: CALM.slice(-3), now: null }, "mini-4": { history: CALM, now: CALM.at(-1) } };
 const MACHINES = machinesOf(ROWS, GAUGES, "john-ms-m5m", 2, NOW);
+/** The services for the lights at Thin, as ServicesSwitch's `icons` gives them, each from its `at` and what a click on it does, if it takes one. */
+const iconsOf = (...all) => [WATCH, DISPATCHER, NOTIFIER].map((words, i) => ({ words, at: all[i][0], ...(all[i][1] === undefined ? {} : { does: all[i][1], click() {} }) }));
+const API = "/code/api";
+const STOPS = [{ ...RUNNING, tab: null }, "Stop"];
+const ALL_STOP = iconsOf([{ ...RUNNING, repo: API, tab: null }, "Stop"], STOPS, STOPS);
 const SAMPLES = [
-  [{}, ["machines"], "thin"],
-  [{ watch: RUNNING, dispatcher: RUNNING, notifier: RUNNING, usage: FIGURES }, ["machines"], "thin"],
-  [{ watch: { running: null }, dispatcher: RUNNING, notifier: { running: null }, usage: SIGNED_OUT }, ["machines"], "thin"],
+  [{}, ["machines"], "thin", iconsOf([null], [null], [null])],
+  [{ watch: RUNNING, dispatcher: RUNNING, notifier: RUNNING, usage: FIGURES }, ["machines"], "thin", ALL_STOP],
+  [{ watch: { running: null }, dispatcher: RUNNING, notifier: { running: null }, usage: SIGNED_OUT }, ["machines"], "thin", iconsOf([{ repo: API, running: null }, "Start"], STOPS, [{ running: null, starting: true }])],
   [{ watch: RUNNING, dispatcher: RUNNING, notifier: RUNNING, usage: HIGH }, ["services", "machines"], "thin"],
   [{ usage: TWO }, ["services", "machines"], "thin"],
   [{ usage: FIVE }, ["services", "machines"], "thin"],
@@ -632,7 +642,7 @@ const SAMPLES = [
   [{ usage: TWO }, ["services", "machines"], "regular"],
   [{ usage: FIVE }, ["services", "machines"], "regular"],
   [{ usage: BROKEN }, ["machines"], "regular", { label: "Start", can: false, tip: "", click() {} }],
-  [{ watch: RUNNING, dispatcher: RUNNING, notifier: RUNNING, usage: FIGURES }, [], "thin"],
+  [{ watch: RUNNING, dispatcher: RUNNING, notifier: RUNNING, usage: FIGURES }, [], "thin", ALL_STOP],
   [{ watch: RUNNING, dispatcher: RUNNING, notifier: RUNNING, usage: FIGURES }, [], "regular", { label: "Stop", can: true, tip: "", click() {} }],
   // Each state of the Wi-Fi at both sizes, and of the measured test at Regular, with the other widgets off.
   ...["thin", "regular"].flatMap((size) => WIFI_SAMPLES.map((wifi) => [{}, ["services", "machines", "usage"], size, null, wifi])),
@@ -642,13 +652,13 @@ const SAMPLES = [
   // Each state of the traffic in use at Regular, alone.
   ...TRAFFIC_SAMPLES.map((traffic) => [{}, ["services", "machines", "usage"], "regular", null, WIFI_SAMPLES[2], TEST_SAMPLES[0], traffic]),
   // The watches of a space with several repos, only some of which run, and one of which can't be read, with Services alone.
-  [{ watch: null, watches: SOME_WATCHED, dispatcher: RUNNING, notifier: RUNNING }, ["machines", "wifi", "usage"], "thin"],
+  [{ watch: null, watches: SOME_WATCHED, dispatcher: RUNNING, notifier: RUNNING }, ["machines", "wifi", "usage"], "thin", iconsOf([{ repo: null, watches: SOME_WATCHED }, "Start"], STOPS, STOPS)],
   [{ watch: null, watches: ONE_UNREAD, dispatcher: RUNNING, notifier: RUNNING }, ["machines", "wifi", "usage"], "regular", { label: "Stop", can: true, tip: "", click() {} }],
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([{ usage: accounts = null, ...read }, off, size, button = null, wifi = WIFI_SAMPLES[1], { speed, busy } = TEST_SAMPLES[0], { traffic, measured } = TRAFFIC_SAMPLES[0], { latency, history, routerHistory } = LATENCY_SAMPLES[0]], i) => {
+  return SAMPLES.map(([{ usage: accounts = null, ...read }, off, size, control = null, wifi = WIFI_SAMPLES[1], { speed, busy } = TEST_SAMPLES[0], { traffic, measured } = TRAFFIC_SAMPLES[0], { latency, history, routerHistory } = LATENCY_SAMPLES[0]], i) => {
     const asked = { wifi, pings: pingsText(latency, history, routerHistory), line: speedText(speed, busy, NOW, IDLE), traffic: trafficText(traffic, measured), test() {} };
-    return div().id(`bar-sample-${i}`).h(SIZES[size].px).flex_none().child(bar(t, { seen: read, usage: accounts, button, now: NOW, machines: MACHINES, wifi: asked }, off, size));
+    return div().id(`bar-sample-${i}`).h(SIZES[size].px).flex_none().child(bar(t, { seen: read, usage: accounts, control, now: NOW, machines: MACHINES, wifi: asked }, off, size));
   });
 }

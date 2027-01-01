@@ -1,7 +1,7 @@
 // What the parts of the panel share that start, stop or show something of
 // hive's: the notes of what was pressed, the interrupt that Stop sends, the icon
-// of the watch, the dispatcher, the notifier and hive remote, which services.js has, and the small
-// button.
+// of the watch, the dispatcher, the notifier and hive remote, which services.js has, with the tip
+// and the click that the bar's lights at Thin have too, and the small button.
 // Also the Tag, for the repo of a card, an issue or a routine and the watch of a space.
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
@@ -10,7 +10,7 @@ import { BLINKED, mark } from "./dropdown.js";
 import { presses, tellPresses } from "./seen.js";
 import { keyOf, spaceWatch } from "./watching.js";
 
-/** Notes that `of` was told to start, for the bar's Services widget, the icons of the tile Services and the settings: the repo of a watch, the folder of a space with several repos, `dispatcher` or `notifier`. */
+/** Notes that `of` was told to start, for the bar's Services widget, at both sizes, the icons of the tile Services and the settings: the repo of a watch, the folder of a space with several repos, `dispatcher` or `notifier`. */
 export function noteStart(of) {
   const { starts, stops } = presses();
   tellPresses({ starts: { ...starts, [of]: Date.now() }, stops });
@@ -76,15 +76,21 @@ function look(t, at) {
   return { color: t.dim, word: "Off" };
 }
 
-/** The icon that stands for a service, in the colour of how it stands, with a tip that says which it is, how it stands and what a click does, if it takes one. The service is as `icons` of services.js's ServicesSwitch gives it, and has `does` and `click` only when it takes one. */
-export function statusIcon(t, { words, at, does, click }) {
-  const { color, word } = look(t, at);
+/** The icon that stands for a service in the tile Services, in the colour of how it stands, with what `withStatus` adds. */
+export function statusIcon(t, service) {
+  const { words, at } = service;
+  return withStatus(div().id(`${words.title.toLowerCase()}-icon`).flex_none().text_color(look(t, at).color), t, service)
+    .child(svg(`mods/hive/${words.icon}.svg`).size(16));
+}
+
+/** The element, which stands for a service, such as its icon in the tile Services or its light in the bar at Thin, with a tip that says which service it is, how it stands and what a click does, and with that click and the pointer, if it takes one. The service is as `icons` of services.js's ServicesSwitch gives it, and has `does` and `click` only when it takes one. */
+export function withStatus(element, t, { words, at, does, click }) {
+  const { word } = look(t, at);
   const tip = words.tip(at);
   const says = at?.watches && tip === "" ? word : `${word}. ${tip}`; // The words for a space's watches say it all.
   const clicks = does === undefined ? "" : `${says.endsWith(".") ? "" : "."} Click to ${does.toLowerCase()}`;
-  return div().id(`${words.title.toLowerCase()}-icon`).flex_none().text_color(color).tooltip(`${words.title}: ${says}${clicks}`)
-    .when(does !== undefined, (el) => el.cursor_pointer().on_click((_event, cx) => click(cx)))
-    .child(svg(`mods/hive/${words.icon}.svg`).size(16));
+  return element.tooltip(`${words.title}: ${says}${clicks}`)
+    .when(does !== undefined, (el) => el.cursor_pointer().on_click((_event, cx) => click(cx)));
 }
 
 /** With nothing to do on a click, it is dimmed. `tip` can say why. */

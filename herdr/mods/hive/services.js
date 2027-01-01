@@ -3,20 +3,22 @@
 // notifier, and the one button for all three. Start runs each of those that is off in
 // a tab of its own, and Stop interrupts each that runs, as Ctrl-C does. A notifier
 // that is off doesn't keep it from Stop, since only those who use Telegram need one:
-// its icon in the tile Services, or `hive notifier` in a terminal, starts it on its own
-// then. The button is in the bar's Services widget at Regular, which bar.js draws, and a
-// ServicesSwitch has what it does. The tile Services, which services-tile.js draws, has no
-// such button. A click on one of its icons starts or stops that one service, as icons() of
-// a ServicesSwitch of its own gives them. watching.js has how the tile's icons say that
-// the services stand, and switch.js draws them.
+// its icon in the tile Services, its light in the bar at Thin, or `hive notifier` in a terminal,
+// starts it on its own then. The button is in the bar's Services widget at Regular, which bar.js
+// draws, and a ServicesSwitch has what it does. At Thin the widget has a light for each service in
+// place of the button, and the tile Services, which services-tile.js draws, an icon. A click on one
+// of these starts or stops that one service, as icons() of the ServicesSwitch of the bar or of the
+// tile gives them. watching.js has how the tooltips of both say that the services stand, and
+// switch.js puts them there.
 //
 // The tile has a fourth icon, for `hive remote`. remoteService() gives it apart from the
 // three, so that nothing here starts or stops it, and the button doesn't go by how it stands.
 //
-// main.js reads them along with the cards. The button goes only by the clicks on itself,
-// but for the watches of a space with several repos, for which it goes by the presses
+// main.js reads them along with the cards. The button goes only by the clicks on itself
+// and, once the bar's size changes, those on its lights, but for the watches of a space with several repos, for which it goes by the presses
 // that seen.js keeps, so that it is also dimmed in a bar that Herdr has made anew since.
-// The icons go by those presses for every service, so also by a press on the button.
+// The icons and the lights go by those presses for every service, so also by a press on the button
+// or on each other.
 // watch.js, dispatcher.js and notifier.js start and stop them.
 import { spaces } from "herdr";
 import { opensIn, startDispatcher, stopDispatcher } from "./dispatcher.js";
@@ -115,7 +117,8 @@ function processesOf(at) {
 /**
  * What starts and stops the services, and what is on its way up or out after the
  * clicks on it. The bar's Services widget has one for its one button for all three
- * at Regular, and the tile Services has one for its icons, each of which is for one service.
+ * at Regular and its lights at Thin, and the tile Services has one for its icons. Each light and
+ * each icon is for one service.
  */
 export class ServicesSwitch {
   starting = new Map(); // What a Start has just started, with a number for that Start, so that only its own timer ends it.
@@ -145,11 +148,14 @@ export class ServicesSwitch {
   }
 
   /**
-   * The services for the tile's icons, as marked() gives them, each that a click on its icon starts or stops with
+   * The services for the tile's icons and the bar's lights at Thin, as marked() gives them, each that a click on its icon or light starts or stops with
    * which of those the click `does`, by the button's word, and the `click`. That looks anew at how the service stands,
-   * since a press on the bar, a read or a change of space can come before the icon is drawn again, and then does nothing when it would do another thing.
+   * since a press elsewhere, a read or a change of space can come before the icon or light is drawn again, and then does nothing when it would do another thing.
+   * A service that was started here and then stopped elsewhere, as on the bar for one started on the tile, no longer counts as starting, so that the icon and the light of a service always say the same.
    */
   icons() {
+    const { starts } = presses(); // A Stop takes the service out of these, wherever it is pressed.
+    for (const of of [...this.starting.keys()]) if (!Object.hasOwn(starts, of)) this.starting.delete(of);
     return this.marked().map((service) => {
       const does = doesOf(service);
       if (does === undefined) return service;
@@ -194,7 +200,7 @@ export class ServicesSwitch {
   }
 }
 
-/** What a click on the icon of a service does, `Start` or `Stop`, or undefined when it takes none: when there is nothing to start or stop, and while the service is on its way up or out, wherever that was pressed. One that was told to stop is on its way out until it has ended, since a second Ctrl-C would end it at once. The watch's takes none either just after you go to another space, while what was read is still of the one before. The dispatcher and the notifier are the same in every space. */
+/** What a click on the icon of a service, or on its light in the bar at Thin, does, `Start` or `Stop`, or undefined when it takes none: when there is nothing to start or stop, and while the service is on its way up or out, wherever that was pressed. One that was told to stop is on its way out until it has ended, since a second Ctrl-C would end it at once. The watch's takes none either just after you go to another space, while what was read is still of the one before. The dispatcher and the notifier are the same in every space. */
 function doesOf({ words, at, of }) {
   if (!at || at.problem || at.starting || at.stopping) return undefined;
   if (words === WATCH && seen().space !== spaces().find((space) => space.active)?.id) return undefined;
