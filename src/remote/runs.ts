@@ -6,7 +6,6 @@
 // It doesn't read the spaces, as the other tools do to hide their folders: no text
 // here has more of a folder than its name, or a space in a path.
 
-import { isIP } from "node:net";
 import path from "node:path";
 import { saidBy } from "../error.ts";
 import { readRuns } from "../runner/queue.ts";
@@ -35,7 +34,7 @@ interface GivenRun {
 /** Whether the dispatcher of this computer runs, and the runs in its table, those that run first, each by number. Throws a ToolFailed when the table can't be read, or what is to be kept out of the answer, and another error when hive can't tell whether the dispatcher runs. */
 export function listTestRuns(): { dispatcher_runs: boolean; runs: GivenRun[] } {
   const tokens = ownTokens();
-  const hidden = hiding(tokens, []);
+  const hidden: Hidden = { ...hiding(tokens, []), addresses: true }; // A worker can be named by its address, as in you@100.101.102.103.
   refuseLost(tokens);
   const runs = runsOrFail(hidden);
   const those = (status: Listed["status"]) => runs.filter((run) => run.status === status).map((run) => asGiven(run, hidden));
@@ -48,7 +47,7 @@ function refuseLost(tokens: string[]): void {
   const folder = path.dirname(file);
   for (const at of [path.dirname(folder), folder, file]) {
     const missing = missingFrom(at);
-    if (missing !== null) throw new ToolFailed(`hive can't read the dispatcher's runs: ${reason(`${at} leads to ${missing}, which isn't there`, hiding(tokens, [missing]))}`);
+    if (missing !== null) throw new ToolFailed(`hive can't read the dispatcher's runs: ${reason(`${at} leads to ${missing}, which isn't there`, { ...hiding(tokens, [missing]), addresses: true })}`);
   }
 }
 
@@ -67,13 +66,7 @@ function asGiven({ id, checkout, areas, shard, status, worker, startedAt }: List
     areas: areas.map((area) => shown(area, hidden)),
     shard: shard === "" ? null : shown(shard, hidden),
     status,
-    machine: worker === null ? null : shown(withoutAddress(shownName(worker)), hidden),
+    machine: worker === null ? null : shown(shownName(worker), hidden),
     started: startedAt === null ? null : new Date(startedAt).toISOString(),
   };
-}
-
-/** The name of a machine with `<address>` in place of an IP address, by which a worker can be named, as in you@100.101.102.103. */
-function withoutAddress(name: string): string {
-  const at = name.lastIndexOf("@") + 1;
-  return isIP(name.slice(at)) === 0 ? name : `${name.slice(0, at)}<address>`;
 }

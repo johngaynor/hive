@@ -52,6 +52,21 @@ for (const [rule, text, given] of TEXTS) {
   });
 }
 
+/** Each row is a rule for a tool that hides IP addresses too, a text, and what is given for it. */
+const ADDRESSES: [rule: string, text: string, given: string][] = [
+  ["an IPv4 address is hidden, with its port", "you@100.64.0.7 is at 127.0.0.1:4483.", "you@<address> is at <address>."],
+  ["so is one within a word", "rent-10.0.0.5-b and mini.10.0.0.5.local", "rent-<address>-b and mini.<address>.local"],
+  ["an IPv6 address is hidden", "you@fd7a:115c::7, [::1]:4483, fe80::1%en0 and (fe80::)", "you@<address>, [<address>]:4483, <address> and (<address>)"],
+  ["what only looks like one stays", "v1.2.3.4.5, 999.1.1.1, 1.2.3 and 12:30:05 on rent-48213", "v1.2.3.4.5, 999.1.1.1, 1.2.3 and 12:30:05 on rent-48213"],
+  ["one in a path or a link goes too", "/srv/10.0.0.5/a and http://10.0.0.5/a", "<path> and http://<address>/a"],
+  ["one across the cut leaves no half", `${"x".repeat(3990)} 100.64.0.7${"y".repeat(10)}`, `${"x".repeat(3990)} <address> … (cut, 4,010 characters in all)`],
+];
+for (const [rule, text, given] of ADDRESSES) {
+  test(`in a text of get_rent_usage, ${rule}`, () => {
+    assert.equal(shown(text, { ...HIDDEN, addresses: true }), given);
+  });
+}
+
 test("a folder that is known by a link is hidden by its real path too", (t) => {
   const real = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   t.after(() => rmSync(real, { recursive: true }));
