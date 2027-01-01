@@ -4,7 +4,8 @@
 // says such a card goes, and the command that starts one, this computer's
 // dispatcher and what it did, its notifier, its hive remote, and the version of this hive. The
 // panel draws it, from what herdr/mods/hive/cards.ts prints, and the notifier
-// goes by the cards. overviewOf also has what a chat is told of its space. It is
+// goes by the cards. overviewOf also has what a chat is told of its space, and the
+// dev instances that the hive.yaml in the main folder of the repo, or of each of several, names. It is
 // given folders, and the repo is that of the
 // first one in a checkout, or the one repo of the first that is a space's folder.
 // But when the last one is the folder of a space with several repos, of which git
@@ -46,6 +47,8 @@ import { PsFailed } from "../lock.ts";
 import { plain } from "../plain.ts";
 import { SpacesUnread, asOnDisk, factoryOf, linkedRepos, openedRepos, repoOfSpace, spaceAt, spaceLabel, spaceLabels } from "../space/space.ts";
 import type { LinkedRepo, OtherRepo } from "../space/space.ts";
+import { readDev } from "../repo/dev.ts";
+import type { DevRead } from "../repo/dev.ts";
 import { checkoutOf, git, neverStarted, works, worksOnceStarted } from "../git/git.ts";
 import { routineRunning } from "../routine/routine-note.ts";
 import { isLocked, readRun, runnerOf, savedAt } from "./run-file.ts";
@@ -927,12 +930,30 @@ export function hiveVersion(): string {
 }
 
 /**
- * All that the panel draws of the folders, which cardsOf says how to give: what cardsOf gives, the routines there, this computer's dispatcher, notifier and hive remote, the version of this hive, and as `about` what a chat is told of the space, or null when it is told nothing.
+ * All that the panel draws of the folders, which cardsOf says how to give: what cardsOf gives, the routines there, this computer's dispatcher, notifier and hive remote, the version of this hive, as `dev` the dev instances, as devOf gives them, and as `about` what a chat is told of the space, or null when it is told nothing.
  * `about` is right only for one folder, as the panel gives it before a chat. With several, `repo` and `space` can be of different ones, and it would still call that repo the space's.
  */
 export async function overviewOf(folders: string[]) {
   const read = cardsOf(folders);
-  return { ...read, routines: await routinesHere(read), ...aboutHive(), about: aboutSpace(read) };
+  return { ...read, routines: await routinesHere(read), ...aboutHive(), dev: devOf(read), about: aboutSpace(read) };
+}
+
+/** The dev instances of a repo, or why they can't be read. */
+interface RepoDev extends DevRead {
+  /** The name of the repo in its space, when that has several, or else null. */
+  repo: string | null;
+  /** Its main folder, which its instances run in, or null when git can't open the repo. */
+  folder: string | null;
+}
+
+/** The dev instances of what cardsOf `read`: those of its one repo, or of each repo of a space with several, by name, also of one that git can't open, which has only why. Null with no repo. */
+function devOf({ repo, repos, unread }: Pick<ReturnType<typeof cardsOf>, "repo" | "repos" | "unread">): RepoDev[] | null {
+  if (repo !== null) return [{ repo: null, folder: repo, ...readDev(repo) }];
+  if (repos === null) return null;
+  const opened = repos.map(({ name, folder }): RepoDev => ({ repo: name, folder, ...readDev(folder) }));
+  // The others in `unread` are repos that git opens, whose cards can't be read.
+  const shut = unread.filter(({ name }) => !repos.some((one) => one.name === name));
+  return [...opened, ...shut.map(({ name, why }): RepoDev => ({ repo: name, folder: null, instances: [], problem: why }))].sort((a, b) => (a.repo! < b.repo! ? -1 : 1));
 }
 
 /** What is of no repo: this computer's dispatcher, notifier and hive remote, and the version of this hive. */

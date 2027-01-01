@@ -48,7 +48,7 @@ async function interrupt(pids) {
   }
 }
 
-/** Interrupts a watch or a routine, as its pid and since when it runs, and gives back why it couldn't, or null. The press is noted in seen.js, with that reason. */
+/** Interrupts a watch, a routine or a dev instance, as its pid and since when it runs, and gives back why it couldn't, or null. The press is noted in seen.js, with that reason. */
 export async function stopRunning(running) {
   return (await stopEach([running])).get(running.pid) ?? null;
 }

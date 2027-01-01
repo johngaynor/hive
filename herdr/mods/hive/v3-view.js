@@ -1,5 +1,5 @@
 // Which view the layout hive-v3 shows at the right, under its head row: Overview, with
-// the tiles Test runs, Test balance, This Mac and Services, and the issues, Cards, with the tiles Pipeline, Card timeline and Flow,
+// the tiles Test runs, Test balance, This Mac, Services and Dev, and the issues, Cards, with the tiles Pipeline, Card timeline and Flow,
 // Compute, with the tiles Fleet, Autoscaler and Scaling trends, Settings, with the tile Space, those that settings.js draws and the tile Factory,
 // Routines, one tile, which routineview.js draws, or Terminal, with the tabs of the Herdr
 // space over the terminals of the active one, which Herdr draws itself. They are a stack in the layout, and

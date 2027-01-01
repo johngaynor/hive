@@ -48,6 +48,12 @@ const AUTOMERGE: [what: string, text: string | null, automerge: boolean, except:
   ["services that are a list", "services: [db]", false, [], []],
   ["services that are text", "commands: [just lint]\nservices: postgres", false, [], ["just lint"]],
   ["a service of a recipe that hive never had", "services:\n  db: {recipe: mysql, port: '3306:3306'}", false, [], []],
+  // The dev instances are read by src/repo/dev.ts, from the main folder. Here the key is passed over, whatever it holds.
+  ["only dev", "dev:\n  - url: http://localhost:5173", false, [], []],
+  ["dev beside the other keys", "commands: [just lint]\nautomerge: true\nissues: LAB\ndev: [{name: web}]\ntest-shards: 4", true, [], ["just lint"], "LAB", {}, 4],
+  ["dev with no value", "dev:", false, [], []],
+  ["dev that is text", "commands: [just lint]\ndev: web", false, [], ["just lint"]],
+  ["dev with entries that can't be used", "issues: LAB\ndev: [web, {port: 1}, {name: W}, {url: x}, {}, {}]", false, [], [], "LAB"],
 ];
 
 for (const [what, text, automerge, except, commands, issues = null, design = {}, shards = null, testOn = {}] of AUTOMERGE) {

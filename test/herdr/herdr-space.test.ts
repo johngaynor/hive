@@ -83,6 +83,26 @@ test("from the folder of a space with two repos, the panel has the cards of both
   for (const part of [`The space ${space} has more than one repo`, `\n  api → ${api}\n`, `\n  ${name} → ${own}\n`]) assert.ok(noRepo?.includes(part), `${part} is in ${noRepo}`);
 });
 
+test("from the folder of a space with several repos, the panel has the dev instances of each by its name, with why for one whose key can't be used and for one that git can't open", (t) => {
+  const { checkout } = clonedRepo(t);
+  const space = ownSpaceFolder(checkout);
+  const [api, own] = linkSecondRepo(t, space, checkout) as [string, string];
+  const name = path.basename(path.dirname(checkout));
+  const { folder } = makeWorktree(clonedRepo(t, { space: false }).checkout, "Another card");
+  writeFileSync(path.join(folder, ".git"), "gitdir: /elsewhere\n");
+  symlinkSync(folder, path.join(space, "repos/web"));
+  writeFileSync(path.join(api, "hive.yaml"), "dev: [{}, {}]");
+  writeFileSync(path.join(own, "hive.yaml"), "dev: [{name: site}]");
+  const { dev } = printed<{ dev: { repo: string; folder: string | null; instances: object[]; problem: string | null }[] }>(space);
+  const web = dev.find(({ repo }) => repo === "web")!;
+  assert.match(web.problem!, /^hive runs no git in the worktree /);
+  assert.deepEqual(dev, [
+    { repo: "api", folder: api, instances: [], problem: "two entries have no name" },
+    { repo: name, folder: own, instances: [{ name: "site", url: null }], problem: null },
+    { repo: "web", folder: null, instances: [], problem: web.problem },
+  ]);
+});
+
 for (const where of ["one repo", "a space with two repos"]) {
   test(`in ${where}, the panel names the worktree of a card that can't be opened, and not one that is gone, since neither card is among the others`, (t) => {
     const { checkout } = clonedRepo(t);
