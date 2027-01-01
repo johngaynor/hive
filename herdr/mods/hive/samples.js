@@ -65,6 +65,7 @@ export const GROUPS = {
   "hive-scene-clouds-moving": () => sceneMovingCloudSamples(),
   space: (t, { spaceView }) => spaceView.samples(t),
   "space-repos": (t, { spaceView }) => spaceView.repoSamples(t),
+  "space-update": (t, { spaceView }) => spaceView.updateSamples(t),
   routines: routinesSamples,
   "routines-across": routinesAcrossSamples,
   "routines-all": routinesAllSamples,

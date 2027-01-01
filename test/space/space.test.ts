@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 import type { TestContext } from "node:test";
 import { expanded } from "../../src/factory/expand.ts";
 import { graphOf, readFactory } from "../../src/factory/factory.ts";
@@ -20,10 +20,12 @@ import { readRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
 import { clonedHive, clonedRepo, commands, fakeClaude, inSpace, linkLost, linkSecondRepo, ownDefault, ownSpaceFolder, setEnv, swap, whyBare, whyRefused } from "../fake-claude.ts";
 import { FACTORY, asks, hive } from "../fake-cli.ts";
-import { sharedDefault, strict, withManifest } from "../factory/imports-shared.ts";
+import { KEPT_NEWEST, behindSpace, sharedDefault, strict, withManifest } from "../factory/imports-shared.ts";
 import { PARTS_COMMIT, unfetchShipped, writeOwnDefault } from "../factory/shipped-shared.ts";
 import { holdFactory } from "../held-factory.ts";
 import "../leftovers.ts";
+
+afterEach(() => rmSync(KEPT_NEWEST, { recursive: true, force: true })); // Many tests here run hive factories, which keeps what GitHub says, and all of them share a home.
 
 const SPACES = path.join(homedir(), ".hive/spaces");
 
@@ -604,6 +606,7 @@ test("hive factories says which of a space's repos has a factory of its own, and
           { name: "api", uses: OWN_SMALL },
           { name: "wbe", problem: "Its hive.yaml names a factory for the repo wbe, which the space doesn't have" },
         ],
+        shared: [{ factory: ownDefault(space), repo: "acme/parts", commit: PARTS_COMMIT }],
         factories: usable(space, ["default", "small"], "default"),
       },
     ],
@@ -1193,6 +1196,43 @@ test("hive factories says which commit each space's shared repo is at, the newes
   assert.ok(acme.endsWith(`${says("hive space update acme")}\n`), acme);
   assert.ok(shop.endsWith(says("hive space update 'my shop'")), shop);
   assert.equal(readFileSync(asked, "utf8").trim().split("\n").length, 1, "GitHub is asked once");
+});
+
+test("hive factories --json has the commit that each factory in use is at, and once hive factories asked GitHub, the newest one and when, and never asks itself", (t) => {
+  const { sha, commit } = sharedDefault(t, () => {}, { ownHome: false, named: "johngaynor/hive-factories" });
+  const newer = commit((work) => writeFileSync(path.join(work, "newer"), ""));
+  const { space } = twoRepos(t, "factory: space:ours\nrepo-factories: { api: space:theirs }\n");
+  const [ours, theirs] = [path.join(space, "factories/ours"), path.join(space, "factories/theirs")];
+  swap(strict(ours, sha), "imports/base.yaml", "acme/parts", "johngaynor/hive-factories");
+  swap(strict(theirs, newer), "imports/base.yaml", "acme/parts", "johngaynor/hive-factories");
+  strict(path.join(space, "factories/unused"), sha);
+  const shared = () => {
+    const { status, stdout, stderr } = listed(t, "--json");
+    assert.equal(status, 0, stderr);
+    return JSON.parse(stdout).spaces[0].shared;
+  };
+  const each = [{ factory: ours, repo: "johngaynor/hive-factories", commit: sha }, { factory: theirs, repo: "johngaynor/hive-factories", commit: newer }];
+  assert.deepEqual(shared(), each);
+  assert.ok(!existsSync(KEPT_NEWEST), "nothing was asked");
+
+  writeFileSync(KEPT_NEWEST, JSON.stringify({ "acme/other": { commit: sha, asked: "2027-01-01T10:00:00.000Z" } }));
+  const before = new Date().toISOString();
+  assert.equal(listed(t).status, 0);
+  const text = readFileSync(KEPT_NEWEST, "utf8");
+  const { asked } = JSON.parse(text)["johngaynor/hive-factories"];
+  assert.ok(asked >= before && asked <= new Date().toISOString(), asked);
+  assert.deepEqual(JSON.parse(text)["acme/other"], { commit: sha, asked: "2027-01-01T10:00:00.000Z" }, "the other repos stay");
+  commit((work) => writeFileSync(path.join(work, "newest"), ""));
+  assert.deepEqual(shared(), each.map((one) => ({ ...one, newest: newer, asked })));
+  assert.equal(readFileSync(KEPT_NEWEST, "utf8"), text);
+});
+
+test("hive factories lists the spaces and the newest commits also when it can't keep them", (t) => {
+  const { newer } = behindSpace(t);
+  mkdirSync(KEPT_NEWEST);
+  const { status, stdout, stderr } = listed(t);
+  assert.deepEqual([status, stderr], [0, ""]);
+  assert.ok(stdout.includes(`and the newest is ${newer}. To move the space: hive space update acme`), stdout);
 });
 
 test("hive factories says nothing of the commits that a factory which a repo holds itself imports, since no command moves them", (t) => {
