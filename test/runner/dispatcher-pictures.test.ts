@@ -5,7 +5,7 @@
 // as several are in dispatcher-pinned.test.ts and dispatcher-shards.test.ts.
 
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -16,9 +16,12 @@ import type { Line } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
 import { TAKES, dispatcherIn, hiveTest, otherComputer, ownHome, portOf, repoWithFile, startDispatcher, startTest, startWorker, test, tokenOf, until } from "../dispatching.ts";
 import { SAYS_VERSION, commands, setEnv } from "../fake-claude.ts";
-import { OLDER, SIGN, SIGNATURE, base64, ofRoutine, out, png, saidOf, screensOf, sent, standIn, switchOff, withOlder } from "./dispatcher-shared.ts";
+import { DISPATCHED } from "../fake-machines.ts";
+import { MB, OLDER, ONE, SIGN, SIGNATURE, hasOlder, leavesOut, leftOut, namesTen, png, saidOf, screensOf, withOlder } from "../pictures-made.ts";
+import { base64, ofRoutine, out, sent, standIn, switchOff } from "./dispatcher-shared.ts";
 
-const MB = 1024 * 1024;
+leavesOut(DISPATCHED);
+namesTen(DISPATCHED);
 
 /** Has the dispatcher's own computer take no runs, and waits until the dispatcher goes by that. */
 async function leaveToMini(home: string): Promise<void> {
@@ -103,7 +106,6 @@ async function tells(t: TestContext, { lines, knows = true, goesOn = false }: Se
 }
 
 const NEW = sent("new.png", png("new"));
-const ONE = "The tests made 1 picture, which is in .hive-screens/.";
 
 /** Each row is what comes of a run, the lines that tell it, the code that hive test exits with, what is in .hive-screens/ after it, and what is said of pictures. */
 const AFTER: [what: string, run: Sent, code: number, there: string[], says: string[]][] = [
@@ -122,8 +124,8 @@ for (const [what, run, code, there, says] of AFTER) {
     const checkout = withOlder(repoWithFile(t).checkout);
     const { said, ended } = startTest(t, checkout);
     assert.equal(await ended, code, said());
-    assert.deepEqual(readdirSync(screensOf(checkout)).sort(), there);
-    if (there === OLDER) for (const name of OLDER) assert.equal(readFileSync(path.join(screensOf(checkout), name), "utf8"), "old");
+    if (there === OLDER) hasOlder(checkout);
+    else assert.deepEqual(readdirSync(screensOf(checkout)).sort(), there);
     assert.deepEqual(saidOf(said()), says);
     assert.doesNotMatch(said(), /\x1e|older hive/);
   });
@@ -150,76 +152,6 @@ test("the pictures of a repo with no commit have null as their commit", async (t
   assert.equal(await ended, 0, said());
   const { commit, uncommitted } = JSON.parse(readFileSync(path.join(screensOf(checkout), "run.json"), "utf8")) as Record<string, unknown>;
   assert.deepEqual([commit, uncommitted], [null, true]);
-});
-
-const leftOut = (name: string, why: string) => `Left out of the pictures: ${name}, since ${why}`;
-
-test("each file that can't be a picture is left out with why, and those after it still come", async (t) => {
-  const small = Array.from({ length: 45 }, (_, i) => `t${i + 10}.png`);
-  const sized = (name: string, size: number) => `{ ${SIGN}; head -c ${size - SIGNATURE.length} /dev/zero; } > ${name}`;
-  const { home } = await startDispatcher(
-    t,
-    `cd "\${HIVE_TESTS_PICTURES:?}" || exit 9
-${SIGN} > SAME.png; ${SIGN} > same.png
-[ "$(ls | wc -l)" -eq 1 ] || touch "$HOME/tells-capitals"
-for n in 1 2 3; do ${sized("a$n.png", 5 * MB)}; done
-${sized("a4.png", 5 * MB - 100_000)}
-${SIGN} > "bad name.png"
-${sized("big.png", 5 * MB + 1)}
-mkdir folder.png; ${SIGN} > folder.png/inner.png
-${SIGN} > hard.png; ln hard.png "$HOME/hard.png"
-${SIGN} > "$HOME/secret.png"; ln -s "$HOME/secret.png" link.png
-${sized("more.png", 200_000)}
-echo no picture at all > not.png
-${SIGN} > shut.png; chmod 000 shut.png
-for name in ${small.join(" ")}; do ${SIGN} > $name; done
-${SIGN} > u.png`,
-  );
-  const { checkout } = repoWithFile(t);
-  const { status, stdout, stderr } = hiveTest(checkout);
-  assert.equal(status, 0, stdout + stderr);
-  const taken = ["SAME.png", "a1.png", "a2.png", "a3.png", "a4.png", ...small];
-  assert.deepEqual(readdirSync(screensOf(checkout)).sort(), [...taken, "run.json"].sort());
-  assert.deepEqual(["a1.png", "a4.png"].map((name) => statSync(path.join(screensOf(checkout), name)).size), [5 * MB, 5 * MB - 100_000]);
-  const tellsCapitals = existsSync(path.join(home, "tells-capitals")); // A Mac's usual disk takes both names for one file.
-  const lines = [
-    leftOut("bad name.png", "its name can't be one of a picture"),
-    leftOut("big.png", "it is over 5 MB"),
-    leftOut("folder.png", "it is a folder"),
-    leftOut("hard.png", "it is a link or no regular file"),
-    leftOut("link.png", "it is a link or no regular file"),
-    leftOut("more.png", "all pictures together would be over 20 MB"),
-    leftOut("not.png", "it isn't a PNG"),
-    ...(tellsCapitals ? [leftOut("same.png", "another picture has the same name")] : []),
-    leftOut("shut.png", "it isn't a PNG"),
-    leftOut("u.png", "there are 50 pictures already"),
-  ];
-  assert.deepEqual(saidOf(stderr), ["The tests made 50 pictures, which are in .hive-screens/.", ...lines]);
-});
-
-test("of 22 files left out hive test names 10, with no control character, and an agent still gets the tests that failed last, and all of it within 10,000 characters", async (t) => {
-  const long = "b".repeat(200);
-  await startDispatcher(
-    t,
-    `cd "\${HIVE_TESTS_PICTURES:?}" || exit 9
-${SIGN} > "$(printf 'a\\033[2J\\nb.png')"; ${SIGN} > ${long}.png
-n=10; while [ $n -lt 30 ]; do echo no > n$n.txt; n=$((n + 1)); done
-printf 'failed one\\n  a.test.ts:1\\n  no\\n' >> "$HIVE_TESTS_REPORT"
-n=0; while [ $n -lt 400 ]; do echo "line $n -----------------------------------------"; n=$((n + 1)); done
-exit 1`,
-  );
-  setEnv(t, "HIVE_FOR_AGENT", "yes");
-  const { checkout } = repoWithFile(t);
-  const { status, stdout, stderr } = hiveTest(checkout);
-  assert.equal(status, 1);
-  const why = "its name can't be one of a picture";
-  const lines = [leftOut("a␛[2J␊b.png", why), leftOut(`${"b".repeat(99)}…`, why), ...Array.from({ length: 8 }, (_, i) => leftOut(`n${i + 10}.txt`, why)), "And 12 more files."];
-  assert.deepEqual(saidOf(stderr), lines);
-  assert.equal(existsSync(screensOf(checkout)), false);
-  assert.ok(stdout.endsWith("\nThe tests that failed:\n  one\n    a.test.ts:1\n    no\n"), stdout);
-  assert.match(stdout, /hive left out \d+ characters here/);
-  // FOR_AGENT leaves 2,000 of the 10,000 for what else hive says, and these lines aren't to come out of that.
-  assert.ok(stdout.length + lines.join("\n").length + 1 <= 8000, `${stdout.length} and ${lines.join("\n").length}`);
 });
 
 const FULL = png("x".repeat(5 * MB - SIGNATURE.length));
@@ -280,7 +212,7 @@ test("a run ends as its tests did when its pictures can't be saved, and hive tes
   }
 });
 
-for (const how of ["with no dispatcher", "of a routine"]) {
+for (const how of ["of a routine with no dispatcher", "of a routine"]) {
   test(`the tests of a run ${how} get no folder for pictures, also when hive's environment and the shell's profile name one`, async (t) => {
     const just = 'echo "${HIVE_TESTS_PICTURES-none}" >> given; cat given; mkdir -p "$HOME/given"; cp given "$HOME/given/$$"';
     setEnv(t, "HIVE_TESTS_PICTURES", "/from/hive");
@@ -289,8 +221,8 @@ for (const how of ["with no dispatcher", "of a routine"]) {
     if (how === "of a routine") {
       setEnv(t, "SHELL", path.join(commands(t, { shell: 'export HIVE_TESTS_PICTURES=/from/a/profile; exec sh -c "$2"' }), "shell"));
       await dispatcherIn(home);
-      ofRoutine(home, checkout);
     }
+    ofRoutine(home, checkout);
     const { said, ended } = startTest(t, checkout);
     assert.equal(await ended, 0, said());
     const given = path.join(home, "given");

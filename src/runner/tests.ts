@@ -7,7 +7,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import type { ChildProcess, SpawnSyncReturns } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { closeSync, existsSync, fstatSync, ftruncateSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, ftruncateSync, lstatSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -32,7 +32,7 @@ import { endedIn, logTests } from "../card/log.ts";
 import type { Tested } from "../card/log.ts";
 import { markReader } from "./marks.ts";
 import type { Counts, Marks } from "./marks.ts";
-import { codeOf, collector, keepPictures } from "./pictures.ts";
+import { codeOf, collector, keepPictures, readPictures, removePictures, startOf } from "./pictures.ts";
 import type { Of, Pictures } from "./pictures.ts";
 import { nth, plain, quoted } from "../plain.ts";
 import { AREA, AREAS, NOT_RUN, PACKAGES, PICTURES, PINNED, SHARDS, WITHOUT, ask as askDispatcher, dispatcherHere, linesFrom, ownName, ownNameOrOwn } from "./reach.ts";
@@ -156,7 +156,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
         sandboxed(checkout).done(); // For why they can't run here, before it says that they do.
         sayNone(); // It has just ended.
       }
-      return counted(checkout, await testNoted(checkout, { areas, waited }), { card, areas: some });
+      return counted(checkout, await testNoted(checkout, { areas, waited, pictures: true }), { card, areas: some });
     };
     tested = await (step !== undefined ? logTests(checkout, run!, step, test, some) : test());
   } finally {
@@ -798,10 +798,7 @@ export async function askRecipe(checkout: string, files: string[], limit: number
 
 /** All that an open file holds, from its start, wherever the process that wrote it has left off. */
 function textOf(file: number): string {
-  const bytes = Buffer.alloc(fstatSync(file).size);
-  let at = 0;
-  for (let read = 1; read > 0 && at < bytes.length; at += read) read = readSync(file, bytes, at, bytes.length - at, at);
-  return bytes.toString("utf8", 0, at);
+  return startOf(file, fstatSync(file).size).toString();
 }
 
 /**
@@ -880,20 +877,24 @@ function counted(checkout: string, tested: Tested, of: Pick<Use, "card" | "areas
  * the Herdr panel. A dispatcher of an older hive would run all the tests in place
  * of `areas`, give a run that is `pinned` to any machine, run the areas that are
  * to be left out too, or have no `packages` installed, so this cancels the run then, and throws why.
- * With `pictures`, those that the tests made are put in the checkout once the run
- * has ended by itself, as keepPictures says, and what there is to say of them goes
- * to stderr, before the tests that failed. An older dispatcher brings none back.
+ * With `pictures`, those that the tests made are put in the checkout, as withPictures
+ * says. An older dispatcher brings none back.
  */
 async function testThrough(dispatcher: Dispatcher, folder: string, queue: string, own: Own): Promise<Tested | null> {
   return printing(folder, own.out, async (output) => {
     const ran = await handIn(dispatcher, folder, queue, own, output);
-    if (ran?.pictures === undefined || ran.stopped || ran.overdue) return ran;
-    const { came, of } = ran.pictures;
-    return { ...ran, said: sayPictures(keepPictures(folder, [{ run: null, came }], of, [machineOf(ran)])) };
+    return ran === null ? null : withPictures(folder, ran);
   });
 }
 
-/** The name of the machine that a run through the dispatcher ran on. */
+/** Puts the pictures that the tests of a run that went as one made in the checkout `folder`, as keepPictures says, when it asked for them and ended by itself. What there is to say of them goes to stderr, before printing adds the tests that failed. */
+function withPictures(folder: string, ran: Ran): Ran {
+  if (ran.pictures === undefined || ran.stopped || ran.overdue) return ran;
+  const { came, of } = ran.pictures;
+  return { ...ran, said: sayPictures(keepPictures(folder, [{ run: null, came }], of, [machineOf(ran)])) };
+}
+
+/** The name of the machine that a run ran on, which is this computer for one here. */
 const machineOf = ({ on }: Ran) => on ?? ownNameOrOwn();
 
 /** Says the lines that keepPictures gives back on stderr, and gives back how many characters they have. */
@@ -1155,7 +1156,7 @@ interface Own {
   without?: string[] | undefined;
   /** For a run through the dispatcher: the apt packages that a rented machine is to install before its tests. */
   packages?: string[];
-  /** For a run through the dispatcher: whether the pictures that its tests make come back. */
+  /** Whether the pictures that its tests make come to the checkout, here or through the dispatcher. A routine's don't. */
   pictures?: boolean;
   /** For one of the parts that a run goes through the dispatcher as: what it shares with the others. */
   joint?: Joint;
@@ -1240,7 +1241,7 @@ interface Output {
 interface Ran extends Tested {
   report: string;
   failed: number;
-  /** It was ended by the dispatcher's hour, or by its worker when no test had reported for long. */
+  /** It was ended by the dispatcher's hour, or by overdue.sh, on a worker or here. */
   overdue?: boolean;
   /** What came back of the pictures that its tests made, and the code that they are of, for a run that asked for them. */
   pictures?: { came: Pictures; of: Of };
@@ -1291,29 +1292,42 @@ async function printing<R extends Ran | null>(folder: string, out: number | unde
   }
 }
 
-/** Runs them here. `out` is as in printing, and `areas` as in Own. */
-async function testHere(folder: string, { out, areas = [], load, filesRan }: Own): Promise<Tested> {
+/** Runs them here. `out` is as in printing, and the rest as in Own. */
+async function testHere(folder: string, { out, areas = [], load, filesRan, pictures = false }: Own): Promise<Tested> {
   return printing(folder, out, async ({ file }) => {
-    const tested = await testInto(folder, file ?? "inherit", areas, load, filesRan);
-    return { ...tested, report: readReport(folder), failed: countTests(folder).failed };
+    const tested = await testInto(folder, file ?? "inherit", areas, pictures, load, filesRan);
+    return withPictures(folder, { ...tested, report: readReport(folder), failed: countTests(folder).failed });
   });
 }
 
-/** The environment of what hive runs of the repo here: its tests, which can report in the file `report`, and its recipe changed, which has none. It isn't told whether an agent runs it, or hive's own tests would run as if each were an agent's. Nor does it get a TEST_SHARD or a TEST_WITHOUT, since a run here is never split, or a HIVE_TESTS_PICTURES, since only a run through the dispatcher brings pictures back. It gets none of hive's keys, since it could print them, nor the tokens for GitHub and Claude, since what it runs would use the human's accounts with them, though this process keeps both in its own environment, where code that means harm may read them, nor the hooks folder that hive sets for an agent's git, since it may make repos with hooks of their own. */
-function testsEnv(report?: string): NodeJS.ProcessEnv {
-  return { ...withoutHooksEntry(keylessEnv()), GH_TOKEN: undefined, GITHUB_TOKEN: undefined, CLAUDE_CODE_OAUTH_TOKEN: undefined, ANTHROPIC_AUTH_TOKEN: undefined, HIVE_FOR_AGENT: undefined, TEST_SHARD: undefined, TEST_WITHOUT: undefined, HIVE_TESTS_PICTURES: undefined, HIVE_TESTS_REPORT: report };
+/** The environment of what hive runs of the repo here: its tests, which can report in the file `report` and make pictures in the folder `pictures`, and its recipe changed, which has neither. Nor have a routine's tests that folder. It isn't told whether an agent runs it, or hive's own tests would run as if each were an agent's. Nor does it get a TEST_SHARD or a TEST_WITHOUT, since a run here is never split, or a HIVE_TESTS_PICTURES of hive's own environment. It gets none of hive's keys, since it could print them, nor the tokens for GitHub and Claude, since what it runs would use the human's accounts with them, though this process keeps both in its own environment, where code that means harm may read them, nor the hooks folder that hive sets for an agent's git, since it may make repos with hooks of their own. */
+function testsEnv(report?: string, pictures?: string): NodeJS.ProcessEnv {
+  return { ...withoutHooksEntry(keylessEnv()), GH_TOKEN: undefined, GITHUB_TOKEN: undefined, CLAUDE_CODE_OAUTH_TOKEN: undefined, ANTHROPIC_AUTH_TOKEN: undefined, HIVE_FOR_AGENT: undefined, TEST_SHARD: undefined, TEST_WITHOUT: undefined, HIVE_TESTS_PICTURES: pictures, HIVE_TESTS_REPORT: report };
 }
 
-/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. The rest of their environment is as testsEnv says. On a Mac, they run in hive's sandbox, as sandboxed says. With `load`, overdue.sh notes the load of the run in a file of git's folder that the tests can't write, as all of hive's there start alike, and `load` is told what it says once the run has ended by itself. It notes there when each test file ran too, and `filesRan` is told that. */
-async function testInto(folder: string, out: number | "inherit", areas: string[], load?: (lines: string) => void, filesRan?: (lines: string) => void): Promise<Tested> {
+/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. The rest of their environment is as testsEnv says. On a Mac, they run in hive's sandbox, as sandboxed says. With `load`, overdue.sh notes the load of the run in a file of git's folder that the tests can't write, as all of hive's there start alike, and `load` is told what it says once the run has ended by itself. It notes there when each test file ran too, and `filesRan` is told that. With `pictures`, they get a folder for those, which HIVE_TESTS_PICTURES names and which is gone when this ends. It is in the system's temporary folder, since the sandbox lets them write nothing of hive's in git's. What they made there is given back when the run ended by itself, or why there could be no such folder, without which they run all the same. While the folder is there, no signal ends this process, and one that comes once the tests have ended still stops the run. */
+async function testInto(folder: string, out: number | "inherit", areas: string[], pictures: boolean, load?: (lines: string) => void, filesRan?: (lines: string) => void): Promise<Tested & Pick<Ran, "overdue" | "pictures">> {
   const { shell, script, done } = sandboxed(folder);
   const loadFile = load === undefined ? undefined : fileOf(folder, `hive-routine-load-${process.pid}.txt`);
+  let made: string | undefined;
+  let unmade: string | null = null;
+  let signalled = false;
+  const onStop = () => void (signalled = true);
   try {
     noteTests(folder, "running the tests", areas);
     const report = testsReport(folder);
     if (loadFile !== undefined) rmSync(loadFile, { force: true }); // A hive that was killed may have left it.
     const watch = await watchRun(out, "watch_run", report, loadFile ?? "");
-    const tests = spawn(shell, ["-c", script, "hive", ...areas], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: testsEnv(report) });
+    const of = pictures ? codeOf(folder) : undefined; // Right before the tests start, since they can change the checkout.
+    if (pictures) {
+      for (const signal of STOPS) process.on(signal, onStop); // From here on, hive waits for nothing until end listens too, which passes a signal on to the tests.
+      try {
+        made = mkdtempSync(path.join(tmpdir(), "hive-pictures-"));
+      } catch (error) {
+        unmade = saidBy(error); // The tests run all the same.
+      }
+    }
+    const tests = spawn(shell, ["-c", script, "hive", ...areas], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: testsEnv(report, made) });
     watch.begin(tests);
     let times = "";
     tests.stdio[3]!.on("data", (chunk: Buffer) => (times += chunk));
@@ -1321,8 +1335,12 @@ async function testInto(folder: string, out: number | "inherit", areas: string[]
     const overdue = await watch.end();
     if (tested.code === 127 && times === "") throw new HiveError(NO_JUST);
     if (loadFile !== undefined && !tested.stopped && existsSync(loadFile)) markReader({ count: () => {}, load, files: filesRan }).read(readFileSync(loadFile));
-    return { ...tested, code: overdue ? tested.code || 1 : tested.code, cpu: cpuIn(times) };
+    const stopped = tested.stopped || signalled;
+    const came = of === undefined || stopped || overdue ? {} : { pictures: { came: made === undefined ? { taken: [], leftOut: [], more: 0, failed: unmade } : readPictures(made), of } };
+    return { ...tested, stopped, overdue, code: overdue || stopped ? tested.code || 1 : tested.code, cpu: cpuIn(times), ...came };
   } finally {
+    if (made !== undefined) removePictures(made);
+    for (const signal of STOPS) process.off(signal, onStop);
     if (loadFile !== undefined) rmSync(loadFile, { force: true });
     done();
   }

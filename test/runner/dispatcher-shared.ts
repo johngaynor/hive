@@ -53,13 +53,6 @@ export async function standIn(t: TestContext, begins: string | null, then: (answ
   writeFileSync(dispatcherFile("port"), String((server.address() as AddressInfo).port));
 }
 
-/** The 8 bytes that each PNG starts with, as bytes and as the sh of the tests prints them. */
-export const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-export const SIGN = "printf '\\211PNG\\r\\n\\032\\n'";
-
-/** A small PNG, as far as hive looks, with a text in it that tells it from others. */
-export const png = (text: string) => Buffer.concat([SIGNATURE, Buffer.from(text)]);
-
 /** What a run of a stand-in dispatcher is told by its worker. */
 export const out = (bytes: string | Buffer): Line => ({ out: base64(bytes) });
 export const base64 = (text: string | Buffer) => Buffer.from(text).toString("base64");
@@ -70,22 +63,6 @@ export function sent(name: string, bytes: Buffer, size = bytes.length): Line[] {
   const marks = pieces.map((piece) => `\x1epiece\n${base64(name)}\n${base64(piece)}\n\x1e`);
   const lines = Array.from({ length: Math.ceil(marks.length / 20) }, (_, i) => out(marks.slice(i * 20, (i + 1) * 20).join("")));
   return [out(`\x1epicture\n${base64(name)} ${size}\n\x1e`), ...lines];
-}
-
-/** Where the pictures of the tests are in a checkout. */
-export const screensOf = (checkout: string) => path.join(checkout, ".hive-screens");
-
-/** What hive test says of pictures, one line after another. */
-export const saidOf = (said: string) => said.split("\n").filter((line) => /picture|^And \d+ more file|^Nor could those of/.test(line));
-
-/** The files of an earlier run that withOlder puts in the checkout, each with the text old. */
-export const OLDER = ["old.png", "run.json"];
-
-/** Puts pictures of an earlier run in the checkout, and gives that back. */
-export function withOlder(checkout: string): string {
-  mkdirSync(screensOf(checkout));
-  for (const name of OLDER) writeFileSync(path.join(screensOf(checkout), name), "old");
-  return checkout;
 }
 
 /** Notes that `checkout` is of the routine flaky-tests, as hive do does, whose report is in `home`. */

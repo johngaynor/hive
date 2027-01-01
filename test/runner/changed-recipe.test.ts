@@ -115,8 +115,8 @@ test("an agent is told 1,000 characters at most of the areas that the repo's jus
 /** The tokens for GitHub and Claude, which the tests of a run here don't get either. */
 const TOKEN_NAMES = ["GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"];
 
-test("the repo's just changed gets none of hive's keys, nor GitHub's or Claude's tokens, but the rest of the environment", async (t) => {
-  const others = [...TOKEN_NAMES, "ANY_OTHER"];
+test("the repo's just changed gets none of hive's keys, nor GitHub's or Claude's tokens, nor a folder for pictures, but the rest of the environment", async (t) => {
+  const others = [...TOKEN_NAMES, "HIVE_TESTS_PICTURES", "ANY_OTHER"];
   for (const name of [...KEY_NAMES, ...others]) setEnv(t, name, "made-up");
   const checkout = repoWith(t, `{ ${SAYS_KEYS}; for name in ${others.join(" ")}; do if printenv "$name" > /dev/null; then echo "$name"; fi; done; } | tr '\\n' ' ' >&2; echo >&2; exit 1`);
   change(checkout);

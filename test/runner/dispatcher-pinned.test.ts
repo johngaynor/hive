@@ -18,7 +18,8 @@ import { standsHere } from "../../src/runner/stands.ts";
 import { AGAIN, LOST, NAMED, PINNED_AREA, SAYS_SHARD, SAYS_WITHOUT, WAITS, bothIdle, cardAt, countedBefore, dispatchHere, dispatcherIn, finish, hasBegun, hiveTest, isGoing, letEnd, otherComputer, ownHome, pinnedRepo, pinsTo, portOf, repoWithFile, runsOn, shardsIn, startNamed, startTest, startWorker, startedBy, statuses, test, tokenOf, until, uses, withoutIn } from "../dispatching.ts";
 import type { Computer, Dispatching, Named, Started } from "../dispatching.ts";
 import { remember } from "../leftovers.ts";
-import { BACK, FAILS, MINUTE, OLDER, REASON, SIGN, base64, nameThisMac, out, png, put, ranOn, saidOf, screensOf, sent, standIn, startAll, stop, untilAsked, withOlder } from "./dispatcher-shared.ts";
+import { OLDER, SIGN, png, saidOf, screensOf, withOlder } from "../pictures-made.ts";
+import { BACK, FAILS, MINUTE, REASON, base64, nameThisMac, out, put, ranOn, sent, standIn, startAll, stop, untilAsked } from "./dispatcher-shared.ts";
 import { DAY, isFree, sceneOf, standOf } from "./rent-level-shared.ts";
 import type { Scene, Working } from "./rent-level-shared.ts";
 
