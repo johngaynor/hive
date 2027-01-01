@@ -1,5 +1,7 @@
 // What the panel last read of the repo you are in. main.js reads it and tells
-// the other sections here, so that they don't each read it all the time.
+// the other sections here, so that they don't each read it all the time. With ALL
+// chosen in the space selector, it is still that, and all-spaces.js has what was read
+// of every space.
 import { panes, setShared, shared, terminals } from "herdr";
 
 const KEY = "hive-seen";

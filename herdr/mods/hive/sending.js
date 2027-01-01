@@ -21,8 +21,9 @@
 // at those, from the first look on.
 import { appHome, exec } from "herdr";
 import { hasGoneOn, mayResume, maySend, mayTell, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken, whyUnread } from "./answers.js";
+import { seenEach, seenIn } from "./all-spaces.js";
 import { hasReadOf } from "./card-pick.js";
-import { seen, sent, tellSent, tellUnderWay, tellUnsent, underWay, unsent } from "./seen.js";
+import { sent, tellSent, tellUnderWay, tellUnsent, underWay, unsent } from "./seen.js";
 import { openAnswer } from "./tabs.js";
 
 /** How long after an answer is sent, and then after the end of each look, the next look sees whether hive has taken it. */
@@ -41,13 +42,15 @@ export const sharedFailures = {
 
 /** Drops the failures of answers and resumes that were sent, once the panel's last read shows that hive has taken them after all. It is by `after`, which only a failure of the last look has. */
 export function dropTaken() {
-  const at = seen();
-  const taken = Object.entries(unsent()).filter(([, { after, place }]) => {
-    if (!after || !hasGoneOn(at, after.card, after.of)) return false;
+  const all = Object.entries(unsent());
+  if (all.length === 0) return;
+  const each = seenEach();
+  const taken = all.filter(([, { after, place }]) => after && each.some((at) => {
+    if (!hasGoneOn(at, after.card, after.of)) return false;
     const { folder, repo: name = null } = after.card;
     if (at.cards.some((card) => card.folder === folder)) return true;
     return place === placeOf(at) && hasReadOf(at, { folder, repo: place, name });
-  });
+  }));
   if (taken.length > 0) tellUnsent(without(unsent(), taken.map(([key]) => key))); // It has every part of Herdr drawn again.
 }
 
@@ -70,8 +73,9 @@ export function takeOn(card, text, failures) {
 /** Marks `text`, null for a resume, as sent by the key of the card's part `of`, and gives it with that, and the place and the Herdr space that the card was read in. The tab opens in that space, whichever you are in by then. You can be in another already at the click, since the cards of the one before show until main.js has read those of the new one. */
 function mark(card, of, text, failures) {
   const { key } = card[of];
-  const { space } = seen();
-  const place = placeOf(seen());
+  const at = seenIn(card.herdrSpace);
+  const { space } = at;
+  const place = placeOf(at);
   tellSent({ ...sent(), [key]: text });
   tellUnderWay({ ...underWay(), [key]: { card, of, text, place } });
   failures.delete(key);

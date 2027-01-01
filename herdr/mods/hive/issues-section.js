@@ -1,9 +1,10 @@
 // The section of the layout hive-v3 with the open issues of the space's Linear team,
 // as Dependencies, which has them as cards in columns by how many steps they wait, or
 // as Issues, which lists them by status, and with the cards of the repo you are in, as
-// Agents. Its three pills pick which. Dependencies shows when Herdr starts, and the pick
-// isn't kept over a restart. issues.js reads the issues and draws both of their lists,
-// and card-list.js draws the cards. A click on a card opens nothing.
+// Agents, or of every space with ALL chosen in the space selector. Its three pills pick
+// which. Dependencies shows when Herdr starts, and the pick isn't kept over a restart.
+// issues.js reads the issues and draws both of their lists, and card-list.js draws the
+// cards. A click on a card opens nothing.
 //
 // Its search box finds issues, in whichever list shows, or cards while Agents does,
 // and keeps its words when another is picked.
@@ -13,6 +14,7 @@
 import { div } from "gpui-kit";
 import { InputState, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
+import { listed } from "./all-spaces.js";
 import { shownAs } from "./answers.js";
 import { head, pill } from "./boxes.js";
 import { CARDS as AGENTS, FOLLOWS, GOES, MACHINES, PRESSES, cardsBody, followCard, goToCard, stopCard } from "./card-list.js";
@@ -62,6 +64,7 @@ export class IssuesSection {
       cx.notify();
     }, {
       shows: this.shows,
+      agents: listed(),
       width,
       issues: this.issues.state(labelHere()),
       pick: (list, cx) => {
@@ -82,7 +85,7 @@ export class IssuesSection {
       goes: this.goes,
       machines: machines(),
       stop: (card, cx) => stopCard(card, this.presses, cx),
-      follow: (card, cx) => followCard(card, at.space, this.follows, cx),
+      follow: (card, cx) => followCard(card, card.herdrSpace ?? at.space, this.follows, cx),
       goTo: (card, cx) => goToCard(card, this.goes, cx),
     });
   }
@@ -104,13 +107,29 @@ export class IssuesSection {
 
   /** The section with Agents picked: all the cards under a note, with no room for their steps, those that a search finds, and none. */
   agentsSamples(t) {
-    const none = () => {};
-    const [[, issues]] = SAMPLES;
-    return [
+    return this.agentsDrawn(t, "issues-agents", [
       [{ repo: "/code/api", cards: AGENTS, problem: "node ended with 1" }, "", 600],
       [{ repo: "/code/api", cards: AGENTS }, "orders", 399],
       [{ repo: "/code/api", cards: [] }, "", 600],
-    ].map(([at, search, width], i) => sample(`issues-agents-sample-${i}`, section(t, this.search, at, search, none, { shows: "agents", width, issues, pick: none, presses: PRESSES, follows: FOLLOWS, goes: GOES, machines: MACHINES, stop: none, follow: none, goTo: none })));
+    ]);
+  }
+
+  /** The same with ALL chosen: the cards of several spaces under a repo that can't be read and a space on another computer, and only the latter. */
+  allAgentsSamples(t) {
+    const elsewhere = "studio is on another computer, so its cards aren't here.";
+    const names = [["acme", "api"], ["a-space-with-a-name-that-is-too-long-for-its-tag", "a-repo-with-a-long-name"]];
+    const cards = AGENTS.slice(0, 6).map((card, i) => ({ ...card, spaceName: names[i % 2][0], repo: names[i % 2][1] }));
+    return this.agentsDrawn(t, "issues-agents-all", [
+      [{ all: true, read: true, cards, unread: [{ name: "docs in acme", why: "fatal: not a git repository" }], elsewhere }, "", 600],
+      [{ all: true, read: true, cards: [], unread: [], elsewhere }, "", 600],
+    ]);
+  }
+
+  /** The section with Agents picked for each of `samples`: what is listed, the search and the width. */
+  agentsDrawn(t, name, samples) {
+    const none = () => {};
+    const [[, issues]] = SAMPLES;
+    return samples.map(([at, search, width], i) => sample(`${name}-sample-${i}`, section(t, this.search, at, search, none, { shows: "agents", width, issues, pick: none, presses: PRESSES, follows: FOLLOWS, goes: GOES, machines: MACHINES, stop: none, follow: none, goTo: none })));
   }
 }
 
@@ -119,10 +138,11 @@ function sample(id, drawn) {
   return div().id(id).h(240).flex_none().child(drawn);
 }
 
-/** The head over the list that shows. `at` is what was read of the repo, as `seen` gives it, with all its cards whatever the search. Dependencies has no count, since it is of the issues that Issues counts. */
-function section(t, box, at, search, clear, { shows, width, issues, pick, lit, ...view }) {
+/** The head over the list that shows. `at` is what was read of the repo, as `seen` gives it, with all its cards whatever the search, which the lists of issues go by. `agents` is what Agents lists, as `listed` of all-spaces.js gives it, which differs from that only with ALL chosen. Dependencies has no count, since it is of the issues that Issues counts. */
+function section(t, box, at, search, clear, { shows, agents = at, width, issues, pick, lit, ...view }) {
   const answered = new Map(Object.entries(sent()));
-  const cards = (at.cards ?? []).map((card) => shownAs(card, answered));
+  const cardsIn = ({ cards = [] }) => cards.map((card) => shownAs(card, answered));
+  const cards = cardsIn(agents);
   const pills = [
     pill(t, "Dependencies", shows === "deps", 0, (cx) => pick("deps", cx)),
     pill(t, "Issues", shows === "issues", issues.list?.length ?? 0, (cx) => pick("issues", cx)),
@@ -130,5 +150,5 @@ function section(t, box, at, search, clear, { shows, width, issues, pick, lit, .
   ];
   return v_flex().size_full().bg(t.background)
     .child(head(t, "issues", pills, box, search, clear))
-    .children(shows === "agents" ? cardsBody(t, at, cards, search, width, view) : [LISTS[shows](t, issues, search, cards, width, lit)]);
+    .children(shows === "agents" ? cardsBody(t, agents, cards, search, width, view) : [LISTS[shows](t, issues, search, cardsIn(at), width, lit)]);
 }

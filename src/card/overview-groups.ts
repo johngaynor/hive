@@ -41,15 +41,24 @@ export interface Unread {
 
 type Tagged<T> = Omit<T, "repo"> & Tags;
 
+/** What cardsOf gave of one group, for what the panel does with the cards of one Herdr space alone. */
+export interface GroupRead extends Pick<Read, "repo" | "label" | "labels" | "allLabels" | "namesIn" | "space" | "spaceUnsure" | "noRepo" | "noGitIn" | "repos" | "closed" | "unread"> {
+  herdrSpace: string;
+  /** Each of its cards, also of a repo that an earlier group has, by its worktree, with its repo as cardsOf names it, or null. The rest of it is in the `cards` of GroupsOverview. */
+  cards: { folder: string; repo: string | null }[];
+}
+
 /**
- * What is read of several Herdr spaces. It has not all that overviewOf has of one: nothing says which worktrees can't be
- * opened, as `closed` does there. The card of one is missing from `cards`, though it may still be under way.
+ * What is read of several Herdr spaces. The card of a worktree that can't be opened is missing from `cards`, though it
+ * may still be under way. Only the `closed` of its group in `reads` has it.
  */
 export interface GroupsOverview {
   /** Each group given, in order, also one that can't be read, which has no name and no labels. `labels` are as cardsOf has them. */
   groups: { herdrSpace: string; spaceName: string | null; labels: string[] }[];
   /** The cards of all of them, in the order of one repo's. */
   cards: Tagged<Card>[];
+  /** Each group given, in order, but for those whose read broke off. */
+  reads: GroupRead[];
   /** Each repo that a later group leads to as well, by its name there, with what the things of the repo are tagged with, as `first`. */
   shared: { herdrSpace: string; repo: string; first: Tags }[];
   /** Each group of which nothing could be read, and each repo whose cards couldn't be. A group in no repo is in neither. */
@@ -102,7 +111,7 @@ interface Opened {
  * group that has it names it.
  */
 export async function overviewOfGroups(groups: Group[]): Promise<GroupsOverview> {
-  const all: Omit<GroupsOverview, "routines" | keyof ReturnType<typeof aboutHive>> = { groups: [], cards: [], shared: [], unread: [], teams: [], teamsUnread: [], watches: [], did: [], didUnread: [] };
+  const all: Omit<GroupsOverview, "routines" | keyof ReturnType<typeof aboutHive>> = { groups: [], cards: [], reads: [], shared: [], unread: [], teams: [], teamsUnread: [], watches: [], did: [], didUnread: [] };
   const teams = new Set<string>();
   const kept: { folder: string; tags: Tags }[] = [];
   const closed: Unread[] = [];
@@ -119,6 +128,8 @@ export async function overviewOfGroups(groups: Group[]): Promise<GroupsOverview>
     }
     const spaceName = read.label === null ? null : read.label.slice("Space/".length);
     all.groups.push({ herdrSpace, spaceName, labels: read.labels });
+    const { repo, label, labels, allLabels, namesIn, space, spaceUnsure, noRepo, noGitIn, repos, closed: shut, unread } = read;
+    all.reads.push({ herdrSpace, repo, label, labels, allLabels, namesIn, space, spaceUnsure, noRepo, noGitIn, repos, closed: shut, unread, cards: read.cards.map(({ folder, repo }) => ({ folder, repo })) });
     const why = whyNone(read);
     if (why !== null) all.unread.push({ herdrSpace, repo: null, why });
 

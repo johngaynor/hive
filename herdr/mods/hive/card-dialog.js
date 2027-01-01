@@ -6,18 +6,22 @@
 import { div } from "gpui-kit";
 import { Input, h_flex, v_flex } from "gpui-base";
 import { closeOverlay, openOverlay, props } from "herdr";
+import { seenIn } from "./all-spaces.js";
 import { noCardsNote, unreadRepos } from "./card-list.js";
 import { button } from "./dialog.js";
-import { seen, tellToSend, toSend, unsent } from "./seen.js";
+import { tellToSend, toSend, unsent } from "./seen.js";
 import { sharedFailures, unsentLine } from "./sending.js";
 
 export const SIZE = { width: 540, height: 480 };
 /** How often a dialog looks whether its card needs a new box. One can't be made while drawing. */
 export const BOX_MS = 300;
 
-/** Opens the dialog that is the `part` of main.js, for the card in `folder`. */
-export function openDialog(part, folder) {
-  openOverlay({ mod: "hive", props: { part, folder }, kind: "dialog", ...SIZE });
+/** What the dialog that is the `part` of main.js is given: the card's folder, and for a card that was read for ALL, the id of its Herdr space as `space`, which seenIn of all-spaces.js takes. */
+export const propsFor = (part, { folder, herdrSpace }) => ({ part, folder, ...(herdrSpace === undefined ? {} : { space: herdrSpace }) });
+
+/** Opens the dialog that is the `part` of main.js, for the card. */
+export function openDialog(part, card) {
+  openOverlay({ mod: "hive", props: propsFor(part, card), kind: "dialog", ...SIZE });
 }
 
 /** Closes the dialog that this is drawn in. */
@@ -47,13 +51,20 @@ export class Followed {
   /** The main folder of its repo, or null when that can't be told. */
   home = null;
 
-  constructor(folder) {
+  /** `space` is the id of the card's Herdr space when it was read for ALL. */
+  constructor(folder, space) {
     this.folder = folder;
-    const at = seen();
+    this.space = space;
+    const at = this.at();
     this.home = at.repo ?? null;
     this.note(at, null);
     // With no repo and no cards, only the folder says which space it is.
     if (!at.repo && at.hiveSpace) this.names.set(labelOf(at), null);
+  }
+
+  /** What the panel last read where the card is. */
+  at() {
+    return seenIn(this.space);
   }
 
   /** Notes the places of what the panel has read `at` a look, where the card's repo has this `name`, or null when it was read as of one repo. */
@@ -69,7 +80,7 @@ export class Followed {
 
   /** The card as it was last read, or undefined when it wasn't among those. */
   read() {
-    const at = seen();
+    const at = this.at();
     const card = at.cards?.find(({ folder }) => folder === this.folder);
     if (card === undefined) return undefined;
     // The Herdr space stays, since the card may have been there, and only its repo or hive's space tells that it wasn't.
@@ -91,7 +102,7 @@ export class Followed {
    */
   whyMissing(done) {
     const { folder, spaces, names, home, wasRead } = this;
-    const at = seen();
+    const at = this.at();
     const elsewhere = `The panel has the cards of another place now, so this one can't be ${done} here.`;
     if (!spaces.has(at.space)) return elsewhere;
     const here = names.has(labelOf(at));

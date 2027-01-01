@@ -1,8 +1,9 @@
 // The list of the cards of the repo you are in, those that need you first, each with
 // its steps, the model of the step it is on, how it stands and since when. The section
 // of issues-section.js shows it under its pill Agents. In the folder of a space with
-// several repos, it has the cards of all of them, each with its repo's name. A click on
-// a row opens nothing.
+// several repos, it has the cards of all of them, each with its repo's name. With ALL
+// chosen in the space selector, it has those of every space, each with its space's name
+// too. A click on a row opens nothing.
 //
 // A card that is running has Stop, which runs `hive stop` in its folder. What
 // that says when it fails is under the card's line. Beside it is Follow, which
@@ -27,12 +28,13 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { exec } from "herdr";
+import { ALL } from "./all-spaces.js";
 import { followOf, goToOf, stopOf } from "./answers.js";
 import { beeIn } from "./bee.js";
 import { COLORS, money, stepBars, stepsTip } from "./card-look.js";
 import { found, lineOf } from "./find.js";
 import { MONO, numberWidth } from "./issues.js";
-import { small, tag } from "./switch.js";
+import { repoTag, small, tag } from "./switch.js";
 import { goToTake, openFollow } from "./tabs.js";
 import { machineName, namesWidth, progressParts, shardTag } from "./tests.js";
 import { pickV3View } from "./v3-view.js";
@@ -136,7 +138,7 @@ function goToTab(card, go, presses, cx) {
 /**
  * What is under the head: the notes, if any, and the rows of those of `cards` that
  * `search` finds, which scroll, for a section `width` wide. `cards` are those of
- * `at`, which is as `seen` gives it, as `shownAs` has them. `view` is what `row` takes.
+ * `at`, which is as `listed` of all-spaces.js gives it, as `shownAs` has them. `view` is what `row` takes.
  */
 export function cardsBody(t, at, cards, search, width, view) {
   const shown = found(cards, search);
@@ -147,14 +149,15 @@ export function cardsBody(t, at, cards, search, width, view) {
   return [
     ...(note === null ? [] : [line(at.problem ? t.ansi1 : t.muted, note)]),
     ...unreadRepos(at).map((text) => line(t.ansi1, text)),
+    ...(at.elsewhere ? [line(t.muted, at.elsewhere)] : []),
     v_flex().id("agents").flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar()
       .children(shown.map((card) => row(t, card, idWidth, width >= NO_STEPS, view))),
   ];
 }
 
-/** What is in place of the cards, or above them when they are from an earlier look. With a repo whose cards couldn't be read, it can't say that there are none. */
+/** What is in place of the cards, or above them when they are from an earlier look. With a repo whose cards couldn't be read, or a space on another computer, it can't say that there are none. */
 function noteOf(at) {
-  return noCardsNote(at) ?? (at.cards.length === 0 && unreadRepos(at).length === 0 ? "No cards yet. Start one with hive run." : null);
+  return noCardsNote(at) ?? (at.cards.length === 0 && unreadRepos(at).length === 0 && !at.elsewhere ?"No cards yet. Start one with hive run." : null);
 }
 
 /** A line for each repo of the space whose cards, or what else `what` names, are missing, with its name and why, to have over those of the others. Just after an update of the panel, there can still be no `unread`. */
@@ -162,8 +165,9 @@ export function unreadRepos({ unread }, what = "cards") {
   return (unread ?? []).map(({ name, why }) => `Couldn't read the ${what} of ${name}: ${why}`);
 }
 
-/** What unreadNote says where the cards or the routines show. A space with several repos has those of all of them, so there it is null unless they couldn't be read. */
+/** What unreadNote says where the cards or the routines show. A space with several repos has those of all of them, so there it is null unless they couldn't be read. So it is with ALL chosen, once anything was read, as `listed` of all-spaces.js has it. */
 export function noCardsNote(at) {
+  if (at.all) return unreadNote({ repo: at.read ? ALL.id : undefined, problem: at.problem });
   return !at.problem && at.repos?.length > 0 ? null : unreadNote(at);
 }
 
@@ -177,7 +181,7 @@ export function unreadNote({ repo, problem, noRepo }) {
 
 /** `idWidth` is how wide the column of the cards' numbers is, as numberWidth gives it, so that each number shows whole and the titles line up, which give up room to it. It is 0, with no column, when no card has a number. `withSteps` whether there is room for the steps. `presses` has those of Stop, and `stop` is what a click on it does, as `follows` and `follow` are for Follow, and `goes` and `goTo` for Go to tab. `machines` are those of tests.js, with the runs of any card. */
 function row(t, card, idWidth, withSteps, { presses, follows, goes, machines, stop, follow, goTo }) {
-  const { id, title, folder, status, since, steps, at, cost, repo, tests = null } = card; // Just after an update of the panel, a card can still have no tests.
+  const { id, title, folder, status, since, steps, at, cost, repo, spaceName, tests = null } = card; // Just after an update of the panel, a card can still have no tests.
   const text = lineOf(card);
   const line = tests === null ? text : lineOf({ ...card, text: tests.line });
   const color = t[COLORS[status]];
@@ -196,6 +200,7 @@ function row(t, card, idWidth, withSteps, { presses, follows, goes, machines, st
     .when(idWidth > 0, (el) => el.child(div().id(`id-${folder}`).flex_none().w(idWidth).font_family(MONO).text_color(t.dim).child(id ?? "")))
     .child(v_flex().flex_1().min_w(0)
       .child(h_flex().w_full().gap(6).items_center()
+        .when(Boolean(spaceName), (el) => el.child(repoTag(t, `space-${folder}`, spaceName)))
         .when(Boolean(repo), (el) => el.child(tag(t, `repo-${folder}`, repo)))
         .child(div().id(`title-${folder}`).flex_1().min_w(0).truncate().text_size(13).text_color(t.muted).tooltip(title).child(title)))
       .child(h_flex().w_full().gap(6).items_start()

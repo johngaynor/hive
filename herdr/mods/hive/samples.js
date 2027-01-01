@@ -24,7 +24,7 @@ import {
 } from "./hive-scene.js";
 import { samples as levelMenuSamples } from "./level-menu.js";
 import { samples as macTileSamples } from "./mac-tile.js";
-import { samples as needsSamples } from "./needs.js";
+import { allSamples as needsAllSamples, samples as needsSamples } from "./needs.js";
 import { samples as pipelineTileSamples } from "./pipeline-tile.js";
 import { samples as rentTableSamples } from "./rent-table.js";
 import { acrossSamples as routinesAcrossSamples, samples as routinesSamples } from "./routineview.js";
@@ -46,6 +46,7 @@ export const GROUPS = {
   issues: (t, { issues }) => issues.samples(t),
   "issues-across": (t, { issues }) => issues.acrossSamples(t),
   "issues-agents": (t, { issues }) => issues.agentsSamples(t),
+  "issues-agents-all": (t, { issues }) => issues.allAgentsSamples(t),
   chat: chatSamples,
   "hive-scene-none": () => sceneNoneSamples(),
   "hive-scene-few": () => sceneFewSamples(),
@@ -67,6 +68,7 @@ export const GROUPS = {
   "routines-across": routinesAcrossSamples,
   "services-tile": servicesTileSamples,
   needs: needsSamples,
+  "needs-all": needsAllSamples,
   ask: askSamples,
   stuck: stuckSamples,
   stands: standsSamples,

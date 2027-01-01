@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { found, foundIssues, lineOf } from "../../herdr/mods/hive/find.js";
 
 const CARDS = [
-  { id: "LAB-123", title: "Export orders as CSV", status: "Asking", text: "plan asks: Should it have a header line?", model: "fable", repo: "shop-api" },
+  { id: "LAB-123", title: "Export orders as CSV", status: "Asking", text: "plan asks: Should it have a header line?", model: "fable", repo: "shop-api", spaceName: "acme" },
   { id: null, title: "Sort the orders", status: "Stuck", text: "build failed: There is no orders table.", model: "", repo: null },
 ];
 
@@ -16,6 +16,7 @@ const SEARCHES: [search: string, titles: string[]][] = [
   ["stuck", ["Sort the orders"]],
   ["fable", ["Export orders as CSV"]],
   ["shop-api", ["Export orders as CSV"]],
+  ["acme", ["Export orders as CSV"]], // The name of its space, which its row has while ALL is chosen.
   ["orders asking table", []],
   ["null", []],
 ];
