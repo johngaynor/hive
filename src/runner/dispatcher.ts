@@ -48,7 +48,7 @@ import { noteDispatched } from "../card/log.ts";
 import { plain } from "../plain.ts";
 import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
-import { AREA, AREAS, DISPATCHING, HELD, HOST, IS_SHARD, LIMIT, LONGEST_LINE, MOST_WAITING, OTHER_HIVE, OWN, PACKAGES, PINNED, PORT, PROTOCOL, SHARD, SHARDS, WITHOUT, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, ownAddress, ownName, packagesIn, shownName, textsFrom, workerKey, workerLine } from "./reach.ts";
+import { AREA, AREAS, DISPATCHING, HELD, HOST, IS_SHARD, LIMIT, LONGEST_LINE, MOST_WAITING, OTHER_HIVE, OWN, PACKAGES, PICTURES, PINNED, PORT, PROTOCOL, SHARD, SHARDS, WITHOUT, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, ownAddress, ownName, packagesIn, shownName, textsFrom, workerKey, workerLine } from "./reach.ts";
 import type { CancelledRun, Line, Purged, State, WorkerState } from "./reach.ts";
 import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
@@ -151,6 +151,8 @@ interface Run {
   without: string[];
   /** The apt packages that a rented machine is to install before its tests, or none. */
   packages: string[];
+  /** Whether the pictures that its tests make are to come back. */
+  pictures: boolean;
   /** The only machine that it is to go to, as the repo's hive.yaml names it, or "" when it may go to any. */
   pinned: string;
   /** When it was handed in, in milliseconds since 1970, also once it has gone back in the queue. */
@@ -603,7 +605,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     noteShown(shown, worker, workers.get(worker)!.tools, says);
   };
 
-  const newRun = (agent: string, checkout: string, areas: string[], shard: string, without: string[], packages: string[], pinned: string, handedIn: number, kept: Kept, backFrom: string | null = null): Run => ({ agent, checkout, areas, shard, without, packages, pinned, handedIn, kept, to: null, sent: 0, alone: Date.now(), news: new EventEmitter(), notBy: new Map(), backFrom, place: null });
+  const newRun = (agent: string, checkout: string, areas: string[], shard: string, without: string[], packages: string[], pictures: boolean, pinned: string, handedIn: number, kept: Kept, backFrom: string | null = null): Run => ({ agent, checkout, areas, shard, without, packages, pictures, pinned, handedIn, kept, to: null, sent: 0, alone: Date.now(), news: new EventEmitter(), notBy: new Map(), backFrom, place: null });
 
   /** Notes how the shards of the run's hive test went, once this one is the last of them to end. `took` is as in Shards. */
   const sumUp = (run: Run, how: End, took: number | null) => {
@@ -722,7 +724,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       if (id === null) continue;
       queue.renew(id, Date.now() + lease);
       const run = runs.get(id)!;
-      const { checkout, areas, shard, without, packages, kept } = run;
+      const { checkout, areas, shard, without, packages, pictures, kept } = run;
       run.place = null;
       let files: Buffer;
       try {
@@ -740,7 +742,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       to.on("close", () => {
         if (!to.writableFinished && takes.has(number)) broke(worker);
       });
-      to.writeHead(200, { "x-take": number, "x-lease": lease, "x-checkout": encodeURIComponent(checkout), [AREAS]: encodeURIComponent(areas.join(" ")), [SHARD]: shard, [WITHOUT]: encodeURIComponent(without.join(" ")), [PACKAGES]: packages.join(" ") }).end(files);
+      to.writeHead(200, { "x-take": number, "x-lease": lease, "x-checkout": encodeURIComponent(checkout), [AREAS]: encodeURIComponent(areas.join(" ")), [SHARD]: shard, [WITHOUT]: encodeURIComponent(without.join(" ")), [PACKAGES]: packages.join(" "), [PICTURES]: pictures ? "yes" : "" }).end(files);
       recordRun(run, `Started on ${shownName(worker)}${shard === "" ? "" : ` (shard ${shard.replace("/", " of ")})`}`);
       tell(id, { running: true, ...(worker === OWN ? {} : { on: worker }) });
     }
@@ -944,14 +946,14 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
 
   // What an earlier dispatcher left.
   const isOther = queue.protocol() !== PROTOCOL;
-  for (const { id, agent, checkout, areas, shard, without, packages, pinned, handedIn, backFrom, by } of queue.left()) {
+  for (const { id, agent, checkout, areas, shard, without, packages, pictures, pinned, handedIn, backFrom, by } of queue.left()) {
     const { kept, why = howEnded("cancelled") } = keptOrDropped(id, checkout);
     if (kept === null || checkout === null) {
       queue.end(id, "cancelled");
       if (checkout !== null) record(nameOf(checkout), why, true);
       continue;
     }
-    const run = newRun(agent, checkout, areas, shard, without, packages, pinned, handedIn, kept, backFrom);
+    const run = newRun(agent, checkout, areas, shard, without, packages, pictures, pinned, handedIn, kept, backFrom);
     runs.set(id, run);
     const last = kept.ended();
     if (last !== null) { // It was killed before it could note that in the queue.
@@ -979,7 +981,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     if (runs.has(id) || over.has(id)) continue;
     const { kept } = keptOrDropped(id, null);
     if (kept === null || kept.ended() === null) forget(id);
-    else over.set(id, newRun("", "", [], "", [], [], "", 0, kept)); // It has ended, so nothing goes by when it was handed in.
+    else over.set(id, newRun("", "", [], "", [], [], false, "", 0, kept)); // It has ended, so nothing goes by when it was handed in.
   }
   /** Until then, a worker that could do the runs may only not be back. */
   const patientUntil = runs.size > 0 ? Date.now() + lease : 0;
@@ -1112,6 +1114,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       const [agent, checkout, shard = "", pinned = ""] = [query.get("queue"), query.get("checkout"), query.get("shard") ?? undefined, query.get("pinned") ?? undefined];
       const without = areasIn(query.get("without"));
       const packages = packagesIn(String(request.headers[PACKAGES] ?? "")); // Checked again, since root installs them.
+      const pictures = request.headers[PICTURES] === "yes";
       if (agent === null || checkout === null || packages === null || (shard !== "" && !IS_SHARD.test(shard)) || !without.every((area) => AREA.test(area)) || (pinned !== "" && pinned !== OWN && !isName(pinned))) return refuse(to, 400);
       const [split, wanted, why] = [query.get("split"), query.get("wanted"), query.get("why")]; // A hive test of an older hive gives none of them.
       const shards = shard === "" ? 1 : Number(shard.split("/")[1]);
@@ -1125,7 +1128,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
         queued = queuedAs(shards, Number(wanted), why);
         if (shards > 1) splits.set(split, { count: shards, began: null, ended: new Map() });
       }
-      const id = queue.add(agent, checkout, areas, shard, query.get("first") === "yes", pinned, without, split ?? "", packages);
+      const id = queue.add(agent, checkout, areas, shard, query.get("first") === "yes", pinned, without, split ?? "", packages, pictures);
       if (pinned !== "") pinnedLast.set(pinned, Date.now());
       let kept: Kept;
       try {
@@ -1137,10 +1140,10 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
         record(nameOf(checkout), howEnded("failed", undefined, { failed }), true);
         return refuse(to, 507, failed);
       }
-      const run = newRun(agent, checkout, areas, shard, without, packages, pinned, Date.now(), kept);
+      const run = newRun(agent, checkout, areas, shard, without, packages, pictures, pinned, Date.now(), kept);
       if (split !== null && pinned === "" && shard !== "") run.split = split;
       runs.set(id, run);
-      to.writeHead(200, { "x-run": id, [AREAS]: "yes", [SHARDS]: "yes", [PINNED]: "yes", [WITHOUT]: "yes", [PACKAGES]: "yes" });
+      to.writeHead(200, { "x-run": id, [AREAS]: "yes", [SHARDS]: "yes", [PINNED]: "yes", [WITHOUT]: "yes", [PACKAGES]: "yes", [PICTURES]: "yes" });
       startFollowing(id, run, to, 0);
       if (queued !== null) recordRun(run, queued); // Before settle, which may give the run to a worker and note that.
       settle();
@@ -1152,7 +1155,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       if (run === undefined) return refuse(to, 404);
       const from = Number(query.get("from"));
       if (!Number.isInteger(from) || from < 0 || from > run.kept.size()) return refuse(to, 400);
-      to.writeHead(200, { [AREAS]: "yes", [SHARDS]: "yes", [PINNED]: "yes", [WITHOUT]: "yes", [PACKAGES]: "yes" }).flushHeaders(); // Nothing more may come of it for long.
+      to.writeHead(200, { [AREAS]: "yes", [SHARDS]: "yes", [PINNED]: "yes", [WITHOUT]: "yes", [PACKAGES]: "yes", [PICTURES]: "yes" }).flushHeaders(); // Nothing more may come of it for long.
       startFollowing(id, run, to, from);
       missing.delete(id);
       settle();
