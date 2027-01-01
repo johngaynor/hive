@@ -7,7 +7,7 @@ It has two parts:
 - **The spec** says what the steps are, in plain [Open Factory Spec](https://github.com/warpdotdev/open-factory-spec).
   Each one is a folder in `factories/`. A step can have [steps inside it](docs/the-factory-spec.md#steps-inside-a-step), also by extending a shared blueprint.
 - **The engine** reads a spec, runs cards through it, and watches their pull requests.
-  It knows nothing about any one spec, so it runs others too, such as [the docs factory](docs/the-docs-factory.md#the-docs-factory).
+  It knows nothing about any one spec, so it runs the factories of [your spaces](docs/spaces.md#spaces).
 
 It also does [routines](docs/routines.md#routines), which end in a report and not in a pull request. `routines/` says where they are.
 
@@ -231,13 +231,12 @@ Each subject has a doc of its own in `docs/`:
 - [Secrets](docs/secrets.md): `hive secret`, which keeps a secret for agents in the macOS keychain, says whether it is there and takes it out.
 - [Benchmarks](docs/benchmarks.md): a factory's benchmark suites and tasks, how to run them, what hive refuses, and a trial's repo and card.
 - [The default factory](docs/the-default-factory.md): the steps that hive's own factory takes a card through, and the labels that change them.
-- [The docs factory](docs/the-docs-factory.md): hive's factory for a card that changes only docs, its steps and how to use it.
 - [A step's keys](docs/step-keys.md): the keys of a step or a gate: `x-model`, `x-web`, `x-subagents`, `x-may`, `x-mcp`, `x-findings` and `x-label`. Also a worker's effort, and the retired keys.
 - [The code](docs/the-code.md): how hive's own code is laid out.
 
 ## The default factory
 
-[`factories/default`](factories/default/factory.yaml) takes a card from its title to a pull request, in four steps:
+hive ships no factories. A space has [its own](docs/spaces.md#spaces), which extends a shared one. The shared default, which hive's own [`factories/default`](factories/default/factory.yaml) extends too, takes a card from its title to a pull request, in four steps:
 
 1. **plan** says what is wanted and how it will be built, or [breaks down a card](docs/breaking-a-card-down.md#breaking-a-card-down) that holds more than one thin slice.
 2. **build** makes the change the plan says, test first, and brings the branch up to date with origin's default branch.

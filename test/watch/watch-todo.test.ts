@@ -373,8 +373,9 @@ test("while hive can't tell the space's factory, or that is for another repo, th
         rmSync(other, { recursive: true });
         writeFileSync(path.join(acme, "hive.yaml"), "factory: defualt\n");
       },
-      "hive.yaml names the factory defualt, which neither the space nor hive has",
+      "hive.yaml names the factory defualt, which the space doesn't have",
     ],
+    [() => writeFileSync(path.join(acme, "hive.yaml"), "factory: hive:docs\n"), "hive.yaml names the factory hive:docs, but hive ships no factories"],
     [
       () => {
         const small = path.join(acme, "factories/small");
@@ -398,6 +399,7 @@ test("while hive can't tell the space's factory, or that is for another repo, th
     assert.ok(did.some((line) => line.startsWith("LAB: None of its issues in Todo is started: ") && line.includes(why)), did.join("\n"));
   }
   assert.ok(said[0]!.includes("hive space new <name> --repo"), "it says how to make a space");
+  assert.ok(said[3]!.includes("\n  hive space factory acme --extend docs"), `it says how to give the space a factory of its own: ${said[3]}`);
   assert.ok(!asked().some(({ query }) => query.includes('"unstarted"')), "Linear isn't asked for the list");
   assert.deepEqual(worktreesOf(checkout).worktrees, []);
 

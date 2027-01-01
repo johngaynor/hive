@@ -27,7 +27,6 @@ const acme = (t: TestContext, file: string | null, factories: string[] = []) => 
 /** Each row is what is named, the space's own factories, the factory as space-set.ts is given it, and the comment on the factory's line, in the file and as space-set.ts prints it. */
 const SETS: [what: string, own: string[], factory: string, comment: string, shown: string][] = [
   ["one of the space's own", ["small"], "space:small", "for now", "for now"],
-  ["one of hive's that the space has its own of by that name", ["default"], "hive:default", "for now", "for now"],
   ["one on a line with a control character, which it prints as a sign", ["small"], "space:small", "for\u001b[2K now", "for␛[2K now"],
 ];
 for (const [what, own, factory, comment, shown] of SETS) {
@@ -92,22 +91,22 @@ for (const [what, before, after, hiveYaml] of LINKED) {
   });
 }
 
-/** Each row is why the change is refused, how the space comes to be so, what is said, and what space-set.ts is given after look or apply, when it isn't the factory hive:nosuch. */
+/** Each row is why the change is refused, how the space comes to be so, what is said, and what space-set.ts is given after look or apply, when it isn't the factory space:nosuch. */
 const REFUSES: [what: string, make: (t: TestContext) => string, says: RegExp, args?: string[]][] = [
   ["hive doesn't know the kind of design", (t) => acme(t, `design:\n  system: ${SYSTEM}\n`), /^The logo design of the space acme can't be taken out, since hive doesn't know the design logo, only system and prototypes\.$/, ["design", "acme", "logo", "remove"]],
   ["the space names no such design any more", (t) => acme(t, `design:\n  system: ${SYSTEM}\n`), /^The space acme names no prototypes design, so nothing was written\.$/, ["design", "acme", "prototypes", "remove"]],
   ["the design's link isn't one on claude.ai", (t) => acme(t, `design:\n  system: ${SYSTEM} # the look\n`), /^The system design of the space acme can't be set, since design system has to be one https:\/\/claude\.ai\/ link with artifact in its path, not "https:\/\/example\.com\/artifact\/1"\.$/, ["design", "acme", "system", "set", "https://example.com/artifact/1"]],
   ["the design's link on claude.ai has no artifact in its path", (t) => acme(t, "factory: default\n"), /^The system design of the space acme can't be set, since design system has to be one https:\/\/claude\.ai\/ link with artifact in its path, not "https:\/\/claude\.ai\/chat\/1"\.$/, ["design", "acme", "system", "set", "https://claude.ai/chat/1"]],
   ["the space names that link for the design already", (t) => acme(t, `design:\n  system: ${SYSTEM}\n`), /^The space acme names that link for its system design already, so nothing was written\.$/, ["design", "acme", "system", "set", SYSTEM]],
-  ["the factory isn't there and has a control character in its name", (t) => acme(t, "factory: default\n"), /^The factory of the space acme can't be set, since hive:no␛such is no factory that it can name: [^\u001b]*$/, ["factory", "acme", "hive:no\u001bsuch"]],
-  ["the factory isn't there", (t) => acme(t, "factory: default\n"), /^The factory of the space acme can't be set, since hive:nosuch is no factory that it can name: .*hive ships no factory nosuch/],
+  ["the factory isn't there and has a control character in its name", (t) => acme(t, "factory: default\n"), /^The factory of the space acme can't be set, since space:no␛such is no factory that it can name: [^\u001b]*$/, ["factory", "acme", "space:no\u001bsuch"]],
+  ["the factory isn't there", (t) => acme(t, "factory: default\n"), /^The factory of the space acme can't be set, since space:nosuch is no factory that it can name: .*the space has no factory nosuch/],
   ["the file system can't read the hive.yaml", (t) => {
     const space = acme(t, null);
     mkdirSync(path.join(space, "hive.yaml")); // Refused on every machine, also for a user that may read every file.
     return space;
   }, /^EISDIR: /],
 ];
-for (const [what, make, says, args = ["factory", "acme", "hive:nosuch"]] of REFUSES) {
+for (const [what, make, says, args = ["factory", "acme", "space:nosuch"]] of REFUSES) {
   test(`when ${what}, space-set.ts prints why as refused, for a look and for a change, and leaves the space as it was`, (t) => {
     const space = make(t);
     const holds = () => readdirSync(space, { withFileTypes: true }).map((entry) => [entry.name, entry.isFile() ? readFileSync(path.join(space, entry.name), "utf8") : null]);
@@ -179,7 +178,7 @@ const NOT_UPDATED: [what: string, make: (behind: ReturnType<typeof behindSpace>)
   ["GitHub can't be asked at a look", ({ repo }) => (rmSync(repo, { recursive: true }), ["look", "update", "acme"]), /^The space acme can't be updated, since GitHub couldn't be asked for the newest commit of acme\/parts: /],
   ["the import file names the commit of the look already", ({ newer, file }) => after(asShown(), () => strict(path.join(path.dirname(file), ".."), newer)), CHANGED],
   ["the import file moved on to a newer commit than that of the look", ({ commit, file }) => after(asShown(), () => strict(path.join(path.dirname(file), ".."), commit((work) => writeFileSync(path.join(work, "newest"), "")))), CHANGED],
-  ["the space names the factory of the look no more", ({ space }) => after(asShown(), () => writeFileSync(path.join(space, "hive.yaml"), "factory: hive:default\n")), CHANGED],
+  ["the space names the factory of the look no more", ({ space, newer }) => after(asShown(), () => (strict(path.join(space, "factories/other"), newer), writeFileSync(path.join(space, "hive.yaml"), "factory: space:other\n"))), CHANGED],
 ];
 /** `args`, which were made before `does` ran. */
 function after(args: string[], does: () => unknown): string[] {
@@ -201,8 +200,8 @@ for (const [what, make, says] of NOT_UPDATED) {
 for (const verb of ["look", "apply"]) {
   test(`space-set.ts ${verb} fails on an error that is neither hive's nor the file system's with its line for the tile, control characters as signs, and leaves the hive.yaml as it was`, (t) => {
     const file = "factory: default\nissues: *a\u001bb\n"; // An alias to nothing, which the yaml package only finds as it writes the file, and quotes.
-    const space = acme(t, file);
-    const { status, stdout, stderr } = run(verb, "factory", "acme", "hive:default");
+    const space = acme(t, file, ["default"]);
+    const { status, stdout, stderr } = run(verb, "factory", "acme", "space:default");
     assert.deepEqual({ status, stdout, stderr }, { status: 1, stdout: "", stderr: "Error: Unresolved alias (the anchor must be set before the alias): a␛b\n" });
     assert.equal(readFileSync(path.join(space, "hive.yaml"), "utf8"), file);
   });
@@ -215,7 +214,7 @@ test("space-set.ts fails with how to call it, and changes nothing, when it is ca
   const file = `factory: default\ndesign:\n  system: ${SYSTEM}\n`;
   const space = acme(t, file);
   const design = ["apply", "design", "acme", "system"];
-  for (const args of [["set", "factory", "acme", "hive:default"], ["apply", "logo", "acme", "hive:default"], ["apply", "factory", "acme"], ["apply", "factory", "acme", "hive:default", "more"], design, [...design, ""], [...design, PROTOTYPES], [...design, "remove", "more"], [...design, "set"], [...design, "set", PROTOTYPES, "more"], ["look", "update"], ["look", "update", "acme", SHOWN], ["apply", "update", "acme"], ["apply", "update", "acme", "[half"], ["apply", "update", "acme", "[]"], ["apply", "update", "acme", "{}"], ["apply", "update", "acme", "[null]"], ["apply", "update", "acme", SHOWN.replace(/a{40}/, "main")], ["apply", "update", "acme", SHOWN, "more"]]) {
+  for (const args of [["set", "factory", "acme", "space:default"], ["apply", "logo", "acme", "space:default"], ["apply", "factory", "acme"], ["apply", "factory", "acme", "space:default", "more"], design, [...design, ""], [...design, PROTOTYPES], [...design, "remove", "more"], [...design, "set"], [...design, "set", PROTOTYPES, "more"], ["look", "update"], ["look", "update", "acme", SHOWN], ["apply", "update", "acme"], ["apply", "update", "acme", "[half"], ["apply", "update", "acme", "[]"], ["apply", "update", "acme", "{}"], ["apply", "update", "acme", "[null]"], ["apply", "update", "acme", SHOWN.replace(/a{40}/, "main")], ["apply", "update", "acme", SHOWN, "more"]]) {
     const { status, stdout, stderr } = run(...args);
     assert.deepEqual([status, stdout], [1, ""], args.join(" "));
     assert.match(stderr, /Error: Give look or apply, and then factory, the space's name and the factory, .* or design, the space's name, the kind of design and either set and its link or remove, as in look design acme system remove, or update and the space's name, and with apply the imports that the look gave, as JSON\.$/m);

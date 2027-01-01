@@ -13,7 +13,7 @@ import { runRoutine } from "../../src/routine/routine.ts";
 import { findRoutines } from "../../src/routine/source.ts";
 import { sharedRepo, sharedRoutine, tempFolder } from "../factory/imports-shared.ts";
 import { ROUTINES, shippedRoutine, unfetchShipped } from "../factory/shipped-shared.ts";
-import { API_KEY, ROUTINE, answered, clonedRepo, commands, event, fakeClaude, fakeGhIssue, fakeKeychain, inSpace, linkSecondRepo, ownSpaceFolder, setAccount, setBilling, setEnv, subagentEvent, subagentStarted, swap } from "../fake-claude.ts";
+import { API_KEY, DEFAULT, ROUTINE, answered, clonedRepo, commands, event, fakeClaude, fakeGhIssue, fakeKeychain, inSpace, linkSecondRepo, ownDefault, ownSpaceFolder, setAccount, setBilling, setEnv, subagentEvent, subagentStarted, swap } from "../fake-claude.ts";
 import { FACTORY, asks } from "../fake-cli.ts";
 import { heldFolder, holdFactory } from "../held-factory.ts";
 import { CLI, addRoutine, cutShortIn, endedIn, hive, numbered, stateOf, testing } from "./routine-shared.ts";
@@ -311,9 +311,9 @@ for (const [what, change, where, below] of LISTS) {
   });
 }
 
-test("hive do with no name, in a repo whose space names the default factory that hive ships, lists its automation update-readme below the routines", (t) => {
+test("hive do with no name, in a repo whose space's own factory gets the automation update-readme from the shared one that it extends, lists it below the routines", (t) => {
   const { checkout } = clonedRepo(t, { space: false });
-  inSpace(t, checkout, { file: "factory: hive:default\n" });
+  cpSync(DEFAULT, ownDefault(inSpace(t, checkout)), { recursive: true });
   const { status, stdout, stderr } = hive(checkout, "do");
   assert.deepEqual([status, stderr], [0, ""]);
   assert.equal(belowRoutines(stdout), `\n\nThe automations of the factory default, each started with node ${CLI} do <automation>:\n  update-readme   Update README\n`);

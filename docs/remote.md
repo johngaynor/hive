@@ -139,7 +139,7 @@ It takes no arguments. It gives each space in `~/.hive/spaces` with its repos, a
     },
     {
       "name": "beta",
-      "why": "<path> names the factory small, which neither the space nor hive has.",
+      "why": "<path> names the factory small, which the space doesn't have.",
       "repos": [{ "name": "app", "why": null }]
     }
   ]

@@ -135,7 +135,7 @@ function wrongFor(link: LinkOrWhy, links: LinkOrWhy[], listing: SpaceListing): W
 const PLACES = /^(?:[\w@./-]*[./][\w@./-]*: )*(?:[\w@./-]*[./][\w@./-]*(?=:)|[\w@./-]*\.(?:ya?ml|md)(?= ))/;
 
 /** Where resolveFactory quotes what a hive.yaml names as a factory, up to the end, when that isn't one plain word, maybe after a prefix. */
-const NO_NAME = /names the factory (?![\p{L}\p{N}_.-]+(?::[\p{L}\p{N}_.-]+)?, (?:which neither |but (?:the space has|hive ships) no |but the repo [\p{L}\p{N}_.-]+ has no folder |but [\p{L}\p{N}_.-]+: is no )).*/su;
+const NO_NAME = /names the factory (?![\p{L}\p{N}_.-]+(?::[\p{L}\p{N}_.-]+)?, (?:which the space doesn't have|but the space has no |but hive ships no factories|but the repo [\p{L}\p{N}_.-]+ has no folder |but [\p{L}\p{N}_.-]+: is no )).*/su;
 
 /** A problem with what a hive.yaml names as a factory, without why the file isn't YAML, and without what it names when that is no plain word, since each can quote a line with a command or a key in it. */
 const unquoted = (problem: string): string => problem.replace(/(\/hive\.yaml isn't YAML): .*/s, "$1.").replace(NO_NAME, "names a factory that hive can't find.");

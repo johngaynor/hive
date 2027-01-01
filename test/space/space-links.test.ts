@@ -267,9 +267,9 @@ function lookOf(checkout: string): { files: string[]; status: string } {
   return { files: readdirSync(checkout).sort(), status: git(checkout, "status", "--porcelain") };
 }
 
-test("hive space remove deletes the space, its links and its own factories, and the repo is still there, and a card under way through hive's factory keeps it", (t) => {
+test("hive space remove deletes the space, its links and its own factories, and the repo is still there, and a card under way through a factory in a folder elsewhere keeps it", (t) => {
   const { checkout, space, name, link } = spaced(t);
-  const card = "Keeps hive's factory";
+  const card = "Keeps its factory";
   const { folder } = makeWorktree(checkout, card);
   saveRun({ ...newRun(card, folder), factory: DEFAULT });
   const before = lookOf(checkout);

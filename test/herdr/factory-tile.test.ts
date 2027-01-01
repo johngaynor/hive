@@ -54,14 +54,14 @@ const AUDITED_GRAPH = (() => {
   }
 })();
 /** What space.ts prints of a factory, whose graph has one step that is called as it is. */
-const factory = (name: string, whose: "space" | "hive", more: object = {}) => ({ name, whose, folder: `/${whose}/factories/${name}`, called: `${whose}'s factory ${name}`, used: false, graph: one(`${whose}-${name}`), ...more });
-const DEFAULT = factory("default", "hive", { used: true });
-const DOCS = factory("docs", "hive");
-const OWN_DEFAULT = factory("default", "space");
+const factory = (name: string, whose: "space" | "repo", more: object = {}) => ({ name, whose, folder: `/${whose}/factories/${name}`, called: `${whose}'s factory ${name}`, used: false, graph: one(`${whose}-${name}`), ...more });
+const DEFAULT = factory("default", "space", { used: true });
+const DOCS = factory("docs", "space");
+const REPOS_DEFAULT = factory("default", "repo");
 const BROKEN = factory("broken", "space", { graph: undefined, problems: ["factory.yaml: isn't YAML", "steps: has none"] });
-const having = (factories: object[], name = "acme") => says({ space: { name, folder: `/spaces/${name}`, label: `Space/${name}`, claudeMd: false, uses: "hive's factory default", factories, repos: [], designs: [{ kind: "system" }, { kind: "prototypes" }] } });
-const DEFAULT_SAYS = ["hive's factory default", ...oneSays("hive-default")];
-const DOCS_SAYS = ["hive's factory docs", ...oneSays("hive-docs")];
+const having = (factories: object[], name = "acme") => says({ space: { name, folder: `/spaces/${name}`, label: `Space/${name}`, claudeMd: false, uses: "space's factory default", factories, repos: [], designs: [{ kind: "system" }, { kind: "prototypes" }] } });
+const DEFAULT_SAYS = ["space's factory default", ...oneSays("space-default")];
+const DOCS_SAYS = ["space's factory docs", ...oneSays("space-docs")];
 const BROKEN_SAYS = ["space's factory broken", "can't be used", "- factory.yaml: isn't YAML", "- steps: has none"];
 
 const herdrSpace = (id: string, more: object = {}) => ({ id, name: id, active: true, folder: `/code/${id}`, tabs: [], ...more });
@@ -110,9 +110,9 @@ const DRAWS: [what: string, more: object, reads: object[], texts: string[], red:
   [
     "a factory with gates, every badge, a chip and a labelled edge",
     {},
-    [having([factory("full", "hive", { used: true, graph: FULL })])],
+    [having([factory("full", "space", { used: true, graph: FULL })])],
     [
-      ...["hive's factory full", "start", "end"],
+      ...["space's factory full", "start", "end"],
       ...["build", "foreman", "main session", "default model", "web", "may: edit", "card Flow/research"],
       ...["check", "checker", "fresh session", "sonnet", "may: read", "back to check: It isn't done."],
       ...["Flow/fast", "It passed."],
@@ -122,9 +122,9 @@ const DRAWS: [what: string, more: object, reads: object[], texts: string[], red:
   [
     "a label with its when on an edge between two steps, and on a chip",
     {},
-    [having([factory("labels", "hive", { used: true, graph: BY_LABEL })])],
+    [having([factory("labels", "space", { used: true, graph: BY_LABEL })])],
     [
-      ...["hive's factory labels", "start", "end"],
+      ...["space's factory labels", "start", "end"],
       ...["triage", "foreman", "main session", "opus"],
       ...["fast", "foreman", "main session", "opus"],
       ...["plan", "foreman", "main session", "opus", "back to plan: Flow/again · It fails."],
@@ -135,9 +135,9 @@ const DRAWS: [what: string, more: object, reads: object[], texts: string[], red:
   [
     "a step with steps inside it, whose worker shares one session among its own there",
     {},
-    [having([factory("audited", "hive", { used: true, graph: AUDITED_GRAPH })])],
+    [having([factory("audited", "space", { used: true, graph: AUDITED_GRAPH })])],
     [
-      ...["hive's factory audited", "start", "end"],
+      ...["space's factory audited", "start", "end"],
       ...["triage", "lead", "main session", "opus"],
       ...["first", "auditor", "shared session", "opus", "may: read"],
       ...["count", "checker", "fresh session", "opus", "may: read"],
@@ -169,7 +169,7 @@ for (const [what, more, reads, texts, red] of DRAWS) {
 test("the Factory tile has its title in the design's frame, and its chart scrolls both ways under the head line, with the gates of a step in a tooltip and no card on one", async () => {
   const it = await tiles();
   world.kept["hive-seen"] = { ...told("s1", "Space/acme"), cards: [{ id: "LAB-1", name: "one", title: "One", status: "Working", steps: ["build"], at: 0, factory: "/hive/factories/full" }] };
-  await it.answer(having([factory("full", "hive", { used: true, graph: FULL })]));
+  await it.answer(having([factory("full", "space", { used: true, graph: FULL })]));
   const { ids, texts } = it.see();
   const { edge, corner, fill, whole, kids: [head, body, ...more] } = ids.get("tile");
   assert.deepEqual([edge, corner, fill, whole, head.kids, head.color, head.textSize, head.bold, more], ["border", 8, "background", true, ["Factory"], "foreground", 13, true, []]);
@@ -192,11 +192,11 @@ const goTo = (id: string, label: string) => {
   world.spaces = [herdrSpace(id)];
   world.kept["hive-seen"] = told(id, label);
 };
-const ALL = [DEFAULT, DOCS, OWN_DEFAULT, BROKEN];
+const ALL = [DEFAULT, DOCS, REPOS_DEFAULT, BROKEN];
 /** Each row is which of ALL is clicked, what happens after that, and what the tile then says. */
 const CLICKS: [what: string, clicked: number, after: (it: Awaited<ReturnType<typeof tiles>>) => Promise<void>, texts: string[]][] = [
   ["that factory", 1, async () => {}, DOCS_SAYS],
-  ["a space's own default, and not hive's in use", 2, async () => {}, ["space's factory default", ...oneSays("space-default")]],
+  ["a repo's default, and not the space's own in use", 2, async () => {}, ["repo's factory default", ...oneSays("repo-default")]],
   ["what is wrong with one that can't be used", 3, async () => {}, BROKEN_SAYS],
   ["that factory still after another read", 1, async (it) => it.answer(having(ALL)), DOCS_SAYS],
   ["that factory still under why a read failed", 1, async (it) => it.answer(FAILS), [FAILED, ...DOCS_SAYS]],

@@ -8,7 +8,6 @@
 import { homedir } from "node:os";
 import path from "node:path";
 import { HiveError } from "../error.ts";
-import { HIVE } from "../git/code.ts";
 import { inOneLine } from "../plain.ts";
 import { count } from "../runner/runs.ts";
 import { goodIn, skippedShown } from "./record.ts";
@@ -312,9 +311,8 @@ export function table(figures: Figures): string {
   ].join("\n");
 }
 
-/** What to call the factory in `folder`: as a space's hive.yaml names it when hive ships it, and else by its path. */
+/** What to call the factory in `folder`: its path, with ~ for the home folder. */
 function called(folder: string): string {
-  if (path.dirname(folder) === path.join(HIVE, "factories")) return inOneLine(`hive:${path.basename(folder)}`);
   const home = `${homedir()}${path.sep}`;
   return inOneLine(folder.startsWith(home) ? `~${path.sep}${folder.slice(home.length)}` : folder);
 }
