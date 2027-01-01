@@ -5,7 +5,7 @@
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { HiveError } from "../error.ts";
-import { changeRepo, newSpace, removeSpace, renameSpace, setDesign, setFactory, setRepoFactory } from "../space/edit.ts";
+import { changeRepo, extendFactory, newSpace, removeSpace, renameSpace, setDesign, setFactory, setRepoFactory } from "../space/edit.ts";
 import type { SpaceChange, SpaceRemoval } from "../space/edit.ts";
 import { fail, say } from "./out.ts";
 import { USAGE } from "./usage.ts";
@@ -46,19 +46,25 @@ export function spaceRepo(rest: string[]): void {
   });
 }
 
-/** hive space factory, with what follows `factory`: sets the factory that the space's hive.yaml names, or with --repo the one that it names for that repo, which --remove takes out, and says what it wrote, for a person or with --json for a program. A set of arguments that it can't take is the usage, with exit 2. */
+/** hive space factory, with what follows `factory`: sets the factory that the space's hive.yaml names, or with --repo the one that it names for that repo, which --remove takes out, or with --extend gives the space one of its own and sets that, and says what it wrote, for a person or with --json for a program. A set of arguments that it can't take is the usage, with exit 2. */
 export function spaceFactory(rest: string[]): void {
   let parsed;
   try {
-    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { repo: { type: "string" }, remove: { type: "boolean" }, "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
+    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { repo: { type: "string" }, extend: { type: "string" }, source: { type: "string" }, remove: { type: "boolean" }, "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
   } catch {
     return fail(USAGE, 2);
   }
   const { positionals, values } = parsed;
-  const { repo } = values;
+  const { repo, extend, source } = values;
   const [remove, dryRun] = [values.remove === true, values["dry-run"] === true];
-  if (positionals.length !== (remove ? 1 : 2) || (remove && repo === undefined)) return fail(USAGE, 2);
+  if (positionals.length !== (remove || extend !== undefined ? 1 : 2) || (remove && (repo === undefined || extend !== undefined)) || (source !== undefined && extend === undefined)) return fail(USAGE, 2);
   const name = positionals[0]!;
+  if (extend !== undefined) {
+    const whose = repo === undefined ? "" : `, for its repo ${repo},`;
+    return sayChange(values.json === true, () => extendFactory({ space: name, extend, source, repo, dryRun }), ({ space, folder, written }) =>
+      written ? `Gave the space ${space} its own factory ${extend}${whose} in ${folder}:` : `The space ${space} would get its own factory ${extend}${whose} in ${folder}, but --dry-run writes nothing:`,
+    );
+  }
   if (repo !== undefined) {
     return sayChange(values.json === true, () => setRepoFactory({ space: name, repo, factory: remove ? null : positionals[1]!, dryRun }), ({ space, folder, written, hiveYaml }) => {
       if (remove && hiveYaml.removed.length === 0) return `Nothing to take out of the space ${space} in ${folder}:`;
@@ -172,8 +178,9 @@ function spaceRemovalText({ space, folder, removed, links, factories, untouched 
 }
 
 /** What a hive space command changed, or would change, for a person, under `header`. */
-function spaceChangeText(header: string, { hiveYaml, links, notFor, untouched }: SpaceChange): string {
+function spaceChangeText(header: string, { files = [], hiveYaml, links, notFor, untouched }: SpaceChange): string {
   const lines = [header];
+  for (const { file, text } of files) lines.push(`  ${file}:`, ...text.trimEnd().split("\n").map((line) => `    + ${line}`));
   if (hiveYaml.removed.length + hiveYaml.added.length > 0) lines.push("  hive.yaml:", ...hiveYaml.removed.map((line) => `    - ${line}`), ...hiveYaml.added.map((line) => `    + ${line}`));
   for (const { link, to } of links.made) lines.push(`  ${link} → ${to}`);
   for (const { link, to } of links.removed) lines.push(`  ${link} → ${to}, removed`);
