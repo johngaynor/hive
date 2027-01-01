@@ -48,7 +48,7 @@ import { noteDispatched } from "../card/log.ts";
 import { plain } from "../plain.ts";
 import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
-import { AREA, AREAS, DISPATCHING, HOST, IS_SHARD, LIMIT, LONGEST_LINE, MOST_WAITING, OTHER_HIVE, OWN, PACKAGES, PICTURES, PINNED, PORT, PROTOCOL, SHARD, SHARDS, WITHOUT, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, ownAddress, ownName, packagesIn, shownName, textsFrom, workerKey, workerLine } from "./reach.ts";
+import { AREA, AREAS, DISPATCHING, HELD, HOST, IS_SHARD, LIMIT, LONGEST_LINE, MOST_WAITING, OTHER_HIVE, OWN, PACKAGES, PICTURES, PINNED, PORT, PROTOCOL, SHARD, SHARDS, WITHOUT, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, ownAddress, ownName, packagesIn, shownName, textsFrom, workerKey, workerLine } from "./reach.ts";
 import type { CancelledRun, Line, Purged, State, WorkerState } from "./reach.ts";
 import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
@@ -94,9 +94,6 @@ const NO_MATCH = "its hive doesn't match the dispatcher's. Update hive on both c
 
 /** Why a worker gets no runs that has the name of this computer. */
 const NAME_TAKEN = "the dispatcher's own computer has this name, in its ~/.hive/name. Give this worker another, after the address.";
-
-/** Why a worker gets no runs that is held. */
-const HELD = "2 runs failed on it before any test started";
 
 /** Why a worker doesn't get a run again of which it sent a line that no worker sends, such as one that is too long. It has nothing of that line. */
 const BAD_LINE = "sent a line that isn't valid";
