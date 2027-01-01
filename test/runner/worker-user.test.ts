@@ -260,7 +260,9 @@ test("the pictures that the tests make are sent after their output, as the user 
     assert.deepEqual([more, failed], [0, null]);
     if (user !== "") assert.equal(readFileSync(at("mode"), "utf8"), "drwx------\n"); // Anywhere else, only this user can open the folder above it.
     assert.equal(calls().filter((call) => /^-n install -d -o tester -g tester -m 700 .*\/pictures$/.test(call)).length, user === "" ? 0 : 1);
-    assert.equal(calls().filter((call) => call.startsWith("-n -H -u tester bash -c no_pictures ")).length, user === "" ? 0 : 1);
+    const sends = calls().flatMap((call, at) => (call.startsWith("-n -H -u tester bash -c no_pictures ") ? [at] : []));
+    assert.equal(sends.length, user === "" ? 0 : 1);
+    if (user !== "") assert.equal(calls().slice(0, sends[0]).filter((call) => call === "-n pkill -TERM -U tester").length, 2, "what an earlier run left is stopped, and what these tests left, which could print in between");
     for (const folder of [at("runs"), path.join(home, "hive-tests"), path.join(home, ".hive/test-runs")]) assert.deepEqual(existsSync(folder) ? readdirSync(folder) : [], [], folder);
   }
 });

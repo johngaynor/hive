@@ -80,14 +80,33 @@ exit ${code}`;
   });
 }
 
+test("big pictures come back whole, and none of their bytes show, while something that the tests left running goes on printing", async (t) => {
+  const { home } = await startDispatcher(
+    t,
+    `cd "\${HIVE_TESTS_PICTURES:?}" || exit 9
+for name in a b c; do { ${SIGN}; head -c ${5 * MB - SIGNATURE.length} /dev/urandom; } > $name.png; cp $name.png "$HOME/made-$name.png"; done
+while echo "GET /"; do sleep 0.002; done 2> /dev/null &
+exit 0`,
+  );
+  const { checkout } = repoWithFile(t);
+  const { status, stdout, stderr } = hiveTest(checkout);
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(saidOf(stderr), ["The tests made 3 pictures, which are in .hive-screens/."]);
+  for (const name of ["a.png", "b.png", "c.png"]) assert.ok(readFileSync(path.join(screensOf(checkout), name)).equals(readFileSync(path.join(home, `made-${name}`))), name);
+  const printed = stdout.split("\n").filter((line) => line !== "" && line !== "GET /");
+  assert.ok(stdout.includes("GET /\n") && printed.length === 0, printed.join("\n").slice(0, 300));
+});
+
 /** What a run of the stand-in dispatcher is told by its worker. */
 const out = (bytes: string | Buffer): Line => ({ out: Buffer.from(bytes).toString("base64") });
 const base64 = (text: string | Buffer) => Buffer.from(text).toString("base64");
 
 /** A picture as worker.sh sends it, with the size that it has unless another is given. */
 function sent(name: string, bytes: Buffer, size = bytes.length): Line[] {
-  const pieces = Array.from({ length: Math.ceil(bytes.length / 45_000) }, (_, i) => bytes.subarray(i * 45_000, (i + 1) * 45_000));
-  return [out(`\x1epicture\n${base64(name)} ${size}\n\x1e`), ...pieces.map((piece) => out(`\x1epiece\n${base64(name)}\n${base64(piece)}\n\x1e`))];
+  const pieces = Array.from({ length: Math.ceil(bytes.length / 2250) }, (_, i) => bytes.subarray(i * 2250, (i + 1) * 2250));
+  const marks = pieces.map((piece) => `\x1epiece\n${base64(name)}\n${base64(piece)}\n\x1e`);
+  const lines = Array.from({ length: Math.ceil(marks.length / 20) }, (_, i) => out(marks.slice(i * 20, (i + 1) * 20).join("")));
+  return [out(`\x1epicture\n${base64(name)} ${size}\n\x1e`), ...lines];
 }
 
 interface Sent {

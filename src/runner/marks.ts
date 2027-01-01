@@ -20,8 +20,8 @@ const MARK_IN_PART = /\x1e(?:[\dms., ]*|[failed]{1,6}|failed\n(?:(?:f|  )[^\n\x1
  * could be sent. Each name, each piece and that why are in base64. The other is
  * one that has come only in part, as above.
  */
-const PICTURE_MARK = /\x1e(?:picture\n([\w+/=]{1,1100}) (\d{1,12})|piece\n([\w+/=]{1,1100})\n([\w+/=]{1,60000})|left-out\n([\w+/=]{1,1100}) ([a-z]{1,10})|left-out-more\n(\d{1,12})|no-pictures\n([\w+/=]{1,4000}))\n\x1e/g;
-const PICTURE_MARK_IN_PART = /\x1e(?:[a-z-]{1,13}|picture\n(?:[\w+/=]{1,1100}(?: \d{0,12}\n?)?)?|piece\n(?:[\w+/=]{1,1100}(?:\n(?:[\w+/=]{1,60000}\n?)?)?)?|left-out\n(?:[\w+/=]{1,1100}(?: [a-z]{0,10}\n?)?)?|left-out-more\n\d{0,12}\n?|no-pictures\n(?:[\w+/=]{1,4000}\n?)?)$/;
+const PICTURE_MARK = /\x1e(?:picture\n([\w+/=]{1,1100}) (\d{1,12})|piece\n([\w+/=]{1,1100})\n([\w+/=]{1,3000})|left-out\n([\w+/=]{1,1100}) ([a-z]{1,10})|left-out-more\n(\d{1,12})|no-pictures\n([\w+/=]{1,4000}))\n\x1e/g;
+const PICTURE_MARK_IN_PART = /\x1e(?:[a-z-]{1,13}|picture\n(?:[\w+/=]{1,1100}(?: \d{0,12}\n?)?)?|piece\n(?:[\w+/=]{1,1100}(?:\n(?:[\w+/=]{1,3000}\n?)?)?)?|left-out\n(?:[\w+/=]{1,1100}(?: [a-z]{0,10}\n?)?)?|left-out-more\n\d{0,12}\n?|no-pictures\n(?:[\w+/=]{1,4000}\n?)?)$/;
 
 /** How many tests have ended, and how many there are in all, or 0 when they don't say. */
 export interface Counts {

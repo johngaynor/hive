@@ -695,8 +695,10 @@ send_pictures() {
     sent=$sent$name/
     folded=$(printf %s "$name" | base64 | tr -d '\n')
     printf '\036picture\n%s %s\n\036' "$folded" "$size"
-    # No more than that size, as something that the tests left running can still write to it.
-    head -c "$size" < "$name" | base64 | tr -d '\n' | fold -w 60000 | awk -v name="$folded" '{ printf "\036piece\n"; print name; print; printf "\036" }'
+    # No more than that size, as something that the tests left running can still write to it. It
+    # can print too, so each piece goes out in one write, of less than 4096 bytes, which
+    # nothing else can come in the middle of.
+    head -c "$size" < "$name" | base64 | tr -d '\n' | fold -w 3000 | awk -v name="$folded" '{ printf "%s", "\036piece\n" name "\n" $0 "\n\036"; fflush() }'
   done
   [ "$left" -le 10 ] || printf '\036left-out-more\n%s\n\036' "$((left - 10))"
   return 0
@@ -706,12 +708,15 @@ send_pictures() {
 # tests can have put a link in its place, which isn't followed. What they left running can still
 # change it. So it first goes where that can't reach it, and is looked at again there. Where the
 # tests have a user of their own, they can't replace it, and that user reads it, so that
-# nothing in it leads this one to a file that they can't read.
+# nothing in it leads this one to a file that they can't read. sudo may pass on what that user
+# prints in other pieces than it was written in, so all else of that user's is stopped first,
+# as finish does too, which also says so when it can't be.
 pictures_mark() {
   local folder=$own/pictures replaced="the tests replaced their folder"
   if [ ! -d "$folder" ] || [ -L "$folder" ]; then
     no_pictures "$replaced"
   elif [ -n "$tester" ]; then
+    stop_tester > /dev/null
     sudo -n -H -u "$tester" bash -c "$(declare -f no_pictures send_pictures)"'; send_pictures "$1"' hive "$folder" 2> "$book/said" || no_pictures "$(cat "$book/said")"
   elif ! mv "$folder" "$book/pictures" 2> "$book/said"; then
     no_pictures "$(cat "$book/said")"
