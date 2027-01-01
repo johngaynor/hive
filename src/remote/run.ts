@@ -1,6 +1,6 @@
 // hive remote: the one process on a computer that answers AI apps how the cards
-// stand, which spaces there are and which of hive's services run, and for one that may
-// act stops, answers and resumes a card, or keeps a request to approve or start one,
+// stand, which spaces there are, which of hive's services run and which runs of the
+// tests wait and run, and for one that may act stops, answers and resumes a card, or keeps a request to approve or start one,
 // which the notifier sends to the human, as an MCP server. It is kept to one by a lock, as the dispatcher and the notifier are.
 // Another computer reaches it only on the address that the user names in
 // ~/.hive/address. But for the card that it stops, answers or resumes, it changes

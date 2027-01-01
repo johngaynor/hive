@@ -22,6 +22,7 @@ import { listCards } from "./cards.ts";
 import { answerCard, resumeCard } from "./go-on.ts";
 import { getCardHandoffs } from "./handoffs.ts";
 import { getCardLog } from "./log.ts";
+import { listTestRuns } from "./runs.ts";
 import { listServices } from "./services.ts";
 import { listSpaces } from "./spaces.ts";
 import { askStart } from "./start.ts";
@@ -148,6 +149,17 @@ const TOOLS: Tool[] = [
     },
     does: "list the services",
     call: listServices,
+  },
+  {
+    definition: {
+      name: "list_test_runs",
+      description:
+        "Lists the runs of the tests that hive's dispatcher has waiting or running, those that run first. Use it to say which tests run now, on which machine and since when, and which still wait for one. dispatcher_runs says whether the dispatcher runs: while it doesn't, runs has what it left, and nothing goes on with those until a dispatcher starts. Each run has: id, its number; checkout, the name of the folder that it was handed in from, which for a card is the name of its worktree, as list_cards gives it; areas, the areas of the tests that it is of, where none stands for all the tests; shard, such as 2/4 for the second of four parts that the tests were split into, each of which is a run of its own, or null; status, which is running or waiting; machine, the machine that has it; and started, since when that has it, in UTC. machine and started are null for a run that waits. The runs that wait are in the order of their numbers, which isn't always the order in which they will start. It has no run that has ended, and doesn't say how far a run is. It changes and cancels nothing.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      annotations: { readOnlyHint: true },
+    },
+    does: "list the test runs",
+    call: listTestRuns,
   },
   {
     definition: {

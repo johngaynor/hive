@@ -1,6 +1,7 @@
 // The runs of the tests that the dispatcher was handed, in a table that it alone
-// opens. Each agent has a queue of its own, which is a card, a routine, or a
-// checkout where the human runs the tests. The queues take turns, so that no
+// writes to. hive remote reads it too, with readRuns, which can't change it. Each
+// agent has a queue of its own, which is a card, a routine, or a checkout where the
+// human runs the tests. The queues take turns, so that no
 // agent's runs make the others wait for all of them. A run that is marked first,
 // as those of a step with `x-tests: first` are, goes out before every run that
 // isn't, and the queues of such runs take turns among themselves the same way.
@@ -10,6 +11,7 @@
 // The table outlasts the dispatcher, so that the next one goes on with the runs
 // that have not ended. What else that takes of each run is in kept.ts.
 
+import { statSync } from "node:fs";
 import { areasIn } from "./reach.ts";
 
 type Sqlite = typeof import("node:sqlite");
@@ -140,12 +142,52 @@ const PUT_BACK = `
 UPDATE runs SET status = 'waiting', worker_id = NULL, worker_process = NULL, take_id = NULL, tools = NULL, lease_expires_at = NULL, started_at = NULL,
 back_from = coalesce(?, back_from) WHERE id = ?`;
 
+/** How long to wait for someone else who has the table just then, in milliseconds. */
+const PATIENCE = 5000;
+
+/** The columns that the table has, or none when it isn't there. */
+function columnsOf(table: InstanceType<Sqlite["DatabaseSync"]>): Set<unknown> {
+  return new Set(table.prepare("SELECT name FROM pragma_table_info('runs')").all().map(({ name }) => name));
+}
+
+/** A run that waits or runs, as the table has it. */
+export interface Listed {
+  id: number;
+  /** The folder that it was handed in from, or null in a table of an older hive that didn't keep it. */
+  checkout: string | null;
+  /** As in Left. */
+  areas: string[];
+  /** As in Left. */
+  shard: string;
+  status: "waiting" | "running";
+  /** The worker that has it, or null while it waits. */
+  worker: string | null;
+  /** Since when that worker has it, in milliseconds since 1970, or null while it waits. */
+  startedAt: number | null;
+}
+
+/** The runs in `file` that wait or run, by their ids, for whoever isn't the dispatcher. It only reads: with no file or no table there are none, and it makes neither. It throws when the table can't be read. */
+export function readRuns(file: string): Listed[] {
+  if (statSync(file, { throwIfNoEntry: false }) === undefined) return [];
+  const { DatabaseSync } = loadSqlite();
+  const table = new DatabaseSync(file, { readOnly: true, timeout: PATIENCE });
+  try {
+    const there = columnsOf(table);
+    if (there.size === 0) return [];
+    const added = ["checkout", "areas", "shard"].map((column) => (there.has(column) ? column : `NULL AS ${column}`)); // One of an older hive may not have them.
+    const rows = table.prepare(`SELECT id, status, worker_id AS worker, started_at AS startedAt, ${added.join(", ")} FROM runs WHERE status IN ('waiting', 'running') ORDER BY id`).all();
+    return (rows as unknown as (Omit<Listed, "areas" | "shard"> & { areas: string | null; shard: string | null })[]).map(({ id, checkout, areas, shard, status, worker, startedAt }) => ({ id, checkout, areas: areasIn(areas), shard: shard ?? "", status, worker, startedAt }));
+  } finally {
+    table.close();
+  }
+}
+
 /** Opens the table in `file`, and makes it when it isn't there. */
 export function openQueue(file: string): Queue {
   const { DatabaseSync } = loadSqlite();
-  const table = new DatabaseSync(file, { timeout: 5000 }); // Someone may be reading it just then, as with sqlite3.
+  const table = new DatabaseSync(file, { timeout: PATIENCE }); // Someone may be reading it just then, as with sqlite3.
   table.exec(TABLE);
-  const there = new Set(table.prepare("SELECT name FROM pragma_table_info('runs')").all().map(({ name }) => name));
+  const there = columnsOf(table);
   for (const column of ADDED) if (!there.has(column)) table.exec(`ALTER TABLE runs ADD COLUMN ${column} TEXT`);
   const insert = table.prepare("INSERT INTO runs (agent_id, checkout, areas, shard, first, pinned, left_out, split, packages, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?)");
   const ofSplit = table.prepare(`SELECT id FROM runs WHERE split = ? AND NOT ${IS_PINNED} LIMIT 1`);
