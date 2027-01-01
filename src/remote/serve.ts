@@ -20,6 +20,7 @@ import { approveCard } from "./approve.ts";
 import { getCard } from "./card.ts";
 import { listCards } from "./cards.ts";
 import { answerCard, resumeCard } from "./go-on.ts";
+import { getCardHandoffs } from "./handoffs.ts";
 import { getCardLog } from "./log.ts";
 import { listServices } from "./services.ts";
 import { listSpaces } from "./spaces.ts";
@@ -58,6 +59,9 @@ const MOST_TEXT = 4000;
 
 /** The most lines of a card's log that are given. */
 const MOST_LINES = 100;
+
+/** The most hand-offs of a card that are given. */
+const MOST_HANDOFFS = 20;
 
 const TOOLS: Tool[] = [
   {
@@ -116,7 +120,23 @@ const TOOLS: Tool[] = [
       annotations: { readOnlyHint: true },
     },
     does: "read the card's log",
-    call: ({ card, lines }) => getCardLog(cardNamed("get_card_log", card), countOf(lines)),
+    call: ({ card, lines }) => getCardLog(cardNamed("get_card_log", card), countOf("get_card_log", "lines", lines, MOST_LINES)),
+  },
+  {
+    definition: {
+      name: "get_card_handoffs",
+      description:
+        "Gives the last hand-offs of one hive card's current run, the oldest of them first. Use it to say what an earlier step of the card said, such as its plan or its review, or what the human answered before. There is one for each time that a step ended by itself, and for a step that an older hive skipped, whose text says so. Each has: step, the step's name; text, what the step handed on, asked or failed with; next, the step that it sent the card to, or end after the last one, and null when the step wasn't done; asked_you, whether the step stopped to ask the human; answers, what the human answered to that, or said at a gate after the step or while the card's breakdown into sub-issues wasn't finished, in turn; and note, what hive's watch sent the card back for after it, such as a failed check or the human's review, or null. An answer or a note may have sent the card elsewhere than next says. of is how many hand-offs the run has in all. A card whose first step hasn't ended yet has none.",
+      inputSchema: {
+        type: "object",
+        properties: { card: CARD, last: { type: "integer", minimum: 1, maximum: MOST_HANDOFFS, description: `How many hand-offs to give, from 1 to ${MOST_HANDOFFS}. Without it, 5.` } },
+        required: ["card"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true },
+    },
+    does: "read the card's hand-offs",
+    call: ({ card, last }) => getCardHandoffs(cardNamed("get_card_handoffs", card), countOf("get_card_handoffs", "last", last, MOST_HANDOFFS)),
   },
   {
     definition: {
@@ -391,9 +411,9 @@ function textGiven(text: unknown): string {
   return text;
 }
 
-/** How many lines get_card_log is asked for, or undefined when it isn't said. Throws a ToolFailed when that is no number of lines that it gives. */
-function countOf(lines: unknown): number | undefined {
-  if (lines === undefined) return undefined;
-  if (typeof lines !== "number" || !Number.isInteger(lines) || lines < 1 || lines > MOST_LINES) throw new ToolFailed(`get_card_log needs lines as a whole number from 1 to ${MOST_LINES}.`);
-  return lines;
+/** How many `tool` is asked for in its argument `name`, or undefined when it isn't said. Throws a ToolFailed when that is no whole number from 1 to `most`. */
+function countOf(tool: string, name: string, count: unknown, most: number): number | undefined {
+  if (count === undefined) return undefined;
+  if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > most) throw new ToolFailed(`${tool} needs ${name} as a whole number from 1 to ${most}.`);
+  return count;
 }
