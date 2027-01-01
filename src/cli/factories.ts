@@ -15,7 +15,8 @@ import type { Factory } from "../factory/factory.ts";
 import { fetchAll } from "../factory/imports.ts";
 import { inOneLine } from "../plain.ts";
 import { routinesOfFactory } from "../routine/source.ts";
-import { isMisnamed } from "../space/space.ts";
+import { sharedRepos } from "../space/shared.ts";
+import { isMisnamed, listSpaces } from "../space/space.ts";
 import type { FactoryListing, SpaceListing } from "../space/space.ts";
 import { fail, say } from "./out.ts";
 
@@ -76,12 +77,18 @@ export async function show(factory: Factory): Promise<string> {
   return lines.join("\n");
 }
 
-/** Each space, for a person: which factory it uses or why none, the same for each repo that goes by another, which repos start no card since their factory isn't for them, whether it has a CLAUDE.md that its cards' steps are given, then its own factories, those that each of its repos holds and hive's, with what is wrong with each that can't be used. */
-export function factoriesText(spaces: SpaceListing[]): string {
+/** hive factories without --json: lists each space, and asks GitHub whether what its factories import is the newest. */
+export function spacesShown(): void {
+  const spaces = listSpaces();
+  say(factoriesText(spaces, sharedRepos(spaces)));
+}
+
+/** Each space, for a person: which factory it uses or why none, the same for each repo that goes by another, which repos start no card since their factory isn't for them, whether it has a CLAUDE.md that its cards' steps are given, then its own factories, those that each of its repos holds and hive's, with what is wrong with each that can't be used, and then its lines of `shared`, which sharedRepos gives for `spaces`. */
+function factoriesText(spaces: SpaceListing[], shared: string[][]): string {
   if (spaces.length === 0) return `There are no spaces in ${path.join(homedir(), ".hive/spaces")}.`;
   const indent = (text: string, by: string) => text.split("\n").map((line) => `${by}${line}`).join("\n");
   return spaces
-    .map(({ name, folder, claudeMd, uses, problem, lastFetched, repos = [], notFor = [], factories }) => {
+    .map(({ name, folder, claudeMd, uses, problem, lastFetched, repos = [], notFor = [], factories }, at) => {
       // A card that starts asks origin, which may have another version of a repo's own factory than the one that was last fetched.
       const noCard = (of: string, why: string, lastFetched?: true) => [lastFetched ? `  hive can't tell whether a card of ${of} starts:` : `  No card of ${of} starts:`, indent(why, "    ")];
       const lines = [`${name}, in ${folder}`];
@@ -105,6 +112,7 @@ export function factoriesText(spaces: SpaceListing[]): string {
           else lines.push(`    ${factory.name}${hides}, ${hides === "" ? "which" : "and"} can't be used:`, ...factory.problems.map((one) => indent(`- ${one}`, "      ")));
         }
       }
+      if (shared[at]!.length > 0) lines.push("  Shared repos that its factories import:", ...shared[at]!.map((line) => indent(line, "    ")));
       return lines.join("\n");
     })
     .join("\n\n");

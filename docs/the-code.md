@@ -1,7 +1,7 @@
 # The code
 
 It needs Node 24.3 or newer, and there is nothing to build.
-`src/` holds the engine, and `factories/` and `routines/` hold the specs, or name [the repo and the commit that has them](the-factory-spec.md#changing-hives-own-factories), so nothing in `src/` is about any one factory or routine, but for the factory `default` of `johngaynor/hive-factories`, which a new space's own factory extends when no other is named, as `src/space/edit.ts` and `src/space/space.ts` have it and hive's own messages say.
+`src/` holds the engine, and `factories/` and `routines/` hold the specs, or name [the repo and the commit that has them](the-factory-spec.md#changing-hives-own-factories), so nothing in `src/` is about any one factory or routine, but for the factory `default` of `johngaynor/hive-factories`, which a new space's own factory extends when no other is named, as `src/space/shared.ts` has it and hive's own messages say.
 Nothing in `src/` imports from `herdr/`, the panel in Herdr, whose scripts call `src/` instead, and `test/imports.test.ts` fails when something does.
 The panel reads its cards, watches and routines with `herdr/mods/hive/cards.ts`. Given the folders of one Herdr space, that prints what `overviewOf` in `src/card/overview.ts` gives. Given `--group <id> <folder>…` for each of several Herdr spaces, it prints what `overviewOfGroups` in `src/card/overview-groups.ts` gives, whose type `GroupsOverview` says what each field is. The panel reads that way while ALL is chosen in the space selector, and `herdr/mods/hive/all-spaces.js` has what it does with it.
 Each tracker that a card can come from is a file in `src/trackers/`. To add one, write its file and put it in the list in `index.ts` there.

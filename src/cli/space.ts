@@ -5,7 +5,8 @@
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { HiveError } from "../error.ts";
-import { changeRepo, extendFactory, newSpace, removeSpace, renameSpace, setDesign, setFactory, setRepoFactory } from "../space/edit.ts";
+import { inOneLine } from "../plain.ts";
+import { changeRepo, extendFactory, newSpace, removeSpace, renameSpace, setDesign, setFactory, setRepoFactory, updateSpace } from "../space/edit.ts";
 import type { SpaceChange, SpaceRemoval } from "../space/edit.ts";
 import { fail, say } from "./out.ts";
 import { USAGE } from "./usage.ts";
@@ -75,6 +76,22 @@ export function spaceFactory(rest: string[]): void {
   sayChange(values.json === true, () => setFactory({ space: name, factory: positionals[1]!, dryRun }), ({ space, folder, written }) =>
     written ? `Set the factory of the space ${space} in ${folder}:` : `The factory of the space ${space} would be set in ${folder}, but --dry-run writes nothing:`,
   );
+}
+
+/** hive space update, with what follows `update`: moves the space's own factories to the newest commit of what they import, and says what it wrote, as spaceFactory does. A set of arguments that it can't take is the usage, with exit 2. */
+export function spaceUpdate(rest: string[]): void {
+  let parsed;
+  try {
+    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
+  } catch {
+    return fail(USAGE, 2);
+  }
+  const { positionals, values } = parsed;
+  if (positionals.length !== 1) return fail(USAGE, 2);
+  sayChange(values.json === true, () => updateSpace({ space: positionals[0]!, dryRun: values["dry-run"] === true }), ({ space, folder, written, imports = [] }) => {
+    if (imports.length === 0) return `Nothing to move in the space ${space} in ${folder}:`;
+    return written ? `Moved the space ${space} to the newest commit of what its factories import, in ${folder}:` : `The space ${space} would be moved to the newest commit of what its factories import, in ${folder}, but --dry-run writes nothing:`;
+  });
 }
 
 /** hive space design, with what follows `design`: sets the link of a design that the space's hive.yaml names, or with --remove takes it out, and says what it wrote, as spaceFactory does. A set of arguments that it can't take is the usage, with exit 2. */
@@ -178,9 +195,13 @@ function spaceRemovalText({ space, folder, removed, links, factories, untouched 
 }
 
 /** What a hive space command changed, or would change, for a person, under `header`. */
-function spaceChangeText(header: string, { files = [], hiveYaml, links, notFor, untouched }: SpaceChange): string {
+function spaceChangeText(header: string, { files = [], imports = [], hiveYaml, links, notFor, untouched }: SpaceChange): string {
   const lines = [header];
   for (const { file, text } of files) lines.push(`  ${file}:`, ...text.trimEnd().split("\n").map((line) => `    + ${line}`));
+  for (const { file, path: at, removed, added, differs } of imports) {
+    lines.push(`  ${file}:`, ...removed.map((line) => `    - ${line}`), ...added.map((line) => `    + ${line}`));
+    lines.push(`    ${differs ? "Something" : "Nothing"} ${at === undefined ? "in the repo" : `under ${inOneLine(at)}`} differs between the two commits.`);
+  }
   if (hiveYaml.removed.length + hiveYaml.added.length > 0) lines.push("  hive.yaml:", ...hiveYaml.removed.map((line) => `    - ${line}`), ...hiveYaml.added.map((line) => `    + ${line}`));
   for (const { link, to } of links.made) lines.push(`  ${link} → ${to}`);
   for (const { link, to } of links.removed) lines.push(`  ${link} → ${to}, removed`);

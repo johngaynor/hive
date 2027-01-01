@@ -196,14 +196,14 @@ for (const [what, named, make, parts] of STARTS_NONE) {
   });
 }
 
-/** What hive factories prints, as text and for a program. */
+/** What hive factories prints, as text and for a program. The text is without its last lines, on the commit that hive's factory is at, which test/space/space.test.ts checks. */
 function listed() {
   const [text, json] = [[], ["--json"]].map((args) => {
     const { status, stdout, stderr } = hive(homedir(), "factories", ...args);
     assert.deepEqual([status, stderr], [0, ""]);
     return stdout;
   });
-  return { text: text!, json: JSON.parse(json!) };
+  return { text: text!.replace(/ {2}Shared repos that its factories import:\n {4}johngaynor\/hive-factories at .*\n$/, ""), json: JSON.parse(json!) };
 }
 
 /** What it says for a program of a factory that can be used. */
