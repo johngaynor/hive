@@ -4,7 +4,7 @@
 // the test's own process holds its lock.
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -98,6 +98,7 @@ test("list_test_runs reads a table of an older hive, and leaves it as it is", as
 const UNREAD: [what: string, name: "runs.db" | "lock", put: (file: string) => void, says: RegExp][] = [
   ["the table is a file that is no table", "runs.db", (file) => writeFileSync(file, "This is no table. ".repeat(100)), /^hive can't read the dispatcher's runs: file is not a database$/],
   ["the table is a folder", "runs.db", (file) => mkdirSync(file), /^hive can't read the dispatcher's runs: (?:disk I\/O error|unable to open database file)$/],
+  ["the table is a link to where nothing is", "runs.db", (file) => symlinkSync("/Volumes/No such/runs.db", file), /^hive can't read the dispatcher's runs: <path> leads to <path>, which isn't there$/],
   ["the dispatcher's lock can't be read", "lock", (file) => mkdirSync(file), /^hive couldn't list the test runs\. What hive remote prints says why\.$/],
 ];
 for (const [what, name, put, says] of UNREAD) {

@@ -12,6 +12,7 @@ import { saidBy } from "../error.ts";
 import { readRuns } from "../runner/queue.ts";
 import type { Listed } from "../runner/queue.ts";
 import { dispatcherFile, dispatcherOf, shownName } from "../runner/reach.ts";
+import { missingFrom } from "../space/space.ts";
 import { ToolFailed, hiding, ownTokens, reason, shown } from "./texts.ts";
 import type { Hidden } from "./texts.ts";
 
@@ -21,7 +22,7 @@ interface GivenRun {
   id: number;
   /** The name of the folder that it was handed in from, or null when an older hive didn't keep that. */
   checkout: string | null;
-  /** The areas of the tests that it is of, or none when it is of them all. */
+  /** The areas of the tests that it is of, or none when it is of them all. Either way it may leave out areas that are pinned to a machine, each of which is a run of its own. */
   areas: string[];
   /** Such as 2/4, or null when it is no shard. */
   shard: string | null;
@@ -33,10 +34,22 @@ interface GivenRun {
 
 /** Whether the dispatcher of this computer runs, and the runs in its table, those that run first, each by number. Throws a ToolFailed when the table can't be read, or what is to be kept out of the answer, and another error when hive can't tell whether the dispatcher runs. */
 export function listTestRuns(): { dispatcher_runs: boolean; runs: GivenRun[] } {
-  const hidden = hiding(ownTokens(), []);
+  const tokens = ownTokens();
+  const hidden = hiding(tokens, []);
+  refuseLost(tokens);
   const runs = runsOrFail(hidden);
   const those = (status: Listed["status"]) => runs.filter((run) => run.status === status).map((run) => asGiven(run, hidden));
   return { dispatcher_runs: dispatcherOf() !== null, runs: [...those("running"), ...those("waiting")] };
+}
+
+/** Throws a ToolFailed when the table, or a folder of hive's that it is in, is a link to where nothing is, such as a disk that isn't there just then. It would else look as if no dispatcher had ever run. */
+function refuseLost(tokens: string[]): void {
+  const file = dispatcherFile("runs.db");
+  const folder = path.dirname(file);
+  for (const at of [path.dirname(folder), folder, file]) {
+    const missing = missingFrom(at);
+    if (missing !== null) throw new ToolFailed(`hive can't read the dispatcher's runs: ${reason(`${at} leads to ${missing}, which isn't there`, hiding(tokens, [missing]))}`);
+  }
 }
 
 function runsOrFail(hidden: Hidden): Listed[] {

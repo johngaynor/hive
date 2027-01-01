@@ -308,13 +308,13 @@ for (const [what, put, says] of NO_SPACES) {
   });
 }
 
-/** Each row is what ~/.hive becomes while hive remote runs, what makes it so, what the tool says, and whether list_test_runs, which reads no spaces, says that too or just finds no runs. With a file there, hive can't tell first whether it has tokens. */
-const NO_HIVE: [what: string, put: (hive: string) => void, says: RegExp, runsToo: boolean][] = [
-  ["a link to where nothing is", (hive) => symlinkSync("/Volumes/No such/hive", hive), /^hive can't read your spaces: <path> leads to <path>, which isn't there$/, false],
-  ["a file", (hive) => writeFileSync(hive, ""), /^hive can't read one of its own tokens, so it can't keep it out of an answer\.$/, true],
+/** Each row is what ~/.hive becomes while hive remote runs, what makes it so, and what the tool says, where list_test_runs, which reads no spaces, names the dispatcher's runs in place of them. With a file there, hive can't tell first whether it has tokens. */
+const NO_HIVE: [what: string, put: (hive: string) => void, says: RegExp][] = [
+  ["a link to where nothing is", (hive) => symlinkSync("/Volumes/No such/hive", hive), /^hive can't read (?:your spaces|the dispatcher's runs): <path> leads to <path>, which isn't there$/],
+  ["a file", (hive) => writeFileSync(hive, ""), /^hive can't read one of its own tokens, so it can't keep it out of an answer\.$/],
 ];
-for (const [what, put, says, runsToo] of NO_HIVE) {
-  test(`each tool ${runsToo ? "" : "but list_test_runs "}says why it finds none when ~/.hive becomes ${what} while hive remote runs`, async (t) => {
+for (const [what, put, says] of NO_HIVE) {
+  test(`each tool says why it finds none when ~/.hive becomes ${what} while hive remote runs`, async (t) => {
     const remote = await startRemote(t);
     const hive = path.join(homedir(), ".hive");
     renameSync(hive, `${hive}-aside`);
@@ -326,7 +326,6 @@ for (const [what, put, says, runsToo] of NO_HIVE) {
       rmSync(hive, { force: true });
       renameSync(`${hive}-aside`, hive);
     }
-    if (!runsToo) assert.deepEqual(given.pop(), NONE.at(-1), "list_test_runs, the last, still answers");
     for (const { isError, text, found } of given) {
       assert.deepEqual([isError, found], [true, null]);
       assert.match(text, says);

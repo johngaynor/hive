@@ -342,17 +342,17 @@ It lists the runs of the tests that [the dispatcher](tests.md#taking-turns-with-
 }
 ```
 
-- **`dispatcher_runs`** says whether the dispatcher runs. While it doesn't, `runs` has what it left, and nothing goes on with those runs until a dispatcher starts.
+- **`dispatcher_runs`** says whether the dispatcher runs. While it doesn't, `runs` has what it left. None of those that wait starts then, and one that another machine has [may go on there](tests.md#running-the-tests-on-other-machines), or may have ended since.
 - **`runs`** has the runs that run and then those that wait, each in the order of their numbers. That isn't always the order in which those that wait will start, since [the queues take turns](tests.md#taking-turns-with-the-tests). With nothing to run, it is empty, and so it is when no dispatcher has ever run.
 - **`id`** is the run's number, which `hive dispatcher cancel` takes. The tool itself cancels nothing.
 - **`checkout`** is the name of the folder that the run was handed in from, which for a card is the name of its worktree, as `list_cards` gives it. It is `null` for a run that a much older hive left.
-- **`areas`** has the test areas that the run is of, and is empty for all the tests. **`shard`** is the part of those that it is, such as `2/4`, or `null` when they weren't split. Each shard is a run of its own.
+- **`areas`** has the test areas that the run is of, and is empty for all the tests. **`shard`** is the part of those that it is, such as `2/4`, or `null` when they weren't split. Each shard is a run of its own. So is each area that the repo [pins to one machine](tests.md#a-test-area-that-runs-on-one-machine), and the run of the rest leaves that out, which the answer doesn't say.
 - **`status`** is `running` or `waiting`.
 - **`machine`** is the machine that has the run, and **`started`** since when, in UTC. Both are `null` while it waits. hive's own computer has the name in `~/.hive/name`, or `this Mac` with none.
 
 It has no run that has ended, and doesn't say how far a run is or what it printed.
 
-The tool fails, and says so, when hive can't read one of its own tokens or the dispatcher's table of the runs, as in `hive can't read the dispatcher's runs: file is not a database`. When hive can't tell whether the dispatcher runs, it only says `hive couldn't list the test runs. What hive remote prints says why.`
+The tool fails, and says so, when hive can't read one of its own tokens or the dispatcher's table of the runs, as in `hive can't read the dispatcher's runs: file is not a database`, also when that, or a folder of hive's that it is in, is a link to where nothing is. When hive can't tell whether the dispatcher runs, it only says `hive couldn't list the test runs. What hive remote prints says why.`
 
 ## The tool `stop_card`
 
