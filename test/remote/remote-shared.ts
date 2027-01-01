@@ -194,6 +194,9 @@ export const loseFactory = (folder: string) => change(folder, { factory: path.jo
 /** The result of a call of get_card_log, as call gives it. */
 export const getCardLog = (remote: Remote, args: unknown) => call<{ lines: any[] }>(remote, "get_card_log", args);
 
+/** The result of a call of get_card_handoffs, as call gives it. */
+export const getCardHandoffs = (remote: Remote, args: unknown) => call<{ handoffs: any[]; of: number }>(remote, "get_card_handoffs", args);
+
 /** The result of a call of list_routines, as call gives it. */
 export const listRoutines = (remote: Remote, args: unknown = {}) => call<{ routines: any[]; unread: any[] }>(remote, "list_routines", args);
 
@@ -226,7 +229,7 @@ async function servicesAtAnyTime(remote: Remote): ReturnType<typeof listServices
 }
 
 /** The result of a call of each tool that reads, in the order of tools/list, with arguments that it takes. */
-export const callEach = async (remote: Remote) => [await listSpaces(remote), await listCards(remote), await getCard(remote, { card: "a-card" }), await getCardLog(remote, { card: "a-card" }), await listRoutines(remote), await servicesAtAnyTime(remote)];
+export const callEach = async (remote: Remote) => [await listSpaces(remote), await listCards(remote), await getCard(remote, { card: "a-card" }), await getCardLog(remote, { card: "a-card" }), await getCardHandoffs(remote, { card: "a-card" }), await listRoutines(remote), await servicesAtAnyTime(remote)];
 
 const NO_SERVICES = { dispatcher: { runs: false, since: null }, notifier: { runs: false, since: null, paired: false }, remote: { runs: true, since: "<since>" }, watches: [], unread: [] };
 
@@ -234,6 +237,7 @@ const NO_SERVICES = { dispatcher: { runs: false, since: null }, notifier: { runs
 export const NONE = [
   { isError: false, text: '{"spaces":[]}', found: { spaces: [] } },
   { isError: false, text: '{"cards":[],"unread":[]}', found: { cards: [], unread: [] } },
+  { isError: true, text: "No card has that issue or worktree name.", found: null },
   { isError: true, text: "No card has that issue or worktree name.", found: null },
   { isError: true, text: "No card has that issue or worktree name.", found: null },
   { isError: false, text: '{"routines":[],"unread":[]}', found: { routines: [], unread: [] } },
