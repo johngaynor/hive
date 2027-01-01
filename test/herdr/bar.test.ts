@@ -44,7 +44,8 @@ for (const [what, kept, spaces, runs, size] of STARTS) {
   });
 }
 
-const RUNNING = { pid: 7, since: 1 };
+const SINCE = new Date(2026, 0, 5, 14, 2).getTime();
+const RUNNING = { pid: 7, since: SINCE };
 /** An element's tooltip, or undefined when it has none, since any name that isn't there reads as a method of the kit's. */
 const tipOf = (element: any) => ("tip" in element ? element.tip : undefined);
 /** Herdr's own, for the diamond of a light that is unknown. It keeps the path and its colour. */
@@ -65,31 +66,55 @@ const inSpace = (hive: boolean | null, demo: boolean | null) => ({
   dispatcher: { running: RUNNING },
   notifier: { running: RUNNING },
 });
-/** Each row is what the panel last read, as seen.js shares it, the colour of the light of the watch, the dispatcher and the notifier, and the tooltip of the watch's light, if it has one. */
-const SEEN: [what: string, seen: object | undefined, lights: string[], tip?: string][] = [
-  ["nothing has been read yet", undefined, ["dim", "dim", "dim"]],
-  ["all three run", { watch: { running: RUNNING }, watches: null, dispatcher: { running: RUNNING }, notifier: { running: RUNNING } }, ["ansi2", "ansi2", "ansi2"]],
-  ["only the dispatcher runs", { watch: { running: null }, dispatcher: { running: RUNNING }, notifier: { running: null } }, ["dim", "ansi2", "dim"]],
-  ["the watch can't be read", { watch: null, problem: "Error: broken", dispatcher: { running: null }, notifier: { running: null } }, ["dim", "dim", "dim"]],
-  ["every repo of a space with several has a watch", inSpace(true, true), ["ansi2", "ansi2", "ansi2"]],
-  ["no repo of a space with several has a watch", inSpace(false, false), ["dim", "ansi2", "ansi2"], "watch off"],
-  ["only some repos of a space with several have a watch", inSpace(true, false), ["blocked", "ansi2", "ansi2"], "no watch for hive-demo"],
-  ["the watch of one repo of a space with several can't be read", inSpace(true, null), ["ansi1 diamond", "ansi2", "ansi2"], "unknown for hive-demo"],
+/** The tooltips of the lights at Thin for the states that several rows have. */
+const WATCH_RUNS = "Watch: Running. api, since 14:02, outside Herdr. Click to stop";
+const DISPATCHER_RUNS = "Dispatcher: Running. Since 14:02, outside Herdr. Click to stop";
+const NOTIFIER_RUNS = "Notifier: Running. Since 14:02, outside Herdr. Click to stop";
+const WATCH_OFF = "Watch: Off. The pull requests of api wait until it runs. Click to start";
+const DISPATCHER_OFF = "Dispatcher: Off. hive test can run the tests only on this Mac until it runs.";
+const NOTIFIER_OFF = "Notifier: Off. The bot's chats are read by nothing until it runs.";
+const CANT = "Open a space on this computer to start it in.";
+const AWAY = [{ id: "s1", name: "mini", active: true, machine: "mini", tabs: [] }];
+const THERE = { repo: null, watch: null, problem: "this space is on another computer", away: true };
+/** The last words of the tooltip of a light that takes a click. */
+const LAST_WORDS = / Click to (start|stop)$/;
+/** Each row is what the panel last read, as seen.js shares it, in the space s1 and the repo api unless it says else, the colour and the tooltip of the light of the watch, the dispatcher and the notifier, each of which takes a click only when its tooltip says so, and the spaces when there isn't just s1. */
+const SEEN: [what: string, seen: object | undefined, lights: string[], tips: string[], spaces?: object[]][] = [
+  ["nothing has been read yet", undefined, ["dim", "dim", "dim"], ["Watch: Looking…. ", "Dispatcher: Looking…. ", "Notifier: Looking…. "]],
+  ["all three run", { watch: { running: RUNNING }, watches: null, dispatcher: { running: RUNNING }, notifier: { running: RUNNING } }, ["ansi2", "ansi2", "ansi2"], [WATCH_RUNS, DISPATCHER_RUNS, NOTIFIER_RUNS]],
+  ["only the dispatcher runs", { watch: { running: null }, dispatcher: { running: RUNNING }, notifier: { running: null } }, ["dim", "ansi2", "dim"], [WATCH_OFF, DISPATCHER_RUNS, `${NOTIFIER_OFF} Click to start`]],
+  ["the watch can't be read", { watch: null, problem: "Error: broken", dispatcher: { running: null }, notifier: { running: null } }, ["dim", "dim", "dim"], ["Watch: Unknown. Error: broken", `${DISPATCHER_OFF} Click to start`, `${NOTIFIER_OFF} Click to start`]],
+  ["neither the dispatcher nor the notifier can be read", { watch: { running: RUNNING }, dispatcher: { problem: "Error: broken" }, notifier: { problem: "Error: gone" } }, ["ansi2", "dim", "dim"], [WATCH_RUNS, "Dispatcher: Unknown. Error: broken", "Notifier: Unknown. Error: gone"]],
+  ["there is no repo", { repo: null, watch: null, dispatcher: { running: RUNNING }, notifier: { running: RUNNING } }, ["dim", "ansi2", "ansi2"], ["Watch: No repo. Open a terminal in a repo to watch it.", DISPATCHER_RUNS, NOTIFIER_RUNS]],
+  ["every space is on another computer and the other two are off", { ...THERE, dispatcher: { running: null }, notifier: { running: null } }, ["dim", "dim", "dim"], [`Watch: Unknown. ${THERE.problem}`, `${DISPATCHER_OFF} ${CANT}`, `${NOTIFIER_OFF} ${CANT}`], AWAY],
+  ["every space is on another computer and the other two run", { ...THERE, dispatcher: { running: RUNNING }, notifier: { running: RUNNING } }, ["dim", "ansi2", "ansi2"], [`Watch: Unknown. ${THERE.problem}`, DISPATCHER_RUNS, NOTIFIER_RUNS], AWAY],
+  ["you have just gone to another space", { watch: { running: RUNNING }, dispatcher: { running: RUNNING }, notifier: { running: null } }, ["ansi2", "ansi2", "dim"], ["Watch: Running. api, since 14:02, outside Herdr",DISPATCHER_RUNS, `${NOTIFIER_OFF} Click to start`], ELSEWHERE],
+  ["every repo of a space with several has a watch", inSpace(true, true), ["ansi2", "ansi2", "ansi2"], ["Watch: watch on. Click to stop", DISPATCHER_RUNS, NOTIFIER_RUNS]],
+  ["no repo of a space with several has a watch", inSpace(false, false), ["dim", "ansi2", "ansi2"], ["Watch: watch off. Click to start", DISPATCHER_RUNS, NOTIFIER_RUNS]],
+  ["only some repos of a space with several have a watch", inSpace(true, false), ["blocked", "ansi2", "ansi2"], ["Watch: no watch for hive-demo. Click to start", DISPATCHER_RUNS, NOTIFIER_RUNS]],
+  ["the watch of one repo of a space with several can't be read", inSpace(true, null), ["ansi1 diamond", "ansi2", "ansi2"], ["Watch: unknown for hive-demo. Couldn't read the watch of hive-demo: EISDIR", DISPATCHER_RUNS, NOTIFIER_RUNS]],
 ];
-for (const [what, seen, lights, tip] of SEEN) {
-  test(`when ${what}, the bar's Services widget has a name for the watch, the dispatcher and the notifier, with the lights ${lights.join(", ")}, and ${tip === undefined ? "no tooltip" : `the watch's tooltip "${tip}"`}`, async () => {
-    newWorld({ kept: { "hive-bar-off": ["machines"], ...(seen === undefined ? {} : { "hive-seen": seen }) } });
+for (const [what, seen, lights, tips, spaces = null] of SEEN) {
+  test(`at Thin, when ${what}, the bar's Services widget has a name for the watch, the dispatcher and the notifier, with the lights ${lights.join(", ")}, each with the tooltip of its icon in the tile Services, and a click only when that says so`, async () => {
+    newWorld({ spaces, kept: { "hive-bar-off": ["machines"], ...(seen === undefined ? {} : { "hive-seen": { space: "s1", repo: "/code/api", ...seen } }) } });
     fakeHerdr();
     paintsPaths();
     const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
+    const { ServicesTile }: any = await import("../../herdr/mods/hive/services-tile.js");
     const { ids, fills } = drawn(new BarSection().draw(THEME));
     assert.equal(fills[0], "chrome", "the bar");
     const { texts } = drawn(ids.get("bar-services"));
     assert.deepEqual(texts.map(({ text, color }) => [text, color]), [["Watch", "muted"], ["Dispatcher", "muted"], ["Notifier", "muted"]]);
     const shown = ["watch", "dispatcher", "notifier"].map((name) => ids.get(`bar-${name}`));
     assert.deepEqual(shown.map(lightOf), lights);
-    assert.deepEqual(shown.map(tipOf), [tip, undefined, undefined]);
-    for (const light of shown) assert.deepEqual([light.wide, light.high], [7, 7]);
+    assert.deepEqual(shown.map(tipOf), tips);
+    const tile = drawn(new ServicesTile().draw(THEME)).ids;
+    assert.deepEqual(["watch", "dispatcher", "notifier"].map((name) => tile.get(`${name}-icon`).tip), tips, "the tile's icons");
+    for (const light of shown) {
+      const takes = LAST_WORDS.test(light.tip);
+      assert.deepEqual(["click" in light, "pointer" in light], [takes, takes], light.tip);
+      assert.deepEqual([light.wide, light.high], [7, 7]);
+    }
   });
 }
 
@@ -123,7 +148,7 @@ for (const [what, seen, said, lights, tip] of REGULAR) {
     const shown = ["watch", "dispatcher", "notifier"].map((name) => ids.get(`bar-${name}`));
     assert.deepEqual(shown.map(lightOf), lights);
     assert.deepEqual(shown.map(tipOf), [tip, undefined, undefined]);
-    for (const light of shown) assert.deepEqual([light.wide, light.high], [7, 7]);
+    for (const light of shown) assert.deepEqual([light.wide, light.high, "click" in light, "pointer" in light], [7, 7, false, false]);
     assert.ok(ids.has(`bar-services-${said.at(-1)!.toLowerCase()}`), "the button");
   });
 }
@@ -161,17 +186,151 @@ for (const size of ["thin", "regular"]) {
       assert.deepEqual([lightOf(ids.get("bar-watch")), tipOf(ids.get("bar-watch"))], [light, tip]);
       assert.deepEqual(["dispatcher", "notifier"].map((name) => lightOf(ids.get(`bar-${name}`))), ["ansi2", "dim"]);
       assert.equal(drawn(ids.get("bar-services")).texts[0]!.text, "Watch");
+      const watch = ids.get("bar-watch");
+      assert.deepEqual(["click" in watch, "pointer" in watch], [false, false], "no click starts or stops the watches of every space");
     });
   }
 }
 
-const SINCE = new Date(2026, 0, 5, 14, 2).getTime();
 const WATCHING = { pid: 8, since: SINCE };
 const DISPATCHING = { pid: 7, since: SINCE };
 const NOTIFYING = { pid: 9, since: SINCE };
 const service = (running: object | null, name: string) => ({ running, start: ["node", "cli.ts", name], folder: "/home" });
 /** What the panel read in the repo api, with the watch, the dispatcher and the notifier that run, if any. */
 const all = (watch: object | null, dispatcher: object | null, notifier: object | null) => ({ repo: "/code/api", watch: { running: watch, looked: null, start: ["node", "cli.ts", "watch"] }, dispatcher: service(dispatcher, "dispatcher"), notifier: service(notifier, "notifier") });
+/** The bar at Thin and the tile Services beside it, with `seen` as what the panel last read in the space s1. */
+async function thinBar(seen: object) {
+  newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["machines"] } });
+  const see = (seen: object) => (world.kept["hive-seen"] = { space: "s1", ...seen });
+  see(seen);
+  fakeHerdr();
+  const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
+  const { ServicesTile }: any = await import("../../herdr/mods/hive/services-tile.js");
+  const [bar, tile] = [new BarSection(), new ServicesTile()];
+  const light = (name: string) => drawn(bar.draw(THEME)).ids.get(`bar-${name}`);
+  const icon = (name: string) => drawn(tile.draw(THEME)).ids.get(`${name}-icon`);
+  return {
+    see,
+    light,
+    /** A click on the light or the tile's icon of the service `name`, as it was `drawn`, which has to take one. */
+    click: (place: "light" | "icon", name: string, element = place === "light" ? light(name) : icon(name)) => {
+      assert.ok("click" in element, `the ${place} of the ${name} takes a click`);
+      const cx = context();
+      element.click({}, cx);
+      cx.open = false;
+      return cx;
+    },
+    /** What the last words of the light's tooltip say that a click does, or null when it takes none. The tile's icon has to have the same tooltip, and take a click when the light does. */
+    does: (name: string) => {
+      const both = [light(name), icon(name)];
+      assert.equal(both[0].tip, both[1].tip);
+      const word = LAST_WORDS.exec(both[0].tip)?.[1] ?? null;
+      for (const element of both) assert.deepEqual(["click" in element, "pointer" in element], [word !== null, word !== null]);
+      return word;
+    },
+    /** The name and the folder of each tab that was opened. */
+    opened: () => world.runs.filter(([name]: string[]) => name === "tab.new").map(([, { name, folder }]: any[]) => [name, folder]),
+    /** The processes that each stop.ts was given. */
+    interrupted: () => world.asked.map(([, [file, ...pids]]: any[]) => {
+      assert.equal(path.basename(file), "stop.ts");
+      return pids.map(Number);
+    }),
+  };
+}
+
+const ALL_OFF = all(null, null, null);
+const ALL_RUN = all(WATCHING, DISPATCHING, NOTIFYING);
+/** Each row is a service and how it stands, what the panel read, the tabs that a double click on its light opens, and the processes of each stop.ts that it runs. */
+const LIGHT_CLICKS: [name: string, how: string, seen: object, opens: string[][], stops: number[][]][] = [
+  ["watch", "is off, as are the others", ALL_OFF, [["hive watch", "/code/api"]], []],
+  ["dispatcher", "is off, as are the others", ALL_OFF, [["hive dispatcher", "/home"]], []],
+  ["notifier", "is off, as are the others", ALL_OFF, [["hive notifier", "/home"]], []],
+  ["watch", "runs, as do the others", ALL_RUN, [], [[8]]],
+  ["dispatcher", "runs, as do the others", ALL_RUN, [], [[7]]],
+  ["notifier", "runs, as do the others", ALL_RUN, [], [[9]]],
+  ["watch", "runs for none of the space's repos", inSpace(false, false), [["hive watch", "/s/hive"]], []],
+  ["watch", "runs for only one of the space's repos", inSpace(true, false), [["hive watch", "/s/hive"]], []], // hive starts none then, and says so in the tab.
+  ["watch", "runs for each of the space's repos", inSpace(true, true), [], [[11, 12]]],
+];
+for (const [name, how, seen, opens, stops] of LIGHT_CLICKS) {
+  test(`at Thin, a double click on the light of a ${name} that ${how} ${opens.length > 0 ? "opens one tab, for it alone" : "interrupts it alone, once"}`, async () => {
+    const { light, click, opened, interrupted } = await thinBar(seen);
+    const before = light(name);
+    assert.equal(click("light", name, before).notified, 1);
+    click("light", name, before); // It can come before the light is drawn without its click.
+    assert.deepEqual([opened(), interrupted()], [opens, stops]);
+  });
+}
+
+const INTERRUPTED = { code: 0, stdout: "", stderr: "" };
+const REFUSED = { code: 1, stdout: "", stderr: "Couldn't stop it: no" };
+/** Each row is a service, and what the panel reads while it is off, and while it runs. */
+const UNDER_WAY: [what: string, name: string, off: object, on: object][] = [
+  ["the watch", "watch", ALL_OFF, ALL_RUN],
+  ["the dispatcher", "dispatcher", ALL_OFF, ALL_RUN],
+  ["the notifier", "notifier", ALL_OFF, ALL_RUN],
+  ["the watches of a space with several repos", "watch", inSpace(false, false), inSpace(true, true)],
+];
+for (const [what, name, off, on] of UNDER_WAY) {
+  for (const [place, other] of [["light", "icon"], ["icon", "light"]] as const) {
+    const pressed = place === "light" ? "the light at Thin" : "the tile's icon";
+
+    test(`after a click on ${pressed} that starts ${what}, the light and the icon take no click until it runs, or for 10 seconds`, async (t) => {
+      t.mock.timers.enable({ apis: ["Date"], now: NOW });
+      const { see, click, does } = await thinBar(off);
+      assert.equal(does(name), "start");
+      const { timers } = click(place, name);
+      assert.equal(does(name), null);
+      t.mock.timers.setTime(NOW + 9_999);
+      assert.equal(does(name), null);
+      see(on);
+      assert.equal(does(name), "stop");
+      see(off);
+      assert.equal(does(name), null);
+      t.mock.timers.setTime(NOW + 10_000);
+      for (const { tick } of timers) tick(context());
+      assert.equal(does(name), "start");
+    });
+
+    test(`after a click on ${pressed} that stops ${what}, the light and the icon take no click until it has ended, however long that takes`, async (t) => {
+      t.mock.timers.enable({ apis: ["Date"], now: NOW });
+      const { see, click, does } = await thinBar(on);
+      assert.equal(does(name), "stop");
+      const { spawned } = click(place, name);
+      assert.equal(does(name), null);
+      for (const end of world.reads.splice(0)) end(INTERRUPTED);
+      await Promise.all(spawned);
+      t.mock.timers.setTime(NOW + 60_000);
+      assert.equal(does(name), null);
+      see(off);
+      assert.equal(does(name), "start");
+    });
+
+    test(`after a click on ${pressed} that couldn't interrupt ${what}, the light and the icon take a click again at once`, async () => {
+      const { click, does } = await thinBar(on);
+      const { spawned } = click(place, name);
+      for (const end of world.reads.splice(0)) end(REFUSED);
+      await Promise.all(spawned);
+      assert.equal(does(name), "stop");
+    });
+
+    test(`after a click on ${pressed} that starts ${what}, and one on the other of the light and the icon that stops it, both take a click to start it again once it has ended, also within 10 seconds`, async (t) => {
+      t.mock.timers.enable({ apis: ["Date"], now: NOW });
+      const { see, click, does, opened } = await thinBar(off);
+      click(place, name);
+      see(on);
+      const { spawned } = click(other, name);
+      for (const end of world.reads.splice(0)) end(INTERRUPTED);
+      await Promise.all(spawned);
+      see(off);
+      assert.equal(does(name), "start");
+      click(place, name);
+      assert.equal(opened().length, 2);
+      assert.equal(does(name), null);
+    });
+  }
+}
+
 /** Each row is what the panel read, the word on the button, and the tabs that a click opens or the processes that it interrupts. */
 const BUTTONS: [what: string, seen: object, word: "Start" | "Stop", does: unknown[]][] = [
   ["all three are off", all(null, null, null), "Start", ["hive watch", "hive dispatcher", "hive notifier"]],

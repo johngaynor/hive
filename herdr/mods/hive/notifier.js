@@ -1,4 +1,4 @@
-// Starts and stops `hive notifier` on this computer, for the button of the bar's
+// Starts and stops `hive notifier` on this computer, for the button and the light of the bar's
 // Services widget, which bar.js draws, and the bell of the tile Services, which
 // services-tile.js draws, both through services.js. The settings go by what was
 // pressed in either. There is one

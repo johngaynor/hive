@@ -1,4 +1,4 @@
-// Starts and stops `hive watch` for the repo you are in, for the button of the bar's
+// Starts and stops `hive watch` for the repo you are in, for the button and the light of the bar's
 // Services widget, which bar.js draws, and the eye of the tile Services, which
 // services-tile.js draws, both through services.js. It also does so for every
 // repo of a space with several, noted by the space's folder, and with ALL chosen for
