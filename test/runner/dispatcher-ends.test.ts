@@ -304,7 +304,6 @@ const NOT_COUNTED = [
   { name: "off-and-busy", state: "busy", isOff: true, isConnected: true },
   { name: "lost-and-busy", state: "busy", isOff: false, isConnected: false },
   { name: "unreachable", state: "unreachable", why: "just isn't installed", isOff: false, isConnected: true },
-  { name: "kept", state: "idle", isOff: false, isConnected: true, isKept: true },
 ];
 
 /** How things stand in a row of SMALLEST where the machines that count aren't just all idle: what the title says of that, how many of them are busy, how many runs wait, the machines beside them, and what the dispatcher says of how it rents. */
