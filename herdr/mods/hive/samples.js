@@ -27,7 +27,7 @@ import { samples as macTileSamples } from "./mac-tile.js";
 import { allSamples as needsAllSamples, samples as needsSamples } from "./needs.js";
 import { samples as pipelineTileSamples } from "./pipeline-tile.js";
 import { samples as rentTableSamples } from "./rent-table.js";
-import { acrossSamples as routinesAcrossSamples, samples as routinesSamples } from "./routineview.js";
+import { acrossSamples as routinesAcrossSamples, allSamples as routinesAllSamples, samples as routinesSamples } from "./routineview.js";
 import { samples as runsTileSamples } from "./runs-tile.js";
 import { daySamples as scalingDaySamples, monthSamples as scalingMonthSamples, samples as scalingTileSamples } from "./scaling-tile.js";
 import { samples as servicesTileSamples } from "./services-tile.js";
@@ -67,6 +67,7 @@ export const GROUPS = {
   "space-repos": (t, { spaceView }) => spaceView.repoSamples(t),
   routines: routinesSamples,
   "routines-across": routinesAcrossSamples,
+  "routines-all": routinesAllSamples,
   "services-tile": servicesTileSamples,
   needs: needsSamples,
   "needs-all": needsAllSamples,
