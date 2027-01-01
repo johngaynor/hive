@@ -5,7 +5,7 @@
 // would also stop what the tests of another one left.
 
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, lstatSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
@@ -20,7 +20,7 @@ overdue(HERE);
 overdueWithoutPs(HERE);
 overdueLoad(HERE);
 
-/** Each row is what else comes of a run that hive ends, and whether its tests leave a process that goes on after a TERM, while which hive test is stopped. */
+/** Each row is what else comes of a run that hive ends, and whether hive test is stopped once its tests have ended, while hive still stops a process that they left and that goes on after a TERM. */
 const ENDED: [what: string, isStopped: boolean][] = [
   ["", false],
   [", also when hive test is stopped while hive still stops what the tests left", true],
@@ -29,12 +29,14 @@ const ENDED: [what: string, isStopped: boolean][] = [
 for (const [what, isStopped] of ENDED) {
   test(`a run here that hive ends as overdue leaves the pictures of the run before, and nothing of its own${what}`, async (t) => {
     const setAhead = clock(t);
+    // While there is a file "holds" beside it, ps waits, and so does hive with the KILL.
+    const holds = path.join(commands(t, { ps: `while [ -e "$(dirname "$0")/holds" ]; do sleep 0.05; done\nPATH="${process.env.PATH}" exec ps "$@"` }), "holds");
     const home = await HERE[1](
       t,
       `echo "\${HIVE_TESTS_PICTURES:?}" > "$HOME/folder"
 ${SIGN} > "$HIVE_TESTS_PICTURES/new.png"
 printf "total 1\\npassed one\\n" >> "$HIVE_TESTS_REPORT"
-${isStopped ? '(trap "" TERM; exec sleep 1004) > /dev/null 2>&1 & echo $! > "$HOME/left"' : ""}
+${isStopped ? `(trap "" TERM; exec sleep 1004) > /dev/null 2>&1 & echo $! > "$HOME/left"; trap 'touch "${holds}"; exit 1' TERM` : ""}
 echo "$$ $PPID" > "$HOME/own.new"; mv "$HOME/own.new" "$HOME/own"
 while :; do sleep 0.05; done`,
     );
@@ -46,9 +48,12 @@ while :; do sleep 0.05; done`,
     setAhead(61);
     if (isStopped) {
       await until("the tests have ended", () => !noted("own").split(" ").some(isGoing));
-      await setTimeout(300); // hive has seen it.
       assert.ok(isGoing(noted("left")), "what they left still goes on");
+      await setTimeout(300); // hive has seen that the tests have ended, and waits only for what they left.
       running.kill("SIGINT");
+      await setTimeout(300); // It has heard that, before it can end.
+      assert.deepEqual([running.exitCode, running.signalCode], [null, null], said());
+      rmSync(holds);
     }
     const code = await ended;
     assert.ok(code !== null && code !== 0, `it ended with ${code}: ${said()}`); // It is null when the signal ended hive.
