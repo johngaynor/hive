@@ -15,7 +15,7 @@ import type { Marks } from "./marks.ts";
 /** The folder at the top of the checkout. */
 const SCREENS = ".hive-screens";
 
-/** The limits, which worker.sh and docs/tests.md name too: how many pictures a run has, and how big each and all of them are at most, in bytes. */
+/** The limits, which worker.sh and docs/tests.md name too: how many pictures a run has, and all the runs of one hive test together, and how big each and all of them are at most, in bytes. */
 const MOST = 50;
 const LARGEST = 5 * 1024 * 1024;
 const LARGEST_IN_ALL = 20 * 1024 * 1024;
@@ -47,6 +47,9 @@ const SHOWN = 100;
 /** How many characters hive test says at most of why no picture could be kept. */
 const LONGEST_WHY = 300;
 
+/** How many characters hive test shows at most of the name of a run in a line on its pictures. With the other limits, all these lines have fewer than 3,000, which an agent gets that much less of a run that failed. */
+const LONGEST_RUN = 60;
+
 /** How many files that were left out are kept to be named. worker.sh sends 10 at most, but tests could print marks without end. */
 const MOST_KEPT = 1000;
 
@@ -66,10 +69,29 @@ export interface Collector {
   all: () => Pictures;
 }
 
+/** Counts pictures one after another against the limits. Gives back the word for why there can be no picture with that name and size beside those that it has counted, or null when there can, and only then counts it. */
+function counter(): (name: string, size: number) => string | null {
+  const names = new Set<string>();
+  let sum = 0;
+  return (name, size) => {
+    if (!NAME.test(name) || name.length > LONGEST_NAME) return "name";
+    if (size > LARGEST) return "size";
+    if (names.has(name.toLowerCase())) return "same";
+    if (names.size >= MOST) return "count";
+    if (sum + size > LARGEST_IN_ALL) return "total";
+    names.add(name.toLowerCase());
+    sum += size;
+    return null;
+  };
+}
+
+/** Has the files that were left out in the order of the bytes of their names. */
+const sorted = (files: Pictures["leftOut"]) => files.toSorted((one, other) => Buffer.compare(Buffer.from(one.name), Buffer.from(other.name)));
+
 /** It keeps no more than the limits let it, whatever the output says. */
 export function collector(): Collector {
   const coming: { name: string; size: number; pieces: Buffer[]; got: number }[] = [];
-  let sum = 0;
+  const against = counter();
   /** The picture that the next pieces are of, or null when that is left out. */
   let current: (typeof coming)[number] | null = null;
   const leftOut: Pictures["leftOut"] = [];
@@ -80,14 +102,6 @@ export function collector(): Collector {
     if (why !== undefined && leftOut.length < MOST_KEPT) leftOut.push({ name, why });
     else more++;
   };
-  /** Why there can be no picture with that name and size beside those that are coming, or null when there can. */
-  const against = (name: string, size: number): string | null => {
-    if (!NAME.test(name) || name.length > LONGEST_NAME) return "name";
-    if (size > LARGEST) return "size";
-    if (coming.some((other) => other.name.toLowerCase() === name.toLowerCase())) return "same";
-    if (coming.length >= MOST) return "count";
-    return sum + size > LARGEST_IN_ALL ? "total" : null;
-  };
   return {
     marks: {
       picture: (name, size) => {
@@ -95,7 +109,6 @@ export function collector(): Collector {
         current = reason === null ? { name, size, pieces: [], got: 0 } : null;
         if (reason !== null) return leave(name, reason);
         coming.push(current!);
-        sum += size;
       },
       piece: (name, bytes) => {
         if (current?.name !== name) return;
@@ -115,8 +128,7 @@ export function collector(): Collector {
         else if (!bytes.subarray(0, SIGNATURE.length).equals(SIGNATURE)) late.push({ name, why: REASONS.get("type")! });
         else taken.push({ name, bytes });
       }
-      late.sort((one, other) => Buffer.compare(Buffer.from(one.name), Buffer.from(other.name)));
-      return { taken, leftOut: late, more, failed };
+      return { taken, leftOut: sorted(late), more, failed };
     },
   };
 }
@@ -143,14 +155,41 @@ function commitOf(checkout: string): string | null {
   }
 }
 
-/** Puts the pictures of a run that ended by itself on `machine` in the checkout, in place of those of the run before, when it brought any. Gives back the lines for hive test to say of them, or none. It never throws, since a run ends as its tests did whatever happens to its pictures. */
-export function keepPictures(checkout: string, { taken, leftOut, more, failed }: Pictures, of: Of, machine: string): string[] {
-  const why = failed ?? (taken.length === 0 ? null : "why" in of ? of.why : whyNotSaved(checkout, taken, { ...of, machines: [machine], made: new Date().toISOString() }));
+/** One of the runs that a hive test went as, with what came back of its pictures. */
+export interface RunCame {
+  /** What hive test calls the run, or null when all the tests went as one. */
+  run: string | null;
+  came: Pictures;
+}
+
+/** Has the pictures of several runs as those of one, in the order of the runs, with the limits for all of them together. Of two with the same name, the first is taken. Each file that was left out has the name of its run. */
+function joined(runs: RunCame[]): { taken: Pictures["taken"]; leftOut: { run: string | null; name: string; why: string }[]; more: number } {
+  const against = counter();
+  const taken: Pictures["taken"] = [];
+  const leftOut = runs.flatMap(({ run, came }) => {
+    const late = [...came.leftOut];
+    for (const picture of came.failed === null ? came.taken : []) {
+      const reason = against(picture.name, picture.bytes.length);
+      if (reason === null) taken.push(picture);
+      else late.push({ name: picture.name, why: REASONS.get(reason)! });
+    }
+    return sorted(late).map((file) => ({ run, ...file }));
+  });
+  return { taken, leftOut, more: runs.reduce((all, { came }) => all + came.more, 0) };
+}
+
+/** Puts the pictures of the runs that a hive test went as, which all ended by themselves, in the checkout, in place of those of the hive test before, when they brought any. `machines` has the machine of each run. Gives back the lines for hive test to say of them, or none. It never throws, since a run ends as its tests did whatever happens to its pictures. */
+export function keepPictures(checkout: string, runs: RunCame[], of: Of, machines: string[]): string[] {
+  const { taken, leftOut, more } = joined(runs);
+  const unsaved = taken.length === 0 ? null : "why" in of ? of.why : whyNotSaved(checkout, taken, { ...of, machines: [...new Set(machines)], made: new Date().toISOString() });
+  const failed = unsaved === null ? runs.flatMap(({ run, came }) => (came.failed === null ? [] : [{ run, why: came.failed }])) : [{ run: null, why: unsaved }];
   const unnamed = more + Math.max(0, leftOut.length - NAMED);
+  const named = (run: string) => cut(run, LONGEST_RUN);
   return [
-    ...(why !== null ? [`The pictures of the tests couldn't be kept: ${ended(why)}`] : []),
-    ...(why === null && taken.length > 0 ? [`The tests made ${taken.length === 1 ? "1 picture, which is" : `${taken.length} pictures, which are`} in ${SCREENS}/.`] : []),
-    ...leftOut.slice(0, NAMED).map(({ name, why }) => `Left out of the pictures: ${cut(name, SHOWN)}, since ${why}`),
+    ...(unsaved === null && taken.length > 0 ? [`The tests made ${taken.length === 1 ? "1 picture, which is" : `${taken.length} pictures, which are`} in ${SCREENS}/.`] : []),
+    ...failed.slice(0, 1).map(({ run, why }) => `The pictures of ${run === null ? "the tests" : named(run)} couldn't be kept: ${ended(why)}`),
+    ...(failed.length > 1 ? [`Nor could those of ${failed.length - 1} more ${failed.length === 2 ? "run" : "runs"}.`] : []),
+    ...leftOut.slice(0, NAMED).map(({ run, name, why }) => `Left out of the pictures${run === null ? "" : ` of ${named(run)}`}: ${cut(name, SHOWN)}, since ${why}`),
     ...(unnamed > 0 ? [`And ${unnamed} more ${unnamed === 1 ? "file" : "files"}.`] : []),
   ];
 }
