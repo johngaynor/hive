@@ -840,8 +840,10 @@ test("hive space factory --extend makes the factory in ~/.hive, and nothing in t
   const [temporary, victim, bin] = [tempFolder(t), tempFolder(t), tempFolder(t)];
   writeFileSync(path.join(victim, "factory.yaml"), "mine\n");
   const seen = path.join(bin, "seen");
-  // At the fetch, it notes what hive has made by then, and puts a link in each folder of hive's in the temporary folder.
-  writeFileSync(path.join(bin, "git"), `#!/bin/sh\nfor one in "$@"; do\n  if [ "$one" = fetch ]; then\n    ls "${EXTENDING}" > "${seen}"\n    for made in "${temporary}"/hive-*; do [ -d "$made" ] && ln -s "${victim}" "$made/default"; done\n    break\n  fi\ndone\nPATH="${process.env.PATH}" exec git "$@"\n`, { mode: 0o755 });
+  const inTemporary = path.join(bin, "in-temporary");
+  const notOfMac = (names: string[]) => names.filter((name) => name !== "" && !name.startsWith("xcrun_db")); // A Mac's own git can keep that file there.
+  // At the fetch, it notes what hive has made by then, and puts a link in each folder in the temporary folder.
+  writeFileSync(path.join(bin, "git"), `#!/bin/sh\nfor one in "$@"; do\n  if [ "$one" = fetch ]; then\n    ls "${EXTENDING}" > "${seen}"\n    ls -A "${temporary}" > "${inTemporary}"\n    for made in "${temporary}"/*; do [ -d "$made" ] && ln -s "${victim}" "$made/default"; done\n    break\n  fi\ndone\nPATH="${process.env.PATH}" exec git "$@"\n`, { mode: 0o755 });
   setEnv(t, "PATH", `${bin}:${process.env.PATH}`);
   setEnv(t, "TMPDIR", temporary);
   const { status, stderr } = hive(checkout, "space", "factory", "acme", "--extend", "default", "--source", "acme/parts");
@@ -850,6 +852,8 @@ test("hive space factory --extend makes the factory in ~/.hive, and nothing in t
   assert.equal(status, 0);
   assert.equal(readFileSync(path.join(space, "factories/default/factory.yaml"), "utf8"), extendingYaml());
   assert.match(readFileSync(seen, "utf8"), /^factory-\w+\n$/);
+  assert.deepEqual(notOfMac(readFileSync(inTemporary, "utf8").split("\n")), [], "nothing is in the temporary folder at the fetch");
+  assert.deepEqual(notOfMac(readdirSync(temporary)), [], "nor once hive has ended");
   assert.deepEqual(allIn(EXTENDING), {}, "what hive made there is gone again");
 });
 
