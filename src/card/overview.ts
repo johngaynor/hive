@@ -37,14 +37,14 @@ import { remoteOf } from "../remote/files.ts";
 import { MOST_TIMES, atEnd, isFinished, issuesShown, nextOf, position, ranTooOften, sentFor, waitsFor } from "./position.ts";
 import { routineToStart } from "../routine/routine.ts";
 import type { ToStart } from "../routine/routine.ts";
-import { findRoutines } from "../routine/source.ts";
+import { findRoutines, withFactory } from "../routine/source.ts";
 import type { Found } from "../routine/source.ts";
 import { readRuns } from "../runner/runs.ts";
 import { standsHere } from "../runner/stands.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { PsFailed } from "../lock.ts";
 import { plain } from "../plain.ts";
-import { SpacesUnread, asOnDisk, linkedRepos, openedRepos, repoOfSpace, spaceAt, spaceLabel, spaceLabels } from "../space/space.ts";
+import { SpacesUnread, asOnDisk, factoryOf, linkedRepos, openedRepos, repoOfSpace, spaceAt, spaceLabel, spaceLabels } from "../space/space.ts";
 import type { LinkedRepo, OtherRepo } from "../space/space.ts";
 import { checkoutOf, git, neverStarted, works, worksOnceStarted } from "../git/git.ts";
 import { routineRunning } from "../routine/routine-note.ts";
@@ -538,15 +538,18 @@ export function standOf(repo: string, folder: string): Pick<Card, "status" | "te
 /** How long the dispatcher has to say which runs go on, in milliseconds, since the cards wait for that too. */
 const ASKS = 2000;
 
-/** The routines that run on the repo that `checkout` is of, those that ended, those that can be started there, the command that starts one, and where a routine's card goes. With no checkout, there are none. The dispatcher is asked only when one runs. `found` is what findRoutines gives of the routines that hive has, with no fetch, as the panel asks no network. */
+/** The routines that run on the repo that `checkout` is of, those that ended, those that can be started there, the command that starts one, and where a routine's card goes. With no checkout, there are none. The dispatcher is asked only when one runs. `found` is what findRoutines gives of the routines that hive has for every repo, with no fetch, as the panel asks no network. Those of the factory that the repo's cards go through can be started too. */
 export async function routinesOf(checkout: string | null, found: ToList = findRoutines({ fetch: false })): Promise<Routines> {
   if (checkout === null) return { running: [], ended: [], can: [], start: null, issues: null };
   const { repo, going, ended } = routinesIn(checkout);
-  return { running: await runningOf(going), ended, can: routinesToStart(found.folders), ...unfetchedIn(found), start: [...HIVE, "do"], issues: issuesOf(repo) };
+  return { running: await runningOf(going), ended, can: routinesToStart(withFactory(found, factoryUnfetched(repo)).folders), ...unfetchedIn(found), start: [...HIVE, "do"], issues: issuesOf(repo) };
 }
 
 /** What the view Routines needs of what findRoutines gives. */
 type ToList = Pick<Found, "folders" | "unfetched">;
+
+/** The folder of the factory that the cards of the repo go through, found with no fetch, or null when hive can't tell, such as of a repo in no space. hive do says why. */
+const factoryUnfetched = (repo: string): string | null => unlessGone(() => factoryOf(repo, { fetch: false }));
 
 /** `unfetched` of Routines, only while it is so. */
 const unfetchedIn = ({ unfetched }: ToList): Pick<Routines, "unfetched"> => (unfetched ? { unfetched } : {});
@@ -573,10 +576,16 @@ export async function routinesHere({ repo, repos, unread }: Pick<ReturnType<type
   });
   const running = await runningOf(onEach.flatMap(({ going }) => going));
   const ended = onEach.flatMap(({ ended }) => ended).sort((a, b) => orderedAt(b) - orderedAt(a));
-  const listed = routinesToStart(found.folders);
+  /** What routinesToStart gives for each folder, so that what several repos have is read once. */
+  const read = new Map<string, ToStart[]>();
+  const toStart = (routine: string): ToStart[] => {
+    const known = read.get(routine) ?? routinesToStart([routine]);
+    read.set(routine, known);
+    return known;
+  };
   const can = repos.flatMap(({ name, folder }) => {
     const issues = issuesOf(folder);
-    return listed.map((routine) => ({ ...routine, repo: name, issues }));
+    return withFactory(found, factoryUnfetched(folder)).folders.flatMap(toStart).map((routine) => ({ ...routine, repo: name, issues }));
   });
   return { running, ended, can, ...unfetchedIn(found), start: [...HIVE, "do"], issues: null, unread: missing };
 }

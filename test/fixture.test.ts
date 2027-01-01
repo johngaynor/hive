@@ -26,6 +26,7 @@ const NAMES_SHIPPED: Record<string, string> = {
   "fixture.test.ts": "this check itself",
   "herdr/factory-tile.test.ts": "what the Factory tile says of a made-up space that uses hive's factory",
   "herdr/space-tab.test.ts": "what the Space tile says of a made-up space that uses hive's factory",
+  "routine/routine-source.test.ts": "a routine in a factory that hive ships",
   "routine/routine-start.test.ts": "a routine's card, which goes through the factory that its space names",
   "routine/routine-stop.test.ts": "a path that names no routine",
   "runner/changed.test.ts": "which tests hive test --changed picks for a file of a shipped factory",

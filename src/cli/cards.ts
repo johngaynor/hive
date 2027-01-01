@@ -35,7 +35,7 @@ import { worktreesOf, wrongWith } from "../git/worktree.ts";
 import { inOneLine, plain } from "../plain.ts";
 import { runToReport } from "../routine/report-card.ts";
 import { readOwnRoutine } from "../routine/routine.ts";
-import { findRoutines, ownRoutines } from "../routine/source.ts";
+import { factoryRoutines, findRoutines, ownRoutines, withFactory } from "../routine/source.ts";
 import type { Found } from "../routine/source.ts";
 import { readRepo } from "../repo/commands.ts";
 import { readForCards } from "../factory/expand.ts";
@@ -191,20 +191,23 @@ export async function follow(): Promise<void> {
 /** What the repo is picked for whose factory's automations hive do lists, or starts one of. */
 const AUTOMATIONS: PickedFor = { called: "the list of automations", naming: "hive do --repo <name> <automation>" };
 
-/** Does the routine called `name` on the repo that hive is run in, or on the one called `repo` from its space's folder, or starts the automation of that name of the factory that the repo's cards go through. With no `name`, lists both. */
+/** Does the routine called `name` on the repo that hive is run in, or on the one called `repo` from its space's folder, or starts the automation of that name of the factory that the repo's cards go through. The routine is that factory's own, or else one that hive has for every repo. With no `name`, lists both. */
 export async function doNamed(name?: string, repo?: string): Promise<void> {
-  if (name === undefined) return say(listWith(await automationsHere()));
+  const here = await automationsHere(repo);
+  if (name === undefined) return say(listWith(here));
   const named = (folder: string) => path.basename(folder) === name;
-  let folder = ownRoutines().find(named); // First, since these need no commit to be fetched.
+  const factory = folderOf(here);
+  // First those of the factory and then the checkout's own, since neither needs hive's commit to be fetched.
+  let folder = (factory === null ? [] : factoryRoutines(factory)).find(named) ?? ownRoutines().find(named);
   if (folder === undefined) {
     const found = findRoutines();
     folder = found.folders.find(named);
-    if (folder === undefined) return startNamed(name, found, repo);
+    if (folder === undefined) return startNamed(name, found, here, repo);
   }
   const routine = folder;
   const picked = () => pickedRepo("routine", repo);
-  const also = automationsIn(await picked());
-  if ("automations" in also && also.automations.some((one) => one.name === name)) return fail(`${name} is both a routine and an automation of the factory ${also.name}. Rename one of them.`);
+  await picked(); // Or it fails here, and says so, since hive may not know which repo is meant.
+  if (here !== null && "automations" in here && here.automations.some((one) => one.name === name)) return fail(`${name} is both a routine and an automation of the factory ${here.name}. Rename one of them.`);
   await outliving(async () => {
     const from = await picked();
     if (repo !== undefined) goToPicked(from);
@@ -212,9 +215,11 @@ export async function doNamed(name?: string, repo?: string): Promise<void> {
   }, picked, repo !== undefined);
 }
 
-/** Starts the card of the automation called `name`, which none of the routines `found` is called, as hive run starts a card of its text. When there is none, or hive can't tell, it says so, and lists what there is. While some routines can't be found, one of them may be called that, so it then says only why they can't, and why it can't tell of the automations either, if that is for another cause. */
-async function startNamed(name: string, found: Found, repo?: string): Promise<void> {
-  const here = await automationsHere(repo);
+/** The folder of the factory that the repo's cards go through, by what automationsHere gave, or null when that can't be told. */
+const folderOf = (here: WithAutomations | Untold | null) => (here === null || "why" in here ? null : here.folder);
+
+/** Starts the card of the automation called `name`, which neither a routine of the factory nor one of `found` is called, as hive run starts a card of its text. `here` is what automationsHere gave for `repo`. When there is none, or hive can't tell, it says so, and lists what there is. While some routines can't be found, one of them may be called that, so it then says only why they can't, and why it can't tell of the automations either, if that is for another cause. */
+async function startNamed(name: string, found: Found, here: WithAutomations | Untold | null, repo?: string): Promise<void> {
   const isNone = here === null || "why" in here || cardOfAutomation(here, name) === null;
   if (isNone && found.problem !== null) {
     const causes = found.problem.split("\n- ").slice(1).map((one) => one.slice(one.indexOf(": ") + 2)); // Without the file that each is of.
@@ -246,7 +251,7 @@ function automationsIn(checkout: string): WithAutomations | Untold {
   }
 }
 
-/** Why hive can't tell which automations there are, and whether that is only since the space has several repos and none was named. */
+/** Why hive can't tell which automations and which routines of its own the factory has, and whether that is only since the space has several repos and none was named. */
 interface Untold {
   why: string;
   unnamed: boolean;
@@ -265,9 +270,9 @@ async function automationsHere(repo?: string): Promise<WithAutomations | Untold 
   }
 }
 
-/** The list of the routines `found`, and below it the automations in `here` that are on, or why there are none to tell of. */
+/** The list of the routines `found` and those of the factory in `here`, and below it the automations there that are on, or why hive can't tell of the factory's. */
 function listWith(here: WithAutomations | Untold | null, found = findRoutines()): string {
-  const listed = listRoutines(found);
+  const listed = listRoutines(withFactory(found, folderOf(here)));
   if (here === null) return listed;
   if ("why" in here) return `${listed}\n\n${here.why}`;
   const on = here.automations.filter(({ isOn }) => isOn).map(({ name, displayName }) => ({ name: inOneLine(name), displayName: inOneLine(displayName) }));

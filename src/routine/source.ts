@@ -1,7 +1,8 @@
 // Finds the routines that hive has. Its own are the folders at one path of a git
 // repo at one commit, which routines/source.yaml names, and a folder in routines/
-// of hive's checkout is one too. What is here only says which folders they are.
-// routine.ts reads the routine in one.
+// of hive's checkout is one too. These are for every repo. A factory can hold
+// routines as well, in its own routines/, for the repos whose cards go through it.
+// What is here only says which folders they are. routine.ts reads the routine in one.
 
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
@@ -33,7 +34,7 @@ export interface Found {
 }
 
 /**
- * The routines that hive has: those that ownRoutines gives, and those that SOURCE
+ * The routines that hive has for every repo: those that ownRoutines gives, and those that SOURCE
  * in `root` names, but for one that has the name of one of the others. Their commit
  * is fetched when it isn't there yet, unless `fetch` is false.
  */
@@ -45,15 +46,31 @@ export function findRoutines({ fetch = true, root = ROUTINES }: { fetch?: boolea
     const problem = [`The routines that ${FILE} names can't be used:`, ...problems.map((one) => `- ${inOneLine(one)}`)].join("\n");
     return { folders: own, problem, unfetched: problems.every(isNotFetched) };
   }
-  const names = new Set(own.map((folder) => path.basename(folder)));
-  const others = pinned.folders.filter((folder) => !names.has(path.basename(folder)));
-  return { folders: [...own, ...others].sort((one, other) => (path.basename(one) < path.basename(other) ? -1 : 1)), problem: null, unfetched: false };
+  return { folders: placedOver(own, pinned.folders), problem: null, unfetched: false };
 }
 
 /** The folder of each routine that is in `root` itself, by name, whether or not it can be used. */
 export function ownRoutines(root = ROUTINES): string[] {
   const names = namesIn(root);
   return "why" in names ? [] : names.map((name) => path.join(root, name)).filter(isRoutine);
+}
+
+/** The folder of each routine that the factory in the folder `factory` holds itself, by name, whether or not it can be used. */
+export function factoryRoutines(factory: string): string[] {
+  return ownRoutines(path.join(factory, "routines"));
+}
+
+/** What findRoutines `found`, with the routines that the factory in the folder `factory` holds itself, by name. One of these is there in place of one in `found` of the same name, also when it can't be used. With null, as when the repo's factory can't be told, it is `found` as it is. */
+export function withFactory<T extends Pick<Found, "folders">>(found: T, factory: string | null): T {
+  const own = factory === null ? [] : factoryRoutines(factory);
+  return own.length === 0 ? found : { ...found, folders: placedOver(own, found.folders) };
+}
+
+/** The folders of `own` and those of `others`, by name, but for each of `others` that has the name of one of `own`. */
+function placedOver(own: string[], others: string[]): string[] {
+  const names = new Set(own.map((folder) => path.basename(folder)));
+  const left = others.filter((folder) => !names.has(path.basename(folder)));
+  return [...own, ...left].sort((one, other) => (path.basename(one) < path.basename(other) ? -1 : 1));
 }
 
 const isRoutine = (folder: string) => existsSync(path.join(folder, "factory.yaml"));
