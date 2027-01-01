@@ -1,0 +1,170 @@
+// What the read of several Herdr spaces at once has, whose folders are given as
+// groups. test/herdr/cards-groups.test.ts has what cards.ts prints of it.
+// Starts hive: none
+import assert from "node:assert/strict";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { overviewOfGroups } from "../../src/card/overview-groups.ts";
+import { git } from "../../src/git/git.ts";
+import { lockRoutine } from "../../src/routine/routine-note.ts";
+import { lockWatch } from "../../src/watch/file.ts";
+import { clonedRepo, inSpace, linkSecondRepo, ownSpaceFolder } from "../fake-claude.ts";
+import { CAN, cardAt, ends, record, routineAt } from "../herdr/herdr-shared.ts";
+
+const nameOf = (checkout: string) => path.basename(path.dirname(checkout));
+
+/** Has a watch of the repo in `checkout` have done what `texts` say, the oldest first. */
+function watchDid(checkout: string, ...texts: string[]): void {
+  writeFileSync(path.join(checkout, ".git/hive-watch.jsonl"), texts.map((text, i) => `${JSON.stringify({ time: `2026-01-05T13:4${i}:00.000Z`, name: "repo", text })}\n`).join(""));
+}
+
+/** A repo whose hive.yaml, on origin's default branch as last fetched, is `file`. */
+function repoWith(t: TestContext, file: string): string {
+  const { checkout, commitToOrigin } = clonedRepo(t, { space: false });
+  commitToOrigin("hive.yaml", file);
+  git(checkout, "fetch", "--quiet", "origin");
+  return checkout;
+}
+
+/** The three tags of something, in one text. */
+const tags = ({ herdrSpace, spaceName, repo }: { herdrSpace: string; spaceName: string | null; repo: string }) => `${herdrSpace} ${spaceName} ${repo}`;
+
+test("the read of a repo's folder and of a space with two repos has the watches, what they did and the routines of all three, each with its Herdr space, its hive space and its repo, and each team once", async (t) => {
+  const [alone, api, own] = [repoWith(t, "issues: LAB\n"), repoWith(t, "issues: LAB\n"), repoWith(t, "issues: WEB\n")];
+  inSpace(t, alone, { name: "acme" });
+  const beta = inSpace(t, own, { name: "beta" });
+  symlinkSync(api, path.join(beta, "repos/api"));
+  for (const repo of [alone, api]) t.after(lockWatch(repo)!);
+  watchDid(alone, "alone 1", "alone 2");
+  watchDid(api, "api 1");
+  watchDid(own, "own 1", "own 2");
+  for (const repo of [alone, api]) t.after(lockRoutine(routineAt(repo, "flaky-tests-1")));
+  record(alone, ends("of-alone", { time: "2026-01-05T11:00:00.000Z" }));
+  record(api, ends("of-api", { time: "2026-01-05T12:00:00.000Z" }));
+  record(own, ends("of-own", { time: "2026-01-05T10:00:00.000Z" }));
+  const read = await overviewOfGroups([{ id: "s1", folders: [alone, ""] }, { id: "s2", folders: [beta] }]);
+  const [ofAlone, ofApi, ofOwn] = [`s1 acme ${nameOf(alone)}`, "s2 beta api", `s2 beta ${nameOf(own)}`];
+  assert.deepEqual(read.groups, [{ herdrSpace: "s1", spaceName: "acme", labels: ["Space/acme"] }, { herdrSpace: "s2", spaceName: "beta", labels: ["Space/beta"] }]);
+  assert.deepEqual(read.watches.map((watch) => [tags(watch), watch.running, watch.process?.pid, watch.why]), [[ofAlone, true, process.pid, null], [ofApi, true, process.pid, null], [ofOwn, false, undefined, null]]);
+  assert.deepEqual(read.did.map((line) => [tags(line), line.text]), [[ofAlone, "alone 2"], [ofAlone, "alone 1"], [ofApi, "api 1"], [ofOwn, "own 2"], [ofOwn, "own 1"]]);
+  const { running, ended, can } = read.routines;
+  assert.deepEqual(running.map((routine) => [tags(routine), routine.name, routine.pid]), [[ofAlone, "flaky-tests", process.pid], [ofApi, "flaky-tests", process.pid]]);
+  assert.deepEqual(ended.map((routine) => [tags(routine), routine.id]), [[ofApi, "of-api"], [ofAlone, "of-alone"], [ofOwn, "of-own"]], "the newest first over all of them");
+  assert.deepEqual(can.map((routine) => [tags(routine), routine.name, routine.issues]), [[ofAlone, "LAB"], [ofApi, "LAB"], [ofOwn, "WEB"]].flatMap(([of, issues]) => CAN.map(({ name }) => [of, name, issues])));
+  assert.deepEqual(read.teams, ["LAB", "WEB"]);
+  assert.deepEqual([read.unread, read.teamsUnread, read.didUnread, read.routines.unread, read.shared], [[], [], [], [], []]);
+});
+
+/** Each row is a group that can't be read, how its repo in `checkout` or that one's space comes to that, which gives the group's folder, and how its why starts. */
+const UNREAD_GROUPS: [what: string, make: (checkout: string) => string, why: RegExp][] = [
+  [
+    "a repo that git can't open",
+    (checkout) => {
+      rmSync(path.join(checkout, ".git/HEAD"));
+      return checkout;
+    },
+    /^fatal: not a git repository/,
+  ],
+  [
+    "a repo whose git folder has a commondir",
+    (checkout) => {
+      writeFileSync(path.join(checkout, ".git/commondir"), "");
+      return checkout;
+    },
+    /^hive runs no git in .* has a commondir, /,
+  ],
+  [
+    "a space with no links",
+    (checkout) => {
+      rmSync(path.join(ownSpaceFolder(checkout), "repos"), { recursive: true });
+      return ownSpaceFolder(checkout);
+    },
+    /^The space .* has no repo/,
+  ],
+  [
+    "a repo whose watch's lock can't be read",
+    (checkout) => {
+      mkdirSync(path.join(checkout, ".git/hive-watch.lock"));
+      return checkout;
+    },
+    /^EISDIR: /,
+  ],
+];
+for (const [what, make, why] of UNREAD_GROUPS) {
+  test(`beside the group of ${what}, the read has the cards of the other group, and names the first and says why`, async (t) => {
+    const [shut, open] = [clonedRepo(t).checkout, clonedRepo(t).checkout];
+    cardAt(shut, "A lost card", []);
+    cardAt(open, "A card", []);
+    const folder = make(shut);
+    const { groups, cards, unread, watches } = await overviewOfGroups([{ id: "s1", folders: [folder] }, { id: "s2", folders: [open] }]);
+    assert.deepEqual(cards.map(({ title, herdrSpace }) => [title, herdrSpace]), [["A card", "s2"]]);
+    assert.deepEqual(unread.map(({ herdrSpace, repo }) => [herdrSpace, repo]), [["s1", null]]);
+    assert.match(unread[0]!.why, why);
+    assert.deepEqual(groups[0], { herdrSpace: "s1", spaceName: null, labels: [] });
+    assert.deepEqual(watches.map(({ herdrSpace }) => herdrSpace), ["s2"]);
+  });
+}
+
+test("a group in no repo is no group that can't be read", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const { groups, unread, cards } = await overviewOfGroups([{ id: "s1", folders: [] }, { id: "s2", folders: [path.dirname(checkout), ""] }]);
+  assert.deepEqual([groups.map(({ herdrSpace }) => herdrSpace), unread, cards], [["s1", "s2"], [], []]);
+});
+
+/** Each row is why the repo api of a space can't be read, how it comes to that, how its why starts, and whether what its watches did, its team and its routines can't be read either. */
+const UNREAD_REPOS: [what: string, make: (api: string) => void, why: RegExp, all: boolean][] = [
+  ["git can't open", (api) => rmSync(path.join(api, ".git/HEAD")), /^fatal: not a git repository/, true],
+  ["has a watch's lock that can't be read", (api) => mkdirSync(path.join(api, ".git/hive-watch.lock")), /^EISDIR: /, false],
+];
+for (const [what, make, why, all] of UNREAD_REPOS) {
+  test(`with a repo of a group's space that ${what}, the read has the group's other cards and those of the other group, and names that repo with the group and says why`, async (t) => {
+    const [other, own] = [clonedRepo(t).checkout, clonedRepo(t).checkout];
+    const space = ownSpaceFolder(own);
+    const [api] = linkSecondRepo(t, space, own) as [string, string];
+    cardAt(other, "Another card", []);
+    cardAt(own, "A card", []);
+    cardAt(api, "A lost card", []);
+    make(api);
+    const { cards, unread, teamsUnread, didUnread, watches, routines } = await overviewOfGroups([{ id: "s1", folders: [other] }, { id: "s2", folders: [space] }]);
+    assert.deepEqual(cards.map(({ title, herdrSpace, repo }) => [title, herdrSpace, repo]).sort(), [["A card", "s2", nameOf(own)], ["Another card", "s1", nameOf(other)]]);
+    const named = (list: { herdrSpace: string; repo: string | null }[]) => list.map(({ herdrSpace, repo }) => [herdrSpace, repo]);
+    assert.deepEqual(named(unread), [["s2", "api"]]);
+    assert.match(unread[0]!.why, why);
+    for (const list of [teamsUnread, didUnread, routines.unread]) assert.deepEqual(list, all ? unread : []);
+    const watch = watches.find(({ repo }) => repo === "api")!;
+    assert.deepEqual([watch.herdrSpace, watch.running, watch.process, watch.why], ["s2", null, null, unread[0]!.why]);
+    assert.deepEqual(named(watches).sort(), [["s1", nameOf(other)], ["s2", "api"], ["s2", nameOf(own)]].sort());
+  });
+}
+
+test("a repo that two groups lead to is there once, as the first group's, and the second is named as having it too, whichever of them is a space with another repo", async (t) => {
+  const { checkout: own, commitToOrigin } = clonedRepo(t, { space: false });
+  const api = repoWith(t, "issues: LAB\n");
+  const acme = inSpace(t, own, { name: "acme" });
+  symlinkSync(api, path.join(acme, "repos/api"));
+  const { folder } = cardAt(own, "A card", []);
+  commitToOrigin("hive.yaml", "issues: [\n"); // Only now, since no card starts with such a file.
+  git(own, "fetch", "--quiet", "origin");
+  cardAt(api, "Another card", []);
+  symlinkSync(folder, path.join(acme, "repos/tree")); // A second link to the same repo, by a card's worktree.
+  for (const repo of [own, api]) {
+    watchDid(repo, "The watch started");
+    record(repo, ends("a"));
+    t.after(lockRoutine(routineAt(repo, "flaky-tests-1")));
+  }
+  const [near, whole] = [{ id: "s1", folders: [folder] }, { id: "s2", folders: [acme] }];
+  const name = nameOf(own);
+  for (const [groups, first, second] of [[[near, whole], "s1", "s2"], [[whole, near], "s2", "s1"]] as const) {
+    const read = await overviewOfGroups([...groups]);
+    const ofOwn = { herdrSpace: first, spaceName: "acme", repo: name };
+    assert.deepEqual(read.shared, [{ herdrSpace: second, repo: name, first: ofOwn }]);
+    const both = [tags(ofOwn), "s2 acme api"].sort();
+    for (const list of [read.cards, read.watches, read.did, read.routines.running, read.routines.ended]) assert.deepEqual(list.map(tags).sort(), both);
+    assert.equal(read.routines.can.length, 2 * CAN.length);
+    assert.deepEqual(read.teams, ["LAB"]);
+    assert.deepEqual(read.teamsUnread.map(({ herdrSpace, repo }) => [herdrSpace, repo]), [[first, name]], "why its team can't be told is there once too");
+    assert.deepEqual([read.unread, read.didUnread, read.routines.unread], [[], [], []]);
+  }
+});
