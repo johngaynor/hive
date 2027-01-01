@@ -704,7 +704,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   const othersThere = (worker: string) => [...workers].flatMap(([name, { why }]) => (!isOneWorker(name, worker) && whyOf(name, why) === null && !isOff(name) ? [name] : []));
   /** Those of them that could take the run. */
   const othersFor = (run: Run, worker: string) => othersThere(worker).filter((name) => mayGoTo(run, name) && !couldNotStart(run, name));
-  /** Whether hive test is to leave the worker out of the machines that it splits a run by: it is kept for pinned runs, and a machine that isn't could take runs, now or once it has ended the one that it has. */
+  /** Whether a hive test of an older hive is to leave the worker out of the machines that it splits a run by, as `isKept` of WorkerState says it: it is kept for pinned runs, and a machine that isn't could take runs, now or once it has ended the one that it has. */
   const isLeftFree = (worker: string) => isKept(worker) && othersThere(worker).some((name) => !isKept(name));
   const couldGoElsewhere = (run: Run, worker: string) => othersFor(run, worker).length > 0;
   /** Whether the worker isn't to get the run now. */

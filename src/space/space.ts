@@ -828,7 +828,7 @@ function usable(named: ResolvedFactory, fetch = true): { folder: string; repos: 
 }
 
 /** The repos that a factory that resolveFactory found is for, as whyNotFor takes them. It throws a FactoryError with all that is wrong with the factory when it can't be used. With `fetch` false, an import that isn't fetched yet is such a problem. */
-export function reposFor({ folder, problems }: ResolvedFactory, fetch = true): string[] {
+export function reposFor({ folder, problems }: Pick<ResolvedFactory, "folder" | "problems">, fetch = true): string[] {
   if (problems !== undefined) throw new FactoryError(folder, problems);
   return readForCards(folder, { fetch }).factory.repos;
 }

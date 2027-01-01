@@ -237,7 +237,7 @@ interface Scaler {
   noteWaits: () => void;
   /** This computer slept, so when each worker was last connected isn't known any more. */
   slept: () => void;
-  /** How it rents, for whoever asks the dispatcher. `hasConnected` says whether a worker on the machine of that name has connected since the dispatcher started, by which a machine is starting or not. `isLeftFree` says whether one there has `isKept` in its WorkerState, and a spare that has isn't counted, since hive test leaves it out already. */
+  /** How it rents, for whoever asks the dispatcher. `hasConnected` says whether a worker on the machine of that name has connected since the dispatcher started, by which a machine is starting or not. `isLeftFree` says whether one there has `isKept` in its WorkerState, and a spare that has isn't counted, since a hive test of an older hive leaves it out already. */
   state: (hasConnected: (name: string) => boolean, isLeftFree: (name: string) => boolean) => RentingState;
   /** How many more machines a run could get at the level, as `mayCome` of State has it, or 0 for none. The level is given, since the one that was read at the last look may be another by now. `hasConnected` is as for `state`. */
   mayCome: (level: Level, hasConnected: (name: string) => boolean) => number;

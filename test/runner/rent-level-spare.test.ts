@@ -75,9 +75,9 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     },
   ],
   ...([
-    ["one machine is busy, one of 2 idle ones is the spare and one more can be rented goes as 4 shards, one for each", []],
-    ["one machine is busy, one of 3 idle ones is the spare and kept for pinned runs too and one more can be rented goes as 4 shards, one for each but the kept one", ["studio"], true],
-  ] as [string, string[], boolean?][]).map(([what, others, isKept = false]): (typeof SCENES)[number] => [
+    ["one machine is busy, one of 2 idle ones is the spare and one more can be rented goes as 4 shards, one for each", [], 4],
+    ["one machine is busy, one of 3 idle ones is the spare and kept for pinned runs too and one more can be rented goes as 5 shards, one for each", ["studio"], 5, true],
+  ] as [string, string[], number, boolean?][]).map(([what, others, shards, isKept = false]): (typeof SCENES)[number] => [
     `a run of all the tests with test-shards: true while ${what}`,
     "aggressive",
     async (scene, t) => {
@@ -101,7 +101,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       countedBefore(600);
       const split = startTest(t, repoWithFile(t, true).checkout);
       assert.equal(await split.ended, 0, split.said());
-      assert.deepEqual(split.said().match(/^The tests run as .*$/gm), ["The tests run as 4 shards, one for each machine that could take them, and what they print shows once all have ended."]);
+      assert.deepEqual(split.said().match(/^The tests run as .*$/gm), [`The tests run as ${shards} shards, one for each machine that could take them, and what they print shows once all have ended.`]);
       first.passAll();
       await until("rent-10001 has no run", isFree("ubuntu@rent-10001"));
       assert.deepEqual((await standsHere())!.renting, { rented: 2, why: null }, "no machine is spare once none is in use");
