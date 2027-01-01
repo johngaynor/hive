@@ -97,6 +97,7 @@ export interface GroupsOverview {
     can: Tagged<RoutinesHere["can"][number]>[];
     /** As in Routines of overview.ts. */
     unfetched?: true;
+    importUnfetched?: true;
     /** The command that starts one in the `folder` of its group, once its name is added at the end, after `--repo` and the repo's name when the group has several repos. */
     start: RoutinesHere["start"];
     /** The repos of which a routine can't be read, or none can. */
@@ -265,7 +266,7 @@ function mainOf(folder: string): string {
 /** The routines of the repos in `kept`, each with its tags, and why for each repo of which one can't be read, also those in `closed`, which git can't open. routinesHere reads them as those of one space, so that the dispatcher is asked only once. */
 async function routinesOfAll(kept: { folder: string; tags: Tags }[], closed: Unread[]): Promise<GroupsOverview["routines"]> {
   // Two groups can each have a repo of the same name, so each goes by its place here.
-  const { running, ended, can, unfetched, start, unread } = await routinesHere({ repo: null, repos: kept.map(({ folder }, i) => ({ name: String(i), folder })), unread: [] });
+  const { running, ended, can, unfetched, importUnfetched, start, unread } = await routinesHere({ repo: null, repos: kept.map(({ folder }, i) => ({ name: String(i), folder })), unread: [] });
   const tagsAt = (place: string): Tags => kept[Number(place)]!.tags;
   const tagged = <T extends { repo?: string }>(routine: T): Tagged<T> => ({ ...routine, ...tagsAt(routine.repo!) });
   return {
@@ -273,6 +274,7 @@ async function routinesOfAll(kept: { folder: string; tags: Tags }[], closed: Unr
     ended: ended.map(tagged),
     can: can.map(tagged),
     ...(unfetched && kept.length > 0 ? { unfetched } : {}),
+    ...(importUnfetched ? { importUnfetched } : {}),
     start,
     unread: [...closed, ...unread.map(({ name, why }) => {
       const { herdrSpace, repo } = tagsAt(name);

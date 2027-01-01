@@ -588,6 +588,14 @@ hive's routines aren't fetched yet. hive do fetches them.
 
 `hive do` with no name, in a terminal, fetches them, and then each has its row. Start on a routine of the factory, or on one in `routines/` of the checkout, doesn't fetch them. But when the factory imports something that isn't fetched yet, Start on a routine of the factory fetches that. If it can't, hive can't use the factory, so it does its own routine of that name, where it has one, and otherwise the row says why in red. When hive's own routines can't be used for another reason, such as a `routines/source.yaml` with a key that it can't have, there is no line, and `hive do` says why.
 
+Nor have [the routines that the factory gets from the one that it extends](routines.md#the-routines-that-a-factory-gets-from-the-one-that-it-extends) a row until that import is fetched. This line then says so, below the one above if both are there, and once, also in the folder of a space with several repos and for all the spaces at once:
+
+```
+The routines that the factory imports aren't fetched yet. hive do in the repo fetches them.
+```
+
+`hive do` there fetches them, with a name or with none, and so does Start on any routine of the repo.
+
 In the same way, a routine with an import that isn't fetched yet has a row with what its own `factory.yaml` says, which is its `description`, or nothing when it has none. In place of the line on its card, the row says:
 
 - **With `issues` in `hive.yaml`,** read as above: "Its import isn't fetched yet, and Start fetches it. If the routine gives a card, it is made in LAB and started, or added to its open issue." for `issues: LAB`, and "on GitHub" in place of "in LAB" for `issues: github`.

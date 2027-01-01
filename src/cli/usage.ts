@@ -9,7 +9,8 @@ export const USAGE = `Usage:
                               its own factories and hive's, and what is wrong with any that can't be used.
                               With --json, for a program, with each usable factory's graph
   hive imports <factory>      Fetch all that a factory or a routine imports, at any depth, and print where each import is
-  hive expand <factory>       Print the plain factory that one that imports, or has skills, expands to, or the same for a routine
+  hive expand <factory>       Print the plain factory that one that imports, or has skills, expands to, or the same for a routine,
+                              and which routines a factory has, with where each comes from
   hive mcp <factory>          List each MCP server that a factory gives a worker, with what it runs or reaches, the secrets that it gets,
                               and whether you have approved it. The session of a step gets those that the step's x-mcp names
   hive mcp allow <factory> <server>
