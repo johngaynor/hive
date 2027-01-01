@@ -5,18 +5,58 @@
 // would also stop what the tests of another one left.
 
 import assert from "node:assert/strict";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { testsReport } from "../../src/runner/tests-report.ts";
-import { RUNS_HERE, startTest } from "../dispatching.ts";
+import { RUNS_HERE, isGoing, startTest } from "../dispatching.ts";
 import { TAKES_AREAS, commands, until } from "../fake-claude.ts";
 import { HERE, NONE_FOR_LONG, STILL_RUNNING, UNTIL_GO, clock, overdue, overdueLoad, overdueWithoutPs } from "../fake-machines.ts";
 import "../leftovers.ts";
+import { SIGN, hasOlder, saidOf, withOlder } from "../pictures-made.ts";
 
 overdue(HERE);
 overdueWithoutPs(HERE);
 overdueLoad(HERE);
+
+/** Each row is what else comes of a run that hive ends, and whether its tests leave a process that goes on after a TERM, while which hive test is stopped. */
+const ENDED: [what: string, isStopped: boolean][] = [
+  ["", false],
+  [", also when hive test is stopped while hive still stops what the tests left", true],
+];
+
+for (const [what, isStopped] of ENDED) {
+  test(`a run here that hive ends as overdue leaves the pictures of the run before, and nothing of its own${what}`, async (t) => {
+    const setAhead = clock(t);
+    const home = await HERE[1](
+      t,
+      `echo "\${HIVE_TESTS_PICTURES:?}" > "$HOME/folder"
+${SIGN} > "$HIVE_TESTS_PICTURES/new.png"
+printf "total 1\\npassed one\\n" >> "$HIVE_TESTS_REPORT"
+${isStopped ? '(trap "" TERM; exec sleep 1004) > /dev/null 2>&1 & echo $! > "$HOME/left"' : ""}
+echo "$$ $PPID" > "$HOME/own.new"; mv "$HOME/own.new" "$HOME/own"
+while :; do sleep 0.05; done`,
+    );
+    const noted = (name: string) => readFileSync(path.join(home, name), "utf8").trim();
+    const { process: running, checkout, said, ended } = startTest(t, withOlder(t));
+    await until("the tests run", () => existsSync(path.join(home, "own")));
+    assert.ok(existsSync(path.join(noted("folder"), "new.png")));
+    await setTimeout(2500); // It has looked at them.
+    setAhead(61);
+    if (isStopped) {
+      await until("the tests have ended", () => !noted("own").split(" ").some(isGoing));
+      await setTimeout(300); // hive has seen it.
+      assert.ok(isGoing(noted("left")), "what they left still goes on");
+      running.kill("SIGINT");
+    }
+    const code = await ended;
+    assert.ok(code !== null && code !== 0, `it ended with ${code}: ${said()}`); // It is null when the signal ended hive.
+    assert.deepEqual(saidOf(said()), []);
+    hasOlder(checkout);
+    assert.equal(lstatSync(noted("folder"), { throwIfNoEntry: false }), undefined);
+  });
+}
 
 /** Each row is another way to report that doesn't say that all the tests have ended. */
 const REPORTS: [what: string, report: string][] = [

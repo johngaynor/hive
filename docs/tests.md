@@ -566,9 +566,10 @@ Before a run there, root installs those that aren't installed yet, and what they
 
 Tests can have pictures come back to the checkout, such as what a page of a web app looks like. They write them as PNG files right in the folder that `HIVE_TESTS_PICTURES` names. Once `hive test` has ended, the same files are in `.hive-screens/` at the top of the checkout, whether the tests passed or failed. `hive test` says so, as in `The tests made 2 pictures, which are in .hive-screens/.` git shows no change for that folder.
 
-- **It holds only for a run that goes through the dispatcher as one,** also when that is one [pinned area](#a-test-area-that-runs-on-one-machine). The tests of any other get no `HIVE_TESTS_PICTURES`: with no dispatcher, in a [routine](routines.md#routines), as shards, or as a pinned area beside the rest. So have the tests make pictures only when the variable is there.
+- **It holds for a run that goes through the dispatcher as one,** also when that is one [pinned area](#a-test-area-that-runs-on-one-machine), **and for a run with no dispatcher,** of all the tests or of some areas. The tests of any other get no `HIVE_TESTS_PICTURES`: in a [routine](routines.md#routines), with a dispatcher or without, as shards, or as a pinned area beside the rest. So have the tests make pictures only when the variable is there.
+- **With no dispatcher, the folder is a new one in the system's temporary folder,** and `hive test` removes it with all in it as the run ends, also when you stop the run with Ctrl-C.
 - **`.hive-screens/run.json` says what the pictures are of:**
-  - `commit` is the hash of the commit that the checkout was at when the run was handed in, or `null` when it had none yet.
+  - `commit` is the hash of the commit that the checkout was at when the run was handed in, or with no dispatcher when its tests started, once it had [its turn](#taking-turns-with-the-tests). It is `null` when the checkout had none yet.
   - `uncommitted` is `true` when git showed changes then, with files that it doesn't follow.
   - `machines` is a list with the name of the machine that ran the tests.
   - `made` is when the pictures were saved.

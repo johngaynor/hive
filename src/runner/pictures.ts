@@ -1,12 +1,13 @@
-// The pictures that the tests of a run through the dispatcher make: collects what
-// worker.sh sends of them, and puts them in .hive-screens/ of the checkout, with
-// run.json, which says what they are of. The tests can print what worker.sh
-// does, so all that it has checked is checked here again. docs/tests.md says what
-// counts as a picture.
+// The pictures that the tests make: collects what worker.sh sends of them, for a
+// run through the dispatcher, or reads them from their folder, for one in the
+// checkout, and puts them in .hive-screens/ of the checkout, with run.json, which
+// says what they are of. The tests can print what worker.sh does, so all that it
+// has checked is checked here again. docs/tests.md says what counts as a picture.
 
-import { closeSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import type { Stats } from "node:fs";
 import path from "node:path";
-import { saidBy } from "../error.ts";
+import { HiveError, saidBy } from "../error.ts";
 import { openOwn, writeOwn } from "../files.ts";
 import { git, ignoreFolder } from "../git/git.ts";
 import { inOneLine, plain } from "../plain.ts";
@@ -23,6 +24,7 @@ const LARGEST_IN_ALL = 20 * 1024 * 1024;
 /** What the name of a picture can be, with LONGEST_NAME characters at most. It has nothing in it that leads to another folder. */
 const NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*\.png$/i;
 const LONGEST_NAME = 100;
+const canBeNamed = (name: string) => NAME.test(name) && name.length <= LONGEST_NAME;
 
 /** What each PNG starts with. */
 const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -62,7 +64,10 @@ export interface Pictures {
 
 /** Gathers the pictures of one start of the tests. */
 export interface Collector {
-  marks: Required<Pick<Marks, "picture" | "piece" | "leftOut" | "leftOutMore" | "noPictures">>;
+  marks: Required<Pick<Marks, "piece" | "leftOut" | "leftOutMore" | "noPictures">> & {
+    /** As in Marks. Gives back whether the picture is taken, so that its pieces count. */
+    picture: (name: string, size: number) => boolean;
+  };
   all: () => Pictures;
 }
 
@@ -82,7 +87,7 @@ export function collector(): Collector {
   };
   /** Why there can be no picture with that name and size beside those that are coming, or null when there can. */
   const against = (name: string, size: number): string | null => {
-    if (!NAME.test(name) || name.length > LONGEST_NAME) return "name";
+    if (!canBeNamed(name)) return "name";
     if (size > LARGEST) return "size";
     if (coming.some((other) => other.name.toLowerCase() === name.toLowerCase())) return "same";
     if (coming.length >= MOST) return "count";
@@ -93,9 +98,13 @@ export function collector(): Collector {
       picture: (name, size) => {
         const reason = against(name, size);
         current = reason === null ? { name, size, pieces: [], got: 0 } : null;
-        if (reason !== null) return leave(name, reason);
+        if (reason !== null) {
+          leave(name, reason);
+          return false;
+        }
         coming.push(current!);
         sum += size;
+        return true;
       },
       piece: (name, bytes) => {
         if (current?.name !== name) return;
@@ -121,7 +130,93 @@ export function collector(): Collector {
   };
 }
 
-/** The code that a run was handed in with, or why git couldn't say. */
+/**
+ * Reads the pictures that the tests of a run in the checkout made in `folder`, as
+ * send_pictures of worker.sh does elsewhere. What the tests left running can still
+ * change the folder, and this process may read what they can't. So it goes into the
+ * folder and opens each file there by its name alone: a link that is put in the
+ * folder's place then leads it nowhere. Why none could be read is in `failed`.
+ */
+export function readPictures(folder: string): Pictures {
+  const { marks, all } = collector();
+  try {
+    const before = lstatSync(folder, { throwIfNoEntry: false });
+    if (before?.isDirectory() !== true) throw new HiveError(REPLACED);
+    const from = process.cwd();
+    process.chdir(folder);
+    try {
+      const here = statSync(".");
+      if (here.dev !== before.dev || here.ino !== before.ino) throw new HiveError(REPLACED);
+      for (const name of readdirSync(".", { encoding: "buffer" }).sort(Buffer.compare)) readPicture(name, marks);
+    } finally {
+      process.chdir(from);
+    }
+  } catch (error) {
+    marks.noPictures(saidBy(error));
+  }
+  return all();
+}
+
+const REPLACED = "the tests replaced their folder";
+
+/** Hands the file called `name` in the folder that this process is in to `marks`, or the word for the first reason that holds against it, in the order of worker.sh. */
+function readPicture(name: Buffer, marks: Collector["marks"]): void {
+  const shown = name.toString();
+  const leave = (reason: string) => marks.leftOut(shown, reason);
+  const isPlain = (stat: Stats | undefined) => stat?.isFile() === true && stat.nlink === 1;
+  const before = lstatSync(name, { throwIfNoEntry: false });
+  if (before?.isDirectory()) return leave("folder");
+  if (!isPlain(before)) return leave("link");
+  if (!canBeNamed(shown)) return leave("name");
+  if (before!.size > LARGEST) return leave("size");
+  let file: number;
+  try {
+    file = openSync(name, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); // It can be a link or a pipe by now.
+  } catch {
+    return leave("type");
+  }
+  try {
+    const stat = fstatSync(file);
+    if (!isPlain(stat)) return leave("link");
+    if (!startOf(file, SIGNATURE.length).equals(SIGNATURE)) return leave("type");
+    if (marks.picture(shown, stat.size)) marks.piece(shown, startOf(file, stat.size));
+  } finally {
+    closeSync(file);
+  }
+}
+
+/** The first `most` bytes of an open file, or all when it has fewer, wherever a process that writes it has left off. */
+export function startOf(file: number, most: number): Buffer {
+  const bytes = Buffer.alloc(most);
+  let at = 0;
+  for (let read = 1; read > 0 && at < most; at += read) read = readSync(file, bytes, at, most - at, at);
+  return bytes.subarray(0, at);
+}
+
+/** Removes the tests' folder for pictures with all in it, also what the tests have closed, or the link that they put in its place. It never throws, since a run ends as its tests did. */
+export function removePictures(folder: string): void {
+  const remove = () => rmSync(folder, { recursive: true, force: true });
+  try {
+    remove();
+  } catch {
+    try {
+      openFolders(folder);
+      remove();
+    } catch {
+      // It is in the system's temporary folder, which the system clears.
+    }
+  }
+}
+
+/** Lets this user read, write and enter the folder and each one in it, and follows no link. */
+function openFolders(folder: string): void {
+  const stat = lstatSync(folder);
+  if (!stat.isDirectory()) return;
+  chmodSync(folder, stat.mode | 0o700);
+  for (const name of readdirSync(folder)) openFolders(path.join(folder, name));
+}
+
+/** The code that a run was handed in with, or that its tests started on in the checkout, or why git couldn't say. */
 export type Of = { commit: string | null; uncommitted: boolean } | { why: string };
 
 /** Which code `checkout` has now: its commit, or null when it has none yet, and whether git shows changes, with files that it doesn't follow. */

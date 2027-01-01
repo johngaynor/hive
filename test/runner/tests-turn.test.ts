@@ -18,6 +18,7 @@ import type { Started } from "../dispatching.ts";
 import { fetchShipped, shippedRoutine } from "../factory/shipped-shared.ts";
 import { answered, commands } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
+import { SIGN, screensOf } from "../pictures-made.ts";
 
 /** What hive test says of a run that waits for its turn. */
 const TAKEN = `${RUNS_HERE}${TURN_TAKEN}\n`;
@@ -164,6 +165,24 @@ for (const [who, uncommitted, change] of CHANGED) {
     assert.deepEqual(logOf(run.logs!).map((line) => [line.event, line.uncommitted, line.commit, line.tree]), [["started", uncommitted, ...before], ["passed", uncommitted ? undefined : true, ...after]]);
   });
 }
+
+test("the pictures of a run that waited for its turn are of the commit that the checkout had once it ran", async (t) => {
+  const home = ownHome(t, `${NAMED}\n${SIGN} > "\${HIVE_TESTS_PICTURES:?}/one.png"`);
+  const { free } = await takeTurn(assert.fail);
+  t.after(free);
+  const run = START["by hand"](t);
+  await until("it waits", run.waits);
+  const folder = run.folder();
+  const before = git(folder, "rev-parse", "HEAD");
+  commitAll(folder);
+  const after = git(folder, "rev-parse", "HEAD");
+  assert.notEqual(after, before);
+  free();
+  letEnd(home, run.name);
+  await run.passed();
+  const { commit, uncommitted } = JSON.parse(readFileSync(path.join(screensOf(folder), "run.json"), "utf8")) as Record<string, unknown>;
+  assert.deepEqual([commit, uncommitted], [after, false]);
+});
 
 /** A run of the tests called `name`, by hand in a repo of its own. */
 function startOwn(t: TestContext, name: string, ...areas: string[]): Started {

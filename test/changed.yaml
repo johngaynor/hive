@@ -173,6 +173,7 @@ starts-cli:
   - test/partway.ts
   - test/stopped.ts
   - test/last-part.ts
+  - test/pictures-made.ts
   - test/runner/dispatcher-restart-shared.ts
   - test/routine/routine-shared.ts
   - test/runner/dispatcher-shared.ts

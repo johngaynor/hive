@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -16,13 +16,15 @@ import { countTests } from "../../src/runner/tests-report.ts";
 import { noteRoutine } from "../../src/routine/routine-note.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { CLI, KEY_NAMES, RUNS_HERE, SAYS_KEYS, cardAt, hiveTest, logOf, uses } from "../dispatching.ts";
+import { CLI, KEY_NAMES, RUNS_HERE, SAYS_KEYS, cardAt, hiveTest, logOf, ownHome, repoWithFile, startTest, uses } from "../dispatching.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
 import { FACTORY, TAKES_AREAS, answered, clonedRepo, commands, copyOfFactory, fakeGh, letTestsRun, modeOf, newRun, setEnv, swap, until } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
+import { HERE } from "../fake-machines.ts";
 import { HEADING } from "../last-part.ts";
 import { remember } from "../leftovers.ts";
 import { HAS_SANDBOX, isSealed, whereNoSandboxStarts } from "../mac-sandbox.ts";
+import { ONE, SIGN, hasOlder, leavesOut, namesTen, saidOf, screensOf, withOlder } from "../pictures-made.ts";
 
 const factory = readFactory(FACTORY);
 
@@ -676,6 +678,104 @@ test("Ctrl-C stops the tests here, and hive waits for them to end", async (t) =>
   assert.ok(existsSync(path.join(folder, "stopped")));
   assert.notEqual(code, 0);
 });
+
+leavesOut(HERE);
+namesTen(HERE);
+
+/** Has the tests note the path of their folder for pictures in the home folder that they see, and fail when they have none. */
+const NOTES_FOLDER = 'echo "${HIVE_TESTS_PICTURES:?}" > "$HOME/folder"';
+
+/** Fails when anything is at the path that NOTES_FOLDER noted in `home`. */
+const isGone = (home: string) => assert.equal(lstatSync(readFileSync(path.join(home, "folder"), "utf8").trim(), { throwIfNoEntry: false }), undefined);
+
+/** Each row is a run with no dispatcher, or whose dispatcher ends before it has it, its areas, the pictures that its tests make, how they end, the name in ~/.hive/name, and whether the checkout has a file that git doesn't follow. */
+const MADE: [what: string, areas: string[], names: string[], code: number, name: string | null, isChanged: boolean, ends?: true][] = [
+  ["tests that pass", [], ["hello.png"], 0, null, false],
+  ["tests of an area that fail, on a computer with a name", ["x"], ["_Home-page.2.PNG", "sign-in.png"], 3, "studio", true],
+  ["tests whose dispatcher ended before it had them", [], ["hello.png"], 0, null, false, true],
+];
+
+for (const [what, areas, names, code, name, isChanged, ends] of MADE) {
+  test(`with no dispatcher, the pictures of ${what} are in .hive-screens/ byte for byte, with a run.json that says of which code as they started and on which machine, and their folder is gone`, async (t) => {
+    const just = `${NOTES_FOLDER}
+touch later && git add later && git -c user.name=Test -c user.email=test@example.com -c commit.gpgsign=false commit --quiet --no-verify -m "A test commit" || exit 9
+touch after
+cd "$HIVE_TESTS_PICTURES" || exit 9
+for name in ${names.join(" ")}; do { ${SIGN}; head -c 200001 /dev/urandom; } > "$name"; cp "$name" "$HOME/made-$name"; done
+exit ${code}`;
+    if (ends) {
+      await fakeDispatcher(t, (to) => void to.destroy());
+      letTestsRun(process.env.HOME!);
+      commands(t, { just: TAKES_AREAS + just });
+    } else ownHome(t, just);
+    const home = process.env.HOME!;
+    if (name !== null) writeFileSync(path.join(home, ".hive/name"), `${name}\n`);
+    const { checkout } = repoWithFile(t);
+    if (isChanged) writeFileSync(path.join(checkout, "new"), "");
+    const commit = git(checkout, "rev-parse", "HEAD");
+    const began = Date.now();
+    const { said, ended } = startTest(t, checkout, ...areas);
+    assert.equal(await ended, code, said());
+    assert.notEqual(git(checkout, "rev-parse", "HEAD"), commit, "the tests made a commit");
+    const screens = screensOf(checkout);
+    assert.deepEqual(readdirSync(screens).sort(), [...names, "run.json"].sort());
+    for (const one of names) assert.ok(readFileSync(path.join(screens, one)).equals(readFileSync(path.join(home, `made-${one}`))), one);
+    const { made, ...run } = JSON.parse(readFileSync(path.join(screens, "run.json"), "utf8")) as { made: string };
+    assert.deepEqual(run, { commit, uncommitted: isChanged, machines: [name ?? "this Mac"] });
+    assert.ok(Date.parse(made) >= began && Date.parse(made) <= Date.now(), made);
+    assert.ok(said().includes(RUNS_HERE), said());
+    assert.deepEqual(saidOf(said()), [names.length === 1 ? ONE : "The tests made 2 pictures, which are in .hive-screens/."]);
+    isGone(home);
+  });
+}
+
+const REPLACED = /^The pictures of the tests couldn't be kept: the tests replaced their folder\.$/;
+
+/** Each row is what the tests do to their folder for pictures, which is $folder, what hive test says then, and whether new.png comes back. */
+const SPOILT: [how: string, does: string, says: RegExp, comes: boolean][] = [
+  ["removed it", 'rm -r "$folder"', REPLACED, false],
+  ["put a link in its place", `mkdir "$HOME/mine"; ${SIGN} > "$HOME/mine/new.png"; rm -r "$folder"; ln -s "$HOME/mine" "$folder"`, REPLACED, false],
+  ["closed it", `${SIGN} > "$folder/new.png"; chmod 000 "$folder"`, /^The pictures of the tests couldn't be kept: EACCES: permission denied, .*\.$/, false],
+  ["made it again", `rm -r "$folder"; mkdir "$folder"; ${SIGN} > "$folder/new.png"`, new RegExp(`^${ONE}$`), true],
+  ["made a pipe in it", 'mkfifo "$folder/pipe.png"', /^Left out of the pictures: pipe\.png, since it is a link or no regular file$/, false],
+];
+
+for (const [how, does, says, comes] of SPOILT) {
+  test(`with no dispatcher, when the tests have a folder for pictures and ${how}, hive test says what came of it, the run ends as they did, and nothing is left there`, async (t) => {
+    const home = await HERE[1](t, `${NOTES_FOLDER}; folder=$HIVE_TESTS_PICTURES\n${does}\nexit 3`);
+    const { checkout } = repoWithFile(t);
+    const { status, stderr } = hiveTest(checkout);
+    assert.equal(status, 3, stderr);
+    assert.equal(saidOf(stderr).length, 1, stderr);
+    assert.match(saidOf(stderr)[0]!, says);
+    assert.deepEqual(existsSync(screensOf(checkout)) ? readdirSync(screensOf(checkout)).sort() : [], comes ? ["new.png", "run.json"] : []);
+    if (how.includes("link")) assert.deepEqual(readdirSync(path.join(home, "mine")), ["new.png"], "what the link leads to stays");
+    isGone(home);
+  });
+}
+
+/** Each row is a run that brings no picture, what its tests do in their folder, and whether Ctrl-C stops them then. */
+const KEPT: [what: string, does: string, isStopped: boolean][] = [
+  ["made only a folder that they closed", "mkdir shut; touch shut/in; chmod 000 shut", false],
+  ["Ctrl-C stopped once they had made one", `${SIGN} > new.png; trap 'exit 1' INT; touch "$HOME/began"; while :; do sleep 0.05; done`, true],
+];
+
+for (const [what, does, isStopped] of KEPT) {
+  test(`with no dispatcher, a run whose tests ${what} leaves the pictures of the run before, and nothing of its own`, async (t) => {
+    const home = await HERE[1](t, `${NOTES_FOLDER}; cd "$HIVE_TESTS_PICTURES" || exit 9\n${does}`);
+    const checkout = withOlder(t);
+    const tests = spawn(process.execPath, [CLI, "test"], { cwd: checkout, stdio: "ignore", detached: true });
+    const ended = once(tests, "exit");
+    if (isStopped) {
+      await until("the tests run", () => existsSync(path.join(home, "began")));
+      remember();
+      process.kill(-tests.pid!, "SIGINT"); // As Ctrl-C does, it reaches all of them.
+    }
+    assert.deepEqual(await ended, [isStopped ? 1 : 0, null]);
+    hasOlder(checkout);
+    isGone(home);
+  });
+}
 
 /** Each row is where the hook has a command run that an agent starts in the background, whose agent that is, what the hook is given for it, and what the command then keeps. */
 const HOOKS: [where: string, whose: string, args: string[], keeps: object][] = [
