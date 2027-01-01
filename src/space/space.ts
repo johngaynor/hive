@@ -25,8 +25,9 @@ import { HiveError, saidBy } from "../error.ts";
 import { parseDesigns } from "../repo/design.ts";
 import type { Designs } from "../repo/design.ts";
 import { readForCards } from "../factory/expand.ts";
-import { FactoryError, graphOf } from "../factory/factory.ts";
+import { FactoryError, graphOf, readSpec } from "../factory/factory.ts";
 import type { FactoryGraph } from "../factory/factory.ts";
+import { isNotFetched } from "../factory/imports.ts";
 import { checkoutOf, git, hasNoCheckout, whyHidden, works } from "../git/git.ts";
 import { githubRepoOf } from "../git/github-repo.ts";
 import { NoGitInMain, NoGitThere, namesWorktree, signed } from "../git/place.ts";
@@ -769,15 +770,19 @@ export function whyNotHere(whose: IssueRepo, { space, label }: RepoInSpace): str
  * for the repo is no factory that its source has, when origin can't be asked for
  * one of the repo's, or when that is the space's own or the repo's and can't be
  * used, in whose place hive uses none from elsewhere. When the factory isn't
- * for the repo, it throws one with only the reason, as whyNotFor gives it.
+ * for the repo, it throws one with only the reason, as whyNotFor gives it. With
+ * `fetch` false, it asks no network: one of the repo's is given as origin was last
+ * fetched, which no card may go by, and a factory with nothing wrong but an import
+ * that isn't fetched yet is given all the same.
  */
-export function factoryOf(checkout: string): string {
+export function factoryOf(checkout: string, { fetch = true }: { fetch?: boolean } = {}): string {
   const space = spaceOf(checkout);
   const { factory, byRepo } = writtenFactories(space);
   const main = realpathSync.native(worktreesOf(checkout).repo);
   const link = namedLink(space, byRepo, main);
-  const own = asOnOrigin(firstLink(space, main), main, checkout);
-  const { folder, repos } = usable(link === undefined ? factoryNamed(space, factory, { own }) : factoryNamed(space, byRepo[link], { own, repo: link }));
+  const name = firstLink(space, main);
+  const own = fetch ? asOnOrigin(name, main, checkout) : asLastFetched(name, main);
+  const { folder, repos } = usable(link === undefined ? factoryNamed(space, factory, { own }) : factoryNamed(space, byRepo[link], { own, repo: link }), fetch);
   const why = whyNotFor(folder, repos, checkout);
   if (why !== null) throw new HiveError(why);
   return folder;
@@ -808,19 +813,24 @@ export class UnusableFactory extends HiveError {
   }
 }
 
-/** The folder of a factory that a space names, and the repos that it is for. It throws an UnusableFactory when the factory can't be used, which says so when it is the space's own or a repo's. */
-function usable(named: ResolvedFactory): { folder: string; repos: string[] } {
+/** The folder of a factory that a space names, and the repos that it is for. It throws an UnusableFactory when the factory can't be used, which says so when it is the space's own or a repo's. With `fetch` false, one with nothing wrong but an import that isn't fetched yet doesn't throw, and is for the repos that its own factory.yaml names, which no import changes. */
+function usable(named: ResolvedFactory, fetch = true): { folder: string; repos: string[] } {
+  const { folder } = named;
   try {
-    return { folder: named.folder, repos: reposFor(named) };
+    return { folder, repos: reposFor(named, fetch) };
   } catch (error) {
+    if (!fetch && error instanceof FactoryError && error.problems.every(isNotFetched)) {
+      const { repositories } = readSpec(folder).data as { repositories: { owner: string; name: string }[] }; // Its schema has passed it, or that would be a problem too.
+      return { folder, repos: repositories.map(({ owner, name }) => `${owner}/${name}`) };
+    }
     throw error instanceof FactoryError ? new UnusableFactory(named, error) : error;
   }
 }
 
-/** The repos that a factory that resolveFactory found is for, as whyNotFor takes them. It throws a FactoryError with all that is wrong with the factory when it can't be used. */
-export function reposFor({ folder, problems }: ResolvedFactory): string[] {
+/** The repos that a factory that resolveFactory found is for, as whyNotFor takes them. It throws a FactoryError with all that is wrong with the factory when it can't be used. With `fetch` false, an import that isn't fetched yet is such a problem. */
+export function reposFor({ folder, problems }: ResolvedFactory, fetch = true): string[] {
   if (problems !== undefined) throw new FactoryError(folder, problems);
-  return readForCards(folder).factory.repos;
+  return readForCards(folder, { fetch }).factory.repos;
 }
 
 /** Whether `written`, what a hive.yaml names as a factory, names one that a repo holds. */

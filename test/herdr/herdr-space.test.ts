@@ -16,9 +16,10 @@ import { fileOf, git } from "../../src/git/git.ts";
 import { lockRoutine } from "../../src/routine/routine-note.ts";
 import { lockWatch, watchOf } from "../../src/watch/file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { sharedRoutine } from "../factory/imports-shared.ts";
-import { clonedRepo, commands, inSpace, linkSecondRepo, ownSpaceFolder } from "../fake-claude.ts";
+import { sharedDefault, sharedRoutine, strict } from "../factory/imports-shared.ts";
+import { clonedRepo, commands, inSpace, linkSecondRepo, ownSpaceFolder, swap } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
+import { addRoutine } from "../routine/routine-shared.ts";
 import { BROKEN, CAN, DO, HUNDRED, cardAt, closed, ends, folderAt, handoff, holding, printed, record, recordOf, routineAt, runsIn, worker } from "./herdr-shared.ts";
 import type { Breaks } from "./herdr-shared.ts";
 
@@ -733,6 +734,42 @@ test("from the folder of a space with two repos, the panel has the routines that
   ]);
   assert.deepEqual(rest, { can: ["api", name].flatMap((repo) => CAN.map((routine) => ({ ...routine, repo, issues: null }))), start: DO, issues: null, unread: [] });
 });
+
+/** What the panel has of a routine that addRoutine made. */
+const made = (name: string) => ({ name, description: `My own ${name}`, card: true });
+/** What the panel has to start in a repo whose factory has the routines security and tidy of its own. */
+const WITH_OWN = [...CAN.map((routine) => (routine.name === "security" ? made("security") : routine)), made("tidy")];
+
+test("the panel has the routines of a factory for the repos whose cards go through it alone, in place of hive's own of the same name, from the folder of a space with two repos and from each repo's", (t) => {
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout, { file: "factory: default\nrepo-factories:\n  api: ours\n", factories: ["ours"] });
+  const [api, own] = linkSecondRepo(t, space, checkout) as [string, string];
+  for (const name of ["security", "tidy"]) addRoutine(path.join(space, "factories/ours/routines"), name);
+  const canIn = (folder: string) => printed<{ routines: RoutinesHere }>(folder).routines.can;
+  const on = (repo: string, routines: typeof CAN) => routines.map((routine) => ({ ...routine, repo, issues: null }));
+  assert.deepEqual(canIn(space), [...on("api", WITH_OWN), ...on(path.basename(path.dirname(own)), CAN)]);
+  assert.deepEqual([canIn(api), canIn(own)], [WITH_OWN, CAN]);
+});
+
+/** Each row is a factory with the routines security and tidy, what makes it so in its folder, given a commit that isn't fetched, and whether the panel has its routines. */
+const OWN_FACTORY: [what: string, make: (factory: string, sha: string) => void, isOffered: boolean][] = [
+  ["whose import isn't fetched yet", strict, true],
+  ["whose import isn't fetched yet, and that is for another repo", (factory, sha) => swap(strict(factory, sha), "factory.yaml", "repositories: []", "repositories: [{ owner: acme, name: shop }]"), false],
+  ["that can't be used", (factory) => writeFileSync(path.join(factory, "factory.yaml"), "name: Broken\n"), false],
+  ["whose import isn't fetched yet, and that can't be used for another reason", (factory, sha) => swap(strict(factory, sha), "factory.yaml", "repositories: []", "repositories: []\nmore: true"), false],
+];
+for (const [what, make, isOffered] of OWN_FACTORY) {
+  test(`of a factory ${what}, the panel has ${isOffered ? "its own routines" : "no routine"}, and fetches nothing`, async (t) => {
+    const { sha, kept } = sharedDefault(t, undefined, { ownHome: false });
+    const { checkout } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout, { file: "factory: ours\n" });
+    const factory = path.join(space, "factories/ours");
+    make(strict(factory, sha), sha);
+    for (const name of ["security", "tidy"]) addRoutine(path.join(factory, "routines"), name);
+    const { can } = await routinesHere({ repo: checkout, repos: null, unread: [] });
+    assert.deepEqual([can, kept()], [isOffered ? WITH_OWN : CAN, []]);
+  });
+}
 
 test("from the folder of a space with several repos, the panel has where a routine's card goes by each repo's own hive.yaml on origin's default branch, as last fetched", (t) => {
   const own = clonedRepo(t);

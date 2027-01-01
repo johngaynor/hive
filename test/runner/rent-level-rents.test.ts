@@ -71,7 +71,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     },
   ],
   [
-    "a machine is rented for a run that isn't to go to the free machine that is kept for pinned runs, once it has waited 10 minutes for the busy one, and gets it",
+    "no machine is rented for a run that the free machine that is kept for pinned runs takes while the other one is busy",
     "low",
     async ({ cloud, look, works, handsIn }) => {
       const mini = await works("mini");
@@ -83,13 +83,10 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await handsIn("first");
       await until("studio has a run", () => studio.has() === "/first");
       await handsIn("a");
-      await look(10 * MINUTE - LOOK);
+      await until("mini has the run", () => mini.has() === "/a");
+      for (const ms of [LOOK, 10 * MINUTE, LOOK]) await look(ms); // A run that waited would have a machine by now.
       assert.deepEqual(cloud.launched(), []);
-      await look();
-      assert.deepEqual(cloud.launched(), drawn(1));
-      const rented = await works("ubuntu@rent-10001");
-      await until("rent-10001 has the run", () => rented.has() === "/a");
-      assert.equal(mini.has(), null);
+      assert.deepEqual([mini.has(), studio.has()], ["/a", "/first"]);
     },
   ],
   [

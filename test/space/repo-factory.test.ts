@@ -1,4 +1,4 @@
-// Starts hive: run, factories, space
+// Starts hive: run, do, factories, space
 // The factories that a repo holds itself, in factories/ on origin's default branch,
 // which a space names as repo:<name>: which one a card goes through, what keeps a
 // card from starting, and what hive factories lists of them.
@@ -13,11 +13,13 @@ import { expanded } from "../../src/factory/expand.ts";
 import { graphOf, readFactory } from "../../src/factory/factory.ts";
 import { fileOf, git, gitBytes } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
+import { factoryOf } from "../../src/space/space.ts";
 import { DEFAULT, DOCS, FACTORY, clonedRepo, commitAll, fakeClaude, inSpace, swap } from "../fake-claude.ts";
 import { asks, hive } from "../fake-cli.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
 import { commitOfTree, folderEntry, heldFolder, holdFactory, writeTree } from "../held-factory.ts";
 import "../leftovers.ts";
+import { addRoutine } from "../routine/routine-shared.ts";
 
 const PLAN = "stages/plan.md";
 
@@ -130,6 +132,33 @@ test("a card under way stays with the repo's own factory that it started with wh
   holdFactory(web, "small", says("Second."));
   const second = startsThrough(web, "Second card", "the repo web's factory small");
   assert.deepEqual([readRun(first.folder)!.factory, saidIn(first.factory), saidIn(second.factory)], [first.factory, "First.", "Second."]);
+});
+
+/** Each row is what the repo's own factory is like, and what makes it so in its folder. */
+const UNASKED: [what: string, change: (folder: string) => void][] = [
+  ["with all that it needs", says("As fetched.")],
+  ["with an import that isn't fetched yet", (folder) => strict(folder, "1".repeat(40))],
+];
+
+for (const [what, change] of UNASKED) {
+  test(`factoryOf with no fetch gives a repo's own factory ${what} as last fetched, and asks no origin`, (t) => {
+    const { web } = acme(t, "factory: repo:small\n");
+    holdFactory(web, "small", change);
+    git(web, "fetch", "--quiet", "origin");
+    const fetched = heldFolder(web, "web", "small");
+    holdFactory(web, "small", says("Newer on origin."));
+    assert.equal(factoryOf(web, { fetch: false }), fetched);
+    rmSync(path.join(path.dirname(web), "origin.git"), { recursive: true });
+    assert.equal(factoryOf(web, { fetch: false }), fetched);
+    assert.throws(() => factoryOf(web), /couldn't be asked for the repo's default branch/);
+  });
+}
+
+test("hive do lists the routines that the repo's own factory holds on origin's default branch", (t) => {
+  const { web, api } = acme(t, "factory: default\nrepo-factories: { web: repo:small }\n");
+  holdFactory(web, "small", (folder) => addRoutine(path.join(folder, "routines"), "tidy"));
+  const listed = (checkout: string) => hive(checkout, "do").stdout.includes("My own tidy");
+  assert.deepEqual([listed(web), listed(api)], [true, false]);
 });
 
 /** Has the prompt of the plan step in `folder` be a link to another file. */
