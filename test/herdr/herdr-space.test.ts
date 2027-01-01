@@ -20,7 +20,7 @@ import { sharedDefault, sharedRoutine, strict } from "../factory/imports-shared.
 import { clonedRepo, commands, inSpace, linkSecondRepo, ownSpaceFolder, swap } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { addRoutine } from "../routine/routine-shared.ts";
-import { BROKEN, CAN, DO, HUNDRED, cardAt, closed, ends, folderAt, handoff, holding, printed, record, recordOf, routineAt, runsIn, worker } from "./herdr-shared.ts";
+import { BROKEN, CAN, CAN_HERE, DO, HUNDRED, cardAt, closed, ends, folderAt, handoff, holding, printed, record, recordOf, routineAt, runsIn, worker } from "./herdr-shared.ts";
 import type { Breaks } from "./herdr-shared.ts";
 
 /** Has the watches of the repo in `checkout` have done what `texts` say, a line for each, the oldest first, and gives the lines. */
@@ -732,13 +732,13 @@ test("from the folder of a space with two repos, the panel has the routines that
     ["cut", name, "killed"],
     ["same", "api", path.join(api, ".git/hive-reports/same/report.md")],
   ]);
-  assert.deepEqual(rest, { can: ["api", name].flatMap((repo) => CAN.map((routine) => ({ ...routine, repo, issues: null }))), start: DO, issues: null, unread: [] });
+  assert.deepEqual(rest, { can: ["api", name].flatMap((repo) => CAN_HERE.map((routine) => ({ ...routine, repo, issues: null }))), start: DO, issues: null, unread: [] });
 });
 
-/** What the panel has of a routine that addRoutine made. */
-const made = (name: string) => ({ name, description: `My own ${name}`, card: true });
+/** What the panel has of a routine that addRoutine made in a factory. */
+const made = (name: string): (typeof CAN_HERE)[number] => ({ name, description: `My own ${name}`, card: true, from: { what: "factory" } });
 /** What the panel has to start in a repo whose factory has the routines security and tidy of its own. */
-const WITH_OWN = [...CAN.map((routine) => (routine.name === "security" ? made("security") : routine)), made("tidy")];
+const WITH_OWN = [...CAN_HERE.map((routine) => (routine.name === "security" ? made("security") : routine)), made("tidy")];
 
 test("the panel has the routines of a factory for the repos whose cards go through it alone, in place of hive's own of the same name, from the folder of a space with two repos and from each repo's", (t) => {
   const { checkout } = clonedRepo(t, { space: false });
@@ -746,9 +746,9 @@ test("the panel has the routines of a factory for the repos whose cards go throu
   const [api, own] = linkSecondRepo(t, space, checkout) as [string, string];
   for (const name of ["security", "tidy"]) addRoutine(path.join(space, "factories/ours/routines"), name);
   const canIn = (folder: string) => printed<{ routines: RoutinesHere }>(folder).routines.can;
-  const on = (repo: string, routines: typeof CAN) => routines.map((routine) => ({ ...routine, repo, issues: null }));
-  assert.deepEqual(canIn(space), [...on("api", WITH_OWN), ...on(path.basename(path.dirname(own)), CAN)]);
-  assert.deepEqual([canIn(api), canIn(own)], [WITH_OWN, CAN]);
+  const on = (repo: string, routines: typeof CAN_HERE) => routines.map((routine) => ({ ...routine, repo, issues: null }));
+  assert.deepEqual(canIn(space), [...on("api", WITH_OWN), ...on(path.basename(path.dirname(own)), CAN_HERE)]);
+  assert.deepEqual([canIn(api), canIn(own)], [WITH_OWN, CAN_HERE]);
 });
 
 /** Each row is a factory with the routines security and tidy, what makes it so in its folder, given a commit that isn't fetched, and whether the panel has its routines. */
@@ -767,7 +767,7 @@ for (const [what, make, isOffered] of OWN_FACTORY) {
     make(strict(factory, sha), sha);
     for (const name of ["security", "tidy"]) addRoutine(path.join(factory, "routines"), name);
     const { can, importUnfetched } = await routinesHere({ repo: checkout, repos: null, unread: [] });
-    assert.deepEqual([can, importUnfetched, kept()], [isOffered ? WITH_OWN : CAN, isOffered ? true : undefined, []]);
+    assert.deepEqual([can, importUnfetched, kept()], [isOffered ? WITH_OWN : CAN_HERE, isOffered ? true : undefined, []]);
   });
 }
 
