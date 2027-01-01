@@ -1,5 +1,6 @@
 // What the icons of the tile Services say when hovered, how the watches stand for
-// the button of the bar's Services widget, and what the settings say of the notifier.
+// the button of the bar's Services widget and, with ALL chosen, for each space's row in
+// that tile and for all of them together, and what the settings say of the notifier.
 // It imports nothing of Herdr's, so that the tests can run it.
 
 /** What cards.ts says of the folder of a space with several repos, for the samples that `herdr-app check` draws. */
@@ -9,9 +10,9 @@ export const NO_REPO = "The space /Users/you/.hive/spaces/acme has more than one
 export const SOME_WATCHED = [{ name: "api", running: true, process: { pid: 7, since: new Date(2026, 0, 5, 14, 2).getTime() }, why: null }, { name: "web", running: false, process: null, why: null }];
 export const ONE_UNREAD = [...SOME_WATCHED, { name: "docs", running: null, process: null, why: "EISDIR: illegal operation on a directory, read" }];
 
-/** How long a Start counts as starting at most, which dims the button of the bar's Services widget, in which the service's icon in the tile Services takes no click, and which the settings say of the notifier. The panel sees what was started within five seconds. */
+/** How long a Start counts as starting at most, which dims the button of the bar's Services widget and that of a space's row in the tile Services, in which the service's icon in that tile takes no click, and which the settings say of the notifier. The panel sees what was started within five seconds. */
 export const STARTS_MS = 10_000;
-/** How long a Stop counts as pressed. After that, Stop on a routine in the view Routines can be pressed again, the settings say that a notifier hasn't stopped yet, and for the watches of a space with several repos, it no longer dims the button of a bar that Herdr has made anew since. The button that was pressed stays dimmed until what it stopped has ended, and an icon of the tile Services takes no click until then, wherever Stop was pressed. */
+/** How long a Stop counts as pressed. After that, Stop on a routine in the view Routines and in a space's row in the tile Services can be pressed again, the settings say that a notifier hasn't stopped yet, and for the watches, it no longer dims the button of a bar that Herdr has made anew since. The bar's button that was pressed stays dimmed until what it stopped has ended, and an icon of the tile Services takes no click until then, wherever Stop was pressed. */
 export const STOPS_MS = 20_000;
 
 /** Tells a watch, a dispatcher or a routine from any other, as its pid and when it started, since a pid comes again. */
@@ -33,7 +34,7 @@ export function lookedAgo(looked, now) {
 }
 
 /**
- * The watch's status, whose button services.js goes by in the folder of a space with several repos: its dot's colour in the theme, its words, its button
+ * The watch's status, whose button services.js goes by in the folder of a space with several repos, and for a press under way also for one repo: its dot's colour in the theme, its words, its button
  * and whether that can be pressed, and what is said below it, with whether that
  * is a fault. `at` is what the panel last read, and `presses` what was pressed,
  * as seen.js has them. There is no button when there is nothing to start or
@@ -107,6 +108,37 @@ export function spaceWatch(watches) {
   if (off.length === watches.length) return { words: "watch off", color: "dim", below: null };
   return { words: `no watch for ${named(off)}`, color: "blocked", below: null };
 }
+
+/**
+ * How the watches of a space stand while ALL is chosen, in the form that watchLine gives, for its row in the tile Services.
+ * The row is one of `rows` of watchesSeen in all-spaces.js, and `problem` why the whole read failed, or undefined. That is said
+ * once for all rows, and so not here.
+ */
+export function rowLine({ watches, watch, why }, problem, presses, now) {
+  const unknown = { color: "ansi1", words: "unknown", button: null, can: false, below: null, fault: true };
+  if (problem !== undefined) return unknown;
+  if (why !== null) return { ...unknown, below: why };
+  return spaceLine(watches, watch && { folder: watch.folder, watch: watch.start }, presses, now);
+}
+
+/**
+ * How the watches of every space stand together, from what watchesSeen in all-spaces.js gives: the colour in the theme,
+ * whether that is `unknown`, as when one can't be read, and the tip, which has a line for each space, or with none, the one
+ * on the spaces on other computers, if any. What was pressed doesn't count.
+ */
+export function everyWatch({ read, rows, elsewhere, problem }) {
+  const tipOf = (wordsOf) => rows.map((row) => `${row.name}: ${wordsOf(row)}`);
+  if (problem !== undefined) return { color: "ansi1", unknown: true, tip: [unreadWatches(problem), ...tipOf(() => "unknown")].join("\n") };
+  if (!read) return { color: "dim", unknown: false, tip: "Looking…" };
+  if (rows.length === 0) return { color: "dim", unknown: false, tip: elsewhere ?? "No repo" };
+  const all = rows.flatMap(({ watches }) => watches);
+  const unknown = rows.some(({ why }) => why !== null) || all.some(({ running }) => running === null);
+  const tip = tipOf(({ why, watches }) => (why === null ? spaceWatch(watches).words : "unknown")).join("\n");
+  return { color: unknown ? "ansi1" : spaceWatch(all).color, unknown, tip };
+}
+
+/** That the read of the watches of every space failed as one, and why. */
+export const unreadWatches = (problem) => `Couldn't read the watches: ${problem}`;
 
 /** The words of a list, such as `api, docs and web`. */
 export function listed(all) {

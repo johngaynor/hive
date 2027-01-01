@@ -29,8 +29,8 @@ const REMOTE_OFF = { remote: { running: null } };
 const notifierIn = (space: string | undefined) => ({ name: "hive notifier", space, folder: "/home", argv: NOTIFY, focus: false });
 
 /** A ServicesSwitch, which has what the button of the bar's Services widget does, with `seen` as what the panel last read, and what a person does to it, and the icons of the tile Services beside it. */
-async function services(seen: object, more: object = {}) {
-  newWorld(more);
+async function services(seen: object, more: object = {}, kept: object = {}) {
+  newWorld({ ...more, kept: { ...kept } });
   /** Has `seen` be what the panel last read, of the space that is active now, as main.js notes it. */
   const see = (seen: object) => {
     const active = world.spaces === null ? world.space : world.spaces.find(({ active }: { active: boolean }) => active)?.id;
@@ -119,8 +119,17 @@ for (const [what, off, on] of RESTARTS) {
   });
 }
 
-/** Each row is what the panel read, the spaces there are, the button's word, its tip, which it has only when it can be pressed, and the tabs that a click opens or the processes that it interrupts. */
-const BUTTONS: [what: string, seen: object, spaces: object[], word: "Start" | "Stop", tip?: string, does?: unknown[]][] = [
+/** ALL is chosen in the space s1, and two spaces were read for it, one whose watch runs and one whose watch is off. */
+const ALL_CHOSEN = {
+  "hive-all-spaces": { space: "s1" },
+  "hive-seen-all": {
+    names: { s1: "api", s2: "web" }, away: [], unread: [],
+    groups: [["s1", "/code/api"], ["s2", "/code/web"]].map(([herdrSpace, folder]) => ({ herdrSpace, spaceName: null, watch: { folder, start: WATCH }, empty: false })),
+    watches: [{ herdrSpace: "s1", repo: "api", running: true, process: API, why: null }, { herdrSpace: "s2", repo: "web", running: false, process: null, why: null }],
+  },
+};
+/** Each row is what the panel read, the spaces there are, the button's word, its tip, which it has only when it can be pressed, the tabs that a click opens or the processes that it interrupts, and what else Herdr keeps. */
+const BUTTONS: [what: string, seen: object, spaces: object[], word: "Start" | "Stop", tip?: string, does?: unknown[], kept?: object][] = [
   ["both are off", both(null, null), [HERE], "Start", "Run hive watch and hive dispatcher, each in a tab of its own", [WATCH_TAB, tabIn("s1")]],
   ["only the watch runs", both(WATCHING, null), [HERE], "Start", "Run hive dispatcher in a tab of its own", [tabIn("s1")]],
   ["only the dispatcher runs", both(null, RUNNING), [HERE], "Start", "Run hive watch in a tab of its own", [WATCH_TAB]],
@@ -159,10 +168,15 @@ const BUTTONS: [what: string, seen: object, spaces: object[], word: "Start" | "S
   ["all three run and hive remote is off", { ...all(WATCHING, RUNNING, NOTIFYING), ...REMOTE_OFF }, [HERE], "Stop", "Interrupt hive watch, hive dispatcher and hive notifier, as Ctrl-C does", [8, 7, 9]],
   ["all three are off and hive remote runs", { ...all(null, null, null), ...REMOTE_RUNS }, [HERE], "Start", "Run hive watch, hive dispatcher and hive notifier, each in a tab of its own", [WATCH_TAB, tabIn("s1"), notifierIn("s1")]],
   ["all three and hive remote run", { ...all(WATCHING, RUNNING, NOTIFYING), ...REMOTE_RUNS }, [HERE], "Stop", "Interrupt hive watch, hive dispatcher and hive notifier, as Ctrl-C does", [8, 7, 9]],
+  // With ALL chosen, it leaves the watches alone, also that of the active space.
+  ["ALL is chosen and only the watch of the active space is off", all(null, RUNNING, NOTIFYING), [HERE], "Stop", "Interrupt hive dispatcher and hive notifier, as Ctrl-C does", [7, 9], ALL_CHOSEN],
+  ["ALL is chosen and all three run", all(WATCHING, RUNNING, NOTIFYING), [HERE], "Stop", "Interrupt hive dispatcher and hive notifier, as Ctrl-C does", [7, 9], ALL_CHOSEN],
+  ["ALL is chosen and only the watch of the active space runs", all(WATCHING, null, null), [HERE], "Start", "Run hive dispatcher and hive notifier, each in a tab of its own", [tabIn("s1"), notifierIn("s1")], ALL_CHOSEN],
+  ["ALL is chosen and all three are off", all(null, null, null), [HERE], "Start", "Run hive dispatcher and hive notifier, each in a tab of its own", [tabIn("s1"), notifierIn("s1")], ALL_CHOSEN],
 ];
-for (const [what, seen, spaces, word, tip, does] of BUTTONS) {
+for (const [what, seen, spaces, word, tip, does, kept = {}] of BUTTONS) {
   test(`the services' button is ${does === undefined ? "a dimmed " : ""}${word} while ${what}`, async () => {
-    const { shows, tip: says, click, opened, interrupted } = await services(seen, { spaces });
+    const { shows, tip: says, click, opened, interrupted } = await services(seen, { spaces }, kept);
     assert.deepEqual(shows(), [word, does !== undefined]);
     if (does === undefined) return;
     assert.equal(says(), tip);
@@ -171,7 +185,8 @@ for (const [what, seen, spaces, word, tip, does] of BUTTONS) {
   });
 }
 
-test("a double click on the services' Start opens one tab for each service, and the button is dimmed until both run or they had their time", async () => {
+test("a double click on the services' Start opens one tab for each service, and the button is dimmed until both run or they had their time", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const { button, see, shows, click, opened } = await services(both(null, null));
   const before = button();
   const { timers } = click(before);
@@ -188,9 +203,27 @@ test("a double click on the services' Start opens one tab for each service, and 
   assert.deepEqual(shows(), ["Stop", true]);
 
   see(both(null, null));
+  t.mock.timers.setTime(NOW + timers[0].ms);
   for (const { tick } of timers) tick(context());
   assert.deepEqual(shows(), ["Start", true], "those that didn't come to run can be started again");
 });
+
+/** Each row is what was pressed for the watch of the repo that the panel is for, as in its space's row of the tile Services with ALL chosen, whether that watch runs, how long ago, and how the button is, while the dispatcher runs. */
+const PRESSED: [what: string, runs: boolean, ago: number, presses: (at: number) => object, shows: ["Start" | "Stop", boolean]][] = [
+  ["Start was pressed just under 10 seconds ago", false, 9_999, (at) => ({ starts: { "/code/api": at }, stops: {} }), ["Start", false]],
+  ["Start was pressed 10 seconds ago", false, 10_000, (at) => ({ starts: { "/code/api": at }, stops: {} }), ["Start", true]],
+  ["Start was pressed for another repo", false, 1, (at) => ({ starts: { "/code/web": at }, stops: {} }), ["Start", true]],
+  ["Stop was pressed just under 20 seconds ago", true, 19_999, (at) => ({ starts: {}, stops: { [`8 ${SINCE}`]: { at } } }), ["Stop", false]],
+  ["Stop was pressed 20 seconds ago", true, 20_000, (at) => ({ starts: {}, stops: { [`8 ${SINCE}`]: { at } } }), ["Stop", true]],
+  ["Stop was pressed and couldn't interrupt it", true, 1, (at) => ({ starts: {}, stops: { [`8 ${SINCE}`]: { at, why: "Couldn't stop it: no" } } }), ["Stop", true]],
+];
+for (const [what, runs, ago, presses, expected] of PRESSED) {
+  test(`when ${what} for a watch elsewhere in the panel, the services' button ${expected[1] ? "can be pressed" : "is dimmed"}`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: NOW });
+    const { shows } = await services(both(runs ? WATCHING : null, RUNNING), {}, { "hive-watch-presses": presses(NOW - ago) });
+    assert.deepEqual(shows(), expected);
+  });
+}
 
 test("hovering the icon of a dispatcher that is off says where the tests run, by the name that this computer has now", async () => {
   const { icon } = await services({ repo: null, dispatcher: dispatcher(null) });

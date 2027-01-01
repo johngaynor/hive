@@ -15,10 +15,10 @@
 // is also what can end the pick of a card, as card-pick.js says. With each, it has
 // chat.js end the chats that came back as a bare shell.
 //
-// While ALL is chosen in the space selector, it also reads the cards and the routines of every
-// space on this computer at once, for what all-spaces.js names, and closes the idle tabs of
-// each. That read too can end the pick of a card, by what it has of the card's own space. It has
-// ALL end once another space is active.
+// While ALL is chosen in the space selector, it also reads the cards, the routines and the
+// watches of every space on this computer at once, for what all-spaces.js names, and closes the
+// idle tabs of each. That read too can end the pick of a card, by what it has of the card's own
+// space. It has ALL end once another space is active.
 //
 // It also reads the limits of the Claude accounts every 2 minutes, for the settings, the
 // bar and the head row's counts, and every 15 seconds what is rented, for two of those
@@ -151,11 +151,11 @@ async function readRest() {
   }
 }
 
-/** The cards and the routines of all these spaces at once, in the form that seenAll of all-spaces.js has. With none of them, nothing is read. */
+/** The cards, the routines and the watches of all these spaces at once, in the form that seenAll of all-spaces.js has. With none of them, nothing is read. */
 async function readAll(all) {
-  if (all.length === 0) return { groups: [], repos: [], cards: [], reads: [], unread: [], teamsUnread: [], routines: { running: [], ended: [], can: [], start: null, unread: [] } };
-  const { groups, repos, cards, reads, unread, teamsUnread, routines } = await readIn(all.flatMap((space) => ["--group", space.id, ...folders(space)]));
-  return { groups, repos, cards, reads, unread, teamsUnread, routines };
+  if (all.length === 0) return { groups: [], repos: [], cards: [], reads: [], unread: [], teamsUnread: [], routines: { running: [], ended: [], can: [], start: null, unread: [] }, watches: [], did: [], didUnread: [] };
+  const { groups, repos, cards, reads, unread, teamsUnread, routines, watches, did, didUnread } = await readIn(all.flatMap((space) => ["--group", space.id, ...folders(space)]));
+  return { groups, repos, cards, reads, unread, teamsUnread, routines, watches, did, didUnread };
 }
 
 /** The main folders of the repos whose cards were read, by what `seen` or `seenIn` gives. */

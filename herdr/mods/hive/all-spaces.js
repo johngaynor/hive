@@ -1,22 +1,25 @@
 // ALL, the first line of the space selector's menu, which has Needs you, Agents and the
 // counts of the head row show the cards of every Herdr space on this computer, the view
-// Routines their routines, and Dependencies and Issues the issues of their Linear teams. The
-// tiles of the view Cards, Pipeline, Card timeline and Flow, go by the cards of them all too.
-// In the view Settings, the tiles Space and Factory and the team in the tile Linear, which
-// are of one space, say CHOOSE_SPACE.
+// Routines their routines, Dependencies and Issues the issues of their Linear teams, and the
+// tile Services and the bar how the watches of each stand. The tiles of the view Cards,
+// Pipeline, Card timeline and Flow, go by the cards of them all too. In the view Settings,
+// the tiles Space and Factory and the team in the tile Linear, which are of one space, say
+// CHOOSE_SPACE.
 //
 // ALL is no space of Herdr's. Herdr's active space stays the one that it was when ALL was
 // chosen, and all that isn't named here goes on with that one, from `seen` in seen.js.
 // ALL ends when a space is chosen in the menu, and when another space becomes active. That
 // it is chosen is kept with setShared, so that it lasts when the panel is loaded again.
 //
-// main.js reads the cards and the routines of all the spaces at once while ALL is chosen.
-// `listed` has the cards for what lists them, with their repos, `routinesSeen` the routines,
-// and `seenIn` has what was read of one of the spaces, in the form that `seen` has, for the
-// dialogs and for what is sent to a card, as `seenFor` has it of the space of one card. With
-// ALL not chosen, each is what `seen` gives. `teamsSeen` has what issues.js reads the issues
-// by.
+// main.js reads the cards, the routines and the watches of all the spaces at once while ALL is
+// chosen. `listed` has the cards for what lists them, with their repos, `routinesSeen` the
+// routines, and `seenIn` has what was read of one of the spaces, in the form that `seen` has,
+// for the dialogs and for what is sent to a card, as `seenFor` has it of the space of one
+// card. With ALL not chosen, each of these is what `seen` gives. `teamsSeen` has what
+// issues.js reads the issues by, and `watchesSeen` what services.js and services-tile.js show
+// of the watches.
 import { setShared, shared, spaces } from "herdr";
+import { plain } from "./plain.js";
 import { seen } from "./seen.js";
 
 /** The line of ALL in the menu: its id, which no space of Herdr's has, and its name, which is the button's too. */
@@ -61,7 +64,7 @@ export const hasEnded = () => (shared(CHOSEN) ?? null) !== null && !allChosen();
 
 /**
  * What main.js last read for ALL, or null before the first read. It has the `groups`, `repos`, `cards`, `reads`, `unread`,
- * `teamsUnread` and `routines` of GroupsOverview in src/card/overview-groups.ts, which are missing until a read has worked. `names` has the name of
+ * `teamsUnread`, `routines`, `watches`, `did` and `didUnread` of GroupsOverview in src/card/overview-groups.ts, which are missing until a read has worked. `names` has the name of
  * each Herdr space that was read, by its id, and `away` the names of those on other computers. After a read that
  * failed, `problem` says why, and the rest is from the one before.
  */
@@ -155,10 +158,42 @@ export function teamsSeen() {
   return { groups, unread: named(teamsUnread), missing: named(unread.filter(({ repo }) => repo === null)), problem };
 }
 
-/** The line on the spaces with these names, which are on other computers, so that `what` of theirs, such as their cards, is missing, or null with none. */
-function elsewhereLine(names, what) {
+/**
+ * What was read for ALL of the watches, or null with ALL not chosen. `read` says whether a read has ended, also one that
+ * failed, for which `problem` says why, while the rest is from the one before. `rows` has each space that has a repo of its
+ * own, in Herdr's order: its Herdr space's id, as `space`, its `name`, its `watches`, as spaceWatch in watching.js takes them,
+ * where they are started, as `watch` of a group in GroupsOverview, and `why`, which is null unless nothing of the space could
+ * be read. A repo that an earlier space has too is only that one's. `did` has what the watches did, `didUnread` the repos of
+ * which that can't be read, each by its name and its space's, and `elsewhere` is the line on the spaces on other computers,
+ * or null. The names and the whys of spaces and repos have signs for the control characters, as they are only shown.
+ */
+export function watchesSeen() {
+  if (!allChosen()) return null;
+  const all = seenAll();
+  const { names = {}, away = [], groups = [], watches = [], did = [], didUnread = [], unread = [], problem } = all ?? {};
+  const read = all !== null && (all.watches !== undefined || problem !== undefined); // An older panel kept a read with no watches, until this one's first.
+  const rows = (read ? groups : []).flatMap(({ herdrSpace, spaceName, watch, empty }) => {
+    const its = watches.filter((one) => one.herdrSpace === herdrSpace).map(({ repo, running, process, why }) => ({ name: plain(repo), running, process, why: why && plain(why) }));
+    const why = its.length > 0 || empty ? null : unread.find((one) => one.herdrSpace === herdrSpace && one.repo === null)?.why ?? null;
+    if (its.length === 0 && why === null) return [];
+    const own = names[herdrSpace] ?? herdrSpace;
+    return [{ space: herdrSpace, name: spaceName ?? own, own, watches: its, watch, why: why && plain(why) }];
+  });
+  const isShared = (name) => rows.filter((row) => row.name === name).length > 1; // Such as that of two Herdr spaces, each on another repo of one hive space.
+  return {
+    read,
+    rows: rows.map(({ own, ...row }) => ({ ...row, name: plain(isShared(row.name) ? `${row.name} (${own})` : row.name) })),
+    did,
+    didUnread: named(didUnread).map(({ name, why }) => ({ name: plain(name), why: plain(why) })),
+    elsewhere: elsewhereLine(away.map(plain), "watches", "watch isn't"),
+    problem,
+  };
+}
+
+/** The line on the spaces with these names, which are on other computers, so that `what` of theirs, such as their cards, is missing, or null with none. `ofOne` says that of a single space, where it reads otherwise. */
+function elsewhereLine(names, what, ofOne = `${what} aren't`) {
   if (names.length === 0) return null;
-  if (names.length === 1) return `${names[0]} is on another computer, so its ${what} aren't here.`;
+  if (names.length === 1) return `${names[0]} is on another computer, so its ${ofOne} here.`;
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1)} are on another computer, so their ${what} aren't here.`;
 }
 
