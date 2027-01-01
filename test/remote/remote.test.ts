@@ -13,7 +13,7 @@ import { git } from "../../src/git/git.ts";
 import { mayNotEncrypt } from "../../src/runner/reach.ts";
 import { CLI, LIMIT, otherComputer, ownAddresses, test, until } from "../dispatching.ts";
 import { clonedHive, modeOf } from "../fake-claude.ts";
-import { NONE, acting, callEach, listCards, listSpaces, remoteFileIn, send, startRemote } from "./remote-shared.ts";
+import { NONE, acting, callEach, listCards, listServices, listSpaces, remoteFileIn, send, startRemote } from "./remote-shared.ts";
 import type { Remote } from "./remote-shared.ts";
 
 /** A second hive remote in that home folder, which is to end by itself. */
@@ -88,11 +88,24 @@ test("a client can start a session with hive remote, ping it, list the tools tha
         additionalProperties: false,
       },
     },
+    {
+      name: "get_card_handoffs",
+      annotations: { readOnlyHint: true },
+      inputSchema: {
+        type: "object",
+        properties: { card, last: { type: "integer", minimum: 1, maximum: 20, description: "How many hand-offs to give, from 1 to 20. Without it, 5." } },
+        required: ["card"],
+        additionalProperties: false,
+      },
+    },
+    { name: "list_services", annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: {}, additionalProperties: false } },
   ]);
   assert.match(tools[0].description, /^Lists every hive space with its repos\. /);
   assert.match(tools[1].description, /^Lists the cards of every hive space, or of the one named in space, those that need the human first\. /);
   assert.match(tools[2].description, /^Gives how one hive card stands, .+ It has pull, what hive's watch last said of the card, .+ pull is null when no watch has looked at the card, or when its run has another number of hand-offs now than then\. /);
   assert.match(tools[3].description, /^Gives the last lines of the log of one hive card's current run, the oldest of them first\. /);
+  assert.match(tools[4].description, /^Gives the last hand-offs of one hive card's current run, the oldest of them first\. /);
+  assert.match(tools[5].description, /^Says which of hive's services run on its computer, and since when: /);
   for (const one of [remote, acting(remote)]) assert.deepEqual(await callEach(one), NONE);
 
   assert.equal(await remote.stop(), 130);
@@ -177,7 +190,7 @@ test("an act token that is the same as the first token only reads", async (t) =>
   await (await startRemote(t, home)).stop();
   writeFileSync(remoteFileIn(home, "act-token"), readFileSync(remoteFileIn(home, "token"), "utf8"));
   const { tools } = (await send(acting(await startRemote(t, home)), says(1, "tools/list"))).json.result;
-  assert.deepEqual(tools.map(({ name }: { name: string }) => name), ["list_spaces", "list_cards", "get_card", "get_card_log"]);
+  assert.deepEqual(tools.map(({ name }: { name: string }) => name), ["list_spaces", "list_cards", "get_card", "get_card_log", "get_card_handoffs", "list_services"]);
 });
 
 /** Each row is why hive remote can't start, what makes it so in its home folder and gives its port, where `taken` is one in use, and what it says. */
@@ -264,9 +277,9 @@ const REFUSED: Refusal[] = [
   ["a request with no method", { jsonrpc: "2.0", id: "b" }, plainly, 400, ["b", -32600, NO_REQUEST]],
   ["a request whose id is null", { ...PING, id: null }, plainly, 400, [null, -32600, NO_REQUEST]],
   ["an unknown method", says(3, "resources/list"), plainly, 200, [3, -32601, "hive remote has no such method."]],
-  ["an unknown tool", says(4, "tools/call", { name: "merge_card" }), plainly, 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card and get_card_log."]],
-  ["an unknown tool with the act token", says(4, "tools/call", { name: "merge_card" }), ({ act }) => bearer(act)(), 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, stop_card, answer_card, resume_card, approve_card and start_card."]],
-  ["a tool's call with no params", says(5, "tools/call"), plainly, 200, [5, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card and get_card_log."]],
+  ["an unknown tool", says(4, "tools/call", { name: "merge_card" }), plainly, 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs and list_services."]],
+  ["an unknown tool with the act token", says(4, "tools/call", { name: "merge_card" }), ({ act }) => bearer(act)(), 200, [4, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs, list_services, stop_card, answer_card, resume_card, approve_card and start_card."]],
+  ["a tool's call with no params", says(5, "tools/call"), plainly, 200, [5, -32602, "hive remote has no such tool. Its tools are list_spaces, list_cards, get_card, get_card_log, get_card_handoffs and list_services."]],
 ];
 
 /** Starts hive remote on a computer whose dispatcher has made its tokens. */
@@ -290,13 +303,14 @@ test("hive remote refuses each request that it isn't to answer, and goes on", as
 });
 
 /** Each row is a tool, what it is given that it can't take on a computer with no spaces, and what it says. */
-const ARGUMENTS: [tool: typeof listCards | typeof listSpaces, given: unknown, says: string][] = [
+const ARGUMENTS: [tool: typeof listCards | typeof listSpaces | typeof listServices, given: unknown, says: string][] = [
   [listCards, { space: "acme" }, 'There is no space "acme". There are no spaces.'],
   [listCards, { space: OWN }, 'There is no space "<token>". There are no spaces.'],
   [listCards, { space: "acme", card: 1, [OWN]: 1 }, "list_cards takes only space, and was given card, <token>."],
   [listCards, ["acme"], "list_cards takes only space, and was given some that are no JSON object."],
   [listSpaces, { space: "acme" }, "list_spaces takes no arguments, and was given space."],
   [listSpaces, ["acme"], "list_spaces takes no arguments, and was given some that are no JSON object."],
+  [listServices, { space: "acme" }, "list_services takes no arguments, and was given space."],
 ];
 
 test("a tool says so as its own failure when it is given an argument that it can't take", async (t) => {
