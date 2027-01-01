@@ -6,8 +6,10 @@ export const USAGE = `Usage:
   hive show <factory> --mermaid
                               Print its steps, ways in and edges as a Mermaid flowchart, for a README, a pull request or an issue
   hive factories [--json]     List each space in ~/.hive/spaces with the factory that it uses, each repo that has another,
-                              its own factories and hive's, and what is wrong with any that can't be used.
-                              With --json, for a program, with each usable factory's graph
+                              its own factories and hive's, and what is wrong with any that can't be used. Then ask GitHub for the
+                              newest commit of each shared repo that the factories in use import, and say which commit they are at,
+                              and when that isn't the newest, how to move the space.
+                              With --json, for a program, with each usable factory's graph and without those commits
   hive imports <factory>      Fetch all that a factory or a routine imports, at any depth, and print where each import is
   hive expand <factory>       Print the plain factory that one that imports, or has skills, expands to, or the same for a routine,
                               and which routines a factory has, with where each comes from
@@ -48,6 +50,11 @@ export const USAGE = `Usage:
                               one that --source names, at the commit given there, or else at the newest of its default branch.
                               The space's factory selects each automation and scorer that the shared one's own folder has at that commit.
                               It refuses a name that the space has a factory of already
+  hive space update <space> [--dry-run] [--json]
+                              Put the newest commit of each shared repo in the import files of the space's own factories that its hive.yaml
+                              names, add the automations and scorers that are new there, and take out those that are gone.
+                              Cards under way keep their factory. When a factory can't be used at the new commit, no file changes.
+                              Say too whether anything in the folder that a file imports differs. --dry-run and --json as above
   hive space design <space> <system|prototypes> <link> [--dry-run] [--json]
   hive space design <space> <system|prototypes> --remove [--dry-run] [--json]
                               Set the link of that design under design in the space's hive.yaml, one https://claude.ai/ link with
