@@ -2,8 +2,9 @@
 // one of these can't be used. Each field is picked by itself, since what space.ts
 // gives of a space also has folders, and advice with commands in it.
 //
-// Also has what list_cards shares with it: which spaces there are, and the folders
-// of a space's links, which are to be kept out of an answer.
+// Also has what the tools that take a space share with it: which spaces there are,
+// what is said when one is asked for that there is none of, and the folders of a
+// space's links, which are to be kept out of an answer.
 
 import { homedir } from "node:os";
 import path from "node:path";
@@ -50,6 +51,14 @@ export function spacesOrFail(tokens: string[]): ReturnType<typeof eachSpace> {
   } catch (error) {
     throw asFailed(error, tokens, [".hive", ".hive/spaces"].flatMap((name) => missingFrom(path.join(homedir(), name)) ?? []));
   }
+}
+
+/** Throws a ToolFailed that names the spaces when `asked` is no name of one of them. */
+export function refuseOther(asked: unknown, spaces: ReturnType<typeof spacesOrFail>, tokens: string[]): void {
+  if (spaces.some(({ name }) => name === asked)) return;
+  const hidden = hiding(tokens, spaces.map(({ folder }) => folder));
+  const wrong = typeof asked === "string" ? `There is no space "${shown(asked, hidden)}".` : "space is to be the name of a space, as text.";
+  throw new ToolFailed(`${wrong} ${spaces.length === 0 ? "There are no spaces." : `The spaces are: ${spaces.map(({ name }) => shown(name, hidden)).join(", ")}.`}`);
 }
 
 /** What listSpaces of space.ts gives. Throws a ToolFailed when it can't read a space at all, as one that is a link to itself. */

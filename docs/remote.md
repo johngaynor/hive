@@ -1,6 +1,6 @@
 # Your cards in an AI app
 
-`hive remote` lets an AI app, on this computer or on [another machine](#an-app-on-another-machine), ask which spaces you have, how your cards stand, in every space at once or in one, [which of hive's services run](#the-tool-list_services), and [what your rented machines cost](#the-tool-get_rent_usage). An app to which you give [the act token](#the-act-token) can also [stop a card](#the-tool-stop_card), [answer one](#the-tool-answer_card), [resume one](#the-tool-resume_card), and ask you to [approve one](#the-tool-approve_card) that waits at a gate or to [start one](#the-tool-start_card) for an issue, which you then confirm in Telegram. It is an [MCP](https://modelcontextprotocol.io) server, which speaks Streamable HTTP. Start it in a terminal, where it runs until you stop it, or have it [start by itself](#starting-it-at-login):
+`hive remote` lets an AI app, on this computer or on [another machine](#an-app-on-another-machine), ask which spaces you have, how your cards stand, and [which routines run and how the last ones ended](#the-tool-list_routines), in every space at once or in one, [which of hive's services run](#the-tool-list_services), and [what your rented machines cost](#the-tool-get_rent_usage). An app to which you give [the act token](#the-act-token) can also [stop a card](#the-tool-stop_card), [answer one](#the-tool-answer_card), [resume one](#the-tool-resume_card), and ask you to [approve one](#the-tool-approve_card) that waits at a gate or to [start one](#the-tool-start_card) for an issue, which you then confirm in Telegram. It is an [MCP](https://modelcontextprotocol.io) server, which speaks Streamable HTTP. Start it in a terminal, where it runs until you stop it, or have it [start by itself](#starting-it-at-login):
 
 ```sh
 hive remote
@@ -73,7 +73,7 @@ curl -s http://127.0.0.1:4484/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_cards","arguments":{}}}'
 ```
 
-For another answer, put `{"name":"list_spaces","arguments":{}}`, `{"name":"list_services","arguments":{}}` or `{"name":"list_cards","arguments":{"space":"acme"}}` after `"params":`. With [`get_card`](#the-tool-get_card), [`get_card_log`](#the-tool-get_card_log), [`get_card_handoffs`](#the-tool-get_card_handoffs) and [`get_rent_usage`](#the-tool-get_rent_usage), these are the seven tools that read, and none of them changes a card, a repo or a space. The other tools are [`stop_card`](#the-tool-stop_card), [`answer_card`](#the-tool-answer_card), [`resume_card`](#the-tool-resume_card), [`approve_card`](#the-tool-approve_card) and [`start_card`](#the-tool-start_card).
+For another answer, put `{"name":"list_spaces","arguments":{}}`, `{"name":"list_services","arguments":{}}` or `{"name":"list_cards","arguments":{"space":"acme"}}` after `"params":`. With [`get_card`](#the-tool-get_card), [`get_card_log`](#the-tool-get_card_log), [`get_card_handoffs`](#the-tool-get_card_handoffs), [`list_routines`](#the-tool-list_routines) and [`get_rent_usage`](#the-tool-get_rent_usage), these are the eight tools that read, and none of them changes a card, a routine, a repo or a space. The other tools are [`stop_card`](#the-tool-stop_card), [`answer_card`](#the-tool-answer_card), [`resume_card`](#the-tool-resume_card), [`approve_card`](#the-tool-approve_card) and [`start_card`](#the-tool-start_card).
 
 ## An app on another machine
 
@@ -344,6 +344,40 @@ The tool fails, and says why, in these cases:
 - **`last` is no whole number from 1 to 20.** Text such as `"5"` is none either.
 - **hive can't read the card's run, or there is none,** as when the card's start was cut off. `get_card` still gives such a card.
 
+## The tool `list_routines`
+
+It gives the [routines](routines.md#routines) that run on the repos of every space, and of each repo the 10 that ended last. It only reads, and starts and stops none. With `space`, it gives only those of the space of that name. In the `curl` above, the `params` are then `{"name":"list_routines","arguments":{}}`, or `{"name":"list_routines","arguments":{"space":"acme"}}`. Those that run come first, and then those that ended, each the newest first:
+
+```json
+{
+  "routines": [
+    { "space": "acme", "repo": "api", "routine": "dead-code", "started": "2026-01-05T09:30:00.000Z", "ended": null, "how": "running", "report": null, "card": null },
+    {
+      "space": "acme",
+      "repo": "web",
+      "routine": "flaky-tests",
+      "started": "2026-01-05T08:00:00.000Z",
+      "ended": "2026-01-05T08:50:00.000Z",
+      "how": "reported",
+      "report": "10 runs on 4f2a91c: 9 passed, 1 failed.\n\n…",
+      "card": "LAB-123"
+    }
+  ],
+  "unread": []
+}
+```
+
+- **`repo`** is the repo's name in the space. The routines of a repo that is in two spaces are there once, as its cards are in [`list_cards`](#the-tool-list_cards).
+- **`started`** and **`ended`** are in UTC. `ended` is `null` while the routine runs, and also when it was killed with no chance to note its end. `started` is `null` for a routine that an older hive did, which didn't note it.
+- **`how`** is `running`, `reported` when it left a report, `stopped` by Ctrl-C or by Stop in Herdr, `killed`, or `failed`. One that has no line for its end, and whose process is gone, was killed.
+- **`report`** is the report that hive [kept](routines.md#what-a-routine-does-and-keeps), which starts with hive's own count of the runs of the tests. When the agent gave no report, it has that count and the first sentence of why. It is `null` when the routine left none, and when you deleted it.
+- **`card`** is the name of the issue that the routine's card was made, or was added to as a comment. It is `null` when there is none, as when the card was only printed.
+- **`unread`** is as in `list_cards`, with `card` always `null`. A repo is in it once, with the first reason, when its record of routines or one of their reports can't be read, or when hive can't tell whether a routine's process goes on. All that can be read of the repo is there all the same: a routine whose report can't be read has `null` as `report`, and one whose process hive can't tell of isn't there. hive doesn't follow a link in the place of the record, of a report, of its folder or of `hive-reports`, and counts it as one that it can't read. It looks at these folders right before it reads a report, so one that becomes a link in between is followed.
+
+hive goes by [its record of the routines](routines.md#what-a-routine-does-and-keeps), where a routine runs from its first line until the line of its end. [The view Routines in Herdr](your-cards-in-herdr.md#the-view-routines) goes by the routine's checkout for that, so for a moment as one starts or ends, the two can differ.
+
+The tool fails when `list_cards` would for that `space`, with the same text.
+
 ## The tool `list_services`
 
 It says which of hive's services run on hive's computer, as the tile Services in [Herdr](your-cards-in-herdr.md#your-cards-in-herdr) shows, and starts and stops none. A card in Todo that doesn't start is mostly a [watch](watching-the-cards.md#watching-the-cards) that doesn't run. It takes no arguments. In the `curl` above, the `params` are then `{"name":"list_services","arguments":{}}`. It gives:
@@ -506,7 +540,7 @@ hive's own tokens show as `<token>` in the record. While hive can't read one of 
 
 ## What an answer leaves out
 
-What an app asks for may go to the company behind its model, so an answer has only the fields above. The names of your spaces, repos, rented machines and rent levels, and your cards' titles, hand-offs, questions, errors and failed tests, with what you answered and what your reviews said, are in it, as they are but for this:
+What an app asks for may go to the company behind its model, so an answer has only the fields above. The names of your spaces, repos, rented machines and rent levels, your cards' titles, hand-offs, questions, errors and failed tests, with what you answered and what your reviews said, and the reports of your routines, are in it, as they are but for this:
 
 - **A path shows as `<path>`,** such as `~/.hive/address`. A word counts as one when it starts with `/`, `//` or `~/` and has two parts or more, also right after a quote, an opening or angle bracket, a comma, `;`, `|`, `=`, `:` or `file://`. So a route such as `/mcp` stays, and so does a path from a repo's root, such as `src/remote/`. Your home folder, and the folder of a space, repo or card that hive found, are hidden inside a longer word too, as in `-L/Users/me/lib`, unless they are right in `/`, as `/root` is. A path with a space in it is hidden only up to that space, unless the space is in the path of one of those folders.
 - **hive's own tokens show as `<token>`:** the two of `hive remote` and the two of the dispatcher. hive doesn't know any other secret that a card's text may have, and leaves it in.
@@ -519,4 +553,4 @@ What an app asks for may go to the company behind its model, so an answer has on
 
 ## What it can't do
 
-It can't start a card, or approve one at a gate, without you. It makes no issue, runs no command that an app gives, and changes no secret, no setting, no factory and no space. All that an app can do is to stop, answer or resume a card, or to ask you to approve or start one, and only with [the act token](#the-act-token), so give an app that token only when it is to act. It doesn't show what the agent said and did in a step, as `hive follow` does, nor what you told a card that was stuck at a step, nor the hand-offs of an earlier card of the same name.
+It can't start a card, or approve one at a gate, without you. It starts and stops no routine, makes no issue, runs no command that an app gives, and changes no secret, no setting, no factory and no space. All that an app can do is to stop, answer or resume a card, or to ask you to approve or start one, and only with [the act token](#the-act-token), so give an app that token only when it is to act. It doesn't show what the agent said and did in a step, as `hive follow` does, nor what you told a card that was stuck at a step, nor the hand-offs of an earlier card of the same name.
