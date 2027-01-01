@@ -150,10 +150,10 @@ for (const [text, also, saysHow] of ANSWERS) {
     assert.deepEqual(answers, all.map((host) => [host, ...(host === "127.0.0.1" || host === other ? [401, 200, 403] : Array(3).fill("ECONNREFUSED"))]));
 
     const [file, at] = [`${home}/.hive/address`, urlAt("127.0.0.1", port)];
-    const warning = other !== network ? "" : `Warning: hive remote's tokens and what it says of your cards cross the network of ${network} unencrypted, unless something else encrypts it, such as a VPN. Others on that network may read them. Put this computer's Tailscale address in ${file} instead, and start hive remote again.\n`;
+    const warning = other !== network ? "" : `Warning: hive remote's tokens and what it says of your cards and rented machines cross the network of ${network} unencrypted, unless something else encrypts it, such as a VPN. Others on that network may read them. Put this computer's Tailscale address in ${file} instead, and start hive remote again.\n`;
     const where = other === null ? `for AI apps on this computer alone, at ${at}` : `for AI apps, at ${at} on this computer and at ${urlAt(other, port)}, and at no other address`;
     const how = saysHow ? ` For AI apps on other computers too, put an IP address of this one, such as its Tailscale address, in ${file}, and start hive remote again.` : "";
-    assert.equal(remote.said(), `${warning}Serving how your cards stand, ${where}. Each request needs the token in ${home}/.hive/remote/token. One that is to stop, answer or resume a card, or to ask to approve or start one, needs the one in ${home}/.hive/remote/act-token instead.${how} Stop it with Ctrl-C.\n`);
+    assert.equal(remote.said(), `${warning}Serving how your cards stand and what your rented machines cost, ${where}. Each request needs the token in ${home}/.hive/remote/token. One that is to stop, answer or resume a card, or to ask to approve or start one, needs the one in ${home}/.hive/remote/act-token instead.${how} Stop it with Ctrl-C.\n`);
   });
 }
 
