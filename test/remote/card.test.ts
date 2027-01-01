@@ -4,7 +4,7 @@
 // reading and the answer.
 
 import assert from "node:assert/strict";
-import { rmSync, symlinkSync } from "node:fs";
+import { appendFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -27,7 +27,7 @@ const change = (folder: string, more: Partial<Run>) => saveRun({ ...readRun(fold
 const asked = (text: string) => ({ ...handedOff("plan", text, null), needsHuman: true });
 
 const PULL = "https://github.com/acme/api/pull/1";
-const NOTHING = { issue: null, step: null, asks: null, stuck: null, cost: null, issueLink: null, pullLink: null, waits_for_you: null };
+const NOTHING = { issue: null, step: null, asks: null, stuck: null, cost: null, issueLink: null, pullLink: null, pull: null, waits_for_you: null };
 
 /** A card of the issue LAB-14 whose factory isn't there any more. */
 function withNoFactory(checkout: string): string {
@@ -38,8 +38,10 @@ function withNoFactory(checkout: string): string {
 
 /** What a watch saw of a card with one hand-off and an open pull request. */
 const OPEN = { pull: "open", text: `its checks run, ${PULL}`, needsYou: false, handoffs: 1, url: PULL } as const;
+/** What is given of that, but for when the watch looked. */
+const SEEN_OPEN = { state: "open", says: `its checks run, ${PULL}`, needs_you: false };
 
-/** Each row is a kind of card, what makes one, what it is asked by, in one way or several, and all that is given of it but for its repo and space. The watch of the repo runs. */
+/** Each row is a kind of card, what makes one, what it is asked by, in one way or several, and all that is given of it but for its repo and space, and when a watch looked at it. The watch of the repo runs. */
 const CARDS: [what: string, make: (checkout: string, t: TestContext) => void, by: string | string[], given: object][] = [
   [
     "that asks something",
@@ -73,13 +75,13 @@ const CARDS: [what: string, make: (checkout: string, t: TestContext) => void, by
     "that waits on its pull request",
     (checkout) => saveSeen(newCard(checkout, "On its way", "On its way", [handedOff("pr", "Opened.", END)]), OPEN),
     "on-its-way",
-    { ...NOTHING, name: "on-its-way", title: "On its way", status: "On PR", line: `its checks run, ${PULL}`, pullLink: PULL },
+    { ...NOTHING, name: "on-its-way", title: "On its way", status: "On PR", line: `its checks run, ${PULL}`, pullLink: PULL, pull: SEEN_OPEN },
   ],
   [
     "whose pull request needs the human",
     (checkout) => saveSeen(newCard(checkout, "To be merged", "To be merged", [handedOff("pr", "Opened.", END)]), { ...OPEN, text: `ready to merge, ${PULL}`, needsYou: true }),
     "to-be-merged",
-    { ...NOTHING, name: "to-be-merged", title: "To be merged", status: "See PR", line: `ready to merge, ${PULL}`, pullLink: PULL },
+    { ...NOTHING, name: "to-be-merged", title: "To be merged", status: "See PR", line: `ready to merge, ${PULL}`, pullLink: PULL, pull: { state: "open", says: `ready to merge, ${PULL}`, needs_you: true } },
   ],
   [
     "that has ended, and whose worktree is on no branch",
@@ -89,7 +91,7 @@ const CARDS: [what: string, make: (checkout: string, t: TestContext) => void, by
       git(folder, "checkout", "--quiet", "--detach");
     },
     "let-go",
-    { ...NOTHING, name: "let-go", title: "Let go", status: "Stuck", line: "its worktree is on no branch, and needs to go back to card/let-go", stuck: "its worktree is on no branch, and needs to go back to card/let-go" },
+    { ...NOTHING, name: "let-go", title: "Let go", status: "Stuck", line: "its worktree is on no branch, and needs to go back to card/let-go", stuck: "its worktree is on no branch, and needs to go back to card/let-go", pull: SEEN_OPEN },
   ],
   [
     "that works, though its pull request is open",
@@ -99,7 +101,7 @@ const CARDS: [what: string, make: (checkout: string, t: TestContext) => void, by
       t.after(lockRun(folder) ?? assert.fail("it is locked already"));
     },
     "back-to-work",
-    { ...NOTHING, name: "back-to-work", title: "Back to work", status: "Working", line: "build", step: "build" },
+    { ...NOTHING, name: "back-to-work", title: "Back to work", status: "Working", line: "build", step: "build", pull: SEEN_OPEN },
   ],
   [
     "whose factory can't be read",
@@ -121,7 +123,7 @@ const CARDS: [what: string, make: (checkout: string, t: TestContext) => void, by
     "that ended with no pull request",
     (checkout) => saveSeen(newCard(checkout, "Never opened", "Never opened", [handedOff("pr", "Done.", END)]), { pull: "none", text: "ended after pr, with no pull request", needsYou: true, handoffs: 1, url: null }),
     "never-opened",
-    { ...NOTHING, name: "never-opened", title: "Never opened", status: "No PR", line: "ended after pr, with no pull request", stuck: "ended after pr, with no pull request" },
+    { ...NOTHING, name: "never-opened", title: "Never opened", status: "No PR", line: "ended after pr, with no pull request", stuck: "ended after pr, with no pull request", pull: { state: "none", says: "ended after pr, with no pull request", needs_you: true } },
   ],
   [
     "that was broken down and stands on no step",
@@ -133,7 +135,7 @@ const CARDS: [what: string, make: (checkout: string, t: TestContext) => void, by
     "that has merged with a step left, and stands on none",
     (checkout) => saveSeen(newCard(checkout, "Merged early", "Merged early", [handedOff("build", "Built.", "review")]), { pull: "merged", text: "merged, but it has changes", needsYou: false, handoffs: 1, url: PULL }),
     "merged-early",
-    { ...NOTHING, name: "merged-early", title: "Merged early", status: "Finished", line: "merged, but it has changes" },
+    { ...NOTHING, name: "merged-early", title: "Merged early", status: "Finished", line: "merged, but it has changes", pull: { state: "merged", says: "merged, but it has changes", needs_you: false } },
   ],
 ];
 
@@ -146,8 +148,9 @@ test("get_card gives all of how one card stands, and nothing else", async (t) =>
   for (const [what, , by, given] of CARDS) {
     for (const card of [by].flat()) {
       const answer = await getCard(remote, { card });
-      const { stands, ...found } = answer.found;
-      assert.deepEqual([answer.isError, found], [false, { ...given, repo: link, space: "acme" }], `a card ${what}, by ${card}`);
+      const { stands, pull: whole, ...found } = answer.found;
+      const { seen: _, ...pull } = whole ?? {};
+      assert.deepEqual([answer.isError, { ...found, pull: whole && pull }], [false, { ...given, repo: link, space: "acme" }], `a card ${what}, by ${card}`);
       assert.match(stands, STANDS, what);
       assert.deepEqual(await getCard(acting(remote), { card }), answer, `a card ${what}, with the act token`);
     }
@@ -183,6 +186,42 @@ test("get_card gives another stands once the card's status, its step, what it as
     assert.deepEqual((["status", "step", "asks"] as const).filter((one) => after[one] !== before[one]), field === null ? [] : [field], what);
     if (isSame) assert.notEqual(after.cost, before.cost);
     assert.equal(after.stands === before.stands, isSame, what);
+  }
+});
+
+const SEEN_AT = "2026-01-05T09:21:30.000Z";
+
+/** Each row is a card with one hand-off, what its note of the watch has, or null for none, what is given as its pull, and what happens to its run after that note, if anything. */
+const PULLS: [what: string, note: string | object | null, pull: object | null, spoil?: (run: string) => void][] = [
+  ["that no watch has looked at", null, null],
+  ["whose pull request was open", OPEN, { ...SEEN_OPEN, seen: SEEN_AT }],
+  ["whose pull request was closed", { ...OPEN, pull: "closed", text: "it was closed", needsYou: true }, { state: "closed", says: "it was closed", needs_you: true, seen: SEEN_AT }],
+  ["that had no pull request", { ...OPEN, pull: "none", text: "it has none", url: null }, { state: "none", says: "it has none", needs_you: false, seen: SEEN_AT }],
+  ["of which GitHub couldn't be asked", { ...OPEN, pull: null, text: "gh isn't signed in to GitHub", needsYou: true, url: null }, { state: null, says: "gh isn't signed in to GitHub", needs_you: true, seen: SEEN_AT }],
+  ["that has run since", { ...OPEN, handoffs: 2 }, null],
+  ["whose note can't be read", "{", null],
+  ["whose run is gone", OPEN, null, (run) => rmSync(run)],
+  ["whose run something other than hive has changed", OPEN, { ...SEEN_OPEN, seen: SEEN_AT }, (run) => appendFileSync(run, "\n")],
+];
+
+test("get_card gives what a watch last said of a card, and when, unless the card has run since, and no other field is another one for that", async (t) => {
+  const { checkout } = aRepo(t);
+  inSpace(t, checkout, { name: "acme" }); // No watch runs there, which would have the status go by the note too.
+  const remote = await startRemote(t);
+  for (const [i, [what, note, given, spoil]] of PULLS.entries()) {
+    const folder = newCard(checkout, `Card ${i}`, `Card ${i}`, AT_BUILD);
+    const ask = async () => (await getCard(remote, { card: `card-${i}` })).found;
+    const { pull: none, ...before } = await ask();
+    assert.equal(none, null, what);
+    if (note !== null) {
+      const file = fileOf(folder, "hive-pull.json");
+      writeFileSync(file, typeof note === "string" ? note : JSON.stringify(note));
+      utimesSync(file, new Date(SEEN_AT), new Date(SEEN_AT));
+    }
+    spoil?.(fileOf(folder));
+    const { pull, ...after } = await ask();
+    assert.deepEqual(pull, given, `a card ${what}`);
+    if (spoil === undefined && typeof note !== "string") assert.deepEqual(after, before, `a card ${what}`); // Why a note can't be read is the card's line.
   }
 });
 
@@ -355,7 +394,7 @@ for (const [why, make, stands] of NO_ISSUE) {
   });
 }
 
-test("get_card hides a token and a path in what a card asks and in why it is stuck, cuts each once, and names no command of hive's", async (t) => {
+test("get_card hides a token and a path in what a card asks, in why it is stuck and in what the watch said of it, cuts each once, and names no command of hive's", async (t) => {
   const { checkout } = aRepo(t);
   inSpace(t, checkout, { name: "acme" });
   const remote = await startRemote(t);
@@ -372,4 +411,15 @@ test("get_card hides a token and a path in what a card asks and in why it is stu
   assert.equal((await getCard(remote, { card: "failed" })).found.stuck, cut(`plan failed: Not in <path>.\n\n${given}`));
   const { found } = await getCard(remote, { card: "crashed" });
   assert.deepEqual([found.step, found.line, found.stuck], ["build", "build stopped: a command failed", "build stopped: a command failed"]);
+
+  /** Each row is what the watch said of a card, and what is given of that. */
+  const SAID = [
+    [`Not in ${checkout}/src by ${remote.token} ${long}`, cut(`Not in <path> by <token> ${long}`)],
+    ["Command failed: gh pr view card/a\nSign in with: gh auth login", "a command failed"],
+    [`its pull request still has a failed check, ${PULL}. pr said: Command failed: npm test`, `its pull request still has a failed check, ${PULL}. pr said: Command failed: npm test`],
+  ] as const;
+  for (const [i, [text, says]] of SAID.entries()) {
+    saveSeen(newCard(checkout, `Seen ${i}`, `Seen ${i}`, [handedOff("pr", "Command failed: npm test\nSorry.", END)]), { ...OPEN, text });
+    assert.equal((await getCard(remote, { card: `seen-${i}` })).found.pull?.says, says);
+  }
 });
