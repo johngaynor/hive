@@ -1,10 +1,11 @@
 // Starts hive: dispatcher, test, worker
 // The pictures that the tests of a run through the dispatcher make, on their way
 // into .hive-screens/ of the checkout. What worker.sh does with them where the
-// tests have a user of their own is in worker-user.test.ts.
+// tests have a user of their own is in worker-user.test.ts. Those of a run that goes
+// as several are in dispatcher-pinned.test.ts and dispatcher-shards.test.ts.
 
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -13,22 +14,11 @@ import { git } from "../../src/git/git.ts";
 import { asText } from "../../src/runner/reach.ts";
 import type { Line } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
-import { PINNED_AREA, TAKES, countedBefore, dispatcherIn, hiveTest, otherComputer, ownHome, portOf, repoWithFile, startDispatcher, startTest, startWorker, test, tokenOf, until } from "../dispatching.ts";
+import { TAKES, dispatcherIn, hiveTest, otherComputer, ownHome, portOf, repoWithFile, startDispatcher, startTest, startWorker, test, tokenOf, until } from "../dispatching.ts";
 import { SAYS_VERSION, commands, setEnv } from "../fake-claude.ts";
-import { ofRoutine, standIn, switchOff } from "./dispatcher-shared.ts";
+import { OLDER, SIGN, SIGNATURE, base64, ofRoutine, out, png, saidOf, screensOf, sent, standIn, switchOff, withOlder } from "./dispatcher-shared.ts";
 
-/** The 8 bytes that each PNG starts with, as bytes and as the sh of the tests prints them. */
-const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const SIGN = "printf '\\211PNG\\r\\n\\032\\n'";
 const MB = 1024 * 1024;
-
-/** A small PNG, as far as hive looks, with a text in it that tells it from others. */
-const png = (text: string) => Buffer.concat([SIGNATURE, Buffer.from(text)]);
-
-const screensOf = (checkout: string) => path.join(checkout, ".hive-screens");
-
-/** What hive test says of pictures, one line after another. */
-const saidOf = (said: string) => said.split("\n").filter((line) => /picture|^And \d+ more file/.test(line));
 
 /** Has the dispatcher's own computer take no runs, and waits until the dispatcher goes by that. */
 async function leaveToMini(home: string): Promise<void> {
@@ -97,18 +87,6 @@ exit 0`,
   assert.ok(stdout.includes("GET /\n") && printed.length === 0, printed.join("\n").slice(0, 300));
 });
 
-/** What a run of the stand-in dispatcher is told by its worker. */
-const out = (bytes: string | Buffer): Line => ({ out: Buffer.from(bytes).toString("base64") });
-const base64 = (text: string | Buffer) => Buffer.from(text).toString("base64");
-
-/** A picture as worker.sh sends it, with the size that it has unless another is given. */
-function sent(name: string, bytes: Buffer, size = bytes.length): Line[] {
-  const pieces = Array.from({ length: Math.ceil(bytes.length / 2250) }, (_, i) => bytes.subarray(i * 2250, (i + 1) * 2250));
-  const marks = pieces.map((piece) => `\x1epiece\n${base64(name)}\n${base64(piece)}\n\x1e`);
-  const lines = Array.from({ length: Math.ceil(marks.length / 20) }, (_, i) => out(marks.slice(i * 20, (i + 1) * 20).join("")));
-  return [out(`\x1epicture\n${base64(name)} ${size}\n\x1e`), ...lines];
-}
-
 interface Sent {
   /** The lines after the one that the run runs. */
   lines: Line[];
@@ -124,16 +102,7 @@ async function tells(t: TestContext, { lines, knows = true, goesOn = false }: Se
   await standIn(t, [{ running: true } as Line, ...lines].map(asText).join(""), answers, () => ({ "x-run": "7", ...(knows ? { "x-pictures": "yes" } : {}) }));
 }
 
-/** A checkout that has pictures of an earlier run. */
-function withOlder(t: TestContext): string {
-  const { checkout } = repoWithFile(t);
-  mkdirSync(screensOf(checkout));
-  for (const name of ["old.png", "run.json"]) writeFileSync(path.join(screensOf(checkout), name), "old");
-  return checkout;
-}
-
 const NEW = sent("new.png", png("new"));
-const OLDER = ["old.png", "run.json"];
 const ONE = "The tests made 1 picture, which is in .hive-screens/.";
 
 /** Each row is what comes of a run, the lines that tell it, the code that hive test exits with, what is in .hive-screens/ after it, and what is said of pictures. */
@@ -150,7 +119,7 @@ const AFTER: [what: string, run: Sent, code: number, there: string[], says: stri
 for (const [what, run, code, there, says] of AFTER) {
   test(`a run that ${what} leaves ${there.join(" and ")} in .hive-screens/`, async (t) => {
     await tells(t, run);
-    const checkout = withOlder(t);
+    const checkout = withOlder(repoWithFile(t).checkout);
     const { said, ended } = startTest(t, checkout);
     assert.equal(await ended, code, said());
     assert.deepEqual(readdirSync(screensOf(checkout)).sort(), there);
@@ -162,7 +131,7 @@ for (const [what, run, code, there, says] of AFTER) {
 
 test("a run that is stopped once its pictures have come leaves those of the run before", async (t) => {
   await tells(t, { lines: [...NEW, out("all have come\n")], goesOn: true });
-  const checkout = withOlder(t);
+  const checkout = withOlder(repoWithFile(t).checkout);
   const { process: running, said, ended } = startTest(t, checkout);
   await until("the pictures have come", () => said().includes("all have come"));
   running.kill("SIGINT");
@@ -311,40 +280,21 @@ test("a run ends as its tests did when its pictures can't be saved, and hive tes
   }
 });
 
-/** Each row is a run that goes another way than as one through the dispatcher, and how many times its tests start. */
-const NO_FOLDER: [how: "with no dispatcher" | "of a routine" | "in 2 shards" | "with a pinned area beside the rest", starts: number][] = [
-  ["with no dispatcher", 1],
-  ["of a routine", 1],
-  ["in 2 shards", 2],
-  ["with a pinned area beside the rest", 2],
-];
-
-for (const [how, starts] of NO_FOLDER) {
+for (const how of ["with no dispatcher", "of a routine"]) {
   test(`the tests of a run ${how} get no folder for pictures, also when hive's environment and the shell's profile name one`, async (t) => {
     const just = 'echo "${HIVE_TESTS_PICTURES-none}" >> given; cat given; mkdir -p "$HOME/given"; cp given "$HOME/given/$$"';
     setEnv(t, "HIVE_TESTS_PICTURES", "/from/hive");
-    const homes: string[] = [];
-    if (how === "with no dispatcher") homes.push(ownHome(t, just));
-    else {
-      const home = ownHome(t, just);
+    const home = ownHome(t, just);
+    const { checkout } = repoWithFile(t);
+    if (how === "of a routine") {
       setEnv(t, "SHELL", path.join(commands(t, { shell: 'export HIVE_TESTS_PICTURES=/from/a/profile; exec sh -c "$2"' }), "shell"));
-      const { said } = await dispatcherIn(home);
-      homes.push(home);
-      if (how === "in 2 shards") {
-        const mini = otherComputer(t, tokenOf(home));
-        startWorker(mini, portOf(home), "mini");
-        await until("mini takes runs", () => said().includes(TAKES));
-        homes.push(mini.home);
-        countedBefore(600);
-      }
+      await dispatcherIn(home);
+      ofRoutine(home, checkout);
     }
-    const { checkout } = repoWithFile(t, how === "in 2 shards" ? true : undefined, how === "with a pinned area beside the rest" ? "this Mac" : undefined);
-    if (how === "of a routine") ofRoutine(homes[0]!, checkout);
     const { said, ended } = startTest(t, checkout);
     assert.equal(await ended, 0, said());
-    if (how.startsWith("with a pinned")) assert.ok(said().includes(`${PINNED_AREA} passed`), said());
-    const given = homes.flatMap((home) => (existsSync(path.join(home, "given")) ? readdirSync(path.join(home, "given")).map((name) => readFileSync(path.join(home, "given", name), "utf8")) : []));
-    assert.deepEqual(given, Array(starts).fill("none\n"), said());
+    const given = path.join(home, "given");
+    assert.deepEqual(readdirSync(given).map((name) => readFileSync(path.join(given, name), "utf8")), ["none\n"], said());
     assert.equal(existsSync(screensOf(checkout)), false);
   });
 }
