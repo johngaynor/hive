@@ -3,7 +3,8 @@
 // the design's own code, comb-reference.js, light for light. Also how many machines are rented.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { COLORS, Comb, filledRows, pictureOf, rentedCount } from "../../herdr/mods/hive/comb.js";
+import { NEEDS } from "../../herdr/mods/hive/answers.js";
+import { COLORS, Comb, EDGE, Frames, filledRows, pictureOf, rentedCount } from "../../herdr/mods/hive/comb.js";
 import Reference from "./comb-reference.js";
 
 const STEPS = ["plan", "build", "review", "qa", "pr"];
@@ -15,8 +16,8 @@ const cards = (count: number) => Array.from({ length: count }, (_, i) => card(`c
 /** The width of a tile whose picture is `gw` lights wide. */
 const widthOf = (gw: number) => 3 * gw + 32;
 const PLACE = { space: "s1", repo: "/code/api" };
-/** Has the comb look at these cards, in a tile whose picture is 245 lights wide unless `gw` says otherwise. */
-const look = (comb: any, now: object[], gw = 245, at: object = PLACE) => comb.look({ cards: now, ...at }, now, widthOf(gw));
+/** Has the comb look at these cards in this `frame`, in a tile whose picture is 245 lights wide unless `gw` says otherwise. */
+const look = (comb: any, now: object[], gw = 245, at: object = PLACE, frame = 0) => comb.look({ cards: now, ...at }, now, widthOf(gw), frame);
 /** A comb that has looked at these cards once. */
 function combOf(now: object[], gw = 245): any {
   const comb = new Comb();
@@ -28,8 +29,8 @@ const cellsOf = (comb: any): Record<string, string> => Object.fromEntries([...co
 /** How many rows the lattice has in the window, which are those that no card has to be there for. */
 const WINDOW = 5;
 
-/** What the design's code draws for the cards of `comb`, each on the cell that it has there. */
-function referenceOf(comb: any): any {
+/** What the design's code draws in this `frame` for the cards of `comb`, each on the cell that it has there. `began` has the frame in which each card that needs you began to, by its folder. */
+function referenceOf(comb: any, frame = 0, began = new Map<string, number>()): any {
   const reference: any = new Reference(null, { gw: comb.gw, cards: 0, layout: { minis: 0 } });
   while (reference.rowsN < comb.rowsN) reference.grow();
   for (const { folder, at, steps } of comb.cards) {
@@ -37,8 +38,9 @@ function referenceOf(comb: any): any {
     const h = reference.hex.findIndex((cell: any) => cell.cx === cx && cell.cy === cy);
     reference.hex[h].state = 1;
     // On its last stage, so that no tests run, and as far through it as gives these filled rows.
-    reference.cards.push({ h, s: 4, tot: 1, dwell: 5 * (1 - filledRows(at, steps.length) / 11), hold: 0, t0: 0 });
+    reference.cards.push({ h, s: 4, tot: 1, dwell: 5 * (1 - filledRows(at, steps.length) / 11), hold: began.has(folder) ? 1 : 0, t0: began.get(folder) ?? 0 });
   }
+  reference.T = frame;
   reference.compose();
   return reference;
 }
@@ -62,6 +64,75 @@ for (const [gw, cells] of WINDOWS) {
     });
   }
 }
+
+/** Each row is how many cards there are, and those of them that come to need you: the middle of the card's cell, how it then stands, and in which frame that begins. */
+const ALARMS: [what: string, count: number, needy: [cell: string, status: string, from: number][]][] = [
+  ["two beside each other among empty cells", 7, [["118,20", "Asking", 0], ["128,20", "Stuck", 3]]],
+  ["two beside each other, one at each side and one on the row under the window, among cards", 83, [["118,20", "Asking", 0], ["128,20", "Approve?", 3], ["23,11", "Stuck", 5], ["223,29", "See PR", 14], ["123,47", "No PR", 1]]],
+];
+for (const [what, count, needy] of ALARMS) {
+  test(`the cards that need you blink and have their rings as the design's do, light for light, in each of 33 frames, with ${what}`, () => {
+    const comb = combOf(cards(count));
+    const byCell = new Map(Object.entries(cellsOf(comb)).map(([name, cell]) => [cell, name]));
+    const begins = new Map(needy.map(([cell, status, from]) => [byCell.get(cell), { status, from }]));
+    assert.ok(!begins.has(undefined), "each of the cells has a card");
+    const seen = new Set<number>();
+    for (let frame = 0; frame <= 32; frame++) {
+      const isNeedy = (i: number) => (begins.get(`card-${i + 1}`)?.from ?? Infinity) <= frame;
+      const now = cards(count).map((card, i) => (isNeedy(i) ? { ...card, status: begins.get(`card-${i + 1}`)!.status } : card));
+      look(comb, now, 245, PLACE, frame);
+      const began = new Map(now.flatMap(({ folder }, i) => (isNeedy(i) ? [[folder, begins.get(`card-${i + 1}`)!.from] as const] : [])));
+      const grid = comb.compose(frame);
+      assert.deepEqual([...grid.subarray(0, HIGH * 245)], [...referenceOf(comb, frame, began).buf.subarray(0, HIGH * 245)], `frame ${frame}`);
+      assert.deepEqual(new Set(grid.subarray(HIGH * 245)), new Set([0]), "nothing is under the window");
+      for (const color of grid) seen.add(color);
+    }
+    assert.ok(seen.has(13) && seen.has(3), "unreachable and grey-3");
+  });
+}
+
+test("the still picture has the edge and the middle light of a card that needs you in red, whatever the status, and else is that of working cards", () => {
+  for (const status of NEEDS) {
+    const all = cards(7);
+    const comb = combOf([...all.slice(0, 6), { ...all[6]!, status }]);
+    const [still, working] = [comb.compose(null), combOf(all).compose(null)];
+    const { cx, cy } = comb.hex[comb.seats.get("/code/card-7")];
+    const red = [...EDGE, [-1, -1], [0, -1], [-1, 0], [0, 0]].map(([x, y]) => (cy + y!) * 245 + cx + x!).sort((a, b) => a - b);
+    assert.deepEqual([...still].flatMap((color, i) => (color === working[i] ? [] : [[i, color]])), red.map((i) => [i, 13]), status);
+  }
+});
+
+/** Each row is a look at the card a, and the frame since which it needs you then, or undefined. */
+const BEGINS: [what: string, frame: number, a: object | null, since: number | undefined, at?: object, gw?: number][] = [
+  ["at work", 2, {}, undefined],
+  ["it asks", 5, { status: "Asking" }, 5],
+  ["it still asks", 9, { status: "Asking" }, 5],
+  ["it is stuck instead", 12, { status: "Stuck" }, 5],
+  ["a read that fails", 13, null, 5, { ...PLACE, problem: "node ended with 1" }],
+  ["a read that misses it", 14, null, 5, { ...PLACE, unread: [{ name: "web", why: "It is broken." }] }],
+  ["it is back", 15, { status: "Stuck" }, 5],
+  ["another width", 16, { status: "Stuck" }, 5, PLACE, 246],
+  ["at work again", 20, {}, undefined, PLACE, 246],
+  ["it waits for you again", 31, { status: "See PR" }, 31, PLACE, 246],
+  ["it is gone", 40, null, undefined, PLACE, 246],
+  ["it is back and has no pull request", 41, { status: "No PR" }, 41, PLACE, 246],
+];
+test("the ring of a card goes by the frame in which it began to need you, until it no longer does", () => {
+  const comb: any = new Comb();
+  assert.deepEqual(BEGINS.map(([what, frame, more, , at = PLACE, gw = 245]) => {
+    look(comb, more === null ? [] : [card("a", 1, more)], gw, at, frame);
+    return [what, comb.needing.get("/code/a")];
+  }), BEGINS.map(([what, , , since]) => [what, since]));
+});
+
+test("the frame goes by the time gone by, 110 ms each, and never back, also when the clock does", () => {
+  const frames = new Frames(1000);
+  const TICKS: [now: number, frame: number][] = [[1000, 0], [1109, 0], [1110, 1], [1225, 2], [1329, 2], [1330, 3], [2430, 13], [500, 13], [609, 13], [610, 14], [99_999, 917]];
+  assert.deepEqual(TICKS.map(([now]) => {
+    frames.tick(now);
+    return [now, frames.now];
+  }), TICKS);
+});
 
 test("the colours of the comb are the design's", () => {
   assert.deepEqual(COLORS, (new Reference(null, { cards: 0 }) as any).P);

@@ -1,23 +1,30 @@
 // The comb of the tile Needs you: a cell for each card in flight, which is every status
 // but Finished, filled from the bottom by how far along the card is. It says which cell
 // each card has, and which lights the picture is made of. comb-picture.js paints them. It
-// imports nothing, so that the tests can run it.
+// imports nothing of Herdr's, so that the tests can run it.
 //
-// The lattice, the order of its cells and the look of an empty cell and of a card in flight
-// are those of the design's own code, test/herdr/comb-reference.js, which the tests hold
-// this to, light for light. Two things differ in how cells are handed out: the first card
-// gets the cell nearest to the middle of the window, which there depends on chance, and a
-// row below the window that has no room for a cell, as every second one in a narrow tile,
-// is passed over. What else the design has isn't here: anything that moves, such as the
-// shimmer of a card whose tests run, cards that need you and that were merged, the strip of
-// hours and the machines.
+// The cell of a card that needs you blinks in red, with a dotted ring that grows out from
+// it. The picture goes by the number of the frame, which Frames counts, or is asked for
+// as one that stands still, where such a cell is steadily red and has no ring.
+//
+// The lattice, the order of its cells and the look of an empty cell, of a card in flight
+// and of one that needs you are those of the design's own code, test/herdr/comb-reference.js,
+// which the tests hold this to, light for light. Two things differ in how cells are handed
+// out: the first card gets the cell nearest to the middle of the window, which there depends
+// on chance, and a row below the window that has no room for a cell, as every second one in
+// a narrow tile, is passed over. What else the design has isn't here: the shimmer of a card
+// whose tests run, the rings as a card merges or goes to its next step, cards that were
+// merged, the strip of hours and the machines.
+import { NEEDS } from "./answers.js";
 
 /** The colours of the lights, by their number in the picture. 0 is no light, 1 to 5 are the design system's grey-5 to grey-1, 6 to 12 honey-dark, honey-shadow, honey-deep, honey, honey-light, honey-pale and honey-glint, 13 is unreachable and 14 reachable. */
 export const COLORS = ["", "#444444", "#585858", "#6c6c6c", "#949494", "#bcbcbc", "#875f00", "#af8700", "#d78700", "#ffaf00", "#ffd75f", "#ffd787", "#ffffd7", "#ff5f5f", "#00d700"];
 const EMPTY = 1;
+const GREY = 3;
 const DEEP = 8;
 const HONEY = 9;
 const PALE = 11;
+const RED = 13;
 
 /** How big a light is, and how far each is from the next, in pixels. */
 export const LIGHT = 2;
@@ -37,7 +44,7 @@ const ROWS = 11;
 const TILE = 240;
 /** How much higher than the picture the tile is at least: 22 for the padding of 10 and the border of 1 at its top and its bottom, 20 for a head row on one line, 8 for the gap under that, and 4 to spare. */
 const AROUND = 54;
-/** How high the tile is asked to be, whatever it shows. */
+/** How high the tile is asked to be with only the comb. What it lists comes on top of that, as heightOf in needs.js says. */
 export const TILE_HIGH = Math.max(TILE, AROUND + HIGH * PITCH);
 /** What the frame of a tile takes of its width: a padding of 12 and a border of 1 at each side. */
 const FRAME = 26;
@@ -97,11 +104,48 @@ export const FILL = Array.from({ length: ROWS }, (_, k) => {
   return [y, Math.max(...sides.filter((x) => x < 0)) + 1, Math.min(...sides.filter((x) => x > 0)) - 1];
 });
 
+/** The light at the middle of the cell of a card that needs you, as how far each of its lights is from the cell's middle, to the right and down. */
+const MIDDLE = [[-1, -1], [0, -1], [-1, 0], [0, 0]];
+/** How many frames that light and the edge have each of their two colours. */
+const BLINK = 8;
+/** A ring starts every this many frames. */
+const ROUND = 16;
+/** The ring in each frame that it is there for, the first and smallest first, each light once, as how far it is from the cell's middle. */
+const RINGS = Array.from({ length: 6 }, (_, i) => {
+  const out = 2 + i;
+  const along = Array.from({ length: out + 1 }, (_, k) => 2 * k - out - 1);
+  return [...along.flatMap((x) => [[x, -1 - out], [x, out]]), ...along.slice(1).map((y) => [-1 - out, y]), ...along.map((y) => [out, y])];
+});
+/** How far to the left of the cell's middle, and up from it, the biggest ring goes. To the right and down it goes one less. */
+export const RING = 8;
+
 /** Whether the row of cells `row` is whole inside the window. */
 const isInside = (row) => row * DOWN + TOP + UP < WINDOW - 1;
 
 /** What puts a card before another as they take their cells: the run that started first, then those whose start isn't known, by how long they have stood as they do. */
 const byStart = (a, b) => (a.started ?? Infinity) - (b.started ?? Infinity) || a.since - b.since || (a.folder < b.folder ? -1 : 1);
+
+/** How long a frame of the picture is. */
+export const FRAME_MS = 110;
+
+/** Counts the frames since it was made, by the time gone by from one tick to the next. A clock that went back counts as one that stood still. */
+export class Frames {
+  gone = 0;
+
+  constructor(now = Date.now()) {
+    this.last = now;
+  }
+
+  tick(now = Date.now()) {
+    this.gone += Math.max(0, now - this.last);
+    this.last = now;
+  }
+
+  /** The number of the frame as of the last tick. */
+  get now() {
+    return Math.floor(this.gone / FRAME_MS);
+  }
+}
 
 export class Comb {
   /** How many lights the picture is across. */
@@ -115,16 +159,18 @@ export class Comb {
   seats = new Map();
   /** The cards that have a cell and were there at the last look. */
   cards = [];
+  /** The frame in which each card that needs you began to, by its folder. */
+  needing = new Map();
   /** The Herdr space, the repo and the width that this is laid out for. */
   of = null;
 
   /**
    * Gives each card in flight a cell. `at` is what the panel last read, as `listed` of all-spaces.js gives it, `cards` its
-   * cards as they show, as needsOf in needs.js has them, and `width` how wide the tile is. A card keeps its cell from one
-   * look to the next, also through a read that misses it. In another space or repo, or at another width, the cells are
-   * handed out afresh.
+   * cards as they show, as needsOf in needs.js has them, `width` how wide the tile is, and `frame` the number of the frame now. A card keeps its
+   * cell from one look to the next, also through a read that misses it. In another space or repo, or at another width, the
+   * cells are handed out afresh.
    */
-  look(at, cards, width) {
+  look(at, cards, width, frame = 0) {
     if (!Number.isFinite(width)) return; // Herdr has yet to say how wide the tile is.
     const of = JSON.stringify([at.space, at.repo, width]);
     if (of !== this.of) this.layOut(of, pictureOf(width).gw);
@@ -140,7 +186,17 @@ export class Comb {
       this.seats.set(folder, cell);
     }
     this.cards = [...this.seats.keys()].filter((folder) => now.has(folder)).map((folder) => now.get(folder));
+    for (const folder of this.needing.keys()) if (!this.seats.has(folder)) this.needing.delete(folder);
+    for (const { folder, status } of this.cards) {
+      if (!NEEDS.includes(status)) this.needing.delete(folder);
+      else if (!this.needing.has(folder)) this.needing.set(folder, frame);
+    }
     this.trim();
+  }
+
+  /** Whether a card needs you, without which the picture is the same in every frame. */
+  get moves() {
+    return this.cards.some(({ folder }) => this.needing.has(folder));
   }
 
   /** Starts a lattice of this width, with no cards. */
@@ -186,13 +242,24 @@ export class Comb {
     this.order = this.order.filter((i) => i < this.hex.length);
   }
 
-  /** The picture: the colour of each light, as its number in COLORS, row by row. */
-  compose() {
+  /** What each card that needs you has over its cell in `frame`, or in the still picture for null: the cell's middle, as `cx` and `cy`, the `middle` lights and those of the `ring`, which is empty while there is none, by how far each is from it. */
+  alarms(frame) {
+    return this.cards.filter(({ folder }) => this.needing.has(folder)).map(({ folder }) => this.alarmOf(folder, frame));
+  }
+
+  alarmOf(folder, frame) {
+    const { cx, cy } = this.hex[this.seats.get(folder)];
+    return { cx, cy, middle: MIDDLE, ring: frame === null ? [] : (RINGS[(frame - this.needing.get(folder)) % ROUND] ?? []) };
+  }
+
+  /** The picture in `frame`, or the one that stands still for null: the colour of each light, as its number in COLORS, row by row. Without `withAlarms`, it has neither the rings nor the lights at the middle of the cards that need you, but still the colour of their edges. */
+  compose(frame = 0, withAlarms = true) {
     const { gw, hex } = this;
     const grid = new Uint8Array(gw * HIGH);
     const set = (x, y, color) => {
-      if (y >= 0 && y < WINDOW) grid[y * gw + x] = color; // A cell that shows is never cut off at the sides.
+      if (y >= 0 && y < WINDOW) grid[y * gw + x] = color; // A cell that shows is never cut off at the sides, and nor is a ring, which has room there.
     };
+    const alarm = frame === null || Math.floor(frame / BLINK) % 2 === 0 ? RED : GREY;
     for (const { cx, cy, vis } of hex) if (vis) for (const [x, y] of EDGE) set(cx + x, cy + y, EMPTY);
     for (const { folder, at, steps } of this.cards) {
       const { cx, cy } = hex[this.seats.get(folder)];
@@ -201,7 +268,12 @@ export class Comb {
         const color = k === filled - 1 ? PALE : k < filled * 0.45 ? DEEP : HONEY;
         for (let x = from; x <= to; x++) set(cx + x, cy + y, color);
       });
-      for (const [x, y] of EDGE) set(cx + x, cy + y, HONEY);
+      const needs = this.needing.has(folder);
+      for (const [x, y] of EDGE) set(cx + x, cy + y, needs ? alarm : HONEY);
+      if (!needs || !withAlarms) continue;
+      const { middle, ring } = this.alarmOf(folder, frame);
+      for (const [x, y] of middle) set(cx + x, cy + y, alarm);
+      for (const [x, y] of ring) set(cx + x, cy + y, RED); // The cell of a card after this one goes over it, as in the design.
     }
     return grid;
   }
