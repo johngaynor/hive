@@ -98,7 +98,7 @@ const PRESSES ="hive-watch-presses";
  * When Start was last pressed, by the repo of the watch, by the folder of a space with several repos, or as `dispatcher` or `notifier`, and
  * Stop, by watching.js's keyOf, with why it failed if it did. The button of
  * the bar's Services widget goes by these for the watches of such a space, also in a bar
- * that Herdr has made anew since, the settings for the notifier, and so does Stop on the routines of the view Routines. Its Start keeps its own.
+ * that Herdr has made anew since, the icons of the tile Services for every service, the settings for the notifier, and so does Stop on the routines of the view Routines. Its Start keeps its own.
  * watching.js says for how long each counts, so nothing has to clear them.
  */
 export function presses() {

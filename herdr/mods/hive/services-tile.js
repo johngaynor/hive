@@ -1,8 +1,8 @@
 // The Services tile of the layout hive-v3, at the bottom right: an icon each for
 // the watch, the dispatcher, the notifier and hive remote, over one list of what the watch and the dispatcher did, the newest
 // first. In the folder of a space with several repos, that is what the watches of
-// all of them did. cards.ts reads no list of what the notifier or hive remote did. It starts and
-// stops nothing.
+// all of them did. cards.ts reads no list of what the notifier or hive remote did. A click on an
+// icon starts that one service or stops it, as services.js has it, but for hive remote's.
 //
 // Four pills pick which lines the list has: All, Watch, Dispatcher, or Tests, which
 // has only the dispatcher's lines on test runs. Pause keeps the list as it is,
@@ -32,11 +32,11 @@ const MOST = 200;
 const kept = { shows: "All", paused: null };
 
 export class ServicesTile {
-  switch = new ServicesSwitch(); // Only for how the services stand.
+  switch = new ServicesSwitch(); // How the services stand, and what a click on the icon of each does.
 
   draw(t) {
     const looking = kept.paused === null && isUnread(seen());
-    return tile(t, [...this.switch.marked(), remoteService()], kept.paused ?? listOf(seen()), kept.shows, kept.paused !== null, looking, {
+    return tile(t, [...this.switch.icons(), remoteService()], kept.paused ?? listOf(seen()), kept.shows, kept.paused !== null, looking, {
       pick: (shows, cx) => {
         kept.shows = shows;
         cx.notify();
@@ -79,7 +79,7 @@ function unreadOf({ repo, noRepo, watches, problem, away, watch, didUnread, disp
   ];
 }
 
-/** The tile, with the `services` as ServicesSwitch's `marked` and remoteService give them, and what the pill `shows` keeps of the list. While `looking`, nothing has been read yet, so there is nothing to pause either. */
+/** The tile, with the `services` as ServicesSwitch's `icons` and remoteService give them, and what the pill `shows` keeps of the list. While `looking`, nothing has been read yet, so there is nothing to pause either. */
 function tile(t, services, { did, unread }, shows, paused, looking, clicks = {}) {
   const keeps = ({ icon }) => PILLS[shows] === null || PILLS[shows] === icon;
   const lines = did.filter((line) => keeps(line) && (shows !== TESTS || line.tests === true)).slice(0, MOST);
@@ -90,7 +90,7 @@ function tile(t, services, { did, unread }, shows, paused, looking, clicks = {})
       .child(div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child("Services"))
       .child(state(t, paused))
       .child(div().flex_1())
-      .children(services.map(({ words, at }) => statusIcon(t, words, at))))
+      .children(services.map((service) => statusIcon(t, service))))
     .child(h_flex().flex_none().gap(2).items_center()
       .children(Object.keys(PILLS).map((name) => pill(t, name, name === shows, 0, (cx) => clicks.pick?.(name, cx))))
       .child(div().flex_1())
@@ -151,6 +151,6 @@ const SAMPLES = [
 
 export function samples(t) {
   const on = { repo: "/code/api", running: RUNS, tab: null };
-  const services = [{ words: WATCH, at: on }, { words: DISPATCHER, at: { problem: "node ended with 1" } }, { words: NOTIFIER, at: null }, { words: REMOTE, at: { running: RUNS, tab: null } }];
+  const services = [{ words: WATCH, at: on, does: "Stop", click: () => {} }, { words: DISPATCHER, at: { problem: "node ended with 1" } }, { words: NOTIFIER, at: null }, { words: REMOTE, at: { running: RUNS, tab: null } }];
   return SAMPLES.map(([at, shows, paused], i) => div().id(`services-tile-sample-${i}`).w(420).h(300).flex_none().child(tile(t, services, listOf(at), shows, paused, isUnread(at) && !paused)));
 }
