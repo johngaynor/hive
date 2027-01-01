@@ -94,6 +94,7 @@ export const GROUPS = {
   "figure-menu": figureMenuSamples,
   bar: barSamples,
   settings: (t, { settings }) => settings.samples(t),
+  "settings-all": (t, { settings }) => settings.allSamples(t),
   "rent-table": (t, { settings }) => rentTableSamples(t, settings.figureBoxes),
   "settings-space": settingsSpaceTileSamples,
   "factory-tile": factoryTileSamples,

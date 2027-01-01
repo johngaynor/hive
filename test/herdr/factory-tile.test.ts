@@ -231,6 +231,26 @@ for (const [what, clicked, after, texts] of CLICKS) {
   });
 }
 
+test("with ALL chosen, the Factory tile has only its title and the line that says to choose a space, and the factory that was clicked is back once the space is", async () => {
+  const it = await tiles();
+  const { chooseAll, endAll } = await import("../../herdr/mods/hive/all-spaces.js");
+  await it.answer(having(ALL));
+  it.click(1);
+  assert.deepEqual(it.texts(), DOCS_SAYS);
+  chooseAll();
+  const inAll = () => {
+    const { texts, ids } = it.see();
+    assert.deepEqual([texts.map(({ text }) => text), [...ids.keys()].filter((id) => typeof id === "string")], [["Factory", "Choose a space in the selector to see its settings."], ["tile", "factory"]]);
+    assert.ok([...ids.values()].every((element) => !("click" in element)));
+  };
+  inAll();
+  world.spaces = [herdrSpace("s1", { machine: "you@mini-1" })];
+  inAll();
+  world.spaces = [herdrSpace("s1")];
+  endAll();
+  assert.deepEqual(it.texts(), DOCS_SAYS);
+});
+
 test("a read that says the same and a click on the factory that is drawn already share nothing anew, since that has all of Herdr drawn again", async () => {
   const it = await tiles();
   await it.answer(having(ALL));
