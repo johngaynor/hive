@@ -566,13 +566,19 @@ Before a run there, root installs those that aren't installed yet, and what they
 
 Tests can have pictures come back to the checkout, such as what a page of a web app looks like. They write them as PNG files right in the folder that `HIVE_TESTS_PICTURES` names. Once `hive test` has ended, the same files are in `.hive-screens/` at the top of the checkout, whether the tests passed or failed. `hive test` says so, as in `The tests made 2 pictures, which are in .hive-screens/.` git shows no change for that folder.
 
-- **It holds only for a run that goes through the dispatcher as one,** also when that is one [pinned area](#a-test-area-that-runs-on-one-machine). The tests of any other get no `HIVE_TESTS_PICTURES`: with no dispatcher, in a [routine](routines.md#routines), as shards, or as a pinned area beside the rest. So have the tests make pictures only when the variable is there.
+- **It holds only for a run that goes through the dispatcher,** as one or as several. The tests of a run with no dispatcher, or in a [routine](routines.md#routines), get no `HIVE_TESTS_PICTURES`. So have the tests make pictures only when the variable is there.
+- **A run that goes as several brings back the pictures of all of them together,** whether those are [shards](#taking-turns-with-the-tests), [pinned areas](#a-test-area-that-runs-on-one-machine) beside the rest, or both. Each of them has a folder of its own for its tests, and `hive test` puts the pictures in the one `.hive-screens/` once all have ended:
+  - They go in by the order in which `hive test` prints the runs: the pinned areas, and then the shards or the rest. Of two pictures with the same name, the one of the first run is kept.
+  - The limits below are of each run by itself, and then of all of them together, in that order.
+  - Each line on a file left out names its run, as in `Left out of the pictures of Shard 2 of 4: page.png, since another picture has the same name`. There are 10 such lines at most for all the runs together.
+  - When one run's pictures can't be sent, those of the others are still kept. `hive test` then says `The pictures of Shard 2 of 4 couldn't be kept:` with why, and of any more such runs only how many they are.
+  - These lines show at most 60 characters of a run's name.
 - **`.hive-screens/run.json` says what the pictures are of:**
   - `commit` is the hash of the commit that the checkout was at when the run was handed in, or `null` when it had none yet.
   - `uncommitted` is `true` when git showed changes then, with files that it doesn't follow.
-  - `machines` is a list with the name of the machine that ran the tests.
+  - `machines` is a list with the name of each machine that ran the tests, once each, in the order of the runs. One whose run made no picture is there too.
   - `made` is when the pictures were saved.
-- **A run that brings back at least one picture replaces all that was in `.hive-screens/`.** One that brings none leaves it as it was. So does one that was stopped or cancelled, or that hive ended since it took [too long](#taking-turns-with-the-tests).
+- **A run that brings back at least one picture replaces all that was in `.hive-screens/`.** One that brings none leaves it as it was. So does one that was stopped or cancelled, or that hive ended since it took [too long](#taking-turns-with-the-tests). Where a run goes as several, that holds as soon as one of them was ended so or couldn't be run, whatever the others made.
 - **How the run ends is the same whatever happens to its pictures.** When none can be kept, `hive test` says `The pictures of the tests couldn't be kept:` with why, as when the tests replaced their folder or the checkout can't be written. When `.hive-screens` is a link, hive removes the link and leaves what it leads to.
 - **A dispatcher that still runs an older hive** brings none back, and `hive test` says nothing of it. Start the dispatcher again to have them.
 
