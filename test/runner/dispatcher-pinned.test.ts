@@ -591,7 +591,7 @@ test("a run that waits for the machine that it is pinned to fails once that is s
   assert.equal(await a.ended, 0, a.said());
 });
 
-test("a run of all the tests goes in shards on the free machines while a pinned run waits for its own, which still counts as one that waits", async (t) => {
+test("a run of all the tests goes in shards on the free machines while a pinned run waits for its own, which is busy and counts for the number of shards too, and the pinned run still gets that one before the shard that waits, though that is of the fast step", async (t) => {
   const dispatcher = await dispatcherWith(t, NAMED);
   const { home, said } = dispatcher;
   await until("this Mac takes runs", () => said().includes("this Mac: takes runs.\n"));
@@ -603,11 +603,16 @@ test("a run of all the tests goes in shards on the free machines while a pinned 
   const { waiting, waitingFor } = (await standsHere())!;
   assert.deepEqual([waiting, waitingFor], [1, [{ name: "mini", runs: 1 }]]);
   countedBefore(600);
-  const c = startTest(t, cardAt(t, "c", 3).folder);
+  const c = startTest(t, cardAt(t, "c", 3, undefined, "fast").folder); // Its shards go first, so only its pin has b go before them.
   await until("both of the free machines have a shard", () => [home, studio.home].every((one) => hasBegun(one, "c")));
-  assert.match(c.said(), /^The tests run as 2 shards, one for each machine that could take them, /);
+  assert.match(c.said(), /^The tests run as 3 shards, as the repo's hive\.yaml says, /);
+  await until("b and the third shard wait", async () => (await standsHere())!.waiting === 2);
+  letEnd(mini.home, "a");
+  assert.equal(await a.ended, 0, a.said());
+  await until("b runs on mini", () => hasBegun(mini.home, "b"));
+  assert.ok(!hasBegun(mini.home, "c"), "the third shard didn't get mini before b");
   for (const one of [home, studio.home]) letEnd(one, "c");
   assert.equal(await c.ended, 0, c.said());
-  for (const { name } of [a, b]) letEnd(mini.home, name);
-  for (const { ended, said } of [a, b]) assert.equal(await ended, 0, said());
+  letEnd(mini.home, "b");
+  assert.equal(await b.ended, 0, b.said());
 });
