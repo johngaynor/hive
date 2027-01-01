@@ -121,8 +121,8 @@ function shownOf({ name, folder, claudeMd, uses, problem: own, repos = [], notFo
     ...shownAs("shownName", name),
     folder,
     ...shownAs("shownFolder", folder),
-    ...signs({ label: `Space/${name}`, claudeMd, ...(called === "" ? {} : { uses: called }), ...(problem === "" ? {} : { problem }),...(notFor === undefined ? {} : { notFor }) }),
-    factories: factories.map(({ name, whose, repo, folder, called, used, graph, problems }) => ({ name, ...shownAs("shownName", name), folder, ...signs({ whose, ...(repo === undefined ? {} : { repo }), called, used,...(graph === undefined ? {} : { graph }), ...(problems === undefined ? {} : { problems }) }) })),
+    ...signs({ label: `Space/${name}`, claudeMd, ...(called === "" ? {} : { uses: called }), ...(problem === "" ? {} : { problem }), ...(notFor === undefined ? {} : { notFor }) }),
+    factories: factories.map(({ name, whose, repo, folder, called, used, graph, problems }) => ({ name, ...shownAs("shownName", name), folder, ...signs({ whose, ...(repo === undefined ? {} : { repo }), called, used, ...(graph === undefined ? {} : { graph }), ...(problems === undefined ? {} : { problems }) }) })),
     ...reposOf(folder),
     ...shownDesigns(folder),
   };

@@ -157,7 +157,7 @@ const WRONG: [what: string, make: (t: TestContext) => { why: Why; repos: [name: 
     (t) => {
       const { checkout, link } = aRepo(t);
       inSpace(t, checkout, { name: "beta", file: "factory: repo:small\n" });
-      return { why: `<path> names the factory repo:small, but the repo ${link} has no folder factories/small on origin's default branch.`, repos: [[link, null]] };
+      return { why: `<path> names the factory repo:small, but the repo ${link} has no folder factories/small on origin's default branch as last fetched.`, repos: [[link, null]] };
     },
   ],
   [

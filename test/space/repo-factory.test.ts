@@ -1,4 +1,4 @@
-// Starts hive: run, factories
+// Starts hive: run, factories, space
 // The factories that a repo holds itself, in factories/ on origin's default branch,
 // which a space names as repo:<name>: which one a card goes through, what keeps a
 // card from starting, and what hive factories lists of them.
@@ -11,9 +11,9 @@ import type { TestContext } from "node:test";
 import { readRun } from "../../src/card/run-file.ts";
 import { expanded } from "../../src/factory/expand.ts";
 import { graphOf, readFactory } from "../../src/factory/factory.ts";
-import { git } from "../../src/git/git.ts";
+import { fileOf, git } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { DEFAULT, DOCS, FACTORY, clonedRepo, commitAll, fakeClaude, inSpace } from "../fake-claude.ts";
+import { DEFAULT, DOCS, FACTORY, clonedRepo, commitAll, fakeClaude, inSpace, swap } from "../fake-claude.ts";
 import { asks, hive } from "../fake-cli.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
 import { heldFolder, holdFactory } from "../held-factory.ts";
@@ -256,14 +256,68 @@ for (const [what, make, lines] of ODD) {
   });
 }
 
-test("hive factories says why no card of one repo starts when factory names one that it doesn't hold, and isn't sure of one whose default branch git doesn't know", (t) => {
-  const { api } = acme(t, "factory: repo:small\n");
-  git(api, "remote", "set-head", "origin", "--delete");
-  const { text, json } = listed();
-  const why = `git doesn't know origin's default branch in ${api}. Run there: git fetch origin && git remote set-head origin --auto`;
-  const [ofApi, ofWeb] = json.spaces[0].repos;
-  assert.deepEqual(ofApi, { name: "api", byFactory: true, problem: why, unsure: true });
-  assert.deepEqual([ofWeb.name, ofWeb.uses, ofWeb.unsure], ["web", undefined, undefined]);
-  assert.match(ofWeb.problem, /names the factory repo:small, but the repo web has no folder factories\/small on origin's default branch\. /);
-  assert.ok(text.includes(`  No card of its repo api starts:\n    ${why}\n  No card of its repo web starts:\n`), text);
+/** Has the newest commit of origin that git knows in `checkout` be gone from its objects. */
+function loseFetched(checkout: string): void {
+  const commit = holdFactory(checkout, "small");
+  git(checkout, "fetch", "--quiet", "origin");
+  rmSync(fileOf(checkout, `objects/${commit.slice(0, 2)}/${commit.slice(2)}`));
+}
+
+/** Each row is why git can't tell what is on origin's default branch in the repo api, and how it comes to that. */
+const UNKNOWN: [what: string, make: (api: string) => void][] = [
+  ["git doesn't know that branch", (api) => git(api, "remote", "set-head", "origin", "--delete")],
+  ["its newest commit is gone", loseFetched],
+];
+
+for (const [what, make] of UNKNOWN) {
+  test(`hive factories says that it can't tell whether a card of a repo starts when ${what}, and of one that holds the factory on origin but not as last fetched, through which a card does start`, (t) => {
+    fakeClaude(t, [asks]);
+    const { web, api } = acme(t, "factory: repo:small\n");
+    holdFactory(web, "small");
+    make(api);
+    const { text, json } = listed();
+    const why = `git doesn't know origin's default branch in ${api}. Run there: git fetch origin && git remote set-head origin --auto`;
+    const [ofApi, ofWeb] = json.spaces[0].repos;
+    assert.deepEqual(ofApi, { name: "api", byFactory: true, problem: why, unsure: true, lastFetched: true });
+    assert.deepEqual([ofWeb.name, ofWeb.uses, ofWeb.unsure, ofWeb.lastFetched], ["web", undefined, true, true]);
+    assert.match(ofWeb.problem, /names the factory repo:small, but the repo web has no folder factories\/small on origin's default branch as last fetched\. /);
+    assert.ok(text.includes(`  hive can't tell whether a card of its repo api starts:\n    ${why}\n  hive can't tell whether a card of its repo web starts:\n`), text);
+    assert.ok(!text.includes("No card"), text);
+    startsThrough(web, "A card", "the repo web's factory small");
+  });
+}
+
+test("hive factories says that it can't tell whether a card starts when the repo's own factory can't be used, or isn't for the repo, as last fetched", (t) => {
+  const { web } = acme(t, "factory: repo:small\n", { alone: true });
+  const says = () => {
+    git(web, "fetch", "--quiet", "origin");
+    const { text, json } = listed();
+    assert.ok(text.includes("  hive can't tell whether a card of it starts:\n"), text);
+    assert.ok(!text.includes("No card"), text);
+    assert.equal(json.spaces[0].lastFetched, true);
+    return json.spaces[0].problem;
+  };
+  holdFactory(web, "small", linkPlan);
+  assert.ok(says().endsWith(`\nfactories/small of ${web} on origin's default branch as last fetched can't be used:\n- stages/plan.md is a link, and hive takes only files`));
+  git(web, "remote", "add", "upstream", "https://github.com/acme/web.git");
+  holdFactory(web, "small", (folder) => {
+    rmSync(path.join(folder, PLAN), { force: true });
+    cpSync(path.join(FACTORY, PLAN), path.join(folder, PLAN));
+    swap(folder, "factory.yaml", "repositories: []", "repositories: [{ owner: acme, name: api }]");
+  });
+  assert.equal(says(), "the repo web's factory small is for acme/api, not for acme/web, as last fetched");
+});
+
+test("a link in repos/ that leads to itself and that repo-factories names keeps no space from being listed, and the factory that the good repo holds from being set", (t) => {
+  const { space, web } = acme(t, "factory: repo:small\nrepo-factories: { loop: default }\n", { alone: true });
+  const loop = path.join(space, "repos/loop");
+  symlinkSync(loop, loop);
+  holdFactory(web, "small");
+  git(web, "fetch", "--quiet", "origin");
+  const { json } = listed();
+  assert.equal(json.spaces[0].uses.called, "the repo web's factory small");
+  assert.match(json.spaces[0].repos[0].problem, /ELOOP/);
+  const { status, stdout, stderr } = hive(homedir(), "space", "factory", "acme", "repo:small");
+  assert.deepEqual([status, stderr], [0, ""]);
+  assert.ok(stdout.includes("hive can't use repos/loop, so it doesn't say whether that repo has the factory: "), stdout);
 });

@@ -23,7 +23,7 @@ import { foldersCheckedAt, hasCheckedAt, hasOrigin, lastFetched, latestOf, readF
 const KEPT = "repo-factories";
 
 /** The folder at a repo's root that its factories are in. */
-const FACTORIES = "factories";
+export const HOLDS = "factories";
 
 /** A factory that a repo holds: the folder that it is written into, and why it wasn't, when something in it is no file or hive can't write it. */
 export interface HeldFactory {
@@ -31,8 +31,8 @@ export interface HeldFactory {
   problems?: string[];
 }
 
-/** That git doesn't know origin's default branch here, so that hive can't tell which factories the repo holds. */
-export class NotFetched extends HiveError {}
+/** That the repo has no origin, so that it surely holds no factory that a card can go through. */
+export class NoOrigin extends HiveError {}
 
 /** Gives what `find` does, which is called only once, and only when it is needed. */
 function once<T>(find: () => T): () => T {
@@ -48,19 +48,27 @@ export class RepoAt {
   readonly main: string;
   /** The checkout that git is run in. */
   readonly checkout: string;
+  /** Whether that commit is the one that was last fetched, so that a card that starts may go by a newer one. */
+  readonly isLastFetched: boolean;
   /** The hash of the tree of each folder in the repo's factories/, by its name. */
   private readonly trees: () => Map<string, string>;
 
-  constructor(name: string, main: string, checkout: string, commitOf: (repo: RepoAt) => string) {
+  constructor({ name, main, checkout = main, isLastFetched = false }: { name: string; main: string; checkout?: string; isLastFetched?: boolean }, commitOf: () => string) {
     this.name = name;
     this.main = main;
     this.checkout = checkout;
-    this.trees = once(() => new Map([...foldersCheckedAt(checkout, commitOf(this), FACTORIES)].filter(([name]) => !name.startsWith("."))));
+    this.isLastFetched = isLastFetched;
+    this.trees = once(() => new Map([...foldersCheckedAt(checkout, commitOf(), HOLDS)].filter(([name]) => !name.startsWith("."))));
+  }
+
+  /** What to call the branch that it is read on. */
+  get branch(): string {
+    return `origin's default branch${this.isLastFetched ? " as last fetched" : ""}`;
   }
 
   /** The names of the factories that it holds, in order: the folders with a factory.yaml, since a repo may have a factories/ for something else. */
   names(): string[] {
-    return [...this.trees()].filter(([name, tree]) => isThere(path.join(this.folderOf(name, tree), SPEC)) || hasCheckedAt(this.checkout, tree, SPEC, `${FACTORIES}/${name}`)).map(([name]) => name).sort();
+    return [...this.trees()].filter(([name, tree]) => isThere(path.join(this.folderOf(name, tree), SPEC)) || hasCheckedAt(this.checkout, tree, SPEC, `${HOLDS}/${name}`)).map(([name]) => name).sort();
   }
 
   /** The factory called `name`, written into its folder in ~/.hive unless it is there already, or null when the repo has no such folder. What a factory has to have isn't looked at. */
@@ -69,7 +77,7 @@ export class RepoAt {
     if (tree === undefined) return null;
     const folder = this.folderOf(name, tree);
     if (isFolder(folder)) return { folder };
-    const read = readFolderChecked(this.checkout, tree, `${FACTORIES}/${name}`);
+    const read = readFolderChecked(this.checkout, tree, `${HOLDS}/${name}`);
     if ("problems" in read) return { folder, problems: read.problems };
     try {
       keep(folder, tree, read.files);
@@ -86,14 +94,14 @@ export class RepoAt {
 }
 
 /** The repo with the newest commit of its default branch, for which origin is asked, since a card's agent can move the repo's own refs. It is for what a card goes by. */
-export const asOnOrigin = (name: string, main: string, checkout = main): RepoAt => new RepoAt(name, main, checkout, () => latestOf(checkout).commit);
+export const asOnOrigin = (name: string, main: string, checkout = main): RepoAt => new RepoAt({ name, main, checkout }, () => latestOf(checkout).commit);
 
-/** The repo with its default branch as it was last fetched, for what only lists its factories and asks no network. What reads one throws a NotFetched when git doesn't know that branch, and another HiveError when the repo has no origin. */
-export const asLastFetched = (name: string, main: string): RepoAt => new RepoAt(name, main, main, () => {
+/** The repo with its default branch as it was last fetched, for what only lists its factories and doesn't ask origin. What reads one throws a NoOrigin when the repo has none, and another HiveError when git can't tell that branch's newest commit. */
+export const asLastFetched = (name: string, main: string): RepoAt => new RepoAt({ name, main, isLastFetched: true }, () => {
   const commit = lastFetched(main);
   if (commit !== null) return commit;
-  if (!hasOrigin(main)) throw new HiveError(`the repo ${name} has no origin, so it has no default branch to read a factory from`);
-  throw new NotFetched(`git doesn't know origin's default branch in ${main}. Run there: git fetch origin && git remote set-head origin --auto`);
+  if (!hasOrigin(main)) throw new NoOrigin(`the repo ${name} has no origin, so it has no default branch to read a factory from`);
+  throw new HiveError(`git doesn't know origin's default branch in ${main}. Run there: git fetch origin && git remote set-head origin --auto`);
 });
 
 /** Writes `files` into `folder`, that of a factory whose tree has the hash `tree`, whole or not at all. */
@@ -123,4 +131,4 @@ export function heldIn(folder: string): { repo: string; name: string } | null {
 }
 
 /** Where a repo has the factory called `name`, by its path from the repo's root. */
-export const pathOf = (name: string): string => `${FACTORIES}/${name}`;
+export const pathOf = (name: string): string => `${HOLDS}/${name}`;

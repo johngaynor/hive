@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { git } from "../../src/git/git.ts";
 import { pass } from "../../src/watch/watch.ts";
-import { commitAll, ghPull, ownSpaceFolder } from "../fake-claude.ts";
+import { clonedRepo, commitAll, ghPull, inSpace, ownSpaceFolder } from "../fake-claude.ts";
 import { BRANCH, LISTED, MERGES_ITSELF, ON, RUNS, TURN_OFF, URL, commitFiles, opened, reviewAt, turnOn, watched } from "../fake-watch.ts";
 
 const NO_LIST = "automerge: true\n";
@@ -95,6 +95,24 @@ for (const [what, change, file, on = false, hiveFile = LISTED, spaceFile] of TOU
     if (file !== null) assert.deepEqual(await stands({ autoMergeRequest: null }), [`ready to merge, ${URL}, but it changes ${file}, so it waits for you to merge it`, true]);
   });
 }
+
+test("while a space's links can't be followed, a pull request that changes no factory merges by itself, and one that changes a folder in factories/ doesn't", async (t) => {
+  const { folder, gh, watch, commitToOrigin } = watched(t, [opened]);
+  commitToOrigin("hive.yaml", NO_LIST);
+  git(folder, "pull", "--quiet", "--ff-only", "origin", "main");
+  const loop = path.join(inSpace(t, clonedRepo(t, { space: false }).checkout, { name: "other" }), "repos/loop");
+  symlinkSync(loop, loop);
+  const stands = async (...files: string[]) => {
+    const commit = commitFiles(folder, ...files);
+    reviewAt(folder);
+    gh.set({ [BRANCH]: ghPull({ headRefOid: commit, ...RUNS }) });
+    return (await pass(watch))[0]!.text;
+  };
+  assert.equal(await stands("README.md"), MERGES_ITSELF);
+  const merges = gh.merges().length;
+  assert.notEqual(await stands(SMALL), MERGES_ITSELF);
+  assert.equal(gh.merges().length, merges);
+});
 
 test("a pull request with a protected file that auto-merge can't be turned off for is told of at once", async (t) => {
   const { folder, gh, watch, commitToOrigin } = watched(t, [opened]);

@@ -180,9 +180,10 @@ export function readFolderChecked(checkout: string, tree: string, what: string):
 /** What origin's default branch is as it was last fetched. */
 export const ORIGIN_HEAD = "refs/remotes/origin/HEAD";
 
-/** The hash of the newest commit on origin's default branch as it was last fetched, or null when git doesn't know that branch. Origin isn't asked. An agent can move that ref, so nothing that a card goes by may go by this. */
+/** The hash of the newest commit on origin's default branch as it was last fetched, or null when git doesn't know that branch or no longer has the commit. Origin isn't asked. An agent can move that ref, so nothing that a card goes by may go by this. */
 export function lastFetched(checkout: string): string | null {
-  return works(checkout, "rev-parse", "--verify", "--quiet", ORIGIN_HEAD) ? git(checkout, "rev-parse", "--verify", `${ORIGIN_HEAD}^{commit}`) : null;
+  const args = ["rev-parse", "--verify", "--quiet", `${ORIGIN_HEAD}^{commit}`];
+  return works(checkout, ...args) ? git(checkout, ...args) : null;
 }
 
 /** The same as readAt, but a link is followed to the file it names in the commit. One that leads out of the repo, or to nothing, gives null. */

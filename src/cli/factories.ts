@@ -69,19 +69,20 @@ export function factoriesText(spaces: SpaceListing[]): string {
   if (spaces.length === 0) return `There are no spaces in ${path.join(homedir(), ".hive/spaces")}.`;
   const indent = (text: string, by: string) => text.split("\n").map((line) => `${by}${line}`).join("\n");
   return spaces
-    .map(({ name, folder, claudeMd, uses, problem, repos = [], notFor = [], factories }) => {
-      const noCard = (name: string, why: string) => [`  No card of its repo ${name} starts:`, indent(why, "    ")];
+    .map(({ name, folder, claudeMd, uses, problem, lastFetched, repos = [], notFor = [], factories }) => {
+      // A card that starts asks origin, which may have another version of a repo's own factory than the one that was last fetched.
+      const noCard = (of: string, why: string, lastFetched?: true) => [lastFetched ? `  hive can't tell whether a card of ${of} starts:` : `  No card of ${of} starts:`, indent(why, "    ")];
       const lines = [`${name}, in ${folder}`];
       if (uses !== undefined) lines.push(`  Uses ${uses.called}`);
       for (const repo of repos) {
         if (repo.uses !== undefined) lines.push(`  Its repo ${repo.name} uses ${repo.uses.called}`);
         if (isMisnamed(repo)) lines.push(`  ${repo.problem}`);
-        else if (repo.problem !== undefined) lines.push(...noCard(repo.name, repo.problem));
+        else if (repo.problem !== undefined) lines.push(...noCard(`its repo ${repo.name}`, repo.problem, repo.lastFetched));
       }
-      for (const { name, why } of notFor) lines.push(...noCard(name, why));
+      for (const { name, why, lastFetched } of notFor) lines.push(...noCard(`its repo ${name}`, why, lastFetched));
       lines.push(claudeMd ? "  Has a CLAUDE.md, which each step of its cards is given" : "  Has no CLAUDE.md");
       const some = repos.some((repo) => repo.problem === undefined && !notFor.some(({ name }) => name === repo.name)); // The space's own factory keeps no card of such a repo from starting, though something else may, such as a link that hive can't use.
-      if (problem !== undefined) lines.push(some ? "  No card of its other repos starts:" : "  No card of it starts:", indent(problem, "    "));
+      if (problem !== undefined) lines.push(...noCard(some ? "its other repos" : "it", problem, lastFetched));
       const titleOf = ({ whose, repo }: FactoryListing) => (whose === "hive" ? "hive's factories:" : whose === "space" ? "Its own factories:" : `The repo ${repo}'s factories:`);
       for (const title of new Set(factories.map(titleOf))) {
         const listed = factories.filter((factory) => titleOf(factory) === title);
