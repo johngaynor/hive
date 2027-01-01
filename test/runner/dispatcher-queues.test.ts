@@ -8,18 +8,20 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { dispatch } from "../../src/runner/dispatcher.ts";
+import { PACKAGES, asText } from "../../src/runner/reach.ts";
 import { saveRun } from "../../src/card/run-file.ts";
 import { git } from "../../src/git/git.ts";
-import { CLI, HERE, LIMIT, NAMED, WAITS, cardAt, countedBefore, didFor, didIn, dispatcherIn, finish, hasBegun, hiveTest, isGoing, keepBusy, letEnd, logOf, markedIn, otherComputer, ownHome, ownTokenOf, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "../dispatching.ts";
+import { CLI, HERE, LIMIT, NAMED, PINNED_AREA, WAITS, cardAt, countedBefore, didFor, didIn, dispatcherIn, finish, hasBegun, hiveTest, isGoing, keepBusy, letEnd, logOf, markedIn, otherComputer, ownHome, ownTokenOf, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, tokenOf, uses } from "../dispatching.ts";
 import type { Named } from "../dispatching.ts";
-import { KEY, commands, commitAll, newRun, setEnv, until } from "../fake-claude.ts";
+import { KEY, clonedRepo, commands, commitAll, newRun, setEnv, until } from "../fake-claude.ts";
 import { HEADING } from "../last-part.ts";
 import { remember } from "../leftovers.ts";
-import { butTurns, ofRoutine, startAll, test } from "./dispatcher-shared.ts";
+import { butTurns, ofRoutine, standIn, startAll, test } from "./dispatcher-shared.ts";
 
 test("with a dispatcher running, hive test has its worker run the tests in a fresh folder, on the checkout as it stands, and shows, counts and logs them as ever", async (t) => {
   setEnv(t, "LINEAR_API_KEY", KEY);
@@ -297,6 +299,29 @@ test("two failed runs that a routine has at once from its one checkout each end 
   const printed = [1, 2].map((n) => readFileSync(path.join(home, `kept/run-${n}.txt`), "utf8").replace(WAITS, ""));
   const expected = [HERE, runsOn("mini")].map((on, i) => `${on}r is done\n${HEADING}  on ${path.basename(homes[i]!)}\n    a.test.ts:1\n`);
   assert.deepEqual(printed.sort(), expected.sort());
+});
+
+test("a routine's run goes as one with the repo's packages, with no shard and no area pinned, where a card's would be split and pinned", async (t) => {
+  setEnv(t, "GIT_CONFIG_GLOBAL", "/dev/null"); // As in dispatcher-packages.test.ts.
+  const handedIn: unknown[] = [];
+  const answers = (answer: ServerResponse, { method, url, headers }: IncomingMessage) => {
+    if (method === "POST") {
+      const query = new URL(url!, "http://dispatcher").searchParams;
+      handedIn.push([headers[PACKAGES], ["areas", "shard", "pinned", "without"].filter((name) => query.has(name))]);
+    }
+    answer.end();
+  };
+  await standIn(t, `${asText({ running: true })}${asText({ code: 0 })}`, answers, () => ({ "x-run": "7", "x-areas": "yes", "x-shards": "yes", "x-pinned": "yes", "x-without": "yes", [PACKAGES]: "yes" }));
+  countedBefore(600); // Which would have the tests split when only the pins are passed over.
+  countedBefore(600, [], [PINNED_AREA], 500, { adds: true }); // And this when they aren't.
+  const { checkout, commitToOrigin } = clonedRepo(t);
+  commitToOrigin("justfile");
+  commitToOrigin("hive.yaml", `test-shards: 2\ntest-packages: [zip, g++]\ntest-on:\n  ${PINNED_AREA}: mini\n`);
+  git(checkout, "pull", "--quiet");
+  ofRoutine(process.env.HOME!, checkout);
+  const { said, ended } = startTest(t, checkout);
+  assert.equal(await ended, 0, said());
+  assert.deepEqual(handedIn, [["zip g++", []]]);
 });
 
 test("tests that exit with 255, with which the worker's script says that it couldn't run them, have failed, and run only once", async (t) => {
