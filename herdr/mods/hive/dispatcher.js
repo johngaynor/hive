@@ -1,4 +1,4 @@
-// Starts and stops `hive dispatcher` on this computer, for the button of the bar's
+// Starts and stops `hive dispatcher` on this computer, for the button and the light of the bar's
 // Services widget, which bar.js draws, and its icon in the tile Services, which
 // services-tile.js draws, both through services.js. There is one
 // dispatcher for the computer, whatever repo you are in.
