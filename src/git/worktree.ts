@@ -102,9 +102,10 @@ export function makeWorktree(checkout: string, card: string, designsOf?: (latest
 /** How often a fetch is tried while others keep getting there first. */
 const MOST_FETCHES = 5;
 
+/** Fetches all of origin's branches. As each fetch in this file, it writes no FETCH_HEAD, since an agent's script can have made that a link, and git would write through it to a file anywhere. */
 function fetch(checkout: string, tries = MOST_FETCHES): void {
   try {
-    git(checkout, "fetch", "--quiet", "--no-recurse-submodules", "origin");
+    git(checkout, "fetch", "--quiet", "--no-recurse-submodules", "--no-write-fetch-head", "origin");
   } catch (error) {
     if (tries === 1 || !wasOvertaken(error)) throw error;
     fetch(checkout, tries - 1);
@@ -265,7 +266,7 @@ export function removeWorktree({ folder, branch }: Worktree, commit: string): st
   }
   // The pull request may have gone on from here on GitHub, so its newest commit may have to be fetched.
   const merged = () => works(folder, "merge-base", "--is-ancestor", "HEAD", commit);
-  if (!merged() && !(works(folder, "fetch", "--quiet", "--no-recurse-submodules", "origin", commit) && merged())) return "it has commits that aren't in the pull request";
+  if (!merged() && !(works(folder, "fetch", "--quiet", "--no-recurse-submodules", "--no-write-fetch-head", "origin", commit) && merged())) return "it has commits that aren't in the pull request";
   const held = heldBy(folder); // Asked before the branch on origin goes, since git would refuse only after that.
   if (held !== null) return held;
   const ours = branch.startsWith(CARD_BRANCH);
@@ -371,7 +372,7 @@ export async function pullDefaultBranch(repo: string, tries = MOST_FETCHES): Pro
   const own = `refs/heads/${branch}`;
   try {
     // A connection that was cut, as when the computer slept, could otherwise keep the watch waiting for good.
-    await gitAside(repo, { timeout: 60_000 }, "fetch", "--quiet", "--no-recurse-submodules", "origin", branch);
+    await gitAside(repo, { timeout: 60_000 }, "fetch", "--quiet", "--no-recurse-submodules", "--no-write-fetch-head", "origin", branch);
   } catch (error) {
     if (tries > 1 && wasOvertaken(error)) return pullDefaultBranch(repo, tries - 1);
     throw new HiveError(`Couldn't fetch from origin: ${saidBy(error)}`);
