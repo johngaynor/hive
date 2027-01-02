@@ -4000,7 +4000,7 @@ const ADVISED: [command: string, instead: string][] = [
 const PLACED = ["git fetch origin", "gh pr view 1", "hive test", "hive test watch", "hive test --changed"];
 
 test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {
-  const { args, folder, linkedCard } = await guardedSession(t);
+  const { args, folder, outsideFile, linkedCard } = await guardedSession(t);
   const trial = await trialSession(t);
   const said = await fewAtATime(GUARDED, async ([command, , inTrial]): Promise<[string, string]> => [command, await (inTrial ? guardSays(trial.args, trial.folder, { command }) : guardSays(args, folder, { command }))]);
   const wrong = said.flatMap(([command, says], at) => (says === GUARDED[at]![1] ? [] : [`${command!.slice(0, 100)} is ${says}${GUARDED[at]![2] ? " in a trial" : ""}`]));
