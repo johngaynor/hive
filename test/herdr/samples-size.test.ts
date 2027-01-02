@@ -5,7 +5,8 @@
 // calls take longer than others: only test/herdr/mod-check.test.ts does, on a Mac.
 // It also checks that the samples of the table of the rent levels' figures have a
 // refusal and each Reset, and those of the view Routines the headings of its groups,
-// which the check then draws.
+// which the check then draws, and that the parts that a full comb is drawn in, each
+// a group, still paint all of it together.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "../fake-herdr.ts";
@@ -27,6 +28,7 @@ const { IssuesSection } = await import("../../herdr/mods/hive/issues-section.js"
 const { Settings } = await import("../../herdr/mods/hive/settings.js");
 const { SpaceView }: any = await import("../../herdr/mods/hive/space.js"); // TypeScript takes it for space.ts, which is beside it.
 const { GROUPS } = await import("../../herdr/mods/hive/samples.js");
+const { combSamples }: any = await import("../../herdr/mods/hive/comb-picture.js");
 
 type Draw = (t: object, sections: object) => any[];
 const groups = Object.entries(GROUPS) as [string, Draw][];
@@ -42,6 +44,40 @@ for (const [name, draw] of groups) {
     t.diagnostic(`${name}: ${calls} builder calls in ${elements} elements`);
     assert.ok(calls <= LIMIT, `${name} draws ${calls} builder calls in ${elements} elements, ${calls - LIMIT} over the ${LIMIT} that one check may draw`);
     assert.ok(calls > 0, `${name} draws nothing`);
+  });
+}
+
+/** Each path that is painted in `el`, as the `box` that it is in, which is the closest element that isn't just as big as what it is in, its colour and its points. */
+function piecesIn(el: any, box = el): string[] {
+  return el.kids.flatMap((kid: any) => {
+    if ("painted" in kid) return [JSON.stringify([box.atLeft, box.atTop, box.wide, box.high, kid.painted, kid.path.polygons])];
+    return piecesIn(kid, "whole" in kid ? box : kid);
+  });
+}
+
+/** Each comb that is drawn in parts, with what combSamples takes for it, and how many parts it has, each a group. */
+const IN_PARTS: [comb: string, asked: unknown[], parts: number][] = [
+  ["comb-full", [82], 2],
+  ["comb-over", [83], 2],
+  ["comb-needs-full", [82, 20, [5]], 2],
+  ["comb-work-full", [82, 0, [0], true], 2],
+];
+
+for (const [comb, asked, count] of IN_PARTS) {
+  test(`the ${count} parts of ${comb} together paint what the whole comb does, and none of them most of it`, (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: 1_000_000_000_000 }); // The strip goes by the time.
+    newWorld();
+    const parts = groups.filter(([name]) => name === comb || name.startsWith(`${comb}-`));
+    assert.deepEqual(parts.map(([name]) => name), Array.from({ length: count }, (_, i) => `${comb}-${i + 1}`));
+    const whole = new Set<string>(combSamples(...asked).flatMap((sample: any) => piecesIn(sample)));
+    assert.ok(whole.size > 0, "the whole comb has something painted");
+    const painted = parts.map(([, draw]) => new Set(draw(THEME, {}).flatMap((sample) => piecesIn(sample))));
+    const together = new Set(painted.flatMap((pieces) => [...pieces]));
+    // Counts, since a list of the paths would be far too long to read.
+    const leftOut = [...whole].filter((piece) => !together.has(piece)).length;
+    const added = [...together].filter((piece) => !whole.has(piece)).length;
+    assert.deepEqual({ leftOut, added }, { leftOut: 0, added: 0 });
+    for (const [i, { size }] of painted.entries()) assert.ok(size <= 0.6 * whole.size, `${comb}-${i + 1} paints ${size} of the ${whole.size} paths, more than 60%`);
   });
 }
 
