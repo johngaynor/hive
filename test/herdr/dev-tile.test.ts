@@ -2,10 +2,14 @@
 // The Dev tile of the layout hive-v3, drawn as main.js draws it for the layout, from what
 // the block at the left of the head row shares, and what its buttons have Herdr do.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { context, fakeHerdr, newWorld, read, world } from "../fake-herdr.ts";
 
+const V3 = readFileSync(path.join(import.meta.dirname, "../../herdr/layouts/hive-v3.json"), "utf8");
+const PORTS = "/home/herdr/mods/hive/ports.ts";
 const API = "/code/api";
 /** The dev instances of a repo, by their names, as the panel reads them. */
 const repoOf = (names: (string | null)[], more: object = {}) => ({ repo: null, folder: API, instances: names.map((name) => ({ name, url: null })), problem: null, ...more });
@@ -16,10 +20,18 @@ interface Says { idle?: number[]; shells?: number[]; ended?: number[] }
 /** What idle.ts then gives. */
 const told = ({ idle = [], shells = idle, ended = [] }: Says) => ({ code: 0, stdout: JSON.stringify({ idle, bare: [], shells, gone: [], ended }), stderr: "" });
 
-/** The tile, with `seen` as what the panel last read in the space that is active, and what else Herdr keeps. */
-async function tile(seen: object, kept: object = {}) {
+/** The layout hive-v3 with `view` showing. */
+function layoutWith(view: string) {
+  const layout = JSON.parse(V3);
+  const find = (node: any): any => (node.id === "v3-views" ? node : (node.children ?? []).map(find).find(Boolean));
+  find(layout).active = `v3-${view}`;
+  return layout;
+}
+
+/** The tile, with `seen` as what the panel last read in the space that is active, what else Herdr keeps, and what else differs in the fake. */
+async function tile(seen: object, kept: object = {}, more: object = {}) {
   fakeHerdr();
-  newWorld({ props: { part: "dev" }, kept: { ...kept, [READ]: { space: "s1", ...seen } } });
+  newWorld({ props: { part: "dev" }, layout: layoutWith("overview"), kept: { ...kept, [READ]: { space: "s1", ...seen } }, ...more });
   const Hive = (await import("../../herdr/mods/hive/main.js")).default;
   const view: any = new Hive();
   const cx = context();
@@ -35,13 +47,14 @@ async function tile(seen: object, kept: object = {}) {
     made: cx,
     draw,
     press,
-    /** Each row: its texts, with the button last, in brackets when it takes no click. */
+    /** Each row: its texts, with the button last, in brackets when it takes no click, or what stands in its place. */
     rows: ({ ids } = draw()) => {
       const rows: string[][] = [];
       for (let i = 0; ids.has(`dev-tile-row-${i}`); i++) {
         const texts = read(ids.get(`dev-tile-row-${i}`)).texts.map(({ text }) => text);
-        const button = texts.pop()!;
-        rows.push([...texts, "click" in ids.get(`dev-tile-press-${i}`) ? button : `(${button})`]);
+        const last = texts.pop()!;
+        const button = ids.get(`dev-tile-press-${i}`);
+        rows.push([...texts, button === undefined || "click" in button ? last : `(${last})`]);
       }
       return rows;
     },
@@ -51,6 +64,7 @@ async function tile(seen: object, kept: object = {}) {
       const later = context();
       cx.timers[0].tick(later);
       let pids: number[] | null = null;
+      if (world.asked.length > before && world.asked.at(-1)[1][0] === PORTS) return null; // Nothing was started. `answered` ends the look at the ports.
       if (world.asked.length > before) {
         const [, [file, given]] = world.asked.at(-1);
         assert.equal(file, "/home/herdr/mods/hive/idle.ts");
@@ -133,16 +147,188 @@ for (const [i, name, argv, folder] of STARTED) {
   });
 }
 
-/** The tile of a repo with the instance web, which was started at NOW and runs as process 50 in the tab t2, beside an older tab of the same name. */
-async function running(t: TestContext) {
+/** The tile of a repo with the instance web, which was started at NOW and runs as process 50 in the tab t2, beside an older tab of the same name. `seen` is for one with a URL, which its first look at the ports finds down. */
+async function running(t: TestContext, seen: object = { dev: [repoOf(["web"])] }) {
   mocked(t);
-  const it = await tile({ dev: [repoOf(["web"])] });
+  const it = await tile(seen);
+  if (looks().length > 0) await answered();
   tabs({ id: "t1", name: "dev web", pid: 40 });
   it.press(0);
   tabs({ id: "t1", name: "dev web", pid: 40 }, { id: "t2", name: "dev web", pid: 50 });
   assert.deepEqual(await it.look(), [50], "and not the tab from before the start");
-  assert.deepEqual(it.rows(), [["web", "Stop"]]);
+  assert.equal(it.rows()[0]!.at(-1), "Stop");
   return it;
+}
+
+const URL = "http://localhost:5173";
+/** A repo with the instance web at this URL. */
+const at = (url: string | null) => ({ dev: [repoOf([], { instances: [{ name: "web", url }] })] });
+/** The URLs of each look at the ports so far. */
+const looks = (): string[][] => world.asked.filter(([, [file]]: [string, string[]]) => file === PORTS).map(([, [, ...urls]]: [string, string[]]) => urls);
+/** Ends the look at the ports that was asked for last, with these URLs answering, or with null when it fails. */
+async function answered(...urls: string[] | [null]) {
+  assert.equal(world.asked.at(-1)[1][0], PORTS);
+  world.reads.pop()(urls[0] === null ? { code: 1, stdout: "", stderr: "no" } : { code: 0, stdout: JSON.stringify(urls), stderr: "" });
+  await new Promise(setImmediate);
+}
+
+const OUTSIDE = "Started outside hive, so stop it where it runs.";
+/** Each row is the instance's URL, whether hive started it, whether its port answers, and then the colour of its light and of its URL, and the button, or what stands in its place. */
+const LIGHTS: [what: string, url: string | null, isStarted: boolean, isUp: boolean, light: string | null, color: string, last: string][] = [
+  ["up and started by hive", URL, true, true, "ansi2", "foreground", "Stop"],
+  ["up and started outside", URL, false, true, "ansi2", "foreground", "up"],
+  ["down with a tab", URL, true, false, "dim", "dim", "Stop"],
+  ["down with no tab", URL, false, false, "dim", "dim", "Start"],
+  ["with no url, started by hive", null, true, false, null, "", "Stop"],
+  ["with no url", null, false, false, null, "", "Start"],
+];
+for (const [what, url, isStarted, isUp, light, color, last] of LIGHTS) {
+  test(`the row of an instance ${what} has ${light === null ? "no light and no URL" : `a light in ${light} and its URL in ${color}`}, and says ${last}`, async (t) => {
+    const it = isStarted ? await running(t, at(url)) : await tile(at(url));
+    if (url !== null) await answered(...(isUp ? [url] : []));
+    const drawn = it.draw();
+    assert.deepEqual(it.rows(drawn), [["web", ...(url === null ? [] : ["localhost:5173"]), last]]);
+    const { ids } = drawn;
+    const [column] = ids.get("dev-tile-row-0").kids;
+    assert.deepEqual([column.wide, column.fixed, column.kids.length], [6, true, light === null ? 0 : 1], "the light's column is there either way");
+    if (light === null) assert.deepEqual([ids.has("dev-tile-light-0"), ids.has("dev-tile-url-0")], [false, false]);
+    else {
+      assert.deepEqual([ids.get("dev-tile-light-0").side, ids.get("dev-tile-light-0").fill], [6, light]);
+      const { color: its, cut, tip } = ids.get("dev-tile-url-0");
+      assert.deepEqual([its, cut, tip], [color, true, url]);
+    }
+    assert.equal(ids.get("dev-tile-up-0")?.tip, last === "up" ? OUTSIDE : undefined);
+    assert.equal(ids.has("dev-tile-press-0"), last !== "up");
+  });
+}
+
+test("a URL shows control characters as signs, and only its http:// or https:// is left out", async () => {
+  const it = await tile(at("https://app.test/\u001bhttp://x"));
+  const drawn = it.draw();
+  assert.deepEqual(it.rows(drawn), [["web", "app.test/␛http://x", "Start"]]);
+  assert.equal(drawn.ids.get("dev-tile-url-0").tip, "https://app.test/␛http://x");
+});
+
+test("once a row says up, a click on the Start that it had before opens no tab, and why an earlier Start failed is gone", async () => {
+  const it = await tile({ dev: [{ ...at(URL).dev[0], folder: "/code/refused" }] }); // Why it failed is kept by the folder, also for the tests after this one.
+  await answered();
+  world.answer = () => Promise.reject(new Error("no room"));
+  await Promise.all(it.press(0).spawned);
+  world.answer = null;
+  const before = it.draw();
+  assert.deepEqual(it.rows(before), [["web", "localhost:5173", "Couldn't open a tab: no room", "Start"]]);
+  await it.look();
+  await answered(URL);
+  assert.deepEqual(it.rows(), [["web", "localhost:5173", "up"]]);
+  const runs = world.runs.length;
+  it.press(0, before);
+  assert.equal(world.runs.length, runs);
+});
+
+for (const isUp of [true, false]) {
+  test(`a click on a URL whose port ${isUp ? "answers" : "doesn't answer"} runs open with it, and one that fails breaks nothing`, async () => {
+    const it = await tile(at(URL));
+    await answered(...(isUp ? [URL] : []));
+    const before = world.asked.length;
+    const cx = context();
+    it.draw().ids.get("dev-tile-url-0").click({}, cx);
+    cx.open = false;
+    assert.deepEqual(world.asked.slice(before), [["open", [URL]]]);
+    world.reads.pop()({ code: 1, stdout: "", stderr: "no" });
+    await Promise.all(cx.spawned);
+  });
+}
+
+test("every 5 seconds the tile looks at the port of each URL once, one look at a time, and is drawn again only when what they gave differs", async () => {
+  const instances = [{ name: "web", url: URL }, { name: "docs", url: "https://docs.test" }, { name: "again", url: URL }, { name: "none", url: null }];
+  const it = await tile({ dev: [repoOf([], { instances })] });
+  const all = [URL, "https://docs.test"];
+  assert.deepEqual([it.made.timers.map(({ ms }: { ms: number }) => ms), looks()], [[5000], [all]]);
+  await it.look();
+  assert.deepEqual(looks(), [all], "the first still runs");
+  await answered(URL);
+  assert.equal(it.made.later.notified, 1);
+  for (const [answers, notified] of [[[URL], 0], [[], 1]] as const) {
+    const later = context();
+    const before = looks().length;
+    it.made.timers[0].tick(later);
+    assert.equal(looks().length, before + 1);
+    await answered(...answers);
+    assert.equal(later.later.notified, notified);
+  }
+});
+
+test("after a look at the ports that failed, no row passes for up", async () => {
+  const it = await tile(at(URL));
+  await answered(URL);
+  await it.look();
+  await answered(null);
+  const drawn = it.draw();
+  assert.deepEqual([it.rows(drawn), drawn.ids.get("dev-tile-light-0").fill], [[["web", "localhost:5173", "Start"]], "dim"]);
+});
+
+/** Each row is what keeps the tile from looking at a port, in what the panel read and in the fake, and how that ends, or null when nothing ends it. */
+const UNSEEN: [what: string, seen: object, more: object, ends: (() => void) | null][] = [
+  ["the window can't be seen", at(URL), { visible: false }, () => (world.visible = true)],
+  ["the view Cards shows", at(URL), { layout: layoutWith("cards") }, () => (world.layout = layoutWith("overview"))],
+  ["no instance has a URL", at(null), {}, () => (world.kept[READ] = { space: "s1", ...at(URL) })],
+  ["nothing is read yet", {}, {}, null],
+];
+for (const [what, seen, more, ends] of UNSEEN) {
+  test(`while ${what}, the tile looks at no port${ends === null ? "" : ", and once that is over, the next drawing has it look once"}`, async () => {
+    const it = await tile(seen, {}, more);
+    it.draw();
+    await it.look();
+    it.draw();
+    assert.deepEqual(looks(), []);
+    if (ends === null) return;
+    ends();
+    it.draw();
+    it.draw();
+    assert.deepEqual(looks(), [[URL]]);
+    await answered(URL);
+    it.draw();
+    assert.deepEqual(looks(), [[URL]]);
+  });
+}
+
+test("the tile looks again at once when the window comes back after a look, and at other URLs, also when those came during a look", async () => {
+  const it = await tile(at(URL));
+  await answered(URL);
+  world.visible = false;
+  it.draw();
+  world.visible = true;
+  it.draw();
+  assert.deepEqual(looks(), [[URL], [URL]]);
+  const other = "http://localhost:3000";
+  world.kept[READ] = { space: "s1", ...at(other) };
+  it.draw();
+  assert.equal(looks().length, 2, "one look at a time");
+  await answered(URL);
+  assert.deepEqual(looks().slice(2), [[other]]);
+  assert.deepEqual(it.rows(), [["web", "localhost:3000", "Start"]], "what the other port gave isn't this one's");
+  await answered(other);
+  assert.deepEqual([looks().length, it.rows()], [3, [["web", "localhost:3000", "up"]]]);
+});
+
+/** Each row is when hive finds that the instance that it started has ended. */
+for (const when of ["between two looks", "in the same tick as a look"] as const) {
+  test(`an instance whose end hive finds ${when} at the ports has Start while its port still answers, and says up only from the next look`, async (t) => {
+    const it = await running(t, at(URL));
+    await answered(URL);
+    t.mock.timers.setTime(NOW + 60_000);
+    if (when === "between two looks") world.kept["hive-dev"] = {};
+    else {
+      tabs();
+      await it.look();
+      await answered(URL);
+    }
+    const drawn = it.draw();
+    assert.deepEqual([it.rows(drawn), drawn.ids.get("dev-tile-light-0").fill], [[["web", "localhost:5173", "Start"]], "ansi2"]);
+    await it.look();
+    await answered(URL);
+    assert.deepEqual(it.rows(), [["web", "localhost:5173", "up"]]);
+  });
 }
 
 test("a double click on Stop interrupts the instance's process once and no other, and the button is dimmed until it has ended, or for 20 seconds", async (t) => {

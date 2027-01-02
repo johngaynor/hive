@@ -30,6 +30,6 @@ dev:
 
 - **hive runs nothing but `just dev` for an entry with no `name`, and `just dev <name>` for one with a name.** So the repo needs a `dev` recipe in its `justfile`, which takes the name if any entry has one. What the recipe runs stays in the repo.
 - **`name` can be left out.** It has only the letters a to z, digits and `-`. At most one entry has none, and no two have the same.
-- **`url` can be left out too.** It is where the instance can be opened, and starts with `http://` or `https://`. hive reads it, and doesn't show it yet.
+- **`url` can be left out too.** It is where the instance can be opened, and starts with `http://` or `https://`. The tile shows it, opens it on a click, and has a light that is green while its port answers, which is the one in the URL, or 80 for `http://` and 443 for `https://` with none.
 - **The file in the repo's main folder counts, as it is checked out there,** and not the one on GitHub, which counts for [the other keys](more-commands-for-the-agents.md#more-commands-for-the-agents). The instance runs in that folder too.
 - **A `dev` that can't be used stops nothing but the tile,** which says why. But a mistake that leaves the whole file no YAML, such as the same key twice in one entry, also keeps hive from reading the other keys once it is on the default branch.
