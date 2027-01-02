@@ -332,9 +332,9 @@ const NOT_STARTED: [what: string, change: (factory: string) => void, name: strin
   ["an automation that is off", (factory) => automate(factory, "tidy", `enabled: false\n${RIGHT}`), "tidy", "The automation tidy is off: its automation.md has enabled: false.\n"],
   ["an automation with no text", (factory) => automate(factory, "tidy", RIGHT, "\n \n"), "tidy", "The automation tidy has no text below its settings, so there is nothing to do.\n"],
   ["a name that neither has", (factory) => automate(factory, "tidy"), "nope", `There is no routine or automation nope.\n${NONE}\n`],
-  ["a routine of a factory that can't be read", (factory) => { addRoutine(path.join(factory, "routines"), "flaky-tests"); broken(factory); }, "flaky-tests", "There is no routine flaky-tests, and hive can't tell whether an automation is called that:\nThe factory ours that the space names is the space's own, "],
-  ["an automation of a factory that can't be read", (factory) => { automate(factory, "tidy"); broken(factory); }, "tidy", "There is no routine tidy, and hive can't tell whether an automation is called that:\nThe factory ours that the space names is the space's own, "],
-  ["an automation with a stage that the factory hasn't", (factory) => automate(factory, "tidy", RIGHT.replace("build", "biuld")), "tidy", "There is no routine tidy, and hive can't tell whether an automation is called that:\nThe factory ours that the space names is the space's own, "],
+  ["a routine of a factory that can't be read", (factory) => { addRoutine(path.join(factory, "routines"), "flaky-tests"); broken(factory); }, "flaky-tests", "hive knows of no routine flaky-tests here, and can't tell whether a routine or an automation is called that:\nThe factory ours that the space names is the space's own, "],
+  ["an automation of a factory that can't be read", (factory) => { automate(factory, "tidy"); broken(factory); }, "tidy", "hive knows of no routine tidy here, and can't tell whether a routine or an automation is called that:\nThe factory ours that the space names is the space's own, "],
+  ["an automation with a stage that the factory hasn't", (factory) => automate(factory, "tidy", RIGHT.replace("build", "biuld")), "tidy", "hive knows of no routine tidy here, and can't tell whether a routine or an automation is called that:\nThe factory ours that the space names is the space's own, "],
 ];
 for (const [what, change, name, says] of NOT_STARTED) {
   test(`hive do with ${what} is refused, and nothing is made`, (t) => {
@@ -354,13 +354,13 @@ for (const [what, change, name, says] of NOT_STARTED) {
   });
 }
 
-test("hive do with a name, in a repo that no space has, says that there is no such routine and why it can't tell of an automation, lists nothing and starts nothing", (t) => {
+test("hive do with a name, in a repo that no space has, says that it knows of no such routine and why it can't tell, lists nothing and starts nothing", (t) => {
   const claude = fakeClaude(t, []);
   const { checkout } = clonedRepo(t, { space: false });
   const before = leftIn(checkout);
   const { status, stdout, stderr } = hive(checkout, "do", "flaky-tests"); // A routine of the factory that most spaces extend.
   assert.deepEqual([status, stdout], [1, ""]);
-  assert.match(stderr, /^There is no routine flaky-tests, and hive can't tell whether an automation is called that:\n[^\n]*space/);
+  assert.match(stderr, /^hive knows of no routine flaky-tests here, and can't tell whether a routine or an automation is called that:\n[^\n]*space/);
   assert.doesNotMatch(stderr, /The (routines|automations|factory)\b/);
   assert.deepEqual([leftIn(checkout), claude.calls()], [before, []]);
 });

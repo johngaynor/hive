@@ -240,7 +240,7 @@ test("while the import of the repo's factory can't be fetched, hive do of one of
   unfetchShipped(t);
   const { status, stdout, stderr } = hive(checkout, "do", "flaky-tests");
   assert.deepEqual([status, stdout], [1, ""]);
-  assert.match(stderr, new RegExp(`^There is no routine flaky-tests, and hive can't tell whether an automation is called that:\\n${UNFETCHED}`));
+  assert.match(stderr, new RegExp(`^hive knows of no routine flaky-tests here, and can't tell whether a routine or an automation is called that:\\n${UNFETCHED}`));
   assert.ok(!existsSync(path.join(here, "started")), "no agent starts");
   assert.deepEqual(stateOf(checkout), before);
   assert.deepEqual(readdirSync(path.join(checkout, ".git")).filter((name) => /^hive-(reports|routines)/.test(name)), [], "no report, and no line in the record");
@@ -275,7 +275,7 @@ for (const [args, expected, says] of LISTED) {
 /** Each row is what hive do is given in a folder that is in no checkout and is no space's, how it ends, and what it says before why it can tell of nothing. */
 const NOWHERE: [args: string[], status: number, says: string][] = [
   [[], 0, ""],
-  [["nope"], 1, "There is no routine nope, and hive can't tell whether an automation is called that:\n"],
+  [["nope"], 1, "hive knows of no routine nope here, and can't tell whether a routine or an automation is called that:\n"],
 ];
 
 for (const [args, expected, says] of NOWHERE) {

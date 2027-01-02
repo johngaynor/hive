@@ -2,7 +2,7 @@
 
 A routine is a task that hive has an agent do on a repo and that ends in a report. It runs from no card, has no issue and no branch, and changes nothing in your checkout. It can also give you a card for what is to be done about what it found, which hive makes an issue in Linear or on GitHub and starts [when the repo says where](#where-a-routines-card-goes). The agent can run the repo's tests as often as the routine's prompt says, and hive counts those runs.
 
-From any checkout of the repo, or [its space's folder](spaces.md#spaces), list the routines, or do one:
+From any checkout of the repo, or [the folder of its space](spaces.md#spaces) when that has only this repo, list the routines, or do one:
 
 ```sh
 hive do
@@ -15,7 +15,7 @@ hive do doc-promises
 hive do dead-code
 ```
 
-In the folder of a space with several repos, name the one that the routine is for, by [its link in the space](spaces.md#spaces):
+In the folder of a space with several repos, name the one that the routine is for, by [its link in the space](spaces.md#spaces). To list the routines of one of them, run `hive do` in a checkout of that repo:
 
 ```sh
 hive do --repo web flaky-tests
@@ -404,7 +404,7 @@ hive starts nothing, and exits with 1, when:
 | Neither a routine nor an automation has the name | `There is no routine or automation nope.`, and then the list |
 | It is the folder of a space with several repos, with no `--repo`, whatever the name | `hive can't tell whether there is a routine or automation nope:`, and then that the repo has to be named, with `hive do --repo <name> nope` |
 | The factory's [`routines/` can't be read](#the-routines-of-a-factory), whatever the name, or those of [the one that it extends](#the-routines-that-a-factory-gets-from-the-one-that-it-extends) can't, and no nearer routine has the name | `hive can't tell whether the repo's factory has a routine called nope:`, and then why |
-| hive [can't tell the factory](#the-routines-of-a-factory) for another reason, such as that it can't be used, or that the repo is in no space, whatever the name | `There is no routine nope, and hive can't tell whether an automation is called that:`, and then why |
+| hive [can't tell the factory](#the-routines-of-a-factory) for another reason, such as that it can't be used, or that the repo is in no space, whatever the name | `hive knows of no routine nope here, and can't tell whether a routine or an automation is called that:`, and then why |
 | Both have it, whether the routine is the factory's own or from the one that it extends, and also when the automation is off | `flaky-tests is both a routine and an automation of the factory small. Rename one of them.` |
 | The automation is off | `The automation tidy-notes is off: its automation.md has enabled: false.` |
 | It has nothing below its settings | `The automation tidy-notes has no text below its settings, so there is nothing to do.` |

@@ -197,7 +197,7 @@ export async function doNamed(name?: string, repo?: string): Promise<void> {
   const here = await factoryHere(repo, what);
   if ("why" in here) {
     if (name === undefined) return say(here.why);
-    const untold = here.unnamed ? `hive can't tell whether there is a routine or automation ${name}:` : `There is no routine ${name}, and hive can't tell whether an automation is called that:`;
+    const untold = here.unnamed ? `hive can't tell whether there is a routine or automation ${name}:` : `hive knows of no routine ${name} here, and can't tell whether a routine or an automation is called that:`;
     return fail(`${untold}\n${here.why}`);
   }
   const ofFactory = routinesOfFactory(here.folder); // An import that isn't fetched yet is fetched.
