@@ -109,6 +109,12 @@ export function listed() {
   };
 }
 
+/** The main folders of the repos that the panel last read, from what `listed` gives, and as `key` what tells them and the Herdr space from others. They are also there after a read of the cards that failed, which has no `repos` but with ALL chosen. pipeline-tile.js and merge-reads.js read by them. */
+export function placeOf({ all = false, space = null, repo = null, across = null, repos }) {
+  const folders = (all ? repos : across?.repos)?.map(({ folder }) => folder) ?? (repo === null ? [] : [repo]);
+  return { key: JSON.stringify([space, folders]), folders };
+}
+
 /** `one`, a card or a routine, with the name that its row shows of its space: that of its hive space, or of its Herdr space, as `names` has it, when it is in none. */
 const shownIn = (names, one) => ({ ...one, spaceName: one.spaceName ?? names[one.herdrSpace] ?? one.herdrSpace });
 

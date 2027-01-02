@@ -49,7 +49,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, window } from "herdr";
-import { listed } from "./all-spaces.js";
+import { listed, placeOf } from "./all-spaces.js";
 import { pill } from "./boxes.js";
 import { AGE_MS, COLORS } from "./card-look.js";
 import { noCardsNote, unreadRepos } from "./card-list.js";
@@ -149,12 +149,6 @@ class LogReads extends Reads {
     this.data = data;
     if (isNew) cx.notify(); // A redraw draws the whole window again.
   }
-}
-
-/** The main folders of the repos that the panel last read, as `at`, and as `key` what tells them and the Herdr space from others. They are also there after a read of the cards that failed, which has no `repos` but with ALL chosen. */
-function placeOf({ all = false, space = null, repo = null, across = null, repos }) {
-  const folders = (all ? repos : across?.repos)?.map(({ folder }) => folder) ?? (repo === null ? [] : [repo]);
-  return { key: JSON.stringify([space, folders]), folders };
 }
 
 export class PipelineTile {

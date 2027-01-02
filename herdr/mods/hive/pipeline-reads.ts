@@ -29,6 +29,8 @@ export interface Merge {
   title: string;
   /** The folder of its factory. A line from before hive kept it has none. */
   factory?: string;
+  /** The card's worktree, which merges.ts prints and the tile Pipeline has no use for. */
+  worktree?: string;
 }
 
 /** A line on a step that ended, however it did. */
@@ -40,12 +42,18 @@ export interface Line {
   seconds: number;
 }
 
-/** What is printed, for the repos in `folders`, up to `now`. */
-export function readPipeline(folders: string[], now: number): { merged: Merge[]; lines: Line[]; unread: { repo: string; why: string }[] } {
+/** Each merge of the repos in `folders` that the events file has, once, as of its first line there. merges.ts has it too. */
+export function mergesOf(folders: string[]): Merge[] {
   const merges = new Map<string, Merge>();
   for (const line of linesIn<unknown>(read(path.join(hiveFolder(), EVENTS)) ?? "")) {
     for (const [key, merge] of mergeIn(line, folders)) if (!merges.has(key)) merges.set(key, merge);
   }
+  return [...merges.values()];
+}
+
+/** What is printed, for the repos in `folders`, up to `now`. */
+export function readPipeline(folders: string[], now: number): { merged: Merge[]; lines: Line[]; unread: { repo: string; why: string }[] } {
+  const merged = mergesOf(folders);
   const lines: Line[] = [];
   const unread: { repo: string; why: string }[] = [];
   for (const repo of folders) {
@@ -56,7 +64,7 @@ export function readPipeline(folders: string[], now: number): { merged: Merge[];
       unread.push({ repo, why: saidBy(error) }); // Any error, as one from git, which isn't a HiveError.
     }
   }
-  return { merged: [...merges.values()], lines, unread };
+  return { merged, lines, unread };
 }
 
 /**
@@ -67,9 +75,9 @@ export function readPipeline(folders: string[], now: number): { merged: Merge[];
  */
 function mergeIn(line: unknown, folders: string[]): [key: string, merge: Merge][] {
   if (typeof line !== "object" || line === null) return [];
-  const { time, event, repo, card, title, issue, pull, factory } = line as Partial<Event>;
+  const { time, event, repo, card, title, issue, pull, factory, worktree } = line as Partial<Event>;
   if (event !== "merged" || !isTime(time) || typeof card !== "string" || repo === undefined || !folders.includes(repo)) return [];
-  return [[JSON.stringify([repo, card, pull]), { repo, time, name: nameIn(issue) ?? card, title: typeof title === "string" ? title : card, ...(typeof factory === "string" && { factory }) }]];
+  return [[JSON.stringify([repo, card, pull]), { repo, time, name: nameIn(issue) ?? card, title: typeof title === "string" ? title : card, ...(typeof factory === "string" && { factory }), ...(typeof worktree === "string" && { worktree }) }]];
 }
 
 /** The step that ended of a line of the log of `repo`, or nothing when the line is of anything else, such as the tests that a step ran, or lacks what the tile goes by. */

@@ -6,12 +6,12 @@ import { registerHooks } from "node:module";
 
 const NO_CX = "cx is no longer valid: it was captured during an earlier call and used later. Use cx.spawn or take cx from the callback arguments instead.";
 
-/** What the stand-ins keep, for a test to set and look at. `reads` has what ends each `exec`, `asked` what each was given, `hcs` what each `hc` was given, which starts a terminal "t1", `hcEnds` how each `hc` ends instead, or null, `core` how `hc -V` ends, which is in none of these, or the Error that it throws, `motion` how `defaults` ends, which reads Reduce motion of macOS, is in neither `reads` nor `asked`, and is off at first, or the Error that it throws, `motionAsked` what each `defaults` was given, `written` what each `writeTextFile` was given, `unwritable` what that fails with, or null when it works, `runs` what Herdr was asked to do, `answer` what gives the answer of each, or null when each gives none, `kept` and `sets` what is shared, `space` the id of the active space, `tabs` the tabs in it, `spaces` all the spaces when there isn't just that one, `panes` and `terminals` those of Herdr, `layout` the layout, `posted` what each `notify` was given, `overlays` what each `openOverlay` was given, `closed` the overlays that `closeOverlay` was given, `props` those that the layout gives the block, or null for none, `visible` whether the window can be seen, `platform` what it runs on, `fullscreen` whether it is in full screen, `zoom` Herdr's zoom, `elements` how many elements were made, and `calls` how many builder calls were made: each element made, and each method called on one. */
+/** What the stand-ins keep, for a test to set and look at. `reads` has what ends each `exec`, `asked` what each was given, `hcs` what each `hc` was given, which starts a terminal "t1", `hcEnds` how each `hc` ends instead, or null, `core` how `hc -V` ends, which is in none of these, or the Error that it throws, `motion` how `defaults` ends, which reads Reduce motion of macOS, is in neither `reads` nor `asked`, and is off at first, or the Error that it throws, `motionAsked` what each `defaults` was given, `merges` how merges.ts ends, which reads what merged, is in neither `reads` nor `asked`, and found nothing at first, or a promise of that, `mergesAsked` the folders that each merges.ts was given, `written` what each `writeTextFile` was given, `unwritable` what that fails with, or null when it works, `runs` what Herdr was asked to do, `answer` what gives the answer of each, or null when each gives none, `kept` and `sets` what is shared, `space` the id of the active space, `tabs` the tabs in it, `spaces` all the spaces when there isn't just that one, `panes` and `terminals` those of Herdr, `layout` the layout, `posted` what each `notify` was given, `overlays` what each `openOverlay` was given, `closed` the overlays that `closeOverlay` was given, `props` those that the layout gives the block, or null for none, `visible` whether the window can be seen, `platform` what it runs on, `fullscreen` whether it is in full screen, `zoom` Herdr's zoom, `elements` how many elements were made, and `calls` how many builder calls were made: each element made, and each method called on one. */
 export const world: any = {};
 
 /** Starts a test with nothing read or kept, in the space s1, with a window that can be seen, in full screen. `more` is what differs. */
 export function newWorld(more: object = {}): void {
-  Object.assign(world, { reads: [], asked: [], hcs: [], hcEnds: null, core: { code: 0, stdout: "hc 0.1.23\n", stderr: "" }, motion: { code: 0, stdout: "0\n", stderr: "" }, motionAsked: [], written: [], unwritable: null, runs: [], answer: null, sets: [], kept: {}, space: "s1", tabs: [], spaces: null, panes: [], terminals: [], layout: null, posted: [], overlays: [], closed: [], props: null, visible: true, platform: "macos", fullscreen: true, zoom: 1, elements: 0, calls: 0 }, more);
+  Object.assign(world, { reads: [], asked: [], hcs: [], hcEnds: null, core: { code: 0, stdout: "hc 0.1.23\n", stderr: "" }, motion: { code: 0, stdout: "0\n", stderr: "" }, motionAsked: [], merges: { code: 0, stdout: "[]\n", stderr: "" }, mergesAsked: [], written: [], unwritable: null, runs: [], answer: null, sets: [], kept: {}, space: "s1", tabs: [], spaces: null, panes: [], terminals: [], layout: null, posted: [], overlays: [], closed: [], props: null, visible: true, platform: "macos", fullscreen: true, zoom: 1, elements: 0, calls: 0 }, more);
 }
 
 /** `method`, counted in `world.calls` each time it is called. */
@@ -215,6 +215,11 @@ const STUBS: Record<string, () => object> = {
       if (asked[0] === "defaults") {
         world.motionAsked.push(asked);
         return world.motion instanceof Error ? Promise.reject(world.motion) : Promise.resolve(world.motion);
+      }
+      const [script, ...folders] = (asked[1] ?? []) as string[];
+      if (script === "/home/herdr/mods/hive/merges.ts") {
+        world.mergesAsked.push(folders);
+        return Promise.resolve(world.merges);
       }
       world.asked.push(asked);
       return new Promise((resolve) => world.reads.push(resolve));

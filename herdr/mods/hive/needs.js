@@ -1,7 +1,8 @@
 // The tile Needs you of the layout hive-v3, over Chat: how many cards are under
 // way, how many of them need you and why, how many machines are rented, and under that
-// the comb of comb.js, with a cell for each card under way, filled as high as its step.
-// Under the comb is a row for each card that needs you, with its steps and how long it
+// the comb of comb.js, with a cell for each card under way, filled as high as its step, and
+// one for each that merged in the last 24 hours, over a strip of the merges of those hours.
+// Under that is a row for each card that needs you, with its steps and how long it
 // has stood so, and the notes, such as why the cards can't be read. The tile is higher by
 // as much as these need, up to the height of 4 rows. A click on the row of a card that asks
 // something opens the dialog that ask-dialog.js draws, where you answer it, and one on
@@ -16,15 +17,19 @@
 //
 // The comb has as many lights across as the tile's width has room for, and scrolls, by
 // comb-scroll.js, once it has more rows than its window holds. The cell of a card
-// that needs you blinks, with a ring, and that of a card whose tests run or wait shimmers.
-// The rented machines are at the comb's sides. Each drawing has Herdr draw its whole window, so a
-// timer asks for one only in a frame in which a light of the comb changes, and only while
-// the window can be seen. With Reduce motion on in macOS, which motion.js reads, the comb
-// stands still. How long a card has stood so is likewise drawn again only once that says
-// something else.
+// that needs you blinks, with a ring, that of a card whose tests run or wait shimmers, and
+// the line of the strip's last hour always blinks. The rented machines are at the comb's
+// sides. Each drawing has Herdr draw its whole window, so a timer asks for one only in a
+// frame in which a light of the picture changes, and only while the window can be seen.
+// With Reduce motion on in macOS, which motion.js reads, the comb stands still, and changes
+// only as a card or a machine does or a merge ages. How long a card has stood so is likewise
+// drawn again only once that says something else.
 //
-// main.js reads the cards, and the tile Test runs reads the machines and the runs, which tests.js
-// shares. This draws them, and says why there are no cards in the words of card-list.js.
+// main.js reads the cards, and the tile Test runs reads the machines and the runs, which
+// tests.js shares. What merged this reads itself, as merge-reads.js says: as it is made,
+// every 5 seconds, and at once for other repos and when a card is gone, whose cell then
+// waits for that. This draws them, and says why there are no cards in the words of
+// card-list.js.
 // With ALL chosen in the space selector, the cards are those of every space, as
 // all-spaces.js has them, and each row has the name of its space.
 // A card whose answer or resume is on its way counts as Working, as it does in the
@@ -45,10 +50,11 @@ import { AGE_MS, COLORS, stepBars, stepsTip } from "./card-look.js";
 import { noCardsNote, unreadRepos } from "./card-list.js";
 import { NEEDS, shownAs } from "./answers.js";
 import { openAsk } from "./ask-dialog.js";
-import { paintComb } from "./comb-picture.js";
+import { paintComb, paintWords } from "./comb-picture.js";
 import { scrolled } from "./comb-scroll.js";
 import { Comb, FRAME_MS, Frames, PITCH, TILE_HIGH, WINDOW, rentedCount } from "./comb.js";
 import { MONO } from "./issues.js";
+import { MERGES_MS, MergeReads } from "./merge-reads.js";
 import { MotionReads } from "./motion.js";
 import { sent, tellToSend, tellUnsent, toSend, unsent } from "./seen.js";
 import { Sending, dropTaken, letGo, placeOf, sharedFailures, unsentLine } from "./sending.js";
@@ -84,6 +90,7 @@ export class NeedsSection {
   comb = new Comb();
   frames = new Frames();
   motion = new MotionReads();
+  merges = new MergeReads();
   /** What the last drawing had: the lights of the comb, as it composes them, and how long each card with a row had stood so, as timesOf has it. */
   painted = null;
   times = "";
@@ -98,6 +105,9 @@ export class NeedsSection {
     forget();
     this.sending.lookAgain();
     this.motion.read(cx);
+    this.merges.goTo(listed());
+    this.merges.read(cx);
+    cx.timer.every(MERGES_MS, (cx) => this.merges.read(cx));
     cx.timer.every(AGE_MS, (cx) => {
       this.motion.read(cx); // The timer of the frames has the comb drawn again when that changes it.
       if (window()?.visible !== false && timesOf(needsOf(listed(), sent())) !== this.times) cx.notify();
@@ -111,7 +121,8 @@ export class NeedsSection {
     });
     cx.timer.every(FRAME_MS, (cx) => {
       this.frames.tick();
-      if (!this.comb.moves || window()?.visible === false) return;
+      if (this.painted === null || window()?.visible === false) return; // It is yet to be drawn, or can't be seen.
+      if (this.merges.isDue) this.merges.read(cx);
       if (this.comb.compose(this.frame).some((color, i) => color !== this.painted[i])) cx.notify();
     });
   }
@@ -126,11 +137,14 @@ export class NeedsSection {
     const list = listOf(at);
     const chat = this.chats.here();
     this.fit(width, heightOf(list, chat) + this.more);
-    this.comb.look(at, list.needs.cards, width, this.frames.now);
+    const now = Date.now();
+    this.merges.goTo(at);
+    this.comb.look(at, list.needs.cards, width, this.frames.now, this.merges, now);
     this.comb.atTests(machines(), testing());
-    this.painted = this.comb.compose(this.frame);
+    this.merges.awaited = this.comb.awaits;
+    this.painted = this.comb.compose(this.frame, true, now);
     this.times = timesOf(list.needs);
-    return tile(t, list, this.comb, rentedCount(machines()), chat, width, this.frame, this.focus, ({ height }, cx) => this.headSized(height / settings().zoom, cx));
+    return tile(t, list, this.comb, rentedCount(machines()), chat, width, { frame: this.frame, now, focus: this.focus }, ({ height }, cx) => this.headSized(height / settings().zoom, cx));
   }
 
   /** Has the tile drawn again, and so its height asked for, when a head row this high takes another part of the room of the comb's window. */
@@ -216,7 +230,7 @@ export function samples(t, kind) {
 function sampleOf(t, id, at, list, rented, chat, width) {
   const comb = new Comb();
   comb.look(at, list.needs.cards, width);
-  return div().id(id).w(width).h(heightOf(list, chat)).flex_none().child(tile(t, list, comb, rented, chat, width, 0));
+  return div().id(id).w(width).h(heightOf(list, chat)).flex_none().child(tile(t, list, comb, rented, chat, width, { frame: 0 }));
 }
 
 /** The same with ALL chosen: rows with the names of their spaces, one of them too long for its tag, over which are a repo that can't be read and a space on another computer, also in a narrow tile. */
@@ -272,11 +286,11 @@ const rowsHigh = (list, chat) => ROW * (list.hasNotes || saysChat(list, chat) ? 
 /** How high the tile is to be for this `list` and `chat`, as `tile` takes them. */
 const heightOf = (list, chat) => TILE_HIGH + (list.shows ? GAP + rowsHigh(list, chat) : 0);
 
-/** `list` is what listOf gives, `comb` the Comb of its cards, `rented` how many machines are rented, as rentedCount gives it, `chat` what ChatStarter's `here` gives, `width` how wide the tile is, `now` the frame that the comb is in, or null for one that stands still, and `focus` what gives it the keys, which only a comb that scrolls needs. `headSized` is called with the head row's size when that changes. */
-function tile(t, list, comb, rented, chat, width, now, focus, headSized = () => {}) {
+/** `list` is what listOf gives, `comb` the Comb of its cards, `rented` how many machines are rented, as rentedCount gives it, `chat` what ChatStarter's `here` gives, `width` how wide the tile is, and `picture` what combBox takes. `headSized` is called with the head row's size when that changes. */
+function tile(t, list, comb, rented, chat, width, picture, headSized = () => {}) {
   return frame(t).gap(GAP)
     .child(head(t, list.needs, rented).on_size_change(headSized))
-    .child(combBox(t, comb, width, now, focus))
+    .child(combBox(t, comb, width, picture))
     .when(list.shows, (el) => el.child(rowsBox(t, list, chat)));
 }
 
@@ -293,10 +307,10 @@ function rowsBox(t, list, chat) {
     .children(rows.map((card) => row(t, card, names, chat)));
 }
 
-/** The picture of the `comb`, with what scrolls it, at the top of the room that the head row and the rows leave of a tile that is `width` wide, and cut off at the bottom where that is lower, as with a head row that wraps, which leaves the comb's window whole. The room is empty before Herdr has said how wide the tile is. */
-function combBox(t, comb, width, now, focus) {
+/** The picture of the `comb`, with what scrolls it, and the words under its strip, at the top of the room that the head row and the rows leave of a tile that is `width` wide, and cut off at the bottom where that is lower, as with a head row that wraps, which leaves the comb's window whole. The picture is that of `frame`, or null for one that stands still, at the time `now`, and `focus` is what gives the comb the keys, which only one that scrolls needs. The room is empty before Herdr has said how wide the tile is. */
+function combBox(t, comb, width, { frame, now, focus }) {
   const room = v_flex().id("needs-hive").flex_1().min_h(0).w_full().overflow_hidden();
-  return Number.isFinite(width) ? scrolled(t, room.child(paintComb(comb, width, now)), comb, width, focus) : room;
+  return Number.isFinite(width) ? scrolled(t, room.child(paintComb(comb, width, frame, now)).child(paintWords(t, width)), comb, width, focus) : room;
 }
 
 /** A line in place of the rows, or above them. */
