@@ -19,8 +19,8 @@
 // kind with a link has a button Remove.
 //
 // space.ts reads it with hive's own code, each time Settings comes to show, every few
-// seconds while it shows, and at once in another space. Nothing is read while another
-// view shows, though Herdr may draw the tile then. space.ts is given
+// seconds while it shows, whichever of its sections does, and at once in another space.
+// Nothing is read while another view shows, though Herdr may draw the tile then. space.ts is given
 // the name of the space of the repo you are in, as space-chat.js has it,
 // and the folder of the Herdr space, which it goes by when there is no such name. This works out nothing about spaces. It only
 // says which one to read, and draws what that says. A name, a folder or a link that
@@ -477,12 +477,18 @@ export class SpaceView {
     });
   }
 
-  draw(t, cx) {
-    this.note(); // It is also drawn while it doesn't show.
-    if (allChosen()) return chooseLine(ID);
+  /** Reads the space at once when Settings has come to show, ALL has ended or you are in another space. It is for each drawing of Settings, also while another section shows, or Herdr draws it though it doesn't show. */
+  watch(cx) {
+    this.note();
+    if (allChosen()) return;
     const at = where();
     if (this.due || JSON.stringify([at.id, at.ask]) !== this.read) this.look(cx);
-    const known = knownHere(this.known, at);
+  }
+
+  draw(t, cx) {
+    this.watch(cx);
+    if (allChosen()) return chooseLine(ID);
+    const known = knownHere(this.known, where());
     return page(t, ID, known, this.chats.here(), this.editing(this.edit), { at: clicked(), draws: (folder, cx) => this.draws(known, folder, cx) });
   }
 

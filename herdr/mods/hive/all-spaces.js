@@ -2,7 +2,8 @@
 // counts of the head row show the cards of every Herdr space on this computer, the view
 // Routines their routines, Dependencies and Issues the issues of their Linear teams, and the
 // tile Services and the bar how the watches of each stand. In the view Settings, the tiles
-// Space and Factory and the team in the tile Linear, which are of one space, say CHOOSE_SPACE.
+// Space and Factory and the team in the section Linear, which are of one space, say
+// CHOOSE_SPACE.
 //
 // ALL is no space of Herdr's. Herdr's active space stays the one that it was when ALL was
 // chosen, and all that isn't named here goes on with that one, from `seen` in seen.js.

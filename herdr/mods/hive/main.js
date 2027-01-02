@@ -39,9 +39,8 @@
 // view Compute in the place of Overview, with the parts `fleet`, `autoscaler` and
 // `scaling-trends`, which fleet-tile.js, autoscaler-tile.js and scaling-tile.js draw,
 // each of which also reads for its own while Compute shows,
-// or the view Settings, with the part `settings-space`, which settings-space-tile.js draws with what space.js has of the space you are in,
-// `settings`, the tiles Linear, Bottom bar, Claude and Notifications, which settings.js draws,
-// and under them `settings-factory`, the tile Factory, which factory-tile.js draws from what the tile Space read,
+// or the view Settings, which is the part `settings`: a navigation and the one section that is
+// chosen in it, which settings-view.js draws and reads for,
 // or the view Routines, with the part `routines`, which routineview.js draws as a tile.
 // The view Terminal has no part of hive's: its two blocks are Herdr's own.
 // The part `space-menu` isn't in the layout: Herdr shows it as a dialog too, the menu of
@@ -58,7 +57,6 @@ import { BalanceTile } from "./balance.js";
 import { BarSection, applyBar } from "./bar.js";
 import { ChatHead, NoChat, endShells } from "./chat.js";
 import { DevTile } from "./dev-tile.js";
-import { FactoryTile } from "./factory-tile.js";
 import { FigureMenu } from "./figure-menu.js";
 import { FleetTile } from "./fleet-tile.js";
 import { RENTED_MS, RentedReads, tellRentedTotals } from "./head-rented.js";
@@ -72,7 +70,7 @@ import { ScalingTile } from "./scaling-tile.js";
 import { tell } from "./seen.js";
 import { ServicesTile } from "./services-tile.js";
 import { Settings } from "./settings.js";
-import { SettingsSpaceTile } from "./settings-space-tile.js";
+import { SettingsView } from "./settings-view.js";
 import { SpaceView } from "./space.js";
 import { SpaceMenu } from "./space-menu.js";
 import { StandsDialog } from "./stands-dialog.js";
@@ -91,9 +89,7 @@ const SECTIONS = {
   "no-chat": () => new NoChat(),
   routines: () => new RoutinesView(),
   views: () => new ViewsHead(),
-  settings: (cx) => new Settings(cx),
-  "settings-space": (cx) => new SettingsSpaceTile(cx),
-  "settings-factory": () => new FactoryTile(),
+  settings: (cx) => new SettingsView(cx),
   bar: (cx) => new BarSection(cx),
   needs: (cx) => new NeedsSection(cx),
   ask: (cx) => new AskDialog(cx),

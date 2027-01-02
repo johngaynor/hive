@@ -13,7 +13,7 @@
 // rent-figures.ts says is set, which is also so for one that was set to its default, and
 // for an idle time from the older file rent-idle.
 //
-// The section is narrower than the table in most windows. So the figures are in a box
+// In a narrow window the section is narrower than the table. So the figures are in a box
 // that scrolls sideways, and the names of the levels are beside that, where they stay.
 // For the same reason, a column has room for a Reset only while one of its figures is
 // set. The boxes are as wide either way.

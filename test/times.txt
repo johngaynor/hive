@@ -114,6 +114,7 @@
 1.4 test/herdr/scaling-chart.test.ts
 4.0 test/herdr/scaling-tile.test.ts
 0.3 test/herdr/services-tile.test.ts
+0.3 test/herdr/settings-view.test.ts
 30.7 test/herdr/settings.test.ts
 11.1 test/herdr/space-set.test.ts
 41.8 test/herdr/space-tab.test.ts

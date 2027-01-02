@@ -30,6 +30,7 @@ import { samples as runsTileSamples } from "./runs-tile.js";
 import { daySamples as scalingDaySamples, monthSamples as scalingMonthSamples, samples as scalingTileSamples } from "./scaling-tile.js";
 import { allSamples as servicesTileAllSamples, samples as servicesTileSamples } from "./services-tile.js";
 import { samples as settingsSpaceTileSamples } from "./settings-space-tile.js";
+import { samples as settingsViewSamples } from "./settings-view.js";
 import { samples as spaceMenuSamples } from "./space-menu.js";
 import { samples as standsSamples } from "./stands-dialog.js";
 import { samples as stuckSamples } from "./stuck-dialog.js";
@@ -109,6 +110,7 @@ export const GROUPS = {
   "rent-table": (t, { settings }) => rentTableSamples(t, settings.figureBoxes),
   "settings-space": settingsSpaceTileSamples,
   "factory-tile": factoryTileSamples,
+  "settings-view": settingsViewSamples,
 };
 
 /** The samples of the group that checked.js names, or of all of them when it names none. */

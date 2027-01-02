@@ -1,6 +1,6 @@
 // Which view the layout hive-v3 shows at the right, under its head row: Overview, with
 // the tiles Test runs, Test balance, This Mac, Services and Dev, and the issues,
-// Compute, with the tiles Fleet, Autoscaler and Scaling trends, Settings, with the tile Space, those that settings.js draws and the tile Factory,
+// Compute, with the tiles Fleet, Autoscaler and Scaling trends, Settings, with a navigation and one section at a time, which settings-view.js draws,
 // Routines, one tile, which routineview.js draws, or Terminal, with the tabs of the Herdr
 // space over the terminals of the active one, which Herdr draws itself. They are a stack in the layout, and
 // the switch in the head row, which views.js draws, picks one. A click on Follow or Go to

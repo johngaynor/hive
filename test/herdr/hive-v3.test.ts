@@ -31,7 +31,7 @@ const ROOT = {
   terminal_padding: [6, 18],
 };
 
-test("hive-v3 has its own colours, a head row, and under it Needs you over Chat at the left, and at the right a stack of Overview and Compute, each with its tiles, each at its size, Settings, with the tile Space and the block of the other columns over the tile Factory, which is as wide as all of them, Routines, and Terminal, with the row of the tabs over the active one", () => {
+test("hive-v3 has its own colours, a head row, and under it Needs you over Chat at the left, and at the right a stack of Overview and Compute, each with its tiles, each at its size, Settings, which is one block, Routines, and Terminal, with the row of the tabs over the active one", () => {
   const v3 = loaded();
   const { children: [window, bar, ...more], ...root } = v3;
   assert.deepEqual(root, ROOT);
@@ -103,7 +103,7 @@ test("hive-v3 has its own colours, a head row, and under it Needs you over Chat 
                   id: "v3-views",
                   type: "stack",
                   active: "v3-overview",
-                  // Each view has the 6 pixels at the window's right edge itself, since the columns of Settings have theirs already.
+                  // Each view has the 6 pixels at the window's right edge itself.
                   children: [
                     view("v3-overview", [
                       box("v3-overview-tiles", "column", { weight: 1 }, [
@@ -122,26 +122,11 @@ test("hive-v3 has its own colours, a head row, and under it Needs you over Chat 
                       ]),
                       gap("v3-compute-right"),
                     ]),
-                    {
-                      id: "v3-settings",
-                      type: "column",
-                      resizable: false,
-                      children: [
-                        {
-                          id: "v3-settings-upper",
-                          type: "row",
-                          size: { weight: 3 },
-                          resizable: false,
-                          children: [
-                            // Each of the four columns has its 6 pixels at its right in its own quarter, so that all four are as wide. The block has three.
-                            { id: "v3-settings-first", type: "row", size: { weight: 1 }, resizable: false, children: [tile("v3-settings-space", { weight: 1 }, { part: "settings-space" }), gap("v3-settings-space-right")] },
-                            { id: "v3-settings-rest", type: "block", size: { weight: 3 }, content: { mod: "hive", props: { part: "settings" } } },
-                          ],
-                        },
-                        gap("v3-settings-between"),
-                        { id: "v3-settings-lower", type: "row", size: { weight: 2 }, resizable: false, children: [tile("v3-settings-factory", { weight: 1 }, { part: "settings-factory" }), gap("v3-settings-lower-right")] },
-                      ],
-                    },
+                    // One block draws the navigation and the section that shows, each in its own frame.
+                    view("v3-settings", [
+                      { id: "v3-settings-sections", type: "block", size: { weight: 1 }, content: { mod: "hive", props: { part: "settings" } } },
+                      gap("v3-settings-right"),
+                    ]),
                     // The view has the name that the others' tiles have before their -tile, so what is round the block has another.
                     view("v3-routines", [
                       { ...tile("v3-routines-box", { weight: 1 }, {}), children: [{ id: "v3-routines-tile", type: "block", content: { mod: "hive", props: { part: "routines" } } }] },
@@ -349,58 +334,24 @@ test("the tile Space of Settings has its title and under it the sections Space, 
   const { pickV3View }: any = await import("../../herdr/mods/hive/v3-view.js");
   t.after(() => pickV3View("overview")); // The mod keeps the choice for as long as it runs, so for the next test too.
   pickV3View("settings");
-  world.props = byId(world.layout, "v3-settings-space-tile").content.props;
+  world.props = byId(world.layout, "v3-settings-sections").content.props;
   const Hive = (await import("../../herdr/mods/hive/main.js")).default;
   const cx = context();
-  const tile: any = new Hive();
-  tile.init({}, cx);
-  tile.render(cx);
-  assert.deepEqual(world.asked, [["node", ["/home/herdr/mods/hive/space.ts", "acme", "/code/api"]]]);
+  const view: any = new Hive();
+  view.init({}, cx);
+  view.render(cx);
+  const reads = world.asked.flatMap(([, [file]]: [string, string[]], i: number) => (path.basename(file!) === "space.ts" ? [i] : []));
+  assert.deepEqual(reads.map((i: number) => world.asked[i]), [["node", ["/home/herdr/mods/hive/space.ts", "acme", "/code/api"]]]);
   const space = { name: "acme", folder: "/spaces/acme", label: "Space/acme", claudeMd: false, uses: "the space acme's factory small", factories: [{ name: "small", whose: "space", used: true }], repos: [], designs: [{ kind: "system" }, { kind: "prototypes" }] };
-  world.reads.shift()({ code: 0, stdout: JSON.stringify({ space }), stderr: "" });
-  await Promise.all(cx.spawned);
+  world.reads[reads[0]]({ code: 0, stdout: JSON.stringify({ space }), stderr: "" });
+  await new Promise(setImmediate); // The other sections' reads never end here.
 
-  const { ids } = drawn(tile.render(context()));
+  const { ids } = drawn(drawn(view.render(context())).ids.get("settings-space-column"));
   const { edge, corner, fill, kids: [head, body, ...more] } = ids.get("tile");
   assert.deepEqual([edge, corner, fill, head.kids, head.color, head.textSize, head.bold, more], ["border", 8, "background", ["Space"], "foreground", 13, true, []]);
   assert.deepEqual([body.elementId, body.scrollsY, body.grows, body.leastHigh], ["space", true, true, 0], "it is as high as the tile has room for, and not as what it holds");
   assert.deepEqual(body.kids.map((section: any) => [section.elementId, drawn(section).texts[0]!.text]), [["space-about", "Space"], ["space-factories", "Factory"], ["space-repos", "Repos"], ["space-designs", "Designs"]]);
   assert.ok(body.kids.every(({ fixed }: any) => fixed), "none is squeezed");
-});
-
-test("the block beside Space in Settings has three columns as wide as each other, Linear over Bottom bar, Claude, and Notifications over Rented machines, each a tile in the design's frame that scrolls by itself, with Linear and Rented machines at most half as high as their column, and no chat", async () => {
-  start();
-  world.props = byId(world.layout, "v3-settings-rest").content.props;
-  const Hive = (await import("../../herdr/mods/hive/main.js")).default;
-  const cx = context();
-  const block: any = new Hive();
-  block.init({}, cx);
-  const draw = (height: number) => {
-    block.height = height;
-    return drawn(block.render(cx)).ids;
-  };
-  const ids = draw(801);
-  const columns = ids.get("settings-columns");
-  assert.equal(columns.fill, "chrome", "what is around and between the tiles");
-  const tilesOf = (column: any) => column.kids.map(({ elementId }: any) => elementId);
-  assert.deepEqual(columns.kids.map(tilesOf), [["settings-linear-tile", "settings-bar-tile"], ["settings-claude-tile"], ["settings-notifications-tile", "settings-rented-tile"]]);
-  for (const column of columns.kids) assert.deepEqual([column.grows, column.leastWide, column.padRight, column.apart], [true, 0, 6, 6], "and all share the width evenly");
-  for (const [name, title] of [["linear", "Linear"], ["bar", "Bottom bar"], ["claude", "Claude"], ["notifications", "Notifications"], ["rented", "Rented machines"]]) {
-    const { edge, corner, fill, kids: [head, body, ...more] } = ids.get(`settings-${name}-tile`);
-    assert.deepEqual([edge, corner, fill, head.kids, head.textSize, head.bold, more], ["border", 8, "background", [title], 13, true, []]);
-    assert.deepEqual([body.elementId, body.scrollsY], [`settings-${name}-body`, true]);
-    if (name !== "linear" && name !== "rented") assert.deepEqual([body.grows, body.leastHigh], [true, 0], `${title} is as high as its tile has room for, and not as what it holds, so that it scrolls`);
-  }
-  const tileOf = (name: string) => ids.get(`settings-${name}-tile`);
-  assert.equal(tileOf("claude").whole, true, "Claude has all of its column");
-  const unmeasured = draw(Infinity);
-  for (const [name, over] of [["linear", "bar"], ["rented", "notifications"]] as const) {
-    assert.equal(tileOf(name).fixed, true, `${name} is as high as it needs`);
-    assert.deepEqual([tileOf(over).grows, tileOf(over).leastHigh], [true, 0], `and ${over} has the rest of the column`);
-    // The title, the space around it and the border take 50 pixels.
-    assert.equal(ids.get(`settings-${name}-body`).mostHigh, 350);
-    assert.ok(!("mostHigh" in unmeasured.get(`settings-${name}-body`)), "until the block has been measured, it is as high as it needs");
-  }
 });
 
 /** The part of the mod that the layout's block `id` names, and the `cx` that it was made with. */
@@ -668,13 +619,13 @@ for (const [what, bar, meanwhile, runs] of LIMITS) {
       return cx;
     });
     const settings = new Settings(context());
-    const said = () => drawn(settings.draw(THEME)).texts.map(({ text }) => text);
+    const said = () => drawn(settings.draw(THEME, "claude")).texts.map(({ text }) => text);
     assert.ok(said().includes("Reading your Claude accounts…"), "not what Herdr kept from its last run");
     assert.equal(asked().length, 1, "by one of the two alone");
 
     world.reads[asked()[0]!]({ code: 0, stdout: JSON.stringify({ accounts: [printed("me@acme.test", 9), printed("b@acme.test", 31)] }), stderr: "" });
     await new Promise(setImmediate);
-    const { texts, ids } = drawn(settings.draw(THEME));
+    const { texts, ids } = drawn(settings.draw(THEME, "claude"));
     assert.deepEqual([0, 1].map((i) => drawn(ids.get(`settings-account-${i}`)).texts.map(({ text }) => text)), [["me@acme.test"], ["b@acme.test"]], "the agents' account can be chosen");
     assert.ok(["9%", "31%"].every((figure) => texts.some(({ text }) => text === figure)), "and the usage shows");
 
@@ -739,7 +690,7 @@ test("in hive-v3, when limits.ts fails, the settings say why", async () => {
   reader.init({}, context());
   world.reads[world.asked.findIndex(([, [file]]: [string, string[]]) => path.basename(file!) === "limits.ts")]({ code: 1, stdout: "", stderr: "file:///x\nError: claude isn't installed\n" });
   await new Promise(setImmediate);
-  assert.ok(drawn(new Settings(context()).draw(THEME)).texts.some(({ text }) => text === "claude isn't installed"));
+  assert.ok(drawn(new Settings(context()).draw(THEME, "claude")).texts.some(({ text }) => text === "claude isn't installed"));
 });
 
 test("in hive-v3, the block at the left of the head row reads the cards of the space you are in for the other parts, applies the bar, and draws no words", async () => {

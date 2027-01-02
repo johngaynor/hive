@@ -1,5 +1,5 @@
-// The tile Factory of the layout hive-v3, across the bottom of its view Settings: its
-// title, and under that a factory of the hive space that you are in as a flowchart,
+// The tile Factory of V3's view Settings, beside the tile Space in its section Space,
+// where settings-view.js puts it: its title, and under that a factory of the hive space that you are in as a flowchart,
 // which factory-chart.js draws, with no cards on its steps. It is the factory whose
 // row was last clicked in the tile Space, or else the one that the space uses. The
 // chart scrolls both ways by itself.
@@ -25,7 +25,7 @@ export class FactoryTile {
   }
 }
 
-/** The title, which is as those of the tiles above it, over `under`. */
+/** The title, which is as that of the tile Space, over `under`. */
 function tile(t, under) {
   return frame(t).gap(8)
     .child(div().flex_none().h(20).text_size(13).font_semibold().text_color(t.foreground).child("Factory"))
@@ -66,6 +66,9 @@ const SAMPLES = [
   [{ problem: UNREAD }],
   [{ ...having(factory("default", { used: true })), problem: UNREAD }],
 ];
+
+/** The tile with the chart of a space's factory, or with ALL chosen, for the sample of the section that it is in. What is under its title has the id `id`. */
+export const sampleTile = (t, id, all) => tile(t, all ? chooseBody(id) : body(t, id, having(factory("default", { used: true })), null));
 
 export function samples(t) {
   const sample = (name, under) => div().id(`factory-tile-sample-${name}`).w(1200).h(320).flex_none().child(tile(t, under(`factory-tile-sample-${name}-view`)));
