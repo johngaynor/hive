@@ -185,6 +185,7 @@ export default class Hive extends View {
       this.issues = new IssuesSection(cx); // It has a search box, which can't be made while drawing. Nor can the boxes of the settings and the tile Space.
       this.settings = new Settings(cx);
       this.spaceView = new SpaceView(cx); // `space` is the Herdr space that was last looked at.
+      this.combFocus = cx.focus_handle(); // Nor can what gives the comb of the tile Needs you the keys.
       return;
     }
     applyBar(); // As the settings chose it, which Herdr kept over a restart.
