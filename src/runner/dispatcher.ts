@@ -226,8 +226,8 @@ export function portIn(env: NodeJS.ProcessEnv): number {
   return portFrom(env, CALLED, PORT);
 }
 
-/** Runs the dispatcher of this computer until `stop`, which also comes when hive's own code has changed, and then until its own worker has stopped the tests. The runs that have not ended stay, for the next one. A request for a run is held for `hold` milliseconds, a worker that isn't heard from has its run for `lease`, and a run whose hive test isn't connected is kept for `alone`. */
-export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold = HOLD, lease = LEASE, alone = ALONE } = {}): Promise<void> {
+/** Runs the dispatcher of this computer until `stop`, which also comes when hive's own code has changed, and then until its own worker has stopped the tests. The runs that have not ended stay, for the next one. A request for a run is held for `hold` milliseconds, a worker that isn't heard from has its run for `lease`, and a run whose hive test isn't connected is kept for `alone`. After a start, no run is given out for `back` while the hive test of one that waits isn't back. */
+export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold = HOLD, lease = LEASE, alone = ALONE, back = BACK } = {}): Promise<void> {
   checkOwnName();
   const address = ownAddress(CALLED.first);
   hiveFolder("dispatcher");
@@ -247,7 +247,7 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
     const tokens: Tokens = { workers: madeToken(dispatcherFile("token"), CALLED), own: madeToken(dispatcherFile("own-token"), CALLED) };
     const queue = openQueue(dispatcherFile("runs.db"));
     try {
-      const desk = openDesk(queue, on, record, hold, lease, alone);
+      const desk = openDesk(queue, on, record, hold, lease, alone, back);
       const servers = hostsFor(address).map((host) => ({ host, server: serve(tokens, desk) }));
       const close = () => {
         for (const { server } of servers) server.close();
@@ -438,7 +438,7 @@ function howEnded(how: End, worker?: string, last?: Line): string {
   return `${how === "passed" ? "Passed" : "Failed"}${on}${last !== undefined && "failed" in last ? `: ${last.failed}` : ""}`;
 }
 
-function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease: number, alone: number): Desk {
+function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease: number, alone: number, back: number): Desk {
   const runs = new Map<number, Run>();
   /** The runs that have ended and whose hive test hasn't read all of it. */
   const over = new Map<number, Run>();
@@ -987,7 +987,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   const waitForBack = setTimeout(() => {
     missing.clear();
     settle();
-  }, BACK);
+  }, back);
 
   /** How the worker stands, but for its run and whether it can take one. */
   const placeOf = (name: string, standing: Standing): Pick<WorkerState, "tier" | "isConnected" | "isKept" | "rented"> => {
