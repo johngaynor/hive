@@ -69,32 +69,48 @@ const PAINTERS = {
   over: ({ cx, cy, color, lights }) => boxOf(cx - RING, cy - RING, [[color, lights.map(([x, y]) => [y + RING, x + RING, x + RING])]]),
 };
 
-/** The picture of `comb` in a tile that is `width` wide, which the comb has looked at, in `frame`, or standing still for null, at the time `now`. What is in it goes by its corner. */
-export function paintComb(comb, width, frame, now = Date.now()) {
+/** All of a picture, as the first of one part. */
+const ALL = [1, 1];
+
+/** Where the stretch of a list of `count` that is in a part begins, and where it ends, which is the first after it. The part is its `number`, from 1 on, and how many parts there are. */
+const stretchOf = (count, [number, parts]) => [number - 1, number].map((before) => Math.floor((before * count) / parts));
+
+/** What of `list` is in the `part`. */
+const inPart = (list, part) => list.slice(...stretchOf(list.length, part));
+
+/**
+ * The picture of `comb` in a tile that is `width` wide, which the comb has looked at, in `frame`, or standing still for null, at
+ * the time `now`. What is in it goes by its corner. With a `part`, such as [1, 2] for the first of two, it has only that
+ * stretch of its cells, of what is over them, of the slabs and of the blocks of the strip, for a check that hasn't the time for all.
+ */
+export function paintComb(comb, width, frame, now = Date.now(), part = ALL) {
   const { gw, wide, high, left } = pictureOf(width);
   const { off } = comb;
   const strip = new Uint8Array(gw * (high / PITCH));
   comb.drawStrip(strip, frame, now);
-  const cells = comb.paintsAt(frame, now).filter(({ kind, cy }) => {
+  const showing = comb.paintsAt(frame, now).filter(({ kind, cy }) => {
     const out = kind === "over" ? RING : UP; // How many lights it goes up and down from the middle at most.
     return cy + out >= off && cy - out < off + WINDOW;
-  }).flatMap((piece) => PAINTERS[piece.kind]({ ...piece, cy: piece.cy - off }));
-  const slabs = comb.slabs.map(({ x, y, colors }) => {
+  });
+  // A part has its stretch of the cells and its stretch of what is over them, in the order of all the pieces.
+  const inThis = new Set([false, true].flatMap((over) => inPart(showing.filter(({ kind }) => (kind === "over") === over), part)));
+  const cells = showing.filter((piece) => inThis.has(piece)).flatMap((piece) => PAINTERS[piece.kind]({ ...piece, cy: piece.cy - off }));
+  const slabs = inPart(comb.slabs, part).map(({ x, y, colors }) => {
     const lights = new Map();
-    for (const [right, down, part] of SLAB) add(lights, colors[part], [down, right, right]);
+    for (const [right, down, which] of SLAB) add(lights, colors[which], [down, right, right]);
     return boxOf(x, y, [...lights]); // Where it is in the window, however far the comb is scrolled.
   });
   return div().id("needs-comb").relative().left(left).flex_none().w(wide).h(high)
     .child(div().absolute().left(0).top(0).w(wide).h(WINDOW * PITCH).overflow_hidden().children(cells).children(slabs))
-    .children(stripOf(strip, gw));
+    .children(stripOf(strip, gw, part));
 }
 
-/** The boxes of the blocks of the strip, from the lights of the picture: one for the rows beside each other that have one colour. A block that is wider than the SVG has several beside each other. */
-function stripOf(lights, gw) {
+/** The boxes of the blocks of the strip that are in the `part`, from the lights of the picture: one for the rows beside each other that have one colour. A block that is wider than the SVG has several beside each other. */
+function stripOf(lights, gw, part) {
   const { starts, wide } = blocksOf(gw);
   const { across } = BLOCK_SVG;
   const pieces = Array.from({ length: Math.ceil(wide / across) }, (_, i) => i * across);
-  return starts.flatMap((start) => {
+  return inPart(starts.flatMap((start) => pieces.map((from) => [start, from])), part).flatMap(([start, from]) => {
     const rows = [];
     for (const y of STRIP) {
       const color = lights[y * gw + start];
@@ -102,7 +118,7 @@ function stripOf(lights, gw) {
       if (rows.at(-1)?.color === color) rows.at(-1).down++;
       else rows.push({ color, y, down: 1 });
     }
-    return pieces.flatMap((from) => rows.map(({ color, y, down }) => partOf(BLOCK_SVG, start + from, y, Math.min(across, wide - from), down, 0, color)));
+    return rows.map(({ color, y, down }) => partOf(BLOCK_SVG, start + from, y, Math.min(across, wide - from), down, 0, color));
   });
 }
 
@@ -131,14 +147,14 @@ export function sampleComb(count, needs) {
   return comb;
 }
 
-/** What `herdr-app check` draws, so that a mistake in the picture fails it: the whole picture of such a comb, whose first `needy` cards need you. There is a picture for each of the `frames`, where null is the one that stands still. With `atWork`, the tests of every second card run, and 8 rented machines are at the sides, of each look. */
-export function combSamples(count, needy = 0, frames = [0], atWork = false) {
+/** What `herdr-app check` draws, so that a mistake in the picture fails it: the whole picture of such a comb, whose first `needy` cards need you. There is a picture for each of the `frames`, where null is the one that stands still. With `atWork`, the tests of every second card run, and 8 rented machines are at the sides, of each look. With a `part`, it is only that part of each picture, as paintComb takes it. */
+export function combSamples(count, needy = 0, frames = [0], atWork = false, part = undefined) {
   const comb = sampleComb(count, (i) => i < needy);
   if (atWork) {
     const machines = Array.from({ length: 8 }, (_, i) => ({ name: `rent-${i + 1}`, state: ["busy", "idle", "unreachable"][i % 3], isRented: true }));
     comb.atTests(machines, comb.cards.filter((_, i) => i % 2 === 0).map(({ folder }) => folder));
   }
-  return frames.map((frame) => div().id(`comb-sample-${count}-${needy}-${frame}${atWork ? "-work" : ""}`).flex_none().w(768).h(TILE_HIGH).child(paintComb(comb, 768, frame)));
+  return frames.map((frame) => div().id(`comb-sample-${count}-${needy}-${frame}${atWork ? "-work" : ""}${part ? `-${part[0]}` : ""}`).flex_none().w(768).h(TILE_HIGH).child(paintComb(comb, 768, frame, undefined, part)));
 }
 
 /** The same with 40 cards, of which 20 then merge and one goes to its next step, beside a merge of each of the last 24 hours, in `frame`, or standing still for null. Both begin in the frame 0. */

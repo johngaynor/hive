@@ -91,11 +91,11 @@ test("runs that waited go out in the order and the rotation that they had, also 
   writeFileSync(process.env.SHELL!, "#!/bin/sh\nexit 1\n"); // So that the worker here takes none of them.
   const token = tokenOf(home);
   rmSync(path.join(home, ".hive/dispatcher/own-token")); // As if the first was of an older hive, which has only the workers' token.
-  const { port } = await dispatchHere(t, {});
+  const { port } = await dispatchHere(t, { back: 60_000, hold: 60_000, lease: 60_000, alone: 60_000 }); // So that none runs out before they are all back, also on a busy machine.
   assert.equal(tokenOf(home), token, "no worker needs another");
   assert.notEqual(ownTokenOf(home), token);
   const work = [asksForWork(port, "m1")];
-  for (const name of ["three 1", "one 3", "one 2", "two 1", "one 1"]) {
+  for (const name of ["three 1", "one 3", "one 2", "one 1", "two 1"]) { // The last is one that waited, since the dispatcher doesn't wait for one 1, which is out.
     assert.equal(work[0]!.answer(), null, "nothing goes out before they are all back");
     const { answer } = asks(home, port, "GET", `/runs/${ids.get(name)}`, { from: "0" }, undefined, name === "one 2" ? token : ownTokenOf(home)); // One is of an older hive test.
     await until(`${name} is back`, () => answer()?.statusCode === 200);

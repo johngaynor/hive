@@ -5,7 +5,8 @@
 // test/herdr/samples-size.test.ts keeps each group under 20,000 builder calls. That
 // is no promise that a group fits, since some calls take longer than others, such as
 // paint_path for a path with many points. Split a group that is interrupted, or have it
-// draw with less.
+// draw with less. The full combs comb-full, comb-over, comb-needs-full and
+// comb-work-full are drawn in parts, each a group.
 // A new samples function goes in here, as a group of its own or in one with room.
 import { CHECKED } from "./checked.js";
 import { samples as askSamples } from "./ask-dialog.js";
@@ -48,15 +49,19 @@ export const GROUPS = {
   chat: chatSamples,
   "comb-none": () => combSamples(0),
   "comb-few": () => combSamples(7),
-  "comb-full": () => combSamples(82), // As many as its window has cells.
-  "comb-over": () => combSamples(83),
+  "comb-full-1": () => combSamples(82, 0, [0], false, [1, 2]), // As many as its window has cells.
+  "comb-full-2": () => combSamples(82, 0, [0], false, [2, 2]),
+  "comb-over-1": () => combSamples(83, 0, [0], false, [1, 2]),
+  "comb-over-2": () => combSamples(83, 0, [0], false, [2, 2]),
   "comb-needs": () => combSamples(20, 5, [5, null]), // The biggest ring, and the picture that stands still.
-  "comb-needs-full": () => combSamples(82, 20, [5]),
+  "comb-needs-full-1": () => combSamples(82, 20, [5], false, [1, 2]),
+  "comb-needs-full-2": () => combSamples(82, 20, [5], false, [2, 2]),
   "comb-merged": (t) => mergedSamples(t, 3), // The flash with the rings.
   "comb-rings": (t) => mergedSamples(t, 12), // The rings when they are wide.
   "comb-merged-still": (t) => mergedSamples(t, null),
   "comb-work": () => combSamples(20, 0, [0], true),
-  "comb-work-full": () => combSamples(82, 0, [0], true),
+  "comb-work-full-1": () => combSamples(82, 0, [0], true, [1, 2]),
+  "comb-work-full-2": () => combSamples(82, 0, [0], true, [2, 2]),
   "comb-scroll": (t, { combFocus }) => combScrollSamples(t, combFocus),
   space: (t, { spaceView }) => spaceView.samples(t),
   "space-repos": (t, { spaceView }) => spaceView.repoSamples(t),
