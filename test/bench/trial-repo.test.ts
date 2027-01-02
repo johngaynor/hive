@@ -136,6 +136,7 @@ const MADE: [when: string, set: Sets, given?: (hash: string) => string][] = [
   ["though the real repo's settings have tags go along with a push", inRepo("[push]\n\tfollowTags = true\n")],
   ["though the real repo's settings have a push signed", inRepo("[push]\n\tgpgSign = true\n")],
   ["though the real repo's settings have a push give its server an option", inRepo("[push]\n\tpushOption = ci.skip\n")],
+  ["though a hive that was killed left the file beside it that says that it is being made", (_t, { root }) => (mkdirSync(path.join(root, "bench"), { mode: 0o700 }), writeFileSync(path.join(root, "bench/trial=1.hive-making"), ""))],
 ];
 
 for (const [when, set, given = (hash: string) => hash] of MADE) {
@@ -150,6 +151,7 @@ for (const [when, set, given = (hash: string) => hash] of MADE) {
     for (const name of Object.keys({ ...env, ...process.env })) if (process.env[name] !== env[name]) setEnv(t, name, env[name]); // What the row set, so that the repo shows as it was made.
     assert.deepEqual(made, { origin: path.join(folder, "origin.git"), repo: path.join(folder, "repo") });
     assert.deepEqual([path.dirname(folder), folder].map(modeOf), [0o700, 0o700], "only the user can open it, or the folder that was made for it");
+    assert.deepEqual(readdirSync(path.dirname(folder)), [path.basename(folder)], "nothing is left beside it");
 
     assert.equal(git(made.origin, "rev-parse", "--is-bare-repository"), "true");
     assert.equal(git(made.origin, "symbolic-ref", "HEAD"), "refs/heads/trunk");
@@ -249,6 +251,11 @@ const REFUSED: [why: string, spoil: (real: Real, folder: string) => Partial<Give
   [
     "the folder is there already",
     (_real, folder) => (mkdirSync(folder), writeFileSync(path.join(folder, "notes.txt"), "Mine"), {}),
+    ({ folder }) => `There is something at ${folder} already, so no trial's repo is made there.`,
+  ],
+  [
+    "another hive is making one in the folder, whose file that says so stays beside it", // REFUSED's test compares all that is there before and after.
+    (_real, folder) => (begin(folder), {}),
     ({ folder }) => `There is something at ${folder} already, so no trial's repo is made there.`,
   ],
   [
