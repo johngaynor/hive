@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { mock, test } from "node:test";
-import { COLORS, Comb } from "../../herdr/mods/hive/comb.js";
+import { COLORS, Comb, EDGE } from "../../herdr/mods/hive/comb.js";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "../fake-herdr.ts";
 import { API, endReads, lookOf } from "./chat-icon.ts";
 
@@ -22,27 +22,32 @@ const IDLE = ["Working", "On PR", "On PR", "Finished", "Finished", "Finished"].m
 /** How wide the tile is, where the comb is as many lights across as in its design, 245. */
 const WIDE = 768;
 
-type Placed = { painted: string; path: { polygons: [string, string][][] }; left: number; top: number; wide: number; high: number };
-/** Every path in `el`, in the order that they are painted, with its box in `el`, which `size_full` makes as big as what it is in. */
-function pathsOf(el: any, left = 0, top = 0, wide = el.wide, high = el.high): Placed[] {
+/** From where to where something shows, up and down, in pixels. */
+type Shows = [from: number, to: number];
+type Placed = { painted: string; path: { polygons: [string, string][][] }; left: number; top: number; wide: number; high: number; shows: Shows };
+/** Every path in `el`, in the order that they are painted, with its box in `el`, which `size_full` makes as big as what it is in, and what the boxes around it that cut off leave of it. */
+function pathsOf(el: any, left = 0, top = 0, wide = el.wide, high = el.high, shows: Shows = [-Infinity, Infinity]): Placed[] {
+  const cut: Shows = "clips" in el ? [Math.max(shows[0], top), Math.min(shows[1], top + high)] : shows;
   return el.kids.flatMap((kid: any) => {
-    if ("painted" in kid) return [{ ...kid, left, top, wide, high }];
+    if ("painted" in kid) return [{ ...kid, left, top, wide, high, shows: cut }];
     assert.ok(!("file" in kid), "the comb has no image");
-    return pathsOf(kid, left + kid.atLeft, top + kid.atTop, "whole" in kid ? wide : kid.wide, "whole" in kid ? high : kid.high);
+    return pathsOf(kid, left + kid.atLeft, top + kid.atTop, "whole" in kid ? wide : kid.wide, "whole" in kid ? high : kid.high, cut);
   });
 }
-/** Those of the comb, or none while it isn't there. */
-const pathsIn = (ids: Map<string, any>) => (ids.get("needs-hive")?.kids ?? []).flatMap((picture: any) => pathsOf(picture)) as Placed[];
+/** Those of the comb, without its scrollbar and buttons, or none while it isn't there. */
+const pathsIn = (ids: Map<string, any>) => (ids.has("needs-comb") ? pathsOf(ids.get("needs-comb")) : []);
 
 /** The colour of each light of the comb, by how many lights it is from the left and the top: the one painted last, where a ring is over a cell. It fails for one that isn't 2 by 2 pixels with its corner on a pitch of 3. */
 function lightsIn(ids: Map<string, any>): Map<string, string> {
   const lights = new Map<string, string>();
-  for (const { painted, path, left, top, wide, high } of pathsIn(ids)) {
+  for (const { painted, path, left, top, wide, high, shows } of pathsIn(ids)) {
     for (const points of path.polygons) {
       // Rounded, since a share in percent is off by less than a millionth of a pixel.
       const corners = points.map(([x, y]) => [left + (parseFloat(x) / 100) * wide, top + (parseFloat(y) / 100) * high].map((at) => Math.round(at * 1e6) / 1e6) as [number, number]);
       const [x, y] = corners[0]!;
-      assert.deepEqual([corners, x % 3, y % 3], [[[x, y], [x + 2, y], [x + 2, y + 2], [x, y + 2]], 0, 0]);
+      assert.deepEqual([corners, x % 3, Math.abs(y % 3)], [[[x, y], [x + 2, y], [x + 2, y + 2], [x, y + 2]], 0, 0]);
+      if (y + 2 <= shows[0] || y >= shows[1]) continue;
+      assert.ok(y >= shows[0] && y + 2 <= shows[1], "no light is cut in two");
       lights.set(`${x / 3},${y / 3}`, painted);
     }
   }
@@ -99,6 +104,8 @@ async function tile(seen: object | undefined, answers: object = {}, width: numbe
       for (const timer of cx.timers) if (timer.ms === ms) timer.tick(later);
       return later.notified as number;
     },
+    /** How many lights the comb is scrolled. */
+    off: () => section.comb.off as number,
     ids,
     texts,
     words,
@@ -312,6 +319,170 @@ test("the comb of the tile Needs you moves every 110 ms with a card that needs y
   assert.deepEqual(Array.from({ length: 20 }, () => tick(110)), Array(20).fill(0), "a card whose answer is on its way doesn't need you");
 });
 
+/** This many cards, the first the one that started first, of which those with these numbers are stuck. */
+const crowd = (count: number, stuck: number[] = []) => ({ repo: "/code/api", cards: Array.from({ length: count }, (_, i) => card(`card-${i}`, stuck.includes(i) ? "Stuck" : "Working", 0, { at: i % 5, started: i })) });
+/** The lights of the comb that these cards have at first, this many lights down. */
+function lightsDown(seen: { cards: object[] }, off: number): Map<string, string> {
+  const comb: any = new Comb();
+  comb.look(seen, seen.cards, WIDE, 0);
+  comb.scrollBy(off);
+  return new Map([...comb.compose(0)].flatMap((color: number, i) => (color === 0 ? [] : [[`${i % comb.gw},${Math.floor(i / comb.gw)}`, COLORS[color]!] as const])));
+}
+/** Turns the wheel over the comb by this many pixels, down for more than 0, and gives the call's cx. */
+function turn(ids: Map<string, any>, px: number): any {
+  const cx = context();
+  ids.get("needs-hive").wheel({ delta: { x: 0, y: -px } }, cx);
+  return cx;
+}
+/** The parts of the scrollbar that are there: how far each is from the left and the top of the room of the comb, and how wide and high it is. */
+const barOf = (ids: Map<string, any>) => Object.fromEntries(["over", "thumb", "under"].filter((part) => ids.has(`needs-scroll-${part}`)).map((part) => {
+  const { atLeft, atTop, wide, high } = ids.get(`needs-scroll-${part}`);
+  return [part, [atLeft, atTop, wide, high]];
+}));
+
+test("with more cards than its window has cells, the comb of the tile Needs you scrolls by whole lights while the rest of the tile stays, with a thin scrollbar that says where it is", async () => {
+  const seen = crowd(120, [0, 82, 119]);
+  const { again, ids } = await tile(seen);
+  const rest = (ids: Map<string, any>) => ["needs-head", "needs-rows"].map((id) => read(ids.get(id)).texts);
+  const bars = Array.from({ length: 18 }, (_, off) => {
+    const now = again();
+    assert.deepEqual(lightsIn(now), lightsDown(seen, off), `${off} lights down`);
+    assert.deepEqual(rest(now), rest(ids));
+    assert.equal(now.get("needs-scroll-thumb").fill, "input");
+    turn(now, 3);
+    return barOf(now);
+  });
+  assert.deepEqual([bars[0], bars[8], bars[17]], [
+    { thumb: [739, 0, 3, 106], under: [739, 106, 3, 38] },
+    { over: [739, 0, 3, 18], thumb: [739, 18, 3, 106], under: [739, 124, 3, 20] },
+    { over: [739, 0, 3, 38], thumb: [739, 38, 3, 106] },
+  ], "right beside the picture, and as high as the window");
+  assert.deepEqual(barOf((await tile(crowd(40), {}, 161)).ids).thumb, [132, 0, 3, 12], "it never gets too small to see");
+});
+
+test("with no more cards than its window has cells, the comb of the tile Needs you has no scrollbar and no button, and takes no wheel, key or click", async () => {
+  for (const count of [82, 83]) {
+    const { ids } = await tile(crowd(count, [0, count - 1]));
+    const room = ids.get("needs-hive");
+    assert.deepEqual([...["wheel", "keyDown", "press", "tracks"].map((key) => key in room), ids.has("needs-scroll-thumb"), ids.has("needs-below")], Array(6).fill(count === 83), `${count} cards`);
+  }
+});
+
+const key = (name: string) => (ids: Map<string, any>) => {
+  const cx = context();
+  ids.get("needs-hive").keyDown({ key: name }, cx);
+  return cx;
+};
+const wheel = (px: number) => (ids: Map<string, any>) => turn(ids, px);
+const noWheel = (event: object) => (ids: Map<string, any>) => {
+  const cx = context();
+  ids.get("needs-hive").wheel(event, cx);
+  return cx;
+};
+const clickOn = (part: string) => (ids: Map<string, any>) => {
+  const cx = context();
+  ids.get(`needs-scroll-${part}`).click({}, cx);
+  return cx;
+};
+/** Each row is what is done to a comb of 200 cards, which has 53 lights more than its window, after the row before it, how many lights down it then is, and whether the event is kept from what is around the comb. */
+const SCROLLS: [what: string, does: (ids: Map<string, any>) => any, off: number, kept: boolean][] = [
+  ["the wheel, 3px down", wheel(3), 1, true],
+  ["2px down", wheel(2), 1, true],
+  ["2px down again, which makes 4", wheel(2), 2, true],
+  ["3px up, of which the 1px left over takes one", wheel(-3), 2, true],
+  ["1px up, which makes 3", wheel(-1), 1, true],
+  ["a wheel event with no number", noWheel({ delta: { x: 0, y: NaN } }), 1, false],
+  ["a wheel event with no distance", noWheel({}), 1, false],
+  ["far up", wheel(-1000), 0, true],
+  ["2px up at the top", wheel(-2), 0, true],
+  ["3px down from there, with nothing left over", wheel(3), 1, true],
+  ["Up, by less than a row", key("up"), 0, true],
+  ["Up at the top", key("up"), 0, true],
+  ["Down", key("down"), 9, true],
+  ["Down again", key("down"), 18, true],
+  ["Up by a row", key("up"), 9, true],
+  ["Home", key("home"), 0, true],
+  ["Page Down", key("pagedown"), 48, true],
+  ["Page Down to the end", key("pagedown"), 53, true],
+  ["Page Down at the end", key("pagedown"), 53, true],
+  ["Page Up", key("pageup"), 5, true],
+  ["another key", key("a"), 5, false],
+  ["End", key("end"), 53, true],
+  ["a click over the thumb", clickOn("over"), 5, false],
+  ["a click over it again", clickOn("over"), 0, false],
+  ["a click under it", clickOn("under"), 48, false],
+  ["a click under it again", clickOn("under"), 53, false],
+];
+test("the wheel, the keys and a click on the scrollbar each scroll the comb of the tile Needs you, which is drawn again only when it moved", async () => {
+  const { again, off, ids } = await tile(crowd(200));
+  let before = 0;
+  assert.deepEqual(SCROLLS.map(([what, does]) => {
+    const cx = does(again());
+    assert.equal(cx.notified, off() === before ? 0 : 1, what);
+    before = off();
+    return [what, does, before, cx.stopped === true];
+  }), SCROLLS);
+  const room = ids.get("needs-hive");
+  assert.deepEqual([room.pressButton, room.tracks.focused], ["left", 0]);
+  room.press({}, context());
+  assert.equal(room.tracks.focused, 1, "a press gives the comb the keys");
+  assert.equal(again().get("needs-hive").tracks, room.tracks, "and each drawing has the same focus");
+});
+
+test("a button at the edge of the comb's window in the tile Needs you counts the cards that need you above or below it, and a press brings the nearest into view", async () => {
+  const seen = crowd(200, [0, 129, 189]);
+  const { again, off } = await tile(seen);
+  const words = (ids: Map<string, any>) => ["above", "below"].map((way) => (ids.has(`needs-${way}`) ? read(ids.get(`needs-${way}`)).texts : null));
+  const red = (text: string) => [{ text, color: "ansi1" }];
+  const press = (way: string) => {
+    const cx = context();
+    again().get(`needs-${way}`).click({}, cx);
+    return [cx.notified, off()];
+  };
+  assert.deepEqual(words(again()), [null, red("2 below")]);
+  assert.deepEqual(press("below"), [1, 41]);
+  const now = again();
+  assert.deepEqual(words(now), [red("1 above"), red("1 below")]);
+  const lights = lightsIn(now);
+  assert.deepEqual(lights, lightsDown(seen, 41));
+  const { cx: x, cy: y } = (() => {
+    const comb: any = new Comb();
+    comb.look(seen, seen.cards, WIDE, 0);
+    return comb.hex[comb.seats.get("/code/card-129")];
+  })();
+  assert.deepEqual([y - 41, lights.get(`${x},${y - 41}`)], [24, "#ff5f5f"], "its light is in the middle of the window");
+  assert.ok(EDGE.every(([dx, dy]) => lights.has(`${x + dx!},${y - 41 + dy!}`)), "its whole cell shows");
+
+  for (const [way, top] of [["above", 0], ["below", 120]] as const) {
+    const button = now.get(`needs-${way}`);
+    assert.deepEqual([button.high, button.fill, button.edge, button.edgeWide, button.corner, button.textSize, button.medium, button.pointer], [24, "raised", "input", 1, 6, 12, true, true]);
+    const [face] = button.kids;
+    assert.deepEqual([face.kids[0].side, face.kids[0].fill, "hovered" in face], [6, "ansi1", true]);
+    const line = now.get("needs-hive").kids.find((kid: any) => kid.kids.includes(button));
+    assert.deepEqual([line.apartFromFlow, line.atLeft, line.atTop, line.wide, line.centred, line.stacked], [true, 4, top, 735, true, "across"], "in the middle of its edge");
+  }
+  assert.deepEqual(press("below"), [1, 53]);
+  assert.deepEqual(words(again()), [red("1 above"), null], "the cell of the one in between is still whole in the window");
+  assert.deepEqual(press("above"), [1, 0]);
+  assert.deepEqual(words(again()), [null, red("2 below")]);
+});
+
+test("scrolling the comb from end to end builds few paths, and a second time none", async () => {
+  const { again } = await tile(crowd(120, [0, 40, 82, 119]));
+  const known = new Set<object>();
+  const run = (px: number) => {
+    for (let i = 0; i < 18; i++) {
+      const ids = again();
+      for (const { path } of pathsIn(ids)) known.add(path);
+      turn(ids, px);
+    }
+    return known.size;
+  };
+  const first = run(3);
+  assert.ok(first < 60, `${first} paths`);
+  assert.equal(run(-3), first);
+});
+
 /** What `defaults` ends with. */
 const says = (stdout: string, code = 0) => ({ code, stdout, stderr: "" });
 /** Each row is how the read of Reduce motion ends, on which platform, how often it is read, and whether the comb then moves. */
@@ -452,6 +623,31 @@ test("the tile Needs you asks for the height of the comb, and for 8 and that of 
   again().get("needs-chat-/code/stuck-0").click({}, context());
   await endReads(from);
   assert.deepEqual([again().get("needs-rows").high, asked().slice(-2)], [104, [274, 352]], "a chat that couldn't start");
+});
+
+/** Each row is how high the head row gets, in Herdr's pixels at this zoom, whether the tile is drawn again for that, and how high Herdr was last asked to make it. */
+const HEADS: [what: string, high: number, zoom: number, drawn: number, tile: number][] = [
+  ["one line", 20, 1, 0, 240],
+  ["as many as leave the comb's window whole", 66, 1, 0, 240],
+  ["more than that", 97.5, 1, 1, 272],
+  ["the same", 97.5, 1, 0, 272],
+  ["the same at another zoom", 195, 2, 0, 272],
+  ["less again", 70, 1, 1, 244],
+  ["one line again", 20, 1, 1, 240],
+];
+test("the tile Needs you is higher by what its head row takes of the comb's window where it wraps, so that the window always shows whole", async () => {
+  const { again } = await tile(needy(0), {}, 161);
+  assert.deepEqual(HEADS.map(([what, high, zoom]) => {
+    world.zoom = zoom;
+    const cx = context();
+    again().get("needs-head").sized({ width: 135 * zoom, height: high }, cx);
+    again();
+    return [what, high, zoom, cx.notified, asked().at(-1)];
+  }), HEADS);
+  again().get("needs-head").sized({ width: 135, height: 97.5 }, context());
+  world.kept["hive-seen"] = needy(1);
+  again();
+  assert.equal(asked().at(-1), 272 + 34, "and by its rows");
 });
 
 test("the tile Needs you has no comb, and asks for no height, before Herdr has said how wide it is", async () => {

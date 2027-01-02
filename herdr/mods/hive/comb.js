@@ -7,6 +7,10 @@
 // it. The picture goes by the number of the frame, which Frames counts, or is asked for
 // as one that stands still, where such a cell is steadily red and has no ring.
 //
+// With more rows of cells than the window holds, the comb scrolls by whole lights. This
+// keeps how far, and says how many cards that need you are out of view. comb-scroll.js
+// has what you scroll it with.
+//
 // The lattice, the order of its cells and the look of an empty cell, of a card in flight
 // and of one that needs you are those of the design's own code, test/herdr/comb-reference.js,
 // which the tests hold this to, light for light. Two things differ in how cells are handed
@@ -31,12 +35,12 @@ export const LIGHT = 2;
 export const PITCH = 3;
 /** How many lights the picture is high. Of these, the comb's window has the rows before WINDOW. Under it is room that stays dark. */
 const HIGH = 57;
-const WINDOW = 48;
+export const WINDOW = 48;
 /** How many lights at each side of the picture have no cell. */
 const SIDE = 14;
 /** The row of lights that the middles of the first row of cells are on, and how far apart those of two rows are. */
 const TOP = 2;
-const DOWN = 9;
+export const DOWN = 9;
 /** How many rows of a cell can be filled. */
 const ROWS = 11;
 
@@ -163,6 +167,9 @@ export class Comb {
   needing = new Map();
   /** The Herdr space, the repo and the width that this is laid out for. */
   of = null;
+  /** How many lights the comb is scrolled down, from 0 to `most`, and the pixels that the wheel turned beyond that, less than a light's pitch. */
+  off = 0;
+  rest = 0;
 
   /**
    * Gives each card in flight a cell. `at` is what the panel last read, as `listed` of all-spaces.js gives it, `cards` its
@@ -192,6 +199,53 @@ export class Comb {
       else if (!this.needing.has(folder)) this.needing.set(folder, frame);
     }
     this.trim();
+    this.scrollBy(0); // Back to the end, when rows went.
+  }
+
+  /** How many lights the whole comb is high, and at least as many as its window. */
+  get rows() {
+    return Math.max(WINDOW, (this.rowsN - 1) * DOWN + TOP + DOWN);
+  }
+
+  /** How many lights the comb can be scrolled down, which is 0 while it fits its window. */
+  get most() {
+    return this.rows - WINDOW;
+  }
+
+  /** Scrolls the comb this many lights down, or up for less than 0, and no further than its ends. It says whether the comb moved. */
+  scrollBy(lights) {
+    const before = this.off;
+    this.off = Math.max(0, Math.min(this.most, before + lights));
+    if ((this.off === 0 && this.rest < 0) || (this.off === this.most && this.rest > 0)) this.rest = 0; // It would go on past an end.
+    return this.off !== before;
+  }
+
+  /** The same by pixels, as the wheel has them: a light for each PITCH, where what is left over counts with the next. */
+  scrollPx(px) {
+    const all = this.rest + px;
+    const lights = Math.trunc(all / PITCH);
+    this.rest = all - lights * PITCH;
+    return this.scrollBy(lights);
+  }
+
+  /** The middles of the cells of the cards that need you and aren't whole in the window, as how many lights down the comb each is, by whether the cell goes over the window's top, as `above`, or under its bottom, as `below`. */
+  get hidden() {
+    const middles = this.cards.filter(({ folder }) => this.needing.has(folder)).map(({ folder }) => this.hex[this.seats.get(folder)].cy);
+    return { above: middles.filter((cy) => cy - UP < this.off), below: middles.filter((cy) => cy + UP >= this.off + WINDOW) };
+  }
+
+  /** How many cards that need you are `above` the window, and how many `below` it. */
+  get outOfView() {
+    const { above, below } = this.hidden;
+    return { above: above.length, below: below.length };
+  }
+
+  /** Scrolls the nearest card that needs you `way` of the window, "above" or "below", to its middle, or as near to that as the ends let it. It says whether the comb moved. */
+  bring(way) {
+    const middles = this.hidden[way];
+    if (middles.length === 0) return false;
+    const cy = way === "above" ? Math.max(...middles) : Math.min(...middles);
+    return this.scrollBy(cy - WINDOW / 2 - this.off);
   }
 
   /** Whether a card needs you, without which the picture is the same in every frame. */
@@ -201,7 +255,7 @@ export class Comb {
 
   /** Starts a lattice of this width, with no cards. */
   layOut(of, gw) {
-    Object.assign(this, { of, gw, hex: [], rowsN: 0, order: [], seats: new Map(), cards: [], jit: numbersFrom(5) });
+    Object.assign(this, { of, gw, hex: [], rowsN: 0, order: [], seats: new Map(), cards: [], jit: numbersFrom(5), off: 0, rest: 0 });
     while (isInside(this.rowsN)) this.grow();
   }
 
@@ -252,12 +306,20 @@ export class Comb {
     return { cx, cy, middle: MIDDLE, ring: frame === null ? [] : (RINGS[(frame - this.needing.get(folder)) % ROUND] ?? []) };
   }
 
-  /** The picture in `frame`, or the one that stands still for null: the colour of each light, as its number in COLORS, row by row. Without `withAlarms`, it has neither the rings nor the lights at the middle of the cards that need you, but still the colour of their edges. */
-  compose(frame = 0, withAlarms = true) {
-    const { gw, hex } = this;
+  /** The picture in `frame`, or the one that stands still for null: the colour of each light, as its number in COLORS, row by row. It has the rows of the comb that are in its window, and under them dark ones. */
+  compose(frame = 0) {
+    const { gw, off } = this;
     const grid = new Uint8Array(gw * HIGH);
+    grid.set(this.composeAll(frame).subarray(off * gw, (off + WINDOW) * gw));
+    return grid;
+  }
+
+  /** The same for the whole comb, `rows` high. Without `withAlarms`, it has neither the rings nor the lights at the middle of the cards that need you, but still the colour of their edges. */
+  composeAll(frame, withAlarms = true) {
+    const { gw, hex, rows } = this;
+    const grid = new Uint8Array(gw * rows);
     const set = (x, y, color) => {
-      if (y >= 0 && y < WINDOW) grid[y * gw + x] = color; // A cell that shows is never cut off at the sides, and nor is a ring, which has room there.
+      if (y >= 0 && y < rows) grid[y * gw + x] = color; // A cell that shows is never cut off at the sides, and nor is a ring, which has room there.
     };
     const alarm = frame === null || Math.floor(frame / BLINK) % 2 === 0 ? RED : GREY;
     for (const { cx, cy, vis } of hex) if (vis) for (const [x, y] of EDGE) set(cx + x, cy + y, EMPTY);
