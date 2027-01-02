@@ -14,6 +14,7 @@ import { allSamples as barAllSamples, samples as barSamples } from "./bar.js";
 import { samples as cardTimelineTileSamples } from "./card-timeline-tile.js";
 import { samples as chatSamples } from "./chat.js";
 import { combSamples, mergedSamples } from "./comb-picture.js";
+import { samples as combScrollSamples } from "./comb-scroll.js";
 import { samples as devTileSamples } from "./dev-tile.js";
 import { samples as factoryTileSamples } from "./factory-tile.js";
 import { samples as figureMenuSamples } from "./figure-menu.js";
@@ -36,8 +37,9 @@ import { samples as viewsSamples } from "./views.js";
 
 /**
  * Each group's samples, in the order they are drawn, from the theme `t` and the
- * issues and settings sections and what the tile Space holds, as `spaceView`, which
- * main.js makes before drawing, since their boxes can't be made while drawing.
+ * issues and settings sections, what the tile Space holds, as `spaceView`, and the focus
+ * of the comb, as `combFocus`, which main.js makes before drawing, since their boxes and
+ * the focus can't be made while drawing.
  */
 export const GROUPS = {
   issues: (t, { issues }) => issues.samples(t),
@@ -55,6 +57,7 @@ export const GROUPS = {
   "comb-merged": (t) => mergedSamples(t, 3), // The flash with the rings.
   "comb-rings": (t) => mergedSamples(t, 12), // The rings when they are wide.
   "comb-merged-still": (t) => mergedSamples(t, null),
+  "comb-scroll": (t, { combFocus }) => combScrollSamples(t, combFocus),
   space: (t, { spaceView }) => spaceView.samples(t),
   "space-repos": (t, { spaceView }) => spaceView.repoSamples(t),
   "space-update": (t, { spaceView }) => spaceView.updateSamples(t),

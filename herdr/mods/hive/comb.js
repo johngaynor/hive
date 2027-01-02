@@ -14,6 +14,10 @@
 // a card that is gone keeps its cell as it was until a read of the merges that began after
 // that has ended, which says whether the cell gets a cap or is empty.
 //
+// With more rows of cells than the window holds, the comb scrolls by whole lights. This
+// keeps how far, and says how many cards that need you are out of view. comb-scroll.js
+// has what you scroll it with. The strip stays where it is.
+//
 // The lattice, the order of its cells and the look of all of this are those of the design's
 // own code, test/herdr/comb-reference.js, which the tests hold this to, light for light.
 // Three things differ: the first card gets the cell nearest to the middle of the window,
@@ -56,7 +60,7 @@ export const STRIP = Array.from({ length: MOST + 1 }, (_, i) => LINE - MOST + i)
 const SIDE = 14;
 /** The row of lights that the middles of the first row of cells are on, and how far apart those of two rows are. */
 const TOP = 2;
-const DOWN = 9;
+export const DOWN = 9;
 /** How many rows of a cell can be filled. */
 const ROWS = 11;
 
@@ -241,6 +245,9 @@ export class Comb {
   runs = [];
   /** The Herdr space, the repo and the width that this is laid out for. */
   of = null;
+  /** How many lights the comb is scrolled down, from 0 to `most`, and the pixels that the wheel turned beyond that, less than a light's pitch. */
+  off = 0;
+  rest = 0;
 
   /**
    * Gives each card in flight and each merge of the last 24 hours a cell. `at` is what the panel last read, as `listed` of
@@ -298,6 +305,53 @@ export class Comb {
     }
     this.runs = this.runs.filter(({ from }) => frame - from < RUN);
     this.trim();
+    this.scrollBy(0); // Back to the end, when rows went.
+  }
+
+  /** How many lights the whole comb is high, and at least as many as its window. */
+  get rows() {
+    return Math.max(WINDOW, (this.rowsN - 1) * DOWN + TOP + DOWN);
+  }
+
+  /** How many lights the comb can be scrolled down, which is 0 while it fits its window. */
+  get most() {
+    return this.rows - WINDOW;
+  }
+
+  /** Scrolls the comb this many lights down, or up for less than 0, and no further than its ends. It says whether the comb moved. */
+  scrollBy(lights) {
+    const before = this.off;
+    this.off = Math.max(0, Math.min(this.most, before + lights));
+    if ((this.off === 0 && this.rest < 0) || (this.off === this.most && this.rest > 0)) this.rest = 0; // It would go on past an end.
+    return this.off !== before;
+  }
+
+  /** The same by pixels, as the wheel has them: a light for each PITCH, where what is left over counts with the next. */
+  scrollPx(px) {
+    const all = this.rest + px;
+    const lights = Math.trunc(all / PITCH);
+    this.rest = all - lights * PITCH;
+    return this.scrollBy(lights);
+  }
+
+  /** The middles of the cells of the cards that need you and aren't whole in the window, as how many lights down the comb each is, by whether the cell goes over the window's top, as `above`, or under its bottom, as `below`. */
+  get hidden() {
+    const middles = this.cards.filter(({ folder }) => this.needing.has(folder)).map(({ folder }) => this.hex[this.seats.get(folder)].cy);
+    return { above: middles.filter((cy) => cy - UP < this.off), below: middles.filter((cy) => cy + UP >= this.off + WINDOW) };
+  }
+
+  /** How many cards that need you are `above` the window, and how many `below` it. */
+  get outOfView() {
+    const { above, below } = this.hidden;
+    return { above: above.length, below: below.length };
+  }
+
+  /** Scrolls the nearest card that needs you `way` of the window, "above" or "below", to its middle, or as near to that as the ends let it. It says whether the comb moved. */
+  bring(way) {
+    const middles = this.hidden[way];
+    if (middles.length === 0) return false;
+    const cy = way === "above" ? Math.max(...middles) : Math.min(...middles);
+    return this.scrollBy(cy - WINDOW / 2 - this.off);
   }
 
   /** Takes the card in `folder` out of its cell. */
@@ -312,7 +366,7 @@ export class Comb {
 
   /** Starts a lattice of this width, with no cards and no merges. */
   layOut(of, gw) {
-    Object.assign(this, { of, gw, hex: [], rowsN: 0, order: [], cards: [], merges: [], runs: [], jit: numbersFrom(5) });
+    Object.assign(this, { of, gw, hex: [], rowsN: 0, order: [], cards: [], merges: [], runs: [], jit: numbersFrom(5), off: 0, rest: 0 });
     for (const by of [this.seats, this.known, this.gone, this.steps, this.caps]) by.clear();
     while (isInside(this.rowsN)) this.grow();
   }
@@ -389,22 +443,44 @@ export class Comb {
     });
   }
 
-  /** The picture in `frame`, or the one that stands still for null, at the time `now`, by which the merges age: the colour of each light, as its number in COLORS, row by row. Without `withAlarms`, it has neither the dotted rings nor the lights at the middle of the cards that need you, but still the colour of their edges. */
+  /** The picture in `frame`, or the one that stands still for null, at the time `now`, by which the merges age: the colour of each light, as its number in COLORS, row by row. It has the rows of the comb that are in its window, and under them the strip. `withAlarms` is as composeAll takes it. */
   compose(frame = 0, withAlarms = true, now = Date.now()) {
-    const { gw, hex } = this;
+    const { gw, off } = this;
     const grid = new Uint8Array(gw * HIGH);
+    grid.set(this.composeAll(frame, withAlarms, now).subarray(off * gw, (off + WINDOW) * gw));
+    this.drawStrip(grid, frame, now);
+    return grid;
+  }
+
+  /** Draws the strip of the last 24 hours into a `grid` as high as the picture. */
+  drawStrip(grid, frame, now) {
+    const { gw } = this;
+    const isOdd = frame !== null && Math.floor(frame / BLINK) % 2 === 1;
+    const { starts, wide } = blocksOf(gw);
+    const counts = hoursOf(this.merges, now);
+    starts.forEach((start, i) => {
+      const [line, row] = i === HOURS - 1 ? [isOdd ? HONEY : SHADOW, HONEY] : i === 0 ? [DIM, GREY] : [SHADOW, DEEP];
+      grid.fill(line, LINE * gw + start, LINE * gw + start + wide);
+      for (let k = 1; k <= Math.min(MOST, counts[i]); k++) grid.fill(row, (LINE - k) * gw + start, (LINE - k) * gw + start + wide);
+    });
+  }
+
+  /** The comb alone in `frame` at the time `now`, the whole of it, `rows` high. Without `withAlarms`, it has neither the dotted rings nor the lights at the middle of the cards that need you, but still the colour of their edges. */
+  composeAll(frame, withAlarms = true, now = Date.now()) {
+    const { gw, hex, rows } = this;
+    const grid = new Uint8Array(gw * rows);
     const set = (x, y, color) => {
-      if (y >= 0 && y < WINDOW) grid[y * gw + x] = color; // A cell that shows is never cut off at the sides, and nor is a ring, which has room there.
+      if (y >= 0 && y < rows) grid[y * gw + x] = color; // A cell that shows is never cut off at the sides, and nor is a ring, which has room there.
     };
     const setRow = (y, from, to, color) => {
-      if (y >= 0 && y < WINDOW) grid.fill(color, y * gw + from, y * gw + to + 1); // In one call, which Herdr does far faster than one for each light.
+      if (y >= 0 && y < rows) grid.fill(color, y * gw + from, y * gw + to + 1); // In one call, which Herdr does far faster than one for each light.
     };
     const isOdd = frame !== null && Math.floor(frame / BLINK) % 2 === 1;
     const alarm = isOdd ? GREY : RED;
     const caps = this.capsAt(frame, now);
     const runs = this.runsAt(frame);
     hex.forEach(({ cx, cy, vis }, i) => {
-      if (!vis || cy - UP >= WINDOW) return;
+      if (!vis) return;
       let color = caps.get(i)?.edge ?? EMPTY;
       for (const run of runs) {
         const away = Math.hypot(cx - run.x, cy - run.y) / 10;
@@ -427,13 +503,6 @@ export class Comb {
       for (const [x, y] of middle) set(cx + x, cy + y, alarm);
       for (const [x, y] of ring) set(cx + x, cy + y, RED); // The cell of a card after this one goes over it, as in the design.
     }
-    const { starts, wide } = blocksOf(gw);
-    const counts = hoursOf(this.merges, now);
-    starts.forEach((start, i) => {
-      const [line, row] = i === HOURS - 1 ? [isOdd ? HONEY : SHADOW, HONEY] : i === 0 ? [DIM, GREY] : [SHADOW, DEEP];
-      grid.fill(line, LINE * gw + start, LINE * gw + start + wide);
-      for (let k = 1; k <= Math.min(MOST, counts[i]); k++) grid.fill(row, (LINE - k) * gw + start, (LINE - k) * gw + start + wide);
-    });
     return grid;
   }
 }
