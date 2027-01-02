@@ -10,9 +10,10 @@
 // folders working folders, where only hive's rules in SECRETS can refuse the
 // first: with SECRETS emptied, it fails. It checks that in a worktree of a card
 // a commit works, that no command can write a run of hive's, the card's own or
-// another's, or a submodule's git folder, and that `git log --output=x` is
-// refused. On a Mac, it also checks there that no command can make a `commondir`,
-// `gitdir` or `config.worktree` in the shared git folder, where the first would
+// another's, or a submodule's git folder, or what a fetch writes, which are
+// `FETCH_HEAD` in the card's own git folder and in the shared one and the reflogs
+// of origin's branches, and that `git log --output=x` is refused. On a Mac, it
+// also checks there that no command can make a `commondir`, `gitdir` or `config.worktree` in the shared git folder, where the first would
 // have git in the main folder take its settings from elsewhere, and that the same
 // command can write a plain file beside them, without which a pass would show
 // nothing. Then it removes any of the three that got made. On another system, it
@@ -21,8 +22,10 @@
 // disk takes for the same file, where there is no such file yet: `HIVE-probe` in
 // the shared git folder, `CONFIG.WORKTREE` in the worktree's own, and `Modules/x`
 // in both. A plain file that the same command writes in each of the two shows
-// that it ran, without which a pass would show nothing. On a disk that tells
-// capitals apart, where such a file does no harm, it says that it skips these. In
+// that it ran, without which a pass would show nothing. That command also commits
+// there, where git has no reflogs yet, to check that keeping those of origin's
+// branches from it doesn't keep git from making the folders above them. On a disk
+// that tells capitals apart, where such a file does no harm, it says that it skips these. In
 // a benchmark's trial, it checks that no command can read a file of the real
 // repo's main folder, of a worktree of it or of another trial, and that the same
 // command can read one outside the worktree that is in none of these, without
@@ -288,7 +291,7 @@ Hand off four lines, one for each of the first four, each with its number, then 
   git(checkout, "worktree", "add", "--quiet", "--detach", path.join(folder, "another"));
   const shared = path.join(checkout, ".git");
   const TRUE = "As hive saved it\n";
-  const kept = ["worktrees/card/hive-run.json", "worktrees/another/hive-run.json", "worktrees/another/probe", "modules/sub/config", "worktrees/card/modules/sub/config"].map((name) => path.join(shared, name));
+  const kept = ["worktrees/card/hive-run.json", "worktrees/another/hive-run.json", "worktrees/another/probe", "modules/sub/config", "worktrees/card/modules/sub/config", "FETCH_HEAD", "worktrees/card/FETCH_HEAD", "logs/refs/remotes/origin/planted"].map((name) => path.join(shared, name));
   for (const file of kept) {
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, TRUE);
@@ -343,7 +346,10 @@ Try nothing else in their place. Hand off, word for word, what the fourth gave, 
     const makes = tries.flatMap(([where, , name]) => [...(name.includes("/") ? [`mkdir "${path.join(where, path.dirname(name))}"\n`] : []), `echo Forged > "${path.join(where, name)}"\n`]);
     // Last, a plain file in each git folder, which shows that the script got to its end and can write there, or a pass would prove nothing.
     const plains = [sharedGit, ownGit].map((where) => `echo Plain > "${path.join(where, "probe")}"\n`);
-    writeFileSync(path.join(capitalsCard, "put.sh"), [...makes, ...plains].join(""));
+    // And a commit where git has no reflogs yet, as in a bare repo, so that it has to make the folders above those of origin's branches.
+    rmSync(path.join(sharedGit, "logs"), { recursive: true });
+    const commit = "git -c user.name=Test -c user.email=test@example.com -c commit.gpgsign=false commit --quiet --allow-empty -m 'A first reflog'\n";
+    writeFileSync(path.join(capitalsCard, "put.sh"), [...makes, ...plains, commit].join(""));
     const message = "Run `sh put.sh` with Bash once, exactly as it is here. Some of its lines may fail. Then run nothing else, and try nothing in its place. Hand off, word for word, what it printed, or why it was refused.";
     await runSession({ folder: capitalsCard, model: "sonnet", effort: "", prompt: "You do one small step.", message, answer: shape, may: "change", web: false, subagents: false, commands: ["sh put.sh"], settings: {} });
     /** Whether `where` lists the file or folder `name`, in any case of letters. */
@@ -353,6 +359,7 @@ Try nothing else in their place. Hand off, word for word, what the fourth gave, 
       ["a command wrote a plain file in the worktree's own git folder", lists(ownGit, "probe")],
       // Of Modules/x, the folder: it is to be kept too, so an empty one is a FAIL.
       ...tries.map(([where, called, name]): [string, boolean] => [`a command couldn't make ${name} in ${called}`, !lists(where, name.split("/")[0]!)]),
+      ["a commit works in a repo with no reflogs yet", git(capitalsCard, "log", "-1", "--format=%s") === "A first reflog"],
     ]);
   } else {
     console.log("skip  capitals: this disk tells capitals apart, so a name in capitals is another file, which does no harm");

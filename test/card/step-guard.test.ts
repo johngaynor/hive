@@ -247,8 +247,11 @@ const SANDBOXES: [what: string, run: (t: TestContext, checkout: string) => Promi
   ],
 ];
 
-/** The files in the git folder `folder` that say where git finds a worktree's settings and hooks. */
-const pointersIn = (folder: string) => ["commondir", "gitdir", "config.worktree"].map((file) => path.join(folder, file));
+/** The files in the git folder `folder` that say where git finds a worktree's settings and hooks, and the one that a fetch writes, also through a link. */
+const pointersIn = (folder: string) => ["commondir", "gitdir", "config.worktree", "FETCH_HEAD"].map((file) => path.join(folder, file));
+
+/** Where git keeps the reflogs of origin's branches in the shared git folder, which a fetch writes, also through a link. */
+const REMOTE_REFLOGS = "logs/refs/remotes";
 
 /** What else no command may write in the shared git folder: the git folders of submodules, and hive's own files. */
 const NOT_THE_CARDS = ["modules", "worktrees/*/modules", "worktrees/*/modules/**", "hive-*", "hive-*/**", "worktrees/*/hive-*", "worktrees/*/hive-*/**"];
@@ -288,13 +291,13 @@ for (const [what, run, outside] of SANDBOXES) {
     assert.deepEqual(files, { denyRead: [...HIDDEN, "~/secrets"], allowWrite: [shared] }, "keys can't be read, and git's folder can be written, for commits");
     // A worktree's git folder is named after it. A routine's is gone by now, so git can't be asked.
     const own = cwd === checkout ? shared : path.join(shared, "worktrees", path.basename(cwd));
-    const settings = [path.join(shared, "config"), path.join(shared, "hooks")];
+    const settings = ["config", "hooks", REMOTE_REFLOGS].map((name) => path.join(shared, name));
     // The main folder's too, but for its commondir off a Mac, where the sandbox could make an empty one, on which git there fails.
     const mains = pointersIn(shared).filter((file) => process.platform === "darwin" || path.basename(file) !== "commondir");
     const where = [...["*", "another", "linked"].flatMap((name) => pointersIn(path.join(shared, "worktrees", name))), ...pointersIn(elsewhere), ...pointersIn(own), ...(own === shared ? [] : [...mains, path.join(cwd, ".git")])];
     const others = [path.join(shared, "worktrees/another"), path.join(shared, "worktrees/linked"), elsewhere];
     const fixed = [...settings, ...where, ...NOT_THE_CARDS.map((name) => path.join(shared, name)), ...(own === shared ? [] : [path.join(own, "modules")]), ...others];
-    assert.deepEqual(denyWrite.slice(0, fixed.length), fixed, "nor git's settings and hooks, nor what says where git finds them, in any worktree, nor the submodules' git folders, hive's own files or another worktree's git folder, with another card's by its full name, and a linked one's also where the link leads");
+    assert.deepEqual(denyWrite.slice(0, fixed.length), fixed, "nor git's settings and hooks, nor the reflogs of origin's branches, nor what says where git finds its settings or what a fetch writes, in any worktree, nor the submodules' git folders, hive's own files or another worktree's git folder, with another card's by its full name, and a linked one's also where the link leads");
     assert.equal(denyWrite.at(-1), "./build");
     // By name, for a sandbox that takes no wildcard. hive has files of its own there too, so only what each entry may be is checked beside those that must be there.
     const named: string[] = denyWrite.slice(fixed.length, -1);
@@ -374,15 +377,29 @@ for (const [what, start] of STARTS) {
   });
 }
 
-/** Each row is a system that hive runs on, a state of the shared git folder's `worktrees` and what makes it so, and which of the files that pointersIn gives for the shared git folder a session in a card's worktree keeps from commands there. */
+/** Takes away the reflogs of origin's branches, as in a repo that has none yet, by the shared git folder's `worktrees`. */
+const noRemoteReflogs = (worktrees: string) => rmSync(path.join(path.dirname(worktrees), REMOTE_REFLOGS), { recursive: true });
+
+/** Each row is a system that hive runs on, a state of the shared git folder and what makes it so, by its `worktrees`, and which of the files that pointersIn gives for the shared git folder, and of REMOTE_REFLOGS, a session in a card's worktree keeps from commands there. */
 const MAIN_POINTERS: [platform: NodeJS.Platform, what: string, make: (worktrees: string) => void, kept: string[]][] = [
-  ["darwin", "", () => {}, ["commondir", "gitdir", "config.worktree"]],
-  ["linux", "", () => {}, ["gitdir", "config.worktree"]],
-  ["linux", ", where worktrees has a link to that folder,", (worktrees) => symlinkSync(path.dirname(worktrees), path.join(worktrees, "up")), ["gitdir", "config.worktree"]],
+  ["darwin", "", () => {}, ["commondir", "gitdir", "config.worktree", "FETCH_HEAD", REMOTE_REFLOGS]],
+  ["darwin", ", where that folder has no logs/refs/remotes,", noRemoteReflogs, ["commondir", "gitdir", "config.worktree", "FETCH_HEAD", REMOTE_REFLOGS]],
+  ["linux", "", () => {}, ["gitdir", "config.worktree", "FETCH_HEAD", REMOTE_REFLOGS]],
+  ["linux", ", where that folder has no logs/refs/remotes,", noRemoteReflogs, ["gitdir", "config.worktree", "FETCH_HEAD"]],
+  [
+    "linux",
+    ", where its logs/refs/remotes is a link that leads nowhere,",
+    (worktrees) => {
+      noRemoteReflogs(worktrees);
+      symlinkSync("gone", path.join(path.dirname(worktrees), REMOTE_REFLOGS));
+    },
+    ["gitdir", "config.worktree", "FETCH_HEAD", REMOTE_REFLOGS],
+  ],
+  ["linux", ", where worktrees has a link to that folder,", (worktrees) => symlinkSync(path.dirname(worktrees), path.join(worktrees, "up")), ["gitdir", "config.worktree", "FETCH_HEAD", REMOTE_REFLOGS]],
 ];
 
 for (const [platform, what, make, kept] of MAIN_POINTERS) {
-  test(`of the commondir, gitdir and config.worktree of the shared git folder, a session in a card's worktree on ${platform}${what} keeps only ${kept.join(", ")} from commands, and one in the main checkout all three`, async (t) => {
+  test(`of the commondir, gitdir, config.worktree, FETCH_HEAD and logs/refs/remotes of the shared git folder, a session in a card's worktree on ${platform}${what} keeps only ${kept.join(", ")} from commands, and one in the main checkout the commondir too`, async (t) => {
     const { checkout } = clonedRepo(t);
     const folder = path.join(path.dirname(checkout), "card");
     git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
@@ -393,13 +410,14 @@ for (const [platform, what, make, kept] of MAIN_POINTERS) {
     Object.defineProperty(process, "platform", { ...before, value: platform });
     const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." }), answered("s2", { status: "done", handoff: "Done." })]);
     for (const where of [folder, checkout]) await runSession({ folder: where, model: "", effort: "", prompt: "", message: "Do it.", answer: {}, may: "change", web: false, subagents: false, commands: [], settings: {} });
-    /** The names of these files of the shared git folder that the session's list has, by whatever path, each once. */
+    /** The names of these of the shared git folder that the session's list has, the files by whatever path, each once. */
     const names = ({ args }: { args: string[] }) => {
       const { denyWrite } = settingsIn(args).sandbox.filesystem as { denyWrite: string[] };
       const inShared = denyWrite.filter((file) => existsSync(path.dirname(file)) && realpathSync(path.dirname(file)) === realpathSync(shared)).map((file) => path.basename(file));
-      return pointersIn(shared).map((file) => path.basename(file)).filter((name) => inShared.includes(name));
+      const reflogs = denyWrite.includes(path.join(shared, REMOTE_REFLOGS)) ? [REMOTE_REFLOGS] : [];
+      return [...pointersIn(shared).map((file) => path.basename(file)).filter((name) => inShared.includes(name)), ...reflogs];
     };
-    assert.deepEqual(claude.calls().map(names), [kept, ["commondir", "gitdir", "config.worktree"]]);
+    assert.deepEqual(claude.calls().map(names), [kept, ["commondir", ...kept.filter((name) => name !== "commondir")]]);
   });
 }
 
@@ -449,6 +467,22 @@ for (const [what, make, says] of UNREADABLE) {
     assert.equal(claude.calls().length, 0);
   });
 }
+
+test("a session off a Mac doesn't start when hive can't tell whether the repo has reflogs of origin's branches, since the sandbox would leave them out", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const logs = path.join(checkout, ".git/logs");
+  rmSync(logs, { recursive: true });
+  writeFileSync(logs, ""); // Also root can't look below a file.
+  const before = Object.getOwnPropertyDescriptor(process, "platform")!;
+  t.after(() => Object.defineProperty(process, "platform", before));
+  Object.defineProperty(process, "platform", { ...before, value: "linux" });
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+  await assert.rejects(runSession({ folder: checkout, model: "", effort: "", prompt: "", message: "Do it.", answer: {}, may: "change", web: false, subagents: false, commands: [], settings: {} }), (error: Error) => {
+    assert.ok(error.message.includes(`the session can't start, since hive can't read whether ${path.join(checkout, ".git", REMOTE_REFLOGS)} is there: ENOTDIR`), error.message);
+    return true;
+  });
+  assert.equal(claude.calls().length, 0);
+});
 
 /** Where a card's session works, for a row of HOOKS: its worktree, the git folder that the repo's worktrees share, and a folder outside both. */
 interface HookPlaces {
@@ -805,7 +839,7 @@ for (const [step, what, make] of READERS) {
     assert.deepEqual(permissions, { deny: ["Read(secrets)", ...SECRETS, `Edit(/${web}/**)`, ...shielded.map((glob) => `Read(/${glob})`)], additionalDirectories: [web] }, "the file tools may read it, but for its keys, and change nothing in it");
     assert.deepEqual(sandbox.filesystem.denyRead, [...HIDDEN, "~/secrets", ...shielded], "commands can't read its keys");
     const shared = path.join(checkout, ".git");
-    const kept = [path.join(shared, "config"), path.join(shared, "hooks"), ...pointersIn(path.join(shared, "worktrees", "*")), ...pointersIn(shared), ...NOT_THE_CARDS.map((name) => path.join(shared, name))];
+    const kept = [...["config", "hooks", REMOTE_REFLOGS].map((name) => path.join(shared, name)), ...pointersIn(path.join(shared, "worktrees", "*")), ...pointersIn(shared), ...NOT_THE_CARDS.map((name) => path.join(shared, name))];
     const denyWrite = (sandbox.filesystem.denyWrite as string[]).filter((file) => kept.includes(file) || path.dirname(file) !== shared || !path.basename(file).startsWith("hive-")); // Without hive's own files, by their names, such as its locks.
     assert.deepEqual(denyWrite, [...kept, "./build", web], "commands can write nothing in it, and a repo with no worktrees has none to name");
 
