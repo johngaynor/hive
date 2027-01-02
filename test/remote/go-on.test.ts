@@ -158,20 +158,30 @@ const REFUSED: [tool: Tool, what: string, make: (folder: string, t: TestContext)
   ["resume_card", "that is on its pull request", (folder) => change(folder, { handoffs: ON_PR }), () => {}, `${NOT_STUCK} It is now On PR.`],
 ];
 
-for (const tool of ["answer_card", "resume_card"] as const) {
-  test(`${tool} changes nothing and says why and how the card stands when it isn't to go on, and the record has each such call`, async (t) => {
+/** The most rows of REFUSED that one test goes through, since all those of a tool can take longer on a busy machine than a test has. */
+const MOST = 8;
+/** Each tool's rows of REFUSED in parts of about the same size, in their order, with which part each is and of how many. */
+const PARTS = (["answer_card", "resume_card"] as const).flatMap((tool) => {
+  const rows = REFUSED.filter(([its]) => its === tool);
+  const parts = Math.ceil(rows.length / MOST);
+  const size = Math.ceil(rows.length / parts);
+  return Array.from({ length: parts }, (_, i) => ({ tool, part: i + 1, parts, rows: rows.slice(i * size, (i + 1) * size) }));
+});
+
+for (const { tool, part, parts, rows } of PARTS) {
+  test(`${tool} changes nothing and says why and how the card stands when it isn't to go on, and the record has each such call, part ${part} of ${parts}`, async (t) => {
     const claude = fakeClaude(t, [asks]);
     const { checkout } = aRepo(t);
     inSpace(t, checkout, { name: "acme" });
     const remote = await startRemote(t);
     const refused = async (given: object | undefined, card: string | null, why: string, what: string) =>
       assert.deepEqual(await acted(remote, tool, given, { pids: [process.pid] }), { isError: true, text: why, found: null, line: { tool, card, given: given ?? null, did: "refused", why } }, what);
-    for (const [, given, says] of ARGUMENTS.filter(([its]) => its === tool)) {
+    for (const [, given, says] of ARGUMENTS.filter(([its]) => its === tool && part === 1)) {
       const { card } = Object(given) as { card?: unknown };
       await refused(given, typeof card === "string" ? card : null, says, JSON.stringify(given));
     }
 
-    for (const [i, [, what, make, move, says, text]] of REFUSED.filter(([its]) => its === tool).entries()) {
+    for (const [i, [, what, make, move, says, text]] of rows.entries()) {
       const card = `card-${i}`;
       const folder = newCard(checkout, `Card ${i}`);
       make(folder, t);
