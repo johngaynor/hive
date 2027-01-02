@@ -17,17 +17,19 @@
 //
 // The comb has as many lights across as the tile's width has room for, and scrolls, by
 // comb-scroll.js, once it has more rows than its window holds. The cell of a card
-// that needs you blinks, with a ring, and the line of the strip's last hour always blinks.
-// Each drawing has Herdr draw its whole window, so a timer asks for one only in a frame in
-// which a light of the picture changes, and only while the window can be seen. With Reduce
-// motion on in macOS, which motion.js reads, the comb stands still, and changes only as a
-// card does or a merge ages. How long a card has stood so is likewise drawn again only once
-// that says something else.
+// that needs you blinks, with a ring, that of a card whose tests run or wait shimmers, and
+// the line of the strip's last hour always blinks. The rented machines are at the comb's
+// sides. Each drawing has Herdr draw its whole window, so a timer asks for one only in a
+// frame in which a light of the picture changes, and only while the window can be seen.
+// With Reduce motion on in macOS, which motion.js reads, the comb stands still, and changes
+// only as a card or a machine does or a merge ages. How long a card has stood so is likewise
+// drawn again only once that says something else.
 //
-// main.js reads the cards, and the tile Test runs reads the machines, which tests.js
-// shares. What merged this reads itself, as merge-reads.js says: as it is made, every 5
-// seconds, and at once for other repos and when a card is gone, whose cell then waits for
-// that. This draws them, and says why there are no cards in the words of card-list.js.
+// main.js reads the cards, and the tile Test runs reads the machines and the runs, which
+// tests.js shares. What merged this reads itself, as merge-reads.js says: as it is made,
+// every 5 seconds, and at once for other repos and when a card is gone, whose cell then
+// waits for that. This draws them, and says why there are no cards in the words of
+// card-list.js.
 // With ALL chosen in the space selector, the cards are those of every space, as
 // all-spaces.js has them, and each row has the name of its space.
 // A card whose answer or resume is on its way counts as Working, as it does in the
@@ -60,7 +62,7 @@ import { ChatStarter, chatIcon } from "./space-chat.js";
 import { openStands } from "./stands-dialog.js";
 import { openStuck } from "./stuck-dialog.js";
 import { repoTag } from "./switch.js";
-import { machines } from "./tests.js";
+import { machines, testing } from "./tests.js";
 import { frame } from "./tile.js";
 import { NO_REPO } from "./watching.js";
 
@@ -138,6 +140,7 @@ export class NeedsSection {
     const now = Date.now();
     this.merges.goTo(at);
     this.comb.look(at, list.needs.cards, width, this.frames.now, this.merges, now);
+    this.comb.atTests(machines(), testing());
     this.merges.awaited = this.comb.awaits;
     this.painted = this.comb.compose(this.frame, true, now);
     this.times = timesOf(list.needs);

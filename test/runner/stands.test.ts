@@ -43,6 +43,22 @@ for (const [what, workers, machines, name = OWN] of MACHINES) {
     const stands = standsIn({ workers, waiting: ["/code/a", "/code/b"] }, "Studio.local", name);
     assert.deepEqual([stands.waiting, stands.machines.map(({ name, state, checkout }) => [name, state, checkout])], [2, machines]);
     assert.deepEqual(stands.running, workers.filter(({ state }) => state === "busy").map(({ name }) => `/code/${name}`), "each run that goes on counts, also the second one on this computer");
+    assert.deepEqual(stands.queued, ["/code/a", "/code/b"]);
+  });
+}
+
+/** Each row is the workers as the dispatcher has them and the checkout of each run that waits, and the checkouts that the panel gets as those whose tests run or wait. */
+const TESTING: [what: string, workers: WorkerState[], waiting: string[], testing: string[]][] = [
+  ["a run on another machine", [idle(OWN), busy("mini")], [], ["/code/mini"]],
+  ["a run that waits", [idle(OWN)], ["/code/a"], ["/code/a"]],
+  ["two runs on this computer", [busy(OWN), { ...busy(hostname()), checkout: "/code/second" }], [], ["/code/second", `/code/${OWN}`]],
+  ["shards of one checkout that run and wait, before another's run that waits,", [idle(OWN), { ...busy("mini"), checkout: "/code/b" }, { ...busy("mini-2"), checkout: "/code/b" }], ["/code/b", "/code/b", "/code/a"], ["/code/a", "/code/b"]],
+  ["no run", [idle(OWN), gone("mini"), off("mini-2")], [], []],
+];
+for (const [what, workers, waiting, testing] of TESTING) {
+  test(`the panel gets the checkout of each run that goes on or waits, once and sorted, with ${what}`, async (t) => {
+    await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers, waiting })));
+    assert.deepEqual((await lineNow()).testing, testing);
   });
 }
 
@@ -261,9 +277,11 @@ test("while the dispatcher's own worker is idle, this computer's row is busy wit
   const free = noteInUse(checkout)!;
   assert.deepEqual(await shows(), [[OWN, "busy", `${path.basename(checkout)}, in ${checkout}`, false]]);
   assert.ok(!("run" in (await lineNow()).rows[0]!), "the dispatcher can't cancel it");
+  assert.deepEqual((await lineNow()).testing, [checkout], "though the dispatcher doesn't say it");
   nameIt("john-ms-m5m");
   assert.deepEqual(await shows(), [["john-ms-m5m", "busy", `${path.basename(checkout)}, in ${checkout}`, false]]);
   rmSync(path.join(process.env.HOME!, ".hive/name"));
   free();
   assert.deepEqual(await shows(), [[OWN, "idle", null, true]]);
+  assert.deepEqual((await lineNow()).testing, []);
 });

@@ -1,7 +1,8 @@
 // Starts hive: none
 // The comb of the tile Needs you: which cell each card and each merge has, and that its
 // picture, with the strip of hours under it, is that of the design's own code,
-// comb-reference.js, light for light. Also how many machines are rented.
+// comb-reference.js, light for light. Also how many machines are rented, and which place
+// each of them has at the sides.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { NEEDS } from "../../herdr/mods/hive/answers.js";
@@ -38,21 +39,22 @@ const cellsOf = (comb: any): Record<string, string> => Object.fromEntries([...co
 /** How many rows the lattice has in the window, which are those that no card has to be there for. */
 const WINDOW = 5;
 
-/**
- * What the design's code draws in this `frame` for the cards of `comb` and for its caps at NOW, each on the cell that it
- * has there, scrolled as far as that is. `began` has the frame in which each card that needs you began to, by its folder.
- * `ages` are those of the merges that the strip counts, in hours, `flash` is the frame in which the caps began to flash,
- * if they do, and `rings` are those that run: the cell where each began, in which frame, and whether a merge began it.
- */
-function referenceOf(comb: any, frame = 0, began = new Map<string, number>(), { ages = [], flash = -99, rings = [] }: { ages?: number[]; flash?: number; rings?: [cell: string, from: number, big: boolean][] } = {}): any {
-  const reference: any = new Reference(null, { gw: comb.gw, cards: 0, layout: { minis: 0 } });
+/** The number by which the design's code has the machine at each place. */
+const SEAT = [2, 5, 0, 7, 3, 4, 1, 6];
+/** What the design's code draws beside the cards: the `ages` of the merges that the strip counts, in hours, the frame in which the caps began to `flash`, if they do, the `rings` that run, each as the cell where it began, in which frame, and whether a merge began it, the folders of the cards whose tests run, as `testing`, and whether the machine at each of the 8 places runs tests, as `busy`, which is empty for no machines. */
+type More = { ages?: number[]; flash?: number; rings?: [cell: string, from: number, big: boolean][]; testing?: string[]; busy?: boolean[] };
+/** What the design's code draws in this `frame` for the cards of `comb` and for its caps at NOW, each on the cell that it has there, scrolled as far as that is. `began` has the frame in which each card that needs you began to, by its folder. */
+function referenceOf(comb: any, frame = 0, began = new Map<string, number>(), { ages = [], flash = -99, rings = [], testing = [], busy = [] }: More = {}): any {
+  const reference: any = new Reference(null, { gw: comb.gw, cards: 0, layout: { minis: busy.length } });
+  busy.forEach((runs, place) => (reference.minis[SEAT[place]!] = runs));
   while (reference.rowsN < comb.rowsN) reference.grow();
   for (const { folder, at, steps } of comb.cards) {
     const { cx, cy } = comb.hex[comb.seats.get(folder)];
     const h = reference.hex.findIndex((cell: any) => cell.cx === cx && cell.cy === cy);
     reference.hex[h].state = 1;
-    // On its last stage, so that no tests run, and as far through it as gives these filled rows.
-    reference.cards.push({ h, s: 4, tot: 1, dwell: 5 * (1 - filledRows(at, steps.length) / 11), hold: began.has(folder) ? 1 : 0, t0: began.get(folder) ?? 0 });
+    // On the stage whose tests run, or on its last one, where none do, and as far through it as gives these filled rows.
+    const s = testing.includes(folder) ? 2 : 4;
+    reference.cards.push({ h, s, tot: 1, dwell: s + 1 - (5 * filledRows(at, steps.length)) / 11, hold: began.has(folder) ? 1 : 0, t0: began.get(folder) ?? 0 });
   }
   reference.T = frame;
   for (const { merge: { time }, cell } of comb.caps.values()) {
@@ -519,3 +521,124 @@ const RENTED: [what: string, machines: object[], count: number | null][] = [
 for (const [what, machines, count] of RENTED) {
   test(`${count ?? "an unknown number"} of the machines count as rented when ${what}`, () => assert.equal(rentedCount(machines), count));
 }
+
+test("the cards whose tests run or wait shimmer as the design's do, light for light, in each of 13 frames, and not in the still picture", () => {
+  const now = cards(12).map((card, i) => (i === 4 ? { ...card, status: "Stuck" } : card));
+  const comb = combOf(now);
+  // They are at every step in turn, and card-5 needs you too. One isn't in the comb.
+  const testing = [2, 3, 4, 5, 6, 7].map((i) => `/code/card-${i}`);
+  const still = comb.compose(null);
+  assert.equal(comb.compose(0).includes(12), false);
+  comb.atTests([], [...testing, "/code/elsewhere"]);
+  const pictures = new Set<string>();
+  for (let frame = 0; frame <= 12; frame++) {
+    const grid = comb.compose(frame);
+    assert.deepEqual([...grid], [...referenceOf(comb, frame, new Map([["/code/card-5", 0]]), { testing }).buf], `frame ${frame}`);
+    pictures.add([...grid].map((color, i) => (color === 12 ? i : "")).join(""));
+  }
+  assert.equal(pictures.size, 3, "every third light, which moves");
+  assert.deepEqual(comb.compose(null), still);
+});
+
+/** Each row is the cards, the folders whose tests run or wait, and whether a cell of a card shimmers then. */
+const SHIMMERS: [what: string, now: object[], testing: string[], shimmers: boolean][] = [
+  ["no tests run", [a], [], false],
+  ["a card's tests run", [a, b], ["/code/b"], true],
+  ["only the tests of what has no cell run", [a, { ...b, status: "Finished" }], ["/code/b", "/code/elsewhere"], false],
+];
+for (const [what, now, testing, shimmers] of SHIMMERS) {
+  test(`${shimmers ? "a cell" : "no cell"} of the comb shimmers when ${what}`, () => {
+    const comb = combOf(now);
+    comb.atTests([], testing);
+    assert.equal(comb.compose(0).includes(12), shimmers);
+  });
+}
+
+test("8 rented machines at the sides of the comb are the design's picture, light for light", () => {
+  const busy = [true, false, false, true, true, false, true, false];
+  for (const gw of [245, 89]) {
+    const comb = combOf(cards(7), gw);
+    comb.atTests([...OWN, ...busy.map((runs, i) => machine(`rent-${i + 1}`, runs ? "busy" : "idle"))], []);
+    const grid = comb.compose();
+    assert.deepEqual([...grid], [...referenceOf(comb, 0, new Map(), { busy }).buf]);
+  }
+});
+
+test("while the comb scrolls, the slabs stay where they are and the shimmer goes with its cells, light for light as the design has it", () => {
+  const busy = [true, false, false, true, true, false, true, false];
+  const comb = combOf(cards(120));
+  const testing: string[] = comb.cards.filter((_: object, i: number) => i % 3 === 0).map(({ folder }: { folder: string }) => folder);
+  comb.atTests(busy.map((runs, i) => machine(`rent-${i + 1}`, runs ? "busy" : "idle")), testing);
+  for (let off = 0; off <= 17; off++) {
+    assert.equal(comb.off, off);
+    assert.deepEqual([...comb.compose(5)], [...referenceOf(comb, 5, new Map(), { testing, busy }).buf], `${off} lights down`);
+    comb.scrollBy(1);
+  }
+});
+
+/** The colours of the 9 by 4 lights of a slab, row by row: those of its top row, its middle row, its foot row, its feet and its light. */
+const slabOf = (top: number, middle: number, foot: number, feet: number, light: number) => [Array(9).fill(top), [...Array(8).fill(middle), light], Array(9).fill(foot), [0, feet, 0, 0, 0, 0, 0, feet, 0]];
+const DARK = slabOf(0, 0, 0, 0, 0);
+const [AT_WORK, AT_REST, OUT_OF_REACH] = [slabOf(11, 9, 8, 7, 14), slabOf(5, 4, 3, 2, 14), slabOf(2, 2, 1, 1, 13)];
+const PRICED = { rented: { price: 0.17, since: null, cost: null } };
+/** Each row is a machine, and the lights at the first place then, in a picture 245 lights wide unless it says otherwise. */
+const SLABS: [what: string, its: object, slab: number[][], gw?: number][] = [
+  ["a rented machine that runs tests", machine("rent-1", "busy"), AT_WORK],
+  ["an idle rented machine", machine("rent-1", "idle"), AT_REST],
+  ["a rented machine that is switched off", machine("rent-1", "off"), AT_REST],
+  ["a rented machine that is connected and can't run tests", machine("rent-1", "unreachable"), OUT_OF_REACH],
+  ["a rented machine that is lost", { ...machine("rent-1", "unreachable", false), ...PRICED }, OUT_OF_REACH],
+  ["a rented machine that runs tests and hasn't been heard from since the dispatcher started again", { ...machine("rent-1", "busy", false), ...PRICED }, AT_WORK],
+  ["a rented machine that is switched off and lost", { ...machine("rent-1", "off", false), ...PRICED }, DARK],
+  ["a machine of your own that runs tests", machine("mini", "busy", false), DARK],
+  ["a machine of your own that is lost", machine("mini", "unreachable", false), DARK],
+  ["a rented machine in the narrowest picture with room for both sides", machine("rent-1", "busy"), AT_WORK, 28],
+  ["a rented machine in a picture too narrow for both sides", machine("rent-1", "busy"), DARK, 27],
+];
+for (const [what, its, slab, gw = 245] of SLABS) {
+  test(`${what} ${slab === DARK ? "isn't at the sides of the comb" : "is a slab at the side of the comb, in the colours of how it stands"}`, () => {
+    const comb = combOf([], gw);
+    comb.atTests([...OWN, its], []);
+    const grid = comb.compose(null);
+    assert.deepEqual(Array.from({ length: 4 }, (_, y) => [...grid.subarray((3 + y) * gw + 1, (3 + y) * gw + 10)]), slab);
+  });
+}
+
+/** The name of the machine at each of the 8 places whose slab is lit in the picture, with a dash for a dark one, and a bar between the left side and the right. */
+function placed(comb: any): string {
+  const grid = comb.compose();
+  const names = new Map([...comb.places].map(([name, place]: [string, number]) => [place, name]));
+  const at = Array.from({ length: 8 }, (_, i) => (grid[(3 + (i % 4) * 11) * 245 + (i < 4 ? 1 : 235)] === 0 ? "-" : names.get(i)));
+  return [at.slice(0, 4), at.slice(4)].map((side) => side.join(" ")).join(" | ");
+}
+/** Rented machines by their names, those with a * busy and those with a ! lost. */
+const rented = (names: string) => names.split(" ").map((name) => {
+  const [is, state] = [name.slice(0, 1), name.endsWith("*") ? "busy" : name.endsWith("!") ? "unreachable" : "idle"];
+  return { ...machine(is, state, state !== "unreachable"), ...PRICED };
+});
+/** Each row is a look at the machines after the one in the row before, and the names at the places then. */
+const STANDING: [what: string, machines: object[], places: string][] = [
+  ["the first look, by their names", rented("c a* b"), "a b c - | - - - -"],
+  ["one gone", rented("a* c"), "a - c - | - - - -"],
+  ["new ones, which take the free places from the top of the left", rented("a* c e d"), "a d c e | - - - -"],
+  ["one busy, one idle and one lost", rented("a c! d* e"), "a d c e | - - - -"],
+  ["more of them than there are places", rented("a b c! d e f g h i"), "a d c e | b f g h"],
+  ["the one without a place busy, which takes that of the last idle one by name", rented("a b c! d e f g h i*"), "a d c e | b f g i"],
+  ["the one without a place idle still", rented("a b c d e f g h i"), "a d c e | b f g i"],
+  ["as many busy as there are places", rented("a* b* c* d* e* f* g* h i*"), "a d c e | b f g i"],
+  ["one more busy than there are places, which waits", rented("a* b* c* d* e* f* g* h* i*"), "a d c e | b f g i"],
+  ["one of the busy ones idle", rented("a* b* c* d* e* f* g h* i*"), "a d c e | b f h i"],
+  ["nothing known of the machines", [], "- - - - | - - - -"],
+  ["the same again", rented("a* b* c* d* e* f* g h* i*"), "a d c e | b f h i"],
+  ["a dispatcher that doesn't say which are rented", [machine("a", "busy", null)], "- - - - | - - - -"],
+  ["some of them again", rented("b d i"), "- d - - | b - - i"],
+  ["none rented", OWN, "- - - - | - - - -"],
+  ["one rented again, which has no place from before", rented("i"), "i - - - | - - - -"],
+];
+test("a rented machine keeps its place at the sides of the comb while it is drawn, and loses it only to one that runs tests", () => {
+  const comb = combOf([]);
+  assert.deepEqual(STANDING.map(([what, machines]) => {
+    comb.atTests(machines, []);
+    return [what, placed(comb)];
+  }), STANDING.map(([what, , places]) => [what, places]));
+});

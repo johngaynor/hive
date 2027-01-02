@@ -8,23 +8,28 @@
 // it. As a card merges, its cell flashes, and a ring of the edges of the cells around it
 // runs outward, as a fainter one does when a card goes to its next step. The picture goes
 // by the number of the frame, which Frames counts, or is asked for as one that stands
-// still, where a cell that needs you is steadily red and there is no ring and no flash.
+// still, where a cell that needs you is steadily red and there is no ring and no flash. The
+// top row that is filled of a card's cell shimmers while tests of its worktree run or wait,
+// as far as testing() of tests.js has them, but not in the still picture.
+//
+// At each side of the cells are up to 4 of the rented machines, each a slab on two feet, in
+// the colours of how it stands. A machine keeps its place while it is there.
 //
 // A card merges in the events file before its worktree goes, and the two are read apart. So
 // a card that is gone keeps its cell as it was until a read of the merges that began after
 // that has ended, which says whether the cell gets a cap or is empty.
 //
-// With more rows of cells than the window holds, the comb scrolls by whole lights. This
-// keeps how far, and says how many cards that need you are out of view. comb-scroll.js
-// has what you scroll it with. The strip stays where it is.
+// With more rows of cells than the window holds, the comb scrolls by whole lights, and the
+// machines and the strip stay where they are. This keeps how far, and says how many cards
+// that need you are out of view. comb-scroll.js has what you scroll it with.
 //
 // The lattice, the order of its cells and the look of all of this are those of the design's
 // own code, test/herdr/comb-reference.js, which the tests hold this to, light for light.
-// Three things differ: the first card gets the cell nearest to the middle of the window,
-// which there depends on chance, a row below the window that has no room for a cell, as
-// every second one in a narrow tile, is passed over, and a cap is grey from 23 hours on and
-// not just after that, as the merges of the strip's oldest block are. What else the design
-// has isn't here: the shimmer of a card whose tests run, and the machines.
+// That has no look for a machine that can't be reached. Three things differ: the first card
+// gets the cell nearest to the middle of the window, which there depends on chance, a row
+// below the window that has no room for a cell, as every second one in a narrow tile, is
+// passed over, and a cap is grey from 23 hours on and not just after that, as the merges of
+// the strip's oldest block are.
 import { NEEDS } from "./answers.js";
 
 /** The colours of the lights, by their number in the picture. 0 is no light, 1 to 5 are the design system's grey-5 to grey-1, 6 to 12 honey-dark, honey-shadow, honey-deep, honey, honey-light, honey-pale and honey-glint, 13 is unreachable and 14 reachable. */
@@ -40,6 +45,9 @@ const HONEY = 9;
 const PALE = 11;
 const GLINT = 12;
 const RED = 13;
+/** The colours of a slab by how its machine stands: its top row, its middle row, its foot row, its feet and the light at the right end of its middle row. One that is switched off looks as an idle one. */
+const IDLE_SLAB = [5, 4, 3, 2, 14];
+const SLAB_COLORS = { busy: [PALE, HONEY, DEEP, 7, 14], idle: IDLE_SLAB, off: IDLE_SLAB, unreachable: [2, 2, 1, 1, RED] };
 
 const HOUR = 60 * 60 * 1000;
 /** How many hours back a merge shows, which is also how many blocks the strip has. */
@@ -180,6 +188,17 @@ const RUN = 16;
 const SPEED = 0.9;
 /** The colour of the edges that a ring has reached when it has run `far`, in cells. */
 const runColor = (isMerge, far) => (isMerge ? (far < 5 ? HONEY : DEEP) : far < 4 ? LIGHTER : far < 9 ? GREY : DIM);
+/** How many machines have a place at the sides, the first half of them at the left, from the top down. */
+const PLACES = 8;
+/** The lights of a slab, each as how far it is from the slab's corner, to the right and down, and which of its colours it has. */
+export const SLAB = [
+  ...[0, 1, 2].flatMap((y) => Array.from({ length: 9 }, (_, x) => [x, y, x === 8 && y === 1 ? 4 : y])),
+  [1, 3, 3],
+  [7, 3, 3],
+];
+/** How many frames the shimmer stands before it moves by a light, and how far apart its bright lights are. */
+const SHIMMER = 4;
+const APART = 3;
 
 /** Whether the row of cells `row` is whole inside the window. */
 const isInside = (row) => row * DOWN + TOP + UP < WINDOW - 1;
@@ -243,6 +262,12 @@ export class Comb {
   caps = new Map();
   /** The rings that run: the cell in whose middle each began, the frame `from` which it runs, and whether a merge began it, or else a card that went to its next step. */
   runs = [];
+  /** The folders whose tests run or wait, of cards and others. */
+  testing = new Set();
+  /** The place at the sides of each machine that was drawn when it was last known which are rented, by its name: 0 to 3 at the left from the top down, and 4 to 7 at the right. */
+  places = new Map();
+  /** The machines that are drawn now, each with its `place` and its `state`. */
+  standing = [];
   /** The Herdr space, the repo and the width that this is laid out for. */
   of = null;
   /** How many lights the comb is scrolled down, from 0 to `most`, and the pixels that the wheel turned beyond that, less than a light's pitch. */
@@ -359,6 +384,35 @@ export class Comb {
     for (const by of [this.seats, this.known, this.gone, this.steps]) by.delete(folder);
   }
 
+  /**
+   * Gives each rented machine of `machines`, as tests.js shares them, a place at the sides, 8 at most, and takes the folders
+   * whose tests run or wait, as `testing` there. Those that run tests come first, then those that had a place, which they keep,
+   * and then the others by name, which take the free places. While it isn't known which are rented, none is drawn, and each
+   * that is still there after that has its place from before.
+   */
+  atTests(machines, testing) {
+    this.testing = new Set(testing);
+    this.standing = [];
+    if (rentedCount(machines) === null) return;
+    const had = this.places;
+    const byName = (a, b) => (a.name < b.name ? -1 : 1);
+    const drawn = machines.filter(isRentedOrLost)
+      .sort((a, b) => (b.state === "busy") - (a.state === "busy") || had.has(b.name) - had.has(a.name) || byName(a, b))
+      .slice(0, PLACES);
+    this.places = new Map(drawn.filter(({ name }) => had.has(name)).map(({ name }) => [name, had.get(name)]));
+    const taken = new Set(this.places.values());
+    const free = Array.from({ length: PLACES }, (_, place) => place).filter((place) => !taken.has(place));
+    for (const { name } of drawn.filter(({ name }) => !had.has(name)).sort(byName)) this.places.set(name, free.shift());
+    this.standing = drawn.map(({ name, state }) => ({ place: this.places.get(name), state }));
+  }
+
+  /** The slab of each machine that is drawn: how many lights its corner is from the left and the top of the picture, as `x` and `y`, and its `colors`. None in a picture so narrow that the two sides would meet. */
+  get slabs() {
+    if (this.gw < 2 * SIDE) return [];
+    const half = PLACES / 2;
+    return this.standing.map(({ place, state }) => ({ x: place < half ? 1 : this.gw - 10, y: 3 + (place % half) * 11, colors: SLAB_COLORS[state] }));
+  }
+
   /** How many reads of the merges had begun when the last of the cards went that keep their cells for now, for which a later one has to end, or null with none. */
   get awaits() {
     return this.gone.size === 0 ? null : Math.max(...this.gone.values());
@@ -443,11 +497,12 @@ export class Comb {
     });
   }
 
-  /** The picture in `frame`, or the one that stands still for null, at the time `now`, by which the merges age: the colour of each light, as its number in COLORS, row by row. It has the rows of the comb that are in its window, and under them the strip. `withAlarms` is as composeAll takes it. */
+  /** The picture in `frame`, or the one that stands still for null, at the time `now`, by which the merges age: the colour of each light, as its number in COLORS, row by row. It has the rows of the comb that are in its window, with the machines at their sides, and under them the strip. `withAlarms` is as composeAll takes it. */
   compose(frame = 0, withAlarms = true, now = Date.now()) {
     const { gw, off } = this;
     const grid = new Uint8Array(gw * HIGH);
     grid.set(this.composeAll(frame, withAlarms, now).subarray(off * gw, (off + WINDOW) * gw));
+    for (const { x, y, colors } of this.slabs) for (const [right, down, part] of SLAB) grid[(y + down) * gw + x + right] = colors[part]; // No cell nor ring goes that far to a side.
     this.drawStrip(grid, frame, now);
     return grid;
   }
@@ -465,7 +520,7 @@ export class Comb {
     });
   }
 
-  /** The comb alone in `frame` at the time `now`, the whole of it, `rows` high. Without `withAlarms`, it has neither the dotted rings nor the lights at the middle of the cards that need you, but still the colour of their edges. */
+  /** The cells of the whole comb in `frame` at the time `now`, `rows` high, without the machines and the strip, which don't scroll with it. Without `withAlarms`, it has neither the dotted rings nor the lights at the middle of the cards that need you, but still the colour of their edges. */
   composeAll(frame, withAlarms = true, now = Date.now()) {
     const { gw, hex, rows } = this;
     const grid = new Uint8Array(gw * rows);
@@ -492,9 +547,13 @@ export class Comb {
     for (const { folder, at, steps } of this.cards) {
       const { cx, cy } = hex[this.seats.get(folder)];
       const filled = filledRows(at, steps.length);
+      const shimmers = frame !== null && this.testing.has(folder);
       FILL.slice(0, filled).forEach(([y, from, to], k) => {
-        const color = k === filled - 1 ? PALE : k < filled * 0.45 ? DEEP : HONEY;
+        const isTop = k === filled - 1;
+        const color = isTop ? PALE : k < filled * 0.45 ? DEEP : HONEY;
         setRow(cy + y, cx + from, cx + to, color);
+        if (!isTop || !shimmers) return;
+        for (let x = from; x <= to; x++) if ((Math.floor(frame / SHIMMER) + cx + x) % APART === 0) set(cx + x, cy + y, GLINT);
       });
       const needs = this.needing.has(folder);
       for (const [x, y] of EDGE) set(cx + x, cy + y, needs ? alarm : HONEY);
@@ -506,6 +565,9 @@ export class Comb {
     return grid;
   }
 }
+
+/** Whether a machine is a rented one that is connected, or one that has a price and can't be reached or has a run. The dispatcher has such a run, but not yet that the machine is connected, from when it starts again until the machine's worker asks it for something. */
+const isRentedOrLost = ({ isRented, rented, state }) => isRented || (rented !== undefined && ["unreachable", "busy"].includes(state));
 
 /** How many of `machines`, as tests.js shares them, are rented and connected, or null when that isn't known: before the first read, when the dispatcher can't say how its machines stand, and when it is of an older hive, which doesn't say which are rented. */
 export function rentedCount(machines) {

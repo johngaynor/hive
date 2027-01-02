@@ -4,8 +4,9 @@
 // slow in Herdr, which stops a drawing after about 50 ms. So the picture is painted cell by
 // cell, the lights of a cell's edge apart from those that fill it, with a path for each
 // colour. The path of each shape is built once and kept, whatever its colour. There are few
-// shapes, since those that fill a cell differ only by how high they go, and so a drawing
-// with many cards mostly places the same ones.
+// shapes, since those that fill a cell differ only by how high they go, and in the 3 places
+// that the shimmer of its top row can have, and so a drawing with many cards mostly places
+// the same ones. The machines at the sides are painted the same way, a box for each.
 //
 // What a card that needs you has over its cell, which is the light at its middle and its
 // ring, is painted over all the cells, in a box of its own. Painted with the cells, each
@@ -19,9 +20,9 @@
 // is its line and the rows over it. The words under it are text, and no part of the picture.
 import { PathBuilder, div } from "gpui-kit";
 import { NEEDS } from "./answers.js";
-import { ASIDE, COLORS, Comb, EDGE, FILL, LIGHT, PITCH, RING, STRIP, TILE_HIGH, UP, WINDOW, WORDS, WORDS_GAP, blocksOf, pictureOf, wordsOf } from "./comb.js";
+import { ASIDE, COLORS, Comb, EDGE, FILL, LIGHT, PITCH, RING, SLAB, STRIP, TILE_HIGH, UP, WINDOW, WORDS, WORDS_GAP, blocksOf, pictureOf, wordsOf } from "./comb.js";
 
-/** How big the box of a cell or a ring is, in pixels. What is in it is at its top left and is smaller, but in this one each pixel is a whole 2 percent. */
+/** How big the box of a cell, a ring or a machine is, in pixels. What is in it is at its top left and is smaller, but in this one each pixel is a whole 2 percent. */
 const BOX = 50;
 /** How many lights beside each other fit in it. */
 const ACROSS = 16;
@@ -74,8 +75,14 @@ export function paintComb(comb, width, frame, now = Date.now()) {
     }
     const fills = new Map();
     for (const [y, from, to] of FILL) {
-      const color = grid[(cy + y) * gw + cx + from] ?? 0;
-      if (color !== 0) add(fills, color, [y + UP, from + ASIDE, to + ASIDE]);
+      // The lights of a row that are beside each other in one colour go together, which is all of a row but for one that shimmers.
+      const at = (cy + y) * gw + cx;
+      for (let x = from, start = from; x <= to; x++) {
+        const color = grid[at + x] ?? 0;
+        if (x < to && (grid[at + x + 1] ?? 0) === color) continue;
+        if (color !== 0) add(fills, color, [y + UP, start + ASIDE, x + ASIDE]);
+        start = x + 1;
+      }
     }
     return boxOf(cx - ASIDE, cy - UP - off, [...edges, ...fills]);
   });
@@ -87,8 +94,13 @@ export function paintComb(comb, width, frame, now = Date.now()) {
     }
     return boxOf(cx - RING, cy - RING - off, [...over]);
   });
+  const slabs = comb.slabs.map(({ x, y, colors }) => {
+    const lights = new Map();
+    for (const [right, down, part] of SLAB) add(lights, colors[part], [down, right, right]);
+    return boxOf(x, y, [...lights]); // Where it is in the window, however far the comb is scrolled.
+  });
   return div().id("needs-comb").relative().left(left).flex_none().w(wide).h(high)
-    .child(div().absolute().left(0).top(0).w(wide).h(WINDOW * PITCH).overflow_hidden().children(cells).children(alarms))
+    .child(div().absolute().left(0).top(0).w(wide).h(WINDOW * PITCH).overflow_hidden().children(cells).children(alarms).children(slabs))
     .children(stripOf(strip, gw));
 }
 
@@ -131,10 +143,14 @@ export function sampleComb(count, needs) {
   return comb;
 }
 
-/** What `herdr-app check` draws, so that a mistake in the picture fails it: the whole picture of such a comb, whose first `needy` cards need you. There is a picture for each of the `frames`, where null is the one that stands still. */
-export function combSamples(count, needy = 0, frames = [0]) {
+/** What `herdr-app check` draws, so that a mistake in the picture fails it: the whole picture of such a comb, whose first `needy` cards need you. There is a picture for each of the `frames`, where null is the one that stands still. With `atWork`, the tests of every second card run, and 8 rented machines are at the sides, of each look. */
+export function combSamples(count, needy = 0, frames = [0], atWork = false) {
   const comb = sampleComb(count, (i) => i < needy);
-  return frames.map((frame) => div().id(`comb-sample-${count}-${needy}-${frame}`).flex_none().w(768).h(TILE_HIGH).child(paintComb(comb, 768, frame)));
+  if (atWork) {
+    const machines = Array.from({ length: 8 }, (_, i) => ({ name: `rent-${i + 1}`, state: ["busy", "idle", "unreachable"][i % 3], isRented: true }));
+    comb.atTests(machines, comb.cards.filter((_, i) => i % 2 === 0).map(({ folder }) => folder));
+  }
+  return frames.map((frame) => div().id(`comb-sample-${count}-${needy}-${frame}${atWork ? "-work" : ""}`).flex_none().w(768).h(TILE_HIGH).child(paintComb(comb, 768, frame)));
 }
 
 /** The same with 40 cards, of which 20 then merge and one goes to its next step, beside a merge of each of the last 24 hours, in `frame`, or standing still for null. Both begin in the frame 0. */
