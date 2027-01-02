@@ -50,9 +50,10 @@ While a card's step has subagents open, hive notes them in `hive-subagents.txt` 
 - **What an agent's own `git fetch origin` writes:** `FETCH_HEAD`, in the shared git folder and in that of each worktree, and the reflogs of origin's branches, in the `logs/refs/remotes` of the shared one. The fetch runs outside the sandbox and follows a link at either, so a command could have had it empty, make or add a line to any file that you can write. This leaves:
   - **A link that was there before the session started,** which the fetch still follows.
   - **Off a Mac, the `FETCH_HEAD` of a worktree that is made after the session started,** and a `logs/refs/remotes` that wasn't there as it started. hive doesn't name that one to the sandbox then, since the sandbox there could make an empty file in its place, in which git can keep no reflogs. When hive can't tell whether it is there, the session doesn't start, and hive says why.
+  - **A `logs` folder that a command makes elsewhere and moves into place,** with a link in its `refs/remotes`. hive names only `logs/refs/remotes` to the sandbox, and not the folders above it, which git has to be able to make for a commit in a repo with no reflogs yet, such as a bare one. So it goes by the sandbox alone whether such a move works, which hive doesn't check.
   - **The other files that git writes for a fetch,** which commits need, and which hive doesn't look at. One is the reflog of a local branch that one of origin's branches was made a symbolic ref to.
 
-A command can still write the rest of the card's own git folder and of the shared one, which commits need.
+A command can still write the rest of the card's own git folder and of the shared one, which commits need. Git in the sandbox that writes or removes the reflogs of origin's branches fails, such as `git gc`, which goes through all reflogs. A commit can start that by itself, and is made all the same when it fails.
 
 **So a script of an agent's can put another file in the place of one in git's objects,** under the hash of the real one. hive's tests do that with the `hive.yaml` of origin's newest commit, and git gives the other one as if it were real. When it is the commit or its root tree that was replaced, git was seen to refuse it by itself.
 

@@ -905,7 +905,9 @@ function sandboxOf(repo: unknown, { folder, may, push, trial, others = [], skill
 /**
  * The folder where git keeps the reflogs of origin's branches, for all worktrees,
  * which no commit needs. Unless this is a Mac, it is left out when it isn't there:
- * the sandbox may make an empty file in its place, in which git can keep none.
+ * the sandbox may make an empty file in its place, in which git can keep none. The
+ * folders above aren't named, since a commit makes them in a repo with no reflogs
+ * yet. So it goes by the sandbox whether a command can move a `logs` of its own there.
  */
 function remoteReflogs(shared: string): string[] {
   const folder = path.join(shared, "logs", "refs", "remotes");
