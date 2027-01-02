@@ -81,7 +81,8 @@ const inPart = (list, part) => list.slice(...stretchOf(list.length, part));
 /**
  * The picture of `comb` in a tile that is `width` wide, which the comb has looked at, in `frame`, or standing still for null, at
  * the time `now`. What is in it goes by its corner. With a `part`, such as [1, 2] for the first of two, it has only that
- * stretch of its cells, of what is over them, of the slabs and of the blocks of the strip, for a check that hasn't the time for all.
+ * stretch of the pieces of its cells, of what is over them, of the slabs and of the blocks of the strip, for a check that hasn't the
+ * time for all. So a cell can have its fill in one part and its edge in the next.
  */
 export function paintComb(comb, width, frame, now = Date.now(), part = ALL) {
   const { gw, wide, high, left } = pictureOf(width);
@@ -92,7 +93,7 @@ export function paintComb(comb, width, frame, now = Date.now(), part = ALL) {
     const out = kind === "over" ? RING : UP; // How many lights it goes up and down from the middle at most.
     return cy + out >= off && cy - out < off + WINDOW;
   });
-  // A part has its stretch of the cells and its stretch of what is over them, in the order of all the pieces.
+  // A part has its stretch of the pieces of the cells and its stretch of what is over them, in the order of all the pieces.
   const inThis = new Set([false, true].flatMap((over) => inPart(showing.filter(({ kind }) => (kind === "over") === over), part)));
   const cells = showing.filter((piece) => inThis.has(piece)).flatMap((piece) => PAINTERS[piece.kind]({ ...piece, cy: piece.cy - off }));
   const slabs = inPart(comb.slabs, part).map(({ x, y, colors }) => {
