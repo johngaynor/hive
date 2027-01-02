@@ -178,7 +178,9 @@ test("the main agent is allowed each git and gh command that its steps tell it t
 
 /** The commands of a card's main agent that run outside its sandbox, with what it may push. */
 const MAIN_OUTSIDE = (...pushes: string[]) => ["hive test", "hive test *", "git fetch origin", ...pushes, ...["pr create", "pr edit", "pr view", "pr list", "pr checks", "pr diff", "run view", "run list", "issue view", "issue list"].map((command) => `gh ${command} *`)];
-const CARD_PUSHES = [`git push origin ${CARD}`, `git push -u origin ${CARD}`, `git push --set-upstream origin ${CARD}`];
+/** The card's branch by its full name on both sides, so that git follows no symbolic ref to where it pushes. */
+const CARD_REF = `refs/heads/${CARD}:refs/heads/${CARD}`;
+const CARD_PUSHES = [CARD, CARD_REF].flatMap((what) => [`git push origin ${what}`, `git push -u origin ${what}`, `git push --set-upstream origin ${what}`]);
 
 /** Files of hive's that are there as a session starts: one in the git folder of the card's worktree, and one in the shared git folder. */
 const [OWN_FILE, SHARED_FILE] = ["hive-output.txt", "hive-output-other.txt"];
@@ -1159,6 +1161,7 @@ const WRITES = [">", ">>", ">|", ">&", "&>", "&>>", ">!", ">>|", ">>!", ">&|", "
 const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["git push origin card/x", "refused", true],
   [`git push -u origin ${CARD}`, "refused", true],
+  [`git push -u origin ${CARD_REF}`, "refused", true],
   ["gh pr create", "refused", true],
   ["gh pr create --title x --body y", "refused", true],
   ["gh pr edit 1 --title x", "refused", true],
@@ -1167,9 +1170,10 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["git fetch origin", "nothing", true],
   ["gh pr view 1", "nothing", true],
   ["git fetch origin", "nothing"],
-  [`git push -u origin ${CARD}`, "nothing"],
-  [`git push origin ${CARD}`, "nothing"],
-  [`git push --set-upstream origin ${CARD}`, "nothing"],
+  ...["", " -u", " --set-upstream"].flatMap((flag): [string, string][] => [
+    [`git push${flag} origin ${CARD}`, `git push${flag} origin ${CARD_REF}`],
+    [`git push${flag} origin ${CARD_REF}`, "nothing"],
+  ]),
   ["hive test", "nothing"],
   ["hive test step tests", "nothing"],
   ["hive test --changed", "nothing"],
@@ -1210,6 +1214,8 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["git push -u origin main", "refused"],
   [`git push origin ${CARD}:main`, "refused"],
   ["git push origin HEAD:main", "refused"],
+  ...[`refs/heads/${CARD}:refs/heads/main`, `refs/heads/main:refs/heads/${CARD}`, `${CARD}:refs/heads/${CARD}`, `+${CARD_REF}`].map((what): [string, string] => [`git push origin ${what}`, "refused"]),
+  [`git push -f origin ${CARD_REF}`, "refused"],
   [`git push origin +${CARD}`, "refused"],
   [`git push -f origin ${CARD}`, "refused"],
   [`git push --force-with-lease origin ${CARD}`, "refused"],
@@ -4024,6 +4030,7 @@ test("a refusal says why, and what to run instead", async (t) => {
     const expected = through === "find" ? `Run git on its own, not through ${through}, which gives it words that hive can't see.` : wrappedGh;
     assert.equal(await guardWhy(args, folder, { command }), expected, `${command} is refused as gh is behind a wrapper`);
   }
+  assert.equal(await guardWhy(args, folder, { command: "git push origin main" }), `Push only with \`git push -u origin ${CARD_REF}\`, or \`git push -u origin ${CARD}\`, which runs as that one, never forced and to no other branch.`, "a push to another branch is refused with how to push");
   for (const after of NOT_AREAS) assert.equal(await guardWhy(args, folder, { command: `hive test ${after}` }), `Run the tests as ${TEST_FORM}.`, `hive test ${after} is refused with how to run the tests`);
   assert.ok((await guardWhy(args, folder, { command: "hive test watch/*" })).includes(`: ${TEST_FORM}; `), "a name with a * is refused with the forms that are taken");
   const onlyHuman = "No agent may run hive mcp or hive secret, since only the human approves an MCP server and keeps a secret, and only Claude Code itself runs hive mcp serve and hive mcp headers. Ask the human to run any of the others.";
@@ -4059,6 +4066,14 @@ test("a refusal says why, and what to run instead", async (t) => {
     const why = (await guardWhy(trial.args, trial.folder, { command })).replace(new RegExp(` ${onlyHuman}$`), ""); // The refusal of a command with another in it ends with that too.
     assert.match(why, /no push, since this session may push no branch; and `gh` with `pr view`, `pr list`, `pr checks`, `pr diff`, `run view`, `run list`, `issue view` or `issue list`\.$/, `${command} is refused in a trial with the forms that are taken there`);
     assert.doesNotMatch(why, /pr create|pr edit|body/, `the refusal of ${command} in a trial names nothing that is refused there`);
+  }
+  // A session on the default branch, or on none, may push nothing.
+  const onMain = clonedRepo(t).checkout;
+  for (const where of ["the default branch", "no branch"]) {
+    if (where === "no branch") git(onMain, "checkout", "--quiet", "--detach");
+    const build = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+    await runStep(factory, factory.steps.build!, newRun("A card", onMain));
+    for (const what of ["main", "refs/heads/main:refs/heads/main"]) assert.equal(await guardWhy(build.calls()[0]!.args, onMain, { command: `git push origin ${what}` }), "Push only with no push, since this session may push no branch.", `a push of ${what} is refused on ${where}`);
   }
 });
 
@@ -4100,6 +4115,54 @@ test("the commands that run outside the sandbox run only in the card's own folde
   renameSync(`${gitDir}-moved`, gitDir);
   for (const command of PLACED) assert.equal(await guardSays(args, folder, { command }), "nothing", `${command} runs again once it has that`);
 });
+
+test("a push of the card's branch goes to that branch on origin, also once the agent made it a symbolic ref to main", async (t) => {
+  const { args, folder, checkout } = await cardSession(t);
+  const origin = git(checkout, "remote", "get-url", "origin");
+  const before = git(origin, "rev-parse", "refs/heads/main");
+  writeFileSync(path.join(checkout, "more.txt"), "More\n");
+  commitAll(checkout);
+  const ahead = git(checkout, "rev-parse", "refs/heads/main");
+  assert.notEqual(ahead, before, "main here is ahead of origin's");
+  git(checkout, "symbolic-ref", `refs/heads/${CARD}`, "refs/heads/main"); // As a script of the agent's could.
+  const command = `git push -u origin ${CARD}`;
+  const says = await guardSays(args, folder, { command });
+  execFileSync("sh", ["-c", says === "nothing" ? command : says], { cwd: folder, stdio: "pipe" }); // As Claude Code runs it.
+  assert.equal(git(origin, "rev-parse", "refs/heads/main"), before, "origin's main is where it was");
+  assert.equal(git(origin, "rev-parse", `refs/heads/${CARD}`), ahead, "origin's branch of the card has the commits");
+});
+
+/** Each row is a form of the HEAD that names the card's branch as a step starts, each of which git takes, what makes it, and the branch that the card's one is a symbolic ref to. */
+const SYMBOLIC: [form: string, head: (file: string) => void, other: string][] = [
+  ["as git writes it", () => {}, "main"],
+  ["as git writes it", () => {}, "card/another"],
+  ["with more space around it", (file) => writeFileSync(file, `ref:\t refs/heads/${CARD} \n`), "card/another"],
+  [
+    "by a link",
+    (file) => {
+      rmSync(file);
+      symlinkSync(`refs/heads/${CARD}`, file);
+    },
+    "card/another",
+  ],
+];
+
+for (const [form, head, other] of SYMBOLIC) {
+  test(`a step that starts while the card's branch, which HEAD names ${form}, is a symbolic ref to ${other} may push the card's own branch and no other`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const folder = path.join(path.dirname(checkout), "card");
+    git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
+    if (other !== "main") git(checkout, "branch", other);
+    git(checkout, "symbolic-ref", `refs/heads/${CARD}`, `refs/heads/${other}`);
+    head(path.join(checkout, ".git/worktrees/card/HEAD"));
+    assert.equal(git(folder, "branch", "--show-current"), other, "git follows it");
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+    await runStep(factory, factory.steps.build!, newRun("A card", folder));
+    const { args } = claude.calls()[0]!;
+    assert.equal(await guardSays(args, folder, { command: `git push origin ${CARD}` }), `git push origin ${CARD_REF}`);
+    for (const ref of [other, `refs/heads/${other}:refs/heads/${other}`]) assert.equal(await guardSays(args, folder, { command: `git push origin ${ref}` }), "refused", `a push of ${ref} is refused`);
+  });
+}
 
 /** Each row is a gh command with a body of many lines, what the guard hands Claude Code in its place before the path of the file with the body, and the body that the file holds. */
 const BODIES: [command: string, before: string, body: string][] = [

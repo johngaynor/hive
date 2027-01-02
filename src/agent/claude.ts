@@ -884,7 +884,9 @@ function sandboxOf(repo: unknown, { folder, may, push, trial, others = [], skill
   const { denyRead, denyWrite } = Object((Object(repo) as Settings).filesystem) as Settings;
   // A step that may not push (`edit`) has the tests and the gh commands that only read, and no git that needs a sign-in. Its other commands are refused by Claude Code's rules.
   const tests = may === "change" || may === "edit" ? [TESTS, `${TESTS} *`] : may === "test" ? [TESTS] : [];
-  const git = may === "change" ? ["git fetch origin", ...(push === undefined ? [] : ["", " -u", " --set-upstream"].map((flag) => `git push${flag} origin ${push}`))] : [];
+  // The guard has the full form of a push run in place of the short one. Both are here, so that it is let out whichever of the two Claude Code looks at.
+  const pushes = push === undefined ? [] : [push, `refs/heads/${push}:refs/heads/${push}`].flatMap((what) => ["", " -u", " --set-upstream"].map((flag) => `git push${flag} origin ${what}`));
+  const git = may === "change" ? ["git fetch origin", ...pushes] : [];
   const gh = may === "change" || may === "edit" ? GH_COMMANDS.filter((command) => allowedAt(may, trial !== undefined).withAny.includes(`gh ${command}`)).map((command) => `gh ${command} *`) : [];
   const worktrees = worktreesIn(path.join(shared, "worktrees"));
   return {
