@@ -365,7 +365,7 @@ What is so of both:
 
 **[`hive bench`](#running-a-suite) has them made under `~/hive-bench`,** since `makeTrialRepo` makes one in whatever folder it is given. They don't go under `~/.hive`, where hive keeps its own files, since [an agent's commands can't read that](what-an-agent-can-do.md#what-an-agent-can-do), and a trial's agents have to work in the trial's repo.
 
-**hive makes none in these cases,** and says why. It removes what it had made of the folder by then, and says so when it can't. A folder that was there before stays as it was, and one above it that hive made stays too. When hive itself is stopped partway, such as by a kill, it removes nothing, and what it had made is yours to remove.
+**hive makes none in these cases,** and says why. It removes what it had made of the folder by then, and says so when it can't. A folder that was there before stays as it was, and one above it that hive made stays too. When hive itself is stopped partway, such as by a kill, it removes nothing, and what it had made is yours to remove, with the file `<folder>.hive-making` beside it.
 
 - The commit isn't given by its 40-character hash, in small letters or capitals, or the checkout doesn't have it. `makeTrialRepo` doesn't fetch it, and `hive bench` has done so before.
 - git finds no checkout there, as in a folder that is in no repo, or in a bare repo.
@@ -373,6 +373,8 @@ What is so of both:
 - The repo has no remote called `origin`, or that can't be reached or has no default branch.
 - There is something at the folder's path already, or the folder can't be made.
 - git can't make one of the two. That is so when the repo is a shallow clone, as by `git clone --depth=1`, since git refuses the push from it.
+
+**While hive makes one, the empty file `<folder>.hive-making` is beside its folder,** from before the folder is there until both repos are in it, or until hive has given up on it. By that file, [the agents of another trial are kept from the folder](what-an-agent-can-do.md#what-a-trials-agents-get) also while it is still empty.
 
 **`removeTrialRepo` removes the folder with all that is in it.** It refuses, and removes nothing, when the folder doesn't hold both `origin.git` and `repo`, or when one of the three is a link or a file. When it can't remove all of it, such as when a folder in it can't be written, it says why, and what is left is yours to remove.
 
