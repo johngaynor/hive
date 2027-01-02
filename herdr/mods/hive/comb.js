@@ -6,8 +6,8 @@
 // The cell of a card that needs you blinks in red, with a dotted ring that grows out from
 // it. The picture goes by the number of the frame, which Frames counts, or is asked for
 // as one that stands still, where such a cell is steadily red and has no ring. The top row
-// that is filled of a card's cell shimmers while tests of its worktree run or wait, but not
-// in the still picture.
+// that is filled of a card's cell shimmers while tests of its worktree run or wait, as far
+// as testing() of tests.js has them, but not in the still picture.
 //
 // At each side of the cells are up to 4 of the rented machines, each a slab on two feet, in
 // the colours of how it stands. A machine keeps its place while it is there.
@@ -338,8 +338,8 @@ export class Comb {
   }
 }
 
-/** Whether a machine is a rented one that is connected, or one that has a price and can't be reached. */
-const isRentedOrLost = ({ isRented, rented, state }) => isRented || (state === "unreachable" && rented !== undefined);
+/** Whether a machine is a rented one that is connected, or one that has a price and can't be reached or has a run. The dispatcher has such a run, but not yet that the machine is connected, from when it starts again until the machine's worker asks it for something. */
+const isRentedOrLost = ({ isRented, rented, state }) => isRented || (rented !== undefined && ["unreachable", "busy"].includes(state));
 
 /** How many of `machines`, as tests.js shares them, are rented and connected, or null when that isn't known: before the first read, when the dispatcher can't say how its machines stand, and when it is of an older hive, which doesn't say which are rented. */
 export function rentedCount(machines) {

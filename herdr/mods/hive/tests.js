@@ -145,7 +145,7 @@ function tellWaiting(count = 0) {
   if (count !== waiting()) setShared(WAITING, count);
 }
 
-/** The checkout of each test run that goes on or waits, for the comb of the tile Needs you. None until that is known, or when the dispatcher can't say. */
+/** The checkout of each test run that goes on or waits, as `testing` of tests.ts has them, for the comb of the tile Needs you. None until that is known, or when the dispatcher can't say. */
 export function testing() {
   return shared(TESTING) ?? [];
 }

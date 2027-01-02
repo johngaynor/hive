@@ -331,6 +331,8 @@ const SLABS: [what: string, its: object, slab: number[][], gw?: number][] = [
   ["a rented machine that is switched off", machine("rent-1", "off"), AT_REST],
   ["a rented machine that is connected and can't run tests", machine("rent-1", "unreachable"), OUT_OF_REACH],
   ["a rented machine that is lost", { ...machine("rent-1", "unreachable", false), ...PRICED }, OUT_OF_REACH],
+  ["a rented machine that runs tests and hasn't been heard from since the dispatcher started again", { ...machine("rent-1", "busy", false), ...PRICED }, AT_WORK],
+  ["a rented machine that is switched off and lost", { ...machine("rent-1", "off", false), ...PRICED }, DARK],
   ["a machine of your own that runs tests", machine("mini", "busy", false), DARK],
   ["a machine of your own that is lost", machine("mini", "unreachable", false), DARK],
   ["a rented machine in the narrowest picture with room for both sides", machine("rent-1", "busy"), AT_WORK, 28],

@@ -186,14 +186,14 @@ The tile reads all of this as Compute comes on, every 15 seconds and after each 
 
 - **A cell that blinks red** is a card that needs you, which is one that has a row under the comb. Its edge and a small square at its middle go from red to grey and back, a little under a second each, and a dotted red ring grows out from it every 1.8 seconds. It is filled like the cells of the other cards. Once your answer is on its way, it is like those.
 - **A cell with an amber edge** is a card that doesn't need you. It is filled from the bottom, darker below and palest in its top row, as high as the card has got: a card on step 2 of 5 fills two fifths of it, and one on its last step or past it all of it. A card always fills at least one row, also one with no steps.
-- **A cell whose top row shimmers** is a card whose tests run, on any machine, or wait in the [dispatcher's](tests.md#taking-turns-with-the-tests) queue, also when you started them by hand in its worktree. Every third light of the highest row that is filled is brighter, and the bright ones move on a little more than twice a second. A card that needs you shimmers too then. While the dispatcher can't say which runs it has, no cell does.
+- **A cell whose top row shimmers** is a card whose tests run, on any machine, or wait in the [dispatcher's](tests.md#taking-turns-with-the-tests) queue, also when you started them by hand in its worktree. Every third light of the highest row that is filled is brighter, and the bright ones move on a little more than twice a second. A card that needs you shimmers too then. While the dispatcher can't say which runs it has, no cell does. With no dispatcher, only one does at a time, that of the run that this computer's row in Test runs shows, though runs of some areas can go side by side then.
 - **A cell with a dark grey edge** has no card. With no card under way, all of them are so.
 
 **The slabs at the sides of the comb** are the rented machines, up to 4 at each side, each on two feet with a small light at its right:
 
 - **An amber one** with a green light runs tests.
 - **A light grey one** with a green light is idle. One that is switched off and has no run looks the same.
-- **A dark grey one** with a red light can't be reached: it is lost while it has a price, or is connected and can't run tests.
+- **A dark grey one** with a red light can't be reached: it is lost while it has a price, or is connected and can't run tests. One that is lost while it is switched off has no slab.
 
 They fill from the top of the left side down, and then the right side. Each keeps its place for as long as it is there, and the place of one that has gone stays dark until another takes it. With more than 8, those that run tests come first: one that starts a run takes the place of one that runs none. The sides are dark with no machine rented, while it isn't known which machines are rented, as told below for the count, and in a tile under 116 wide. Your own machines are never there.
 
@@ -207,7 +207,7 @@ The comb has as many cells as the width of the tile has room for, such as 82 in 
 
 - **The count is a dash,** as in `– of 32 machines rented`, before the machines are first read, when the dispatcher can't say how its machines stand, and when it is of an older hive, which doesn't say which are rented. With no dispatcher running, it is 0.
 - **It can differ from the count of rented machines in the row along the top of the window,** which also has one that is lost while it has a price.
-- **It can differ from the slabs at the sides of the comb too,** which also have such a lost one, in dark grey, and are 8 at most.
+- **It can differ from the slabs at the sides of the comb too,** which also have such a lost one, in dark grey, unless it is switched off, and are 8 at most.
 
 **The dialog of a card that asks** opens over hive-v3. It has the card's status, name, title and steps, what the card asks, with which step asked and how long ago, the step it is on, and the model of that step when the factory names one. It starts on the step's brief, and **Show all** and **Show less** go to the whole of what it asks and back, with the gate's prompt after it at a gate. The brief is often all you need to answer. A question with no brief, such as one from before hive kept briefs, shows whole. You answer with these:
 

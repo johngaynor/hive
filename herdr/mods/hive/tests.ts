@@ -58,7 +58,7 @@ export interface Row {
 
 export interface Line {
   waiting: number;
-  /** The checkout of each run that goes on or waits, by which the tile Needs you finds the cards whose tests run. Each is there once, and they are sorted, so that a queue that only changes its order doesn't have all of Herdr drawn again. */
+  /** The checkout of each run that the dispatcher has, which goes on or waits, and of the run that this computer is noted as in use by, which is the only one with no dispatcher, by which the tile Needs you finds the cards whose tests run. Each is there once, and they are sorted, so that a queue that only changes its order doesn't have all of Herdr drawn again. */
   testing: string[];
   /** How many of those wait for each machine that they are pinned to, by the name on its row, or the one in hive.yaml when it has none. Left out when none is pinned, and with a dispatcher of an older hive. */
   waitingFor?: WaitingFor[];
