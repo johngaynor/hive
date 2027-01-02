@@ -440,6 +440,36 @@
                                               }
                                             }
                                           ]
+                                        },
+                                        {
+                                          "id": "v3-dev",
+                                          "type": "column",
+                                          "size": {
+                                            "px": 140
+                                          },
+                                          "resizable": false,
+                                          "background": "background",
+                                          "corners": {
+                                            "radii": [
+                                              8,
+                                              8,
+                                              8,
+                                              8
+                                            ],
+                                            "outside": "chrome"
+                                          },
+                                          "children": [
+                                            {
+                                              "id": "v3-dev-tile",
+                                              "type": "block",
+                                              "content": {
+                                                "mod": "hive",
+                                                "props": {
+                                                  "part": "dev"
+                                                }
+                                              }
+                                            }
+                                          ]
                                         }
                                       ]
                                     }

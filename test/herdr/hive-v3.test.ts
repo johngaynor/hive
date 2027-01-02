@@ -110,7 +110,7 @@ test("hive-v3 has its own colours, a head row, and under it Needs you over Chat 
                         box("v3-top", "row", { px: 232 }, [tile("v3-runs", { weight: 1 }, { part: "test-runs" }), tile("v3-balance", { px: 480 }, { part: "balance" })]),
                         box("v3-lower", "row", { weight: 1 }, [
                           issues,
-                          box("v3-side", "column", { px: 420 }, [tile("v3-mac", { px: 158 }, { part: "mac" }), tile("v3-services", { weight: 1 }, { part: "services-tile" })]),
+                          box("v3-side", "column", { px: 420 }, [tile("v3-mac", { px: 158 }, { part: "mac" }), tile("v3-services", { weight: 1 }, { part: "services-tile" }), tile("v3-dev", { px: 140 }, { part: "dev" })]),
                         ]),
                       ]),
                       gap("v3-overview-right"),

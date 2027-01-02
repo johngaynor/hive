@@ -84,6 +84,7 @@
 20.7 test/herdr/chats.test.ts
 3.5 test/herdr/closing.test.ts
 0.2 test/herdr/comb.test.ts
+0.1 test/herdr/dev-tile.test.ts
 0.2 test/herdr/ended.test.ts
 0.8 test/herdr/factory-tile.test.ts
 0.2 test/herdr/find.test.ts
@@ -174,6 +175,7 @@
 0.8 test/remote/texts.test.ts
 10.7 test/rent.test.ts
 10.4 test/repo/commands.test.ts
+0.1 test/repo/dev.test.ts
 29.1 test/report.test.ts
 53.2 test/routine/routine-agent.test.ts
 23.5 test/routine/routine-issue.test.ts

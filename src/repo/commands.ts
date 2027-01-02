@@ -19,7 +19,7 @@ import type { Latest } from "../git/origin.ts";
 import { AREA, MOST_PACKAGES, OWN, PACKAGE, isName } from "../runner/reach.ts";
 import { TRACKERS } from "../trackers/index.ts";
 
-/** The file with the commands, automerge, automerge-except, issues, archive-done, design, test-shards, test-on and test-packages, at the root of the repo. */
+/** The file with the commands, automerge, automerge-except, issues, archive-done, design, test-shards, test-on and test-packages, and the dev that dev.ts reads, at the root of the repo. */
 export const COMMANDS_FILE = "hive.yaml";
 
 /** The file with the settings, by its path from there. */
@@ -172,9 +172,9 @@ export function parseHiveFile(text: string): Automerge & Archiving & Packages & 
   } catch (error) {
     throw unusable(COMMANDS_FILE, [`it isn't YAML: ${(error as Error).message.split("\n")[0]}`]);
   }
-  // services named what an older hive brought up for a card. It is passed over, whatever it has, so that a repo that still has it goes on.
-  const { automerge, "automerge-except": listed, issues, "archive-done": archiveDone, design: named, services: retired, "test-shards": split, "test-on": pins, "test-packages": needed, ...rest } = Object(data) as Record<string, unknown>;
-  const { commands = [automerge, listed, issues, archiveDone, named, retired, split, pins, needed].every((value) => value === undefined) ? undefined : [], ...others } = rest;
+  // services named what an older hive brought up for a card. It is passed over, whatever it has, so that a repo that still has it goes on. So is dev, which dev.ts reads for the panel from the main folder, so that one that can't be used there stops nothing here.
+  const { automerge, "automerge-except": listed, issues, "archive-done": archiveDone, design: named, services: retired, dev, "test-shards": split, "test-on": pins, "test-packages": needed, ...rest } = Object(data) as Record<string, unknown>;
+  const { commands = [automerge, listed, issues, archiveDone, named, retired, dev, split, pins, needed].every((value) => value === undefined) ? undefined : [], ...others } = rest;
   const problems = Array.isArray(data) ? [] : Object.keys(others).map((key) => `hive doesn't know the key ${key}`);
   if (automerge !== undefined && typeof automerge !== "boolean") problems.push(`automerge has to be true or false, not ${JSON.stringify(automerge)}`);
   if (listed !== undefined && !Array.isArray(listed)) problems.push(`automerge-except has to be a list, not ${JSON.stringify(listed)}`);
