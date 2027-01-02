@@ -1,5 +1,6 @@
 // What the parts of the panel share of the machines that run tests: how each stands,
-// with how far its run is, how many runs wait for one, and how busy each is. Also what
+// with how far its run is, how many runs wait for one, the checkouts whose tests run or
+// wait, and how busy each is. Also what
 // several of them draw of a machine: its light, and for a row of its run the shard's
 // tag, its name, and the bar, with what failed and the count, which the list Agents
 // has of a card's tests too.
@@ -24,6 +25,7 @@ const READINGS = "hive-readings";
 const HERE = "hive-here";
 const NAME = "hive-name";
 const WAITING = "hive-waiting";
+const TESTING = "hive-testing";
 const STANDING = "hive-standing";
 const HERE_READINGS = "hive-here-readings";
 const MONO = "JetBrains Mono";
@@ -143,6 +145,15 @@ function tellWaiting(count = 0) {
   if (count !== waiting()) setShared(WAITING, count);
 }
 
+/** The checkout of each test run that goes on or waits, for the comb of the tile Needs you. None until that is known, or when the dispatcher can't say. */
+export function testing() {
+  return shared(TESTING) ?? [];
+}
+
+function tellTesting(checkouts = []) {
+  if (JSON.stringify(checkouts) !== JSON.stringify(testing())) setShared(TESTING, checkouts);
+}
+
 /** Whether a dispatcher runs, as `{ dispatcher }`, or why it can't say how its machines stand or why the read failed, as `{ problem }`, for the tile Fleet. Null before the first read. */
 export function standing() {
   return shared(STANDING) ?? null;
@@ -153,17 +164,19 @@ function tellStanding(at = null) {
   if (JSON.stringify(now) !== JSON.stringify(standing())) setShared(STANDING, now);
 }
 
-/** Has no machine, no waiting run and nothing of the dispatcher known, as before the first read. Herdr keeps them from its last run, when they would pass for the ones now. The tile Test runs does this as it starts. How this computer last stood stays, as `here` says. */
+/** Has no machine, no waiting run, no checkout of a run and nothing of the dispatcher known, as before the first read. Herdr keeps them from its last run, when they would pass for the ones now. The tile Test runs does this as it starts. How this computer last stood stays, as `here` says. */
 export function forgetMachines() {
   tell();
   tellWaiting();
+  tellTesting();
   tellStanding();
 }
 
 /**
  * Reads tests.ts, and shares how the machines stand, this computer and its
  * name, for the bar and the tile Fleet, how many runs wait, for the bar and the
- * head row, and whether a dispatcher runs or why it can't say, for the tile Fleet.
+ * head row, the checkouts of the runs, for the tile Needs you, and whether a
+ * dispatcher runs or why it can't say, for the tile Fleet.
  * It gives what tests.ts said, with `problem` when the dispatcher couldn't say or
  * the read failed. The tile Test runs reads it.
  */
@@ -178,6 +191,7 @@ export async function readTests() {
   }
   tell(at?.rows);
   tellWaiting(at?.waiting);
+  tellTesting(at?.testing);
   tellStanding(at);
   return at;
 }

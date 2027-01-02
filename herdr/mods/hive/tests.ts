@@ -1,5 +1,6 @@
 // Prints how the runs of the tests stand, as JSON, for the panel to draw: what
-// each machine does, how far its run is, and how many runs wait. While a
+// each machine does, how far its run is, how many runs wait, and the checkout of
+// each run that goes on or waits. While a
 // dispatcher runs on this computer, that says so. Without one, there is only this
 // computer, by its note of the run that it is in use by. It always says the name
 // that the user gave this computer, or null for none. All of it is on this
@@ -57,6 +58,8 @@ export interface Row {
 
 export interface Line {
   waiting: number;
+  /** The checkout of each run that goes on or waits, by which the tile Needs you finds the cards whose tests run. Each is there once, and they are sorted, so that a queue that only changes its order doesn't have all of Herdr drawn again. */
+  testing: string[];
   /** How many of those wait for each machine that they are pinned to, by the name on its row, or the one in hive.yaml when it has none. Left out when none is pinned, and with a dispatcher of an older hive. */
   waitingFor?: WaitingFor[];
   /** How many rented machines are starting and how many are being given back, which are left out as in RentingState. */
@@ -70,7 +73,10 @@ export interface Line {
 /** How many runs wait, and a row for this computer and for each of the dispatcher's others. With no dispatcher, none waits and there are no others. It throws a HiveError when the dispatcher can't say. */
 export async function lineNow(): Promise<Line> {
   const stands = await standsHere();
-  if (stands === null) return { waiting: 0, rows: [{ ...rowHere(), isRented: false }], dispatcher: false };
+  if (stands === null) {
+    const rows = [{ ...rowHere(), isRented: false }];
+    return { waiting: 0, testing: checkoutsOf(rows), rows, dispatcher: false };
+  }
   const priceOf = pricesNow();
   const saysRented = stands.rentedCost !== undefined;
   const rows = stands.machines.map((stand) => {
@@ -78,7 +84,12 @@ export async function lineNow(): Promise<Line> {
     return { ...rowIn(stand), ...(rented === undefined ? {} : { rented }), ...(saysRented ? { isRented: stand.rented !== undefined } : {}) };
   });
   const { starting, leaving } = stands.renting ?? {};
-  return { waiting: stands.waiting, ...(stands.waitingFor === undefined ? {} : { waitingFor: stands.waitingFor }), ...(starting === undefined ? {} : { starting }), ...(leaving === undefined ? {} : { leaving }), rows, dispatcher: true };
+  return { waiting: stands.waiting, testing: checkoutsOf(rows, [...stands.running, ...stands.queued]), ...(stands.waitingFor === undefined ? {} : { waitingFor: stands.waitingFor }), ...(starting === undefined ? {} : { starting }), ...(leaving === undefined ? {} : { leaving }), rows, dispatcher: true };
+}
+
+/** The checkouts that the dispatcher `says` and those of the `rows`, as `testing` of Line has them. Only a row has that of a run on this computer that goes on without the dispatcher. */
+function checkoutsOf(rows: Row[], says: string[] = []): string[] {
+  return [...new Set([...says, ...rows.flatMap(({ checkout }) => checkout ?? [])])].sort();
 }
 
 /** The price of each machine in hive's file, by its name, or null for one with none. While the file can't be read, none has one, so that the machines still show. */

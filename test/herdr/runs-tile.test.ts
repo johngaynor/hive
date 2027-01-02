@@ -150,9 +150,10 @@ for (const [what, line, words] of EMPTY) {
 /** What the tile's read shares with the other parts of Herdr. TypeScript takes the file for tests.ts, which is beside it. */
 const shared = async (): Promise<any> => import("../../herdr/mods/hive/tests.js");
 
-test("the machines, one that is switched off among them, how many runs wait and whether a dispatcher runs are shared with the other parts of Herdr, and the same again shares nothing again", async (t) => {
+test("the machines, one that is switched off among them, how many runs wait, the checkouts of the runs and whether a dispatcher runs are shared with the other parts of Herdr, and the same again shares nothing again", async (t) => {
   await tile(t, null);
-  const { machines, waiting, standing, readTests } = await shared();
+  const { machines, waiting, testing, standing, readTests, forgetMachines } = await shared();
+  assert.deepEqual(testing(), [], "before the first read");
   const read = async (line: object) => {
     const ends = readTests();
     world.reads.at(-1)(line);
@@ -160,19 +161,25 @@ test("the machines, one that is switched off among them, how many runs wait and 
   };
   const line = says({
     waiting: 1,
+    testing: ["/code/a-card", "/code/b-card"],
     rows: [busy("this Mac", "a-card · build", { isRented: false }), row("you@mini", "unreachable", { isRented: true }), row("mini-5", "off", { isOff: true, tier: 1 })],
   });
   await read(line);
   assert.deepEqual(machines().map(({ name, state, isRented, isOff, tier }: any) => [name, state, isRented, isOff, tier]), [["this Mac", "busy", false, undefined, undefined], ["you@mini", "unreachable", true, undefined, undefined], ["mini-5", "off", undefined, true, 1]]);
   assert.ok(!("isRented" in machines()[2]), "a dispatcher of an older hive doesn't say which are rented");
-  assert.deepEqual([waiting(), standing()], [1, { dispatcher: true }]);
+  assert.deepEqual([waiting(), testing(), standing()], [1, ["/code/a-card", "/code/b-card"], { dispatcher: true }]);
 
   const before = world.sets.length;
   await read(line);
   assert.deepEqual(world.sets.slice(before), [], "since that would draw all of Herdr again");
 
   await read({ code: 0, stdout: JSON.stringify({ problem: "The dispatcher gave no answer in 5 seconds." }), stderr: "" });
-  assert.deepEqual([machines(), waiting(), standing()], [[], 0, { problem: "The dispatcher gave no answer in 5 seconds." }], "none waits while the dispatcher can't say");
+  assert.deepEqual([machines(), waiting(), testing(), standing()], [[], 0, [], { problem: "The dispatcher gave no answer in 5 seconds." }], "none waits while the dispatcher can't say");
+
+  await read(line);
+  assert.equal(testing().length, 2);
+  forgetMachines();
+  assert.deepEqual([machines(), waiting(), testing(), standing()], [[], 0, [], null], "as the tile starts, when Herdr may have kept them from its last run");
 });
 
 test("a look that failed as a whole leaves the name that this computer has, which bar.test.ts has the other looks change", async (t) => {

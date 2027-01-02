@@ -54,6 +54,7 @@ test("the panel says whose tests this computer runs, and how far they are", asyn
   const { since, checkout: its } = await rowHere();
   assert.ok(since! >= before && since! <= Date.now());
   assert.deepEqual(cardsOf([checkout]).cards.map((card) => card.folder), [its], "the list Agents finds the card's row by it");
+  assert.deepEqual((await lineNow()).testing, [folder], "and the comb the card's cell");
 
   await logTests(folder, run, "plan", async () => {
     reportTests(folder, { passed: 5, failed: 0 });
@@ -68,6 +69,7 @@ test("the panel says whose tests this computer runs, and how far they are", asyn
 
   free();
   assert.deepEqual(await look(), ["this Mac", "idle", "idle", null, null]);
+  assert.deepEqual((await lineNow()).testing, []);
   t.after(noteInUse(checkout)!);
   noteTests(checkout, "running the tests");
   assert.deepEqual(await look(), ["this Mac", "busy", path.basename(checkout), `${path.basename(checkout)}, in ${checkout}`, { ended: 0, failed: 0, all: 5 }], "a run by hand");
