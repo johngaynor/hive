@@ -29,7 +29,7 @@ const cellsOf = (comb: any): Record<string, string> => Object.fromEntries([...co
 /** How many rows the lattice has in the window, which are those that no card has to be there for. */
 const WINDOW = 5;
 
-/** What the design's code draws in this `frame` for the cards of `comb`, each on the cell that it has there. `began` has the frame in which each card that needs you began to, by its folder. */
+/** What the design's code draws in this `frame` for the cards of `comb`, each on the cell that it has there, scrolled as far as that is. `began` has the frame in which each card that needs you began to, by its folder. */
 function referenceOf(comb: any, frame = 0, began = new Map<string, number>()): any {
   const reference: any = new Reference(null, { gw: comb.gw, cards: 0, layout: { minis: 0 } });
   while (reference.rowsN < comb.rowsN) reference.grow();
@@ -41,6 +41,7 @@ function referenceOf(comb: any, frame = 0, began = new Map<string, number>()): a
     reference.cards.push({ h, s: 4, tot: 1, dwell: 5 * (1 - filledRows(at, steps.length) / 11), hold: began.has(folder) ? 1 : 0, t0: began.get(folder) ?? 0 });
   }
   reference.T = frame;
+  reference.scrollY = 3 * comb.off;
   reference.compose();
   return reference;
 }
@@ -174,6 +175,81 @@ test("one card more than the comb's window has cells adds a row below it, which 
   look(comb, all);
   assert.equal(cellsOf(comb)["card-83"], "123,47", "and comes back for the next");
 });
+
+/** A comb that has looked once at this many cards, of which those on these `cells` need you, each by its middle. */
+function needyComb(count: number, cells: string[]): any {
+  const byCell = new Map(Object.entries(cellsOf(combOf(cards(count)))).map(([name, cell]) => [cell, `/code/${name}`]));
+  const needy = cells.map((cell) => byCell.get(cell));
+  assert.ok(!needy.includes(undefined), "each of the cells has a card");
+  return combOf(cards(count).map((card) => (needy.includes(card.folder) ? { ...card, status: "Stuck" } : card)));
+}
+
+test("the comb scrolls by one light at a time from its first row to its last, and each picture is the design's, light for light, with nothing under its window", () => {
+  const comb = needyComb(120, ["118,20", "23,11", "118,38", "123,47", "133,47", "118,56"]);
+  const began = new Map<string, number>([...comb.needing]);
+  assert.deepEqual([began.size, comb.rows, comb.most], [6, 65, 17]);
+  const pictures = new Set<string>();
+  for (let off = 0; off <= 17; off++) {
+    assert.equal(comb.off, off);
+    for (const frame of [0, 5]) {
+      const grid = comb.compose(frame);
+      assert.deepEqual([...grid.subarray(0, HIGH * 245)], [...referenceOf(comb, frame, began).buf.subarray(0, HIGH * 245)], `${off} lights down, in frame ${frame}`);
+      assert.deepEqual([grid.length, new Set(grid.subarray(HIGH * 245))], [57 * 245, new Set([0])]);
+      pictures.add(grid.join());
+    }
+    assert.equal(comb.scrollBy(1), off < 17, "it says whether it moved");
+  }
+  assert.equal(pictures.size, 36, "and each is another one");
+});
+
+test("the comb scrolls no further than its ends, stays where it is while cards change, and is at its new end once rows go and at its top when it is laid out afresh", () => {
+  const comb = combOf(cards(120));
+  assert.deepEqual([comb.scrollBy(-1), comb.off, comb.scrollBy(1000), comb.off, comb.scrollBy(1), comb.off], [false, 0, true, 17, false, 17]);
+  const LOOKS: [what: string, count: number, off: number, at?: object][] = [
+    ["the same cards", 120, 17],
+    ["a row less", 90, 8],
+    ["the row back", 120, 8],
+    ["no row under the window", 82, 0],
+    ["both rows back", 120, 0],
+  ];
+  assert.deepEqual(LOOKS.map(([what, count]) => {
+    look(comb, cards(count));
+    return [what, count, comb.off];
+  }), LOOKS);
+  comb.scrollBy(5);
+  look(comb, cards(120), 245, { ...PLACE, space: "s2" });
+  assert.equal(comb.off, 0, "another space");
+  const fits = combOf(cards(82));
+  assert.deepEqual([fits.most, fits.scrollBy(9), fits.off], [0, false, 0]);
+});
+
+/** Each row is how many cards there are, the cells of those that need you, how far down the comb is, how many of them are above and below its window, which way a press goes, the cell that it brings, or null for none, and how far down the comb then is. */
+const BROUGHT: [what: string, count: number, needy: string[], from: number, above: number, below: number, way: string, cell: string | null, off: number][] = [
+  ["in the last row, the first under the window, whose middle is in it", 83, ["123,47"], 0, 0, 1, "below", "123,47", 8],
+  ["in the last row, further down", 120, ["118,56"], 0, 0, 1, "below", "118,56", 17],
+  ["in a row in between, which gets to the middle", 200, ["123,65"], 0, 0, 1, "below", "123,65", 41],
+  ["two below", 200, ["118,92", "123,65"], 0, 0, 2, "below", "123,65", 41],
+  ["two in the last row", 120, ["118,56", "128,56"], 0, 0, 2, "below", "118,56", 17],
+  ["above, which gets to the middle", 200, ["118,56"], 53, 1, 0, "above", "118,56", 32],
+  ["two above", 200, ["118,20", "118,56"], 53, 2, 0, "above", "118,56", 32],
+  ["in the first row", 200, ["23,11"], 53, 1, 0, "above", "23,11", 0],
+  ["one above and one below", 200, ["23,11", "118,92"], 20, 1, 1, "above", "23,11", 0],
+  ["one light of whose cell is over the window", 83, ["23,11"], 6, 1, 0, "above", "23,11", 0],
+  ["whose cell begins with the window", 83, ["23,11"], 5, 0, 0, "above", null, 5],
+  ["whose cell ends with the window", 120, ["118,56"], 15, 0, 0, "below", null, 15],
+  ["one light of whose cell is under the window", 120, ["118,56"], 14, 0, 1, "below", "118,56", 17],
+];
+for (const [what, count, needy, from, above, below, way, cell, off] of BROUGHT) {
+  test(`of ${count} cards, those that need you are ${what}: ${above} above and ${below} below, and a press ${cell === null ? "does nothing" : "brings the nearest whole into the window"}`, () => {
+    const comb = needyComb(count, needy);
+    comb.scrollBy(from);
+    assert.deepEqual([comb.off, comb.outOfView], [from, { above, below }]);
+    assert.deepEqual([comb.bring(way), comb.off], [cell !== null, off]);
+    if (cell === null) return;
+    const cy = Number(cell.split(",")[1]);
+    assert.ok(cy - 6 >= comb.off && cy + 6 <= comb.off + HIGH - 1, "its whole cell is in the window");
+  });
+}
 
 /** Each row is how many lights the picture is wide, how many cards there are, the cells that they have, and how many rows the lattice then has. */
 const NARROW: [gw: number, count: number, cells: string[], rows: number][] = [

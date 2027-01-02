@@ -190,7 +190,15 @@ The tile reads all of this as Compute comes on, every 15 seconds and after each 
 
 The card whose run started first takes the cell nearest to the middle, and the ones after it take cells around that. A card keeps its cell while others come and go, also while its repo can't be read, and a new card takes the first free one. The cells are given out afresh, by when each run started, when you go to another space or repo, when the tile gets another width, and when it is made anew, as after Herdr restarts. Cards whose start hive can't tell, such as one whose start was cut off, come last then.
 
-The comb has as many cells as the width of the tile has room for, such as 82 in one that is 768 wide. With more cards than that it gets further rows under the others, until the cards in them are done. Of the first of these, the tile shows only the upper half of each cell, which has nothing filled before its card is about half done, and the rest are out of sight. A tile under 161 wide has no room for a cell. A click on the comb does nothing. The dark room at its sides and under it stands for nothing.
+The comb has as many cells as the width of the tile has room for, such as 82 in one that is 768 wide. With more cards than that it gets further rows under the others, until the cards in them are done. Of the first of these, the tile at first shows only the upper half of each cell, and the rest are out of sight, so the comb then scrolls, as told next. A tile under 161 wide has no room for a cell. The dark room at its sides and under it stands for nothing.
+
+**When not all rows of the comb in Needs you fit,** a thin scrollbar at the right of the comb says which part of it shows, and you can scroll it, by whole lights and no further than its first and its last row:
+
+- **With the wheel or the trackpad,** over the comb.
+- **With the keys,** once you have clicked the comb: Up and Down by a row of cells, Page Up and Page Down by as much as shows at once, and Home and End to its ends.
+- **With a click on the scrollbar,** over or under its lit part, by as much as shows at once. The lit part can't be dragged.
+
+A card that needs you can then be out of view, in whole or in part. For those above what shows, a button at the top edge of the comb says how many there are in red, such as `1 above`, and for those below it one at the bottom edge, such as `2 below`. A click on it brings the nearest of them to the middle, or as near to that as the ends of the comb let it, where its whole cell shows. The comb starts at its top again when its cells are given out afresh. While all of it fits, it has no scrollbar and no button, and a click on it does nothing.
 
 **With Reduce motion on in macOS,** under Accessibility in System Settings, nothing in the comb moves: the cell of a card that needs you is steadily red at its edge and its middle, and has no ring. The tile reads that setting as it is made and then every 30 seconds while the window can be seen, with `defaults read com.apple.universalaccess reduceMotion`. When that fails, as where the setting was never changed, the comb moves. Herdr draws its whole window each time that the comb moves, so the comb stands still while the window is hidden or no card needs you.
 
