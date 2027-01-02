@@ -63,10 +63,9 @@ async function cardSession(t: TestContext): Promise<{ args: string[]; folder: st
   return { args: claude.calls()[0]!.args, folder, checkout };
 }
 
-/** Three trials of one real repo, by their folders, which are side by side with one that is no trial's, the real repo's main folder, and the worktree of a card in the repo of the second trial, on the card's own branch. */
-function threeTrials(t: TestContext): { real: string; trials: string[]; folder: string } {
+/** Three trials of one real repo, by their folders, which are side by side with one that is no trial's, the real repo's main folder, and the worktree of a card in the repo of the second trial, on the card's own branch. The real repo is the clonedRepo in `real`, such as one in a space, or else a new one in no space. */
+function threeTrials(t: TestContext, real = clonedRepo(t, { space: false }).checkout): { real: string; trials: string[]; folder: string } {
   setEnv(t, "GIT_DEFAULT_HASH", "sha1"); // So that a hash has 40 characters, whatever git's own default is.
-  const { checkout: real } = clonedRepo(t, { space: false });
   const bench = path.join(path.dirname(real), "bench");
   mkdirSync(path.join(bench, "notes"), { recursive: true });
   writeFileSync(path.join(bench, "notes/a.txt"), "Mine");
@@ -802,8 +801,19 @@ test("a card's commands can read its own repo's git folder, also where a link of
   assert.deepEqual(settingsIn(claude.calls()[0]!.args).sandbox.filesystem.denyRead, [...HIDDEN, ...SHIELDED_IN(another)]);
 });
 
-/** Each row is a way that a card's session gets no other repo to read, how it comes to that in the space of the clonedRepo in `checkout`, beside the repo `web`, and how the session runs. It gives back the folder that is not to be read. */
-const NO_OTHERS: [what: string, set: (t: TestContext, checkout: string, web: string) => string, routine?: true][] = [
+/** Links `web` into the space of the clonedRepo in `checkout`, which gets a CLAUDE.md, so that whoever is told of the space is told of its repos. Gives back `web`. */
+function linkAndTell(_t: TestContext, checkout: string, web: string): string {
+  linkInto(checkout, web);
+  writeFileSync(path.join(ownSpaceFolder(checkout), "CLAUDE.md"), "The mobile app ports features from web.");
+  return web;
+}
+
+/** Runs a session in the clonedRepo in `checkout`, or in a trial of it, and gives back what claude was given, and what the session's commands can't read beside HIDDEN, if anything. */
+type RunsIn = (t: TestContext, checkout: string) => Promise<{ args: string[]; message: string; hidden?: string[] }>;
+const buildsIn: RunsIn = (t, checkout) => callAt(t, "build", checkout, null);
+
+/** Each row is a way that a session gets no other repo to read, how it comes to that in the space of the clonedRepo in `checkout`, beside the repo `web`, and how the session runs, when not as buildsIn has it. The second gives back the folder that is not to be read. */
+const NO_OTHERS: [what: string, set: (t: TestContext, checkout: string, web: string) => string, run?: RunsIn][] = [
   ["the repo is alone in its space", (_t, _checkout, web) => web],
   [
     "the space's other link leads to a folder that is gone",
@@ -835,30 +845,35 @@ const NO_OTHERS: [what: string, set: (t: TestContext, checkout: string, web: str
       linkInto(checkout, web);
       return web;
     },
-    true,
+    async (t, checkout) => {
+      setEnv(t, "LINEAR_API_KEY", KEY);
+      const claude = fakeClaude(t, [answered("s1", { report: "Nothing is flaky." })]);
+      await runRoutine(shippedRoutine("flaky-tests"), checkout);
+      return claude.calls()[0]!;
+    },
+  ],
+  ["it is a judge's", linkAndTell, (t, checkout) => judgeCall(t, checkout, null)],
+  [
+    "it is a trial's",
+    linkAndTell,
+    async (t, checkout) => {
+      const { real, trials, folder } = threeTrials(t, checkout);
+      const { args, message } = await callAt(t, "build", folder, real);
+      return { args, message, hidden: FROM_TRIAL(real, trials) };
+    },
   ],
 ];
 
-for (const [what, set, routine] of NO_OTHERS) {
+for (const [what, set, run = buildsIn] of NO_OTHERS) {
   test(`a session reads no other repo, and is told of none, when ${what}`, async (t) => {
     const { checkout } = clonedRepo(t);
     const web = clonedRepo(t, { space: false }).checkout;
     const unread = set(t, checkout, web);
-    let args: string[];
-    if (routine) {
-      setEnv(t, "LINEAR_API_KEY", KEY);
-      const claude = fakeClaude(t, [answered("s1", { report: "Nothing is flaky." })]);
-      await runRoutine(shippedRoutine("flaky-tests"), checkout);
-      args = claude.calls()[0]!.args;
-    } else {
-      const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
-      await runStep(factory, factory.steps.build!, newRun("A card", checkout));
-      args = claude.calls()[0]!.args;
-    }
+    const { args, message, hidden = [] } = await run(t, checkout);
     const settings = settingsIn(args);
     assert.deepEqual(settings.permissions, { deny: SECRETS }, "the file tools can't read the keys, with no rules of the repo's");
-    assert.deepEqual(settings.sandbox.filesystem.denyRead, HIDDEN);
-    assert.ok(!args.some((arg) => arg.includes(unread)), "nothing names the other folder");
+    assert.deepEqual(settings.sandbox.filesystem.denyRead, [...HIDDEN, ...hidden]);
+    assert.ok(![...args, message].some((given) => given.includes(unread)), "nothing names the other folder");
     const prompt = toldAsAllowed(args);
     assert.match(prompt, /- A read outside this folder: go by what the repo has/);
     assert.doesNotMatch(prompt, /The card's space has other repos/);
@@ -940,21 +955,30 @@ const GH_READS = ["pr view", "pr list", "pr checks", "pr diff", "run view", "run
 const RULES = (...git: string[]) => ["git branch --show-current", ...["hive test", ...["status", "log", "diff", "show", "restore", "rm", ...git].map((command) => `git ${command}`), ...GH_READS].map((command) => `${command}:*`)];
 const COMMITS = ["add", "commit", "fetch", "merge", "checkout", "mv"];
 
-/** Runs `step` in the worktree at `folder`, in a trial of the repo at `real`, or as a card that is no trial when that is null, and gives back what claude was given. */
-async function argsAt(t: TestContext, step: string, folder: string, real: string | null): Promise<string[]> {
+/** The run of a card in the worktree at `folder`, in a trial of the repo at `real`, or of one that is no trial when that is null. */
+const runAt = (folder: string, real: string | null): Run => (real === null ? newRun("A card", folder) : trialRun(folder, real));
+
+/** Runs `step` in the worktree at `folder`, as runAt has it, and gives back what claude was given. */
+async function callAt(t: TestContext, step: string, folder: string, real: string | null): Promise<{ args: string[]; message: string }> {
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done.", next: "pr" })]);
-  await runStep(factory, factory.steps[step]!, real === null ? newRun("A card", folder) : trialRun(folder, real));
-  return claude.calls()[0]!.args;
+  await runStep(factory, factory.steps[step]!, runAt(folder, real));
+  return claude.calls()[0]!;
 }
 
-/** Has a scorer's judge grade the build step in the worktree at `folder`, in a trial of the repo at `real`, and gives back what claude was given. */
-async function judgeArgs(t: TestContext, folder: string, real: string): Promise<string[]> {
+/** The arguments of that alone. */
+const argsAt = async (t: TestContext, step: string, folder: string, real: string | null) => (await callAt(t, step, folder, real)).args;
+
+/** Has a scorer's judge grade the build step in the worktree at `folder`, as runAt has it, and gives back what claude was given. */
+async function judgeCall(t: TestContext, folder: string, real: string | null): Promise<{ args: string[]; message: string }> {
   const claude = fakeClaude(t, [judged("good")]);
   const { scorers } = readFactory(withTarget(copyOfFactory(t), "length", "stages: [build]"));
   const built = { step: "build", text: "Built.", next: "review", needsHuman: false, session: "s1", answers: [] };
-  await scoreStep(scorers, { ...trialRun(folder, real), handoffs: [built] }, built, git(folder, "rev-parse", "HEAD"), {});
-  return claude.calls()[0]!.args;
+  await scoreStep(scorers, { ...runAt(folder, real), handoffs: [built] }, built, git(folder, "rev-parse", "HEAD"), {});
+  return claude.calls()[0]!;
 }
+
+/** The arguments of that alone. */
+const judgeArgs = async (t: TestContext, folder: string, real: string | null) => (await judgeCall(t, folder, real)).args;
 
 /** What a trial's session is kept from beside HIDDEN: the real repo, its worktrees, which it has none of yet, and the trials on both sides of its own. */
 const FROM_TRIAL = (real: string, trials: string[]) => [real, `${real}-worktrees`, trials[0]!, trials[2]!];

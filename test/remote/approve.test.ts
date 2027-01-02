@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
+import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
 import { lockRun, readRun } from "../../src/card/run-file.ts";
 import { END } from "../../src/factory/factory.ts";
@@ -380,7 +381,8 @@ test("a request that Telegram refuses to send isn't sent again, and lapses with 
   assert.deepEqual(lines().slice(1), [{ tool: "approve_card", card: "a-card", request: id, did: "lapsed" }]);
 });
 
-test("at most one request waits for a card, and 10 in all, until one lapses", async (t) => {
+/** It has twice the limit of the others, since it makes many calls, which take long on a slow Mac. It can't be split: its 11 cards have to be in one hive remote. */
+anyTest("at most one request waits for a card, and 10 in all, until one lapses", { timeout: 2 * LIMIT }, async (t) => {
   const { checkout, telegram, remote } = await begin(t);
   await startNotifier(t, telegram);
   const refused = async (card: string, why: string) => {
