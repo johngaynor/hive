@@ -38,5 +38,9 @@ export function answers(url: string, { connect = (place: Place): net.Socket => n
 if (import.meta.main) {
   const urls = process.argv.slice(2);
   const up = await Promise.all(urls.map((url) => answers(url)));
-  console.log(JSON.stringify(urls.filter((_url, i) => up[i])));
+  process.stdout.write(`${JSON.stringify(urls.filter((_url, i) => up[i]))}\n`, () => {
+    // With nothing left to do, this ends by itself before the timer. But the lookup of a name goes on after its
+    // second is up, for as long as no one answers it, and process.exit() waits for it too. Only a signal doesn't.
+    setTimeout(() => process.kill(process.pid, "SIGKILL"), 100).unref();
+  });
 }

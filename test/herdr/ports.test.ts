@@ -80,14 +80,22 @@ test("a port that gives no answer is down after 1 second and not before, and its
   assert.deepEqual([said, socket.destroyed], [false, true]);
 });
 
+const SCRIPT = path.join(import.meta.dirname, "../../herdr/mods/hive/ports.ts");
+
+test("run as a script, it ends once it has printed, also while something would keep it running, as the lookup of a name that no one answers does", async () => {
+  // Work of a few minutes on a thread of Node's pool, where a lookup runs too, which a test can't have hang.
+  const held = 'data:text/javascript,import { pbkdf2 } from "node:crypto"; pbkdf2("a", "b", 1e9, 64, "sha512", () => {});';
+  const ended = await promisify(execFile)(process.execPath, ["--import", held, SCRIPT, "http://"], { timeout: 20_000, killSignal: "SIGKILL" }).catch((error) => error);
+  assert.deepEqual([ended.stdout, ended.signal, ended.killed], ["[]\n", "SIGKILL", false], "it ends itself, and not by the limit of this test");
+});
+
 test("run as a script, it prints those of its URLs that answer, as JSON", async (t) => {
   const { url } = await serve(t);
   const gone = await serve(t);
   gone.server.close();
   await once(gone.server, "close");
-  const script = path.join(import.meta.dirname, "../../herdr/mods/hive/ports.ts");
   let said: string[] = [];
   // The script has only its 1 second, which a machine that stalls can use up.
-  for (let i = 0; i < 10 && said.length === 0; i++) said = JSON.parse((await promisify(execFile)(process.execPath, [script, gone.url, url, "http://"])).stdout);
+  for (let i = 0; i < 10 && said.length === 0; i++) said = JSON.parse((await promisify(execFile)(process.execPath, [SCRIPT, gone.url, url, "http://"])).stdout);
   assert.deepEqual(said, [url]);
 });

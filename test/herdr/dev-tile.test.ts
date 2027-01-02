@@ -258,6 +258,13 @@ test("every 5 seconds the tile looks at the port of each URL once, one look at a
   }
 });
 
+test("a look at the ports that ended itself by a signal counts for what it had printed", async () => {
+  const it = await tile(at(URL));
+  world.reads.pop()({ code: null, stdout: `${JSON.stringify([URL])}\n`, stderr: "" });
+  await new Promise(setImmediate);
+  assert.deepEqual(it.rows(), [["web", "localhost:5173", "up"]]);
+});
+
 test("after a look at the ports that failed, no row passes for up", async () => {
   const it = await tile(at(URL));
   await answered(URL);

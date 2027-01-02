@@ -11,8 +11,9 @@
 // An instance with a URL also has a light, which is green while the URL's port answers, and
 // the URL, which a click opens in the browser. Every 5 seconds, and only while Overview
 // shows and the window can be seen, the tile has ports.ts look at those ports. One that
-// answers with nothing started here for its row was started outside hive, and its row then
-// says up in place of a button.
+// answers with nothing that runs in a tab of hive's for its row counts as started outside
+// hive, and its row then says up in place of a button. That also holds for a server that a
+// start left running after it ended, and for a row whose port is another instance's.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces, window } from "herdr";
@@ -80,8 +81,7 @@ export class DevTile {
     cx.spawn(async (cx) => {
       let up = []; // When the look fails, what answered before it doesn't pass for up.
       try {
-        const { code, stdout } = await exec("node", [`${appHome()}/mods/hive/ports.ts`, ...urls]);
-        if (code === 0) up = JSON.parse(stdout);
+        up = JSON.parse((await exec("node", [`${appHome()}/mods/hive/ports.ts`, ...urls])).stdout); // Whatever it ended with, since it can end itself by a signal once it has printed.
       } catch {}
       this.asking = false;
       const before = this.drawn();
