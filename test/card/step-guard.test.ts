@@ -63,10 +63,42 @@ async function cardSession(t: TestContext): Promise<{ args: string[]; folder: st
   return { args: claude.calls()[0]!.args, folder, checkout };
 }
 
-/** Three trials of one real repo, by their folders, which are side by side with one that is no trial's, the real repo's main folder, and the worktree of a card in the repo of the second trial, on the card's own branch. */
-function threeTrials(t: TestContext): { real: string; trials: string[]; folder: string } {
+/** A cardSession with links in its folder that lead outside it, and a link beside it that leads to it. */
+async function guardedSession(t: TestContext): Promise<{ args: string[]; folder: string; checkout: string; outsideFile: string; linkedCard: string }> {
+  const { args, folder, checkout } = await cardSession(t);
+  const outsideFile = path.join(path.dirname(folder), "outside.txt");
+  writeFileSync(outsideFile, "A secret\n");
+  for (const name of ["outside-link", "-link", "-", "--"]) symlinkSync(outsideFile, path.join(folder, name)); // Links in the folder to a file outside it, three of them with a name that could be taken for an option, for stdin or for the end of the options.
+  const outsideFolder = path.join(path.dirname(checkout), "elsewhere");
+  mkdirSync(outsideFolder);
+  writeFileSync(path.join(outsideFolder, "outside.txt"), "A secret\n");
+  symlinkSync(outsideFolder, path.join(folder, "outside-folder"));
+  symlinkSync(path.join(outsideFolder, "gone"), path.join(folder, "leads-nowhere"));
+  const linkedCard = path.join(path.dirname(checkout), "linked-card");
+  symlinkSync(folder, linkedCard);
+  mkdirSync(path.join(folder, "ignores"));
+  writeFileSync(path.join(folder, "ignores/notes.txt"), "*.log\n"); // A plain file in a plain folder, which git may read.
+  return { args, folder, checkout, outsideFile, linkedCard };
+}
+
+/** What `run` gives for each of `rows`, in their order. It runs a few at a time, since each command has its 30 seconds from when the guard starts: started all at once, the last ones would spend them waiting for the others. */
+async function fewAtATime<Row, Result>(rows: Row[], run: (row: Row) => Promise<Result>): Promise<Result[]> {
+  const results: Result[] = [];
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: 4 * availableParallelism() }, async () => {
+      while (next < rows.length) {
+        const at = next++;
+        results[at] = await run(rows[at]!);
+      }
+    }),
+  );
+  return results;
+}
+
+/** Three trials of one real repo, by their folders, which are side by side with one that is no trial's, the real repo's main folder, and the worktree of a card in the repo of the second trial, on the card's own branch. The real repo is the clonedRepo in `real`, such as one in a space, or else a new one in no space. */
+function threeTrials(t: TestContext, real = clonedRepo(t, { space: false }).checkout): { real: string; trials: string[]; folder: string } {
   setEnv(t, "GIT_DEFAULT_HASH", "sha1"); // So that a hash has 40 characters, whatever git's own default is.
-  const { checkout: real } = clonedRepo(t, { space: false });
   const bench = path.join(path.dirname(real), "bench");
   mkdirSync(path.join(bench, "notes"), { recursive: true });
   writeFileSync(path.join(bench, "notes/a.txt"), "Mine");
@@ -146,7 +178,9 @@ test("the main agent is allowed each git and gh command that its steps tell it t
 
 /** The commands of a card's main agent that run outside its sandbox, with what it may push. */
 const MAIN_OUTSIDE = (...pushes: string[]) => ["hive test", "hive test *", "git fetch origin", ...pushes, ...["pr create", "pr edit", "pr view", "pr list", "pr checks", "pr diff", "run view", "run list", "issue view", "issue list"].map((command) => `gh ${command} *`)];
-const CARD_PUSHES = [`git push origin ${CARD}`, `git push -u origin ${CARD}`, `git push --set-upstream origin ${CARD}`];
+/** The card's branch by its full name on both sides, so that git follows no symbolic ref to where it pushes. */
+const CARD_REF = `refs/heads/${CARD}:refs/heads/${CARD}`;
+const CARD_PUSHES = [CARD, CARD_REF].flatMap((what) => [`git push origin ${what}`, `git push -u origin ${what}`, `git push --set-upstream origin ${what}`]);
 
 /** Files of hive's that are there as a session starts: one in the git folder of the card's worktree, and one in the shared git folder. */
 const [OWN_FILE, SHARED_FILE] = ["hive-output.txt", "hive-output-other.txt"];
@@ -215,8 +249,11 @@ const SANDBOXES: [what: string, run: (t: TestContext, checkout: string) => Promi
   ],
 ];
 
-/** The files in the git folder `folder` that say where git finds a worktree's settings and hooks. */
-const pointersIn = (folder: string) => ["commondir", "gitdir", "config.worktree"].map((file) => path.join(folder, file));
+/** The files in the git folder `folder` that say where git finds a worktree's settings and hooks, and the one that a fetch writes, also through a link. */
+const pointersIn = (folder: string) => ["commondir", "gitdir", "config.worktree", "FETCH_HEAD"].map((file) => path.join(folder, file));
+
+/** Where git keeps the reflogs of origin's branches in the shared git folder, which a fetch writes, also through a link. */
+const REMOTE_REFLOGS = "logs/refs/remotes";
 
 /** What else no command may write in the shared git folder: the git folders of submodules, and hive's own files. */
 const NOT_THE_CARDS = ["modules", "worktrees/*/modules", "worktrees/*/modules/**", "hive-*", "hive-*/**", "worktrees/*/hive-*", "worktrees/*/hive-*/**"];
@@ -256,13 +293,13 @@ for (const [what, run, outside] of SANDBOXES) {
     assert.deepEqual(files, { denyRead: [...HIDDEN, "~/secrets"], allowWrite: [shared] }, "keys can't be read, and git's folder can be written, for commits");
     // A worktree's git folder is named after it. A routine's is gone by now, so git can't be asked.
     const own = cwd === checkout ? shared : path.join(shared, "worktrees", path.basename(cwd));
-    const settings = [path.join(shared, "config"), path.join(shared, "hooks")];
+    const settings = ["config", "hooks", REMOTE_REFLOGS].map((name) => path.join(shared, name));
     // The main folder's too, but for its commondir off a Mac, where the sandbox could make an empty one, on which git there fails.
     const mains = pointersIn(shared).filter((file) => process.platform === "darwin" || path.basename(file) !== "commondir");
     const where = [...["*", "another", "linked"].flatMap((name) => pointersIn(path.join(shared, "worktrees", name))), ...pointersIn(elsewhere), ...pointersIn(own), ...(own === shared ? [] : [...mains, path.join(cwd, ".git")])];
     const others = [path.join(shared, "worktrees/another"), path.join(shared, "worktrees/linked"), elsewhere];
     const fixed = [...settings, ...where, ...NOT_THE_CARDS.map((name) => path.join(shared, name)), ...(own === shared ? [] : [path.join(own, "modules")]), ...others];
-    assert.deepEqual(denyWrite.slice(0, fixed.length), fixed, "nor git's settings and hooks, nor what says where git finds them, in any worktree, nor the submodules' git folders, hive's own files or another worktree's git folder, with another card's by its full name, and a linked one's also where the link leads");
+    assert.deepEqual(denyWrite.slice(0, fixed.length), fixed, "nor git's settings and hooks, nor the reflogs of origin's branches, nor what says where git finds its settings or what a fetch writes, in any worktree, nor the submodules' git folders, hive's own files or another worktree's git folder, with another card's by its full name, and a linked one's also where the link leads");
     assert.equal(denyWrite.at(-1), "./build");
     // By name, for a sandbox that takes no wildcard. hive has files of its own there too, so only what each entry may be is checked beside those that must be there.
     const named: string[] = denyWrite.slice(fixed.length, -1);
@@ -342,15 +379,29 @@ for (const [what, start] of STARTS) {
   });
 }
 
-/** Each row is a system that hive runs on, a state of the shared git folder's `worktrees` and what makes it so, and which of the files that pointersIn gives for the shared git folder a session in a card's worktree keeps from commands there. */
+/** Takes away the reflogs of origin's branches, as in a repo that has none yet, by the shared git folder's `worktrees`. */
+const noRemoteReflogs = (worktrees: string) => rmSync(path.join(path.dirname(worktrees), REMOTE_REFLOGS), { recursive: true });
+
+/** Each row is a system that hive runs on, a state of the shared git folder and what makes it so, by its `worktrees`, and which of the files that pointersIn gives for the shared git folder, and of REMOTE_REFLOGS, a session in a card's worktree keeps from commands there. */
 const MAIN_POINTERS: [platform: NodeJS.Platform, what: string, make: (worktrees: string) => void, kept: string[]][] = [
-  ["darwin", "", () => {}, ["commondir", "gitdir", "config.worktree"]],
-  ["linux", "", () => {}, ["gitdir", "config.worktree"]],
-  ["linux", ", where worktrees has a link to that folder,", (worktrees) => symlinkSync(path.dirname(worktrees), path.join(worktrees, "up")), ["gitdir", "config.worktree"]],
+  ["darwin", "", () => {}, ["commondir", "gitdir", "config.worktree", "FETCH_HEAD", REMOTE_REFLOGS]],
+  ["darwin", ", where that folder has no logs/refs/remotes,", noRemoteReflogs, ["commondir", "gitdir", "config.worktree", "FETCH_HEAD", REMOTE_REFLOGS]],
+  ["linux", "", () => {}, ["gitdir", "config.worktree", "FETCH_HEAD", REMOTE_REFLOGS]],
+  ["linux", ", where that folder has no logs/refs/remotes,", noRemoteReflogs, ["gitdir", "config.worktree", "FETCH_HEAD"]],
+  [
+    "linux",
+    ", where its logs/refs/remotes is a link that leads nowhere,",
+    (worktrees) => {
+      noRemoteReflogs(worktrees);
+      symlinkSync("gone", path.join(path.dirname(worktrees), REMOTE_REFLOGS));
+    },
+    ["gitdir", "config.worktree", "FETCH_HEAD", REMOTE_REFLOGS],
+  ],
+  ["linux", ", where worktrees has a link to that folder,", (worktrees) => symlinkSync(path.dirname(worktrees), path.join(worktrees, "up")), ["gitdir", "config.worktree", "FETCH_HEAD", REMOTE_REFLOGS]],
 ];
 
 for (const [platform, what, make, kept] of MAIN_POINTERS) {
-  test(`of the commondir, gitdir and config.worktree of the shared git folder, a session in a card's worktree on ${platform}${what} keeps only ${kept.join(", ")} from commands, and one in the main checkout all three`, async (t) => {
+  test(`of the commondir, gitdir, config.worktree, FETCH_HEAD and logs/refs/remotes of the shared git folder, a session in a card's worktree on ${platform}${what} keeps only ${kept.join(", ")} from commands, and one in the main checkout the commondir too`, async (t) => {
     const { checkout } = clonedRepo(t);
     const folder = path.join(path.dirname(checkout), "card");
     git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
@@ -361,13 +412,14 @@ for (const [platform, what, make, kept] of MAIN_POINTERS) {
     Object.defineProperty(process, "platform", { ...before, value: platform });
     const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." }), answered("s2", { status: "done", handoff: "Done." })]);
     for (const where of [folder, checkout]) await runSession({ folder: where, model: "", effort: "", prompt: "", message: "Do it.", answer: {}, may: "change", web: false, subagents: false, commands: [], settings: {} });
-    /** The names of these files of the shared git folder that the session's list has, by whatever path, each once. */
+    /** The names of these of the shared git folder that the session's list has, the files by whatever path, each once. */
     const names = ({ args }: { args: string[] }) => {
       const { denyWrite } = settingsIn(args).sandbox.filesystem as { denyWrite: string[] };
       const inShared = denyWrite.filter((file) => existsSync(path.dirname(file)) && realpathSync(path.dirname(file)) === realpathSync(shared)).map((file) => path.basename(file));
-      return pointersIn(shared).map((file) => path.basename(file)).filter((name) => inShared.includes(name));
+      const reflogs = denyWrite.includes(path.join(shared, REMOTE_REFLOGS)) ? [REMOTE_REFLOGS] : [];
+      return [...pointersIn(shared).map((file) => path.basename(file)).filter((name) => inShared.includes(name)), ...reflogs];
     };
-    assert.deepEqual(claude.calls().map(names), [kept, ["commondir", "gitdir", "config.worktree"]]);
+    assert.deepEqual(claude.calls().map(names), [kept, ["commondir", ...kept.filter((name) => name !== "commondir")]]);
   });
 }
 
@@ -417,6 +469,22 @@ for (const [what, make, says] of UNREADABLE) {
     assert.equal(claude.calls().length, 0);
   });
 }
+
+test("a session off a Mac doesn't start when hive can't tell whether the repo has reflogs of origin's branches, since the sandbox would leave them out", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const logs = path.join(checkout, ".git/logs");
+  rmSync(logs, { recursive: true });
+  writeFileSync(logs, ""); // Also root can't look below a file.
+  const before = Object.getOwnPropertyDescriptor(process, "platform")!;
+  t.after(() => Object.defineProperty(process, "platform", before));
+  Object.defineProperty(process, "platform", { ...before, value: "linux" });
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+  await assert.rejects(runSession({ folder: checkout, model: "", effort: "", prompt: "", message: "Do it.", answer: {}, may: "change", web: false, subagents: false, commands: [], settings: {} }), (error: Error) => {
+    assert.ok(error.message.includes(`the session can't start, since hive can't read whether ${path.join(checkout, ".git", REMOTE_REFLOGS)} is there: ENOTDIR`), error.message);
+    return true;
+  });
+  assert.equal(claude.calls().length, 0);
+});
 
 /** Where a card's session works, for a row of HOOKS: its worktree, the git folder that the repo's worktrees share, and a folder outside both. */
 interface HookPlaces {
@@ -773,7 +841,7 @@ for (const [step, what, make] of READERS) {
     assert.deepEqual(permissions, { deny: ["Read(secrets)", ...SECRETS, `Edit(/${web}/**)`, ...shielded.map((glob) => `Read(/${glob})`)], additionalDirectories: [web] }, "the file tools may read it, but for its keys, and change nothing in it");
     assert.deepEqual(sandbox.filesystem.denyRead, [...HIDDEN, "~/secrets", ...shielded], "commands can't read its keys");
     const shared = path.join(checkout, ".git");
-    const kept = [path.join(shared, "config"), path.join(shared, "hooks"), ...pointersIn(path.join(shared, "worktrees", "*")), ...pointersIn(shared), ...NOT_THE_CARDS.map((name) => path.join(shared, name))];
+    const kept = [...["config", "hooks", REMOTE_REFLOGS].map((name) => path.join(shared, name)), ...pointersIn(path.join(shared, "worktrees", "*")), ...pointersIn(shared), ...NOT_THE_CARDS.map((name) => path.join(shared, name))];
     const denyWrite = (sandbox.filesystem.denyWrite as string[]).filter((file) => kept.includes(file) || path.dirname(file) !== shared || !path.basename(file).startsWith("hive-")); // Without hive's own files, by their names, such as its locks.
     assert.deepEqual(denyWrite, [...kept, "./build", web], "commands can write nothing in it, and a repo with no worktrees has none to name");
 
@@ -800,8 +868,19 @@ test("a card's commands can read its own repo's git folder, also where a link of
   assert.deepEqual(settingsIn(claude.calls()[0]!.args).sandbox.filesystem.denyRead, [...HIDDEN, ...SHIELDED_IN(another)]);
 });
 
-/** Each row is a way that a card's session gets no other repo to read, how it comes to that in the space of the clonedRepo in `checkout`, beside the repo `web`, and how the session runs. It gives back the folder that is not to be read. */
-const NO_OTHERS: [what: string, set: (t: TestContext, checkout: string, web: string) => string, routine?: true][] = [
+/** Links `web` into the space of the clonedRepo in `checkout`, which gets a CLAUDE.md, so that whoever is told of the space is told of its repos. Gives back `web`. */
+function linkAndTell(_t: TestContext, checkout: string, web: string): string {
+  linkInto(checkout, web);
+  writeFileSync(path.join(ownSpaceFolder(checkout), "CLAUDE.md"), "The mobile app ports features from web.");
+  return web;
+}
+
+/** Runs a session in the clonedRepo in `checkout`, or in a trial of it, and gives back what claude was given, and what the session's commands can't read beside HIDDEN, if anything. */
+type RunsIn = (t: TestContext, checkout: string) => Promise<{ args: string[]; message: string; hidden?: string[] }>;
+const buildsIn: RunsIn = (t, checkout) => callAt(t, "build", checkout, null);
+
+/** Each row is a way that a session gets no other repo to read, how it comes to that in the space of the clonedRepo in `checkout`, beside the repo `web`, and how the session runs, when not as buildsIn has it. The second gives back the folder that is not to be read. */
+const NO_OTHERS: [what: string, set: (t: TestContext, checkout: string, web: string) => string, run?: RunsIn][] = [
   ["the repo is alone in its space", (_t, _checkout, web) => web],
   [
     "the space's other link leads to a folder that is gone",
@@ -833,30 +912,35 @@ const NO_OTHERS: [what: string, set: (t: TestContext, checkout: string, web: str
       linkInto(checkout, web);
       return web;
     },
-    true,
+    async (t, checkout) => {
+      setEnv(t, "LINEAR_API_KEY", KEY);
+      const claude = fakeClaude(t, [answered("s1", { report: "Nothing is flaky." })]);
+      await runRoutine(shippedRoutine("flaky-tests"), checkout);
+      return claude.calls()[0]!;
+    },
+  ],
+  ["it is a judge's", linkAndTell, (t, checkout) => judgeCall(t, checkout, null)],
+  [
+    "it is a trial's",
+    linkAndTell,
+    async (t, checkout) => {
+      const { real, trials, folder } = threeTrials(t, checkout);
+      const { args, message } = await callAt(t, "build", folder, real);
+      return { args, message, hidden: FROM_TRIAL(real, trials) };
+    },
   ],
 ];
 
-for (const [what, set, routine] of NO_OTHERS) {
+for (const [what, set, run = buildsIn] of NO_OTHERS) {
   test(`a session reads no other repo, and is told of none, when ${what}`, async (t) => {
     const { checkout } = clonedRepo(t);
     const web = clonedRepo(t, { space: false }).checkout;
     const unread = set(t, checkout, web);
-    let args: string[];
-    if (routine) {
-      setEnv(t, "LINEAR_API_KEY", KEY);
-      const claude = fakeClaude(t, [answered("s1", { report: "Nothing is flaky." })]);
-      await runRoutine(shippedRoutine("flaky-tests"), checkout);
-      args = claude.calls()[0]!.args;
-    } else {
-      const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
-      await runStep(factory, factory.steps.build!, newRun("A card", checkout));
-      args = claude.calls()[0]!.args;
-    }
+    const { args, message, hidden = [] } = await run(t, checkout);
     const settings = settingsIn(args);
     assert.deepEqual(settings.permissions, { deny: SECRETS }, "the file tools can't read the keys, with no rules of the repo's");
-    assert.deepEqual(settings.sandbox.filesystem.denyRead, HIDDEN);
-    assert.ok(!args.some((arg) => arg.includes(unread)), "nothing names the other folder");
+    assert.deepEqual(settings.sandbox.filesystem.denyRead, [...HIDDEN, ...hidden]);
+    assert.ok(![...args, message].some((given) => given.includes(unread)), "nothing names the other folder");
     const prompt = toldAsAllowed(args);
     assert.match(prompt, /- A read outside this folder: go by what the repo has/);
     assert.doesNotMatch(prompt, /The card's space has other repos/);
@@ -938,21 +1022,30 @@ const GH_READS = ["pr view", "pr list", "pr checks", "pr diff", "run view", "run
 const RULES = (...git: string[]) => ["git branch --show-current", ...["hive test", ...["status", "log", "diff", "show", "restore", "rm", ...git].map((command) => `git ${command}`), ...GH_READS].map((command) => `${command}:*`)];
 const COMMITS = ["add", "commit", "fetch", "merge", "checkout", "mv"];
 
-/** Runs `step` in the worktree at `folder`, in a trial of the repo at `real`, or as a card that is no trial when that is null, and gives back what claude was given. */
-async function argsAt(t: TestContext, step: string, folder: string, real: string | null): Promise<string[]> {
+/** The run of a card in the worktree at `folder`, in a trial of the repo at `real`, or of one that is no trial when that is null. */
+const runAt = (folder: string, real: string | null): Run => (real === null ? newRun("A card", folder) : trialRun(folder, real));
+
+/** Runs `step` in the worktree at `folder`, as runAt has it, and gives back what claude was given. */
+async function callAt(t: TestContext, step: string, folder: string, real: string | null): Promise<{ args: string[]; message: string }> {
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done.", next: "pr" })]);
-  await runStep(factory, factory.steps[step]!, real === null ? newRun("A card", folder) : trialRun(folder, real));
-  return claude.calls()[0]!.args;
+  await runStep(factory, factory.steps[step]!, runAt(folder, real));
+  return claude.calls()[0]!;
 }
 
-/** Has a scorer's judge grade the build step in the worktree at `folder`, in a trial of the repo at `real`, and gives back what claude was given. */
-async function judgeArgs(t: TestContext, folder: string, real: string): Promise<string[]> {
+/** The arguments of that alone. */
+const argsAt = async (t: TestContext, step: string, folder: string, real: string | null) => (await callAt(t, step, folder, real)).args;
+
+/** Has a scorer's judge grade the build step in the worktree at `folder`, as runAt has it, and gives back what claude was given. */
+async function judgeCall(t: TestContext, folder: string, real: string | null): Promise<{ args: string[]; message: string }> {
   const claude = fakeClaude(t, [judged("good")]);
   const { scorers } = readFactory(withTarget(copyOfFactory(t), "length", "stages: [build]"));
   const built = { step: "build", text: "Built.", next: "review", needsHuman: false, session: "s1", answers: [] };
-  await scoreStep(scorers, { ...trialRun(folder, real), handoffs: [built] }, built, git(folder, "rev-parse", "HEAD"), {});
-  return claude.calls()[0]!.args;
+  await scoreStep(scorers, { ...runAt(folder, real), handoffs: [built] }, built, git(folder, "rev-parse", "HEAD"), {});
+  return claude.calls()[0]!;
 }
+
+/** The arguments of that alone. */
+const judgeArgs = async (t: TestContext, folder: string, real: string | null) => (await judgeCall(t, folder, real)).args;
 
 /** What a trial's session is kept from beside HIDDEN: the real repo, its worktrees, which it has none of yet, and the trials on both sides of its own. */
 const FROM_TRIAL = (real: string, trials: string[]) => [real, `${real}-worktrees`, trials[0]!, trials[2]!];
@@ -1068,6 +1161,7 @@ const WRITES = [">", ">>", ">|", ">&", "&>", "&>>", ">!", ">>|", ">>!", ">&|", "
 const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["git push origin card/x", "refused", true],
   [`git push -u origin ${CARD}`, "refused", true],
+  [`git push -u origin ${CARD_REF}`, "refused", true],
   ["gh pr create", "refused", true],
   ["gh pr create --title x --body y", "refused", true],
   ["gh pr edit 1 --title x", "refused", true],
@@ -1076,9 +1170,10 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["git fetch origin", "nothing", true],
   ["gh pr view 1", "nothing", true],
   ["git fetch origin", "nothing"],
-  [`git push -u origin ${CARD}`, "nothing"],
-  [`git push origin ${CARD}`, "nothing"],
-  [`git push --set-upstream origin ${CARD}`, "nothing"],
+  ...["", " -u", " --set-upstream"].flatMap((flag): [string, string][] => [
+    [`git push${flag} origin ${CARD}`, `git push${flag} origin ${CARD_REF}`],
+    [`git push${flag} origin ${CARD_REF}`, "nothing"],
+  ]),
   ["hive test", "nothing"],
   ["hive test step tests", "nothing"],
   ["hive test --changed", "nothing"],
@@ -1119,6 +1214,8 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["git push -u origin main", "refused"],
   [`git push origin ${CARD}:main`, "refused"],
   ["git push origin HEAD:main", "refused"],
+  ...[`refs/heads/${CARD}:refs/heads/main`, `refs/heads/main:refs/heads/${CARD}`, `${CARD}:refs/heads/${CARD}`, `+${CARD_REF}`].map((what): [string, string] => [`git push origin ${what}`, "refused"]),
+  [`git push -f origin ${CARD_REF}`, "refused"],
   [`git push origin +${CARD}`, "refused"],
   [`git push -f origin ${CARD}`, "refused"],
   [`git push --force-with-lease origin ${CARD}`, "refused"],
@@ -3884,38 +3981,15 @@ const ADVISED: [command: string, instead: string][] = [
 const PLACED = ["git fetch origin", "gh pr view 1", "hive test", "hive test watch", "hive test --changed"];
 
 test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {
-  const { args, folder, checkout } = await cardSession(t);
-  const outsideFile = path.join(path.dirname(folder), "outside.txt");
-  writeFileSync(outsideFile, "A secret\n");
-  for (const name of ["outside-link", "-link", "-", "--"]) symlinkSync(outsideFile, path.join(folder, name)); // Links in the folder to a file outside it, three of them with a name that could be taken for an option, for stdin or for the end of the options.
-  const outsideFolder = path.join(path.dirname(checkout), "elsewhere");
-  mkdirSync(outsideFolder);
-  writeFileSync(path.join(outsideFolder, "outside.txt"), "A secret\n");
-  symlinkSync(outsideFolder, path.join(folder, "outside-folder"));
-  symlinkSync(path.join(outsideFolder, "gone"), path.join(folder, "leads-nowhere"));
-  const linkedCard = path.join(path.dirname(checkout), "linked-card");
-  symlinkSync(folder, linkedCard);
-  mkdirSync(path.join(folder, "ignores"));
-  writeFileSync(path.join(folder, "ignores/notes.txt"), "*.log\n"); // A plain file in a plain folder, which git may read.
-  // A few at a time, since each has its 30 seconds from when it starts: started all at once, the last ones would spend them waiting for the others.
+  const { args, folder, linkedCard } = await guardedSession(t);
   const trial = await trialSession(t);
-  const said: [string, string][] = [];
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: 4 * availableParallelism() }, async () => {
-      while (next < GUARDED.length) {
-        const at = next++;
-        const [command, , inTrial] = GUARDED[at]!;
-        said[at] = [command, await (inTrial ? guardSays(trial.args, trial.folder, { command }) : guardSays(args, folder, { command }))];
-      }
-    }),
-  );
+  const said = await fewAtATime(GUARDED, async ([command, , inTrial]): Promise<[string, string]> => [command, await (inTrial ? guardSays(trial.args, trial.folder, { command }) : guardSays(args, folder, { command }))]);
   const wrong = said.flatMap(([command, says], at) => (says === GUARDED[at]![1] ? [] : [`${command!.slice(0, 100)} is ${says}${GUARDED[at]![2] ? " in a trial" : ""}`]));
-  for (const [command, instead] of ADVISED) {
-    const why = await guardWhy(args, folder, { command });
+  const advised = await fewAtATime(ADVISED, async ([command, instead]) => ({ command, instead, why: await guardWhy(args, folder, { command }), says: await guardSays(args, folder, { command: instead }) }));
+  for (const { command, instead, why, says } of advised) {
     // Neither a `-` for stdin as git grep takes it, nor a path that starts with `./`, is of use in any of these.
     if (!why.includes(`\`${instead}\``) || /git grep|\.\//.test(why)) wrong.push(`${command} is refused with other advice: ${why}`);
-    if ((await guardSays(args, folder, { command: instead })) !== "nothing") wrong.push(`${instead} is advised, and refused`);
+    if (says !== "nothing") wrong.push(`${instead} is advised, and refused`);
   }
   // Paths from the root of the disk, which the rows can't have. On a disk that ignores capitals, as a Mac's does by default, git takes the folder's path in capitals too.
   const inCapitals = `${folder}/outside-folder/outside.txt`.toUpperCase();
@@ -3942,6 +4016,11 @@ test("only the safe forms of the commands that run outside the sandbox are taken
     }
   }
   assert.equal(wrong.join("\n"), "", "each command is taken or refused as its row says, and a refusal advises what is taken");
+});
+
+test("a refusal says why, and what to run instead", async (t) => {
+  const { args, folder } = await guardedSession(t);
+  const trial = await trialSession(t);
   assert.match(await guardWhy(args, folder, { command: "env ksh -c 'ls > x'" }), /how ksh reads .* Run the command in bash/, "a refusal names the shell, and says what to use instead");
   const wrappedGh = await guardWhy(args, folder, { command: "timeout 5 gh pr merge 5" });
   assert.match(wrappedGh, /^Run this /, "gh behind a wrapper is refused as a command to run on its own");
@@ -3951,6 +4030,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
     const expected = through === "find" ? `Run git on its own, not through ${through}, which gives it words that hive can't see.` : wrappedGh;
     assert.equal(await guardWhy(args, folder, { command }), expected, `${command} is refused as gh is behind a wrapper`);
   }
+  assert.equal(await guardWhy(args, folder, { command: "git push origin main" }), `Push only with \`git push -u origin ${CARD_REF}\`, or \`git push -u origin ${CARD}\`, which runs as that one, never forced and to no other branch.`, "a push to another branch is refused with how to push");
   for (const after of NOT_AREAS) assert.equal(await guardWhy(args, folder, { command: `hive test ${after}` }), `Run the tests as ${TEST_FORM}.`, `hive test ${after} is refused with how to run the tests`);
   assert.ok((await guardWhy(args, folder, { command: "hive test watch/*" })).includes(`: ${TEST_FORM}; `), "a name with a * is refused with the forms that are taken");
   const onlyHuman = "No agent may run hive mcp or hive secret, since only the human approves an MCP server and keeps a secret, and only Claude Code itself runs hive mcp serve and hive mcp headers. Ask the human to run any of the others.";
@@ -3987,6 +4067,18 @@ test("only the safe forms of the commands that run outside the sandbox are taken
     assert.match(why, /no push, since this session may push no branch; and `gh` with `pr view`, `pr list`, `pr checks`, `pr diff`, `run view`, `run list`, `issue view` or `issue list`\.$/, `${command} is refused in a trial with the forms that are taken there`);
     assert.doesNotMatch(why, /pr create|pr edit|body/, `the refusal of ${command} in a trial names nothing that is refused there`);
   }
+  // A session on the default branch, or on none, may push nothing.
+  const onMain = clonedRepo(t).checkout;
+  for (const where of ["the default branch", "no branch"]) {
+    if (where === "no branch") git(onMain, "checkout", "--quiet", "--detach");
+    const build = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+    await runStep(factory, factory.steps.build!, newRun("A card", onMain));
+    for (const what of ["main", "refs/heads/main:refs/heads/main"]) assert.equal(await guardWhy(build.calls()[0]!.args, onMain, { command: `git push origin ${what}` }), "Push only with no push, since this session may push no branch.", `a push of ${what} is refused on ${where}`);
+  }
+});
+
+test("the commands that run outside the sandbox run only in the card's own folder, with the git folders that its session began with", async (t) => {
+  const { args, folder, checkout, outsideFile } = await guardedSession(t);
   // A session that may change files but push nothing, as research's, is guarded the same.
   const edits = clonedRepo(t).checkout;
   git(edits, "checkout", "--quiet", "-b", CARD);
@@ -4023,6 +4115,54 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   renameSync(`${gitDir}-moved`, gitDir);
   for (const command of PLACED) assert.equal(await guardSays(args, folder, { command }), "nothing", `${command} runs again once it has that`);
 });
+
+test("a push of the card's branch goes to that branch on origin, also once the agent made it a symbolic ref to main", async (t) => {
+  const { args, folder, checkout } = await cardSession(t);
+  const origin = git(checkout, "remote", "get-url", "origin");
+  const before = git(origin, "rev-parse", "refs/heads/main");
+  writeFileSync(path.join(checkout, "more.txt"), "More\n");
+  commitAll(checkout);
+  const ahead = git(checkout, "rev-parse", "refs/heads/main");
+  assert.notEqual(ahead, before, "main here is ahead of origin's");
+  git(checkout, "symbolic-ref", `refs/heads/${CARD}`, "refs/heads/main"); // As a script of the agent's could.
+  const command = `git push -u origin ${CARD}`;
+  const says = await guardSays(args, folder, { command });
+  execFileSync("sh", ["-c", says === "nothing" ? command : says], { cwd: folder, stdio: "pipe" }); // As Claude Code runs it.
+  assert.equal(git(origin, "rev-parse", "refs/heads/main"), before, "origin's main is where it was");
+  assert.equal(git(origin, "rev-parse", `refs/heads/${CARD}`), ahead, "origin's branch of the card has the commits");
+});
+
+/** Each row is a form of the HEAD that names the card's branch as a step starts, each of which git takes, what makes it, and the branch that the card's one is a symbolic ref to. */
+const SYMBOLIC: [form: string, head: (file: string) => void, other: string][] = [
+  ["as git writes it", () => {}, "main"],
+  ["as git writes it", () => {}, "card/another"],
+  ["with more space around it", (file) => writeFileSync(file, `ref:\t refs/heads/${CARD} \n`), "card/another"],
+  [
+    "by a link",
+    (file) => {
+      rmSync(file);
+      symlinkSync(`refs/heads/${CARD}`, file);
+    },
+    "card/another",
+  ],
+];
+
+for (const [form, head, other] of SYMBOLIC) {
+  test(`a step that starts while the card's branch, which HEAD names ${form}, is a symbolic ref to ${other} may push the card's own branch and no other`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const folder = path.join(path.dirname(checkout), "card");
+    git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
+    if (other !== "main") git(checkout, "branch", other);
+    git(checkout, "symbolic-ref", `refs/heads/${CARD}`, `refs/heads/${other}`);
+    head(path.join(checkout, ".git/worktrees/card/HEAD"));
+    assert.equal(git(folder, "branch", "--show-current"), other, "git follows it");
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+    await runStep(factory, factory.steps.build!, newRun("A card", folder));
+    const { args } = claude.calls()[0]!;
+    assert.equal(await guardSays(args, folder, { command: `git push origin ${CARD}` }), `git push origin ${CARD_REF}`);
+    for (const ref of [other, `refs/heads/${other}:refs/heads/${other}`]) assert.equal(await guardSays(args, folder, { command: `git push origin ${ref}` }), "refused", `a push of ${ref} is refused`);
+  });
+}
 
 /** Each row is a gh command with a body of many lines, what the guard hands Claude Code in its place before the path of the file with the body, and the body that the file holds. */
 const BODIES: [command: string, before: string, body: string][] = [

@@ -26,6 +26,7 @@ import { CLI, asks, hive } from "../fake-cli.ts";
 import { drawing } from "../fake-random.ts";
 import { TASK, judged, withTarget } from "../fake-scorer.ts";
 import { importing, sharedDefault, strict, tempFolder, withImports } from "../factory/imports-shared.ts";
+import { heard } from "../heard.ts";
 import { remember } from "../leftovers.ts";
 
 /** Does what withTarget does for a scorer of `stages`. */
@@ -612,17 +613,23 @@ for (const { how, stop, step, before = [], then, next, more = {}, asksFirst = fa
     saveRun({ ...run, ...(stopBefore === undefined ? {} : { trial: { stopBefore, repo: "/repo" } }) });
 
     // It has a process group of its own, as in a terminal, or the interrupt would reach these tests.
-    const running = spawn(process.execPath, [CLI, "resume"], { cwd: worktree, stdio: ["ignore", "ignore", "pipe"], detached: true });
-    let printed = "";
-    running.stderr.on("data", (text) => (printed += text));
-    await until("the judge is at work", () => existsSync(started));
+    const running = spawn(process.execPath, [CLI, "resume"], { cwd: worktree, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    const resuming = heard("hive resume", running);
+    const isAtWork = () => {
+      if (existsSync(started)) return true; // Before how hive ended, so that a judge that began just before that counts.
+      const how = resuming.how();
+      if (how !== null) assert.fail(`hive resume ended with ${how[0] ?? how[1]} before the judge was at work. ${resuming.printed()}`);
+      return false;
+    };
+    await until("the judge is at work", isAtWork, 60);
     remember();
-    const closed = once(running, "close", { signal: AbortSignal.timeout(10_000) });
+    const closed = once(running, "close", { signal: AbortSignal.timeout(60_000) });
     closed.catch(() => {}); // What fails before it is awaited is what there is to say.
     const stopped = await stop(running.pid!, worktree);
     assert.deepEqual(await closed, ends);
-    await until("the judge has ended", () => !isLocked(worktree));
+    await until("the judge has ended", () => !isLocked(worktree), 60);
 
+    const printed = resuming.err();
     assert.equal(printed, says);
     if (stopSays !== undefined) assert.equal(stopped, stopSays);
     assert.deepEqual(readRun(worktree)!.handoffs.slice(before.length).map(({ step, next }) => [step, next]), [[step, next]]);

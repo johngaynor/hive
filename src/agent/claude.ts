@@ -5,7 +5,7 @@
 
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { accessSync, constants, existsSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
@@ -884,7 +884,9 @@ function sandboxOf(repo: unknown, { folder, may, push, trial, others = [], skill
   const { denyRead, denyWrite } = Object((Object(repo) as Settings).filesystem) as Settings;
   // A step that may not push (`edit`) has the tests and the gh commands that only read, and no git that needs a sign-in. Its other commands are refused by Claude Code's rules.
   const tests = may === "change" || may === "edit" ? [TESTS, `${TESTS} *`] : may === "test" ? [TESTS] : [];
-  const git = may === "change" ? ["git fetch origin", ...(push === undefined ? [] : ["", " -u", " --set-upstream"].map((flag) => `git push${flag} origin ${push}`))] : [];
+  // The guard has the full form of a push run in place of the short one. Both are here, so that it is let out whichever of the two Claude Code looks at.
+  const pushes = push === undefined ? [] : [push, `refs/heads/${push}:refs/heads/${push}`].flatMap((what) => ["", " -u", " --set-upstream"].map((flag) => `git push${flag} origin ${what}`));
+  const git = may === "change" ? ["git fetch origin", ...pushes] : [];
   const gh = may === "change" || may === "edit" ? GH_COMMANDS.filter((command) => allowedAt(may, trial !== undefined).withAny.includes(`gh ${command}`)).map((command) => `gh ${command} *`) : [];
   const worktrees = worktreesIn(path.join(shared, "worktrees"));
   return {
@@ -894,28 +896,41 @@ function sandboxOf(repo: unknown, { folder, may, push, trial, others = [], skill
       denyRead: [...hidden(), ...pathsIn(denyRead), ...others.flatMap((other) => shieldedIn(other, { folder, own, shared })), ...(trial?.hidden ?? [])],
       allowWrite: [shared], // For commits. Claude Code allows the folder itself.
       // What would have git run a program, outside the sandbox when it fetches or pushes, or when hive runs it: its settings and hooks, and what says where git finds them.
+      // What the agent's own fetch writes outside the sandbox, where it would follow a link to any file of the user's: FETCH_HEAD and the reflogs of origin's branches.
       // What is of submodules, of other worktrees and of hive too, such as a card's run.
       // The other repos and the folder of skills too, which Claude Code would let commands write as folders that the session may work in.
-      denyWrite: [path.join(shared, "config"), path.join(shared, "hooks"), ...pointersTo(folder, own, shared, worktrees), ...notOfTheCard(own, shared, worktrees),...pathsIn(denyWrite), ...others, ...(skills === undefined ? [] : [skills])],
+      denyWrite: [path.join(shared, "config"), path.join(shared, "hooks"), ...remoteReflogs(shared), ...pointersTo(folder, own, shared, worktrees), ...notOfTheCard(own, shared, worktrees), ...pathsIn(denyWrite), ...others, ...(skills === undefined ? [] : [skills])],
     },
   };
 }
 
-/** The files that a worktree's git folder points at the shared one with, or at its own settings. The main folder's git folder is the shared one, where git goes by a `commondir` too, though it makes none there. */
-const POINTERS = ["commondir", "gitdir", "config.worktree"];
+/**
+ * The folder where git keeps the reflogs of origin's branches, for all worktrees,
+ * which no commit needs. Unless this is a Mac, it is left out when it isn't there:
+ * the sandbox may make an empty file in its place, in which git can keep none. The
+ * folders above aren't named, since a commit makes them in a repo with no reflogs
+ * yet. So it goes by the sandbox whether a command can move a `logs` of its own there.
+ */
+function remoteReflogs(shared: string): string[] {
+  const folder = path.join(shared, "logs", "refs", "remotes");
+  return process.platform === "darwin" || ifThere(`whether ${folder} is there`, () => lstatSync(folder)) !== undefined ? [folder] : [];
+}
+
+/** The files that a worktree's git folder points at the shared one with, or at its own settings. The main folder's git folder is the shared one, where git goes by a `commondir` too, though it makes none there. And `FETCH_HEAD`, which a fetch in the worktree writes, also through a link. An empty one does no harm. */
+const POINTERS = ["commondir", "gitdir", "config.worktree", "FETCH_HEAD"];
 
 /**
- * The files that say where git finds a worktree's settings and hooks: those of
- * every worktree of the repo, the other cards' and the main folder's too. And
- * the worktree's `.git`, which names its git folder. Each worktree that is there
- * as the session starts is named in full, since on Linux the sandbox takes only a
- * trailing `/**` as a wildcard in `denyWrite`, though in `denyRead` it takes one
- * anywhere after the first folder name of a path. The `*` covers the worktrees
- * that are made later, on a Mac only. `worktrees` are the git folders of the
- * worktrees that are there. Unless this is a Mac, a session outside the main
- * folder goes without the main folder's `commondir`: the sandbox may make an
- * empty file in the place of one that isn't there, and git in the main folder
- * fails on an empty `commondir`.
+ * The files that say where git finds a worktree's settings and hooks, and the one
+ * that a fetch there writes: those of every worktree of the repo, the other cards'
+ * and the main folder's too. And the worktree's `.git`, which names its git
+ * folder. Each worktree that is there as the session starts is named in full,
+ * since on Linux the sandbox takes only a trailing `/**` as a wildcard in
+ * `denyWrite`, though in `denyRead` it takes one anywhere after the first folder
+ * name of a path. The `*` covers the worktrees that are made later, on a Mac only.
+ * `worktrees` are the git folders of the worktrees that are there. Unless this is
+ * a Mac, a session outside the main folder goes without the main folder's
+ * `commondir`: the sandbox may make an empty file in the place of one that isn't
+ * there, and git in the main folder fails on an empty `commondir`.
  */
 function pointersTo(folder: string, own: string, shared: string, worktrees: string[]): string[] {
   const outsideMain = own !== shared;

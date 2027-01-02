@@ -1484,19 +1484,24 @@ function gitFolders(folder: string): GitFolders {
   return { top, own, shared };
 }
 
-/** The files that a worktree's git folder points at the shared one with, or at its own settings. */
-const POINTERS = ["commondir", "gitdir", "config.worktree"];
+/** The files that a worktree's git folder points at the shared one with, or at its own settings, and `FETCH_HEAD`, which a fetch in the worktree writes, also through a link. */
+const POINTERS = ["commondir", "gitdir", "config.worktree", "FETCH_HEAD"];
 
 /**
  * What the tests of `folder` can't write in git's folders, as sandbox.sh takes it.
  * Not git's settings and hooks, those of submodules too, nor what says where git
  * finds them: the other worktrees' git folders, those that are made later too, the
- * pointers of this one and of the main one, and its .git. Nor any file of hive's, which all start so, of this checkout or of all.
- * Only the report of their run, where they say how far they are.
+ * pointers of this one and of the main one, and its .git. Nor what a fetch of an
+ * agent's writes outside the sandbox, where it would follow a link to any file of
+ * the user's: FETCH_HEAD, and the reflogs of origin's branches. Nor any file of
+ * hive's, which all start so, of this checkout or of all. Only the report of their run, where they say how far they are.
  */
 function gitRules(folder: string, { top, own, shared }: GitFolders): string {
   // The main worktree's git folder is the shared one, so its own pointers are there, and git reads them in any git folder.
   const rules = ["config", "hooks", "worktrees", "modules", ...POINTERS].map((name) => `deny ${path.join(shared, name)}`);
+  // A deny also keeps the folders above from being made, which a commit does in a repo with no reflogs yet. There, tests can still move a folder of theirs to where `logs` would be.
+  const reflogs = path.join(shared, "logs", "refs");
+  rules.push(`${existsSync(reflogs) ? "deny" : "deny-start"} ${path.join(reflogs, "remotes")}`);
   if (own !== shared) {
     const dotGit = path.join(top, ".git");
     if (lstatSync(dotGit, { throwIfNoEntry: false })?.isFile()) rules.push(`deny ${dotGit}`);

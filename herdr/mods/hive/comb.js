@@ -70,7 +70,7 @@ const SIDE = 14;
 const TOP = 2;
 export const DOWN = 9;
 /** How many rows of a cell can be filled. */
-const ROWS = 11;
+export const ROWS = 11;
 
 /** How high the tile Needs you is in the layout hive-v3 at least. */
 const TILE = 240;
@@ -468,16 +468,6 @@ export class Comb {
     this.runs = this.runs.filter(({ cell }) => cell < this.hex.length);
   }
 
-  /** What each card that needs you has over its cell in `frame`, or in the still picture for null: the cell's middle, as `cx` and `cy`, the `middle` lights and those of the `ring`, which is empty while there is none, by how far each is from it. */
-  alarms(frame) {
-    return this.cards.filter(({ folder }) => this.needing.has(folder)).map(({ folder }) => this.alarmOf(folder, frame));
-  }
-
-  alarmOf(folder, frame) {
-    const { cx, cy } = this.hex[this.seats.get(folder)];
-    return { cx, cy, middle: MIDDLE, ring: frame === null ? [] : (RINGS[(frame - this.needing.get(folder)) % ROUND] ?? []) };
-  }
-
   /** The colours of the caps that there are at `now`, by their cell: that of the `edge` and of what fills it, as `fill`. */
   capsAt(frame, now) {
     return new Map([...this.caps.values()].filter(({ merge }) => isOfDay(merge, now)).map(({ merge, cell, from }) => {
@@ -497,11 +487,11 @@ export class Comb {
     });
   }
 
-  /** The picture in `frame`, or the one that stands still for null, at the time `now`, by which the merges age: the colour of each light, as its number in COLORS, row by row. It has the rows of the comb that are in its window, with the machines at their sides, and under them the strip. `withAlarms` is as composeAll takes it. */
-  compose(frame = 0, withAlarms = true, now = Date.now()) {
+  /** The picture in `frame`, or the one that stands still for null, at the time `now`, by which the merges age: the colour of each light, as its number in COLORS, row by row. It has the rows of the comb that are in its window, with the machines at their sides, and under them the strip. */
+  compose(frame = 0, now = Date.now()) {
     const { gw, off } = this;
     const grid = new Uint8Array(gw * HIGH);
-    grid.set(this.composeAll(frame, withAlarms, now).subarray(off * gw, (off + WINDOW) * gw));
+    grid.set(this.composeAll(frame, now).subarray(off * gw, (off + WINDOW) * gw));
     for (const { x, y, colors } of this.slabs) for (const [right, down, part] of SLAB) grid[(y + down) * gw + x + right] = colors[part]; // No cell nor ring goes that far to a side.
     this.drawStrip(grid, frame, now);
     return grid;
@@ -520,47 +510,67 @@ export class Comb {
     });
   }
 
-  /** The cells of the whole comb in `frame` at the time `now`, `rows` high, without the machines and the strip, which don't scroll with it. Without `withAlarms`, it has neither the dotted rings nor the lights at the middle of the cards that need you, but still the colour of their edges. */
-  composeAll(frame, withAlarms = true, now = Date.now()) {
-    const { gw, hex, rows } = this;
-    const grid = new Uint8Array(gw * rows);
-    const set = (x, y, color) => {
-      if (y >= 0 && y < rows) grid[y * gw + x] = color; // A cell that shows is never cut off at the sides, and nor is a ring, which has room there.
-    };
-    const setRow = (y, from, to, color) => {
-      if (y >= 0 && y < rows) grid.fill(color, y * gw + from, y * gw + to + 1); // In one call, which Herdr does far faster than one for each light.
-    };
+  /**
+   * What the whole comb is made of in `frame` at the time `now`, without the machines and the strip, which don't scroll with
+   * it, in the order that it is painted in, since a later piece goes over an earlier one. composeAll and the painter of
+   * comb-picture.js both go by this, so that the two can't differ. Each has the middle of its cell, as `cx` and `cy`, its
+   * `color`, and its `kind`: an "edge", which is all of EDGE, "rows" of FILL, those `from` one and before another, as `to`, a
+   * "shimmer" with its `lights`, or what is "over" the cell of a card that needs you, with its `lights`. Each light is how far
+   * it is from the middle.
+   */
+  paintsAt(frame, now) {
+    const { hex } = this;
     const isOdd = frame !== null && Math.floor(frame / BLINK) % 2 === 1;
     const alarm = isOdd ? GREY : RED;
     const caps = this.capsAt(frame, now);
     const runs = this.runsAt(frame);
+    const drawn = new Set(this.cards.map(({ folder }) => this.seats.get(folder))); // A cell that is only kept for a card has none to draw.
+    const edges = [];
     hex.forEach(({ cx, cy, vis }, i) => {
-      if (!vis) return;
+      if (!vis || drawn.has(i)) return; // A card paints its own edge.
       let color = caps.get(i)?.edge ?? EMPTY;
       for (const run of runs) {
         const away = Math.hypot(cx - run.x, cy - run.y) / 10;
         if (run.color > color && away > 0.5 && Math.abs(away - run.far) < 0.6) color = run.color;
       }
-      for (const [x, y] of EDGE) if (!(grid[(cy + y) * gw + cx + x] > color)) set(cx + x, cy + y, color); // A light that two cells share has the brighter colour.
+      edges.push({ kind: "edge", cx, cy, color });
     });
-    for (const [i, { fill }] of caps) for (const [y, from, to] of FILL) setRow(hex[i].cy + y, hex[i].cx + from, hex[i].cx + to, fill);
+    const paints = edges.sort((a, b) => a.color - b.color); // A light that two cells share has the brighter colour.
+    for (const [i, { fill }] of caps) paints.push({ kind: "rows", cx: hex[i].cx, cy: hex[i].cy, color: fill, from: 0, to: ROWS });
     for (const { folder, at, steps } of this.cards) {
       const { cx, cy } = hex[this.seats.get(folder)];
-      const filled = filledRows(at, steps.length);
-      const shimmers = frame !== null && this.testing.has(folder);
-      FILL.slice(0, filled).forEach(([y, from, to], k) => {
-        const isTop = k === filled - 1;
-        const color = isTop ? PALE : k < filled * 0.45 ? DEEP : HONEY;
-        setRow(cy + y, cx + from, cx + to, color);
-        if (!isTop || !shimmers) return;
-        for (let x = from; x <= to; x++) if ((Math.floor(frame / SHIMMER) + cx + x) % APART === 0) set(cx + x, cy + y, GLINT);
-      });
+      const top = filledRows(at, steps.length) - 1;
+      const deep = Math.min(top, Math.ceil((top + 1) * 0.45));
+      for (const [color, from, to] of [[DEEP, 0, deep], [HONEY, deep, top], [PALE, top, top + 1]]) if (to > from) paints.push({ kind: "rows", cx, cy, color, from, to });
+      if (frame !== null && this.testing.has(folder)) {
+        const [y, from, to] = FILL[top];
+        const lights = [];
+        for (let x = from; x <= to; x++) if ((Math.floor(frame / SHIMMER) + cx + x) % APART === 0) lights.push([x, y]);
+        paints.push({ kind: "shimmer", cx, cy, color: GLINT, lights });
+      }
       const needs = this.needing.has(folder);
-      for (const [x, y] of EDGE) set(cx + x, cy + y, needs ? alarm : HONEY);
-      if (!needs || !withAlarms) continue;
-      const { middle, ring } = this.alarmOf(folder, frame);
-      for (const [x, y] of middle) set(cx + x, cy + y, alarm);
-      for (const [x, y] of ring) set(cx + x, cy + y, RED); // The cell of a card after this one goes over it, as in the design.
+      paints.push({ kind: "edge", cx, cy, color: needs ? alarm : HONEY });
+      if (!needs) continue;
+      paints.push({ kind: "over", cx, cy, color: alarm, lights: MIDDLE });
+      const ring = frame === null ? undefined : RINGS[(frame - this.needing.get(folder)) % ROUND];
+      if (ring !== undefined) paints.push({ kind: "over", cx, cy, color: RED, lights: ring }); // The cell of a card after this one goes over it, as in the design.
+    }
+    return paints;
+  }
+
+  /** The lights of the whole comb in `frame` at the time `now`, `rows` high, without the machines and the strip. */
+  composeAll(frame, now = Date.now()) {
+    const { gw, rows } = this;
+    const grid = new Uint8Array(gw * rows);
+    for (const { kind, cx, cy, color, from, to, lights = EDGE } of this.paintsAt(frame, now)) {
+      if (kind === "rows") {
+        for (let k = from; k < to; k++) {
+          const [y, left, right] = FILL[k];
+          if (cy + y >= 0 && cy + y < rows) grid.fill(color, (cy + y) * gw + cx + left, (cy + y) * gw + cx + right + 1); // In one call, which Herdr does far faster than one for each light.
+        }
+        continue;
+      }
+      for (const [x, y] of lights) if (cy + y >= 0 && cy + y < rows) grid[(cy + y) * gw + cx + x] = color; // A cell that shows is never cut off at the sides, and nor is a ring, which has room there.
     }
     return grid;
   }

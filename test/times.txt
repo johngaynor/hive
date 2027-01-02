@@ -39,7 +39,7 @@
 67.6 test/card/score.test.ts
 23.0 test/card/step-accounts.test.ts
 9.7 test/card/step-card-design.test.ts
-108.3 test/card/step-guard.test.ts
+95.0 test/card/step-guard.test.ts
 32.2 test/card/step-handoff.test.ts
 23.2 test/card/step-repo-design.test.ts
 35.1 test/card/step-servers.test.ts
@@ -153,7 +153,7 @@
 57.5 test/remote/card.test.ts
 22.0 test/remote/cards.test.ts
 7.7 test/remote/fleet.test.ts
-34.9 test/remote/go-on.test.ts
+33.6 test/remote/go-on.test.ts
 5.0 test/remote/handoffs.test.ts
 7.3 test/remote/log.test.ts
 12.8 test/remote/remote.test.ts

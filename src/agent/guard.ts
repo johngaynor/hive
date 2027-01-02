@@ -14,13 +14,17 @@
 // `--git-dir=` and `--push=`. With `--no-pull-requests`, as in a benchmark's
 // trial, it refuses `gh pr create` and `gh pr edit` in every form, also when the
 // repo's own list allows one. It prints nothing for a command that it has no
-// word on. Otherwise it prints a refusal, or, for gh with its body on stdin or
-// with a body of many lines, the same command on one line, with that body in a
-// file of its own in ~/.hive/bodies. Claude Code keeps a command of many lines
-// in the sandbox, where gh can't sign in, and asks before it runs one with a
-// line that starts with `#` inside quotes, which no one can answer in a run.
-// Nothing in the sandbox can read or write ~/.hive, and the guard refuses any
-// file for a body that the agent names, so only the guard's own reaches gh.
+// word on. Otherwise it prints a refusal, or the command to run in its place.
+// For a push of the card's branch by its plain name, that is the push with its
+// full name on both sides, since git follows a plain name that an agent made a
+// symbolic ref, and would push to the branch that it leads to. For gh with its
+// body on stdin or with a body of many lines, it is the same command on one
+// line, with that body in a file of its own in ~/.hive/bodies. Claude Code
+// keeps a command of many lines in the sandbox, where gh can't sign in, and asks
+// before it runs one with a line that starts with `#` inside quotes, which no
+// one can answer in a run. Nothing in the sandbox can read or write ~/.hive, and
+// the guard refuses any file for a body that the agent names, so only the
+// guard's own reaches gh.
 
 import { randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -39,12 +43,14 @@ interface Place extends GitPlace {
   noPulls: boolean;
 }
 
-/** What the guard says of a command: refuse it with why, run a gh command in its place with these words and the body in a file, or nothing. */
-type Verdict = { deny: string } | { gh: string[]; body: string } | null;
+/** What the guard says of a command: refuse it with why, run another in its place, run a gh command in its place with these words and the body in a file, or nothing. */
+type Verdict = { deny: string } | { run: string } | { gh: string[]; body: string } | null;
 
 const TEST_FORM = "`hive test`, with only `--changed`, names of areas or nothing after it";
 const FETCH_FORM = "`git fetch origin`, exactly";
-const pushForm = (branch: string | undefined) => (branch === undefined ? "no push, since this session may push no branch" : `\`git push -u origin ${branch}\`, never forced and to no other branch`);
+/** The branch by its full name on both sides of a push, so that git pushes to that one, even where it is a symbolic ref to another here. */
+const fullRef = (branch: string) => `refs/heads/${branch}:refs/heads/${branch}`;
+const pushForm = (branch: string | undefined) => (branch === undefined ? "no push, since this session may push no branch" : `\`git push -u origin ${fullRef(branch)}\`, or \`git push -u origin ${branch}\`, which runs as that one, never forced and to no other branch`);
 const GH_READS_FORM = "`pr view`, `pr list`, `pr checks`, `pr diff`, `run view`, `run list`, `issue view` or `issue list`";
 const ghForm = (noPulls: boolean) => (noPulls ? `\`gh\` with ${GH_READS_FORM}` : `\`gh\` with \`pr create\`, \`pr edit\`, ${GH_READS_FORM}, with its body only as text or on stdin, as in \`--body-file - <<'EOF'\``);
 const ON_ITS_OWN = "on its own, by its plain name, with no variable set before it, no redirection and nothing else in the command";
@@ -3833,7 +3839,8 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * the sandbox is what keeps hive's own files in git's folders, but it keeps few
  * other files from being read. Every other git runs in the sandbox as it is. Then
  * it takes the commands that run outside the sandbox only on their own, in the
- * forms that it knows. Where shells read the command in different ways, it is
+ * forms that it knows, and has the full form of a push run in place of the short
+ * one. Where shells read the command in different ways, it is
  * refused when any of those readings is.
  */
 function judge(input: { command?: unknown; dangerouslyDisableSandbox?: unknown }, place: Place, cwd: string): Verdict {
@@ -3970,11 +3977,13 @@ function judgeReading(tokens: Token[], place: Place, cwd: string, couldSet: bool
   }
   const line = texts.join(" ");
   if (found === "fetch" && line !== "git fetch origin") return { deny: `Fetch only with ${FETCH_FORM}.` };
-  const pushes = place.push === undefined ? [] : ["git push origin", "git push -u origin", "git push --set-upstream origin"].map((start) => `${start} ${place.push}`);
-  if (found === "push" && !pushes.includes(line)) return { deny: `Push only with ${pushForm(place.push)}.` };
+  const { push } = place;
+  const pushes = push === undefined ? [] : ["git push origin", "git push -u origin", "git push --set-upstream origin"].map((start) => ({ short: `${start} ${push}`, full: `${start} ${fullRef(push)}` }));
+  const taken = pushes.find(({ short, full }) => line === short || line === full);
+  if (found === "push" && taken === undefined) return { deny: `Push only with ${pushForm(push)}.` };
   if (found === "git") return { deny: `This git command isn't taken. ${forms}` };
   if (!inPlace(place, cwd)) return { deny: "git fetches and pushes only in the card's own folder, with the git folder that it began with." };
-  return null;
+  return taken !== undefined && line === taken.short ? { run: taken.full } : null; // Its words have no quotes and nothing that a shell changes, so the full one needs none.
 }
 
 /** The place, from the hook's arguments. */
@@ -3996,7 +4005,7 @@ if (isRun(import.meta.filename)) {
   const { tool_input: input = {}, cwd = "" } = JSON.parse(readFileSync(0, "utf8")) as { tool_input?: Record<string, unknown>; cwd?: string };
   const verdict = judge(input, placeFrom(process.argv.slice(2)), cwd);
   if (verdict !== null) {
-    const said = "deny" in verdict ? { permissionDecision: "deny", permissionDecisionReason: verdict.deny } : { updatedInput: { ...input, command: withBodyFile(verdict) } };
+    const said = "deny" in verdict ? { permissionDecision: "deny", permissionDecisionReason: verdict.deny } : { updatedInput: { ...input, command: "run" in verdict ? verdict.run : withBodyFile(verdict) } };
     console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", ...said } }));
   }
 }
