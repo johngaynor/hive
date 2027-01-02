@@ -38,7 +38,7 @@
 // then.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { checking, run, window } from "herdr";
+import { checking, run, settings, window } from "herdr";
 import { listed } from "./all-spaces.js";
 import { AGE_MS, COLORS, stepBars, stepsTip } from "./card-look.js";
 import { noCardsNote, unreadRepos } from "./card-list.js";
@@ -46,7 +46,7 @@ import { NEEDS, shownAs } from "./answers.js";
 import { openAsk } from "./ask-dialog.js";
 import { paintComb } from "./comb-picture.js";
 import { scrolled } from "./comb-scroll.js";
-import { Comb, FRAME_MS, Frames, TILE_HIGH, rentedCount } from "./comb.js";
+import { Comb, FRAME_MS, Frames, PITCH, TILE_HIGH, WINDOW, rentedCount } from "./comb.js";
 import { MONO } from "./issues.js";
 import { MotionReads } from "./motion.js";
 import { sent, tellToSend, tellUnsent, toSend, unsent } from "./seen.js";
@@ -76,6 +76,8 @@ const ROW = 26;
 const MOST_ROWS = 4;
 /** How far apart the head row, the comb and the rows are. */
 const GAP = 8;
+/** How high the head row can get, as it wraps, before it takes room that the comb's window needs: what the tile has beside that, its padding and its border, and the gap between the two. */
+const HEAD_HIGH = TILE_HIGH - 22 - GAP - WINDOW * PITCH;
 
 export class NeedsSection {
   comb = new Comb();
@@ -85,6 +87,7 @@ export class NeedsSection {
   painted = null;
   times = "";
   high = null; // The height that the layout was last asked for.
+  more = 0; // How much of that is for a head row that wraps, beyond HEAD_HIGH.
   chats = new ChatStarter(); // Starts the chat of a click on the chat icon of a row.
 
   constructor(cx) {
@@ -121,11 +124,19 @@ export class NeedsSection {
     const at = listed();
     const list = listOf(at);
     const chat = this.chats.here();
-    this.fit(width, heightOf(list, chat));
+    this.fit(width, heightOf(list, chat) + this.more);
     this.comb.look(at, list.needs.cards, width, this.frames.now);
     this.painted = this.comb.compose(this.frame);
     this.times = timesOf(list.needs);
-    return tile(t, list, this.comb, rentedCount(machines()), chat, width, this.frame, this.focus);
+    return tile(t, list, this.comb, rentedCount(machines()), chat, width, this.frame, this.focus, ({ height }, cx) => this.headSized(height / settings().zoom, cx));
+  }
+
+  /** Has the tile drawn again, and so its height asked for, when a head row this high takes another part of the room of the comb's window. */
+  headSized(high, cx) {
+    const more = Math.max(0, Math.ceil(high - HEAD_HIGH));
+    if (more === this.more) return;
+    this.more = more;
+    cx.notify();
   }
 
   /** Asks Herdr for the tile's height when it changes, and at first, since Herdr may have kept another, such as that of an older panel. */
@@ -259,10 +270,10 @@ const rowsHigh = (list, chat) => ROW * (list.hasNotes || saysChat(list, chat) ? 
 /** How high the tile is to be for this `list` and `chat`, as `tile` takes them. */
 const heightOf = (list, chat) => TILE_HIGH + (list.shows ? GAP + rowsHigh(list, chat) : 0);
 
-/** `list` is what listOf gives, `comb` the Comb of its cards, `rented` how many machines are rented, as rentedCount gives it, `chat` what ChatStarter's `here` gives, `width` how wide the tile is, `now` the frame that the comb is in, or null for one that stands still, and `focus` what gives it the keys, which only a comb that scrolls needs. */
-function tile(t, list, comb, rented, chat, width, now, focus) {
+/** `list` is what listOf gives, `comb` the Comb of its cards, `rented` how many machines are rented, as rentedCount gives it, `chat` what ChatStarter's `here` gives, `width` how wide the tile is, `now` the frame that the comb is in, or null for one that stands still, and `focus` what gives it the keys, which only a comb that scrolls needs. `headSized` is called with the head row's size when that changes. */
+function tile(t, list, comb, rented, chat, width, now, focus, headSized = () => {}) {
   return frame(t).gap(GAP)
-    .child(head(t, list.needs, rented))
+    .child(head(t, list.needs, rented).on_size_change(headSized))
     .child(combBox(t, comb, width, now, focus))
     .when(list.shows, (el) => el.child(rowsBox(t, list, chat)));
 }
@@ -280,7 +291,7 @@ function rowsBox(t, list, chat) {
     .children(rows.map((card) => row(t, card, names, chat)));
 }
 
-/** The picture of the `comb`, with what scrolls it, at the top of the room that the head row and the rows leave of a tile that is `width` wide, and cut off at the bottom where that is lower, as with a head row that wraps. The room is empty before Herdr has said how wide the tile is. */
+/** The picture of the `comb`, with what scrolls it, at the top of the room that the head row and the rows leave of a tile that is `width` wide, and cut off at the bottom where that is lower, as with a head row that wraps, which leaves the comb's window whole. The room is empty before Herdr has said how wide the tile is. */
 function combBox(t, comb, width, now, focus) {
   const room = v_flex().id("needs-hive").flex_1().min_h(0).w_full().overflow_hidden();
   return Number.isFinite(width) ? scrolled(t, room.child(paintComb(comb, width, now)), comb, width, focus) : room;

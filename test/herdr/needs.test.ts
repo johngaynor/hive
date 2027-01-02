@@ -625,6 +625,31 @@ test("the tile Needs you asks for the height of the comb, and for 8 and that of 
   assert.deepEqual([again().get("needs-rows").high, asked().slice(-2)], [104, [274, 352]], "a chat that couldn't start");
 });
 
+/** Each row is how high the head row gets, in Herdr's pixels at this zoom, whether the tile is drawn again for that, and how high Herdr was last asked to make it. */
+const HEADS: [what: string, high: number, zoom: number, drawn: number, tile: number][] = [
+  ["one line", 20, 1, 0, 240],
+  ["as many as leave the comb's window whole", 66, 1, 0, 240],
+  ["more than that", 97.5, 1, 1, 272],
+  ["the same", 97.5, 1, 0, 272],
+  ["the same at another zoom", 195, 2, 0, 272],
+  ["less again", 70, 1, 1, 244],
+  ["one line again", 20, 1, 1, 240],
+];
+test("the tile Needs you is higher by what its head row takes of the comb's window where it wraps, so that the window always shows whole", async () => {
+  const { again } = await tile(needy(0), {}, 161);
+  assert.deepEqual(HEADS.map(([what, high, zoom]) => {
+    world.zoom = zoom;
+    const cx = context();
+    again().get("needs-head").sized({ width: 135 * zoom, height: high }, cx);
+    again();
+    return [what, high, zoom, cx.notified, asked().at(-1)];
+  }), HEADS);
+  again().get("needs-head").sized({ width: 135, height: 97.5 }, context());
+  world.kept["hive-seen"] = needy(1);
+  again();
+  assert.equal(asked().at(-1), 272 + 34, "and by its rows");
+});
+
 test("the tile Needs you has no comb, and asks for no height, before Herdr has said how wide it is", async () => {
   const { ids, again } = await tile({ repo: "/code/api", cards: [card("works", "Working")] }, {}, Infinity);
   assert.deepEqual([ids.get("needs-hive").kids, world.runs], [[], []]);
