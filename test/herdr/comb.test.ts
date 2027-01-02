@@ -1,11 +1,12 @@
 // Starts hive: none
-// The comb of the tile Needs you: which cell each card has, and that its picture is that of
-// the design's own code, comb-reference.js, light for light. Also how many machines are rented,
-// and which place each of them has at the sides.
+// The comb of the tile Needs you: which cell each card and each merge has, and that its
+// picture, with the strip of hours under it, is that of the design's own code,
+// comb-reference.js, light for light. Also how many machines are rented, and which place
+// each of them has at the sides.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { NEEDS } from "../../herdr/mods/hive/answers.js";
-import { COLORS, Comb, EDGE, Frames, filledRows, pictureOf, rentedCount } from "../../herdr/mods/hive/comb.js";
+import { COLORS, Comb, EDGE, Frames, filledRows, hoursOf, pictureOf, rentedCount } from "../../herdr/mods/hive/comb.js";
 import Reference from "./comb-reference.js";
 
 const STEPS = ["plan", "build", "review", "qa", "pr"];
@@ -17,8 +18,16 @@ const cards = (count: number) => Array.from({ length: count }, (_, i) => card(`c
 /** The width of a tile whose picture is `gw` lights wide. */
 const widthOf = (gw: number) => 3 * gw + 32;
 const PLACE = { space: "s1", repo: "/code/api" };
+/** The time of every look, unless a test says otherwise. */
+const NOW = 1_800_000_000_000;
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+/** The merge of the card of this name, so many milliseconds before NOW, as merges.ts gives it. */
+const merge = (name: string, ago: number) => ({ repo: "/code/api", worktree: `/code/${name}`, time: new Date(NOW - ago).toISOString() });
+/** What merge-reads.js has after a read that ended with these merges. */
+const read = (list: object[] | null, begun = 1, ended = begun) => ({ list, begun, ended });
 /** Has the comb look at these cards in this `frame`, in a tile whose picture is 245 lights wide unless `gw` says otherwise. */
-const look = (comb: any, now: object[], gw = 245, at: object = PLACE, frame = 0) => comb.look({ cards: now, ...at }, now, widthOf(gw), frame);
+const look = (comb: any, now: object[], gw = 245, at: object = PLACE, frame = 0, merges: object = read([], 0, Infinity), time = NOW) => comb.look({ cards: now, ...at }, now, widthOf(gw), frame, merges, time);
 /** A comb that has looked at these cards once. */
 function combOf(now: object[], gw = 245): any {
   const comb = new Comb();
@@ -32,8 +41,10 @@ const WINDOW = 5;
 
 /** The number by which the design's code has the machine at each place. */
 const SEAT = [2, 5, 0, 7, 3, 4, 1, 6];
-/** What the design's code draws in this `frame` for the cards of `comb`, each on the cell that it has there, scrolled as far as that is. `began` has the frame in which each card that needs you began to, by its folder, `testing` the folders of the cards whose tests run, and `busy` whether the machine at each of the 8 places runs tests, or is empty for no machines. */
-function referenceOf(comb: any, frame = 0, began = new Map<string, number>(), testing: string[] = [], busy: boolean[] = []): any {
+/** What the design's code draws beside the cards: the `ages` of the merges that the strip counts, in hours, the frame in which the caps began to `flash`, if they do, the `rings` that run, each as the cell where it began, in which frame, and whether a merge began it, the folders of the cards whose tests run, as `testing`, and whether the machine at each of the 8 places runs tests, as `busy`, which is empty for no machines. */
+type More = { ages?: number[]; flash?: number; rings?: [cell: string, from: number, big: boolean][]; testing?: string[]; busy?: boolean[] };
+/** What the design's code draws in this `frame` for the cards of `comb` and for its caps at NOW, each on the cell that it has there, scrolled as far as that is. `began` has the frame in which each card that needs you began to, by its folder. */
+function referenceOf(comb: any, frame = 0, began = new Map<string, number>(), { ages = [], flash = -99, rings = [], testing = [], busy = [] }: More = {}): any {
   const reference: any = new Reference(null, { gw: comb.gw, cards: 0, layout: { minis: busy.length } });
   busy.forEach((runs, place) => (reference.minis[SEAT[place]!] = runs));
   while (reference.rowsN < comb.rowsN) reference.grow();
@@ -46,29 +57,42 @@ function referenceOf(comb: any, frame = 0, began = new Map<string, number>(), te
     reference.cards.push({ h, s, tot: 1, dwell: s + 1 - (5 * filledRows(at, steps.length)) / 11, hold: began.has(folder) ? 1 : 0, t0: began.get(folder) ?? 0 });
   }
   reference.T = frame;
+  for (const { merge: { time }, cell } of comb.caps.values()) {
+    const { cx, cy } = comb.hex[cell];
+    const cap = frame - ((NOW - Date.parse(time)) / HOUR) * reference.perHour();
+    Object.assign(reference.hex.find((cell: any) => cell.cx === cx && cell.cy === cy), { state: 2, cap, flash });
+  }
+  for (const age of ages) reference.hours[23 - Math.floor(age)]++;
+  reference.rip = rings.filter(([, from]) => frame - from < 16).map(([cell, t, big]) => ({ x: Number(cell.split(",")[0]), y: Number(cell.split(",")[1]), t, big }));
   reference.scrollY = 3 * comb.off;
   reference.compose();
   return reference;
 }
 
-/** How many rows of lights the window has. Under it is the place of the strip. */
+/** How many rows of lights the window has. Under it is the strip. */
 const HIGH = 48;
 /** Each row is how many lights the picture is wide, and how many cells its window has. */
 const WINDOWS: [gw: number, cells: number][] = [[245, 82], [89, 20], [43, 2]];
 for (const [gw, cells] of WINDOWS) {
   for (const count of new Set([0, 1, Math.min(7, cells), cells, cells + 1])) {
-    test(`the comb ${gw} lights wide with ${count} cards is the design's picture, light for light, with nothing under its window`, () => {
+    test(`the comb ${gw} lights wide with ${count} cards is the design's picture, light for light`, () => {
       const comb = combOf(cards(count), gw);
       assert.equal(comb.cards.length, count);
       const grid = comb.compose();
-      const reference = referenceOf(comb);
-      assert.deepEqual([...grid.subarray(0, HIGH * gw)], [...reference.buf.subarray(0, HIGH * gw)]);
-      assert.deepEqual(new Set(grid.subarray(HIGH * gw)), new Set([0]));
+      assert.deepEqual([...grid], [...referenceOf(comb).buf]);
       assert.equal(grid.length, 57 * gw);
       assert.equal(grid.includes(1), gw > 43 || count < cells, "an empty or cut-off cell has a dark edge, and the narrowest comb has none cut off");
-      assert.equal(grid.includes(9), count > 0, "and a card's a honey one");
+      assert.equal(grid.subarray(0, HIGH * gw).includes(9), count > 0, "and a card's a honey one");
     });
   }
+  test(`the caps in the comb ${gw} lights wide and the strip under it are the design's, light for light, with the line of the hour now as it blinks`, () => {
+    const ages = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 1.5, 5.2, 5.4, 12.1, 12.2, 12.3, 22.9, 23.5, 23.6]; // Six in the last hour, of which the strip shows five.
+    const comb: any = new Comb();
+    look(comb, cards(3).map((card) => ({ ...card, started: NOW })), gw, PLACE, 0, read(ages.map((age, i) => merge(`merged-${i}`, age * HOUR))));
+    assert.equal(comb.caps.size, ages.length);
+    for (const frame of [0, 7, 8, 15, 16]) assert.deepEqual([...comb.compose(frame, true, NOW)], [...referenceOf(comb, frame, undefined, { ages }).buf], `frame ${frame}`);
+    assert.equal(comb.compose(0, true, NOW).subarray(HIGH * gw).some((color: number) => color > 0), gw > 43, "the narrowest has no room for a strip");
+  });
 }
 
 /** Each row is how many cards there are, and those of them that come to need you: the middle of the card's cell, how it then stands, and in which frame that begins. */
@@ -89,8 +113,7 @@ for (const [what, count, needy] of ALARMS) {
       look(comb, now, 245, PLACE, frame);
       const began = new Map(now.flatMap(({ folder }, i) => (isNeedy(i) ? [[folder, begins.get(`card-${i + 1}`)!.from] as const] : [])));
       const grid = comb.compose(frame);
-      assert.deepEqual([...grid.subarray(0, HIGH * 245)], [...referenceOf(comb, frame, began).buf.subarray(0, HIGH * 245)], `frame ${frame}`);
-      assert.deepEqual(new Set(grid.subarray(HIGH * 245)), new Set([0]), "nothing is under the window");
+      assert.deepEqual([...grid], [...referenceOf(comb, frame, began).buf], `frame ${frame}`);
       for (const color of grid) seen.add(color);
     }
     assert.ok(seen.has(13) && seen.has(3), "unreachable and grey-3");
@@ -198,8 +221,7 @@ test("the comb scrolls by one light at a time from its first row to its last, an
     assert.equal(comb.off, off);
     for (const frame of [0, 5]) {
       const grid = comb.compose(frame);
-      assert.deepEqual([...grid.subarray(0, HIGH * 245)], [...referenceOf(comb, frame, began).buf.subarray(0, HIGH * 245)], `${off} lights down, in frame ${frame}`);
-      assert.deepEqual([grid.length, new Set(grid.subarray(HIGH * 245))], [57 * 245, new Set([0])]);
+      assert.deepEqual([...grid], [...referenceOf(comb, frame, began).buf], `${off} lights down, in frame ${frame}`);
       pictures.add(grid.join());
     }
     assert.equal(comb.scrollBy(1), off < 17, "it says whether it moved");
@@ -328,6 +350,154 @@ test("cards whose start isn't known take their cells last, the one that has stoo
   assert.equal(shown(combOf([card("z", 10), card("y", 10), card("x", 10, { since: 1 })])), "y z x", "and two that are the same go by their folder");
 });
 
+/** Each row is how long ago a merge was, and the colours of its cell's edge and of what fills that, or those of an empty cell. */
+const AGES: [what: string, age: number, edge: number, fill: number][] = [
+  ["just now", 0, 8, 7],
+  ["59 minutes", 59 * MINUTE, 8, 7],
+  ["an hour", HOUR, 8, 6],
+  ["22 hours and 59 minutes", 23 * HOUR - MINUTE, 8, 6],
+  ["23 hours", 23 * HOUR, 3, 2],
+  ["23 hours and a minute", 23 * HOUR + MINUTE, 3, 2],
+  ["a millisecond under 24 hours", 24 * HOUR - 1, 3, 2],
+  ["24 hours", 24 * HOUR, 1, 0],
+];
+test("a cap is honey-shadow for an hour, then honey-dark, grey in its 24th hour, and gone after 24, also with no look meanwhile", () => {
+  const comb: any = new Comb();
+  look(comb, [], 245, PLACE, 0, read([merge("a", 0)]));
+  assert.deepEqual(AGES.map(([what, age]) => {
+    const grid = comb.compose(0, true, NOW + age);
+    return [what, age, grid[14 * 245 + 118], grid[20 * 245 + 118]]; // The top of the edge of the first cell, and its middle.
+  }), AGES);
+  look(comb, [], 245, PLACE, 0, read([merge("a", 0)]), NOW + 24 * HOUR);
+  assert.equal(comb.caps.size, 0, "and its cell is free");
+});
+
+test("the strip counts each merge once, by the hours back from now, with one on the edge of an hour in the block before", () => {
+  const ages = [0, -5 * MINUTE, HOUR - 1, HOUR, 6 * HOUR - 1, 6 * HOUR, 6 * HOUR + 1, 23 * HOUR - 1, 23 * HOUR, 24 * HOUR - 1, 24 * HOUR];
+  const counts = hoursOf(ages.map((age, i) => merge(`m-${i}`, age)), NOW);
+  assert.deepEqual(counts, [2, 1, ...Array(14).fill(0), 0, 2, 1, 0, 0, 0, 1, 3]);
+});
+
+/** What is on the first cells: a card by its name, a cap by that after a ^, and a dash for an empty one. */
+const capped = (comb: any) => {
+  const on = new Map<string, string>(Object.entries(cellsOf(comb)).map(([name, cell]) => [cell, name]));
+  for (const { merge, cell } of comb.caps.values()) on.set(`${comb.hex[cell].cx},${comb.hex[cell].cy}`, `^${merge.worktree.slice("/code/".length)}`);
+  assert.ok([...on.keys()].every((cell) => FIRST.includes(cell)));
+  return FIRST.map((cell) => on.get(cell) ?? "-").join(" ").replace(/( -)+$/, "");
+};
+const [early, next, late, last, unsure] = [card("a", NOW - 5 * HOUR), card("b", NOW - 4 * HOUR), card("c", NOW - 3 * HOUR), card("d", NOW - HOUR), card("e", null)];
+const [X, B, C, D, E] = [merge("x", 4.5 * HOUR), merge("b", HOUR), merge("c", MINUTE), merge("d", 2 * HOUR), merge("e", 0.5 * HOUR)];
+/** Each row is a look after the one in the row before: the cards, the merges as last read, how many reads have begun and which ended last, and what is on the first cells then. */
+const MERGED: [what: string, now: object[], merges: object, cells: string, at?: object][] = [
+  ["the cards were read and the merges weren't yet", [early, next, late], read(null, 1, 0), "-"],
+  ["both were, and take the cells by when they began and merged", [early, next, late], read([X]), "a ^x b c"],
+  ["a merge of a card that is still listed", [early, next, late], read([X, B]), "a ^x ^b c"],
+  ["that card is gone", [early, late], read([X, B]), "a ^x ^b c"],
+  ["a card is gone, and no read began since", [early], read([X, B]), "a ^x ^b c"],
+  ["one did, and hasn't ended", [early], read([X, B], 2, 1), "a ^x ^b c"],
+  ["it has ended, with the card's merge", [early], read([X, B, C], 2), "a ^x ^b ^c"],
+  ["a card has ended with no merge, before the next read", [{ ...early, status: "Finished" }], read([X, B, C], 2), "a ^x ^b ^c"],
+  ["that read has ended", [], read([X, B, C], 3), "- ^x ^b ^c"],
+  ["a card, and a merge in its folder from before it started", [last], read([X, B, C, D], 3), "^d ^x ^b ^c d"],
+  ["the repo of that card can't be read", [], read([X, B, C, D], 4), "^d ^x ^b ^c d", { ...PLACE, unread: [{ name: "web", why: "It is broken." }] }],
+  ["it can, and the card is gone", [], read([X, B, C, D], 4), "^d ^x ^b ^c d"],
+  ["the next read has failed, which leaves the merges", [], read([X, B, C, D], 5), "^d ^x ^b ^c"],
+  ["a repo left the space with its merges", [], read([X, C], 6), "- ^x - ^c"],
+  ["a card whose start isn't known, and a merge in its folder", [unsure], read([X, C, E], 7), "^e ^x e ^c"],
+  ["another space, before the merges there are read", [last], read(null, 8, 7), "-", { ...PLACE, space: "s2" }],
+  ["that read has failed", [last], read([], 8), "d", { ...PLACE, space: "s2" }],
+];
+test("a merge caps the cell of its card, which one that is gone keeps until a read of the merges that began after that has ended, and a merge with no such cell takes the next free one", () => {
+  const comb: any = new Comb();
+  assert.deepEqual(MERGED.map(([what, now, merges, , at]) => {
+    look(comb, now, 245, at, 0, merges);
+    return [what, capped(comb)];
+  }), MERGED.map(([what, , , cells]) => [what, cells]));
+});
+
+test("a card that is gone is drawn as it last was until its merge is known, and asks for the read that says so", () => {
+  const comb: any = new Comb();
+  const asks = { ...early, status: "Stuck" };
+  look(comb, [asks, next], 245, PLACE, 0, read([], 4));
+  const before = [...comb.compose(3, true, NOW)];
+  assert.equal(comb.awaits, null);
+  look(comb, [next], 245, PLACE, 3, read([], 4));
+  assert.deepEqual([...comb.compose(3, true, NOW)], before);
+  assert.equal(comb.awaits, 4, "one after the 4 that have begun");
+  look(comb, [next], 245, PLACE, 3, read([], 5));
+  assert.equal(comb.awaits, null);
+  assert.notDeepEqual([...comb.compose(3, true, NOW)], before);
+});
+
+test("a cap on a row below the window holds that row until it is gone", () => {
+  const comb: any = new Comb();
+  const merges = Array.from({ length: 83 }, (_, i) => merge(`m-${i}`, 20 * HOUR - i * MINUTE));
+  look(comb, [], 245, PLACE, 0, read(merges));
+  assert.equal(comb.rowsN, WINDOW + 1);
+  look(comb, [], 245, PLACE, 0, read(merges.slice(0, 82)));
+  assert.equal(comb.rowsN, WINDOW);
+});
+
+/** This many cards at work that started long ago, the first the earliest, each on its second step. */
+const running = (count: number) => Array.from({ length: count }, (_, i) => card(`card-${i + 1}`, NOW - 9 * HOUR + i));
+/** Each row is what begins a ring in frame 5 from the cell of card-7: how the cards then are and what has merged, and whether it is that of a merge. */
+const RINGS: [what: string, now: object[], merged: object[], big: boolean][] = [
+  ["a merge", running(40).filter((_, i) => i !== 6), [merge("card-7", MINUTE)], true],
+  ["a card that goes to its next step", running(40).map((card, i) => (i === 6 ? { ...card, at: 2 } : card)), [], false],
+];
+for (const [what, now, merged, big] of RINGS) {
+  test(`${what} sends a ring over the edges of the cells around it as the design's does, light for light, for 16 frames${big ? ", and its cell flashes for 4" : ""}`, () => {
+    const comb: any = new Comb();
+    look(comb, running(40), 245, PLACE, 4);
+    const cell = cellsOf(comb)["card-7"]!;
+    look(comb, now, 245, PLACE, 5, read(merged));
+    const pictures = Array.from({ length: 17 }, (_, i) => {
+      const frame = 5 + i;
+      look(comb, now, 245, PLACE, frame, read(merged)); // Also drawn again meanwhile.
+      const grid = [...comb.compose(frame, true, NOW)];
+      assert.deepEqual(grid, [...referenceOf(comb, frame, undefined, { ages: merged.map(() => 0), flash: 5, rings: [[cell, 5, big]] }).buf], `frame ${frame}`);
+      return grid.join("");
+    });
+    assert.ok(new Set(pictures).size > 10, "it moves");
+    assert.deepEqual([...comb.compose(null, true, NOW)], [...comb.compose(32, true, NOW)], "the still picture has no ring and no flash, and the line of the hour now in honey-shadow");
+  });
+}
+
+test("with Reduce motion on, the picture right after a merge and a step has no light of a ring or a flash", () => {
+  const comb: any = new Comb();
+  look(comb, running(7));
+  look(comb, running(7).map((card, i) => (i === 1 ? { ...card, at: 2 } : card)), 245, PLACE, 0, read([merge("card-7", 0)]));
+  const [still, moving, later] = [null, 2, 16].map((frame) => [...comb.compose(frame, true, NOW)]) as [number[], number[], number[]];
+  assert.ok(moving.includes(12) && moving.includes(4), "the flash, and the ring of the step");
+  assert.ok(!still.includes(12) && !still.includes(4));
+  assert.deepEqual(still, later, "it is as once both are over");
+  const now = still.slice(55 * 245).filter((color) => color > 0).slice(23 * 8, 24 * 8);
+  assert.deepEqual(new Set(now), new Set([7]), "the line of the hour now is honey-shadow");
+});
+
+/** Each row is a look at the card a, after the one before, with what merged, and how many rings run from the looks so far. */
+const RUNS: [what: string, now: object[], merged: object[], runs: number, gw?: number][] = [
+  ["the first look, with a merge", [early], [X], 0],
+  ["the same", [early], [X], 0],
+  ["its next step", [{ ...early, at: 2 }], [X], 1],
+  ["the same again", [{ ...early, at: 2 }], [X], 1],
+  ["sent back a step", [{ ...early, at: 1 }], [X], 1],
+  ["steps that can't be read", [{ ...early, steps: [], at: 0 }], [X], 1],
+  ["they can again, on the same step", [{ ...early, at: 1 }], [X], 1],
+  ["its last step", [{ ...early, at: 4 }], [X], 2],
+  ["past its last step", [{ ...early, at: 5 }], [X], 2],
+  ["a merge of a card that had no cell", [{ ...early, at: 5 }], [X, E], 2],
+  ["another width, with its merge", [{ ...early, at: 5 }], [X, E, merge("a", 0)], 0, 246],
+];
+test("only a card that goes to a later step and one that merges in its cell send a ring, and what was there as the comb was laid out sends none", () => {
+  const comb: any = new Comb();
+  assert.deepEqual(RUNS.map(([what, now, merged, , gw]) => {
+    look(comb, now, gw, PLACE, 0, read(merged));
+    return [what, comb.runs.length];
+  }), RUNS.map(([what, , , runs]) => [what, runs]));
+  assert.ok([...comb.caps.values()].every(({ from }: { from: number | null }) => from === null), "nor does one flash");
+});
+
 /** Each row is how wide the tile is, how many lights across its picture has, and how far the picture is from the left of the room, which is 26 less than the tile. */
 const PLACED: [width: number, gw: number, left: number][] = [[768, 245, 4], [769, 245, 4], [770, 246, 3], [300, 89, 4], [1127, 365, 3], [20, 0, 0]];
 test("the comb has as many lights as fit the tile, in the middle of its room, on whole pixels", () => {
@@ -363,24 +533,24 @@ test("the cards whose tests run or wait shimmer as the design's do, light for li
   const pictures = new Set<string>();
   for (let frame = 0; frame <= 12; frame++) {
     const grid = comb.compose(frame);
-    assert.deepEqual([...grid.subarray(0, HIGH * 245)], [...referenceOf(comb, frame, new Map([["/code/card-5", 0]]), testing).buf.subarray(0, HIGH * 245)], `frame ${frame}`);
+    assert.deepEqual([...grid], [...referenceOf(comb, frame, new Map([["/code/card-5", 0]]), { testing }).buf], `frame ${frame}`);
     pictures.add([...grid].map((color, i) => (color === 12 ? i : "")).join(""));
   }
   assert.equal(pictures.size, 3, "every third light, which moves");
   assert.deepEqual(comb.compose(null), still);
 });
 
-/** Each row is the cards, and the folders whose tests run or wait, and whether the comb moves then. */
-const MOVES: [what: string, now: object[], testing: string[], moves: boolean][] = [
+/** Each row is the cards, the folders whose tests run or wait, and whether a cell of a card shimmers then. */
+const SHIMMERS: [what: string, now: object[], testing: string[], shimmers: boolean][] = [
   ["no tests run", [a], [], false],
   ["a card's tests run", [a, b], ["/code/b"], true],
   ["only the tests of what has no cell run", [a, { ...b, status: "Finished" }], ["/code/b", "/code/elsewhere"], false],
 ];
-for (const [what, now, testing, moves] of MOVES) {
-  test(`the comb ${moves ? "moves" : "stands still"} when ${what}`, () => {
+for (const [what, now, testing, shimmers] of SHIMMERS) {
+  test(`${shimmers ? "a cell" : "no cell"} of the comb shimmers when ${what}`, () => {
     const comb = combOf(now);
     comb.atTests([], testing);
-    assert.equal(comb.moves, moves);
+    assert.equal(comb.compose(0).includes(12), shimmers);
   });
 }
 
@@ -390,8 +560,7 @@ test("8 rented machines at the sides of the comb are the design's picture, light
     const comb = combOf(cards(7), gw);
     comb.atTests([...OWN, ...busy.map((runs, i) => machine(`rent-${i + 1}`, runs ? "busy" : "idle"))], []);
     const grid = comb.compose();
-    assert.deepEqual([...grid.subarray(0, HIGH * gw)], [...referenceOf(comb, 0, new Map(), [], busy).buf.subarray(0, HIGH * gw)]);
-    assert.deepEqual(new Set(grid.subarray(HIGH * gw)), new Set([0]));
+    assert.deepEqual([...grid], [...referenceOf(comb, 0, new Map(), { busy }).buf]);
   }
 });
 
@@ -402,7 +571,7 @@ test("while the comb scrolls, the slabs stay where they are and the shimmer goes
   comb.atTests(busy.map((runs, i) => machine(`rent-${i + 1}`, runs ? "busy" : "idle")), testing);
   for (let off = 0; off <= 17; off++) {
     assert.equal(comb.off, off);
-    assert.deepEqual([...comb.compose(5).subarray(0, HIGH * 245)], [...referenceOf(comb, 5, new Map(), testing, busy).buf.subarray(0, HIGH * 245)], `${off} lights down`);
+    assert.deepEqual([...comb.compose(5)], [...referenceOf(comb, 5, new Map(), { testing, busy }).buf], `${off} lights down`);
     comb.scrollBy(1);
   }
 });

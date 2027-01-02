@@ -13,7 +13,7 @@ import { samples as balanceSamples, moreSamples as balanceMoreSamples } from "./
 import { allSamples as barAllSamples, samples as barSamples } from "./bar.js";
 import { samples as cardTimelineTileSamples } from "./card-timeline-tile.js";
 import { samples as chatSamples } from "./chat.js";
-import { combSamples } from "./comb-picture.js";
+import { combSamples, mergedSamples } from "./comb-picture.js";
 import { samples as combScrollSamples } from "./comb-scroll.js";
 import { samples as devTileSamples } from "./dev-tile.js";
 import { samples as factoryTileSamples } from "./factory-tile.js";
@@ -54,6 +54,9 @@ export const GROUPS = {
   "comb-over": () => combSamples(83),
   "comb-needs": () => combSamples(20, 5, [5, null]), // The biggest ring, and the picture that stands still.
   "comb-needs-full": () => combSamples(82, 20, [5]),
+  "comb-merged": (t) => mergedSamples(t, 3), // The flash with the rings.
+  "comb-rings": (t) => mergedSamples(t, 12), // The rings when they are wide.
+  "comb-merged-still": (t) => mergedSamples(t, null),
   "comb-work": () => combSamples(20, 0, [0], true),
   "comb-work-full": () => combSamples(82, 0, [0], true),
   "comb-scroll": (t, { combFocus }) => combScrollSamples(t, combFocus),
