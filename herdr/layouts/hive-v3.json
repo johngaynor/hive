@@ -755,135 +755,29 @@
                         },
                         {
                           "id": "v3-settings",
-                          "type": "column",
+                          "type": "row",
                           "resizable": false,
                           "children": [
                             {
-                              "id": "v3-settings-upper",
-                              "type": "row",
+                              "id": "v3-settings-sections",
+                              "type": "block",
                               "size": {
-                                "weight": 3
+                                "weight": 1
                               },
-                              "resizable": false,
-                              "children": [
-                                {
-                                  "id": "v3-settings-first",
-                                  "type": "row",
-                                  "size": {
-                                    "weight": 1
-                                  },
-                                  "resizable": false,
-                                  "children": [
-                                    {
-                                      "id": "v3-settings-space",
-                                      "type": "column",
-                                      "size": {
-                                        "weight": 1
-                                      },
-                                      "resizable": false,
-                                      "background": "background",
-                                      "corners": {
-                                        "radii": [
-                                          8,
-                                          8,
-                                          8,
-                                          8
-                                        ],
-                                        "outside": "chrome"
-                                      },
-                                      "children": [
-                                        {
-                                          "id": "v3-settings-space-tile",
-                                          "type": "block",
-                                          "content": {
-                                            "mod": "hive",
-                                            "props": {
-                                              "part": "settings-space"
-                                            }
-                                          }
-                                        }
-                                      ]
-                                    },
-                                    {
-                                      "id": "v3-settings-space-right",
-                                      "type": "row",
-                                      "size": {
-                                        "px": 6
-                                      },
-                                      "children": []
-                                    }
-                                  ]
-                                },
-                                {
-                                  "id": "v3-settings-rest",
-                                  "type": "block",
-                                  "size": {
-                                    "weight": 3
-                                  },
-                                  "content": {
-                                    "mod": "hive",
-                                    "props": {
-                                      "part": "settings"
-                                    }
-                                  }
+                              "content": {
+                                "mod": "hive",
+                                "props": {
+                                  "part": "settings"
                                 }
-                              ]
+                              }
                             },
                             {
-                              "id": "v3-settings-between",
+                              "id": "v3-settings-right",
                               "type": "row",
                               "size": {
                                 "px": 6
                               },
                               "children": []
-                            },
-                            {
-                              "id": "v3-settings-lower",
-                              "type": "row",
-                              "size": {
-                                "weight": 2
-                              },
-                              "resizable": false,
-                              "children": [
-                                {
-                                  "id": "v3-settings-factory",
-                                  "type": "column",
-                                  "size": {
-                                    "weight": 1
-                                  },
-                                  "resizable": false,
-                                  "background": "background",
-                                  "corners": {
-                                    "radii": [
-                                      8,
-                                      8,
-                                      8,
-                                      8
-                                    ],
-                                    "outside": "chrome"
-                                  },
-                                  "children": [
-                                    {
-                                      "id": "v3-settings-factory-tile",
-                                      "type": "block",
-                                      "content": {
-                                        "mod": "hive",
-                                        "props": {
-                                          "part": "settings-factory"
-                                        }
-                                      }
-                                    }
-                                  ]
-                                },
-                                {
-                                  "id": "v3-settings-lower-right",
-                                  "type": "row",
-                                  "size": {
-                                    "px": 6
-                                  },
-                                  "children": []
-                                }
-                              ]
                             }
                           ]
                         },

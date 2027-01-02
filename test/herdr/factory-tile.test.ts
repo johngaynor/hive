@@ -267,12 +267,9 @@ test("the Factory tile starts no script and no timer, and what Herdr kept from i
   it.click(1);
   const { kept } = world;
   Object.assign(world, { asked: [], reads: [], sets: [] });
-  world.props = { part: "settings-factory" };
-  const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+  const { FactoryTile }: any = await import("../../herdr/mods/hive/factory-tile.js");
   const cx = context();
-  const block: any = new Hive();
-  block.init({}, cx);
-  assert.deepEqual(drawn(drawn(block.render(cx)).ids.get("factory")).texts.map(({ text }) => text), DOCS_SAYS);
+  assert.deepEqual(drawn(drawn(new FactoryTile(cx).draw(THEME, false, 1200, 600, cx)).ids.get("factory")).texts.map(({ text }) => text), DOCS_SAYS);
   assert.deepEqual([world.asked, cx.timers, world.sets], [[], [], []]);
 
   const again = await tiles({ kept });

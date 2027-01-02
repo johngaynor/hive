@@ -1,7 +1,7 @@
-// The settings, which are the view Settings of the layout hive-v3, beside its tile Space,
-// which settings-space-tile.js draws, and over its tile Factory, of factory-tile.js. They are three columns of tiles: Linear over
-// Bottom bar, then Claude, then Notifications over Rented machines, each with its
-// section.
+// The sections Linear, Claude, Notifications, Bottom bar and Rented machines of the view
+// Settings of the layout hive-v3, each a tile. settings-view.js has the one that is chosen
+// drawn, and draws the navigation and the section Space itself. All five are of one
+// Settings, which reads for all of them, whichever is drawn.
 //
 // Each time the view comes to show, it starts anew: it reads all that it shows from
 // scripts, and what was typed and said before is gone, but for what still runs. While
@@ -111,19 +111,15 @@ import { READ_MS, setTeam, teamFor } from "./issues.js";
 import { UNREAD_FIGURES, asShown, figureBoxes, figureKey, rentTable } from "./rent-table.js";
 import { presses, seen } from "./seen.js";
 import { keyOf } from "./teams.js";
-import { frame, looseFrame } from "./tile.js";
+import { frame } from "./tile.js";
 import { noteOf, pick, picked, row, shown, spend, tellSpend, usage } from "./usage.js";
 import { asks, v3Shows } from "./v3-view.js";
 import { notifierLine } from "./watching.js";
 
 /** The name of the view among those of v3-view.js. */
 const VIEW = "settings";
-/** The space around and between the tiles, as the layout has it in the other views. */
-const GAP = 6;
-/** How high a tile's title is, how far what it holds is below that, and how much of the tile's height those take with the border and the space inside it. */
-const TITLE = 20;
-const APART = 8;
-const AROUND = TITLE + APART + 22;
+/** The sections, by their names in the ids, and the title of each. */
+const TITLES = { linear: "Linear", claude: "Claude", notifications: "Notifications", bar: "Bottom bar", rented: "Rented machines" };
 /** How long keys.ts gets, in milliseconds. It gives the keychain 30 seconds, and then has to say so. */
 const KEYS_MS = 40_000;
 /** How long it gets to save a key. It gives Linear 30 seconds and the keychain 60, and then has to say so. */
@@ -456,7 +452,8 @@ export class Settings {
     }
   }
 
-  draw(t, _narrow, _width, height = Infinity, cx) {
+  /** The tile of the section called `name`, as TITLES has it. */
+  draw(t, name, cx) {
     this.look(cx); // It is also drawn while it doesn't show.
     const of = (say, text) => (say?.of === text ? say : null);
     const saves = { busy: this.keyBusy, ...Object.fromEntries(Object.keys(this.keyBoxes).map((key) => [key, of(this.keySays[key], this.typed(key))])) };
@@ -466,7 +463,7 @@ export class Settings {
     // ALL can have been chosen or have ended since the view last followed it, and the box is the space's only once it follows that.
     const state = { space: this.space?.name ?? null, all: this.all || allChosen(), say: of(this.say, this.box.value()), busy: this.busy, saves, billing: this.billing, account: this.account, apiKey: this.apiKey, keys: this.keys, removals: this.removals, bar: { on: barOn(), off: widgetsOff(), size: barSize() }, usage: usage(), picked: picked(), spend: this.spend, credits, notifier: this.notifier, switches: this.switches, figures, running: seen().notifier, presses: presses(), now: Date.now() };
     const does = { save: (cx) => this.save(cx), saveKey: (key, cx) => this.saveKey(key, cx), bill: (mode, cx) => this.bill(mode, cx), workOn: (choice, cx) => this.workOn(choice, cx), payWith: (name, cx) => this.payWith(name, cx), remove: (key, cx) => this.remove(key, cx), removeApiKey: (name, cx) => this.removeApiKey(name, cx), switchBar: (cx) => this.switchBar(cx), sizeBar: (size, cx) => this.sizeBar(size, cx), switchWidget: (name, cx) => this.switchWidget(name, cx), pickAccount: (name, cx) => this.pickAccount(name, cx), setCredit: (name, cx) => this.setCredit(name, cx), notify: (command, cx) => this.runNotifier(command, cx), toggle: (event, cx) => this.toggle(event, cx), resetFigure: (key, cx) => this.resetFigure(key, cx) };
-    return page(t, height, this.box, this.keyBoxes, this.keyName, this.creditBoxes, this.figureBoxes, state, does);
+    return page(t, name, this.box, this.keyBoxes, this.keyName, this.creditBoxes, this.figureBoxes, state, does);
   }
 
   /** What is typed for `key`, which is in two boxes for an API key. */
@@ -484,10 +481,10 @@ export class Settings {
     return this.drawnOf(t, "settings-all-sample", [IN_ALL]);
   }
 
-  /** The settings in each of `states`, with ids that start with `id`. */
+  /** Each section in each of `states`, with ids that start with `id`. */
   drawnOf(t, id, states) {
     const does = { save() {}, saveKey() {}, bill() {}, workOn() {}, payWith() {}, remove() {}, removeApiKey() {}, switchBar() {}, sizeBar() {}, switchWidget() {}, pickAccount() {}, setCredit() {}, notify() {}, toggle() {}, resetFigure() {} };
-    return states.map((state, i) => div().id(`${id}-${i}`).w(1080).h(900).flex_none().child(page(t, 900, this.box, this.keyBoxes, this.keyName, this.creditBoxes, this.figureBoxes, state, does)));
+    return states.flatMap((state, i) => Object.keys(TITLES).map((name) => div().id(`${id}-${i}-${name}`).w(720).h(900).flex_none().child(page(t, name, this.box, this.keyBoxes, this.keyName, this.creditBoxes, this.figureBoxes, state, does))));
   }
 
   /** Has spend.ts keep what is in the box of `name` in CREDITS, and shows the spend that it then reads. When spend.ts refuses it, it says why under the box, and the line stays as it was. */
@@ -1179,8 +1176,8 @@ function money(cents, short = false) {
   return `$${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${short && part === "00" ? "" : `.${part}`}`;
 }
 
-/** The three columns of tiles. Each has GAP at its right, so that they are as wide as the layout's first column, Space, which has it too. `height` is how high they are, Infinity before that is known. Linear and Rented machines are as high as they need, but each at most half of that. */
-function page(t, height, box, keyBoxes, keyName, creditBoxes, figureBoxes, { space, all = false, say, busy, saves = { busy: false }, billing, account = { on: { folder: null, signIn: null }, busy: false, say: null }, apiKey = { on: { name: "default", missing: false }, busy: false, say: null }, keys, removals = {}, bar ={ on: false, off: [], size: "thin" }, usage = null, picked = null, spend = null, credits = { busy: false }, notifier = { busy: false, say: null }, switches = UNREAD_SWITCHES, figures = UNREAD_FIGURES, running, presses = { starts: {}, stops: {} }, now = 0 }, { save, saveKey, bill, workOn, payWith, remove, removeApiKey, switchBar, sizeBar, switchWidget, pickAccount, setCredit, notify, toggle, resetFigure }) {
+/** The tile of the section called `name`, as TITLES has it: its title, and under that what it holds, which has the rest of the height, and scrolls when it is higher. Only that section is built. */
+function page(t, name, box, keyBoxes, keyName, creditBoxes, figureBoxes, { space, all = false, say, busy, saves = { busy: false }, billing, account = { on: { folder: null, signIn: null }, busy: false, say: null }, apiKey = { on: { name: "default", missing: false }, busy: false, say: null }, keys, removals = {}, bar ={ on: false, off: [], size: "thin" }, usage = null, picked = null, spend = null, credits = { busy: false }, notifier = { busy: false, say: null }, switches = UNREAD_SWITCHES, figures = UNREAD_FIGURES, running, presses = { starts: {}, stops: {} }, now = 0 }, { save, saveKey, bill, workOn, payWith, remove, removeApiKey, switchBar, sizeBar, switchWidget, pickAccount, setCredit, notify, toggle, resetFigure }) {
   const spent = keys?.admin?.set === true ? spendLine(spend) : null;
   // With one account, there is nothing to pick.
   const on = usage !== null && usage.length > 1 ? shown(usage, picked) : undefined;
@@ -1204,11 +1201,9 @@ function page(t, height, box, keyBoxes, keyName, creditBoxes, figureBoxes, { spa
     entry(t, creditBoxes[name], CREDITS[name].box, `${CREDITS[name].box}-set`, "Set", credits.busy, (cx) => setCredit(name, cx)),
     ...(credits[name] ? [said(t, credits[name])] : []),
   ];
-  /** What fills its tile under the title. */
-  const rest = (name) => sectionBody(name).flex_1().min_h(0);
-  /** The same for a tile that is as high as it needs, but at most half its column. */
-  const atMostHalf = (name) => sectionBody(name).when(Number.isFinite(height), (el) => el.max_h(Math.max(0, Math.floor(height / 2) - AROUND)));
-  const linear = atMostHalf("linear")
+  /** Has each section put what it holds in `body`, by the section's name. */
+  const fills = {
+    linear: (body) => body
       .child(div().text_color(t.foreground).child("Linear team"))
       .child(div().text_color(t.muted).child(all ? CHOOSE_SPACE
         : space === null ? "Open a space to set its Linear team."
@@ -1216,8 +1211,8 @@ function page(t, height, box, keyBoxes, keyName, creditBoxes, figureBoxes, { spa
       .when(space !== null && !all, (el) => el.child(entry(t, box, "settings-team", "settings-set", "Set", busy, save)))
       .when(say !== null && !all, (el) => el.child(said(t, say)))
       .children(keyPart("linear"))
-      .when(keys?.environment === true, (el) => el.child(said(t, { text: "LINEAR_API_KEY is set in the environment that Herdr runs programs with, and goes before the keychain's key.", bad: false })));
-  const claude = rest("claude")
+      .when(keys?.environment === true, (el) => el.child(said(t, { text: "LINEAR_API_KEY is set in the environment that Herdr runs programs with, and goes before the keychain's key.", bad: false }))),
+    claude: (body) => body
       .child(div().text_color(t.foreground).child("Billing"))
       .child(div().text_color(t.muted).child("What hive's agents are billed to: your Claude subscription, or the Anthropic API key in your keychain. It covers the agents of cards and routines on this computer, from their next step on. A chat never gets the key: one that starts in API mode runs on the account that claude is signed in to."))
       .child(h_flex().flex_none().flex_wrap().gap(8).items_center().children(Object.entries(MODES).map(([mode, label]) => choice(t, `settings-billing-${mode}`, label, mode === billing.mode, billing.busy, (cx) => bill(mode, cx)))))
@@ -1235,7 +1230,7 @@ function page(t, height, box, keyBoxes, keyName, creditBoxes, figureBoxes, { spa
       .child(apiKeysPart(t, keys?.apiKeys, apiKey, removals, payWith, removeApiKey))
       .when(apiKey.say !== null, (el) => el.child(said(t, apiKey.say)))
       .when(apiKey.on?.missing === true, (el) => el.child(said(t, { text: missingKey(apiKey.on.name), bad: true })))
-      .children(savePart("anthropic", field(t, keyName, `${KEYS.anthropic.box}-name`).flex_none().w_full())) // On a line of its own, since both boxes and Save don't fit on one.
+      .children(savePart("anthropic", field(t, keyName, `${KEYS.anthropic.box}-name`).flex_none().w_full())) // On a line of its own, since both boxes and Save don't fit on one in a narrow window.
       .child(div().pt(4).text_color(t.foreground).child("Usage"))
       .child(div().text_color(t.muted).child("How much of each Claude account's limits is used, as the Usage section last read it. With more than one, a click on an account has that section show it, and changes nothing for hive's agents."))
       .children(usage === null
@@ -1243,35 +1238,22 @@ function page(t, height, box, keyBoxes, keyName, creditBoxes, figureBoxes, { spa
         : usage.map((account, i) => usageRow(t, account, i, on, pickAccount)))
       .children(keyPart("admin"))
       .when(spent !== null, (el) => el.child(said(t, spent)))
-      .when(keys?.admin?.set === true, (el) => el.children([...creditPart("credit"), ...creditPart("day")]));
-  const notifications = rest("notifications")
+      .when(keys?.admin?.set === true, (el) => el.children([...creditPart("credit"), ...creditPart("day")])),
+    notifications: (body) => body
       .child(div().text_color(t.muted).child("The events that hive notifier sends to the chat paired with the bot. ~/.hive/notify keeps them, and the notifier follows a change from its next event, with no restart. A message's buttons work whatever is switched off."))
       .child(h_flex().flex_none().flex_wrap().gap(8).items_center().children(Object.entries(EVENTS).map(([event, label]) => choice(t, `settings-notify-${event}`, label, switches.on.includes(event), switches.busy, (cx) => toggle(event, cx)))))
       .when(switches.say !== null, (el) => el.child(said(t, switches.say)))
       .child(div().pt(4).text_color(t.foreground).child("Telegram bot"))
       .children(savePart("telegram"))
       .children(telegramLines(t, keys, removals, notifier, remove, notify))
-      .children(notifierStatus(t, notifierLine(running, presses, now)));
-  const rented = atMostHalf("rented")
-      .child(rentTable(t, figures, figureBoxes, resetFigure));
-  const column = () => v_flex().flex_1().min_w(0).h_full().pr(GAP).gap(GAP);
-  return h_flex().id("settings-columns").size_full().items_start().bg(t.chrome)
-    .child(column()
-      .child(section(t, looseFrame(t, "settings-linear-tile").flex_none().w_full(), "Linear", linear))
-      .child(section(t, looseFrame(t, "settings-bar-tile").flex_1().min_h(0).w_full(), "Bottom bar", rest("bar").children(barPart(t, bar, switchBar, sizeBar, switchWidget)))))
-    .child(column().child(section(t, frame(t, "settings-claude-tile"), "Claude", claude)))
-    .child(column()
-      .child(section(t, looseFrame(t, "settings-notifications-tile").flex_1().min_h(0).w_full(), "Notifications", notifications))
-      .child(section(t, looseFrame(t, "settings-rented-tile").flex_none().w_full(), "Rented machines", rented)));
+      .children(notifierStatus(t, notifierLine(running, presses, now))),
+    bar: (body) => body.children(barPart(t, bar, switchBar, sizeBar, switchWidget)),
+    rented: (body) => body.child(rentTable(t, figures, figureBoxes, resetFigure)),
+  };
+  return frame(t, `settings-${name}-tile`).gap(8)
+    .child(div().flex_none().h(20).font_semibold().text_size(13).text_color(t.foreground).child(TITLES[name]))
+    .child(fills[name](v_flex().id(`settings-${name}-body`).w_full().flex_1().min_h(0).gap(8).overflow_y_scrollbar()));
 }
-
-/** A section in its tile `box`: its name as the title, and under it `body`, which scrolls when what it holds is higher than it. */
-const section = (t, box, title, body) => box.gap(APART)
-  .child(div().flex_none().h(TITLE).font_semibold().text_size(13).text_color(t.foreground).child(title))
-  .child(body);
-
-/** What is under the title of the section `name`. Whoever draws it says how high it is. */
-const sectionBody = (name) => v_flex().id(`settings-${name}-body`).w_full().gap(8).overflow_y_scrollbar();
 
 /** The least room that the words of the bar's Size have. Where the two sizes don't fit beside that, they go under the words. With no least width, the words would be squeezed to a sliver before that. */
 const SIZE_WORDS = 120;
@@ -1301,7 +1283,7 @@ function barPart(t, bar, switchBar, sizeBar, switchWidget) {
   ];
 }
 
-/** One of the bar's sizes, as the design has them: lit when it is the one chosen, and else plain. It is as wide as the design has it, or narrower where both don't fit, as in a column of a laptop's window. The group that holds them is dimmed while a click can't change it. */
+/** One of the bar's sizes, as the design has them: lit when it is the one chosen, and else plain. It is as wide as the design has it, or narrower where both don't fit, as in a narrow window. The group that holds them is dimmed while a click can't change it. */
 function sizeChoice(t, id, label, on, pick) {
   const box = h_flex().id(id).w(96).min_w(0).h(38).px(8).justify_center().items_center().rounded(8).font_semibold().cursor_pointer()
     .on_click((_event, cx) => pick(cx)).child(label);

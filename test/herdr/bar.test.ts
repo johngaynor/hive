@@ -38,7 +38,7 @@ for (const [what, kept, spaces, runs, size] of STARTS) {
     (new Hive() as any).init({}, context());
     assert.deepEqual(barRuns(), runs);
     const { Settings } = await import("../../herdr/mods/hive/settings.js");
-    const { ids } = drawn(new Settings(context()).draw(THEME));
+    const { ids } = drawn(new Settings(context()).draw(THEME, "bar"));
     assert.equal(ids.get("settings-bar").fill, runs[0] === SHOW ? "accent" : "#3a3226");
     assert.equal(ids.get(`settings-bar-${size}`).fill, "accent", "the size kept is the one marked");
   });
@@ -1140,7 +1140,7 @@ for (const [size, both] of PICKS) {
     assert.deepEqual(said(), both, "with none picked");
     world.kept["hive-usage-pick"] = "gone@acme.test";
     assert.deepEqual(said(), both, "when the one picked is gone");
-    drawn(new Settings(context()).draw(THEME)).ids.get("settings-usage-1").click({}, context());
+    drawn(new Settings(context()).draw(THEME, "claude")).ids.get("settings-usage-1").click({}, context());
     assert.equal(world.kept["hive-usage-pick"], "b@acme.test");
     assert.deepEqual(said(), both, "with the second clicked in the settings");
   });

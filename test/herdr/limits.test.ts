@@ -226,7 +226,7 @@ async function picking(kept: object, accounts: Record<string, number>) {
   const { Settings }: any = await import("../../herdr/mods/hive/settings.js");
   tellUsage(Object.entries(accounts).map(([name, used]) => ({ name, limits: { asOf: Date.now(), weekly: weekly(used) }, problem: null })));
   const settings = new Settings(context());
-  const row = (i: number) => drawn(settings.draw(THEME)).ids.get(`settings-usage-${i}`);
+  const row = (i: number) => drawn(settings.draw(THEME, "claude")).ids.get(`settings-usage-${i}`);
   return {
     name: () => shown(usage()).name,
     row,

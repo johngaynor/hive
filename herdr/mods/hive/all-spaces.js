@@ -3,7 +3,7 @@
 // Routines their routines, Dependencies and Issues the issues of their Linear teams, and the
 // tile Services and the bar how the watches of each stand. The tiles of the view Cards,
 // Pipeline, Card timeline and Flow, go by the cards of them all too. In the view Settings,
-// the tiles Space and Factory and the team in the tile Linear, which are of one space, say
+// the tiles Space and Factory and the team in the section Linear, which are of one space, say
 // CHOOSE_SPACE.
 //
 // ALL is no space of Herdr's. Herdr's active space stays the one that it was when ALL was

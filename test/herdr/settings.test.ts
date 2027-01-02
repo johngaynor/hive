@@ -104,8 +104,10 @@ async function open(more: object = {}, keys: object | null = KEYS(), account: ob
   return { settings, opened, answerKeys, answerAccount, answerApiKey, answerSwitches, answerFigures };
 }
 
-/** What is drawn in the tile of a section, linear, bar, claude, notifications or rented, with its title first. */
-const tile = (settings: any, name: string) => read(read(settings.draw(THEME)).ids.get(`settings-${name}-tile`));
+/** What is drawn in the tile of a section, linear, claude, notifications, bar or rented, with its title first. */
+const tile = (settings: any, name: string) => read(read(settings.draw(THEME, name)).ids.get(`settings-${name}-tile`));
+/** What is drawn in the five sections together, though the view shows one at a time. */
+const drawAll = (settings: any) => read({ kids: ["linear", "claude", "notifications", "bar", "rented"].map((name) => settings.draw(THEME, name)) });
 
 const OK = (key: string, name: string) => ({ code: 0, stdout: JSON.stringify({ team: { key, name } }), stderr: "" });
 /** What billing.ts answers when hive's agents are billed so, and when it fails. */
@@ -129,7 +131,7 @@ for (const [what, answer, said, color, kept] of ANSWERS) {
     await Promise.all(opened.spawned);
     world.sets = []; // From here on, only what is kept of the team.
     const shows = () => {
-      const { texts, ids } = read(settings.draw(THEME));
+      const { texts, ids } = drawAll(settings);
       return { texts, opacity: ids.get("settings-set").alpha };
     };
 
@@ -166,7 +168,7 @@ const SCRIPT = "/home/herdr/mods/hive/billing.ts";
 
 /** The dialog's Billing part: the choices that are marked as on, whether they are dimmed, and what is said in red. */
 function billing(settings: any) {
-  const { texts, ids } = read(settings.draw(THEME));
+  const { texts, ids } = drawAll(settings);
   const choices = ["subscription", "api"].map((mode) => ({ mode, at: ids.get(`settings-billing-${mode}`) }));
   return {
     on: choices.filter(({ at }) => "fill" in at).map(({ mode }) => mode),
@@ -257,7 +259,7 @@ const SIGN_IN = "CLAUDE_CONFIG_DIR=~/.hive/accounts/gone claude auth login";
 
 /** The dialog's part for the agents' account: each choice by its name, with those that are on, whether all are dimmed, and what is said in red. */
 function accounts(settings: any) {
-  const { texts, ids } = read(settings.draw(THEME));
+  const { texts, ids } = drawAll(settings);
   const choices: any[] = [];
   while (ids.has(`settings-account-${choices.length}`)) choices.push(ids.get(`settings-account-${choices.length}`));
   return {
@@ -365,7 +367,7 @@ for (const [what, [first, ...rest], on, red, shared] of ACCOUNT_TROUBLE) {
 const ABOUT_API_KEY = /^An API key from the Claude Console/;
 /** The dialog's part for the API keys: each choice by its name, with those that are on, whether all are dimmed, what is said in red, and what is said between its heading and the boxes to add a key. */
 function apiKeys(settings: any) {
-  const { texts, ids } = read(settings.draw(THEME));
+  const { texts, ids } = drawAll(settings);
   const choices: any[] = [];
   while (ids.has(`settings-api-key-${choices.length}`)) choices.push(ids.get(`settings-api-key-${choices.length}`));
   const name = ({ tip }: { tip: string }) => tip.split(", in the keychain item ")[0]!;
@@ -514,7 +516,7 @@ for (const [what, space, answer, linear, admin] of KEY_LINES) {
     const { settings, opened, answerKeys } = await open(space ? {} : { spaces: [] }, null, null, null, null, null);
     /** The headings, the controls, and what is said of the keys, from the top. */
     const shown = () =>
-      read(settings.draw(THEME)).texts
+      drawAll(settings).texts
         .filter(({ text }) => ["Linear", "Linear team", "Set", "Claude", "Billing", "Subscription", "API", "Remove"].includes(text) || /the macOS keychain|LINEAR_API_KEY/.test(text))
         .map(({ text, color }) => (/ /.test(text) && text !== "Linear team" ? [text, color] : text));
     const laidOut = (linear: Lines, admin: Lines) => ["Linear", "Linear team", ...(space ? ["Set"] : []), ...linear, "Claude", "Billing", "Subscription", "API", ...admin];
@@ -607,7 +609,7 @@ async function openWithKey(key: Key) {
   paste(settings, key);
   /** What is shown below the box of a key, in its section, and whether its Save is dimmed. */
   const shows = (of = key) => {
-    const { ids } = read(settings.draw(THEME));
+    const { ids } = drawAll(settings);
     const { texts } = tile(settings, of === "linear" ? "linear" : of === "telegram" ? "notifications" : "claude");
     const at = (heading: string) => texts.findIndex(({ text }) => text === heading);
     // Each key's part ends where the next begins. The Admin key's ends at the monthly credit, when that is there, and else with the tile, as Linear's does.
@@ -622,7 +624,7 @@ async function openWithKey(key: Key) {
 /** Each row is a way to save a key. */
 const SAVES: [how: string, save: (settings: any, key: Key, cx: object) => void][] = [
   ["Enter", (settings, key, cx) => settings.keyBoxes[SAVED[key].box].handlers.submit({}, cx)],
-  ["a click on Save", (settings, key, cx) => read(settings.draw(THEME)).ids.get(SAVED[key].button).click({}, cx)],
+  ["a click on Save", (settings, key, cx) => drawAll(settings).ids.get(SAVED[key].button).click({}, cx)],
   ["Enter in the name box", (settings, _key, cx) => settings.keyName.handlers.submit({}, cx)],
 ];
 for (const key of ALL) for (const [how, save] of SAVES.slice(0, isApiKey(key) ? 3 : 2)) {
@@ -694,7 +696,7 @@ for (const [what, key, unwritable, ends, said, deleted] of UNSAVED) {
     assert.deepEqual(shows(), { said: [[said, "ansi1"], ...standsOf(key, true), ...readingIf(key)], dimmed: false });
     assert.equal(settings.keyBoxes[box].value(), pasted);
     if (isApiKey(key)) assert.equal(settings.keyName.value(), ` ${key} `);
-    assert.ok(!JSON.stringify([world.asked, read(settings.draw(THEME)).texts]).includes(pasted));
+    assert.ok(!JSON.stringify([world.asked, drawAll(settings).texts]).includes(pasted));
   });
 }
 
@@ -797,7 +799,7 @@ test("an API key that is removed while its pick is being saved is said to be mis
 const LINED = ["linear", "admin"] as const;
 /** Those keys in the dialog: what is said of them, each with its colour, how opaque each Remove button is, and a click on one as it is drawn now. */
 function removal(settings: any) {
-  const { texts, ids } = read(settings.draw(THEME));
+  const { texts, ids } = drawAll(settings);
   return {
     said: texts.filter(({ text }) => /the macOS keychain|^Removing/.test(text)).map(({ text, color }) => [text, color]),
     spend: texts.filter(({ text }) => /API spend/.test(text)).map(({ text, color }) => [text, color]),
@@ -864,7 +866,7 @@ const REMOVE_TOKEN = ["Remove token", "foreground"];
 
 /** The Telegram part of the Notifications section, which comes last, between the switches and the notifier's line: what is said in it after its Save, each with its colour, and how opaque Pair is. */
 function telegramPart(settings: any) {
-  const { texts, ids } = read(settings.draw(THEME));
+  const { texts, ids } = drawAll(settings);
   const part = texts.slice(texts.findIndex(({ text }) => text === "Notifications"), texts.findIndex(({ text }) => text === "Notifier"));
   return { said: part.slice(part.findIndex(({ text }) => text === "Save") + 1).map(({ text, color }) => [text, color]), pair: ids.get("settings-notifier-pair").alpha };
 }
@@ -874,7 +876,7 @@ const EVENTS = ["needs-human", "failed", "waiting-on-you", "limit-wait", "cant-r
 
 /** The switches of the Notifications section: those that are lit, whether each is dimmed, and what is said in red there before the bot's part. */
 function switches(settings: any) {
-  const { texts, ids } = read(settings.draw(THEME));
+  const { texts, ids } = drawAll(settings);
   const at = EVENTS.map((event) => ({ event, at: ids.get(`settings-notify-${event}`) }));
   const from = texts.findIndex(({ text }) => text === "Notifications");
   const part = texts.slice(from, texts.findIndex(({ text }, i) => i > from && text === "Save"));
@@ -1054,9 +1056,9 @@ function answerRun(script: string, answer: object): void {
 /** Leaves the view, and has it show again. */
 async function showsAgain(settings: any): Promise<void> {
   await goTo("overview");
-  settings.draw(THEME, false, 900, 800, context());
+  settings.draw(THEME, "linear", context());
   await goTo("settings");
-  settings.draw(THEME, false, 900, 800, context());
+  settings.draw(THEME, "linear", context());
   await setImmediate();
 }
 /** The idle times in the table, from low to max, or what is said in its place. */
@@ -1434,11 +1436,11 @@ for (const [what, kept, widget, dimmed, sets, before, after, on] of WIDGET_CLICK
 
 test("in a narrow column, a new API key's name has its own line, the Billing and Telegram buttons wrap, and the bar's two sizes shrink or go under their words, which keep room to be read", async () => {
   const { settings } = await open();
-  const { ids } = read(settings.draw(THEME));
+  const { ids } = drawAll(settings);
   /** The element that has the one with this id right in it. */
   const rowOf = (id: string) => {
     const within = (el: any): any => (Array.isArray(el?.kids) ? (el.kids.some((kid: any) => kid?.elementId === id) ? el : el.kids.map(within).find(Boolean)) : undefined);
-    return within(ids.get("settings-columns"));
+    return ["linear", "claude", "notifications", "bar", "rented"].map((name) => within(ids.get(`settings-${name}-tile`))).find(Boolean);
   };
   const name = ids.get("settings-anthropic-key-name");
   assert.deepEqual([name.spans, "wide" in name], [true, false], "a new API key's name has a line of its own");
@@ -1449,7 +1451,7 @@ test("in a narrow column, a new API key's name has its own line, the Billing and
     const { wide, leastWide, ...box } = ids.get(`settings-bar-${size}`);
     assert.deepEqual([wide, leastWide, "fixed" in box], [96, 0, false], size);
   }
-  // The row wraps once its words at their least width, the gap and both sizes don't fit. It has about 220 pixels in a window 1920 wide, and about 159 in one 1512 wide.
+  // The row wraps once its words at their least width, the gap and both sizes don't fit, as in a narrow window.
   const sizes = rowOf("settings-bar-size");
   const [words] = sizes.kids;
   assert.deepEqual([sizes.wraps, words.grows, words.leastWide], [true, true, 120], "the words of Size aren't squeezed to a sliver beside the sizes");
@@ -1511,7 +1513,7 @@ for (const [what, kept, click, sets, runs, before, after, dimmed] of SIZE_CLICKS
   test(`while ${what}, the Bottom bar section's Size choice ${sets.length > 0 ? `keeps ${click} for this computer and has the bar resized at once` : "changes nothing"}`, async () => {
     const { settings } = await open({ kept });
     const lit = () => {
-      const { ids } = read(settings.draw(THEME));
+      const { ids } = drawAll(settings);
       assert.equal(ids.get("settings-bar-size").alpha, dimmed ? 0.5 : 1);
       return { lit: ["thin", "regular"].filter((size) => ids.get(`settings-bar-${size}`).fill === "accent"), ids };
     };
@@ -1566,7 +1568,7 @@ for (const [what, token, chat, button, runs, meanwhile, end, after, said] of BOT
     world.reads.shift()(BILLED("subscription"));
     await Promise.all(opened.spawned);
     world.asked = [];
-    const { ids } = read(settings.draw(THEME));
+    const { ids } = drawAll(settings);
     const cx = context();
     ids.get(button).click({}, cx);
     cx.open = false;
@@ -1607,7 +1609,7 @@ test("after Pair, the dialog looks every 3 seconds whether a chat has paired, as
   /** Clicks Pair, which shows a code. */
   const pair = async () => {
     const cx = context();
-    read(settings.draw(THEME)).ids.get("settings-notifier-pair").click({}, cx);
+    drawAll(settings).ids.get("settings-notifier-pair").click({}, cx);
     cx.open = false;
     world.reads.shift()(SAID(PAIR_CODE));
     await setImmediate();
@@ -1657,7 +1659,7 @@ async function answerAll(): Promise<string[]> {
 
 /** Has the settings drawn, as Herdr does whenever something has changed, and gives back the scripts that then ran. */
 async function redrawn(settings: any): Promise<string[]> {
-  settings.draw(THEME, false, 900, 800, context());
+  settings.draw(THEME, "linear", context());
   return answerAll();
 }
 
@@ -1692,7 +1694,7 @@ test("each time the settings come to show, what was typed and said before is gon
   const { Settings } = await import("../../herdr/mods/hive/settings.js");
   const settings: any = new Settings(context());
   await answerAll();
-  const said = () => read(settings.draw(THEME)).texts.map(({ text }) => text);
+  const said = () => drawAll(settings).texts.map(({ text }) => text);
   // Each is said of what its box holds again later, so that it would show again if it were kept.
   const SAID = ["This space's team is Lab (LAB).", "The box is empty. Paste a key to save it.", "no credit file", WAIT_REFUSED];
   typeIn(settings, "low-wait", "61");
@@ -1719,7 +1721,7 @@ test("each time the settings come to show, what was typed and said before is gon
   assert.deepEqual(["low-wait", "moderate-wait"].map((id) => cellTexts(settings)[id]), ["10", "5"]);
   typeIn(settings, "low-wait", "61");
   assert.deepEqual(SAID.filter((text) => said().includes(text)), []);
-  assert.ok(!read(settings.draw(THEME)).texts.some(({ color }) => color === "ansi1"));
+  assert.ok(!drawAll(settings).texts.some(({ color }) => color === "ansi1"));
 });
 
 test("a key that is being saved while the settings go and come back stays in its box, keys.ts isn't run beside the save, and why it failed is said", async () => {
@@ -1740,7 +1742,7 @@ test("a key that is being saved while the settings go and come back stays in its
   assert.deepEqual(await answerAll(), ["keys.ts", "spend.ts"], "which the save ends with");
   await Promise.all(save.spawned);
   assert.equal(settings.keyBoxes.linear.value(), "lin_api_pasted");
-  assert.ok(read(settings.draw(THEME)).texts.some(({ text, color }) => text === "no folder" && color === "ansi1"));
+  assert.ok(drawAll(settings).texts.some(({ text, color }) => text === "no folder" && color === "ansi1"));
 });
 
 /** Each row is how the save of a figure that goes on while the settings go and come back ends: what is typed in low's wait, what rent-figures.ts answers, and what is then in the accent colour and said under the table. */
@@ -1796,7 +1798,7 @@ for (const [what, before, after, answered, reads] of LEFT) {
     await goTo("overview");
     assert.deepEqual(await redrawn(settings), []);
     await goTo("settings");
-    settings.draw(THEME, false, 900, 800, context());
+    settings.draw(THEME, "linear", context());
     await setImmediate();
     after(settings);
     if (answered) await answerAll();
@@ -1916,7 +1918,7 @@ test("with ALL chosen, the Linear tile says to choose a space in place of the te
   const { chooseAll, endAll } = await allSpaces();
   /** The Linear tile up to the part of the key, as it is drawn right now. */
   const team = () => {
-    const { texts, ids } = read(read(settings.draw(THEME, false, 900, 800, context())).ids.get("settings-linear-tile"));
+    const { texts, ids } = read(read(settings.draw(THEME, "linear", context())).ids.get("settings-linear-tile"));
     return { says: texts.slice(0, texts.findIndex(({ text }) => text === "Linear key")).map(({ text }) => text), has: ["settings-team", "settings-set"].filter((id) => ids.has(id)) };
   };
   const others = () => ["bar", "claude", "notifications", "rented"].map((name) => {
@@ -2001,7 +2003,7 @@ for (const [what, end, more, said] of TOKEN_SAVES) {
   test(`Save in the Telegram section has keys.ts keep the pasted token through a file, and when ${what}, says ${said === null ? "that a token is set, and empties the box" : "why in red, and keeps the box as it was"}, with none of the token shown`, async () => {
     const { settings, shows } = await openWithKey("telegram");
     const cx = context();
-    read(settings.draw(THEME)).ids.get("settings-telegram-token-save").click({}, cx);
+    drawAll(settings).ids.get("settings-telegram-token-save").click({}, cx);
     cx.open = false;
     assert.deepEqual(world.asked, [["node", [KEYS_SCRIPT, "--ready", "telegram"]]]);
     assert.deepEqual(shows().said[0], ["Checking the token with Telegram…", "muted"]);
@@ -2018,7 +2020,7 @@ for (const [what, end, more, said] of TOKEN_SAVES) {
     const stands = said === null ? [TOKEN_SET, REMOVE_TOKEN] : [[said, "ansi1"], NO_TOKEN];
     assert.deepEqual(shows(), { said: [...stands, NO_CHAT, ...PAIR_BUTTONS], dimmed: false });
     assert.equal(settings.keyBoxes.telegram.value(), said === null ? "" : TOKEN);
-    assert.ok(!JSON.stringify([world.asked, read(settings.draw(THEME)).texts]).includes(TOKEN));
+    assert.ok(!JSON.stringify([world.asked, drawAll(settings).texts]).includes(TOKEN));
   });
 }
 
@@ -2057,7 +2059,7 @@ for (const [what, answer, said, shared] of SPENDS) {
     await Promise.all(opened.spawned);
     /** What is said of the spend, between the Admin key's part and the monthly credit. */
     const spent = () => {
-      const { texts } = read(settings.draw(THEME));
+      const { texts } = drawAll(settings);
       const part = texts.slice(texts.findIndex(({ text }) => text === "Admin key"), texts.findIndex(({ text }) => text === "Monthly credit"));
       return part.slice(part.findIndex(({ text }) => text === "Remove") + 1).map(({ text, color }) => [text, color]);
     };
@@ -2079,7 +2081,7 @@ test("with an Admin key, a change of billing has spend.ts read the spend again, 
   await Promise.all(opened.spawned);
   world.reads.shift()(SPENT(1234, FOUR_HOURS));
   await Promise.all(opened.spawned);
-  const line = () => read(settings.draw(THEME)).texts.filter(({ text }) => /API spend/.test(text)).map(({ text }) => text);
+  const line = () => drawAll(settings).texts.filter(({ text }) => /API spend/.test(text)).map(({ text }) => text);
   assert.deepEqual(line(), ["API spend this month: about $12.34, as of 4h ago"]);
 
   const KEY_SPENT = { code: 0, stdout: JSON.stringify({ spend: { cents: 500, refreshedAt: FOUR_HOURS }, key: "work" }), stderr: "" };
@@ -2118,7 +2120,7 @@ test("with an Admin key, a change of billing has spend.ts read the spend again, 
 
 /** What spend.ts answers when the API key called `key` has spent `cents` this month. */
 const SPENT_BY = (key: string, cents: number) => ({ code: 0, stdout: JSON.stringify({ spend: { cents, refreshedAt: FOUR_HOURS }, key }), stderr: "" });
-const spendLines = (settings: any) => read(settings.draw(THEME)).texts.filter(({ text }) => /API spend/.test(text)).map(({ text }) => text);
+const spendLines = (settings: any) => drawAll(settings).texts.filter(({ text }) => /API spend/.test(text)).map(({ text }) => text);
 const DEFAULT_SPENT = "API spend of default this month: about $12.34, as of 4h ago";
 const NOT_A_NAME = "~/.hive/api-key has something other than the name of a key in it";
 
@@ -2203,14 +2205,14 @@ test("with no Admin key, the dialog runs no spend.ts and shows no spend, and sha
   await Promise.all(opened.spawned);
   assert.deepEqual(world.asked.map((asked: unknown[]) => asked[1]), [[SCRIPT]], "only billing.ts, after keys.ts");
   assert.deepEqual(world.reads, []);
-  assert.ok(!read(settings.draw(THEME)).texts.some(({ text }) => /API spend|Monthly credit|Credit day/.test(text)), "nor the boxes of the monthly credit");
+  assert.ok(!drawAll(settings).texts.some(({ text }) => /API spend|Monthly credit|Credit day/.test(text)), "nor the boxes of the monthly credit");
   assert.equal(world.kept["hive-spend"] ?? null, null);
 });
 
 /** Each row is a way to set the monthly credit or its day: with Enter in its box, or a click on its Set. */
 const SETS: [how: string, set: (settings: any, name: string, cx: object) => void][] = [
   ["Enter", (settings, name, cx) => settings.creditBoxes[name].handlers.submit({}, cx)],
-  ["a click on Set", (settings, name, cx) => read(settings.draw(THEME)).ids.get(name === "credit" ? "settings-credit-set" : "settings-credit-day-set").click({}, cx)],
+  ["a click on Set", (settings, name, cx) => drawAll(settings).ids.get(name === "credit" ? "settings-credit-set" : "settings-credit-day-set").click({}, cx)],
 ];
 for (const [how, set] of SETS) {
   test(`${how} has spend.ts keep the monthly credit and its day, which then change the spend line, and one that it refuses is said in red`, async () => {

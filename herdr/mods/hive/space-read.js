@@ -1,4 +1,4 @@
-// What the tiles Space and Factory of V3's view Settings share: which space to read,
+// What the tiles Space and Factory, which are the section Space of V3's view Settings, share: which space to read,
 // what the tile Space, which space.js fills, last read of it, and which factory was
 // clicked there, for the tile Factory, which factory-tile.js draws, to draw it.
 // Of these two, only the tile Space reads. It is a file of its own so that the tile
