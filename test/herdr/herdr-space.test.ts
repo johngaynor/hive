@@ -101,6 +101,10 @@ test("from the folder of a space with several repos, the panel has the dev insta
     { repo: name, folder: own, instances: [{ name: "site", url: null }], problem: null },
     { repo: "web", folder: null, instances: [], problem: web.problem },
   ]);
+  rmSync(path.join(space, "repos/api"));
+  assert.deepEqual(printed<{ dev: object[] }>(space).dev, dev.slice(1), "also when git opens only one of them");
+  rmSync(path.join(space, "repos", name));
+  assert.deepEqual(printed<{ dev: object[] }>(space).dev, dev.slice(2), "or none");
 });
 
 for (const where of ["one repo", "a space with two repos"]) {

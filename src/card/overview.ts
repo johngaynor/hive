@@ -940,20 +940,24 @@ export async function overviewOf(folders: string[]) {
 
 /** The dev instances of a repo, or why they can't be read. */
 interface RepoDev extends DevRead {
-  /** The name of the repo in its space, when that has several, or else null. */
+  /** The name of the repo in its space, when that has several or git can't open the one it has, or else null. */
   repo: string | null;
   /** Its main folder, which its instances run in, or null when git can't open the repo. */
   folder: string | null;
 }
 
 /** The dev instances of what cardsOf `read`: those of its one repo, or of each repo of a space with several, by name, also of one that git can't open, which has only why. Null with no repo. */
-function devOf({ repo, repos, unread }: Pick<ReturnType<typeof cardsOf>, "repo" | "repos" | "unread">): RepoDev[] | null {
-  if (repo !== null) return [{ repo: null, folder: repo, ...readDev(repo) }];
-  if (repos === null) return null;
-  const opened = repos.map(({ name, folder }): RepoDev => ({ repo: name, folder, ...readDev(folder) }));
+function devOf({ repo, repos, unread, space, reposIn }: Pick<ReturnType<typeof cardsOf>, "repo" | "repos" | "unread" | "space" | "reposIn">): RepoDev[] | null {
+  if (repo !== null && unread.length === 0) return [{ repo: null, folder: repo, ...readDev(repo) }];
+  // Of several that the space links to, git can open only one, and then that is the `repo`.
+  const opened = repos ?? (repo === null ? [] : [{ name: reposIn[space!]?.[0] ?? path.basename(repo), folder: repo }]);
   // The others in `unread` are repos that git opens, whose cards can't be read.
-  const shut = unread.filter(({ name }) => !repos.some((one) => one.name === name));
-  return [...opened, ...shut.map(({ name, why }): RepoDev => ({ repo: name, folder: null, instances: [], problem: why }))].sort((a, b) => (a.repo! < b.repo! ? -1 : 1));
+  const shut = unread.filter(({ name }) => !opened.some((one) => one.name === name));
+  if (opened.length + shut.length === 0) return null;
+  return [
+    ...opened.map(({ name, folder }): RepoDev => ({ repo: name, folder, ...readDev(folder) })),
+    ...shut.map(({ name, why }): RepoDev => ({ repo: name, folder: null, instances: [], problem: why })),
+  ].sort((a, b) => (a.repo! < b.repo! ? -1 : 1));
 }
 
 /** What is of no repo: this computer's dispatcher, notifier and hive remote, and the version of this hive. */

@@ -5,7 +5,7 @@
 // that one that can't be used here stops nothing else, and nothing else in the file
 // stops this, unless the file isn't YAML.
 
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parse } from "yaml";
 import { COMMANDS_FILE } from "./commands.ts";
@@ -32,13 +32,32 @@ const unusable = (problem: string): DevRead => ({ instances: [], problem: plain(
 
 /** What the hive.yaml in `folder`, the main folder of a repo, names. With no such file, that is none. */
 export function readDev(folder: string): DevRead {
+  const file = path.join(folder, COMMANDS_FILE);
   let text: string;
   try {
-    text = readFileSync(path.join(folder, COMMANDS_FILE), "utf8");
+    text = readFileSync(file, "utf8");
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? { instances: [], problem: null } : unusable(saidBy(error));
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return unusable(saidBy(error));
+    return isLink(file) ? unusable("the file is a link that leads nowhere") : { instances: [], problem: null };
   }
   return parseDev(text);
+}
+
+function isLink(file: string): boolean {
+  try {
+    return lstatSync(file).isSymbolicLink();
+  } catch {
+    return false; // Nothing is there.
+  }
+}
+
+/** A value of the file, as a reason has it. An alias in YAML can lead back to what it is in, which JSON can't write. */
+function shown(value: unknown): string {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return "a value that holds itself";
+  }
 }
 
 /** What a hive.yaml with this text names. The first thing that is wrong with its dev is the problem. */
@@ -51,7 +70,7 @@ export function parseDev(text: string): DevRead {
   }
   const { dev } = Object(data) as { dev?: unknown };
   if (dev === undefined) return { instances: [], problem: null };
-  if (!Array.isArray(dev)) return unusable(`it has to be a list, not ${JSON.stringify(dev)}`);
+  if (!Array.isArray(dev)) return unusable(`it has to be a list, not ${shown(dev)}`);
   const instances: DevInstance[] = [];
   for (const [i, entry] of (dev as unknown[]).entries()) {
     const problem = wrongWith(entry, i + 1, instances);
@@ -64,12 +83,12 @@ export function parseDev(text: string): DevRead {
 
 /** What is wrong with the entry, the `n`th of the list, after those `before` it, or null when nothing is. */
 function wrongWith(entry: unknown, n: number, before: DevInstance[]): string | null {
-  if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return `entry ${n} has to be a map with a name, a url, both or neither, not ${JSON.stringify(entry)}`;
+  if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return `entry ${n} has to be a map with a name, a url, both or neither, not ${shown(entry)}`;
   const { name, url, ...others } = entry as Record<string, unknown>;
   const [other] = Object.keys(others);
   if (other !== undefined) return `entry ${n} has the key ${other}, which hive doesn't know`;
-  if (name !== undefined && (typeof name !== "string" || !NAME.test(name))) return `the name ${JSON.stringify(name)} can have only the letters a to z, digits and -`;
-  if (url !== undefined && (typeof url !== "string" || !URL.test(url))) return `the url ${JSON.stringify(url)} has to start with http:// or https://`;
+  if (name !== undefined && (typeof name !== "string" || !NAME.test(name))) return `the name ${shown(name)} can have only the letters a to z, digits and -`;
+  if (url !== undefined && (typeof url !== "string" || !URL.test(url))) return `the url ${shown(url)} has to start with http:// or https://`;
   if (!before.some((one) => one.name === (name ?? null))) return null;
   return name === undefined ? "two entries have no name" : `two entries have the name ${name}`;
 }

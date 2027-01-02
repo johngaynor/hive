@@ -11,6 +11,11 @@ const API = "/code/api";
 const repoOf = (names: (string | null)[], more: object = {}) => ({ repo: null, folder: API, instances: names.map((name) => ({ name, url: null })), problem: null, ...more });
 const READ = "hive-seen";
 
+/** Of the processes that idle.ts was asked about, those that are idle shells, those that are shells, idle or not, and those that have ended. */
+interface Says { idle?: number[]; shells?: number[]; ended?: number[] }
+/** What idle.ts then gives. */
+const told = ({ idle = [], shells = idle, ended = [] }: Says) => ({ code: 0, stdout: JSON.stringify({ idle, bare: [], shells, gone: [], ended }), stderr: "" });
+
 /** The tile, with `seen` as what the panel last read in the space that is active, and what else Herdr keeps. */
 async function tile(seen: object, kept: object = {}) {
   fakeHerdr();
@@ -41,7 +46,7 @@ async function tile(seen: object, kept: object = {}) {
       return rows;
     },
     /** Has the tile look at what it started, as it does every 5 seconds, with what idle.ts then says: which pids are idle shells and which have ended, or null when it fails. Gives the pids that it was asked about, or null when it wasn't asked. */
-    look: async (says: { idle?: number[]; ended?: number[] } | null = {}) => {
+    look: async (says: Says | null = {}) => {
       const before = world.asked.length;
       const later = context();
       cx.timers[0].tick(later);
@@ -50,7 +55,7 @@ async function tile(seen: object, kept: object = {}) {
         const [, [file, given]] = world.asked.at(-1);
         assert.equal(file, "/home/herdr/mods/hive/idle.ts");
         pids = JSON.parse(given).pids;
-        world.reads.pop()(says === null ? { code: 1, stdout: "", stderr: "no" } : { code: 0, stdout: JSON.stringify({ idle: [], bare: [], gone: [], ended: [], ...says }), stderr: "" });
+        world.reads.pop()(says === null ? { code: 1, stdout: "", stderr: "no" } : told(says));
       }
       await Promise.all(later.spawned);
       return pids;
@@ -172,6 +177,38 @@ test("a Stop right after the Start has the row say Start as soon as the instance
   assert.deepEqual(it.rows(), [["web", "Start"]]);
 });
 
+/** Each row is what has become of an instance since the last look, the process that is now in front in its tab, what idle.ts says, the pids that a double click on Stop then interrupts, and the button after it. */
+const SINCE: [what: string, front: number | null | undefined, says: Says, stopped: string[], button: string][] = [
+  ["has ended and left a shell", 51, { idle: [51], ended: [50] }, [], "Start"],
+  ["has ended, and its pid is another process's", 51, { idle: [51] }, [], "Start"],
+  ["had its tab closed", undefined, {}, [], "Start"],
+  ["still runs behind another process", 52, {}, ["50"], "(Stop)"],
+  ["still runs, while Herdr doesn't know the process in front", null, {}, ["50"], "(Stop)"],
+];
+for (const [what, front, says, stopped, button] of SINCE) {
+  test(`a Stop on an instance that ${what} since the last look looks again first, and interrupts ${stopped.length === 0 ? "nothing" : "it once"}`, async (t) => {
+    const it = await running(t);
+    t.mock.timers.setTime(NOW + 60_000);
+    tabs(...(front === undefined ? [] : [{ id: "t2", name: "dev web", pid: front }]));
+    const asked = world.asked.length;
+    const before = it.draw();
+    const { spawned } = it.press(0, before);
+    it.press(0, before);
+    const now = () => world.asked.slice(asked).map(([, args]: [string, string[]]) => args);
+    assert.deepEqual(now().map(([file]: string[]) => file), ["/home/herdr/mods/hive/idle.ts"]);
+    assert.deepEqual(it.rows(), [["web", "(Stop)"]]);
+    world.reads.pop()(told(says));
+    if (stopped.length > 0) {
+      for (let i = 0; i < 20 && now().length < 2; i++) await Promise.resolve();
+      assert.deepEqual(now().slice(1), [["/home/herdr/mods/hive/stop.ts", ...stopped]]);
+      world.reads.pop()({ code: 0, stdout: "", stderr: "" });
+    }
+    await Promise.all(spawned);
+    assert.equal(now().length, 1 + stopped.length);
+    assert.deepEqual(it.rows(), [["web", button]]);
+  });
+}
+
 test("a Stop that couldn't interrupt the instance says why in red in its row, and can be pressed again", async (t) => {
   const it = await running(t);
   const { spawned } = it.press(0);
@@ -195,7 +232,7 @@ test("a Start that Herdr refuses says why in red in its row, and can be pressed 
 });
 
 /** Each row is what has become of an instance that ran a minute ago: the process in front in its tab, null when Herdr doesn't know it, or undefined when the tab is gone, what idle.ts says, and what its button then says. */
-const BECAME: [what: string, front: number | null | undefined, says: { idle?: number[]; ended?: number[] } | null, button: string][] = [
+const BECAME: [what: string, front: number | null | undefined, says: Says | null, button: string][] = [
   ["still runs", 50, {}, "Stop"],
   ["runs while Herdr doesn't know the process in front", null, {}, "Stop"],
   ["can't be looked at", 50, null, "Stop"],
@@ -224,6 +261,8 @@ test("while its shell still comes up, a started instance isn't taken to run, nor
   assert.equal(await it.look(), null);
   tabs({ id: "t2", name: "dev web", pid: 48 });
   await it.look({ idle: [48] });
+  assert.deepEqual(it.rows(), [["web", "(Start)"]]);
+  await it.look({ shells: [48] }); // It runs something of its startup files, so it isn't idle.
   assert.deepEqual(it.rows(), [["web", "(Start)"]]);
   tabs({ id: "t2", name: "dev web", pid: 49 });
   await it.look();
@@ -267,7 +306,7 @@ test("a look that began before a new Start leaves that alone", async (t) => {
   const begun = world.reads.pop();
   world.kept["hive-dev"] = {};
   it.press(0);
-  begun({ code: 0, stdout: JSON.stringify({ idle: [], bare: [], gone: [], ended: [50] }), stderr: "" });
+  begun(told({ ended: [50] }));
   await Promise.all(late.spawned);
   assert.deepEqual(it.rows(), [["web", "(Start)"]]);
 });

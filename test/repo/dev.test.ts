@@ -1,7 +1,7 @@
 // Starts hive: none
 // The dev instances that a repo names in its hive.yaml, and why they can't be read.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -37,6 +37,10 @@ const WRONG: [dev: string, problem: string][] = [
   ["", `${LIST}""`],
   ["web", `${LIST}"web"`],
   ["{name: web}", `${LIST}{"name":"web"}`],
+  ["&a {b: *a}", `${LIST}a value that holds itself`],
+  ["&a [*a]", MAP(1, "a value that holds itself")],
+  ["[{name: &a [*a]}]", NAME("a value that holds itself")],
+  ["[{url: &a [*a]}]", URL("a value that holds itself")],
   ["[{name: web}, api]", MAP(2, '"api"')],
   ["[[web]]", MAP(1, '["web"]')],
   ["[{name: web, port: 3000}]", "entry 1 has the key port, which hive doesn't know"],
@@ -78,6 +82,9 @@ test("the dev instances are those of the hive.yaml in the folder, none when ther
   assert.deepEqual(readDev(folder), { instances: [], problem: null });
   writeFileSync(file, "dev: [{name: web}]");
   assert.deepEqual(readDev(folder), { instances: [{ name: "web", url: null }], problem: null });
+  rmSync(file);
+  symlinkSync(path.join(folder, "gone.yaml"), file);
+  assert.deepEqual(readDev(folder), { instances: [], problem: "the file is a link that leads nowhere" });
   rmSync(file);
   mkdirSync(file);
   const { instances, problem } = readDev(folder);

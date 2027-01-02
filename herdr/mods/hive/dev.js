@@ -5,8 +5,8 @@
 //
 // Each start leaves a note, by the folder and the name, which Herdr shares and keeps. Herdr
 // doesn't say which tab it opened, so a look finds it: one that wasn't there before the
-// start, with its name. The instance is the first process in front there that isn't an idle
-// shell, as idle.ts says, and the note keeps its pid. So nothing else that runs in that tab
+// start, with its name. The instance is the first process in front there that isn't a shell,
+// as idle.ts says, and the note keeps its pid. So nothing else that runs in that tab
 // later passes for it, and nor does an instance that was started by hand.
 import { panes, run, setShared, shared, spaces, terminals } from "herdr";
 import { presses } from "./seen.js";
@@ -25,6 +25,9 @@ const notes = () => shared(NOTES) ?? {};
 
 /** Why Herdr couldn't open the tab of the last start, by `noteKey`. It lasts while Herdr runs. */
 const refused = new Map();
+
+/** The notes, by `noteKey`, of which a press of Stop looks first whether their instance still runs. */
+const confirming = new Set();
 
 /** An instance with no name is another one than one called dev. */
 const noteKey = (folder, name) => JSON.stringify([folder, name]);
@@ -53,6 +56,7 @@ export function devLine(folder, name, now) {
   if (note === undefined) return { button: "Start", can: true, why: refused.get(key) ?? null };
   if (note.pid === null) return { button: "Start", can: now - note.at >= STARTS_MS, why: null };
   const stop = presses().stops[keyOf(processOf(note))];
+  if (confirming.has(key)) return { button: "Stop", can: false, why: null };
   return { button: "Stop", can: !stop || Boolean(stop.why) || now - stop.at >= STOPS_MS, why: stop?.why ?? null };
 }
 
@@ -75,9 +79,22 @@ export async function startDev(folder, name) {
   }
 }
 
-/** Interrupts the instance, as Ctrl-C does. The press is noted in seen.js as soon as this is called, and why it failed, if it did, once that is known. */
+/** Interrupts the instance, as Ctrl-C does. The button takes no other click from as soon as this is called, and why it failed, if it did, is noted in seen.js. */
 export async function stopDev(folder, name) {
-  await stopRunning(processOf(notes()[noteKey(folder, name)]));
+  const key = noteKey(folder, name);
+  const note = notes()[key];
+  // With its process in front in its tab, it runs. Otherwise it may have ended since the last look, and another process may have its pid by now.
+  if (frontOf(note.terminal) !== note.pid) {
+    confirming.add(key);
+    try {
+      await lookAtDev();
+    } finally {
+      confirming.delete(key);
+    }
+    const now = notes()[key];
+    if (now?.at !== note.at || now.pid !== note.pid) return;
+  }
+  await stopRunning(processOf(note));
 }
 
 /** Looks at what became of each start, and drops the notes of those that run no more. When idle.ts can't tell, all stay as they are. */
@@ -85,27 +102,27 @@ export async function lookAtDev() {
   const began = Object.entries(notes()).map(([key, note]) => [key, { ...note, terminal: note.terminal ?? terminalOf(note) }]);
   const fronts = new Map(began.map(([key, { terminal }]) => [key, frontOf(terminal)]));
   const pids = began.flatMap(([key, { pid }]) => [pid, fronts.get(key) ?? null]);
-  const { idle, ended } = pids.some((pid) => pid !== null) ? await probe([{ pids, folders: [] }]) : { idle: new Set(), ended: new Set() };
+  const { idle, shells, ended } = pids.some((pid) => pid !== null) ? await probe([{ pids, folders: [] }]) : { idle: new Set(), shells: new Set(), ended: new Set() };
   if (ended === null) return;
   let now = notes();
   for (const [key, note] of began) {
     if (now[key]?.at !== note.at) continue; // It was started anew meanwhile.
-    const next = nextOf(note, fronts.get(key), idle, ended);
+    const next = nextOf(note, fronts.get(key), { idle, shells, ended });
     now = next === null ? without(now, key) : { ...now, [key]: next };
   }
   tellNotes(now);
 }
 
-/** What becomes of a note, or null when its instance runs no more. `front` is the process in front in its terminal, as frontOf gives it. */
-function nextOf(note, front, idle, ended) {
+/** What becomes of a note, or null when its instance runs no more. `front` is the process in front in its terminal, as frontOf gives it, and the rest is what idle.ts says. */
+function nextOf(note, front, { idle, shells, ended }) {
   const { pid, at, terminal } = note;
   if (terminal !== null && front === undefined) return null;
-  const isIdle = idle.has(front);
-  if (pid !== null && !ended.has(pid) && !isIdle) return note;
+  if (pid !== null && !ended.has(pid) && !idle.has(front)) return note;
   const isNew = Date.now() - at < STARTS_MS;
   // What a shell ran first, as it came up, can have ended before the instance itself is in front. After a Stop, it is the instance that has.
   if (pid !== null && (!isNew || presses().stops[keyOf(processOf(note))])) return null;
-  if (front !== undefined && front !== null && !isIdle && !ended.has(front)) return { ...note, pid: front };
+  // A shell that still runs its startup files isn't idle, and isn't the instance either.
+  if (front !== undefined && front !== null && !shells.has(front) && !ended.has(front)) return { ...note, pid: front };
   return isNew ? { ...note, pid: null } : null;
 }
 
