@@ -69,7 +69,7 @@ function threeTrials(t: TestContext): { real: string; trials: string[]; folder: 
   const { checkout: real } = clonedRepo(t, { space: false });
   const bench = path.join(path.dirname(real), "bench");
   mkdirSync(path.join(bench, "notes"), { recursive: true });
-  writeFileSync(path.join(bench, "notes/a.txt"), "Mine"); // An empty one would be taken for a trial that is still being made.
+  writeFileSync(path.join(bench, "notes/a.txt"), "Mine");
   const trials = ["one", "three", "two"].map((name) => path.join(bench, name));
   const repos = trials.map((trial) => makeTrialRepo(real, git(real, "rev-parse", "HEAD"), trial).repo);
   return { real, trials, folder: makeWorktree(repos[1]!, "A card").folder };
@@ -945,6 +945,15 @@ async function argsAt(t: TestContext, step: string, folder: string, real: string
   return claude.calls()[0]!.args;
 }
 
+/** Has a scorer's judge grade the build step in the worktree at `folder`, in a trial of the repo at `real`, and gives back what claude was given. */
+async function judgeArgs(t: TestContext, folder: string, real: string): Promise<string[]> {
+  const claude = fakeClaude(t, [judged("good")]);
+  const { scorers } = readFactory(withTarget(copyOfFactory(t), "length", "stages: [build]"));
+  const built = { step: "build", text: "Built.", next: "review", needsHuman: false, session: "s1", answers: [] };
+  await scoreStep(scorers, { ...trialRun(folder, real), handoffs: [built] }, built, git(folder, "rev-parse", "HEAD"), {});
+  return claude.calls()[0]!.args;
+}
+
 /** What a trial's session is kept from beside HIDDEN: the real repo, its worktrees, which it has none of yet, and the trials on both sides of its own. */
 const FROM_TRIAL = (real: string, trials: string[]) => [real, `${real}-worktrees`, trials[0]!, trials[2]!];
 
@@ -953,19 +962,7 @@ const IN_TRIAL: [what: string, run: (t: TestContext, folder: string, real: strin
   ["the agent of build in a trial", (t, folder, real) => argsAt(t, "build", folder, real), RULES(...COMMITS), ["hive test", "hive test *", "git fetch origin", ...GH_READS.map((command) => `${command} *`)], FROM_TRIAL],
   ["the agent of research in a trial", (t, folder, real) => argsAt(t, "research", folder, real), RULES(), ["hive test", "hive test *", ...GH_READS.map((command) => `${command} *`)], FROM_TRIAL],
   ["the agent of review in a trial", (t, folder, real) => argsAt(t, "review", folder, real), [], [], FROM_TRIAL],
-  [
-    "the judge of a scorer in a trial",
-    async (t, folder, real) => {
-      const claude = fakeClaude(t, [judged("good")]);
-      const { scorers } = readFactory(withTarget(copyOfFactory(t), "length", "stages: [build]"));
-      const built = { step: "build", text: "Built.", next: "review", needsHuman: false, session: "s1", answers: [] };
-      await scoreStep(scorers, { ...trialRun(folder, real), handoffs: [built] }, built, git(folder, "rev-parse", "HEAD"), {});
-      return claude.calls()[0]!.args;
-    },
-    [],
-    [],
-    FROM_TRIAL,
-  ],
+  ["the judge of a scorer in a trial", judgeArgs, [], [], FROM_TRIAL],
   [
     "the agent of build in a trial whose real repo is given by a link",
     (t, folder, real) => {
@@ -993,6 +990,17 @@ for (const [what, run, rules, outside, hidden] of IN_TRIAL) {
     assert.deepEqual(hidden(real, trials).filter((one) => prompt.includes(one)), [], "nor of a folder that it can't read");
   });
 }
+
+test("a trial's step and its judge start with 30,000 empty folders beside the trial's, and claude is given less than 262,144 bytes of arguments", async (t) => {
+  const { real, trials, folder } = threeTrials(t);
+  for (let n = 0; n < 30_000; n++) mkdirSync(path.join(path.dirname(trials[0]!), `empty-${n}`));
+  const sessions: [what: string, args: string[]][] = [["the step", await argsAt(t, "build", folder, real)], ["the judge", await judgeArgs(t, folder, real)]];
+  for (const [what, args] of sessions) {
+    const bytes = args.reduce((sum, arg) => sum + Buffer.byteLength(arg) + 1, 0); // Each ends in a NUL.
+    assert.ok(bytes < 262_144, `${what} is given ${bytes} bytes`);
+    assert.deepEqual(settingsIn(args).sandbox.filesystem.denyRead, [...HIDDEN, ...FROM_TRIAL(real, trials)], what);
+  }
+});
 
 /** Each row is a step of a trial, and its rules for Bash in a repo that names no commands. */
 const NAMED_IN_TRIAL: [step: string, rules: string[]][] = [

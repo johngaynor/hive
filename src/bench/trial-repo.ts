@@ -9,6 +9,7 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
 import { HiveError, saidBy } from "../error.ts";
+import { writeOwn } from "../files.ts";
 import { checkoutOf, gitRaw, works } from "../git/git.ts";
 import { askOrigin, hasOrigin, isHere } from "../git/origin.ts";
 import { besides, worktreesOf } from "../git/worktree.ts";
@@ -58,6 +59,11 @@ function within(folder: string): TrialRepo {
   return { origin: path.join(folder, "origin.git"), repo: path.join(folder, "repo") };
 }
 
+/** The file beside a trial's `folder` that says that its repo is being made there, since the folder is still empty at first, as any other can be. */
+function markerOf(folder: string): string {
+  return `${folder}.hive-making`;
+}
+
 /**
  * Makes a trial's repo in `folder`, which isn't there yet, at `commit`, a hash of
  * 40 characters, in small letters or capitals, that the real repo of `checkout`
@@ -65,7 +71,9 @@ function within(folder: string): TrialRepo {
  * changes nothing in the real repo. When it can't make all of it, it throws a
  * HiveError and leaves no `folder`, but for one that was there before, which it
  * leaves as it was. The error says so when it can't remove what it had made. The
- * folders above it that it made stay.
+ * folders above it that it made stay. From before `folder` is there until all of
+ * it is made or removed again, the file of markerOf is beside it, by which
+ * hiddenFrom knows it. One that a hive left that was killed is taken over.
  */
 export function makeTrialRepo(checkout: string, commit: string, folder: string): TrialRepo {
   if (!/^[0-9a-f]{40}$/i.test(commit)) throw new HiveError(`${commit} isn't the 40-character hash of a commit.`);
@@ -94,6 +102,8 @@ export function makeTrialRepo(checkout: string, commit: string, folder: string):
       throw new HiveError(`${why.message}\nhive couldn't remove what it had made of it either, so remove ${own} yourself: ${saidBy(left)}`);
     }
     throw why;
+  } finally {
+    unmark(own); // Only now, when the folder has origin.git and repo in it, or is gone.
   }
   return { origin, repo };
 }
@@ -103,18 +113,41 @@ function isPartial(checkout: string): boolean {
   return works(checkout, "config", "--get-regexp", "^(remote\\..*\\.promisor|extensions\\.partialclone)$");
 }
 
-/** Makes `folder`, and those above it that are missing, for only the user to open, since other users of the computer aren't to read the code. */
+/** Makes `folder`, and those above it that are missing, for only the user to open, since other users of the computer aren't to read the code. Before it makes `folder`, it makes the file of markerOf, which stays once `folder` is made. */
 function makeFolder(folder: string): void {
+  let isMarked: boolean;
   try {
     mkdirSync(path.dirname(folder), { recursive: true, mode: 0o700 });
+    isMarked = mark(folder);
   } catch (error) {
     throw couldNotMake(folder, error); // Here a file in the way is an EEXIST too, and it isn't at `folder`.
   }
   try {
     mkdirSync(folder, { mode: 0o700 });
   } catch (error) {
+    if (isMarked) unmark(folder); // Another may be of a hive that is making a trial's repo there right now.
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw couldNotMake(folder, error);
     throw new HiveError(`There is something at ${folder} already, so no trial's repo is made there.`);
+  }
+}
+
+/** Makes the file of markerOf, and gives back whether it did, which it doesn't when there is one already. */
+function mark(folder: string): boolean {
+  try {
+    writeOwn(markerOf(folder), "", "wx");
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    return false;
+  }
+}
+
+/** Removes the file of markerOf. One that can't be removed stays, since all that it does is have `folder` count as a trial's. */
+function unmark(folder: string): void {
+  try {
+    rmSync(markerOf(folder), { force: true });
+  } catch {
+    // As above.
   }
 }
 
@@ -127,12 +160,13 @@ function couldNotMake(folder: string, error: unknown): HiveError {
  * is `folder`, by their absolute paths: the main folder of the real repo, `real`,
  * and the one that holds its worktrees, since the commit that fixed the card is
  * there, and then the folder of each other trial that is beside this one's now,
- * by name, since that one may have the card done. The real repo's two are given
- * also when they aren't there. A link is given with where it leads too, in case
- * the sandbox doesn't follow it. What can't be looked into beside the trial is
- * passed over, since no command could read it either. Throws a HiveError when it
- * can't tell which trials there are, or when the trial is in one of the real
- * repo's two, since its agents could then read nothing of their own.
+ * by name, also while it is being made, since that one may have the card done.
+ * The real repo's two are given also when they aren't there. A link is given with
+ * where it leads too, in case the sandbox doesn't follow it. What can't be looked
+ * into beside the trial is passed over, since no command could read it either.
+ * Throws a HiveError when it can't tell which trials there are, or when the trial
+ * is in one of the real repo's two, since its agents could then read nothing of
+ * their own.
  */
 export function hiddenFrom(folder: string, real: string): string[] {
   const own = path.dirname(worktreesOf(folder).repo);
@@ -154,18 +188,16 @@ export function hiddenFrom(folder: string, real: string): string[] {
 }
 
 /**
- * Whether `folder` is taken for a trial's: it has one of the folders of a trial
- * in it, of which a removal that failed can have left any, or nothing at all, as
- * while makeTrialRepo still asks what the default branch is called.
+ * Whether `folder` is taken for a trial's: the file of markerOf is beside where it
+ * really is, as while makeTrialRepo still asks what the default branch is called,
+ * or it has one of the folders of a trial in it, of which a removal that failed
+ * can have left any. An empty folder alone isn't, since there can be very many,
+ * and claude takes only so much in its arguments. The file is looked for first,
+ * since it goes only once the others are there.
  */
 function isTrial(folder: string): boolean {
   const { origin, repo } = within(folder);
-  if ([origin, repo, besides(repo)].some((one) => existsSync(one))) return true;
-  try {
-    return readdirSync(folder).length === 0;
-  } catch {
-    return false; // A file, a link that leads nowhere, or a folder that can't be looked into.
-  }
+  return [markerOf(realOf(folder)), origin, repo, besides(repo)].some((one) => existsSync(one));
 }
 
 /** Where a folder really is, or its path as given when that can't be told, as when nothing is there. */

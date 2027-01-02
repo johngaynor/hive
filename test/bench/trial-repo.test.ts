@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { pathToFileURL } from "node:url";
 import { trialAt } from "../../src/bench/folder.ts";
 import { hiddenFrom, makeTrialRepo, removeTrialRepo } from "../../src/bench/trial-repo.ts";
 import { HiveError } from "../../src/error.ts";
@@ -135,6 +136,7 @@ const MADE: [when: string, set: Sets, given?: (hash: string) => string][] = [
   ["though the real repo's settings have tags go along with a push", inRepo("[push]\n\tfollowTags = true\n")],
   ["though the real repo's settings have a push signed", inRepo("[push]\n\tgpgSign = true\n")],
   ["though the real repo's settings have a push give its server an option", inRepo("[push]\n\tpushOption = ci.skip\n")],
+  ["though a hive that was killed left the file beside it that says that it is being made", (_t, { root }) => (mkdirSync(path.join(root, "bench"), { mode: 0o700 }), writeFileSync(path.join(root, "bench/trial=1.hive-making"), ""))],
 ];
 
 for (const [when, set, given = (hash: string) => hash] of MADE) {
@@ -149,6 +151,7 @@ for (const [when, set, given = (hash: string) => hash] of MADE) {
     for (const name of Object.keys({ ...env, ...process.env })) if (process.env[name] !== env[name]) setEnv(t, name, env[name]); // What the row set, so that the repo shows as it was made.
     assert.deepEqual(made, { origin: path.join(folder, "origin.git"), repo: path.join(folder, "repo") });
     assert.deepEqual([path.dirname(folder), folder].map(modeOf), [0o700, 0o700], "only the user can open it, or the folder that was made for it");
+    assert.deepEqual(readdirSync(path.dirname(folder)), [path.basename(folder)], "nothing is left beside it");
 
     assert.equal(git(made.origin, "rev-parse", "--is-bare-repository"), "true");
     assert.equal(git(made.origin, "symbolic-ref", "HEAD"), "refs/heads/trunk");
@@ -248,6 +251,11 @@ const REFUSED: [why: string, spoil: (real: Real, folder: string) => Partial<Give
   [
     "the folder is there already",
     (_real, folder) => (mkdirSync(folder), writeFileSync(path.join(folder, "notes.txt"), "Mine"), {}),
+    ({ folder }) => `There is something at ${folder} already, so no trial's repo is made there.`,
+  ],
+  [
+    "another hive is making one in the folder, whose file that says so stays beside it", // REFUSED's test compares all that is there before and after.
+    (_real, folder) => (begin(folder), {}),
     ({ folder }) => `There is something at ${folder} already, so no trial's repo is made there.`,
   ],
   [
@@ -369,12 +377,20 @@ function trialIn(folder: string, { checkout, b }: Real): string {
   return `${repo}-worktrees/a-card`;
 }
 
+/** Makes `folder` as makeTrialRepo has it at first: empty, with the file beside it that says that a trial's repo is being made there. */
+function begin(folder: string): void {
+  writeFileSync(`${folder}.hive-making`, "");
+  mkdirSync(folder);
+}
+
 /** Each row is what is hidden from a trial beside the real repo and its worktrees, as the test's name says it, what puts it in the folder that holds the trial's, `bench`, with a folder `elsewhere` to use, the folders of it that are hidden, and whether that is so for anyone but root. */
 const BESIDE: [what: string, put: (bench: string, elsewhere: string) => void, hidden: (bench: string, elsewhere: string) => string[], notForRoot?: true][] = [
   ["and nothing more, with nothing else beside it", () => {}, () => []],
   ["and nothing more, when the real repo isn't there any more", (bench) => rmSync(path.join(path.dirname(bench), "repo"), { recursive: true }), () => []],
   ["and so are two other trials beside it, one of them still being made", (bench) => (fill(path.join(bench, "z"), "origin.git"), fill(path.join(bench, "a"), "origin.git", "repo")), (bench) => [path.join(bench, "a"), path.join(bench, "z")]],
-  ["and so is another trial's folder beside it with nothing in it yet", (bench) => mkdirSync(path.join(bench, "a")), (bench) => [path.join(bench, "a")]],
+  ["and so is another trial's folder beside it with nothing in it yet", (bench) => begin(path.join(bench, "a")), (bench) => [path.join(bench, "a")]],
+  ["and so is another trial's folder with nothing in it yet that a link beside it leads to", (bench, elsewhere) => (begin(elsewhere), symlinkSync(elsewhere, path.join(bench, "a"))), (bench, elsewhere) => [path.join(bench, "a"), elsewhere]],
+  ["but not an empty folder beside it that is no trial's", (bench) => mkdirSync(path.join(bench, "a")), () => []],
   ["and so is what is left beside it of two trials that couldn't all be removed", (bench) => (fill(path.join(bench, "a"), "repo"), fill(path.join(bench, "z"), "repo-worktrees")), (bench) => [path.join(bench, "a"), path.join(bench, "z")]],
   ["and so is another trial that a link beside it leads to", (bench, elsewhere) => (fill(elsewhere, "origin.git"), symlinkSync(elsewhere, path.join(bench, "a"))), (bench, elsewhere) => [path.join(bench, "a"), elsewhere]],
   ["but not a folder or a file beside it that is no trial's", (bench) => (fill(bench, "notes"), writeFileSync(path.join(bench, "notes.txt"), "Mine")), () => []],
@@ -396,6 +412,24 @@ for (const [what, put, hidden, notForRoot] of BESIDE) {
     }
   });
 }
+
+test("another trial's folder is hidden from a trial while hive is making it and it is still empty, and nothing but that folder is left beside the trial then", (t) => {
+  const real = realRepo(t);
+  const { root, checkout, b } = real;
+  const [first, second] = [path.join(root, "bench/first"), path.join(root, "bench/second")];
+  const folder = trialIn(first, real);
+  // hive asks origin once the folder is there, so what answers for origin sees it as a session that starts right then does.
+  const seen = path.join(root, "seen.json");
+  const look = path.join(root, "look.mjs");
+  const module = pathToFileURL(path.join(import.meta.dirname, "../../src/bench/trial-repo.ts")).href;
+  writeFileSync(look, `import { readdirSync, writeFileSync } from "node:fs";\nimport { hiddenFrom } from ${JSON.stringify(module)};\nwriteFileSync(${JSON.stringify(seen)}, JSON.stringify({ hidden: hiddenFrom(${JSON.stringify(folder)}, ${JSON.stringify(checkout)}), holds: readdirSync(${JSON.stringify(second)}) }));\n`);
+  const script = path.join(root, "upload-pack.sh");
+  writeFileSync(script, `#!/bin/sh\n"${process.execPath}" "${look}" >&2 || exit 1\nexec git-upload-pack "$@"\n`, { mode: 0o755 });
+  git(checkout, "config", "remote.origin.uploadpack", script);
+  makeTrialRepo(checkout, b, second);
+  assert.deepEqual(JSON.parse(readFileSync(seen, "utf8")), { hidden: [checkout, `${checkout}-worktrees`, second], holds: [] });
+  assert.deepEqual(readdirSync(path.dirname(second)).sort(), ["first", "second"]);
+});
 
 /** Makes a link `linked` beside the real repo's main folder that leads to it, and gives back the link's path. */
 function linkedTo(checkout: string): string {
