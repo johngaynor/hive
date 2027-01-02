@@ -2112,6 +2112,7 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   // What a newer git takes off the path before it reads the file.
   ["git format-patch --stdout --signature-file=':(optional)../outside.txt' -1", "refused"],
   ["git fmt-merge-msg -F ':(optional)../outside.txt'", "refused"],
+  ["git log -p -O':(optional)../outside.txt'", "refused"],
   // After another command, which could put a link in the file's place.
   ["git checkout HEAD -- l && git annotate --contents l README.md", "refused"],
   ["git checkout HEAD -- l && git --shallow-file l log", "refused"],
@@ -4004,15 +4005,25 @@ test("only the safe forms of the commands that run outside the sandbox are taken
     const why = await guardWhy(args, folder, { command: `git annotate ${words}` });
     if (why === "" || why !== (await guardWhy(args, folder, { command: `git blame ${words}` }))) wrong.push(`git annotate ${words} is refused with other words than git blame, or runs: ${why}`);
   }
-  // git takes the file of --shallow-file from the top of the worktree, wherever it runs, and these are judged from both: `../outside.txt` leads outside only from the top, and the link only from the folder that the command runs in.
+  // A git can take these files from the top of the worktree, wherever it runs, so they are judged from both: `../outside.txt` leads outside only from the top, and the link only from the folder that the command runs in.
   const deeper = path.join(folder, "deeper");
   mkdirSync(deeper);
   symlinkSync(outsideFile, path.join(deeper, "link"));
-  for (const file of ["../outside.txt", "link"]) {
-    for (const command of [`git --shallow-file ${file} log`, `git interpret-trailers ${file}`]) {
-      const says = await guardSays(args, deeper, { command });
-      if (says !== "refused") wrong.push(`${command} is ${says} in a folder below the top`);
-    }
+  const inDeeper: [command: string, says: string][] = [
+    ...["../outside.txt", "link"].flatMap((file): [string, string][] => [
+      [`git --shallow-file ${file} log`, "refused"],
+      [`git interpret-trailers ${file}`, "refused"],
+      ...["annotate", "blame"].flatMap((name) => ["--contents ", "--ignore-revs-file=", "-S "].map((option): [string, string] => [`git ${name} ${option}${file} ../README.md`, "refused"])),
+      [`git grep -f ${file}`, "refused"],
+    ]),
+    // git looks for a `-` at the top, where it is a link to a file outside, and for any other file of these two in the folder that it runs in.
+    ["git format-patch --stdout --signature-file=- -1", "refused"],
+    ["git format-patch --stdout --signature-file=../README.md -1", "nothing"],
+    ["git fmt-merge-msg -F ../README.md", "nothing"],
+  ];
+  for (const [command, expected] of inDeeper) {
+    const says = await guardSays(args, deeper, { command });
+    if (says !== expected) wrong.push(`${command} is ${says} in a folder below the top`);
   }
   assert.equal(wrong.join("\n"), "", "each command is taken or refused as its row says, and a refusal advises what is taken");
   assert.match(await guardWhy(args, folder, { command: "env ksh -c 'ls > x'" }), /how ksh reads .* Run the command in bash/, "a refusal names the shell, and says what to use instead");

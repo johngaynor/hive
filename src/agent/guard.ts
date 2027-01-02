@@ -1913,6 +1913,9 @@ const NO_BRACKET_IN = ["checkout", "restore", "commit", "merge"];
 /** The commands of git with `paths` in READS that take a `-` as the name of a file, and not as stdin, and the options of other commands that do, each after its command. */
 const DASH_IS_A_FILE = new Set(["ls-files", "hash-object", "interpret-trailers", "format-patch", "blame ignore-revs-file", "blame S", "annotate ignore-revs-file", "annotate S"]);
 
+/** The commands of git with `paths` in READS that take such a file from the top of the worktree, wherever they run, or can, by the option and the version of git. */
+const FROM_TOP = new Set(["ls-files", "interpret-trailers", "blame", "annotate", "grep"]);
+
 /** What a newer git takes before the path of some options, such as `--signature-file` of `format-patch`, and not as a part of the path. An older one takes it as a part of it. */
 const OPTIONAL = ":(optional)";
 
@@ -1936,7 +1939,7 @@ const IN_WORKTREE = "git diff compares only what is in the card's folder: name p
 const ALONE = "Run that git on its own, with no other command before it, which could move to another folder or put a link in the file's place";
 const GREP_IN_WORKTREE = "git grep searches only the card's worktree here: search it with plain `git grep`, without `--no-index`, or other files with `grep -r`";
 const NO_WAY_OUT = "git blame and git grep read only what is in the card's folder here, and a link leads this path out of it, or hive can't tell where it leads: name a path inside the folder, as in `git blame src/a.ts` or `git grep foo -- src`, and give a pattern of `git grep` with `-e`, as in `git grep -e src/a.ts`";
-const FILE_IN_WORKTREE = `git reads only a file in the card's folder here: name one inside it, as in \`git grep -f patterns.txt\`, or give it on stdin, as in \`git grep -f - <<'EOF'\`. ${ALONE}, unless the file is on stdin`;
+const FILE_IN_WORKTREE = `git reads only a file in the card's folder here: name one inside it, with no \`../\`, as in \`git grep -f patterns.txt\`, or give it on stdin, as in \`git grep -f - <<'EOF'\`. ${ALONE}, unless the file is on stdin`;
 const NO_STDIN_PATHS = "hive can't see the paths that `--stdin-paths` takes: name them as words, as in `git hash-object src/a.ts`";
 const SPELLED_OUT = "Write each option of git out, with no variable, substitution or glob in its name or alone as its value, since the shell could make other words of it, such as another option or command. Put a value with one in quotes and right after its option, with a `=` between them for a long option, as in `git commit -m\"$MESSAGE\"`, `git commit --message=\"$MESSAGE\"`, `git grep -e\"$WORD\"` or `git blame -L\"$FROM,$TO\"`, and start a path with `./`, as in `./\"$FILE\"`. Give no list, such as `\"$@\"` or `\"${LIST[@]}\"`, in quotes either, since the shell can make several words of it there too";
 const ONE_WORD = "Put the value of this git's `--into-name`, `--cleanup`, `--orphan` or `--conflict` in quotes, as in `git merge --into-name \"$NAME\"`, since the shell could make several words of it, or none, for a variable, a substitution or one of `*?[{}~^#` outside quotes. Give no list, such as `\"$@\"`, in quotes either";
@@ -1984,7 +1987,7 @@ function realPath(from: string, written: string): string | null {
 /** Whether a word that git takes as a path to read, as git diff does or as the file of an option such as `-O`, names something outside the card's folder, or could. */
 function outside(word: Word, place: Place, cwd: string): boolean {
   if (/[$`]/.test(word.raw) || word.inner.length > 0 || word.range || /[*?[]/.test(word.raw) || /\{[^}]*(,|\.\.)[^}]*\}/.test(word.raw)) return true;
-  if (word.text.startsWith("/") || word.text.startsWith("~")) return true;
+  if (word.text.startsWith("/") || word.text.startsWith("~") || word.text.startsWith(OPTIONAL)) return true;
   if (EQUALS.test(word.raw)) return true; // zsh makes `=hive` into the path of the program `hive`. In quotes it is a file's name.
   const key = `${cwd}\0${word.text}`;
   let said = outsideSaid.get(key);
@@ -2113,15 +2116,14 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
     return `${NO_FILE}. ${DASHED_MESSAGE}.`;
   };
   const args = rest.slice(at + 1);
-  /** Whether the value of an option in `paths`, or a path of `hash-object` or `interpret-trailers`, is a file that git may not read. Without a value, git itself refuses the option. `ls-files` takes the file of `-X` and `--exclude-from` from the top of the worktree, wherever it runs, and `interpret-trailers` could take its own from there, so their files are judged from both. `ls-files` looks for that of `--exclude-per-directory` in each folder that it goes through, where a folder in the path could be a link, so that one may only be a plain name. */
+  /** Whether the value of an option in `paths`, or a path of `hash-object` or `interpret-trailers`, is a file that git may not read. Without a value, git itself refuses the option. A file of a command in FROM_TOP, and a `-`, which git can look for at the top of the worktree where it takes any other file from the folder that it runs in, are judged from both. `ls-files` looks for that of `--exclude-per-directory` in each folder that it goes through, where a folder in the path could be a link, so that one may only be a plain name. */
   const barred = (value: Word | undefined, option?: string) =>
     value !== undefined &&
     (value.text !== "-" || DASH_IS_A_FILE.has(sub.text) || DASH_IS_A_FILE.has(`${sub.text} ${option}`)) &&
     (moved ||
       preceded ||
-      value.text.startsWith(OPTIONAL) ||
       outside(value, place, cwd) ||
-      ((sub.text === "ls-files" || sub.text === "interpret-trailers") && outside(value, place, place.folder)) ||
+      ((FROM_TOP.has(sub.text) || value.text === "-") && outside(value, place, place.folder)) ||
       (option === "exclude-per-directory" && value.text.includes("/")));
   /** Whether the shell could change this part of a word, which is an option's name. */
   const changes = (word: Word, part: string) => word.expands && /[*?[$`]/.test(part);
