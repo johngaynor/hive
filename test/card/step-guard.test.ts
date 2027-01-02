@@ -63,6 +63,39 @@ async function cardSession(t: TestContext): Promise<{ args: string[]; folder: st
   return { args: claude.calls()[0]!.args, folder, checkout };
 }
 
+/** A cardSession with links in its folder that lead outside it, and a link beside it that leads to it. */
+async function guardedSession(t: TestContext): Promise<{ args: string[]; folder: string; checkout: string; outsideFile: string; linkedCard: string }> {
+  const { args, folder, checkout } = await cardSession(t);
+  const outsideFile = path.join(path.dirname(folder), "outside.txt");
+  writeFileSync(outsideFile, "A secret\n");
+  for (const name of ["outside-link", "-link", "-", "--"]) symlinkSync(outsideFile, path.join(folder, name)); // Links in the folder to a file outside it, three of them with a name that could be taken for an option, for stdin or for the end of the options.
+  const outsideFolder = path.join(path.dirname(checkout), "elsewhere");
+  mkdirSync(outsideFolder);
+  writeFileSync(path.join(outsideFolder, "outside.txt"), "A secret\n");
+  symlinkSync(outsideFolder, path.join(folder, "outside-folder"));
+  symlinkSync(path.join(outsideFolder, "gone"), path.join(folder, "leads-nowhere"));
+  const linkedCard = path.join(path.dirname(checkout), "linked-card");
+  symlinkSync(folder, linkedCard);
+  mkdirSync(path.join(folder, "ignores"));
+  writeFileSync(path.join(folder, "ignores/notes.txt"), "*.log\n"); // A plain file in a plain folder, which git may read.
+  return { args, folder, checkout, outsideFile, linkedCard };
+}
+
+/** What `run` gives for each of `rows`, in their order. It runs a few at a time, since each command has its 30 seconds from when the guard starts: started all at once, the last ones would spend them waiting for the others. */
+async function fewAtATime<Row, Result>(rows: Row[], run: (row: Row) => Promise<Result>): Promise<Result[]> {
+  const results: Result[] = [];
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: 4 * availableParallelism() }, async () => {
+      while (next < rows.length) {
+        const at = next++;
+        results[at] = await run(rows[at]!);
+      }
+    }),
+  );
+  return results;
+}
+
 /** Three trials of one real repo, by their folders, which are side by side with one that is no trial's, the real repo's main folder, and the worktree of a card in the repo of the second trial, on the card's own branch. The real repo is the clonedRepo in `real`, such as one in a space, or else a new one in no space. */
 function threeTrials(t: TestContext, real = clonedRepo(t, { space: false }).checkout): { real: string; trials: string[]; folder: string } {
   setEnv(t, "GIT_DEFAULT_HASH", "sha1"); // So that a hash has 40 characters, whatever git's own default is.
@@ -3908,38 +3941,15 @@ const ADVISED: [command: string, instead: string][] = [
 const PLACED = ["git fetch origin", "gh pr view 1", "hive test", "hive test watch", "hive test --changed"];
 
 test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {
-  const { args, folder, checkout } = await cardSession(t);
-  const outsideFile = path.join(path.dirname(folder), "outside.txt");
-  writeFileSync(outsideFile, "A secret\n");
-  for (const name of ["outside-link", "-link", "-", "--"]) symlinkSync(outsideFile, path.join(folder, name)); // Links in the folder to a file outside it, three of them with a name that could be taken for an option, for stdin or for the end of the options.
-  const outsideFolder = path.join(path.dirname(checkout), "elsewhere");
-  mkdirSync(outsideFolder);
-  writeFileSync(path.join(outsideFolder, "outside.txt"), "A secret\n");
-  symlinkSync(outsideFolder, path.join(folder, "outside-folder"));
-  symlinkSync(path.join(outsideFolder, "gone"), path.join(folder, "leads-nowhere"));
-  const linkedCard = path.join(path.dirname(checkout), "linked-card");
-  symlinkSync(folder, linkedCard);
-  mkdirSync(path.join(folder, "ignores"));
-  writeFileSync(path.join(folder, "ignores/notes.txt"), "*.log\n"); // A plain file in a plain folder, which git may read.
-  // A few at a time, since each has its 30 seconds from when it starts: started all at once, the last ones would spend them waiting for the others.
+  const { args, folder, linkedCard } = await guardedSession(t);
   const trial = await trialSession(t);
-  const said: [string, string][] = [];
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: 4 * availableParallelism() }, async () => {
-      while (next < GUARDED.length) {
-        const at = next++;
-        const [command, , inTrial] = GUARDED[at]!;
-        said[at] = [command, await (inTrial ? guardSays(trial.args, trial.folder, { command }) : guardSays(args, folder, { command }))];
-      }
-    }),
-  );
+  const said = await fewAtATime(GUARDED, async ([command, , inTrial]): Promise<[string, string]> => [command, await (inTrial ? guardSays(trial.args, trial.folder, { command }) : guardSays(args, folder, { command }))]);
   const wrong = said.flatMap(([command, says], at) => (says === GUARDED[at]![1] ? [] : [`${command!.slice(0, 100)} is ${says}${GUARDED[at]![2] ? " in a trial" : ""}`]));
-  for (const [command, instead] of ADVISED) {
-    const why = await guardWhy(args, folder, { command });
+  const advised = await fewAtATime(ADVISED, async ([command, instead]) => ({ command, instead, why: await guardWhy(args, folder, { command }), says: await guardSays(args, folder, { command: instead }) }));
+  for (const { command, instead, why, says } of advised) {
     // Neither a `-` for stdin as git grep takes it, nor a path that starts with `./`, is of use in any of these.
     if (!why.includes(`\`${instead}\``) || /git grep|\.\//.test(why)) wrong.push(`${command} is refused with other advice: ${why}`);
-    if ((await guardSays(args, folder, { command: instead })) !== "nothing") wrong.push(`${instead} is advised, and refused`);
+    if (says !== "nothing") wrong.push(`${instead} is advised, and refused`);
   }
   // Paths from the root of the disk, which the rows can't have. On a disk that ignores capitals, as a Mac's does by default, git takes the folder's path in capitals too.
   const inCapitals = `${folder}/outside-folder/outside.txt`.toUpperCase();
@@ -3966,6 +3976,11 @@ test("only the safe forms of the commands that run outside the sandbox are taken
     }
   }
   assert.equal(wrong.join("\n"), "", "each command is taken or refused as its row says, and a refusal advises what is taken");
+});
+
+test("a refusal says why, and what to run instead", async (t) => {
+  const { args, folder } = await guardedSession(t);
+  const trial = await trialSession(t);
   assert.match(await guardWhy(args, folder, { command: "env ksh -c 'ls > x'" }), /how ksh reads .* Run the command in bash/, "a refusal names the shell, and says what to use instead");
   const wrappedGh = await guardWhy(args, folder, { command: "timeout 5 gh pr merge 5" });
   assert.match(wrappedGh, /^Run this /, "gh behind a wrapper is refused as a command to run on its own");
@@ -4011,6 +4026,10 @@ test("only the safe forms of the commands that run outside the sandbox are taken
     assert.match(why, /no push, since this session may push no branch; and `gh` with `pr view`, `pr list`, `pr checks`, `pr diff`, `run view`, `run list`, `issue view` or `issue list`\.$/, `${command} is refused in a trial with the forms that are taken there`);
     assert.doesNotMatch(why, /pr create|pr edit|body/, `the refusal of ${command} in a trial names nothing that is refused there`);
   }
+});
+
+test("the commands that run outside the sandbox run only in the card's own folder, with the git folders that its session began with", async (t) => {
+  const { args, folder, checkout, outsideFile } = await guardedSession(t);
   // A session that may change files but push nothing, as research's, is guarded the same.
   const edits = clonedRepo(t).checkout;
   git(edits, "checkout", "--quiet", "-b", CARD);
