@@ -34,7 +34,7 @@ function pathsOf(el: any, left = 0, top = 0, wide = el.wide, high = el.high): Pl
 /** Those of the comb, or none while it isn't there. */
 const pathsIn = (ids: Map<string, any>) => (ids.get("needs-hive")?.kids ?? []).flatMap((picture: any) => pathsOf(picture)) as Placed[];
 
-/** The colour of each light of the comb, by how many lights it is from the left and the top. It fails for one that isn't 2 by 2 pixels with its corner on a pitch of 3, and for two in one place. */
+/** The colour of each light of the comb, by how many lights it is from the left and the top: the one painted last, where a ring is over a cell. It fails for one that isn't 2 by 2 pixels with its corner on a pitch of 3. */
 function lightsIn(ids: Map<string, any>): Map<string, string> {
   const lights = new Map<string, string>();
   for (const { painted, path, left, top, wide, high } of pathsIn(ids)) {
@@ -43,9 +43,7 @@ function lightsIn(ids: Map<string, any>): Map<string, string> {
       const corners = points.map(([x, y]) => [left + (parseFloat(x) / 100) * wide, top + (parseFloat(y) / 100) * high].map((at) => Math.round(at * 1e6) / 1e6) as [number, number]);
       const [x, y] = corners[0]!;
       assert.deepEqual([corners, x % 3, y % 3], [[[x, y], [x + 2, y], [x + 2, y + 2], [x, y + 2]], 0, 0]);
-      const at = `${x / 3},${y / 3}`;
-      assert.ok(!lights.has(at), `the light at ${at} is painted once`);
-      lights.set(at, painted);
+      lights.set(`${x / 3},${y / 3}`, painted);
     }
   }
   return lights;
@@ -80,9 +78,10 @@ function startAfresh() {
   (globalThis as any).window = { paint_path: (path: object, color: string) => ({ size_full: () => ({ kids: [], painted: color, path }) }) }; // Herdr's own.
 }
 
-/** The tile, this wide, with this read of the cards, what was answered, by its key, and the machines as they were last read. */
-async function tile(seen: object | undefined, answers: object = {}, width: number = WIDE, machines?: object[]) {
+/** The tile, this wide, with this read of the cards, what was answered, by its key, and the machines as they were last read. `more` is what else of the world differs. */
+async function tile(seen: object | undefined, answers: object = {}, width: number = WIDE, machines?: object[], more: object = {}) {
   startAfresh();
+  Object.assign(world, more);
   const { NeedsSection }: any = await import("../../herdr/mods/hive/needs.js");
   world.kept = { "hive-seen": seen, "hive-answers": answers, "hive-machines": machines };
   const cx = context();
@@ -93,6 +92,13 @@ async function tile(seen: object | undefined, answers: object = {}, width: numbe
     cx,
     /** Every element by its id, when it is drawn once more, this wide. */
     again: (now: number = width) => read(section.draw(THEME, false, now)).ids,
+    /** Has the timer that goes off every `ms` do so, once that time has gone by, and gives how often it asks for a drawing. */
+    tick: (ms: number) => {
+      mock.timers.tick(ms);
+      const later = context();
+      for (const timer of cx.timers) if (timer.ms === ms) timer.tick(later);
+      return later.notified as number;
+    },
     ids,
     texts,
     words,
@@ -111,7 +117,7 @@ async function tile(seen: object | undefined, answers: object = {}, width: numbe
 
 test("the tile Needs you has the cards under way and those that need you, each reason's count, and a row for each, by status and then the longest first", async () => {
   // Each reason has another count of cards, and none has 0, so that no two can be taken for each other.
-  const { ids, words, counts, figures, rows, cx } = await tile({
+  const { ids, words, counts, figures, rows, cx, tick, again } = await tile({
     repo: "/code/api",
     cards: [
       card("no-pr-3", "No PR", 1),
@@ -160,15 +166,14 @@ test("the tile Needs you has the cards under way and those that need you, each r
     return { mod: "hive", props: { part, folder: `/code/${name}` }, kind: "dialog", width: 540, height };
   }), "it opens the dialog of its card, where you answer it, get it going or see how it stands");
 
-  assert.deepEqual(cx.timers.map(({ ms }: { ms: number }) => ms), [30_000, 300], "the times, and the answers of the dialog");
-  const redraws = () => {
-    const later = context();
-    cx.timers[0].tick(later);
-    return later.notified;
-  };
-  assert.equal(redraws(), 1, "the times are drawn again as they go by");
+  assert.deepEqual(cx.timers.map(({ ms }: { ms: number }) => ms), [30_000, 300, 110], "the times and Reduce motion, the answers of the dialog, and the frames of the comb");
+  assert.deepEqual([tick(30_000), tick(30_000)], [0, 1], "the times are drawn again once one has changed");
+  again();
+  assert.equal(tick(30_000), 0);
   world.visible = false;
-  assert.equal(redraws(), 0, "but not while the window is hidden");
+  assert.equal(tick(30_000), 0, "but not while the window is hidden");
+  world.visible = true;
+  assert.equal(tick(30_000), 1);
 });
 
 const LONG = "a-card-with-a-name-that-goes-on-and-on";
@@ -205,11 +210,14 @@ test("a card whose answer or resume is on its way is under way in the tile Needs
 /** The parts of the tile that are there, in their order. */
 const partsOf = (ids: Map<string, any>) => [...ids.keys()].filter((id) => ["needs-head", "needs-hive", "needs-rows"].includes(id));
 
-test("the tile Needs you has only the rows under its head row while a card needs you, and else only the comb, with a cell for each card under way", async () => {
-  const works = card("works", "Working");
+test("the tile Needs you has the comb under its head row, with a cell for each card under way, and the rows under that while a card needs you", async () => {
+  const works = card("works", "Working", 0, { started: 2 });
   const done = card("done", "Finished");
-  const needed = await tile({ repo: "/code/api", cards: [card("asks", "Asking", 1, { asks: { key: "q1" } }), works, done] });
-  assert.deepEqual([partsOf(needed.ids), needed.rows], [["needs-head", "needs-rows"], ["asks"]]);
+  const needed = await tile({ repo: "/code/api", cards: [card("asks", "Asking", 1, { asks: { key: "q1" }, started: 1 }), works, done] });
+  assert.deepEqual([partsOf(needed.ids), needed.rows], [["needs-head", "needs-hive", "needs-rows"], ["asks"]]);
+  assert.deepEqual(needed.cells, { [NEAREST]: 7, [SECOND]: 6 }, "the light at the middle of the one that asks goes a row over what is filled");
+  const lights = lightsIn(needed.ids);
+  assert.deepEqual([lights.get("118,14"), lights.get("118,20"), lights.get("128,14"), lights.get("128,20")], ["#ff5f5f", "#ff5f5f", "#ffaf00", "#ffd787"], "the top of the edge and the middle of each");
   const alone = await tile({ repo: "/code/api", cards: [works, done] });
   assert.deepEqual([partsOf(alone.ids), alone.cells], [["needs-head", "needs-hive"], { [NEAREST]: 6 }]);
   const none = await tile({ repo: "/code/api", cards: [] });
@@ -221,7 +229,7 @@ const working = (count: number) => Array.from({ length: count }, (_, at) => card
 /** How many rows of its cell each of those fills. */
 const [FIRST_ROWS, SECOND_ROWS, THIRD_ROWS, LAST_ROWS] = [3, 6, 8, 11] as const;
 
-test("a card keeps its cell in the comb of the tile Needs you while others come and go, also while the rows show, and a tile made anew lays them out by the start of their runs", async () => {
+test("a card keeps its cell in the comb of the tile Needs you while others come and go, also with rows under it, and a tile made anew lays them out by the start of their runs", async () => {
   const [one, two, three, four] = working(4);
   const seen = (...cards: unknown[]) => ({ repo: "/code/api", cards });
   const { again, cells } = await tile(seen(three, two));
@@ -229,10 +237,10 @@ test("a card keeps its cell in the comb of the tile Needs you while others come 
   world.kept["hive-seen"] = seen(one, three);
   assert.deepEqual(cellsIn(again()), { [NEAREST]: FIRST_ROWS, [SECOND]: THIRD_ROWS }, "one went, and a new one has its cell");
   world.kept["hive-seen"] = seen(card("asks", "Asking"), four, three);
-  assert.deepEqual(partsOf(again()), ["needs-head", "needs-rows"]);
+  assert.deepEqual(partsOf(again()), ["needs-head", "needs-hive", "needs-rows"]);
   const last = seen(two, three, four);
   world.kept["hive-seen"] = last;
-  assert.deepEqual(cellsIn(again()), { [NEAREST]: LAST_ROWS, [SECOND]: THIRD_ROWS, [THIRD]: SECOND_ROWS }, "the one that came while the rows showed has the cell that it got then");
+  assert.deepEqual(cellsIn(again()), { [NEAREST]: LAST_ROWS, [SECOND]: THIRD_ROWS, [THIRD]: SECOND_ROWS }, "the one that came beside one that asked has the cell that it got then");
   assert.deepEqual((await tile(last)).cells, { [NEAREST]: SECOND_ROWS, [SECOND]: THIRD_ROWS, [THIRD]: LAST_ROWS }, "in a new tile");
 });
 
@@ -251,6 +259,109 @@ test("the cells of the comb share few paths, also with a card in each, so that H
   const known = new Set(before);
   assert.ok(before.length > 300 && known.size < 40, `${known.size} paths are painted ${before.length} times`);
   assert.ok(pathsIn(again()).every(({ path }) => known.has(path)));
+});
+
+test("each frame of a comb with cards that need you builds few paths more, and the frames after the first 16 build none", async () => {
+  const cards = Array.from({ length: 82 }, (_, i) => card(`card-${i}`, [0, 40, 81].includes(i) ? "Stuck" : "Working", 0, { at: i % 5, started: i }));
+  const { again, tick, ids } = await tile({ repo: "/code/api", cards });
+  const known = new Set(pathsIn(ids).map(({ path }) => path));
+  for (let frame = 1; frame < 32; frame++) {
+    tick(110);
+    const before = known.size;
+    for (const { path } of pathsIn(again())) known.add(path);
+    assert.ok(known.size - before <= (frame < 16 ? 6 : 0), `frame ${frame} builds ${known.size - before}`);
+  }
+});
+
+/** The lights of the comb that these cards have in this frame, or standing still for null, as lightsIn gives them, when they have been there since the first. */
+function lightsOf(seen: { cards: object[] }, frame: number | null): Map<string, string> {
+  const comb: any = new Comb();
+  comb.look(seen, seen.cards, WIDE, 0);
+  return new Map([...comb.compose(frame)].flatMap((color: number, i) => (color === 0 ? [] : [[`${i % comb.gw},${Math.floor(i / comb.gw)}`, COLORS[color]!] as const])));
+}
+const same = (one: Map<string, string>, other: Map<string, string>) => one.size === other.size && [...one].every(([at, color]) => other.get(at) === color);
+/** A card that asks beside one at work, whose cells are beside each other. */
+const askingBeside = () => ({ repo: "/code/api", cards: [card("asks", "Asking", 8, { started: 1, asks: { key: "q1" } }), card("works", "Working", 0, { started: 2 })] });
+
+test("the comb of the tile Needs you moves every 110 ms with a card that needs you, and is drawn again only when a light of it changes, a card needs you and the window can be seen", async () => {
+  const seen = askingBeside();
+  const { again, tick, ids } = await tile(seen);
+  assert.deepEqual(lightsIn(ids), lightsOf(seen, 0));
+  const drawn: number[] = [];
+  const colors = new Set<string>();
+  for (let frame = 1; frame <= 32; frame++) {
+    const asked = tick(110);
+    assert.equal(asked, same(lightsOf(seen, frame), lightsOf(seen, frame - 1)) ? 0 : 1, `frame ${frame}`);
+    if (asked === 0) continue;
+    drawn.push(frame);
+    const lights = lightsIn(again());
+    assert.deepEqual(lights, lightsOf(seen, frame), `frame ${frame}`);
+    colors.add(lights.get("118,14")!);
+  }
+  assert.deepEqual(drawn, [1, 2, 3, 4, 5, 6, 8, 16, 17, 18, 19, 20, 21, 22, 24, 32], "as the ring grows and goes, and at each blink");
+  assert.deepEqual(colors, new Set(["#ff5f5f", "#6c6c6c"]));
+
+  world.visible = false;
+  assert.deepEqual(Array.from({ length: 10 }, () => tick(110)), Array(10).fill(0), "while the window is hidden");
+  world.visible = true;
+  assert.equal(tick(110), 1);
+  assert.deepEqual(lightsIn(again()), lightsOf(seen, 43), "and then it is as far as if it had been seen");
+
+  world.kept["hive-answers"] = { q1: "Yes" };
+  again();
+  assert.deepEqual(Array.from({ length: 20 }, () => tick(110)), Array(20).fill(0), "a card whose answer is on its way doesn't need you");
+});
+
+/** What `defaults` ends with. */
+const says = (stdout: string, code = 0) => ({ code, stdout, stderr: "" });
+/** Each row is how the read of Reduce motion ends, on which platform, how often it is read, and whether the comb then moves. */
+const MOTION: [what: string, motion: object, platform: string, reads: number, moves: boolean][] = [
+  ["that is on", says("1\n"), "macos", 1, false],
+  ["that is off", says("0\n"), "macos", 1, true],
+  ["that was never set", says("", 1), "macos", 1, true],
+  ["that fails though it prints 1", says("1\n", 1), "macos", 1, true],
+  ["that can't be read", new Error("no such file"), "macos", 1, true],
+  ["on another system", says("1\n"), "linux", 0, true],
+];
+for (const [what, motion, platform, reads, moves] of MOTION) {
+  test(`with a Reduce motion ${what}, the comb of the tile Needs you ${moves ? "moves" : "stands still, with the card that needs you in red"}`, async () => {
+    const seen = askingBeside();
+    const { again, tick } = await tile(seen, {}, WIDE, undefined, { motion, platform });
+    assert.deepEqual(world.motionAsked, Array(reads).fill(["defaults", ["read", "com.apple.universalaccess", "reduceMotion"]]));
+    await new Promise(setImmediate);
+    assert.equal(tick(110), 1);
+    assert.deepEqual(lightsIn(again()), lightsOf(seen, moves ? 1 : null));
+    const asked = Array.from({ length: 32 }, () => {
+      const now = tick(110);
+      again();
+      return now;
+    });
+    assert.equal(asked.includes(1), moves);
+  });
+}
+
+test("Reduce motion is read again every 30 seconds while the window can be seen, and with it on the tile Needs you is drawn again only when what it shows changes", async () => {
+  const seen = askingBeside();
+  const { again, tick } = await tile(seen, {}, WIDE, undefined, { motion: says("1\n") });
+  await new Promise(setImmediate);
+  tick(110);
+  again();
+  assert.deepEqual([tick(30_000), tick(110), world.motionAsked.length], [0, 0, 2], "the card still stands so for 8m");
+  await new Promise(setImmediate);
+  assert.deepEqual([tick(30_000), world.motionAsked.length], [1, 3], "it is 9m now");
+  again();
+  await new Promise(setImmediate);
+  world.visible = false;
+  assert.deepEqual([tick(30_000), world.motionAsked.length], [0, 3], "the window is hidden");
+  world.visible = true;
+  world.motion = says("0\n");
+  tick(30_000);
+  again();
+  await new Promise(setImmediate);
+  assert.deepEqual(Array.from({ length: 16 }, () => tick(110)).includes(1), true, "it was switched off, and the comb moves");
+  world.kept["hive-seen"] = { repo: "/code/api", cards: [] };
+  again();
+  assert.deepEqual([tick(30_000), tick(30_000)], [0, 0], "with no row there is no time to draw again");
 });
 
 /** Each row is the machines as they were last read, or undefined before that, and what the head row says of them. */
@@ -302,16 +413,45 @@ test("the comb is at the top of the room under the head row of the tile Needs yo
   }
 });
 
-test("the tile Needs you is asked once to be 240 high, whatever it shows and however wide it is, since Herdr may have kept another height", async () => {
-  const idle = { repo: "/code/api", cards: working(1) };
-  const needy = { repo: "/code/api", cards: [...working(1), card("stuck", "Stuck")] };
-  for (const [first, then] of [[idle, needy], [needy, idle]]) {
-    const { again } = await tile(first, {}, 300);
-    assert.deepEqual(asked(), [240]);
-    world.kept["hive-seen"] = then;
-    for (const width of [300, WIDE, 1494, 300]) again(width);
-    assert.deepEqual(asked(), [240]);
-  }
+/** This many cards that need you, beside one at work. */
+const needy = (count: number, more: object = {}) => ({ repo: "/code/api", cards: [...working(1), ...Array.from({ length: count }, (_, i) => card(`stuck-${i}`, "Stuck"))], ...more });
+const LOST = { q1: { title: "About asks", place: "/code/api", text: "Yes", why: "It is gone." } };
+/** Each row is what there is to list, as what was read and the answers that weren't sent, how high Herdr is asked to make the tile, and how high the box of the rows is, or null with none. */
+const HEIGHTS: [what: string, seen: object, lost: object, tile: number, rows: number | null][] = [
+  ["nothing", needy(0), {}, 240, null],
+  ["a row", needy(1), {}, 274, 26],
+  ["4 rows", needy(4), {}, 352, 104],
+  ["nothing again", needy(0), {}, 240, null],
+  ["5 rows", needy(5), {}, 352, 104],
+  ["a row again", needy(1), {}, 274, 26],
+  ["a note", needy(0, { problem: "node ended with 1" }), {}, 352, 104],
+  ["2 rows", needy(2), {}, 300, 52],
+  ["a note and a row", needy(1, { problem: "node ended with 1" }), {}, 352, 104],
+  ["a last row", needy(1), {}, 274, 26],
+  ["an answer that wasn't sent", needy(0), LOST, 352, 104],
+  ["nothing at last", needy(0), {}, 240, null],
+];
+test("the tile Needs you asks for the height of the comb, and for 8 and that of up to 4 rows more when it lists something, once for each change of it", async () => {
+  const { again } = await tile(needy(0), {}, 300);
+  const { tellUnsent }: any = await import("../../herdr/mods/hive/seen.js");
+  assert.deepEqual(HEIGHTS.map(([what, seen, lost]) => {
+    world.kept["hive-seen"] = seen;
+    tellUnsent(lost);
+    for (const width of [300, WIDE, 1494]) again(width);
+    const box = again(300).get("needs-rows");
+    if (box !== undefined) assert.deepEqual([box.fixed, box.scrollsY, "grows" in box], [true, true, false], "what doesn't fit scrolls");
+    return [what, seen, lost, asked().at(-1), box?.high ?? null];
+  }), HEIGHTS);
+  assert.deepEqual(asked(), HEIGHTS.map(([, , , high]) => high), "also as it starts, since Herdr may have kept another");
+
+  world.kept["hive-seen"] = needy(1);
+  again();
+  world.spaces = [API];
+  world.hcEnds = { code: 1, stdout: "", stderr: "no room\n" };
+  const from = world.asked.length;
+  again().get("needs-chat-/code/stuck-0").click({}, context());
+  await endReads(from);
+  assert.deepEqual([again().get("needs-rows").high, asked().slice(-2)], [104, [274, 352]], "a chat that couldn't start");
 });
 
 test("the tile Needs you has no comb, and asks for no height, before Herdr has said how wide it is", async () => {
@@ -320,14 +460,12 @@ test("the tile Needs you has no comb, and asks for no height, before Herdr has s
   assert.deepEqual([cellsIn(again(WIDE)), asked()], [{ [NEAREST]: 6 }, [240]], "and has both once it has");
 });
 
-test("the tile Needs you has an answer that wasn't sent in place of the comb, also with no row", async () => {
+test("the tile Needs you has an answer that wasn't sent under the comb, also with no row", async () => {
   const { again } = await tile({ repo: "/code/api", cards: [] });
   const { tellUnsent }: any = await import("../../herdr/mods/hive/seen.js");
-  tellUnsent({ q1: { title: "About asks", place: "/code/api", text: "Yes", why: "It is gone." } });
+  tellUnsent(LOST);
   const now = again();
-  assert.deepEqual([partsOf(now), read(now.get("needs-rows")).ids.has("needs-unsent-q1")], [["needs-head", "needs-rows"], true]);
-  const rows = now.get("needs-rows");
-  assert.deepEqual([rows.grows, rows.leastHigh, rows.scrollsY], [true, 0, true], "and it has the rest of the room, where it scrolls");
+  assert.deepEqual([partsOf(now), read(now.get("needs-rows")).ids.has("needs-unsent-q1")], [["needs-head", "needs-hive", "needs-rows"], true]);
 });
 
 /** Each row is how many minutes a card has stood so, and how the tile says it. A card can have a `since` that is a little later than now. */
@@ -352,7 +490,7 @@ const ONE: Head = ["1 / 1, 0 1 0 0", "1 card under way, 1 of them need you"];
 const SOME: Head = ["1 / 1, – 1 – –", "Of the cards that were read: 1 card under way, 1 of them need you"];
 const SOME_IDLE: Head = ["3 / –, – – – –", "Of the cards that were read: 3 cards under way, 0 of them need you"];
 const UNKNOWN: Head = ["– / –, – – – –", "Not known, since no cards were read"];
-/** Each row is what was read, what the head row says, what the tile says above its rows, and whether the stuck card has its row under that. With neither, the comb is there. */
+/** Each row is what was read, what the head row says, what the tile says above its rows, and whether the stuck card has its row under that. */
 const NOTES: [what: string, seen: object | undefined, head: Head, said: object[], row: boolean][] = [
   ["no cards", { repo: "/code/api", cards: [] }, NONE, [], false],
   ["only cards that don't need you", { repo: "/code/api", cards: IDLE }, ["3 / 0, 0 0 0 0", "3 cards under way, 0 of them need you"], [], false],
@@ -369,9 +507,9 @@ const NOTES: [what: string, seen: object | undefined, head: Head, said: object[]
   ["a repo that can't be read beside one with no card", { repo: null, repos: REPOS, cards: [], noRepo: NO_REPO, unread: UNREAD }, UNKNOWN, [WEB], false],
 ];
 for (const [what, seen, head, said, row] of NOTES) {
-  test(`the tile Needs you, with ${what}, says ${said.length > 0 ? "so" : "nothing"}, ${row ? "over the card's row" : "with no row"}, has the comb only with nothing to list, and has no 0 for what it doesn't know`, async () => {
+  test(`the tile Needs you, with ${what}, says ${said.length > 0 ? "so" : "nothing"}, ${row ? "over the card's row" : "with no row"}, has the comb over that, and has no 0 for what it doesn't know`, async () => {
     const { ids, rows, words, figures, counts, texts } = await tile(seen);
-    assert.deepEqual(partsOf(ids), ["needs-head", said.length > 0 || row ? "needs-rows" : "needs-hive"]);
+    assert.deepEqual(partsOf(ids), ["needs-head", "needs-hive", ...(said.length > 0 || row ? ["needs-rows"] : [])]);
     assert.equal(texts.length, words("needs-head").length + words("needs-rows").length, "no text is anywhere else");
     assert.deepEqual(words("needs-rows").slice(0, said.length), said);
     assert.deepEqual(rows, row ? ["stuck"] : []);
@@ -509,7 +647,7 @@ test("when the chat of a row can't start, the tile Needs you says why in red rig
   assert.deepEqual(over(), usual, "with no row, there is no icon that could start the next chat");
   tellUnsent({});
   world.kept["hive-seen"] = { repo: "/code/api", cards: IDLE };
-  assert.deepEqual(partsOf(again()), ["needs-head", "needs-hive"], "nor does the line keep the comb away");
+  assert.deepEqual(partsOf(again()), ["needs-head", "needs-hive"], "nor is there a box for the line alone");
   world.kept["hive-seen"] = { repo: "/code/api", cards: needy.cards };
   assert.deepEqual(over(), failed.slice(-1), "it is back with the next row");
 

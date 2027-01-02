@@ -50,6 +50,8 @@ export const GROUPS = {
   "comb-few": () => combSamples(7),
   "comb-full": () => combSamples(82), // As many as its window has cells.
   "comb-over": () => combSamples(83),
+  "comb-needs": () => combSamples(20, 5, [5, null]), // The biggest ring, and the picture that stands still.
+  "comb-needs-full": () => combSamples(82, 20, [5]),
   space: (t, { spaceView }) => spaceView.samples(t),
   "space-repos": (t, { spaceView }) => spaceView.repoSamples(t),
   "space-update": (t, { spaceView }) => spaceView.updateSamples(t),
@@ -59,7 +61,12 @@ export const GROUPS = {
   "services-tile": servicesTileSamples,
   "services-all": (t) => [...servicesTileAllSamples(t), ...barAllSamples(t)],
   "dev-tile": devTileSamples,
-  needs: needsSamples,
+  needs: (t) => needsSamples(t, "rows"),
+  "needs-none": (t) => needsSamples(t, "none"),
+  "needs-notes": (t) => needsSamples(t, "notes"),
+  "needs-unread": (t) => needsSamples(t, "unread"),
+  "needs-chat": (t) => needsSamples(t, "chat"),
+  "needs-narrow": (t) => needsSamples(t, "narrow"),
   "needs-all": needsAllSamples,
   ask: askSamples,
   stuck: stuckSamples,

@@ -1,8 +1,9 @@
 // The tile Needs you of the layout hive-v3, over Chat: how many cards are under
 // way, how many of them need you and why, how many machines are rented, and under that
-// a row for each card that needs you, with its steps and how long it has stood so. With
-// nothing to list, it has the comb of comb.js in place of the rows, with a cell for each
-// card under way, filled as high as its step. A click on the row of a card that asks
+// the comb of comb.js, with a cell for each card under way, filled as high as its step.
+// Under the comb is a row for each card that needs you, with its steps and how long it
+// has stood so, and the notes, such as why the cards can't be read. The tile is higher by
+// as much as these need, up to the height of 4 rows. A click on the row of a card that asks
 // something opens the dialog that ask-dialog.js draws, where you answer it, and one on
 // that of a stuck card the one that stuck-dialog.js draws, where you get it going again.
 // One on a See PR or No PR row opens the dialog that stands-dialog.js draws, on how the
@@ -13,8 +14,12 @@
 // stands, so that it can look into why. When the chat can't start, a line over the
 // rows says why, until one does.
 //
-// The comb has as many lights across as the tile's width has room for. It doesn't move,
-// so it is only drawn again with the rest of the tile, as when a card changes.
+// The comb has as many lights across as the tile's width has room for. The cell of a card
+// that needs you blinks, with a ring. Each drawing has Herdr draw its whole window, so a
+// timer asks for one only in a frame in which a light of the comb changes, and only while
+// the window can be seen. With Reduce motion on in macOS, which motion.js reads, the comb
+// stands still. How long a card has stood so is likewise drawn again only once that says
+// something else.
 //
 // main.js reads the cards, and the tile Test runs reads the machines, which tests.js
 // shares. This draws them, and says why there are no cards in the words of card-list.js.
@@ -39,8 +44,9 @@ import { noCardsNote, unreadRepos } from "./card-list.js";
 import { NEEDS, shownAs } from "./answers.js";
 import { openAsk } from "./ask-dialog.js";
 import { paintComb } from "./comb-picture.js";
-import { Comb, TILE_HIGH, rentedCount } from "./comb.js";
+import { Comb, FRAME_MS, Frames, TILE_HIGH, rentedCount } from "./comb.js";
 import { MONO } from "./issues.js";
+import { MotionReads } from "./motion.js";
 import { sent, tellToSend, tellUnsent, toSend, unsent } from "./seen.js";
 import { Sending, dropTaken, letGo, placeOf, sharedFailures, unsentLine } from "./sending.js";
 import { ChatStarter, chatIcon } from "./space-chat.js";
@@ -63,10 +69,20 @@ export const UNKNOWN = "–";
 const MOST_MACHINES = 32;
 /** How often it looks for an answer or a resume to send, and for one that hive has taken after all. */
 const SEND_MS = 300;
+/** How high a row is, and how many rows the tile has room for, beyond which they scroll. */
+const ROW = 26;
+const MOST_ROWS = 4;
+/** How far apart the head row, the comb and the rows are. */
+const GAP = 8;
 
 export class NeedsSection {
   comb = new Comb();
-  fits = false; // Whether the layout was asked for the tile's height.
+  frames = new Frames();
+  motion = new MotionReads();
+  /** What the last drawing had: the lights of the comb, as it composes them, and how long each card with a row had stood so, as timesOf has it. */
+  painted = null;
+  times = "";
+  high = null; // The height that the layout was last asked for.
   chats = new ChatStarter(); // Starts the chat of a click on the chat icon of a row.
 
   constructor(cx) {
@@ -74,8 +90,10 @@ export class NeedsSection {
     this.sending = new Sending(cx, sharedFailures);
     forget();
     this.sending.lookAgain();
+    this.motion.read(cx);
     cx.timer.every(AGE_MS, (cx) => {
-      if (window()?.visible !== false) cx.notify();
+      this.motion.read(cx); // The timer of the frames has the comb drawn again when that changes it.
+      if (window()?.visible !== false && timesOf(needsOf(listed(), sent())) !== this.times) cx.notify();
     });
     cx.timer.every(SEND_MS, (cx) => {
       dropTaken();
@@ -84,23 +102,39 @@ export class NeedsSection {
       tellToSend([]);
       for (const answer of answers) this.sending.go(answer, cx);
     });
+    cx.timer.every(FRAME_MS, (cx) => {
+      this.frames.tick();
+      if (!this.comb.moves || window()?.visible === false) return;
+      if (this.comb.compose(this.frame).some((color, i) => color !== this.painted[i])) cx.notify();
+    });
+  }
+
+  /** The frame that the comb is in, or null while it stands still. */
+  get frame() {
+    return this.motion.still ? null : this.frames.now;
   }
 
   draw(t, _narrow, width) {
     const at = listed();
     const list = listOf(at);
-    this.fit(width);
-    this.comb.look(at, list.needs.cards, width); // Also while the rows show, so that a card keeps its cell until the comb comes back.
-    return tile(t, list, this.comb, rentedCount(machines()), this.chats.here(), width);
+    const chat = this.chats.here();
+    this.fit(width, heightOf(list, chat));
+    this.comb.look(at, list.needs.cards, width, this.frames.now);
+    this.painted = this.comb.compose(this.frame);
+    this.times = timesOf(list.needs);
+    return tile(t, list, this.comb, rentedCount(machines()), chat, width, this.frame, this.painted);
   }
 
-  /** Herdr is asked once for the tile's height, since it may have kept another, such as that of an older panel. */
-  fit(width) {
-    if (this.fits || !Number.isFinite(width)) return; // Without a width, Herdr has yet to lay the tile out.
-    this.fits = true;
-    if (!checking()) run("layout.resize", { id: "v3-needs", px: TILE_HIGH });
+  /** Asks Herdr for the tile's height when it changes, and at first, since Herdr may have kept another, such as that of an older panel. */
+  fit(width, high) {
+    if (high === this.high || !Number.isFinite(width)) return; // Without a width, Herdr has yet to lay the tile out.
+    this.high = high;
+    if (!checking()) run("layout.resize", { id: "v3-needs", px: high });
   }
 }
+
+/** How long each card that has a row has stood so, as the rows say it. */
+const timesOf = ({ rows }) => rows.map(({ since }) => stoodFor(since)).join(" ");
 
 /** Drops what an earlier tile left, which Herdr may have kept over a restart: an answer or a resume that it never started to send, which would come late now, and why others weren't sent. */
 function forget() {
@@ -126,8 +160,8 @@ export function lookIntoCard({ id, name, title, folder, repo, status, since, ste
   return `Look into the card ${id ?? name}: ${title}, which is ${status}${step} for ${stoodFor(since)}, in ${folder}${repo ? `, of the repo ${repo}` : ""}.`;
 }
 
-/** What `herdr-app check` draws, so that a mistake in the tile fails it. The last two, one with rows and one with the comb, are narrow. */
-export function samples(t) {
+/** What `herdr-app check` draws, so that a mistake in the tile fails it: the two of this `kind`. Each has a comb, and five of them were too much for one check. */
+export function samples(t, kind) {
   const steps = ["plan", "build", "review", "pr"];
   const cards = [
     { id: "LAB-123", title: "Export orders as CSV", name: "export-orders", status: "Asking", at: 0, asks: { key: "q1" } },
@@ -143,26 +177,30 @@ export function samples(t) {
   const working = cards.filter(({ status }) => status === "Working");
   const chat = { folder: "/code/api", away: false, problem: null, change: () => {} };
   return [
-    [{ repo: "/code/api", cards }],
-    [{ repo: "/code/api", cards }, failures],
-    [{ repo: "/code/api", cards, problem: "node ended with 1" }],
-    [{ repo: "/code/api", cards: [] }],
-    [{ repo: "/code/api", cards: working }],
-    [{ repo: "/code/api", cards: [] }, failures],
-    [{ repo: null, cards: [], noRepo: NO_REPO }],
-    [{ repo: null, repos, cards: [], noRepo: NO_REPO, unread: [{ name: "docs", why: "fatal: detected dubious ownership in repository at '/code/docs'" }] }],
-    [{ repo: "/code/api", cards }, {}, 760, { ...chat, folder: null }],
-    [{ repo: "/code/api", cards }, {}, 760, { ...chat, problem: "Couldn't start a chat: no room" }],
-    [{ repo: "/code/api", cards }, {}, 300],
-    [{ repo: "/code/api", cards: working }, {}, 300],
-  ].map(([at, failures = {}, width = 760, chats = chat], i) => {
+    { kind: "rows", at: { repo: "/code/api", cards } },
+    { kind: "rows", at: { repo: "/code/api", cards }, failures },
+    { kind: "notes", at: { repo: "/code/api", cards, problem: "node ended with 1" } },
+    { kind: "none", at: { repo: "/code/api", cards: [] } },
+    { kind: "none", at: { repo: "/code/api", cards: working } },
+    { kind: "notes", at: { repo: "/code/api", cards: [] }, failures },
+    { kind: "unread", at: { repo: null, cards: [], noRepo: NO_REPO } },
+    { kind: "unread", at: { repo: null, repos, cards: [], noRepo: NO_REPO, unread: [{ name: "docs", why: "fatal: detected dubious ownership in repository at '/code/docs'" }] } },
+    { kind: "chat", at: { repo: "/code/api", cards }, chats: { ...chat, folder: null } },
+    { kind: "chat", at: { repo: "/code/api", cards }, chats: { ...chat, problem: "Couldn't start a chat: no room" } },
+    { kind: "narrow", at: { repo: "/code/api", cards }, width: 300 },
+    { kind: "narrow", at: { repo: "/code/api", cards: working }, width: 300 },
+  ].map((sample, i) => ({ ...sample, i })).filter((sample) => sample.kind === kind).map(({ at, failures = {}, width = 760, chats = chat, i }) => {
     // The first has rented machines, the second none, and of the others that isn't known.
     const machines = i > 1 ? [] : [{ name: "this Mac", state: "idle", isRented: false }, ...(i === 0 ? ["busy", "idle", "busy"] : []).map((state, i) => ({ name: `rent-${i + 1}`, state, isRented: true }))];
-    const list = listOf(at, failures);
-    const comb = new Comb();
-    comb.look(at, list.needs.cards, width);
-    return div().id(`needs-sample-${i}`).w(width).h(TILE_HIGH).flex_none().child(tile(t, list, comb, rentedCount(machines), chats, width));
+    return sampleOf(t, `needs-sample-${i}`, at, listOf(at, failures), rentedCount(machines), chats, width);
   });
+}
+
+/** One of them, as high as the tile is asked to be. */
+function sampleOf(t, id, at, list, rented, chat, width) {
+  const comb = new Comb();
+  comb.look(at, list.needs.cards, width);
+  return div().id(id).w(width).h(heightOf(list, chat)).flex_none().child(tile(t, list, comb, rented, chat, width, 0));
 }
 
 /** The same with ALL chosen: rows with the names of their spaces, one of them too long for its tag, over which are a repo that can't be read and a space on another computer, also in a narrow tile. */
@@ -173,7 +211,7 @@ export function allSamples(t) {
   const at = { all: true, read: true, cards, unread: [{ name: "docs in acme", why: "fatal: not a git repository" }], elsewhere: "studio is on another computer, so its cards aren't here." };
   const list = listOf(at, {});
   const chat = { folder: "/code/api", away: false, problem: null, change: () => {} };
-  return [760, 300].map((width, i) => div().id(`needs-all-sample-${i}`).w(width).h(TILE_HIGH).flex_none().child(tile(t, list, new Comb(), 0, chat, width)));
+  return [760, 300].map((width, i) => sampleOf(t, `needs-all-sample-${i}`, at, list, 0, chat, width));
 }
 
 /** A count of cards as it shows. When not all of the cards could be read, `known` is false. A 0 could then hide a card, so a dash stands for it. */
@@ -194,7 +232,7 @@ export function needsOf(at, answers) {
 }
 
 /**
- * What the tile has to list, and whether that is anything, as `shows`. Its rows then show, and else the comb does.
+ * What the tile has to list under the comb, whether any of that isn't a card's row, as `hasNotes`, and whether there is anything at all, as `shows`.
  * `at` is what the panel lists, as `listed` of all-spaces.js gives it, and `failures` the answers that hive didn't get, as
  * `unsent` in seen.js has them. It gives what needsOf does, as `needs`, the note on why there are no cards, or null,
  * whether that is a `problem`, a line for each repo that is `unread`, the line on the spaces that are `elsewhere`, or null,
@@ -205,32 +243,44 @@ function listOf(at, failures = unsent()) {
   const needs = needsOf(at, sent());
   const lost = Object.entries(failures).filter(([, { place }]) => at.all || place === placeOf(at));
   const elsewhere = at.elsewhere ?? null;
-  return { needs, note: noCardsNote(at), problem: Boolean(at.problem), unread: unreadRepos(at), elsewhere, lost, shows: !needs.known || needs.rows.length > 0 || lost.length > 0 || elsewhere !== null };
+  const hasNotes = !needs.known || lost.length > 0 || elsewhere !== null;
+  return { needs, note: noCardsNote(at), problem: Boolean(at.problem), unread: unreadRepos(at), elsewhere, lost, hasNotes, shows: hasNotes || needs.rows.length > 0 };
 }
 
-/** `list` is what listOf gives, `comb` the Comb of its cards, `rented` how many machines are rented, as rentedCount gives it, `chat` what ChatStarter's `here` gives, and `width` how wide the tile is. */
-function tile(t, list, comb, rented, chat, width) {
-  return frame(t).gap(8)
+/** Whether the tile says why the last chat couldn't start, which it does only with a row, whose chat icon can start the next one. */
+const saysChat = ({ needs: { rows } }, chat) => chat.problem !== null && rows.length > 0;
+
+/** How high the box of what the tile lists is: as its rows, or as the most that it has room for when it also has a note, whose height isn't known. */
+const rowsHigh = (list, chat) => ROW * (list.hasNotes || saysChat(list, chat) ? MOST_ROWS : Math.min(list.needs.rows.length, MOST_ROWS));
+
+/** How high the tile is to be for this `list` and `chat`, as `tile` takes them. */
+const heightOf = (list, chat) => TILE_HIGH + (list.shows ? GAP + rowsHigh(list, chat) : 0);
+
+/** `list` is what listOf gives, `comb` the Comb of its cards, `rented` how many machines are rented, as rentedCount gives it, `chat` what ChatStarter's `here` gives, `width` how wide the tile is, and `now` the frame that the comb is in, or null for one that stands still, whose `lights` are what it composes for that. */
+function tile(t, list, comb, rented, chat, width, now, lights) {
+  return frame(t).gap(GAP)
     .child(head(t, list.needs, rented))
-    .child(list.shows ? rowsBox(t, list, chat) : combBox(comb, width));
+    .child(combBox(comb, width, now, lights))
+    .when(list.shows, (el) => el.child(rowsBox(t, list, chat)));
 }
 
-/** What the tile lists: its notes, and a row for each card that needs you. The notes scroll with the rows, since why a space can't be used can be longer than the tile. Why the last chat couldn't start is there only with a row, whose chat icon can start the next one. */
-function rowsBox(t, { needs: { rows }, note, problem, unread, elsewhere, lost }, chat) {
+/** What the tile lists: its notes, and a row for each card that needs you. The notes scroll with the rows, since why a space can't be used can be longer than the box. */
+function rowsBox(t, list, chat) {
+  const { needs: { rows }, note, problem, unread, elsewhere, lost } = list;
   const names = nameWidth(rows);
-  return v_flex().id("needs-rows").flex_1().min_h(0).pr(8).overflow_y_scrollbar()
+  return v_flex().id("needs-rows").flex_none().h(rowsHigh(list, chat)).pr(8).overflow_y_scrollbar()
     .when(note !== null, (el) => el.child(line(problem ? t.ansi1 : t.muted, note)))
     .children(unread.map((why) => line(t.ansi1, why)))
     .when(elsewhere !== null, (el) => el.child(line(t.muted, elsewhere)))
     .children(lost.map(([key, failure]) => notSent(t, key, failure)))
-    .when(chat.problem !== null && rows.length > 0, (el) => el.child(line(t.ansi1, chat.problem)))
+    .when(saysChat(list, chat),(el) => el.child(line(t.ansi1, chat.problem)))
     .children(rows.map((card) => row(t, card, names, chat)));
 }
 
-/** The picture of the `comb`, at the top of the room that the head row leaves of a tile that is `width` wide, and cut off at the bottom where that is lower. The room is empty before Herdr has said how wide the tile is. */
-function combBox(comb, width) {
+/** The picture of the `comb`, at the top of the room that the head row and the rows leave of a tile that is `width` wide, and cut off at the bottom where that is lower, as with a head row that wraps. The room is empty before Herdr has said how wide the tile is. */
+function combBox(comb, width, now, lights) {
   const room = v_flex().id("needs-hive").flex_1().min_h(0).w_full().overflow_hidden();
-  return Number.isFinite(width) ? room.child(paintComb(comb, width)) : room;
+  return Number.isFinite(width) ? room.child(paintComb(comb, width, now, lights)) : room;
 }
 
 /** A line in place of the rows, or above them. */
@@ -298,7 +348,7 @@ function row(t, card, width, chat) {
   const { id, name, title, folder, status, since, steps, at, asks, spaceName } = card;
   const color = t[COLORS[status]];
   const open = asks ? openAsk : status === "Stuck" ? openStuck : ["See PR", "No PR"].includes(status) ? openStands : null;
-  return h_flex().id(`needs-card-${folder}`).flex_none().w_full().h(26).gap(8).items_center().border_t(1).border_color(t.border)
+  return h_flex().id(`needs-card-${folder}`).flex_none().w_full().h(ROW).gap(8).items_center().border_t(1).border_color(t.border)
     .when(open !== null, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => open(card)))
     .child(div().id(`needs-light-${folder}`).flex_none().size(7).rounded_full().bg(color))
     .child(div().flex_none().w(STATUS).truncate().text_size(11).font_semibold().text_color(color).child(status))
