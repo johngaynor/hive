@@ -47,11 +47,40 @@ for (const [name, draw] of groups) {
   });
 }
 
-/** Each path that is painted in `el`, as the `box` that it is in, which is the closest element that isn't just as big as what it is in, its colour and its points. */
-function piecesIn(el: any, box = el): string[] {
+/** Each row is a group with as much as a real board has: how wide its tile is, how many cards are under way and need you, how many merges have a cell, or null where some are out of view, and how far down the thumb of the comb's scrollbar is and how high, or null with none. */
+const BIG: [group: string, width: number, cards: string, merges: number | null, thumb: [top: number, high: number] | null][] = [
+  ["needs-wide", 1371, "60 / 6 need you", 60, null],
+  ["needs-widest", 2043, "60 / 6 need you", 60, null],
+  ["needs-scrolled", 1371, "150 / 10 need you", null, [26, 93]], // Halfway: 144 is the window's height.
+  ["needs-most", 2043, "150 / 10 need you", 100, null],
+];
+/** The colours that only the cell of a merge is filled with. */
+const CAPS = ["#875f00", "#af8700", "#585858"];
+for (const [group, width, cards, merges, thumb] of BIG) {
+  test(`the samples' group ${group} draws the tile Needs you ${width} wide with ${cards}${thumb === null ? "" : ", scrolled halfway"}`, () => {
+    newWorld();
+    const [sample, ...others] = groups.find(([name]) => name === group)![1](THEME, {});
+    const { ids } = read(sample);
+    const words = (id: string) => read(ids.get(id)).texts.map(({ text }) => text).join(" ");
+    const filesIn = (el: any): any[] => el.kids.flatMap((kid: any) => (typeof kid === "string" ? [] : "file" in kid ? [kid] : filesIn(kid)));
+    const capped = filesIn(ids.get("needs-comb")).filter(({ file, color }) => file === "mods/hive/comb-fill.svg" && CAPS.includes(color)).length;
+    const bar = ids.get("needs-scroll-thumb");
+    assert.deepEqual(
+      [others, sample.wide, words("needs-figures"), words("needs-rented"), merges === null ? null : capped, bar === undefined ? null : [bar.atTop, bar.high]],
+      [[], width, cards, "8 of 32 machines rented", merges, thumb],
+    );
+  });
+}
+
+/** Each thing that is painted in `el`, as where it and each box that it is in are, and how big, with its colour and its points or its file. */
+function piecesIn(el: any, above: unknown[] = []): string[] {
   return el.kids.flatMap((kid: any) => {
-    if ("painted" in kid) return [JSON.stringify([box.atLeft, box.atTop, box.wide, box.high, kid.painted, kid.path.polygons])];
-    return piecesIn(kid, "whole" in kid ? box : kid);
+    if (typeof kid === "string") return [];
+    if ("painted" in kid) return [JSON.stringify([above, kid.painted, kid.path.polygons])];
+    const at = [...above, [kid.atLeft, kid.atTop, kid.wide, kid.high]];
+    if ("file" in kid) return [JSON.stringify([at, kid.file, kid.color])];
+    if ("fill" in kid) return [JSON.stringify([at, kid.fill])];
+    return piecesIn(kid, at);
   });
 }
 
@@ -73,11 +102,11 @@ for (const [comb, asked, count] of IN_PARTS) {
     assert.ok(whole.size > 0, "the whole comb has something painted");
     const painted = parts.map(([, draw]) => new Set(draw(THEME, {}).flatMap((sample) => piecesIn(sample))));
     const together = new Set(painted.flatMap((pieces) => [...pieces]));
-    // Counts, since a list of the paths would be far too long to read.
+    // Counts, since a list of the pieces would be far too long to read.
     const leftOut = [...whole].filter((piece) => !together.has(piece)).length;
     const added = [...together].filter((piece) => !whole.has(piece)).length;
     assert.deepEqual({ leftOut, added }, { leftOut: 0, added: 0 });
-    for (const [i, { size }] of painted.entries()) assert.ok(size <= 0.6 * whole.size, `${comb}-${i + 1} paints ${size} of the ${whole.size} paths, more than 60%`);
+    for (const [i, { size }] of painted.entries()) assert.ok(size <= 0.6 * whole.size, `${comb}-${i + 1} paints ${size} of the ${whole.size} pieces, more than 60%`);
   });
 }
 

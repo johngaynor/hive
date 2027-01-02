@@ -1,6 +1,7 @@
 // Starts hive: none
 // The tile Needs you of the layout hive-v3, drawn from what the panel last read.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { mock, test } from "node:test";
 import { COLORS, Comb, EDGE } from "../../herdr/mods/hive/comb.js";
@@ -22,36 +23,66 @@ const IDLE = ["Working", "On PR", "On PR", "Finished", "Finished", "Finished"].m
 /** How wide the tile is, where the comb is as many lights across as in its design, 245. */
 const WIDE = 768;
 
-/** From where to where something shows, up and down, in pixels. */
-type Shows = [from: number, to: number];
-type Placed = { painted: string; path: { polygons: [string, string][][] }; left: number; top: number; wide: number; high: number; shows: Shows };
-/** Every path in `el`, in the order that they are painted, with its box in `el`, which `size_full` makes as big as what it is in, and what the boxes around it that cut off leave of it. */
-function pathsOf(el: any, left = 0, top = 0, wide = el.wide, high = el.high, shows: Shows = [-Infinity, Infinity]): Placed[] {
-  const cut: Shows = "clips" in el ? [Math.max(shows[0], top), Math.min(shows[1], top + high)] : shows;
-  return el.kids.flatMap((kid: any) => {
-    if ("painted" in kid) return [{ ...kid, left, top, wide, high, shows: cut }];
-    assert.ok(!("file" in kid), "the comb has no image");
-    return pathsOf(kid, left + kid.atLeft, top + kid.atTop, "whole" in kid ? wide : kid.wide, "whole" in kid ? high : kid.high, cut);
+type Corner = [x: number, y: number];
+/** What shows of something, from its left to its right and from its top to its bottom, in pixels. */
+type Shows = { left: number; right: number; top: number; bottom: number };
+/** Lights that are painted together, each by its corner, and the path that they are, if they are one. */
+type Placed = { painted: string; lights: Corner[]; path?: object; shows: Shows };
+const ALL: Shows = { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity };
+
+/** The corners of the lights of a path whose box is here and this big. Each light is 2 by 2 pixels. */
+function lightsOfPath(path: { polygons: [string, string][][] }, left: number, top: number, wide: number, high: number): Corner[] {
+  return path.polygons.map((points) => {
+    // Rounded, since a share in percent is off by less than a millionth of a pixel.
+    const corners = points.map(([x, y]) => [left + (parseFloat(x) / 100) * wide, top + (parseFloat(y) / 100) * high].map((at) => Math.round(at * 1e6) / 1e6) as Corner);
+    const [x, y] = corners[0]!;
+    assert.deepEqual(corners, [[x, y], [x + 2, y], [x + 2, y + 2], [x, y + 2]]);
+    return [x, y];
   });
 }
-/** Those of the comb, without its scrollbar and buttons, or none while it isn't there. */
-const pathsIn = (ids: Map<string, any>): Placed[] => (ids.has("needs-comb") ? pathsOf(ids.get("needs-comb")) : []);
 
-/** The colour of each light of the comb, by how many lights it is from the left and the top: the one painted last, where a ring is over a cell. It fails for one that isn't 2 by 2 pixels with its corner on a pitch of 3. */
+/** How big the picture in an SVG of the mod is, and the corners of its lights, each of which it has as 2 by 2 pixels. */
+function readSvg(file: string): { size: [wide: number, high: number]; lights: Corner[] } {
+  const svg = readFileSync(new URL(`../../herdr/${file}`, import.meta.url), "utf8");
+  const [, wide, high, lights] = /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 (\d+) (\d+)" width="\1" height="\2" shape-rendering="crispEdges">\s*<path fill="#000" d="((?:M\d+ \d+h2v2h-2z)+)"\/>\s*<\/svg>\s*$/.exec(svg) ?? assert.fail(`${file} isn't a picture of lights`);
+  return { size: [Number(wide), Number(high)], lights: [...lights!.matchAll(/M(\d+) (\d+)/g)].map(([, x, y]) => [Number(x), Number(y)]) };
+}
+
+/** All that is painted in `el`, in that order: paths, whose box is as big as what it is in, SVGs, each as big as its file says, so that nothing of it is scaled, and lights that are boxes. `shows` is what the boxes around `el` that cut off leave of it. */
+function paintedIn(el: any, left = 0, top = 0, wide = el.wide, high = el.high, shows: Shows = ALL): Placed[] {
+  const cut: Shows = "clips" in el ? { left: Math.max(shows.left, left), right: Math.min(shows.right, left + wide), top: Math.max(shows.top, top), bottom: Math.min(shows.bottom, top + high) } : shows;
+  return el.kids.flatMap((kid: any): Placed[] => {
+    if ("painted" in kid) return [{ painted: kid.painted, path: kid.path, lights: lightsOfPath(kid.path, left, top, wide, high), shows: cut }];
+    const [x, y] = [left + kid.atLeft, top + kid.atTop];
+    if ("file" in kid) {
+      const { size, lights } = readSvg(kid.file);
+      assert.deepEqual([kid.wide, kid.high], size, `${kid.file} is drawn at its own size`);
+      return [{ painted: kid.color, lights: lights.map(([right, down]) => [x + right, y + down]), shows: cut }];
+    }
+    if ("fill" in kid) {
+      assert.deepEqual([kid.wide, kid.high, kid.kids], [2, 2, []], "a box with a colour is one light");
+      return [{ painted: kid.fill, lights: [[x, y]], shows: cut }];
+    }
+    return paintedIn(kid, x, y, "whole" in kid ? wide : kid.wide, "whole" in kid ? high : kid.high, cut);
+  });
+}
+/** That of the comb, without its scrollbar and buttons, or nothing while it isn't there. */
+const combIn = (ids: Map<string, any>): Placed[] => (ids.has("needs-comb") ? paintedIn(ids.get("needs-comb")) : []);
+/** The paths of the comb. */
+const pathsIn = (ids: Map<string, any>): object[] => combIn(ids).flatMap(({ path }) => (path === undefined ? [] : [path]));
+
+/** The colour of each light of the comb, by how many lights it is from the left and the top: the one painted last, where a ring is over a cell. It fails for one whose corner isn't on a pitch of 3. */
 function lightsIn(ids: Map<string, any>): Map<string, string> {
-  const lights = new Map<string, string>();
-  for (const { painted, path, left, top, wide, high, shows } of pathsIn(ids)) {
-    for (const points of path.polygons) {
-      // Rounded, since a share in percent is off by less than a millionth of a pixel.
-      const corners = points.map(([x, y]) => [left + (parseFloat(x) / 100) * wide, top + (parseFloat(y) / 100) * high].map((at) => Math.round(at * 1e6) / 1e6) as [number, number]);
-      const [x, y] = corners[0]!;
-      assert.deepEqual([corners, x % 3, Math.abs(y % 3)], [[[x, y], [x + 2, y], [x + 2, y + 2], [x, y + 2]], 0, 0]);
-      if (y + 2 <= shows[0] || y >= shows[1]) continue;
-      assert.ok(y >= shows[0] && y + 2 <= shows[1], "no light is cut in two");
-      lights.set(`${x / 3},${y / 3}`, painted);
+  const found = new Map<string, string>();
+  for (const { painted, lights, shows } of combIn(ids)) {
+    for (const [x, y] of lights) {
+      assert.deepEqual([Math.abs(x % 3), Math.abs(y % 3)], [0, 0]);
+      if (x + 2 <= shows.left || x >= shows.right || y + 2 <= shows.top || y >= shows.bottom) continue;
+      assert.ok(x >= shows.left && x + 2 <= shows.right && y >= shows.top && y + 2 <= shows.bottom, "no light is cut in two");
+      found.set(`${x / 3},${y / 3}`, painted);
     }
   }
-  return lights;
+  return found;
 }
 
 /** How many rows are filled of each cell of the comb that has a card, by the cell's middle. Those of an empty cell are dark. */
@@ -76,11 +107,14 @@ const machine = (name: string, state: string, isRented?: boolean) => ({ name, st
 const rented = (count: number, state = "idle") => Array.from({ length: count }, (_, i) => machine(`rent-${i + 1}`, state, true));
 const MAC = machine("this Mac", "busy", false);
 
+/** How often `paint_path` was called since the test started afresh. */
+let pathsPainted = 0;
 /** Has a test start with nothing kept, and with the stand-ins of all that the tile draws with. */
 function startAfresh() {
   newWorld();
   fakeHerdr();
-  (globalThis as any).window = { paint_path: (path: object, color: string) => ({ size_full: () => ({ kids: [], painted: color, path }) }) }; // Herdr's own.
+  pathsPainted = 0;
+  (globalThis as any).window = { paint_path: (path: object, color: string) => (pathsPainted++, { size_full: () => ({ kids: [], painted: color, path }) }) }; // Herdr's own.
 }
 
 /** Has what was started before end. */
@@ -275,40 +309,24 @@ test("a card that goes to its next step has more of its cell filled in the comb 
   assert.deepEqual(cellsIn(again()), { [NEAREST]: THIRD_ROWS, [SECOND]: SECOND_ROWS });
 });
 
-test("the cells of the comb share few paths, also with a card in each, so that Herdr has few to build, and a tile drawn again builds none", async () => {
-  const cards = Array.from({ length: 82 }, (_, i) => card(`works-${i}`, "Working", 0, { at: i % 5 }));
-  const { again, ids } = await tile({ repo: "/code/api", cards });
-  const before = pathsIn(ids).map(({ path }) => path);
-  const known = new Set(before);
-  assert.ok(before.length > 300 && known.size < 40, `${known.size} paths are painted ${before.length} times`);
-  assert.ok(pathsIn(again()).every(({ path }) => known.has(path)));
+test("a comb whose window is full of cards, with merges in its strip, paints no path, which takes Herdr long, while no card needs you and no machine is rented", async () => {
+  const cards = Array.from({ length: 82 }, (_, i) => card(`works-${i}`, "Working", 0, { at: i % 5, started: i }));
+  const { ids, cells } = await tile({ space: "s1", repo: "/code/api", cards }, {}, WIDE, undefined, { merges: mergedBy(["one", 5], ["two", 65], ["three", 125]) });
+  assert.deepEqual([Object.keys(cells).length, mergedIn(ids)[1]], [82, 1]);
+  assert.equal(pathsPainted, 0);
 });
 
-test("each frame of a comb with cards that need you builds few paths more, and the frames after the first 16 build none", async () => {
+test("each frame of a comb with cards that need you builds at most one path more, and the frames after the first 16 build none", async () => {
   const cards = Array.from({ length: 82 }, (_, i) => card(`card-${i}`, [0, 40, 81].includes(i) ? "Stuck" : "Working", 0, { at: i % 5, started: i }));
   const { again, tick, ids } = await tile({ repo: "/code/api", cards });
-  const known = new Set(pathsIn(ids).map(({ path }) => path));
+  const known = new Set(pathsIn(ids));
+  assert.equal(known.size, 2, "the light at the middle of a cell, and the smallest ring");
   for (let frame = 1; frame < 32; frame++) {
     tick(110);
     const before = known.size;
-    for (const { path } of pathsIn(again())) known.add(path);
-    assert.ok(known.size - before <= (frame < 16 ? 6 : 0), `frame ${frame} builds ${known.size - before}`);
+    for (const path of pathsIn(again())) known.add(path);
+    assert.ok(known.size - before <= (frame < 16 ? 1 : 0), `frame ${frame} builds ${known.size - before}`);
   }
-});
-
-test("the frames of a comb with cards whose tests run build no path once the shimmer has been through its 12", async () => {
-  const cards = Array.from({ length: 82 }, (_, i) => card(`works-${i}`, "Working", 0, { at: i % 5 }));
-  const { again, tick, ids } = await tile({ repo: "/code/api", cards });
-  const without = new Set(pathsIn(ids).map(({ path }) => path)).size;
-  world.kept["hive-testing"] = cards.filter((_, i) => i % 3 === 0).map(({ folder }) => folder);
-  const known = new Set<object>();
-  const counts = Array.from({ length: 24 }, () => {
-    for (const { path } of pathsIn(again())) known.add(path);
-    tick(110);
-    return known.size;
-  });
-  assert.deepEqual(counts.slice(12), Array(12).fill(counts[11]));
-  assert.ok(counts[11]! > without && counts[11]! < 90, `${counts[11]} paths, and ${without} without the shimmer`);
 });
 
 /** The lights of the comb that these cards have in this frame, or standing still for null, as lightsIn gives them, when they have been there since the first. `testing` has the folders whose tests run or wait. */
@@ -508,20 +526,17 @@ test("a button at the edge of the comb's window in the tile Needs you counts the
   assert.deepEqual(words(again()), [null, red("2 below")]);
 });
 
-test("scrolling the comb from end to end builds few paths, and a second time none", async () => {
+test("scrolling the comb from end to end builds no path but the two that the cards that need you share", async () => {
   const { again } = await tile(crowd(120, [0, 40, 82, 119]));
   const known = new Set<object>();
-  const run = (px: number) => {
+  for (const px of [3, -3]) {
     for (let i = 0; i < 18; i++) {
       const ids = again();
-      for (const { path } of pathsIn(ids)) known.add(path);
+      for (const path of pathsIn(ids)) known.add(path);
       turn(ids, px);
     }
-    return known.size;
-  };
-  const first = run(3);
-  assert.ok(first < 60, `${first} paths`);
-  assert.equal(run(-3), first);
+    assert.equal(known.size, 2, "the light at the middle of a cell, and the smallest ring");
+  }
 });
 
 /** What `defaults` ends with. */
@@ -691,12 +706,12 @@ test("with Reduce motion on, the tile Needs you with a merge is drawn again only
   assert.equal(tick(110), 0);
 });
 
-test("a full comb with a merge, a card at its next step and a full strip is painted light for light, and no frame of its rings builds more than 40 paths", async () => {
+test("a full comb with a merge, a card at its next step and a full strip is painted light for light, and no frame of its rings builds more than one path", async () => {
   const cards = Array.from({ length: 80 }, (_, i) => card(`card-${i}`, i === 70 ? "Stuck" : "Working", 0, { at: i % 3, started: Date.now() - 90 * MINUTE + i }));
   const before = Array.from({ length: 5 }, (_, i) => [`old-${i}`, 600 + i] as [string, number]);
   const seen = (now: object[]) => ({ space: "s1", repo: "/code/api", cards: now });
   const { again, tick, composed } = await tile(seen(cards), {}, WIDE, undefined, { merges: mergedBy(...before) });
-  const known = new Set(pathsIn(again()).map(({ path }) => path));
+  const known = new Set(pathsIn(again()));
   world.merges = mergedBy(...before, ["card-0", 0]);
   world.kept["hive-seen"] = seen(cards.slice(1).map((card, i) => (i === 40 ? { ...card, at: 3 } : card)));
   tick(5000);
@@ -706,12 +721,25 @@ test("a full comb with a merge, a card at its next step and a full strip is pain
     const ids = again();
     assert.deepEqual(lightsIn(ids), composed(), `frame ${frame}`);
     const size = known.size;
-    for (const { path } of pathsIn(ids)) known.add(path);
+    for (const path of pathsIn(ids)) known.add(path);
     built.push(known.size - size);
     tick(110);
   }
-  assert.ok(Math.max(...built) <= 40, `they build ${built.join(", ")}`);
+  assert.ok(Math.max(...built) <= 1, `they build ${built.join(", ")}`);
 });
+
+/** Each row is how wide the tile is, and how many lights each block of its strip then is, of which one SVG has 16. */
+const BLOCKS: [width: number, lights: number][] = [[1371, 16], [2043, 26]];
+for (const [width, wide] of BLOCKS) {
+  test(`the comb of the tile Needs you, ${width} wide and with merges in every hour of its strip, is painted light for light`, async () => {
+    const merged = Array.from({ length: 24 }, (_, hour) => Array.from({ length: (hour % 5) + 1 }, (_, i) => [`old-${hour}-${i}`, hour * 60 + 30] as [string, number])).flat();
+    const { ids, composed } = await tile({ space: "s1", repo: "/code/api", cards: [...working(4), card("stuck", "Stuck")] }, {}, width, [MAC, ...rented(8)], { merges: mergedBy(...merged) });
+    const lights = lightsIn(ids);
+    assert.deepEqual(lights, composed());
+    const across = (y: number) => [...lights.keys()].filter((at) => at.endsWith(`,${y}`)).length;
+    assert.deepEqual([54, 50].map(across), [24 * wide, 4 * wide], "each hour has a merge, and four have 5");
+  });
+}
 
 /** Each row is the machines as they were last read, or undefined before that, and what the head row says of them. */
 const COUNTED: [what: string, machines: object[] | undefined, count: string][] = [

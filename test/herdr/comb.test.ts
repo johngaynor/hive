@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { NEEDS } from "../../herdr/mods/hive/answers.js";
-import { COLORS, Comb, EDGE, Frames, filledRows, hoursOf, pictureOf, rentedCount } from "../../herdr/mods/hive/comb.js";
+import { COLORS, Comb, EDGE, FILL, Frames, filledRows, hoursOf, pictureOf, rentedCount } from "../../herdr/mods/hive/comb.js";
 import Reference from "./comb-reference.js";
 
 const STEPS = ["plan", "build", "review", "qa", "pr"];
@@ -90,8 +90,8 @@ for (const [gw, cells] of WINDOWS) {
     const comb: any = new Comb();
     look(comb, cards(3).map((card) => ({ ...card, started: NOW })), gw, PLACE, 0, read(ages.map((age, i) => merge(`merged-${i}`, age * HOUR))));
     assert.equal(comb.caps.size, ages.length);
-    for (const frame of [0, 7, 8, 15, 16]) assert.deepEqual([...comb.compose(frame, true, NOW)], [...referenceOf(comb, frame, undefined, { ages }).buf], `frame ${frame}`);
-    assert.equal(comb.compose(0, true, NOW).subarray(HIGH * gw).some((color: number) => color > 0), gw > 43, "the narrowest has no room for a strip");
+    for (const frame of [0, 7, 8, 15, 16]) assert.deepEqual([...comb.compose(frame, NOW)], [...referenceOf(comb, frame, undefined, { ages }).buf], `frame ${frame}`);
+    assert.equal(comb.compose(0, NOW).subarray(HIGH * gw).some((color: number) => color > 0), gw > 43, "the narrowest has no room for a strip");
   });
 }
 
@@ -332,6 +332,16 @@ test("a card keeps its cell in the comb while others come and go, and another sp
   }), LOOKS.map(([what, , cells]) => [what, cells]));
 });
 
+test("a cell that is kept for a card that a read missed has the dark edge of an empty one, and nothing in it", () => {
+  // In a comb this narrow no two cells share a light, so an edge that isn't drawn leaves none there.
+  const comb = combOf([a, b], 43);
+  look(comb, [b], 43, { ...PLACE, closed: ["/code/a"] });
+  const { cx, cy } = comb.hex[comb.seats.get("/code/a")];
+  const grid = comb.compose(0);
+  const colors = (lights: number[][]) => new Set(lights.map(([x, y]) => grid[(cy + y!) * 43 + cx + x!]));
+  assert.deepEqual([colors(EDGE), colors(FILL.flatMap(([y, from, to]) => [[from!, y!], [to!, y!]]))], [new Set([1]), new Set([0])]);
+});
+
 test("another width lays the comb out afresh, also one with as many lights, and a width that isn't known yet changes nothing", () => {
   const comb: any = new Comb();
   comb.look({ ...PLACE, cards: [a, b] }, [a, b], Infinity);
@@ -365,7 +375,7 @@ test("a cap is honey-shadow for an hour, then honey-dark, grey in its 24th hour,
   const comb: any = new Comb();
   look(comb, [], 245, PLACE, 0, read([merge("a", 0)]));
   assert.deepEqual(AGES.map(([what, age]) => {
-    const grid = comb.compose(0, true, NOW + age);
+    const grid = comb.compose(0, NOW + age);
     return [what, age, grid[14 * 245 + 118], grid[20 * 245 + 118]]; // The top of the edge of the first cell, and its middle.
   }), AGES);
   look(comb, [], 245, PLACE, 0, read([merge("a", 0)]), NOW + 24 * HOUR);
@@ -419,14 +429,14 @@ test("a card that is gone is drawn as it last was until its merge is known, and 
   const comb: any = new Comb();
   const asks = { ...early, status: "Stuck" };
   look(comb, [asks, next], 245, PLACE, 0, read([], 4));
-  const before = [...comb.compose(3, true, NOW)];
+  const before = [...comb.compose(3, NOW)];
   assert.equal(comb.awaits, null);
   look(comb, [next], 245, PLACE, 3, read([], 4));
-  assert.deepEqual([...comb.compose(3, true, NOW)], before);
+  assert.deepEqual([...comb.compose(3, NOW)], before);
   assert.equal(comb.awaits, 4, "one after the 4 that have begun");
   look(comb, [next], 245, PLACE, 3, read([], 5));
   assert.equal(comb.awaits, null);
-  assert.notDeepEqual([...comb.compose(3, true, NOW)], before);
+  assert.notDeepEqual([...comb.compose(3, NOW)], before);
 });
 
 test("a cap on a row below the window holds that row until it is gone", () => {
@@ -454,12 +464,12 @@ for (const [what, now, merged, big] of RINGS) {
     const pictures = Array.from({ length: 17 }, (_, i) => {
       const frame = 5 + i;
       look(comb, now, 245, PLACE, frame, read(merged)); // Also drawn again meanwhile.
-      const grid = [...comb.compose(frame, true, NOW)];
+      const grid = [...comb.compose(frame, NOW)];
       assert.deepEqual(grid, [...referenceOf(comb, frame, undefined, { ages: merged.map(() => 0), flash: 5, rings: [[cell, 5, big]] }).buf], `frame ${frame}`);
       return grid.join("");
     });
     assert.ok(new Set(pictures).size > 10, "it moves");
-    assert.deepEqual([...comb.compose(null, true, NOW)], [...comb.compose(32, true, NOW)], "the still picture has no ring and no flash, and the line of the hour now in honey-shadow");
+    assert.deepEqual([...comb.compose(null, NOW)], [...comb.compose(32, NOW)], "the still picture has no ring and no flash, and the line of the hour now in honey-shadow");
   });
 }
 
@@ -467,7 +477,7 @@ test("with Reduce motion on, the picture right after a merge and a step has no l
   const comb: any = new Comb();
   look(comb, running(7));
   look(comb, running(7).map((card, i) => (i === 1 ? { ...card, at: 2 } : card)), 245, PLACE, 0, read([merge("card-7", 0)]));
-  const [still, moving, later] = [null, 2, 16].map((frame) => [...comb.compose(frame, true, NOW)]) as [number[], number[], number[]];
+  const [still, moving, later] = [null, 2, 16].map((frame) => [...comb.compose(frame, NOW)]) as [number[], number[], number[]];
   assert.ok(moving.includes(12) && moving.includes(4), "the flash, and the ring of the step");
   assert.ok(!still.includes(12) && !still.includes(4));
   assert.deepEqual(still, later, "it is as once both are over");
