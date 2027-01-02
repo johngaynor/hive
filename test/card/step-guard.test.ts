@@ -2177,7 +2177,60 @@ const GUARDED: [command: string, says: string, inTrial?: true][] = [
   ["git hash-object -- README.md", "nothing"],
   ["git hash-object --end-of-options README.md", "nothing"],
   ["git hash-object --stdin <<'EOF'\nfoo\nEOF", "nothing"],
+  // The files that git annotate, format-patch, fmt-merge-msg and interpret-trailers read, and that of --shallow-file before any command.
+  ...["../outside.txt", "outside-link"].flatMap((file): [string, string][] => [
+    [`git annotate --contents ${file} README.md`, "refused"],
+    [`git --shallow-file ${file} log`, "refused"],
+    [`git interpret-trailers ${file}`, "refused"],
+    [`git format-patch --stdout --signature-file=${file} -1`, "refused"],
+    [`git fmt-merge-msg -F ${file}`, "refused"],
+  ]),
+  ["git annotate --contents=../outside.txt README.md", "refused"],
+  ["git annotate --cont ../outside.txt README.md", "refused"],
+  ["git annotate --ignore-revs-file=../outside.txt README.md", "refused"],
+  ["git annotate -S ../outside.txt README.md", "refused"],
+  ["git annotate outside-folder/outside.txt", "refused"],
+  ["git format-patch --stdout --signature-file ../outside.txt -1", "refused"],
+  ["git format-patch --stdout --signature-f ../outside.txt -1", "refused"],
+  ["git fmt-merge-msg -F../outside.txt", "refused"],
+  ["git fmt-merge-msg --file ../outside.txt", "refused"],
+  ["git fmt-merge-msg --file=../outside.txt", "refused"],
+  ["git fmt-merge-msg --fil ../outside.txt", "refused"],
+  ["git interpret-trailers --parse ../outside.txt", "refused"],
+  ["git interpret-trailers -- ../outside.txt", "refused"],
+  ['git interpret-trailers "$X"', "refused"],
+  ["cd .. && git --shallow-file outside.txt log", "refused"],
+  // A `-`, which these take as the name of a file, here a link to one outside.
+  ["git annotate -S - README.md", "refused"],
+  ["git annotate --ignore-revs-file=- README.md", "refused"],
+  ["git --shallow-file - log", "refused"],
+  ["git interpret-trailers -", "refused"],
+  ["git format-patch --stdout --signature-file=- -1", "refused"],
+  // What a newer git takes off the path before it reads the file.
+  ["git format-patch --stdout --signature-file=':(optional)../outside.txt' -1", "refused"],
+  ["git fmt-merge-msg -F ':(optional)../outside.txt'", "refused"],
+  ["git log -p -O':(optional)../outside.txt'", "refused"],
+  // After another command, which could put a link in the file's place.
+  ["git checkout HEAD -- l && git annotate --contents l README.md", "refused"],
+  ["git checkout HEAD -- l && git --shallow-file l log", "refused"],
+  ["git checkout HEAD -- l && git interpret-trailers l", "refused"],
+  ["git checkout HEAD -- l && git format-patch --stdout --signature-file=l -1", "refused"],
+  ["git checkout HEAD -- l && git fmt-merge-msg -F l", "refused"],
+  ["git annotate --contents package.json README.md", "nothing"],
+  ["git annotate --contents - README.md <<'EOF'\nfoo\nEOF", "nothing"],
+  ["git --shallow-file README.md log", "nothing"],
+  ["git interpret-trailers README.md", "nothing"],
+  ["git interpret-trailers --trailer 'Acked-by: x'", "nothing"],
+  ["git interpret-trailers <<'EOF'\nfoo\nEOF", "nothing"],
+  ["git status && git interpret-trailers --trailer='Acked-by: x' <<'EOF'\nfoo\nEOF", "nothing"],
+  ["git format-patch --stdout --signature-file=README.md -1", "nothing"],
+  ["git format-patch --stdout --signature ../x -1", "nothing"], // Text, and no file.
+  ["git fmt-merge-msg -F README.md", "nothing"],
+  ["git fmt-merge-msg -F - <<'EOF'\nfoo\nEOF", "nothing"],
+  ["git status && git fmt-merge-msg -mFix -F - <<'EOF'\nfoo\nEOF", "nothing"],
   // The quoted forms that a refusal advises.
+  ['git format-patch -o"$DIR" -1', "nothing"],
+  ['git fmt-merge-msg -m"$MESSAGE" -F merges.txt', "nothing"],
   ['git blame -L"$A,$B" README.md', "nothing"],
   ['git blame ./"$X"', "nothing"],
   ['git grep -e"$X"', "nothing"],
@@ -3971,6 +4024,12 @@ const ADVISED: [command: string, instead: string][] = [
   ["git hash-object *.ts", "git hash-object src/a.ts"],
   ["git hash-object 'src/{a,b}.ts'", "git hash-object src/a.ts"],
   ["git hash-object --path=$X README.md", 'git hash-object --path="$FILE" src/a.ts'],
+  ["git --shallow-file ../outside.txt log", "git log -5"],
+  ["git interpret-trailers ../outside.txt", "git interpret-trailers message.txt"],
+  ["git interpret-trailers ../outside.txt", "git interpret-trailers --trailer='Acked-by: x' message.txt"],
+  ["git format-patch --stdout --signature-file=../outside.txt -1", "git format-patch --stdout --signature-file=signature.txt -1"],
+  ['git format-patch "$X"', "git format-patch --stdout --signature-file=signature.txt -1"],
+  ["git fmt-merge-msg -F ../outside.txt", "git fmt-merge-msg -F merges.txt"],
   ['git config --get "$X"', 'git config --get user."$KEY"'],
   ["git config --get *", 'git config --get user."$KEY"'],
   ["git commit --amend -m '-F is gone'", "git commit --amend --message='-F is gone'"],
@@ -3981,7 +4040,7 @@ const ADVISED: [command: string, instead: string][] = [
 const PLACED = ["git fetch origin", "gh pr view 1", "hive test", "hive test watch", "hive test --changed"];
 
 test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {
-  const { args, folder, linkedCard } = await guardedSession(t);
+  const { args, folder, outsideFile, linkedCard } = await guardedSession(t);
   const trial = await trialSession(t);
   const said = await fewAtATime(GUARDED, async ([command, , inTrial]): Promise<[string, string]> => [command, await (inTrial ? guardSays(trial.args, trial.folder, { command }) : guardSays(args, folder, { command }))]);
   const wrong = said.flatMap(([command, says], at) => (says === GUARDED[at]![1] ? [] : [`${command!.slice(0, 100)} is ${says}${GUARDED[at]![2] ? " in a trial" : ""}`]));
@@ -4014,6 +4073,31 @@ test("only the safe forms of the commands that run outside the sandbox are taken
     } finally {
       chmodSync(locked, 0o700); // So that the test's folder can be removed.
     }
+  }
+  // `git annotate` is another name for `git blame`, whose advice names `git grep`, so it can't be in ADVISED.
+  for (const words of ["--contents ../outside.txt README.md", "outside-folder/outside.txt", "-L $A,$B README.md"]) {
+    const why = await guardWhy(args, folder, { command: `git annotate ${words}` });
+    if (why === "" || why !== (await guardWhy(args, folder, { command: `git blame ${words}` }))) wrong.push(`git annotate ${words} is refused with other words than git blame, or runs: ${why}`);
+  }
+  // A git can take these files from the top of the worktree, wherever it runs, so they are judged from both: `../outside.txt` leads outside only from the top, and the link only from the folder that the command runs in.
+  const deeper = path.join(folder, "deeper");
+  mkdirSync(deeper);
+  symlinkSync(outsideFile, path.join(deeper, "link"));
+  const inDeeper: [command: string, says: string][] = [
+    ...["../outside.txt", "link"].flatMap((file): [string, string][] => [
+      [`git --shallow-file ${file} log`, "refused"],
+      [`git interpret-trailers ${file}`, "refused"],
+      ...["annotate", "blame"].flatMap((name) => ["--contents ", "--ignore-revs-file=", "-S "].map((option): [string, string] => [`git ${name} ${option}${file} ../README.md`, "refused"])),
+      [`git grep -f ${file}`, "refused"],
+    ]),
+    // git looks for a `-` at the top, where it is a link to a file outside, and for any other file of these two in the folder that it runs in.
+    ["git format-patch --stdout --signature-file=- -1", "refused"],
+    ["git format-patch --stdout --signature-file=../README.md -1", "nothing"],
+    ["git fmt-merge-msg -F ../README.md", "nothing"],
+  ];
+  for (const [command, expected] of inDeeper) {
+    const says = await guardSays(args, deeper, { command });
+    if (says !== expected) wrong.push(`${command} is ${says} in a folder below the top`);
   }
   assert.equal(wrong.join("\n"), "", "each command is taken or refused as its row says, and a refusal advises what is taken");
 });

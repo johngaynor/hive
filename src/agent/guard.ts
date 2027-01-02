@@ -1825,6 +1825,12 @@ const budgetFor = (length: number) => 1_000_000 + 20 * length;
 /** Why a command that spent the budget is refused. */
 const TOO_MANY = "This command names too many commands within others for hive to read in time. Write it plainly, with fewer wrappers and quoted commands.";
 
+/** What READS holds for a command of git. */
+type Reads = { long: [name: string, value: boolean][]; short: string; bare?: string; next: string; attached: string; longValues: string[]; unsplit?: string[]; paths?: { long: string[]; short: string }; exact?: string[]; ends?: boolean };
+
+/** What READS holds for `blame`, and for `annotate`, which is another name for it. */
+const BLAME: Reads = { long: [], short: "", next: "", attached: "L", longValues: [], paths: { long: ["contents", "ignore-revs-file"], short: "S" }, exact: ["ignore-rev"] };
+
 /**
  * The options of git that the guard refuses, by the commands that take them:
  * those that read a file's content, and the one of `commit` that skips the
@@ -1847,11 +1853,12 @@ const TOO_MANY = "This command names too many commands within others for hive to
  * `--contents`, `--ignore-revs-file` or `-S` is
  * read as an option too: such an option before it could have taken the `-L`, the
  * `--contents` or the like as its value.
- * `ls-files`, `config` and `hash-object` are read the same way, so that no
- * option of theirs that isn't here can hide the one after it. `exact` are the
- * options that read no file outside, and whose whole name is the start of one
- * that does, as `--ignore-rev` is of `--ignore-revs-file`: git takes such a
- * name for the option itself.
+ * `annotate` is another name for `blame`. `ls-files`, `config`, `hash-object`,
+ * `interpret-trailers`, `format-patch` and `fmt-merge-msg` are read the same
+ * way, so that no option of theirs that isn't here can hide the one after it.
+ * `exact` are the options that read no file outside, and whose whole name is
+ * the start of one that does, as `--ignore-rev` is of `--ignore-revs-file`: git
+ * takes such a name for the option itself.
  *
  * `output`, of the commands in WRITES, writes a file rather than reads one. It
  * has no value here, so that not even `-` is let through, which git takes as
@@ -1861,7 +1868,7 @@ const TOO_MANY = "This command names too many commands within others for hive to
  * rest of their word, so that an `O` in it isn't taken for `-O`. `-O` itself
  * isn't here, since its file may be one in the card's folder.
  */
-const READS: Record<string, { long: [name: string, value: boolean][]; short: string; bare?: string; next: string; attached: string; longValues: string[]; unsplit?: string[]; paths?: { long: string[]; short: string }; exact?: string[]; ends?: boolean }> = {
+const READS: Record<string, Reads> = {
   add: { long: [["pathspec-from-file", true]], short: "", next: "", attached: "", longValues: [] },
   checkout: { long: [["pathspec-from-file", true]], short: "", next: "bB", attached: "", longValues: ["orphan", "conflict"], unsplit: ["orphan", "conflict"] },
   restore: { long: [["pathspec-from-file", true]], short: "", next: "s", attached: "", longValues: ["source", "orphan", "conflict"], unsplit: ["orphan", "conflict"] },
@@ -1880,11 +1887,15 @@ const READS: Record<string, { long: [name: string, value: boolean][]; short: str
     longValues: ["message", "author", "date", "reuse-message", "reedit-message", "fixup", "squash", "trailer", "cleanup"],
   },
   merge: { long: [["file", true]], short: "F", next: "sXm", attached: "S", longValues: ["message", "strategy", "strategy-option", "into-name", "cleanup"], unsplit: ["into-name", "cleanup"] },
-  blame: { long: [], short: "", next: "", attached: "L", longValues: [], paths: { long: ["contents", "ignore-revs-file"], short: "S" }, exact: ["ignore-rev"] },
+  blame: BLAME,
+  annotate: BLAME,
   grep: { long: [["no-index", false]], short: "", next: "eABCm", attached: "O", longValues: [], paths: { long: [], short: "f" }, ends: true },
   "ls-files": { long: [], short: "", next: "", attached: "x", longValues: [], paths: { long: ["exclude-from", "exclude-per-directory"], short: "X" }, exact: ["exclude"] },
   config: { long: [], short: "", next: "", attached: "", longValues: [], paths: { long: ["file"], short: "f" } },
   "hash-object": { long: [["stdin-paths", false]], short: "", next: "", attached: "t", longValues: [], paths: { long: [], short: "" }, exact: ["stdin"] },
+  "interpret-trailers": { long: [], short: "", next: "", attached: "", longValues: [], paths: { long: [], short: "" } },
+  "format-patch": { long: [], short: "", next: "", attached: "", longValues: [], paths: { long: ["signature-file"], short: "" }, exact: ["signature"] },
+  "fmt-merge-msg": { long: [], short: "", next: "", attached: "m", longValues: [], paths: { long: ["file"], short: "F" } },
   diff: {
     long: [
       ["no-index", false],
@@ -1906,7 +1917,13 @@ const WRITES = ["diff", "log", "show"];
 const NO_BRACKET_IN = ["checkout", "restore", "commit", "merge"];
 
 /** The commands of git with `paths` in READS that take a `-` as the name of a file, and not as stdin, and the options of other commands that do, each after its command. */
-const DASH_IS_A_FILE = new Set(["ls-files", "hash-object", "blame ignore-revs-file", "blame S"]);
+const DASH_IS_A_FILE = new Set(["ls-files", "hash-object", "interpret-trailers", "format-patch", "blame ignore-revs-file", "blame S", "annotate ignore-revs-file", "annotate S"]);
+
+/** The commands of git with `paths` in READS that take such a file from the top of the worktree, wherever they run, or can, by the option and the version of git. */
+const FROM_TOP = new Set(["ls-files", "interpret-trailers", "blame", "annotate", "grep"]);
+
+/** What a newer git takes before the path of some options, such as `--signature-file` of `format-patch`, and not as a part of the path. An older one takes it as a part of it. */
+const OPTIONAL = ":(optional)";
 
 /** git's options before its command that point it at other folders or settings, or at other programs: each refused as a word of its own, with `=`, or attached. */
 const ELSEWHERE = ["-C", "-c", "--git-dir", "--work-tree", "--config-env", "--exec-path"];
@@ -1928,7 +1945,7 @@ const IN_WORKTREE = "git diff compares only what is in the card's folder: name p
 const ALONE = "Run that git on its own, with no other command before it, which could move to another folder or put a link in the file's place";
 const GREP_IN_WORKTREE = "git grep searches only the card's worktree here: search it with plain `git grep`, without `--no-index`, or other files with `grep -r`";
 const NO_WAY_OUT = "git blame and git grep read only what is in the card's folder here, and a link leads this path out of it, or hive can't tell where it leads: name a path inside the folder, as in `git blame src/a.ts` or `git grep foo -- src`, and give a pattern of `git grep` with `-e`, as in `git grep -e src/a.ts`";
-const FILE_IN_WORKTREE = `git reads only a file in the card's folder here: name one inside it, as in \`git grep -f patterns.txt\`, or give it on stdin, as in \`git grep -f - <<'EOF'\`. ${ALONE}, unless the file is on stdin`;
+const FILE_IN_WORKTREE = `git reads only a file in the card's folder here: name one inside it, with no \`../\`, as in \`git grep -f patterns.txt\`, or give it on stdin, as in \`git grep -f - <<'EOF'\`. ${ALONE}, unless the file is on stdin`;
 const NO_STDIN_PATHS = "hive can't see the paths that `--stdin-paths` takes: name them as words, as in `git hash-object src/a.ts`";
 const SPELLED_OUT = "Write each option of git out, with no variable, substitution or glob in its name or alone as its value, since the shell could make other words of it, such as another option or command. Put a value with one in quotes and right after its option, with a `=` between them for a long option, as in `git commit -m\"$MESSAGE\"`, `git commit --message=\"$MESSAGE\"`, `git grep -e\"$WORD\"` or `git blame -L\"$FROM,$TO\"`, and start a path with `./`, as in `./\"$FILE\"`. Give no list, such as `\"$@\"` or `\"${LIST[@]}\"`, in quotes either, since the shell can make several words of it there too";
 const ONE_WORD = "Put the value of this git's `--into-name`, `--cleanup`, `--orphan` or `--conflict` in quotes, as in `git merge --into-name \"$NAME\"`, since the shell could make several words of it, or none, for a variable, a substitution or one of `*?[{}~^#` outside quotes. Give no list, such as `\"$@\"`, in quotes either";
@@ -1937,6 +1954,10 @@ const ORDER_IN_WORKTREE = `git reads a file for the order of a diff only in the 
 const WRITTEN_OUT = "Write each word out where git could take it as an option: a path with a folder or a name first, as in `./*.ts` or `src/*.ts`, a commit by its name or hash, and an option by its full name, with no variable or substitution in its place";
 const NO_BRACKET = "Write each word of this git out, with no `(` right after one, since zsh reads a glob there, and can run a command for it or make other words of it, such as an option or git's command. Put a `(` that is only text in quotes";
 const HASHED = `git hash-object reads only a file in the card's folder here: name each one as it is, as in \`git hash-object src/a.ts\`, with no variable, substitution, wildcard or braces in it, in quotes too, or give its text on stdin, as in \`git hash-object --stdin <<'EOF'\`. ${ALONE}, unless the text is on stdin. Put the value of an option right after it, in quotes, as in \`git hash-object --path="$FILE" src/a.ts\``;
+const TRAILERS = `git interpret-trailers reads only a file in the card's folder here: name each one as it is, from the top of that folder, as in \`git interpret-trailers message.txt\`, with no variable, substitution, wildcard or braces in it, in quotes too, or give the message on stdin, as in \`git interpret-trailers --parse <<'EOF'\`. ${ALONE}, unless the message is on stdin. Put the value of an option right after it, as in \`git interpret-trailers --trailer='Acked-by: x' message.txt\`, since a value that is a word of its own is taken for a file`;
+const SIGNED = `git format-patch reads its signature only from a file in the card's folder here: name one inside it, as in \`git format-patch --stdout --signature-file=signature.txt -1\`, with no variable, substitution, wildcard or braces in its name, in quotes too. ${ALONE}, unless it names no such file. Name a commit by its name or hash, and put the value of an option right after it, in quotes, as in \`-o"$DIR"\``;
+const MERGED = `git fmt-merge-msg reads only a file in the card's folder here: name one inside it, as in \`git fmt-merge-msg -F merges.txt\`, with no variable, substitution, wildcard or braces in its name, in quotes too, or give it on stdin, as in \`git fmt-merge-msg -F - <<'EOF'\`. ${ALONE}, unless the file is on stdin. Put the value of an option right after it, in quotes, as in \`-m"$MESSAGE"\``;
+const NO_SHALLOW_FILE = "Leave out `--shallow-file`, as in `git log -5`: git reads the file that it names, which may only be one in the card's folder here, by a relative path that stays inside it from the top of that folder too, and with no other command before that git";
 /** What to do in place of FILE_IN_WORKTREE, and of SPELLED_OUT and WRITTEN_OUT, for the commands that wouldn't take what those advise. */
 const ADVICE: Record<string, { file?: string; word?: string }> = {
   "ls-files": {
@@ -1946,6 +1967,9 @@ const ADVICE: Record<string, { file?: string; word?: string }> = {
     word: "Write each option of git config out, and start each other word with a plain letter, in quotes where it has a variable, a substitution or a wildcard, as in `git config --get user.\"$KEY\"`, since the shell could make an option of it. Put the value of an option right after it, as in `--default=\"$VALUE\"`. A list, such as `\"$@\"`, isn't taken in quotes either",
   },
   "hash-object": { file: HASHED, word: HASHED },
+  "interpret-trailers": { file: TRAILERS, word: TRAILERS },
+  "format-patch": { file: SIGNED, word: SIGNED },
+  "fmt-merge-msg": { file: MERGED, word: MERGED },
 };
 const PLAIN_GIT = "Run git in the card's own folder, as plain `git <command>`, with no `-C`, `-c`, `--git-dir`, `--work-tree`, `--config-env` or `--exec-path`, and no variable set before it";
 const UNSTEERED = "Set no variable that steers git before it in the command: not `HOME`, `XDG_CONFIG_HOME` or one whose name starts with `GIT_`. Run git in a command of its own, with none of them set";
@@ -1969,7 +1993,7 @@ function realPath(from: string, written: string): string | null {
 /** Whether a word that git takes as a path to read, as git diff does or as the file of an option such as `-O`, names something outside the card's folder, or could. */
 function outside(word: Word, place: Place, cwd: string): boolean {
   if (/[$`]/.test(word.raw) || word.inner.length > 0 || word.range || /[*?[]/.test(word.raw) || /\{[^}]*(,|\.\.)[^}]*\}/.test(word.raw)) return true;
-  if (word.text.startsWith("/") || word.text.startsWith("~")) return true;
+  if (word.text.startsWith("/") || word.text.startsWith("~") || word.text.startsWith(OPTIONAL)) return true;
   if (EQUALS.test(word.raw)) return true; // zsh makes `=hive` into the path of the program `hive`. In quotes it is a file's name.
   const key = `${cwd}\0${word.text}`;
   let said = outsideSaid.get(key);
@@ -2074,6 +2098,9 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
     const text = rest[at]!.text;
     if (ELSEWHERE.some((option) => text.startsWith(option))) return `${PLAIN_GIT}.`;
     const takesNext = TAKES_NEXT.includes(text);
+    // git takes this file from the top of the worktree, wherever it runs, so it is judged from both.
+    const shallow = text === "--shallow-file" ? rest[at + 1] : undefined;
+    if (shallow !== undefined && (moved || preceded || outside(shallow, place, cwd) || outside(shallow, place, place.folder))) return `${NO_SHALLOW_FILE}.`;
     if (takesNext && rest[at + 1]?.globs) return `${SPELLED_OUT}.`; // Whatever the command is and the glob starts with, since git's command could be among the words that the shell makes of it, as of `commi*` with files named `commi` and `commit`.
     at += takesNext ? 2 : 1;
   }
@@ -2095,15 +2122,19 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
     return `${NO_FILE}. ${DASHED_MESSAGE}.`;
   };
   const args = rest.slice(at + 1);
-  /** Whether the value of an option in `paths`, or a path of `hash-object`, is a file that git may not read. Without a value, git itself refuses the option. `ls-files` takes the file of `-X` and `--exclude-from` from the top of the worktree, wherever it runs, so its files are judged from both. It looks for that of `--exclude-per-directory` in each folder that it goes through, where a folder in the path could be a link, so that one may only be a plain name. */
+  /** Whether the value of an option in `paths`, or a path of `hash-object` or `interpret-trailers`, is a file that git may not read. Without a value, git itself refuses the option. A file of a command in FROM_TOP, and a `-`, which git can look for at the top of the worktree where it takes any other file from the folder that it runs in, are judged from both. `ls-files` looks for that of `--exclude-per-directory` in each folder that it goes through, where a folder in the path could be a link, so that one may only be a plain name. */
   const barred = (value: Word | undefined, option?: string) =>
     value !== undefined &&
     (value.text !== "-" || DASH_IS_A_FILE.has(sub.text) || DASH_IS_A_FILE.has(`${sub.text} ${option}`)) &&
-    (moved || preceded || outside(value, place, cwd) || (sub.text === "ls-files" && (outside(value, place, place.folder) || (option === "exclude-per-directory" && value.text.includes("/")))));
+    (moved ||
+      preceded ||
+      outside(value, place, cwd) ||
+      ((FROM_TOP.has(sub.text) || value.text === "-") && outside(value, place, place.folder)) ||
+      (option === "exclude-per-directory" && value.text.includes("/")));
   /** Whether the shell could change this part of a word, which is an option's name. */
   const changes = (word: Word, part: string) => word.expands && /[*?[$`]/.test(part);
   const { file: badFile = FILE_IN_WORKTREE, word: badWord } = ADVICE[sub.text] ?? {};
-  const barsLinks = !moved && (sub.text === "blame" || sub.text === "grep"); // After a `cd`, the folder that a path is taken from isn't known.
+  const barsLinks = !moved && (reads === BLAME || sub.text === "grep"); // After a `cd`, the folder that a path is taken from isn't known.
   /** What a word that the loop below passes over is when git reads it as an option after all: the long name of the one that reads a file, if it is one, and whether the word after it is in doubt in turn. */
   const passedOver = (at: number): { file?: string; doubt: boolean } => {
     const text = args[at]?.text ?? "";
@@ -2143,8 +2174,8 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, pre
     if (WRITES.includes(sub.text) && expands && /^-(-[^=]*)?[*?[{$`]/.test(text)) return `${WRITTEN_OUT}.`;
     // A word that can be a path. After a `--`, one that starts with a `-` is still read as an option below too, so that `--output=x` is refused there without the guard having to tell whether that `--` ends git's options.
     if (dashed || text === "-" || !text.startsWith("-")) {
-      // Each path of `hash-object`, which reads it whatever it is.
-      if (sub.text === "hash-object" && barred(args[i])) return `${badFile}.`;
+      // Each path of `hash-object` and `interpret-trailers`, which read it whatever it is.
+      if ((sub.text === "hash-object" || sub.text === "interpret-trailers") && barred(args[i])) return `${badFile}.`;
       if (sub.text === "diff") {
         if (moved) return `${IN_WORKTREE}, from the card's folder, with no \`cd\` before it in the command.`;
         if (outside(args[i]!, place, cwd)) return `${IN_WORKTREE}.`;
@@ -3805,10 +3836,13 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * a `git diff` of a path outside the folder, or of any path after a `cd`; by a
  * `git blame` or a `git grep` of a path that is written out and that a link in
  * the folder leads out of it, but not after a `cd`; by a `git blame` with
- * `--contents`, `--ignore-revs-file` or `-S`, `git grep -f`, the `-O` of
+ * `--contents`, `--ignore-revs-file` or `-S`, all of this also as
+ * `git annotate`, `git grep -f`, the `-O` of
  * `git log`, `git show` or `git diff`, the `-X`, `--exclude-from` or
  * `--exclude-per-directory` of `git ls-files`, the `-f`/`--file` of
- * `git config` or a `git hash-object` with a path outside the folder, or with
+ * `git config`, the `--signature-file` of `git format-patch`, the `-F`/`--file`
+ * of `git fmt-merge-msg`, the `--shallow-file` of any git, or a
+ * `git hash-object` or `git interpret-trailers` with a path outside the folder, or with
  * any path after another command, which could put a link in its place; by an
  * `--exclude-per-directory` with a `/` in its value; by the
  * `--stdin-paths` of `git hash-object`; by a brace expansion, or a glob as the
