@@ -32,6 +32,8 @@ export interface Stands {
   running: string[];
   /** How many runs wait. */
   waiting: number;
+  /** The checkout of each of those, in the order in which they would go out now. */
+  queued: string[];
   /** How many of those are pinned to one machine, which is left out as in State. */
   pinned?: State["pinned"];
   /** How many of those wait for each machine, sorted by name. A machine has the name that it has in `machines`, or the one in the repo's hive.yaml when it isn't there. It is left out as `pinnedTo` is in State. */
@@ -114,7 +116,7 @@ export function standsIn({ workers, waiting, pinned, pinnedTo, rentedCost, renti
   /** The name on the row of the machine that hive.yaml names so, which may leave out the user in front, or what hive.yaml has when it has no row. */
   const nameOn = (pin: string) => (pin === OWN || [name, host].some((own) => bare(own) === bare(pin)) ? name : (others.find((other) => bare(other.name) === bare(pin))?.name ?? pin));
   const waitingFor = pinnedTo === undefined ? {} : { waitingFor: countEach(pinnedTo.map(nameOn)) };
-  return { machines: [here, ...others], running: workers.flatMap(({ checkout }) => checkout ?? []), waiting: waiting.length, ...(pinned === undefined ? {} : { pinned }), ...waitingFor, rentedCost, ...(renting === undefined ? {} : { renting }), ...(rentsEachShard === undefined ? {} : { rentsEachShard }), ...(mayCome === undefined ? {} : { mayCome }), ...(level === undefined ? {} : { level }) };
+  return { machines: [here, ...others], running: workers.flatMap(({ checkout }) => checkout ?? []), waiting: waiting.length, queued: waiting, ...(pinned === undefined ? {} : { pinned }), ...waitingFor, rentedCost, ...(renting === undefined ? {} : { renting }), ...(rentsEachShard === undefined ? {} : { rentsEachShard }), ...(mayCome === undefined ? {} : { mayCome }), ...(level === undefined ? {} : { level }) };
 }
 
 /** How often each name is there, sorted by name. */

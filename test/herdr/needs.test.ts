@@ -280,10 +280,26 @@ test("each frame of a comb with cards that need you builds few paths more, and t
   }
 });
 
-/** The lights of the comb that these cards have in this frame, or standing still for null, as lightsIn gives them, when they have been there since the first. */
-function lightsOf(seen: { cards: object[] }, frame: number | null): Map<string, string> {
+test("the frames of a comb with cards whose tests run build no path once the shimmer has been through its 12", async () => {
+  const cards = Array.from({ length: 82 }, (_, i) => card(`works-${i}`, "Working", 0, { at: i % 5 }));
+  const { again, tick, ids } = await tile({ repo: "/code/api", cards });
+  const without = new Set(pathsIn(ids).map(({ path }) => path)).size;
+  world.kept["hive-testing"] = cards.filter((_, i) => i % 3 === 0).map(({ folder }) => folder);
+  const known = new Set<object>();
+  const counts = Array.from({ length: 24 }, () => {
+    for (const { path } of pathsIn(again())) known.add(path);
+    tick(110);
+    return known.size;
+  });
+  assert.deepEqual(counts.slice(12), Array(12).fill(counts[11]));
+  assert.ok(counts[11]! > without && counts[11]! < 90, `${counts[11]} paths, and ${without} without the shimmer`);
+});
+
+/** The lights of the comb that these cards have in this frame, or standing still for null, as lightsIn gives them, when they have been there since the first. `testing` has the folders whose tests run or wait. */
+function lightsOf(seen: { cards: object[] }, frame: number | null, testing: string[] = []): Map<string, string> {
   const comb: any = new Comb();
   comb.look(seen, seen.cards, WIDE, 0);
+  comb.atTests([], testing);
   return new Map([...comb.compose(frame)].flatMap((color: number, i) => (color === 0 ? [] : [[`${i % comb.gw},${Math.floor(i / comb.gw)}`, COLORS[color]!] as const])));
 }
 const same = (one: Map<string, string>, other: Map<string, string>) => one.size === other.size && [...one].every(([at, color]) => other.get(at) === color);
@@ -485,6 +501,29 @@ test("scrolling the comb from end to end builds few paths, and a second time non
 
 /** What `defaults` ends with. */
 const says = (stdout: string, code = 0) => ({ code, stdout, stderr: "" });
+
+test("the cell of a card whose tests run or wait shimmers in the tile Needs you, which is drawn again at every 4th frame, and not with Reduce motion on or once they have ended", async () => {
+  const seen = { repo: "/code/api", cards: working(3) };
+  const testing = ["/code/works-1", "/code/works-2"];
+  const { again, tick } = await tile(seen);
+  assert.deepEqual(Array.from({ length: 12 }, () => tick(110)), Array(12).fill(0), "no tests run");
+  world.kept["hive-testing"] = testing;
+  assert.deepEqual(lightsIn(again()), lightsOf(seen, 12, testing));
+  assert.ok([...lightsOf(seen, 12, testing).values()].includes("#ffffd7"));
+  for (let frame = 13; frame <= 36; frame++) {
+    assert.equal(tick(110), frame % 4 === 0 ? 1 : 0, `frame ${frame}`);
+    assert.deepEqual(lightsIn(again()), lightsOf(seen, frame, testing), `frame ${frame}`);
+  }
+  world.kept["hive-testing"] = [];
+  assert.deepEqual(lightsIn(again()), lightsOf(seen, null));
+  assert.deepEqual(Array.from({ length: 12 }, () => tick(110)), Array(12).fill(0), "they have ended");
+
+  const still = await tile(seen, {}, WIDE, undefined, { motion: says("1\n") });
+  world.kept["hive-testing"] = testing;
+  await new Promise(setImmediate);
+  assert.deepEqual(lightsIn(still.again()), lightsOf(seen, null));
+  assert.deepEqual(Array.from({ length: 12 }, () => still.tick(110)), Array(12).fill(0), "Reduce motion is on");
+});
 /** Each row is how the read of Reduce motion ends, on which platform, how often it is read, and whether the comb then moves. */
 const MOTION: [what: string, motion: object, platform: string, reads: number, moves: boolean][] = [
   ["that is on", says("1\n"), "macos", 1, false],
@@ -569,7 +608,10 @@ const asked = () => world.runs.map(([what, { id, px }]: [string, any]) => {
 
 test("the comb is at the top of the room under the head row of the tile Needs you, in its middle from side to side, and every light of it is painted in its colour and place", async () => {
   const seen = { repo: "/code/api", cards: working(4) };
-  const { again } = await tile(seen, {}, 300);
+  const machines = [MAC, ...["busy", "idle", "unreachable", "busy", "idle"].map((state, i) => machine(`rent-${i + 1}`, state, true))];
+  const testing = ["/code/works-1"];
+  const { again } = await tile(seen, {}, 300, machines);
+  world.kept["hive-testing"] = testing;
   for (const [width, left, wide] of PLACED) {
     const ids = again(width);
     const room = ids.get("needs-hive");
@@ -578,8 +620,9 @@ test("the comb is at the top of the room under the head row of the tile Needs yo
     assert.deepEqual([picture.holds, picture.fixed, "atTop" in picture, picture.atLeft, picture.wide, picture.high, others], [true, true, false, left, wide, 171, []], `${width} wide`);
     const comb: any = new Comb();
     comb.look(seen, seen.cards, width);
+    comb.atTests(machines, testing);
     const lights = [...comb.compose()].flatMap((color: number, i) => (color === 0 ? [] : [[`${i % comb.gw},${Math.floor(i / comb.gw)}`, COLORS[color]!] as const]));
-    assert.ok(new Set(lights.map(([, color]) => color)).size === 4, "the edges, and the three colours of a card");
+    assert.ok(new Set(lights.map(([, color]) => color)).size === 12, "the edges, the four colours of a card whose tests run, and seven more of the machines at the sides");
     assert.deepEqual(lightsIn(ids), new Map(lights), `${width} wide`);
   }
 });
