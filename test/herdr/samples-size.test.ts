@@ -1,5 +1,6 @@
 // Starts hive: none
-// Counts what each of Herdr's checks of the mod draws, with the stand-in kit. Herdr
+// Counts what each of Herdr's checks of the mod draws, with the stand-in kit: the
+// builder calls, and the points of the paths that are painted. Herdr
 // stops a render after 50 ms, and the workers can't run its check, so this finds
 // a group that is far too big there. It doesn't show that a group fits, since some
 // calls take longer than others: only test/herdr/mod-check.test.ts does, on a Mac.
@@ -13,17 +14,27 @@ import { THEME, context, fakeHerdr, newWorld, read, world } from "../fake-herdr.
 
 /** The most builder calls that one check may draw: about a third of what failed nearly every time. */
 const LIMIT = 20_000;
+/** The most points that the paths of one drawing may have together, each path counted each time it is painted. They take Herdr about 7 ms of the 50 that a drawing has. */
+const MOST_POINTS = 10_000;
+
+/** Fails when the paths that the drawing `name` paints have more points together than it may paint. */
+function checkPoints(name: string, points: number): void {
+  assert.ok(points <= MOST_POINTS, `${name} paints paths of ${points} points together, ${points - MOST_POINTS} over the ${MOST_POINTS} that one drawing may paint`);
+}
 
 newWorld();
 fakeHerdr();
 // Herdr's own, which makes an element too, and is counted as one.
 (globalThis as any).window = {
-  paint_path: (path: object, color: string) => {
+  paint_path: (path: any, color: string) => {
     world.elements++;
     world.calls++;
+    // Any name that isn't in the path reads as a method of the kit's.
+    world.points += ("polygons" in path ? path.polygons.flat().length : 0) + ("through" in path ? path.through.length : 0);
     return { size_full: () => (world.calls++, { kids: [], painted: color, path }) };
   },
 };
+const { PathBuilder } = await import("gpui-kit" as string); // Only Herdr has it, so TypeScript can't find it.
 const { IssuesSection } = await import("../../herdr/mods/hive/issues-section.js");
 const { Settings } = await import("../../herdr/mods/hive/settings.js");
 const { SpaceView }: any = await import("../../herdr/mods/hive/space.js"); // TypeScript takes it for space.ts, which is beside it.
@@ -35,17 +46,47 @@ const groups = Object.entries(GROUPS) as [string, Draw][];
 
 // Each group is a check of its own in test/herdr/mod-check.test.ts, so a group added to samples.js is counted here too.
 for (const [name, draw] of groups) {
-  test(`the check of the samples' group ${name} draws at most ${LIMIT} builder calls`, (t) => {
+  test(`the check of the samples' group ${name} draws at most ${LIMIT} builder calls, and paths of at most ${MOST_POINTS} points`, (t) => {
     newWorld();
     const sections = { issues: new IssuesSection(context()), settings: new Settings(context()), spaceView: new SpaceView(context()) };
     newWorld(); // What the sections made in main.js's init isn't drawn by the check's render.
     draw(THEME, sections);
-    const { calls, elements } = world;
-    t.diagnostic(`${name}: ${calls} builder calls in ${elements} elements`);
+    const { calls, elements, points } = world;
+    t.diagnostic(`${name}: ${calls} builder calls in ${elements} elements, ${points} points`);
     assert.ok(calls <= LIMIT, `${name} draws ${calls} builder calls in ${elements} elements, ${calls - LIMIT} over the ${LIMIT} that one check may draw`);
+    checkPoints(name, points);
     assert.ok(calls > 0, `${name} draws nothing`);
   });
 }
+
+/** Paints the path that `build` gives this many times, as a drawing that keeps the built path does. */
+function paint(build: () => object, times: number): void {
+  const path = build();
+  for (let i = 0; i < times; i++) (globalThis as any).window.paint_path(path, "red").size_full();
+}
+
+const SQUARE = [["0%", "0%"], ["50%", "0%"], ["50%", "50%"], ["0%", "50%"]];
+/** Each row is what gives a path its points, the path, and how many points it counts for when it is painted 3 times. */
+const PAINTED: [how: string, build: () => object, points: number][] = [
+  ["two add_polygon of 4 points each", () => PathBuilder.fill().add_polygon(SQUARE, true).add_polygon(SQUARE, true).build(), 24],
+  ["a move_to and two line_to", () => PathBuilder.stroke(1).move_to("0%", "0%").line_to("50%", "0%").line_to("50%", "50%").build(), 9],
+];
+for (const [how, build, points] of PAINTED) {
+  test(`a path of ${how} counts its points each of the 3 times it is painted`, () => {
+    newWorld();
+    paint(build, 3);
+    assert.equal(world.points, points);
+  });
+}
+
+test(`a drawing whose paths have ${MOST_POINTS} points together passes, and one with a point more fails, with its name, its points and how far over it is`, () => {
+  newWorld();
+  paint(() => PathBuilder.fill().add_polygon(Array.from({ length: 100 }, (_, i) => [`${i}%`, "0%"]), true).build(), 100);
+  assert.equal(world.points, 10_000);
+  checkPoints("made-up", world.points);
+  paint(() => PathBuilder.stroke(1).move_to("0%", "0%").build(), 1);
+  assert.throws(() => checkPoints("made-up", world.points), { message: "made-up paints paths of 10001 points together, 1 over the 10000 that one drawing may paint" });
+});
 
 /** Each row is a group with as much as a real board has: how wide its tile is, how many cards are under way and need you, how many merges have a cell, or null where some are out of view, and how far down the thumb of the comb's scrollbar is and how high, or null with none. */
 const BIG: [group: string, width: number, cards: string, merges: number | null, thumb: [top: number, high: number] | null][] = [

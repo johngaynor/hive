@@ -2,10 +2,11 @@
 // mod once and stops that drawing after about 50 ms, with "interrupted" wherever it
 // then is, so all of them together don't fit. test/herdr/mod-check.test.ts checks a
 // copy of the mod for each group, with checked.js naming that group, and
-// test/herdr/samples-size.test.ts keeps each group under 20,000 builder calls. That
-// is no promise that a group fits, since some calls take longer than others, such as
-// paint_path for a path with many points. Split a group that is interrupted, or have it
-// draw with less. The full combs comb-full, comb-over, comb-needs-full and
+// test/herdr/samples-size.test.ts keeps each group to at most 20,000 builder
+// calls, and the paths that it paints to at most 10,000 points together. That is no
+// promise that a group fits, since some calls take longer than others, and so does what
+// the mod works out before it draws. Split a group that is interrupted, or have it draw
+// with less. The full combs comb-full, comb-over, comb-needs-full and
 // comb-work-full are drawn in parts, each a group.
 // A new samples function goes in here, as a group of its own or in one with room.
 import { CHECKED } from "./checked.js";
