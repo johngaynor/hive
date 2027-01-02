@@ -2,7 +2,7 @@
 // herdr.test.ts has what it says of one repo.
 // Starts hive: none
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -17,7 +17,7 @@ import { lockRoutine } from "../../src/routine/routine-note.ts";
 import { lockWatch, watchOf } from "../../src/watch/file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { sharedDefault, sharedRoutine, strict } from "../factory/imports-shared.ts";
-import { clonedRepo, commands, inSpace, linkSecondRepo, ownSpaceFolder, swap } from "../fake-claude.ts";
+import { FACTORY, clonedRepo, commands, inSpace, linkSecondRepo, ownDefault, ownSpaceFolder, swap } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { addRoutine } from "../routine/routine-shared.ts";
 import { BROKEN, CAN, CAN_HERE, DO, HUNDRED, cardAt, closed, ends, folderAt, handoff, holding, printed, record, recordOf, routineAt, runsIn, worker } from "./herdr-shared.ts";
@@ -762,11 +762,13 @@ test("from the folder of a space with two repos, the panel has the routines that
 /** What the panel has of a routine that addRoutine made in a factory. */
 const made = (name: string): (typeof CAN_HERE)[number] => ({ name, description: `My own ${name}`, card: true, from: { what: "factory" } });
 /** What the panel has to start in a repo whose factory has the routines security and tidy of its own. */
-const WITH_OWN = [...CAN_HERE.map((routine) => (routine.name === "security" ? made("security") : routine)), made("tidy")];
+const WITH_OWN = ["security", "tidy"].map(made);
 
-test("the panel has the routines of a factory for the repos whose cards go through it alone, in place of hive's own of the same name, from the folder of a space with two repos and from each repo's", (t) => {
+test("the panel has the routines of a factory for the repos whose cards go through it alone, and no others for these, from the folder of a space with two repos and from each repo's", (t) => {
   const { checkout } = clonedRepo(t, { space: false });
-  const space = inSpace(t, checkout, { file: "factory: default\nrepo-factories:\n  api: ours\n", factories: ["default", "ours"] });
+  const space = inSpace(t, checkout);
+  writeFileSync(path.join(space, "hive.yaml"), "factory: default\nrepo-factories:\n  api: ours\n");
+  cpSync(FACTORY, path.join(space, "factories/ours"), { recursive: true });
   const [api, own] = linkSecondRepo(t, space, checkout) as [string, string];
   for (const name of ["security", "tidy"]) addRoutine(path.join(space, "factories/ours/routines"), name);
   const canIn = (folder: string) => printed<{ routines: RoutinesHere }>(folder).routines.can;
@@ -791,9 +793,15 @@ for (const [what, make, isOffered] of OWN_FACTORY) {
     make(strict(factory, sha), sha);
     for (const name of ["security", "tidy"]) addRoutine(path.join(factory, "routines"), name);
     const { can, importUnfetched } = await routinesHere({ repo: checkout, repos: null, unread: [] });
-    assert.deepEqual([can, importUnfetched, kept()], [isOffered ? WITH_OWN : CAN_HERE, isOffered ? true : undefined, []]);
+    assert.deepEqual([can, importUnfetched, kept()], [isOffered ? WITH_OWN : [], isOffered ? true : undefined, []]);
   });
 }
+
+test("the panel has no routine for a repo in no space", async (t) => {
+  const { checkout } = clonedRepo(t, { space: false });
+  const { can, importUnfetched, start } = await routinesHere({ repo: checkout, repos: null, unread: [] });
+  assert.deepEqual([can, importUnfetched, start], [[], undefined, DO]);
+});
 
 test("in the folder of a space with two repos, the panel says once that the routines that a factory imports aren't fetched, when that is so of one repo's", async (t) => {
   const { sha, kept } = sharedDefault(t, undefined, { ownHome: false });
@@ -824,17 +832,17 @@ test("from the folder of a space with several repos, the panel has where a routi
   assert.equal(issues, null, "there is no one place for all");
 });
 
-test("in the folder of a space with several repos, a routine whose import isn't fetched has a row on each, which says where its card goes by that repo's own hive.yaml, and that hive's own routines aren't fetched is said once", async (t) => {
+test("in the folder of a space with several repos, a routine whose import isn't fetched has a row on each, which says where its card goes by that repo's own hive.yaml", async (t) => {
+  const { folder } = sharedRoutine(t, undefined, { ownHome: false });
   const repos = [["api", "LAB"], ["web", "github"]].map(([name, issues]) => {
-    const { checkout, commitToOrigin } = clonedRepo(t);
+    const { checkout, commitToOrigin } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout, { name: name!, factories: ["default"] });
+    cpSync(folder, path.join(ownDefault(space), "routines/my-dead-code"), { recursive: true });
     commitToOrigin("hive.yaml", `issues: ${issues}\n`);
     git(checkout, "fetch", "--quiet", "origin");
     return { name: name!, folder: checkout };
   });
-  const { folder } = sharedRoutine(t);
-  const routines = await routinesHere({ repo: null, repos, unread: [] }, { folders: [folder], unfetched: true });
-  assert.equal(routines.unfetched, true, "once for all the repos");
-  assert.ok(!("unfetched" in (await routinesHere({ repo: null, repos, unread: [] }, { folders: [folder], unfetched: false }))));
+  const routines = await routinesHere({ repo: null, repos, unread: [] });
   const rows = startRows({ repo: null, repos, across: { folder: "/s" }, routines }, new Map(), null);
   assert.deepEqual(rows.map(({ id, repo, line, can }: any) => [id, repo, line, can]), [
     ["api my-dead-code", "api", "Its import isn't fetched yet, and Start fetches it. If the routine gives a card, it is made in LAB and started, or added to its open issue.", true],
@@ -909,8 +917,8 @@ for (const [what, make, unread, has, shut] of UNREAD_ROUTINES) {
       const { routines } = printed<{ routines: RoutinesHere }>(space);
       const name = path.basename(path.dirname(checkout));
       const ended = has(name);
-      const toStart = ended[0]![1] === undefined ? [undefined] : ["api", name]; // Each that git opens, by name only when there are several.
-      assert.deepEqual(routines.can.map((routine) => [routine.repo, routine.name]), toStart.flatMap((repo) => CAN.map((routine) => [repo, routine.name])), "all can be started on each repo that git opens");
+      const toStart = ended[0]![1] === undefined ? [undefined] : shut ? [name] : ["api", name]; // Each whose factory hive can tell, for which git has to list its worktrees, by name only when there are several.
+      assert.deepEqual(routines.can.map((routine) => [routine.repo, routine.name]), toStart.flatMap((repo) => CAN.map((routine) => [repo, routine.name])), "all can be started on each repo whose factory hive can tell");
       assert.deepEqual(routines.ended.map(({ id, repo }) => (repo === undefined ? [id] : [id, repo])), ended);
       assert.deepEqual(routines.running.map((routine) => [routine.pid, routine.repo]), [...(shut ? [] : [[ofApi, "api"]]), [ofOwn, ended[0]![1]]]);
       assert.deepEqual(routines.unread.map(({ name }) => name), unread.map(([name]) => name));

@@ -237,7 +237,8 @@ export const USAGE = `Usage:
   hive install remote         On a Mac, have hive remote start now, at each login and again when it crashes or ends with an error.
                               One that runs already goes on, and once you stop it, it stays off until the next login
   hive uninstall remote       Stop the hive remote that was installed, and have it start no more
-  hive do <routine>           Do a routine on the repo you are in, which ends in a report and changes nothing there.
+  hive do <routine>           Do a routine of the factory that the repo's space names, on the repo you are in. It ends in a report
+                              and changes nothing there.
                               It can make an issue too, in the team that the repo's hive.yaml names, and start its card,
                               or add to the open one it made before.
                               With no name, list the routines there are, and the automations that the next form starts

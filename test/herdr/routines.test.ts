@@ -192,7 +192,6 @@ test("in the folder of a space with two repos, the tile Routines has a row with 
 });
 
 const OWN = { what: "factory" };
-const HIVES = { what: "hive" };
 const SHARED = { what: "import", repo: "johngaynor/hive-factories" };
 const PARTS = { what: "import", repo: "acme/parts" };
 /** A routine that can be started, with where it is from, and on which repo of a space with several. */
@@ -208,8 +207,8 @@ const GROUPED: [what: string, can: object[], texts: string[]][] = [
   ["an import alone", [canFrom("dead-code", SHARED), canFrom("security", SHARED)], [FROM_SHARED, ...rowOf("dead-code"), ...rowOf("security")]],
   ["the factory alone", [canFrom("tidy", OWN)], [ADDED, ...rowOf("tidy")]],
   [
-    "the factory, hive and two imports", [canFrom("a", OWN), canFrom("b", HIVES), canFrom("c", SHARED), canFrom("d", PARTS), canFrom("e", OWN)],
-    ["Inherited from acme/parts", ...rowOf("d"), FROM_SHARED, ...rowOf("c"), "Inherited from hive", ...rowOf("b"), ADDED, ...rowOf("a"), ...rowOf("e")],
+    "the factory and two imports", [canFrom("a", OWN), canFrom("c", SHARED), canFrom("d", PARTS), canFrom("e", OWN)],
+    ["Inherited from acme/parts", ...rowOf("d"), FROM_SHARED, ...rowOf("c"), ADDED, ...rowOf("a"), ...rowOf("e")],
   ],
   [
     "an import and the factory on each of two repos", ["api", "web"].flatMap((repo) => [canFrom("audit", OWN, repo), canFrom("dead-code", SHARED, repo), canFrom("security", SHARED, repo)]),
@@ -224,28 +223,22 @@ for (const [what, can, texts] of GROUPED) {
   });
 }
 
-const NOT_FETCHED = "hive's routines aren't fetched yet. hive do fetches them.";
-const IMPORT_NOT_FETCHED = "Any routines that the factory imports aren't fetched yet, and take the place of hive's own of the same name. hive do in the repo fetches them.";
-const NOTES = [NOT_FETCHED, IMPORT_NOT_FETCHED];
+const NOT_FETCHED = "Any routines that the factory imports aren't fetched yet. hive do in the repo fetches them.";
 const NONE_RUNS = "No routine runs or has ended on this repo.";
 /** Each row is what the panel read, and the last lines of the tile, from the last Start on, if any, or of the whole tile. */
 const NOT_FETCHED_IN: [what: string, seen: object, lines: string[]][] = [
-  ["the checkout's own routines", { ...SEEN, routines: { ...SEEN.routines, unfetched: true } }, ["Start", NOT_FETCHED, NONE_RUNS]],
-  ["no other routine", { ...SEEN, routines: { ...SEEN.routines, can: [], unfetched: true } }, [NOT_FETCHED, NONE_RUNS]],
-  ["the checkout's own routines on each repo of a space", { ...SEEN_ACROSS, routines: { ...SEEN_ACROSS.routines, unfetched: true } }, ["Start", NOT_FETCHED, "No routine runs or has ended on any repo of this space."]],
-  ["a factory whose import isn't fetched", { ...SEEN, routines: { ...SEEN.routines, importUnfetched: true } }, ["Start", IMPORT_NOT_FETCHED, NONE_RUNS]],
-  ["neither hive's own nor the factory's import fetched", { ...SEEN, routines: { ...SEEN.routines, unfetched: true, importUnfetched: true } }, ["Start", NOT_FETCHED, IMPORT_NOT_FETCHED, NONE_RUNS]],
-  ["no routine at all, and neither hive's own nor the factory's import fetched", { ...SEEN, routines: { ...SEEN.routines, can: [], unfetched: true, importUnfetched: true } }, [NOT_FETCHED, IMPORT_NOT_FETCHED, NONE_RUNS]],
-  ["a factory whose import isn't fetched on a repo of a space", { ...SEEN_ACROSS, routines: { ...SEEN_ACROSS.routines, importUnfetched: true } }, ["Start", IMPORT_NOT_FETCHED, "No routine runs or has ended on any repo of this space."]],
+  ["a factory whose import isn't fetched", { ...SEEN, routines: { ...SEEN.routines, importUnfetched: true } }, ["Start", NOT_FETCHED, NONE_RUNS]],
+  ["a factory with no routine of its own, whose import isn't fetched", { ...SEEN, routines: { ...SEEN.routines, can: [], importUnfetched: true } }, [NOT_FETCHED, NONE_RUNS]],
+  ["a factory whose import isn't fetched on a repo of a space", { ...SEEN_ACROSS, routines: { ...SEEN_ACROSS.routines, importUnfetched: true } }, ["Start", NOT_FETCHED, "No routine runs or has ended on any repo of this space."]],
   ["all routines, which are fetched", SEEN, ["Start", NONE_RUNS]],
-  ["cards that can't be read", { ...SEEN, routines: { ...SEEN.routines, unfetched: true, importUnfetched: true }, problem: "node ended with 1" }, ["Couldn't read the cards: node ended with 1"]],
+  ["cards that can't be read", { ...SEEN, routines: { ...SEEN.routines, importUnfetched: true }, problem: "node ended with 1" }, ["Couldn't read the cards: node ended with 1"]],
 ];
 for (const [what, seen, lines] of NOT_FETCHED_IN) {
-  const notes = lines.filter((line) => NOTES.includes(line));
-  test(`with ${what}, the tile Routines ${notes.length > 0 ? "says once, below them, which aren't fetched yet" : "says nothing of a fetch"}`, async () => {
+  const notes = lines.filter((line) => line === NOT_FETCHED);
+  test(`with ${what}, the tile Routines ${notes.length > 0 ? "says once, below its rows, that any that the factory imports aren't fetched yet" : "says nothing of a fetch"}`, async () => {
     const { texts } = (await routinesTile(seen)).draw();
     assert.deepEqual(texts.slice(Math.max(0, texts.findLastIndex(({ text }) => text === "Start"))).map(({ text }) => text), lines);
-    assert.deepEqual(texts.filter(({ text }) => NOTES.includes(text)), notes.map((text) => ({ text, color: "muted" })));
+    assert.deepEqual(texts.filter(({ text }) => / fetched yet\. hive do /.test(text)), notes.map((text) => ({ text, color: "muted" })));
   });
 }
 

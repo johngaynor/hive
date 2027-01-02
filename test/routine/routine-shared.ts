@@ -120,7 +120,8 @@ const ANSWERS: Record<Place, Record<string, object>> = {
  * process, where the test can't, and for GitHub as gh, answers as ANSWERS says,
  * unless `has` says otherwise. The agent of the card, whose worktree is to be
  * `folder`, is at work until `finish`, and then asks. After `hold`, the agent of
- * flaky-tests does nothing until the function that it gives back is called.
+ * flaky-tests does nothing until the function that it gives back is called. That
+ * agent first runs the script that `meanwhile` is given, if it is.
  */
 export function withPlace(t: TestContext, has: Record<string, object> = {}, key: string | undefined = KEY, card: typeof FIX | null = FIX, place: Place = "LAB") {
   // With no key in the environment, hive asks the keychain, which isn't to be the real one.
@@ -131,6 +132,7 @@ export function withPlace(t: TestContext, has: Record<string, object> = {}, key:
     claude: `here=$(dirname "$0")
 if [ ! -e "$here/reported" ]; then
 while [ -e "$here/hold" ]; do sleep 0.05; done
+[ ! -e "$here/meanwhile" ] || sh "$here/meanwhile"
 touch "$here/reported"; ${testing(2)}; cat << 'EOF'
 ${answered("s1", { report: "One is flaky.", card })}
 EOF
@@ -177,6 +179,7 @@ if (process.env.NO_RESUME && process.argv[2] === "resume") {
       writeFileSync(path.join(bin, "hold"), "");
       return () => rmSync(path.join(bin, "hold"));
     },
+    meanwhile: (script: string) => writeFileSync(path.join(bin, "meanwhile"), script),
     finish: () => writeFileSync(path.join(bin, "go"), ""),
     /** What Linear, or gh, was asked, and for gh, the folder that it was run in. */
     asked: () => readLines<{ query: string; variables: Record<string, unknown>; cwd?: string }>(log),

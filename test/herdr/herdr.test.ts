@@ -1331,22 +1331,22 @@ for (const [what, line] of [["is still being written",'{"time":"2026-'], ["was c
 test("in a repo, the panel lists each routine that hive do lists, in its order, with what it does, whether it gives a card, and the command that starts one", async (t) => {
   const { checkout } = clonedRepo(t);
   const { can, start } = await routinesOf(checkout);
-  assert.deepEqual(can.map(({ name, card }) => [name, card]), [["dead-code", true], ["doc-promises", true], ["flaky-tests", true], ["guard", true], ["lessons", true], ["promises", true], ["security", true], ["test-analysis", true]]);
+  assert.deepEqual(can.map(({ name, card }) => [name, card]), [["dead-code", true], ["doc-promises", true], ["flaky-tests", true], ["lessons", true], ["promises", true], ["security", true], ["test-analysis", true]]);
   assert.deepEqual(can, CAN_HERE);
   assert.match(can[0]!.description, /^Finds the code, tests, files and dependencies /);
   assert.deepEqual(start, DO);
   assert.deepEqual(await routinesOf(null), { running: [], ended: [], can: [], start: null, issues: null });
 });
 
-test("while the commit of routines/source.yaml isn't fetched, the panel says so in place of the routines there, and fetches nothing, and once it is, it lists them", async (t) => {
+test("while the import of the repo's factory isn't fetched, the panel says so in place of the routines there, and fetches nothing, and once it is, it lists them", async (t) => {
   const { checkout } = clonedRepo(t);
   const fetchAgain = unfetchShipped(t);
   const shown = () => routinesHere({ repo: checkout, repos: null, unread: [] }); // As overviewOf calls it for the panel.
-  const { can, unfetched } = await shown();
-  assert.deepEqual([can, unfetched], [[], true], "a fetch that is tried fails here, and is then another problem than that there was none");
+  const { can, importUnfetched } = await shown();
+  assert.deepEqual([can, importUnfetched], [[], true], "a fetch that is tried fails here, and is then another problem than that there was none");
   fetchAgain();
   const after = await shown();
-  assert.deepEqual([after.can, "unfetched" in after], [CAN_HERE, false]);
+  assert.deepEqual([after.can, "importUnfetched" in after], [CAN_HERE, false]);
 });
 
 test("the panel fetches nothing for a routine that extends an import, lists it as not fetched until that is, and then as any other, under its own name", (t) => {

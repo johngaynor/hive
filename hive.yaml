@@ -41,7 +41,6 @@ automerge: true
 #   - CLAUDE.md
 #   - REVIEW.md
 #   - factories/
-#   - routines/
 #   # What the agents may run.
 #   - bin/
 #   # The part of hive that decides what agents may do, what merges, where tests

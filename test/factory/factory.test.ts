@@ -14,7 +14,6 @@ import { readImports } from "../../src/factory/imports.ts";
 import { pluginOf } from "../../src/factory/plugin.ts";
 import { settled } from "../../src/factory/servers.ts";
 import { readOwnRoutine } from "../../src/routine/routine.ts";
-import { readSource } from "../../src/routine/source.ts";
 import { DEFAULT, FACTORY, copyOfFactory, copyOfFactoryWithNoModels, flatten, swap } from "../fake-claude.ts";
 import { nested } from "./nested-shared.ts";
 import { shippedRoutine } from "./shipped-shared.ts";
@@ -348,17 +347,10 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["a slot with no name in a prompt that it holds itself", "factory.yaml", "prompt: { file: stages/pr.md }", 'prompt: "<slot/>"', "factory.yaml pr: its tag <slot/> has no name"],
 ];
 
-test("routines/ holds only source.yaml, which names the folder routines of hive-factories, at the commit that hive's own factory imports", () => {
-  assert.deepEqual(readdirSync(path.join(import.meta.dirname, "../../routines"), { recursive: true }), ["source.yaml"]);
-  const { commit } = readImports(DEFAULT).imports[0]!;
-  assert.deepEqual(readSource(), { source: { file: "routines/source.yaml", host: "github.com", owner: "johngaynor", repo: "hive-factories", commit, path: "routines" } });
-});
-
-/** Each row is a routine that hive ships, with its one step, the agent of that, how many merged pull requests hive gives its agent, over how many days it gives the repo's runs of the tests, and whether its agent may start subagents. */
+/** Each row is a routine of the factory that hive's own extends, with its one step, the agent of that, how many merged pull requests hive gives its agent, over how many days it gives the repo's runs of the tests, and whether its agent may start subagents. */
 const ROUTINES: [routine: string, step: string, agent: string, pulls: number, uses: number, subagents: boolean][] = [
   ["flaky-tests", "judge", "judge", 0, 0, false],
   ["security", "audit", "auditor", 0, 0, false],
-  ["guard", "check", "checker", 0, 0, false],
   ["lessons", "read", "reader", 100, 0, false],
   ["promises", "verify", "verifier", 0, 0, false],
   ["test-analysis", "analyse", "analyst", 0, 30, false],
@@ -386,7 +378,7 @@ test("the routine agent-guard of hive's own factory has its step, its worker and
   assert.deepEqual([step.name, step.agent, step.model, step.card, step.subagents], ["check", "checker", "opus", "Flow/research", false]);
   assert.deepEqual([agent.name, agent.role], ["checker", "foreman"]);
   assert.deepEqual(step.prompt.match(/^## \d.*$/gm), ["## 1. List the promises", "## 2. Find what keeps each promise, and the test that shows it", "## 3. Look for a way around each promise"]);
-  // What guard, which every repo is offered, says in a repo that isn't hive's.
+  // What it would only need in another repo than hive's, whose factory alone has it.
   for (const gone of ["This repo has no agents' guard to check", "hive's own repo"]) assert.ok(!step.prompt.includes(gone), gone);
 });
 
