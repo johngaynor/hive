@@ -6,10 +6,15 @@
 // colour. The path of each shape is built once and kept, whatever its colour. There are few
 // shapes, since those that fill a cell differ only by how high they go, and so a drawing
 // with many cards mostly places the same ones.
+//
+// What a card that needs you has over its cell, which is the light at its middle and its
+// ring, is painted over all the cells, in a box of its own. Painted with the cells, each
+// size of the ring would give the cells that it crosses new shapes.
 import { PathBuilder, div } from "gpui-kit";
-import { ASIDE, COLORS, Comb, EDGE, FILL, LIGHT, PITCH, TILE_HIGH, UP, pictureOf } from "./comb.js";
+import { NEEDS } from "./answers.js";
+import { ASIDE, COLORS, Comb, EDGE, FILL, LIGHT, PITCH, RING, TILE_HIGH, UP, pictureOf } from "./comb.js";
 
-/** How big the box of a cell is, in pixels. Its cell is at its top left and is smaller, but in this one each pixel is a whole 2 percent. */
+/** How big the box of a cell or a ring is, in pixels. What is in it is at its top left and is smaller, but in this one each pixel is a whole 2 percent. */
 const BOX = 50;
 const percent = (px) => `${(100 * px) / BOX}%`;
 
@@ -29,10 +34,16 @@ function pathOf(lights) {
   return built.get(key);
 }
 
-/** The picture of `comb` in a tile that is `width` wide, which the comb has looked at. What is in it goes by its corner. */
-export function paintComb(comb, width) {
+/** A box whose corner is this many lights from the left and the top of the picture, with these lights of each colour. */
+function boxOf(x, y, colors) {
+  return div().absolute().left(x * PITCH).top(y * PITCH).w(BOX).h(BOX)
+    .children(colors.map(([color, lights]) => div().absolute().left(0).top(0).size_full().child(globalThis.window.paint_path(pathOf(lights), COLORS[color]).size_full())));
+}
+
+/** The picture of `comb` in a tile that is `width` wide, which the comb has looked at, in `frame`, or standing still for null. `whole` is what the comb composes for that. What is in it goes by its corner. */
+export function paintComb(comb, width, frame, whole = comb.compose(frame)) {
   const { gw, wide, high, left } = pictureOf(width);
-  const grid = comb.compose();
+  const grid = comb.moves ? comb.compose(frame, false) : whole;
   const painted = new Set(); // The lights of the edges so far, since cells beside each other share some.
   const cells = comb.hex.filter(({ vis }) => vis).map(({ cx, cy }) => {
     const edges = new Map();
@@ -49,10 +60,17 @@ export function paintComb(comb, width) {
       if (color === 0) continue;
       for (let x = from; x <= to; x++) add(fills, color, [x + ASIDE, y + UP]);
     }
-    return div().absolute().left((cx - ASIDE) * PITCH).top((cy - UP) * PITCH).w(BOX).h(BOX)
-      .children([...edges, ...fills].map(([color, lights]) => div().absolute().left(0).top(0).size_full().child(globalThis.window.paint_path(pathOf(lights), COLORS[color]).size_full())));
+    return boxOf(cx - ASIDE, cy - UP, [...edges, ...fills]);
   });
-  return div().id("needs-comb").relative().left(left).flex_none().w(wide).h(high).children(cells);
+  const alarms = comb.alarms(frame).map(({ cx, cy, middle, ring }) => {
+    const over = new Map();
+    for (const [x, y] of [...middle, ...ring]) {
+      const at = (cy + y) * gw + cx + x;
+      if (whole[at] !== grid[at]) add(over, whole[at], [x + RING, y + RING]); // Else a card after it is over it, or it is under the window.
+    }
+    return boxOf(cx - RING, cy - RING, [...over]);
+  });
+  return div().id("needs-comb").relative().left(left).flex_none().w(wide).h(high).children(cells).children(alarms);
 }
 
 /** Adds a light to those of its colour. */
@@ -61,11 +79,11 @@ function add(lights, color, light) {
   lights.get(color).push(light);
 }
 
-/** What `herdr-app check` draws, so that a mistake in the picture fails it: the whole picture in a tile 768 wide with this many cards, which have got to every step in turn. */
-export function combSamples(count) {
+/** What `herdr-app check` draws, so that a mistake in the picture fails it: the whole picture in a tile 768 wide with this many cards, which have got to every step in turn. The first `needy` of them need you, each status in turn. There is a picture for each of the `frames`, where null is the one that stands still. */
+export function combSamples(count, needy = 0, frames = [0]) {
   const steps = ["plan", "build", "review", "qa", "pr"];
-  const cards = Array.from({ length: count }, (_, i) => ({ folder: `/code/${i}`, status: "Working", steps, at: i % (steps.length + 1), started: i, since: 0 }));
+  const cards = Array.from({ length: count }, (_, i) => ({ folder: `/code/${i}`, status: i < needy ? NEEDS[i % NEEDS.length] : "Working", steps, at: i % (steps.length + 1), started: i, since: 0 }));
   const comb = new Comb();
   comb.look({ cards }, cards, 768);
-  return [div().id(`comb-sample-${count}`).flex_none().w(768).h(TILE_HIGH).child(paintComb(comb, 768))];
+  return frames.map((frame) => div().id(`comb-sample-${count}-${needy}-${frame}`).flex_none().w(768).h(TILE_HIGH).child(paintComb(comb, 768, frame)));
 }
