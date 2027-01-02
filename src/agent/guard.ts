@@ -19,10 +19,10 @@
 // full name on both sides, since git follows a plain name that an agent made a
 // symbolic ref, and would push to the branch that it leads to. For gh with its
 // body on stdin or with a body of many lines, it is the same command on one
-// line, with that body in a file of its own in ~/.hive/bodies. Claude Code keeps a command of many lines
-// in the sandbox, where gh can't sign in, and asks before it runs one with a
-// line that starts with `#` inside quotes, which no one can answer in a run.
-// Nothing in the sandbox can read or write ~/.hive, and the guard refuses any
+// line, with that body in a file of its own in ~/.hive/bodies. Claude Code
+// keeps a command of many lines in the sandbox, where gh can't sign in, and asks
+// before it runs one with a line that starts with `#` inside quotes, which no
+// one can answer in a run. Nothing in the sandbox can read or write ~/.hive, and the guard refuses any
 // file for a body that the agent names, so only the guard's own reaches gh.
 
 import { randomUUID } from "node:crypto";
