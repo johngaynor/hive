@@ -1,31 +1,32 @@
 // Paints the comb of the tile Needs you, from the lights that comb.js gives.
 //
-// Herdr has no canvas for a script, so the lights are painted as paths. Building a path is
-// slow in Herdr, which stops a drawing after about 50 ms. So the picture is painted cell by
-// cell, the lights of a cell's edge apart from those that fill it, with a path for each
-// colour. The path of each shape is built once and kept, whatever its colour. There are few
-// shapes, since those that fill a cell differ only by how high they go, and in the 3 places
-// that the shimmer of its top row can have, and so a drawing with many cards mostly places
-// the same ones. The machines at the sides are painted the same way, a box for each.
+// Herdr has no canvas for a script, and stops a drawing after about 50 ms. Painting a path
+// takes long there, by how many lights it has, also one that was built before, while an SVG
+// takes next to no time. So the picture is painted piece by piece, in the order that
+// paintsAt of comb.js gives, mostly from three SVGs, each in the colour that it is given:
+// comb-edge.svg, which has the lights of the edge of a cell, comb-fill.svg, those that fill
+// one, and comb-lights.svg, a block of the strip. Each is drawn at its own size, so that its
+// lights stay sharp. Where fewer of its lights are wanted, a box cuts it off.
 //
-// What a card that needs you has over its cell, which is the light at its middle and its
-// ring, is painted over all the cells, in a box of its own. Painted with the cells, each
-// size of the ring would give the cells that it crosses new shapes.
+// What has few lights is no SVG. The bright lights of a shimmer are a box each. The machines
+// at the sides, and the light at the middle and the ring of a card that needs you, are paths,
+// one for each colour. The path of each shape is built once and kept, whatever its colour.
 //
 // The comb is in a box as big as its window, which cuts off what is outside. So a cell at
-// the window's edge is painted whole, and needs no shape of its own for each light that the
-// comb is scrolled.
+// the window's edge is painted whole, however far the comb is scrolled.
 //
 // The strip of the last 24 hours, under that box, is painted block by block, each of which
 // is its line and the rows over it. The words under it are text, and no part of the picture.
-import { PathBuilder, div } from "gpui-kit";
+import { PathBuilder, div, svg } from "gpui-kit";
 import { NEEDS } from "./answers.js";
-import { ASIDE, COLORS, Comb, EDGE, FILL, LIGHT, PITCH, RING, SLAB, STRIP, TILE_HIGH, UP, WINDOW, WORDS, WORDS_GAP, blocksOf, pictureOf, wordsOf } from "./comb.js";
+import { ASIDE, COLORS, Comb, LIGHT, PITCH, RING, ROWS, SLAB, STRIP, TILE_HIGH, UP, WINDOW, WORDS, WORDS_GAP, blocksOf, pictureOf, wordsOf } from "./comb.js";
 
-/** How big the box of a cell, a ring or a machine is, in pixels. What is in it is at its top left and is smaller, but in this one each pixel is a whole 2 percent. */
+/** Each SVG, and how many lights it is across and down. */
+const EDGE_SVG = { file: "mods/hive/comb-edge.svg", across: 2 * ASIDE + 1, down: 2 * UP + 1 };
+const FILL_SVG = { file: "mods/hive/comb-fill.svg", across: 2 * ASIDE - 1, down: ROWS };
+const BLOCK_SVG = { file: "mods/hive/comb-lights.svg", across: 16, down: STRIP.length };
+/** How big the box of a ring or a machine is, in pixels. What is in it is at its top left and is smaller, but in this one each pixel is a whole 2 percent. */
 const BOX = 50;
-/** How many lights beside each other fit in it. */
-const ACROSS = 16;
 /** The size of the words under the strip. */
 const TEXT = 11;
 const percent = (px) => `${(100 * px) / BOX}%`;
@@ -33,7 +34,7 @@ const percent = (px) => `${(100 * px) / BOX}%`;
 /** The paths that were built, by where their lights are. */
 const built = new Map();
 
-/** The path of these `rows` of lights, each by how many lights it is from the top of its box, and its first and its last from the left. Rows and not lights, since this is called for each colour of each cell in every drawing, and the key of a full cell's lights takes long to make. */
+/** The path of these `rows` of lights, each by how many lights it is from the top of its box, and its first and its last from the left. */
 function pathOf(rows) {
   const key = rows.join(" ");
   if (!built.has(key)) {
@@ -53,69 +54,56 @@ function boxOf(x, y, colors) {
     .children(colors.map(([color, rows]) => div().absolute().left(0).top(0).size_full().child(globalThis.window.paint_path(pathOf(rows), COLORS[color]).size_full())));
 }
 
+/** An SVG at its own size, in this colour, whose corner is this many lights from the left and the top of what it is in. */
+const svgOf = ({ file, across, down }, x, y, color) => svg(file).absolute().left(x * PITCH).top(y * PITCH).w(across * PITCH - PITCH + LIGHT).h(down * PITCH - PITCH + LIGHT).text_color(COLORS[color]);
+
+/** The part of an SVG that is `across` by `down` lights and begins `from` rows down in it, in a box that cuts off the rest. */
+const partOf = (of, x, y, across, down, from, color) => div().absolute().left(x * PITCH).top(y * PITCH).w(across * PITCH).h(down * PITCH).overflow_hidden().child(svgOf(of, 0, -from, color));
+
+/** What paints each kind of piece that paintsAt of comb.js gives, with its `cy` as it is in the window. */
+const PAINTERS = {
+  edge: ({ cx, cy, color }) => svgOf(EDGE_SVG, cx - ASIDE, cy - UP, color),
+  // The rows are counted from the bottom up, and the SVG has the last of them at its top.
+  rows: ({ cx, cy, color, from, to }) => partOf(FILL_SVG, cx - ASIDE + 1, cy + UP - to, FILL_SVG.across, to - from, ROWS - to, color),
+  shimmer: ({ cx, cy, color, lights }) => lights.map(([x, y]) => div().absolute().left((cx + x) * PITCH).top((cy + y) * PITCH).w(LIGHT).h(LIGHT).bg(COLORS[color])),
+  over: ({ cx, cy, color, lights }) => boxOf(cx - RING, cy - RING, [[color, lights.map(([x, y]) => [y + RING, x + RING, x + RING])]]),
+};
+
 /** The picture of `comb` in a tile that is `width` wide, which the comb has looked at, in `frame`, or standing still for null, at the time `now`. What is in it goes by its corner. */
 export function paintComb(comb, width, frame, now = Date.now()) {
   const { gw, wide, high, left } = pictureOf(width);
   const { off } = comb;
-  const whole = comb.composeAll(frame, true, now);
-  const grid = comb.alarms(frame).length > 0 ? comb.composeAll(frame, false, now) : whole;
   const strip = new Uint8Array(gw * (high / PITCH));
   comb.drawStrip(strip, frame, now);
-  /** Whether what goes this many lights up and down from `cy` is in the window, at least in part. */
-  const shows = (cy, out) => cy + out >= off && cy - out < off + WINDOW;
-  const painted = new Set(); // The lights of the edges so far, since cells beside each other share some.
-  const cells = comb.hex.filter(({ vis, cy }) => vis && shows(cy, UP)).map(({ cx, cy }) => {
-    const edges = new Map();
-    for (const [x, y] of EDGE) {
-      const at = (cy + y) * gw + cx + x;
-      const color = grid[at] ?? 0; // None for a light over the first row of the comb.
-      if (color === 0 || painted.has(at)) continue;
-      painted.add(at);
-      add(edges, color, [y + UP, x + ASIDE, x + ASIDE]);
-    }
-    const fills = new Map();
-    for (const [y, from, to] of FILL) {
-      // The lights of a row that are beside each other in one colour go together, which is all of a row but for one that shimmers.
-      const at = (cy + y) * gw + cx;
-      for (let x = from, start = from; x <= to; x++) {
-        const color = grid[at + x] ?? 0;
-        if (x < to && (grid[at + x + 1] ?? 0) === color) continue;
-        if (color !== 0) add(fills, color, [y + UP, start + ASIDE, x + ASIDE]);
-        start = x + 1;
-      }
-    }
-    return boxOf(cx - ASIDE, cy - UP - off, [...edges, ...fills]);
-  });
-  const alarms = comb.alarms(frame).filter(({ cy }) => shows(cy, RING)).map(({ cx, cy, middle, ring }) => {
-    const over = new Map();
-    for (const [x, y] of [...middle, ...ring]) {
-      const at = (cy + y) * gw + cx + x;
-      if (whole[at] !== grid[at]) add(over, whole[at], [y + RING, x + RING, x + RING]); // Else a card after it is over it.
-    }
-    return boxOf(cx - RING, cy - RING - off, [...over]);
-  });
+  const cells = comb.paintsAt(frame, now).filter(({ kind, cy }) => {
+    const out = kind === "over" ? RING : UP; // How many lights it goes up and down from the middle at most.
+    return cy + out >= off && cy - out < off + WINDOW;
+  }).flatMap((piece) => PAINTERS[piece.kind]({ ...piece, cy: piece.cy - off }));
   const slabs = comb.slabs.map(({ x, y, colors }) => {
     const lights = new Map();
     for (const [right, down, part] of SLAB) add(lights, colors[part], [down, right, right]);
     return boxOf(x, y, [...lights]); // Where it is in the window, however far the comb is scrolled.
   });
   return div().id("needs-comb").relative().left(left).flex_none().w(wide).h(high)
-    .child(div().absolute().left(0).top(0).w(wide).h(WINDOW * PITCH).overflow_hidden().children(cells).children(alarms).children(slabs))
+    .child(div().absolute().left(0).top(0).w(wide).h(WINDOW * PITCH).overflow_hidden().children(cells).children(slabs))
     .children(stripOf(strip, gw));
 }
 
-/** The boxes of the blocks of the strip, from the lights of the picture. A block that is wider than a box has several. */
+/** The boxes of the blocks of the strip, from the lights of the picture: one for the rows beside each other that have one colour. A block that is wider than the SVG has several beside each other. */
 function stripOf(lights, gw) {
   const { starts, wide } = blocksOf(gw);
-  const pieces = Array.from({ length: Math.ceil(wide / ACROSS) }, (_, i) => i * ACROSS);
-  return starts.flatMap((start) => pieces.map((from) => {
-    const colors = new Map();
+  const { across } = BLOCK_SVG;
+  const pieces = Array.from({ length: Math.ceil(wide / across) }, (_, i) => i * across);
+  return starts.flatMap((start) => {
+    const rows = [];
     for (const y of STRIP) {
       const color = lights[y * gw + start];
-      if (color !== 0) add(colors, color, [y - STRIP[0], 0, Math.min(ACROSS, wide - from) - 1]);
+      if (color === 0) continue;
+      if (rows.at(-1)?.color === color) rows.at(-1).down++;
+      else rows.push({ color, y, down: 1 });
     }
-    return boxOf(start + from, STRIP[0], [...colors]);
-  }));
+    return pieces.flatMap((from) => rows.map(({ color, y, down }) => partOf(BLOCK_SVG, start + from, y, Math.min(across, wide - from), down, 0, color)));
+  });
 }
 
 /** The words under the strip of a tile that is `width` wide, which say how long ago the blocks over them were. With no strip, the room for them is empty. */

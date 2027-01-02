@@ -139,12 +139,12 @@ export class NeedsSection {
     this.fit(width, heightOf(list, chat) + this.more);
     const now = Date.now();
     this.merges.goTo(at);
-    this.comb.look(at, list.needs.cards, width, this.frames.now, this.merges, now);
-    this.comb.atTests(machines(), testing());
+    const read = { at, list, merges: this.merges, machines: machines(), testing: testing(), chat };
+    const { lights, el } = drawn(t, this.comb, read, width, this.frames.now, { frame: this.frame, now, focus: this.focus }, ({ height }, cx) => this.headSized(height / settings().zoom, cx));
     this.merges.awaited = this.comb.awaits;
-    this.painted = this.comb.compose(this.frame, true, now);
+    this.painted = lights;
     this.times = timesOf(list.needs);
-    return tile(t, list, this.comb, rentedCount(machines()), chat, width, { frame: this.frame, now, focus: this.focus }, ({ height }, cx) => this.headSized(height / settings().zoom, cx));
+    return el;
   }
 
   /** Has the tile drawn again, and so its height asked for, when a head row this high takes another part of the room of the comb's window. */
@@ -161,6 +161,20 @@ export class NeedsSection {
     this.high = high;
     if (!checking()) run("layout.resize", { id: "v3-needs", px: high });
   }
+}
+
+/**
+ * The tile as `el`, once its `comb` has looked at what was read, and the `lights` that the comb composes for it. NeedsSection
+ * and bigSamples both draw with this, so that Herdr's check does all the work that a drawing of the panel does. Of what was
+ * read, `at` is the cards, `list` what listOf makes of these, `merges` as the comb's `look` takes them, `machines` and
+ * `testing` as its `atTests` does, and `chat` as `tile` does. `lookedIn` is the number of the frame now, and `picture` what
+ * combBox takes, whose frame is null for a comb that stands still.
+ */
+function drawn(t, comb, { at, list, merges, machines, testing, chat }, width, lookedIn, picture, headSized) {
+  comb.look(at, list.needs.cards, width, lookedIn, merges, picture.now);
+  comb.atTests(machines, testing);
+  const lights = comb.compose(picture.frame, picture.now);
+  return { lights, el: tile(t, list, comb, rentedCount(machines), chat, width, picture, headSized) };
 }
 
 /** How long each card that has a row has stood so, as the rows say it. */
@@ -242,6 +256,35 @@ export function allSamples(t) {
   const list = listOf(at, {});
   const chat = { folder: "/code/api", away: false, problem: null, change: () => {} };
   return [760, 300].map((width, i) => sampleOf(t, `needs-all-sample-${i}`, at, list, 0, chat, width));
+}
+
+/**
+ * The tile with as much in it as on a real board, drawn as the panel draws it, in a window `width` wide: this many `cards`, of
+ * which `needy` need you, each status in turn, and this many `merges`, spread over the last 24 hours. The tests of every second
+ * card run, and 8 machines are rented. It is in the frame in which the ring of a card that needs you is the biggest, and
+ * `scrolled` halfway or not at all. `focus` is a handle that was made before drawing.
+ */
+export function bigSamples(t, { width, cards: count, needy, merges: merged, scrolled = false }, focus) {
+  const steps = ["plan", "build", "review", "qa", "pr"];
+  const apart = count / needy;
+  const now = Date.now();
+  // The cards started before all that merged, so that they have the first cells.
+  const cards = Array.from({ length: count }, (_, i) => ({ id: `LAB-${i}`, title: "Export orders as CSV", name: `export-${i}`, folder: `/code/${i}`, status: i % apart === 0 ? NEEDS[(i / apart) % NEEDS.length] : "Working", steps, at: i % (steps.length + 1), started: i, since: 0 }));
+  const at = { repo: "/code/api", cards };
+  const list = listOf(at, {});
+  const read = {
+    at,
+    list,
+    merges: { list: Array.from({ length: merged }, (_, i) => ({ repo: "/code/api", worktree: `/gone/${i}`, time: new Date(now - ((i + 0.5) * 24 * 3_600_000) / merged).toISOString() })), begun: 1, ended: 1 },
+    machines: Array.from({ length: 8 }, (_, i) => ({ name: `rent-${i + 1}`, state: ["busy", "idle", "unreachable"][i % 3], isRented: true })),
+    testing: cards.filter((_, i) => i % 2 === 0).map(({ folder }) => folder),
+    chat: { folder: "/code/api", away: false, problem: null, change: () => {} },
+  };
+  const comb = new Comb();
+  comb.look(at, list.needs.cards, width, 0, read.merges, now); // The cards need you since this frame.
+  if (scrolled) comb.scrollBy(Math.floor(comb.most / 2));
+  const { el } = drawn(t, comb, read, width, 5, { frame: 5, now, focus });
+  return [div().id(`needs-big-sample-${width}-${count}`).w(width).h(heightOf(list, read.chat)).flex_none().child(el)];
 }
 
 /** A count of cards as it shows. When not all of the cards could be read, `known` is false. A 0 could then hide a card, so a dash stands for it. */

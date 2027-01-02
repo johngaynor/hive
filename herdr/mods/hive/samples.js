@@ -4,7 +4,8 @@
 // copy of the mod for each group, with checked.js naming that group, and
 // test/herdr/samples-size.test.ts keeps each group under 20,000 builder calls. That
 // is no promise that a group fits, since some calls take longer than others, such as
-// those for the many paths of the comb. Split a group that is interrupted.
+// paint_path for a path with many points. Split a group that is interrupted, or have it
+// draw with less.
 // A new samples function goes in here, as a group of its own or in one with room.
 import { CHECKED } from "./checked.js";
 import { samples as askSamples } from "./ask-dialog.js";
@@ -20,7 +21,7 @@ import { samples as figureMenuSamples } from "./figure-menu.js";
 import { samples as fleetTileSamples } from "./fleet-tile.js";
 import { samples as levelMenuSamples } from "./level-menu.js";
 import { samples as macTileSamples } from "./mac-tile.js";
-import { allSamples as needsAllSamples, samples as needsSamples } from "./needs.js";
+import { allSamples as needsAllSamples, bigSamples as needsBigSamples, samples as needsSamples } from "./needs.js";
 import { samples as rentTableSamples } from "./rent-table.js";
 import { acrossSamples as routinesAcrossSamples, allSamples as routinesAllSamples, samples as routinesSamples } from "./routineview.js";
 import { samples as runsTileSamples } from "./runs-tile.js";
@@ -73,6 +74,11 @@ export const GROUPS = {
   "needs-chat": (t) => needsSamples(t, "chat"),
   "needs-narrow": (t) => needsSamples(t, "narrow"),
   "needs-all": needsAllSamples,
+  // As much as a real board has, in a wide window.
+  "needs-wide": (t, { combFocus }) => needsBigSamples(t, { width: 1371, cards: 60, needy: 6, merges: 60 }, combFocus),
+  "needs-widest": (t, { combFocus }) => needsBigSamples(t, { width: 2043, cards: 60, needy: 6, merges: 60 }, combFocus),
+  "needs-scrolled": (t, { combFocus }) => needsBigSamples(t, { width: 1371, cards: 150, needy: 10, merges: 100, scrolled: true }, combFocus),
+  "needs-most": (t, { combFocus }) => needsBigSamples(t, { width: 2043, cards: 150, needy: 10, merges: 100 }, combFocus), // They just fit its window.
   ask: askSamples,
   stuck: stuckSamples,
   stands: standsSamples,

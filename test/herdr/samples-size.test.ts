@@ -45,6 +45,31 @@ for (const [name, draw] of groups) {
   });
 }
 
+/** Each row is a group with as much as a real board has: how wide its tile is, how many cards are under way and need you, how many merges have a cell, or null where some are out of view, and how far down the thumb of the comb's scrollbar is and how high, or null with none. */
+const BIG: [group: string, width: number, cards: string, merges: number | null, thumb: [top: number, high: number] | null][] = [
+  ["needs-wide", 1371, "60 / 6 need you", 60, null],
+  ["needs-widest", 2043, "60 / 6 need you", 60, null],
+  ["needs-scrolled", 1371, "150 / 10 need you", null, [26, 93]], // Halfway: 144 is the window's height.
+  ["needs-most", 2043, "150 / 10 need you", 100, null],
+];
+/** The colours that only the cell of a merge is filled with. */
+const CAPS = ["#875f00", "#af8700", "#585858"];
+for (const [group, width, cards, merges, thumb] of BIG) {
+  test(`the samples' group ${group} draws the tile Needs you ${width} wide with ${cards}${thumb === null ? "" : ", scrolled halfway"}`, () => {
+    newWorld();
+    const [sample, ...others] = groups.find(([name]) => name === group)![1](THEME, {});
+    const { ids } = read(sample);
+    const words = (id: string) => read(ids.get(id)).texts.map(({ text }) => text).join(" ");
+    const filesIn = (el: any): any[] => el.kids.flatMap((kid: any) => (typeof kid === "string" ? [] : "file" in kid ? [kid] : filesIn(kid)));
+    const capped = filesIn(ids.get("needs-comb")).filter(({ file, color }) => file === "mods/hive/comb-fill.svg" && CAPS.includes(color)).length;
+    const bar = ids.get("needs-scroll-thumb");
+    assert.deepEqual(
+      [others, sample.wide, words("needs-figures"), words("needs-rented"), merges === null ? null : capped, bar === undefined ? null : [bar.atTop, bar.high]],
+      [[], width, cards, "8 of 32 machines rented", merges, thumb],
+    );
+  });
+}
+
 test("the samples' group rent-table draws the table of the levels' figures with one that hive refuses, said in red", () => {
   newWorld();
   const [, draw] = groups.find(([name]) => name === "rent-table")!;
