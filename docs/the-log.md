@@ -229,4 +229,4 @@ The second line ends in one of these ways:
 
 The line doesn't say why the judge chose its label. `hive run` prints that as the judge ends, as in `Plan quality gives plan the label approve: It names who it is for.`
 
-`hive log` sums up the judges of a step in a line of their own, such as `plan/score: 12 runs, 9 minutes, $1.08`, with those that crashed or were stopped. The judges of whole cards count in the line of the step that led to the end. Their time and cost aren't in the line of the step. It also says how many scores of each scorer passed, under `Scores`, as [the log](#the-log) shows. What Herdr shows of a card, such as its cost and its timeline, leaves its judges out too.
+`hive log` sums up the judges of a step in a line of their own, such as `plan/score: 12 runs, 9 minutes, $1.08`, with those that crashed or were stopped. The judges of whole cards count in the line of the step that led to the end. Their time and cost aren't in the line of the step. It also says how many scores of each scorer passed, under `Scores`, as [the log](#the-log) shows. What Herdr shows of a card, such as its cost, leaves its judges out too.

@@ -1,10 +1,8 @@
 // ALL, the first line of the space selector's menu, which has Needs you, Agents and the
 // counts of the head row show the cards of every Herdr space on this computer, the view
 // Routines their routines, Dependencies and Issues the issues of their Linear teams, and the
-// tile Services and the bar how the watches of each stand. The tiles of the view Cards,
-// Pipeline, Card timeline and Flow, go by the cards of them all too. In the view Settings,
-// the tiles Space and Factory and the team in the tile Linear, which are of one space, say
-// CHOOSE_SPACE.
+// tile Services and the bar how the watches of each stand. In the view Settings, the tiles
+// Space and Factory and the team in the tile Linear, which are of one space, say CHOOSE_SPACE.
 //
 // ALL is no space of Herdr's. Herdr's active space stays the one that it was when ALL was
 // chosen, and all that isn't named here goes on with that one, from `seen` in seen.js.
@@ -14,10 +12,9 @@
 // main.js reads the cards, the routines and the watches of all the spaces at once while ALL is
 // chosen. `listed` has the cards for what lists them, with their repos, `routinesSeen` the
 // routines, and `seenIn` has what was read of one of the spaces, in the form that `seen` has,
-// for the dialogs and for what is sent to a card, as `seenFor` has it of the space of one
-// card. With ALL not chosen, each of these is what `seen` gives. `teamsSeen` has what
-// issues.js reads the issues by, and `watchesSeen` what services.js and services-tile.js show
-// of the watches.
+// for the dialogs and for what is sent to a card. With ALL not chosen, each of these is what
+// `seen` gives. `teamsSeen` has what issues.js reads the issues by, and `watchesSeen` what
+// services.js and services-tile.js show of the watches.
 import { setShared, shared, spaces } from "herdr";
 import { plain } from "./plain.js";
 import { seen } from "./seen.js";
@@ -77,31 +74,21 @@ export function tellAll(read) {
 }
 
 /**
- * What Needs you, Agents, the head row's counts and the tiles of the view Cards go by. With ALL not chosen, it is what
- * `seen` gives. Else it has `all` as true, whether anything was `read` yet, the `cards` of every space, missing until
+ * What Needs you, Agents and the head row's counts go by. With ALL not chosen, it is what `seen` gives. Else it has `all` as true, whether anything was `read` yet, the `cards` of every space, missing until
  * then, each with the id of its `herdrSpace` and as `spaceName` the name that its row shows, `unread`, as unreadRepos in
  * card-list.js takes it, `closed`, the folders of the worktrees of every space that can't be opened, as in `seen`,
- * `elsewhere`, the line on the spaces on other computers, or null, and the `problem` of a read that failed.
- *
- * `repos` has each repo of every space once, and none until anything was read: as `name` what it is shown as, such as
- * `docs in acme`, as `repo` the name that its cards have for it, its main `folder`, its `herdrSpace` and `spaceName` as
- * those of a card, the name of its hive space as `hiveSpace`, or null, its `links`, as GroupsOverview has them, and
- * whether its cards could be read, as `isRead`. `hiveSpaces` has the name of each hive space that a space is of, once,
- * and null when there are repos whose hive space can't be told.
+ * `elsewhere`, the line on the spaces on other computers, or null, and the `problem` of a read that failed. `repos` has
+ * each repo of every space once, by its main `folder`, and none until anything was read.
  */
 export function listed() {
   if (!allChosen()) return seen();
-  const { names = {}, away = [], groups = [], repos = [], reads = [], cards, unread = [], problem } = seenAll() ?? {};
-  const shownAs = (one) => shownIn(names, one).spaceName;
-  const isUnread = (one) => unread.some(({ herdrSpace, repo }) => herdrSpace === one.herdrSpace && repo === one.repo);
-  const isOfSome = (group) => group.spaceName !== null || repos.some(({ herdrSpace }) => herdrSpace === group.herdrSpace);
+  const { names = {}, away = [], repos = [], reads = [], cards, unread = [], problem } = seenAll() ?? {};
   return {
     all: true,
     space: ALL.id,
     read: cards !== undefined,
     cards: cards?.map((card) => shownIn(names, card)),
-    repos: repos.map((one) => ({ name: `${one.repo} in ${shownAs(one)}`, repo: one.repo, folder: one.folder, herdrSpace: one.herdrSpace, spaceName: shownAs(one), hiveSpace: one.spaceName, links: one.links, isRead: !isUnread(one) })),
-    hiveSpaces: [...new Set(groups.filter(isOfSome).map(({ spaceName }) => spaceName))],
+    repos: repos.map(({ folder }) => ({ folder })),
     unread: named(unread),
     closed: reads.flatMap(({ closed }) => closed ?? []),
     elsewhere: elsewhereLine(away, "cards"),
@@ -109,7 +96,7 @@ export function listed() {
   };
 }
 
-/** The main folders of the repos that the panel last read, from what `listed` gives, and as `key` what tells them and the Herdr space from others. They are also there after a read of the cards that failed, which has no `repos` but with ALL chosen. pipeline-tile.js and merge-reads.js read by them. */
+/** The main folders of the repos that the panel last read, from what `listed` gives, and as `key` what tells them and the Herdr space from others. They are also there after a read of the cards that failed, which has no `repos` but with ALL chosen. merge-reads.js reads by them. */
 export function placeOf({ all = false, space = null, repo = null, across = null, repos }) {
   const folders = (all ? repos : across?.repos)?.map(({ folder }) => folder) ?? (repo === null ? [] : [repo]);
   return { key: JSON.stringify([space, folders]), folders };
@@ -224,22 +211,6 @@ export function seenIn(space) {
     cards: cards.flatMap(({ folder, repo }) => (whole.has(folder) ? [{ ...whole.get(folder), herdrSpace: space, repo }] : [])),
     problem: all.problem,
   };
-}
-
-/**
- * What `seenIn` gives of the space of the card in `folder`, among those that `listed` has, with the `spaceName` that the
- * card's row shows. When the active space was read with that card too, since its repo is of both, it is of that one. With no such card there, it has no cards. It is what `seen` gives with ALL not chosen, and before a
- * read for it has worked.
- */
-export function seenFor(folder) {
-  const { all = false, cards, space, problem } = listed();
-  if (!all || cards === undefined) return seen();
-  const card = cards.find((one) => one.folder === folder);
-  if (card === undefined) return { space, cards: [], problem };
-  const active = activeId();
-  const isOfActive = seenAll().reads?.some(({ herdrSpace, cards }) => herdrSpace === active && cards.some((one) => one.folder === folder)) ?? false;
-  const its = seenIn(isOfActive ? active : card.herdrSpace);
-  return { ...its, cards: its.cards.map((one) => (one.folder === folder ? { ...one, spaceName: card.spaceName } : one)) };
 }
 
 /** What was read of each space whose cards are listed: with ALL chosen, of all that were read, and else of the active one. */

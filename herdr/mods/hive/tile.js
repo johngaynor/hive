@@ -1,5 +1,5 @@
 // The frame of the tiles of the layout hive-v3, which those of needs.js, runs-tile.js,
-// balance.js, services-tile.js, dev-tile.js, pipeline-tile.js, card-timeline-tile.js, flow-tile.js, fleet-tile.js, autoscaler-tile.js, scaling-tile.js,
+// balance.js, services-tile.js, dev-tile.js, fleet-tile.js, autoscaler-tile.js, scaling-tile.js,
 // settings-space-tile.js, factory-tile.js, settings.js and routineview.js have. It is the design's: a thin border with
 // corners of 8, where those of Chat and Issues beside them are of 11.
 import { v_flex } from "gpui-base";

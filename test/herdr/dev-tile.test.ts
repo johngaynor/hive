@@ -277,7 +277,7 @@ test("after a look at the ports that failed, no row passes for up", async () => 
 /** Each row is what keeps the tile from looking at a port, in what the panel read and in the fake, and how that ends, or null when nothing ends it. */
 const UNSEEN: [what: string, seen: object, more: object, ends: (() => void) | null][] = [
   ["the window can't be seen", at(URL), { visible: false }, () => (world.visible = true)],
-  ["the view Cards shows", at(URL), { layout: layoutWith("cards") }, () => (world.layout = layoutWith("overview"))],
+  ["the view Compute shows", at(URL), { layout: layoutWith("compute") }, () => (world.layout = layoutWith("overview"))],
   ["no instance has a URL", at(null), {}, () => (world.kept[READ] = { space: "s1", ...at(URL) })],
   ["nothing is read yet", {}, {}, null],
 ];

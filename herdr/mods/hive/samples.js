@@ -11,7 +11,6 @@ import { samples as askSamples } from "./ask-dialog.js";
 import { chatSamples as autoscalerChatSamples, samples as autoscalerTileSamples, setSamples as autoscalerSetSamples } from "./autoscaler-tile.js";
 import { samples as balanceSamples, moreSamples as balanceMoreSamples } from "./balance.js";
 import { allSamples as barAllSamples, samples as barSamples } from "./bar.js";
-import { samples as cardTimelineTileSamples } from "./card-timeline-tile.js";
 import { samples as chatSamples } from "./chat.js";
 import { combSamples, mergedSamples } from "./comb-picture.js";
 import { samples as combScrollSamples } from "./comb-scroll.js";
@@ -19,11 +18,9 @@ import { samples as devTileSamples } from "./dev-tile.js";
 import { samples as factoryTileSamples } from "./factory-tile.js";
 import { samples as figureMenuSamples } from "./figure-menu.js";
 import { samples as fleetTileSamples } from "./fleet-tile.js";
-import { samples as flowTileSamples } from "./flow-tile.js";
 import { samples as levelMenuSamples } from "./level-menu.js";
 import { samples as macTileSamples } from "./mac-tile.js";
 import { allSamples as needsAllSamples, samples as needsSamples } from "./needs.js";
-import { allSamples as pipelineAllSamples, samples as pipelineTileSamples } from "./pipeline-tile.js";
 import { samples as rentTableSamples } from "./rent-table.js";
 import { acrossSamples as routinesAcrossSamples, allSamples as routinesAllSamples, samples as routinesSamples } from "./routineview.js";
 import { samples as runsTileSamples } from "./runs-tile.js";
@@ -83,10 +80,6 @@ export const GROUPS = {
   balance: balanceSamples,
   "balance-more": balanceMoreSamples,
   "mac-tile": macTileSamples,
-  pipeline: pipelineTileSamples,
-  "pipeline-all": pipelineAllSamples,
-  "card-timeline": cardTimelineTileSamples,
-  flow: flowTileSamples,
   fleet: fleetTileSamples,
   autoscaler: autoscalerTileSamples,
   "autoscaler-set": autoscalerSetSamples,
