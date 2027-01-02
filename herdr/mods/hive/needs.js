@@ -16,13 +16,14 @@
 //
 // The comb has as many lights across as the tile's width has room for, and scrolls, by
 // comb-scroll.js, once it has more rows than its window holds. The cell of a card
-// that needs you blinks, with a ring. Each drawing has Herdr draw its whole window, so a
+// that needs you blinks, with a ring, and that of a card whose tests run or wait shimmers.
+// The rented machines are at the comb's sides. Each drawing has Herdr draw its whole window, so a
 // timer asks for one only in a frame in which a light of the comb changes, and only while
 // the window can be seen. With Reduce motion on in macOS, which motion.js reads, the comb
 // stands still. How long a card has stood so is likewise drawn again only once that says
 // something else.
 //
-// main.js reads the cards, and the tile Test runs reads the machines, which tests.js
+// main.js reads the cards, and the tile Test runs reads the machines and the runs, which tests.js
 // shares. This draws them, and says why there are no cards in the words of card-list.js.
 // With ALL chosen in the space selector, the cards are those of every space, as
 // all-spaces.js has them, and each row has the name of its space.
@@ -55,7 +56,7 @@ import { ChatStarter, chatIcon } from "./space-chat.js";
 import { openStands } from "./stands-dialog.js";
 import { openStuck } from "./stuck-dialog.js";
 import { repoTag } from "./switch.js";
-import { machines } from "./tests.js";
+import { machines, testing } from "./tests.js";
 import { frame } from "./tile.js";
 import { NO_REPO } from "./watching.js";
 
@@ -126,6 +127,7 @@ export class NeedsSection {
     const chat = this.chats.here();
     this.fit(width, heightOf(list, chat) + this.more);
     this.comb.look(at, list.needs.cards, width, this.frames.now);
+    this.comb.atTests(machines(), testing());
     this.painted = this.comb.compose(this.frame);
     this.times = timesOf(list.needs);
     return tile(t, list, this.comb, rentedCount(machines()), chat, width, this.frame, this.focus, ({ height }, cx) => this.headSized(height / settings().zoom, cx));

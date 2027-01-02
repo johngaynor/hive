@@ -129,6 +129,7 @@ const STANDS: [what: string, stands: Stands, line: string][] = [
       machines: [stand(OWN, "busy"), stand("mini-1", "off", { isOff: true }), stand("mini-2", "idle"), stand("rent-1", "idle", { rented: { price: 1, since: 5, cost: 2 } })],
       running: [`/code/${OWN}`],
       waiting: 2,
+      queued: ["/code/a", "/code/b"],
       rentedCost: { today: 2, week: 2 },
       renting: { rented: 3, why: null },
     },
@@ -140,12 +141,13 @@ const STANDS: [what: string, stands: Stands, line: string][] = [
       machines: [stand(OWN, "idle"), stand("mini-1", "unreachable", { why: "it has gone" }), stand("mini-2", "busy", { isOff: true }), stand("rent-1", "off", { isOff: true, rented: { price: 1, since: 5, cost: 2 } })],
       running: ["/code/mini-2"],
       waiting: 0,
+      queued: [],
       rentedCost: { today: 2, week: 2 },
       renting: { rented: 1, why: null },
     },
     "Tests: 1 of 3 busy, 0 in queue, 1 rented up",
   ],
-  ["the one machine is busy, and the dispatcher is of an older hive", { machines: [stand(OWN, "busy")], running: [`/code/${OWN}`], waiting: 0, rentedCost: undefined }, "Tests: 1 of 1 busy, 0 in queue, 0 rented up"],
+  ["the one machine is busy, and the dispatcher is of an older hive", { machines: [stand(OWN, "busy")], running: [`/code/${OWN}`], waiting: 0, queued: [], rentedCost: undefined }, "Tests: 1 of 1 busy, 0 in queue, 0 rented up"],
 ];
 for (const [what, stands, line] of STANDS) {
   test(`Tests counts the machines, the queue and the rented machines that are up when ${what}`, () => {
