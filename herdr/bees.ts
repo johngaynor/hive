@@ -1,24 +1,14 @@
-// Makes the pictures of the hive's mod that are drawn by a script. Run it with
-// `node herdr/bees.ts`. It takes no arguments and gives the same files each time.
+// Makes the picture of the hive's mod that is drawn by a script. Run it with
+// `node herdr/bees.ts`. It takes no arguments and gives the same file each time.
 //
-// In herdr/mods/hive/pixel/ it makes panel.gif, a still picture of what never moves in
-// the hive scene of hive-scene.js, the honeycomb floor and the cloud banks, whose shapes
-// are in hive-art.js.
-//
-// It makes bee-beat.gif in herdr/mods/hive/ too, the bee of an open subagent before a
+// It makes bee-beat.gif in herdr/mods/hive/, the bee of an open subagent before a
 // card's line, which beats its wings: bee-up.svg and then bee-flat.svg, which are beside
 // this script, for 220 ms each.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { LAYOUTS } from "./mods/hive/combs.js";
-import { DARK, backgroundShapes } from "./mods/hive/hive-art.js";
 
 /** Each pixel of a picture is this many of the GIF. */
 const SCALE = 2;
-/** The time of the one frame of a still picture, in hundredths of a second. */
-const DELAY = 10;
-
-const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 
 /** The pixels as GIF packs them, with codes of `bits` + 1 bits at first. */
 function pack(pixels: Uint8Array, bits: number): number[] {
@@ -83,44 +73,6 @@ function gif(frames: Uint8Array[], colors: string[], width: number, height: numb
   return Buffer.from(out);
 }
 
-/** A shape of hive-art.js: its colour, the row that it starts at, and where each row from there starts and ends. */
-interface Shape {
-  color: string;
-  top: number;
-  spans: number[][];
-}
-
-/** A GIF of one frame of `shapes` on the dark, painted in their order, in a picture of `width` by `height`. It is twice as big, so that it stays sharp, with a clear pixel of its own on each side, which is cut off where it is drawn. What is outside it is left out. */
-function still(shapes: Shape[], width: number, height: number): Buffer {
-  const ground: Shape = { color: DARK, top: 0, spans: Array.from({ length: height }, () => [0, width]) };
-  const all = [ground, ...shapes];
-  const colors = ["", ...new Set(all.map(({ color }) => color.slice(1)))];
-  const across = SCALE * (width + 2);
-  const pixels = new Uint8Array(across * SCALE * (height + 2));
-  for (const { color, top, spans } of all) {
-    const index = colors.indexOf(color.slice(1));
-    spans.forEach(([from, to], i) => {
-      const y = top + i;
-      if (y < 0 || y >= height) return;
-      const [left, right] = [clamp(from!, 0, width), clamp(to!, 0, width)];
-      for (let j = 0; j < SCALE; j++) {
-        const row = (SCALE * (y + 1) + j) * across;
-        pixels.fill(index, row + SCALE * (left + 1), row + SCALE * (right + 1));
-      }
-    });
-  }
-  return gif([pixels], colors, across, SCALE * (height + 2), DELAY);
-}
-
-const folder = path.join(import.meta.dirname, "mods/hive/pixel");
-mkdirSync(folder, { recursive: true });
-
-for (const [name, layout] of Object.entries(LAYOUTS)) {
-  const floor = still(backgroundShapes(layout), layout.width, layout.height);
-  writeFileSync(path.join(folder, `${name}.gif`), floor);
-  console.log(`${name}.gif: 1 frame, ${floor.length} bytes`);
-}
-
 /** The bee's size in pixels of its own, and its colours, after the clear one. */
 const BEE_SIZE = 16;
 const BEE_COLORS = ["", "ffaf00", "875f00", "e9e4dc"];
@@ -129,8 +81,8 @@ const BEAT = 22;
 
 /**
  * One frame of the bee, from its SVG, which is made of rectangles in its own
- * pixels. Like the floor of the hive scene, it is twice as big as it is drawn,
- * with a clear pixel of its own on each side, which is cut off.
+ * pixels. It is twice as big as it is drawn, so that it stays sharp, with a clear
+ * pixel of its own on each side, which is cut off.
  */
 function beeFrame(name: string): Uint8Array {
   const svg = readFileSync(path.join(import.meta.dirname, name), "utf8");

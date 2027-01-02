@@ -1,7 +1,0 @@
-schemaVersion: "0.2.0"
-name: Docs                      # for a card that changes only docs
-repositories: []                # none, since it works in any repo
-workerDefaults:
-  harness: { type: claude-code, model: "" }
-blueprint:
-  extends: base/docs            # its steps, workers and prompts are in hive-factories, at the commit in imports/base.yaml

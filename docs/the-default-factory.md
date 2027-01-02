@@ -1,5 +1,7 @@
 # The default factory
 
+hive ships no factories. This one is hive's own, for the cards of hive's repo. It extends `factories/default` of the shared repo `johngaynor/hive-factories`, and a space gets the same steps through [a factory of its own](spaces.md#spaces) that extends that one too, which `hive space new` and `hive space factory <space> --extend default` write.
+
 [`factories/default`](../factories/default/factory.yaml) takes a card from its title to a pull request, in four steps:
 
 1. **plan** says what is wanted and how it will be built, or [breaks down a card](breaking-a-card-down.md#breaking-a-card-down) that holds more than one thin slice.

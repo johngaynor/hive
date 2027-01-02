@@ -4,7 +4,7 @@
 // copy of the mod for each group, with checked.js naming that group, and
 // test/herdr/samples-size.test.ts keeps each group under 20,000 builder calls. That
 // is no promise that a group fits, since some calls take longer than others, such as
-// those for the many paths of the hive scene. Split a group that is interrupted.
+// those for the many paths of the comb. Split a group that is interrupted.
 // A new samples function goes in here, as a group of its own or in one with room.
 import { CHECKED } from "./checked.js";
 import { samples as askSamples } from "./ask-dialog.js";
@@ -13,16 +13,12 @@ import { samples as balanceSamples, moreSamples as balanceMoreSamples } from "./
 import { allSamples as barAllSamples, samples as barSamples } from "./bar.js";
 import { samples as cardTimelineTileSamples } from "./card-timeline-tile.js";
 import { samples as chatSamples } from "./chat.js";
+import { combSamples } from "./comb-picture.js";
 import { samples as devTileSamples } from "./dev-tile.js";
 import { samples as factoryTileSamples } from "./factory-tile.js";
 import { samples as figureMenuSamples } from "./figure-menu.js";
 import { samples as fleetTileSamples } from "./fleet-tile.js";
 import { samples as flowTileSamples } from "./flow-tile.js";
-import {
-  cloudCardsSamples as sceneCloudCardsSamples, cloudMachinesSamples as sceneCloudMachinesSamples, fewSamples as sceneFewSamples, fullSamples as sceneFullSamples,
-  moreCloudCardsSamples as sceneMoreCloudCardsSamples, moreCloudMachinesSamples as sceneMoreCloudMachinesSamples, movingCloudSamples as sceneMovingCloudSamples, movingSamples as sceneMovingSamples,
-  noneSamples as sceneNoneSamples, overSamples as sceneOverSamples,
-} from "./hive-scene.js";
 import { samples as levelMenuSamples } from "./level-menu.js";
 import { samples as macTileSamples } from "./mac-tile.js";
 import { allSamples as needsAllSamples, samples as needsSamples } from "./needs.js";
@@ -50,20 +46,10 @@ export const GROUPS = {
   "issues-agents": (t, { issues }) => issues.agentsSamples(t),
   "issues-agents-all": (t, { issues }) => issues.allAgentsSamples(t),
   chat: chatSamples,
-  "hive-scene-none": () => sceneNoneSamples(),
-  "hive-scene-few": () => sceneFewSamples(),
-  "hive-scene-full": () => sceneFullSamples(),
-  "hive-scene-over-1": () => sceneOverSamples(1),
-  "hive-scene-over-2": () => sceneOverSamples(2),
-  "hive-scene-moving": () => sceneMovingSamples(),
-  "hive-scene-clouds-cards": () => sceneCloudCardsSamples(),
-  "hive-scene-clouds-machines-1": () => sceneCloudMachinesSamples(1),
-  "hive-scene-clouds-machines-2": () => sceneCloudMachinesSamples(2),
-  "hive-scene-clouds-more-cards-1": () => sceneMoreCloudCardsSamples(1),
-  "hive-scene-clouds-more-cards-2": () => sceneMoreCloudCardsSamples(2),
-  "hive-scene-clouds-more-machines-1": () => sceneMoreCloudMachinesSamples(1),
-  "hive-scene-clouds-more-machines-2": () => sceneMoreCloudMachinesSamples(2),
-  "hive-scene-clouds-moving": () => sceneMovingCloudSamples(),
+  "comb-none": () => combSamples(0),
+  "comb-few": () => combSamples(7),
+  "comb-full": () => combSamples(82), // As many as its window has cells.
+  "comb-over": () => combSamples(83),
   space: (t, { spaceView }) => spaceView.samples(t),
   "space-repos": (t, { spaceView }) => spaceView.repoSamples(t),
   "space-update": (t, { spaceView }) => spaceView.updateSamples(t),

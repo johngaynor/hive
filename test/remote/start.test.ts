@@ -340,7 +340,9 @@ function unfetched(t: TestContext, space: string): void {
 
 /** Each row is why no start of an issue is asked for, the issue, what makes it so before hive remote starts, what is said, with `<repo>` for the repo's name in the space, and what the space acme has, when its hive.yaml isn't the one that inSpace writes. */
 const NOT_STARTABLE: [why: string, issue: string, make: (t: TestContext, made: InAcme) => void, says: string, acme?: { file: string; factories?: string[] }][] = [
-  ["the space's hive.yaml names a factory that nobody has", "#12", () => {}, "No card starts in the space acme: <path> names the factory nosuch, which neither the space nor hive has.", { file: "factory: nosuch\n" }],
+  ["the space's hive.yaml names a factory that nobody has", "#12", () => {}, "No card starts in the space acme: <path> names the factory nosuch, which the space doesn't have.", { file: "factory: nosuch\n" }],
+  ["the space's hive.yaml names a factory of hive's", "#12", () => {}, "No card starts in the space acme: <path> names the factory hive:default, but hive ships no factories.", { file: "factory: hive:default\n" }],
+  ["the space's hive.yaml has a command with a key in it after hive:", "#12", () => {}, "No card starts in the space acme: <path> names a factory that hive can't find.", { file: 'factory: "hive:deploy --key abc123"\n' }],
   ["the space has no repo that hive can use", "#12", (_, { space, link }) => rmSync(path.join(space, "repos", link)), "No card starts in the space acme: The space has no repo that hive can use."],
   [
     "the factory isn't for the space's one repo",
@@ -413,7 +415,7 @@ const NOT_STARTABLE: [why: string, issue: string, make: (t: TestContext, made: I
     "the space's factory can't be found, and its hive.yaml names another for a link to a worktree of its one repo, which counts for no card",
     "#12",
     (_, { checkout, space }) => symlinkSync(makeWorktree(checkout, "A tree").folder, path.join(space, "repos/api")),
-    "No card starts in the space acme: <path> names the factory nosuch, which neither the space nor hive has.",
+    "No card starts in the space acme: <path> names the factory nosuch, which the space doesn't have.",
     { file: "factory: nosuch\nrepo-factories: { api: default }\n", factories: ["default"] },
   ],
   [
@@ -427,13 +429,13 @@ const NOT_STARTABLE: [why: string, issue: string, make: (t: TestContext, made: I
       writeFileSync(path.join(space, "hive.yaml"), `factory: nosuch\nrepo-factories: { api: default, ${link}: default }\n`);
       labelled(t, checkout, "api");
     },
-    "No card starts in the repo api of the space acme: <path> names the factory nosuch, which neither the space nor hive has.",
+    "No card starts in the repo api of the space acme: <path> names the factory nosuch, which the space doesn't have.",
   ],
   [
     "the space's factory can't be found, and hive can't read another space's factories, which list_spaces then says",
     "#12",
     shutBeta,
-    "No card starts in the space acme: <path> names the factory nosuch, which neither the space nor hive has.",
+    "No card starts in the space acme: <path> names the factory nosuch, which the space doesn't have.",
     { file: "factory: nosuch\n" },
   ],
   [

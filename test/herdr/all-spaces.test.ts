@@ -62,7 +62,7 @@ const alone = (cards: object[]) => says({ repo: "/code/api", label: null, cards,
 /** V3 in the space s1 of `spaces`, whose cards were read as `own`, with what Herdr kept from its last run. */
 async function v3(spaces: any[], own: object[] = [], kept: object = {}) {
   fakeHerdr();
-  (globalThis as any).window = { paint_path: () => ({ size_full: () => ({ kids: [] }) }) }; // Herdr's own, for the lines of Dependencies and the hive scene.
+  (globalThis as any).window = { paint_path: () => ({ size_full: () => ({ kids: [] }) }) }; // Herdr's own, for the lines of Dependencies and the comb of Needs you.
   newWorld({ layout: structuredClone(V3), spaces: structuredClone(spaces), kept });
   world.answer = (what: string, asked: any) => {
     if (what === "layout.select") find(world.layout, asked.stack).active = asked.child;
@@ -212,6 +212,17 @@ test("with ALL chosen, Needs you, Agents and the counts have the cards of two sp
   const { ids } = it.draw("issues");
   assert.deepEqual(drawn(ids.get("tab-Issues")).texts.map(({ text }) => text), ["Issues", "4"]);
   assert.deepEqual(["LAB-1", "LAB-2", "PHY-1", "PHY-2"].map((id) => [ids.has(`issue-${id}`), ids.has(`issue-card-${id}`)]), [[true, true], [true, false], [true, true], [true, false]]);
+});
+
+test("with ALL chosen, what the panel lists has the worktrees of every space that can't be opened, so that their cards keep their cells in the comb of Needs you", async () => {
+  const it = await v3([ONE, TWO]);
+  const { listed }: any = await import("../../herdr/mods/hive/all-spaces.js");
+  it.pick(ALL);
+  assert.deepEqual(listed().closed, [], "before the first read");
+  const read = groupsOf([{ space: ONE, repo: API }, { space: TWO, repo: WEB }]);
+  const shut = [API, WEB].map((repo) => `${repo}-worktrees/shut`);
+  await it.endAll(says({ ...read, reads: read.reads.map((one, i) => ({ ...one, closed: [shut[i]] })) }));
+  assert.deepEqual(listed().closed, shut);
 });
 
 /** An open issue of Linear, as issues.ts prints it. */

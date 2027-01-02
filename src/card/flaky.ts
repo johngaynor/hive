@@ -98,7 +98,7 @@ function caseOf({ name, file }: FailedTest): string {
   return file === undefined ? name : `${file} > ${name}`;
 }
 
-/** The text of the card for a test that failed in the run `failed`, which is flaky, in the form that a factory's step with `x-card` gives for a case that the change doesn't explain, such as the pr step of hive's factory default. It is the same for a factory with no such step. It names no folder or machine, since the issue can be public. */
+/** The text of the card for a test that failed in the run `failed`, which is flaky, in the form that a factory's step with `x-card` gives for a case that the change doesn't explain, such as the pr step of `factories/default` of johngaynor/hive-factories. It is the same for a factory with no such step. It names no folder or machine, since the issue can be public. */
 function cardText({ card, testCase, failed }: { card: string | null; testCase: string; failed: Entry }): string {
   const { commit, uncommitted } = failed;
   const on = commit === undefined ? "" : `It ran on the commit ${commit}${uncommitted === true ? ", with changes that weren't committed yet" : ""}.\n\n`;

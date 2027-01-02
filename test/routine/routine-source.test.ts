@@ -1,6 +1,6 @@
 // Which routines hive has: those at the commit that routines/source.yaml names,
-// those in routines/ of its checkout, and those of a factory that it ships or that
-// gets them from the factory that it extends.
+// those in routines/ of its checkout, and those of a space's factory, which has them
+// itself or gets them from the factory that it extends.
 // Starts hive: do, run
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -18,7 +18,7 @@ import { readOwnRoutine } from "../../src/routine/routine.ts";
 import { findRoutines, readSource, routinesOfFactory } from "../../src/routine/source.ts";
 import { extending, importing, sharedDefault, sharedRepo, strict, tempFolder, withImports, writeWorker } from "../factory/imports-shared.ts";
 import { ROUTINES, unfetchShipped } from "../factory/shipped-shared.ts";
-import { ROUTINE, answered, clonedHive, clonedRepo, commands, fakeClaude, inSpace } from "../fake-claude.ts";
+import { DEFAULT, ROUTINE, answered, clonedHive, clonedRepo, commands, fakeClaude, inSpace, ownDefault } from "../fake-claude.ts";
 import { FACTORY, asks } from "../fake-cli.ts";
 import { addRoutine, hive, stateOf } from "./routine-shared.ts";
 
@@ -206,12 +206,11 @@ test("a routine in routines/ of hive's checkout is listed by its name among thos
   assert.ok(message.includes("My prompt of flaky-tests.") && !message.includes("The prompt of flaky-tests."), message);
 });
 
-test("a routine of the factory that hive ships is used in place of one of its name at the commit, and of one in routines/ of hive's checkout", (t) => {
-  const { routines, run } = withOwn(t, "flaky-tests");
-  const ofFactory = path.join(routines, "../factories/default/routines");
-  for (const name of ["flaky-tests", "security"]) writeFileSync(path.join(addRoutine(ofFactory, name), "stages/find.md"), `The factory's prompt of ${name}.\n`);
+test("a routine of the space's factory is used in place of one of its name at the commit, and of one in routines/ of hive's checkout", (t) => {
+  const { run } = withOwn(t, "flaky-tests");
   const { checkout } = clonedRepo(t, { space: false });
-  inSpace(t, checkout, { file: "factory: hive:default\n" });
+  const ofFactory = path.join(ownDefault(inSpace(t, checkout)), "routines");
+  for (const name of ["flaky-tests", "security"]) writeFileSync(path.join(addRoutine(ofFactory, name), "stages/find.md"), `The factory's prompt of ${name}.\n`);
   const folder = reporting(t);
   for (const name of ["flaky-tests", "security"]) {
     const { status, stderr } = run(checkout, name);
@@ -260,7 +259,7 @@ test("while source.yaml can't be used, hive do starts the automation of a name, 
   writeFileSync(path.join(routines, "source.yaml"), `${GOOD}more: 1\n`);
   const claude = fakeClaude(t, [asks]);
   const { checkout } = clonedRepo(t, { space: false });
-  inSpace(t, checkout, { file: "factory: hive:default\n" }); // It has the automation update-readme.
+  cpSync(DEFAULT, ownDefault(inSpace(t, checkout)), { recursive: true }); // It has the automation update-readme.
   const before = stateOf(checkout);
   const none = run(checkout, "nope");
   assert.deepEqual([none.status, none.stdout, none.stderr], [1, "", "The routines that routines/source.yaml names can't be used:\n- routines/source.yaml: it has the key more, and it can have only source and path\n"]);

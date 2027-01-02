@@ -41,41 +41,33 @@ export function askNewest(): typeof newestOf {
 
 /** A factory that a space uses, as far as this needs it. These are parts of what SpaceListing of space.ts has, which can't be imported here, since that file imports this one. */
 interface Uses {
-  name: string;
-  whose: "space" | "hive" | "repo";
+  whose: "space" | "repo";
   folder: string;
 }
 
 /** The factories that a space and its repos use. */
 interface Using {
   uses?: Uses;
-  repos?: { name: string; uses?: Uses }[];
+  repos?: { uses?: Uses }[];
 }
 
 interface Listed extends Using {
   name: string;
-  factories: { name: string; whose: Uses["whose"]; folder: string }[];
 }
 
-/** Each factory that the space or one of its repos uses, once, with what its import files name, and the flag for each that uses it: none for the space itself. What a shared factory imports itself is left out, since that moves with it, and so are an import file with a problem, which listSpaces gives, and a factory that a repo holds itself, whose imports only a change to that repo moves. */
-function inUse(space: Using): { uses: Uses; flags: string[]; imports: Import[] }[] {
-  const used = new Map<string, { uses: Uses; flags: string[] }>();
-  for (const { uses, flag } of [{ uses: space.uses, flag: "" }, ...(space.repos ?? []).map(({ name, uses }) => ({ uses, flag: ` --repo ${asWord(name)}` }))]) {
-    if (uses === undefined || uses.whose === "repo") continue;
-    const known = used.get(uses.folder);
-    if (known === undefined) used.set(uses.folder, { uses, flags: [flag] });
-    else known.flags.push(flag);
-  }
-  return [...used.values()].map((one) => ({ ...one, imports: readImports(one.uses.folder).imports }));
+/** The folder of each factory of the space's own that it or one of its repos uses, once, with what its import files name. What a shared factory imports itself is left out, since that moves with it, and so are an import file with a problem, which listSpaces gives, and a factory that a repo holds itself, whose imports only a change to that repo moves. */
+function inUse(space: Using): { folder: string; imports: Import[] }[] {
+  const used = new Set([space, ...(space.repos ?? [])].flatMap(({ uses }) => (uses?.whose === "space" ? [uses.folder] : [])));
+  return [...used].map((folder) => ({ folder, imports: readImports(folder).imports }));
 }
 
 /** Each commit of a shared repo that a factory in use by `space` or one of its repos imports, as inUse gives them, with the newest one of `kept`, which keptNewest gives. It asks no one. */
 export function sharedOf(space: Using, kept: Map<string, Kept>): SharedImport[] {
-  return inUse(space).flatMap(({ uses, imports }) =>
+  return inUse(space).flatMap(({ folder, imports }) =>
     imports.map(({ owner, repo: name, commit }) => {
       const repo = `${owner}/${name}`;
       const newest = kept.get(repoKey(repo));
-      return { factory: uses.folder, repo, commit, ...(newest === undefined ? {} : { newest: newest.commit, asked: newest.asked }) };
+      return { factory: folder, repo, commit, ...(newest === undefined ? {} : { newest: newest.commit, asked: newest.asked }) };
     }),
   );
 }
@@ -91,29 +83,15 @@ export function sharedOf(space: Using, kept: Map<string, Kept>): SharedImport[] 
 export function sharedRepos(spaces: Listed[]): string[][] {
   const newest = askNewest();
   return spaces.map((space) => {
-    const lines = inUse(space).flatMap(({ uses, flags, imports }) =>
+    const lines = inUse(space).flatMap(({ imports }) =>
       imports.map(({ owner, repo, commit }) => {
         const at = `${owner}/${repo} at ${commit}`;
         const now = newest(owner, repo);
         if ("why" in now) return `${at}. ${now.why}`;
         if (now.commit === commit) return `${at}, the newest`;
-        return `${at}, and the newest is ${now.commit}. To move the space${moving(space, uses, `${owner}/${repo}`, flags)}`;
+        return `${at}, and the newest is ${now.commit}. To move the space: hive space update ${asWord(space.name)}`;
       }),
     );
     return [...new Set(lines)];
   });
-}
-
-/** How to move `space` to the newest commit of `source`, which the factory that it `uses` imports, as words that come after "To move the space". One of hive's moves only with hive, so the space gets one of its own, which extends the same shared one, or goes to the one that it has of that name, when that imports `source` too. `flags` has one for each that uses the factory, the space or a repo. */
-function moving(space: Listed, uses: Uses, source: string, flags: string[]): string {
-  const update = `hive space update ${asWord(space.name)}`;
-  if (uses.whose === "space") return `: ${update}`;
-  const set = `hive space factory ${asWord(space.name)}`;
-  const toOwn = (some: string[]) => some.map((flag) => `${set} ${asWord(`space:${uses.name}`)}${flag}`);
-  const own = space.factories.find(({ whose, name }) => whose === "space" && name === uses.name);
-  const isOfSource = own !== undefined && readImports(own.folder).imports.some((one) => `${one.owner}/${one.repo}`.toLowerCase() === source.toLowerCase());
-  if (isOfSource) return `: ${[...toOwn(flags), update].join(", and then ")}`;
-  // The first makes the space's own, and the rest go to that one, since --extend refuses a name that is taken.
-  const extend = [`${set} --extend ${asWord(uses.name)}${source === USUAL_SOURCE ? "" : ` --source ${source}`}${flags[0]}`, ...toOwn(flags.slice(1))].join(", and then ");
-  return own === undefined ? `: ${extend}` : `, first give its own factory ${uses.name} another name, since that one doesn't import ${source}, and then: ${extend}`;
 }

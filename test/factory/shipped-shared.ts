@@ -1,5 +1,5 @@
-// Gives the tests the repo that hive's own factories, factories/default and
-// factories/docs, import, and that routines/source.yaml has its routines in, and
+// Gives the tests the repo that hive's own factory, factories/default, imports,
+// and that routines/source.yaml has its routines in, and
 // the made-up one that the own factory of a test's space extends, so that no test
 // asks GitHub for them. It calls no test(), since test/count.ts loads it only once, and it
 // doesn't import fake-claude.ts, which calls it.
@@ -26,7 +26,7 @@ passingScore: 0.8
 samplingRate: 100`;
 
 /**
- * Each factory that hive ships, whose blueprint and bundle in hive-factories have
+ * Each factory of hive's own, whose blueprint and bundle in hive-factories have
  * its name too, with the name there of each worker of the test factory, the
  * settings of each skill of a worker there, by its folder's path from the
  * factory's, those of each automation there, by its name, and those of each scorer
@@ -49,7 +49,6 @@ const SHIPPED: Record<string, { workers: Record<string, string>; skills: Record<
       "card-done-right": `name: Card done right\ndescription: Whether the card, once it is through, did what it asked and nothing more.\nscopeMode: task\n${GRADES}`,
     },
   },
-  docs: { workers: { foreman: "writer", reviewer: "editor" }, skills: {}, automations: {}, scorers: {} },
 };
 
 /**
@@ -114,7 +113,7 @@ export function shippedRoutine(name: string, home = homedir()): string {
   return path.join(home, ".hive/sources/exact", host, owner, repo, commit, at, name);
 }
 
-/** Where hive keeps what the one import of hive's own folder `own`, such as factories/docs, gives, once it has fetched that, in `home`. */
+/** Where hive keeps what the one import of hive's own folder `own`, such as factories/default, gives, once it has fetched that, in `home`. */
 function importOf(home: string, own: string): string {
   const { imports, problems } = readImports(path.join(import.meta.dirname, "../..", own));
   if (imports.length !== 1) throw new Error(`${own} has to have one import: ${problems.join(", ")}`);
@@ -139,7 +138,7 @@ export function writeOwnDefault(space: string): void {
 }
 
 /**
- * Puts hive's routines, what hive's own factories import and the factory that
+ * Puts hive's routines, what hive's own factory imports and the factory that
  * writeOwnDefault extends in `home`, where hive keeps what it has fetched, at the
  * commit that routines/source.yaml and the import files name, so only once for each
  * home. The last is a plain copy of the test factory. Each that hive's own import is

@@ -84,7 +84,7 @@ const DOCS_TEST = "test/docs.test.ts";
 /** The test of the list TIMES and of how the test files are dealt out by it, which is the area shards. A change to that list, also when it is deleted, runs it. */
 const SHARDS_TEST = "test/shards.test.ts";
 
-/** The folder of the factories that hive ships, each in a folder of its own. A change to a file of one, also when it is deleted, runs the area factory and the test files that name that factory. */
+/** The folder of the factories that hive's repo holds for its own cards, each in a folder of its own. A change to a file of one, also when it is deleted, runs the area factory and the test files that name that factory. */
 const FACTORIES = "factories/";
 
 /** What begins the line near the top of a test file that names the hive commands it starts, after which they come with commas between. */
