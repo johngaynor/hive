@@ -192,8 +192,8 @@ export interface Here {
   stop: () => Promise<void>;
 }
 
-/** Runs the dispatcher of this process's home folder in this process, with times so short that a test can wait for them. `looked` is told each time that it has looked whether to rent machines. */
-export async function dispatchHere(t: TestContext, times: { hold?: number; lease?: number; alone?: number }, port = 0, looked: (leaving: string[]) => void = () => {}): Promise<Here> {
+/** Runs the dispatcher of this process's home folder in this process, with times so short that a test can wait for them, or so long that none runs out during it. `looked` is told each time that it has looked whether to rent machines. */
+export async function dispatchHere(t: TestContext, times: { hold?: number; lease?: number; alone?: number; back?: number }, port = 0, looked: (leaving: string[]) => void = () => {}): Promise<Here> {
   const stopping = new AbortController();
   let [own, said] = [0, ""];
   const running = dispatch(port, { listening: (at) => (own = at), says: (text) => (said += `${text}\n`), looked }, stopping.signal, times);
