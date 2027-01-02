@@ -49,15 +49,21 @@ const without = (all, key) => Object.fromEntries(Object.entries(all).filter(([ot
 /** Whether anything that was started may still run, so that there is something to look at. */
 export const isNoted = () => Object.keys(notes()).length > 0;
 
-/** How the instance stands: its `button`, whether that `can` be pressed, which it can't while a press is under way, and `why` the last press failed, or null. */
+/** What tells whether an instance is among those that were started and may still run, as they are now, also once they have changed. */
+export function startedNow() {
+  const all = notes();
+  return (folder, name) => noteKey(folder, name) in all;
+}
+
+/** How the instance stands: whether it was `started` here and may still run, which it is from the press of Start, its `button`, whether that `can` be pressed, which it can't while a press is under way, and `why` the last press failed, or null. */
 export function devLine(folder, name, now) {
   const key = noteKey(folder, name);
   const note = notes()[key];
-  if (note === undefined) return { button: "Start", can: true, why: refused.get(key) ?? null };
-  if (note.pid === null) return { button: "Start", can: now - note.at >= STARTS_MS, why: null };
+  if (note === undefined) return { started: false, button: "Start", can: true, why: refused.get(key) ?? null };
+  if (note.pid === null) return { started: true, button: "Start", can: now - note.at >= STARTS_MS, why: null };
   const stop = presses().stops[keyOf(processOf(note))];
-  if (confirming.has(key)) return { button: "Stop", can: false, why: null };
-  return { button: "Stop", can: !stop || Boolean(stop.why) || now - stop.at >= STOPS_MS, why: stop?.why ?? null };
+  if (confirming.has(key)) return { started: true, button: "Stop", can: false, why: null };
+  return { started: true, button: "Stop", can: !stop || Boolean(stop.why) || now - stop.at >= STOPS_MS, why: stop?.why ?? null };
 }
 
 /** The process of a note, in the form that stopRunning takes. */

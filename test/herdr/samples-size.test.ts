@@ -64,6 +64,19 @@ test("the samples' group rent-table draws a Reset beside each figure that is set
   assert.deepEqual(tables.map((ids) => ids.get("settings-rent-low-wait-reset")?.alpha), [undefined, 1, 0.5, 1]);
 });
 
+test("the samples' group dev-tile draws a row up and started by hive, up and started outside, down with a tab, down with none, and with no url", () => {
+  newWorld();
+  const [, draw] = groups.find(([name]) => name === "dev-tile")!;
+  const states = new Set(draw(THEME, {}).flatMap((sample) => {
+    const { ids } = read(sample);
+    return [...ids.keys()].filter((id) => /^dev-tile-row-\d+$/.test(id)).map((id) => {
+      const i = id.slice("dev-tile-row-".length);
+      return `${ids.get(`dev-tile-light-${i}`)?.fill ?? "no light"}, ${read(ids.get(id)).texts.at(-1)!.text}`;
+    });
+  }));
+  for (const state of ["ansi2, Stop", "ansi2, up", "dim, Stop", "dim, Start", "no light, Start"]) assert.ok(states.has(state), state);
+});
+
 for (const name of ["routines", "routines-across", "routines-all"]) {
   test(`the samples' group ${name} draws a heading over the routines that are inherited and one over those that the factory adds`, () => {
     newWorld();

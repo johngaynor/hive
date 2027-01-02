@@ -57,7 +57,9 @@ const WRONG: [dev: string, problem: string][] = [
   ["[{url: file:///etc/hosts}]", URL('"file:///etc/hosts"')],
   ["[{url: }]", URL('""')],
   ["[{url: {port: 1}}]", URL('{"port":"1"}')],
-  ["[{}, {url: http://localhost:1}]", "two entries have no name"],
+  ["[{url: http://}]", 'the url "http://" isn\'t a valid URL'],
+  ["[{url: http://localhost:99999}]", 'the url "http://localhost:99999" isn\'t a valid URL'],
+  ["[{}, {url: http://localhost:1}]","two entries have no name"],
   ["[{name: web}, {name: api}, {name: web}]", "two entries have the name web"],
   ["[{name: Web}, {url: nowhere}]", NAME('"Web"')],
 ];

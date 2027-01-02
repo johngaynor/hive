@@ -25,7 +25,7 @@ export interface DevRead {
 }
 
 const NAME = /^[a-z0-9-]+$/;
-const URL = /^https?:\/\//;
+const WEB = /^https?:\/\//;
 
 /** A reason that can be shown, on one line. */
 const unusable = (problem: string): DevRead => ({ instances: [], problem: plain(inOneLine(problem)) });
@@ -88,7 +88,8 @@ function wrongWith(entry: unknown, n: number, before: DevInstance[]): string | n
   const [other] = Object.keys(others);
   if (other !== undefined) return `entry ${n} has the key ${other}, which hive doesn't know`;
   if (name !== undefined && (typeof name !== "string" || !NAME.test(name))) return `the name ${shown(name)} can have only the letters a to z, digits and -`;
-  if (url !== undefined && (typeof url !== "string" || !URL.test(url))) return `the url ${shown(url)} has to start with http:// or https://`;
+  if (url !== undefined && (typeof url !== "string" || !WEB.test(url))) return `the url ${shown(url)} has to start with http:// or https://`;
+  if (url !== undefined && !URL.canParse(url)) return `the url ${shown(url)} isn't a valid URL`; // Such as one with no host, or with a port over 65535.
   if (!before.some((one) => one.name === (name ?? null))) return null;
   return name === undefined ? "two entries have no name" : `two entries have the name ${name}`;
 }
