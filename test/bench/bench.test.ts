@@ -125,7 +125,7 @@ test("hive bench runs only the tasks that --task names, once each with no --runs
   const box = path.dirname(checkout);
   const commit = commitToOrigin();
   writeSuite(suite, Object.fromEntries(["one", "two", "three", "four"].map((slug) => [slug, { commit }])));
-  // Each goes on only once two have started, and then stays a while, so that a third one that starts too early is seen.
+  // Each goes on only once two have started, and then stays a while, so that a third one that starts too early is seen. Of what is beside its trial, it counts neither a start's repo nor the file that is there while hive makes a repo.
   const claude = claudeThat(
     t,
     [done(1)],
@@ -133,7 +133,7 @@ test("hive bench runs only the tasks that --task names, once each with no --runs
 touch "${box}/started/$$" "${box}/at-work/$$"
 until [ "$(ls "${box}/started" | wc -l)" -ge 2 ]; do sleep 0.05; done
 sleep 1
-echo "$(ls "${box}/at-work" | wc -l) $(ls ../../.. | grep -vc -- '-start$')" >> "${box}/seen"`,
+echo "$(ls "${box}/at-work" | wc -l) $(ls ../../.. | grep -Evc -- '(-start|[.]hive-making)$')" >> "${box}/seen"`,
     `rm "${box}/at-work/$$"`,
   );
   // At a start, they pass only while no other start's repo is there, so each is removed before the next is made.
