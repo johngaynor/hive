@@ -106,6 +106,7 @@
 0.2 test/herdr/mac-tile.test.ts
 1.6 test/herdr/machine-runs.test.ts
 1.6 test/herdr/machine.test.ts
+0.3 test/herdr/merges.test.ts
 0.7 test/herdr/mod-check.test.ts
 1.0 test/herdr/needs.test.ts
 0.2 test/herdr/pieces.test.ts

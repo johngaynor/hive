@@ -616,7 +616,7 @@ test("the This Mac tile is drawn by the part that the layout names, which reads 
   assert.deepEqual(world.asked.map(([, [file]]: [string, string[]]) => path.basename(file!)), ["machine.ts"]);
 });
 
-test("the tile Needs you draws the cards that the panel read, in the design's frame, and reads only whether macOS has Reduce motion on itself", async () => {
+test("the tile Needs you draws the cards that the panel read, in the design's frame, and reads only what merged and whether macOS has Reduce motion on itself", async () => {
   start();
   world.kept["hive-seen"] = { repo: "/code/api", cards: [{ id: "LAB-1", title: "Export orders", name: "export", folder: "/code/export", status: "Stuck", since: Date.now(), steps: ["plan", "build"], at: 1 }] };
   world.props = byId(world.layout, "v3-needs-tile").content.props;
@@ -630,6 +630,7 @@ test("the tile Needs you draws the cards that the panel read, in the design's fr
   assert.deepEqual([edge, corner], ["border", 8], "a border, as round as the layout cuts the tile's corners");
   assert.deepEqual([world.asked, world.runs], [[], []]);
   assert.deepEqual(world.motionAsked, [["defaults", ["read", "com.apple.universalaccess", "reduceMotion"]]]);
+  assert.deepEqual(world.mergesAsked, [["/code/api"]]);
 });
 
 /** Each row is a card, by what it has that another hasn't, and what the dialog that a click on its row opens has. */

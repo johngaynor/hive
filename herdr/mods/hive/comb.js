@@ -1,37 +1,57 @@
 // The comb of the tile Needs you: a cell for each card in flight, which is every status
-// but Finished, filled from the bottom by how far along the card is. It says which cell
-// each card has, and which lights the picture is made of. comb-picture.js paints them. It
-// imports nothing of Herdr's, so that the tests can run it.
+// but Finished, filled from the bottom by how far along the card is, and one for each card
+// that merged in the last 24 hours, its cap. Under it is a strip of those 24 hours with the
+// merges of each. It says which cell each of them has, and which lights the picture is made
+// of. comb-picture.js paints them. It imports nothing of Herdr's, so that the tests can run it.
 //
 // The cell of a card that needs you blinks in red, with a dotted ring that grows out from
-// it. The picture goes by the number of the frame, which Frames counts, or is asked for
-// as one that stands still, where such a cell is steadily red and has no ring.
+// it. As a card merges, its cell flashes, and a ring of the edges of the cells around it
+// runs outward, as a fainter one does when a card goes to its next step. The picture goes
+// by the number of the frame, which Frames counts, or is asked for as one that stands
+// still, where a cell that needs you is steadily red and there is no ring and no flash.
 //
-// The lattice, the order of its cells and the look of an empty cell, of a card in flight
-// and of one that needs you are those of the design's own code, test/herdr/comb-reference.js,
-// which the tests hold this to, light for light. Two things differ in how cells are handed
-// out: the first card gets the cell nearest to the middle of the window, which there depends
-// on chance, and a row below the window that has no room for a cell, as every second one in
-// a narrow tile, is passed over. What else the design has isn't here: the shimmer of a card
-// whose tests run, the rings as a card merges or goes to its next step, cards that were
-// merged, the strip of hours and the machines.
+// A card merges in the events file before its worktree goes, and the two are read apart. So
+// a card that is gone keeps its cell as it was until a read of the merges that began after
+// that has ended, which says whether the cell gets a cap or is empty.
+//
+// The lattice, the order of its cells and the look of all of this are those of the design's
+// own code, test/herdr/comb-reference.js, which the tests hold this to, light for light.
+// Three things differ: the first card gets the cell nearest to the middle of the window,
+// which there depends on chance, a row below the window that has no room for a cell, as
+// every second one in a narrow tile, is passed over, and a cap is grey from 23 hours on and
+// not just after that, as the merges of the strip's oldest block are. What else the design
+// has isn't here: the shimmer of a card whose tests run, and the machines.
 import { NEEDS } from "./answers.js";
 
 /** The colours of the lights, by their number in the picture. 0 is no light, 1 to 5 are the design system's grey-5 to grey-1, 6 to 12 honey-dark, honey-shadow, honey-deep, honey, honey-light, honey-pale and honey-glint, 13 is unreachable and 14 reachable. */
 export const COLORS = ["", "#444444", "#585858", "#6c6c6c", "#949494", "#bcbcbc", "#875f00", "#af8700", "#d78700", "#ffaf00", "#ffd75f", "#ffd787", "#ffffd7", "#ff5f5f", "#00d700"];
 const EMPTY = 1;
+const DIM = 2;
 const GREY = 3;
+const LIGHTER = 4;
+const DARK = 6;
+const SHADOW = 7;
 const DEEP = 8;
 const HONEY = 9;
 const PALE = 11;
+const GLINT = 12;
 const RED = 13;
+
+const HOUR = 60 * 60 * 1000;
+/** How many hours back a merge shows, which is also how many blocks the strip has. */
+const HOURS = 24;
 
 /** How big a light is, and how far each is from the next, in pixels. */
 export const LIGHT = 2;
 export const PITCH = 3;
-/** How many lights the picture is high. Of these, the comb's window has the rows before WINDOW. Under it is room that stays dark. */
+/** How many lights the picture is high. Of these, the comb's window has the rows before WINDOW. */
 const HIGH = 57;
-const WINDOW = 48;
+export const WINDOW = 48;
+/** The row of lights that is the line of each hour in the strip, and how many merges of an hour have a row over that at most. */
+const LINE = 55;
+const MOST = 5;
+/** The rows of lights that the strip can have, its line last. */
+export const STRIP = Array.from({ length: MOST + 1 }, (_, i) => LINE - MOST + i);
 /** How many lights at each side of the picture have no cell. */
 const SIDE = 14;
 /** The row of lights that the middles of the first row of cells are on, and how far apart those of two rows are. */
@@ -44,8 +64,11 @@ const ROWS = 11;
 const TILE = 240;
 /** How much higher than the picture the tile is at least: 22 for the padding of 10 and the border of 1 at its top and its bottom, 20 for a head row on one line, 8 for the gap under that, and 4 to spare. */
 const AROUND = 54;
+/** How high the words under the strip are, and how far under the picture. */
+export const WORDS = 14;
+export const WORDS_GAP = 4;
 /** How high the tile is asked to be with only the comb. What it lists comes on top of that, as heightOf in needs.js says. */
-export const TILE_HIGH = Math.max(TILE, AROUND + HIGH * PITCH);
+export const TILE_HIGH = Math.max(TILE, AROUND + HIGH * PITCH + WORDS_GAP + WORDS);
 /** What the frame of a tile takes of its width: a padding of 12 and a border of 1 at each side. */
 const FRAME = 26;
 /** How much of the room inside the frame the picture leaves free at least. */
@@ -56,6 +79,33 @@ export function pictureOf(width) {
   const gw = Math.max(0, Math.floor((width - FRAME - SPARE) / PITCH));
   const wide = gw * PITCH;
   return { gw, wide, high: HIGH * PITCH, left: Math.max(0, Math.round((width - FRAME - wide) / 2)) };
+}
+
+/** Where the blocks of the strip are in a picture that is `gw` lights across: the first light of each, and how many lights `wide` each is, with one free before the next. There are none where a block would have no light. */
+export function blocksOf(gw) {
+  const apart = Math.floor((gw - 16) / HOURS);
+  if (apart < 2) return { starts: [], wide: 0 };
+  const first = Math.floor((gw - (HOURS * apart - 1)) / 2);
+  return { starts: Array.from({ length: HOURS }, (_, i) => first + i * apart), wide: apart - 1 };
+}
+
+/** The words under the strip, and where each is, in pixels from the left of the picture, which is `gw` lights across, or from its right for the last. There are none with no strip. */
+export function wordsOf(gw) {
+  const { starts, wide } = blocksOf(gw);
+  if (starts.length === 0) return [];
+  const end = (starts.at(-1) + wide - 1) * PITCH + LIGHT;
+  return [...[["-24h", 0], ["-18h", 6], ["-12h", 12], ["-6h", 18]].map(([word, block]) => ({ word, left: starts[block] * PITCH })), { word: "now", right: gw * PITCH - end }];
+}
+
+/** How long ago a merge was at `now`, in milliseconds. One that is a little later than that, as by another clock, counts as just now. */
+const ageOf = ({ time }, now) => Math.max(0, now - Date.parse(time));
+const isOfDay = (merge, now) => ageOf(merge, now) < HOURS * HOUR;
+
+/** How many of `merges` each block of the strip has at `now`, the oldest hour first. The hours are counted back from now. */
+export function hoursOf(merges, now) {
+  const counts = Array(HOURS).fill(0);
+  for (const merge of merges) if (isOfDay(merge, now)) counts[HOURS - 1 - Math.floor(ageOf(merge, now) / HOUR)]++;
+  return counts;
 }
 
 /** How many rows of its cell a card fills that has `at` of its `steps` behind it. */
@@ -119,11 +169,28 @@ const RINGS = Array.from({ length: 6 }, (_, i) => {
 /** How far to the left of the cell's middle, and up from it, the biggest ring goes. To the right and down it goes one less. */
 export const RING = 8;
 
+/** For how many frames the cell of a card that has just merged flashes. */
+const FLASH = 4;
+/** For how many frames the edges of a ring run outward, and how many cells further in each. */
+const RUN = 16;
+const SPEED = 0.9;
+/** The colour of the edges that a ring has reached when it has run `far`, in cells. */
+const runColor = (isMerge, far) => (isMerge ? (far < 5 ? HONEY : DEEP) : far < 4 ? LIGHTER : far < 9 ? GREY : DIM);
+
 /** Whether the row of cells `row` is whole inside the window. */
 const isInside = (row) => row * DOWN + TOP + UP < WINDOW - 1;
 
 /** What puts a card before another as they take their cells: the run that started first, then those whose start isn't known, by how long they have stood as they do. */
 const byStart = (a, b) => (a.started ?? Infinity) - (b.started ?? Infinity) || a.since - b.since || (a.folder < b.folder ? -1 : 1);
+
+/** What tells a merge from the others. */
+const keyOf = ({ repo, worktree, time }) => JSON.stringify([repo, worktree, time]);
+
+/** Whether `merge` is that of `card`: of its worktree, and not from before its run started, as one of an earlier card in the same folder is. A card whose start isn't known has none. */
+const isOf = (merge, card) => card !== undefined && merge.worktree === card.folder && card.started !== null && Date.parse(merge.time) >= card.started;
+
+/** The merges when nobody says any: a read that has ended found none, and nothing is to be waited for. */
+const NO_MERGES = { list: [], begun: 0, ended: Infinity };
 
 /** How long a frame of the picture is. */
 export const FRAME_MS = 110;
@@ -155,54 +222,104 @@ export class Comb {
   rowsN = 0;
   /** The cells that a card can have, by their place in `hex`, in the order that they are taken. */
   order = [];
-  /** The cell of each card, by its folder. */
+  /** The cell of each card, by its folder. One that merged has a cap instead. */
   seats = new Map();
-  /** The cards that have a cell and were there at the last look. */
+  /** The card in each of those cells as it was last there, by its folder. */
+  known = new Map();
+  /** How many reads of the merges had begun when each card that is gone was first missed, by its folder. It keeps its cell until a later one has ended. */
+  gone = new Map();
+  /** The cards to draw in their cells: those that were there at the last look, and those that are gone and keep theirs for now. */
   cards = [];
+  /** The step that each card was last seen on, by its folder. */
+  steps = new Map();
   /** The frame in which each card that needs you began to, by its folder. */
   needing = new Map();
+  /** The merges that the strip counts, as merges.ts gives them, and the cap of each that has a cell, by keyOf: the `merge`, its `cell`, and the frame `from` which it flashes, or null for one that didn't take the cell of its card. */
+  merges = [];
+  caps = new Map();
+  /** The rings that run: the cell in whose middle each began, the frame `from` which it runs, and whether a merge began it, or else a card that went to its next step. */
+  runs = [];
   /** The Herdr space, the repo and the width that this is laid out for. */
   of = null;
 
   /**
-   * Gives each card in flight a cell. `at` is what the panel last read, as `listed` of all-spaces.js gives it, `cards` its
-   * cards as they show, as needsOf in needs.js has them, `width` how wide the tile is, and `frame` the number of the frame now. A card keeps its
-   * cell from one look to the next, also through a read that misses it. In another space or repo, or at another width, the
-   * cells are handed out afresh.
+   * Gives each card in flight and each merge of the last 24 hours a cell. `at` is what the panel last read, as `listed` of
+   * all-spaces.js gives it, `cards` its cards as they show, as needsOf in needs.js has them, `width` how wide the tile is,
+   * and `frame` the number of the frame now. `merges` has as `list` the merges, or null before they are first read, how many
+   * reads of them have `begun`, and which of these was the last that `ended`. A card keeps its cell from one look to the next,
+   * also through a read that misses it, and its merge caps that cell. In another space or repo, or at another width, the
+   * cells are handed out afresh, once the merges there have been read.
    */
-  look(at, cards, width, frame = 0) {
+  look(at, cards, width, frame = 0, merges = NO_MERGES, time = Date.now()) {
     if (!Number.isFinite(width)) return; // Herdr has yet to say how wide the tile is.
     const of = JSON.stringify([at.space, at.repo, width]);
     if (of !== this.of) this.layOut(of, pictureOf(width).gw);
+    if (merges.list === null) return;
+    this.merges = merges.list;
     if (at.cards === undefined || (at.problem && at.cards.length === 0)) return; // Not read, so what was there stays.
     const now = new Map(cards.filter(({ status }) => status !== "Finished").map((card) => [card.folder, card]));
     const isRead = new Set(cards.map(({ folder }) => folder));
     // A card may still be under way though it isn't there: any, while a repo's cards are missing, and one whose worktree can't be opened.
     const maybeThere = (folder) => !isRead.has(folder) && (at.unread?.length > 0 || at.closed?.includes(folder));
-    for (const folder of this.seats.keys()) if (!now.has(folder) && !maybeThere(folder)) this.seats.delete(folder);
-    for (const { folder } of [...now.values()].filter(({ folder }) => !this.seats.has(folder)).sort(byStart)) {
+    const merged = new Map(merges.list.filter((merge) => isOfDay(merge, time)).map((merge) => [keyOf(merge), merge]));
+    for (const key of this.caps.keys()) if (!merged.has(key)) this.caps.delete(key);
+    for (const [key, merge] of merged) {
+      const { worktree } = merge;
+      if (this.caps.has(key) || !this.seats.has(worktree) || !isOf(merge, now.get(worktree) ?? this.known.get(worktree))) continue;
+      const cell = this.seats.get(worktree);
+      this.caps.set(key, { merge, cell, from: frame });
+      this.runs.push({ cell, from: frame, isMerge: true });
+      this.leave(worktree);
+    }
+    for (const folder of this.seats.keys()) {
+      if (now.has(folder) || maybeThere(folder)) this.gone.delete(folder);
+      else if (!this.gone.has(folder)) this.gone.set(folder, merges.begun);
+      if (this.gone.has(folder) && merges.ended > this.gone.get(folder)) this.leave(folder);
+    }
+    const hasMerged = (card) => [...merged.values()].some((merge) => isOf(merge, card));
+    const without = [
+      ...[...now.values()].filter((card) => !this.seats.has(card.folder) && !hasMerged(card)).map(({ folder, started, since }) => ({ folder, started, since, take: (cell) => this.seats.set(folder, cell) })),
+      ...[...merged].filter(([key]) => !this.caps.has(key)).map(([key, merge]) => ({ folder: key, started: Date.parse(merge.time), since: 0, take: (cell) => this.caps.set(key, { merge, cell, from: null }) })),
+    ];
+    for (const { take } of without.sort(byStart)) {
       const cell = this.pick();
       if (cell === null) break;
-      this.seats.set(folder, cell);
+      take(cell);
     }
-    this.cards = [...this.seats.keys()].filter((folder) => now.has(folder)).map((folder) => now.get(folder));
+    for (const folder of this.seats.keys()) if (now.has(folder)) this.known.set(folder, now.get(folder));
+    this.cards = [...this.seats.keys()].filter((folder) => now.has(folder) || this.gone.has(folder)).map((folder) => this.known.get(folder));
     for (const folder of this.needing.keys()) if (!this.seats.has(folder)) this.needing.delete(folder);
-    for (const { folder, status } of this.cards) {
+    for (const { folder, status, steps, at } of this.cards) {
       if (!NEEDS.includes(status)) this.needing.delete(folder);
       else if (!this.needing.has(folder)) this.needing.set(folder, frame);
+      if (steps.length === 0) continue; // They can't be read now, which says nothing of where it is.
+      if (at > this.steps.get(folder) && at < steps.length) this.runs.push({ cell: this.seats.get(folder), from: frame, isMerge: false });
+      this.steps.set(folder, at);
     }
+    this.runs = this.runs.filter(({ from }) => frame - from < RUN);
     this.trim();
   }
 
-  /** Whether a card needs you, without which the picture is the same in every frame. */
-  get moves() {
-    return this.cards.some(({ folder }) => this.needing.has(folder));
+  /** Takes the card in `folder` out of its cell. */
+  leave(folder) {
+    for (const by of [this.seats, this.known, this.gone, this.steps]) by.delete(folder);
   }
 
-  /** Starts a lattice of this width, with no cards. */
+  /** How many reads of the merges had begun when the last of the cards went that keep their cells for now, for which a later one has to end, or null with none. */
+  get awaits() {
+    return this.gone.size === 0 ? null : Math.max(...this.gone.values());
+  }
+
+  /** Starts a lattice of this width, with no cards and no merges. */
   layOut(of, gw) {
-    Object.assign(this, { of, gw, hex: [], rowsN: 0, order: [], seats: new Map(), cards: [], jit: numbersFrom(5) });
+    Object.assign(this, { of, gw, hex: [], rowsN: 0, order: [], cards: [], merges: [], runs: [], jit: numbersFrom(5) });
+    for (const by of [this.seats, this.known, this.gone, this.steps, this.caps]) by.clear();
     while (isInside(this.rowsN)) this.grow();
+  }
+
+  /** The cells that are taken. */
+  get taken() {
+    return new Set([...this.seats.values(), ...[...this.caps.values()].map(({ cell }) => cell)]);
   }
 
   /** Adds a row of cells. Those inside the window are taken from the middle out, with some chance in it, and those below it row by row. */
@@ -226,7 +343,7 @@ export class Comb {
   /** The first cell that is free, or null in a tile too narrow for any. The lattice grows until it has one. */
   pick() {
     if (this.order.length === 0) return null; // The window has a row of each of the two kinds, so no row below it has a cell either.
-    const taken = new Set(this.seats.values());
+    const { taken } = this;
     for (;;) {
       const free = this.order.find((i) => !taken.has(i));
       if (free !== undefined) return free;
@@ -234,12 +351,13 @@ export class Comb {
     }
   }
 
-  /** Takes away the last rows while they are below the window and have no card. */
+  /** Takes away the last rows while they are below the window and have no card and no cap. A ring from a cell there goes too. */
   trim() {
-    const last = Math.max(-1, ...[...this.seats.values()].map((i) => this.hex[i].row));
+    const last = Math.max(-1, ...[...this.taken].map((i) => this.hex[i].row));
     while (!isInside(this.rowsN - 1) && this.rowsN - 1 > last) this.rowsN--;
     this.hex = this.hex.filter(({ row }) => row < this.rowsN);
     this.order = this.order.filter((i) => i < this.hex.length);
+    this.runs = this.runs.filter(({ cell }) => cell < this.hex.length);
   }
 
   /** What each card that needs you has over its cell in `frame`, or in the still picture for null: the cell's middle, as `cx` and `cy`, the `middle` lights and those of the `ring`, which is empty while there is none, by how far each is from it. */
@@ -252,21 +370,55 @@ export class Comb {
     return { cx, cy, middle: MIDDLE, ring: frame === null ? [] : (RINGS[(frame - this.needing.get(folder)) % ROUND] ?? []) };
   }
 
-  /** The picture in `frame`, or the one that stands still for null: the colour of each light, as its number in COLORS, row by row. Without `withAlarms`, it has neither the rings nor the lights at the middle of the cards that need you, but still the colour of their edges. */
-  compose(frame = 0, withAlarms = true) {
+  /** The colours of the caps that there are at `now`, by their cell: that of the `edge` and of what fills it, as `fill`. */
+  capsAt(frame, now) {
+    return new Map([...this.caps.values()].filter(({ merge }) => isOfDay(merge, now)).map(({ merge, cell, from }) => {
+      const age = ageOf(merge, now);
+      const isLast = age >= (HOURS - 1) * HOUR;
+      const flashes = frame !== null && from !== null && frame - from < FLASH;
+      return [cell, { edge: isLast ? GREY : DEEP, fill: flashes ? GLINT : age < HOUR ? SHADOW : isLast ? DIM : DARK }];
+    }));
+  }
+
+  /** The rings that there are in `frame`: where the middle of each is, how `far` it has run, and its `color`. */
+  runsAt(frame) {
+    if (frame === null) return [];
+    return this.runs.filter(({ from }) => frame - from < RUN).map(({ cell, from, isMerge }) => {
+      const far = (frame - from) * SPEED;
+      return { x: this.hex[cell].cx, y: this.hex[cell].cy, far, color: runColor(isMerge, far) };
+    });
+  }
+
+  /** The picture in `frame`, or the one that stands still for null, at the time `now`, by which the merges age: the colour of each light, as its number in COLORS, row by row. Without `withAlarms`, it has neither the dotted rings nor the lights at the middle of the cards that need you, but still the colour of their edges. */
+  compose(frame = 0, withAlarms = true, now = Date.now()) {
     const { gw, hex } = this;
     const grid = new Uint8Array(gw * HIGH);
     const set = (x, y, color) => {
       if (y >= 0 && y < WINDOW) grid[y * gw + x] = color; // A cell that shows is never cut off at the sides, and nor is a ring, which has room there.
     };
-    const alarm = frame === null || Math.floor(frame / BLINK) % 2 === 0 ? RED : GREY;
-    for (const { cx, cy, vis } of hex) if (vis) for (const [x, y] of EDGE) set(cx + x, cy + y, EMPTY);
+    const setRow = (y, from, to, color) => {
+      if (y >= 0 && y < WINDOW) grid.fill(color, y * gw + from, y * gw + to + 1); // In one call, which Herdr does far faster than one for each light.
+    };
+    const isOdd = frame !== null && Math.floor(frame / BLINK) % 2 === 1;
+    const alarm = isOdd ? GREY : RED;
+    const caps = this.capsAt(frame, now);
+    const runs = this.runsAt(frame);
+    hex.forEach(({ cx, cy, vis }, i) => {
+      if (!vis || cy - UP >= WINDOW) return;
+      let color = caps.get(i)?.edge ?? EMPTY;
+      for (const run of runs) {
+        const away = Math.hypot(cx - run.x, cy - run.y) / 10;
+        if (run.color > color && away > 0.5 && Math.abs(away - run.far) < 0.6) color = run.color;
+      }
+      for (const [x, y] of EDGE) if (!(grid[(cy + y) * gw + cx + x] > color)) set(cx + x, cy + y, color); // A light that two cells share has the brighter colour.
+    });
+    for (const [i, { fill }] of caps) for (const [y, from, to] of FILL) setRow(hex[i].cy + y, hex[i].cx + from, hex[i].cx + to, fill);
     for (const { folder, at, steps } of this.cards) {
       const { cx, cy } = hex[this.seats.get(folder)];
       const filled = filledRows(at, steps.length);
       FILL.slice(0, filled).forEach(([y, from, to], k) => {
         const color = k === filled - 1 ? PALE : k < filled * 0.45 ? DEEP : HONEY;
-        for (let x = from; x <= to; x++) set(cx + x, cy + y, color);
+        setRow(cy + y, cx + from, cx + to, color);
       });
       const needs = this.needing.has(folder);
       for (const [x, y] of EDGE) set(cx + x, cy + y, needs ? alarm : HONEY);
@@ -275,6 +427,13 @@ export class Comb {
       for (const [x, y] of middle) set(cx + x, cy + y, alarm);
       for (const [x, y] of ring) set(cx + x, cy + y, RED); // The cell of a card after this one goes over it, as in the design.
     }
+    const { starts, wide } = blocksOf(gw);
+    const counts = hoursOf(this.merges, now);
+    starts.forEach((start, i) => {
+      const [line, row] = i === HOURS - 1 ? [isOdd ? HONEY : SHADOW, HONEY] : i === 0 ? [DIM, GREY] : [SHADOW, DEEP];
+      grid.fill(line, LINE * gw + start, LINE * gw + start + wide);
+      for (let k = 1; k <= Math.min(MOST, counts[i]); k++) grid.fill(row, (LINE - k) * gw + start, (LINE - k) * gw + start + wide);
+    });
     return grid;
   }
 }

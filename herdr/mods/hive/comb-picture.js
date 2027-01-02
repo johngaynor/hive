@@ -10,21 +10,29 @@
 // What a card that needs you has over its cell, which is the light at its middle and its
 // ring, is painted over all the cells, in a box of its own. Painted with the cells, each
 // size of the ring would give the cells that it crosses new shapes.
+//
+// The strip of the last 24 hours is painted block by block, each of which is its line and
+// the rows over it. The words under it are text, and no part of the picture.
 import { PathBuilder, div } from "gpui-kit";
 import { NEEDS } from "./answers.js";
-import { ASIDE, COLORS, Comb, EDGE, FILL, LIGHT, PITCH, RING, TILE_HIGH, UP, pictureOf } from "./comb.js";
+import { ASIDE, COLORS, Comb, EDGE, FILL, LIGHT, PITCH, RING, STRIP, TILE_HIGH, UP, WINDOW, WORDS, WORDS_GAP, blocksOf, pictureOf, wordsOf } from "./comb.js";
 
 /** How big the box of a cell or a ring is, in pixels. What is in it is at its top left and is smaller, but in this one each pixel is a whole 2 percent. */
 const BOX = 50;
+/** How many lights beside each other fit in it. */
+const ACROSS = 16;
+/** The size of the words under the strip. */
+const TEXT = 11;
 const percent = (px) => `${(100 * px) / BOX}%`;
 
 /** The paths that were built, by where their lights are. */
 const built = new Map();
 
-/** The path of these `lights`, each by how many lights it is from the left and the top of its box. */
-function pathOf(lights) {
-  const key = lights.join(" ");
+/** The path of these `rows` of lights, each by how many lights it is from the top of its box, and its first and its last from the left. Rows and not lights, since this is called for each colour of each cell in every drawing, and the key of a full cell's lights takes long to make. */
+function pathOf(rows) {
+  const key = rows.join(" ");
   if (!built.has(key)) {
+    const lights = rows.flatMap(([y, from, to]) => Array.from({ length: to - from + 1 }, (_, i) => [from + i, y]));
     const path = lights.reduce((path, [x, y]) => {
       const [left, right, top, bottom] = [x * PITCH, x * PITCH + LIGHT, y * PITCH, y * PITCH + LIGHT].map(percent);
       return path.add_polygon([[left, top], [right, top], [right, bottom], [left, bottom]], true);
@@ -34,31 +42,30 @@ function pathOf(lights) {
   return built.get(key);
 }
 
-/** A box whose corner is this many lights from the left and the top of the picture, with these lights of each colour. */
+/** A box whose corner is this many lights from the left and the top of the picture, with these rows of lights of each colour, as pathOf takes them. */
 function boxOf(x, y, colors) {
   return div().absolute().left(x * PITCH).top(y * PITCH).w(BOX).h(BOX)
-    .children(colors.map(([color, lights]) => div().absolute().left(0).top(0).size_full().child(globalThis.window.paint_path(pathOf(lights), COLORS[color]).size_full())));
+    .children(colors.map(([color, rows]) => div().absolute().left(0).top(0).size_full().child(globalThis.window.paint_path(pathOf(rows), COLORS[color]).size_full())));
 }
 
-/** The picture of `comb` in a tile that is `width` wide, which the comb has looked at, in `frame`, or standing still for null. `whole` is what the comb composes for that. What is in it goes by its corner. */
-export function paintComb(comb, width, frame, whole = comb.compose(frame)) {
+/** The picture of `comb` in a tile that is `width` wide, which the comb has looked at, in `frame`, or standing still for null, at the time `now`. `whole` is what the comb composes for that. What is in it goes by its corner. */
+export function paintComb(comb, width, frame, now = Date.now(), whole = comb.compose(frame, true, now)) {
   const { gw, wide, high, left } = pictureOf(width);
-  const grid = comb.moves ? comb.compose(frame, false) : whole;
+  const grid = comb.alarms(frame).length > 0 ? comb.compose(frame, false, now) : whole;
   const painted = new Set(); // The lights of the edges so far, since cells beside each other share some.
   const cells = comb.hex.filter(({ vis }) => vis).map(({ cx, cy }) => {
     const edges = new Map();
     for (const [x, y] of EDGE) {
       const at = (cy + y) * gw + cx + x;
-      const color = grid[at] ?? 0; // None for a light over the picture or under it.
+      const color = cy + y < WINDOW ? (grid[at] ?? 0) : 0; // None for a light over the picture or under the window, where the strip is.
       if (color === 0 || painted.has(at)) continue;
       painted.add(at);
-      add(edges, color, [x + ASIDE, y + UP]);
+      add(edges, color, [y + UP, x + ASIDE, x + ASIDE]);
     }
     const fills = new Map();
     for (const [y, from, to] of FILL) {
-      const color = grid[(cy + y) * gw + cx + from] ?? 0;
-      if (color === 0) continue;
-      for (let x = from; x <= to; x++) add(fills, color, [x + ASIDE, y + UP]);
+      const color = cy + y < WINDOW ? (grid[(cy + y) * gw + cx + from] ?? 0) : 0;
+      if (color !== 0) add(fills, color, [y + UP, from + ASIDE, to + ASIDE]);
     }
     return boxOf(cx - ASIDE, cy - UP, [...edges, ...fills]);
   });
@@ -66,17 +73,41 @@ export function paintComb(comb, width, frame, whole = comb.compose(frame)) {
     const over = new Map();
     for (const [x, y] of [...middle, ...ring]) {
       const at = (cy + y) * gw + cx + x;
-      if (whole[at] !== grid[at]) add(over, whole[at], [x + RING, y + RING]); // Else a card after it is over it, or it is under the window.
+      if (whole[at] !== grid[at]) add(over, whole[at], [y + RING, x + RING, x + RING]); // Else a card after it is over it, or it is under the window.
     }
     return boxOf(cx - RING, cy - RING, [...over]);
   });
-  return div().id("needs-comb").relative().left(left).flex_none().w(wide).h(high).children(cells).children(alarms);
+  return div().id("needs-comb").relative().left(left).flex_none().w(wide).h(high).children(cells).children(alarms).children(stripOf(whole, gw));
 }
 
-/** Adds a light to those of its colour. */
-function add(lights, color, light) {
-  if (!lights.has(color)) lights.set(color, []);
-  lights.get(color).push(light);
+/** The boxes of the blocks of the strip, from the lights of the picture. A block that is wider than a box has several. */
+function stripOf(lights, gw) {
+  const { starts, wide } = blocksOf(gw);
+  const pieces = Array.from({ length: Math.ceil(wide / ACROSS) }, (_, i) => i * ACROSS);
+  return starts.flatMap((start) => pieces.map((from) => {
+    const colors = new Map();
+    for (const y of STRIP) {
+      const color = lights[y * gw + start];
+      if (color !== 0) add(colors, color, [y - STRIP[0], 0, Math.min(ACROSS, wide - from) - 1]);
+    }
+    return boxOf(start + from, STRIP[0], [...colors]);
+  }));
+}
+
+/** The words under the strip of a tile that is `width` wide, which say how long ago the blocks over them were. With no strip, the room for them is empty. */
+export function paintWords(t, width) {
+  const { gw, wide, left } = pictureOf(width);
+  return div().id("needs-hours").relative().left(left).flex_none().w(wide).h(WORDS_GAP + WORDS).text_size(TEXT).line_height(WORDS / TEXT).text_color(t.dim)
+    .children(wordsOf(gw).map(({ word, ...at }) => {
+      const box = div().id(`needs-hour${word}`).absolute().top(WORDS_GAP).h(WORDS);
+      return ("right" in at ? box.right(at.right) : box.left(at.left)).child(word);
+    }));
+}
+
+/** Adds a row of lights to those of its colour. */
+function add(rows, color, row) {
+  if (!rows.has(color)) rows.set(color, []);
+  rows.get(color).push(row);
 }
 
 /** What `herdr-app check` draws, so that a mistake in the picture fails it: the whole picture in a tile 768 wide with this many cards, which have got to every step in turn. The first `needy` of them need you, each status in turn. There is a picture for each of the `frames`, where null is the one that stands still. */
@@ -86,4 +117,18 @@ export function combSamples(count, needy = 0, frames = [0]) {
   const comb = new Comb();
   comb.look({ cards }, cards, 768);
   return frames.map((frame) => div().id(`comb-sample-${count}-${needy}-${frame}`).flex_none().w(768).h(TILE_HIGH).child(paintComb(comb, 768, frame)));
+}
+
+/** The same with 40 cards, of which 20 then merge and one goes to its next step, beside a merge of each of the last 24 hours, in `frame`, or standing still for null. Both begin in the frame 0. */
+export function mergedSamples(t, frame) {
+  const steps = ["plan", "build", "review", "qa", "pr"];
+  const now = Date.now();
+  const cards = Array.from({ length: 40 }, (_, i) => ({ folder: `/code/${i}`, status: "Working", steps, at: i % 4, started: 0, since: i }));
+  const merge = (worktree, hours) => ({ repo: "/code", worktree, time: new Date(now - hours * 3_600_000).toISOString() });
+  const before = Array.from({ length: 24 }, (_, i) => merge(`/gone/${i}`, i + 0.5));
+  const comb = new Comb();
+  const look = (cards, list) => comb.look({ cards }, cards, 768, 0, { list, begun: 1, ended: 1 }, now);
+  look(cards, before);
+  look(cards.map((card, i) => (i === 39 ? { ...card, at: card.at + 1 } : card)), [...before, ...cards.slice(0, 20).map(({ folder }) => merge(folder, 0))]);
+  return [div().id(`comb-merged-${frame}`).flex_none().w(768).h(TILE_HIGH).child(paintComb(comb, 768, frame, now)).child(paintWords(t, 768))];
 }
