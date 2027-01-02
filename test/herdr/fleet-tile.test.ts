@@ -289,7 +289,7 @@ for (const [tile, left, hasAll, track] of WIDTHS) {
 }
 
 for (const bar of [false, true]) {
-  test(`with the bottom bar ${bar ? "on" : "off"}, the Fleet tile reads this Mac and the others as Compute comes on and then every 5 seconds, but not while Overview, Cards or Settings shows or the window is hidden`, async (t) => {
+  test(`with the bottom bar ${bar ? "on" : "off"}, the Fleet tile reads this Mac and the others as Compute comes on and then every 5 seconds, but not while Overview or Settings shows or the window is hidden`, async (t) => {
     const { draw, round, look, show, every } = await fleet(t, says(TWO), { view: "overview", kept: { "hive-bar": bar } });
     assert.ok(every.includes(5000));
     draw();
@@ -331,7 +331,6 @@ type Views = { show: (view: string) => void };
 /** Each row is how the reads pause, and how they start again. */
 const PAUSES: [what: string, pause: (views: Views) => void, resume: (views: Views) => void][] = [
   ["Overview showed", ({ show }) => show("overview"), ({ show }) => show("compute")],
-  ["Cards showed", ({ show }) => show("cards"), ({ show }) => show("compute")],
   ["Settings showed", ({ show }) => show("settings"), ({ show }) => show("compute")],
   ["the window was hidden", () => (world.visible = false), () => (world.visible = true)],
 ];

@@ -14,7 +14,7 @@
 // Dependencies or Issues, and when you go to a space with another team or set another one.
 // While ALL is chosen, that goes for the issues of every space, and those of the space you
 // are in are read besides, but not on a click, so that its lists are back at once when ALL
-// ends. The tile Pipeline goes by whichever of the two shows.
+// ends.
 import { div } from "gpui-kit";
 import { InputState, v_flex } from "gpui-base";
 import { checking, window } from "herdr";

@@ -3,7 +3,7 @@
 // drawn again.
 import { div } from "gpui-kit";
 
-/** How often a card's time is drawn again, which counts in minutes, in issues-section.js and in the tiles Needs you and Pipeline. */
+/** How often a card's time is drawn again, which counts in minutes, in issues-section.js and in the tile Needs you. */
 export const AGE_MS = 30_000;
 
 /** The colour of each status. */

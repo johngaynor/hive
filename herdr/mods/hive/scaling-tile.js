@@ -165,10 +165,10 @@ function figures(t, id, data, range) {
     .child(figure(t, refused, refused > 0 ? t.ansi1 : t.foreground, "refused"));
 }
 
-/** A figure in that colour over its words, or a faint dash. card-timeline-tile.js draws its own in another `size`. */
-export function figure(t, value, color, words, size = FIGURE) {
+/** A figure in that colour over its words, or a faint dash. */
+function figure(t, value, color, words) {
   return v_flex().flex_none().gap(FIGURE_GAP)
-    .child(div().flex_none().font_family(MONO).text_size(size).line_height(1).font_semibold().text_color(value === DASH ? t.dim : color).child(String(value)))
+    .child(div().flex_none().font_family(MONO).text_size(FIGURE).line_height(1).font_semibold().text_color(value === DASH ? t.dim : color).child(String(value)))
     .child(div().flex_none().h(TEXT).text_size(11).line_height(LINE).child(words));
 }
 
@@ -180,8 +180,8 @@ function unread(t, id, data) {
   return [div().id(`${id}-unread`).flex_none().w_full().h(TEXT).truncate().text_size(11).line_height(LINE).text_color(t.ansi1).tooltip(why).child(why.replace(/\s+/g, " "))];
 }
 
-/** The choice of range, one of `names`, with the picked one filled, in a thin border as the design has it. Only the others take a click. flow-tile.js has it too, as it has `figure` and `heading`. */
-export function choices(t, id, names, range, pick) {
+/** The choice of range, one of `names`, with the picked one filled, in a thin border as the design has it. Only the others take a click. */
+function choices(t, id, names, range, pick) {
   return h_flex().id(`${id}-ranges`).flex_none().p(2).gap(2).rounded(7).border_1().border_color(t.input).children(names.map((name) => {
     const choice = h_flex().id(`${id}-ranges-${name}`).flex_none().h(20).px(9).items_center().rounded(5).text_size(11).child(name);
     if (name === range) return choice.bg(t.foreground).text_color(t.background).font_semibold();
@@ -199,7 +199,7 @@ function chartPart(t, id, data, range, high) {
 }
 
 /** What a part of a tile is of, with a line after it, up to what is put in next, if anything. */
-export function heading(t, words) {
+function heading(t, words) {
   return h_flex().flex_none().w_full().gap(GAP).items_center().text_size(11)
     .child(div().flex_none().text_size(10).text_color(t.dim).child(words))
     .child(div().flex_1().h(1).bg(t.border));

@@ -7,7 +7,7 @@
 // it is read. Resuming a stuck card and telling it something share one key, so
 // that only one of them is sent.
 
-/** The statuses of a card that needs you, in the order of the rows of the tile Needs you. The tile Pipeline goes by them too. */
+/** The statuses of a card that needs you, in the order of the rows of the tile Needs you. */
 export const NEEDS = ["Asking", "Approve?", "Stuck", "See PR", "No PR"];
 
 /** The card as it shows. One whose answer or resume is on its way is as good as running, though the panel has yet to read it so. `sent` is a map, with the text of each answer by its key, or null for a resume. */
@@ -135,6 +135,15 @@ export function whyUnread({ cards, closed }, folder) {
   const card = cards.find((one) => one.folder === folder);
   if (card?.status !== "Stuck" || card.resume || card.answer) return null;
   return card.steps.length > 0 && card.at >= card.steps.length ? null : card.text;
+}
+
+/** Whether the read `at`, which hasn't a card, had its repo's cards and could open its worktree if that were there. The card is given by its `folder`, the main folder of its repo, as `repo`, and the `name` that it had for that in a space with several repos, or null in one with one. In the same Herdr space, the cards can be those of another repo, or none, when hive can't use the space. */
+export function hasReadOf({ repo, repos, unread, closed }, { folder, repo: its, name }) {
+  if (closed?.includes(folder)) return false;
+  if (repo) return repo === its;
+  // By its main folder when the card had no name for it, since the space had one repo then.
+  const now = repos?.find((one) => (name === null ? one.folder === its : one.name === name));
+  return now !== undefined && !unread?.some((one) => one.name === now.name);
 }
 
 /** Whether what the panel `read` shows that hive has gone on with `card` since something was sent to it, by the key of its part `of`: asks, resume or answer. A read that failed shows nothing, since its cards are from before, and nor does one with no cards yet, or one that couldn't open the card's worktree or read its run. A card that isn't among those read counts as gone, so the caller has to know that it would be there. */

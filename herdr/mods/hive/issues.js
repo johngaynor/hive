@@ -33,7 +33,7 @@
 // settings. A click on either pill reads them too. Nothing is read while the
 // window can't be seen, or for a space with no team, or before main.js has
 // read the space, which says of which teams its repos are. This also keeps each
-// space's team. The tile Pipeline shows those in Todo from the same read, by issuesHere.
+// space's team.
 //
 // In the folder of a space with several repos, the issues are those of every team
 // that a repo of the space names in its hive.yaml, in one list, and only when none
@@ -47,13 +47,12 @@
 // a repo of any space names, and of the team set for a space whose repos name none, in one
 // read, whatever label of a space they have. Each row of Issues has the name of its space
 // as a Tag, by its label, or no space, and pointing at a card of Dependencies names it too.
-// One that has a card in any of the spaces is marked, and has its steps. The tile Pipeline
-// shows those in Todo of all of them too. Those of the space you are in are then read
-// besides, so that they are there at once when ALL ends.
+// One that has a card in any of the spaces is marked, and has its steps. Those of the space
+// you are in are then read besides, so that they are there at once when ALL ends.
 import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, spaces, window } from "herdr";
-import { allChosen, choiceOfAll, teamsSeen } from "./all-spaces.js";
+import { choiceOfAll, teamsSeen } from "./all-spaces.js";
 import { COLORS, smallBar, stepBars, stepsTip } from "./card-look.js";
 import { foundIssues } from "./find.js";
 import { graphOf, subIssueCounts, subIssueKinds } from "./graph.js";
@@ -134,9 +133,9 @@ const ISSUES = [
   { id: "i1", identifier: "LAB-131", title: "Sort the orders by date", state: { name: "In Progress", type: "started", position: 1.5 }, parent: { id: "i2" }, labels: ["Space/api"], blockers: [{ id: "i2" }] },
   { id: "i2", identifier: "LAB-130", title: "A title that is so long that it can't fit on one row of the panel, however wide that is", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, labels: ["Space/api"], blockers: [], subIssues: [{ type: "completed", trashed: false }, { type: "started", trashed: false }, { type: "backlog", trashed: false }, { type: "canceled", trashed: false }, { type: "backlog", trashed: true }] },
 ].map((issue) => ({ url: `https://linear.app/acme/issue/${issue.identifier}`, subIssues: [], ...issue }));
-/** A team's issues as they were read, in the space api, and the same when a later read failed. The samples of the tile Pipeline have them too. */
-export const READ = { teams: ["LAB"], list: ownIssues(ISSUES, "Space/api"), all: ISSUES, label: "Space/api", repos: null, problem: null };
-export const STALE = { ...READ, problem: "Couldn't reach Linear. Check your connection, and try again." };
+/** A team's issues as they were read, in the space api, and the same when a later read failed. */
+const READ = { teams: ["LAB"], list: ownIssues(ISSUES, "Space/api"), all: ISSUES, label: "Space/api", repos: null, problem: null };
+const STALE = { ...READ, problem: "Couldn't reach Linear. Check your connection, and try again." };
 /**
  * What `herdr-app check` draws, so that a mistake in any of the states fails it: the list, the issues, and the search.
  * Herdr's check gives all the samples together little time, so only what the lists draw differently is here for each of
@@ -157,15 +156,15 @@ export const SAMPLES = [
 ];
 /** The same issues in the folder of a space with several repos, of two teams: i7 has no repo, i9 the name of none of them, and the others one of the two. */
 const ACROSS = ISSUES.map((issue, i) => ({ ...issue, labels: [...issue.labels, ...({ i7: [], i9: ["Repo/docs"] }[issue.id] ?? [["Repo/web", "Repo/orders-api"][i % 2]])] }));
-export const READ_ACROSS = { ...READ, teams: ["LAB", "WEB"], list: ownIssues(ACROSS, READ.label), all: ACROSS, repos: [{ name: "orders", links: ["orders", "orders-api"] }, { name: "web", links: ["web"] }] };
+const READ_ACROSS = { ...READ, teams: ["LAB", "WEB"], list: ownIssues(ACROSS, READ.label), all: ACROSS, repos: [{ name: "orders", links: ["orders", "orders-api"] }, { name: "web", links: ["web"] }] };
 /** What `herdr-app check` draws of such a space, as SAMPLES has it. */
 export const ACROSS_SAMPLES = [
   ["issues", { ...READ_ACROSS, problem: `WEB: ${STALE.problem}` }, ""],
   ["issues", { ...READ_ACROSS, list: [] }, ""],
   ["issues", { ...READ_ACROSS, teams: ["LAB"], list: null, unread: [{ name: "web", why: "hive.yaml can't be used, since it isn't YAML." }, { name: "docs", why: "fatal: not a git repository" }] }, ""],
 ];
-/** The same issues with ALL chosen, as EVERY has them: those of the space api go by the links of its repos, and the others by their label alone. The samples of the tile Pipeline have them too. */
-export const READ_ALL = { ...READ_ACROSS, list: ACROSS, label: null, repos: null, every: true, unseen: null, groups: [{ spaceName: "api", links: READ_ACROSS.repos }, { spaceName: "web", links: null }] };
+/** The same issues with ALL chosen, as EVERY has them: those of the space api go by the links of its repos, and the others by their label alone. */
+const READ_ALL = { ...READ_ACROSS, list: ACROSS, label: null, repos: null, every: true, unseen: null, groups: [{ spaceName: "api", links: READ_ACROSS.repos }, { spaceName: "web", links: null }] };
 /** What `herdr-app check` draws of them, as SAMPLES has it. */
 export const ALL_SAMPLES = [
   ["issues", READ_ALL, ""],
@@ -175,9 +174,6 @@ export const ALL_SAMPLES = [
   ["issues", { ...READ_ALL, teams: [], list: null, unseen: "node ended with 1" }, ""],
   ["issues", { ...READ_ALL, teams: [], list: null, missing: [{ name: "web", why: "fatal: not a git repository" }] }, ""],
 ];
-
-/** The Issues of the newest section there has been, by whose they are, HERE or EVERY, which other tiles go by, so that Linear is asked only once. */
-const newest = new Map();
 
 /** The label of the space you are in, or null when it can't be told. Just after you go to another space, what was read is still of the one before, whose label isn't this one's. */
 function labelHere() {
@@ -223,17 +219,10 @@ export const EVERY = {
   },
 };
 
-/** What the section of Dependencies and Issues has of the issues that it lists, as `state` gives it, for another tile to show: those of the space you are in, or of every space while ALL is chosen. It reads nothing. Before there is a section, it is as while the teams are looked for. */
-export function issuesHere() {
-  const every = allChosen();
-  return newest.get(every ? EVERY : HERE)?.state() ?? { teams: [], list: null, problem: null, looking: true, every };
-}
-
 export class Issues {
   /** `whose` is HERE or EVERY. */
   constructor(whose = HERE) {
     this.whose = whose;
-    newest.set(whose, this);
   }
 
   /** The key of the teams that `list` and `problem` are of, as `whose` gives it, and the open issues read, or null before the first. */
@@ -337,10 +326,10 @@ function repoOf(issue, { repos = null, every = false, groups = [] }) {
 }
 
 /** What the tag of an issue with no label of a space says with ALL chosen, when no one label can be named. */
-export const NO_SPACE = "No watch starts it from Todo until it has the label of its space";
+const NO_SPACE = "No watch starts it from Todo until it has the label of its space";
 
 /** The tag of an issue with no label of a space, whose tooltip, `tip`, says what comes of that. */
-export function noSpaceTag(t, id, tip) {
+function noSpaceTag(t, id, tip) {
   return div().id(id).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.muted).tooltip(tip).child("no space");
 }
 
@@ -504,7 +493,7 @@ function depCard(t, { issue, space, left, top, width, height }, card, lit, point
 }
 
 /** Whether the note on the issues, of what `state` of Issues gives, says that something couldn't be read, and so is in red. */
-export const isWrong = ({ teams, problem, unread = [], unseen = null, missing = [] }) => Boolean(problem) || unread.length > 0 || unseen !== null || (missing.length > 0 && teams.length === 0);
+const isWrong = ({ teams, problem, unread = [], unseen = null, missing = [] }) => Boolean(problem) || unread.length > 0 || unseen !== null || (missing.length > 0 && teams.length === 0);
 
 /** What the search finds of the space's own issues, as `shown`, and an element with the note above them, when there is one, and the line that the search found none, which is for the caller to add its list to. */
 function noted(t, { teams, list, problem, unread = [], looking = false, every = false, unseen = null, missing = [] }, search) {
