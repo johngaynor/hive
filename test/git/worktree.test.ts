@@ -5,8 +5,8 @@ import path from "node:path";
 import { test } from "node:test";
 import { keepDesign, keptDesignFolder, ownDesignFolder } from "../../src/repo/design.ts";
 import { HiveError } from "../../src/error.ts";
-import { git, ignoreFolder } from "../../src/git/git.ts";
-import { cardName, dropWorktree, makeWorktree, pullDefaultBranch } from "../../src/git/worktree.ts";
+import { fileOf, git, ignoreFolder } from "../../src/git/git.ts";
+import { cardName, dropWorktree, makeWorktree, pullDefaultBranch, removeWorktree } from "../../src/git/worktree.ts";
 import { REAL_COMMANDS, TAMPERED, clonedRepo, modeOf, setEnv, tamperedRepo } from "../fake-claude.ts";
 
 const CARD = "Add a --json flag";
@@ -215,6 +215,41 @@ for (const [what, fetch] of FETCHES) {
       assert.equal(await fetch(checkout), latest);
       const folder = [`${checkout}-worktrees/add-a-json-flag`, checkout].find((folder) => existsSync(folder))!;
       assert.equal(readFileSync(path.join(folder, "hive.yaml"), "utf8"), REAL_COMMANDS, "its files are that commit's too");
+    });
+  }
+}
+
+/** Each row does what has hive fetch from origin, once `plant` has made FETCH_HEAD in the git folder of a checkout a link, and checks that it brought in what is new there. */
+const LINKED: [what: string, run: (repo: ReturnType<typeof clonedRepo>, plant: (checkout: string) => void) => void | Promise<void>][] = [
+  ["starting a card", ({ checkout, commitToOrigin }, plant) => {
+    const latest = commitToOrigin();
+    plant(checkout);
+    assert.equal(git(makeWorktree(checkout, CARD).folder, "rev-parse", "HEAD"), latest);
+    assert.equal(git(checkout, "rev-parse", "refs/remotes/origin/main"), latest);
+  }],
+  ["bringing the default branch up to date", async ({ checkout, commitToOrigin }, plant) => {
+    const latest = commitToOrigin();
+    plant(checkout);
+    assert.equal(await pullDefaultBranch(checkout), "main");
+    for (const ref of ["refs/heads/main", "refs/remotes/origin/main"]) assert.equal(git(checkout, "rev-parse", ref), latest);
+  }],
+  ["removing a merged card's worktree whose pull request went on", ({ checkout, commitToOrigin }, plant) => {
+    const worktree = makeWorktree(checkout, CARD);
+    const latest = commitToOrigin();
+    plant(worktree.folder);
+    assert.equal(removeWorktree(worktree, latest), null);
+    assert.equal(existsSync(worktree.folder), false);
+  }],
+];
+
+for (const [what, run] of LINKED) {
+  for (const [file, text] of [["a file, leaves it as it was", "Mine\n"], ["a file that isn't there, makes none", null]] as const) {
+    test(`${what}, with FETCH_HEAD a link to ${file}`, async (t) => {
+      const repo = clonedRepo(t);
+      const elsewhere = path.join(path.dirname(repo.checkout), "elsewhere");
+      if (text !== null) writeFileSync(elsewhere, text);
+      await run(repo, (checkout) => symlinkSync(elsewhere, fileOf(checkout, "FETCH_HEAD")));
+      assert.equal(existsSync(elsewhere) ? readFileSync(elsewhere, "utf8") : null, text);
     });
   }
 }
