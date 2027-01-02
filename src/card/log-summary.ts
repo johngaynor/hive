@@ -104,7 +104,7 @@ function sentBackLines(entries: Entry[]): string[] {
  * by its name and when its run began, first finished the step it goes to before
  * it first finished the step it leaves. Going by the first finishes leaves out
  * the way forward again after a send-back. It names no step: it reads only what
- * the lines have. The tile Flow in Herdr goes by it too.
+ * the lines have.
  */
 export function sendBacks(entries: Entry[]): { entry: Entry; to: string }[] {
   /** Where in `done` each step of each card was first done, by the card, its run and the step. */

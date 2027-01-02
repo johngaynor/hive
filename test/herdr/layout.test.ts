@@ -20,15 +20,13 @@ test("just herdr links the layout hive-v3 alone into Herdr's folder, and removes
   assert.deepEqual(removed, ["hive", "hive-v2"]);
 });
 
-test("in hive-v3, Needs you over Chat is a column of its own at the left, outside the stack of the views, two parts wide to the three of the stack's side, and Flow is 400 wide", () => {
+test("in hive-v3, Needs you over Chat is a column of its own at the left, outside the stack of the views, and two parts wide to the three of the stack's side", () => {
   const v3 = JSON.parse(readFileSync(here("herdr/layouts/hive-v3.json"), "utf8"));
   const [left, right, ...more] = byId(v3, "v3-columns").children;
   assert.deepEqual([left.id, left.size, right.id, right.size, more], ["v3-left", { weight: 2 }, "v3-right", { weight: 3 }, []]);
   assert.equal(byId(v3, "v3-columns").divider.width, 6);
   assert.deepEqual(left.children.map(({ id }: any) => id), ["v3-needs", "chat"]);
   const views = byId(right, "v3-views");
-  assert.deepEqual(views.children.map(({ id }: any) => id), ["v3-overview", "v3-cards", "v3-compute", "v3-settings", "v3-routines", "v3-terminal"]);
+  assert.deepEqual(views.children.map(({ id }: any) => id), ["v3-overview","v3-compute", "v3-settings", "v3-routines", "v3-terminal"]);
   const inViews = new Set(nodes(views).map(({ id }) => id));
-  assert.deepEqual(nodes(left).map(({ id }) => id).filter((id) => inViews.has(id)), [], "so a switch of view leaves it as it is");
-  assert.deepEqual(byId(views, "v3-flow").size, { px: 400 });
-});
+  assert.deepEqual(nodes(left).map(({ id }) => id).filter((id) => inViews.has(id)), [], "so a switch of view leaves it as it is");});

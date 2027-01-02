@@ -107,18 +107,6 @@ export function lookInto(data, spec) {
   return `Look into this Mac${spec === "" ? "" : `, ${spec}`}: ${pastOf(rows, data.update)}. Its readings: ${readings.join(", ")}.`;
 }
 
-/**
- * The median of the times, which of an even number is the mean of the two in the middle, or null with none.
- * @param {number[]} times
- * @returns {number | null}
- */
-export function median(times) {
-  if (times.length === 0) return null;
-  const sorted = [...times].sort((a, b) => a - b);
-  const half = sorted.length / 2;
-  return (sorted[Math.ceil(half) - 1] + sorted[Math.floor(half)]) / 2;
-}
-
 /** 7h 53m, 6d 4h, 23d. */
 export function upFor(seconds) {
   const minutes = Math.floor(seconds / 60);

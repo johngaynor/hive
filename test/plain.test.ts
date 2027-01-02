@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { plain as drawnPlain } from "../herdr/mods/hive/plain.js";
 import { plain } from "../src/plain.ts";
 
 const ORDINARY = "Café, naïve\n\t👩‍💻 🎉\n日本語\nمرحبا";
@@ -22,3 +23,8 @@ const TEXTS: [what: string, text: string, shown: string][] = [
 for (const [what, text, shown] of TEXTS) {
   test(`plain text shows ${what} as it should`, () => assert.equal(plain(text), shown));
 }
+
+test("the panel's signs for control characters are those that hive prints", () => {
+  const all = Array.from({ length: 0x100 }, (_, code) => `a${String.fromCharCode(code)}b`).join("") + "\r\n␛é🐝";
+  assert.equal(drawnPlain(all), plain(all));
+});

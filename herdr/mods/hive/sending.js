@@ -20,9 +20,8 @@
 // seen.js has all that hive hasn't been seen to take, and a new tile Needs you looks
 // at those, from the first look on.
 import { appHome, exec } from "herdr";
-import { hasGoneOn, mayResume, maySend, mayTell, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken, whyUnread } from "./answers.js";
+import { hasGoneOn, hasReadOf, mayResume, maySend, mayTell, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken, whyUnread } from "./answers.js";
 import { seenEach, seenIn } from "./all-spaces.js";
-import { hasReadOf } from "./card-pick.js";
 import { sent, tellSent, tellUnderWay, tellUnsent, underWay, unsent } from "./seen.js";
 import { openAnswer } from "./tabs.js";
 

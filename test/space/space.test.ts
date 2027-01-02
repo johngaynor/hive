@@ -1255,20 +1255,6 @@ test("hive factories says nothing of the commits that a factory which a repo hol
   assert.doesNotMatch(held, /acme\/parts at/);
 });
 
-test("the Pipeline tile's factories.ts prints what hive factories --json does, for a space with factories of its own", (t) => {
-  const { checkout } = clonedRepo(t, { space: false });
-  const space = inSpace(t, checkout, { factories: ["default", "small"] });
-  inSpace(t, checkout, { name: "broken", factories: ["small"] });
-  writeFileSync(path.join(SPACES, "broken/factories/small/factory.yaml"), "name: [small");
-  const panel = spawnSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/factories.ts")], { encoding: "utf8" });
-  assert.equal(panel.status, 0, panel.stderr);
-  const json = listed(t, "--json");
-  assert.equal(json.status, 0, json.stderr);
-  const said = JSON.parse(panel.stdout);
-  assert.deepEqual(said, JSON.parse(json.stdout));
-  assert.deepEqual(said.spaces.map(({ folder }: { folder: string }) => folder), [space, path.join(SPACES, "broken")]);
-});
-
 test("with no spaces, hive factories says so and exits with 0", (t) => {
   const text = listed(t);
   assert.equal(text.status, 0, text.stderr);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hasGoneOn, maySend, mayResume, mayTell, shownAs, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken } from "../../herdr/mods/hive/answers.js";
+import { hasGoneOn, hasReadOf, maySend, mayResume, mayTell, shownAs, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken } from "../../herdr/mods/hive/answers.js";
 
 const asks = (key = "q1") => ({ key, text: "Should it have a header line?\nI recommend yes.", quick: "yes", command: ["node", "cli.ts", "answer"] });
 /** A card that asks something, as cards.ts gives it. */
@@ -49,6 +49,33 @@ for (const [what, read, before, after, goneOn] of LOOKS) {
 test("before the panel has read any cards, nothing shows that hive has gone on with one", () => {
   assert.equal(hasGoneOn({} as any, card(), "asks"), false);
 });
+
+const ONE_REPO = { repo: "/code/api" };
+const SEVERAL = { repo: null, repos: [{ name: "api", folder: "/code/api" }, { name: "web", folder: "/code/web" }], unread: [] };
+const unreadIn = (name: string) => ({ ...SEVERAL, unread: [{ name, why: "It is broken." }] });
+/** A card that the reads below don't have, by its repo's main folder, and the name that it had for that, or null in a space with one repo. */
+const gone = (repo: string, name: string | null) => ({ folder: "/code/a", repo, name });
+/** Each row is what a read had, the card, and whether that read would have had it. */
+const HAS: [what: string, read: any, card: ReturnType<typeof gone>, had: boolean][] = [
+  ["of its one repo", ONE_REPO, gone("/code/api", null), true],
+  ["of several repos with its own, by name", SEVERAL, gone("/code/web", "web"), true],
+  ["of several repos of which another can't be read", unreadIn("api"), gone("/code/web", "web"), true],
+  ["of its space, which got a second repo since", SEVERAL, gone("/code/api", null), true],
+  ["of its repo alone, which was one of several", ONE_REPO, gone("/code/api", "api"), true],
+  ["that couldn't open another card's worktree", { ...ONE_REPO, closed: ["/code/b"] }, gone("/code/api", null), true],
+  ["of another repo", ONE_REPO, gone("/code/web", null), false],
+  ["of no repo, since the space can't be used", { repo: null, repos: null }, gone("/code/api", null), false],
+  ["that couldn't read its repo", unreadIn("web"), gone("/code/web", "web"), false],
+  ["that couldn't read its repo, which was the only one before", unreadIn("api"), gone("/code/api", null), false],
+  ["of several repos without its own", SEVERAL, gone("/code/docs", "docs"), false],
+  ["of its one repo that couldn't open its worktree", { ...ONE_REPO, closed: ["/code/a"] }, gone("/code/api", null), false],
+  ["of several repos that couldn't open its worktree", { ...SEVERAL, closed: ["/code/a"] }, gone("/code/web", "web"), false],
+];
+for (const [what, read, card, had] of HAS) {
+  test(`a read ${what} ${had ? "shows that a card that it hasn't is gone" : "doesn't show whether a card that it hasn't is gone"}`, () => {
+    assert.equal(hasReadOf(read, card), had);
+  });
+}
 
 const resumes = (key = "r1") => ({ key, command: ["node", "cli.ts", "resume"] });
 const tells = (key = "r1") => ({ key, command: ["node", "cli.ts", "answer"] });
