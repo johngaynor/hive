@@ -60,7 +60,7 @@ test("given folders with no group, the panel's reader prints what it has of one 
   const { checkout } = clonedRepo(t);
   assert.deepEqual(Object.keys(printed(checkout)), [
     "repo", "label", "labels", "allLabels", "namesIn", "cards", "closed", "watch", "space", "spaceUnsure", "reposIn", "noRepo", "noGitIn", "repos", "across", "unread", "watches", "did", "didUnread",
-    "routines", "dispatcher", "notifier", "remote", "version", "about",
+    "routines", "dispatcher", "notifier", "remote", "version", "dev", "about",
   ]);
 });
 

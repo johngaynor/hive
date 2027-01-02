@@ -33,7 +33,8 @@
 // tile Test runs, which runs-tile.js draws, `balance` is the tile Test balance, which
 // balance.js draws and reads for, `mac` is the tile This Mac, which mac-tile.js
 // draws and reads for, `services-tile` is the tile Services, which
-// services-tile.js draws, and `issues` is the section with Dependencies, Issues and Agents,
+// services-tile.js draws, `dev` is the tile Dev, which dev-tile.js draws from the dev
+// instances that are read here with the cards, and `issues` is the section with Dependencies, Issues and Agents,
 // which issues-section.js draws. Needs you and Chat are at the left of every view, and the
 // others are the view Overview. The
 // switch in the head row, which views.js draws as the rest of that row, shows the
@@ -63,6 +64,7 @@ import { BarSection, applyBar } from "./bar.js";
 import { lookAtPick, lookAtPickIn } from "./card-pick.js";
 import { CardTimelineTile } from "./card-timeline-tile.js";
 import { ChatHead, NoChat, endShells } from "./chat.js";
+import { DevTile } from "./dev-tile.js";
 import { FactoryTile } from "./factory-tile.js";
 import { FigureMenu } from "./figure-menu.js";
 import { FleetTile } from "./fleet-tile.js";
@@ -110,6 +112,7 @@ const SECTIONS = {
   balance: (cx) => new BalanceTile(cx),
   mac: (cx) => new MacTile(cx),
   "services-tile": () => new ServicesTile(),
+  dev: (cx) => new DevTile(cx),
   pipeline: (cx) => new PipelineTile(cx),
   "card-timeline": (cx) => new CardTimelineTile(cx),
   flow: (cx) => new FlowTile(cx),
@@ -217,7 +220,7 @@ export default class Hive extends View {
     if (this.busy) return;
     this.busy = true;
     const space = activeSpace();
-    const { repo = null, label = null, labels = [], allLabels = false, namesIn = {}, across = null, cards = [], routines, hiveSpace = null } = space?.id === this.space?.id ? this.read : {};
+    const { repo = null, label = null, labels = [], allLabels = false, namesIn = {}, across = null, cards = [], routines, dev, hiveSpace = null } = space?.id === this.space?.id ? this.read : {};
     this.space = space;
     cx.spawn(async (cx) => {
       let read;
@@ -225,7 +228,7 @@ export default class Hive extends View {
         read = await readCards(space);
       } catch (error) {
         // What the last look at this space found still shows.
-        read = { repo, label, labels, allLabels, namesIn, across, cards, routines, space: hiveSpace, watch: null, problem: error.message, away: Boolean(space?.machine), ...(await readRest()) };
+        read = { repo, label, labels, allLabels, namesIn, across, cards, routines, dev, space: hiveSpace, watch: null, problem: error.message, away: Boolean(space?.machine), ...(await readRest()) };
       }
       this.busy = false;
       if (activeSpace()?.id !== space?.id) return this.look(cx); // You have gone to another space meanwhile.

@@ -11,16 +11,16 @@ import { answerTabs, tabOf, tellAnswerTabs } from "./seen.js";
 /** Whether tabs are being looked at, so that two looks don't close the same tab twice. */
 let looking = false;
 
-/** The pids of the tabs' processes that are idle shells, those of them that are bare, the folders that are gone, of the tabs' and of `more`, and the pids whose processes have ended, as idle.ts says. What can't be told gives nothing, so that every tab stays, and null for `ended`, so that no process passes for one that was seen to run. chat.js asks it of the chats' terminals too. */
+/** The pids of the tabs' processes that are idle shells, those of them that are bare, the pids that are shells or login, idle or not, the folders that are gone, of the tabs' and of `more`, and the pids whose processes have ended, as idle.ts says. What can't be told gives nothing, so that every tab stays, and null for `ended`, so that no process passes for one that was seen to run. chat.js asks it of the chats' terminals too, and dev.js of those of the dev instances. */
 export async function probe(tabs, more = []) {
   const pids = [...new Set(tabs.flatMap((tab) => tab.pids).filter((pid) => pid !== null))];
   const folders = [...new Set([...tabs.flatMap((tab) => tab.folders), ...more].filter((folder) => typeof folder === "string"))];
-  const unknown = { idle: new Set(), bare: new Set(), gone: new Set(), ended: null };
+  const unknown = { idle: new Set(), bare: new Set(), shells: new Set(), gone: new Set(), ended: null };
   try {
     const { code, stdout } = await exec("node", [`${appHome()}/mods/hive/idle.ts`, JSON.stringify({ pids, folders })]);
     if (code !== 0) return unknown;
-    const { idle, bare, gone, ended } = JSON.parse(stdout);
-    return { idle: new Set(idle), bare: new Set(bare), gone: new Set(gone), ended: new Set(ended) };
+    const { idle, bare, shells, gone, ended } = JSON.parse(stdout);
+    return { idle: new Set(idle), bare: new Set(bare), shells: new Set(shells), gone: new Set(gone), ended: new Set(ended) };
   } catch {
     return unknown;
   }

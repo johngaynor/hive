@@ -214,12 +214,12 @@ const BARE: [what: string, processes: string[], bare: boolean][] = [
 ];
 for (const [what, processes, bare] of BARE) {
   test(`an idle shell ${what} is ${bare ? "" : "not "}bare`, () => {
-    assert.deepEqual(idleOf([9], [], processes.join("\n")), { idle: [9], bare: bare ? [9] : [], gone: [], ended: [] });
+    assert.deepEqual(idleOf([9], [], processes.join("\n")), { idle: [9], bare: bare ? [9] : [], shells: [9], gone: [], ended: [] });
   });
 }
 
 test("a shell with something under it is neither idle nor bare", () => {
-  assert.deepEqual(idleOf([9], [], "5 1 ?? herdr-core\n9 5 ttys003 -zsh\n10 9 ttys003 make"), { idle: [], bare: [], gone: [], ended: [] });
+  assert.deepEqual(idleOf([8, 9, 10], [], "5 1 ?? herdr-core\n8 5 ttys003 login -fp me\n9 8 ttys003 -zsh\n10 9 ttys003 make"), { idle: [], bare: [], shells: [8, 9], gone: [], ended: [] });
 });
 
 test("a process that has ended is not an idle shell, and nor is anything that is no pid", async () => {
@@ -251,5 +251,5 @@ test("the folders that don't exist are the ones that idle.ts says are gone, as i
   t.after(() => rmSync(here, { recursive: true }));
   const folders = [here, path.join(here, "removed"), "relative"];
   const out = execFileSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/idle.ts"), JSON.stringify({ pids: [], folders })], { encoding: "utf8" });
-  assert.deepEqual(JSON.parse(out), { idle: [], bare: [], gone: [path.join(here, "removed")], ended: [] });
+  assert.deepEqual(JSON.parse(out), { idle: [], bare: [], shells: [], gone: [path.join(here, "removed")], ended: [] });
 });
