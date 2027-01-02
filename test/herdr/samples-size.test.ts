@@ -5,8 +5,8 @@
 // calls take longer than others: only test/herdr/mod-check.test.ts does, on a Mac.
 // It also checks that the samples of the table of the rent levels' figures have a
 // refusal and each Reset, and those of the view Routines the headings of its groups,
-// which the check then draws, and that the parts that a full comb is drawn in, each
-// a group, still paint all of it together.
+// which the check then draws, and that the parts of each comb that is drawn in
+// parts, each a group, still paint all of it together.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "../fake-herdr.ts";

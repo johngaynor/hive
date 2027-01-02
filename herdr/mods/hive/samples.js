@@ -4,8 +4,9 @@
 // copy of the mod for each group, with checked.js naming that group, and
 // test/herdr/samples-size.test.ts keeps each group under 20,000 builder calls. That
 // is no promise that a group fits, since some calls take longer than others, such as
-// those for the many paths of the comb. Split a group that is interrupted, as the
-// combs whose window is full of cards are: each is drawn in parts, a group for each.
+// those for the many paths of the comb. Split a group that is interrupted. The
+// full combs comb-full, comb-over, comb-needs-full and comb-work-full are drawn in
+// parts, each a group.
 // A new samples function goes in here, as a group of its own or in one with room.
 import { CHECKED } from "./checked.js";
 import { samples as askSamples } from "./ask-dialog.js";
