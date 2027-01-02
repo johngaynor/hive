@@ -70,10 +70,8 @@ test("the read of two spaces has the routines of a factory for the repo whose ca
   inSpace(t, web, { name: "beta" });
   addRoutine(path.join(acme, "factories/ours/routines"), "tidy");
   const { routines } = await overviewOfGroups([{ id: "s1", folders: [api] }, { id: "s2", folders: [web] }]);
-  const names = CAN.map(({ name }) => name);
-  const hives = (tag: string) => names.map((name) => [tag, name, { what: "hive" }]);
-  const ofApi = `s1 acme ${nameOf(api)}`;
-  assert.deepEqual(routines.can.map((routine) => [tags(routine), routine.name, routine.from]), [...hives(ofApi), [ofApi, "tidy", { what: "factory" }], ...hives(`s2 beta ${nameOf(web)}`)]);
+  const ofWeb = CAN.map(({ name }) => [`s2 beta ${nameOf(web)}`, name, { what: "import", repo: "acme/parts" }]);
+  assert.deepEqual(routines.can.map((routine) => [tags(routine), routine.name, routine.from]), [[`s1 acme ${nameOf(api)}`, "tidy", { what: "factory" }], ...ofWeb]);
 });
 
 test("the read of two spaces says that the routines that a factory imports aren't fetched, when that is so of one space's", async (t) => {

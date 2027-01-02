@@ -2,27 +2,26 @@
 
 A routine is a task that hive has an agent do on a repo and that ends in a report. It runs from no card, has no issue and no branch, and changes nothing in your checkout. It can also give you a card for what is to be done about what it found, which hive makes an issue in Linear or on GitHub and starts [when the repo says where](#where-a-routines-card-goes). The agent can run the repo's tests as often as the routine's prompt says, and hive counts those runs.
 
-From any checkout of the repo, or [its space's folder](spaces.md#spaces), list the routines, or do one:
+From any checkout of the repo, or [the folder of its space](spaces.md#spaces) when that has only this repo, list the routines, or do one:
 
 ```sh
 hive do
 hive do flaky-tests
 hive do security
 hive do promises
-hive do guard
 hive do lessons
 hive do test-analysis
 hive do doc-promises
 hive do dead-code
 ```
 
-In the folder of a space with several repos, name the one that the routine is for, by [its link in the space](spaces.md#spaces):
+In the folder of a space with several repos, name the one that the routine is for, by [its link in the space](spaces.md#spaces). To list the routines of one of them, run `hive do` in a checkout of that repo:
 
 ```sh
 hive do --repo web flaky-tests
 ```
 
-hive has the routines above for every repo. A factory can hold [routines of its own](#the-routines-of-a-factory) for the repos whose cards go through it, and `hive do` there has them too.
+A repo has the routines of [the factory that its cards go through](#the-routines-of-a-factory), and no others. Those above are [in the shared factory `default`](#where-the-routines-are), and a space's own factory that extends it gets them from there.
 
 `hive do` also starts [an automation of the factory](#an-automation-of-a-factory) that the repo's cards go through, and lists those below the routines.
 
@@ -67,15 +66,13 @@ It runs no tests, so its report starts with `No runs of the tests on abc1234.` B
 
 After the report comes one card, with every broken promise and at most 20 of those kept and not shown, the ones that would do the most harm if they stopped holding first, and how many more the report has. It doesn't say whether the README or the code is the one that is wrong. Its run starts at research, which checks the findings and asks you which to fix. When no promise is broken, or kept and not shown, there is no card. A broken promise can be one on safety, such as that a token is never logged, so before you run it in a public repo, read [Where a routine's card goes](#where-a-routines-card-goes).
 
-The agent of `guard` checks the promises of [What an agent can do](what-an-agent-can-do.md#what-an-agent-can-do), and is for hive's own repo. In any other, its report is one line that says so, and there is no card. It reads each promise on what an agent can't run, read, write or reach against what keeps it: the hook in `src/agent/guard.ts`, the settings that `src/agent/claude.ts` and `src/agent/hidden.ts` give a session, and the tests' sandbox in `src/runner/sandbox.sb`. It also looks for the test that shows each. It runs no tests, so its report starts with `No runs of the tests on abc1234.` There are three kinds of finding:
+`agent-guard` is a routine of hive's own factory, in [`factories/default/routines/agent-guard/`](../factories/default/routines/agent-guard/factory.yaml). So `hive do agent-guard` is offered only to [a repo whose cards go through that factory](#the-routines-of-a-factory), which is hive's own, since [hive ships no factories](spaces.md#spaces). Its agent checks the promises of [What an agent can do](what-an-agent-can-do.md#what-an-agent-can-do). It reads each promise on what an agent can't run, read, write or reach against what keeps it: the hook in `src/agent/guard.ts`, the settings that `src/agent/claude.ts` and `src/agent/hidden.ts` give a session, and the tests' sandbox in `src/runner/sandbox.sb`. It also looks for the test that shows each. It runs no tests, so its report starts with `No runs of the tests on abc1234.` There are three kinds of finding:
 
 - **Hole:** a command that is let run, by the code as read, and does what a promise says can't be done.
 - **Not kept:** a promise that nothing in the code keeps.
 - **Not shown:** a promise that the code keeps and no test shows.
 
 Below hive's line, the report says how many promises there are, and how many are kept and shown, holes, not kept and not shown. Then come the findings, the holes first, each with its line in the doc and the places in the code, and last a line for each promise that is kept and shown, with what keeps it and its test's file. The agent reads the code and tries nothing out, so a finding can be wrong, and a report with none doesn't prove that every promise holds. Last comes one card for all the findings, with the commit that was read and each finding in full. Its run starts at research, which checks them and asks you which to fix. With no finding, there is no card. The card of a hole has the command that gets through, so before you run it in a public repo, read [Where a routine's card goes](#where-a-routines-card-goes).
-
-`agent-guard` is a routine of hive's own factory, in [`factories/default/routines/agent-guard/`](../factories/default/routines/agent-guard/factory.yaml), and not one that hive has for every repo. So `hive do agent-guard` is offered only to [a repo whose cards go through that factory](#the-routines-of-a-factory), which is hive's own, since [hive ships no factories](spaces.md#spaces). Its agent checks the same promises as that of `guard`, in the same way and with the same three kinds of finding. Unlike `guard`, it isn't told what to say in a repo that has nothing to check. It runs no tests, so its report starts with `No runs of the tests on abc1234.` Below that is how many promises there are, and how many are kept and shown, holes, not kept and not shown. Then come the findings, the holes first, and last a line for each promise that is kept and shown, with what keeps it and its test's file. The agent reads the code and tries nothing out, so a finding can be wrong. Last comes one card for all the findings, with the commit that was read and each finding in full, whose run starts at research. With no finding, there is no card. hive finds a routine's open issue [by the routine's name](#where-a-routines-card-goes), so `agent-guard` adds nothing to one that `guard` made, and makes its own.
 
 The agent of `lessons` finds the kinds of fault that keep coming back in the repo, from the descriptions of its last 100 merged pull requests. hive reads those itself before the agent starts, with your `gh` sign-in, as `gh pr list --state merged` lists them, the newest first, and puts each in the routine's checkout as a file. The agent gets no `gh` and no web, as no routine's agent does, so what hive gave it is all that it reads of GitHub. It looks in each description for three signs:
 
@@ -148,11 +145,11 @@ In a chat, `hive do` has ended by then, so all that this section says it prints 
 
 - **The card runs on by itself,** also once the terminal or the chat is closed. It goes through the factory that the repo's [space](spaces.md#spaces) names, and Needs you in Herdr shows when it asks you something. What it prints is in a file, whose path `hive do` gives.
 - **A Linear issue is made in the team's first status of the type unstarted,** by the team's own order, such as Todo, as a [sub-issue](breaking-a-card-down.md#breaking-a-card-down) is, or in its default status when it has none. It then moves on to In Progress as the card starts.
-- **A Linear issue also gets the label of the repo's [space](spaces.md#spaces),** such as `Space/hive`, and where the space has several repos, the label of the repo that the routine ran in too, such as `Repo/hive`, as the watch needs to [start it from Todo](watching-the-cards.md#what-todo-starts). It gets each when the team or the whole workspace has it. hive makes neither here, so the issue is made without one that isn't there, and with neither when the repo is in no space. A GitHub issue gets none.
+- **A Linear issue also gets the label of the repo's [space](spaces.md#spaces),** such as `Space/hive`, and where the space has several repos, the label of the repo that the routine ran in too, such as `Repo/hive`, as the watch needs to [start it from Todo](watching-the-cards.md#what-todo-starts). It gets each when the team or the whole workspace has it. hive makes neither here, so the issue is made without one that isn't there, and with neither when the repo is in no space any more by then. A GitHub issue gets none.
 - **It starts at the step that the routine's label leads to,** such as research, also when the issue didn't get that label.
 - **A GitHub issue isn't moved to In Progress,** since it has only open and closed, so that line isn't there.
 - **When `hive watch` finds the new issue in Todo with the labels that it needs and starts it first,** `hive do` says `Something else, such as hive watch, has started the card already, so hive do leaves it to that.`, and exits with 0. The watch goes by the issue's own labels, so an issue that didn't get the routine's label then starts at the factory's first step.
-- **When the card can't be started,** `hive do` says why and how to start it, which is `hive run` with the issue's link, and exits with 1. That is so too when the repo is in no [space](spaces.md#spaces) or in more than one, or the space's `hive.yaml` can't be used, so put that right first. [The view Routines in Herdr](your-cards-in-herdr.md#the-view-routines) has the reason as well. A Linear issue that has the space's label, and the repo's where it needs one, and is still in Todo is also started by a watch that runs for the repo, once what stopped it is put right. With a GitHub issue, `hive run` then starts it at the factory's first step, since hive [reads no labels there](step-keys.md#starting-at-another-step-by-a-label). The issue and the report are kept. When the card has its worktree by then, `hive resume` there goes on with it.
+- **When the card can't be started,** `hive do` says why and how to start it, which is `hive run` with the issue's link, and exits with 1. That is so too when, by the time the agent has ended, the repo is in no [space](spaces.md#spaces) any more or in more than one, or the space's `hive.yaml` can't be used, so put that right first. [The view Routines in Herdr](your-cards-in-herdr.md#the-view-routines) has the reason as well. A Linear issue that has the space's label, and the repo's where it needs one, and is still in Todo is also started by a watch that runs for the repo, once what stopped it is put right. With a GitHub issue, `hive run` then starts it at the factory's first step, since hive [reads no labels there](step-keys.md#starting-at-another-step-by-a-label). The issue and the report are kept. When the card has its worktree by then, `hive resume` there goes on with it.
 
 When the issue that an earlier run of the routine made is still open, hive adds the card's text to it as a comment, and makes no second issue. It then prints only this:
 
@@ -165,7 +162,7 @@ hive added what it found to the routine's open issue, as a comment: LAB-123 Fix 
 - **The issue gets the routine's label** when the team or the whole workspace has it, in the group that the routine names. On GitHub, which has no groups, that is the repo's label whose whole name is the same, such as `Flow/research`, capitals too. hive makes neither a label nor a group for a routine. Only the label of a repo's [space](spaces.md#spaces), and the repo's own where the space has several, are made, with their groups, by the watch, as [What Todo starts](watching-the-cards.md#what-todo-starts) says. Without the label, it makes the issue all the same, and says so in one line.
 - **The issue's last line names the routine and the repo,** such as `Made by hive's routine flaky-tests, in the repo api.` hive finds the open issue by that line, so leave it there, on a line of its own. With more than one such issue open, the newest gets the comment. With none, such as once it is closed, hive makes a new one.
 - **On GitHub, only an issue that your own account wrote counts,** which is the one that `gh` is signed in as, since anyone can open an issue with that line in a public repo.
-- **In a public repo, anyone can read the issue and its comments.** The card names the report's folder only as `hive-reports/<name>`, and the routine's agent is told to leave out home folders, user names and names of machines. hive doesn't check what the agent wrote. With `issues: github` there, the card of `security`, `guard`, `agent-guard` or `promises` shows everyone its findings before they are fixed. To have such a card only printed, leave `issues` out of `hive.yaml`, which holds for every routine.
+- **In a public repo, anyone can read the issue and its comments.** The card names the report's folder only as `hive-reports/<name>`, and the routine's agent is told to leave out home folders, user names and names of machines. hive doesn't check what the agent wrote. With `issues: github` there, the card of `security`, `agent-guard` or `promises` shows everyone its findings before they are fixed. To have such a card only printed, leave `issues` out of `hive.yaml`, which holds for every routine.
 - **It needs a key for Linear that may write,** or for `github`, `gh` signed in as an account with at least the role Triage in the repo, as [further up](../README.md#hive). No agent gets the key, since hive makes the issue or the comment itself once the agent has ended.
 - **In a fork with a remote called `upstream`,** `github` is the repo that this leads to, as for `#12`.
 - **When that can't be done,** such as with no key, no such team, or an account that can't manage the repo's issues, `hive do` says why, prints the card and exits with 1. The report is kept. When hive can't look for the open issue, or can't add the comment, it makes no issue either, since that could be a second one.
@@ -226,53 +223,43 @@ The card runs in <repo>-worktrees/lab-123-fix-the-flaky-test-of-the-timer, on th
 
 ## Where the routines are
 
-The eight routines above that hive has for every repo are in [`johngaynor/hive-factories`](https://github.com/johngaynor/hive-factories), and none of them has a file here. `agent-guard` is the other way round: it is [a routine of hive's own factory](#the-routines-of-a-factory), with all of its files here. For the eight, `routines/source.yaml` in hive's own checkout names the one commit that they are read at, and the folder that they are in there:
+hive has no routine apart from a factory. `dead-code`, `doc-promises`, `flaky-tests`, `lessons`, `promises`, `security` and `test-analysis` are in `factories/default/routines/` of [`johngaynor/hive-factories`](https://github.com/johngaynor/hive-factories), a folder each, in the shared factory `default`. A factory that extends that one [gets them from there](#the-routines-that-a-factory-gets-from-the-one-that-it-extends), at the commit that its own import file names. So does hive's own factory, in `factories/default/imports/base.yaml`:
 
 ```yaml
-source: johngaynor/hive-factories@85d9df362c7c1aca93b8053f3537c044b4c4349b
-path: routines
+source: johngaynor/hive-factories@fc2a1d013c17dee331177975898164fb2fa0cda4
+path: factories/default
 ```
 
-- **Each folder right under that `path` with a `factory.yaml` is a routine,** by the folder's name. A link there is none. hive reads its step, its worker, its prompt and hive's own keys from that folder.
-- **The file has these two keys and no other.** `source` is `<owner>/<repo>@<40-character SHA>`, for a repo on GitHub, and `path` is a folder of that repo, by its path from the root. Anything else is a problem, such as `routines/source.yaml: it has no path`, and none of the routines there can be used until it is put right.
-- **A routine there with a link in its folder can't be used,** since the link could lead out of the commit: `stages/judge.md is a link, and hive takes only files`.
-- **`hive do` fetches the commit when it isn't fetched yet,** with no name, or with any but that of a routine of [the repo's factory](#the-routines-of-a-factory) or in `routines/` of the checkout, into `~/.hive/sources`, as [an import is](the-factory-spec.md#fetching-them). It is fetched once for all of them, so only the first such `hive do` after a new commit needs GitHub for it. [The view Routines in Herdr](your-cards-in-herdr.md#the-view-routines) fetches nothing, and says that they aren't fetched yet until then.
-- **When it can't be fetched,** `hive do` with the name of one of them says only why and fails, before anything is made. With no name, it lists the routines of the repo's factory and those in `routines/` of the checkout, and says why once, below them. Those can still be done:
-
-  ```
-  The routines that routines/source.yaml names can't be used:
-  - routines/source.yaml: git couldn't fetch <sha> of johngaynor/hive-factories: <why>
-  ```
-
-- **A run goes on as it began** when `routines/source.yaml` names another commit meanwhile. That counts for the next run.
-- **A change to what one does,** such as how many times `flaky-tests` runs the tests, takes a pull request there and then one here that names the new commit, as [Changing hive's own factories](the-factory-spec.md#changing-hives-own-factories) says.
+- **A space whose import names a commit from before they were there has none of them.** [`hive space update`](spaces.md#spaces) moves it to a newer one.
+- **`agent-guard` has all of its files in hive's own repo,** in [hive's own factory](#the-routines-of-a-factory), which adds it to those.
+- **A change to what one does,** such as how many times `flaky-tests` runs the tests, takes a pull request there and then one that names the new commit in the import file, as [Changing hive's own factories](the-factory-spec.md#changing-hives-own-factories) says for hive's own.
 
 ## The routines of a factory
 
 A factory can hold routines of its own: each folder with a `factory.yaml` right under `routines/` in the factory's folder is one, by the folder's name. For [a space's own factory](spaces.md#spaces), that is `~/.hive/spaces/acme/factories/small/routines/tidy/`. For [one that the repo holds itself](spaces.md#a-factory-that-a-repo-holds-itself), it is `factories/small/routines/tidy/` in the repo, on origin's default branch. `hive do` asks origin for that, while the view Routines in Herdr goes by what was last fetched.
 
-- **A repo is offered those of the factory that its cards go through,** which is the one that [its space names for it](spaces.md#spaces), under `factory` or `repo-factories`, beside those that hive has for every repo. `hive do` lists them all in one list, by name. In a repo whose cards go through another factory, there is no such routine.
-- **One with the name of a routine that hive has for every repo is used in place of that one,** also when something is wrong with it. So hive looks first in the factory, then in [the one that it extends](#the-routines-that-a-factory-gets-from-the-one-that-it-extends), then in `routines/` of its checkout, and then at [the commit that `routines/source.yaml` names](#where-the-routines-are).
+- **A repo is offered those of the factory that its cards go through,** which is the one that [its space names for it](spaces.md#spaces), under `factory` or `repo-factories`, and no others. `hive do` lists them by name, with those that the factory [gets from the one that it extends](#the-routines-that-a-factory-gets-from-the-one-that-it-extends). When there are none, it says so: `The factory small has no routines.` In a repo whose cards go through another factory, there is no such routine.
 - **It is written and checked as any other routine,** as [Writing a routine](#writing-a-routine) says, and can [extend an import](#a-routine-that-extends-an-import).
-- **What is wrong with one keeps only that one from being done.** Cards still go through the factory, and `hive do` lists the other routines and says below them why that one can't be used. Unlike in `routines/` of the checkout, that goes for a closed folder and for a link to nothing too.
-- **When the factory's `routines/` itself can't be read,** as when it is closed or is a link to nothing, `hive do` with no name lists only the routines that hive has for every repo, and says why below them: `The routines of the factory small can't be read: `, and then why. With any name, also that of an automation or of a routine that hive has for every repo, it starts nothing and says why, since the factory may have a routine of that name.
-- **When hive can't tell which factory it is, the repo has only the routines that hive has for every repo.** That is so when the repo is in no space or in more than one, when the factory can't be used or isn't for the repo, and in the folder of a space with several repos when none is named. `hive do` with no name then says why below the list, as it does [of the automations](#an-automation-of-a-factory). With a name that both the factory and hive have a routine of, it then does hive's, and doesn't say that the factory has one too. Only in the folder of a space with several repos does it do none, and asks for the repo.
+- **What is wrong with one keeps only that one from being done.** Cards still go through the factory, and `hive do` lists the other routines and says below them why that one can't be used. That goes for a closed folder and for a link to nothing too. When none of them can be used, it says only why.
+- **When the factory's `routines/` itself can't be read,** as when it is closed or is a link to nothing, `hive do` with no name lists no routine and says why in its place: `The routines of the factory small can't be read: `, and then why. With any name, also that of an automation, it starts nothing and says why, since the factory may have a routine of that name.
+- **When hive can't tell which factory it is, the repo has no routine.** That is so when the repo is in no space or in more than one, when the factory can't be used or isn't for the repo, in the folder of a space with several repos when none is named, and in a folder that is in no checkout and isn't a space's. `hive do` with no name then says only why. With a name, it starts nothing, and says what [the table below](#an-automation-of-a-factory) has.
 - **A run goes on as it began** when the routine's files change meanwhile.
 
 ### The routines that a factory gets from the one that it extends
 
 A factory whose blueprint [extends that of an import](the-factory-spec.md#what-a-factory-can-extend), as with `extends: base/default`, also has the routines of the factory there: each folder with a `factory.yaml` right under `routines/` in the import's folder, at the commit that the import file names. There is nothing to select, and an import file has no key for them.
 
-- **The nearest one of a name is used.** The factory's own takes the place of the import's, also when something is wrong with it. When the import extends another in turn, its routines take the place of that one's, and so on along the chain. All of them take the place of those that hive has for every repo.
+- **The nearest one of a name is used.** The factory's own takes the place of the import's, also when something is wrong with it. When the import extends another in turn, its routines take the place of that one's, and so on along the chain.
 - **Only the import whose blueprint the factory itself extends brings its routines.** One that it takes only workers or other parts from brings none, and nor does one whose blueprint [a step extends](the-factory-spec.md#a-step-that-extends).
-- **`hive do` fetches the import when it isn't fetched yet,** with a name and with none, as [Fetching them](the-factory-spec.md#fetching-them) says. [The view Routines in Herdr](your-cards-in-herdr.md#the-view-routines) fetches nothing. Until then it says that any such routines aren't fetched yet, and that they take the place of hive's own of the same name, which can have a row there meanwhile.
-- **A routine there with a link in its folder can't be used,** and a link in the place of a routine's folder is none, as at [the commit that has hive's own](#where-the-routines-are).
-- **When the import's routines can't be read,** as when its `routines/` is a link or its commit can't be fetched any more, `hive do` with no name lists those of the nearer factories and those that hive has for every repo, and says why below them: `The routines of the factory small can't be read: imports/base.yaml: `, and then why. With the name of a routine of a nearer factory it does that one. With any other name it starts nothing and says why, since the import may have a routine of that name. When the import can't be fetched and hive hasn't expanded the factory before, the factory can't be used, as said above.
+- **`hive do` fetches the import when it isn't fetched yet,** with a name and with none, as [Fetching them](the-factory-spec.md#fetching-them) says. [The view Routines in Herdr](your-cards-in-herdr.md#the-view-routines) fetches nothing. Until then it says that any such routines aren't fetched yet. An import is fetched once into `~/.hive/sources`, so only the first `hive do` after a new commit needs GitHub for it.
+- **A routine there with a link in its folder can't be used,** since the link could lead out of the commit: `stages/judge.md is a link, and hive takes only files`. A link in the place of a routine's folder is none.
+- **A run goes on as it began** when the import file names another commit meanwhile. That counts for the next run.
+- **When the import's routines can't be read,** as when its `routines/` is a link or its commit can't be fetched any more, `hive do` with no name lists those of the nearer factories, if there are any, and says why below them: `The routines of the factory small can't be read: imports/base.yaml: `, and then why. With the name of a routine of a nearer factory it does that one. With any other name it starts nothing and says why, since the import may have a routine of that name. When the import can't be fetched and hive hasn't expanded the factory before, the factory can't be used, as said above.
 - **`hive expand <factory>` lists them,** each [with where it comes from](the-factory-spec.md#the-expanded-factory).
 
 ## Writing a routine
 
-To write one for every repo, add a folder to `routines/` in hive's own checkout, and for the repos of one factory, to `routines/` in [that factory's folder](#the-routines-of-a-factory). Its name is what `hive do` is given. In hive's checkout, with the name of one at [the commit that `routines/source.yaml` names](#where-the-routines-are), it is used in place of that one, also when something is wrong with it. Only when hive can't find its `factory.yaml`, as in a closed folder, is the one at the commit used. It holds a `factory.yaml` as a factory does, in [the Open Factory Spec 0.2.0](the-factory-spec.md#the-factory-spec). One that imports nothing, and has all of its files itself, looks like this:
+To write one, add a folder to `routines/` in [the folder of the factory](#the-routines-of-a-factory) whose repos it is for. Its name is what `hive do` is given. It holds a `factory.yaml` as a factory does, in [the Open Factory Spec 0.2.0](the-factory-spec.md#the-factory-spec). One that imports nothing, and has all of its files itself, looks like this:
 
 ```yaml
 schemaVersion: "0.2.0"
@@ -319,12 +306,12 @@ Find the flaky tests of this repo.
   You find flaky tests.
   ```
 
-- **`stages/judge.md`** says how many times to run the tests, what to look for in the runs, and what the report is to have. Nothing in `src/` knows that. To have hive's own `flaky-tests` make 3 runs, change each 10 in its `stages/judge.md` [in `hive-factories`](the-factory-spec.md#changing-hives-own-factories), also in the command that waits for the last run. Runs in the background can go on at once, and those in the foreground go one after another. A prompt can also ask for no runs, and the report then starts with a line that says there were none. The key `x-test-runs`, which once said how many, is refused.
+- **`stages/judge.md`** says how many times to run the tests, what to look for in the runs, and what the report is to have. Nothing in `src/` knows that. To have the shared `flaky-tests` make 3 runs, change each 10 in its `stages/judge.md` [in `hive-factories`](the-factory-spec.md#changing-hives-own-factories), also in the command that waits for the last run. Runs in the background can go on at once, and those in the foreground go one after another. A prompt can also ask for no runs, and the report then starts with a line that says there were none. The key `x-test-runs`, which once said how many, is refused.
 - **`x-card`** is hive's own key, with the label of a card. The agent then gives a card beside its report, with a title and a text, or none when there is nothing to do. `stages/judge.md` says what the card is to have. Leave the key out for a routine that gives only a report. A step of a factory can have it too, as the default factory's [pr step](the-default-factory.md#the-default-factory) does. Its agent can then give up to 20 cards beside what it asks you, each for a test that failed, and hive puts each [in an issue](#where-the-pr-steps-cards-go) where `issues` in `hive.yaml` says, or else adds them to the end of the hand-off with the label to give them.
 - **`x-subagents: true`** on the step lets the agent start [subagents](step-keys.md#letting-a-step-start-subagents), as it does on a factory's step, and as [`doc-promises`](#routines) and `dead-code` have it. They can do no more than the agent: only read, and run `hive test`. With `false`, or without the key, the agent can start none, and hive refuses a routine where it is anything else.
 - **`x-pulls`** is hive's own key too, at the top of `factory.yaml`, beside `name`, as in `x-pulls: 100`. hive then gives the agent the descriptions of that many of the repo's last merged pull requests, as files, as [`lessons`](#routines) has them, and tells it where they are. It is a whole number from 1 to 1000. Leave it out for a routine that reads none.
 - **`x-uses`** is hive's own key too, beside `x-pulls`, as in `x-uses: 30`. hive then gives the agent the repo's runs of the tests that ended in that many days, but for those of a benchmark's trials, as [`test-analysis`](#routines) has them, and tells it where they are. It is a whole number of days from 1 to 365. Leave it out for a routine that reads none. Only a routine can have `x-pulls` or `x-uses`: a factory that cards go through [can't be used](the-factory-spec.md#what-hive-refuses-of-020) with either.
-- **`automations/<name>/automation.md`** makes the routine a stage and an automation of the spec. A routine needs none, and hive's own have none. One that is on has to name the routine's one step as its `stage`, and to have hive's own trigger, `provider: hive` with `event: do`, and no other. [What hive refuses of 0.2.0](the-factory-spec.md#what-hive-refuses-of-020) has such a file, and the problem for each that hive refuses. hive only checks the file, and does nothing else with it:
+- **`automations/<name>/automation.md`** makes the routine a stage and an automation of the spec. A routine needs none, and [those above](#where-the-routines-are) have none. One that is on has to name the routine's one step as its `stage`, and to have hive's own trigger, `provider: hive` with `event: do`, and no other. [What hive refuses of 0.2.0](the-factory-spec.md#what-hive-refuses-of-020) has such a file, and the problem for each that hive refuses. hive only checks the file, and does nothing else with it:
   - `hive do` and the view Routines still find a routine by its folder, and go by that name, not the automation's.
   - `enabled: false` doesn't keep the routine from running. It only has hive let any trigger and any `stage` be, as long as the settings pass [the spec's schema](the-factory-spec.md#the-schemas).
   - The text below the settings isn't given to the agent, which gets the step's prompt.
@@ -338,7 +325,7 @@ In a routine's checkout, `hive test` prints only one line, which says how the ru
 
 ## A routine that extends an import
 
-A routine can take its blueprint and its workers from an import, as [a factory can](the-factory-spec.md#what-a-factory-can-extend), and hold only what it changes. This one is `dead-code`, with an agent that works at high effort. `routines/my-dead-code/factory.yaml` in hive's own checkout has:
+A routine can take its blueprint and its workers from an import, as [a factory can](the-factory-spec.md#what-a-factory-can-extend), and hold only what it changes. This one is `dead-code`, with an agent that works at high effort. `routines/my-dead-code/factory.yaml` in the factory's folder has:
 
 ```yaml
 schemaVersion: "0.2.0"
@@ -354,8 +341,8 @@ blueprint:
 And `routines/my-dead-code/imports/base.yaml` has [what it imports](the-factory-spec.md#imports), at a commit by its full SHA:
 
 ```yaml
-source: johngaynor/hive-factories@85d9df362c7c1aca93b8053f3537c044b4c4349b
-path: routines/dead-code
+source: johngaynor/hive-factories@fc2a1d013c17dee331177975898164fb2fa0cda4
+path: factories/default/routines/dead-code
 bundles: [dead-code]
 ```
 
@@ -369,10 +356,10 @@ bundles: [dead-code]
 - **An automation goes in the routine's own folder,** since an import's own automations don't come with its blueprint. Its `stage` names the step that comes from the import, which is `find` here. hive checks that last, once it can read the plain routine.
 - **A routine with [a skill, or an automation with any problem but the step that its `stage` names, in its own folder](the-factory-spec.md#what-hive-refuses-of-020) isn't told of such a key either,** whatever the key's value, and whether the routine imports something or not. [A file that hive only checks](the-factory-spec.md#files-that-hive-only-checks), such as a runner, does the same when it fails its schema. hive lists the skill, the automation or the file, and says that the key does nothing in a routine only once that is put right. One that imports nothing is told beside it what a factory would be, such as `its x-tests can only be first, not false`: take that key out too. But it isn't told what a factory would be of a step for having [steps inside it](the-factory-spec.md#steps-inside-a-step), such as to put its `x-tests` on one of those, since a routine can't have them. A file or folder of any of these that [can't be read](the-factory-spec.md#files-that-cant-be-read) does the same, and so does [an override in place](the-factory-spec.md#what-hive-refuses-of-020) of an automation, a runner, a scorer or a router.
 - **`x-pulls` and `x-uses` come with the blueprint,** so the agent is given the pull requests or the runs of the tests that the import's prompt counts on. A value at the top of the routine's own `factory.yaml` takes the place of the import's, also when one of the two is flat and the other [under `x-hive`](step-keys.md#the-same-keys-under-x-hive). It can only be another number, since no value turns the key off. An import that gives only workers brings neither key, and nothing else at the top of an import's `factory.yaml` comes, such as its `workerDefaults` or its `repositories`. So an import whose `repositories` has an entry on GitHub can be used, while one with an entry on another forge [can't](the-factory-spec.md#the-repos-that-a-factory-and-its-workers-name).
-- **`hive do` fetches an import that isn't fetched yet,** when it does the routine and when it lists the routines. One of the same commit as [hive's own routines](#where-the-routines-are), as here, is fetched with them. [The view Routines in Herdr](your-cards-in-herdr.md#the-view-routines) fetches nothing. Until then, the routine's row there says that its import isn't fetched yet, and Start fetches it, since it runs `hive do`.
-- **An import that can't be fetched keeps only its own routine from running.** `hive do` still lists the others, and says below them why that one can't be used, as it does of any routine that can't be read. While GitHub gives no answer, the list can take [about a minute and a half for each such import](the-factory-spec.md#fetching-them), and as long once for the commit of hive's own routines when that isn't fetched.
+- **`hive do` fetches an import that isn't fetched yet,** when it does the routine and when it lists the routines. One of the same commit as the import of the factory itself is fetched with that. [The view Routines in Herdr](your-cards-in-herdr.md#the-view-routines) fetches nothing. Until then, the routine's row there says that its import isn't fetched yet, and Start fetches it, since it runs `hive do`.
+- **An import that can't be fetched keeps only its own routine from running.** `hive do` still lists the others, and says below them why that one can't be used, as it does of any routine that can't be read. While GitHub gives no answer, the list can take [about a minute and a half for each such import](the-factory-spec.md#fetching-them).
 - **A run goes on as it began** when the routine's files change meanwhile. The change counts for the next run.
-- **`hive expand routines/my-dead-code` prints [the plain routine](the-factory-spec.md#the-expanded-factory)** that comes of it.
+- **`hive expand` with the path of the routine's folder prints [the plain routine](the-factory-spec.md#the-expanded-factory)** that comes of it.
 
 ## An automation of a factory
 
@@ -408,22 +395,20 @@ The automations of the factory small, each started with hive do <automation>:
   tidy-notes   Tidy the notes
 ```
 
-When there are none, there is only the list of the routines. When hive can't tell, it says why below that list, such as that the repo is in no space, that its factory can't be used, or that the space has several repos. Outside a checkout and a space's folder, it lists only the routines.
+When there are none, there is only the list of the routines. When hive can't tell the factory, it lists neither and says only why, such as that the repo is in no space, that its factory can't be used, that the space has several repos, or that the folder is in no checkout and isn't a space's.
 
 hive starts nothing, and exits with 1, when:
 
 | When | What it says |
 | -- | -- |
 | Neither a routine nor an automation has the name | `There is no routine or automation nope.`, and then the list |
-| No routine that hive has for every repo has the name, in the folder of a space with several repos with no `--repo` | `hive can't tell whether there is a routine or automation nope:`, then that the repo has to be named, with `hive do --repo <name> nope`, and then the list of the routines |
-| The factory's [`routines/` can't be read](#the-routines-of-a-factory), whatever the name | `hive can't tell whether the repo's factory has a routine called nope:`, and then why |
-| No routine that hive has for every repo has the name, and hive can't tell which automations or [routines of its own](#the-routines-of-a-factory) the factory has, since the factory can't be used or the repo is in no space | `There is no routine nope, and hive can't tell whether an automation is called that:`, then why, and then the list of the routines |
-| Both have it, whether the routine is the factory's own or one that hive has for every repo, and also when the automation is off | `flaky-tests is both a routine and an automation of the factory small. Rename one of them.` |
+| It is the folder of a space with several repos, with no `--repo`, whatever the name | `hive can't tell whether there is a routine or automation nope:`, and then that the repo has to be named, with `hive do --repo <name> nope` |
+| The factory's [`routines/` can't be read](#the-routines-of-a-factory), whatever the name, or those of [the one that it extends](#the-routines-that-a-factory-gets-from-the-one-that-it-extends) can't, and no nearer routine has the name | `hive can't tell whether the repo's factory has a routine called nope:`, and then why |
+| hive [can't tell the factory](#the-routines-of-a-factory) for another reason, such as that it can't be used, or that the repo is in no space, whatever the name | `hive knows of no routine nope here, and can't tell whether a routine or an automation is called that:`, and then why |
+| Both have it, whether the routine is the factory's own or from the one that it extends, and also when the automation is off | `flaky-tests is both a routine and an automation of the factory small. Rename one of them.` |
 | The automation is off | `The automation tidy-notes is off: its automation.md has enabled: false.` |
 | It has nothing below its settings | `The automation tidy-notes has no text below its settings, so there is nothing to do.` |
 
-To tell whether both have the name, `hive do` reads the factory for a routine too, and [fetches what that imports](the-factory-spec.md#fetching-them) if it isn't fetched yet. When the factory can't be read, or the repo is in no space, a routine that hive has for every repo runs all the same.
-
-While [hive's own routines](#where-the-routines-are) can't be used, such as when their commit can't be fetched, hive can't tell whether one of them has the name. An automation of that name then starts all the same. With any other name, `hive do` says why the routines can't be used, and exits with 1. When it can't tell of the factory's own routines and automations either, for another reason, such as that the space has several repos and none is named, it says that below.
+For a routine too, `hive do` first reads the whole factory, and [fetches what that imports](the-factory-spec.md#fetching-them) if it isn't fetched yet. So while the factory can't be used, none of its routines runs.
 
 [The view Routines in Herdr](your-cards-in-herdr.md#the-view-routines) has only the routines.

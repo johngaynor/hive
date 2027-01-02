@@ -277,10 +277,10 @@ const NO_STEP: [what: string, args: string[], where: (t: TestContext, checkout: 
       return ownSpaceFolder(checkout);
     },
     1,
-    /^The space \S+ has several repos, so hive can't tell which one this routine is for:\n[^]*\nName the repo: hive do --repo <name> <routine>\n$/,
+    /^hive can't tell whether there is a routine or automation flaky-tests:\nThe space \S+ has several repos, so hive can't tell which one this routine or automation is for:\n[^]*\nName the repo: hive do --repo <name> flaky-tests\n$/,
   ],
   ["do with a name that is neither a routine's nor an automation's", ["do", "nope"], (_, checkout) => checkout, 1, /^There is no routine or automation nope\.\n/],
-  ["do with no name, outside a checkout", ["do"], (_, checkout) => path.dirname(checkout), 0, /^The routines, /],
+  ["do with no name, outside a checkout", ["do"], (_, checkout) => path.dirname(checkout), 0, /^This folder is in no checkout and isn't a space's, /],
 ];
 for (const [what, args, where, code, says] of NO_STEP) {
   test(`hive ${what} says the same in a chat as outside one, and fails in the same way`, (t) => {

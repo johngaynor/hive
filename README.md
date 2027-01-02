@@ -9,7 +9,7 @@ It has two parts:
 - **The engine** reads a spec, runs cards through it, and watches their pull requests.
   It knows nothing about any one spec, so it runs the factories of [your spaces](docs/spaces.md#spaces).
 
-It also does [routines](docs/routines.md#routines), which end in a report and not in a pull request. `routines/` says where they are.
+It also does [routines](docs/routines.md#routines), which end in a report and not in a pull request. A repo's factory has them.
 
 It needs `npm install --ignore-scripts` once, and then it runs as `node src/cli.ts`, written `hive` here.
 

@@ -1,7 +1,7 @@
 // Starts hive: do
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { existsSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -79,9 +79,9 @@ const runIt = (link: string) => `\n  node ${CLI} run ${link}\n`;
 const RUN_IT = runIt(LINK);
 
 /** Each row is why the card of an issue that was made doesn't get going: what the tracker says, what else is in the way, what hive says of it, how it says to start the card, and whether its run is there by then. It is in Linear, unless `place` says otherwise. With `named`, hive is run in the space's folder, where the space has a second repo, and --repo names this one. */
-const NOT_STARTED: [what: string, has: Record<string, object>, spoil: (t: TestContext, checkout: string, name: string) => void, why: RegExp, how: (folder: string, checkout: string) => string, left: boolean, place?: "github", named?: true][] = [
+const NOT_STARTED: [what: string, has: Record<string, object>, spoil: (t: TestContext, checkout: string, name: string, meanwhile: (script: string) => void) => void, why: RegExp, how: (folder: string, checkout: string) => string, left: boolean, place?: "github", named?: true][] = [
   ["Linear can't give the issue", { "issue(": { errors: [{ message: "It is down." }] } }, () => {}, /It is down\./, () => `To start it:${RUN_IT}`, false],
-  ["the repo is in no space", {}, () => rmSync(path.join(process.env.HOME!, ".hive/spaces/acme"), { recursive: true }), /is in no space/, () => `To start it:${RUN_IT}`, false],
+  ["the repo is in no space any more once the agent is at work", {}, (_, _checkout, _name, meanwhile) => meanwhile(`rm -r '${path.join(homedir(), ".hive/spaces/acme")}'`), /is in no space/, () => `To start it:${RUN_IT}`, false],
   [
     "there is such a branch already, and the issue has no label",
     UNLABELLED,
@@ -114,8 +114,8 @@ const NOT_STARTED: [what: string, has: Record<string, object>, spoil: (t: TestCo
 
 for (const [what, has, spoil, why, how, left, place, named] of NOT_STARTED) {
   test(`when ${what}, hive do says why the card isn't started and how to start it, keeps the report and fails`, (t) => {
-    const { checkout, folder, asked } = withPlace(t, has, KEY, FIX, place);
-    spoil(t, checkout, path.basename(folder));
+    const { checkout, folder, meanwhile, asked } = withPlace(t, has, KEY, FIX, place);
+    spoil(t, checkout, path.basename(folder), meanwhile);
     const space = path.join(homedir(), ".hive/spaces/acme");
     if (named) linkSecondRepo(t, space, checkout);
     const { status, stdout, stderr } = named ? hive(space, "do", "--repo", path.basename(path.dirname(checkout)), "flaky-tests") : hive(checkout, "do", "flaky-tests");
@@ -134,13 +134,13 @@ for (const [what, has, spoil, why, how, left, place, named] of NOT_STARTED) {
   });
 }
 
-test("in a chat in the folder of a space of two repos, hive do --repo does the routine on a repo that is in another space too, as in a terminal, and says why its card isn't started and how to start it from there", async (t) => {
+test("in a chat in the folder of a space of two repos, hive do --repo does the routine on a repo that comes to be in another space too meanwhile, as in a terminal, and says why its card isn't started and how to start it from there", async (t) => {
   const { checkout, folder, hold } = withPlace(t);
   const space = path.join(homedir(), ".hive/spaces/acme");
   linkSecondRepo(t, space, checkout);
-  inSpace(t, checkout, { name: "other" });
   const letGo = hold();
   const { file, pid } = await doneApart(checkout, { from: space, name: path.basename(path.dirname(checkout)) });
+  inSpace(t, checkout, { name: "other" }); // From the start, hive could tell no factory, and so no routine.
   letGo();
   await until("the routine has ended", () => !isGoing(pid), 60);
 

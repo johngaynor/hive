@@ -1,6 +1,6 @@
-// Gives the tests the repo that hive's own factory, factories/default, imports,
-// and that routines/source.yaml has its routines in, and
-// the made-up one that the own factory of a test's space extends, so that no test
+// Gives the tests the repo that hive's own factory, factories/default, imports, and
+// the made-up one that the own factory of a test's space extends, each with the
+// routines that the real one has, so that no test
 // asks GitHub for them. It calls no test(), since test/count.ts loads it only once, and it
 // doesn't import fake-claude.ts, which calls it.
 
@@ -9,7 +9,6 @@ import { homedir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { MANIFEST, readImports } from "../../src/factory/imports.ts";
-import { readSource } from "../../src/routine/source.ts";
 
 /** The settings that each scorer in hive-factories has the same. */
 const GRADES = `labels:
@@ -52,7 +51,7 @@ const SHIPPED: Record<string, { workers: Record<string, string>; skills: Record<
 };
 
 /**
- * Each routine in hive-factories that routines/source.yaml leads to, by name, in the
+ * Each routine of the factory in hive-factories that hive's own extends, by name, in the
  * order that hive do lists them, with the name there of its step and of its worker,
  * what it does, whether the step lets its agent start subagents, and what `x-hive`
  * has at the top, if anything. They are written out here, since no test reads
@@ -75,11 +74,6 @@ export const ROUTINES: Record<string, { step: string; worker: string; descriptio
     step: "judge",
     worker: "judge",
     description: "Runs the repo's tests many times on the latest commit of the default branch, and gives one card that lists each test that passes in some runs and fails in others",
-  },
-  guard: {
-    step: "check",
-    worker: "checker",
-    description: "Reads what keeps hive's agents in bounds, on the latest commit of the default branch, and gives one card that lists each promise of docs/what-an-agent-can-do.md that doesn't hold",
   },
   lessons: {
     step: "read",
@@ -105,13 +99,8 @@ export const ROUTINES: Record<string, { step: string; worker: string; descriptio
   },
 };
 
-/** The folder of the stand-in for the routine `name` of hive-factories, in `home`, that of the test unless it is given. Some tests have a home of their own, so it is asked for where it is used. */
-export function shippedRoutine(name: string, home = homedir()): string {
-  const read = readSource();
-  if ("problems" in read) throw new Error(read.problems.join("\n"));
-  const { host, owner, repo, commit, path: at } = read.source;
-  return path.join(home, ".hive/sources/exact", host, owner, repo, commit, at, name);
-}
+/** The folder of the stand-in for the routine `name` of hive-factories, in what hive's own factory imports, in `home`, that of the test unless it is given. Some tests have a home of their own, so it is asked for where it is used. */
+export const shippedRoutine = (name: string, home = homedir()): string => path.join(importOf(home, "factories/default"), "routines", name);
 
 /** Where hive keeps what the one import of hive's own folder `own`, such as factories/default, gives, once it has fetched that, in `home`. */
 function importOf(home: string, own: string): string {
@@ -138,34 +127,19 @@ export function writeOwnDefault(space: string): void {
 }
 
 /**
- * Puts hive's routines, what hive's own factory imports and the factory that
- * writeOwnDefault extends in `home`, where hive keeps what it has fetched, at the
- * commit that routines/source.yaml and the import files name, so only once for each
- * home. The last is a plain copy of the test factory. Each that hive's own import is
- * a copy of it too, with its workers renamed as SHIPPED says, and with the skills,
- * the automations and the scorers there, each with a line of text. One whose folder
- * in factories/ is gone is left out. Each routine is a copy of the test routine, with
- * its step, its worker, its description and hive's own keys as ROUTINES says, and
- * with a line for its prompt and one for its worker that have the routine's name.
- * Each of these but the plain copy has the export manifest that it has in
- * hive-factories, with one bundle.
+ * Puts what hive's own factory imports and the factory that writeOwnDefault extends
+ * in `home`, where hive keeps what it has fetched, at the commit that the import
+ * files name, so only once for each home. The last is a plain copy of the test
+ * factory. Each that hive's own import is a copy of it too, with its workers renamed
+ * as SHIPPED says, and with the skills, the automations and the scorers there, each
+ * with a line of text. One whose folder in factories/ is gone is left out. Both have
+ * the routines that writeRoutines writes. Each that hive's own import has the export
+ * manifest that it has in hive-factories, with one bundle.
  */
 export function fetchShipped(home: string): void {
-  cpSync(path.join(import.meta.dirname, "../fixture/factory"), path.join(home, ".hive/sources/exact/github.com/acme/parts", PARTS_COMMIT, "factories/default"), { recursive: true });
-  for (const [name, { step, worker, description, subagents, top }] of Object.entries(ROUTINES)) {
-    const routine = shippedRoutine(name, home);
-    cpSync(path.join(import.meta.dirname, "../fixture/routine"), routine, { recursive: true });
-    const spec = path.join(routine, "factory.yaml");
-    let text = readFileSync(spec, "utf8").replace(/\bfind\b/g, step).replace(/\bfinder\b/g, worker).replace(/^description: .*$/m, `description: ${description}`);
-    if (subagents === undefined) text = text.replace(/^ +subagents: true\n/m, "");
-    if (top !== undefined) text = text.replace(/^repositories:/m, `x-hive: ${top}\n$&`);
-    writeFileSync(spec, text);
-    rmSync(path.join(routine, "stages/find.md"));
-    writeFileSync(path.join(routine, "stages", `${step}.md`), `The prompt of ${name}.\n`);
-    if (worker !== "finder") renameSync(path.join(routine, "workers/finder"), path.join(routine, "workers", worker));
-    writeFileSync(path.join(routine, "workers", worker, "worker.md"), `---\ndescription: Does ${name}.\nworkerRole: foreman\n---\nThe worker of ${name}.\n`);
-    writeManifest(routine, name, [worker]);
-  }
+  const parts = path.join(home, ".hive/sources/exact/github.com/acme/parts", PARTS_COMMIT, "factories/default");
+  cpSync(path.join(import.meta.dirname, "../fixture/factory"), parts, { recursive: true });
+  writeRoutines(parts);
   for (const [name, { workers, skills, automations, scorers }] of Object.entries(SHIPPED)) {
     if (!existsSync(path.join(import.meta.dirname, "../../factories", name))) continue;
     const factory = importOf(home, `factories/${name}`);
@@ -189,6 +163,25 @@ export function fetchShipped(home: string): void {
       writeFileSync(path.join(factory, "scorers", scorer, "scorer.md"), `---\n${settings}\n---\nThe rubric of ${scorer}.\n`);
     }
     writeManifest(factory, name, Object.values(workers));
+    writeRoutines(factory);
+  }
+}
+
+/** Puts each of ROUTINES in the routines/ of the factory in `factory`: a copy of the test routine, with its step, its worker, its description and hive's own keys as ROUTINES says, with a line for its prompt and one for its worker that have the routine's name, and with the export manifest that it has in hive-factories, with one bundle. */
+function writeRoutines(factory: string): void {
+  for (const [name, { step, worker, description, subagents, top }] of Object.entries(ROUTINES)) {
+    const routine = path.join(factory, "routines", name);
+    cpSync(path.join(import.meta.dirname, "../fixture/routine"), routine, { recursive: true });
+    const spec = path.join(routine, "factory.yaml");
+    let text = readFileSync(spec, "utf8").replace(/\bfind\b/g, step).replace(/\bfinder\b/g, worker).replace(/^description: .*$/m, `description: ${description}`);
+    if (subagents === undefined) text = text.replace(/^ +subagents: true\n/m, "");
+    if (top !== undefined) text = text.replace(/^repositories:/m, `x-hive: ${top}\n$&`);
+    writeFileSync(spec, text);
+    rmSync(path.join(routine, "stages/find.md"));
+    writeFileSync(path.join(routine, "stages", `${step}.md`), `The prompt of ${name}.\n`);
+    if (worker !== "finder") renameSync(path.join(routine, "workers/finder"), path.join(routine, "workers", worker));
+    writeFileSync(path.join(routine, "workers", worker, "worker.md"), `---\ndescription: Does ${name}.\nworkerRole: foreman\n---\nThe worker of ${name}.\n`);
+    writeManifest(routine, name, [worker]);
   }
 }
 

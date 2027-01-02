@@ -11,7 +11,7 @@ import { listRoutines } from "../../src/cli/cards.ts";
 import { importing, sharedRoutine, withImports } from "../factory/imports-shared.ts";
 import { ROUTINES, fetchShipped, unfetchShipped } from "../factory/shipped-shared.ts";
 import { isGoing, rowsIn, startDispatcher } from "../dispatching.ts";
-import { DEFAULT, ROUTINE, answered, clonedRepo, commands, holdWorktrees, inSpace, letTestsRun, ownDefault, setEnv, until } from "../fake-claude.ts";
+import { ROUTINE, answered, clonedRepo, commands, holdWorktrees, letTestsRun, ownSpaceFolder, setEnv, until } from "../fake-claude.ts";
 import { STOP } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
 import { HAS_SANDBOX, whereNoSandboxStarts } from "../mac-sandbox.ts";
@@ -72,7 +72,10 @@ for (const [how, when, stop, listed] of STOPS) {
     const dispatching = when === QUEUED ? await startDispatcher(t, `exec "${folder}/just"`) : null;
     if (dispatching !== null) fetchShipped(dispatching.home); // It has a home of its own.
     const { checkout, commitToOrigin } = clonedRepo(t);
-    if (dispatching !== null) commitToOrigin("justfile");
+    if (dispatching !== null) {
+      commitToOrigin("justfile");
+      cpSync(ownSpaceFolder(checkout), path.join(dispatching.home, ".hive/spaces/acme"), { recursive: true, verbatimSymlinks: true });
+    }
     const [ran, atOnce] = [when !== AGENT, DOES[when] === "once"];
     const before = stateOf(checkout);
     const counted = uses().length;
@@ -218,7 +221,7 @@ for (const [what, isThere, ends] of IMPORTING) {
   test(`the list of hive do with a routine ${what}`, (t) => {
     const { folder, sha, kept } = sharedRoutine(t);
     if (!isThere) withImports(folder, { "base.yaml": importing("1".repeat(40), "dead-code", "finder", "routines/dead-code") });
-    const [head, other, ...rest] = listRoutines({ folders: isThere ? [ROUTINE, folder] : [folder, ROUTINE], problem: null }).split("\n");
+    const [head, other, ...rest] = listRoutines(isThere ? [ROUTINE, folder] : [folder, ROUTINE]).split("\n");
     assert.match(head!, /^The routines, each run with .* do <routine>:$/);
     assert.match(other!, /^ {2}routine +Finds what the repo no longer uses, /);
     const [said, expected] = [rest.join("\n"), ends(folder)];
@@ -227,31 +230,28 @@ for (const [what, isThere, ends] of IMPORTING) {
   });
 }
 
-/** All that hive says of its own routines when their commit can't be fetched, whose one line on why ends as git says it. */
-const UNFETCHED = /^The routines that routines\/source\.yaml names can't be used:\n- routines\/source\.yaml: git couldn't fetch [0-9a-f]{40} of johngaynor\/hive-factories: [^\n]+\n$/;
+/** Why hive can't tell the factory of a space whose import can't be fetched, whose one line on that ends as git says it. */
+const UNFETCHED = "The factory default that the space names [^\\n]*\\n\\S*/factories/default can't be used:\\n- imports/base\\.yaml: git couldn't fetch [0-9a-f]{40} of \\S+: [^\\n]+\\n$";
 
-test("while the commit of hive's own routines can't be fetched, hive do of one says only that and fails, starts no agent, and leaves nothing", (t) => {
-  const { checkout } = clonedRepo(t, { space: false });
-  cpSync(DEFAULT, ownDefault(inSpace(t, checkout)), { recursive: true }); // It imports that same commit, which can't be fetched for it either, and hive doesn't say so twice.
+test("while the import of the repo's factory can't be fetched, hive do of one of its routines says only that and fails, starts no agent, and leaves nothing", (t) => {
+  const { checkout } = clonedRepo(t);
   const here = commands(t, { claude: 'touch "$(dirname "$0")/started"' });
   const before = stateOf(checkout);
   unfetchShipped(t);
   const { status, stdout, stderr } = hive(checkout, "do", "flaky-tests");
   assert.deepEqual([status, stdout], [1, ""]);
-  assert.match(stderr, UNFETCHED);
+  assert.match(stderr, new RegExp(`^hive knows of no routine flaky-tests here, and can't tell whether a routine or an automation is called that:\\n${UNFETCHED}`));
   assert.ok(!existsSync(path.join(here, "started")), "no agent starts");
   assert.deepEqual(stateOf(checkout), before);
   assert.deepEqual(readdirSync(path.join(checkout, ".git")).filter((name) => /^hive-(reports|routines)/.test(name)), [], "no report, and no line in the record");
 });
 
-test("while the commit of hive's own routines can't be fetched, hive do lists none of them, and says why once", (t) => {
+test("while the import of the repo's factory can't be fetched, hive do lists nothing, and says only why", (t) => {
+  const { checkout } = clonedRepo(t);
   unfetchShipped(t);
-  const { status, stdout, stderr } = hive(tmpdir(), "do");
+  const { status, stdout, stderr } = hive(checkout, "do");
   assert.deepEqual([status, stderr], [0, ""]);
-  const [head, ...reasons] = stdout.split("\n\n");
-  assert.equal(head, `The routines, each run with node ${CLI} do <routine>:`);
-  assert.equal(reasons.length, 1, stdout);
-  assert.match(reasons[0]!, UNFETCHED);
+  assert.match(stdout, new RegExp(`^${UNFETCHED}`));
 });
 
 /** Each row is what hive do is given that is no routine, how it ends, and what it says before the list. */
@@ -262,12 +262,27 @@ const LISTED: [args: string[], status: number, says: string][] = [
 ];
 
 for (const [args, expected, says] of LISTED) {
-  test(`hive do ${args.join(" ") || "with no name"} lists the routines`, () => {
-    const { status, stdout, stderr } = hive(tmpdir(), "do", ...args); // In no checkout, so that there is nothing to say of automations.
+  test(`hive do ${args.join(" ") || "with no name"} lists the routines`, (t) => {
+    const { status, stdout, stderr } = hive(clonedRepo(t).checkout, "do", ...args);
     const [said, other] = expected === 0 ? [stdout, stderr] : [stderr, stdout];
     assert.deepEqual([status, other], [expected, ""]);
     const lines = Object.entries(ROUTINES).map(([name, { description }]) => `  ${name.padEnd("test-analysis".length)}   ${description}\n`);
-    assert.equal(lines.length, 8);
+    assert.equal(lines.length, 7);
     assert.equal(said, `${says}The routines, each run with node ${CLI} do <routine>:\n${lines.join("")}`);
+  });
+}
+
+/** Each row is what hive do is given in a folder that is in no checkout and is no space's, how it ends, and what it says before why it can tell of nothing. */
+const NOWHERE: [args: string[], status: number, says: string][] = [
+  [[], 0, ""],
+  [["nope"], 1, "hive knows of no routine nope here, and can't tell whether a routine or an automation is called that:\n"],
+];
+
+for (const [args, expected, says] of NOWHERE) {
+  test(`hive do ${args.join(" ") || "with no name"} in a folder that is in no checkout and is no space's lists nothing, and says only why`, () => {
+    const { status, stdout, stderr } = hive(tmpdir(), "do", ...args);
+    const [said, other] = expected === 0 ? [stdout, stderr] : [stderr, stdout];
+    assert.deepEqual([status, other], [expected, ""]);
+    assert.equal(said, `${says}This folder is in no checkout and isn't a space's, so there is no factory to take routines and automations from. Run this from a checkout of the repo.\n`);
   });
 }

@@ -10,13 +10,13 @@ import type { TestContext } from "node:test";
 import type { Dispatcher, Notifier, Remote } from "../../src/card/overview.ts";
 import type { WorkerState } from "../../src/runner/reach.ts";
 import { readOwnRoutine } from "../../src/routine/routine.ts";
-import { findRoutines } from "../../src/routine/source.ts";
 import type { RoutineFrom } from "../../src/routine/source.ts";
 import type { Handoff } from "../../src/card/run-types.ts";
 import { fileOf } from "../../src/git/git.ts";
 import { agentNote, saveRun } from "../../src/card/run-file.ts";
 import { lockRoutine, noteRoutine } from "../../src/routine/routine-note.ts";
 import { makeThrowaway, makeWorktree, throwawayOf } from "../../src/git/worktree.ts";
+import { ROUTINES, shippedRoutine } from "../factory/shipped-shared.ts";
 import { commands, newRun } from "../fake-claude.ts";
 
 export const handoff = (step: string, next: string | null, more: Partial<Handoff> = {}): Handoff => ({ step, text: `What ${step} said.\nMore.`, next, session: "main", answers: [], ...more });
@@ -53,10 +53,10 @@ export function holding(t: TestContext, folder: string, name: (pid: number) => s
   return holder;
 }
 
-/** The routines that hive has for every repo, as routinesToStart gives them. */
-export const CAN = findRoutines({ fetch: false }).folders.map((folder) => readOwnRoutine(folder)).map(({ name, description, step }) => ({ name, description, card: step.card !== "" }));
-/** The same as the panel reads them for a repo whose factory has none, and the command that starts one. */
-export const CAN_HERE = CAN.map((routine) => ({ ...routine, from: { what: "hive" } as RoutineFrom }));
+/** The routines of the factory that a clonedRepo's space extends, and that hive's own does, as routinesToStart gives them. */
+export const CAN = Object.keys(ROUTINES).map((name) => readOwnRoutine(shippedRoutine(name))).map(({ name, description, step }) => ({ name, description, card: step.card !== "" }));
+/** The same as the panel reads them for a clonedRepo in its space, and the command that starts one. */
+export const CAN_HERE = CAN.map((routine) => ({ ...routine, from: { what: "import", repo: "acme/parts" } as RoutineFrom }));
 export const DO = ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "do"];
 
 export const worker = (name: string, checkout: string | null): WorkerState => ({ name, state: checkout === null ? "idle" : "busy", why: null, since: 5, checkout });

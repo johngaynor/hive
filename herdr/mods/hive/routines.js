@@ -75,17 +75,15 @@ export function startRows(at, starts, cant) {
 /**
  * The `rows` of startRows in groups by where their routines come from, each with
  * its `heading` and its rows, in the order they have in `rows`: one for each repo
- * that a factory imports routines from, by its name, then one for those of hive's
- * own, and last one for those that a factory adds itself. Rows that don't say
- * where they are from come first, with null for a heading. A group with no rows
- * isn't there.
+ * that a factory imports routines from, by its name, and last one for those that a
+ * factory adds itself. Rows that don't say where they are from come first, with null
+ * for a heading. A group with no rows isn't there.
  */
 export function startGroups(rows) {
   const imports = [...new Set(rows.flatMap(({ from }) => (from?.what === "import" ? [from.repo] : [])))].sort();
   return [
     { heading: null, rows: rows.filter(({ from }) => from === null) },
     ...imports.map((repo) => ({ heading: `Inherited from ${repo}`, rows: rows.filter(({ from }) => from?.what === "import" && from.repo === repo) })),
-    { heading: "Inherited from hive", rows: rows.filter(({ from }) => from?.what === "hive") },
     { heading: "Added by this factory", rows: rows.filter(({ from }) => from?.what === "factory") },
   ].filter((group) => group.rows.length > 0);
 }
