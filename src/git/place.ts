@@ -237,9 +237,14 @@ export function branchOf(folder: string): string | null {
   return tried(() => branchIn(gitDirOf(folder)));
 }
 
-/** The branch that the HEAD in the git folder `gitDir` names, or null, as for branchOf. */
+/** The branch that the HEAD in the git folder `gitDir` names, or null, as for branchOf. As git does, it takes any space around the name, and a link to a path that starts with refs/, which it doesn't read through, since the file there can name another branch. */
 function branchIn(gitDir: string): string | null {
-  const branch = tried(() => lineOf(path.join(gitDir, "HEAD"), "ref: refs/heads/"));
+  const head = path.join(gitDir, "HEAD");
+  const ref = tried(() => {
+    const link = lstatSync(head).isSymbolicLink() ? readlinkSync(head) : "";
+    return link.startsWith("refs/") ? link : lineOf(head, "ref:").replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+  });
+  const branch = ref?.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null;
   return branch !== null && canBeBranch(branch) ? branch : null;
 }
 

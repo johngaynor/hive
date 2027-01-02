@@ -3994,11 +3994,14 @@ test("only the safe forms of the commands that run outside the sandbox are taken
     assert.match(why, /no push, since this session may push no branch; and `gh` with `pr view`, `pr list`, `pr checks`, `pr diff`, `run view`, `run list`, `issue view` or `issue list`\.$/, `${command} is refused in a trial with the forms that are taken there`);
     assert.doesNotMatch(why, /pr create|pr edit|body/, `the refusal of ${command} in a trial names nothing that is refused there`);
   }
-  // A session on the default branch may push nothing.
+  // A session on the default branch, or on none, may push nothing.
   const onMain = clonedRepo(t).checkout;
-  const build = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
-  await runStep(factory, factory.steps.build!, newRun("A card", onMain));
-  for (const what of ["main", "refs/heads/main:refs/heads/main"]) assert.equal(await guardSays(build.calls()[0]!.args, onMain, { command: `git push origin ${what}` }), "refused", `a push of ${what} is refused on the default branch`);
+  for (const where of ["the default branch", "no branch"]) {
+    if (where === "no branch") git(onMain, "checkout", "--quiet", "--detach");
+    const build = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+    await runStep(factory, factory.steps.build!, newRun("A card", onMain));
+    for (const what of ["main", "refs/heads/main:refs/heads/main"]) assert.equal(await guardWhy(build.calls()[0]!.args, onMain, { command: `git push origin ${what}` }), "Push only with no push, since this session may push no branch.", `a push of ${what} is refused on ${where}`);
+  }
   // A session that may change files but push nothing, as research's, is guarded the same.
   const edits = clonedRepo(t).checkout;
   git(edits, "checkout", "--quiet", "-b", CARD);
@@ -4052,26 +4055,30 @@ test("a push of the card's branch goes to that branch on origin, also once the a
   assert.equal(git(origin, "rev-parse", `refs/heads/${CARD}`), ahead, "origin's branch of the card has the commits");
 });
 
-/** Each row is what was made of the card's branch, or of the HEAD that names it, before a step starts, how, and the other branch that the step could be taken to be on. */
-const MOVED_REFS: [what: string, make: (checkout: string) => void, other: string][] = [
-  ["its branch is a symbolic ref to main", (checkout) => git(checkout, "symbolic-ref", `refs/heads/${CARD}`, "refs/heads/main"), "main"],
+/** Each row is a form of the HEAD that names the card's branch as a step starts, each of which git takes, what makes it, and the branch that the card's one is a symbolic ref to. */
+const SYMBOLIC: [form: string, head: (file: string) => void, other: string][] = [
+  ["as git writes it", () => {}, "main"],
+  ["as git writes it", () => {}, "card/another"],
+  ["with more space around it", (file) => writeFileSync(file, `ref:\t refs/heads/${CARD} \n`), "card/another"],
   [
-    "its branch is a symbolic ref to another card's branch",
-    (checkout) => {
-      git(checkout, "branch", "card/another");
-      git(checkout, "symbolic-ref", `refs/heads/${CARD}`, "refs/heads/card/another");
+    "by a link",
+    (file) => {
+      rmSync(file);
+      symlinkSync(`refs/heads/${CARD}`, file);
     },
     "card/another",
   ],
-  ["its HEAD names the branch in a way that git reads and hive doesn't", (checkout) => writeFileSync(path.join(checkout, ".git/worktrees/card/HEAD"), `ref:  refs/heads/${CARD}\n`), "main"],
 ];
 
-for (const [what, make, other] of MOVED_REFS) {
-  test(`a step that starts while ${what} may push the card's own branch and no other`, async (t) => {
+for (const [form, head, other] of SYMBOLIC) {
+  test(`a step that starts while the card's branch, which HEAD names ${form}, is a symbolic ref to ${other} may push the card's own branch and no other`, async (t) => {
     const { checkout } = clonedRepo(t);
     const folder = path.join(path.dirname(checkout), "card");
     git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
-    make(checkout);
+    if (other !== "main") git(checkout, "branch", other);
+    git(checkout, "symbolic-ref", `refs/heads/${CARD}`, `refs/heads/${other}`);
+    head(path.join(checkout, ".git/worktrees/card/HEAD"));
+    assert.equal(git(folder, "branch", "--show-current"), other, "git follows it");
     const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
     await runStep(factory, factory.steps.build!, newRun("A card", folder));
     const { args } = claude.calls()[0]!;
